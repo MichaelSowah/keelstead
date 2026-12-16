@@ -55,6 +55,8 @@ const usage = `Keelstead — single-server host management
   keelstead site uploads DOMAIN --enable
   keelstead site clone SOURCE TARGET (--prepare --expected-revision=N | --check=BASELINE_ID | --allocate=BASELINE_ID | --launch=BASELINE_ID)
   keelstead site migrations DOMAIN
+  keelstead site migrations STAGE --compare=PRODUCTION
+  keelstead site migrations DOMAIN --review=JOB --outcome=applied|not-applied|historical --history-reviewed
   keelstead site run DOMAIN [--image=IMAGE] [--migration --migration-id=NAME --backup-confirmed [--history-reviewed]] -- COMMAND [ARG...]
   keelstead site delete DOMAIN [--confirm=TOKEN]
   keelstead site list
@@ -106,18 +108,7 @@ func run(args []string, out, errs io.Writer) int {
 			return createBackup(args[2], "", "", len(args) == 4, out, errs, host.Sites())
 		}
 		if len(args) > 1 && args[1] == "migrations" {
-			if len(args) != 3 {
-				fmt.Fprintln(errs, usage)
-				return 2
-			}
-			items, err := host.Sites().Migrations(args[2])
-			if err != nil {
-				return operationError(errs, err)
-			}
-			for _, r := range items {
-				fmt.Fprintf(out, "%s %s %s db=%s config=%d image=%s started=%s finished=%s\n", r.Job, r.Name, r.Step, r.Database, r.Config, r.Image, r.Started, r.Finished)
-			}
-			return 0
+			return migrationsCommand(args[2:], out, errs, host.Sites())
 		}
 		if len(args) > 1 && args[1] == "memory" {
 			if len(args) != 4 {

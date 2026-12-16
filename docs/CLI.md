@@ -323,6 +323,25 @@ A repeat of a successful request with the same environment, database, ID, pinned
 
 **After interruption** · The 15-minute deadline limits how long the CLI waits. The one-off can outlive the CLI. Reconcile reports a live job and leaves it running. Run `site reconcile` again after it exits. A known exit is saved before cleanup. A missing result stays uncertain. Compare `site migrations DOMAIN` with the application database. Legacy, unsuccessful or uncertain history requires `--history-reviewed` for a new migration after manual review. This flag never permits replay under a reserved ID. On older v0.1.5 hosts, let one-offs finish before reconciliation because the old CLI can remove a running job.
 
+### Reconcile migration history
+
+Compare the active stage with its bound production environment. This is a read-only comparison under the writer lock. Keelstead checks its job journal. Only the application operator can interpret an application-specific migration table.
+
+```bash
+keelstead site migrations stage.example.test --compare=orders.example.com
+keelstead site migrations orders.example.com
+```
+
+Keelstead lists completed matches, production-only changes to retain and pending changes in staging execution order. Matching IDs require the same image and command fingerprint. Settings revisions belong to separate environments. Each pending migration must have run against the active staging digest and configuration. Conflicting IDs, reordered changes and unresolved outcomes block promotion. Review production-only changes for compatibility.
+
+If a command was interrupted, first run `keelstead site reconcile` after it exits. For a failed or uncertain result, inspect the actual database and application ledger, including any partial writes. Resolve partial changes separately. Only then record the verified outcome against the original job UUID.
+
+```bash
+keelstead site migrations orders.example.com --review="$JOB" --outcome=applied --history-reviewed
+```
+
+Use `not-applied` only when the change is absent. A reviewed attempt keeps its original exit status and permanently reserves its ID. A new attempt needs a fresh ID and staging test. Use `historical` only for a legacy job after reconciling its effects manually. Legacy records lack enough information to match a staged command. Never submit an already-applied legacy change under a new ID. Reviews are recorded separately and cannot be reversed by repeating the command. The one-off `--history-reviewed` flag alone does not resolve a job for promotion.
+
 ## Delete a site
 
 `keelstead site delete SITE` previews the affected resources. Review the site ID and run the printed `keelstead site delete SITE --confirm=TOKEN` command to proceed. If the target changes or retirement is interrupted, preview again and confirm the current target. Reusing a domain creates a fresh identity without inherited settings or database access.

@@ -151,3 +151,28 @@ func (m SiteManager) Migrations(domain string) (history []inventory.Migration, e
 	})
 	return
 }
+
+func (m SiteManager) ReviewMigration(domain, job, outcome string) error {
+	return m.writeSite(domain, func(db *inventory.Store, s site.Site) error {
+		return db.ReviewMigration(s, job, outcome)
+	})
+}
+
+func (m SiteManager) CompareMigrations(stage, production string) (plan inventory.MigrationPlan, err error) {
+	production, err = site.Domain(production)
+	if err != nil {
+		return
+	}
+	err = m.writeSite(stage, func(db *inventory.Store, st site.Site) error {
+		prod, e := db.StagingSource(st)
+		if e != nil {
+			return e
+		}
+		if prod.Domain != production || st.Revision == 0 || st.Stopped || st.Active.Config != st.Config {
+			return errors.New("expected the active staging deployment for this production baseline")
+		}
+		plan, e = db.ReconcileMigrations(prod, st)
+		return e
+	})
+	return
+}

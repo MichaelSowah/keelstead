@@ -101,7 +101,7 @@ Each activation records a `switching` job before file replacement. A single SQLi
 | Migration attempt | Job, logical migration, environment, database, image digest, configuration revision, safe command identity, timestamps and outcome. An uncertain result requires reconciliation against the application database. |
 | Backup | Backup ID, source revision, recovery point, component manifest, verification status and retention. |
 
-Use globally unique IDs from the first installation. Store control records in SQLite, separate from site databases. Persist the intended change before invoking external services. Inspect actual state on restart and resume only repeatable steps. Never replay an uncertain migration automatically. Retiring a site removes active routing and processes while retaining data under its original ID according to the [deletion policy](CLI.md#delete-a-site).
+Use globally unique IDs from the first installation. Store control records in SQLite, separate from site databases. Persist the intended change before invoking external services. Inspect actual state on restart and resume only repeatable steps. Never replay an uncertain migration automatically. [Migration reviews](CLI.md#reconcile-migration-history) append a separate completed job targeting the original migration UUID. The original result and command fingerprint remain intact. Scoped backups include reviews and legacy jobs. Retiring a site removes active routing and processes while retaining data under its original ID according to the [deletion policy](CLI.md#delete-a-site).
 
 ## Routing and restart behavior
 

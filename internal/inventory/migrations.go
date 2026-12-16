@@ -44,16 +44,17 @@ func (s *Store) BeginMigration(item site.Site, name, image string, config int64,
 	}
 	defer tx.Rollback()
 	fp := fingerprint(key, args)
-	var digest, step, id string
+	var digest, step, id, review string
 	var rev int64
 	var prev []byte
-	err = tx.QueryRow(`SELECT m.job_id,m.image,m.config,m.fingerprint,j.step FROM migrations m JOIN jobs j ON j.id=m.job_id
- WHERE m.environment_id=? AND m.database_id=? AND m.name=?`, item.ID, item.Database.ID, name).Scan(&id, &digest, &rev, &prev, &step)
+	err = tx.QueryRow(`SELECT m.job_id,m.image,m.config,m.fingerprint,j.step,COALESCE(r.step,'') FROM migrations m JOIN jobs j ON j.id=m.job_id
+ LEFT JOIN jobs r ON r.operation='site.migration.review' AND r.target=j.id
+ WHERE m.environment_id=? AND m.database_id=? AND m.name=?`, item.ID, item.Database.ID, name).Scan(&id, &digest, &rev, &prev, &step, &review)
 	if err == nil {
 		if digest != image || rev != config || !hmac.Equal(fp, prev) {
 			return "", errors.New("migration ID already reserved with different inputs; review history")
 		}
-		if step == "exit-0" {
+		if step == "exit-0" || review == "applied" {
 			return id, ErrApplied
 		}
 		return "", fmt.Errorf("migration job %s has outcome %s; verify application state before a new attempt", id, step)
@@ -63,7 +64,7 @@ func (s *Store) BeginMigration(item site.Site, name, image string, config int64,
 	}
 	if !reviewed {
 		var unknown bool
-		err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM jobs j LEFT JOIN migrations m ON m.job_id=j.id WHERE j.target=? AND j.operation='site.migrate' AND (m.job_id IS NULL OR j.step!='exit-0'))`, item.ID).Scan(&unknown)
+		err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM jobs j LEFT JOIN migrations m ON m.job_id=j.id LEFT JOIN jobs r ON r.operation='site.migration.review' AND r.target=j.id WHERE j.target=? AND j.operation='site.migrate' AND (j.finished_at IS NULL OR (r.id IS NULL AND (m.job_id IS NULL OR j.step!='exit-0'))))`, item.ID).Scan(&unknown)
 		if err != nil {
 			return "", err
 		}
@@ -83,8 +84,9 @@ func (s *Store) BeginMigration(item site.Site, name, image string, config int64,
 }
 
 type Migration struct {
-	Job, Name, Image, Database, Step, Started, Finished string
-	Config                                              int64
+	Job, Name, Image, Database, Step, Started, Finished, Review string
+	command                                                     string
+	Config                                                      int64
 }
 
 func (s *Store) Migrations(id string) ([]Migration, error) {
@@ -92,11 +94,12 @@ func (s *Store) Migrations(id string) ([]Migration, error) {
 	if err != nil {
 		return nil, err
 	}
-	query := `SELECT j.id,j.step,j.started_at,COALESCE(j.finished_at,''),'legacy','','',0 FROM jobs j`
+	query := `SELECT j.id,j.step,j.started_at,COALESCE(j.finished_at,''),'legacy','','',0,'',COALESCE(r.step,'') FROM jobs j`
 	if v >= 15 {
-		query = `SELECT j.id,j.step,j.started_at,COALESCE(j.finished_at,''),COALESCE(m.name,'legacy'),COALESCE(m.image,''),COALESCE(m.database_id,''),COALESCE(m.config,0)
+		query = `SELECT j.id,j.step,j.started_at,COALESCE(j.finished_at,''),COALESCE(m.name,'legacy'),COALESCE(m.image,''),COALESCE(m.database_id,''),COALESCE(m.config,0),hex(m.fingerprint),COALESCE(r.step,'')
  FROM jobs j LEFT JOIN migrations m ON m.job_id=j.id`
 	}
+	query += " LEFT JOIN jobs r ON r.operation='site.migration.review' AND r.target=j.id"
 	rows, err := s.db.Query(query+" WHERE j.target=? AND j.operation='site.migrate' ORDER BY j.rowid DESC", id)
 	if err != nil {
 		return nil, err
@@ -105,7 +108,7 @@ func (s *Store) Migrations(id string) ([]Migration, error) {
 	var history []Migration
 	for rows.Next() {
 		var r Migration
-		if err := rows.Scan(&r.Job, &r.Step, &r.Started, &r.Finished, &r.Name, &r.Image, &r.Database, &r.Config); err != nil {
+		if err := rows.Scan(&r.Job, &r.Step, &r.Started, &r.Finished, &r.Name, &r.Image, &r.Database, &r.Config, &r.command, &r.Review); err != nil {
 			return nil, err
 		}
 		history = append(history, r)
