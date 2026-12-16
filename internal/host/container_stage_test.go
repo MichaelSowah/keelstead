@@ -165,3 +165,41 @@ func TestPHPStageUpgrade(t *testing.T) {
 		t.Fatal("wrong PHP rollback")
 	}
 }
+
+func TestGoStageBuildAndCI(t *testing.T) {
+	m, d, b := stagingFixture(t, "go", "go1.26.0")
+	ctx := t.Context()
+	must(t, m.Authorize(stageTarget, stageRepo))
+	d.runtimeErr = errors.New("Go build information missing from entrypoint")
+	if _, err := m.LaunchStaging(ctx, stageSource, stageTarget, b.ID); err == nil || d.removes != 1 {
+		t.Fatal("unverified Go binary")
+	}
+	d.runtimeErr = nil
+	c, err := m.LaunchStaging(ctx, stageSource, stageTarget, b.ID)
+	must(t, err)
+	if c.Runtime != "go1.26.0" || c.Image != sourceImage {
+		t.Fatal("wrong Go release")
+	}
+	must(t, m.Activate(ctx, stageTarget, c.ID, "local", 0))
+	if _, err = m.BindCI(stageTarget, "public", "runner"); err == nil {
+		t.Fatal("public CI grant")
+	}
+	g, err := m.BindCI(stageTarget, "local", "runner")
+	must(t, err)
+	mismatch := g
+	mismatch.Domain = stageSource
+	next := stageRepo + "@sha256:" + strings.Repeat("c", 64)
+	if _, err = m.DeployCI(ctx, mismatch, next, 1); err == nil {
+		t.Fatal("staging grant reached production")
+	}
+	d.runtime = "go1.26.1"
+	result, err := m.DeployCI(ctx, g, next, 1)
+	must(t, err)
+	st, err := m.Status(stageTarget)
+	must(t, err)
+	prod, err := m.Status(stageSource)
+	must(t, err)
+	if result.Revision != 2 || st.Active.Image != next || st.Active.Runtime != d.runtime || st.Mode != "local" || prod.Active.ID != b.DeploymentID || prod.Active.Image != sourceImage {
+		t.Fatal("wrong Go deployment")
+	}
+}
