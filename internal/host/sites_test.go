@@ -8,7 +8,9 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"github.com/google/uuid"
 	"io"
+	"os"
 	"runtime"
 	"strings"
 	"testing"
@@ -194,4 +196,30 @@ func TestDatabasePlan(t *testing.T) {
 		}
 		return nil
 	}))
+}
+
+func TestUploadDirectory(t *testing.T) {
+	l, o, _ := sandbox(t)
+	_, err := l.initialize(o, testMount)
+	must(t, err)
+	s := site.Site{ApplicationID: uuid.NewString(), ID: uuid.NewString()}
+	dir, err := l.uploadDir(s, true, os.Geteuid())
+	must(t, err)
+	must(t, os.WriteFile(dir+"/image", []byte("sample"), 0600))
+	same, err := l.uploadDir(s, false, os.Geteuid())
+	must(t, err)
+	if string(read(t, same+"/image")) != "sample" {
+		t.Fatal("upload lost")
+	}
+	s.ID = uuid.NewString()
+	other, err := l.uploadDir(s, true, os.Geteuid())
+	must(t, err)
+	if _, err = os.Stat(other + "/image"); !os.IsNotExist(err) {
+		t.Fatal("shared data")
+	}
+	must(t, os.Remove(other))
+	must(t, os.Symlink(dir, other))
+	if _, err = l.uploadDir(s, false, os.Geteuid()); err == nil {
+		t.Fatal("accepted redirected storage")
+	}
 }

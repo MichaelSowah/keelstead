@@ -43,6 +43,7 @@ const usage = `Keelstead — single-server host management
   keelstead site env set DOMAIN KEY --secret
   keelstead site env unset DOMAIN KEY
   keelstead site env import DOMAIN --stdin
+  keelstead site uploads DOMAIN --enable
   keelstead site run DOMAIN [--image=IMAGE] [--migration --backup-confirmed] -- COMMAND [ARG...]
   keelstead site delete DOMAIN [--confirm=TOKEN]
   keelstead site list
@@ -75,6 +76,17 @@ func run(args []string, out, errs io.Writer) int {
 	case "database":
 		return databaseCommand(args[1:], out, errs, host.Sites())
 	case "site":
+		if len(args) > 1 && args[1] == "uploads" {
+			if len(args) != 4 || args[3] != "--enable" {
+				fmt.Fprintln(errs, usage)
+				return 2
+			}
+			if err := host.Sites().EnableUploads(args[2]); err != nil {
+				return operationError(errs, err)
+			}
+			fmt.Fprintln(out, "Persistent /uploads enabled for new containers. Restart or deploy to apply.")
+			return 0
+		}
 		if len(args) > 1 && args[1] == "delete" {
 			return deleteCommand(args[2:], out, errs, host.Sites())
 		}

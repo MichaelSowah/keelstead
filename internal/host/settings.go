@@ -41,6 +41,12 @@ func (m SiteManager) commandEnvironment(db *inventory.Store, s site.Site, revisi
 			}
 		}
 	}
+	if s.Uploads {
+		env.UploadDir, err = m.host.uploadDir(s, false, 65532)
+		if err != nil {
+			return env, err
+		}
+	}
 	sort.Strings(env.Values)
 	return env, nil
 }

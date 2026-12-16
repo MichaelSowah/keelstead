@@ -15,6 +15,7 @@ type Setting struct {
 	Secret, Unset bool
 }
 type Environment struct {
+	UploadDir    string
 	Values, Mask []string
 	Postgres     bool
 }

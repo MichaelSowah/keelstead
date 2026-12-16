@@ -1,0 +1,64 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package host
+
+import (
+	"errors"
+	"github.com/google/uuid"
+	"github.com/keelstead/keelstead/internal/inventory"
+	"github.com/keelstead/keelstead/internal/site"
+	"os"
+	"path/filepath"
+	"syscall"
+)
+
+func (m SiteManager) EnableUploads(domain string) error {
+	return m.writeSite(domain, func(db *inventory.Store, s site.Site) error {
+		if s.Direct() || s.Candidate.Open() {
+			return errors.New("resolve any pending candidate on a container site first")
+		}
+		if _, err := m.host.uploadDir(s, !s.Uploads, 65532); err != nil {
+			return err
+		}
+		return db.EnableUploads(s)
+	})
+}
+
+// Only the leaf belongs to the application. Never recreate missing data
+// silently on a later deploy or let a symlink select another host path.
+func (l layout) uploadDir(s site.Site, create bool, uid int) (string, error) {
+	dir := l.sites
+	for _, id := range []string{s.ApplicationID, s.ID} {
+		if uuid.Validate(id) != nil {
+			return "", errors.New("invalid storage identity")
+		}
+		dir = filepath.Join(dir, id)
+		if create {
+			if err := os.Mkdir(dir, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+				return "", err
+			}
+		}
+		if err := private(dir, true); err != nil {
+			return "", err
+		}
+	}
+	dir = filepath.Join(dir, "uploads")
+	if create {
+		if err := os.Mkdir(dir, 0700); err == nil {
+			if err = os.Chown(dir, uid, -1); err != nil {
+				return "", err
+			}
+		} else if !errors.Is(err, os.ErrExist) {
+			return "", err
+		}
+	}
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return "", err
+	}
+	if info.Mode() != os.ModeDir|0700 || int(info.Sys().(*syscall.Stat_t).Uid) != uid {
+		return "", errors.New("unsafe uploads directory")
+	}
+	return dir, nil
+}

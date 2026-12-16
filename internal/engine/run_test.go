@@ -59,3 +59,11 @@ func TestCommandExitRequiresTerminalOwnedJob(t *testing.T) {
 		t.Fatal("adopted foreign command")
 	}
 }
+
+func TestUploadsWithDatabase(t *testing.T) {
+	opts := commandOptions(site.Site{Spec: site.Spec{Port: 8080}}, site.Environment{Postgres: true, UploadDir: "/fixture"}, []string{"check"})
+	m := opts.HostConfig.Mounts
+	if len(m) != 2 || !m[0].ReadOnly || m[1].ReadOnly || m[1].Target != "/uploads" || m[1].Source != "/fixture" {
+		t.Fatal(m)
+	}
+}

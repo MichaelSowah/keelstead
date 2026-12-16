@@ -217,3 +217,14 @@ func (s *Store) register(serverID string, spec site.Spec, parent string) (site.S
 func loadEnvironment(q interface{ QueryRow(string, ...any) *sql.Row }, s *site.Site) error {
 	return q.QueryRow("SELECT application_id,name FROM environments WHERE id=?", s.ID).Scan(&s.ApplicationID, &s.EnvironmentName)
 }
+
+func (s *Store) EnableUploads(item site.Site) error {
+	if item.Direct() || item.Candidate.Open() {
+		return errors.New("uploads require a container site without a pending candidate")
+	}
+	if err := s.Upgrade(); err != nil {
+		return err
+	}
+	_, err := s.db.Exec("UPDATE environments SET uploads=1 WHERE id=?", item.ID)
+	return err
+}

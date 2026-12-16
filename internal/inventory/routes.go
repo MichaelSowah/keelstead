@@ -78,6 +78,11 @@ func (s *Store) loadActive(item *site.Site) error {
 	if err != nil {
 		return err
 	}
+	if v >= 13 {
+		if err = s.db.QueryRow("SELECT uploads FROM environments WHERE id=?", item.ID).Scan(&item.Uploads); err != nil {
+			return err
+		}
+	}
 	if v >= 12 {
 		if err = loadEnvironment(s.db, item); err != nil {
 			return err

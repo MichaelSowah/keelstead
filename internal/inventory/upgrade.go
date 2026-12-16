@@ -31,10 +31,12 @@ const environmentSchema = `CREATE TABLE environments(
 ) STRICT;
 INSERT INTO environments SELECT id,id,'production' FROM sites;
 PRAGMA user_version=12;`
-const latest = 12
+const uploadSchema = `ALTER TABLE environments ADD COLUMN uploads INTEGER NOT NULL DEFAULT 0 CHECK(uploads IN (0,1));
+PRAGMA user_version=13;`
+const latest = 13
 
 func upgrade(tx *sql.Tx, v int) error {
-	steps := [...]string{"", "", candidateSchema, routeSchema, powerSchema, presetSchema, settingsSchema, databaseSchema, archiveSchema, directSchema, ciSchema, environmentSchema}
+	steps := [...]string{"", "", candidateSchema, routeSchema, powerSchema, presetSchema, settingsSchema, databaseSchema, archiveSchema, directSchema, ciSchema, environmentSchema, uploadSchema}
 	for ; v < latest; v++ {
 		if _, err := tx.Exec(steps[v]); err != nil {
 			return err

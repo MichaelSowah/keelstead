@@ -246,4 +246,7 @@ func applyEnvironment(opts *client.ContainerCreateOptions, env site.Environment)
 	if env.Postgres {
 		opts.HostConfig.Mounts = []mount.Mount{{Type: mount.TypeBind, Source: site.Socket, Target: site.Socket, ReadOnly: true}}
 	}
+	if env.UploadDir != "" {
+		opts.HostConfig.Mounts = append(opts.HostConfig.Mounts, mount.Mount{Type: mount.TypeBind, Source: env.UploadDir, Target: "/uploads"})
+	}
 }

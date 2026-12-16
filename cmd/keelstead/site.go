@@ -191,6 +191,7 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 			}
 			fmt.Fprintln(out, "Readiness:", value(item.Live.Health))
 		} else {
+			fmt.Fprintln(out, "Persistent uploads for new containers:", item.Uploads)
 			fmt.Fprintf(out, "Configuration: active %d, latest %d\n", item.Active.Config, item.Config)
 		}
 		if item.Database.ID != "" {
