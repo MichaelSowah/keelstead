@@ -14,10 +14,15 @@ import (
 const presetSchema = `ALTER TABLE sites ADD COLUMN preset TEXT NOT NULL DEFAULT 'docker' CHECK(preset IN ('docker','go','php'));
  ALTER TABLE candidates ADD COLUMN runtime TEXT NOT NULL DEFAULT '';
  PRAGMA user_version=6;`
-const latest = 10
+const ciSchema = `CREATE TABLE ci_requests(
+ job_id TEXT PRIMARY KEY REFERENCES candidates(job_id),
+ actor TEXT NOT NULL, mode TEXT NOT NULL CHECK(mode IN ('local','public'))
+) STRICT;
+PRAGMA user_version=11;`
+const latest = 11
 
 func upgrade(tx *sql.Tx, v int) error {
-	steps := [...]string{"", "", candidateSchema, routeSchema, powerSchema, presetSchema, settingsSchema, databaseSchema, archiveSchema, directSchema}
+	steps := [...]string{"", "", candidateSchema, routeSchema, powerSchema, presetSchema, settingsSchema, databaseSchema, archiveSchema, directSchema, ciSchema}
 	for ; v < latest; v++ {
 		if _, err := tx.Exec(steps[v]); err != nil {
 			return err

@@ -17,7 +17,7 @@ import (
 	"github.com/keelstead/keelstead/internal/host"
 )
 
-var version = "v0.1.4"
+var version = "v0.1.5-dev"
 
 const usage = `Keelstead — single-server host management
 
@@ -28,6 +28,7 @@ const usage = `Keelstead — single-server host management
   keelstead recovery export > recovery.age
   keelstead recovery confirm --sha256 CHECKSUM
   keelstead doctor
+  keelstead ci key DOMAIN (--local | --public) < deploy.pub
   keelstead database create DOMAIN NAME
   keelstead database list
   keelstead database status DOMAIN NAME
@@ -68,6 +69,8 @@ func run(args []string, out, errs io.Writer) int {
 		return 0
 	}
 	switch args[0] {
+	case "ci":
+		return ciCommand(args[1:], os.Stdin, out, errs, host.Sites())
 	case "database":
 		return databaseCommand(args[1:], out, errs, host.Sites())
 	case "site":

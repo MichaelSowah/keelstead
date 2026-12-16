@@ -83,6 +83,20 @@ func change(tx *sql.Tx, query string, args ...any) error {
 // BeginCandidate commits intent before contacting Docker. The latest job and
 // active revision are both checked, even while holding the machine writer lock.
 func (s *Store) BeginCandidate(item site.Site, image string, expected int64) (site.Candidate, error) {
+	return s.beginCandidate(item, image, expected, "", "")
+}
+
+func (s *Store) BeginCI(item site.Site, image, actor, mode string) (site.Candidate, error) {
+	if actor == "" {
+		return site.Candidate{}, errors.New("missing CI identity")
+	}
+	if err := s.Upgrade(); err != nil {
+		return site.Candidate{}, err
+	}
+	return s.beginCandidate(item, image, item.Revision, actor, mode)
+}
+
+func (s *Store) beginCandidate(item site.Site, image string, expected int64, actor, mode string) (site.Candidate, error) {
 	var c site.Candidate
 	if err := item.Allows(image); err != nil {
 		return c, err
@@ -101,6 +115,11 @@ func (s *Store) BeginCandidate(item site.Site, image string, expected int64) (si
 	}
 	if _, err = tx.Exec("INSERT INTO candidates(job_id,site_id,expected_revision,image) VALUES(?,?,?,?)", id, item.ID, expected, image); err != nil {
 		return c, err
+	}
+	if actor != "" {
+		if _, err = tx.Exec("INSERT INTO ci_requests(job_id,actor,mode) VALUES(?,?,?)", id, actor, mode); err != nil {
+			return c, err
+		}
 	}
 	if item.Config > 0 {
 		if err = change(tx, "UPDATE candidates SET config=? WHERE job_id=?", item.Config, id); err != nil {
