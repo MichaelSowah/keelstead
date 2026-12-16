@@ -54,6 +54,11 @@ func TestDirectLifecycle(t *testing.T) {
 	must(t, m.Activate(ctx, domain, a.ID, "local", 0))
 	before := r.file
 	b := stage("second", 1)
+	baseline, err := m.CloneBaseline(domain, "STAGE.test.", 1, "")
+	must(t, err)
+	if baseline.Target != "stage.test" || baseline.Digest != a.Digest || baseline.DeploymentID != a.ID || !equal(r.file, before) {
+		t.Fatal("clone used a private candidate or changed routing")
+	}
 	interrupted, cancel := context.WithCancel(ctx)
 	defer cancel()
 	r.reject = cancel
@@ -61,13 +66,24 @@ func TestDirectLifecycle(t *testing.T) {
 	if m.Activate(interrupted, domain, b.ID, "local", 1) == nil {
 		t.Fatal("accepted failed HTTPS check")
 	}
+	if _, err = m.CloneBaseline(domain, "stage.test", 0, baseline.ID); err == nil {
+		t.Fatal("checked baseline during interrupted switch")
+	}
 	r.failRestore = false
 	must(t, m.Reconcile(ctx))
 	if !equal(r.file, before) {
 		t.Fatal("failed to restore startup file")
 	}
+	again, err := m.CloneBaseline(domain, "stage.test", 0, baseline.ID)
+	must(t, err)
+	if again != baseline {
+		t.Fatal("failed switch changed baseline")
+	}
 	must(t, m.Activate(ctx, domain, b.ID, "local", 1))
 	must(t, m.Rollback(ctx, domain, 2))
+	if _, err = m.CloneBaseline(domain, "stage.test", 0, baseline.ID); err == nil {
+		t.Fatal("rollback to the same digest revived a stale baseline")
+	}
 	s, err = m.Status(domain)
 	must(t, err)
 	if s.Revision != 3 || s.Active.Digest != a.Digest || s.Live.Health != "healthy" {

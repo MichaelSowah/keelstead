@@ -23,6 +23,7 @@ import (
 )
 
 type siteManager interface {
+	CloneBaseline(string, string, int64, string) (site.CloneBaseline, error)
 	AuthorizeOrigin(context.Context, string, string) (site.Origin, error)
 	Prepare(context.Context, string, string, string, int64, bool) (site.Candidate, error)
 	Database(context.Context, string, string, bool) (site.Database, error)
@@ -105,6 +106,36 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 		return found
 	}
 	switch args[0] {
+	case "clone":
+		if len(args) < 4 {
+			return invalid()
+		}
+		target, e := site.Domain(args[2])
+		if e != nil || domain == target {
+			return invalid()
+		}
+		prepare := flags.Bool("prepare", false, "save a source baseline")
+		expected := flags.Int64("expected-revision", 0, "production revision")
+		check := flags.String("check", "", "check a saved baseline")
+		if flags.Parse(args[3:]) != nil || flags.NArg() != 0 {
+			return invalid()
+		}
+		switch {
+		case *prepare && *expected > 0 && !has("check"):
+		case !has("prepare") && !has("expected-revision") && uuid.Validate(*check) == nil:
+		default:
+			return invalid()
+		}
+		b, err := manager.CloneBaseline(domain, target, *expected, *check)
+		if err != nil {
+			return failed(err)
+		}
+		fmt.Fprintf(out, "Baseline: %s\nSource: %s (%s)\nTarget: %s\nRevision: %d\nDeployment: %s\nRelease: %s\nDigest: sha256:%s\nConfiguration: %d\n", b.ID, domain, b.SourceID, b.Target, b.Revision, b.DeploymentID, b.ReleaseID, b.Digest, b.Config)
+		if *prepare {
+			fmt.Fprintln(out, "Source recorded. No staging site, route or data copy created.")
+		} else {
+			fmt.Fprintln(out, "Production matches the recorded source.")
+		}
 	case "logs":
 		tail := flags.Int("tail", 100, "number of lines")
 		follow := flags.Bool("follow", false, "stream new entries")

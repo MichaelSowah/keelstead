@@ -18,7 +18,7 @@ import (
 	"github.com/keelstead/keelstead/internal/host"
 )
 
-var version = "v0.1.6"
+var version = "v0.2.0-dev"
 
 const usage = `Keelstead — single-server host management
 
@@ -47,6 +47,7 @@ const usage = `Keelstead — single-server host management
   keelstead site env import DOMAIN --stdin
   keelstead site memory DOMAIN MIB
   keelstead site uploads DOMAIN --enable
+  keelstead site clone SOURCE TARGET (--prepare --expected-revision=N | --check=BASELINE_ID)
   keelstead site migrations DOMAIN
   keelstead site run DOMAIN [--image=IMAGE] [--migration --migration-id=NAME --backup-confirmed [--history-reviewed]] -- COMMAND [ARG...]
   keelstead site delete DOMAIN [--confirm=TOKEN]
