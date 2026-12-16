@@ -15,14 +15,15 @@ import (
 // Keep schema 16 usable for ordinary deployments. Only the first successful
 // preparation opts this host into schema 17, in the same transaction as the job.
 const cloneVersion = 17
-const cloneSchema = `CREATE TABLE clone_baselines (
+const baselineColumns = `CREATE TABLE clone_baselines (
  job_id TEXT PRIMARY KEY REFERENCES jobs(id),
  production_id TEXT NOT NULL REFERENCES environments(id),
  target TEXT NOT NULL COLLATE NOCASE,
  revision INTEGER NOT NULL CHECK(revision>0),
  deployment_id TEXT NOT NULL REFERENCES candidates(job_id),
  release_id TEXT NOT NULL, digest TEXT NOT NULL CHECK(length(digest)=64),
- config INTEGER NOT NULL CHECK(config>=0),
+ config INTEGER NOT NULL CHECK(config>=0)`
+const cloneSchema = baselineColumns + `,
  UNIQUE(production_id,target,revision)
 ) STRICT;
 PRAGMA user_version=17;`
@@ -30,6 +31,10 @@ PRAGMA user_version=17;`
 // CloneBaseline runs under the host writer lock. A retry for the same source
 // revision returns the original job. A check never advances the saved baseline.
 func (s *Store) CloneBaseline(prod site.Site, target string, expected int64, checkID string) (site.CloneBaseline, error) {
+	return s.clone(prod, target, expected, checkID, false)
+}
+
+func (s *Store) clone(prod site.Site, target string, expected int64, checkID string, allocate bool) (site.CloneBaseline, error) {
 	var b site.CloneBaseline
 	if name, err := site.Domain(target); err != nil || name != target || name == prod.Domain {
 		return b, errors.New("choose a different staging domain")
@@ -66,12 +71,15 @@ func (s *Store) CloneBaseline(prod site.Site, target string, expected int64, che
 			return b, err
 		}
 	}
-	var taken bool
-	if err = tx.QueryRow("SELECT EXISTS(SELECT 1 FROM sites WHERE domain=?)", target).Scan(&taken); err != nil {
-		return b, err
+	if allocate && v < stagingVersion {
+		if _, err = tx.Exec(stagingSchema); err != nil {
+			return b, err
+		}
+		v = stagingVersion
 	}
-	if taken {
-		return b, site.ErrConflict
+	var bound string
+	if bound, err = targetBinding(tx, v, prod.ID, target); err != nil {
+		return b, err
 	}
 
 	// Re-read the committed route inside the transaction. Never capture a
@@ -100,14 +108,27 @@ func (s *Store) CloneBaseline(prod site.Site, target string, expected int64, che
 		return b, errors.New("invalid production release")
 	}
 	previous := site.CloneBaseline{SourceID: prod.ID, Target: target}
-	err = tx.QueryRow(`SELECT job_id,revision,deployment_id,release_id,digest,config
+	query := `SELECT job_id,revision,deployment_id,release_id,digest,config
  FROM clone_baselines WHERE production_id=? AND target=?
- AND ((?='' AND revision=?) OR job_id=?)`, prod.ID, target, checkID, b.Revision, checkID).
+ AND ((?='' AND revision=?) OR job_id=?)`
+	if v >= stagingVersion {
+		query += " AND retired=0"
+	}
+	err = tx.QueryRow(query, prod.ID, target, checkID, b.Revision, checkID).
 		Scan(&previous.ID, &previous.Revision, &previous.DeploymentID, &previous.ReleaseID, &previous.Digest, &previous.Config)
 	if err == nil {
 		b.ID = previous.ID
 		if b != previous {
 			return b, fmt.Errorf("stale clone baseline at revision %d; production is at revision %d, prepare and retest a fresh copy", previous.Revision, b.Revision)
+		}
+		if bound != "" && bound != b.ID {
+			return b, site.ErrConflict
+		}
+		if allocate && bound == "" {
+			if err = bindStaging(tx, prod, b); err != nil {
+				return b, err
+			}
+			return b, tx.Commit()
 		}
 		return b, nil
 	}
@@ -116,6 +137,9 @@ func (s *Store) CloneBaseline(prod site.Site, target string, expected int64, che
 	}
 	if checkID != "" {
 		return b, errors.New("no matching clone baseline for this production site and target")
+	}
+	if bound != "" {
+		return b, site.ErrConflict
 	}
 	b.ID = uuid.NewString()
 	if _, err = tx.Exec(`INSERT INTO jobs(id,operation,target,step,finished_at)

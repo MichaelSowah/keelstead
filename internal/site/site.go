@@ -29,6 +29,7 @@ type Site struct {
 	// ID is the environment UUID used by every deployment, grant and secret.
 	// ApplicationID links sibling environments to the original production UUID.
 	ApplicationID, EnvironmentName string
+	BaselineID                     string
 	Uploads                        bool
 	Database                       Database
 	Config                         int64

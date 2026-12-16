@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -82,6 +83,50 @@ func TestMigrationIdentity(t *testing.T) {
 		if _, e = db.BeginMigration(s, "new-reviewed", image, s.Config, key, args, true); e == nil {
 			t.Fatal("replayed previous failure")
 		}
+	}
+	// Rebuilding the environment references must retain completed migration
+	// identities, encrypted database credentials and both sets of role grants.
+	source, err := db.Register(h.ID, site.Spec{Domain: "static.test", Type: "static", Health: "/"})
+	must(err)
+	_, err = db.StageArtifact(source, site.Candidate{Digest: strings.Repeat("b", 64), IndexHash: strings.Repeat("c", 64)})
+	must(err)
+	source, err = db.Site(source.Domain)
+	must(err)
+	route, err := db.BeginRoute(source, "local", "site.activate")
+	must(err)
+	must(db.CommitRoute(route))
+	must(db.FinishRoute(route.ID, true))
+	source, err = db.Site(source.Domain)
+	must(err)
+	base, err := db.CloneBaseline(source, "copy.test", 1, "")
+	must(err)
+	before := map[string][]Migration{}
+	for _, prior := range []site.Site{a, b} {
+		before[prior.ID], err = db.Migrations(prior.ID)
+		must(err)
+	}
+	_, err = db.AllocateStaging(source, base.Target, base.ID)
+	must(err)
+	for _, prior := range []site.Site{a, b} {
+		current, e := db.Site(prior.Domain)
+		must(e)
+		history, e := db.Migrations(current.ID)
+		must(e)
+		if !slices.Equal(history, before[prior.ID]) || current.ApplicationID != a.ID {
+			t.Fatal("lost migration or environment identity")
+		}
+		for _, migration := range []bool{true, false} {
+			_, e = db.Password(key, current, migration)
+			must(e)
+		}
+		if _, e = db.BeginMigration(current, "first", image, current.Config, key, args, false); !errors.Is(e, ErrApplied) {
+			t.Fatal("lost completed migration", e)
+		}
+	}
+	var violations int
+	must(db.db.QueryRow("SELECT count(*) FROM pragma_foreign_key_check").Scan(&violations))
+	if violations != 0 {
+		t.Fatal("foreign key mismatch")
 	}
 	data, err := os.ReadFile(path)
 	must(err)

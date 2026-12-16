@@ -125,6 +125,59 @@ func TestCloneBaseline(t *testing.T) {
 			if jobs != 1 {
 				t.Fatal(jobs)
 			}
+			if _, e = db.AllocateStaging(prod, "taken.test", b.ID); !errors.Is(e, site.ErrConflict) {
+				t.Fatal("adopted another site", e)
+			}
+			if v, _ := db.schemaVersion(); v != 17 {
+				t.Fatal("failed allocation advanced schema")
+			}
+			if _, e = db.AllocateStaging(prod, "other.test", b.ID); e == nil {
+				t.Fatal("accepted wrong target")
+			}
+			st, e := db.AllocateStaging(prod, target, b.ID)
+			must(e)
+			if st.ApplicationID != prod.ID || st.ID == prod.ID || st.BaselineID != b.ID || st.Config != 0 || st.Uploads || st.Database.ID != "" || st.Repository != "" || st.Revision != 0 || st.EnvironmentName != "staging" {
+				t.Fatal("incorrect staging identity", st)
+			}
+			retryStage, e := db.AllocateStaging(prod, target, b.ID)
+			must(e)
+			if retryStage != st {
+				t.Fatal("non-idempotent allocation")
+			}
+			if _, e = db.CloneBaseline(prod, target, 0, b.ID); e != nil {
+				t.Fatal(e)
+			}
+			if _, e = db.BeginRetirement(prod); e == nil {
+				t.Fatal("orphaned staging")
+			}
+			if _, e = db.CloneBaseline(st, "other.test", 1, ""); e == nil {
+				t.Fatal("cloned staging")
+			}
+			other, e := db.CloneBaseline(prod, "other.test", 1, "")
+			must(e)
+			if _, e = db.AllocateStaging(prod, other.Target, other.ID); e == nil {
+				t.Fatal("two staging environments")
+			}
+			retire := func(st site.Site) {
+				p, e := db.BeginRetirement(st)
+				must(e)
+				must(db.Archive(p))
+			}
+			retire(st)
+			if _, e = db.AllocateStaging(prod, target, b.ID); e == nil {
+				t.Fatal("revived retired staging")
+			}
+			oldBase := b
+			b, e = db.CloneBaseline(prod, target, 1, "")
+			must(e)
+			if b.ID == oldBase.ID {
+				t.Fatal("reused retired baseline")
+			}
+			newStage, e := db.AllocateStaging(prod, target, b.ID)
+			must(e)
+			if newStage.ID == st.ID {
+				t.Fatal("inherited archived resources")
+			}
 			// A route-only change must invalidate the baseline even for identical bits.
 			old := prod
 			publish()
@@ -134,6 +187,13 @@ func TestCloneBaseline(t *testing.T) {
 			if _, e = db.CloneBaseline(prod, target, 0, b.ID); e == nil || !strings.Contains(e.Error(), "stale") {
 				t.Fatal("missed production change", e)
 			}
+			if _, e = db.AllocateStaging(prod, target, b.ID); e == nil {
+				t.Fatal("retried stale allocation")
+			}
+			if _, e = db.AllocateStaging(prod, other.Target, other.ID); e == nil {
+				t.Fatal("allocated stale plan")
+			}
+			retire(newStage)
 			fresh, e := db.CloneBaseline(prod, target, 2, "")
 			must(e)
 			if fresh.ID == b.ID || fresh.DeploymentID == b.DeploymentID || fresh.Digest != b.Digest {

@@ -37,8 +37,21 @@ func (s *Store) BeginRetirement(item site.Site) (Retirement, error) {
 	if err := s.Upgrade(); err != nil {
 		return Retirement{}, err
 	}
+	v, err := s.schemaVersion()
+	if err != nil {
+		return Retirement{}, err
+	}
+	if v >= stagingVersion {
+		var active bool
+		if err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM environments WHERE application_id=? AND name='staging' AND retired=0)`, item.ID).Scan(&active); err != nil {
+			return Retirement{}, err
+		}
+		if active {
+			return Retirement{}, errors.New("retire staging before deleting its production site")
+		}
+	}
 	p := Retirement{uuid.NewString(), item.ID, item.Domain}
-	_, err := s.db.Exec("INSERT INTO jobs(id,operation,target,step) VALUES(?,'site.delete',?,'retiring')", p.ID, item.ID)
+	_, err = s.db.Exec("INSERT INTO jobs(id,operation,target,step) VALUES(?,'site.delete',?,'retiring')", p.ID, item.ID)
 	return p, err
 }
 
@@ -50,6 +63,18 @@ func (s *Store) Archive(p Retirement) error {
 		return err
 	}
 	defer tx.Rollback()
+	var v int
+	if err = tx.QueryRow("PRAGMA user_version").Scan(&v); err != nil {
+		return err
+	}
+	if v >= stagingVersion {
+		if err = change(tx, "UPDATE environments SET retired=1 WHERE id=? AND retired=0", p.SiteID); err != nil {
+			return err
+		}
+		if _, err = tx.Exec("UPDATE clone_baselines SET retired=1 WHERE job_id=(SELECT baseline_id FROM environments WHERE id=?)", p.SiteID); err != nil {
+			return err
+		}
+	}
 	if err = change(tx, "INSERT INTO archived_sites(site_id,domain,job_id) VALUES(?,?,?)", p.SiteID, p.Domain, p.ID); err != nil {
 		return err
 	}

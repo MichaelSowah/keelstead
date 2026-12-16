@@ -142,6 +142,16 @@ func (s *Store) register(serverID string, spec site.Spec, parent string) (site.S
 		return empty, err
 	}
 	defer tx.Rollback()
+	item, err := registerTx(tx, version, serverID, spec, parent)
+	if err != nil {
+		return empty, err
+	}
+	return item, tx.Commit()
+}
+
+func registerTx(tx *sql.Tx, version int, serverID string, spec site.Spec, parent string) (site.Site, error) {
+	var empty site.Site
+	var err error
 	if version == 1 {
 		if _, err = tx.Exec(siteSchema); err != nil {
 			return empty, err
@@ -207,11 +217,7 @@ func (s *Store) register(serverID string, spec site.Spec, parent string) (site.S
         VALUES(?, 'site.create', ?, 'complete', CURRENT_TIMESTAMP)`, uuid.NewString(), id); err != nil {
 		return empty, err
 	}
-	created, err := lookup()
-	if err != nil {
-		return empty, err
-	}
-	return created, tx.Commit()
+	return lookup()
 }
 
 func loadEnvironment(q interface{ QueryRow(string, ...any) *sql.Row }, s *site.Site, version int) error {
@@ -224,6 +230,10 @@ func loadEnvironment(q interface{ QueryRow(string, ...any) *sql.Row }, s *site.S
 	if version >= 14 {
 		columns += ",memory_mib"
 		fields = append(fields, &s.MemoryMiB)
+	}
+	if version >= stagingVersion {
+		columns += ",COALESCE(baseline_id,'')"
+		fields = append(fields, &s.BaselineID)
 	}
 	if err := q.QueryRow("SELECT "+columns+" FROM environments WHERE id=?", s.ID).Scan(fields...); err != nil {
 		return err
