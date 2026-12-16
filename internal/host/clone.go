@@ -77,6 +77,32 @@ func (m SiteManager) AllocateStaging(ctx context.Context, source, target, id str
 	return
 }
 
+func stageRuntime(kind string) bool { return kind == "docker" }
+
+// LaunchStaging starts the exact source image under the stage identity.
+// Revalidate while holding the same lock used to journal the candidate.
+func (m SiteManager) LaunchStaging(ctx context.Context, source, target, id string) (result site.Candidate, err error) {
+	source, err = site.Domain(source)
+	if err != nil {
+		return
+	}
+	err = m.updateSite(ctx, target, false, func(db *inventory.Store, stage site.Site) error {
+		if !stageRuntime(stage.Type) || stage.BaselineID != id || stage.Revision != 0 {
+			return errors.New("expected a matching, inactive container stage")
+		}
+		prod, e := db.StagingSource(stage)
+		if e != nil {
+			return e
+		}
+		if prod.Domain != source {
+			return site.ErrConflict
+		}
+		result, e = m.launchPrivate(ctx, db, stage, prod.Active.Image, 0)
+		return e
+	})
+	return
+}
+
 func (m SiteManager) copyStatic(ctx context.Context, db *inventory.Store, prod site.Site, stage *site.Site) error {
 	if err := m.checkArtifact(ctx, db, prod, prod.Active); err != nil {
 		return err

@@ -23,6 +23,7 @@ import (
 )
 
 type siteManager interface {
+	LaunchStaging(context.Context, string, string, string) (site.Candidate, error)
 	AllocateStaging(context.Context, string, string, string) (site.Site, error)
 	CloneBaseline(string, string, int64, string) (site.CloneBaseline, error)
 	AuthorizeOrigin(context.Context, string, string) (site.Origin, error)
@@ -117,10 +118,22 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 		}
 		prepare := flags.Bool("prepare", false, "save a source baseline")
 		expected := flags.Int64("expected-revision", 0, "production revision")
+		launch := flags.String("launch", "", "launch the approved baseline image privately")
 		allocate := flags.String("allocate", "", "bind a staging environment to a saved baseline")
 		check := flags.String("check", "", "check a saved baseline")
 		if flags.Parse(args[3:]) != nil || flags.NArg() != 0 {
 			return invalid()
+		}
+		if has("launch") {
+			if flags.NFlag() != 1 || uuid.Validate(*launch) != nil {
+				return invalid()
+			}
+			c, err := manager.LaunchStaging(context.Background(), domain, target, *launch)
+			if err != nil {
+				return failed(err)
+			}
+			fmt.Fprintf(out, "Staging: %s\nBaseline: %s\nCandidate: %s\nImage: %s\n", target, *launch, c.ID, c.Image)
+			return 0
 		}
 		if has("allocate") {
 			if flags.NFlag() != 1 || uuid.Validate(*allocate) != nil {
@@ -134,8 +147,13 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 			if stage.Candidate.Open() {
 				fmt.Fprintln(out, "Candidate:", stage.Candidate.ID)
 			}
-			if !stage.Direct() || stage.Type == "proxy" {
-				fmt.Fprintln(out, "Inventory only. Runtime and proxy staging are not enabled yet.")
+			if stage.Type == "proxy" {
+				fmt.Fprintln(out, "Inventory only. Proxy staging requires a test upstream.")
+			} else if !stage.Direct() {
+				fmt.Fprintf(out, "Database: %s\nUploads: %t\nOutbound: blocked\n", stage.Database.Name, stage.Uploads)
+				if stage.Repository == "" {
+					fmt.Fprintln(out, "Set staging settings and authorize the source repository before launch.")
+				}
 			}
 			return 0
 		}

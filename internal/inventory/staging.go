@@ -109,3 +109,29 @@ func (s *Store) AllocateStaging(prod site.Site, target, id string) (site.Site, e
 	}
 	return stage, nil
 }
+
+// StagingSource verifies a bound, live stage before its first repository
+// grant or launch. Later test releases can diverge from production.
+func (s *Store) StagingSource(stage site.Site) (site.Site, error) {
+	if stage.EnvironmentName != "staging" || stage.BaselineID == "" || stage.Direct() || !strings.HasSuffix(stage.Domain, ".test") {
+		return site.Site{}, errors.New("expected an allocated container staging environment")
+	}
+	var domain string
+	if err := s.db.QueryRow("SELECT domain FROM sites WHERE id=?", stage.ApplicationID).Scan(&domain); err != nil {
+		return site.Site{}, err
+	}
+	prod, err := s.Site(domain)
+	if err != nil {
+		return site.Site{}, err
+	}
+	if prod.ServerID != stage.ServerID || prod.ID != stage.ApplicationID || prod.Type != stage.Type {
+		return site.Site{}, site.ErrConflict
+	}
+	if _, err = s.CloneBaseline(prod, stage.Domain, 0, stage.BaselineID); err != nil {
+		return site.Site{}, err
+	}
+	if prod.Uploads && !stage.Uploads || prod.Database.ID != "" && (prod.Database.State != "complete" || stage.Database.State != "complete" || stage.Database.ID == prod.Database.ID || stage.Database.Name != prod.Database.Name) {
+		return site.Site{}, errors.New("staging resources incomplete; retry clone allocation")
+	}
+	return prod, nil
+}

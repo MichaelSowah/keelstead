@@ -28,6 +28,13 @@ func (s *testSites) AllocateStaging(_ context.Context, source, target, id string
 	return site.Site{Spec: site.Spec{Domain: target, Type: "static"}, BaselineID: id, ID: "stage-id"}, nil
 }
 
+func (s *testSites) LaunchStaging(_ context.Context, source, target, id string) (site.Candidate, error) {
+	if source != s.item.Domain || target != "stage.test" || id != baselineID {
+		return site.Candidate{}, site.ErrConflict
+	}
+	return site.Candidate{ID: "private"}, nil
+}
+
 func TestCloneCLI(t *testing.T) {
 	m := &testSites{item: site.Site{Spec: site.Spec{Domain: "app.test"}}}
 	for _, tc := range []struct {
@@ -43,6 +50,10 @@ func TestCloneCLI(t *testing.T) {
 		{"--expected-revision=0 --prepare", 2, ""},
 		{"--check=bad", 2, ""},
 		{"--allocate=" + baselineID, 0, "Staging: stage.test"},
+		{"--launch=" + baselineID, 0, "Candidate: private"},
+		{"--launch=bad", 2, ""},
+		{"--launch=" + baselineID + " --allocate=" + baselineID, 2, ""},
+		{"--launch=" + baselineID + " --expected-revision=3", 2, ""},
 		{"--allocate=bad", 2, ""},
 		{"--allocate=" + baselineID + " --prepare", 2, ""},
 		{"--allocate=" + baselineID + " --check=" + baselineID, 2, ""},

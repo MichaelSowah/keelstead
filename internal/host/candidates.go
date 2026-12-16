@@ -75,8 +75,17 @@ func (m SiteManager) Authorize(domain, repo string) error {
 		if s.Direct() {
 			return errContainerOnly
 		}
-		if s.EnvironmentName == "staging" {
-			return errors.New("container staging is not enabled yet")
+		if s.EnvironmentName == "staging" && s.Repository == "" {
+			if !stageRuntime(s.Type) {
+				return errors.New("unsupported staging runtime")
+			}
+			prod, err := db.StagingSource(s)
+			if err != nil {
+				return err
+			}
+			if repo != prod.Repository {
+				return errors.New("authorize the source repository explicitly on staging")
+			}
 		}
 		return db.Authorize(s, repo)
 	})
@@ -85,49 +94,53 @@ func (m SiteManager) Authorize(domain, repo string) error {
 func (m SiteManager) Launch(ctx context.Context, domain, image string, expected int64) (site.Candidate, error) {
 	var result site.Candidate
 	err := m.updateSite(ctx, domain, false, func(db *inventory.Store, s site.Site) error {
-		if s.Direct() {
-			return errContainerOnly
-		}
-		if err := s.Allows(image); err != nil {
-			return err
-		}
-		if expected != s.Revision {
-			return errors.New("active revision changed")
-		}
-		c := s.Candidate
-		if c.Open() && (c.Step != "ready" || c.Image != image) {
-			return errors.New("a private candidate already exists; inspect site status and discard it before replacing")
-		}
-		for _, check := range m.services() {
-			if check.Err != nil {
-				return fmt.Errorf("%s: %w", check.Name, check.Err)
-			}
-		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		docker, err := m.connect()
-		if err != nil {
-			return err
-		}
-		defer docker.Close()
-		ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
-		defer cancel()
-		if c.Step == "ready" {
-			if err = checkReady(ctx, docker, s); err != nil {
-				return err
-			}
-			result = c
-			return nil
-		}
-		s.Candidate, err = db.BeginCandidate(s, image, expected)
-		if err != nil {
-			return err
-		}
-		result, err = m.launch(ctx, db, docker, s)
-		return err
+		var e error
+		result, e = m.launchPrivate(ctx, db, s, image, expected)
+		return e
 	})
 	return result, err
+}
+
+func (m SiteManager) launchPrivate(ctx context.Context, db *inventory.Store, s site.Site, image string, expected int64) (site.Candidate, error) {
+	if s.Direct() {
+		return site.Candidate{}, errContainerOnly
+	}
+	if err := s.Allows(image); err != nil {
+		return site.Candidate{}, err
+	}
+	if expected != s.Revision {
+		return site.Candidate{}, errors.New("active revision changed")
+	}
+	c := s.Candidate
+	if c.Open() && (c.Step != "ready" || c.Image != image) {
+		return site.Candidate{}, errors.New("a private candidate already exists; inspect site status and discard it before replacing")
+	}
+	for _, check := range m.services() {
+		if check.Err != nil {
+			return site.Candidate{}, fmt.Errorf("%s: %w", check.Name, check.Err)
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return site.Candidate{}, err
+	}
+	docker, err := m.connect()
+	if err != nil {
+		return site.Candidate{}, err
+	}
+	defer docker.Close()
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	if c.Step == "ready" {
+		if err = checkReady(ctx, docker, s); err != nil {
+			return site.Candidate{}, err
+		}
+		return c, nil
+	}
+	s.Candidate, err = db.BeginCandidate(s, image, expected)
+	if err != nil {
+		return site.Candidate{}, err
+	}
+	return m.launch(ctx, db, docker, s)
 }
 
 func checkReady(ctx context.Context, docker candidateEngine, s site.Site) error {
