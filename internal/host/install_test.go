@@ -201,3 +201,11 @@ func TestPreviewAndConflictDoNotCreateJournal(t *testing.T) {
 		t.Fatal("unexpected journal")
 	}
 }
+
+func TestBridgePreview(t *testing.T) {
+	var out bytes.Buffer
+	must(t, NetworkProtection(&out, false))
+	if !strings.Contains(out.String(), `iifname "ks-app-*" drop`) || strings.Contains(out.String(), "flush ruleset") || !strings.Contains(bridgeUnit, "Before=docker.service") {
+		t.Fatal("incorrect policy scope")
+	}
+}

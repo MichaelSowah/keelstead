@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/google/uuid"
 	"net/netip"
 	"os/exec"
 	"strings"
@@ -40,6 +41,11 @@ func chooseSubnet(used []netip.Prefix) (netip.Prefix, error) {
 
 func (d *Docker) bridgeOptions(ctx context.Context, labels map[string]string) (client.NetworkCreateOptions, error) {
 	opts := client.NetworkCreateOptions{Driver: "bridge", Labels: labels}
+	id, err := uuid.Parse(labels["dev.keelstead.candidate"])
+	if err != nil {
+		return opts, err
+	}
+	opts.Options = map[string]string{"com.docker.network.bridge.name": "ks-app-" + id.String()[:8]}
 	nets, err := d.api.NetworkList(ctx, client.NetworkListOptions{})
 	if err != nil {
 		return opts, err

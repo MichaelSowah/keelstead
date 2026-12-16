@@ -172,6 +172,9 @@ func steps(o Options, out io.Writer) []phase {
 		{"configuration", "Enable Docker live restore and configure a loopback-only Caddy listener", configure},
 		{"packages", "Install Docker Engine, Caddy and Ubuntu PostgreSQL 16", func() error { return packages(out) }},
 		{"services", "Enable and start docker, caddy and postgresql", func() error {
+			if err := NetworkProtection(out, true); err != nil {
+				return err
+			}
 			return activateServices(func() error {
 				return system(out, "/usr/bin/systemctl", "enable", "--now", "docker.service", "caddy.service", "postgresql.service")
 			}, Services)
@@ -225,7 +228,7 @@ func installAt(dir string, o Options, dry bool, out io.Writer, confirm func(bool
 		}
 		fmt.Fprintln(out, "Recovery: verify the export on mounted storage at", o.RecoveryDir)
 	}
-	fmt.Fprintln(out, "Keelstead leaves SSH and UFW unchanged. Docker manages bridge networking and firewall rules.")
+	fmt.Fprintln(out, "Keelstead leaves SSH and UFW unchanged. New ks-app-* bridges block new connections to the host and cloud metadata via nftables.")
 	if err = check(j.Phase); err != nil {
 		return err
 	}

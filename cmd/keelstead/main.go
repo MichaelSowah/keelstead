@@ -22,6 +22,7 @@ var version = "v0.1.5"
 
 const usage = `Keelstead — single-server host management
 
+  keelstead network protect [--apply]
   keelstead version
   keelstead install [--dry-run] [--non-interactive --config install.yaml]
   keelstead init --recipient AGE_PUBLIC_KEY [--recovery-dir /mnt/recovery]
@@ -74,6 +75,15 @@ func run(args []string, out, errs io.Writer) int {
 		return 0
 	}
 	switch args[0] {
+	case "network":
+		if len(args) < 2 || args[1] != "protect" || len(args) > 3 || len(args) == 3 && args[2] != "--apply" {
+			fmt.Fprintln(errs, usage)
+			return 2
+		}
+		if err := host.NetworkProtection(out, len(args) == 3); err != nil {
+			return operationError(errs, err)
+		}
+		return 0
 	case "ci":
 		return ciCommand(args[1:], os.Stdin, out, errs, host.Sites())
 	case "database":

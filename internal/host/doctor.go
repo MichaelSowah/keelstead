@@ -101,6 +101,7 @@ func probe(path string, args ...string) error {
 
 func Services() []Check {
 	return []Check{
+		{"Application bridge isolation", networkReady()},
 		{"Docker Engine", probe("/usr/bin/docker", "--host", "unix:///var/run/docker.sock", "info", "--format", "{{.ServerVersion}}")},
 		{"Caddy", probe("/usr/bin/systemctl", "is-active", "--quiet", "caddy.service")},
 		{"PostgreSQL", probe("/usr/bin/pg_isready", "-q", "-h", "/var/run/postgresql", "-t", "3")},

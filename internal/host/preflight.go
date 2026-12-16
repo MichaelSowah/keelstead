@@ -108,6 +108,7 @@ func preflight(current string) error {
 		paths = append(paths, production.config, production.data, production.sites)
 	}
 	if current == "" {
+		paths = append(paths, policyPath, unitPath)
 		for _, r := range sources {
 			paths = append(paths, r.keyPath(), r.sourcePath())
 		}
