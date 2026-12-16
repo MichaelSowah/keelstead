@@ -399,23 +399,19 @@ func (m SiteManager) installRestore(ctx context.Context, db *inventory.Store, sn
 		if e != nil {
 			return e
 		}
-		if e = d.Start(ctx, s); e != nil {
-			return e
+		if !s.Stopped {
+			if e = d.Start(ctx, s); e != nil {
+				return e
+			}
 		}
 		if s.Candidate.Port, e = d.Binding(ctx, s); e != nil {
 			return e
 		}
-		if e = checkReady(ctx, d, s); e != nil {
-			return e
-		}
-		if s.Type != "docker" {
-			runtime, e := d.Runtime(ctx, s)
-			if e != nil || runtime != s.Active.Runtime {
-				return errors.New("recovered runtime differs from tested release")
+		if !s.Stopped {
+			if e = checkReady(ctx, d, s); e != nil {
+				return e
 			}
-		}
-		if s.Stopped {
-			if e = stopInstance(ctx, d, s); e != nil {
+			if e = checkRecoveryRuntime(ctx, d, s); e != nil {
 				return e
 			}
 		}
@@ -469,6 +465,18 @@ func (m SiteManager) installRestore(ctx context.Context, db *inventory.Store, sn
 		return err
 	}
 	return dir.Sync()
+}
+
+// Defer runtime probes for stopped copies until an operator starts them.
+func checkRecoveryRuntime(ctx context.Context, d candidateEngine, s site.Site) error {
+	if !s.Recovery || s.Type == "docker" {
+		return nil
+	}
+	runtime, err := d.Runtime(ctx, s)
+	if err != nil || runtime != s.Active.Runtime {
+		return errors.New("recovered runtime differs from tested release")
+	}
+	return nil
 }
 
 // Prepare one verified backend marker per switch while Caddy still serves

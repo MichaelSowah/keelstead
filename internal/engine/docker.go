@@ -221,7 +221,32 @@ func (d *Docker) Binding(ctx context.Context, s site.Site) (uint16, error) {
 			return 0, err
 		}
 	}
+	// A stopped recovery site needs its saved port for a future explicit
+	// start. No process has run yet and there is no live binding to probe.
+	if s.Recovery && s.Stopped && s.Candidate.Port == 0 {
+		return createdBinding(s, res.Container)
+	}
 	return binding(s, res.Container)
+}
+
+func createdBinding(s site.Site, c container.InspectResponse) (uint16, error) {
+	if c.State == nil || c.State.Status != "created" || c.HostConfig == nil {
+		return 0, errors.New("expected an unstarted recovery container")
+	}
+	b := c.HostConfig.PortBindings[backend(s)]
+	if len(b) != 1 {
+		return 0, errors.New("missing recovery port")
+	}
+	port, err := strconv.ParseUint(b[0].HostPort, 10, 16)
+	if err != nil || port == 0 {
+		return 0, errors.New("invalid recovery port")
+	}
+	s.Candidate.Port = uint16(port)
+	state, err := runtimeState(s, c)
+	if err != nil || state.State != "stopped" {
+		return 0, errors.New("unexpected recovery container identity or port")
+	}
+	return s.Candidate.Port, nil
 }
 
 func binding(s site.Site, c container.InspectResponse) (uint16, error) {

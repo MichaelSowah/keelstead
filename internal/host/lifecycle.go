@@ -268,6 +268,9 @@ func (m SiteManager) applyPower(ctx context.Context, db *inventory.Store, s site
 		if err == nil {
 			err = checkReady(ctx, d, s)
 		}
+		if err == nil && s.Stopped {
+			err = checkRecoveryRuntime(ctx, d, s)
+		}
 		installed := false
 		if err == nil {
 			err = m.router.Install(ctx, before, after, recovering)

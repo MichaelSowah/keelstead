@@ -143,7 +143,7 @@ age -d -i recovery.identity export.age |
 ssh "$TARGET" 'keelstead doctor && keelstead site list'
 ```
 
-The replacement pulls the retained digests for active sites and recreates managed PostgreSQL roles with fresh passwords. It restores custom dumps using the migration role, disables retired logins, restores uploads under UID 65532 and verifies local HTTPS. Public names become `SITE_UUID.restore.test`. Existing `.test` names stay local. The host keeps its own key, recipient and network settings. Backup timers and deployment access on the source machine are not installed.
+The replacement pulls the retained digests for active sites and recreates managed PostgreSQL roles with fresh passwords. It restores custom dumps using the migration role, disables retired logins, restores uploads under UID 65532 and verifies local HTTPS. Stopped sites stay unstarted with a disabled route. Their runtime and readiness checks run on explicit `site start`. Public names become `SITE_UUID.restore.test`. Existing `.test` names stay local. The host keeps its own key, recipient and network settings. Backup timers and deployment access on the source machine are not installed.
 
 Treat the replacement as sensitive. It contains real data and settings. Recovery uses [staging integration controls](CLI.md#staging-integration-controls) at runtime. Keep the machine isolated and confirm each application respects those controls. Workers and schedulers remain suspended. Previous migration IDs remain reserved. A fingerprint made with the original host key cannot authenticate a newly submitted command under the replacement key. Never replay a migration solely because its fingerprint differs.
 

@@ -141,3 +141,21 @@ func TestStageBridge(t *testing.T) {
 		}
 	}
 }
+
+func TestCreatedRecoveryBinding(t *testing.T) {
+	s := site.Site{Recovery: true, Stopped: true, ID: "site", ServerID: "host", Spec: site.Spec{Port: 8080}, Candidate: site.Candidate{ID: "job", ContainerID: "container", Image: "image", ImageID: "local"}}
+	opts := createOptions(s, "bridge", "32768")
+	c := container.InspectResponse{ID: "container", Image: "local", State: &container.State{Status: "created"}, Config: opts.Config, HostConfig: opts.HostConfig}
+	if port, err := createdBinding(s, c); err != nil || port != 32768 {
+		t.Fatal(port, err)
+	}
+	c.State.Status = "exited"
+	if _, err := createdBinding(s, c); err == nil {
+		t.Fatal("accepted a previously started container")
+	}
+	c.State.Status = "created"
+	c.HostConfig.PortBindings[backend(s)][0].HostIP = netip.MustParseAddr("0.0.0.0")
+	if _, err := createdBinding(s, c); err == nil {
+		t.Fatal("accepted public binding")
+	}
+}

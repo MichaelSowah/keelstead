@@ -321,3 +321,41 @@ func TestRestoreCommittedProxyAfterSourceChanges(t *testing.T) {
 		})
 	}
 }
+
+type restoreStarts struct {
+	*stageDocker
+	starts int
+}
+
+func (d *restoreStarts) Start(ctx context.Context, s site.Site) error {
+	d.starts++
+	return d.stageDocker.Start(ctx, s)
+}
+func TestRestoreStoppedUntilExplicitStart(t *testing.T) {
+	m, d, _, key := stagingWithIdentity(t, "go", "go1.26.0")
+	must(t, m.Lifecycle(t.Context(), stageSource, "stop", 1))
+	r, _, data := openBackup(t, m, key, "")
+	observer := &restoreStarts{stageDocker: d}
+	m.connect = func() (candidateEngine, error) { return observer, nil }
+	target, apply := restoreFixture(t, m, r.ID, data)
+	p, err := apply("")
+	must(t, err)
+	_, err = apply(p.Confirmation)
+	must(t, err)
+	s, err := target.recorded(stageSource)
+	must(t, err)
+	must(t, target.Reconcile(t.Context()))
+	if !s.Stopped || observer.starts != 0 || !d.stopped {
+		t.Fatalf("stopped flag=%t, Docker starts during restore=%d", s.Stopped, observer.starts)
+	}
+
+	d.runtime = "go1.25.0"
+	if target.Lifecycle(t.Context(), stageSource, "start", 1) == nil || !d.stopped {
+		t.Fatal("failed to roll back runtime mismatch")
+	}
+	d.runtime = "go1.26.0"
+	must(t, target.Lifecycle(t.Context(), stageSource, "start", 1))
+	if d.stopped || observer.starts != 2 {
+		t.Fatal("expected an explicit start")
+	}
+}
