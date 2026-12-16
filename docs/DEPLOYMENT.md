@@ -132,21 +132,27 @@ For staging, `site authorize --test-upstream` checks the saved source and reserv
 
 For a different destination, authorize it separately and repeat deployment and activation with the current revision. DNS changes require fresh approval and deployment. A previous address that no longer matches the approval cannot be rolled back automatically. A failed health check leaves the active route intact. Rolling back or retiring the proxy leaves its upstream service running.
 
-## Proposed v0.2 promotion workflow
+## v0.2 promotion workflow
 
 The development CLI supports [private PHP, Go and Docker previews](CLI.md#preview-a-container-site) and [private static previews](CLI.md#preview-a-static-site). Allocate on a `.test` hostname and launch the approved baseline digest. Build the next image in CI and test it on the existing staging hostname. Staging uses separate settings and empty resources and blocks [outbound requests](SECURITY.md#staging-visibility). Keep test dependencies inside the application. For [proxy previews](CLI.md#preview-a-reverse-proxy), approve a separate test service instead of launching an image.
 
-**Planned promotion workflow.** The steps below are the design for promotion and recovery. The development CLI has no `site promote` command yet.
+[Promote a tested release](CLI.md#promote-a-tested-release) with `site promote STAGE PRODUCTION`. Review the candidate using `--check` and repeat with the returned `--confirm` token. The token detects changes to the reviewed deployment. It is neither a credential nor a substitute for application tests. The current CLI handles web traffic. Worker and scheduler handoff remains planned.
 
 Apply these steps to each application type. Skip database, migration, worker and scheduler steps when the site has none. For a proxy, require a separate approved test upstream before activating staging. Promote a tested routing policy with the production target explicitly validated for that environment.
 
 1. **Clone.** Capture the source deployment revision, artifact digest and configuration revision. Provision a restricted route and isolate all assigned resources. Use fixtures or sanitized data. Disable live callbacks, payments, email and scheduled work. Verify isolation before admitting testers.
 2. **Test.** Exercise the relevant checks, such as a Go API request, PHP migration, static asset and deep link, container probe or proxy response. Record the exact digest and result. A different candidate invalidates that result.
 3. **Check production.** Acquire the production operation lock and compare the live deployment and configuration revisions with the recorded baseline. Hold the lock through activation. If a hotfix or configuration change landed, stop before backups or migrations. Preserve staging, reconcile the changes and retest against a fresh baseline.
-4. **Protect data.** Confirm a usable recovery point. For a schema change, verify migration history, take a pre-migration backup, run any outstanding approved migration once and record its outcome. Do not repeat a completed one-off migration. Old web and worker processes must tolerate the expanded schema. Defer column removal and incompatible changes until the rollback window closes. Plan separate maintenance for incompatible changes.
+4. **Protect data.** Verify that you have a usable off-host recovery point and coordinate writers for a [consistent capture](BACKUP-RECOVERY.md#encrypted-backups). After confirmation Keelstead takes an additional encrypted local production backup and checks its ciphertext. It prints the backup ID. The writer lock excludes other Keelstead changes, but cannot pause application writes. Keelstead runs outstanding approved commands against production with the migration role and the staged image. It records each result separately and rechecks the journal. Defer destructive changes until the rollback window closes.
 5. **Check readiness.** Verify the candidate with production settings, using an HTTP probe, file manifest and path checks, or approved upstream check as appropriate. Keep candidate schedules disabled. A failed candidate leaves the previous route intact.
-6. **Switch ownership.** For sites with background work, stop the old scheduler and confirm it released ownership. Drain outgoing workers with a deadline. Switch the Caddy backend, document root or proxy route. Start any compatible workers and grant a single scheduler lease where required. If takeover fails, restore the prior route and process ownership when compatible. Record missed work for reconciliation.
+6. **Switch traffic.** Keelstead checks the old production and staging routes again, changes the production Caddy target, verifies HTTPS and commits the revision before draining the old web container. Worker draining and scheduler leases are still planned. Coordinate those processes separately and avoid running duplicate schedulers.
 7. **Verify.** Check the public route and active revision. Where applicable, verify workers, scheduler and a production record created after cloning. Commit the resulting deployment revision and retain the previous release and configuration for rollback.
+
+### Recover an interrupted promotion
+
+Inspect `site status` and `site migrations` for both environments. Run `keelstead site reconcile` to resolve an interrupted one-off, switch or drain. A live one-off must finish first. A recovered switch may leave a private promotion candidate. Run reconciliation again to retire that candidate. Ordinary activation of a promotion candidate is refused.
+
+If a compatible migration succeeded before a later step failed, it remains applied. Resolve uncertain results against the application's own ledger. Preview again and supply only the remaining commands. Reconcile a committed switch with pending cleanup before taking further action. A successful promotion makes the old staging baseline stale.
 
 ## Failure rules
 

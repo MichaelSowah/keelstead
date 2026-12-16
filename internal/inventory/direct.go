@@ -136,6 +136,10 @@ func (s *Store) loadArtifact(item site.Site, c *site.Candidate) error {
 // A snapshot or probe completes before any route is touched. Publish the
 // candidate and its verified artifact atomically under the host writer lock.
 func (s *Store) StageArtifact(item site.Site, c site.Candidate) (site.Candidate, error) {
+	return s.stageArtifact(item, c, nil)
+}
+
+func (s *Store) stageArtifact(item site.Site, c site.Candidate, promotion *Promotion) (site.Candidate, error) {
 	if !validArtifact(item, c) {
 		return c, errors.New("invalid release")
 	}
@@ -161,6 +165,9 @@ func (s *Store) StageArtifact(item site.Site, c site.Candidate) (site.Candidate,
 		return c, err
 	}
 	if err = change(tx, `UPDATE site_policies SET latest_job=? WHERE site_id=? AND active_revision=? AND COALESCE(latest_job,'')=?`, c.ID, item.ID, item.Revision, item.Candidate.ID); err != nil {
+		return c, err
+	}
+	if err = recordPromotion(tx, item, c.ID, promotion); err != nil {
 		return c, err
 	}
 	return c, tx.Commit()

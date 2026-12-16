@@ -54,6 +54,7 @@ const usage = `Keelstead — single-server host management
   keelstead site memory DOMAIN MIB
   keelstead site uploads DOMAIN --enable
   keelstead site clone SOURCE TARGET (--prepare --expected-revision=N | --check=BASELINE_ID | --allocate=BASELINE_ID | --launch=BASELINE_ID)
+  keelstead site promote STAGE PRODUCTION --baseline=ID --stage-revision=N [--upstream=URL] (--check | --confirm=TOKEN [--schema=unchanged|expand] [--commands-stdin])
   keelstead site migrations DOMAIN
   keelstead site migrations STAGE --compare=PRODUCTION
   keelstead site migrations DOMAIN --review=JOB --outcome=applied|not-applied|historical --history-reviewed
@@ -100,6 +101,9 @@ func run(args []string, out, errs io.Writer) int {
 	case "backup":
 		return backupCommand(args[1:], os.Stdin, out, errs, host.Sites())
 	case "site":
+		if len(args) > 1 && args[1] == "promote" {
+			return promoteCommand(args[2:], os.Stdin, out, errs, host.Sites())
+		}
 		if len(args) > 1 && args[1] == "backup" {
 			if (len(args) != 3 && (len(args) != 4 || args[3] != "--offsite")) || args[2] == "" {
 				fmt.Fprintln(errs, usage)

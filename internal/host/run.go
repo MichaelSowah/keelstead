@@ -31,67 +31,75 @@ func (m SiteManager) Run(ctx context.Context, domain string, o RunOptions, out i
 		return code, errors.New("supply a command, --migration-id and confirmed backup for migrations")
 	}
 	err := m.updateSite(ctx, domain, false, func(db *inventory.Store, s site.Site) error {
-		if s.Direct() {
-			return errContainerOnly
-		}
-		image, revision := s.Active.Image, s.Active.Config
-		if o.Image != "" {
-			image, revision = o.Image, s.Config
-		}
-		if image == "" {
-			return errors.New("no active deployment; supply an approved --image digest")
-		}
-		if err := s.Allows(image); err != nil {
-			return err
-		}
-		if o.Migration && (s.Database.State != "complete" || revision < s.Database.Config) {
-			return errors.New("migration requires a managed database in the selected configuration")
-		}
-		env, err := m.commandEnvironment(db, s, revision, o.Migration)
-		if err != nil {
-			return err
-		}
-		d, err := m.connect()
-		if err != nil {
-			return err
-		}
-		defer d.Close()
-		ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
-		defer cancel()
-		imageID, err := d.Pull(ctx, image)
-		if err != nil {
-			return err
-		}
-		// Pull has verified the pinned repository digest and platform. The
-		// one-off must match this pull, independent of the active Docker store.
-		if err = ctx.Err(); err != nil {
-			return err
-		}
-		var id string
-		if o.Migration {
-			key, e := os.ReadFile(m.host.key())
-			if e != nil {
-				return e
-			}
-			id, err = db.BeginMigration(s, o.MigrationID, image, revision, key, o.Args, o.HistoryReviewed)
-			if errors.Is(err, inventory.ErrApplied) {
-				code = 0
-				fmt.Fprintln(out, "Migration already applied in job", id)
-				return nil
-			}
-		} else {
-			id, err = db.BeginCommand(s, false)
-		}
-		if err != nil {
-			return err
-		}
-		s.Candidate = site.Candidate{ID: id, Image: image, ImageID: imageID}
-		code, err = d.Command(ctx, s, env, o.Args, out)
-		var cleanupErr error
-		code, cleanupErr = finishCommand(db, d, s, code)
-		return errors.Join(err, cleanupErr)
+		var e error
+		code, e = m.runLocked(ctx, db, s, o, out)
+		return e
 	})
 	return code, err
+}
+
+// runLocked shares one-off journaling with promotion without releasing the writer.
+func (m SiteManager) runLocked(ctx context.Context, db *inventory.Store, s site.Site, o RunOptions, out io.Writer) (int, error) {
+	code := -1
+	if s.Direct() {
+		return code, errContainerOnly
+	}
+	image, revision := s.Active.Image, s.Active.Config
+	if o.Image != "" {
+		image, revision = o.Image, s.Config
+	}
+	if image == "" {
+		return code, errors.New("no active deployment; supply an approved --image digest")
+	}
+	if err := s.Allows(image); err != nil {
+		return code, err
+	}
+	if o.Migration && (s.Database.State != "complete" || revision < s.Database.Config) {
+		return code, errors.New("migration requires a managed database in the selected configuration")
+	}
+	env, err := m.commandEnvironment(db, s, revision, o.Migration)
+	if err != nil {
+		return code, err
+	}
+	d, err := m.connect()
+	if err != nil {
+		return code, err
+	}
+	defer d.Close()
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
+	defer cancel()
+	imageID, err := d.Pull(ctx, image)
+	if err != nil {
+		return code, err
+	}
+	// Pull has verified the pinned repository digest and platform. The
+	// one-off must match this pull, independent of the active Docker store.
+	if err = ctx.Err(); err != nil {
+		return code, err
+	}
+	var id string
+	if o.Migration {
+		key, e := os.ReadFile(m.host.key())
+		if e != nil {
+			return code, e
+		}
+		id, err = db.BeginMigration(s, o.MigrationID, image, revision, key, o.Args, o.HistoryReviewed)
+		if errors.Is(err, inventory.ErrApplied) {
+			code = 0
+			fmt.Fprintln(out, "Migration already applied in job", id)
+			return code, nil
+		}
+	} else {
+		id, err = db.BeginCommand(s, false)
+	}
+	if err != nil {
+		return code, err
+	}
+	s.Candidate = site.Candidate{ID: id, Image: image, ImageID: imageID}
+	code, err = d.Command(ctx, s, env, o.Args, out)
+	var cleanupErr error
+	code, cleanupErr = finishCommand(db, d, s, code)
+	return code, errors.Join(err, cleanupErr)
 }
 
 func finishCommand(db *inventory.Store, d candidateEngine, s site.Site, code int) (int, error) {

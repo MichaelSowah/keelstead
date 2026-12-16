@@ -113,7 +113,7 @@ func (s *Store) AllocateStaging(prod site.Site, target, id string) (site.Site, e
 // StagingSource checks the live binding before a repository grant,
 // baseline launch or test upstream operation.
 func (s *Store) StagingSource(stage site.Site) (site.Site, error) {
-	if stage.EnvironmentName != "staging" || stage.BaselineID == "" || stage.Type == "static" || !strings.HasSuffix(stage.Domain, ".test") {
+	if stage.EnvironmentName != "staging" || stage.BaselineID == "" || !strings.HasSuffix(stage.Domain, ".test") {
 		return site.Site{}, errors.New("expected a bound staging environment")
 	}
 	var domain string

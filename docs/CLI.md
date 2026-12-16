@@ -6,7 +6,7 @@
 
 ## Prepare a staging copy
 
-**Development only, v0.2.0-dev.** Use a disposable host. The first successful preparation advances the whole inventory to schema 17. The first allocation writes schema 18. Preserve a [compatible recovery set](BACKUP-RECOVERY.md#choose-the-operation) first. The v0.1.6 CLI cannot open either schema.
+**Development only, v0.2.0-dev.** Use a disposable host. The first successful preparation advances the whole inventory to schema 17. The first allocation writes schema 18. Recording the first promotion candidate advances the host to schema 19. Preserve a [compatible recovery set](BACKUP-RECOVERY.md#choose-the-operation) first. The v0.1.6 CLI cannot open schemas 17–19.
 
 Start with an active production site and an unused `.test` target domain. Read the active revision with `site status`. This example assumes revision 3.
 
@@ -23,7 +23,7 @@ keelstead site clone orders.example.com stage.example.test --check="$BASELINE_ID
 
 Preparation records the production environment ID, requested hostname, committed revision, deployment ID, release identity, SHA-256 digest and applied configuration revision. It does not reserve the domain, copy files or settings, register a site, change routing or contact Docker. Repeating the same preparation returns the original ID. A ready private candidate has no effect on the saved source.
 
-Checking compares the saved record to the current production deployment under the writer lock. It does not update the record. A stopped site, an interrupted switch, pending configuration, a target registered to a different site or baseline or a stale source stops the operation. Even a rollback to the same digest advances the revision. Review any change and prepare a fresh baseline. A successful check describes that instant only. Promotion will have to repeat it while holding the production lock.
+Checking compares the saved record to the current production deployment under the writer lock. It does not update the record. A stopped site, an interrupted switch, pending configuration, a target registered to a different site or baseline or a stale source stops the operation. Even a rollback to the same digest advances the revision. Review any change and prepare a fresh baseline. A successful check describes that instant only. Promotion repeats it while holding the inventory writer lock.
 
 ### Allocate staging
 
@@ -68,7 +68,7 @@ keelstead site activate "$TARGET" --candidate="$NEXT" --local --expected-revisio
 keelstead site clone "$SOURCE" "$TARGET" --check="$BASELINE_ID"
 ```
 
-A [rollback](DEPLOYMENT.md) on the staging domain changes its code and keeps its current database and uploads. Review migration compatibility first. Promotion to production is pending.
+A [rollback](DEPLOYMENT.md) on the staging domain changes its code and keeps its current database and uploads. Review migration compatibility first. Use the [promotion check](#promote-a-tested-release) before switching production.
 
 ### Staging integration controls
 
@@ -132,6 +132,41 @@ The preview listens on loopback only. Use [static deployment](#static-and-proxy-
 ### Refresh a preview
 
 A production change invalidates the baseline and leaves the preview available for inspection. To refresh, preserve any staging work you need, [retire the stage](#delete-a-site) and prepare a new baseline. Retiring a stage preserves its history and retained files. Reusing its domain assigns a new UUID. Retire staging before deleting its production site.
+
+## Promote a tested release
+
+Use an active private staging deployment. Record the staging revision you tested and the original clone baseline UUID. The **stage comes first**. This example uses staging revision 2. The baseline already identifies the production revision.
+
+```bash
+keelstead site status stage.example.test
+keelstead site migrations stage.example.test --compare=orders.example.com
+keelstead site promote stage.example.test orders.example.com \
+  --baseline="$BASELINE_ID" --stage-revision=2 --check
+```
+
+Review the image digest or file digest, production identity and settings revision, and all pending or retained migrations. The check probes both sites without creating a candidate or a backup. It returns a `Confirmation` token for those exact inputs. Copy it to `TOKEN` after completing application tests. A new deployment, candidate, migration decision or settings change requires another check. For a stale production baseline, [refresh the preview](#refresh-a-preview) and retest the reconciled release.
+
+For PHP, Go or Docker with no outstanding migration, explicitly confirm that this switch needs no schema change.
+
+```bash
+keelstead site promote stage.example.test orders.example.com \
+  --baseline="$BASELINE_ID" --stage-revision=2 --confirm="$TOKEN" --schema=unchanged
+```
+
+For pending additive changes, first [reconcile history](#reconcile-migration-history) and verify that the old and new versions can both run against the expanded schema. Supply one JSON array of executable and argument strings per pending job, in the displayed order. Omit completed jobs. This example supplies one tested command.
+
+```bash
+printf '%s\n' '[["php","artisan","migrate","--force"]]' |
+  keelstead site promote stage.example.test orders.example.com \
+    --baseline="$BASELINE_ID" --stage-revision=2 --confirm="$TOKEN" \
+    --schema=expand --commands-stdin
+```
+
+Keelstead verifies every argument array against the corresponding staged command fingerprint before it creates the backup. The input limit is 1 MiB. Never put a credential into a command argument. `expand` is your compatibility declaration. Keelstead cannot prove the effects of arbitrary migration code. Defer destructive changes to a separate maintenance window.
+
+For a **static site**, use the same check and confirmation commands without schema or command flags. Production receives an independent copy of the verified static bundle. For a **reverse proxy**, also supply `--upstream=URL` to both commands. Explicitly authorize the production URL first. The approval binds its pinned address. Staging keeps its dedicated test endpoint.
+
+A successful switch creates a new production revision. [Rollback](#routing-and-rollback) restores the preceding distinct release and keeps live rows, uploads and applied schema changes. Promotion currently covers web traffic only. Keep workers, external writers and application schedulers under separate operator control. Read the [failure and recovery procedure](DEPLOYMENT.md#v02-promotion-workflow) before using it.
 
 ## Host setup
 
@@ -368,4 +403,4 @@ Append `--offsite` to capture or schedule commands for [verified HTTPS transfer]
 
 ## Later commands
 
-The [v0.2 milestone](milestones/v0.2.md) still needs `keelstead site promote` and `keelstead site restore`. See [promotion](DEPLOYMENT.md) and [recovery](BACKUP-RECOVERY.md) for their proposed workflows.
+The [v0.2 milestone](milestones/v0.2.md) still needs worker handoff, scheduler ownership and [fresh-host restore](BACKUP-RECOVERY.md#fresh-server-drill).

@@ -104,21 +104,29 @@ func (m SiteManager) LaunchStaging(ctx context.Context, source, target, id strin
 }
 
 func (m SiteManager) copyStatic(ctx context.Context, db *inventory.Store, prod site.Site, stage *site.Site) error {
-	if err := m.checkArtifact(ctx, db, prod, prod.Active); err != nil {
+	if err := m.copySnapshot(ctx, db, prod, *stage); err != nil {
+		return err
+	}
+	var err error
+	stage.Candidate, err = db.StageArtifact(*stage, site.Candidate{Digest: prod.Active.Digest, IndexHash: prod.Active.IndexHash})
+	return err
+}
+
+func (m SiteManager) copySnapshot(ctx context.Context, db *inventory.Store, source, target site.Site) error {
+	if err := m.checkArtifact(ctx, db, source, source.Active); err != nil {
 		return err
 	}
 	root := m.host.publicRoot()
-	dir, err := static.Directory(root, prod.ID, prod.Active.Digest)
+	dir, err := static.Directory(root, source.ID, source.Active.Digest)
 	if err != nil {
 		return err
 	}
-	manifest, err := static.Publish(ctx, root, stage.ID, filepath.Join(dir, "public"), false)
+	manifest, err := static.Publish(ctx, root, target.ID, filepath.Join(dir, "public"), false)
 	if err != nil {
 		return err
 	}
-	if manifest.Digest() != prod.Active.Digest || manifest.Index() != prod.Active.IndexHash {
+	if manifest.Digest() != source.Active.Digest || manifest.Index() != source.Active.IndexHash {
 		return errors.New("static clone differs from its source")
 	}
-	stage.Candidate, err = db.StageArtifact(*stage, site.Candidate{Digest: manifest.Digest(), IndexHash: manifest.Index()})
-	return err
+	return nil
 }

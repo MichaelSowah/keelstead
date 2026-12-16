@@ -114,6 +114,13 @@ func (s *Store) BeginRoute(item site.Site, mode, operation string) (Change, erro
 	if err != nil {
 		return p, err
 	}
+	promoting, err := s.IsPromotion(item.Candidate.ID)
+	if err != nil {
+		return p, err
+	}
+	if promoting != (operation == "site.promote") {
+		return p, errors.New("interrupted promotion candidate; run site reconcile and review a fresh promotion")
+	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return p, err

@@ -261,7 +261,7 @@ func (m SiteManager) Discard(domain, id string) error {
 }
 
 // With the writer lock held and no route change pending, any incomplete
-// launch is abandoned. Ready candidates are deliberate operator checkpoints.
+// launch is abandoned. Only ordinary ready candidates are operator checkpoints.
 func (m SiteManager) reconcileCandidates(db *inventory.Store, h inventory.Server) error {
 	items, err := db.Sites()
 	if err != nil {
@@ -270,11 +270,26 @@ func (m SiteManager) reconcileCandidates(db *inventory.Store, h inventory.Server
 	var docker candidateEngine
 	for _, s := range items {
 		c := &s.Candidate
-		if !c.Open() || c.Step == "ready" {
+		if !c.Open() {
 			continue
+		}
+		if c.Step == "ready" {
+			isPromotion, err := db.IsPromotion(c.ID)
+			if err != nil {
+				return err
+			}
+			if !isPromotion {
+				continue
+			}
 		}
 		if s.ServerID != h.ID || c.ID == s.Active.ID || (c.ContainerID != "" && c.ContainerID == s.Active.ContainerID) {
 			return errors.New("invalid cleanup target")
+		}
+		if s.Direct() {
+			if err := db.DiscardArtifact(s); err != nil {
+				return err
+			}
+			continue
 		}
 		if docker == nil {
 			docker, err = m.connect()

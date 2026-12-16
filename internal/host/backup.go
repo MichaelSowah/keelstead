@@ -59,59 +59,65 @@ func (m SiteManager) backup(ctx context.Context, domain, version, server, scope 
 				}
 			}
 		}
-		if err := requireSettled(db); err != nil {
-			return err
-		}
-		if p, err := db.PendingRetirement(); err != nil {
-			return err
-		} else if p.ID != "" {
-			return errors.New("finish site retirement first")
-		}
-		v, err := db.BackupSchema()
-		if err != nil {
-			return err
-		}
-		manifest := backup.Manifest{ID: uuid.NewString(), ServerID: h.ID, Scope: "host", Started: time.Now().UTC(), Schema: v, Version: version, OS: h.OS, Architecture: h.Architecture, Recipient: h.Recipient, KeyVersion: vault.Version}
-		var items, retired []site.Site
-		if domain != "" {
-			item, err := db.Site(domain)
-			if err != nil {
-				return err
-			}
-			manifest.Scope = item.ID
-			items = []site.Site{item}
-		} else {
-			items, err = db.Sites()
-			if err != nil {
-				return err
-			}
-			retired, err = db.Retired()
-			if err != nil {
-				return err
-			}
-		}
-		r, err = m.host.capture(ctx, &manifest, func(tmp string, w *backup.Writer) error {
-			if domain == "" {
-				if err := m.host.hostFiles(ctx, tmp, w, db, items); err != nil {
-					return err
-				}
-			}
-			all := append(items, retired...)
-			for i, s := range all {
-				if s.ServerID != h.ID || s.Candidate.Open() {
-					return fmt.Errorf("%s: wrong server or pending candidate", s.Domain)
-				}
-				env := backup.Environment{Site: s, Retired: i >= len(items)}
-				if err := m.host.siteFiles(ctx, tmp, w, db, &env); err != nil {
-					return fmt.Errorf("%s: %w", s.Domain, err)
-				}
-				manifest.Environments = append(manifest.Environments, env)
-			}
-			return nil
-		})
-		return err
+		var e error
+		r, e = m.backupLocked(ctx, db, h, domain, version)
+		return e
 	})
 	return r, err
+}
+
+// backupLocked can capture a pre-migration recovery point without a lock gap.
+func (m SiteManager) backupLocked(ctx context.Context, db *inventory.Store, h inventory.Server, domain, version string) (Receipt, error) {
+	if err := requireSettled(db); err != nil {
+		return Receipt{}, err
+	}
+	if p, err := db.PendingRetirement(); err != nil {
+		return Receipt{}, err
+	} else if p.ID != "" {
+		return Receipt{}, errors.New("finish site retirement first")
+	}
+	v, err := db.BackupSchema()
+	if err != nil {
+		return Receipt{}, err
+	}
+	manifest := backup.Manifest{ID: uuid.NewString(), ServerID: h.ID, Scope: "host", Started: time.Now().UTC(), Schema: v, Version: version, OS: h.OS, Architecture: h.Architecture, Recipient: h.Recipient, KeyVersion: vault.Version}
+	var items, retired []site.Site
+	if domain != "" {
+		item, err := db.Site(domain)
+		if err != nil {
+			return Receipt{}, err
+		}
+		manifest.Scope = item.ID
+		items = []site.Site{item}
+	} else {
+		items, err = db.Sites()
+		if err != nil {
+			return Receipt{}, err
+		}
+		retired, err = db.Retired()
+		if err != nil {
+			return Receipt{}, err
+		}
+	}
+	return m.host.capture(ctx, &manifest, func(tmp string, w *backup.Writer) error {
+		if domain == "" {
+			if err := m.host.hostFiles(ctx, tmp, w, db, items); err != nil {
+				return err
+			}
+		}
+		all := append(items, retired...)
+		for i, s := range all {
+			if s.ServerID != h.ID || s.Candidate.Open() {
+				return fmt.Errorf("%s: wrong server or pending candidate", s.Domain)
+			}
+			env := backup.Environment{Site: s, Retired: i >= len(items)}
+			if err := m.host.siteFiles(ctx, tmp, w, db, &env); err != nil {
+				return fmt.Errorf("%s: %w", s.Domain, err)
+			}
+			manifest.Environments = append(manifest.Environments, env)
+		}
+		return nil
+	})
 }
 
 func (l layout) hostFiles(ctx context.Context, tmp string, w *backup.Writer, db *inventory.Store, active []site.Site) error {

@@ -86,7 +86,7 @@ func (s *Store) BeginCandidate(item site.Site, image string, expected int64) (si
 	if err := s.Upgrade(); err != nil {
 		return site.Candidate{}, err
 	}
-	return s.beginCandidate(item, image, expected, "", "")
+	return s.beginCandidate(item, image, expected, "", "", nil)
 }
 
 func (s *Store) BeginCI(item site.Site, image, actor, mode string) (site.Candidate, error) {
@@ -96,10 +96,10 @@ func (s *Store) BeginCI(item site.Site, image, actor, mode string) (site.Candida
 	if err := s.Upgrade(); err != nil {
 		return site.Candidate{}, err
 	}
-	return s.beginCandidate(item, image, item.Revision, actor, mode)
+	return s.beginCandidate(item, image, item.Revision, actor, mode, nil)
 }
 
-func (s *Store) beginCandidate(item site.Site, image string, expected int64, actor, mode string) (site.Candidate, error) {
+func (s *Store) beginCandidate(item site.Site, image string, expected int64, actor, mode string, promotion *Promotion) (site.Candidate, error) {
 	var c site.Candidate
 	if err := item.Allows(image); err != nil {
 		return c, err
@@ -132,6 +132,9 @@ func (s *Store) beginCandidate(item site.Site, image string, expected int64, act
 	if err = change(tx, `UPDATE site_policies SET latest_job=?
         WHERE site_id=? AND repository=? AND active_revision=? AND COALESCE(latest_job,'')=?`,
 		id, item.ID, item.Repository, expected, item.Candidate.ID); err != nil {
+		return c, err
+	}
+	if err = recordPromotion(tx, item, id, promotion); err != nil {
 		return c, err
 	}
 	return site.Candidate{ID: id, Image: image, Step: "pulling", Config: item.Config}, tx.Commit()
