@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/routing"
 	"github.com/keelstead/keelstead/internal/site"
 )
@@ -129,10 +130,21 @@ func TestActivationRecoveryAndRollback(t *testing.T) {
 	if m.Rollback(ctx, domain, 1) == nil {
 		t.Fatal("stale rollback accepted")
 	}
+	d.imageID = "different-store"
 	must(t, m.Rollback(ctx, domain, 2))
 	check(3, a)
 	s, err := m.Status(domain)
 	must(t, err)
+	must(t, m.withInventory(false, func(db *inventory.Store, h inventory.Server) error {
+		old, _, e := db.Deployment(s, 1)
+		if e != nil {
+			return e
+		}
+		if old.ImageID != c.ImageID || s.Active.ImageID != "different-store" {
+			t.Fatal("local image identity leaked between deployments")
+		}
+		return nil
+	}))
 	if s.Active.ID == c.ID || s.Active.ReleaseID != c.ReleaseID || s.Candidate.Open() {
 		t.Fatal("rollback did not reuse release in new instance")
 	}

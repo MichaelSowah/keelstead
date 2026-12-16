@@ -62,9 +62,8 @@ func (m SiteManager) Run(ctx context.Context, domain string, o RunOptions, out i
 		if err != nil {
 			return err
 		}
-		if o.Image == "" && imageID != s.Active.ImageID {
-			return errors.New("active image identity changed")
-		}
+		// Pull has verified the pinned repository digest and platform. The
+		// one-off must match this pull, independent of the active Docker store.
 		if err = ctx.Err(); err != nil {
 			return err
 		}

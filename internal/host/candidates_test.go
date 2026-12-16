@@ -17,6 +17,7 @@ import (
 )
 
 type testDocker struct {
+	imageID                 string
 	commandCode             int
 	commandErr              error
 	pulls, creates, removes int
@@ -55,6 +56,9 @@ func (d *testDocker) Command(context.Context, site.Site, site.Environment, []str
 func (d *testDocker) Close() error { return nil }
 func (d *testDocker) Pull(context.Context, string) (string, error) {
 	d.pulls++
+	if d.imageID != "" {
+		return d.imageID, nil
+	}
 	return "verified-id", nil
 }
 func (d *testDocker) Create(context.Context, site.Site, site.Environment) (string, error) {

@@ -83,6 +83,9 @@ func change(tx *sql.Tx, query string, args ...any) error {
 // BeginCandidate commits intent before contacting Docker. The latest job and
 // active revision are both checked, even while holding the machine writer lock.
 func (s *Store) BeginCandidate(item site.Site, image string, expected int64) (site.Candidate, error) {
+	if err := s.Upgrade(); err != nil {
+		return site.Candidate{}, err
+	}
 	return s.beginCandidate(item, image, expected, "", "")
 }
 
@@ -152,7 +155,10 @@ func (s *Store) AdvanceCandidate(c *site.Candidate, next, platform, imageID stri
             ON CONFLICT(image,platform) DO NOTHING`, uuid.NewString(), c.Image, platform, imageID); err != nil {
 			return err
 		}
-		if err = tx.QueryRow("SELECT id FROM releases WHERE image=? AND platform=? AND image_id=?", c.Image, platform, imageID).Scan(&release); err != nil {
+		if err = tx.QueryRow("SELECT id FROM releases WHERE image=? AND platform=?", c.Image, platform).Scan(&release); err != nil {
+			return err
+		}
+		if err = change(tx, "INSERT INTO local_images(job_id,image_id) VALUES(?,?)", c.ID, imageID); err != nil {
 			return err
 		}
 	case "starting":

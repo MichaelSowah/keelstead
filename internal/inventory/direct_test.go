@@ -101,7 +101,7 @@ func TestEnvironmentUpgradeAndIsolation(t *testing.T) {
 	_, e = db.ChangeSettings(prod, key, map[string]site.Setting{"APP_KEY": {Secret: true, Value: "example-one"}})
 	must(e)
 	// Reconstruct the previous inventory and interrupt after the schema DDL.
-	_, e = db.db.Exec("DROP TABLE migrations;DROP TABLE environments;PRAGMA user_version=11")
+	_, e = db.db.Exec("DROP TABLE local_images;DROP TABLE migrations;DROP TABLE environments;PRAGMA user_version=11")
 	must(e)
 	tx, e := db.db.Begin()
 	must(e)

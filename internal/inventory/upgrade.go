@@ -43,10 +43,13 @@ const migrationSchema = `CREATE TABLE migrations(
  UNIQUE(environment_id,database_id,name)
 ) STRICT;
 PRAGMA user_version=15;`
-const latest = 15
+const localImageSchema = `CREATE TABLE local_images(job_id TEXT PRIMARY KEY REFERENCES candidates(job_id),image_id TEXT NOT NULL);
+INSERT INTO local_images SELECT c.job_id,r.image_id FROM candidates c JOIN releases r ON r.id=c.release_id;
+PRAGMA user_version=16;`
+const latest = 16
 
 func upgrade(tx *sql.Tx, v int) error {
-	steps := [...]string{"", "", candidateSchema, routeSchema, powerSchema, presetSchema, settingsSchema, databaseSchema, archiveSchema, directSchema, ciSchema, environmentSchema, uploadSchema, memorySchema, migrationSchema}
+	steps := [...]string{"", "", candidateSchema, routeSchema, powerSchema, presetSchema, settingsSchema, databaseSchema, archiveSchema, directSchema, ciSchema, environmentSchema, uploadSchema, memorySchema, migrationSchema, localImageSchema}
 	for ; v < latest; v++ {
 		if _, err := tx.Exec(steps[v]); err != nil {
 			return err
@@ -62,6 +65,11 @@ func (s *Store) candidateDetails(c *site.Candidate) error {
 	v, err := s.schemaVersion()
 	if err != nil || v < 6 {
 		return err
+	}
+	if v >= 16 && c.ReleaseID != "" && c.Image != "" {
+		if err = s.db.QueryRow("SELECT image_id FROM local_images WHERE job_id=?", c.ID).Scan(&c.ImageID); err != nil {
+			return err
+		}
 	}
 	if v >= 7 {
 		return s.db.QueryRow("SELECT runtime,config FROM candidates WHERE job_id=?", c.ID).Scan(&c.Runtime, &c.Config)
