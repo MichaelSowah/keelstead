@@ -34,7 +34,32 @@ keelstead site status stage.example.test
 
 Allocation rechecks the source and target under the writer lock. One staging environment per application gets a new UUID and the saved baseline. Check `Application`, `Environment` and `Baseline` in status. Repeating the command while production still matches preserves the environment, settings, existing candidate and active route. If resource setup fails, fix the reported problem and retry with the same ID. Allocation never activates a route.
 
-For PHP, Go and Docker, a managed production database triggers creation of an empty staging database with separate application and migration roles. Enabled uploads get a fresh directory mounted at `/uploads`. Keelstead copies no production rows, uploaded files, environment settings, secrets or deployment grants. Memory starts at 256 MiB. Static staging creates a private snapshot candidate. Reverse proxy allocation copies the health path and leaves the upstream unassigned.
+With `--allocate` on PHP, Go and Docker, a managed production database triggers creation of an empty staging database with separate application and migration roles. Enabled uploads get a fresh directory mounted at `/uploads`. Keelstead copies no production rows, uploaded files, environment settings, secrets or deployment grants. Memory starts at 256 MiB. Static staging creates a private snapshot candidate. Reverse proxy allocation copies the health path and leaves the upstream unassigned.
+
+### Seed staging with masked PostgreSQL data
+
+The default allocation starts empty. For a migration rehearsal on representative rows, prepare the baseline first, then run `site seed` **in place of** `site clone --allocate`. It needs a new staging hostname, a managed production database and a reviewed private JSON file owned by root with mode 0600. The source keeps serving during the database snapshot. Choose a quiet maintenance window because this command holds the inventory writer.
+
+For a `public.customers` table with exactly three columns, the following example keeps the synthetic identifier, replaces addresses with unique values ending in `@example.invalid` and clears nullable notes.
+
+```json
+[
+  {"table":"customers","column":"id","action":"keep"},
+  {"table":"customers","column":"email","action":"email"},
+  {"table":"customers","column":"notes","action":"null"}
+]
+```
+
+```bash
+seed=(keelstead site seed orders.example.com stage.example.test --baseline="$BASELINE_ID" --mask=/root/mask.json)
+"${seed[@]}" --check
+# Review the baseline and file. Copy the printed confirmation into TOKEN.
+"${seed[@]}" --confirm="$TOKEN"
+```
+
+Classify every stored column, including IDs, tokens and free text. `random` writes a UUID string. `null` requires a nullable column. `keep` deliberately retains the original value. Choose actions compatible with constraints and references. The command checks coverage on production and again on the unpublished copy. It accepts simple lowercase identifiers on ordinary public tables. Generated columns, inheritance, partitions, user triggers, row policies, materialized views, foreign tables and large objects are unsupported.
+
+Keelstead copies migration history, generates new database credentials, applies masks in a transaction and publishes staging only after success. Settings, deployment grants and uploads start empty. Review data and integrations before authorizing an image. A mask is specific to the application. Review stored functions, defaults and other metadata separately. Treat the copy and temporary storage as sensitive. A failed or interrupted import can leave an unpublished database containing production rows. Inspect the reported database and restrict access until cleanup is complete.
 
 ### Preview a container site
 
