@@ -168,7 +168,39 @@ func (d *Docker) Create(ctx context.Context, s site.Site, env site.Environment) 
 	return res.ID, nil
 }
 
+// Docker clears live endpoint IDs when a container stops. Its configured
+// network mode still holds the bridge ID across stop and start.
+func (d *Docker) verifyStageNetwork(ctx context.Context, s site.Site, c container.InspectResponse) error {
+	if c.ID != s.Candidate.ContainerID || c.Config == nil || !owned(s, c.Config.Labels) || c.HostConfig == nil || len(c.HostConfig.DNS) != 1 || c.HostConfig.DNS[0] != loopback || c.NetworkSettings == nil || len(c.NetworkSettings.Networks) != 1 {
+		return errors.New("unexpected staging network or resolver")
+	}
+	id := string(c.HostConfig.NetworkMode)
+	want, err := bridgeName(s)
+	if err != nil || id == "" {
+		return errors.New("missing staging bridge")
+	}
+	n, err := d.api.NetworkInspect(ctx, id, client.NetworkInspectOptions{})
+	if err != nil || n.Network.ID != id || n.Network.Driver != "bridge" || !owned(s, n.Network.Labels) || n.Network.Options["com.docker.network.bridge.name"] != want {
+		return errors.New("unexpected staging bridge")
+	}
+	for _, ep := range c.NetworkSettings.Networks {
+		if ep == nil || ep.NetworkID != id && (ep.NetworkID != "" || c.State == nil || c.State.Running) {
+			return errors.New("unexpected staging endpoint")
+		}
+	}
+	return nil
+}
+
 func (d *Docker) Start(ctx context.Context, s site.Site) error {
+	if s.EnvironmentName == "staging" {
+		r, err := d.api.ContainerInspect(ctx, s.Candidate.ContainerID, client.ContainerInspectOptions{})
+		if err != nil {
+			return errors.New("cannot inspect stage before start")
+		}
+		if err = d.verifyStageNetwork(ctx, s, r.Container); err != nil {
+			return err
+		}
+	}
 	_, err := d.api.ContainerStart(ctx, s.Candidate.ContainerID, client.ContainerStartOptions{})
 	if err != nil {
 		return errors.New("cannot start candidate")
@@ -182,19 +214,8 @@ func (d *Docker) Binding(ctx context.Context, s site.Site) (uint16, error) {
 		return 0, errors.New("cannot inspect candidate")
 	}
 	if s.EnvironmentName == "staging" {
-		c := res.Container
-		if c.NetworkSettings == nil || len(c.NetworkSettings.Networks) != 1 || c.HostConfig == nil || len(c.HostConfig.DNS) != 1 || c.HostConfig.DNS[0] != loopback {
-			return 0, errors.New("unexpected staging network or resolver")
-		}
-		for _, ep := range c.NetworkSettings.Networks {
-			if ep == nil || ep.NetworkID == "" {
-				return 0, errors.New("missing staging bridge")
-			}
-			n, err := d.api.NetworkInspect(ctx, ep.NetworkID, client.NetworkInspectOptions{})
-			want, nameErr := bridgeName(s)
-			if err != nil || nameErr != nil || n.Network.Driver != "bridge" || !owned(s, n.Network.Labels) || n.Network.Options["com.docker.network.bridge.name"] != want {
-				return 0, errors.New("unexpected staging bridge")
-			}
+		if err = d.verifyStageNetwork(ctx, s, res.Container); err != nil {
+			return 0, err
 		}
 	}
 	return binding(s, res.Container)

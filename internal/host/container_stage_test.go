@@ -203,3 +203,18 @@ func TestGoStageBuildAndCI(t *testing.T) {
 		t.Fatal("wrong Go deployment")
 	}
 }
+
+func TestStagePolicyRecheckedAfterPull(t *testing.T) {
+	m, d, b := stagingFixture(t, "docker", "")
+	must(t, m.Authorize(stageTarget, stageRepo))
+	m.services = func() []Check {
+		if d.pulls > 1 {
+			return []Check{{"bridge", errors.New("missing")}}
+		}
+		return nil
+	}
+	d.stopped = true
+	if _, err := m.LaunchStaging(t.Context(), stageSource, stageTarget, b.ID); err == nil || !d.stopped || d.removes != 1 {
+		t.Fatal("failed to stop before execution")
+	}
+}

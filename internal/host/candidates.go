@@ -101,6 +101,15 @@ func (m SiteManager) Launch(ctx context.Context, domain, image string, expected 
 	return result, err
 }
 
+func (m SiteManager) requireServices() error {
+	for _, check := range m.services() {
+		if check.Err != nil {
+			return fmt.Errorf("%s: %w", check.Name, check.Err)
+		}
+	}
+	return nil
+}
+
 func (m SiteManager) launchPrivate(ctx context.Context, db *inventory.Store, s site.Site, image string, expected int64) (site.Candidate, error) {
 	if s.Direct() {
 		return site.Candidate{}, errContainerOnly
@@ -115,10 +124,8 @@ func (m SiteManager) launchPrivate(ctx context.Context, db *inventory.Store, s s
 	if c.Open() && (c.Step != "ready" || c.Image != image) {
 		return site.Candidate{}, errors.New("a private candidate already exists; inspect site status and discard it before replacing")
 	}
-	for _, check := range m.services() {
-		if check.Err != nil {
-			return site.Candidate{}, fmt.Errorf("%s: %w", check.Name, check.Err)
-		}
+	if err := m.requireServices(); err != nil {
+		return site.Candidate{}, err
 	}
 	if err := ctx.Err(); err != nil {
 		return site.Candidate{}, err
@@ -181,6 +188,12 @@ func (m SiteManager) launch(ctx context.Context, db *inventory.Store, docker can
 	}
 	if err = db.AdvanceCandidate(c, "starting", "", ""); err != nil {
 		return failed("container recording failed", err)
+	}
+	// A long image pull may outlive the initial policy check.
+	if s.EnvironmentName == "staging" {
+		if err = m.requireServices(); err != nil {
+			return failed("staging prerequisites changed", err)
+		}
 	}
 	if err = docker.Start(ctx, s); err != nil {
 		return failed("start failed", err)

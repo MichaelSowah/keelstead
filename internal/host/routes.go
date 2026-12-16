@@ -66,10 +66,8 @@ func (m SiteManager) switchSite(ctx context.Context, domain, id, mode string, ex
 		if s.Direct() {
 			return m.switchDirect(ctx, db, s, mode, op)
 		}
-		for _, check := range m.services() {
-			if check.Err != nil {
-				return fmt.Errorf("%s: %w", check.Name, check.Err)
-			}
+		if err := m.requireServices(); err != nil {
+			return err
 		}
 		docker, err := m.connect()
 		if err != nil {

@@ -204,10 +204,8 @@ func (m SiteManager) applyPower(ctx context.Context, db *inventory.Store, s site
 	}
 	stop := p.Operation == "site.stop"
 	if !stop && s.EnvironmentName == "staging" {
-		for _, check := range m.services() {
-			if check.Err != nil {
-				return fmt.Errorf("%s: %w", check.Name, check.Err)
-			}
+		if err := m.requireServices(); err != nil {
+			return err
 		}
 	}
 	if live.State != "running" && live.State != "stopped" && !(stop && live.State == "restarting") {
