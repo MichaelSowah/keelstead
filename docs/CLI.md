@@ -4,6 +4,27 @@
 
 **v0.1.6** adds [persistent uploads and memory limits](#persistent-uploads-and-memory), [migration history](#one-off-application-commands) and safer recovery. Site writers wait up to five seconds for the host lock, then check the current revision. After a timeout inspect status before retrying. See [CI deployment](CI-CD.md) and [operator checks](OPERATOR-CHECKLIST.md).
 
+## Prepare a staging copy
+
+**Development only, v0.2.0-dev.** Use a disposable host. The first successful preparation advances the whole inventory to schema 17. Preserve a [compatible recovery set](BACKUP-RECOVERY.md#choose-the-operation) first. The v0.1.6 CLI cannot open schema 17.
+
+Start with an active production site and an unused target domain. Read the active revision with `site status`. This example assumes revision 3.
+
+```bash
+keelstead site status orders.example.com
+keelstead site clone orders.example.com stage.example.com --prepare --expected-revision=3
+```
+
+Save the UUID printed on the `Baseline` line. Supply it as `BASELINE_ID` for the next command.
+
+```bash
+keelstead site clone orders.example.com stage.example.com --check="$BASELINE_ID"
+```
+
+Preparation records the production environment ID, requested hostname, committed revision, deployment ID, release identity, SHA-256 digest and applied configuration revision. It does not reserve the domain, copy files or settings, register a site, change routing or contact Docker. Repeating the same preparation returns the original ID. A ready private candidate has no effect on the saved source.
+
+Checking compares the saved record to the current production deployment under the writer lock. It does not update the record. A stopped site, an interrupted switch, pending configuration, a taken target name or a stale source stops the operation. Even a rollback to the same digest advances the revision. Review any change and prepare a fresh baseline. A successful check describes that instant only. Promotion will have to repeat it while holding the production lock.
+
 ## Host setup
 
 Read the [installation guide](INSTALLATION.md) before running the CLI as root on a fresh Ubuntu 24.04 LTS test host.

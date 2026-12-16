@@ -6,6 +6,8 @@ The goal for v0.2 is a safe PHP upgrade. Clone a site into private staging, test
 
 **Project status** · [v0.2 development](docs/milestones/v0.2.md) has started. [v0.1.6](docs/milestones/v0.1.6.md) passed the VPS upgrade, clean VM reboot and external redirect checks. The [independent walkthrough](docs/OPERATOR-CHECKLIST.md) still needs a second operator before we close v0.1 or invite users. No stable public release is available.
 
+The `v0.2.0-dev` CLI can [record a staging source and check it for changes](docs/CLI.md#prepare-a-staging-copy). This first step saves deployment metadata only. Creating a private staging site, copying its data and promoting a release are still planned.
+
 ## Build the CLI
 
 With Go 1.26.3 or newer, run these commands from the repository root on macOS or Linux.
@@ -31,7 +33,7 @@ The [v0.1.1a test results](docs/milestones/v0.1.1a.md#acceptance-evidence) cover
 
 ## Launch a private Docker site
 
-Use a disposable Ubuntu AMD64 host with `v0.1.6` and confirmed recovery. The example uses the tested Linux AMD64 digest of [NGINX Unprivileged](https://github.com/nginx/docker-nginx-unprivileged). Before upgrading an existing host, [save compatible state](docs/BACKUP-RECOVERY.md#choose-the-operation). New writes can advance the inventory to schema 16. Existing test hosts need the [bridge policy upgrade](docs/INSTALLATION.md#upgrading-a-v015-test-host) before deployment.
+Use a disposable Ubuntu AMD64 host with `v0.1.6` or `v0.2.0-dev` and confirmed recovery. The example uses the tested Linux AMD64 digest of [NGINX Unprivileged](https://github.com/nginx/docker-nginx-unprivileged). Before upgrading an existing host, [save compatible state](docs/BACKUP-RECOVERY.md#choose-the-operation). Ordinary deployments can advance the inventory to schema 16. Preparing a clone advances it to 17, which v0.1.6 cannot read. Existing test hosts need the [bridge policy upgrade](docs/INSTALLATION.md#upgrading-a-v015-test-host) before deployment.
 
 ```bash
 keelstead doctor

@@ -9,6 +9,8 @@
 | [v0.1.5 · CI and recovery](milestones/v0.1.5.md) | Implemented, review pending | Go and PHP deployments over SSH, 720 successful requests and seven HTTPS routes restored after reboot |
 | [v0.1.6 · Recovery and application data](milestones/v0.1.6.md) | Independent review pending | Upgraded schema 11 to 16 on the VPS. Verified failed repair, interrupted migration, 32 live container sites, uploads and all five types after a clean VM reboot. External HTTP redirect verified on 16 December. Only the independent walkthrough remains. |
 
+The first [v0.2 development build](milestones/v0.2.md#source-capture-evidence) records a clone source and checks whether production changed. The next step is to bind that record to a private staging environment. No staging routes or data copies are created yet.
+
 This roadmap tracks work on `dev`. The [public release checks](#public-release-checks) apply to distribution and remain separate from these implementation checkpoints.
 
 **Make PHP upgrades safe to test and reverse.** A team should be able to clone production privately, test PHP 8.5 against a PHP 8.4 site, promote the exact image that passed and keep every order received since cloning. A production hotfix must block a stale promotion.

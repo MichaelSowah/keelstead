@@ -132,6 +132,8 @@ For a different destination, authorize it separately and repeat deployment and a
 
 ## Proposed v0.2 promotion workflow
 
+Only [recording and checking the production baseline](CLI.md#prepare-a-staging-copy) is implemented in `v0.2.0-dev`. The commands below describe the intended end-to-end workflow. For applications that call themselves or another site on the same server, review the [same-host HTTPS restriction](SECURITY.md#calls-to-sites-on-the-same-server) before selecting test dependencies.
+
 Continue with the PHP 8.4 site created above. Build a PHP 8.5 image in CI and supply its digest as `ORDERS_PHP85_IMAGE`. The two hostnames select different [environments of the same site](milestones/v0.1.6.md#3-give-each-environment-a-stable-identity). Each has its own settings, credentials, database and uploads. Promotion reuses the tested digest with production settings and leaves production data in place.
 
 ```bash
