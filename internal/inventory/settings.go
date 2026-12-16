@@ -9,6 +9,7 @@ import (
 	"strconv"
 
 	"github.com/google/uuid"
+
 	"github.com/keelstead/keelstead/internal/site"
 	"github.com/keelstead/keelstead/internal/vault"
 )
@@ -51,8 +52,9 @@ func (s *Store) Settings(id string, rev int64, key []byte) (map[string]site.Sett
 	if rev == 0 {
 		return values, nil
 	}
-	rows, err := s.db.Query(`SELECT name,secret,max(revision),removed FROM settings
- WHERE site_id=? AND revision<=? GROUP BY name`, id, rev)
+	rows, err := s.db.Query(`SELECT name,secret,revision,removed FROM settings
+ JOIN (SELECT site_id,name,max(revision) AS revision FROM settings
+ WHERE site_id=? AND revision<=? GROUP BY site_id,name) USING(site_id,name,revision)`, id, rev)
 	if err != nil {
 		return nil, err
 	}

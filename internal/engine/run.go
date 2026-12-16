@@ -9,9 +9,10 @@ import (
 	"io"
 	"strconv"
 
-	"github.com/keelstead/keelstead/internal/site"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
+
+	"github.com/keelstead/keelstead/internal/site"
 )
 
 // A one-off never shares the live container, network or published ports.

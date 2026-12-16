@@ -5,6 +5,7 @@ package inventory
 
 import (
 	"database/sql"
+
 	"github.com/keelstead/keelstead/internal/site"
 )
 

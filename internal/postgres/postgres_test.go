@@ -4,10 +4,12 @@
 package postgres
 
 import (
-	"github.com/google/uuid"
-	"github.com/keelstead/keelstead/internal/site"
 	"strings"
 	"testing"
+
+	"github.com/google/uuid"
+
+	"github.com/keelstead/keelstead/internal/site"
 )
 
 func TestScopedRoles(t *testing.T) {

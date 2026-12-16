@@ -5,10 +5,11 @@ package host
 
 import (
 	"errors"
-	"github.com/keelstead/keelstead/internal/inventory"
-	"github.com/keelstead/keelstead/internal/site"
 	"os"
 	"sort"
+
+	"github.com/keelstead/keelstead/internal/inventory"
+	"github.com/keelstead/keelstead/internal/site"
 )
 
 func (m SiteManager) environment(db *inventory.Store, s site.Site, revision int64) (site.Environment, error) {

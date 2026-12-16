@@ -7,14 +7,16 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
-	"github.com/keelstead/keelstead/internal/host"
-	"github.com/keelstead/keelstead/internal/site"
-	"golang.org/x/term"
 	"io"
 	"maps"
 	"os"
 	"slices"
 	"strings"
+
+	"golang.org/x/term"
+
+	"github.com/keelstead/keelstead/internal/host"
+	"github.com/keelstead/keelstead/internal/site"
 )
 
 func importEnv(in io.Reader) (map[string]site.Setting, error) {

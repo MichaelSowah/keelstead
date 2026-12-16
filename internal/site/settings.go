@@ -7,6 +7,7 @@ import (
 	"errors"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
 type Setting struct {
@@ -26,7 +27,7 @@ func ValidateChanges(batch map[string]Setting) error {
 	}
 	size := 0
 	for k, v := range batch {
-		if !variableName.MatchString(k) || strings.ContainsAny(v.Value, "\x00\r\n") || len(v.Value) > 65535 {
+		if !variableName.MatchString(k) || !utf8.ValidString(v.Value) || strings.ContainsAny(v.Value, "\x00\r\n") || len(v.Value) > 65535 {
 			return errors.New("invalid setting name or value")
 		}
 		size += len(k) + len(v.Value) + 2

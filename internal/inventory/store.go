@@ -7,11 +7,11 @@ package inventory
 import (
 	"database/sql"
 	"errors"
+	_ "modernc.org/sqlite"
 	"net/url"
 	"runtime"
 
 	"github.com/google/uuid"
-	_ "modernc.org/sqlite"
 
 	"github.com/keelstead/keelstead/internal/vault"
 )

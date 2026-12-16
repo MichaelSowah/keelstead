@@ -109,7 +109,7 @@ func (w *logLines) flush() error {
 		line = "[redacted]"
 	}
 	for _, v := range w.mask {
-		if v != "" && strings.Contains(line, v) {
+		if v != "" && (strings.Contains(line, v) || bytes.Contains(w.buf, []byte(v))) {
 			line = "[redacted]"
 			break
 		}

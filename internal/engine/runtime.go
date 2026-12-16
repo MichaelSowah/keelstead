@@ -18,9 +18,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/keelstead/keelstead/internal/site"
 	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/moby/moby/client"
+
+	"github.com/keelstead/keelstead/internal/site"
 )
 
 var errRuntime = errors.New("could not verify application runtime")
@@ -54,8 +55,8 @@ func (d *Docker) Runtime(ctx context.Context, s site.Site) (string, error) {
 		if err != nil || h.Typeflag != tar.TypeReg || h.Size > 128<<20 {
 			return "", errRuntime
 		}
-		data, err := io.ReadAll(tr)
-		if err != nil {
+		data := make([]byte, h.Size)
+		if _, err = io.ReadFull(tr, data); err != nil {
 			return "", errRuntime
 		}
 		bi, err := buildinfo.Read(bytes.NewReader(data))

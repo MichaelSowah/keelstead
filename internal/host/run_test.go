@@ -5,10 +5,11 @@ package host
 
 import (
 	"bytes"
-	"github.com/keelstead/keelstead/internal/inventory"
-	"github.com/keelstead/keelstead/internal/site"
 	"strings"
 	"testing"
+
+	"github.com/keelstead/keelstead/internal/inventory"
+	"github.com/keelstead/keelstead/internal/site"
 )
 
 func TestCommandJournal(t *testing.T) {

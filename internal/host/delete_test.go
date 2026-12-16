@@ -5,9 +5,10 @@ package host
 
 import (
 	"errors"
+	"testing"
+
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/site"
-	"testing"
 )
 
 func TestArchiveAndReuse(t *testing.T) {

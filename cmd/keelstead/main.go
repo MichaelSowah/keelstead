@@ -17,7 +17,7 @@ import (
 	"github.com/keelstead/keelstead/internal/host"
 )
 
-var version = "v0.1.3-dev"
+var version = "v0.1.3"
 
 const usage = `Keelstead — single-server host management
 
