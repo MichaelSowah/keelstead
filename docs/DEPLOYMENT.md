@@ -6,7 +6,7 @@ A release identifies the immutable artifact. A deployment records where, when an
 
 ## Current development build
 
-The [v0.1.3 CLI](CLI.md#private-candidates) registers PHP, Go and Docker Image sites and previews a digest-pinned deployment with `--dry-run`. A private deployment requires a separate repository approval. Under the inventory writer lock, `--private` rechecks host readiness and the current active revision. It journals intent, pulls the digest, verifies the image and starts a container on a dedicated bridge. It checks Docker's actual image ID, labels and loopback mapping before and after the HTTP probe. The deployment has a five-minute deadline. Activation is a separate [explicit operation](CLI.md#routing-and-rollback).
+The [v0.1.4 CLI](CLI.md#static-and-proxy-candidates) serves static files and proxies approved origins through Caddy. The container engine registers PHP, Go and Docker Image sites and previews a digest-pinned deployment with `--dry-run`. A private container deployment requires a separate repository approval. Under the inventory writer lock, `--private` rechecks host readiness and the current active revision. It journals intent, pulls the digest, verifies the image and starts a container on a dedicated bridge. It checks Docker's actual image ID, labels and loopback mapping before and after the HTTP probe. The deployment has a five-minute deadline. Activation is a separate [explicit operation](CLI.md#routing-and-rollback).
 
 The private readiness probe accepts an allocated loopback port and the registered HTTP path. It sends the site's Host header, expects HTTP 200, ignores proxy environment settings and refuses redirects. Each attempt has two seconds, with a 250 ms pause between attempts and a 30 second overall limit. A shorter caller deadline takes precedence. A failed initial launch triggers a separate 30-second cleanup attempt. A failed recheck of an existing ready candidate leaves that instance in place for inspection.
 
@@ -14,13 +14,13 @@ The private readiness probe accepts an allocated loopback port and the registere
 
 The CLI renders the committed routes and proposed change under a single writer lock. For a new hostname it checks the existing startup file, backs it up at `/var/lib/keelstead/Caddyfile.previous`, validates the new configuration as Caddy, atomically replaces the file and reloads. A reload can interrupt new TLS handshakes.
 
-For an existing hostname Caddy uses the filename `/etc/caddy/keelstead/DOMAIN/PORT-REVISION.live` to select the backend and revision header. Keelstead checks the previous filename and switches both values in one rename without reloading Caddy. Removing the file disables forwarding. Keep these directories under Keelstead's control.
+For an existing container hostname Caddy uses the filename `/etc/caddy/keelstead/DOMAIN/PORT-REVISION.live` to select the backend and revision header. Keelstead checks the previous filename and switches both values in one rename without reloading Caddy. Removing the file disables forwarding. Keep these directories under Keelstead's control.
 
-Verification checks the certificate chain, hostname, HTTP 200, response revision and Docker binding. Only then does SQLite advance the revision. The old instance receives a graceful stop request with a 15-second deadline before removal. If interrupted, run `keelstead site reconcile` to restore the committed target or finish cleanup.
+Verification checks the certificate chain, hostname, HTTP 200 and response revision. Container deployments also check the Docker binding. Static sites verify the served index hash. Static and proxy changes replace the validated Caddyfile and reload Caddy, including on the same hostname. Only then does SQLite advance the revision. When replacing a container, the old instance receives a graceful stop request with a 15-second deadline before removal. If interrupted, run `keelstead site reconcile` to restore the committed target or finish cleanup.
 
 The candidate port is written into Docker's saved configuration. Port conflicts during startup abort the candidate. A local activation uses the Caddy CA and loopback port 8443 for a `.test` name. Public activation uses the hostname and port 443. DNS, public issuance and external reachability need separate verification. Public and local visibility cannot be interchanged during replacement.
 
-A rollback pulls the preceding distinct release digest and follows the same checks as a new launch. It preserves the revision history. The following CI and multi-runtime workflows describe later work.
+Rollback creates a new revision for the preceding distinct release. It pulls the prior container image, verifies the retained static snapshot or checks that the proxy destination remains approved and healthy. The previous revision history stays intact.
 
 ## Build once
 
@@ -42,7 +42,7 @@ Inject environment settings at startup. Generate [Laravel's configuration cache]
 
 ## Deploying with the CLI
 
-Complete [installation and recovery](INSTALLATION.md) first. Set the image variables to registry references pinned by digest from your build. These examples assume a new site, public DNS pointing at the server and an operator who intends to publish it. Inspect each candidate before running `activate`. For private testing, use a `.test` name and [local activation](../README.md#activate-local-https). The restricted CI handoff is planned for v0.1.5.
+Complete [installation and recovery](INSTALLATION.md) first. Set the image variables to registry references pinned by digest from your build. The container examples assume a new site, public DNS pointing at the server and an operator who intends to publish it. The static and proxy examples use loopback HTTPS. Inspect each candidate before running `activate`. For private testing, use a `.test` name and [local activation](../README.md#activate-local-https). The restricted CI handoff is planned for v0.1.5.
 
 ### Common container behavior
 
@@ -77,16 +77,25 @@ keelstead site activate api.example.com --candidate="$CANDIDATE" --public --expe
 
 The planned Go CI template resolves the source revision, compiler and main package before publishing. Verify the image platform and service contract on the host. Failed tests stop publication. Failed readiness prevents activation.
 
-### Static Website (planned for v0.1.4)
+### Static Website
+
+Run on the server from a directory containing a finished `dist/` build. The example uses local HTTPS. Omit `--spa` for a conventional multi-page site.
 
 ```bash
-keelstead site create www.example.com --type=static
-keelstead site deploy www.example.com --dir=./dist
-keelstead site create app.example.com --type=static --spa
-keelstead site deploy app.example.com --dir=./build/web
+SITE=app.keelstead.test
+keelstead site create "$SITE" --type=static --spa
+keelstead site deploy "$SITE" --dir=./dist --dry-run
+keelstead site deploy "$SITE" --dir=./dist --private
+keelstead site status "$SITE"
+CANDIDATE=$(keelstead site status "$SITE" | awk '/^Candidate:/ {print $2}')
+keelstead site activate "$SITE" --candidate="$CANDIDATE" --local --expected-revision=0
 ```
 
-Prepare each release in a fresh directory. Check its manifest, index and representative assets before changing the Caddy root. Never overwrite live files in place. After switching, verify the public paths. On failure, switch back to the prior directory. No application image, port or database is required.
+Supply a nonempty `index.html` and public files only. Keelstead accepts up to 1 GiB, 50,000 entries and 64 directory levels. It rejects links, special files, dotfiles and common private files. Empty directories are omitted. Review build contents for secrets before deployment. Keelstead hashes every file and verifies the copied tree against the original manifest. Replacing the source directory cannot change the live release.
+
+SPA mode sends missing extensionless GET and HEAD routes to `index.html`. Paths containing a period and files under `/assets/`, `/static/`, `/_next/` and `/_nuxt/` skip fallback. Test a deep link and a missing asset before sharing the site.
+
+For replacement, pass the current `--expected-revision=N` to both private deployment and activation. [Rollback](CLI.md#routing-and-rollback) verifies the retained files before switching.
 
 ### Docker Image
 
@@ -99,14 +108,27 @@ CANDIDATE=$(keelstead site status service.example.com | awk '/^Candidate:/ {prin
 keelstead site activate service.example.com --candidate="$CANDIDATE" --public --expected-revision=0
 ```
 
-### Reverse Proxy (planned for v0.1.4)
+### Reverse Proxy
+
+Use an existing application with a read-only readiness endpoint. Here a local app listens on port 18141. Replace that example with a service you control.
 
 ```bash
-keelstead site create proxy.example.com --type=proxy
-keelstead site deploy proxy.example.com --upstream=https://origin.example.com
+SITE=proxy.keelstead.test
+ORIGIN=http://127.0.0.1:18141
+keelstead site create "$SITE" --type=proxy --health=/ready
+keelstead site authorize "$SITE" --upstream="$ORIGIN"
+keelstead site deploy "$SITE" --upstream="$ORIGIN" --private
+keelstead site status "$SITE"
+CANDIDATE=$(keelstead site status "$SITE" | awk '/^Candidate:/ {print $2}')
+keelstead site activate "$SITE" --candidate="$CANDIDATE" --local --expected-revision=0
 ```
 
-The proxy path manages the route only. Restoring a route cannot revert the service running at its destination.
+Approve an exact origin without credentials, a trailing slash, path, query or fragment. v0.1.4 accepts the following forms.
+
+- `http://127.0.0.1:PORT` for a dedicated local application on ports 10000–19999. Keep administrative services outside this range and never approve them.
+- `https://origin.example.com` for a lowercase DNS name on port 443. Approval requires public IPv4 resolution. Review the printed address. The health check and Caddy dial that address with the original hostname for Host and TLS verification.
+
+For a different destination, authorize it separately and repeat deployment and activation with the current revision. DNS changes require fresh approval and deployment. A previous address that no longer matches the approval cannot be rolled back automatically. A failed health check leaves the active route intact. Rolling back or retiring the proxy leaves its upstream service running.
 
 ## Proposed v0.2 promotion workflow
 

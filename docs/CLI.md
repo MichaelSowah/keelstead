@@ -2,7 +2,7 @@
 
 [Roadmap](ROADMAP.md) · [CI/CD](CI-CD.md) · [Deployment](DEPLOYMENT.md) · [Security](SECURITY.md)
 
-**v0.1.3** supports host setup, recovery, Docker, PHP and Go deployments, HTTPS, rollback, lifecycle operations, PostgreSQL, settings, one-off commands and retirement. See the [VPS results](milestones/v0.1.3.md#acceptance-evidence).
+**v0.1.4** supports five application types on one host. See [static and proxy acceptance results](milestones/v0.1.4.md) and [PHP, Go and database tests](milestones/v0.1.3.md).
 
 ## Host setup
 
@@ -44,14 +44,14 @@ keelstead site deploy hello.example.com --image="$HELLO_IMAGE" --dry-run
 
 | Current command | Result |
 |---|---|
-| `site create DOMAIN --type=TYPE --port=PORT --health=PATH [--database=postgresql]` | Save the site and creation job. Repeating the same request returns the original ID. Changing settings for a registered domain fails. Choose `docker`, `php` or `go`. |
+| `site create DOMAIN --type=TYPE --port=PORT --health=PATH [--database=postgresql]` | Save the site and creation job. Repeating the same request returns the original ID. Changing settings for a registered domain fails. Choose `docker`, `php` or `go`. For other types see [static and proxy candidates](#static-and-proxy-candidates). |
 | `site list` | Show domain, type, port, health path, revision, recorded state, observed container state and HTTP readiness. |
 | `site status DOMAIN` | Show the active deployment, image, backend, live state, uptime, readiness and latest candidate details or failure. |
 | `site deploy DOMAIN --image=IMAGE --dry-run` | Check the reference syntax, host state and services. Print the target platform and planned loopback binding. No image pull, candidate, port reservation, route or deployment job is created. |
 
-Use an ASCII domain with at least two labels. Case and a final DNS dot are normalized. Supply an internal port from 1 through 65535 and an absolute HTTP path such as `/health`. Paths accept letters, digits, slashes, periods, underscores, hyphens and tildes. Queries, fragments, repeated slashes and dot segments are rejected.
+For all site types, use an ASCII domain with at least two labels. Case and a final DNS dot are normalized. For a container site, supply an internal port from 1 through 65535 and an absolute HTTP path such as `/health`. Paths accept letters, digits, slashes, periods, underscores, hyphens and tildes. Queries, fragments, repeated slashes and dot segments are rejected.
 
-All site commands require completed recovery. Preview and private launch also require all three services. The CLI rejects tags, unqualified names, missing digests and conflicting or omitted deployment modes with exit code `2`. The preview cannot verify actual image contents or application health.
+All site commands require completed recovery. Container preview and private launch also require all three services. The CLI rejects tags, unqualified names, missing digests and conflicting or omitted deployment modes with exit code `2`. The preview cannot verify actual image contents or application health.
 
 ## Private candidates
 
@@ -65,6 +65,22 @@ Use the [working AMD64 example](../README.md#launch-a-private-docker-site) or a 
 
 Successful launches print a loopback URL reachable on the server. The current route and revision stay unchanged. Repeating a launch checks the existing candidate. Discard unfinished candidates by their exact ID before trying a different digest. Retry an interrupted cleanup at `removing` with `site discard`.
 
+## Static and proxy candidates
+
+| Command | Effect |
+|---|---|
+| `site create DOMAIN --type=static [--spa]` | Register a static site. SPA mode enables an index fallback for extensionless navigation. |
+| `site deploy DOMAIN --dir=PATH --dry-run` | Read the server-side directory and print its manifest digest without saving a release. |
+| `site deploy DOMAIN --dir=PATH --private` | Snapshot and verify the files. Retain the candidate ID for activation. |
+| `site create DOMAIN --type=proxy [--health=/]` | Register a reverse proxy. Readiness defaults to `/`. |
+| `site authorize DOMAIN --upstream=URL` | Approve an exact destination for this site and print the pinned address. Use only trusted application services. |
+| `site deploy DOMAIN --upstream=URL --dry-run` | Check approval and preview the digest without calling the upstream. |
+| `site deploy DOMAIN --upstream=URL --private` | Require HTTP 200 from the approved destination without following redirects. |
+
+Use one deployment input and one mode. `--private` records a candidate without publishing a URL. `site discard DOMAIN --candidate=ID` clears that candidate and retains copied files. Use `site list` or `site status DOMAIN` to check active HTTPS readiness. The port and container columns show `-`. Neither type accepts a database, environment commands, one-off processes, container logs or container lifecycle commands.
+
+See the [static file limits](DEPLOYMENT.md#static-website) and [upstream policy](DEPLOYMENT.md#reverse-proxy).
+
 ## Routing and rollback
 
 Read the current revision and candidate ID with `site status`. First activation expects revision zero. For a replacement, supply the current `--expected-revision=N` to both `deploy --private` and `activate`. Stale requests fail before switching. The first activation fixes the site's visibility.
@@ -73,7 +89,7 @@ Read the current revision and candidate ID with `site status`. First activation 
 |---|---|
 | `keelstead site activate DOMAIN --candidate=ID --local --expected-revision=N` | Serve a `.test` site on `127.0.0.1:8443` using the local Caddy CA. See the [tested example](../README.md#activate-local-https). |
 | `keelstead site activate DOMAIN --candidate=ID --public --expected-revision=N` | Expose the application over public HTTPS for an owned hostname. See the [tested example](../README.md#activate-public-https). |
-| `keelstead site rollback DOMAIN --expected-revision=N` | With two or more successful revisions and no open candidate, launch the preceding distinct digest as revision N+1. The registry must still supply the image and the previous configuration revision must match the active one. |
+| `keelstead site rollback DOMAIN --expected-revision=N` | With two or more successful revisions and no open candidate, activate the preceding distinct release as revision N+1. Check the retained static manifest or approved upstream again. Container rollback requires registry access and matching configuration revisions. |
 | `keelstead site reconcile` | Resume an interrupted start or stop, restore the last committed route, drain replaced containers or remove incomplete launches. Review uncertain one-off commands before retrying. Resume an interrupted site deletion with a fresh preview and confirmation. Ready private candidates remain available. |
 
 Public activation requires an owned hostname with correct DNS and external connectivity for [automatic HTTPS](https://caddyserver.com/docs/automatic-https). The CLI leaves DNS and firewall configuration to the operator. HTTP redirects are disabled. Verification connects locally to Caddy with the site's hostname and requires a trusted certificate, HTTP 200 and the expected revision header. Test external reachability independently.
@@ -97,7 +113,7 @@ Log filtering masks common sensitive fields and oversized lines. Treat applicati
 
 ## Database commands
 
-Host setup installs PostgreSQL 16. Use `--database=postgresql` at registration to create a database called `app`, or add one later. If provisioning stops after registration, repeat `keelstead database create SITE app`. Each site supports one database. A name starts with a lowercase letter and accepts up to 31 lowercase letters, digits and underscores in total. The physical name is generated independently.
+Host setup installs PostgreSQL 16. Use `--database=postgresql` at registration to create a database called `app`, or add one later. If provisioning stops after registration, repeat `keelstead database create SITE app`. Each container site supports one database. A name starts with a lowercase letter and accepts up to 31 lowercase letters, digits and underscores in total. The physical name is generated independently.
 
 | Command | Behavior |
 |---|---|
@@ -109,7 +125,7 @@ Deployment or rolling restart applies the database settings. The app receives `P
 
 ## Site creation and deployment
 
-For PHP, Go and Docker Image, register the domain, authorize a repository, deploy privately and then activate the specific candidate. See the [examples](DEPLOYMENT.md#common-container-behavior). Static and proxy commands below are planned for v0.1.4.
+For PHP, Go and Docker Image, register the domain, authorize a repository, deploy privately and then activate the specific candidate. See the [examples](DEPLOYMENT.md#common-container-behavior). Static sites and proxies use [their own deployment inputs](#static-and-proxy-candidates) with the same activation command.
 
 | Type | Creation options | Deployment input |
 |---|---|---|
@@ -159,6 +175,7 @@ For schema changes take and verify a backup first. The operator must pass both `
 | Backups and retained releases | Preserve under existing retention rules |
 | Deployment history and audit events | Archive |
 | Application secrets | Retain encrypted and inactive |
+| Static manifests and release directories | Retain under the archived ID |
 | External proxy destination | Leave untouched |
 
 Permanent removal is a separate, explicitly confirmed operation outside the v0.1 delete command.

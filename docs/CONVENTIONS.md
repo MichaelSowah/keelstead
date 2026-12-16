@@ -56,7 +56,8 @@ The installer and CLI initialize the following paths on Ubuntu. Site deployment 
 | SQLite database | `/var/lib/keelstead/keelstead.db` | Inventory, deployment revisions and job history |
 | Logs | `/var/log/keelstead/` | Keelstead log files |
 | Runtime directory | `/run/keelstead/` | Temporary files and local service sockets |
-| Sites directory | `/srv/keelstead/sites/` | Site files, static releases and persistent uploads, separated by site and environment ID |
+| Sites directory | `/srv/keelstead/sites/` | Private site data and future persistent uploads |
+| Static releases | `/srv/keelstead-public/SITE_ID/DIGEST/` | `manifest.json` and the Caddy document root `public/` |
 
 Keep [encryption keys](SECURITY.md#v01-secret-storage-and-recovery) separate from the database and site files. The [recovery guide](BACKUP-RECOVERY.md#capture-a-recoverable-set) defines what to back up.
 

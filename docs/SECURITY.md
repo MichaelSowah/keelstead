@@ -4,7 +4,11 @@
 
 The first deployment assumes one trusted server owner. An unrelated tenant hosting service would require a separate review.
 
-**Current scope.** The [v0.1.3 build](milestones/v0.1.3.md) checks host ownership, inventory, key proof and recovery completion for site commands. Preview also checks the services and requires a digest-pinned reference. It performs no registry lookup and grants no authority to deploy.
+**Current scope.** The [v0.1.4 build](milestones/v0.1.4.md) checks host ownership, inventory, key proof and recovery completion for site commands. Container preview requires a digest-pinned reference. Static preview reads the build directory. Proxy preview checks site-specific approval. No preview publishes a route.
+
+Treat every static build file as public. Keep private data outside the build directory. Keelstead copies regular files into a release directory, rejects links and keeps the manifest outside Caddy's document root. Retained releases remain on disk after retirement.
+
+Approve only a dedicated application origin. The [proxy policy](DEPLOYMENT.md#reverse-proxy) pins a destination per site. A local port may be reused after its service stops. Retire or replace the proxy before reassigning that port. Never authorize an administrative endpoint.
 
 The current operator has root access. SQLite stores encrypted setting values and database credentials. Docker receives plaintext at runtime and privileged users can read container metadata. CLI output filtering covers known secret values on a best-effort basis. Keep secrets out of logs, command arguments and images.
 

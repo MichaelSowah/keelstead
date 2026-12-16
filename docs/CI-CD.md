@@ -4,7 +4,7 @@
 
 **v0.1 design.** A repository workflow starts the build. The registry holds the finished image. A separate deployment job requests activation over SSH. Keelstead has no source checkout, build runner, Git webhook or CI polling service in this milestone.
 
-The [v0.1.3 CLI](CLI.md#routing-and-rollback) supports operator-driven preview, private launch, HTTPS activation and rollback for PHP, Go and Docker Image sites. The restricted CI handoff below remains planned.
+The [v0.1.4 CLI](CLI.md#routing-and-rollback) supports operator-driven preview, private preparation, HTTPS activation and rollback for all five application types. The restricted CI handoff below remains planned.
 
 ```text
 Build job   → test → build → publish → record registry digest
@@ -69,4 +69,4 @@ A completed deploy returns success only after the route and active revision agre
 
 ## Other application types
 
-For Static Website, CI may generate a directory such as `dist/`. The operator places that output in a private staging directory on the target host and publishes it with `--dir`. For Reverse Proxy, the operator supplies `--upstream`. Neither path needs an image. A future repository integration can initiate CI while preserving the same artifact handoff.
+For Static Website, place the completed build directory on the target host and prepare a candidate with `--dir=./dist --private`. For Reverse Proxy, authorize the origin on the server and prepare the candidate with `--upstream="$ORIGIN" --private`. Review the candidate and activate it separately. See [static and proxy commands](CLI.md#static-and-proxy-candidates).

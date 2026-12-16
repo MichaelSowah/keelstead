@@ -4,7 +4,7 @@ Keelstead is a free, open-source, self-hosted platform for deploying, managing a
 
 The goal for v0.2 is a safe PHP upgrade. Clone a site into private staging, test a newer PHP version, promote the exact image that passed and roll back the code while keeping new orders and uploads. Go services, static websites, prebuilt HTTP images and reverse proxies share the same release history and routing controls.
 
-**Project status** · [v0.1.3](docs/milestones/v0.1.3.md) runs PHP, Go and Docker Image sites on Ubuntu 24.04. On the test VPS we upgraded a FrankenPHP site from PHP 8.4 to 8.5, rolled it back and verified its PostgreSQL data. Private staging and promotion follow in v0.2. No stable public release is available.
+**Project status** · [v0.1.4](docs/milestones/v0.1.4.md) supports PHP, Go, Docker Image, Static Website and Reverse Proxy on Ubuntu 24.04. On the test VPS we rolled back static files and proxy destinations independently and [upgraded PHP while preserving PostgreSQL data](docs/milestones/v0.1.3.md). Private staging and promotion follow in v0.2. No stable public release is available.
 
 ## Build the CLI
 
@@ -31,7 +31,7 @@ The [v0.1.1a test results](docs/milestones/v0.1.1a.md#acceptance-evidence) cover
 
 ## Launch a private Docker site
 
-Use a disposable Ubuntu AMD64 host with `v0.1.3` and confirmed recovery. The example uses the tested Linux AMD64 digest of [NGINX Unprivileged](https://github.com/nginx/docker-nginx-unprivileged). Before upgrading an existing host, [save compatible state](docs/BACKUP-RECOVERY.md#choose-the-operation). New features can advance the inventory to schema 9.
+Use a disposable Ubuntu AMD64 host with `v0.1.4` and confirmed recovery. The example uses the tested Linux AMD64 digest of [NGINX Unprivileged](https://github.com/nginx/docker-nginx-unprivileged). Before upgrading an existing host, [save compatible state](docs/BACKUP-RECOVERY.md#choose-the-operation). New features can advance the inventory to schema 10.
 
 ```bash
 keelstead doctor
@@ -90,7 +90,7 @@ Choose the runtime in the image you build. Keelstead checks the running candidat
 
 ## Application types
 
-PHP, Go and Docker Image are available. Static Website and Reverse Proxy are planned for v0.1.4.
+Use [Static Website](docs/DEPLOYMENT.md#static-website) to publish a build directory and [Reverse Proxy](docs/DEPLOYMENT.md#reverse-proxy) for an existing HTTP service. Caddy serves both directly. Each release goes through explicit activation and HTTPS verification.
 
 | Application type | CLI value | What Keelstead deploys |
 |---|---|---|
@@ -113,7 +113,7 @@ Start with the [CLI reference](docs/CLI.md), [CI/CD workflow](docs/CI-CD.md) and
 | Question | Document |
 |---|---|
 | How do I install Keelstead and confirm recovery? | [Installation](docs/INSTALLATION.md) |
-| What can I test in the current build? | [v0.1.3 application operations](docs/milestones/v0.1.3.md) |
+| What can I test in the current build? | [v0.1.4 static hosting and proxy routes](docs/milestones/v0.1.4.md) |
 | How do I configure a site, run a command or retire it? | [CLI](docs/CLI.md) |
 | How does a build reach the server? | [CI/CD](docs/CI-CD.md) |
 | Who would use it and why switch? | [Product](docs/PRODUCT.md) |

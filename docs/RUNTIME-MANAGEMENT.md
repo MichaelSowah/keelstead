@@ -4,7 +4,7 @@
 
 ## Select the application type first
 
-The [v0.1.3 build](milestones/v0.1.3.md) accepts `docker`, `php` and `go`. Each needs an internal HTTP port, a readiness path and an approved image pinned by digest. Static Website and Reverse Proxy follow in v0.1.4. CI templates follow in v0.1.5.
+The [v0.1.4 build](milestones/v0.1.4.md) accepts all five types. Containers use an internal HTTP port, a readiness path and an approved image pinned by digest. Caddy serves [static releases](DEPLOYMENT.md#static-website) and forwards requests to [approved origins](DEPLOYMENT.md#reverse-proxy) without a per-site container. CI templates follow in v0.1.5.
 
 | v0.1 type | Operator input | Release identity |
 |---|---|---|
