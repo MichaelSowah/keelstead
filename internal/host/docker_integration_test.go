@@ -9,7 +9,9 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"fmt"
 	"io"
+	"net/netip"
 	"os"
 	"os/exec"
 	"runtime"
@@ -334,4 +336,75 @@ func TestLivePHPMemory(t *testing.T) {
 	if current.Revision != 2 || current.Live.Health != "healthy" {
 		t.Fatal("live release disturbed")
 	}
+}
+
+// This drill deliberately needs a managed test machine. Only Docker and the
+// network policy are shared with the real host. Inventory and routes are private.
+func TestDockerBridgeCapacity(t *testing.T) {
+	if os.Getenv("KEELSTEAD_TEST_CAPACITY") != "1" || runtime.GOARCH != "amd64" {
+		t.Skip("requires an idle test host with cached AMD64 NGINX fixtures")
+	}
+	const repo = "docker.io/nginx/nginx-unprivileged"
+	const image = repo + "@sha256:71d2ce6de87c7c4ead9f956db54d6002bf9eb4c60041ad49e4dc7c6fc659a2bc"
+	const replacement = repo + "@sha256:82588f87a1acd25da9027aeb66b3e5d04a1f905713bb1090fcd3b0e8530f22db"
+	l, o, _ := sandbox(t)
+	_, err := l.initialize(o, testMount)
+	must(t, err)
+	m := Sites()
+	m.host = l
+	m.router = &testRoutes{file: routing.Config{File: []byte(routing.Bootstrap)}}
+	connect := m.connect
+	m.connect = func() (candidateEngine, error) { d, e := connect(); return cachedFixture{d}, e }
+	ctx := t.Context()
+	var prefixes []netip.Prefix
+	check := func(c site.Candidate) {
+		t.Helper()
+		data, e := exec.CommandContext(ctx, "docker", "network", "inspect", "--format", "{{(index .IPAM.Config 0).Subnet}}", "keelstead-"+c.ID).Output()
+		must(t, e)
+		subnet, e := netip.ParsePrefix(strings.TrimSpace(string(data)))
+		must(t, e)
+		if subnet.Bits() != 29 {
+			t.Fatal("unexpected prefix length", subnet)
+		}
+		for _, other := range prefixes {
+			if subnet.Overlaps(other) {
+				t.Fatal("overlap", other, subnet)
+			}
+		}
+		prefixes = append(prefixes, subnet)
+	}
+	for i := range 32 {
+		name := fmt.Sprintf("capacity-%02d.test", i)
+		s, e := m.Create(site.Spec{Domain: name, Type: "docker", Port: 8080, Health: "/"})
+		must(t, e)
+		defer cleanupRecovery(t, m, s)
+		must(t, m.Authorize(name, repo))
+		must(t, m.SetMemory(name, 128))
+		c, e := m.Launch(ctx, name, image, 0)
+		must(t, e)
+		check(c)
+		must(t, m.Activate(ctx, name, c.ID, "local", 0))
+		if (i+1)%8 == 0 {
+			t.Log("ready", i+1)
+		}
+	}
+	next, e := m.Launch(ctx, "capacity-00.test", replacement, 1)
+	must(t, e)
+	check(next)
+	verify := func() {
+		items, e := m.List()
+		must(t, e)
+		if len(items) != 32 {
+			t.Fatal("missing sites")
+		}
+		for _, s := range items {
+			if s.Live.Health != "healthy" {
+				t.Fatal("unhealthy site", s.Domain, s.Live.State)
+			}
+		}
+	}
+	verify()
+	must(t, m.Activate(ctx, "capacity-00.test", next.ID, "local", 1))
+	verify()
+	t.Log("all 32 sites healthy before and after replacement on 33 distinct bridges")
 }
