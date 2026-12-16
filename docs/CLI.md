@@ -2,7 +2,7 @@
 
 [Roadmap](ROADMAP.md) · [CI/CD](CI-CD.md) · [Deployment](DEPLOYMENT.md) · [Security](SECURITY.md)
 
-**v0.1.1a development build.** Host setup and recovery commands are available for testing. The remaining site, database and CI commands describe later checkpoints.
+**v0.1.2** supports host setup, recovery, Docker deployment, HTTPS, rollback, live health, logs and lifecycle commands. See the [milestone](milestones/v0.1.2.md) for test coverage.
 
 ## Host setup
 
@@ -30,19 +30,72 @@ Read the [installation guide](INSTALLATION.md) before running the CLI as root on
 | `2` | Invalid command or arguments, or binary export to a terminal. |
 | `3` | Recovery download awaiting confirmation. Follow the [workstation steps](INSTALLATION.md#4-download-and-confirm-recovery). |
 
-## Planned first deployment
+## Site registration and preview
 
-Start with a prebuilt HTTP service. Point the domain at the test server and supply `HELLO_IMAGE` as a complete registry reference ending in `@sha256:` followed by 64 hexadecimal digits. The sample service must listen on port 8080 and return HTTP 200 on `/health`. Complete recovery and verify readiness before deployment.
+Complete recovery first. On a disposable test host, set `HELLO_IMAGE` to a fully qualified, lowercase registry and repository followed by `@sha256:` and 64 lowercase hexadecimal digits. The [walkthrough](milestones/v0.1.2.md#try-the-current-build) uses a synthetic reference. DNS and registry access are unnecessary for preview.
 
 ```bash
 keelstead doctor
 keelstead site create hello.example.com --type=docker --port=8080 --health=/health
-keelstead site deploy hello.example.com --image="$HELLO_IMAGE"
+keelstead site list
 keelstead site status hello.example.com
-keelstead site logs hello.example.com
+keelstead site deploy hello.example.com --image="$HELLO_IMAGE" --dry-run
 ```
 
-Creation records the site. The first successful deployment activates the public HTTPS route. To test failure handling, deploy a second image that fails readiness. The command must return a nonzero status and the first release must keep serving. Explicit rollback requires a previous successful release.
+| Current command | Result |
+|---|---|
+| `site create DOMAIN --type=docker --port=PORT --health=PATH` | Save the site and creation job. Repeating the same request returns the original ID. Changing settings for a registered domain fails. The first creation upgrades the inventory to schema 2. |
+| `site list` | Show domain, type, port, health path, revision, recorded state, observed container state and HTTP readiness. |
+| `site status DOMAIN` | Show the active deployment, image, backend, live state, uptime, readiness and latest candidate details or failure. |
+| `site deploy DOMAIN --image=IMAGE --dry-run` | Check the reference syntax, host state and services. Print the target platform and planned loopback binding. No image pull, candidate, port reservation, route or deployment job is created. |
+
+Use an ASCII domain with at least two labels. Case and a final DNS dot are normalized. Supply an internal port from 1 through 65535 and an absolute HTTP path such as `/health`. Paths accept letters, digits, slashes, periods, underscores, hyphens and tildes. Queries, fragments, repeated slashes and dot segments are rejected.
+
+All site commands require completed recovery. Preview and private launch also require all three services. The CLI rejects tags, unqualified names, missing digests and conflicting or omitted deployment modes with exit code `2`. The preview cannot verify actual image contents or application health.
+
+## Private candidates
+
+Use the [working AMD64 example](../README.md#launch-a-private-docker-site) or a trusted public image that supports the [current container restrictions](SECURITY.md#private-container-settings). The development CLI connects to the local Docker socket. Registry authentication and CI delegation are future work.
+
+| Command | Result |
+|---|---|
+| `site authorize DOMAIN --repository=REGISTRY/PATH` | Bind the site to one exact repository as the host administrator. The first approval upgrades the inventory to schema 3. Repeating it is safe. Changing repositories is unsupported. |
+| `site deploy DOMAIN --image=IMAGE --private` | Verify the repository, pull and inspect the pinned image, start one private instance and require HTTP 200. The optional `--expected-revision=0` guard defaults to zero. |
+| `site discard DOMAIN --candidate=ID` | Remove the named current private container and bridge after verifying ownership. Keep the registration, cached image and history. |
+
+Successful launches print a loopback URL reachable on the server. The current route and revision stay unchanged. Repeating a launch checks the existing candidate. Discard unfinished candidates by their exact ID before trying a different digest. Retry an interrupted cleanup at `removing` with `site discard`.
+
+## Routing and rollback
+
+Read the current revision and candidate ID with `site status`. First activation expects revision zero. For a replacement, supply the current `--expected-revision=N` to both `deploy --private` and `activate`. Stale requests fail before switching. The first activation fixes the site's visibility.
+
+| Command | Behavior |
+|---|---|
+| `keelstead site activate DOMAIN --candidate=ID --local --expected-revision=N` | Serve a `.test` site on `127.0.0.1:8443` using the local Caddy CA. See the [tested example](../README.md#activate-local-https). |
+| `keelstead site activate DOMAIN --candidate=ID --public --expected-revision=N` | Expose the application over public HTTPS for an owned hostname. See the [tested example](../README.md#activate-public-https). |
+| `keelstead site rollback DOMAIN --expected-revision=N` | With two or more successful revisions and no open candidate, launch the preceding distinct digest as revision N+1. The registry must still supply the image. |
+| `keelstead site reconcile` | Resume an interrupted start or stop, restore the last committed route, finish retirement or remove incomplete launches. Ready private candidates remain available. |
+
+Public activation requires an owned hostname with correct DNS and external connectivity for [automatic HTTPS](https://caddyserver.com/docs/automatic-https). The CLI leaves DNS and firewall configuration to the operator. HTTP redirects are disabled. Verification connects locally to Caddy with the site's hostname and requires a trusted certificate, HTTP 200 and the expected revision header. Test external reachability independently.
+
+If verification fails, the CLI restores the previous routes and keeps the candidate private for inspection. Unexpected Caddyfile edits block replacement. Resolve the discrepancy before retrying. After an interrupted switch, run `site reconcile` before changing candidates.
+
+## Operate a site
+
+Run these commands against a Docker site. Status and list observe the active container, or a ready private candidate before the first activation. `unknown` means Docker inspection failed. `missing` means Docker could not find the recorded ID. Readiness is one direct HTTP check on the verified loopback binding. It does not check public DNS or TLS.
+
+| Command | Behavior |
+|---|---|
+| `keelstead site logs DOMAIN [--tail=100] [--follow]` | Show the latest candidate failure if recorded, then the selected container's stdout and stderr. Tail accepts 0–10000 lines. Ctrl+C ends follow mode. Run again after replacement to follow the new instance. |
+| `keelstead site stop DOMAIN` | Disable forwarding, verify HTTPS 503, then stop the active container with a 15-second grace period. The container, revision and release remain recorded. |
+| `keelstead site start DOMAIN` | Start the same container, check its binding and readiness, restore forwarding and verify HTTPS. |
+| `keelstead site restart DOMAIN` | Launch a fresh instance at the active digest. Keep the original serving through readiness, switch and verify, then retire it. This needs registry access and advances the revision. |
+
+Start, stop and restart accept `--expected-revision=N` with a positive revision. Omit it to target the current deployment under the writer lock. The first journaled start or stop upgrades inventory to schema 5. Repeating a successful start or stop is safe. Start a stopped site before activation, restart or rollback. Resolve open candidates before restarting. After an interruption run `keelstead site reconcile` and check status again.
+
+Log filtering masks common sensitive fields and oversized lines. Treat application output as sensitive even after filtering. Historical container logs and Caddy logs are outside this command.
+
+The remaining sections describe planned interfaces.
 
 ## Planned database commands
 
@@ -67,20 +120,6 @@ Use `keelstead site create SITE --type=TYPE` followed by `keelstead site deploy 
 | `proxy` | Optional `--health` path for an approved upstream | `--upstream` with the destination URL |
 
 All container types require an image pinned by digest. The port is the container's internal HTTP port. Keelstead allocates a private host binding. The health path must be a read-only endpoint served by the application. Check for HTTP 200 within a bounded startup window before switching traffic. Reject invalid options before provisioning resources.
-
-## Operate a site
-
-| Command | Behavior |
-|---|---|
-| `keelstead site list` | List sites, types, active revisions and status. |
-| `keelstead site status SITE` | Show active and pending configuration revisions, release identity, last job, health and failure reason. |
-| `keelstead site logs SITE` | Show redacted deployment events and application or Caddy logs. |
-| `keelstead site stop SITE` | Disable the route and stop any managed application processes. Preserve data and release history. |
-| `keelstead site start SITE` | Reactivate the last successful release after readiness checks. |
-| `keelstead site restart SITE` | Replace the running container using the active image and latest settings. Keep the old instance serving until the candidate passes. |
-| `keelstead site rollback SITE` | Revert to the previous successful deployment if its configuration and schema are compatible. Record a new revision and preserve current data. |
-
-Start and stop affect only the managed route for static and proxy sites. Restart, environment settings and one-off commands require a container-backed site.
 
 ## Environment settings and secrets
 

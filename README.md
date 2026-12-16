@@ -4,7 +4,7 @@ Keelstead is a free, open-source, self-hosted platform for deploying, managing a
 
 The defining workflow is a safe PHP upgrade. Clone a site into private staging, test a newer PHP version, promote the exact image that passed and roll back the code while keeping new orders and uploads. Go services, static websites, prebuilt HTTP images and reverse proxies share the same release history and routing controls.
 
-**Project status** · The v0.1.1a development build is installed on the first test VPS. The project domain is `keelstead.dev`. No stable release is available.
+**Project status** · [v0.1.2](docs/milestones/v0.1.2.md) is implemented and tested on Ubuntu 24.04. The CLI deploys digest-pinned Docker images over HTTPS, checks live health and supports rolling restarts and rollback. Both test sites recovered after a VPS reboot. PHP and Go presets follow in v0.1.3. No stable public release is available.
 
 ## Build the CLI
 
@@ -27,7 +27,62 @@ sudo keelstead install
 
 The installer sets up Docker Engine, Caddy and PostgreSQL 16, initializes the inventory and runs diagnostics. By default, download the encrypted recovery export from your workstation and confirm its checksum. Exit code `3` means that step is pending. Independent mounted storage is also supported.
 
-The [v0.1.1a test results](docs/milestones/v0.1.1a.md#acceptance-evidence) cover interruptions, recovery, reboot and the first VPS installation. Site deployment starts in v0.1.2.
+The [v0.1.1a test results](docs/milestones/v0.1.1a.md#acceptance-evidence) cover interruptions, recovery, reboot and the first VPS installation.
+
+## Launch a private Docker site
+
+Use a disposable Ubuntu AMD64 host with `v0.1.2` and confirmed recovery. The example uses the tested Linux AMD64 digest of [NGINX Unprivileged](https://github.com/nginx/docker-nginx-unprivileged). First registration upgrades the inventory to schema 2 and first repository approval upgrades it to schema 3. Save compatible state before testing an upgrade.
+
+```bash
+keelstead doctor
+SITE=hello.keelstead.test
+IMAGE='docker.io/nginx/nginx-unprivileged@sha256:71d2ce6de87c7c4ead9f956db54d6002bf9eb4c60041ad49e4dc7c6fc659a2bc'
+keelstead site create "$SITE" --type=docker --port=8080 --health=/
+keelstead site authorize "$SITE" --repository=docker.io/nginx/nginx-unprivileged
+keelstead site deploy "$SITE" --image="$IMAGE" --dry-run
+keelstead site deploy "$SITE" --image="$IMAGE" --private
+keelstead site list
+keelstead site status "$SITE"
+```
+
+The preview makes no changes. The private launch pulls the pinned image through the Docker Go SDK, verifies the repository digest and platform, starts a restricted container and waits for HTTP 200. Use the reported loopback URL on the host. Caddy stays unchanged. See [private candidates](docs/CLI.md#private-candidates) for retries and cleanup.
+
+## Activate local HTTPS
+
+Continue from the fresh candidate above on the server. First activation adds inventory schema 4. The `.test` route uses Caddy's local CA and listens on loopback. The example verifies the certificate for this request without installing it into the system trust store.
+
+```bash
+CANDIDATE=$(keelstead site status "$SITE" | awk '/^Candidate:/ {print $2}')
+keelstead site activate "$SITE" --candidate="$CANDIDATE" --local --expected-revision=0
+keelstead site status "$SITE"
+curl --noproxy '*' --fail --include --resolve "$SITE:8443:127.0.0.1" \
+  --cacert /var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt \
+  "https://$SITE:8443/"
+```
+
+Look for HTTP 200 and `X-Keelstead-Revision: 1` on a new site. Use the current revision for both the next private deployment and activation. See [routing and rollback](docs/CLI.md#routing-and-rollback) for public hostnames and recovery.
+
+## Activate public HTTPS
+
+Use a separate hostname you own. Point its DNS directly at the server and allow inbound TCP 443 for the TLS challenge and HTTPS traffic. Repeat the [private launch](#launch-a-private-docker-site) with `SITE` set to that hostname instead of the local `.test` name. Check the candidate before exposing it to the internet.
+
+```bash
+CANDIDATE=$(keelstead site status "$SITE" | awk '/^Candidate:/ {print $2}')
+keelstead site activate "$SITE" --candidate="$CANDIDATE" --public --expected-revision=0
+keelstead site status "$SITE"
+```
+
+From another machine, run `curl -fsSi https://your-hostname.example/` with your hostname. Expect HTTP 200 and `X-Keelstead-Revision: 1`. Use HTTPS directly. This build disables HTTP redirects.
+
+## Operate a deployed site
+
+```bash
+keelstead site list
+keelstead site status "$SITE"
+keelstead site logs "$SITE" --tail=20
+```
+
+Use `site restart` for a rolling replacement. It starts a new container at the same digest and advances the revision. Use `site stop` to return HTTP 503 and stop the container. Use `site start` to bring it back at the same revision. See [lifecycle commands](docs/CLI.md#operate-a-site) for revision guards and recovery.
 
 ## Application types planned for v0.1
 
@@ -41,18 +96,9 @@ The [v0.1.1a test results](docs/milestones/v0.1.1a.md#acceptance-evidence) cover
 
 Choose **Static Website** for plain HTML or an exported React, Vue, Nuxt or Flutter Web build. It needs no app container, listening port or database. Choose **Go** for a Go API, even when the frontend is a separate static site. The two can deploy and roll back independently.
 
-## Planned first deployment
+## First deployment goal
 
-In v0.1, CI builds PHP and Go applications and pushes the images to a registry. The host accepts a finished image by digest. The first demonstration uses a simple HTTP container. Set `HELLO_IMAGE` to the complete digest-pinned reference from CI.
-
-```bash
-keelstead doctor
-keelstead site create hello.example.com --type=docker --port=8080 --health=/health
-keelstead site deploy hello.example.com --image="$HELLO_IMAGE"
-keelstead site status hello.example.com
-```
-
-The demonstration passes when the service responds over HTTPS and a deliberately unhealthy second release leaves the first online. Private staging and promotion follow in v0.2.
+The [first VPS demonstration](docs/milestones/v0.1.2.md#evidence-so-far) verified HTTPS, failed deployment handling, replacement and rollback with pinned NGINX images. CI templates follow in v0.1.5. Private staging and promotion follow in v0.2.
 
 Start with the [CLI reference](docs/CLI.md), [CI/CD workflow](docs/CI-CD.md) and [v0.1 checklist](docs/milestones/v0.1.md). The [roadmap](docs/ROADMAP.md) covers later presets for Node.js, Python, PHP-FPM and Docker Compose.
 
@@ -61,6 +107,7 @@ Start with the [CLI reference](docs/CLI.md), [CI/CD workflow](docs/CI-CD.md) and
 | Question | Document |
 |---|---|
 | How do I install Keelstead and confirm recovery? | [Installation](docs/INSTALLATION.md) |
+| What can I test in the current build? | [v0.1.2 shared container engine](docs/milestones/v0.1.2.md) |
 | How do I configure a site, run a command or retire it? | [CLI](docs/CLI.md) |
 | How does a build reach the server? | [CI/CD](docs/CI-CD.md) |
 | Who would use it and why switch? | [Product](docs/PRODUCT.md) |

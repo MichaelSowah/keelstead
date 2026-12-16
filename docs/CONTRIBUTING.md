@@ -8,6 +8,16 @@ Keelstead is in early development. The public contribution process is still bein
 
 Run `go test ./...`, `go vet ./...` and `go test -race ./...` from the repository root. The tests use temporary directories and generated identities. They need no root privileges, installed host services or production keys. Test the installed CLI separately on a disposable Ubuntu machine using the [installation guide](INSTALLATION.md). Use the [installer acceptance matrix](milestones/v0.1.1a.md#acceptance-evidence) for changes to packages, journaling or recovery.
 
+For [v0.1.2](milestones/v0.1.2.md), test all five schema versions using disposable state. Exercise a failed first write, identical retry, conflicting domain, service failure and pending recovery. Run the loopback readiness tests with `go test ./internal/site`.
+
+The opt-in `TestIsolatedCaddy` test requires the Caddy executable, `ss` and a disposable network namespace with only loopback enabled. Run the compiled routing test binary as an unprivileged user inside that namespace with `KEELSTEAD_TEST_CADDY=1`. It uses a temporary Caddy home and checks two TLS sites, a failed reload and restoration.
+
+The optional Linux AMD64 integration test runs on a disposable Ubuntu 24.04 Docker host as root. It uses a temporary inventory and a real pinned image. Both failure tests deliberately probe a missing path. The replacement test uses real Docker containers and a simulated router to keep the fixture private. Run it separately from the default suite.
+
+```bash
+KEELSTEAD_TEST_DOCKER=1 go test -count=1 -run '^TestDocker(Private|Replacement)Failure$' -v ./internal/host
+```
+
 ## Licensing contributions
 
 Contributors or other applicable rights holders retain copyright in their work. The [project copyright notice](../README.md#licensing) credits the authors collectively. Contributing under the applicable license does not transfer ownership to Keelstead.

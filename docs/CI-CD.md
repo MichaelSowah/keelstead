@@ -4,6 +4,8 @@
 
 **v0.1 design.** A repository workflow starts the build. The registry holds the finished image. A separate deployment job requests activation over SSH. Keelstead has no source checkout, build runner, Git webhook or CI polling service in this milestone.
 
+The [current development CLI](CLI.md#routing-and-rollback) supports operator-driven preview, private launch, HTTPS activation and rollback. The restricted CI handoff below remains planned.
+
 ```text
 Build job   → test → build → publish → record registry digest
                                               ↓

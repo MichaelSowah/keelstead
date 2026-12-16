@@ -29,10 +29,12 @@ Use three deployment mechanisms for five application types. The container engine
 
 ### Shared container engine
 
+The [v0.1.2 implementation](milestones/v0.1.2.md) supports private candidates, HTTPS activation, rollback and [lifecycle operations](CLI.md#operate-a-site). `internal/site` validates the HTTP contract and probes the application. `internal/host` checks the server and orchestrates jobs. `internal/inventory` persists sites, approvals, releases and attempts. `internal/engine` uses the [Docker Go SDK](https://docs.docker.com/reference/api/engine/sdk/) over the local socket. The following steps describe the target activation sequence.
+
 1. Accept a site, approved image reference pinned by digest and configuration revision. Use the [CI/CD handoff](CI-CD.md) or [local CLI](CLI.md). No source checkout, compilation or CI credentials are required on the VPS.
 2. Validate type-specific metadata and architecture. Start a restricted candidate with the selected environment, resource limits and a distinct loopback binding.
 3. Probe its configured internal HTTP port and readiness path, then switch Caddy and verify the public response. Keep the previous release available until verification succeeds.
-4. Drain the old instance and record the new revision. A failed switch reinstates the prior route and leaves data intact. Use the same activation sequence for rollback.
+4. Record the new revision and drain the old instance. A failed switch reinstates the prior route and leaves data intact. Use the same activation sequence for rollback.
 
 ### Application-specific preparation
 
@@ -68,7 +70,13 @@ Separate site files under `/srv/keelstead/sites/` by stable site and environment
 
 Before SQLite exists, the installer persists the current phase and public recovery settings in a private JSON journal. A directory lock serializes provisioners. A repeat invocation resumes the recorded phase or skips provisioning when complete. Host diagnostics and recovery readiness are checked separately.
 
-The first SQLite schema covers one server, its initialization job and encrypted records. The CLI takes an exclusive writer lock on the inventory directory. The job advances from `planned` to `exporting`. An export to mounted storage goes directly to `complete` after verification. A download goes through `awaiting_confirmation` until the operator supplies a matching checksum. A retry resumes the unfinished job with the same IDs. See [key recovery](SECURITY.md#what-initialization-writes) for the export sequence. Site, release, deployment and backup records follow in later checkpoints.
+The first SQLite schema covers one server, its initialization job and encrypted records. The CLI takes an exclusive writer lock on the inventory directory. The job advances from `planned` to `exporting`. An export to mounted storage goes directly to `complete` after verification. A download goes through `awaiting_confirmation` until the operator supplies a matching checksum. A retry resumes the unfinished job with the same IDs. See [key recovery](SECURITY.md#what-initialization-writes) for the export sequence.
+
+The first `site create` transaction creates the `sites` table, sets `user_version` to 2, registers the site with a server foreign key and writes a completed `site.create` job. A failed transaction rolls back all four changes. Site queries and previews use a read-only connection. The first `site authorize` transaction adds site policies, immutable releases and private candidates in schema 3. The first activation adds a route journal in schema 4. The first start or stop job adds the stopped flag in schema 5. The v0.1.2 CLI reads versions 1 through 5. The v0.1.1a binary accepts version 1 only.
+
+The private job advances through `pulling`, `creating`, `starting`, `probing` and `ready`. A release records the repository digest, Linux platform and Docker image ID. The job ID also identifies the candidate and its Docker resources. Cleanup records `removing` before any removal, then `failed` or `discarded`. A private launch leaves the active revision unchanged. The table below describes the full target model.
+
+Each activation records a `switching` job before file replacement. A single SQLite transaction marks the route committed, advances the active revision, clears the candidate slot and marks the job `draining`. Job completion follows cleanup. During recovery, `site reconcile` reinstates the last committed configuration for a pending switch. For an interrupted drain, it verifies the committed route before removing only the previous owned container and bridge.
 
 | Record | Fields and invariant |
 |---|---|
@@ -86,7 +94,7 @@ Use globally unique IDs from the first installation. Store control records in SQ
 
 Use Caddy for public site traffic. Bind container ports on host loopback and keep backend mappings stable across restarts. Preserve static document roots and approved proxy targets in the saved configuration. See [Docker port publishing](https://docs.docker.com/engine/network/port-publishing/) and [firewall interaction](https://docs.docker.com/engine/network/packet-filtering-firewalls/).
 
-Serialize Caddy updates across sites. Render the entire candidate configuration from approved records, validate it and retain the prior file. Atomically replace the startup file and reload Caddy. If activation fails, reinstate the prior file, verify the live route and record failure. Keep the candidate healthy until the journal reflects actual routing. Test a power-cycle interruption between each step.
+Keelstead serializes host changes. A new hostname requires a validated Caddyfile and a reload. Existing hostnames use a root-owned directory under `/etc/caddy/keelstead/`. Caddy reads a single filename containing the loopback port and revision for each request. An atomic rename switches both values together. An empty directory disables forwarding and returns HTTP 503. The [routing procedure](DEPLOYMENT.md#switching-traffic) covers rollback and recovery.
 
 Use the same saved startup file for reboot. Avoid mixing that policy with an independent [Caddy API resume configuration](https://caddyserver.com/docs/api). Configure Docker restart policies and host service ordering. Prove a cold boot with the management services disabled.
 

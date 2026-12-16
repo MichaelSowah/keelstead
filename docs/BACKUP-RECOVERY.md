@@ -4,6 +4,8 @@
 
 ## Choose the operation
 
+**Inventory compatibility.** Site registration adds schema 2, approval adds schema 3, activation adds schema 4 and the first start or stop job adds schema 5. Keep a consistent inventory with matching CLI, Caddy startup file, `/etc/caddy/keelstead/` target directories and host configuration plus an independently recoverable key. A pre-activation inventory cannot describe later routes or resource ownership. Before any downgrade, account for the active containers and routing changes. Do not restore a stale Caddyfile without checking that the expected backend still owns each port.
+
 | Situation | Action | Data effect |
 |---|---|---|
 | A container release fails with a compatible schema | Roll back to the previous verified image and configuration | Keep current production records and uploads |

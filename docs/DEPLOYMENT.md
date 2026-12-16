@@ -4,6 +4,24 @@
 
 A release identifies the immutable artifact. A deployment records where, when and with what environment configuration the release ran. The same artifact can pass through staging and production without carrying staging values with it.
 
+## Current development build
+
+The [v0.1.2 CLI](CLI.md#private-candidates) registers Docker Image sites and previews a digest-pinned deployment with `--dry-run`. A private deployment requires a separate repository approval. Under the inventory writer lock, `--private` rechecks host readiness and the current active revision. It journals intent, pulls the digest, verifies the image and starts a container on a dedicated bridge. It checks Docker's actual image ID, labels and loopback mapping before and after the HTTP probe. The deployment has a five-minute deadline. Activation is a separate [explicit operation](CLI.md#routing-and-rollback).
+
+The private readiness probe accepts an allocated loopback port and the registered HTTP path. It sends the site's Host header, expects HTTP 200, ignores proxy environment settings and refuses redirects. Each attempt has two seconds, with a 250 ms pause between attempts and a 30 second overall limit. A shorter caller deadline takes precedence. A failed initial launch triggers a separate 30-second cleanup attempt. A failed recheck of an existing ready candidate leaves that instance in place for inspection.
+
+## Switching traffic
+
+The CLI renders the committed routes and proposed change under a single writer lock. For a new hostname it checks the existing startup file, backs it up at `/var/lib/keelstead/Caddyfile.previous`, validates the new configuration as Caddy, atomically replaces the file and reloads. A reload can interrupt new TLS handshakes.
+
+For an existing hostname Caddy uses the filename `/etc/caddy/keelstead/DOMAIN/PORT-REVISION.live` to select the backend and revision header. Keelstead checks the previous filename and switches both values in one rename without reloading Caddy. Removing the file disables forwarding. Keep these directories under Keelstead's control.
+
+Verification checks the certificate chain, hostname, HTTP 200, response revision and Docker binding. Only then does SQLite advance the revision. The old instance receives a graceful stop request with a 15-second deadline before removal. If interrupted, run `keelstead site reconcile` to restore the committed target or finish cleanup.
+
+The candidate port is written into Docker's saved configuration. Port conflicts during startup abort the candidate. A local activation uses the Caddy CA and loopback port 8443 for a `.test` name. Public activation uses the hostname and port 443. DNS, public issuance and external reachability need separate verification. Public and local visibility cannot be interchanged during replacement.
+
+A rollback pulls the preceding distinct release digest and follows the same checks as a new launch. It preserves the revision history. The following CI and multi-runtime workflows describe later work.
+
 ## Build once
 
 For container deployments, use CI to compile a Go executable or package a PHP app with its locked dependencies, runtime and extensions. Resolve a supplied Docker image by digest. For static sites, capture the built files and their manifest. For a reverse proxy, version the approved route and validate the destination. Never rebuild a tested release during promotion.

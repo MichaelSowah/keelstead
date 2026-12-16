@@ -4,7 +4,7 @@
 
 ## Select the application type first
 
-PHP and Go have dedicated build templates in external CI. The host receives a finished image for each, just as it does for Docker Image. All three share a container engine, an explicit internal HTTP port and a readiness path. The type determines additional validation. Static Website and Reverse Proxy have no per-site language runtime.
+The [v0.1.2 development build](milestones/v0.1.2.md) accepts `docker` for registration, preview, private deployment, HTTPS activation and lifecycle commands. PHP and Go presets follow in v0.1.3 and dedicated CI templates in v0.1.5. The intended design shares a container engine, an explicit internal HTTP port and a readiness path across all three. The type determines additional validation. Static Website and Reverse Proxy have no per-site language runtime.
 
 | v0.1 type | Operator input | Release identity |
 |---|---|---|

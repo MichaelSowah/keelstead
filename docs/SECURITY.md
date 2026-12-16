@@ -2,7 +2,17 @@
 
 [Roadmap](ROADMAP.md) · [Architecture](ARCHITECTURE.md) · [Recovery](BACKUP-RECOVERY.md)
 
-The v0.1.1a build adds installation and recovery download to the v0.1.1 host foundation. The remaining controls describe later milestones. The first deployment assumes one trusted server owner. An unrelated tenant hosting service would require a separate review.
+The first deployment assumes one trusted server owner. An unrelated tenant hosting service would require a separate review.
+
+**Current scope.** The [v0.1.2 build](milestones/v0.1.2.md) checks host ownership, inventory, key proof and recovery completion for site commands. Preview also checks the services and requires a digest-pinned reference. It performs no registry lookup and grants no authority to deploy.
+
+## Private container settings
+
+The root operator approves one repository for a site. Launch requires the approved repository, a pinned SHA-256 digest and the host Linux architecture. The adapter checks Docker's reported repository digest and image ID. Choose a trusted publisher and review the digest independently. Image signatures and private registry credentials are outside this build.
+
+Each candidate uses a dedicated bridge and one [loopback-only port mapping](https://docs.docker.com/engine/network/port-publishing/). Local processes can reach the endpoint. The bridge permits outbound connections. A private launch leaves routing unchanged. The explicit `--local` activation binds to loopback and uses the Caddy CA. Only use `--public` for an approved internet-facing hostname. Keelstead sets UID and GID 65532, drops all capabilities, enables no-new-privileges, uses a read-only root filesystem with 32 MiB of temporary storage at `/tmp` and rejects image-declared volumes. Limits are 256 MiB of memory, half a CPU and 128 processes. The restart policy is `unless-stopped`. The adapter checks ownership labels before cleanup. The remaining access and isolation controls describe the target design.
+
+Keep `/etc/caddy/keelstead/` and its site directories root-owned. They select the live backend. The CLI checks the recorded image, ownership labels and port mapping before lifecycle operations. Log filtering is best effort. Prevent applications from writing credentials to stdout or stderr.
 
 ## Access and isolation
 

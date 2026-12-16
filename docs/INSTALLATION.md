@@ -54,7 +54,7 @@ Paste the public recipient, review the proposed changes and confirm. The install
 | Services | Enable and start Docker, Caddy and PostgreSQL through systemd. Verify Docker responds, Caddy is active and PostgreSQL accepts connections before initialization. |
 | Initialization | Create the inventory, local encryption key and encrypted recovery export. |
 
-Keelstead leaves SSH and UFW configuration alone. Docker manages [bridge networking and firewall rules](https://docs.docker.com/engine/network/packet-filtering-firewalls/). Keep a second working SSH session during testing. This build does not expose a dashboard or deploy sites.
+Keelstead leaves SSH and UFW configuration alone. Docker manages [bridge networking and firewall rules](https://docs.docker.com/engine/network/packet-filtering-firewalls/). Keep a second working SSH session during testing. The installer opens no dashboard and deploys no sites. Public activation is a separate command.
 
 Exit code **3** means recovery confirmation is pending. Continue with the download. Exit code **1** means a check or operation failed. Read the output and fix the reported problem before retrying.
 
@@ -105,5 +105,9 @@ The root-only journal at `/var/lib/keelstead-installer/install.json` records the
 If a service fails, inspect its systemd status and journal. The installer stays at `services` until each check passes. For Caddy configuration errors, verify that the service account can traverse `/etc/caddy` and read `Caddyfile`. The installer sets new service configuration directories to `0755` even under a restrictive umask. Keelstead keeps its own inventory and key directories private.
 
 If APT reports a partially configured package or a repository key changes, resolve the package or trust issue before retrying. The installer does not remove unrelated software, force a package repair or roll back every package change. A lost host key requires the [recovery procedure](SECURITY.md#recovery-drill).
+
+## After installation
+
+Check `keelstead version`. The v0.1.1a build stops at host setup and recovery. On a disposable host running `v0.1.2`, follow the [registration and HTTPS exercise](milestones/v0.1.2.md#try-the-current-build). The first registration, repository approval and activation upgrade the inventory to schemas 2, 3 and 4 in order. The first start or stop job adds schema 5. Preserve compatible state before testing a transition.
 
 The signed download bootstrap, upgrade and uninstall commands are future work. See the [roadmap](ROADMAP.md).
