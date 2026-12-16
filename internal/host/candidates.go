@@ -18,13 +18,13 @@ import (
 type candidateEngine interface {
 	Runtime(context.Context, site.Site) (string, error)
 	Pull(context.Context, string) (string, error)
-	Create(context.Context, site.Site) (string, error)
+	Create(context.Context, site.Site, site.Environment) (string, error)
 	Start(context.Context, site.Site) error
 	Binding(context.Context, site.Site) (uint16, error)
 	Remove(context.Context, site.Site) error
 	Inspect(context.Context, site.Site) (site.Runtime, error)
 	Stop(context.Context, site.Site) error
-	Logs(context.Context, site.Site, int, bool, io.Writer) error
+	Logs(context.Context, site.Site, int, bool, io.Writer, []string) error
 	Close() error
 }
 
@@ -98,7 +98,7 @@ func (m SiteManager) Launch(ctx context.Context, domain, image string, expected 
 		if err != nil {
 			return err
 		}
-		result, err = launch(ctx, db, docker, s)
+		result, err = m.launch(ctx, db, docker, s)
 		return err
 	})
 	return result, err
@@ -118,7 +118,7 @@ func checkReady(ctx context.Context, docker candidateEngine, s site.Site) error 
 	return nil
 }
 
-func launch(ctx context.Context, db *inventory.Store, docker candidateEngine, s site.Site) (site.Candidate, error) {
+func (m SiteManager) launch(ctx context.Context, db *inventory.Store, docker candidateEngine, s site.Site) (site.Candidate, error) {
 	c := &s.Candidate
 	failed := func(reason string, cause error) (site.Candidate, error) {
 		c.Failure = reason
@@ -132,7 +132,11 @@ func launch(ctx context.Context, db *inventory.Store, docker candidateEngine, s 
 	if err = db.AdvanceCandidate(c, "creating", "linux/"+runtime.GOARCH, id); err != nil {
 		return failed("release recording failed", err)
 	}
-	c.ContainerID, err = docker.Create(ctx, s)
+	env, err := m.environment(db, s, c.Config)
+	if err != nil {
+		return failed("configuration failed", err)
+	}
+	c.ContainerID, err = docker.Create(ctx, s, env)
 	if err != nil {
 		return failed("creation failed", err)
 	}

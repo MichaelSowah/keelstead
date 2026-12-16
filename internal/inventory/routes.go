@@ -65,13 +65,21 @@ func (s *Store) Deployment(item site.Site, revision int64) (site.Candidate, stri
 }
 
 func (s *Store) loadActive(item *site.Site) error {
+	v, err := s.schemaVersion()
+	if err != nil {
+		return err
+	}
+	if v >= 7 {
+		if err = s.db.QueryRow("SELECT config FROM sites WHERE id=?", item.ID).Scan(&item.Config); err != nil {
+			return err
+		}
+	}
 	if err := s.candidateDetails(&item.Candidate); err != nil {
 		return err
 	}
 	if item.Revision == 0 {
 		return nil
 	}
-	var err error
 	item.Active, item.Mode, err = s.Deployment(*item, item.Revision)
 	return err
 }

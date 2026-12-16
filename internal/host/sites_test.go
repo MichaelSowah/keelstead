@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/site"
 )
 
@@ -113,4 +114,43 @@ func TestApplicationPresets(t *testing.T) {
 	if len(items) != 3 || items[0].Type != "docker" {
 		t.Fatal(items)
 	}
+}
+
+func TestPendingSettings(t *testing.T) {
+	l, o, _ := sandbox(t)
+	_, err := l.initialize(o, testMount)
+	must(t, err)
+	m := SiteManager{host: l, supported: func() error { return nil }}
+	spec := site.Spec{Domain: "env.test", Type: "docker", Port: 8080, Health: "/"}
+	_, err = m.Create(spec)
+	must(t, err)
+	const sensitive = "private-setting-value"
+	_, err = m.ChangeSettings(spec.Domain, map[string]site.Setting{"TEST": {Value: sensitive, Secret: true}})
+	must(t, err)
+	if bytes.Contains(read(t, l.database()), []byte(sensitive)) {
+		t.Fatal("plaintext persisted")
+	}
+	for _, batch := range []map[string]site.Setting{{"TEST": {Value: "x"}}, {"GOOD": {Value: "x"}, "NO KEY": {Value: "bad"}}, {"UNKNOWN": {Unset: true}}} {
+		if _, err = m.ChangeSettings(spec.Domain, batch); err == nil {
+			t.Fatal("accepted invalid change")
+		}
+	}
+	s, values, err := m.Settings(spec.Domain)
+	must(t, err)
+	if s.Config != 1 || len(values) != 1 || values["TEST"].Value != "" || !values["TEST"].Secret {
+		t.Fatal("unexpected list")
+	}
+	_, err = m.ChangeSettings(spec.Domain, map[string]site.Setting{"TEST": {Unset: true}})
+	must(t, err)
+	must(t, m.writeSite(spec.Domain, func(db *inventory.Store, s site.Site) error {
+		old, err := m.environment(db, s, 1)
+		if err != nil {
+			return err
+		}
+		current, err := m.environment(db, s, 2)
+		if len(old.Values) != 1 || old.Values[0] != "TEST="+sensitive || len(current.Values) != 0 {
+			t.Fatal("snapshot changed")
+		}
+		return err
+	}))
 }

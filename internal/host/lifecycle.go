@@ -113,7 +113,15 @@ func (m SiteManager) Logs(ctx context.Context, domain string, tail int, follow b
 		ctx, stop = context.WithTimeout(ctx, 30*time.Second)
 		defer stop()
 	}
-	return docker.Logs(ctx, s, tail, follow, out)
+	var env site.Environment
+	if err = m.withInventory(false, func(db *inventory.Store, h inventory.Server) error {
+		var e error
+		env, e = m.environment(db, s, s.Candidate.Config)
+		return e
+	}); err != nil {
+		return err
+	}
+	return docker.Logs(ctx, s, tail, follow, out, env.Mask)
 }
 
 func (m SiteManager) Lifecycle(ctx context.Context, domain, action string, expected int64) error {

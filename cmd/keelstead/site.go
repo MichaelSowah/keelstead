@@ -147,6 +147,7 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 		}
 		fmt.Fprintf(out, "Site: %s\nID: %s\nType: %s\nPort: %d\nHealth: %s\nCreated (UTC): %s\nState: %s\nRevision: %d\n",
 			item.Domain, item.ID, item.Type, item.Port, item.Health, item.CreatedAt, item.State(), item.Revision)
+		fmt.Fprintf(out, "Configuration: active %d, latest %d\n", item.Active.Config, item.Config)
 		if item.Live.State != "" {
 			fmt.Fprintf(out, "Container state: %s\nReadiness: %s\n", item.Live.State, value(item.Live.Health))
 			if !item.Live.StartedAt.IsZero() {

@@ -81,7 +81,11 @@ func (m SiteManager) switchSite(ctx context.Context, domain, id, mode string, ex
 						return err
 					}
 					image = prior.Image
+					if image != s.Active.Image && prior.Config != s.Active.Config {
+						return errors.New("rollback references a different configuration; deploy the earlier digest explicitly after reviewing settings")
+					}
 				}
+				s.Config = s.Active.Config
 				if image == s.Active.Image {
 					return errors.New("no earlier distinct image to restore")
 				}
@@ -90,7 +94,7 @@ func (m SiteManager) switchSite(ctx context.Context, domain, id, mode string, ex
 			if err != nil {
 				return err
 			}
-			s.Candidate, err = launch(ctx, db, docker, s)
+			s.Candidate, err = m.launch(ctx, db, docker, s)
 			if err != nil {
 				return err
 			}

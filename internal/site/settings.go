@@ -1,0 +1,38 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package site
+
+import (
+	"errors"
+	"regexp"
+	"strings"
+)
+
+type Setting struct {
+	Value         string
+	Secret, Unset bool
+}
+type Environment struct {
+	Values, Mask []string
+	Postgres     bool
+}
+
+var variableName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
+
+func ValidateChanges(batch map[string]Setting) error {
+	if len(batch) == 0 || len(batch) > 512 {
+		return errors.New("expected 1 to 512 settings")
+	}
+	size := 0
+	for k, v := range batch {
+		if !variableName.MatchString(k) || strings.ContainsAny(v.Value, "\x00\r\n") || len(v.Value) > 65535 {
+			return errors.New("invalid setting name or value")
+		}
+		size += len(k) + len(v.Value) + 2
+	}
+	if size > 128<<10 {
+		return errors.New("environment exceeds 128 KiB")
+	}
+	return nil
+}

@@ -41,7 +41,7 @@ func (d *testDocker) Stop(ctx context.Context, s site.Site) error {
 	d.stopped = true
 	return nil
 }
-func (d *testDocker) Logs(ctx context.Context, s site.Site, tail int, follow bool, out io.Writer) error {
+func (d *testDocker) Logs(ctx context.Context, s site.Site, tail int, follow bool, out io.Writer, mask []string) error {
 	_, err := io.WriteString(out, s.Candidate.ID)
 	return err
 }
@@ -52,7 +52,7 @@ func (d *testDocker) Pull(context.Context, string) (string, error) {
 	d.pulls++
 	return "verified-id", nil
 }
-func (d *testDocker) Create(context.Context, site.Site) (string, error) {
+func (d *testDocker) Create(context.Context, site.Site, site.Environment) (string, error) {
 	d.creates++
 	return "container", nil
 }

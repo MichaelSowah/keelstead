@@ -101,12 +101,17 @@ func (s *Store) BeginCandidate(item site.Site, image string, expected int64) (si
 	if _, err = tx.Exec("INSERT INTO candidates(job_id,site_id,expected_revision,image) VALUES(?,?,?,?)", id, item.ID, expected, image); err != nil {
 		return c, err
 	}
+	if item.Config > 0 {
+		if err = change(tx, "UPDATE candidates SET config=? WHERE job_id=?", item.Config, id); err != nil {
+			return c, err
+		}
+	}
 	if err = change(tx, `UPDATE site_policies SET latest_job=?
         WHERE site_id=? AND repository=? AND active_revision=? AND COALESCE(latest_job,'')=?`,
 		id, item.ID, item.Repository, expected, item.Candidate.ID); err != nil {
 		return c, err
 	}
-	return site.Candidate{ID: id, Image: image, Step: "pulling"}, tx.Commit()
+	return site.Candidate{ID: id, Image: image, Step: "pulling", Config: item.Config}, tx.Commit()
 }
 
 // AdvanceCandidate commits each observed result and its job step together.

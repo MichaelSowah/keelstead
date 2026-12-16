@@ -13,10 +13,10 @@ import (
 const presetSchema = `ALTER TABLE sites ADD COLUMN preset TEXT NOT NULL DEFAULT 'docker' CHECK(preset IN ('docker','go','php'));
  ALTER TABLE candidates ADD COLUMN runtime TEXT NOT NULL DEFAULT '';
  PRAGMA user_version=6;`
-const latest = 6
+const latest = 7
 
 func upgrade(tx *sql.Tx, v int) error {
-	steps := [...]string{"", "", candidateSchema, routeSchema, powerSchema, presetSchema}
+	steps := [...]string{"", "", candidateSchema, routeSchema, powerSchema, presetSchema, settingsSchema}
 	for ; v < latest; v++ {
 		if _, err := tx.Exec(steps[v]); err != nil {
 			return err
@@ -32,6 +32,9 @@ func (s *Store) candidateDetails(c *site.Candidate) error {
 	v, err := s.schemaVersion()
 	if err != nil || v < 6 {
 		return err
+	}
+	if v >= 7 {
+		return s.db.QueryRow("SELECT runtime,config FROM candidates WHERE job_id=?", c.ID).Scan(&c.Runtime, &c.Config)
 	}
 	return s.db.QueryRow("SELECT runtime FROM candidates WHERE job_id=?", c.ID).Scan(&c.Runtime)
 }

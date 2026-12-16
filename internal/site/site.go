@@ -24,6 +24,7 @@ type Spec struct {
 }
 
 type Site struct {
+	Config int64
 	Spec
 	ID, ServerID, CreatedAt string
 	Repository              string
@@ -46,6 +47,7 @@ const MaxTail = 10000
 
 // Candidate identifies one private deployment attempt, never a public route.
 type Candidate struct {
+	Config                                                    int64
 	Runtime                                                   string
 	ID, Image, Step, Failure, ContainerID, ReleaseID, ImageID string
 	Port                                                      uint16

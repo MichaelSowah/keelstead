@@ -117,7 +117,7 @@ func createOptions(s site.Site, networkID, hostPort string) client.ContainerCrea
 	}
 }
 
-func (d *Docker) Create(ctx context.Context, s site.Site) (string, error) {
+func (d *Docker) Create(ctx context.Context, s site.Site, env site.Environment) (string, error) {
 	if err := s.Spec.Validate(); err != nil {
 		return "", err
 	}
@@ -139,7 +139,9 @@ func (d *Docker) Create(ctx context.Context, s site.Site) (string, error) {
 	if err = listener.Close(); err != nil {
 		return "", err
 	}
-	res, err := d.api.ContainerCreate(ctx, createOptions(s, bridge.ID, hostPort))
+	opts := createOptions(s, bridge.ID, hostPort)
+	opts.Config.Env = env.Values
+	res, err := d.api.ContainerCreate(ctx, opts)
 	if err != nil || res.ID == "" {
 		return "", errors.New("cannot create candidate container")
 	}

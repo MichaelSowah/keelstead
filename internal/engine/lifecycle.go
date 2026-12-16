@@ -76,7 +76,7 @@ func (d *Docker) Stop(ctx context.Context, s site.Site) error {
 	return nil
 }
 
-func (d *Docker) Logs(ctx context.Context, s site.Site, tail int, follow bool, out io.Writer) error {
+func (d *Docker) Logs(ctx context.Context, s site.Site, tail int, follow bool, out io.Writer, mask []string) error {
 	stream, err := d.api.ContainerLogs(ctx, s.Candidate.ContainerID, client.ContainerLogsOptions{
 		ShowStdout: true, ShowStderr: true, Tail: strconv.Itoa(tail), Follow: follow,
 	})
@@ -84,7 +84,7 @@ func (d *Docker) Logs(ctx context.Context, s site.Site, tail int, follow bool, o
 		return errors.New("cannot open container logs")
 	}
 	defer stream.Close()
-	return copyLogs(stream, out)
+	return copyLogs(stream, out, mask...)
 }
 
 // Filter complete lines, including fields split across Docker frames.
@@ -92,6 +92,7 @@ func (d *Docker) Logs(ctx context.Context, s site.Site, tail int, follow bool, o
 var sensitive = regexp.MustCompile("(?i)(authorization|cookie|password|passwd|token|secret|api[-_]?key|private[-_ ]?key|bearer |://[^ /]+:[^ /]+@)")
 
 type logLines struct {
+	mask     []string
 	out      io.Writer
 	buf      []byte
 	overflow bool
@@ -106,6 +107,12 @@ func (w *logLines) flush() error {
 	}, string(w.buf))
 	if w.overflow || sensitive.MatchString(line) {
 		line = "[redacted]"
+	}
+	for _, v := range w.mask {
+		if v != "" && strings.Contains(line, v) {
+			line = "[redacted]"
+			break
+		}
 	}
 	w.buf = w.buf[:0]
 	w.overflow = false
@@ -133,8 +140,8 @@ func (w *logLines) Write(b []byte) (int, error) {
 	return total, nil
 }
 
-func copyLogs(src io.Reader, out io.Writer) error {
-	stdout, stderr := &logLines{out: out}, &logLines{out: out}
+func copyLogs(src io.Reader, out io.Writer, mask ...string) error {
+	stdout, stderr := &logLines{out: out, mask: mask}, &logLines{out: out, mask: mask}
 	if _, err := stdcopy.StdCopy(stdout, stderr, src); err != nil {
 		return errors.New("cannot read container logs")
 	}

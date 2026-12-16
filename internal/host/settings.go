@@ -1,0 +1,56 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package host
+
+import (
+	"github.com/keelstead/keelstead/internal/inventory"
+	"github.com/keelstead/keelstead/internal/site"
+	"os"
+	"sort"
+)
+
+func (m SiteManager) environment(db *inventory.Store, s site.Site, revision int64) (site.Environment, error) {
+	var env site.Environment
+	key, err := os.ReadFile(m.host.key())
+	if err != nil {
+		return env, err
+	}
+	settings, err := db.Settings(s.ID, revision, key)
+	if err != nil {
+		return env, err
+	}
+	for k, v := range settings {
+		env.Values = append(env.Values, k+"="+v.Value)
+		if v.Secret {
+			env.Mask = append(env.Mask, v.Value)
+		}
+	}
+	sort.Strings(env.Values)
+	return env, nil
+}
+
+func (m SiteManager) ChangeSettings(domain string, batch map[string]site.Setting) (revision int64, err error) {
+	err = m.writeSite(domain, func(db *inventory.Store, s site.Site) error {
+		key, e := os.ReadFile(m.host.key())
+		if e != nil {
+			return e
+		}
+		revision, e = db.ChangeSettings(s, key, batch)
+		return e
+	})
+	return
+}
+
+func (m SiteManager) Settings(domain string) (s site.Site, values map[string]site.Setting, err error) {
+	s, err = m.recorded(domain)
+	if err != nil {
+		return
+	}
+	err = m.withInventory(false, func(db *inventory.Store, h inventory.Server) error {
+		var e error
+		values, e = db.Settings(s.ID, s.Config, nil)
+		return e
+	})
+	return
+}

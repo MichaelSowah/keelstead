@@ -29,6 +29,11 @@ const usage = `Keelstead — single-server host management
   keelstead recovery confirm --sha256 CHECKSUM
   keelstead doctor
   keelstead site create DOMAIN --type=php|go|docker --port=8080 --health=/health
+  keelstead site env list DOMAIN
+  keelstead site env set DOMAIN KEY=value
+  keelstead site env set DOMAIN KEY --secret
+  keelstead site env unset DOMAIN KEY
+  keelstead site env import DOMAIN --stdin
   keelstead site list
   keelstead site status DOMAIN
   keelstead site logs DOMAIN [--tail=100] [--follow]
@@ -55,6 +60,9 @@ func run(args []string, out, errs io.Writer) int {
 	}
 	switch args[0] {
 	case "site":
+		if len(args) > 1 && args[1] == "env" {
+			return envCommand(args[2:], os.Stdin, out, errs, host.Sites())
+		}
 		return siteCommand(args[1:], out, errs, host.Sites())
 	case "install":
 		return install(args[1:], out, errs)
