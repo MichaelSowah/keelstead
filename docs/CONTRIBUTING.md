@@ -2,7 +2,11 @@
 
 [Roadmap](ROADMAP.md) · [Naming conventions](CONVENTIONS.md) · [Security](SECURITY.md)
 
-Keelstead is in planning. The project licenses are set. The public contribution process is still being prepared. No separate contributor license agreement has been adopted.
+Keelstead is in early development. The public contribution process is still being prepared. No separate contributor license agreement has been adopted.
+
+## Local checks
+
+Run `go test ./...`, `go vet ./...` and `go test -race ./...` from the repository root. The tests use temporary directories and generated identities. They need no root privileges, installed host services or production keys. Test the installed CLI separately on a disposable Ubuntu machine using the [host setup guide](CLI.md#host-setup).
 
 ## Licensing contributions
 

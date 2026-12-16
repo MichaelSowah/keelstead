@@ -4,7 +4,19 @@ Keelstead is a free, open-source, self-hosted platform for deploying, managing a
 
 The defining workflow is a safe PHP upgrade. Clone a site into private staging, test a newer PHP version, promote the exact image that passed and roll back the code while keeping new orders and uploads. Go services, static websites, prebuilt HTTP images and reverse proxies share the same release history and routing controls.
 
-**Project status** · Planning. The project domain is `keelstead.dev`. No software has been released. Examples use the proposed `keelstead` command.
+**Project status** · v0.1.1 development build. The project domain is `keelstead.dev`. No stable release is available.
+
+## Build the CLI
+
+With Go 1.26.3 or newer, run these commands from the repository root on macOS or Linux.
+
+```bash
+go test ./...
+go build -o bin/keelstead ./cmd/keelstead
+./bin/keelstead version
+```
+
+The current commands are `version`, `init` and `doctor`. The last two require root on Ubuntu 24.04 LTS. Follow the [host setup guide](docs/CLI.md#host-setup) on a disposable machine with independent recovery storage. Site deployment starts in v0.1.2.
 
 ## Application types planned for v0.1
 
@@ -18,7 +30,7 @@ The defining workflow is a safe PHP upgrade. Clone a site into private staging, 
 
 Choose **Static Website** for plain HTML or an exported React, Vue, Nuxt or Flutter Web build. It needs no app container, listening port or database. Choose **Go** for a Go API, even when the frontend is a separate static site. The two can deploy and roll back independently.
 
-## First deployment
+## Planned first deployment
 
 In v0.1, CI builds PHP and Go applications and pushes the images to a registry. The host accepts a finished image by digest. The first demonstration uses a simple HTTP container. Set `HELLO_IMAGE` to the complete digest-pinned reference from CI.
 

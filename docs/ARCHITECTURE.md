@@ -60,11 +60,13 @@ Use one writer for each resource change. Local CLI, timer and API actions must s
 
 ## Host layout
 
-Use the [standard host paths](CONVENTIONS.md#host-paths). Read host settings from `/etc/keelstead/keelstead.yaml` and persist the inventory and job journal in `/var/lib/keelstead/keelstead.db`. Keep temporary sockets under `/run/keelstead/` so they can be recreated after a reboot.
+Use the [standard host paths](CONVENTIONS.md#host-paths). The CLI checks the generated server ID and key version in `/etc/keelstead/keelstead.yaml` against the inventory in `/var/lib/keelstead/keelstead.db`. Keep temporary sockets under `/run/keelstead/` so they can be recreated after a reboot.
 
 Separate site files under `/srv/keelstead/sites/` by stable site and environment IDs. Changing a domain leaves storage in place. Keep writable uploads separate from read-only release files so rolling back a release preserves new uploads.
 
 ## State model
+
+The first SQLite schema covers one server, its initialization job and encrypted records. The CLI takes an exclusive writer lock on the inventory directory. The job advances from `planned` to `exporting` to `complete`. A retry resumes the unfinished job with the same IDs. See [key recovery](SECURITY.md#what-initialization-writes) for the export sequence. Site, release, deployment and backup records follow in later checkpoints.
 
 | Record | Fields and invariant |
 |---|---|

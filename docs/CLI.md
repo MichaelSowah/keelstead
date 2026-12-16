@@ -2,9 +2,46 @@
 
 [Roadmap](ROADMAP.md) · [CI/CD](CI-CD.md) · [Deployment](DEPLOYMENT.md) · [Security](SECURITY.md)
 
-**Proposed v0.1 interface.** The commands below are design examples. No executable has been released. Run administrative commands locally on the server. CI can request a deployment for an authorized site over SSH.
+**v0.1.1 development build.** Only `version`, `init` and `doctor` are implemented. Site, database and CI deployment commands below describe later checkpoints.
 
-## First deployment
+## Host setup
+
+Build on a development machine with Go 1.26.3 or newer. Set `GOARCH=arm64` instead for an ARM64 server.
+
+```bash
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o bin/keelstead-linux-amd64 ./cmd/keelstead
+```
+
+Transfer the matching binary to a disposable Ubuntu 24.04 LTS host. Install Docker Engine, native Caddy and PostgreSQL separately. Keelstead checks those services and leaves their configuration alone.
+
+Prepare [recovery storage](SECURITY.md#v01-secret-storage-and-recovery) first. Use one public age recipient and a root-owned directory with mode `0700` on an independent, writable off-server filesystem. Keep the private identity off the host. Verify the mount and its persistence yourself. Use its absolute path without symlinks.
+
+Run these commands on the server, adjusting the binary name for the target architecture. An interactive first run prompts for the public recipient and directory.
+
+```bash
+sudo install -m 0755 ./keelstead-linux-amd64 /usr/local/bin/keelstead
+keelstead version
+sudo keelstead init
+sudo keelstead doctor
+```
+
+For unattended initialization, set `AGE_RECIPIENT` to the public key and supply both options.
+
+```bash
+sudo keelstead init --recipient "$AGE_RECIPIENT" --recovery-dir /mnt/recovery
+```
+
+Initialization prints the server ID and the encrypted export path. After an interruption, remount the same storage and repeat `sudo keelstead init`. A completed installation verifies its existing identity and key even with the recovery volume disconnected. Changing either recovery option is refused.
+
+| Exit code | Meaning |
+|---|---|
+| `0` | Command succeeded. For `init` this means inventory and recovery succeeded. Service failures appear as warnings and require attention before deployment. |
+| `1` | Initialization failed or a required `doctor` check failed. |
+| `2` | Invalid command or arguments. |
+
+Use `doctor` for readiness checks. It reads the inventory, verifies the local key against an encrypted record, queries the local Docker daemon, checks the Caddy systemd unit and probes PostgreSQL over its Unix socket. Verify off-host recovery separately. Site routing checks follow in v0.1.2.
+
+## Planned first deployment
 
 Start with a prebuilt HTTP service. Point the domain at the test server and supply `HELLO_IMAGE` as a complete registry reference ending in `@sha256:` followed by 64 hexadecimal digits. The sample service must listen on port 8080 and return HTTP 200 on `/health`. During initialization, choose a protected off-server recovery destination when prompted.
 
@@ -21,13 +58,13 @@ Creation records the site. The first successful deployment activates the public 
 
 ## Host and database commands
 
-The planned CLI location is `/usr/local/bin/keelstead`. See [host paths](CONVENTIONS.md#host-paths) for the configuration file, inventory and site storage used by `keelstead init`.
+The CLI location is `/usr/local/bin/keelstead`. See [host paths](CONVENTIONS.md#host-paths) for the configuration file, inventory and site storage used by `keelstead init`. Database commands are planned for v0.1.3.
 
 | Command | Behavior |
 |---|---|
-| `keelstead init` | Initialize host services, inventory and [key recovery](SECURITY.md). Repeated runs preserve existing keys and sites. |
+| `keelstead init` | Initialize local state and [key recovery](SECURITY.md). Report service readiness. Repeated runs preserve the inventory and key. |
 | `keelstead version` | Show the installed Keelstead version. |
-| `keelstead doctor` | Report service readiness, routing, storage, permissions and recovery setup without changing state or printing credentials. |
+| `keelstead doctor` | Report service readiness, host paths, permissions and local key verification without changing state or printing credentials. |
 | `keelstead database create SITE NAME` | Provision an isolated PostgreSQL database and restricted role for an eligible site. Store connection settings securely. |
 | `keelstead database list` | List managed databases and their owning environments. |
 | `keelstead database status SITE NAME` | Check availability and the assigned role's access. |

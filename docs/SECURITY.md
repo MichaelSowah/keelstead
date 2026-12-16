@@ -2,7 +2,7 @@
 
 [Roadmap](ROADMAP.md) · [Architecture](ARCHITECTURE.md) · [Recovery](BACKUP-RECOVERY.md)
 
-This document describes the proposed controls and tests. The first deployment assumes one trusted server owner. An unrelated tenant hosting service would require a separate review.
+The v0.1.1 build implements host initialization and key storage. The remaining controls describe later milestones. The first deployment assumes one trusted server owner. An unrelated tenant hosting service would require a separate review.
 
 ## Access and isolation
 
@@ -18,7 +18,25 @@ This document describes the proposed controls and tests. The first deployment as
 
 ## v0.1 secret storage and recovery
 
-Use a root-only, versioned key file outside Keelstead state and application directories. During `keelstead init`, require an operator-controlled recovery destination separate from the server and its backups. Export a protected recovery copy once per key version. Never print a key to standard output, CI logs or installation transcripts. If unattended initialization lacks a protected destination, stop with an actionable error. Repeated initialization must preserve the original key.
+### Preparing recovery
+
+Before [initialization](CLI.md#host-setup), generate a dedicated [age identity](https://age-encryption.org/) on a separate trusted machine. Keep that identity in an independent recovery store. Supply only its public recipient to Keelstead. The build accepts a single native age public key.
+
+Use an existing, root-owned `0700` directory on separately mounted off-server storage outside the backup set. The mount must support private files, atomic rename without replacement and directory sync. Keelstead rejects common local filesystems, volatile memory mounts and symlinks. It cannot establish physical independence or retention. Confirm both before use.
+
+### What initialization writes
+
+The CLI creates a 32-byte key in `/etc/keelstead/key-v1` and writes one encrypted `keelstead-<server-id>-v1.age` export to the recovery directory. Both files use mode `0600`. Exclude the local key from backups. Keep the export and the private age identity separate. The CLI never displays key bytes.
+
+The inventory records a pending encrypted export until the file is written and checked. A retry compares existing bytes and refuses to overwrite a different file. Once complete, the CLI clears the pending export. Subsequent runs verify the local key against an encrypted server ID in the inventory. Losing the local key after initialization requires recovery. Running `init` again will not create a replacement.
+
+### Recovery drill
+
+Use disposable data. On a separate isolated Ubuntu machine, restore a consistent copy of the inventory and its matching configuration into the [private host directories](CONVENTIONS.md#host-paths). On the trusted recovery machine, decrypt the export to a protected file with `age --decrypt -i IDENTITY -o OUTPUT EXPORT.age`. Never pipe the key to a terminal. Transfer that file securely to the isolated target as `/etc/keelstead/key-v1`, owned by root with mode `0600`. Run `sudo keelstead doctor` and verify the inventory check. Keep the original host offline if using its identity outside an isolated drill.
+
+The automated recovery test also decrypts a scoped fixture with the recovered key. Full site restore and assignment of a fresh server ID are planned for v0.2. The current CLI supports key version 1 only.
+
+### Material and recovery policy
 
 | Material | Where it belongs | Recovery rule |
 |---|---|---|

@@ -1,6 +1,6 @@
 # Keelstead roadmap
 
-**Consolidated roadmap · 16 December 2026 · Planning**
+**Consolidated roadmap · 16 December 2026 · v0.1.1 in development**
 
 **Make PHP upgrades safe to test and reverse.** A team should be able to clone production privately, test PHP 8.5 against a PHP 8.4 site, promote the exact image that passed and keep every order received since cloning. A production hotfix must block a stale promotion.
 
@@ -8,7 +8,7 @@ Keelstead is a free, self-hosted platform for modern web applications. Its relea
 
 The first engineering proof is smaller. Deploy one prebuilt HTTP image with automatic HTTPS, attempt an unhealthy replacement and verify that the previous release keeps serving. The full PHP upgrade and recovery drill follows in v0.2.
 
-This is the current version of the [original commercial platform roadmap](archive/commercial-hosting-platform-roadmap.md). It supersedes the archived scopes and estimates. The linked guides carry the detailed design. No milestone has passed yet.
+This is the current version of the [original commercial platform roadmap](archive/commercial-hosting-platform-roadmap.md). It supersedes the archived scopes and estimates. The [host setup guide](CLI.md#host-setup) covers the first development build. No public milestone has shipped yet.
 
 ## Product commitments and decisions
 

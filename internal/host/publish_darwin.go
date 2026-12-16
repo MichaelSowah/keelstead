@@ -1,0 +1,17 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package host
+
+import (
+	"errors"
+
+	"golang.org/x/sys/unix"
+)
+
+// macOS is a development target only.
+func persistent(string) error { return errors.New("recovery mounts require Linux") }
+
+func renameNew(from, to string) error {
+	return unix.RenamexNp(from, to, unix.RENAME_EXCL)
+}

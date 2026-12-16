@@ -18,7 +18,7 @@ Use `example.com` and its subdomains for hosted sites in examples. Keep the proj
 
 ## Source and images
 
-These are the intended publishing locations. Verify project control of the GitHub organization and registry before publishing packages or directing users to them.
+The Go module path is in use. The GitHub organization, public repository and registry below are intended publishing locations. Verify project control before publishing packages or directing users to them.
 
 | Purpose | Name |
 |---|---|
@@ -44,12 +44,13 @@ The [CLI](CLI.md) runs locally in v0.1 and v0.2. Neither release requires an API
 
 ## Host paths
 
-These are the planned Linux installation defaults.
+The v0.1.1 CLI initializes the following paths on Ubuntu. Site deployment and service sockets arrive in later checkpoints.
 
 | Purpose | Path | Contents |
 |---|---|---|
 | Configuration directory | `/etc/keelstead/` | Host configuration |
-| Configuration file | `/etc/keelstead/keelstead.yaml` | Host settings |
+| Configuration file | `/etc/keelstead/keelstead.yaml` | Generated server ID and key version |
+| Host encryption key | `/etc/keelstead/key-v1` | Root-only binary key, kept out of inventory and site backups |
 | Application data | `/var/lib/keelstead/` | Persistent Keelstead state |
 | SQLite database | `/var/lib/keelstead/keelstead.db` | Inventory, deployment revisions and job history |
 | Logs | `/var/log/keelstead/` | Keelstead log files |
