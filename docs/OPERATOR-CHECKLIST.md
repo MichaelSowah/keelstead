@@ -24,7 +24,7 @@ Use this exercise on an empty, disposable Ubuntu 24.04 AMD64 server. A second op
 - [ ] Change a test locally so the build fails. Confirm no publish or deploy request follows. Correct the test and rebuild.
 - [ ] Send a stale expected revision or a tag instead of a digest. Check that the request fails and the original revision still serves.
 - [ ] On the Go example, set `FAIL_HEALTH=1` with `site env set`. Attempt a fresh deployment. Verify that the previous revision stays healthy. Unset the flag and apply the new configuration with a healthy deployment.
-- [ ] Disconnect a deployment client. Use the restricted `status` request and the operator's history and status commands before retrying. Resolve any unfinished work with `site reconcile` after the writer exits.
+- [ ] Disconnect a deployment client. Use the restricted `status` request and the operator's history and status commands before retrying. After the writer exits, check for [running one-off commands](CLI.md#one-off-application-commands) before using `site reconcile` to recover an interrupted switch.
 - [ ] Capture the digest, revision, response body and expected HTTP status for each site. On the test host, use the following check for local HTTPS.
 
 ```bash

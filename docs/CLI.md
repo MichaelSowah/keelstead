@@ -98,11 +98,13 @@ Read the current revision and candidate ID with `site status`. First activation 
 | `keelstead site activate DOMAIN --candidate=ID --local --expected-revision=N` | Serve a `.test` site on `127.0.0.1:8443` using the local Caddy CA. See the [tested example](../README.md#activate-local-https). |
 | `keelstead site activate DOMAIN --candidate=ID --public --expected-revision=N` | Expose the application over public HTTPS for an owned hostname. See the [tested example](../README.md#activate-public-https). |
 | `keelstead site rollback DOMAIN --expected-revision=N` | With two or more successful revisions and no open candidate, activate the preceding distinct release as revision N+1. Check the retained static manifest or approved upstream again. Container rollback requires registry access and matching configuration revisions. |
-| `keelstead site reconcile` | Resume an interrupted start or stop, restore the last committed route, drain replaced containers or remove incomplete launches. Review uncertain one-off commands before retrying. Resume an interrupted site deletion with a fresh preview and confirmation. Ready private candidates remain available. |
+| `keelstead site reconcile` | Check for a [running one-off command](#one-off-application-commands) first. Resume an interrupted start or stop, restore the last committed route, drain replaced containers or remove incomplete launches. Review uncertain one-off commands before retrying. Resume an interrupted site deletion with a fresh preview and confirmation. Ready private candidates remain available. |
 
 Public activation requires an owned hostname with correct DNS and external connectivity for [automatic HTTPS](https://caddyserver.com/docs/automatic-https). The CLI leaves DNS and firewall configuration to the operator. HTTP redirects are disabled. Verification connects locally to Caddy with the site's hostname and requires a trusted certificate, HTTP 200 and the expected revision header. Test external reachability independently.
 
-If verification fails, the CLI restores the previous routes and keeps the candidate private for inspection. Unexpected Caddyfile edits block replacement. Resolve the discrepancy before retrying. After an interrupted switch, run `site reconcile` before changing candidates.
+If verification fails, the CLI restores the previous routes and keeps the candidate private for inspection. Unexpected Caddyfile edits block replacement. Resolve the discrepancy before retrying. After an interrupted switch, check for unfinished one-off commands before running `site reconcile`.
+
+**v0.1.5 recovery limitation** · If the previous backend is unhealthy, restoring its route can leave an unfinished change that blocks writes to other sites. Restore backend health if possible, then reconcile and verify the committed revision. Preserve the journal if recovery still fails. See the [v0.1.6 recovery plan](milestones/v0.1.6.md).
 
 ## Operate a site
 
@@ -170,7 +172,9 @@ keelstead site run orders.example.com --image="$ORDERS_IMAGE" --migration --back
 
 By default the command uses the active digest and configuration. An explicit digest from the approved repository uses the latest settings, which allows an initial migration before the first healthy deployment. Both modes pull the image. Supply the executable and arguments after `--`. Keelstead uses a separate container with networking disabled, a 15-minute deadline and the managed database socket when applicable. It filters output after completion and returns the command exit status. Keep secrets out of arguments and output.
 
-For schema changes take and verify a backup first. The operator must pass both `--migration` and `--backup-confirmed` to use the managed migration role. The flag confirms that the operator has checked the backup. Keelstead does not take or verify the backup. After interruption, run `keelstead site reconcile` and inspect migration history before retrying. An uncertain command is never replayed automatically.
+For schema changes take and verify a backup first. The operator must pass both `--migration` and `--backup-confirmed` to use the managed migration role. The flag confirms that the operator has checked the backup. Keelstead does not take or verify the backup. An uncertain command is never replayed automatically.
+
+**v0.1.5 interruption warning** · `keelstead site reconcile` can remove a still-running one-off container after its supervising CLI exits. Check whether the job is running before reconciling any site on the host. If it is running, let it finish. Record the exit status and check the application's migration history before cleanup. If the outcome is unclear, investigate before retrying.
 
 ## Delete a site
 

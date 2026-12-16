@@ -16,7 +16,7 @@ The CLI renders the committed routes and proposed change under a single writer l
 
 For an existing container hostname Caddy uses the filename `/etc/caddy/keelstead/DOMAIN/PORT-REVISION.live` to select the backend and revision header. Keelstead checks the previous filename and switches both values in one rename without reloading Caddy. Removing the file disables forwarding. Keep these directories under Keelstead's control.
 
-Verification checks the certificate chain, hostname, HTTP 200 and response revision. Container deployments also check the Docker binding. Static sites verify the served index hash. Static and proxy changes replace the validated Caddyfile and reload Caddy, including on the same hostname. Only then does SQLite advance the revision. When replacing a container, the old instance receives a graceful stop request with a 15-second deadline before removal. If interrupted, run `keelstead site reconcile` to restore the committed target or finish cleanup.
+Verification checks the certificate chain, hostname, HTTP 200 and response revision. Container deployments also check the Docker binding. Static sites verify the served index hash. Static and proxy changes replace the validated Caddyfile and reload Caddy, including on the same hostname. Only then does SQLite advance the revision. When replacing a container, the old instance receives a graceful stop request with a 15-second deadline before removal. After an interrupted switch, check for [running one-off commands](CLI.md#one-off-application-commands) before using `keelstead site reconcile`. In v0.1.5, [recovery can stall](milestones/v0.1.6.md) when the restored backend is unhealthy.
 
 The candidate port is written into Docker's saved configuration. Port conflicts during startup abort the candidate. A local activation uses the Caddy CA and loopback port 8443 for a `.test` name. Public activation uses the hostname and port 443. DNS, public issuance and external reachability need separate verification. Public and local visibility cannot be interchanged during replacement.
 
@@ -132,7 +132,7 @@ For a different destination, authorize it separately and repeat deployment and a
 
 ## Proposed v0.2 promotion workflow
 
-Continue with the PHP 8.4 site created above. Build a PHP 8.5 image in CI and supply its digest as `ORDERS_PHP85_IMAGE`. Staging uses a separate configuration. Promotion reuses the tested digest with production settings.
+Continue with the PHP 8.4 site created above. Build a PHP 8.5 image in CI and supply its digest as `ORDERS_PHP85_IMAGE`. The two hostnames select different [environments of the same site](milestones/v0.1.6.md#3-give-each-environment-a-stable-identity). Each has its own settings, credentials, database and uploads. Promotion reuses the tested digest with production settings and leaves production data in place.
 
 ```bash
 keelstead site clone orders.example.com staging.example.com
