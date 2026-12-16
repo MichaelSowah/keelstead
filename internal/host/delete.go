@@ -27,13 +27,22 @@ func (m SiteManager) Delete(ctx context.Context, domain, confirmation string) er
 		if s.Database.State == "provisioning" {
 			return errors.New("finish provisioning before retiring this site")
 		}
-		ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		ctx, cancel := context.WithTimeout(ctx, 4*time.Minute)
 		defer cancel()
 		p, err := db.PendingRetirement()
 		if err != nil {
 			return err
 		}
 		recovering := p.ID != ""
+		// A long-running job must not leave a host-wide retirement pending.
+		if !recovering {
+			if err = db.CheckRetirement(s); err != nil {
+				return err
+			}
+		}
+		if err = m.syncProcesses(ctx, db, s, true, ""); err != nil {
+			return err
+		}
 		if !recovering {
 			p, err = db.BeginRetirement(s)
 			if err != nil {

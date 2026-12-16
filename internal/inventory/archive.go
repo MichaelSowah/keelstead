@@ -33,25 +33,32 @@ func (s *Store) PendingRetirement() (Retirement, error) {
 	return p, err
 }
 
-func (s *Store) BeginRetirement(item site.Site) (Retirement, error) {
-	if err := s.Upgrade(); err != nil {
-		return Retirement{}, err
-	}
+func (s *Store) CheckRetirement(item site.Site) error {
 	v, err := s.schemaVersion()
 	if err != nil {
-		return Retirement{}, err
+		return err
 	}
 	if v >= stagingVersion {
 		var active bool
 		if err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM environments WHERE application_id=? AND name='staging' AND retired=0)`, item.ID).Scan(&active); err != nil {
-			return Retirement{}, err
+			return err
 		}
 		if active {
-			return Retirement{}, errors.New("retire staging before deleting its production site")
+			return errors.New("retire staging before deleting its production site")
 		}
 	}
+	return nil
+}
+
+func (s *Store) BeginRetirement(item site.Site) (Retirement, error) {
+	if err := s.Upgrade(); err != nil {
+		return Retirement{}, err
+	}
+	if err := s.CheckRetirement(item); err != nil {
+		return Retirement{}, err
+	}
 	p := Retirement{uuid.NewString(), item.ID, item.Domain}
-	_, err = s.db.Exec("INSERT INTO jobs(id,operation,target,step) VALUES(?,'site.delete',?,'retiring')", p.ID, item.ID)
+	_, err := s.db.Exec("INSERT INTO jobs(id,operation,target,step) VALUES(?,'site.delete',?,'retiring')", p.ID, item.ID)
 	return p, err
 }
 

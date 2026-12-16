@@ -120,10 +120,13 @@ func (m SiteManager) publish(ctx context.Context, db *inventory.Store, s site.Si
 	if err != nil {
 		return err
 	}
+	if err = m.syncProcesses(ctx, db, s, true, ""); err != nil {
+		return errors.Join(err, db.FinishRoute(p.ID, false))
+	}
 	if err = m.router.Install(ctx, before, after, false); err == nil {
 		err = m.verify(ctx, next)
 	} else if errors.Is(err, routing.ErrUntouched) {
-		return errors.Join(err, db.FinishRoute(p.ID, false))
+		return errors.Join(err, m.abortSwitch(db, p, s))
 	}
 	if err == nil && !s.Direct() {
 		err = checkReady(ctx, docker, s)
@@ -139,7 +142,7 @@ func (m SiteManager) publish(ctx context.Context, db *inventory.Store, s site.Si
 	if s.Direct() {
 		return db.FinishRoute(p.ID, true)
 	}
-	return finishDrain(db, docker, p, s, s.Active)
+	return m.finishSwitch(ctx, db, docker, p, next, s.Active)
 }
 
 func configs(db *inventory.Store, s site.Site, mode string) (routing.Config, routing.Config, site.Site, error) {
@@ -202,7 +205,24 @@ func (m SiteManager) restore(db *inventory.Store, p inventory.Change, s site.Sit
 	if err != nil {
 		return fmt.Errorf("route recovery incomplete; run keelstead site reconcile: %w", err)
 	}
-	return db.FinishRoute(p.ID, false)
+	return m.abortSwitch(db, p, s)
+}
+
+func (m SiteManager) abortSwitch(db *inventory.Store, p inventory.Change, s site.Site) error {
+	if err := db.FinishRoute(p.ID, false); err != nil {
+		return err
+	}
+	return m.syncProcesses(context.Background(), db, s, false, "")
+}
+
+// A failed process start must not roll traffic back across a commit or
+// leave the host-wide route journal blocking repairs on unrelated sites.
+func (m SiteManager) finishSwitch(ctx context.Context, db *inventory.Store, d candidateEngine, p inventory.Change, s site.Site, previous site.Candidate) error {
+	err := m.syncProcesses(ctx, db, s, false, "")
+	if err != nil {
+		err = fmt.Errorf("route committed, background work pending: %w", err)
+	}
+	return errors.Join(err, finishDrain(db, d, p, s, previous))
 }
 
 func finishDrain(db *inventory.Store, docker candidateEngine, p inventory.Change, s site.Site, previous site.Candidate) error {
@@ -262,7 +282,7 @@ func (m SiteManager) Reconcile(ctx context.Context) error {
 			return err
 		}
 		if p.ID == "" {
-			return m.reconcileCandidates(db, h)
+			return errors.Join(m.reconcileCandidates(db, h), m.reconcileProcesses(ctx, db, h))
 		}
 		s, err := db.Site(p.Domain)
 		if err != nil {
@@ -305,6 +325,6 @@ func (m SiteManager) Reconcile(ctx context.Context) error {
 				return err
 			}
 		}
-		return finishDrain(db, docker, p, s, previous)
+		return m.finishSwitch(ctx, db, docker, p, s, previous)
 	})
 }

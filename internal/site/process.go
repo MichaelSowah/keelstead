@@ -1,0 +1,38 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package site
+
+import (
+	"errors"
+	"strings"
+	"unicode/utf8"
+)
+
+// Process is the desired long-running command for a production role.
+// Arguments are public configuration. Secrets belong in site settings.
+type Process struct {
+	Role              string
+	Args              []string
+	GraceSeconds      int
+	Generation        string
+	Enabled, Draining bool
+}
+
+func (p Process) Validate() error {
+	if p.Role != "worker" || p.GraceSeconds < 1 || p.GraceSeconds > 60 || len(p.Args) == 0 || len(p.Args) > 128 || strings.TrimSpace(p.Args[0]) == "" {
+		return errors.New("expected a worker command and a drain timeout of 1 to 60 seconds")
+	}
+	size := 0
+	for _, a := range p.Args {
+		size += len(a)
+		if size > 16384 || strings.ContainsRune(a, 0) || !utf8.ValidString(a) {
+			return errors.New("invalid process arguments")
+		}
+	}
+	return nil
+}
+
+func (s Site) CanRunProcesses() bool {
+	return s.EnvironmentName == "production" && s.ApplicationID == s.ID && s.ID != "" && s.Active.ID != "" && s.Revision > 0 && (s.Type == "php" || s.Type == "go" || s.Type == "docker")
+}

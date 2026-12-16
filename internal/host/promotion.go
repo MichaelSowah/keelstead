@@ -28,6 +28,7 @@ type PromotionPlan struct {
 	Production, Stage site.Site
 	Target            site.Candidate
 	Migrations        inventory.MigrationPlan
+	Processes         []site.Process
 	Confirmation      string
 }
 
@@ -57,6 +58,15 @@ func (m SiteManager) Promote(ctx context.Context, o PromotionRequest, out io.Wri
 			return errors.New("production binding, resources or pending candidate changed; inspect both environments")
 		}
 		plan.Production, plan.Stage = prod, stage
+		plan.Processes, e = db.Processes(prod)
+		if e != nil {
+			return e
+		}
+		for _, p := range plan.Processes {
+			if !p.Enabled || p.Draining {
+				return errors.New("unfinished process change; run site reconcile")
+			}
+		}
 		plan.Migrations, e = db.ReconcileMigrations(prod, stage)
 		if e != nil {
 			return e

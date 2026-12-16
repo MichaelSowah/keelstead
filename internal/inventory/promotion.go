@@ -58,7 +58,7 @@ func recordPromotion(tx *sql.Tx, prod site.Site, id string, p *Promotion) error 
 		if _, err := tx.Exec(promotionSchema); err != nil {
 			return err
 		}
-	} else if v != promotionVersion {
+	} else if v < promotionVersion {
 		return errors.New("promotion requires a bound staging environment")
 	}
 	st := p.Stage

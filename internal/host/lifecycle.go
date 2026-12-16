@@ -213,13 +213,16 @@ func (m SiteManager) applyPower(ctx context.Context, db *inventory.Store, s site
 	}
 	if !recovering && stop == s.Stopped {
 		if stop && live.State == "stopped" {
-			return nil
+			return m.syncProcesses(ctx, db, s, true, "")
 		}
 		if !stop && live.State == "running" {
 			if err = checkReady(ctx, d, s); err != nil {
 				return err
 			}
-			return m.verify(ctx, s)
+			if err = m.verify(ctx, s); err != nil {
+				return err
+			}
+			return m.syncProcesses(ctx, db, s, false, "")
 		}
 	}
 	next := s
@@ -227,6 +230,11 @@ func (m SiteManager) applyPower(ctx context.Context, db *inventory.Store, s site
 	before, after, err := renderChange(db, next)
 	if err != nil {
 		return err
+	}
+	if stop {
+		if err = m.syncProcesses(ctx, db, s, true, ""); err != nil {
+			return err
+		}
 	}
 	if !recovering {
 		p, err = db.BeginPower(s, stop)
@@ -243,7 +251,7 @@ func (m SiteManager) applyPower(ctx context.Context, db *inventory.Store, s site
 	if stop {
 		if err = m.router.Install(ctx, before, after, recovering); err != nil {
 			if !recovering && errors.Is(err, routing.ErrUntouched) {
-				return errors.Join(err, db.FinishPower(p, s, false))
+				return errors.Join(err, db.FinishPower(p, s, false), m.syncProcesses(context.Background(), db, s, false, ""))
 			}
 			return pending(err)
 		}
@@ -289,5 +297,11 @@ func (m SiteManager) applyPower(ctx context.Context, db *inventory.Store, s site
 			return errors.Join(err, pending(db.FinishPower(p, s, false)))
 		}
 	}
-	return pending(db.FinishPower(p, s, true))
+	if err = db.FinishPower(p, s, true); err != nil {
+		return pending(err)
+	}
+	if !stop {
+		return m.syncProcesses(ctx, db, next, false, "")
+	}
+	return nil
 }

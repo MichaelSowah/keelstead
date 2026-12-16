@@ -8,7 +8,7 @@ For the [human walkthrough](OPERATOR-CHECKLIST.md) before user invitations, buil
 
 ## Updating existing v0.2 previews
 
-Before [promoting](CLI.md#promote-a-tested-release), save a compatible host backup and retain this build. Recording the first promotion candidate writes schema 19. Earlier development builds that support only schemas 1–18 cannot read it.
+Before [promoting](CLI.md#promote-a-tested-release), save a compatible host backup and retain this build. Promotion requires schema 19. Enabling a [production worker](CLI.md#production-processes) advances the inventory to at least schema 20. Keep a compatible backup before enabling it. Older binaries that lack the corresponding schema cannot read it.
 
 Save a compatible backup. After installing this CLI on an earlier development host, inspect [managed integration controls](CLI.md#staging-integration-controls). Remove conflicting keys and rebuild images that contain live service settings. Replace existing staging containers with a fresh deployment. An existing process keeps its original environment. Discard old private candidates. If a stopped preview predates these controls, preserve any test data you need and [recreate the preview](CLI.md#refresh-a-preview).
 

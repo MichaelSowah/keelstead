@@ -1,0 +1,210 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package host
+
+import (
+	"context"
+	"errors"
+	"io"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/keelstead/keelstead/internal/inventory"
+	"github.com/keelstead/keelstead/internal/site"
+)
+
+type processDocker struct {
+	*stageDocker
+	owners               map[string]string
+	events               []string
+	failStart, failDrain bool
+}
+
+func (d *processDocker) InspectProcess(_ context.Context, s site.Site, p site.Process) (string, error) {
+	owner := d.owners[p.Role]
+	if owner == "" {
+		return "missing", nil
+	}
+	if owner != s.Active.ID {
+		return "", errors.New("unexpected owner")
+	}
+	return "running", nil
+}
+
+func (d *processDocker) DrainProcess(ctx context.Context, s site.Site, p site.Process) error {
+	if _, ok := ctx.Deadline(); !ok {
+		return errors.New("unbounded drain")
+	}
+	if d.failDrain {
+		return context.DeadlineExceeded
+	}
+	if d.owners[p.Role] != "" {
+		d.events = append(d.events, "drain "+p.Role+" "+s.Active.ID)
+		delete(d.owners, p.Role)
+	}
+	return nil
+}
+
+func (d *processDocker) StartProcess(_ context.Context, s site.Site, p site.Process, env site.Environment) error {
+	if d.failStart {
+		return errors.New("interrupted start")
+	}
+	if d.owners[p.Role] != "" || s.Stopped || s.Domain != stageSource || s.Candidate.ID != s.Active.ID || !slices.Contains(env.Values, "LIVE_ONLY=production-test") || slices.Contains(env.Values, "STAGE_ONLY=isolated") {
+		return errors.New("unsafe process start")
+	}
+	d.owners[p.Role] = s.Active.ID
+	d.events = append(d.events, "start "+p.Role+" "+s.Active.ID)
+	return nil
+}
+
+func processFixture(t *testing.T) (SiteManager, *processDocker, PromotionRequest) {
+	t.Helper()
+	m, sd, o := promotionFixture(t, "go", "go1.26.0")
+	d := &processDocker{stageDocker: sd, owners: map[string]string{}}
+	m.connect = func() (candidateEngine, error) { return d, nil }
+	return m, d, o
+}
+
+func worker() site.Process {
+	return site.Process{Role: "worker", Args: []string{"/probe", "worker"}, Enabled: true, GraceSeconds: 30}
+}
+
+func TestWorkerHandoff(t *testing.T) {
+	m, d, o := processFixture(t)
+	ctx := t.Context()
+	old := previewPromotion(t, m, o)
+	if m.SetProcess(ctx, stageTarget, worker()) == nil {
+		t.Fatal("enabled staging jobs")
+	}
+	must(t, m.SetProcess(ctx, stageSource, worker()))
+	must(t, m.SetProcess(ctx, stageSource, worker()))
+	if _, err := m.Promote(ctx, old, io.Discard); err == nil {
+		t.Fatal("accepted superseded review")
+	}
+	first := d.owners["worker"]
+	must(t, m.Reconcile(ctx))
+	if len(d.events) != 1 || first == "" {
+		t.Fatal("duplicate or missing worker")
+	}
+	must(t, m.withInventory(false, func(db *inventory.Store, h inventory.Server) error {
+		for _, domain := range []string{stageSource, stageTarget} {
+			s, err := db.Site(domain)
+			if err != nil {
+				return err
+			}
+			rows, err := db.BackupRecords(ctx, s)
+			if err != nil {
+				return err
+			}
+			if (len(rows["processes"]) == 1) != (domain == stageSource) {
+				t.Fatal("process backup scope")
+			}
+		}
+		return nil
+	}))
+	_, err := m.Promote(ctx, previewPromotion(t, m, o), io.Discard)
+	must(t, err)
+	second := d.owners["worker"]
+	must(t, m.Rollback(ctx, stageSource, 2))
+	third := d.owners["worker"]
+	live, err := m.recorded(stageSource)
+	must(t, err)
+	if first == second || third == first || third != live.Active.ID || !slices.Equal(d.events, []string{"start worker " + first, "drain worker " + first, "start worker " + second, "drain worker " + second, "start worker " + third}) {
+		t.Fatal(d.events)
+	}
+	must(t, m.Lifecycle(ctx, stageSource, "stop", 3))
+	must(t, m.Reconcile(ctx))
+	if len(d.owners) != 0 {
+		t.Fatal("revived stopped worker")
+	}
+	must(t, m.Lifecycle(ctx, stageSource, "start", 3))
+	if d.owners["worker"] != third {
+		t.Fatal("missing worker after start")
+	}
+	if m.Delete(ctx, stageSource, Confirmation(live)) == nil || d.owners["worker"] != third {
+		t.Fatal("drained before checking for staging")
+	}
+	for _, domain := range []string{stageTarget, stageSource} {
+		s, e := m.recorded(domain)
+		must(t, e)
+		if domain == stageSource {
+			d.failDrain = true
+			if m.Delete(ctx, domain, Confirmation(s)) == nil {
+				t.Fatal("deleted while draining")
+			}
+			d.failDrain = false
+			must(t, m.Reconcile(ctx))
+		}
+		must(t, m.Delete(ctx, domain, Confirmation(s)))
+	}
+	must(t, m.Reconcile(ctx))
+	if len(d.owners) != 0 {
+		t.Fatal("retired worker still running")
+	}
+}
+
+func TestWorkerRetry(t *testing.T) {
+	for _, failure := range []string{"timeout", "restore", "start", "disable"} {
+		t.Run(failure, func(t *testing.T) {
+			m, d, _ := processFixture(t)
+			ctx := t.Context()
+			must(t, m.SetProcess(ctx, stageSource, worker()))
+			old := d.owners["worker"]
+			if failure == "disable" {
+				d.failDrain = true
+				if m.SetProcess(ctx, stageSource, site.Process{Role: "worker"}) == nil {
+					t.Fatal("lost failed drain")
+				}
+				d.failDrain = false
+				must(t, m.Reconcile(ctx))
+				if len(d.owners) != 0 || len(d.events) != 2 {
+					t.Fatal("resurrected disabled worker")
+				}
+				return
+			}
+			c, err := m.Launch(ctx, stageSource, sourceImage, 1)
+			must(t, err)
+			run, cancel := context.WithCancel(ctx)
+			defer cancel()
+			switch failure {
+			case "timeout":
+				d.failDrain = true
+			case "restore":
+				r := m.router.(*testRoutes)
+				r.reject = cancel
+				r.failRestore = true
+			case "start":
+				d.failStart = true
+			}
+			err = m.Activate(run, stageSource, c.ID, "local", 1)
+			if err == nil {
+				t.Fatal("hidden handoff error")
+			}
+			s, e := m.recorded(stageSource)
+			must(t, e)
+			if failure == "start" {
+				if s.Revision != 2 || !strings.Contains(err.Error(), "route committed") {
+					t.Fatal(err)
+				}
+			} else if s.Active.ID != old {
+				t.Fatal("switched despite failure")
+			}
+			if failure == "timeout" {
+				status, e := m.ProcessStatus(ctx, stageSource, "worker")
+				must(t, e)
+				if !status.Draining || status.Deployment != old || len(d.events) != 1 {
+					t.Fatal(status)
+				}
+			}
+			d.failDrain, d.failStart = false, false
+			m.router.(*testRoutes).failRestore = false
+			must(t, m.Reconcile(ctx))
+			must(t, m.Reconcile(ctx))
+			if d.owners["worker"] != s.Active.ID || len(d.events) != 3 {
+				t.Fatal(d.events)
+			}
+		})
+	}
+}

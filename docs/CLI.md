@@ -6,7 +6,7 @@
 
 ## Prepare a staging copy
 
-**Development only, v0.2.0-dev.** Use a disposable host. The first successful preparation advances the whole inventory to schema 17. The first allocation writes schema 18. Recording the first promotion candidate advances the host to schema 19. Preserve a [compatible recovery set](BACKUP-RECOVERY.md#choose-the-operation) first. The v0.1.6 CLI cannot open schemas 17–19.
+**Development only, v0.2.0-dev.** Use a disposable host. The first successful preparation advances the whole inventory to schema 17. The first allocation writes schema 18. Promotion requires schema 19 and managed workers require schema 20. Preserve a [compatible recovery set](BACKUP-RECOVERY.md#choose-the-operation) first. The v0.1.6 CLI cannot open schemas 17–20.
 
 Start with an active production site and an unused `.test` target domain. Read the active revision with `site status`. This example assumes revision 3.
 
@@ -166,7 +166,22 @@ Keelstead verifies every argument array against the corresponding staged command
 
 For a **static site**, use the same check and confirmation commands without schema or command flags. Production receives an independent copy of the verified static bundle. For a **reverse proxy**, also supply `--upstream=URL` to both commands. Explicitly authorize the production URL first. The approval binds its pinned address. Staging keeps its dedicated test endpoint.
 
-A successful switch creates a new production revision. [Rollback](#routing-and-rollback) restores the preceding distinct release and keeps live rows, uploads and applied schema changes. Promotion currently covers web traffic only. Keep workers, external writers and application schedulers under separate operator control. Read the [failure and recovery procedure](DEPLOYMENT.md#v02-promotion-workflow) before using it.
+A successful switch creates a new production revision. [Rollback](#routing-and-rollback) restores the preceding distinct release and keeps live rows, uploads and applied schema changes. Promotion transfers managed workers. Coordinate external writers and application schedulers separately. Read the [failure and recovery procedure](DEPLOYMENT.md#v02-promotion-workflow) before using it.
+
+## Production processes
+
+On an active production PHP, Go or Docker site, enable one long-running queue worker. Use an executable present in every release you plan to deploy or roll back to. For example, on a Laravel site with the PHP CLI installed, run
+
+```bash
+keelstead site worker orders.example.com --enable --drain-timeout=30 -- php artisan queue:work
+keelstead site worker orders.example.com --status
+```
+
+The command after `--` replaces the image entrypoint and arguments. Keelstead stores the arguments in plaintext in SQLite and passes them directly to Docker. Put credentials in [secret settings](#environment-settings-and-secrets). The worker uses the committed image, active settings, runtime database access, uploads and deployment bridge. Budget another container at the configured memory limit. Staging, private candidates, static sites and reverse proxies never receive managed processes.
+
+Handle SIGTERM by refusing new jobs, completing or safely returning the current job and exiting. The timeout is in seconds, with a default of 30 and a range of 1–60. A timeout stops the switch. Keelstead leaves the job to finish. Inspect `--status` and run `keelstead site reconcile` after it exits. A process that ignores SIGTERM needs operator intervention. Docker restarts the running service after a crash. A running state confirms process liveness only. Monitor queue progress separately.
+
+To change the command or timeout, first run `keelstead site worker orders.example.com --disable`. Repeat the identical enable or disable command to retry it. Site stop drains the worker and retains the command for site start. Deletion drains it before retiring the site. Rollback reuses the current process command with the restored release. Disable any external copy of the same worker before enabling this one.
 
 ## Host setup
 
@@ -403,4 +418,4 @@ Append `--offsite` to capture or schedule commands for [verified HTTPS transfer]
 
 ## Later commands
 
-The [v0.2 milestone](milestones/v0.2.md) still needs worker handoff, scheduler ownership and [fresh-host restore](BACKUP-RECOVERY.md#fresh-server-drill).
+The [v0.2 milestone](milestones/v0.2.md) still needs scheduler ownership and [fresh-host restore](BACKUP-RECOVERY.md#fresh-server-drill).

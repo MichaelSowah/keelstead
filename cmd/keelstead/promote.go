@@ -72,6 +72,9 @@ func promoteCommand(args []string, in io.Reader, out, errs io.Writer, m host.Sit
 		default:
 			fmt.Fprintln(out, "Image:", plan.Target.Image)
 		}
+		for _, p := range plan.Processes {
+			fmt.Fprintf(out, "%s: generation=%s drain=%ds\n", p.Role, p.Generation, p.GraceSeconds)
+		}
 		printPlan(out, plan.Migrations)
 		fmt.Fprintln(out, "Confirmation:", plan.Confirmation)
 	} else {
