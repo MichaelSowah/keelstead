@@ -57,6 +57,11 @@ func (m SiteManager) AllocateStaging(ctx context.Context, source, target, id str
 					return fmt.Errorf("retry staging allocation after checking PostgreSQL: %w", e)
 				}
 			}
+			if prod.Uploads {
+				if e = m.ensureUploads(db, &stage, 65532); e != nil {
+					return fmt.Errorf("retry staging allocation after checking uploads: %w", e)
+				}
+			}
 			return nil
 		}
 		if stage.Type != "static" || stage.Candidate.ID != "" {

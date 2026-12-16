@@ -283,3 +283,46 @@ func TestQueuedWriterRejectsStaleRevision(t *testing.T) {
 		t.Fatal("stale request was not rejected", err)
 	}
 }
+
+func TestStagingUploadsRetry(t *testing.T) {
+	l, o, _ := sandbox(t)
+	_, err := l.initialize(o, testMount)
+	must(t, err)
+	m := SiteManager{host: l, supported: func() error { return nil }}
+	prod, err := m.Create(site.Spec{Domain: "app.test", Type: "docker", Port: 8080, Health: "/"})
+	must(t, err)
+	uid := os.Geteuid()
+	must(t, m.withInventory(true, func(db *inventory.Store, _ inventory.Server) error {
+		stage, e := db.RegisterStaging(prod, "stage.test")
+		must(t, e)
+		must(t, m.ensureUploads(db, &prod, uid))
+		src, e := l.uploadDir(prod, false, uid)
+		must(t, e)
+		must(t, os.WriteFile(src+"/item", []byte("live"), 0600))
+		must(t, m.ensureUploads(db, &stage, uid))
+		dst, e := l.uploadDir(stage, false, uid)
+		must(t, e)
+		if _, e = os.Stat(dst + "/item"); !os.IsNotExist(e) {
+			t.Fatal("inherited upload")
+		}
+		must(t, os.WriteFile(dst+"/item", []byte("private"), 0600))
+		stage, e = db.Site(stage.Domain)
+		must(t, e)
+		if !stage.Uploads {
+			t.Fatal("missing stage uploads flag")
+		}
+		must(t, m.ensureUploads(db, &stage, uid))
+		if string(read(t, dst+"/item")) != "private" || string(read(t, src+"/item")) != "live" {
+			t.Fatal("lost isolation on retry")
+		}
+		must(t, os.Rename(dst, dst+".saved"))
+		if m.ensureUploads(db, &stage, uid) == nil {
+			t.Fatal("recreated missing storage")
+		}
+		stage.ID = prod.ID
+		if _, e = l.uploadDir(stage, false, uid); e == nil {
+			t.Fatal("accepted production path")
+		}
+		return nil
+	}))
+}

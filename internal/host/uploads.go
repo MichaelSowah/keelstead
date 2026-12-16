@@ -15,19 +15,35 @@ import (
 
 func (m SiteManager) EnableUploads(domain string) error {
 	return m.writeSite(domain, func(db *inventory.Store, s site.Site) error {
-		if s.Direct() || s.Candidate.Open() {
-			return errors.New("resolve any pending candidate on a container site first")
-		}
-		if _, err := m.host.uploadDir(s, !s.Uploads, 65532); err != nil {
-			return err
-		}
-		return db.EnableUploads(s)
+		return m.ensureUploads(db, &s, 65532)
 	})
+}
+
+// Repeating allocation validates the existing leaf without recreating
+// missing data. Each stage gets its own directory under the application.
+func (m SiteManager) ensureUploads(db *inventory.Store, s *site.Site, uid int) error {
+	if s.Direct() || s.Candidate.Open() {
+		return errors.New("resolve any pending candidate on a container site first")
+	}
+	if _, err := m.host.uploadDir(*s, !s.Uploads, uid); err != nil {
+		return err
+	}
+	if s.Uploads {
+		return nil
+	}
+	if err := db.EnableUploads(*s); err != nil {
+		return err
+	}
+	s.Uploads = true
+	return nil
 }
 
 // Only the leaf belongs to the application. Never recreate missing data
 // silently on a later deploy or let a symlink select another host path.
 func (l layout) uploadDir(s site.Site, create bool, uid int) (string, error) {
+	if s.EnvironmentName == "staging" && s.ApplicationID == s.ID {
+		return "", errors.New("staging storage requires a separate environment")
+	}
 	dir := l.sites
 	for _, id := range []string{s.ApplicationID, s.ID} {
 		if uuid.Validate(id) != nil {
