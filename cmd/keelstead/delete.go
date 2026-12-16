@@ -40,7 +40,16 @@ func deleteCommand(args []string, out, errs io.Writer, m host.SiteManager) int {
 		return operationError(errs, err)
 	}
 	fmt.Fprintf(out, "Preview only: %s (%s)\nType: %s  State: %s  Revision: %d\n", s.Domain, s.ID, s.Type, s.State(), s.Revision)
-	if s.Revision > 0 {
+	if s.Direct() {
+		if s.Revision > 0 {
+			fmt.Fprintln(out, "Remove HTTPS route:", s.Mode)
+		}
+		if s.Type == "proxy" {
+			fmt.Fprintln(out, "Leave upstream services untouched.")
+		} else {
+			fmt.Fprintln(out, "Retain static release directories.")
+		}
+	} else if s.Revision > 0 {
 		fmt.Fprintf(out, "Remove %s HTTPS route and container %s\n", s.Mode, s.Active.ContainerID)
 	}
 	if s.Candidate.Open() {

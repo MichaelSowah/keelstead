@@ -14,6 +14,16 @@ import (
 	"github.com/keelstead/keelstead/internal/site"
 )
 
+func (s *testSites) AuthorizeOrigin(_ context.Context, domain, url string) (site.Origin, error) {
+	return site.Origin{URL: url}, nil
+}
+func (s *testSites) Prepare(_ context.Context, domain, kind, input string, _ int64, _ bool) (site.Candidate, error) {
+	if kind != s.item.Type || input == "" {
+		return site.Candidate{}, site.ErrConflict
+	}
+	return site.Candidate{Digest: "preview"}, nil
+}
+
 type testSites struct {
 	item site.Site
 }
@@ -121,6 +131,11 @@ func TestSiteCommands(t *testing.T) {
 		{"restart app.example --expected-revision=1", 0, "restart complete"},
 		{"rollback app.example --expected-revision=2", 0, "revision 3"},
 		{"reconcile", 0, "No pending"},
+		{"create a.test --type=static --spa", 0, "Registered"},
+		{"deploy a.test --dir=dist --dry-run", 0, "Preview digest"},
+		{"create b.test --type=proxy", 0, "Registered"},
+		{"authorize b.test --upstream=https://example.org", 0, "Approved upstream"},
+		{"deploy b.test --upstream=https://example.org --private", 0, "Ready for activation"},
 	} {
 		var output bytes.Buffer
 		code := siteCommand(strings.Fields(tc.args), &output, &output, m)
@@ -132,6 +147,7 @@ func TestSiteCommands(t *testing.T) {
 
 func TestInvalidSitesRejectedBeforeHostAccess(t *testing.T) {
 	for _, args := range []string{
+		"create a.test --type=static --port=80", "create a.test --type=static --health=/", "create a.test --type=proxy --database=postgresql", "create a.test --type=proxy --spa", "deploy a.test --dir=dist --image=x --private", "authorize a.test --upstream=http://127.0.0.1:2019", "deploy a.test --dir=dist --upstream=https://example.com --private",
 		"status", "status invalid", "restart app.example --expected-revision=0", "start app.example bad", "logs app.example --tail=-1", "logs app.example --tail=10001", "logs app.example --bad", "status app.example extra", "list --image=private-input",
 		"create app.example --port=8080 --health=/", "create app.example --type=docker --health=/",
 		"create app.example --type=docker --port=8080", "create app.example --type=other --port=8080 --health=/",

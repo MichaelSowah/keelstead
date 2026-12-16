@@ -23,6 +23,8 @@ import (
 )
 
 type siteManager interface {
+	AuthorizeOrigin(context.Context, string, string) (site.Origin, error)
+	Prepare(context.Context, string, string, string, int64, bool) (site.Candidate, error)
 	Database(context.Context, string, string, bool) (site.Database, error)
 	Create(site.Spec) (site.Site, error)
 	List() ([]site.Site, error)
@@ -76,7 +78,7 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 		tw := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
 		fmt.Fprintln(tw, "DOMAIN\tTYPE\tPORT\tHEALTH PATH\tREVISION\tSTATE\tCONTAINER\tREADINESS")
 		for _, s := range items {
-			fmt.Fprintf(tw, "%s\t%s\t%d\t%s\t%d\t%s\t%s\t%s\n", s.Domain, s.Type, s.Port, s.Health, s.Revision, s.State(), value(s.Live.State), value(s.Live.Health))
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d\t%s\t%s\t%s\n", s.Domain, s.Type, portLabel(s), s.Health, s.Revision, s.State(), value(s.Live.State), value(s.Live.Health))
 		}
 		if err := tw.Flush(); err != nil {
 			return failed(err)
@@ -93,6 +95,15 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 	}
 	flags := flag.NewFlagSet("site", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
+	has := func(name string) bool {
+		found := false
+		flags.Visit(func(f *flag.Flag) {
+			if f.Name == name {
+				found = true
+			}
+		})
+		return found
+	}
 	switch args[0] {
 	case "logs":
 		tail := flags.Int("tail", 100, "number of lines")
@@ -119,18 +130,31 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 	case "create":
 		database := flags.String("database", "", "managed database")
 		spec := site.Spec{Domain: domain}
+		flags.BoolVar(&spec.SPA, "spa", false, "enable static SPA fallback")
 		flags.StringVar(&spec.Type, "type", "", "application type")
 		port := flags.String("port", "", "internal HTTP port")
 		flags.StringVar(&spec.Health, "health", "", "HTTP readiness path")
 		if err := flags.Parse(args[2:]); err != nil || flags.NArg() != 0 {
 			return invalid()
 		}
-		n, err := strconv.ParseUint(*port, 10, 16)
-		if err != nil {
-			fmt.Fprintln(errs, "--port must be between 1 and 65535")
-			return 2
+		if has("spa") && spec.Type != "static" {
+			return invalid()
 		}
-		spec.Port = int(n)
+		if spec.Direct() {
+			if has("database") || has("port") || (spec.Type == "static" && has("health")) {
+				return invalid()
+			}
+			if !has("health") {
+				spec.Health = "/"
+			}
+		} else {
+			n, err := strconv.ParseUint(*port, 10, 16)
+			if err != nil {
+				fmt.Fprintln(errs, "--port must be between 1 and 65535")
+				return 2
+			}
+			spec.Port = int(n)
+		}
 		if err = spec.Validate(); err != nil {
 			fmt.Fprintln(errs, err)
 			return 2
@@ -158,9 +182,16 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 		if err != nil {
 			return failed(err)
 		}
-		fmt.Fprintf(out, "Site: %s\nID: %s\nType: %s\nPort: %d\nHealth: %s\nCreated (UTC): %s\nState: %s\nRevision: %d\n",
-			item.Domain, item.ID, item.Type, item.Port, item.Health, item.CreatedAt, item.State(), item.Revision)
-		fmt.Fprintf(out, "Configuration: active %d, latest %d\n", item.Active.Config, item.Config)
+		fmt.Fprintf(out, "Site: %s\nID: %s\nType: %s\nPort: %s\nHealth: %s\nCreated (UTC): %s\nState: %s\nRevision: %d\n",
+			item.Domain, item.ID, item.Type, portLabel(item), item.Health, item.CreatedAt, item.State(), item.Revision)
+		if item.Direct() {
+			if item.Type == "static" {
+				fmt.Fprintln(out, "SPA fallback:", item.SPA)
+			}
+			fmt.Fprintln(out, "Readiness:", value(item.Live.Health))
+		} else {
+			fmt.Fprintf(out, "Configuration: active %d, latest %d\n", item.Active.Config, item.Config)
+		}
 		if item.Database.ID != "" {
 			fmt.Fprintln(out, "Database:", item.Database.Name, item.Database.State)
 		}
@@ -177,7 +208,12 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 			if item.Mode == "local" {
 				suffix = ":8443"
 			}
-			fmt.Fprintf(out, "Active deployment: %s\nURL: https://%s%s\nActive image: %s\nActive backend: http://127.0.0.1:%d\n", item.Active.ReleaseID, item.Domain, suffix, item.Active.Image, item.Active.Port)
+			fmt.Fprintf(out, "Active deployment: %s\nURL: https://%s%s\n", item.Active.ReleaseID, item.Domain, suffix)
+			if !item.Direct() {
+				fmt.Fprintf(out, "Active image: %s\nActive backend: http://127.0.0.1:%d\n", item.Active.Image, item.Active.Port)
+			} else if item.Type == "proxy" {
+				fmt.Fprintln(out, "Active upstream:", item.Active.Origin.URL, item.Active.Origin.Address)
+			}
 		}
 		if item.Active.Runtime != "" {
 			fmt.Fprintln(out, "Runtime:", item.Active.Runtime)
@@ -222,8 +258,23 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 		}
 		fmt.Fprintf(out, "Verified HTTPS for %s at revision %d.\n", domain, *revision+1)
 	case "authorize":
+		origin := flags.String("upstream", "", "approved upstream")
 		repo := flags.String("repository", "", "allowed repository")
-		if err := flags.Parse(args[2:]); err != nil || flags.NArg() != 0 || site.Repository(*repo) != nil {
+		if err := flags.Parse(args[2:]); err != nil || flags.NArg() != 0 || flags.NFlag() != 1 {
+			return invalid()
+		}
+		if has("upstream") {
+			if _, err = site.OriginURL(*origin); err != nil {
+				return invalid()
+			}
+			o, e := manager.AuthorizeOrigin(context.Background(), domain, *origin)
+			if e != nil {
+				return failed(e)
+			}
+			fmt.Fprintln(out, "Approved upstream:", o.URL, o.Address)
+			return 0
+		}
+		if site.Repository(*repo) != nil {
 			return invalid()
 		}
 		if err := manager.Authorize(domain, *repo); err != nil {
@@ -240,6 +291,8 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 		}
 		fmt.Fprintln(out, "Discarded private candidate", *id)
 	case "deploy":
+		dir := flags.String("dir", "", "static build directory")
+		origin := flags.String("upstream", "", "upstream URL")
 		image := flags.String("image", "", "digest-pinned image")
 		dry := flags.Bool("dry-run", false, "preview deployment")
 		private := flags.Bool("private", false, "start a private candidate")
@@ -250,6 +303,35 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 		if *dry == *private || *expected < 0 || (*dry && *expected != 0) {
 			fmt.Fprintln(errs, "Choose --dry-run or --private. Use site activate after a private launch.")
 			return 2
+		}
+		if has("dir") || has("upstream") {
+			if has("image") || has("dir") == has("upstream") {
+				return invalid()
+			}
+			kind, input := "static", *dir
+			if has("upstream") {
+				if _, e := site.OriginURL(*origin); e != nil {
+					return invalid()
+				}
+				kind, input = "proxy", *origin
+			}
+			if input == "" {
+				return invalid()
+			}
+			ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+			defer cancel()
+			c, e := manager.Prepare(ctx, domain, kind, input, *expected, *dry)
+			if e != nil {
+				return failed(e)
+			}
+			if *dry {
+				fmt.Fprintln(out, "Preview digest:", c.Digest)
+				fmt.Fprintln(out, "Dry run only. No changes or upstream requests made.")
+			} else {
+				showCandidate(out, c)
+				fmt.Fprintln(out, "Ready for activation. Routing unchanged.")
+			}
+			return 0
 		}
 		if err = site.Image(*image); err != nil {
 			fmt.Fprintln(errs, err)
@@ -278,6 +360,13 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 	return 0
 }
 
+func portLabel(s site.Site) string {
+	if s.Direct() {
+		return "-"
+	}
+	return strconv.Itoa(s.Port)
+}
+
 func value(s string) string {
 	if s == "" {
 		return "-"
@@ -286,7 +375,15 @@ func value(s string) string {
 }
 
 func showCandidate(out io.Writer, c site.Candidate) {
-	fmt.Fprintf(out, "Candidate: %s\nLast recorded step: %s\nImage: %s\n", c.ID, c.Step, c.Image)
+	fmt.Fprintf(out, "Candidate: %s\nLast recorded step: %s\n", c.ID, c.Step)
+	if c.Digest != "" {
+		fmt.Fprintln(out, "Release:", c.Digest)
+		if c.Origin.URL != "" {
+			fmt.Fprintln(out, "Candidate upstream:", c.Origin.URL, c.Origin.Address)
+		}
+		return
+	}
+	fmt.Fprintln(out, "Image:", c.Image)
 	if c.Runtime != "" {
 		fmt.Fprintln(out, "Candidate runtime:", c.Runtime)
 	}

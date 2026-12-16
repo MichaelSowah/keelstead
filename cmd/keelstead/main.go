@@ -17,7 +17,7 @@ import (
 	"github.com/keelstead/keelstead/internal/host"
 )
 
-var version = "v0.1.3"
+var version = "v0.1.4-dev"
 
 const usage = `Keelstead — single-server host management
 
@@ -32,6 +32,10 @@ const usage = `Keelstead — single-server host management
   keelstead database list
   keelstead database status DOMAIN NAME
   keelstead site create DOMAIN --type=php|go|docker --port=8080 --health=/health [--database=postgresql]
+  keelstead site create DOMAIN --type=static [--spa]
+  keelstead site create DOMAIN --type=proxy [--health=/]
+  keelstead site authorize DOMAIN --upstream=URL
+  keelstead site deploy DOMAIN (--dir=PATH | --upstream=URL) (--dry-run | --private [--expected-revision=N])
   keelstead site env list DOMAIN
   keelstead site env set DOMAIN KEY=value
   keelstead site env set DOMAIN KEY --secret
