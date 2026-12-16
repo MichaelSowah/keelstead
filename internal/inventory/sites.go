@@ -24,9 +24,12 @@ const siteSchema = `CREATE TABLE sites (
 PRAGMA user_version=2;`
 
 func selectSites(version int) string {
-	base := `SELECT s.id,s.server_id,s.domain,s.type,s.port,s.health,s.created_at,`
+	base := `SELECT s.id,s.server_id,s.domain,s.type,s.port,s.health,s.created_at,0,`
 	if version >= 6 {
-		base = `SELECT s.id,s.server_id,s.domain,s.preset,s.port,s.health,s.created_at,`
+		base = `SELECT s.id,s.server_id,s.domain,s.preset,s.port,s.health,s.created_at,0,`
+	}
+	if version >= 10 {
+		base = `SELECT s.id,s.server_id,s.domain,s.type,COALESCE(s.port,0),s.health,s.created_at,s.spa,`
 	}
 	if version == 2 {
 		return base + `0,'',0,'','','','','','','',0 FROM sites s`
@@ -47,7 +50,7 @@ func selectSites(version int) string {
 func scanSite(row interface{ Scan(...any) error }) (site.Site, error) {
 	var s site.Site
 	c := &s.Candidate
-	err := row.Scan(&s.ID, &s.ServerID, &s.Domain, &s.Type, &s.Port, &s.Health, &s.CreatedAt,
+	err := row.Scan(&s.ID, &s.ServerID, &s.Domain, &s.Type, &s.Port, &s.Health, &s.CreatedAt, &s.SPA,
 		&s.Stopped, &s.Repository, &s.Revision, &c.ID, &c.Image, &c.Step, &c.Failure, &c.ContainerID, &c.ReleaseID, &c.ImageID, &c.Port)
 	if errors.Is(err, sql.ErrNoRows) {
 		return s, site.ErrMissing
@@ -58,7 +61,7 @@ func scanSite(row interface{ Scan(...any) error }) (site.Site, error) {
 	if uuid.Validate(s.ID) != nil || uuid.Validate(s.ServerID) != nil || s.Spec.Validate() != nil {
 		return site.Site{}, errors.New("invalid site record")
 	}
-	if (s.Repository != "" && site.Repository(s.Repository) != nil) || (c.ID != "" && (uuid.Validate(c.ID) != nil || s.Allows(c.Image) != nil)) {
+	if (s.Repository != "" && site.Repository(s.Repository) != nil) || (c.ID != "" && (uuid.Validate(c.ID) != nil || !s.Direct() && s.Allows(c.Image) != nil)) {
 		return site.Site{}, errors.New("invalid deployment record")
 	}
 	return s, nil
@@ -150,11 +153,20 @@ func (s *Store) Register(serverID string, spec site.Spec) (site.Site, error) {
 		return empty, err
 	}
 	id := uuid.NewString()
-	if _, err = tx.Exec(`INSERT INTO sites(id,server_id,domain,type,port,health) VALUES(?,?,?,?,?,?)`,
+	if version >= 10 {
+		if _, err = tx.Exec(`INSERT INTO sites(id,server_id,domain,type,port,health,spa) VALUES(?,?,?,?,NULLIF(?,0),?,?)`, id, serverID, spec.Domain, spec.Type, spec.Port, spec.Health, spec.SPA); err != nil {
+			return empty, err
+		}
+		if spec.Direct() {
+			if _, err = tx.Exec("INSERT INTO site_policies(site_id,repository) VALUES(?,'')", id); err != nil {
+				return empty, err
+			}
+		}
+	} else if _, err = tx.Exec(`INSERT INTO sites(id,server_id,domain,type,port,health) VALUES(?,?,?,?,?,?)`,
 		id, serverID, spec.Domain, "docker", spec.Port, spec.Health); err != nil {
 		return empty, err
 	}
-	if version >= 6 {
+	if version >= 6 && version < 10 {
 		if err = change(tx, "UPDATE sites SET preset=? WHERE id=?", spec.Type, id); err != nil {
 			return empty, err
 		}

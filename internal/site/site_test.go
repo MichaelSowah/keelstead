@@ -22,7 +22,7 @@ func TestDomain(t *testing.T) {
 }
 
 func TestSpec(t *testing.T) {
-	spec := Spec{"app.example", "docker", 8080, "/health"}
+	spec := Spec{"app.example", "docker", 8080, "/health", false}
 	for _, path := range []string{"/", "/health", "/v1/ready/", "/.well-known/status"} {
 		spec.Health = path
 		if err := spec.Validate(); err != nil {

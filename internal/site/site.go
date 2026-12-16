@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Package site defines the contract for HTTP container sites and deployment plans.
+// Package site defines the contract for sites and deployment plans.
 package site
 
 import (
@@ -21,6 +21,7 @@ type Spec struct {
 	Domain, Type string
 	Port         int
 	Health       string
+	SPA          bool
 }
 
 type Site struct {
@@ -48,6 +49,8 @@ const MaxTail = 10000
 
 // Candidate identifies one private deployment attempt, never a public route.
 type Candidate struct {
+	Digest, IndexHash                                         string
+	Origin                                                    Origin
 	Config                                                    int64
 	Runtime                                                   string
 	ID, Image, Step, Failure, ContainerID, ReleaseID, ImageID string
@@ -129,12 +132,23 @@ func isASCII(s string) bool {
 	return true
 }
 
+func (s Spec) Direct() bool { return s.Type == "static" || s.Type == "proxy" }
+
 func (s Spec) Validate() error {
 	if name, err := Domain(s.Domain); err != nil || name != s.Domain {
 		return errors.New("expected a normalized site domain")
 	}
+	if s.SPA && s.Type != "static" {
+		return errors.New("--spa requires a static site")
+	}
+	if s.Direct() {
+		if s.Port != 0 || (s.Type == "static" && s.Health != "/") {
+			return errors.New("unexpected port or static readiness path")
+		}
+		return validateHealth(s.Health)
+	}
 	if s.Type != "docker" && s.Type != "go" && s.Type != "php" {
-		return errors.New("choose --type=php, go or docker")
+		return errors.New("choose --type=php, go, docker, static or proxy")
 	}
 	if s.Port < 1 || s.Port > 65535 {
 		return errors.New("--port must be between 1 and 65535")

@@ -1,0 +1,145 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package inventory
+
+import (
+	"database/sql"
+	"errors"
+	"regexp"
+
+	"github.com/google/uuid"
+
+	"github.com/keelstead/keelstead/internal/site"
+)
+
+// Preserve the sites table and its foreign keys while removing the legacy
+// docker-only type and mandatory port. Direct routes have no bound ports.
+const directSchema = `
+ALTER TABLE sites DROP COLUMN type;
+ALTER TABLE sites ADD COLUMN type TEXT NOT NULL DEFAULT 'docker' CHECK(type IN ('php','go','docker','static','proxy'));
+UPDATE sites SET type=preset;
+ALTER TABLE sites DROP COLUMN preset;
+ALTER TABLE sites RENAME COLUMN port TO old_port;
+ALTER TABLE sites ADD COLUMN port INTEGER CHECK(port BETWEEN 1 AND 65535);
+UPDATE sites SET port=old_port;
+ALTER TABLE sites DROP COLUMN old_port;
+ALTER TABLE sites ADD COLUMN spa INTEGER NOT NULL DEFAULT 0 CHECK(spa IN (0,1));
+CREATE TABLE origins(
+ site_id TEXT NOT NULL REFERENCES sites(id),url TEXT NOT NULL,address TEXT NOT NULL,
+ PRIMARY KEY(site_id,url)
+) STRICT;
+CREATE TABLE route_artifacts(
+ job_id TEXT PRIMARY KEY REFERENCES candidates(job_id),
+ digest TEXT NOT NULL,index_hash TEXT NOT NULL,upstream TEXT NOT NULL,address TEXT NOT NULL
+) STRICT;
+PRAGMA user_version=10;`
+
+func (s *Store) ApproveOrigin(item site.Site, o site.Origin) error {
+	if item.Type != "proxy" || o.Validate(item.Domain) != nil {
+		return errors.New("expected a valid proxy origin")
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	result, err := tx.Exec(`INSERT INTO origins VALUES(?,?,?) ON CONFLICT(site_id,url) DO UPDATE SET address=excluded.address WHERE address!=excluded.address`, item.ID, o.URL, o.Address)
+	if err != nil {
+		return err
+	}
+	if n, e := result.RowsAffected(); e != nil || n == 0 {
+		return e
+	}
+	if _, err = tx.Exec(`INSERT INTO jobs(id,operation,target,step,finished_at) VALUES(?,'site.authorize',?,'complete',CURRENT_TIMESTAMP)`, uuid.NewString(), item.ID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *Store) Approved(item site.Site, url string) (site.Origin, error) {
+	o := site.Origin{URL: url}
+	err := s.db.QueryRow("SELECT address FROM origins WHERE site_id=? AND url=?", item.ID, url).Scan(&o.Address)
+	if errors.Is(err, sql.ErrNoRows) {
+		return o, errors.New("authorize this exact upstream for this site first")
+	}
+	if err != nil {
+		return o, err
+	}
+	return o, o.Validate(item.Domain)
+}
+
+var sha = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+func validArtifact(item site.Site, c site.Candidate) bool {
+	if !sha.MatchString(c.Digest) || c.Port != 0 || c.Image != "" || c.ContainerID != "" {
+		return false
+	}
+	switch item.Type {
+	case "static":
+		return sha.MatchString(c.IndexHash) && c.Origin == (site.Origin{})
+	case "proxy":
+		return c.IndexHash == "" && c.Origin.Validate(item.Domain) == nil && c.Digest == c.Origin.Digest(item.Health)
+	}
+	return false
+}
+
+func (s *Store) loadArtifact(item site.Site, c *site.Candidate) error {
+	err := s.db.QueryRow(`SELECT a.digest,a.index_hash,a.upstream,a.address FROM route_artifacts a JOIN candidates c ON c.job_id=a.job_id WHERE a.job_id=? AND c.site_id=?`, c.ID, item.ID).Scan(&c.Digest, &c.IndexHash, &c.Origin.URL, &c.Origin.Address)
+	if err != nil {
+		return err
+	}
+	if !validArtifact(item, *c) {
+		return errors.New("invalid route artifact")
+	}
+	c.ReleaseID = c.Digest
+	return nil
+}
+
+// A snapshot or probe completes before any route is touched. Publish the
+// candidate and its verified artifact atomically under the host writer lock.
+func (s *Store) StageArtifact(item site.Site, c site.Candidate) (site.Candidate, error) {
+	if !validArtifact(item, c) {
+		return c, errors.New("invalid release")
+	}
+	if item.Candidate.Open() {
+		if item.Candidate.Step == "ready" && item.Candidate.Digest == c.Digest {
+			return item.Candidate, nil
+		}
+		return c, errors.New("discard or activate the current candidate first")
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return c, err
+	}
+	defer tx.Rollback()
+	c.ID, c.Step, c.ReleaseID = uuid.NewString(), "ready", c.Digest
+	if _, err = tx.Exec(`INSERT INTO jobs(id,operation,target,step,finished_at) VALUES(?,'site.private',?,'ready',CURRENT_TIMESTAMP)`, c.ID, item.ID); err != nil {
+		return c, err
+	}
+	if _, err = tx.Exec(`INSERT INTO candidates(job_id,site_id,expected_revision,image) VALUES(?,?,?,'')`, c.ID, item.ID, item.Revision); err != nil {
+		return c, err
+	}
+	if _, err = tx.Exec(`INSERT INTO route_artifacts VALUES(?,?,?,?,?)`, c.ID, c.Digest, c.IndexHash, c.Origin.URL, c.Origin.Address); err != nil {
+		return c, err
+	}
+	if err = change(tx, `UPDATE site_policies SET latest_job=? WHERE site_id=? AND active_revision=? AND COALESCE(latest_job,'')=?`, c.ID, item.ID, item.Revision, item.Candidate.ID); err != nil {
+		return c, err
+	}
+	return c, tx.Commit()
+}
+
+func (s *Store) DiscardArtifact(item site.Site) error {
+	if !item.Direct() || item.Candidate.Step != "ready" {
+		return errors.New("expected ready direct candidate")
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err = change(tx, `UPDATE jobs SET step='discarded' WHERE id=? AND target=? AND step='ready' AND id=(SELECT latest_job FROM site_policies WHERE site_id=?)`, item.Candidate.ID, item.ID, item.ID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}

@@ -48,6 +48,14 @@ func (s *Store) PendingRoute() (Change, error) {
 func (s *Store) Deployment(item site.Site, revision int64) (site.Candidate, string, error) {
 	var c site.Candidate
 	var mode string
+	if item.Direct() {
+		err := s.db.QueryRow(`SELECT candidate_id,mode FROM route_changes WHERE site_id=? AND revision=? AND committed=1`, item.ID, revision).Scan(&c.ID, &mode)
+		if err != nil {
+			return c, "", err
+		}
+		err = s.loadArtifact(item, &c)
+		return c, mode, err
+	}
 	err := s.db.QueryRow(`SELECT c.job_id,c.image,c.container_id,c.port,c.release_id,r.image_id,d.mode
         FROM route_changes d JOIN candidates c ON c.job_id=d.candidate_id AND c.site_id=d.site_id
         JOIN releases r ON r.id=c.release_id AND r.image=c.image
@@ -77,6 +85,11 @@ func (s *Store) loadActive(item *site.Site) error {
 	}
 	if v >= 8 {
 		if err = s.loadDatabase(item); err != nil {
+			return err
+		}
+	}
+	if item.Direct() && item.Candidate.ID != "" {
+		if err := s.loadArtifact(*item, &item.Candidate); err != nil {
 			return err
 		}
 	}

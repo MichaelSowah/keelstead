@@ -52,7 +52,7 @@ func TestTransitionsAndIsolation(t *testing.T) {
 	if value, err := s.Secret(key, b); err != nil || string(value) != "staging" {
 		t.Fatal("staging changed")
 	}
-	if _, err = s.db.Exec("PRAGMA user_version=10"); err != nil {
+	if _, err = s.db.Exec("PRAGMA user_version=999"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = s.Server(); err == nil {
