@@ -188,7 +188,7 @@ Use a foreground scheduler that handles timing itself. Disable any external cron
 
 Ownership covers one Keelstead host and one production site. A handoff can leave a brief gap. Keep scheduled jobs idempotent and decide how the application should handle missed ticks. The [backup timer](BACKUP-RECOVERY.md#scheduled-backups) runs independently.
 
-Repeat an identical enable or disable command to retry it. Site stop drains both roles and keeps their commands for site start. Deletion drains them before retiring the site. Rollback uses the current commands with the restored release. To replace the commands or change their timeouts, disable the relevant roles first.
+Repeat an identical enable or disable command to retry it. Scheduler enable first recovers an enabled worker. If the worker cannot start, the scheduler stays paused. A scheduler-only site can start independently. Site stop drains both roles and keeps their commands for site start. Deletion drains them before retiring the site. Rollback uses the current commands with the restored release. To replace the commands or change their timeouts, disable the relevant roles first.
 
 ```bash
 keelstead site scheduler orders.example.com --disable

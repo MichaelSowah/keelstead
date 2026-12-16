@@ -61,6 +61,12 @@ func (m SiteManager) SetProcess(ctx context.Context, domain string, req site.Pro
 				return err
 			}
 		}
+		// A retry after a committed switch may find both roles absent.
+		// Use the normal worker-first order for every scheduler enable.
+		// Disabling must still work when its worker cannot start.
+		if req.Role == "scheduler" && req.Enabled {
+			return m.syncProcesses(ctx, db, s, false, "")
+		}
 		return m.syncProcesses(ctx, db, s, false, req.Role)
 	})
 }

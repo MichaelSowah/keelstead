@@ -196,3 +196,37 @@ func TestSchedulerRefusesUncertainOwnership(t *testing.T) {
 	must(t, m.Reconcile(ctx))
 	assertOwner(t, m, old)
 }
+
+func TestSchedulerRetryWaitsForEnabledWorker(t *testing.T) {
+	m, d, req := processFixture(t)
+	ctx := t.Context()
+	must(t, m.SetProcess(ctx, stageSource, worker()))
+	must(t, m.SetProcess(ctx, stageSource, schedulerProcess()))
+	approved := previewPromotion(t, m, req)
+	d.failStart = true
+	if _, err := m.Promote(ctx, approved, io.Discard); err == nil {
+		t.Fatal("expected worker startup failure")
+	} else {
+		t.Log(err)
+	}
+	live, err := m.recorded(stageSource)
+	must(t, err)
+	if live.Revision != 2 || len(d.owners) != 0 {
+		t.Fatal("expected inactive processes on new release")
+	}
+	if err = m.SetProcess(ctx, stageSource, schedulerProcess()); err == nil || len(d.owners) != 0 {
+		t.Fatal("scheduler started during failed worker retry")
+	}
+	d.failStart = false
+	prior := len(d.events)
+	// An identical scheduler enable is a documented retry.
+	err = m.SetProcess(ctx, stageSource, schedulerProcess())
+	must(t, err)
+	if !slices.Equal(d.events[prior:], []string{"start worker " + live.Active.ID, "start scheduler " + live.Active.ID}) {
+		t.Fatal(d.events)
+	}
+	must(t, m.Reconcile(ctx))
+	if d.owners["worker"] != live.Active.ID || d.owners["scheduler"] != live.Active.ID {
+		t.Fatal("incomplete handoff")
+	}
+}
