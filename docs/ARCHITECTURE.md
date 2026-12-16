@@ -1,0 +1,85 @@
+# Keelstead architecture
+
+[Roadmap](ROADMAP.md) · [Deployment](DEPLOYMENT.md) · [Security](SECURITY.md)
+
+## One server first
+
+Keep site traffic independent of the management software. If Keelstead is offline, management operations can wait. Existing traffic, database access and supervised application processes must continue.
+
+```text
+Visitors ── HTTPS ── Caddy ┬── loopback ─── Go / PHP / Docker HTTP service
+                          ├── file server ─ static release directory
+                          └── proxy ─────── approved upstream
+Testers  ── HTTPS ── Caddy ── restricted staging route for the same type
+
+CI deploy job ── restricted SSH request ──┐
+Operator ─────── local CLI ──────────────┴── shared Go packages
+                                                ├── SQLite inventory and job journal
+                                                ├── Docker Engine and site storage
+                                                ├── Caddy configuration
+                                                ├── Native PostgreSQL
+                                                └── systemd timers and off-site backups
+```
+
+Install Keelstead, Docker Engine, Caddy, PostgreSQL and backup tools on Ubuntu 24.04 LTS. Keelstead is written in Go. Each hosted Go service gets its own application identity, build, resources and route.
+
+## Application types and serving modes
+
+Use three deployment mechanisms for five application types. The container engine handles PHP, Go and Docker Image through one operation. The static publisher selects a versioned directory. The proxy handler selects an approved upstream. All three share inventory, operation locks, routing, release history and recovery.
+
+### Shared container engine
+
+1. Accept a site, approved image reference pinned by digest and configuration revision. Use the [CI/CD handoff](CI-CD.md) or [local CLI](CLI.md). No source checkout, compilation or CI credentials are required on the VPS.
+2. Validate type-specific metadata and architecture. Start a restricted candidate with the selected environment, resource limits and a distinct loopback binding.
+3. Probe its configured internal HTTP port and readiness path, then switch Caddy and verify the public response. Keep the previous release available until verification succeeds.
+4. Drain the old instance and record the new revision. A failed switch reinstates the prior route and leaves data intact. Use the same activation sequence for rollback.
+
+### Application-specific preparation
+
+| Application type | Preparation | Activation and rollback |
+|---|---|---|
+| PHP (`php`) | CI packages PHP, dependencies and extensions into a FrankenPHP image. | Validate the delivered runtime and use the shared engine with the configured port and health path. |
+| Go (`go`) | Compile the module's selected main package in CI. Package the binary and runtime dependencies into a Linux image. | Start an independent service, probe its configured HTTP path and switch the backend. Drain the old process. |
+| Docker Image (`docker`) | Resolve the supplied image for the server architecture. | Use the same container lifecycle with operator-specified settings. |
+| Static Website (`static`) | Validate a built file tree, record its digest and stage a read-only directory. | Point Caddy at the verified directory. Roll back by selecting the previous directory. |
+| Reverse Proxy (`proxy`) | Validate the upstream and route policy. | Switch to the healthy destination or reinstate the previous route. The upstream remains externally managed. |
+
+Only container-backed types allocate application ports and containers. Provision database access, persistent uploads and background processes only when requested. For static sites and proxies, expose Caddy access and error logs alongside deployment events. Keep all release artifacts available until their rollback and backup references expire.
+
+The [earlier runtime comparison](archive/native-first-hosting-panel.md) explains Docker Desktop, Docker Engine, container images and a fully native alternative. The first deployment uses the Docker Go SDK. Keep Docker-specific types inside its implementation. Additional runtime providers can wait for a concrete use case.
+
+## Process boundaries
+
+| Stage | Design |
+|---|---|
+| v0.1–v0.2 | The local CLI invokes shared Go packages. A deployment-only SSH request calls the same validated operation. Limit privileged actions to host management. Run one-off commands in short-lived application containers. Timers invoke the same operations in v0.2. |
+| v0.3 | A statically built Nuxt UI calls a versioned, unprivileged Go API. A host agent accepts approved operations over a restricted local Unix socket. Keep local recovery available during an API outage. |
+| v1.x | A controller can coordinate multiple hosts. Hosts retain the last working configuration. Define ownership, conflict resolution and offline behavior before introducing remote writes. |
+
+Use one writer for each resource change. Local CLI, timer and API actions must share locking, validation and job history. Verify permissions through the [security model](SECURITY.md).
+
+## State model
+
+| Record | Fields and invariant |
+|---|---|
+| Server | Globally unique server ID, OS, architecture, supported capabilities. A replacement machine receives its own ID. |
+| Site | Site ID, owning server ID, application type (`php`, `go`, `static`, `docker` or `proxy`), domains, environments and resource policy. |
+| Environment | Environment ID, site ID, active and pending configuration revisions, active deployment revision, storage and credential references. A clone records the source revision. |
+| Release | Artifact kind and digest, source revision when available and type-specific metadata. Images include platform and build identity. Static bundles include a file manifest. Proxy releases version the routing policy, with the approved destination stored in environment configuration. |
+| Deployment | A unique revision joining an environment, release, configuration revision, migration result, operator and health verdict. A rollback creates a new revision. |
+| Job | Operation ID, request identity, target, expected revision, completed steps, retries and result. Record one-off exit status without logging raw arguments or secret values. |
+| Backup | Backup ID, source revision, recovery point, component manifest, verification status and retention. |
+
+Use globally unique IDs from the first installation. Store control records in SQLite, separate from site databases. Persist the intended change before invoking external services. Inspect actual state on restart and resume only repeatable steps. Never replay an uncertain migration automatically. Retiring a site removes active routing and processes while retaining data under its original ID according to the [deletion policy](CLI.md#delete-a-site).
+
+## Routing and restart behavior
+
+Use Caddy for public site traffic. Bind container ports on host loopback and keep backend mappings stable across restarts. Preserve static document roots and approved proxy targets in the saved configuration. See [Docker port publishing](https://docs.docker.com/engine/network/port-publishing/) and [firewall interaction](https://docs.docker.com/engine/network/packet-filtering-firewalls/).
+
+Serialize Caddy updates across sites. Render the entire candidate configuration from approved records, validate it and retain the prior file. Atomically replace the startup file and reload Caddy. If activation fails, reinstate the prior file, verify the live route and record failure. Keep the candidate healthy until the journal reflects actual routing. Test a power-cycle interruption between each step.
+
+Use the same saved startup file for reboot. Avoid mixing that policy with an independent [Caddy API resume configuration](https://caddyserver.com/docs/api). Configure Docker restart policies and host service ordering. Prove a cold boot with the management services disabled.
+
+## Local database access
+
+Mount the PostgreSQL socket directory only into services with an assigned database. Use role-specific password authentication and database permissions. PostgreSQL accepts an [absolute directory path as a local socket host](https://www.postgresql.org/docs/current/libpq-connect.html). Verify reconnection after PostgreSQL restarts. Support a separate TCP connection configuration for future remote database hosts.

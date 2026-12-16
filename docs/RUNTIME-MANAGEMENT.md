@@ -1,0 +1,59 @@
+# Keelstead application types, builds and runtimes
+
+[Roadmap](ROADMAP.md) · [CLI](CLI.md) · [CI/CD](CI-CD.md) · [Deployment](DEPLOYMENT.md)
+
+## Select the application type first
+
+PHP and Go have dedicated build templates in external CI. The host receives a finished image for each, just as it does for Docker Image. All three share a container engine, an explicit internal HTTP port and a readiness path. The type determines additional validation. Static Website and Reverse Proxy have no per-site language runtime.
+
+| v0.1 type | Operator input | Release identity |
+|---|---|---|
+| Go (`go`) | Verified Go service image, port and readiness path | Linux image digest, target architecture and verified build metadata when available |
+| PHP (`php`) | Verified FrankenPHP image, port and readiness path | Image digest, PHP version, extensions and execution mode |
+| Static Website (`static`) | Built publish directory or bundle, index file and optional SPA fallback | File manifest and bundle digest |
+| Docker Image (`docker`) | Digest-pinned image, port, health path and optional storage | Platform-specific image digest |
+| Reverse Proxy (`proxy`) | Authorized upstream URL, health path and routing policy | Routing policy digest and environment-specific upstream revision |
+
+## Go services
+
+The first three steps belong to the Go CI template. The host performs the final step.
+
+1. Select the module directory containing `go.mod` and a main package such as `./cmd/api`. Use `.` for a main package at the module root. Read the [Go toolchain directives](https://go.dev/doc/toolchain). The `go` directive sets the minimum version. The optional `toolchain` directive suggests a toolchain. Resolve a compatible supported compiler, record the actual version and fail clearly if none is available.
+2. Run module checks and `go test ./...` in CI, then compile the selected package for Linux and the destination CPU architecture. Record build flags and dependencies. For cgo builds, verify the target libraries are present in the final image.
+3. Package the executable and required runtime files in a minimal image with a restricted identity. The production host does not need a Go compiler. Publish the image by digest with its source revision and toolchain metadata.
+4. Inject environment-specific settings at startup. Map the service's configured port privately and check a readiness path such as `/health`. Keep the current release active if the candidate fails. On success, switch the route and allow in-flight requests to finish before stopping the old process.
+
+Choose `go` for the Go service preset and build metadata. An existing generic HTTP image can use `docker`. Display only verified compiler and source information.
+
+## Static Website
+
+Accept a plain HTML directory or the output of a CI build, such as `dist/` or `build/web/`. Publish only the selected output. Check the index file and record checksums before switching Caddy's [file server](https://caddyserver.com/docs/caddyfile/directives/file_server) to the new read-only directory.
+
+Ordinary sites return 404 for missing files. For client-side routing, offer an explicit [single-page app fallback](https://caddyserver.com/docs/caddyfile/patterns#single-page-apps-spas) to the index for navigation paths. Serve real files first. Missing assets and API paths must never receive the HTML fallback. Use a running service for server-side rendering.
+
+## PHP and FrankenPHP
+
+Select PHP 8.4 or 8.5 and the extension set in the PHP CI template. In v0.1 the server verifies the resulting image and records its runtime. It rejects version overrides on deployment. To upgrade, publish a replacement image and deploy it by digest. In v0.2, test that replacement in private staging first.
+
+Configure the image and the site with matching values for `--port` and `--health`. The PHP application should serve the readiness path without authentication redirects or writes. For example, use port 8080 and `/health` when the image implements that contract.
+
+### Initial PHP catalog
+
+Start with tested [FrankenPHP images](https://frankenphp.dev/docs/docker/) for PHP 8.4 and 8.5, subject to the [PHP support schedule](https://www.php.net/supported-versions.php) and application requirements. Record exact parent digests, extension lists, build dates and supported architectures. Include `pdo_pgsql` for PostgreSQL applications.
+
+Default to classic mode. Enable [worker mode](https://frankenphp.dev/docs/worker/) after the application passes request-state and long-running memory tests. Run Composer checks, web processes, scheduled tasks and queue workers against matching PHP builds. Keep queue consumers distinct from FrankenPHP request workers.
+
+The first catalog should display compatible versions, installed images, dependent sites, patch availability and rollback references. Prevent cleanup of builds required by running sites, pending jobs or retained releases. Test PHP-FPM for applications that require it when expanding the matrix.
+
+## Patch and retention workflow
+
+1. Track PHP runtimes and extensions, Go toolchains and dependencies, and parent image updates. Recompile Go applications when the compiler or linked dependencies need a patch. Rebuild affected images and retain previous working digests.
+2. Find affected releases by recorded build inputs and parent digests. A [pinned image](https://docs.docker.com/build/building/best-practices/) keeps its original runtime until the application is rebuilt.
+3. Rebuild source-managed applications in CI. For external images, request a replacement from the publisher and show which sites remain affected.
+4. For static sites, rebuild and verify the published bundle when frontend dependencies change. For proxies, revalidate the approved upstream. Stage replacements and report each active release and any outstanding updates.
+
+## Capacity test
+
+Measure the intended VPS with neighboring PHP and Go services and a static site. Record the idle host, Docker Engine and Keelstead baseline. Then measure production plus staging and peak overlap with a worker and a backup running. Include Go service memory during drain and disk usage for retained static bundles.
+
+Record resident memory, CPU, disk I/O, latency, errors and worker restarts. Set PHP memory, thread count, worker count and container memory together. Reserve space for PostgreSQL, Caddy, the operating system, application overhead and temporary copies. Use [FrankenPHP's tuning guidance](https://frankenphp.dev/docs/performance/) as a starting point. Reduce concurrency or postpone a clone when capacity is insufficient. No minimum RAM figure has been verified.

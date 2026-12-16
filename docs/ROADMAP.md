@@ -1,0 +1,101 @@
+# Keelstead roadmap
+
+**Consolidated roadmap · 16 December 2026 · Planning**
+
+**Make PHP upgrades safe to test and reverse.** A team should be able to clone production privately, test PHP 8.5 against a PHP 8.4 site, promote the exact image that passed and keep every order received since cloning. A production hotfix must block a stale promotion.
+
+Keelstead is a free, self-hosted platform for modern web applications. Its release criteria target commercial-grade reliability. Go and PHP are first-class runtimes from v0.1. Developers can publish a static frontend and deploy its API independently. Existing sites must stay available without a central service, dashboard or management agent.
+
+The first engineering proof is smaller. Deploy one prebuilt HTTP image with automatic HTTPS, attempt an unhealthy replacement and verify that the previous release keeps serving. The full PHP upgrade and recovery drill follows in v0.2.
+
+This is the current version of the [original commercial platform roadmap](archive/commercial-hosting-platform-roadmap.md). It supersedes the archived scopes and estimates. The linked guides carry the detailed design. No milestone has passed yet.
+
+## Product commitments and decisions
+
+- **Quality and price.** Aim for commercial-grade reliability and a free initial self-hosted release. No billing, mandatory hosted account or license activation is planned for v1.0. A perpetual pricing promise and a distribution license remain undecided.
+- **Scope.** Start with trusted operators on one Ubuntu 24.04 LTS server. Ship a dashboard, CLI, API, team permissions, diagnostics and recovery before the first stable release. Preserve identifiers and data ownership for multi-server management in v1.x.
+- **Stack.** Use Go for Keelstead and support hosted Go applications as a first-class runtime from v0.1. Install SQLite, Caddy, PostgreSQL and Docker Engine on Linux. Run Go, PHP and generic HTTP images in containers. Caddy serves static files and proxies approved upstreams directly.
+- **Releases.** CI builds PHP and Go images. The host accepts finished images by digest through the [CLI](CLI.md). A deployment-only CI job can invoke that operation over SSH. Keep site settings and secrets outside artifacts. Static bundles and proxy policies have their own versioned references. See the [CI/CD contract](CI-CD.md).
+- **Recovery.** Preserve Keelstead state, release artifacts and any site data as distinct recovery assets. Reverting an application, static directory or route preserves live records. Database recovery is a separate, explicit operation.
+
+See [product scope and comparison criteria](PRODUCT.md) and [system boundaries](ARCHITECTURE.md).
+
+## Application types from v0.1
+
+| Type | First release requirement |
+|---|---|
+| PHP (`php`) | Supply a CI template for PHP 8.4 and 8.5. Deploy verified FrankenPHP images with an explicit HTTP port, readiness path and optional PostgreSQL. |
+| Go (`go`) | Resolve the toolchain, test and compile in CI. Deploy the Linux image through the shared container engine with a configured port, health check and graceful drain. |
+| Static Website (`static`) | Publish an existing build directory or bundle to Caddy. Support ordinary sites and opt-in single-page application routing. |
+| Docker Image (`docker`) | Deploy a prebuilt HTTP image by digest with a configured port and readiness check. |
+| Reverse Proxy (`proxy`) | Validate an existing upstream and switch or revert its route independently. |
+
+## Internal build order for v0.1
+
+Five types use three deployment mechanisms. PHP, Go and Docker Image share one container engine. Static Website switches a versioned file root. Reverse Proxy switches an approved upstream.
+
+| Internal milestone | Outcome |
+|---|---|
+| v0.1.1 | Repeatable initialization, diagnostics, SQLite inventory, encrypted secrets and independent key recovery |
+| v0.1.2 | Shared container engine, generic HTTP image, Caddy, automatic HTTPS, readiness checks and rollback |
+| v0.1.3 | PHP and Go presets, PostgreSQL, environment management, one-off commands and safe site retirement |
+| v0.1.4 | Static file publication, optional single-page routing and reverse proxies |
+| v0.1.5 | Reusable PHP and Go CI templates, restricted SSH handoff, failure tests and operator documentation |
+
+These are work checkpoints within one release. The [v0.1 checklist](milestones/v0.1.md) defines the evidence for each.
+
+## Release sequence
+
+| Milestone | Deliverable | Evidence required to advance |
+|---|---|---|
+| [v0.1 · Deployment engine](milestones/v0.1.md) | CLI, five application types, Go and PHP CI templates, secret storage, optional site databases, HTTPS and release tracking | Deploy all five types, reject failed candidates, verify independent rollback and reboot without losing routes. |
+| [v0.2 · Staging and recovery](milestones/v0.2.md) | Private clones, migration handling, worker handoff, promotion, backups and restore | Complete PHP upgrade and Go promotion drills, restore static files and routes, and handle a hotfix conflict and an interrupted job. |
+| v0.3 · Operator dashboard and Node.js | Nuxt UI, versioned Go API, restricted host agent, job history, logs, charts and Node.js presets. Evaluate repository-triggered CI here. | Demonstrate all CLI types through Add Application, deploy a server-rendered app and restart management services without interrupting sites. |
+| v0.4 · Team operations and Python | Site roles, two-factor authentication, audit history, alerts, runtime catalog, worker controls and Python preset | Demonstrate site boundaries, trace deployments, detect a failed backup and qualify a Python service. |
+| v0.5 · Updates and PHP-FPM | Signed releases, Keelstead upgrades, automated rebuilds, affected-site reports and PHP-FPM support | Recover an interrupted Keelstead upgrade and stage a patch for an existing application on each PHP engine. |
+| v0.6 · Docker Compose | Multi-service deployments, service dependencies, storage and recovery rules | Verify coordinated upgrades and restore a multi-service application. Publish the tested compatibility matrix. |
+| v1.0 · Stable public release | Independent single-server installs, documented upgrades, support diagnostics, migration by restore | A second operator installs, upgrades and restores the platform on supported hardware using only the published guides. |
+| v1.x · Fleet operations | Server enrollment, capacity views, coordinated upgrades, site transfers and optional central management | Disconnect the controller, operate a host locally and reconcile state without replaying old jobs. |
+
+Future candidates include Rust, Java and .NET build presets, MySQL or MariaDB, Redis, file management, branch previews and provider integrations. A compatible prebuilt HTTP image can use the Docker Image type before a dedicated preset exists.
+
+## What promotion must guarantee
+
+1. Record the production deployment revision when cloning. Isolate any database, uploads, queues, upstreams and configuration before admitting testers.
+2. Test the candidate image, static bundle or routing change in staging. Record its identity and the test result. Keep public frontend configuration portable between environments.
+3. Lock production and compare its current revision with the clone baseline. A change blocks promotion until a fresh candidate has incorporated and tested the change.
+4. Verify recoverability, run any approved backward-compatible migration once, then check the candidate against production settings.
+5. Switch traffic, transition any workers and preserve a single scheduler owner where applicable. Keep the previous release available through the rollback window. Reconcile persisted state after interruption.
+
+The [deployment guide](DEPLOYMENT.md) defines failure behavior. [Runtime management](RUNTIME-MANAGEMENT.md) covers updates to installed images. [Backup and recovery](BACKUP-RECOVERY.md) describes the fresh-server test.
+
+## Effort through v0.2
+
+Allow **11–19 full-time weeks through v0.2** as a provisional estimate. It assumes one experienced developer, one Linux distribution, a shared container engine and external CI. It includes implementing the templates and core CLI. It excludes the dashboard, builds initiated by Keelstead and public release.
+
+| Work | Working days |
+|---|---:|
+| Go CLI, SQLite, server initialization and Docker integration | 10–16 |
+| Caddy, HTTPS and PostgreSQL provisioning | 6–10 |
+| Deployment, staging, promotion and rollback | 10–16 |
+| Backups, restore and failure tests | 10–18 |
+| Additional base images, CI template and secret recovery work | 4–7 |
+| Additional migration, concurrency, worker and scheduler tests | 5–8 |
+| Go build, image verification, readiness and recovery tests | 5–10 |
+| Static publication, generic image and proxy handling, cross-type tests | 5–10 |
+| **Total through v0.2** | **55–95 working days (11–19 weeks)** |
+
+Re-estimate after v0.1.2 and again after the restore drill. Measure time spent on readiness, configuration changes, lifecycle commands and recovery, along with peak resource use and unresolved failure cases. No public launch date has been set.
+
+## Public release checks
+
+- [ ] Publish supported application types, OS, build toolchains, runtime and database combinations with measured resource requirements.
+- [ ] Verify signed installation packages and updates. Demonstrate rollback of Keelstead and its state after an interrupted upgrade.
+- [ ] Prove access limits, secret recovery, audit redaction and a private reporting process using the [security guide](SECURITY.md).
+- [ ] Verify backup age and restore duration against documented recovery targets. Test a missing image, disk pressure, a failed migration and a dashboard outage.
+- [ ] Have a second operator complete installation, deployment, migration by restore and recovery from the guides.
+- [ ] Decide the distribution license, contribution terms, support policy and release channels before public distribution. See [contribution policy](CONTRIBUTING.md).
+
+## Focused comparison
+
+Limit the [Coolify and Dokploy trial](PRODUCT.md) to one private PHP upgrade and recovery workflow. Run it alongside the first implementation work. Test the broader application matrix in our own acceptance suite.

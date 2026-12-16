@@ -1,0 +1,48 @@
+# Keelstead backup and recovery
+
+[Roadmap](ROADMAP.md) · [Security](SECURITY.md) · [Deployment](DEPLOYMENT.md)
+
+## Choose the operation
+
+| Situation | Action | Data effect |
+|---|---|---|
+| A container release fails with a compatible schema | Roll back to the previous verified image and configuration | Keep current production records and uploads |
+| A static release is missing assets | Select the previous verified directory and routing settings | Restore the complete prior file set |
+| A proxy target changes unexpectedly | Reinstate the last approved healthy route | External services and their data remain under the upstream operator's control |
+| Staging needs fresh data | Refresh a named private environment | Replace only the selected staging copy after confirmation |
+| Site data is lost or damaged | Restore a named recovery point onto an isolated target | Recover data up to that point, then reconcile newer writes |
+| A site is deleted | Retire routing and running processes under the [CLI retention rules](CLI.md#delete-a-site) | Keep stored data and inactive encrypted settings tied to the original site ID |
+| A Keelstead upgrade fails | Restore the previous Keelstead binary and compatible state | Leave live site databases untouched and reconcile actual deployments |
+
+## Capture a recoverable set
+
+Assign a backup ID and record the site, source revision, timestamps, component versions, checksums, storage location, key references and verification status. Define the maximum acceptable data loss and time to restore for the pilot before the drill. Retention and schedule follow those targets.
+
+Capture only resources owned by the site. A static site needs its files and route settings. A proxy needs its routing policy and a reference to an independently managed upstream.
+
+- **Database.** For applications with PostgreSQL, coordinate a consistent recovery point with uploads. A [logical export](https://www.postgresql.org/docs/current/app-pgdump.html) can support a small clone. Choose a production backup method appropriate to the required recovery window and data volume. Record role and ownership mappings separately.
+- **Files.** Capture persistent uploads and application-owned storage with a file backup tool such as Restic. If writes cannot be coordinated while the site stays available, report the limitation and schedule a consistent capture.
+- **Keelstead state.** Include a consistent SQLite backup, deployment history, route definitions, encrypted settings and the versions needed to interpret them. Keep a [protected recovery copy](SECURITY.md#v01-secret-storage-and-recovery) for every required key version outside the server and backup set.
+- **Images.** Retain PHP, Go and generic image digests, target architecture, build metadata and a tested way to retrieve each image after losing the host. Check that registry cleanup cannot invalidate retained backups.
+- **Static bundles.** Save the complete published artifact and file hashes, index name, fallback policy and prior version needed for rollback. Restore without rebuilding from source.
+- **Proxy routes.** Retain approved route revisions and destination references. Revalidate targets on the new host and document any external recovery dependencies.
+
+Store encrypted backups off the VPS. Verify the manifest and readability after transfer. Treat a successful restore drill as stronger evidence than a successful upload.
+
+## Fresh-server drill
+
+1. Provision a clean supported server with a new server identity. Keep the target private, schedules paused and external integrations disabled.
+2. Retrieve the manifest and independent key recovery material. Prove the matching key can decrypt a scoped fixture without displaying its contents. Confirm access to all required image digests, files and routes before changing the target. A restore must work without a CI rebuild.
+3. Restore the relevant Keelstead records and configuration references. Reconcile old server IDs with the replacement host. Recreate only the roles, databases, storage and permissions assigned to this site.
+4. Verify HTTPS for every restored site. For containers, start the pinned image and check readiness, representative requests and any restored data. For static sites, check file hashes, asset URLs, deep links and missing paths. For proxies, validate a test destination before enabling public traffic. Confirm no live integrations ran during the drill.
+5. Record recovery duration and verify the restored release identity and, where applicable, newest transaction. Compare with the agreed targets. Coordinate traffic and any scheduler ownership separately. Keep the old environment intact until verification is complete.
+
+Proposed commands for a disposable recovery destination follow.
+
+```bash
+keelstead site backup api.example.com
+keelstead site restore restored.example.com --backup=backup_20261216_001
+keelstead site status restored.example.com
+```
+
+Repeat with missing recovery material, an unavailable image, a damaged static bundle, an unavailable upstream and an interrupted transfer. Each case should leave the source untouched, mark the target incomplete and describe what is needed to resume.
