@@ -87,7 +87,9 @@ func (c Caddy) switchTarget(from, to map[string]string, recovering bool) error {
 		if e != nil {
 			return errors.Join(ErrUntouched, e)
 		}
-		if err = f.Close(); err != nil {
+		// A forced SSH command may inherit umask 077. Caddy opens this
+		// empty marker as its service user to select the active backend.
+		if err = errors.Join(f.Chmod(0644), f.Close()); err != nil {
 			return err
 		}
 	case next == "":

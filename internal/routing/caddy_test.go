@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -284,8 +285,15 @@ func TestPersistentTarget(t *testing.T) {
 	if err = os.Chmod(c.path, 0644); err != nil {
 		t.Fatal(err)
 	}
-	if err = c.switchTarget(nil, old.Targets, false); err != nil {
+	mask := syscall.Umask(0077)
+	err = c.switchTarget(nil, old.Targets, false)
+	syscall.Umask(mask)
+	if err != nil {
 		t.Fatal(err)
+	}
+	info, e := os.Stat(filepath.Join(dir, "keelstead", a.Domain, old.Targets[a.Domain]))
+	if e != nil || info.Mode().Perm() != 0644 {
+		t.Fatal("Caddy cannot read marker with restrictive umask", e)
 	}
 	if err = c.Install(t.Context(), old, next, false); err != nil {
 		t.Fatal(err)
