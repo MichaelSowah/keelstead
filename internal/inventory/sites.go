@@ -157,7 +157,7 @@ func (s *Store) register(serverID string, spec site.Spec, parent string) (site.S
 	lookup := func() (site.Site, error) {
 		item, e := scanSite(tx.QueryRow(selectSites(version)+" WHERE s.domain=?", spec.Domain))
 		if e == nil && version >= 12 {
-			e = loadEnvironment(tx, &item)
+			e = loadEnvironment(tx, &item, version)
 		}
 		return item, e
 	}
@@ -214,8 +214,25 @@ func (s *Store) register(serverID string, spec site.Spec, parent string) (site.S
 	return created, tx.Commit()
 }
 
-func loadEnvironment(q interface{ QueryRow(string, ...any) *sql.Row }, s *site.Site) error {
-	return q.QueryRow("SELECT application_id,name FROM environments WHERE id=?", s.ID).Scan(&s.ApplicationID, &s.EnvironmentName)
+func loadEnvironment(q interface{ QueryRow(string, ...any) *sql.Row }, s *site.Site, version int) error {
+	columns := "application_id,name"
+	fields := []any{&s.ApplicationID, &s.EnvironmentName}
+	if version >= 13 {
+		columns += ",uploads"
+		fields = append(fields, &s.Uploads)
+	}
+	if version >= 14 {
+		columns += ",memory_mib"
+		fields = append(fields, &s.MemoryMiB)
+	}
+	if err := q.QueryRow("SELECT "+columns+" FROM environments WHERE id=?", s.ID).Scan(fields...); err != nil {
+		return err
+	}
+	// The zero value represents the same default on pre-policy inventories.
+	if s.MemoryMiB == 256 {
+		s.MemoryMiB = 0
+	}
+	return nil
 }
 
 func (s *Store) EnableUploads(item site.Site) error {

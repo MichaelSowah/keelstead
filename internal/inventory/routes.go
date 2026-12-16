@@ -78,19 +78,8 @@ func (s *Store) loadActive(item *site.Site) error {
 	if err != nil {
 		return err
 	}
-	if v >= 14 && !item.Direct() {
-		if err = s.db.QueryRow("SELECT CASE memory_mib WHEN 256 THEN 0 ELSE memory_mib END FROM environments WHERE id=?", item.ID).Scan(&item.MemoryMiB); err != nil {
-			return err
-		}
-
-	}
-	if v >= 13 {
-		if err = s.db.QueryRow("SELECT uploads FROM environments WHERE id=?", item.ID).Scan(&item.Uploads); err != nil {
-			return err
-		}
-	}
 	if v >= 12 {
-		if err = loadEnvironment(s.db, item); err != nil {
+		if err = loadEnvironment(s.db, item, v); err != nil {
 			return err
 		}
 	}

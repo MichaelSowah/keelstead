@@ -100,6 +100,35 @@ func TestEnvironmentUpgradeAndIsolation(t *testing.T) {
 	key := vault.Generate()
 	_, e = db.ChangeSettings(prod, key, map[string]site.Setting{"APP_KEY": {Secret: true, Value: "example-one"}})
 	must(e)
+	archived, e := db.Register(h.ID, site.Spec{Domain: "archive.test", Type: "docker", Port: 80, Health: "/"})
+	must(e)
+	retire, e := db.BeginRetirement(archived)
+	must(e)
+	must(db.Archive(retire))
+	prod, e = db.Site(prod.Domain)
+	must(e)
+	const repo = "ghcr.io/example/demo"
+	must(db.Authorize(prod, repo))
+	prod, e = db.Site(prod.Domain)
+	must(e)
+	for i, digit := range []string{"a", "b"} {
+		c, e := db.BeginCI(prod, repo+"@sha256:"+strings.Repeat(digit, 64), "fixture-key", "local")
+		must(e)
+		must(db.AdvanceCandidate(&c, "creating", "linux/amd64", "local-"+digit))
+		c.ContainerID = "container-" + digit
+		must(db.AdvanceCandidate(&c, "starting", "", ""))
+		c.Port = uint16(32000 + i)
+		must(db.AdvanceCandidate(&c, "probing", "", ""))
+		must(db.AdvanceCandidate(&c, "ready", "", ""))
+		prod, e = db.Site(prod.Domain)
+		must(e)
+		p, e := db.BeginRoute(prod, "local", "site.activate")
+		must(e)
+		must(db.CommitRoute(p))
+		must(db.FinishRoute(p.ID, true))
+		prod, e = db.Site(prod.Domain)
+		must(e)
+	}
 	// Reconstruct the previous inventory and interrupt after the schema DDL.
 	_, e = db.db.Exec("DROP TABLE local_images;DROP TABLE migrations;DROP TABLE environments;PRAGMA user_version=11")
 	must(e)
@@ -122,13 +151,40 @@ func TestEnvironmentUpgradeAndIsolation(t *testing.T) {
 			t.Fatal(s)
 		}
 	}
+	got, e := db.Site(prod.Domain)
+	must(e)
+	if got != prod || got.Active.ImageID != "local-b" {
+		t.Fatal("active deployment changed")
+	}
+	earlier, _, e := db.Deployment(got, 1)
+	must(e)
+	if earlier.ImageID != "local-a" {
+		t.Fatal("rollback history lost")
+	}
+	entries, e := db.CIHistory(got.ID)
+	must(e)
+	if len(entries) != 2 || entries[0].Actor != "fixture-key" {
+		t.Fatal("CI history lost")
+	}
+	var archiveID string
+	must(db.db.QueryRow("SELECT site_id FROM archived_sites WHERE domain=?", archived.Domain).Scan(&archiveID))
+	if archiveID != archived.ID {
+		t.Fatal("retired history lost")
+	}
 	stage, e := db.RegisterStaging(prod, "stage.test")
 	must(e)
-	if stage.ID == prod.ID || stage.ApplicationID != prod.ID || stage.EnvironmentName != "staging" {
+	if stage.Revision != 0 || stage.Repository != "" || stage.ID == prod.ID || stage.ApplicationID != prod.ID || stage.EnvironmentName != "staging" {
 		t.Fatal(stage)
 	}
 	if _, e = db.RegisterStaging(prod, "php.test"); e == nil {
 		t.Fatal("domain collision")
+	}
+	must(db.SetMemory(stage, 512))
+	must(db.EnableUploads(stage))
+	check, e := db.Site(prod.Domain)
+	must(e)
+	if check != prod || check.Uploads || check.MemoryLimit() != 256 {
+		t.Fatal("policy leak")
 	}
 	_, e = db.ChangeSettings(stage, key, map[string]site.Setting{"APP_KEY": {Secret: true, Value: "example-two"}})
 	must(e)

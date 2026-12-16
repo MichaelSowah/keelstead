@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/routing"
 	"github.com/keelstead/keelstead/internal/site"
 )
@@ -34,6 +35,18 @@ func TestCIScopeAndLostReply(t *testing.T) {
 	must(t, m.Authorize(domain, repo))
 	g, err := m.BindCI(domain, "local", "actor")
 	must(t, err)
+	must(t, m.writeSite(domain, func(db *inventory.Store, prod site.Site) error {
+		sibling, e := db.RegisterStaging(prod, "ci-stage.test")
+		if e != nil {
+			return e
+		}
+		return db.Authorize(sibling, repo)
+	}))
+	other := g
+	other.Domain = "ci-stage.test"
+	if _, err = m.CIStatus(other); err == nil {
+		t.Fatal("grant reached sibling environment")
+	}
 	image := repo + "@sha256:" + strings.Repeat("a", 64)
 	ctx := t.Context()
 	reject := func(grant Grant, img string, n int64) {
