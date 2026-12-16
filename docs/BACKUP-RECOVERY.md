@@ -2,9 +2,15 @@
 
 [Roadmap](ROADMAP.md) · [Security](SECURITY.md) · [Deployment](DEPLOYMENT.md)
 
+## Persistent uploads
+
+For each enabled environment, `site status` lists the application and environment IDs as `Application` and `ID`. Back up `/srv/keelstead/sites/APPLICATION_ID/ID/uploads/` separately from image layers. Production uses its original UUID in both positions. Include retired directories where retention requires them.
+
+Pause all writers, including one-offs, and capture uploads with a consistent database and inventory recovery point. Preserve numeric ownership, modes and file hashes in protected off-host storage. Test restoration on a separate machine. Restore the same IDs and directory hierarchy before launching the application. Parent directories are root-owned with mode `0700`. The uploads directory uses UID 65532 and mode `0700`. Verify hashes, a read and a new write. An enabled directory that goes missing causes launch to fail. Automated backup remains planned for v0.2.
+
 ## Choose the operation
 
-**Inventory compatibility.** v0.1.5 can advance the inventory to schema 11. v0.1.4 supports up to schema 10. Review restricted deployment grants separately after a restore, including the target site IDs and pinned host key. v0.1.3 supports up to schema 9. Preserve `/srv/keelstead-public/` including manifests and prior release directories. Verify pinned proxy destinations on a replacement server. v0.1.2 supports up to schema 5. Preserve PostgreSQL data, roles, privileges and `/etc/postgresql/16/main/pg_hba.conf` alongside the encrypted database settings. Keep a consistent inventory with matching CLI, Caddy startup file, `/etc/caddy/keelstead/` target directories and host configuration plus an independently recoverable key. A pre-activation inventory cannot describe later routes or resource ownership. Before any downgrade, account for the active containers and routing changes. Do not restore a stale Caddyfile without checking that the expected backend still owns each port.
+**Inventory compatibility.** v0.1.6 reads versions 1–16 and can advance the inventory to 16. v0.1.5 can advance the inventory to schema 11. v0.1.4 supports up to schema 10. Review restricted deployment grants separately after a restore, including the target site IDs and pinned host key. v0.1.3 supports up to schema 9. Preserve `/srv/keelstead-public/` including manifests and prior release directories. Verify pinned proxy destinations on a replacement server. v0.1.2 supports up to schema 5. Preserve PostgreSQL data, roles, privileges and `/etc/postgresql/16/main/pg_hba.conf` alongside the encrypted database settings. Keep a consistent inventory with matching CLI, Caddy startup file, `/etc/caddy/keelstead/` target directories and host configuration plus an independently recoverable key. A pre-activation inventory cannot describe later routes or resource ownership. Before any downgrade, account for the active containers and routing changes. Do not restore a stale Caddyfile without checking that the expected backend still owns each port.
 
 **Current limits.** The recovery export protects the host key. Back up application databases separately and check that the backup can be restored before a migration. Automatic site backup and restore are planned for v0.2. Retiring a site retains its database and disables both login roles.
 

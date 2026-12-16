@@ -20,7 +20,7 @@ For PHP, provide `public/index.php`, `composer.json`, `composer.lock` and a Comp
 
 ## Prepare the host
 
-Complete [installation and recovery](INSTALLATION.md) and install the v0.1.5 CLI at `/usr/local/bin/keelstead`. Run the following as an operator on the host. Substitute the domain and repository you control. For a public site, configure DNS and HTTPS access before the first deployment.
+Complete [installation and recovery](INSTALLATION.md) and install the v0.1.6 CLI at `/usr/local/bin/keelstead`. Run the following as an operator on the host. Substitute the domain and repository you control. For a public site, configure DNS and HTTPS access before the first deployment.
 
 ```bash
 SITE=api.example.com

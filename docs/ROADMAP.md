@@ -1,13 +1,13 @@
 # Keelstead roadmap
 
-**Development status · 16 December 2026 · v0.1.5 implemented · v0.1.6 planned · v0.2 on hold**
+**Development status · 16 December 2026 · v0.1.6 implemented · clean-host checks pending · v0.2 on hold**
 
 | Recent checkpoint | Status | Evidence or remaining work |
 |---|---|---|
 | [v0.1.3 · Application operations](milestones/v0.1.3.md) | Implemented | PHP 8.4 → 8.5 → 8.4 with PostgreSQL data preserved, Go deployment and site retirement |
 | [v0.1.4 · Static and proxy routes](milestones/v0.1.4.md) | Implemented | Independent rollback of static files and proxy origins, SPA asset 404s and HTTPS forwarding |
 | [v0.1.5 · CI and recovery](milestones/v0.1.5.md) | Implemented, review pending | Go and PHP deployments over SSH, 720 successful requests and seven HTTPS routes restored after reboot |
-| [v0.1.6 · Recovery and application data](milestones/v0.1.6.md) | Next | Fix blocked site writes and unsafe migration cleanup, then add environment records, migration history, persistent uploads and memory limits. |
+| [v0.1.6 · Recovery and application data](milestones/v0.1.6.md) | Implemented, acceptance pending | Tested recovery with an unhealthy backend, one migration result, uploads through rollback, 32 concurrent PHP requests, bridge policy and HTTP redirects. Clean-host install and reboot remain open. |
 
 This roadmap tracks work on `dev`. The [public release checks](#public-release-checks) apply to distribution and remain separate from these implementation checkpoints.
 
@@ -54,7 +54,7 @@ Five types use three deployment mechanisms. PHP, Go and Docker Image share one c
 | [v0.1.3 · Implemented](milestones/v0.1.3.md) | PHP and Go presets, PostgreSQL, environment management, one-off commands and safe site retirement |
 | [v0.1.4 · Implemented](milestones/v0.1.4.md) | Static file publication, optional single-page routing and reverse proxies |
 | [v0.1.5 · Implemented, review pending](milestones/v0.1.5.md) | Reusable [CI templates](../templates/ci), restricted SSH handoff, failure tests, capacity sampler and [operator guide](OPERATOR-CHECKLIST.md) |
-| [v0.1.6 · Planned](milestones/v0.1.6.md) | Recover routes despite an unhealthy backend, protect running commands, record migration history, introduce environments and persist uploads with configurable container memory |
+| [v0.1.6 · Implemented, acceptance pending](milestones/v0.1.6.md) | Recover routes despite an unhealthy backend, protect running commands, record migration history, introduce environments and persist uploads with configurable container memory |
 
 These are work checkpoints within one release. The [v0.1 checklist](milestones/v0.1.md) defines the evidence for each.
 

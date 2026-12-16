@@ -4,7 +4,7 @@
 
 ## Select the application type first
 
-The [v0.1.5 build](milestones/v0.1.5.md) accepts all five types. Containers use an internal HTTP port, a readiness path and an approved image pinned by digest. Caddy serves [static releases](DEPLOYMENT.md#static-website) and forwards requests to [approved origins](DEPLOYMENT.md#reverse-proxy) without a per-site container. Use the [CI templates](CI-CD.md#choose-a-template) for Go and FrankenPHP.
+The [v0.1.6 build](milestones/v0.1.6.md) accepts all five types. Containers use an internal HTTP port, a readiness path and an approved image pinned by digest. Caddy serves [static releases](DEPLOYMENT.md#static-website) and forwards requests to [approved origins](DEPLOYMENT.md#reverse-proxy) without a per-site container. Use the [CI templates](CI-CD.md#choose-a-template) for Go and FrankenPHP.
 
 | v0.1 type | Operator input | Release identity |
 |---|---|---|
@@ -55,6 +55,12 @@ The first catalog should display compatible versions, installed images, dependen
 2. Find affected releases by recorded build inputs and parent digests. A [pinned image](https://docs.docker.com/build/building/best-practices/) keeps its original runtime until the application is rebuilt.
 3. Rebuild source-managed applications in CI. For external images, request a replacement from the publisher and show which sites remain affected.
 4. For static sites, rebuild and verify the published bundle when frontend dependencies change. For proxies, revalidate the approved upstream. Stage replacements and report each active release and any outstanding updates.
+
+## Container memory
+
+The [memory command](CLI.md#persistent-uploads-and-memory) sets equal Docker memory and memory-plus-swap limits for new containers. The PHP template sets two FrankenPHP threads and a 64 MiB PHP request limit in its final image. At the default 256 MiB, this leaves 128 MiB for runtime overhead and temporary data if both requests reach their limits. Review custom images separately. Changing a container limit does not rewrite its PHP configuration.
+
+Before creating a container, Keelstead requires enough available memory for the new limit plus a 256 MiB host reserve. Total physical memory must also fit the active and new limits plus the reserve. This check uses a point-in-time reading. Measure neighboring workloads and PostgreSQL under load.
 
 ## Capacity test
 

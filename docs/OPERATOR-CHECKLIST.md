@@ -10,6 +10,8 @@ Use this exercise on an empty, disposable Ubuntu 24.04 AMD64 server. A second op
 - [ ] Review the install preview. Confirm the recovery export on the workstation, test decryption off-host and run `keelstead doctor`. Preserve a separate working administrative SSH session.
 - [ ] Confirm the server starts with an empty `keelstead site list`. Record the initial disk and memory readings. Keep private keys, application values and recovery material out of the report.
 
+- [ ] Verify `keelstead doctor` reports application bridge isolation. Compare `keelstead network protect` with the scoped policy from the installation plan. Keep an independent SSH session available during host testing.
+
 ## 2. Build and deploy
 
 - [ ] Choose a registry where these synthetic images may be published and the server can pull them anonymously. Use a unique repository for each test app. Follow [local builds](CI-CD.md#run-the-templates-outside-github) for the Go example and both PHP variants. Retain the three JSON receipts.
@@ -34,7 +36,8 @@ curl -fsSi --resolve "$SITE:8443:127.0.0.1" --cacert "$CA" "https://$SITE:8443/"
 ```
 
 - [ ] Run [the capacity sampler](RUNTIME-MANAGEMENT.md#capacity-test) and record the workload and interval. Check available disk and memory before restarting the server.
-- [ ] Reboot the disposable host within an agreed maintenance window. Repeat the HTTPS checks **before invoking Keelstead**. Verify body, status and revision for every hostname. Then run `keelstead doctor`, `keelstead site reconcile` and `keelstead site list`.
+- [ ] Enable [uploads and a custom memory limit](CLI.md#persistent-uploads-and-memory) on a PostgreSQL-backed test app. Restart the site and write a synthetic upload. Deploy a replacement, write a second upload and roll back the code. Record both hashes and check database access.
+- [ ] Reboot the disposable host within an agreed maintenance window. Repeat the HTTPS checks **before invoking Keelstead**. Verify the two upload hashes, database connectivity and new write access after reboot. Verify body, status and revision for every hostname. Then run `keelstead doctor`, `keelstead site reconcile` and `keelstead site list`.
 - [ ] Remove the dedicated SSH grants. Review and confirm retirement only for the test sites. Confirm upstream independence and retention of static snapshots and managed databases.
 
 ## 4. Record the independent result

@@ -2,7 +2,7 @@
 
 [Roadmap](ROADMAP.md) · [CI/CD](CI-CD.md) · [Deployment](DEPLOYMENT.md) · [Security](SECURITY.md)
 
-**v0.1.5** adds [restricted CI deployment](CI-CD.md) and operator-visible history. See [all five application types](#site-creation-and-deployment) and the [independent walkthrough](OPERATOR-CHECKLIST.md).
+**v0.1.6** adds [persistent uploads and memory limits](#persistent-uploads-and-memory), [migration history](#one-off-application-commands) and safer recovery. Site writers wait up to five seconds for the host lock, then check the current revision. After a timeout inspect status before retrying. See [CI deployment](CI-CD.md) and [operator checks](OPERATOR-CHECKLIST.md).
 
 ## Host setup
 
@@ -100,11 +100,25 @@ Read the current revision and candidate ID with `site status`. First activation 
 | `keelstead site rollback DOMAIN --expected-revision=N` | With two or more successful revisions and no open candidate, activate the preceding distinct release as revision N+1. Check the retained static manifest or approved upstream again. Container rollback requires registry access and matching configuration revisions. |
 | `keelstead site reconcile` | Check for a [running one-off command](#one-off-application-commands) first. Resume an interrupted start or stop, restore the last committed route, drain replaced containers or remove incomplete launches. Review uncertain one-off commands before retrying. Resume an interrupted site deletion with a fresh preview and confirmation. Ready private candidates remain available. |
 
-Public activation requires an owned hostname with correct DNS and external connectivity for [automatic HTTPS](https://caddyserver.com/docs/automatic-https). The CLI leaves DNS and firewall configuration to the operator. HTTP redirects are disabled. Verification connects locally to Caddy with the site's hostname and requires a trusted certificate, HTTP 200 and the expected revision header. Test external reachability independently.
+Public activation requires an owned hostname with correct DNS and external connectivity for [automatic HTTPS](https://caddyserver.com/docs/automatic-https). The operator controls DNS and inbound firewall rules. Public routes redirect HTTP on port 80 to the registered HTTPS hostname with status 308, preserving path and query. Verification connects locally to Caddy with the site's hostname and requires a trusted certificate, HTTP 200 and the expected revision header. Test external reachability independently.
 
 If verification fails, the CLI restores the previous routes and keeps the candidate private for inspection. Unexpected Caddyfile edits block replacement. Resolve the discrepancy before retrying. After an interrupted switch, check for unfinished one-off commands before running `site reconcile`.
 
-**v0.1.5 recovery limitation** · If the previous backend is unhealthy, restoring its route can leave an unfinished change that blocks writes to other sites. Restore backend health if possible, then reconcile and verify the committed revision. Preserve the journal if recovery still fails. See the [v0.1.6 recovery plan](milestones/v0.1.6.md).
+**Recovery in v0.1.6** · Run `keelstead site reconcile` after an interrupted switch. The CLI verifies the saved configuration and target and reloads Caddy. A proven restoration clears the pending route even when the application is unhealthy. Check `site status` separately and repair the application. Unexpected targets or a failed reload keep the journal open.
+
+## Persistent uploads and memory
+
+```bash
+keelstead site uploads orders.example.com --enable
+keelstead site memory orders.example.com 384
+keelstead site status orders.example.com
+# For a deployed site, apply the settings with a new container
+keelstead site restart orders.example.com
+```
+
+Resolve any open candidate first. These policies apply to newly created PHP, Go and Docker Image containers, including one-offs. Restarting a stopped container with `site start` reuses its existing settings. The default memory limit is 256 MiB. Set 128–65536 MiB, with a minimum of 256 MiB for PHP. Capacity checks can refuse a launch even when the configured number is valid.
+
+Uploads are opt-in. Configure the application to write to `/uploads` and [back up the directory](BACKUP-RECOVERY.md#persistent-uploads). Keelstead retains it through retirement. The mount is shared by active and candidate containers in one environment. Use read-only readiness checks. A failed candidate's writes survive, as do uploads made after a release. Rollback changes code only.
 
 ## Operate a site
 
@@ -167,14 +181,17 @@ Rollback refuses a previous release with a different configuration revision. Rev
 
 ```bash
 keelstead site run orders.example.com -- php artisan about
-keelstead site run orders.example.com --image="$ORDERS_IMAGE" --migration --backup-confirmed -- php artisan migrate --force
+keelstead site run orders.example.com --image="$ORDERS_IMAGE" --migration --migration-id=orders-001 --backup-confirmed -- php artisan migrate --force
+keelstead site migrations orders.example.com
 ```
 
 By default the command uses the active digest and configuration. An explicit digest from the approved repository uses the latest settings, which allows an initial migration before the first healthy deployment. Both modes pull the image. Supply the executable and arguments after `--`. Keelstead uses a separate container with networking disabled, a 15-minute deadline and the managed database socket when applicable. It filters output after completion and returns the command exit status. Keep secrets out of arguments and output.
 
-For schema changes take and verify a backup first. The operator must pass both `--migration` and `--backup-confirmed` to use the managed migration role. The flag confirms that the operator has checked the backup. Keelstead does not take or verify the backup. An uncertain command is never replayed automatically.
+For schema changes take and verify a backup first. Supply `--migration`, a stable `--migration-id` and `--backup-confirmed` to use the managed migration role. The operator confirms the backup. Keelstead does not create or validate it. Use 1–96 ASCII letters, digits, dots, underscores or hyphens, starting with a letter or digit. Use a non-sensitive ID for each logical change.
 
-**v0.1.5 interruption warning** · `keelstead site reconcile` can remove a still-running one-off container after its supervising CLI exits. Check whether the job is running before reconciling any site on the host. If it is running, let it finish. Record the exit status and check the application's migration history before cleanup. If the outcome is unclear, investigate before retrying.
+A repeat of a successful request with the same environment, database, ID, pinned image, settings revision and arguments returns success without running the command again. Changing the inputs under a reserved ID fails. History shows the image, job, database, settings revision, times and result. The journal uses a keyed command fingerprint and omits raw arguments. Keep secrets out of application output and process arguments.
+
+**After interruption** · The 15-minute deadline limits how long the CLI waits. The one-off can outlive the CLI. Reconcile reports a live job and leaves it running. Run `site reconcile` again after it exits. A known exit is saved before cleanup. A missing result stays uncertain. Compare `site migrations DOMAIN` with the application database. Legacy, unsuccessful or uncertain history requires `--history-reviewed` for a new migration after manual review. This flag never permits replay under a reserved ID. On older v0.1.5 hosts, let one-offs finish before reconciliation because the old CLI can remove a running job.
 
 ## Delete a site
 

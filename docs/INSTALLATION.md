@@ -4,6 +4,18 @@
 
 **Development build.** Use a disposable Ubuntu 24.04 LTS VM with systemd, AMD64 or ARM64, root access, working DNS, trusted CA certificates and outbound access to the package repositories. Keep the provider console available. Installation changes system packages and networking. Existing hosting stacks and production servers are outside this test.
 
+## Upgrading a v0.1.5 test host
+
+Keep a current [backup and matching binary](BACKUP-RECOVERY.md) before any write. A v0.1.5 binary cannot open schema 12 or later. Finish outstanding deployments and one-off commands. Install the new CLI and ensure the Ubuntu `nftables` and `iproute2` packages are present. On an existing installation the completed installer journal skips setup. Preview the policy, check that the `10.246.0.0/16` application pool fits the host network, then apply it explicitly.
+
+```bash
+keelstead network protect
+keelstead network protect --apply
+keelstead doctor
+```
+
+The policy installs its own nftables table and systemd service. It leaves existing bridges in place. Restart each container site through `keelstead site restart DOMAIN` after confirming registry access and capacity. This creates a protected replacement. Check status and readiness before proceeding to the next site. Discard and recreate any old private candidates. The next route update migrates an exact v0.1.5 Caddyfile to include public redirects. Keep inbound SSH access and allow TCP 80 and 443 for public HTTP and HTTPS where appropriate. Existing operator edits still require review.
+
 ## 1. Prepare recovery on the workstation
 
 Use a dedicated [age identity](https://age-encryption.org/) on a trusted computer. Keep the private identity in a protected store separate from the downloaded export. Give the server only the public recipient. For an existing identity, skip key generation.
@@ -54,7 +66,7 @@ Paste the public recipient, review the proposed changes and confirm. The install
 | Services | Enable and start Docker, Caddy and PostgreSQL through systemd. Verify Docker responds, Caddy is active and PostgreSQL accepts connections before initialization. |
 | Initialization | Create the inventory, local encryption key and encrypted recovery export. |
 
-Keelstead leaves SSH and UFW configuration alone. Docker manages [bridge networking and firewall rules](https://docs.docker.com/engine/network/packet-filtering-firewalls/). Keep a second working SSH session during testing. The installer opens no dashboard and deploys no sites. Public activation is a separate command.
+Keelstead leaves SSH and UFW configuration alone. The installer also installs `iproute2` and `nftables` and enables `keelstead-network.service` before Docker at boot. [Bridge policy](SECURITY.md#private-container-settings) applies to new application bridges. Docker manages [bridge networking and firewall rules](https://docs.docker.com/engine/network/packet-filtering-firewalls/). Keep a second working SSH session during testing. The installer opens no dashboard and deploys no sites. Public activation is a separate command.
 
 Exit code **3** means recovery confirmation is pending. Continue with the download. Exit code **1** means a check or operation failed. Read the output and fix the reported problem before retrying.
 
@@ -108,6 +120,6 @@ If APT reports a partially configured package or a repository key changes, resol
 
 ## After installation
 
-Check `keelstead version`. With `v0.1.5`, try the [local static exercise](milestones/v0.1.4.md#try-it-locally) or [Go exercise](milestones/v0.1.3.md#try-a-go-service) after recovery confirmation. Before upgrading an existing test server, [preserve compatible state](BACKUP-RECOVERY.md#choose-the-operation). Application operations can advance the inventory to schema 11. The optional [CI setup](CI-CD.md#prepare-the-host) requires an operator-installed SSH grant. The installer leaves existing SSH access untouched. The first static publication creates `/srv/keelstead-public/` separately from private site storage. Provisioning a database updates the PostgreSQL 16 main cluster's `pg_hba.conf` and reloads its authentication rules.
+Check `keelstead version`. With `v0.1.6`, try the [local static exercise](milestones/v0.1.4.md#try-it-locally) or [Go exercise](milestones/v0.1.3.md#try-a-go-service) after recovery confirmation. Before upgrading an existing test server, [preserve compatible state](BACKUP-RECOVERY.md#choose-the-operation). Application operations can advance the inventory to schema 16. The optional [CI setup](CI-CD.md#prepare-the-host) requires an operator-installed SSH grant. The installer leaves existing SSH access untouched. The first static publication creates `/srv/keelstead-public/` separately from private site storage. Provisioning a database updates the PostgreSQL 16 main cluster's `pg_hba.conf` and reloads its authentication rules.
 
 The signed download bootstrap, upgrade and uninstall commands are future work. See the [roadmap](ROADMAP.md).
