@@ -6,11 +6,14 @@ package host
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
 
@@ -208,4 +211,94 @@ func (r *testRoutes) Confirm(_ context.Context, expected routing.Config, _ site.
 		return errors.New("unexpected recovered route")
 	}
 	return nil
+}
+
+// Exit the helper without deferred cleanup at each durable switch boundary.
+// A file stands in for Caddy's active target across the process boundary.
+func TestAbruptRouteInterruption(t *testing.T) {
+	if os.Getenv("KEELSTEAD_ROUTE_CHILD") == "1" {
+		var dirs [5]string
+		must(t, json.Unmarshal([]byte(os.Getenv("KEELSTEAD_ROUTE_DIRS")), &dirs))
+		l := layout{dirs[0], dirs[1], dirs[2], dirs[3], dirs[4]}
+		m := SiteManager{host: l, supported: func() error { return nil }}
+		must(t, m.writeSite("demo.test", func(db *inventory.Store, s site.Site) error {
+			p, e := db.BeginRoute(s, "local", "site.activate")
+			if e != nil {
+				return e
+			}
+			_, after, _, e := configs(db, s, p.Mode)
+			if e != nil {
+				return e
+			}
+			b, e := json.Marshal(after)
+			if e != nil {
+				return e
+			}
+			if e = os.WriteFile(l.data+"/target", b, 0600); e != nil {
+				return e
+			}
+			if os.Getenv("KEELSTEAD_ROUTE_STEP") == "draining" {
+				if e = db.CommitRoute(p); e != nil {
+					return e
+				}
+			}
+			os.Exit(77)
+			return nil
+		}))
+		t.Fatal("child did not exit")
+	}
+	l, o, _ := sandbox(t)
+	_, err := l.initialize(o, testMount)
+	must(t, err)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) }))
+	defer srv.Close()
+	d := &testDocker{port: uint16(srv.Listener.Addr().(*net.TCPAddr).Port)}
+	r := &testRoutes{file: routing.Config{File: []byte(routing.Bootstrap)}}
+	m := SiteManager{l, func() []Check { return nil }, func() error { return nil }, func() (candidateEngine, error) { return d, nil }, r}
+	const repo = "ghcr.io/example/demo"
+	const domain = "demo.test"
+	_, err = m.Create(site.Spec{Domain: domain, Type: "docker", Port: 8080, Health: "/"})
+	must(t, err)
+	must(t, m.Authorize(domain, repo))
+	ctx := t.Context()
+	first, err := m.Launch(ctx, domain, repo+"@sha256:"+strings.Repeat("a", 64), 0)
+	must(t, err)
+	must(t, m.Activate(ctx, domain, first.ID, "local", 0))
+	old := r.file
+	_, err = m.Launch(ctx, domain, repo+"@sha256:"+strings.Repeat("b", 64), 1)
+	must(t, err)
+	r.down = true
+	dirs, err := json.Marshal([]string{l.config, l.data, l.logs, l.run, l.sites})
+	must(t, err)
+	for i, step := range []string{"switching", "draining"} {
+		child := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestAbruptRouteInterruption$")
+		child.Env = append(os.Environ(), "KEELSTEAD_ROUTE_CHILD=1", "KEELSTEAD_ROUTE_DIRS="+string(dirs), "KEELSTEAD_ROUTE_STEP="+step)
+		out, e := child.CombinedOutput()
+		if child.ProcessState == nil || child.ProcessState.ExitCode() != 77 {
+			t.Fatalf("helper: %v %s", e, out)
+		}
+		var observed routing.Config
+		must(t, json.Unmarshal(read(t, l.data+"/target"), &observed))
+		if equal(old, observed) {
+			t.Fatal("target did not switch")
+		}
+		r.file = observed
+		must(t, m.withInventory(false, func(db *inventory.Store, _ inventory.Server) error {
+			pending, e := db.PendingRoute()
+			if e != nil {
+				return e
+			}
+			if pending.Step != step {
+				t.Fatal(pending.Step)
+			}
+			return nil
+		}))
+		must(t, m.Reconcile(ctx))
+		must(t, m.Reconcile(ctx))
+		s, e := m.recorded(domain)
+		must(t, e)
+		if s.Revision != int64(i+1) || d.removes != i || equal(r.file, old) != (i == 0) {
+			t.Fatal("wrong recovery at", step)
+		}
+	}
 }
