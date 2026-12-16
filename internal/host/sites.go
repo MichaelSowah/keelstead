@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"runtime"
 
+	"github.com/keelstead/keelstead/internal/engine"
 	"github.com/keelstead/keelstead/internal/inventory"
 
 	"github.com/keelstead/keelstead/internal/site"
@@ -18,10 +19,11 @@ type SiteManager struct {
 	host      layout
 	services  func() []Check
 	supported func() error
+	connect   func() (candidateEngine, error)
 }
 
 func Sites() SiteManager {
-	return SiteManager{production, Services, Supported}
+	return SiteManager{production, Services, Supported, func() (candidateEngine, error) { return engine.Local() }}
 }
 
 func (m SiteManager) withInventory(write bool, fn func(*inventory.Store, inventory.Server) error) error {

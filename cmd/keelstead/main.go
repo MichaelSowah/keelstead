@@ -31,7 +31,11 @@ const usage = `Keelstead — single-server host management
   keelstead site create DOMAIN --type=docker --port=8080 --health=/health
   keelstead site list
   keelstead site status DOMAIN
+  keelstead site authorize DOMAIN --repository=REGISTRY/PATH
   keelstead site deploy DOMAIN --image=REGISTRY/PATH@sha256:DIGEST --dry-run
+  keelstead site deploy DOMAIN --image=REGISTRY/PATH@sha256:DIGEST --private [--expected-revision=0]
+  keelstead site discard DOMAIN --candidate=ID
+
 
 Download from a separate computer or use mounted recovery storage.
 Keep your age private identity off this host. Run init again without flags to verify existing state.`

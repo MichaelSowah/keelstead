@@ -1,0 +1,80 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package engine
+
+import (
+	"encoding/json"
+	"net/netip"
+	"strings"
+	"testing"
+
+	"github.com/keelstead/keelstead/internal/site"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/network"
+	"github.com/moby/moby/client"
+)
+
+func TestImageIdentity(t *testing.T) {
+	digest := "@sha256:" + strings.Repeat("a", 64)
+	image := "docker.io/team/demo" + digest
+	var res client.ImageInspectResult
+	if err := json.Unmarshal([]byte(`{"Id":"test","Config":{}}`), &res); err != nil {
+		t.Fatal(err)
+	}
+	res.Architecture = target.Architecture
+	res.Os = "linux"
+	res.RepoDigests = []string{"team/demo" + digest}
+	if err := verifyImage(image, res); err != nil {
+		t.Fatal(err)
+	}
+	for _, invalid := range []string{"docker.io/other/demo" + digest, image[:len(image)-1] + "b"} {
+		if verifyImage(invalid, res) == nil {
+			t.Fatal("accepted incorrect repository digest")
+		}
+	}
+	res.Architecture = "unknown"
+	if verifyImage(image, res) == nil {
+		t.Fatal("accepted wrong architecture")
+	}
+	res.Architecture = target.Architecture
+	res.Config.Volumes = map[string]struct{}{"/data": {}}
+	if verifyImage(image, res) == nil {
+		t.Fatal("allowed an anonymous volume")
+	}
+}
+
+func TestPrivateBinding(t *testing.T) {
+	s := site.Site{ID: "site", ServerID: "host", Spec: site.Spec{Port: 8080}, Candidate: site.Candidate{ID: "job", ContainerID: "container", Image: "image"}}
+	opts := createOptions(s, "bridge-id", "32768")
+	h := opts.HostConfig
+	if h.Privileged || !h.ReadonlyRootfs || len(h.Binds) != 0 || h.PublishAllPorts || len(h.PortBindings) != 1 || h.PortBindings[backend(s)][0].HostIP != loopback ||
+		len(h.CapDrop) != 1 || h.CapDrop[0] != "ALL" || h.Memory == 0 || h.NanoCPUs == 0 || h.PidsLimit == nil || !h.RestartPolicy.IsUnlessStopped() || opts.Config.User != "65532:65532" {
+		t.Fatal("invalid launch restrictions")
+	}
+	c := container.InspectResponse{ID: "container", State: &container.State{Running: true}, Config: opts.Config, NetworkSettings: &container.NetworkSettings{Ports: h.PortBindings}}
+	b := h.PortBindings[backend(s)]
+	c.Image = "verified-id"
+	s.Candidate.ImageID = c.Image
+	if _, err := binding(s, c); err == nil {
+		t.Fatal("missing persistent binding accepted")
+	}
+	c.HostConfig = h
+	if port, err := binding(s, c); err != nil || port != 32768 {
+		t.Fatal(port, err)
+	}
+	b[0].HostIP = netip.MustParseAddr("0.0.0.0")
+	if _, err := binding(s, c); err == nil {
+		t.Fatal("accepted public listener")
+	}
+	b[0].HostIP = loopback
+	c.NetworkSettings.Ports[network.MustParsePort("8888/tcp")] = b
+	if _, err := binding(s, c); err == nil {
+		t.Fatal("accepted extra listener")
+	}
+	delete(c.NetworkSettings.Ports, network.MustParsePort("8888/tcp"))
+	c.Config.Labels["dev.keelstead.site"] = "other"
+	if _, err := binding(s, c); err == nil {
+		t.Fatal("accepted different owner")
+	}
+}

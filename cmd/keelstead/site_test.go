@@ -5,6 +5,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 
 	"strings"
 	"testing"
@@ -15,6 +16,27 @@ import (
 
 type testSites struct {
 	item site.Site
+}
+
+func (s *testSites) Authorize(domain, repo string) error {
+	s.item.Repository = repo
+	return nil
+}
+
+func (s *testSites) Launch(ctx context.Context, domain, image string, expected int64) (site.Candidate, error) {
+	if err := s.item.Allows(image); err != nil {
+		return site.Candidate{}, err
+	}
+	s.item.Candidate = site.Candidate{ID: "00000000-0000-4000-8000-000000000001", Image: image, Step: "ready", Port: 32768}
+	return s.item.Candidate, nil
+}
+
+func (s *testSites) Discard(domain, id string) error {
+	if s.item.Candidate.ID != id {
+		return site.ErrMissing
+	}
+	s.item.Candidate.Step = "discarded"
+	return nil
 }
 
 func (s *testSites) Create(spec site.Spec) (site.Site, error) {
@@ -50,6 +72,13 @@ func TestSiteCommands(t *testing.T) {
 		{"deploy app.example --dry-run --image=" + image, 0, "Readiness: GET /ready"},
 		{"deploy pending.example --image=" + image + " --dry-run", 3, "recovery pending"},
 		{"deploy app.example --image=" + image, 2, "--dry-run"},
+		{"deploy app.example --image=" + image + " --private", 1, "not authorized"},
+		{"authorize app.example --repository=ghcr.io/example/app", 0, "Authorized"},
+		{"deploy app.example --image=" + image + " --private --expected-revision=0", 0, "Private readiness passed"},
+		{"status app.example", 0, "http://127.0.0.1:32768"},
+		{"list", 0, "private-ready"},
+		{"discard app.example --candidate=00000000-0000-4000-8000-000000000001", 0, "Discarded"},
+		{"deploy app.example --image=" + image + " --private", 0, "Private readiness passed"},
 	} {
 		var output bytes.Buffer
 		code := siteCommand(strings.Fields(tc.args), &output, &output, m)

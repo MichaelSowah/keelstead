@@ -4,15 +4,18 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
-
+	"os"
+	"os/signal"
 	"strconv"
-
+	"syscall"
 	"text/tabwriter"
 
+	"github.com/google/uuid"
 	"github.com/keelstead/keelstead/internal/host"
 	"github.com/keelstead/keelstead/internal/site"
 )
@@ -22,6 +25,9 @@ type siteManager interface {
 	List() ([]site.Site, error)
 	Status(string) (site.Site, error)
 	Preview(string, string) (site.Plan, error)
+	Authorize(string, string) error
+	Launch(context.Context, string, string, int64) (site.Candidate, error)
+	Discard(string, string) error
 }
 
 func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
@@ -118,19 +124,50 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 		if item.Candidate.ID != "" {
 			showCandidate(out, item.Candidate)
 		}
+	case "authorize":
+		repo := flags.String("repository", "", "allowed repository")
+		if err := flags.Parse(args[2:]); err != nil || flags.NArg() != 0 || site.Repository(*repo) != nil {
+			return invalid()
+		}
+		if err := manager.Authorize(domain, *repo); err != nil {
+			return failed(err)
+		}
+		fmt.Fprintf(out, "Authorized %s for %s.\n", *repo, domain)
+	case "discard":
+		id := flags.String("candidate", "", "candidate ID from site status")
+		if err := flags.Parse(args[2:]); err != nil || flags.NArg() != 0 || uuid.Validate(*id) != nil {
+			return invalid()
+		}
+		if err := manager.Discard(domain, *id); err != nil {
+			return failed(err)
+		}
+		fmt.Fprintln(out, "Discarded private candidate", *id)
 	case "deploy":
 		image := flags.String("image", "", "digest-pinned image")
 		dry := flags.Bool("dry-run", false, "preview deployment")
+		private := flags.Bool("private", false, "start a private candidate")
+		expected := flags.Int64("expected-revision", 0, "expected active revision")
 		if err := flags.Parse(args[2:]); err != nil || flags.NArg() != 0 {
 			return invalid()
 		}
-		if !*dry {
-			fmt.Fprintln(errs, "Choose --dry-run.")
+		if *dry == *private || *expected < 0 || (*dry && *expected != 0) {
+			fmt.Fprintln(errs, "Choose --dry-run or --private.")
 			return 2
 		}
 		if err = site.Image(*image); err != nil {
 			fmt.Fprintln(errs, err)
 			return 2
+		}
+		if *private {
+			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			c, err := manager.Launch(ctx, domain, *image, *expected)
+			if err != nil {
+				return failed(err)
+			}
+			showCandidate(out, c)
+			fmt.Fprintln(out, "Private readiness passed. No public route created.")
+			return 0
 		}
 		plan, err := manager.Preview(domain, *image)
 		if err != nil {

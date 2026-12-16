@@ -24,7 +24,17 @@ PRAGMA user_version=2;`
 
 func selectSites(version int) string {
 	const base = `SELECT s.id,s.server_id,s.domain,s.type,s.port,s.health,s.created_at,`
-	return base + `0,'',0,'','','','','','','',0 FROM sites s`
+	if version == 2 {
+		return base + `0,'',0,'','','','','','','',0 FROM sites s`
+	}
+	stopped := "0,"
+	return base + stopped + `COALESCE(p.repository,''),COALESCE(p.active_revision,0),
+	 COALESCE(c.job_id,''), COALESCE(c.image,''), COALESCE(j.step,''), COALESCE(c.failure,''),
+	 COALESCE(c.container_id,''), COALESCE(c.release_id,''), COALESCE(r.image_id,''), COALESCE(c.port,0)
+	 FROM sites s LEFT JOIN site_policies p ON p.site_id=s.id
+	 LEFT JOIN candidates c ON c.job_id=p.latest_job
+	 LEFT JOIN releases r ON r.id=c.release_id
+	 LEFT JOIN jobs j ON j.id=c.job_id`
 }
 
 func scanSite(row interface{ Scan(...any) error }) (site.Site, error) {
