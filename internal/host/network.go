@@ -105,8 +105,19 @@ func NetworkProtection(out io.Writer, apply bool) error {
 	if err := system(out, "/usr/bin/systemctl", "enable", "keelstead-network.service"); err != nil {
 		return err
 	}
-	if err := system(out, "/usr/bin/systemctl", "restart", "keelstead-network.service"); err != nil {
+	active := probe("/usr/bin/systemctl", "is-active", "--quiet", "keelstead-network.service") == nil
+	if err := applyBridge(out, active, system); err != nil {
 		return err
 	}
 	return networkReady()
+}
+
+// Docker requires this oneshot at boot. Restarting the unit would also
+// restart Docker and briefly interrupt published ports, even with live restore.
+// An active unit already owns the hooks, so replace just its table atomically.
+func applyBridge(out io.Writer, active bool, run func(io.Writer, string, ...string) error) error {
+	if active {
+		return run(out, "/usr/sbin/nft", "-f", policyPath)
+	}
+	return run(out, "/usr/bin/systemctl", "start", "keelstead-network.service")
 }

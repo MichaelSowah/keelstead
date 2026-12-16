@@ -209,3 +209,22 @@ func TestBridgePreview(t *testing.T) {
 		t.Fatal("incorrect policy scope")
 	}
 }
+
+func TestApplyBridgeDoesNotRestartDockerDependency(t *testing.T) {
+	for _, tc := range []struct {
+		active bool
+		want   string
+	}{
+		{false, "/usr/bin/systemctl start keelstead-network.service"},
+		{true, "/usr/sbin/nft -f " + policyPath},
+	} {
+		var calls []string
+		must(t, applyBridge(io.Discard, tc.active, func(_ io.Writer, path string, args ...string) error {
+			calls = append(calls, path+" "+strings.Join(args, " "))
+			return nil
+		}))
+		if len(calls) != 1 || calls[0] != tc.want {
+			t.Fatal(calls)
+		}
+	}
+}
