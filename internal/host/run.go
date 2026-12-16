@@ -30,7 +30,7 @@ func (m SiteManager) Run(ctx context.Context, domain string, o RunOptions, out i
 	if len(o.Args) == 0 || o.Args[0] == "" || o.Migration != o.BackupConfirmed || o.Migration != (o.MigrationID != "") || o.HistoryReviewed && !o.Migration {
 		return code, errors.New("supply a command, --migration-id and confirmed backup for migrations")
 	}
-	err := m.writeSite(domain, func(db *inventory.Store, s site.Site) error {
+	err := m.updateSite(ctx, domain, false, func(db *inventory.Store, s site.Site) error {
 		if s.Direct() {
 			return errContainerOnly
 		}

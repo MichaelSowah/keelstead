@@ -5,6 +5,7 @@ package host
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/site"
@@ -57,7 +59,9 @@ func TestSiteLifecycleAndPreview(t *testing.T) {
 	}
 	guard, err := lock(l.data)
 	must(t, err)
-	if _, err = m.Create(spec); err == nil {
+	deadline, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+	if _, err = waitLock(deadline, l.data); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatal("ignored writer lock")
 	}
 	must(t, guard.Close())
@@ -222,4 +226,20 @@ func TestUploadDirectory(t *testing.T) {
 	if _, err = l.uploadDir(s, false, os.Geteuid()); err == nil {
 		t.Fatal("accepted redirected storage")
 	}
+}
+
+func TestWaitForInventoryWriter(t *testing.T) {
+	dir := t.TempDir()
+	guard, err := lock(dir)
+	must(t, err)
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := waitLock(canceled, dir); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	release := time.AfterFunc(75*time.Millisecond, func() { guard.Close() })
+	defer release.Stop()
+	f, err := waitLock(t.Context(), dir)
+	must(t, err)
+	must(t, f.Close())
 }

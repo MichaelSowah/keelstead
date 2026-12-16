@@ -5,12 +5,14 @@ package host
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -66,7 +68,7 @@ func lock(dir string) (*os.File, error) {
 	}
 	if err = unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
 		f.Close()
-		return nil, errors.New("cannot lock inventory for this operation; retry after other writers finish")
+		return nil, fmt.Errorf("cannot lock inventory: %w", err)
 	}
 	return f, nil
 }
@@ -158,4 +160,32 @@ func ensure(path string, b []byte) error {
 		return writeNew(path, b)
 	}
 	return err
+}
+
+// Site writers always reload inventory and check revisions after this wait.
+func waitLock(ctx context.Context, dir string) (*os.File, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	tick := time.NewTicker(50 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, fmt.Errorf("waiting for inventory writer: %w", err)
+		}
+		f, err := lock(dir)
+		if err == nil {
+			if ctx.Err() != nil {
+				f.Close()
+				return nil, ctx.Err()
+			}
+			return f, nil
+		}
+		if !errors.Is(err, unix.EWOULDBLOCK) {
+			return nil, err
+		}
+		select {
+		case <-ctx.Done():
+		case <-tick.C:
+		}
+	}
 }

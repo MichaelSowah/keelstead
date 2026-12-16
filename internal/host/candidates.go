@@ -31,14 +31,14 @@ type candidateEngine interface {
 }
 
 func (m SiteManager) writeSite(domain string, fn func(*inventory.Store, site.Site) error) error {
-	return m.updateSite(domain, false, fn)
+	return m.updateSite(context.Background(), domain, false, fn)
 }
-func (m SiteManager) updateSite(domain string, retiring bool, fn func(*inventory.Store, site.Site) error) error {
+func (m SiteManager) updateSite(ctx context.Context, domain string, retiring bool, fn func(*inventory.Store, site.Site) error) error {
 	domain, err := site.Domain(domain)
 	if err != nil {
 		return err
 	}
-	return m.withInventory(true, func(db *inventory.Store, h inventory.Server) error {
+	return m.inventoryContext(ctx, true, func(db *inventory.Store, h inventory.Server) error {
 		if p, err := db.PendingCommand(); err != nil {
 			return err
 		} else if p.ID != "" {
@@ -81,7 +81,7 @@ func (m SiteManager) Authorize(domain, repo string) error {
 
 func (m SiteManager) Launch(ctx context.Context, domain, image string, expected int64) (site.Candidate, error) {
 	var result site.Candidate
-	err := m.writeSite(domain, func(db *inventory.Store, s site.Site) error {
+	err := m.updateSite(ctx, domain, false, func(db *inventory.Store, s site.Site) error {
 		if s.Direct() {
 			return errContainerOnly
 		}

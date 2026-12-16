@@ -149,7 +149,7 @@ func (m SiteManager) Lifecycle(ctx context.Context, domain, action string, expec
 	if action != "start" && action != "stop" {
 		return errors.New("invalid lifecycle operation")
 	}
-	return m.writeSite(domain, func(db *inventory.Store, s site.Site) error {
+	return m.updateSite(ctx, domain, false, func(db *inventory.Store, s site.Site) error {
 		if s.Direct() {
 			return errContainerOnly
 		}

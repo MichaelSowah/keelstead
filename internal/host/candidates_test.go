@@ -117,7 +117,11 @@ func TestPrivateCandidate(t *testing.T) {
 	unhealthy = nil
 	guard, err := lock(l.data)
 	must(t, err)
-	reject(image, 0)
+	stop, cancelWait := context.WithCancel(ctx)
+	cancelWait()
+	if _, err = m.Launch(stop, name, image, 0); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
 	must(t, guard.Close())
 	if docker.pulls != 0 {
 		t.Fatal("pull before approval")

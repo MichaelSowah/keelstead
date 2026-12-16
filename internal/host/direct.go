@@ -21,7 +21,7 @@ func (l layout) publicRoot() string {
 }
 
 func (m SiteManager) AuthorizeOrigin(ctx context.Context, domain, url string) (o site.Origin, err error) {
-	err = m.writeSite(domain, func(db *inventory.Store, s site.Site) error {
+	err = m.updateSite(ctx, domain, false, func(db *inventory.Store, s site.Site) error {
 		if s.Type != "proxy" {
 			return errors.New("upstream approval requires a proxy site")
 		}
@@ -77,7 +77,7 @@ func (m SiteManager) Prepare(ctx context.Context, domain, kind, input string, ex
 		return e
 	}
 	if !dry {
-		err = m.writeSite(domain, prepare)
+		err = m.updateSite(ctx, domain, false, prepare)
 		return
 	}
 	err = m.withInventory(false, func(db *inventory.Store, h inventory.Server) error {

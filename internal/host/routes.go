@@ -31,7 +31,7 @@ func (m SiteManager) Rollback(ctx context.Context, domain string, expected int64
 }
 
 func (m SiteManager) switchSite(ctx context.Context, domain, id, mode string, expected int64, op string) error {
-	return m.writeSite(domain, func(db *inventory.Store, s site.Site) error {
+	return m.updateSite(ctx, domain, false, func(db *inventory.Store, s site.Site) error {
 		if s.Direct() && op == "site.restart" {
 			return errContainerOnly
 		}
@@ -223,7 +223,7 @@ func finishDrain(db *inventory.Store, docker candidateEngine, p inventory.Change
 // Reconcile always restores the last SQLite commit, including when a process
 // died between writing the Caddyfile and recording the reload outcome.
 func (m SiteManager) Reconcile(ctx context.Context) error {
-	return m.withInventory(true, func(db *inventory.Store, h inventory.Server) error {
+	return m.inventoryContext(ctx, true, func(db *inventory.Store, h inventory.Server) error {
 		if p, e := db.PendingRetirement(); e != nil {
 			return e
 		} else if p.ID != "" {

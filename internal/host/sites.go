@@ -4,6 +4,7 @@
 package host
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"runtime"
@@ -28,6 +29,9 @@ func Sites() SiteManager {
 }
 
 func (m SiteManager) withInventory(write bool, fn func(*inventory.Store, inventory.Server) error) error {
+	return m.inventoryContext(context.Background(), write, fn)
+}
+func (m SiteManager) inventoryContext(ctx context.Context, write bool, fn func(*inventory.Store, inventory.Server) error) error {
 	if err := m.supported(); err != nil {
 		return err
 	}
@@ -36,7 +40,7 @@ func (m SiteManager) withInventory(write bool, fn func(*inventory.Store, invento
 		return err
 	}
 	if write {
-		guard, err := lock(l.data)
+		guard, err := waitLock(ctx, l.data)
 		if err != nil {
 			return err
 		}

@@ -20,7 +20,7 @@ func Confirmation(s site.Site) string {
 }
 
 func (m SiteManager) Delete(ctx context.Context, domain, confirmation string) error {
-	return m.updateSite(domain, true, func(db *inventory.Store, s site.Site) error {
+	return m.updateSite(ctx, domain, true, func(db *inventory.Store, s site.Site) error {
 		if Confirmation(s) != confirmation {
 			return errors.New("site changed or confirmation incorrect; preview deletion again")
 		}
