@@ -28,6 +28,9 @@ func selectSites(version int) string {
 		return base + `0,'',0,'','','','','','','',0 FROM sites s`
 	}
 	stopped := "0,"
+	if version >= 5 {
+		stopped = "COALESCE(p.stopped,0),"
+	}
 	return base + stopped + `COALESCE(p.repository,''),COALESCE(p.active_revision,0),
 	 COALESCE(c.job_id,''), COALESCE(c.image,''), COALESCE(j.step,''), COALESCE(c.failure,''),
 	 COALESCE(c.container_id,''), COALESCE(c.release_id,''), COALESCE(r.image_id,''), COALESCE(c.port,0)

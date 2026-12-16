@@ -6,7 +6,7 @@ package host
 import (
 	"context"
 	"errors"
-
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -18,9 +18,32 @@ import (
 
 type testDocker struct {
 	pulls, creates, removes int
+	stopped                 bool
+	stopErr, inspectErr     error
 	port                    uint16
 	startErr, removeErr     error
 	cancel                  context.CancelFunc
+}
+
+func (d *testDocker) Inspect(ctx context.Context, s site.Site) (site.Runtime, error) {
+	if d.inspectErr != nil {
+		return site.Runtime{}, d.inspectErr
+	}
+	if d.stopped {
+		return site.Runtime{State: "stopped"}, nil
+	}
+	return site.Runtime{State: "running"}, nil
+}
+func (d *testDocker) Stop(ctx context.Context, s site.Site) error {
+	if d.stopErr != nil {
+		return d.stopErr
+	}
+	d.stopped = true
+	return nil
+}
+func (d *testDocker) Logs(ctx context.Context, s site.Site, tail int, follow bool, out io.Writer) error {
+	_, err := io.WriteString(out, s.Candidate.ID)
+	return err
 }
 
 func (d *testDocker) Close() error { return nil }
@@ -35,6 +58,9 @@ func (d *testDocker) Create(context.Context, site.Site) (string, error) {
 func (d *testDocker) Start(context.Context, site.Site) error {
 	if d.cancel != nil {
 		d.cancel()
+	}
+	if d.startErr == nil {
+		d.stopped = false
 	}
 	return d.startErr
 }

@@ -31,13 +31,21 @@ func (m SiteManager) Rollback(ctx context.Context, domain string, expected int64
 
 func (m SiteManager) switchSite(ctx context.Context, domain, id, mode string, expected int64, op string) error {
 	return m.writeSite(domain, func(db *inventory.Store, s site.Site) error {
+		if op == "site.restart" && expected == 0 {
+			expected = s.Revision
+		}
 		if s.Revision != expected {
 			return errors.New("active revision changed")
 		}
 		if s.Stopped {
 			return errors.New("site is stopped; run site start first")
 		}
-		if op == "site.rollback" {
+		if op == "site.restart" {
+			if s.Revision == 0 || s.Candidate.Open() {
+				return errors.New("restart requires an active deployment and no open candidate")
+			}
+			mode = s.Mode
+		} else if op == "site.rollback" {
 			if s.Revision < 2 || s.Candidate.Open() {
 				return errors.New("rollback requires two successful revisions and no open candidate")
 			}
@@ -63,17 +71,20 @@ func (m SiteManager) switchSite(ctx context.Context, domain, id, mode string, ex
 		defer docker.Close()
 		ctx, cancel := context.WithTimeout(ctx, 7*time.Minute)
 		defer cancel()
-		if op == "site.rollback" {
+		if op == "site.restart" || op == "site.rollback" {
 			image := s.Active.Image
-			for rev := s.Revision - 1; rev > 0 && image == s.Active.Image; rev-- {
-				prior, _, err := db.Deployment(s, rev)
-				if err != nil {
-					return err
+			if op == "site.rollback" {
+				// A rolling restart creates a revision with the same digest.
+				for rev := s.Revision - 1; rev > 0 && image == s.Active.Image; rev-- {
+					prior, _, err := db.Deployment(s, rev)
+					if err != nil {
+						return err
+					}
+					image = prior.Image
 				}
-				image = prior.Image
-			}
-			if image == s.Active.Image {
-				return errors.New("no earlier distinct image to restore")
+				if image == s.Active.Image {
+					return errors.New("no earlier distinct image to restore")
+				}
 			}
 			s.Candidate, err = db.BeginCandidate(s, image, expected)
 			if err != nil {
@@ -195,6 +206,18 @@ func finishDrain(db *inventory.Store, docker candidateEngine, p inventory.Change
 // died between writing the Caddyfile and recording the reload outcome.
 func (m SiteManager) Reconcile(ctx context.Context) error {
 	return m.withInventory(true, func(db *inventory.Store, h inventory.Server) error {
+		if power, err := db.PendingPower(); err != nil {
+			return err
+		} else if power.ID != "" {
+			s, err := db.Site(power.Domain)
+			if err != nil {
+				return err
+			}
+			if s.ServerID != h.ID || s.Revision == 0 {
+				return errors.New("invalid lifecycle job")
+			}
+			return m.applyPower(ctx, db, s, power, true)
+		}
 		p, err := db.PendingRoute()
 		if err != nil {
 			return err

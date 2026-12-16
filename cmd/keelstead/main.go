@@ -17,7 +17,7 @@ import (
 	"github.com/keelstead/keelstead/internal/host"
 )
 
-var version = "v0.1.2-dev"
+var version = "v0.1.2"
 
 const usage = `Keelstead — single-server host management
 
@@ -31,6 +31,10 @@ const usage = `Keelstead — single-server host management
   keelstead site create DOMAIN --type=docker --port=8080 --health=/health
   keelstead site list
   keelstead site status DOMAIN
+  keelstead site logs DOMAIN [--tail=100] [--follow]
+  keelstead site start DOMAIN [--expected-revision=N]
+  keelstead site stop DOMAIN [--expected-revision=N]
+  keelstead site restart DOMAIN [--expected-revision=N]
   keelstead site authorize DOMAIN --repository=REGISTRY/PATH
   keelstead site deploy DOMAIN --image=REGISTRY/PATH@sha256:DIGEST --dry-run
   keelstead site deploy DOMAIN --image=REGISTRY/PATH@sha256:DIGEST --private [--expected-revision=0]

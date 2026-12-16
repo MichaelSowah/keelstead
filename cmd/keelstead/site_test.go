@@ -6,7 +6,7 @@ package main
 import (
 	"bytes"
 	"context"
-
+	"io"
 	"strings"
 	"testing"
 
@@ -16,6 +16,20 @@ import (
 
 type testSites struct {
 	item site.Site
+}
+
+func (s *testSites) Lifecycle(ctx context.Context, domain, action string, expected int64) error {
+	if domain != s.item.Domain || expected != s.item.Revision {
+		return site.ErrMissing
+	}
+	return nil
+}
+func (s *testSites) Logs(ctx context.Context, domain string, tail int, follow bool, out io.Writer) error {
+	if domain != s.item.Domain || tail != 4 || !follow {
+		return site.ErrMissing
+	}
+	_, err := io.WriteString(out, "stream")
+	return err
 }
 
 func (s *testSites) Activate(_ context.Context, domain, id, mode string, expected int64) error {
@@ -98,6 +112,10 @@ func TestSiteCommands(t *testing.T) {
 		{"deploy app.example --image=" + image + " --private", 0, "Private readiness passed"},
 		{"activate app.example --candidate=00000000-0000-4000-8000-000000000001 --public", 0, "revision 1"},
 		{"status app.example", 0, "URL: https://app.example"},
+		{"logs app.example --follow --tail=4", 0, "stream"},
+		{"stop app.example --expected-revision=1", 0, "stop complete"},
+		{"start app.example --expected-revision=1", 0, "start complete"},
+		{"restart app.example --expected-revision=1", 0, "restart complete"},
 		{"rollback app.example --expected-revision=2", 0, "revision 3"},
 		{"reconcile", 0, "No pending"},
 	} {

@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"syscall"
 	"text/tabwriter"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/keelstead/keelstead/internal/host"
@@ -31,6 +32,8 @@ type siteManager interface {
 	Activate(context.Context, string, string, string, int64) error
 	Rollback(context.Context, string, int64) error
 	Reconcile(context.Context) error
+	Lifecycle(context.Context, string, string, int64) error
+	Logs(context.Context, string, int, bool, io.Writer) error
 }
 
 func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
@@ -69,9 +72,9 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 			return failed(err)
 		}
 		tw := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
-		fmt.Fprintln(tw, "DOMAIN\tTYPE\tPORT\tHEALTH PATH\tREVISION\tSTATE")
+		fmt.Fprintln(tw, "DOMAIN\tTYPE\tPORT\tHEALTH PATH\tREVISION\tSTATE\tCONTAINER\tREADINESS")
 		for _, s := range items {
-			fmt.Fprintf(tw, "%s\t%s\t%d\t%s\t%d\t%s\n", s.Domain, s.Type, s.Port, s.Health, s.Revision, s.State())
+			fmt.Fprintf(tw, "%s\t%s\t%d\t%s\t%d\t%s\t%s\t%s\n", s.Domain, s.Type, s.Port, s.Health, s.Revision, s.State(), value(s.Live.State), value(s.Live.Health))
 		}
 		if err := tw.Flush(); err != nil {
 			return failed(err)
@@ -89,6 +92,28 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 	flags := flag.NewFlagSet("site", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	switch args[0] {
+	case "logs":
+		tail := flags.Int("tail", 100, "number of lines")
+		follow := flags.Bool("follow", false, "stream new entries")
+		if err := flags.Parse(args[2:]); err != nil || flags.NArg() != 0 || *tail < 0 || *tail > site.MaxTail {
+			return invalid()
+		}
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer cancel()
+		if err := manager.Logs(ctx, domain, *tail, *follow, out); err != nil && ctx.Err() == nil {
+			return failed(err)
+		}
+	case "start", "stop", "restart":
+		revision := flags.Int64("expected-revision", 0, "guard against a stale deployment")
+		if err := flags.Parse(args[2:]); err != nil || flags.NArg() != 0 || *revision < 0 || (flags.NFlag() > 0 && *revision == 0) {
+			return invalid()
+		}
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer cancel()
+		if err := manager.Lifecycle(ctx, domain, args[0], *revision); err != nil {
+			return failed(err)
+		}
+		fmt.Fprintf(out, "%s: %s complete.\n", domain, args[0])
 	case "create":
 		spec := site.Spec{Domain: domain}
 		flags.StringVar(&spec.Type, "type", "", "application type")
@@ -122,6 +147,12 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 		}
 		fmt.Fprintf(out, "Site: %s\nID: %s\nType: %s\nPort: %d\nHealth: %s\nCreated (UTC): %s\nState: %s\nRevision: %d\n",
 			item.Domain, item.ID, item.Type, item.Port, item.Health, item.CreatedAt, item.State(), item.Revision)
+		if item.Live.State != "" {
+			fmt.Fprintf(out, "Container state: %s\nReadiness: %s\n", item.Live.State, value(item.Live.Health))
+			if !item.Live.StartedAt.IsZero() {
+				fmt.Fprintln(out, "Uptime:", max(time.Duration(0), time.Since(item.Live.StartedAt).Truncate(time.Second)))
+			}
+		}
 		if item.Revision == 0 {
 			fmt.Fprintln(out, "Active deployment: none")
 		} else {
@@ -225,6 +256,13 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 		return invalid()
 	}
 	return 0
+}
+
+func value(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
 }
 
 func showCandidate(out io.Writer, c site.Candidate) {

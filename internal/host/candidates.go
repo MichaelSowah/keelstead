@@ -7,7 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-
+	"io"
 	"runtime"
 	"time"
 
@@ -21,6 +21,9 @@ type candidateEngine interface {
 	Start(context.Context, site.Site) error
 	Binding(context.Context, site.Site) (uint16, error)
 	Remove(context.Context, site.Site) error
+	Inspect(context.Context, site.Site) (site.Runtime, error)
+	Stop(context.Context, site.Site) error
+	Logs(context.Context, site.Site, int, bool, io.Writer) error
 	Close() error
 }
 
@@ -30,6 +33,11 @@ func (m SiteManager) writeSite(domain string, fn func(*inventory.Store, site.Sit
 		return err
 	}
 	return m.withInventory(true, func(db *inventory.Store, h inventory.Server) error {
+		if p, err := db.PendingPower(); err != nil {
+			return err
+		} else if p.ID != "" {
+			return errors.New("unfinished start or stop; run keelstead site reconcile")
+		}
 		if p, err := db.PendingRoute(); err != nil {
 			return err
 		} else if p.ID != "" {

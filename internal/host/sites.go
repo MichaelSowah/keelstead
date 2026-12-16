@@ -92,10 +92,13 @@ func (m SiteManager) List() (items []site.Site, err error) {
 		}
 		return nil
 	})
+	if err == nil {
+		m.observe(items)
+	}
 	return
 }
 
-func (m SiteManager) Status(domain string) (item site.Site, err error) {
+func (m SiteManager) recorded(domain string) (item site.Site, err error) {
 	domain, err = site.Domain(domain)
 	if err != nil {
 		return
@@ -119,7 +122,7 @@ func (m SiteManager) Preview(domain, image string) (site.Plan, error) {
 	if err := site.Image(image); err != nil {
 		return site.Plan{}, err
 	}
-	item, err := m.Status(domain)
+	item, err := m.recorded(domain)
 	if err != nil {
 		return site.Plan{}, err
 	}
