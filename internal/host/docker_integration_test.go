@@ -408,3 +408,84 @@ func TestDockerBridgeCapacity(t *testing.T) {
 	verify()
 	t.Log("all 32 sites healthy before and after replacement on 33 distinct bridges")
 }
+
+// TestLiveRecoveryCutover uses real Docker and HTTP readiness with a simulated
+// edge. It never advertises the fixture domain or requests a public certificate.
+func TestLiveRecoveryCutover(t *testing.T) {
+	image := os.Getenv("KEELSTEAD_TEST_CUTOVER_IMAGE")
+	if image == "" || runtime.GOARCH != "amd64" {
+		t.Skip("requires a disposable Docker host and approved digest on port 8080")
+	}
+	repo, _, ok := strings.Cut(image, "@sha256:")
+	if !ok {
+		t.Fatal("expected pinned image")
+	}
+	ctx := t.Context()
+	src, identity := backupFixture(t)
+	target, _ := backupFixture(t)
+	real := Sites()
+	for _, m := range []*SiteManager{&src, &target} {
+		m.connect = real.connect
+		m.services = real.services
+		t.Cleanup(func() {
+			sites, e := m.List()
+			if e != nil {
+				t.Error(e)
+				return
+			}
+			d, e := m.connect()
+			if e != nil {
+				t.Error(e)
+				return
+			}
+			defer d.Close()
+			for _, s := range sites {
+				if s.Candidate.Open() {
+					if e = d.Remove(context.Background(), s); e != nil {
+						t.Error(e)
+					}
+				}
+				if s.Revision > 0 {
+					s.Candidate = s.Active
+					if e = d.Remove(context.Background(), s); e != nil {
+						t.Error(e)
+					}
+				}
+			}
+		})
+	}
+	const name = "restore-demo.example.org"
+	_, err := src.Create(site.Spec{Type: "docker", Domain: name, Health: "/", Port: 8080})
+	must(t, err)
+	must(t, src.Authorize(name, repo))
+	c, err := src.Launch(ctx, name, image, 0)
+	must(t, err)
+	must(t, src.Activate(ctx, name, c.ID, "public", 0))
+	r, _, plain := openBackup(t, src, identity, name)
+	must(t, src.Lifecycle(ctx, name, "stop", 1))
+	path := t.TempDir() + "/site.tar"
+	must(t, os.WriteFile(path, plain, 0600))
+	restore := func(token string) (ImportPlan, error) {
+		return target.RestoreSite(ctx, r.ID, path, "copy.test", token, bytes.NewReader(read(t, src.host.key())))
+	}
+	plan, err := restore("")
+	must(t, err)
+	_, err = restore(plan.Confirmation)
+	must(t, err)
+	before, err := target.Status("copy.test")
+	must(t, err)
+	if !before.Isolated() || before.Live.Health != "healthy" {
+		t.Fatal("expected healthy private app")
+	}
+	must(t, target.Lifecycle(ctx, "copy.test", "stop", 1))
+	p, err := target.Cutover(ctx, "copy.test", "")
+	must(t, err)
+	_, err = target.Cutover(ctx, "copy.test", p.Confirmation)
+	must(t, err)
+	after, err := target.Status(name)
+	must(t, err)
+	if after.Active.Image != image || after.Active.ContainerID == before.Active.ContainerID || after.Recovery || after.Mode != "public" || after.Live.Health != "healthy" {
+		t.Fatal("unexpected public deployment")
+	}
+	must(t, target.Reconcile(ctx))
+}
