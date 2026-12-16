@@ -30,6 +30,9 @@ type candidateEngine interface {
 }
 
 func (m SiteManager) writeSite(domain string, fn func(*inventory.Store, site.Site) error) error {
+	return m.updateSite(domain, false, fn)
+}
+func (m SiteManager) updateSite(domain string, retiring bool, fn func(*inventory.Store, site.Site) error) error {
 	domain, err := site.Domain(domain)
 	if err != nil {
 		return err
@@ -56,6 +59,11 @@ func (m SiteManager) writeSite(domain string, fn func(*inventory.Store, site.Sit
 		}
 		if item.ServerID != h.ID {
 			return errors.New("site belongs to another server")
+		}
+		if p, e := db.PendingRetirement(); e != nil {
+			return e
+		} else if p.ID != "" && (!retiring || p.SiteID != item.ID) {
+			return fmt.Errorf("interrupted retirement; preview and confirm site delete %s again", p.Domain)
 		}
 		return fn(db, item)
 	})

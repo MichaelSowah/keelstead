@@ -83,7 +83,7 @@ func (s *Store) Sites() ([]site.Site, error) {
 	if err != nil || version == 1 {
 		return nil, err
 	}
-	rows, err := s.db.Query(selectSites(version) + " ORDER BY s.domain")
+	rows, err := s.db.Query(selectSites(version) + " WHERE s.domain NOT LIKE '@%' ORDER BY s.domain")
 	if err != nil {
 		return nil, err
 	}

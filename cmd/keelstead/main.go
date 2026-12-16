@@ -38,6 +38,7 @@ const usage = `Keelstead — single-server host management
   keelstead site env unset DOMAIN KEY
   keelstead site env import DOMAIN --stdin
   keelstead site run DOMAIN [--image=IMAGE] [--migration --backup-confirmed] -- COMMAND [ARG...]
+  keelstead site delete DOMAIN [--confirm=TOKEN]
   keelstead site list
   keelstead site status DOMAIN
   keelstead site logs DOMAIN [--tail=100] [--follow]
@@ -66,6 +67,9 @@ func run(args []string, out, errs io.Writer) int {
 	case "database":
 		return databaseCommand(args[1:], out, errs, host.Sites())
 	case "site":
+		if len(args) > 1 && args[1] == "delete" {
+			return deleteCommand(args[2:], out, errs, host.Sites())
+		}
 		if len(args) > 1 && args[1] == "run" {
 			return runCommand(args[2:], out, errs, host.Sites())
 		}

@@ -71,6 +71,11 @@ func (m SiteManager) Create(spec site.Spec) (item site.Site, err error) {
 		return
 	}
 	err = m.withInventory(true, func(s *inventory.Store, h inventory.Server) error {
+		if p, e := s.PendingRetirement(); e != nil {
+			return e
+		} else if p.ID != "" {
+			return fmt.Errorf("finish retiring %s first", p.Domain)
+		}
 		var e error
 		item, e = s.Register(h.ID, spec)
 		return e

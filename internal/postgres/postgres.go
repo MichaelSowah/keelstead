@@ -205,3 +205,23 @@ func Check(ctx context.Context, d site.Database, appPassword, ddlPassword string
 	}
 	return nil
 }
+
+// Disable both identities and terminate remaining sessions. The retained
+// database, its owner and all application data remain in place.
+func Disable(ctx context.Context, d site.Database) error {
+	if err := d.Validate(); err != nil {
+		return err
+	}
+	a, b := d.Role(false), d.Role(true)
+	query := fmt.Sprintf(`BEGIN;
+ ALTER ROLE %[1]s NOLOGIN;
+ ALTER ROLE %[2]s NOLOGIN;
+ REVOKE CONNECT ON DATABASE %[3]s FROM %[1]s;
+ COMMIT;
+ SELECT pg_terminate_backend(pid,5000) FROM pg_stat_activity WHERE usename IN ('%[1]s','%[2]s');`, a, b, d.Physical())
+	result, err := sql(ctx, "postgres", "postgres", "", query)
+	if err != nil || strings.Contains(result, "f") {
+		return errors.New("database access retirement incomplete")
+	}
+	return nil
+}

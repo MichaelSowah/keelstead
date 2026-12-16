@@ -13,10 +13,10 @@ import (
 const presetSchema = `ALTER TABLE sites ADD COLUMN preset TEXT NOT NULL DEFAULT 'docker' CHECK(preset IN ('docker','go','php'));
  ALTER TABLE candidates ADD COLUMN runtime TEXT NOT NULL DEFAULT '';
  PRAGMA user_version=6;`
-const latest = 8
+const latest = 9
 
 func upgrade(tx *sql.Tx, v int) error {
-	steps := [...]string{"", "", candidateSchema, routeSchema, powerSchema, presetSchema, settingsSchema, databaseSchema}
+	steps := [...]string{"", "", candidateSchema, routeSchema, powerSchema, presetSchema, settingsSchema, databaseSchema, archiveSchema}
 	for ; v < latest; v++ {
 		if _, err := tx.Exec(steps[v]); err != nil {
 			return err

@@ -210,6 +210,11 @@ func finishDrain(db *inventory.Store, docker candidateEngine, p inventory.Change
 // died between writing the Caddyfile and recording the reload outcome.
 func (m SiteManager) Reconcile(ctx context.Context) error {
 	return m.withInventory(true, func(db *inventory.Store, h inventory.Server) error {
+		if p, e := db.PendingRetirement(); e != nil {
+			return e
+		} else if p.ID != "" {
+			return fmt.Errorf("interrupted retirement; preview and confirm site delete %s again", p.Domain)
+		}
 		if p, err := db.PendingCommand(); err != nil {
 			return err
 		} else if p.ID != "" {
