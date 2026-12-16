@@ -28,7 +28,7 @@ The Go module path is in use. The GitHub organization, public repository and reg
 | Container registry namespace | `ghcr.io/keelstead` |
 | FrankenPHP runtime images | `ghcr.io/keelstead/frankenphp` |
 
-Hosted Go applications keep their own module paths. A PHP build can use a Keelstead runtime image as its base. Publish the finished application to the operator’s chosen registry and [deploy it by digest](CI-CD.md#handoff-from-ci-to-the-host).
+Hosted Go applications keep their own module paths. A PHP build can use a Keelstead runtime image as its base. Publish the finished application to the operator’s chosen registry and [deploy it by digest](CI-CD.md#ssh-protocol-and-recovery).
 
 ## Commands and services
 

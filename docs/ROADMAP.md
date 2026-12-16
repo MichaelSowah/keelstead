@@ -1,12 +1,12 @@
 # Keelstead roadmap
 
-**Development status · 16 December 2026 · v0.1.5 in progress**
+**Development status · 16 December 2026 · v0.1.5 implemented, independent walkthrough pending**
 
 | Recent checkpoint | Status | Verified on the test VPS |
 |---|---|---|
 | [v0.1.3 · Application operations](milestones/v0.1.3.md) | Implemented | PHP 8.4 → 8.5 → 8.4 with PostgreSQL data preserved, Go deployment and site retirement |
 | [v0.1.4 · Static and proxy routes](milestones/v0.1.4.md) | Implemented | Independent rollback of static files and proxy origins, SPA asset 404s and HTTPS forwarding |
-| [v0.1.5 · CI and recovery](milestones/v0.1.md#v015--ci-templates-recovery-and-operator-guides) | In progress | See the [acceptance checklist](milestones/v0.1.md#acceptance-evidence) |
+| [v0.1.5 · CI and recovery](milestones/v0.1.5.md) | Implemented, review pending | Go and PHP deployments over SSH, 720 successful requests and seven HTTPS routes restored after reboot |
 
 This roadmap tracks work on `dev`. The [public release checks](#public-release-checks) apply to distribution and remain separate from these implementation checkpoints.
 
@@ -14,7 +14,7 @@ This roadmap tracks work on `dev`. The [public release checks](#public-release-c
 
 Keelstead is a free, self-hosted platform for modern web applications. Its release criteria target commercial-grade reliability. Go and PHP are first-class runtimes from v0.1. Developers can publish a static frontend and deploy its API independently. Existing sites must stay available without a central service, dashboard or management agent.
 
-All five application types have deployment paths. The current checkpoint covers reusable PHP and Go builds, restricted CI deployment and the combined acceptance drill. Private staging, promotion and recovery follow in v0.2.
+All five application types now have deployment paths. A [second operator walkthrough](OPERATOR-CHECKLIST.md) is still needed to close the [v0.1 checklist](milestones/v0.1.md). The next development milestone covers private staging, promotion and recovery.
 
 This is the current version of the [original commercial platform roadmap](archive/commercial-hosting-platform-roadmap.md). It supersedes the archived scopes and estimates. The [installation guide](INSTALLATION.md) covers the current development build. No public milestone has shipped yet.
 
@@ -52,7 +52,7 @@ Five types use three deployment mechanisms. PHP, Go and Docker Image share one c
 | [v0.1.2 · Implemented](milestones/v0.1.2.md) | Shared container engine, generic HTTP image, Caddy, automatic HTTPS, live health, logs, lifecycle commands and rollback |
 | [v0.1.3 · Implemented](milestones/v0.1.3.md) | PHP and Go presets, PostgreSQL, environment management, one-off commands and safe site retirement |
 | [v0.1.4 · Implemented](milestones/v0.1.4.md) | Static file publication, optional single-page routing and reverse proxies |
-| v0.1.5 · In progress | Reusable PHP and Go CI templates, restricted SSH handoff, failure tests and operator documentation |
+| [v0.1.5 · Implemented, review pending](milestones/v0.1.5.md) | Reusable [CI templates](../templates/ci), restricted SSH handoff, failure tests, capacity sampler and [operator guide](OPERATOR-CHECKLIST.md) |
 
 These are work checkpoints within one release. The [v0.1 checklist](milestones/v0.1.md) defines the evidence for each.
 
@@ -98,7 +98,7 @@ Allow **12–21 full-time weeks through v0.2** as a provisional estimate. It ass
 | Static publication, generic image and proxy handling, cross-type tests | 5–10 |
 | **Total through v0.2** | **60–103 working days (about 12–21 weeks)** |
 
-**Estimate after v0.1.4.** The remaining plan totals 28–49 working days through v0.2. Allow 5–9 days for v0.1.5 and 23–40 for staging, promotion, recovery and workload tests in v0.2. Re-estimate after running the combined acceptance drill and measuring a real workload. No public launch date has been set.
+**Estimate after v0.1.5 implementation.** The previous plan allocated 23–40 working days to v0.2 for staging, promotion, recovery and workload tests. Allow separately for the independent walkthrough and any follow-up fixes. Re-estimate after measuring a real application and a clean-host restore. No public launch date has been set.
 
 ## Public release checks
 

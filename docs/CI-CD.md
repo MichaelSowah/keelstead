@@ -1,72 +1,83 @@
-# CI/CD for deployments to Keelstead
+# CI/CD for Keelstead
 
-[CLI](CLI.md) · [Runtime management](RUNTIME-MANAGEMENT.md) · [Deployment](DEPLOYMENT.md) · [v0.1 checklist](milestones/v0.1.md)
+[CLI](CLI.md) · [Operator checklist](OPERATOR-CHECKLIST.md) · [Deployment](DEPLOYMENT.md) · [Security](SECURITY.md)
 
-**v0.1 design.** A repository workflow starts the build. The registry holds the finished image. A separate deployment job requests activation over SSH. Keelstead has no source checkout, build runner, Git webhook or CI polling service in this milestone.
+A repository builds and tests a service, a publisher pushes the tested image, and a separate job sends its immutable reference over SSH. The server has no build runner or source checkout. The same release can be deployed again while its digest remains pullable.
 
-The [v0.1.4 CLI](CLI.md#routing-and-rollback) supports operator-driven preview, private preparation, HTTPS activation and rollback for all five application types. The restricted CI handoff below remains planned.
+## Choose a template
 
-```text
-Build job   → test → build → publish → record registry digest
-                                              ↓
-Deploy job  → submit approved site and digest over SSH
-                                              ↓
-Host CLI    → pull by digest → readiness → Caddy switch → result
-```
+Copy [templates/ci](../templates/ci) to `.keelstead/ci` in the application repository. Copy [deploy.yml](../templates/ci/deploy.yml) into `.github/workflows/`. Commit both directories. The workflow runs manually on the default branch for one application, one environment and one Linux AMD64 target.
 
-## Responsibilities
-
-| Stage | Owner | Output |
-|---|---|---|
-| Prepare once | Operator | A site, permitted registry repository, target architecture, private HTTP port, readiness path and environment settings |
-| Test and build | Repository CI | One image for the target Linux platform plus source revision, build metadata and test results |
-| Publish | Registry publish job | A pullable reference of the form `registry.example.com/team/api@sha256:<64 hex digits>` |
-| Request deployment | Authorized CI deploy job | Site and immutable reference sent to the server. No source code or production application secrets travel in the request. |
-| Activate | Keelstead on the target host | Verified digest, deployment revision, job result and active route |
-
-## Templates planned for v0.1.5
-
-Use the application's own Go module and image repository in these templates. The [Keelstead module and registry namespace](CONVENTIONS.md#source-and-images) identify the platform and its published components. The example `registry.example.com/team/api` stands for a repository controlled by the application publisher.
-
-**PHP and FrankenPHP.** Select PHP 8.4 or 8.5 in the build template. Install locked dependencies, verify required extensions and run application tests against the selected build. Include `pdo_pgsql` where required. Record PHP version, extensions, parent image digest and platform. Provide a real readiness handler and document its path and port. Generate environment-specific caches only after deployment settings are available.
-
-**Go.** Set the module directory and main package in CI. Resolve the compiler from `go.mod` and the supported toolchain policy. Test the module, compile for the target OS and architecture, and package the binary with its runtime dependencies. Record the compiler, source revision and target platform. Exercise the configured readiness path in the built image.
-
-**Generic Docker Image.** A publisher can supply a compatible HTTP service directly. Require an approved repository and digest. Do not infer language or compiler metadata from a tag.
-
-The [implementation plan](milestones/v0.1.md) schedules both templates for the last internal checkpoint of v0.1. The examples describe their proposed behavior.
-
-## Handoff from CI to the host
-
-For a Go service named `api.example.com`, the operator first creates the site on the host.
-
-```bash
-keelstead site create api.example.com --type=go --port=8080 --health=/health
-```
-
-The publish job passes its exact platform digest to the deployment job. Once authenticated over the approved SSH channel, the requested server operation is equivalent to the following command. Here `API_IMAGE` represents the complete reference supplied in the request. The host does not depend on forwarding runner environment variables.
-
-```bash
-keelstead site deploy api.example.com --image="$API_IMAGE"
-```
-
-The server accepts only the authorized site, approved repository and digest. It checks the target platform and type-specific requirements, records the candidate and runs the [shared container deployment](DEPLOYMENT.md). A digest identifies content. Authorization to publish and deploy that content is a separate check.
-
-The SSH identity is limited to deployment for the intended site and environment. It cannot request an interactive shell, run application commands, edit settings, delete sites or access Docker directly. Verify the host identity and separate registry publishing, deployment and host pull permissions. Keep privileged deployment access out of untrusted build jobs. See [GitHub Actions guidance on least privilege](https://docs.github.com/en/actions/reference/security/secure-use) and the [Keelstead security model](SECURITY.md).
-
-## Failure and retry rules
-
-| Failure | Expected result |
+| Input | Meaning |
 |---|---|
-| Build or tests fail | Do not request deployment. The live site keeps its current revision. |
-| Registry publish fails or returns no digest | Stop the workflow. Never fall back to a floating tag. |
-| Wrong target, incompatible image or missing extension | Reject the request before changing the route. |
-| Candidate fails readiness | Return failure to CI and keep the previous release serving. On a first deployment, leave the route inactive. |
-| SSH disconnects before a result | Treat the outcome as unknown. Inspect the recorded job and active digest before retrying. Never replay a migration. |
-| A newer deployment is already active | Reconcile the intended revision before another deployment. Serialize jobs per environment and cancel obsolete queued work. |
+| `go` | Build the module under `APP_DIR` with the [Go template](../templates/ci/go.Dockerfile). The default main package is `./cmd/api`. |
+| `php84` or `php85` | Use the matching pinned [FrankenPHP parent](../templates/ci/build.sh), install `pdo_pgsql` and build from `composer.lock` with the [PHP template](../templates/ci/php.Dockerfile). |
+| `revision` | Supply the current deployment revision. Use `0` only on a fresh site. A stale revision stops the deployment. |
 
-A completed deploy returns success only after the route and active revision agree. Keep an audit record of the site, digest, revision, actor, job and result. Use the digest for rollback and for v0.2 staging promotion. See [Docker image pulls by digest](https://docs.docker.com/reference/cli/docker/image/pull/).
+For Go, the builder reads `go.mod`, uses automatic toolchain selection, verifies dependencies, runs the module tests and cross-compiles with `CGO_ENABLED=0`. It includes the binary and CA bundle in a scratch image. Applications needing cgo or additional files need a customized runtime. The Go builder also accepts `ARCH=arm64` on a runner capable of testing that target.
 
-## Other application types
+For PHP, provide `public/index.php`, `composer.json`, `composer.lock` and a Composer `test` script. The build installs development dependencies for tests, removes them for the release and checks platform requirements. Both PHP variants serve HTTP on port 8080. Adjust the Dockerfile for additional extensions. Keep production secrets, environment-specific caches, writable data and private files out of the image.
 
-For Static Website, place the completed build directory on the target host and prepare a candidate with `--dir=./dist --private`. For Reverse Proxy, authorize the origin on the server and prepare the candidate with `--upstream="$ORIGIN" --private`. Review the candidate and activate it separately. See [static and proxy commands](CLI.md#static-and-proxy-candidates).
+## Prepare the host
+
+Complete [installation and recovery](INSTALLATION.md) and install the v0.1.5 CLI at `/usr/local/bin/keelstead`. Run the following as an operator on the host. Substitute the domain and repository you control. For a public site, configure DNS and HTTPS access before the first deployment.
+
+```bash
+SITE=api.example.com
+REPO=ghcr.io/owner/api
+keelstead site create "$SITE" --type=go --port=8080 --health=/health
+keelstead site authorize "$SITE" --repository="$REPO"
+keelstead ci key "$SITE" --public < deploy.pub > deploy.authorized
+```
+
+Create a dedicated Ed25519 key pair for this site. Transfer **only the public key** to the operator. Keep the private key in the protected deployment environment. Use `--local` with a `.test` hostname for a loopback trial. PHP sites use `--type=php`. For a managed database, add `--database=postgresql` and configure the application to read the [PostgreSQL variables](CLI.md#database-commands). Operators handle settings and migrations separately.
+
+`ci key` prints one [OpenSSH restricted entry](https://man.openbsd.org/sshd.8#AUTHORIZED_KEYS_FILE_FORMAT) tied to the site UUID, hostname, visibility and key fingerprint. It leaves the SSH service and existing access unchanged. Review the generated line. A trusted operator installs that complete line in the root account's authorized keys file on a host permitting forced command public key authentication. Preserve existing access and never install a bare copy of the same key. Do not loosen a host's SSH policy to run this workflow. Remove the restricted line to revoke the grant. A new site at a retired domain requires a new grant.
+
+## Configure GitHub Actions
+
+1. Set the repository variable `IMAGE_REPOSITORY` to the exact lowercase GHCR repository approved on the host. The package must be anonymously pullable by the server. Use only an application approved for that visibility. The deployer cannot use private registry credentials in this version.
+2. Optionally set `APP_DIR`, `GO_MAIN`, `HEALTH` and `PORT` on the repository. Defaults are `.`, `./cmd/api`, `/health` and `8080`. The application must serve a read-only endpoint returning 200 under the [container restrictions](SECURITY.md#private-container-settings) without production secrets during the image smoke test.
+3. Create a protected `production` environment. Restrict deployments to the default branch and configure reviewers. Set its `DEPLOY_HOST` variable to the hostname or IPv4 address of the SSH server on port 22. Add `DEPLOY_KEY` and `DEPLOY_KNOWN_HOSTS` as environment secrets. Verify the host key through a trusted channel before saving the matching known_hosts entry.
+4. Review the workflow and pinned action revisions. Run **Deploy to Keelstead** with the runtime and expected revision. The build job has read-only source access. The publisher receives package write permission and checks the loaded image ID against the tested build. The deployment job has no repository checkout or package write permission. Review the release metadata before approving deployment.
+5. Check the returned digest, revision and job against the release artifact and `keelstead ci history "$SITE"`. Check the endpoint separately from outside the host for public sites. After a failed run, start a new full workflow with a reviewed revision. Artifacts and temporary tags are scoped to one attempt.
+
+The [GitHub Actions security guide](https://docs.github.com/en/actions/reference/security/secure-use) describes protecting workflow credentials and reviewing action code. A published image runs with application privileges. Treat publishing and deployment rights as sensitive even though they are separate.
+
+## Run the templates outside GitHub
+
+From a clean Keelstead checkout on a Linux AMD64 builder with Git, Bash, jq, curl, Go, Docker and a registry you can publish to, test the [Go](../templates/examples/go) or [PHP](../templates/examples/php) example. The builder archives the committed tree at HEAD. Uncommitted changes are excluded.
+
+```bash
+export RUNTIME=go APP_DIR=templates/examples/go
+export TAG=registry.example.com/team/api:build-001
+export METADATA=build.json
+templates/ci/build.sh && templates/ci/publish.sh
+jq '{image,revision,platform,compiler,php,extensions,parent}' "$METADATA"
+```
+
+For PHP set `RUNTIME=php84` or `php85` and `APP_DIR=templates/examples/php`. Use separate image tags and metadata files. Authenticate only the publisher with a registry-scoped credential. The publisher requires a successful build receipt and an immutable digest. The optional Podman adapter supports local test builds with `ENGINE=podman`. Set `CA_BUNDLE` to a trusted PEM bundle when the runner lacks `/etc/ssl/certs/ca-certificates.crt`.
+
+## SSH protocol and recovery
+
+Using an SSH alias configured with the dedicated identity, strict host-key checking and the root username, send exactly one request per connection.
+
+```bash
+ssh -nT keelstead-deploy status
+IMAGE=$(jq -er .image build.json)
+ssh -nT keelstead-deploy "deploy 0 $IMAGE"
+ssh -nT keelstead-deploy status
+```
+
+The server accepts only `status` and `deploy REVISION IMAGE`. It never evaluates the request as a shell command. It checks the bound site, repository, visibility and expected revision under the inventory lock. An existing candidate or stopped site blocks a new CI deployment. Successful deployment returns JSON with `revision`, `image`, `job` and `state` after HTTPS verification and cleanup. The status reply describes committed state and may include a pending `candidate` ID. It does not perform a live health probe.
+
+| Event | Response |
+|---|---|
+| Tests, smoke check or publication fail | Stop before SSH. Keep the previous image active. |
+| Unauthorized repository, floating tag or stale revision | Reject before pulling. Review the site policy and current revision. |
+| Candidate fails readiness | Keep the existing route. Inspect `keelstead site status DOMAIN` and `keelstead ci history DOMAIN` on the host. |
+| Connection lost | Read `status` first. Compare the image, job and revision to the intended deployment. If the outcome is unclear, have the operator inspect active jobs, run `keelstead site reconcile` after the writer exits and check HTTPS. Avoid automatic replay. |
+| An open candidate remains | The operator verifies its identity and either activates or discards it. An SSH grant cannot manage a pending candidate or run migrations. |
+| A healthy deployment needs reversing | Use the operator's [rollback command](CLI.md#routing-and-rollback) with a reviewed revision. |
+
+Static output and reverse proxies use the [operator-controlled paths](CLI.md#static-and-proxy-candidates). The deployment-only key covers PHP, Go and generic image sites.

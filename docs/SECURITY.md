@@ -4,7 +4,9 @@
 
 The first deployment assumes one trusted server owner. An unrelated tenant hosting service would require a separate review.
 
-**Current scope.** The [v0.1.4 build](milestones/v0.1.4.md) checks host ownership, inventory, key proof and recovery completion for site commands. Container preview requires a digest-pinned reference. Static preview reads the build directory. Proxy preview checks site-specific approval. No preview publishes a route.
+**Current scope.** The [v0.1.5 build](milestones/v0.1.5.md) checks host ownership, inventory, key proof and recovery completion for site commands. Container preview requires a digest-pinned reference. Static preview reads the build directory. Proxy preview checks site-specific approval. No preview publishes a route.
+
+The [restricted deployment entry](CI-CD.md#prepare-the-host) uses an OpenSSH forced command with `restrict`. Protect the host binary, system SSH configuration and authorized keys as root-owned files. Use one dedicated key per site. CI requests use a strict grammar and never pass through a shell interpreter in Keelstead. Hostname, site UUID, visibility and key fingerprint come from the installed entry. The deployed image still receives application privileges and settings. Revoke access by removing the complete key entry. Test revocation and rotate secrets if a publisher or deployment key is compromised.
 
 Treat every static build file as public. Keep private data outside the build directory. Keelstead copies regular files into a release directory, rejects links and keeps the manifest outside Caddy's document root. Retained releases remain on disk after retirement.
 

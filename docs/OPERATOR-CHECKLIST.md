@@ -1,0 +1,42 @@
+# Independent operator walkthrough
+
+[Installer](INSTALLATION.md) · [CI/CD](CI-CD.md) · [CLI reference](CLI.md) · [Recovery](BACKUP-RECOVERY.md)
+
+Use this exercise on an empty, disposable Ubuntu 24.04 AMD64 server. A second operator should complete it from the published instructions without help from the implementer. Use synthetic data and a dedicated repository. Record any missing or ambiguous steps. A successful automated run covers different evidence.
+
+## 1. Establish the host
+
+- [ ] Follow [installation](INSTALLATION.md) from a clean checkout. Record the Git revision, build architecture and `keelstead version`.
+- [ ] Review the install preview. Confirm the recovery export on the workstation, test decryption off-host and run `keelstead doctor`. Preserve a separate working administrative SSH session.
+- [ ] Confirm the server starts with an empty `keelstead site list`. Record the initial disk and memory readings. Keep private keys, application values and recovery material out of the report.
+
+## 2. Build and deploy
+
+- [ ] Choose a registry where these synthetic images may be published and the server can pull them anonymously. Use a unique repository for each test app. Follow [local builds](CI-CD.md#run-the-templates-outside-github) for the Go example and both PHP variants. Retain the three JSON receipts.
+- [ ] Create `api.keelstead.test` with `--type=go --port=8080 --health=/health`. Register `php84.keelstead.test` and `php85.keelstead.test` with `--type=php --port=8080 --health=/health --database=postgresql`. Use a different approved repository and deployment identity for each site.
+- [ ] Generate a separate restricted entry with `keelstead ci key DOMAIN --local < deploy.pub` for each site. Follow the [operator setup](CI-CD.md#prepare-the-host) and configure distinct SSH aliases on the workstation. Use the [SSH protocol](CI-CD.md#ssh-protocol-and-recovery) to deploy each image at revision 0.
+- [ ] Check `keelstead ci history DOMAIN`, `keelstead site status DOMAIN` and `keelstead database status DOMAIN app` for the PHP sites. Verify matching runtime versions and confirm the active digest equals each build receipt.
+- [ ] Follow the [Docker Image example](../README.md#launch-a-private-docker-site) including [local activation](../README.md#activate-local-https). Run the [static walkthrough](milestones/v0.1.4.md#try-it-locally) through rollback. Keep that site active for the reboot.
+- [ ] Register a [proxy](DEPLOYMENT.md#reverse-proxy) using a dedicated, approved HTTP application that starts automatically after boot. Verify HTTP 200 from the upstream and a matching response through the proxy.
+
+## 3. Check failures and recovery
+
+- [ ] Change a test locally so the build fails. Confirm no publish or deploy request follows. Correct the test and rebuild.
+- [ ] Send a stale expected revision or a tag instead of a digest. Check that the request fails and the original revision still serves.
+- [ ] On the Go example, set `FAIL_HEALTH=1` with `site env set`. Attempt a fresh deployment. Verify that the previous revision stays healthy. Unset the flag and apply the new configuration with a healthy deployment.
+- [ ] Disconnect a deployment client. Use the restricted `status` request and the operator's history and status commands before retrying. Resolve any unfinished work with `site reconcile` after the writer exits.
+- [ ] Capture the digest, revision, response body and expected HTTP status for each site. On the test host, use the following check for local HTTPS.
+
+```bash
+SITE=api.keelstead.test
+CA=/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt
+curl -fsSi --resolve "$SITE:8443:127.0.0.1" --cacert "$CA" "https://$SITE:8443/"
+```
+
+- [ ] Run [the capacity sampler](RUNTIME-MANAGEMENT.md#capacity-test) and record the workload and interval. Check available disk and memory before restarting the server.
+- [ ] Reboot the disposable host within an agreed maintenance window. Repeat the HTTPS checks **before invoking Keelstead**. Verify body, status and revision for every hostname. Then run `keelstead doctor`, `keelstead site reconcile` and `keelstead site list`.
+- [ ] Remove the dedicated SSH grants. Review and confirm retirement only for the test sites. Confirm upstream independence and retention of static snapshots and managed databases.
+
+## 4. Record the independent result
+
+Report the operator, date, commit, architecture, completed steps, sanitized job IDs, timings, recovery result and deviations. Name any step that needed undocumented help. Keep the independent check open until a second person has supplied the results. The v0.2 clean-host application restore is a separate exercise.

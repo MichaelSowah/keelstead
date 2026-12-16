@@ -2,7 +2,7 @@
 
 [Roadmap](ROADMAP.md) · [CI/CD](CI-CD.md) · [Deployment](DEPLOYMENT.md) · [Security](SECURITY.md)
 
-**v0.1.4** supports five application types on one host. See [static and proxy acceptance results](milestones/v0.1.4.md) and [PHP, Go and database tests](milestones/v0.1.3.md).
+**v0.1.5** adds [restricted CI deployment](CI-CD.md) and operator-visible history. See [all five application types](#site-creation-and-deployment) and the [independent walkthrough](OPERATOR-CHECKLIST.md).
 
 ## Host setup
 
@@ -55,7 +55,7 @@ All site commands require completed recovery. Container preview and private laun
 
 ## Private candidates
 
-Use the [working AMD64 example](../README.md#launch-a-private-docker-site) or a trusted public image that supports the [current container restrictions](SECURITY.md#private-container-settings). The development CLI connects to the local Docker socket. Registry authentication and CI delegation are future work.
+Use the [working AMD64 example](../README.md#launch-a-private-docker-site) or a trusted public image that supports the [current container restrictions](SECURITY.md#private-container-settings). The development CLI connects to the local Docker socket. The host must be able to pull the image anonymously. See [restricted CI deployment](#restricted-ci-deployment) for delegation.
 
 | Command | Result |
 |---|---|
@@ -64,6 +64,14 @@ Use the [working AMD64 example](../README.md#launch-a-private-docker-site) or a 
 | `site discard DOMAIN --candidate=ID` | Remove the named current private container and bridge after verifying ownership. Keep the registration, cached image and history. |
 
 Successful launches print a loopback URL reachable on the server. The current route and revision stay unchanged. Repeating a launch checks the existing candidate. Discard unfinished candidates by their exact ID before trying a different digest. Retry an interrupted cleanup at `removing` with `site discard`.
+
+## Restricted CI deployment
+
+The operator registers a PHP, Go or Docker Image site and authorizes its repository before granting access. Run `keelstead ci key DOMAIN --local < deploy.pub` or select `--public` for a public site. The command prints one restricted authorized_keys entry from a plain Ed25519 public key. It leaves SSH configuration untouched. Follow the [host setup instructions](CI-CD.md#prepare-the-host).
+
+The key can request `status` or `deploy REVISION IMAGE` over SSH. Deployment includes the private launch and HTTPS activation. The key fixes the target site and visibility. A mismatched image repository, open candidate, stopped site or stale revision blocks the request. After a disconnect, check [committed state](CI-CD.md#ssh-protocol-and-recovery) before retrying.
+
+Run `keelstead ci history DOMAIN` on the host to inspect the last 25 accepted CI requests as JSON. Each entry includes the UTC start time, SHA-256 fingerprint of the key in hex, image, expected revision, candidate job ID and step. A route attempt adds its latest step. A committed change includes the new revision. Rejections before a candidate job starts are outside this history.
 
 ## Static and proxy candidates
 

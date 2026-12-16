@@ -4,7 +4,7 @@
 
 ## Select the application type first
 
-The [v0.1.4 build](milestones/v0.1.4.md) accepts all five types. Containers use an internal HTTP port, a readiness path and an approved image pinned by digest. Caddy serves [static releases](DEPLOYMENT.md#static-website) and forwards requests to [approved origins](DEPLOYMENT.md#reverse-proxy) without a per-site container. CI templates follow in v0.1.5.
+The [v0.1.5 build](milestones/v0.1.5.md) accepts all five types. Containers use an internal HTTP port, a readiness path and an approved image pinned by digest. Caddy serves [static releases](DEPLOYMENT.md#static-website) and forwards requests to [approved origins](DEPLOYMENT.md#reverse-proxy) without a per-site container. Use the [CI templates](CI-CD.md#choose-a-template) for Go and FrankenPHP.
 
 | v0.1 type | Operator input | Release identity |
 |---|---|---|
@@ -18,7 +18,7 @@ The [v0.1.4 build](milestones/v0.1.4.md) accepts all five types. Containers use 
 
 Use an absolute executable path as the container entrypoint. Keelstead reads Go build information from that regular file (up to 128 MiB), checks the reported OS and architecture when present, and records the compiler version. A shell wrapper fails the Go check.
 
-The first three steps belong to the planned Go CI template. The host performs the final step.
+The first three steps belong to the Go CI template. The host performs the final step.
 
 1. Select the module directory containing `go.mod` and a main package such as `./cmd/api`. Use `.` for a main package at the module root. Read the [Go toolchain directives](https://go.dev/doc/toolchain). The `go` directive sets the minimum version. The optional `toolchain` directive suggests a toolchain. Resolve a compatible supported compiler, record the actual version and fail clearly if none is available.
 2. Run module checks and `go test ./...` in CI, then compile the selected package for Linux and the destination CPU architecture. Record build flags and dependencies. For cgo builds, verify the target libraries are present in the final image.
@@ -57,6 +57,13 @@ The first catalog should display compatible versions, installed images, dependen
 4. For static sites, rebuild and verify the published bundle when frontend dependencies change. For proxies, revalidate the approved upstream. Stage replacements and report each active release and any outstanding updates.
 
 ## Capacity test
+
+Use the [Linux sampler](../scripts/acceptance/capacity.py) on a disposable host with Python 3 and curl. Omit hostnames for idle samples. Named sites receive repeated read-only GET requests at `/` through loopback HTTPS with the Caddy CA. Supply only local test fixtures. The sampler reports successful requests, errors, p95 latency, average CPU use, peak used memory excluding available memory, process RSS totals and device I/O. Shared pages can appear in several RSS values, so do not sum them to estimate host memory.
+
+```bash
+python3 scripts/acceptance/capacity.py --seconds 10
+python3 scripts/acceptance/capacity.py --seconds 30 api.keelstead.test php84.keelstead.test php85.keelstead.test
+```
 
 Measure the intended VPS with neighboring PHP and Go services and a static site. Record the idle host, Docker Engine and Keelstead baseline. Then measure production plus staging and peak overlap with a worker and a backup running. Include Go service memory during drain and disk usage for retained static bundles.
 

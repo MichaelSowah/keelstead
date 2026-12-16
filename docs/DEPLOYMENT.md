@@ -6,7 +6,7 @@ A release identifies the immutable artifact. A deployment records where, when an
 
 ## Current development build
 
-The [v0.1.4 CLI](CLI.md#static-and-proxy-candidates) serves static files and proxies approved origins through Caddy. The container engine registers PHP, Go and Docker Image sites and previews a digest-pinned deployment with `--dry-run`. A private container deployment requires a separate repository approval. Under the inventory writer lock, `--private` rechecks host readiness and the current active revision. It journals intent, pulls the digest, verifies the image and starts a container on a dedicated bridge. It checks Docker's actual image ID, labels and loopback mapping before and after the HTTP probe. The deployment has a five-minute deadline. Activation is a separate [explicit operation](CLI.md#routing-and-rollback).
+The [v0.1.5 CLI](CLI.md#static-and-proxy-candidates) serves static files and proxies approved origins through Caddy. The container engine registers PHP, Go and Docker Image sites and previews a digest-pinned deployment with `--dry-run`. A private container deployment requires a separate repository approval. Under the inventory writer lock, `--private` rechecks host readiness and the current active revision. It journals intent, pulls the digest, verifies the image and starts a container on a dedicated bridge. It checks Docker's actual image ID, labels and loopback mapping before and after the HTTP probe. The deployment has a five-minute deadline. Activation is a separate [explicit operation](CLI.md#routing-and-rollback).
 
 The private readiness probe accepts an allocated loopback port and the registered HTTP path. It sends the site's Host header, expects HTTP 200, ignores proxy environment settings and refuses redirects. Each attempt has two seconds, with a 250 ms pause between attempts and a 30 second overall limit. A shorter caller deadline takes precedence. A failed initial launch triggers a separate 30-second cleanup attempt. A failed recheck of an existing ready candidate leaves that instance in place for inspection.
 
@@ -42,7 +42,7 @@ Inject environment settings at startup. Generate [Laravel's configuration cache]
 
 ## Deploying with the CLI
 
-Complete [installation and recovery](INSTALLATION.md) first. Set the image variables to registry references pinned by digest from your build. The container examples assume a new site, public DNS pointing at the server and an operator who intends to publish it. The static and proxy examples use loopback HTTPS. Inspect each candidate before running `activate`. For private testing, use a `.test` name and [local activation](../README.md#activate-local-https). The restricted CI handoff is planned for v0.1.5.
+Complete [installation and recovery](INSTALLATION.md) first. Set the image variables to registry references pinned by digest from your build. The container examples assume a new site, public DNS pointing at the server and an operator who intends to publish it. The static and proxy examples use loopback HTTPS. Inspect each candidate before running `activate`. For private testing, use a `.test` name and [local activation](../README.md#activate-local-https). The [restricted CI handoff](CI-CD.md#ssh-protocol-and-recovery) combines container preparation and activation under one inventory lock.
 
 ### Common container behavior
 
@@ -75,7 +75,7 @@ CANDIDATE=$(keelstead site status api.example.com | awk '/^Candidate:/ {print $2
 keelstead site activate api.example.com --candidate="$CANDIDATE" --public --expected-revision=0
 ```
 
-The planned Go CI template resolves the source revision, compiler and main package before publishing. Verify the image platform and service contract on the host. Failed tests stop publication. Failed readiness prevents activation.
+The Go CI template resolves the source revision, compiler and main package before publishing. Verify the image platform and service contract on the host. Failed tests stop publication. Failed readiness prevents activation.
 
 ### Static Website
 
@@ -123,7 +123,7 @@ CANDIDATE=$(keelstead site status "$SITE" | awk '/^Candidate:/ {print $2}')
 keelstead site activate "$SITE" --candidate="$CANDIDATE" --local --expected-revision=0
 ```
 
-Approve an exact origin without credentials, a trailing slash, path, query or fragment. v0.1.4 accepts the following forms.
+Approve an exact origin without credentials, a trailing slash, path, query or fragment. Keelstead accepts the following forms.
 
 - `http://127.0.0.1:PORT` for a dedicated local application on ports 10000–19999. Keep administrative services outside this range and never approve them.
 - `https://origin.example.com` for a lowercase DNS name on port 443. Approval requires public IPv4 resolution. Review the printed address. The health check and Caddy dial that address with the original hostname for Host and TLS verification.
