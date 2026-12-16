@@ -51,4 +51,8 @@ Run the comparison alongside development. Record which steps an existing tool al
 
 ## Distribution
 
-Plan a free self-hosted release with independent operation on each server. Workload support initially assumes trusted operators. Public hosting for unrelated tenants needs its own isolation and abuse-handling design. Hosted services, billing, permanent pricing guarantees and license terms remain outside the initial commitment.
+The project domain is `keelstead.dev`. The [naming conventions](CONVENTIONS.md#project-and-domains) track the planned documentation, demo and installer addresses.
+
+Keelstead is a free, self-hosted, open-source platform. The core, API, CLI, agent and dashboard use [AGPL-3.0-only](../LICENSE). The original documentation uses [CC BY 4.0](../LICENSE-DOCS). The [Keelstead name and official artwork](../TRADEMARKS.md) are reserved separately.
+
+Each installation operates independently. The initial release assumes trusted operators. Public hosting for unrelated tenants needs its own isolation and abuse-handling design. Hosted services, billing and permanent pricing guarantees remain outside the initial commitment.

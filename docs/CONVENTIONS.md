@@ -1,0 +1,68 @@
+# Keelstead naming conventions
+
+[README](../README.md) · [Architecture](ARCHITECTURE.md) · [Contributing](CONTRIBUTING.md)
+
+Use **Keelstead** in prose and `keelstead` in commands, paths and package names. This guide defines the names to use across the project. Update it alongside any change to a public name or installation path.
+
+## Project and domains
+
+| Purpose | Name | Status |
+|---|---|---|
+| Product | Keelstead | Adopted |
+| Website | `keelstead.dev` | Domain registered. Website planned. |
+| Documentation | `docs.keelstead.dev` | Planned. Use the [local guides](../README.md#documentation) for now. |
+| Demo | `demo.keelstead.dev` | Planned |
+| Installer | `get.keelstead.dev` | Planned. No installer has been released. |
+
+Use `example.com` and its subdomains for hosted sites in examples. Keep the project domains for Keelstead itself. See the [branding policy](../TRADEMARKS.md) for guidance on naming independent services and forks.
+
+## Source and images
+
+These are the intended publishing locations. Verify project control of the GitHub organization and registry before publishing packages or directing users to them.
+
+| Purpose | Name |
+|---|---|
+| GitHub organization | `keelstead` |
+| Main repository | `keelstead/keelstead` |
+| Go module | `github.com/keelstead/keelstead` |
+| Container registry namespace | `ghcr.io/keelstead` |
+| FrankenPHP runtime images | `ghcr.io/keelstead/frankenphp` |
+
+Hosted Go applications keep their own module paths. A PHP build can use a Keelstead runtime image as its base. Publish the finished application to the operator’s chosen registry and [deploy it by digest](CI-CD.md#handoff-from-ci-to-the-host).
+
+## Commands and services
+
+| Purpose | Name | First planned use |
+|---|---|---|
+| CLI | `keelstead` | v0.1 |
+| CLI binary | `/usr/local/bin/keelstead` | v0.1 |
+| API service | `keelstead-api` | v0.3, systemd unit `keelstead-api.service` |
+| Server agent | `keelstead-agent` | v0.3, host executable |
+| Agent service | `keelstead-agent` | v0.3, systemd unit `keelstead-agent.service` |
+
+The [CLI](CLI.md) runs locally in v0.1 and v0.2. Neither release requires an API or agent. See [process boundaries](ARCHITECTURE.md#process-boundaries) for how the services work together from v0.3.
+
+## Host paths
+
+These are the planned Linux installation defaults.
+
+| Purpose | Path | Contents |
+|---|---|---|
+| Configuration directory | `/etc/keelstead/` | Host configuration |
+| Configuration file | `/etc/keelstead/keelstead.yaml` | Host settings |
+| Application data | `/var/lib/keelstead/` | Persistent Keelstead state |
+| SQLite database | `/var/lib/keelstead/keelstead.db` | Inventory, deployment revisions and job history |
+| Logs | `/var/log/keelstead/` | Keelstead log files |
+| Runtime directory | `/run/keelstead/` | Temporary files and local service sockets |
+| Sites directory | `/srv/keelstead/sites/` | Site files, static releases and persistent uploads, separated by site and environment ID |
+
+Keep [encryption keys](SECURITY.md#v01-secret-storage-and-recovery) separate from the database and site files. The [recovery guide](BACKUP-RECOVERY.md#capture-a-recoverable-set) defines what to back up.
+
+## Contact addresses
+
+| Purpose | Planned address |
+|---|---|
+| General inquiries | `hello@keelstead.dev` |
+| Private security reports | `security@keelstead.dev` |
+
+Neither mailbox is confirmed as monitored. Do not send sensitive reports until the [security guide](SECURITY.md#distribution-and-reporting) announces a verified private channel.

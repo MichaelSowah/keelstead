@@ -1,10 +1,10 @@
 # Keelstead
 
-Keelstead is a free, self-hosted platform for deploying, managing and upgrading web applications on your own servers. The goal is commercial-grade reliability from the first deployment through recovery on a replacement server.
+Keelstead is a free, open-source, self-hosted platform for deploying, managing and upgrading web applications on your own servers. The goal is commercial-grade reliability from the first deployment through recovery on a replacement server.
 
 The defining workflow is a safe PHP upgrade. Clone a site into private staging, test a newer PHP version, promote the exact image that passed and roll back the code while keeping new orders and uploads. Go services, static websites, prebuilt HTTP images and reverse proxies share the same release history and routing controls.
 
-**Project status** · Planning. No software has been released. Examples use the proposed `keelstead` command.
+**Project status** · Planning. The project domain is `keelstead.dev`. No software has been released. Examples use the proposed `keelstead` command.
 
 ## Application types planned for v0.1
 
@@ -40,6 +40,7 @@ Start with the [CLI reference](docs/CLI.md), [CI/CD workflow](docs/CI-CD.md) and
 | How do I configure a site, run a command or retire it? | [CLI](docs/CLI.md) |
 | How does a build reach the server? | [CI/CD](docs/CI-CD.md) |
 | Who would use it and why switch? | [Product](docs/PRODUCT.md) |
+| Which domains, package names, services and paths does Keelstead use? | [Naming conventions](docs/CONVENTIONS.md) |
 | How do sites stay online when Keelstead is down? | [Architecture](docs/ARCHITECTURE.md) |
 | How do we isolate sites and protect credentials? | [Security](docs/SECURITY.md) |
 | What happens when a hotfix lands during staging? | [Deployment](docs/DEPLOYMENT.md) |
@@ -48,4 +49,18 @@ Start with the [CLI reference](docs/CLI.md), [CI/CD workflow](docs/CI-CD.md) and
 | How do we propose and test changes? | [Contributing](docs/CONTRIBUTING.md) |
 | What should work first? | [v0.1 deployment engine](docs/milestones/v0.1.md) and [v0.2 staging and recovery](docs/milestones/v0.2.md) |
 
-The [archive](docs/archive/README.md) preserves the research and earlier designs. Decisions about a public license and long-term pricing are still open.
+The [archive](docs/archive/README.md) preserves the research and earlier designs.
+
+## Licensing
+
+Copyright © 2026 Michael Tawiah Sowah and Keelstead contributors. All rights reserved except as granted under the applicable licenses.
+
+| Material | Terms |
+|---|---|
+| Keelstead Core, API, CLI, Agent and Dashboard | [GNU Affero General Public License v3.0 only](LICENSE) (`AGPL-3.0-only`) |
+| Original documentation, including this README and the guides in `docs/` | [Creative Commons Attribution 4.0 International](LICENSE-DOCS) (`CC-BY-4.0`) |
+| Keelstead name, logo and official brand assets | All rights reserved. See the [trademark and branding policy](TRADEMARKS.md). |
+
+When sharing the documentation, credit Michael Tawiah Sowah and Keelstead contributors. See the [attribution example and contribution terms](docs/CONTRIBUTING.md#licensing-contributions).
+
+You can use Keelstead commercially. If you modify Keelstead and let users interact with that version over a network, [AGPL section 13](LICENSE) requires you to prominently offer those users the corresponding source for your version at no charge. Applications you host keep their own licenses. Third-party materials remain subject to their respective terms.

@@ -52,11 +52,17 @@ The [earlier runtime comparison](archive/native-first-hosting-panel.md) explains
 
 | Stage | Design |
 |---|---|
-| v0.1–v0.2 | The local CLI invokes shared Go packages. A deployment-only SSH request calls the same validated operation. Limit privileged actions to host management. Run one-off commands in short-lived application containers. Timers invoke the same operations in v0.2. |
-| v0.3 | A statically built Nuxt UI calls a versioned, unprivileged Go API. A host agent accepts approved operations over a restricted local Unix socket. Keep local recovery available during an API outage. |
+| v0.1–v0.2 | The local `keelstead` CLI invokes shared Go packages. A deployment-only SSH request calls the same validated operation. Limit privileged actions to host management. Run one-off commands in short-lived application containers. Timers invoke the same operations in v0.2. |
+| v0.3 | A statically built Nuxt UI calls `keelstead-api`, a versioned, unprivileged Go API. The host agent `keelstead-agent` accepts approved operations over a restricted local Unix socket. Keep local recovery available during an API outage. |
 | v1.x | A controller can coordinate multiple hosts. Hosts retain the last working configuration. Define ownership, conflict resolution and offline behavior before introducing remote writes. |
 
 Use one writer for each resource change. Local CLI, timer and API actions must share locking, validation and job history. Verify permissions through the [security model](SECURITY.md).
+
+## Host layout
+
+Use the [standard host paths](CONVENTIONS.md#host-paths). Read host settings from `/etc/keelstead/keelstead.yaml` and persist the inventory and job journal in `/var/lib/keelstead/keelstead.db`. Keep temporary sockets under `/run/keelstead/` so they can be recreated after a reboot.
+
+Separate site files under `/srv/keelstead/sites/` by stable site and environment IDs. Changing a domain leaves storage in place. Keep writable uploads separate from read-only release files so rolling back a release preserves new uploads.
 
 ## State model
 

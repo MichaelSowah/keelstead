@@ -18,11 +18,11 @@
 
 Assign a backup ID and record the site, source revision, timestamps, component versions, checksums, storage location, key references and verification status. Define the maximum acceptable data loss and time to restore for the pilot before the drill. Retention and schedule follow those targets.
 
-Capture only resources owned by the site. A static site needs its files and route settings. A proxy needs its routing policy and a reference to an independently managed upstream.
+Use the [host layout](CONVENTIONS.md#host-paths) to distinguish shared Keelstead state from individual site files. Keep the full SQLite backup in the host recovery set. For a single-site backup, export only the relevant records and resources for that site. A static site needs its files and route settings. A proxy needs its routing policy and a reference to an independently managed upstream.
 
 - **Database.** For applications with PostgreSQL, coordinate a consistent recovery point with uploads. A [logical export](https://www.postgresql.org/docs/current/app-pgdump.html) can support a small clone. Choose a production backup method appropriate to the required recovery window and data volume. Record role and ownership mappings separately.
 - **Files.** Capture persistent uploads and application-owned storage with a file backup tool such as Restic. If writes cannot be coordinated while the site stays available, report the limitation and schedule a consistent capture.
-- **Keelstead state.** Include a consistent SQLite backup, deployment history, route definitions, encrypted settings and the versions needed to interpret them. Keep a [protected recovery copy](SECURITY.md#v01-secret-storage-and-recovery) for every required key version outside the server and backup set.
+- **Keelstead state.** Capture a consistent snapshot of the relevant deployment history, route definitions, encrypted settings and the versions needed to interpret them. Keep a [protected recovery copy](SECURITY.md#v01-secret-storage-and-recovery) for every required key version outside the server and backup set.
 - **Images.** Retain PHP, Go and generic image digests, target architecture, build metadata and a tested way to retrieve each image after losing the host. Check that registry cleanup cannot invalidate retained backups.
 - **Static bundles.** Save the complete published artifact and file hashes, index name, fallback policy and prior version needed for rollback. Restore without rebuilding from source.
 - **Proxy routes.** Retain approved route revisions and destination references. Revalidate targets on the new host and document any external recovery dependencies.

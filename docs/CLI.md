@@ -21,6 +21,8 @@ Creation records the site. The first successful deployment activates the public 
 
 ## Host and database commands
 
+The planned CLI location is `/usr/local/bin/keelstead`. See [host paths](CONVENTIONS.md#host-paths) for the configuration file, inventory and site storage used by `keelstead init`.
+
 | Command | Behavior |
 |---|---|
 | `keelstead init` | Initialize host services, inventory and [key recovery](SECURITY.md). Repeated runs preserve existing keys and sites. |

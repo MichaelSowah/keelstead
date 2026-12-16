@@ -24,6 +24,8 @@ Host CLI    → pull by digest → readiness → Caddy switch → result
 
 ## Templates planned for v0.1.5
 
+Use the application's own Go module and image repository in these templates. The [Keelstead module and registry namespace](CONVENTIONS.md#source-and-images) identify the platform and its published components. The example `registry.example.com/team/api` stands for a repository controlled by the application publisher.
+
 **PHP and FrankenPHP.** Select PHP 8.4 or 8.5 in the build template. Install locked dependencies, verify required extensions and run application tests against the selected build. Include `pdo_pgsql` where required. Record PHP version, extensions, parent image digest and platform. Provide a real readiness handler and document its path and port. Generate environment-specific caches only after deployment settings are available.
 
 **Go.** Set the module directory and main package in CI. Resolve the compiler from `go.mod` and the supported toolchain policy. Test the module, compile for the target OS and architecture, and package the binary with its runtime dependencies. Record the compiler, source revision and target platform. Exercise the configured readiness path in the built image.

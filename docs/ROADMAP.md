@@ -12,13 +12,16 @@ This is the current version of the [original commercial platform roadmap](archiv
 
 ## Product commitments and decisions
 
-- **Quality and price.** Aim for commercial-grade reliability and a free initial self-hosted release. No billing, mandatory hosted account or license activation is planned for v1.0. A perpetual pricing promise and a distribution license remain undecided.
+- **Quality and price.** Aim for commercial-grade reliability and a free self-hosted release. No billing, mandatory hosted account or license activation is planned for v1.0. Long-term pricing remains open.
+- **Licensing.** Release the core, API, CLI, agent and dashboard under [AGPL-3.0-only](../LICENSE). Publish original documentation under [CC BY 4.0](../LICENSE-DOCS). Reserve the Keelstead name, logo and official artwork under the [branding policy](../TRADEMARKS.md).
 - **Scope.** Start with trusted operators on one Ubuntu 24.04 LTS server. Ship a dashboard, CLI, API, team permissions, diagnostics and recovery before the first stable release. Preserve identifiers and data ownership for multi-server management in v1.x.
 - **Stack.** Use Go for Keelstead and support hosted Go applications as a first-class runtime from v0.1. Install SQLite, Caddy, PostgreSQL and Docker Engine on Linux. Run Go, PHP and generic HTTP images in containers. Caddy serves static files and proxies approved upstreams directly.
 - **Releases.** CI builds PHP and Go images. The host accepts finished images by digest through the [CLI](CLI.md). A deployment-only CI job can invoke that operation over SSH. Keep site settings and secrets outside artifacts. Static bundles and proxy policies have their own versioned references. See the [CI/CD contract](CI-CD.md).
 - **Recovery.** Preserve Keelstead state, release artifacts and any site data as distinct recovery assets. Reverting an application, static directory or route preserves live records. Database recovery is a separate, explicit operation.
 
-See [product scope and comparison criteria](PRODUCT.md) and [system boundaries](ARCHITECTURE.md).
+See [product scope and comparison criteria](PRODUCT.md), [system boundaries](ARCHITECTURE.md) and [project names and installation paths](CONVENTIONS.md).
+
+Before merging the first external contribution, [review future licensing needs](CONTRIBUTING.md#before-the-first-external-contribution). No contributor license agreement has been adopted.
 
 ## Application types from v0.1
 
@@ -89,12 +92,16 @@ Re-estimate after v0.1.2 and again after the restore drill. Measure time spent o
 
 ## Public release checks
 
+- [ ] Verify control of the [publishing locations](CONVENTIONS.md#source-and-images) and test each public domain and contact address before advertising it.
+
 - [ ] Publish supported application types, OS, build toolchains, runtime and database combinations with measured resource requirements.
 - [ ] Verify signed installation packages and updates. Demonstrate rollback of Keelstead and its state after an interrupted upgrade.
 - [ ] Prove access limits, secret recovery, audit redaction and a private reporting process using the [security guide](SECURITY.md).
 - [ ] Verify backup age and restore duration against documented recovery targets. Test a missing image, disk pressure, a failed migration and a dashboard outage.
 - [ ] Have a second operator complete installation, deployment, migration by restore and recovery from the guides.
-- [ ] Decide the distribution license, contribution terms, support policy and release channels before public distribution. See [contribution policy](CONTRIBUTING.md).
+- [ ] Package the applicable license texts, attribution and third-party notices with each release. Verify that the corresponding source matches the distributed build.
+- [ ] Test the dashboard's prominent source link and document how operators of modified versions can point it to their own corresponding source.
+- [ ] Publish the contribution process, support policy and release channels. See [Contributing](CONTRIBUTING.md).
 
 ## Focused comparison
 

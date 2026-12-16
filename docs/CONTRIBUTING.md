@@ -1,8 +1,38 @@
 # Contributing to Keelstead
 
-[Roadmap](ROADMAP.md) · [Security](SECURITY.md)
+[Roadmap](ROADMAP.md) · [Naming conventions](CONVENTIONS.md) · [Security](SECURITY.md)
 
-Keelstead is in planning. The distribution license and public contribution process are provisional. No external contribution agreement has been adopted.
+Keelstead is in planning. The project licenses are set. The public contribution process is still being prepared. No separate contributor license agreement has been adopted.
+
+## Licensing contributions
+
+Contributors or other applicable rights holders retain copyright in their work. The [project copyright notice](../README.md#licensing) credits the authors collectively. Contributing under the applicable license does not transfer ownership to Keelstead.
+
+- **Software.** Submit original changes to the core, API, CLI, agent and dashboard under [AGPL-3.0-only](../LICENSE).
+- **Documentation.** Submit original README and guide content under [CC BY 4.0](../LICENSE-DOCS). When reusing or adapting documentation, credit the creators, preserve supplied notices, link to the source and [license](https://creativecommons.org/licenses/by/4.0/), and indicate changes.
+- **Branding.** Follow the [trademark and branding policy](../TRADEMARKS.md) for the Keelstead name, logo and official artwork.
+- **Third-party material.** Identify its source and license, preserve required notices and verify compatibility before including it. Submit only material you have the right to contribute.
+
+### Documentation credit
+
+For an adaptation of this guide, a credit could read as follows.
+
+> Adapted from [Contributing to Keelstead](CONTRIBUTING.md). Copyright © 2026 Michael Tawiah Sowah and Keelstead contributors. Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The review checklist was shortened.
+
+Use the actual document title, a source link that works for your readers and a description of any changes you made. Retain earlier change notices and other supplied notices as described in [CC BY section 3](https://creativecommons.org/licenses/by/4.0/legalcode.en#s3).
+
+### Go source headers
+
+Use this header for original Keelstead Go files created in 2026. Adjust the year for new files and preserve existing copyright and license notices.
+
+```go
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+```
+
+### Before the first external contribution
+
+Before merging outside work, maintainers should decide whether to offer a separate proprietary license in the future. If so, obtain legal review and secure the necessary permissions from the relevant rights holders, for example through a contributor agreement that explicitly covers relicensing. See the [Open Source Guides discussion of license changes](https://opensource.guide/legal/).
 
 ## Proposing a change
 
@@ -20,8 +50,8 @@ Keelstead is in planning. The distribution license and public contribution proce
 - For database changes, document compatibility with the previous release. List impacted sites for each runtime update.
 - Separate measurements from targets. Include enough setup information for another operator to repeat the result.
 
-## Before accepting outside contributions
+## Before public release
 
-Choose a distribution license, document third-party licensing obligations and decide whether any additional contributor terms are necessary. [AGPL-3.0](https://opensource.org/license/agpl-3.0) is a candidate discussed during planning. It has not been adopted. A free initial release does not settle this decision.
+Include the applicable license texts and third-party notices with releases. Verify access to the corresponding source for the exact build, including the scripts needed to build and install it. For modified versions used over a network, check the source offer against [section 13 of the AGPL](../LICENSE).
 
-Publish support expectations and a monitored private security contact before public beta. Community support is the proposed starting model. Do not promise response times until support capacity is known.
+Publish support expectations and a monitored private security contact before public beta. Verify the [planned addresses](CONVENTIONS.md#contact-addresses) before listing them as active channels. Community support is the proposed starting model. Do not promise response times until support capacity is known.

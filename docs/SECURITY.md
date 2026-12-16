@@ -33,6 +33,8 @@ Exercise rotation and [key recovery](https://cheatsheetseries.owasp.org/cheatshe
 
 ## Distribution and reporting
 
-Before public beta, publish a monitored private reporting channel, supported release branches and a process for fixes and advisories. Keep incident details and sensitive customer data out of public issues. No reporting address or response-time guarantee has been established.
+The [planned security address](CONVENTIONS.md#contact-addresses) is `security@keelstead.dev`. **No private reporting channel is verified yet.** Do not send sensitive information to this address or post incident details or customer data in public issues.
+
+Before public beta, test delivery, confirm who monitors the inbox and publish the verified channel here alongside supported release branches and the process for fixes and advisories. No response time has been promised.
 
 Sign release artifacts and publish verification instructions. Test refusal of an unverified package and recovery from an interrupted Keelstead update. Track dependent releases after changes to Go toolchains, PHP builds, base images or frontend dependencies. Use the [tested update path](RUNTIME-MANAGEMENT.md).
