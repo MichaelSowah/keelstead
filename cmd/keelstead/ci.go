@@ -49,6 +49,16 @@ func ciRequest(raw string) (int64, string, error) {
 
 func ciCommand(args []string, in io.Reader, out, errs io.Writer, m host.SiteManager) int {
 	invalid := func() int { fmt.Fprintln(errs, "Invalid CI operation."); return 2 }
+	if len(args) == 2 && args[0] == "history" {
+		history, err := m.CIHistory(args[1])
+		if err != nil {
+			return operationError(errs, err)
+		}
+		if json.NewEncoder(out).Encode(history) != nil {
+			return 1
+		}
+		return 0
+	}
 	if len(args) == 3 && args[0] == "key" && (args[2] == "--public" || args[2] == "--local") {
 		domain, e := site.Domain(args[1])
 		if e != nil {

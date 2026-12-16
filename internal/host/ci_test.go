@@ -60,6 +60,11 @@ func TestCIScopeAndLostReply(t *testing.T) {
 		t.Fatal("readback after lost acknowledgement", after)
 	}
 	reject(g, image, 0)
+	entries, err := m.CIHistory(domain)
+	must(t, err)
+	if len(entries) != 1 || entries[0].Revision != 1 || entries[0].Job != result.Job || entries[0].Actor != "actor" || entries[0].Switch != "complete" {
+		t.Fatal(entries)
+	}
 	c, err := m.Launch(ctx, domain, image, 1)
 	must(t, err)
 	reject(g, image, 1)

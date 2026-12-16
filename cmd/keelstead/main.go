@@ -28,6 +28,7 @@ const usage = `Keelstead — single-server host management
   keelstead recovery export > recovery.age
   keelstead recovery confirm --sha256 CHECKSUM
   keelstead doctor
+  keelstead ci history DOMAIN
   keelstead ci key DOMAIN (--local | --public) < deploy.pub
   keelstead database create DOMAIN NAME
   keelstead database list

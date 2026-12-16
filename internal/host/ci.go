@@ -59,6 +59,22 @@ func (m SiteManager) CIStatus(g Grant) (CIResult, error) {
 	return result, nil
 }
 
+func (m SiteManager) CIHistory(domain string) (history []inventory.CIEntry, err error) {
+	item, err := m.recorded(domain)
+	if err != nil {
+		return nil, err
+	}
+	if item.Direct() {
+		return nil, errContainerOnly
+	}
+	err = m.withInventory(false, func(db *inventory.Store, h inventory.Server) error {
+		var e error
+		history, e = db.CIHistory(item.ID)
+		return e
+	})
+	return
+}
+
 func (m SiteManager) DeployCI(ctx context.Context, g Grant, image string, expected int64) (result CIResult, err error) {
 	err = m.writeSite(g.Domain, func(db *inventory.Store, s site.Site) error {
 		if e := g.check(s); e != nil {
