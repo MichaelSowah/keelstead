@@ -64,6 +64,7 @@ func scanSite(row interface{ Scan(...any) error }) (site.Site, error) {
 	if (s.Repository != "" && site.Repository(s.Repository) != nil) || (c.ID != "" && (uuid.Validate(c.ID) != nil || !s.Direct() && s.Allows(c.Image) != nil)) {
 		return site.Site{}, errors.New("invalid deployment record")
 	}
+	s.ApplicationID, s.EnvironmentName = s.ID, "production"
 	return s, nil
 }
 
@@ -114,6 +115,20 @@ func (s *Store) Sites() ([]site.Site, error) {
 // Register is serialized by the host inventory lock. Identical retries return
 // the existing site without changing its ID or adding a second job.
 func (s *Store) Register(serverID string, spec site.Spec) (site.Site, error) {
+	return s.register(serverID, spec, "")
+}
+
+// RegisterStaging only allocates a fresh isolated inventory target. It does
+// not copy secrets, approve repositories, create routes or start a clone.
+func (s *Store) RegisterStaging(prod site.Site, domain string) (site.Site, error) {
+	spec := prod.Spec
+	spec.Domain = domain
+	if prod.ID == "" || prod.EnvironmentName != "production" || domain == prod.Domain {
+		return site.Site{}, site.ErrConflict
+	}
+	return s.register(prod.ServerID, spec, prod.ID)
+}
+func (s *Store) register(serverID string, spec site.Spec, parent string) (site.Site, error) {
 	var empty site.Site
 	if err := spec.Validate(); err != nil {
 		return empty, err
@@ -133,18 +148,22 @@ func (s *Store) Register(serverID string, spec site.Spec) (site.Site, error) {
 		}
 		version = 2
 	}
-	if spec.Type != "docker" && version < latest {
+	if (spec.Type != "docker" || parent != "") && version < latest {
 		if err = upgrade(tx, version); err != nil {
 			return empty, err
 		}
 		version = latest
 	}
 	lookup := func() (site.Site, error) {
-		return scanSite(tx.QueryRow(selectSites(version)+" WHERE s.domain=?", spec.Domain))
+		item, e := scanSite(tx.QueryRow(selectSites(version)+" WHERE s.domain=?", spec.Domain))
+		if e == nil && version >= 12 {
+			e = loadEnvironment(tx, &item)
+		}
+		return item, e
 	}
 	current, err := lookup()
 	if err == nil {
-		if current.Spec != spec || current.ServerID != serverID {
+		if current.Spec != spec || current.ServerID != serverID || parent != "" && current.ApplicationID != parent || parent == "" && current.EnvironmentName != "production" {
 			return empty, site.ErrConflict
 		}
 		return current, nil
@@ -166,6 +185,19 @@ func (s *Store) Register(serverID string, spec site.Spec) (site.Site, error) {
 		id, serverID, spec.Domain, "docker", spec.Port, spec.Health); err != nil {
 		return empty, err
 	}
+	if version >= 12 {
+		app, name := id, "production"
+		if parent != "" {
+			app, name = parent, "staging"
+			var ok int
+			if err = tx.QueryRow(`SELECT 1 FROM sites s JOIN environments e ON e.id=s.id WHERE s.id=? AND s.type=? AND s.server_id=? AND s.domain NOT LIKE '@%' AND e.name='production'`, parent, spec.Type, serverID).Scan(&ok); err != nil {
+				return empty, err
+			}
+		}
+		if _, err = tx.Exec("INSERT INTO environments(id,application_id,name) VALUES(?,?,?)", id, app, name); err != nil {
+			return empty, err
+		}
+	}
 	if version >= 6 && version < 10 {
 		if err = change(tx, "UPDATE sites SET preset=? WHERE id=?", spec.Type, id); err != nil {
 			return empty, err
@@ -180,4 +212,8 @@ func (s *Store) Register(serverID string, spec site.Spec) (site.Site, error) {
 		return empty, err
 	}
 	return created, tx.Commit()
+}
+
+func loadEnvironment(q interface{ QueryRow(string, ...any) *sql.Row }, s *site.Site) error {
+	return q.QueryRow("SELECT application_id,name FROM environments WHERE id=?", s.ID).Scan(&s.ApplicationID, &s.EnvironmentName)
 }

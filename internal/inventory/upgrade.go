@@ -19,10 +19,22 @@ const ciSchema = `CREATE TABLE ci_requests(
  actor TEXT NOT NULL, mode TEXT NOT NULL CHECK(mode IN ('local','public'))
 ) STRICT;
 PRAGMA user_version=11;`
-const latest = 11
+
+// Preserve existing foreign keys, Docker labels and authenticated secret
+// scopes by making each legacy deployment target a production environment.
+const environmentSchema = `CREATE TABLE environments(
+ id TEXT PRIMARY KEY REFERENCES sites(id),
+ application_id TEXT NOT NULL REFERENCES sites(id),
+ name TEXT NOT NULL CHECK(name IN ('production','staging')),
+ CHECK((name='production')=(id=application_id)),
+ UNIQUE(application_id,name)
+) STRICT;
+INSERT INTO environments SELECT id,id,'production' FROM sites;
+PRAGMA user_version=12;`
+const latest = 12
 
 func upgrade(tx *sql.Tx, v int) error {
-	steps := [...]string{"", "", candidateSchema, routeSchema, powerSchema, presetSchema, settingsSchema, databaseSchema, archiveSchema, directSchema, ciSchema}
+	steps := [...]string{"", "", candidateSchema, routeSchema, powerSchema, presetSchema, settingsSchema, databaseSchema, archiveSchema, directSchema, ciSchema, environmentSchema}
 	for ; v < latest; v++ {
 		if _, err := tx.Exec(steps[v]); err != nil {
 			return err

@@ -4,6 +4,7 @@
 package inventory
 
 import (
+	"github.com/keelstead/keelstead/internal/vault"
 	"os"
 	"strings"
 	"testing"
@@ -68,5 +69,74 @@ func TestMixedRoutes(t *testing.T) {
 	must(err)
 	if proxy.Candidate.Open() {
 		t.Fatal(proxy)
+	}
+}
+
+func TestEnvironmentUpgradeAndIsolation(t *testing.T) {
+	must := func(e error) {
+		t.Helper()
+		if e != nil {
+			t.Fatal(e)
+		}
+	}
+	path := t.TempDir() + "/db"
+	must(os.WriteFile(path, nil, 0600))
+	db, e := Open(path, false)
+	must(e)
+	defer db.Close()
+	must(db.Create("ubuntu", "test", ""))
+	h, e := db.Server()
+	must(e)
+	for _, typ := range []string{"docker", "go", "php", "proxy", "static"} {
+		spec := site.Spec{Type: typ, Domain: typ + ".test", Health: "/"}
+		if !spec.Direct() {
+			spec.Port = 8080
+		}
+		_, e = db.Register(h.ID, spec)
+		must(e)
+	}
+	prod, e := db.Site("go.test")
+	must(e)
+	key := vault.Generate()
+	_, e = db.ChangeSettings(prod, key, map[string]site.Setting{"APP_KEY": {Secret: true, Value: "example-one"}})
+	must(e)
+	// Reconstruct the previous inventory and interrupt after the schema DDL.
+	_, e = db.db.Exec("DROP TABLE environments;PRAGMA user_version=11")
+	must(e)
+	tx, e := db.db.Begin()
+	must(e)
+	must(upgrade(tx, 11))
+	must(tx.Rollback())
+	if v, _ := db.schemaVersion(); v != 11 {
+		t.Fatal("partial upgrade")
+	}
+	must(db.Upgrade())
+	must(db.Upgrade())
+	all, e := db.Sites()
+	must(e)
+	if len(all) != 5 {
+		t.Fatal(all)
+	}
+	for _, s := range all {
+		if s.ID != s.ApplicationID || s.EnvironmentName != "production" {
+			t.Fatal(s)
+		}
+	}
+	stage, e := db.RegisterStaging(prod, "stage.test")
+	must(e)
+	if stage.ID == prod.ID || stage.ApplicationID != prod.ID || stage.EnvironmentName != "staging" {
+		t.Fatal(stage)
+	}
+	if _, e = db.RegisterStaging(prod, "php.test"); e == nil {
+		t.Fatal("domain collision")
+	}
+	_, e = db.ChangeSettings(stage, key, map[string]site.Setting{"APP_KEY": {Secret: true, Value: "example-two"}})
+	must(e)
+	for id, want := range map[string]string{stage.ID: "example-two", prod.ID: "example-one"} {
+		got, e := db.Settings(id, 1, key)
+		must(e)
+		if got["APP_KEY"].Value != want {
+			t.Fatal("environment leak")
+		}
 	}
 }

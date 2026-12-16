@@ -78,6 +78,11 @@ func (s *Store) loadActive(item *site.Site) error {
 	if err != nil {
 		return err
 	}
+	if v >= 12 {
+		if err = loadEnvironment(s.db, item); err != nil {
+			return err
+		}
+	}
 	if v >= 7 {
 		if err = s.db.QueryRow("SELECT config FROM sites WHERE id=?", item.ID).Scan(&item.Config); err != nil {
 			return err
