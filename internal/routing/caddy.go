@@ -57,6 +57,7 @@ func CheckMode(domain, mode string) error {
 // Config separates the listener configuration from per-site targets.
 // A release change can then leave unrelated TLS handshakes undisturbed.
 type Config struct {
+	legacy  []byte // exact pre-redirect render, for the first v0.1.6 switch
 	File    []byte
 	Targets map[string]string
 }
@@ -68,6 +69,7 @@ func Render(sites []site.Site) (Config, error) {
 func render(sites []site.Site, root string) (Config, error) {
 	cfg := Config{File: []byte(Bootstrap), Targets: map[string]string{}}
 	blocks := make([]string, 0, len(sites))
+	var redirects []string
 	for _, s := range sites {
 		if s.Revision == 0 {
 			continue
@@ -77,6 +79,9 @@ func render(sites []site.Site, root string) (Config, error) {
 		}
 		if (!s.Direct() && s.Active.Port == 0) || s.Revision < 1 {
 			return Config{}, errors.New("invalid route")
+		}
+		if s.Mode == "public" {
+			redirects = append(redirects, redirectBlock(s.Domain))
 		}
 		address, options := s.Domain, ""
 		if s.Mode == "local" {
@@ -118,7 +123,18 @@ https://%s {
 		sort.Strings(blocks)
 		cfg.File = []byte("{\n    auto_https disable_redirects\n    skip_install_trust\n}\n\n" + Bootstrap + strings.Join(blocks, ""))
 	}
+	if len(redirects) != 0 {
+		sort.Strings(redirects)
+		cfg.legacy = cfg.File
+		cfg.File = append(bytes.Clone(cfg.File), strings.Join(redirects, "")...)
+	}
 	return cfg, nil
+}
+func redirectBlock(domain string) string {
+	return fmt.Sprintf("\nhttp://%s {\n    redir https://%s{uri} 308\n}\n", domain, domain)
+}
+func (c Config) matches(b []byte) bool {
+	return bytes.Equal(c.File, b) || len(c.legacy) > 0 && bytes.Equal(c.legacy, b)
 }
 
 type Caddy struct {
@@ -198,12 +214,17 @@ func replace(path string, content []byte, mode os.FileMode, validate func(string
 // Install accepts only the expected startup file and target. Recovery can
 // also resume a change between the marker update, file swap and reload.
 func (c Caddy) Install(ctx context.Context, from, to Config, recovering bool) error {
+	var original []byte
 	valid := func() error {
 		b, err := checked(c.path)
 		if err != nil {
 			return err
 		}
-		if !bytes.Equal(b, from.File) && !(recovering && bytes.Equal(b, to.File)) {
+		if original != nil && !bytes.Equal(original, b) {
+			return errors.New("Caddyfile changed during validation")
+		}
+		original = b
+		if !from.matches(b) && !(recovering && to.matches(b)) {
 			return errors.New("unrecognized Caddyfile changes; refusing to overwrite")
 		}
 		return nil
@@ -212,11 +233,11 @@ func (c Caddy) Install(ctx context.Context, from, to Config, recovering bool) er
 		return errors.Join(ErrUntouched, err)
 	}
 	update := func() error { return c.switchTarget(from.Targets, to.Targets, recovering) }
-	if bytes.Equal(from.File, to.File) {
+	if bytes.Equal(from.File, to.File) && bytes.Equal(original, to.File) {
 		return update()
 	}
 	if !recovering {
-		if err := replace(c.backup, from.File, 0600, nil); err != nil {
+		if err := replace(c.backup, original, 0600, nil); err != nil {
 			return errors.Join(ErrUntouched, err)
 		}
 	}
@@ -292,7 +313,7 @@ func (c Caddy) Confirm(ctx context.Context, expected Config, s site.Site) error 
 	if err != nil {
 		return err
 	}
-	if !bytes.Equal(b, expected.File) {
+	if !expected.matches(b) {
 		return errors.New("recovery Caddyfile mismatch")
 	}
 	if !s.Direct() {

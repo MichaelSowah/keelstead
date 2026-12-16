@@ -150,6 +150,29 @@ func TestIsolatedCaddy(t *testing.T) {
 		}
 		t.Fatal(err)
 	}
+	// Exercise just the HTTP listener inside the isolated namespace, without ACME.
+	redirect := Config{File: []byte(Bootstrap + redirectBlock("demo.example.org"))}
+	boot := Config{File: []byte(Bootstrap)}
+	if err = c.Install(ctx, boot, redirect, false); err != nil {
+		t.Fatal(err)
+	}
+	client := http.Client{Transport: &http.Transport{}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	req, err := http.NewRequestWithContext(ctx, "GET", "http://127.0.0.1/folder/a%20b?q=1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Host = "demo.example.org"
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 308 || resp.Header.Get("Location") != "https://demo.example.org/folder/a%20b?q=1" {
+		t.Fatal(resp.StatusCode, resp.Header)
+	}
+	if err = c.Install(ctx, redirect, boot, false); err != nil {
+		t.Fatal(err)
+	}
 	a, b := route("first.test", backend()), route("other.test", backend())
 	root := filepath.Join(home, "keelstead")
 	active, err := render([]site.Site{a, b}, root)
@@ -339,5 +362,30 @@ func TestConfirmUsesCommittedTargetWithoutHTTP(t *testing.T) {
 	}
 	if c.Confirm(t.Context(), cfg, s) == nil || loads != 1 {
 		t.Fatal("accepted unrelated route")
+	}
+}
+
+func TestPublicRedirectUpgrade(t *testing.T) {
+	pub := route("public.example.org", 32000)
+	pub.Mode = "public"
+	cfg, err := Render([]site.Site{pub, route("private.test", 32001)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(cfg.File, []byte("redir https://public.example.org{uri} 308")) || bytes.Contains(cfg.File, []byte("http://private.test")) {
+		t.Fatal("incorrect redirect scope")
+	}
+	root := t.TempDir()
+	reloaded := false
+	c := Caddy{path: filepath.Join(root, "Caddyfile"), backup: filepath.Join(root, "old"), validate: func(context.Context, string) error { return nil }, reload: func(context.Context) error { reloaded = true; return nil }}
+	if err = replace(c.path, cfg.legacy, 0644, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err = c.Install(t.Context(), cfg, cfg, false); err != nil || !reloaded {
+		t.Fatal("legacy upgrade", err)
+	}
+	b, err := checked(c.path)
+	if err != nil || !bytes.Equal(b, cfg.File) {
+		t.Fatal("startup missing redirect")
 	}
 }
