@@ -148,11 +148,11 @@ func (s *Store) register(serverID string, spec site.Spec, parent string) (site.S
 		}
 		version = 2
 	}
-	if (spec.Type != "docker" || parent != "") && version < latest {
+	if (spec.Type != "docker" || parent != "") && version < deploymentVersion {
 		if err = upgrade(tx, version); err != nil {
 			return empty, err
 		}
-		version = latest
+		version = deploymentVersion
 	}
 	lookup := func() (site.Site, error) {
 		item, e := scanSite(tx.QueryRow(selectSites(version)+" WHERE s.domain=?", spec.Domain))

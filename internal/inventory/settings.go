@@ -25,7 +25,7 @@ PRAGMA user_version=7;`
 
 func (s *Store) Upgrade() error {
 	v, err := s.schemaVersion()
-	if err != nil || v == latest {
+	if err != nil || v >= deploymentVersion {
 		return err
 	}
 	if v < 2 {
