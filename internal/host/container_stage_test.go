@@ -126,3 +126,42 @@ func TestStaleContainerStage(t *testing.T) {
 		t.Fatal("launched stale baseline")
 	}
 }
+
+func TestPHPStageUpgrade(t *testing.T) {
+	const php84 = "FrankenPHP v1.0.0 PHP 8.4.1 extensions Core,json,pdo_pgsql"
+	const php85 = "FrankenPHP v1.0.0 PHP 8.5.1 extensions Core,json,pdo_pgsql"
+	m, d, b := stagingFixture(t, "php", php84)
+	ctx := t.Context()
+	must(t, m.Authorize(stageTarget, stageRepo))
+	_, err := m.ChangeSettings(stageTarget, map[string]site.Setting{"APP_ENV": {Value: "staging"}})
+	must(t, err)
+	d.runtimeErr = errors.New("missing required PHP extension")
+	if _, err = m.LaunchStaging(ctx, stageSource, stageTarget, b.ID); err == nil || d.removes != 1 {
+		t.Fatal("skipped runtime verification")
+	}
+	d.runtimeErr = nil
+	first, err := m.LaunchStaging(ctx, stageSource, stageTarget, b.ID)
+	must(t, err)
+	if first.Runtime != php84 || !slices.Equal(d.env.Values, []string{"APP_ENV=staging"}) {
+		t.Fatal("wrong PHP environment")
+	}
+	must(t, m.Activate(ctx, stageTarget, first.ID, "local", 0))
+	d.runtime = php85
+	next, err := m.Launch(ctx, stageTarget, stageRepo+"@sha256:"+strings.Repeat("b", 64), 1)
+	must(t, err)
+	must(t, m.Activate(ctx, stageTarget, next.ID, "local", 1))
+	st, err := m.Status(stageTarget)
+	must(t, err)
+	prod, err := m.Status(stageSource)
+	must(t, err)
+	if st.Active.Runtime != php85 || st.Revision != 2 || prod.Active.Runtime != php84 || prod.Active.ID != b.DeploymentID {
+		t.Fatal("PHP upgrade not isolated")
+	}
+	d.runtime = php84
+	must(t, m.Rollback(ctx, stageTarget, 2))
+	st, err = m.Status(stageTarget)
+	must(t, err)
+	if st.Active.Image != sourceImage || st.Active.Runtime != php84 || st.Revision != 3 {
+		t.Fatal("wrong PHP rollback")
+	}
+}

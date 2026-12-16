@@ -77,7 +77,7 @@ func (m SiteManager) AllocateStaging(ctx context.Context, source, target, id str
 	return
 }
 
-func stageRuntime(kind string) bool { return kind == "docker" }
+func stageRuntime(kind string) bool { return kind == "docker" || kind == "php" }
 
 // LaunchStaging starts the exact source image under the stage identity.
 // Revalidate while holding the same lock used to journal the candidate.
