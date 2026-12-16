@@ -182,7 +182,7 @@ func (s *Store) PutSecret(key []byte, scope vault.Scope, value []byte) error {
 	if scope.Site == "@host" {
 		return errors.New("reserved secret scope")
 	}
-	r, err := vault.Seal(key, scope, value)
+	r, err := seal(s.db, key, scope, value)
 	if err != nil {
 		return err
 	}

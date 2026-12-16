@@ -197,6 +197,8 @@ keelstead site worker orders.example.com --disable
 
 ## Host setup
 
+Use [`keelstead recovery verify`](SECURITY.md#recovery-drill) with a private inventory snapshot, the declared key version and the matching decrypted export on stdin. Fresh development installs use key v2. Existing v1 hosts retain their version.
+
 Read the [installation guide](INSTALLATION.md) before running the CLI as root on a fresh Ubuntu 24.04 LTS test host.
 
 | Command | Behavior |
@@ -430,4 +432,4 @@ Append `--offsite` to capture or schedule commands for [verified HTTPS transfer]
 
 ## Later commands
 
-The [v0.2 milestone](milestones/v0.2.md) still needs retained-key verification and [fresh-host restore](BACKUP-RECOVERY.md#fresh-server-drill).
+The [v0.2 milestone](milestones/v0.2.md) still needs [fresh-host restore](BACKUP-RECOVERY.md#fresh-server-drill).

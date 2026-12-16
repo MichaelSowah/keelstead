@@ -81,3 +81,21 @@ func (l layout) recovery(action, checksum string, dst io.Writer) (string, error)
 		return "", errors.New("unknown recovery action")
 	}
 }
+
+// VerifyRecovery is read-only and works before the replacement is initialized.
+func VerifyRecovery(path string, version int, in io.Reader) (int, error) {
+	if err := private(path, false); err != nil {
+		return 0, err
+	}
+	key, err := io.ReadAll(io.LimitReader(in, 33))
+	defer clear(key)
+	if err != nil || len(key) != 32 {
+		return 0, errors.New("expected exactly 32 recovered key bytes on stdin")
+	}
+	db, err := inventory.Open(path, true)
+	if err != nil {
+		return 0, errors.New("cannot read recovery inventory")
+	}
+	defer db.Close()
+	return db.VerifyKey(key, version)
+}

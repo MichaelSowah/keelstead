@@ -34,7 +34,7 @@ func TestRecordBinding(t *testing.T) {
 	if _, err = Open(Generate(), scope, first); err == nil {
 		t.Fatal("accepted wrong key")
 	}
-	for _, bad := range []Record{{2, first.Nonce, first.Ciphertext}, {1, nil, first.Ciphertext}, {1, first.Nonce, first.Ciphertext[1:]}} {
+	for _, bad := range []Record{{1, first.Nonce, first.Ciphertext}, {1, nil, first.Ciphertext}, {1, first.Nonce, first.Ciphertext[1:]}} {
 		if _, err = Open(key, scope, bad); err == nil {
 			t.Fatal("accepted modified record")
 		}

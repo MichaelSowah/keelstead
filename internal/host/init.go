@@ -43,7 +43,7 @@ func (o Options) validate(check func(string) error) error {
 }
 
 func (l layout) start(o Options) error {
-	for _, path := range []string{l.key(), l.settings()} {
+	for _, path := range []string{l.keyPath(1), l.keyPath(2), l.settings()} {
 		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
 			return errors.New("host files exist without inventory; restore the original inventory before retrying")
 		}
@@ -58,8 +58,8 @@ func (l layout) start(o Options) error {
 	})
 }
 
-func config(id string) []byte {
-	return fmt.Appendf(nil, "server_id: %s\nkey_version: %d\n", id, vault.Version)
+func config(id string, version int) []byte {
+	return fmt.Appendf(nil, "server_id: %s\nkey_version: %d\n", id, version)
 }
 
 func (l layout) initialize(o Options, check func(string) error) (Result, error) {
@@ -128,7 +128,7 @@ func (l layout) finish(s *inventory.Store, h inventory.Server, fresh bool, check
 			return "", err
 		}
 	}
-	if err := ensure(l.settings(), config(h.ID)); err != nil {
+	if err := ensure(l.settings(), config(h.ID, l.keyVersion())); err != nil {
 		return "", err
 	}
 	if h.Step == "planned" {
@@ -154,7 +154,7 @@ func (l layout) finish(s *inventory.Store, h inventory.Server, fresh bool, check
 	if err := check(h.RecoveryDir); err != nil {
 		return "", err
 	}
-	path := filepath.Join(h.RecoveryDir, fmt.Sprintf("keelstead-%s-v%d.age", h.ID, vault.Version))
+	path := filepath.Join(h.RecoveryDir, fmt.Sprintf("keelstead-%s-v%d.age", h.ID, l.keyVersion()))
 	if err := ensure(path, h.Pending); err != nil {
 		return "", err
 	}
@@ -176,7 +176,7 @@ func (l layout) stage(s *inventory.Store, h inventory.Server) error {
 	if err != nil {
 		return err
 	}
-	proof, err := vault.Seal(key, inventory.Proof(h.ID), []byte(h.ID))
+	proof, err := vault.SealVersion(key, inventory.Proof(h.ID), []byte(h.ID), l.keyVersion())
 	if err != nil {
 		return err
 	}
@@ -195,11 +195,15 @@ func (l layout) verify(s *inventory.Store, h inventory.Server) error {
 	if h.OS != platform || h.Architecture != runtime.GOARCH {
 		return errors.New("host platform differs from inventory")
 	}
-	if err := match(l.settings(), config(h.ID)); err != nil {
+	v, err := s.KeyVersion()
+	if err != nil {
+		return err
+	}
+	if err := match(l.settings(), config(h.ID, v)); err != nil {
 		return err
 	}
 	if err := private(l.key(), false); err != nil {
-		return fmt.Errorf("check or recover key-v1: %w", err)
+		return fmt.Errorf("check or recover key-v%d: %w", v, err)
 	}
 	key, err := os.ReadFile(l.key())
 	if err != nil {
@@ -207,7 +211,7 @@ func (l layout) verify(s *inventory.Store, h inventory.Server) error {
 	}
 	value, err := s.Secret(key, inventory.Proof(h.ID))
 	if err != nil || string(value) != h.ID {
-		return errors.New("cannot verify host key against inventory; recover the matching key-v1")
+		return errors.New("cannot verify host key against inventory; recover the matching key")
 	}
 	return nil
 }

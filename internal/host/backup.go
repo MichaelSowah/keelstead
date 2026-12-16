@@ -80,7 +80,11 @@ func (m SiteManager) backupLocked(ctx context.Context, db *inventory.Store, h in
 	if err != nil {
 		return Receipt{}, err
 	}
-	manifest := backup.Manifest{ID: uuid.NewString(), ServerID: h.ID, Scope: "host", Started: time.Now().UTC(), Schema: v, Version: version, OS: h.OS, Architecture: h.Architecture, Recipient: h.Recipient, KeyVersion: vault.Version}
+	kv, err := db.KeyVersion()
+	if err != nil {
+		return Receipt{}, err
+	}
+	manifest := backup.Manifest{ID: uuid.NewString(), ServerID: h.ID, Scope: "host", Started: time.Now().UTC(), Schema: v, Version: version, OS: h.OS, Architecture: h.Architecture, Recipient: h.Recipient, KeyVersion: kv}
 	var items, retired []site.Site
 	if domain != "" {
 		item, err := db.Site(domain)

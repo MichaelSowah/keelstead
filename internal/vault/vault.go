@@ -15,7 +15,7 @@ import (
 	"golang.org/x/crypto/chacha20poly1305"
 )
 
-const Version = 1
+const Version = 2
 
 type Scope struct{ Site, Environment, Name string }
 
@@ -44,17 +44,25 @@ func Generate() []byte {
 }
 
 func Seal(key []byte, s Scope, value []byte) (Record, error) {
+	return SealVersion(key, s, value, Version)
+}
+
+// SealVersion keeps an existing installation on its original key generation.
+func SealVersion(key []byte, s Scope, value []byte, version int) (Record, error) {
+	if version < 1 || version > Version {
+		return Record{}, errors.New("unsupported key version")
+	}
 	a, err := chacha20poly1305.NewX(key)
 	if err != nil {
 		return Record{}, err
 	}
-	aad, err := s.associatedData(Version)
+	aad, err := s.associatedData(version)
 	if err != nil {
 		return Record{}, err
 	}
 	nonce := make([]byte, a.NonceSize())
 	rand.Read(nonce)
-	return Record{Version, nonce, a.Seal(nil, nonce, value, aad)}, nil
+	return Record{version, nonce, a.Seal(nil, nonce, value, aad)}, nil
 }
 
 func Open(key []byte, s Scope, r Record) ([]byte, error) {
@@ -62,7 +70,7 @@ func Open(key []byte, s Scope, r Record) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if r.Version != Version || len(r.Nonce) != a.NonceSize() {
+	if r.Version < 1 || r.Version > Version || len(r.Nonce) != a.NonceSize() {
 		return nil, errors.New("invalid secret version or nonce")
 	}
 	aad, err := s.associatedData(r.Version)

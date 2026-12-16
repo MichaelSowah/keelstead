@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/keelstead/keelstead/internal/vault"
 	"golang.org/x/sys/unix"
 )
 
@@ -21,8 +22,18 @@ type layout struct{ config, data, logs, run, sites string }
 
 var production = layout{"/etc/keelstead", "/var/lib/keelstead", "/var/log/keelstead", "/run/keelstead", "/srv/keelstead/sites"}
 
-func (l layout) database() string { return filepath.Join(l.data, "keelstead.db") }
-func (l layout) key() string      { return filepath.Join(l.config, "key-v1") }
+func (l layout) database() string     { return filepath.Join(l.data, "keelstead.db") }
+func (l layout) key() string          { return l.keyPath(l.keyVersion()) }
+func (l layout) keyPath(v int) string { return filepath.Join(l.config, fmt.Sprintf("key-v%d", v)) }
+func (l layout) keyVersion() int {
+	// Keep interrupted v1 initialization resumable even before the proof exists.
+	if private(l.settings(), false) == nil {
+		if b, err := os.ReadFile(l.settings()); err == nil && bytes.HasSuffix(b, []byte("key_version: 1\n")) {
+			return 1
+		}
+	}
+	return vault.Version
+}
 func (l layout) settings() string { return filepath.Join(l.config, "keelstead.yaml") }
 
 func private(path string, dir bool) error {

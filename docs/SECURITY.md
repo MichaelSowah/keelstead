@@ -80,10 +80,10 @@ For mounted recovery, use an existing, root-owned `0700` directory on separately
 
 ### What initialization writes
 
-The CLI stores a 32-byte key in `/etc/keelstead/key-v1` with mode `0600`. Exclude this key from backups. The inventory holds one pending age-encrypted copy. The CLI never displays the plaintext key.
+Fresh development installations store a 32-byte key in `/etc/keelstead/key-v2` with mode `0600`. Existing v1 installations continue using `key-v1`. There is no automatic rotation. Exclude this key from backups. The inventory holds one pending age-encrypted copy. The CLI never displays the plaintext key.
 
 - **Workstation download.** `recovery export` streams the same ciphertext on each retry and refuses terminal output. Confirmation compares the supplied SHA-256 digest and clears the pending record in a transaction. Until then, `doctor` warns and the host is unready for deployment.
-- **Mounted destination.** The CLI writes `keelstead-<server-id>-v1.age` with mode `0600`. A retry compares existing bytes and refuses to overwrite a different file. A successful check clears the pending record.
+- **Mounted destination.** The CLI writes `keelstead-<server-id>-vN.age` for the active key version with mode `0600`. A retry compares existing bytes and refuses to overwrite a different file. A successful check clears the pending record.
 
 Subsequent runs verify the local key against an encrypted server ID. If the key is lost, `init` refuses to generate a replacement.
 
@@ -93,9 +93,15 @@ Keep [storage credentials](BACKUP-RECOVERY.md#off-site-storage) outside archives
 
 ### Recovery drill
 
-Use disposable data. On a separate isolated Ubuntu machine, restore a consistent copy of the inventory and its matching configuration into the [private host directories](CONVENTIONS.md#host-paths). On the trusted recovery machine, decrypt the export to a protected file with `age --decrypt -i IDENTITY -o OUTPUT EXPORT.age`. Never pipe the key to a terminal. Transfer that file securely to the isolated target as `/etc/keelstead/key-v1`, owned by root with mode `0600`. Run `sudo keelstead doctor` and verify the inventory check. Keep the original host offline if using its identity outside an isolated drill.
+Keep the matching age identity on the operator machine. Place a verified, consistent SQLite snapshot in a private directory on an isolated machine, owned by the verifying user with mode `0600`. Use the key version from the manifest. For a retained v1 export, run on the operator machine
 
-The automated recovery test also decrypts a scoped fixture with the recovered key. Full site restore and assignment of a fresh server ID are planned for v0.2. The current CLI supports key version 1 only.
+```bash
+set -o pipefail
+age -d -i recovery.identity key-v1.age |
+    ssh "$TARGET" 'keelstead recovery verify --inventory=/root/inventory.db --key-version=1'
+```
+
+This read-only check takes exactly 32 bytes on stdin and authenticates the server proof and every encrypted record, including old settings. Compare the reported count against a known fixture. A zero count proves only the server binding. Repeat with the matching export and version 2 for a new installation. No installed target key is needed or replaced. Retain every export separately for as long as its backups are needed.
 
 ### Material and recovery policy
 

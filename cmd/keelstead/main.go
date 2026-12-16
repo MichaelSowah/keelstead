@@ -26,6 +26,7 @@ const usage = `Keelstead — single-server host management
   keelstead version
   keelstead install [--dry-run] [--non-interactive --config install.yaml]
   keelstead init --recipient AGE_PUBLIC_KEY [--recovery-dir /mnt/recovery]
+  keelstead recovery verify --inventory=FILE --key-version=N < KEY
   keelstead recovery status
   keelstead recovery export > recovery.age
   keelstead recovery confirm --sha256 CHECKSUM
@@ -159,6 +160,9 @@ func run(args []string, out, errs io.Writer) int {
 	case "install":
 		return install(args[1:], out, errs)
 	case "recovery":
+		if len(args) > 1 && args[1] == "verify" {
+			return verifyRecovery(args[2:], os.Stdin, out, errs)
+		}
 		return recovery(args[1:], out, errs)
 	case "init":
 		return initialize(args[1:], out, errs)

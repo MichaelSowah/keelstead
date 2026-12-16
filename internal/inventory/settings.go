@@ -136,7 +136,7 @@ func (s *Store) ChangeSettings(item site.Site, key []byte, batch map[string]site
 	for name, v := range batch {
 		if !v.Unset {
 			sc := scope(item, name, rev)
-			record, e := vault.Seal(key, sc, []byte(v.Value))
+			record, e := seal(tx, key, sc, []byte(v.Value))
 			if e != nil {
 				return 0, e
 			}

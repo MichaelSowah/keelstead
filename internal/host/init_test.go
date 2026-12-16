@@ -119,7 +119,7 @@ func TestResumeAfterExport(t *testing.T) {
 	if h.Step != "exporting" || len(h.Pending) == 0 {
 		t.Fatal("expected durable export step")
 	}
-	path := filepath.Join(o.RecoveryDir, "keelstead-"+h.ID+"-v1.age")
+	path := filepath.Join(o.RecoveryDir, "keelstead-"+h.ID+"-v2.age")
 	must(t, writeNew(path, []byte("existing")))
 	if _, err = l.initialize(o, testMount); err == nil || string(read(t, path)) != "existing" {
 		t.Fatal("unexpected file overwritten")

@@ -87,7 +87,7 @@ func (s *Store) PlanDatabase(item site.Site, name string, key []byte) (site.Data
 		raw := make([]byte, 32)
 		rand.Read(raw)
 		sc := dbScope(item, d, migration)
-		sealed, e := vault.Seal(key, sc, []byte(hex.EncodeToString(raw)))
+		sealed, e := seal(tx, key, sc, []byte(hex.EncodeToString(raw)))
 		if e != nil {
 			return site.Database{}, e
 		}

@@ -101,7 +101,7 @@ Run these commands on the workstation. Use a new, private directory outside the 
 ```bash
 umask 077
 EXPORT_DIR=$(mktemp -d "$HOME/keelstead-recovery.XXXXXXXX")
-FILE="$EXPORT_DIR/key-v1.age"
+FILE="$EXPORT_DIR/recovery.age"
 ssh -T "$TARGET" 'keelstead recovery export' > "$FILE" &&
   age --decrypt -i "$HOME/keelstead-test.identity" "$FILE" > /dev/null &&
   shasum -a 256 "$FILE"
