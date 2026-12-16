@@ -26,6 +26,9 @@ func (m SiteManager) Run(ctx context.Context, domain string, o RunOptions, out i
 		return code, errors.New("supply a command and confirm a recoverable backup for migrations")
 	}
 	err := m.writeSite(domain, func(db *inventory.Store, s site.Site) error {
+		if s.Direct() {
+			return errContainerOnly
+		}
 		image, revision := s.Active.Image, s.Active.Config
 		if o.Image != "" {
 			image, revision = o.Image, s.Config

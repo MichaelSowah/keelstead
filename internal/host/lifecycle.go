@@ -32,6 +32,17 @@ func (m SiteManager) observe(items []site.Site) {
 	var targets []*site.Site
 	for i := range items {
 		s := &items[i]
+		if s.Direct() {
+			if s.Revision > 0 && !s.Stopped {
+				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+				s.Live.Health = "unhealthy"
+				if m.router.Verify(ctx, *s) == nil {
+					s.Live.Health = "healthy"
+				}
+				cancel()
+			}
+			continue
+		}
 		if s.Revision > 0 || s.Candidate.Step == "ready" {
 			s.Live.State = "unknown"
 			targets = append(targets, s)
@@ -80,6 +91,9 @@ func (m SiteManager) Logs(ctx context.Context, domain string, tail int, follow b
 	s, err := m.recorded(domain)
 	if err != nil {
 		return err
+	}
+	if s.Direct() {
+		return errContainerOnly
 	}
 	if s.Candidate.Failure != "" {
 		if _, err = fmt.Fprintln(out, "Last deployment failure:", s.Candidate.Failure); err != nil {
@@ -132,6 +146,9 @@ func (m SiteManager) Lifecycle(ctx context.Context, domain, action string, expec
 		return errors.New("invalid lifecycle operation")
 	}
 	return m.writeSite(domain, func(db *inventory.Store, s site.Site) error {
+		if s.Direct() {
+			return errContainerOnly
+		}
 		if s.Revision == 0 {
 			return errors.New("no active deployment")
 		}

@@ -6,7 +6,9 @@ package routing
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -18,6 +20,7 @@ import (
 	"time"
 
 	"github.com/keelstead/keelstead/internal/site"
+	"github.com/keelstead/keelstead/internal/static"
 )
 
 func route(name string, port uint16) site.Site {
@@ -214,6 +217,42 @@ func TestIsolatedCaddy(t *testing.T) {
 	}
 	a.Stopped = false
 	verify(a)
+	// Exercise the adapted Caddyfile, since successful validation alone
+	// cannot detect a rewrite that sends HTML for missing assets.
+	c.reload = reload
+	s := site.Site{ID: "5b236508-44c4-4abe-bb3a-7abed22cee92", Spec: site.Spec{Domain: "spa.test", Type: "static", SPA: true, Health: "/"}, Revision: 1, Mode: "local"}
+	s.Active.Digest = strings.Repeat("a", 64)
+	index := []byte("SPA index")
+	s.Active.IndexHash = fmt.Sprintf("%x", sha256.Sum256(index))
+	dir, err := static.Directory(home, s.ID, s.Active.Digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.MkdirAll(dir+"/public", 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(dir+"/public/index.html", index, 0644); err != nil {
+		t.Fatal(err)
+	}
+	mix, err := render([]site.Site{a, b, s}, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mix.File = bytes.ReplaceAll(mix.File, []byte(static.Root), []byte(home))
+	if err = c.Install(ctx, active, mix, false); err != nil {
+		t.Fatal(err)
+	}
+	verify(s)
+	s.Health = "/orders/42"
+	verify(s)
+	for _, path := range []string{"/app.js", "/missing.css", "/assets/missing", "/_nuxt/missing"} {
+		s.Health = path
+		if c.Verify(ctx, s) == nil {
+			t.Fatalf("SPA fallback hid missing asset %s", path)
+		}
+	}
+	verify(a)
+	verify(b)
 	out, err := exec.Command("ss", "-ltn").Output()
 	if err != nil {
 		t.Fatal(err)

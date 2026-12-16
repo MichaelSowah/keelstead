@@ -51,7 +51,12 @@ func (m SiteManager) Delete(ctx context.Context, domain, confirmation string) er
 				return err
 			}
 		}
-		if s.Candidate.Open() || s.Revision > 0 {
+		if s.Direct() && s.Candidate.Open() {
+			if err = db.DiscardArtifact(s); err != nil {
+				return err
+			}
+		}
+		if !s.Direct() && (s.Candidate.Open() || s.Revision > 0) {
 			d, err := m.connect()
 			if err != nil {
 				return err

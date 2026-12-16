@@ -7,10 +7,12 @@ package routing
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -73,13 +75,21 @@ func render(sites []site.Site, root string) (Config, error) {
 		if err := CheckMode(s.Domain, s.Mode); err != nil {
 			return Config{}, err
 		}
-		if s.Active.Port == 0 || s.Revision < 1 {
+		if (!s.Direct() && s.Active.Port == 0) || s.Revision < 1 {
 			return Config{}, errors.New("invalid route")
 		}
 		address, options := s.Domain, ""
 		if s.Mode == "local" {
 			address += ":8443"
 			options = "    bind 127.0.0.1\n    tls internal\n"
+		}
+		if s.Direct() {
+			block, err := directBlock(s, address, options)
+			if err != nil {
+				return Config{}, err
+			}
+			blocks = append(blocks, block)
+			continue
 		}
 		if !s.Stopped {
 			cfg.Targets[s.Domain] = fmt.Sprintf("%d-%d.live", s.Active.Port, s.Revision)
@@ -265,6 +275,12 @@ func (c Caddy) Verify(ctx context.Context, s site.Site) error {
 	}
 	if resp.StatusCode != 200 || resp.Header.Get("X-Keelstead-Revision") != strconv.FormatInt(s.Revision, 10) {
 		return errors.New("unexpected HTTPS response or deployment revision")
+	}
+	if s.Type == "static" {
+		hash := sha256.New()
+		if _, err = io.Copy(hash, io.LimitReader(resp.Body, (1<<30)+1)); err != nil || fmt.Sprintf("%x", hash.Sum(nil)) != s.Active.IndexHash {
+			return errors.New("served index does not match release")
+		}
 	}
 	return nil
 }

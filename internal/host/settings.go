@@ -47,6 +47,9 @@ func (m SiteManager) commandEnvironment(db *inventory.Store, s site.Site, revisi
 
 func (m SiteManager) ChangeSettings(domain string, batch map[string]site.Setting) (revision int64, err error) {
 	err = m.writeSite(domain, func(db *inventory.Store, s site.Site) error {
+		if s.Direct() {
+			return errContainerOnly
+		}
 		if s.Database.ID != "" {
 			if s.Database.State != "complete" {
 				return errors.New("database provisioning incomplete")
@@ -74,6 +77,9 @@ func (m SiteManager) Settings(domain string) (s site.Site, values map[string]sit
 	}
 	err = m.withInventory(false, func(db *inventory.Store, h inventory.Server) error {
 		var e error
+		if s.Direct() {
+			return errContainerOnly
+		}
 		values, e = db.Settings(s.ID, s.Config, nil)
 		return e
 	})

@@ -31,6 +31,9 @@ func (m SiteManager) Rollback(ctx context.Context, domain string, expected int64
 
 func (m SiteManager) switchSite(ctx context.Context, domain, id, mode string, expected int64, op string) error {
 	return m.writeSite(domain, func(db *inventory.Store, s site.Site) error {
+		if s.Direct() && op == "site.restart" {
+			return errContainerOnly
+		}
 		if op == "site.restart" && expected == 0 {
 			expected = s.Revision
 		}
@@ -58,6 +61,9 @@ func (m SiteManager) switchSite(ctx context.Context, domain, id, mode string, ex
 		}
 		if s.Revision > 0 && mode != s.Mode {
 			return errors.New("cannot change route visibility during activation")
+		}
+		if s.Direct() {
+			return m.switchDirect(ctx, db, s, mode, op)
 		}
 		for _, check := range m.services() {
 			if check.Err != nil {
@@ -102,32 +108,39 @@ func (m SiteManager) switchSite(ctx context.Context, domain, id, mode string, ex
 		if err = checkReady(ctx, docker, s); err != nil {
 			return err
 		}
-		before, after, next, err := configs(db, s, mode)
-		if err != nil {
-			return err
-		}
-		p, err := db.BeginRoute(s, mode, op)
-		if err != nil {
-			return err
-		}
-		if err = m.router.Install(ctx, before, after, false); err == nil {
-			err = m.verify(ctx, next)
-		} else if errors.Is(err, routing.ErrUntouched) {
-			return errors.Join(err, db.FinishRoute(p.ID, false))
-		}
-		if err == nil {
-			err = checkReady(ctx, docker, s)
-		}
-		if err != nil {
-			return errors.Join(err, m.restore(db, p, s, before, after))
-		}
-		// A commit error can be ambiguous. Consult SQLite again on reconcile
-		// rather than routing away from an already committed revision.
-		if err = db.CommitRoute(p); err != nil {
-			return fmt.Errorf("commit outcome uncertain; run keelstead site reconcile: %w", err)
-		}
-		return finishDrain(db, docker, p, s, s.Active)
+		return m.publish(ctx, db, s, mode, op, docker)
 	})
+}
+
+func (m SiteManager) publish(ctx context.Context, db *inventory.Store, s site.Site, mode, op string, docker candidateEngine) error {
+	before, after, next, err := configs(db, s, mode)
+	if err != nil {
+		return err
+	}
+	p, err := db.BeginRoute(s, mode, op)
+	if err != nil {
+		return err
+	}
+	if err = m.router.Install(ctx, before, after, false); err == nil {
+		err = m.verify(ctx, next)
+	} else if errors.Is(err, routing.ErrUntouched) {
+		return errors.Join(err, db.FinishRoute(p.ID, false))
+	}
+	if err == nil && !s.Direct() {
+		err = checkReady(ctx, docker, s)
+	}
+	if err != nil {
+		return errors.Join(err, m.restore(db, p, s, before, after))
+	}
+	// A commit error can be ambiguous. Consult SQLite again on reconcile
+	// rather than routing away from an already committed revision.
+	if err = db.CommitRoute(p); err != nil {
+		return fmt.Errorf("commit outcome uncertain; run keelstead site reconcile: %w", err)
+	}
+	if s.Direct() {
+		return db.FinishRoute(p.ID, true)
+	}
+	return finishDrain(db, docker, p, s, s.Active)
 }
 
 func configs(db *inventory.Store, s site.Site, mode string) (routing.Config, routing.Config, site.Site, error) {
@@ -271,6 +284,12 @@ func (m SiteManager) Reconcile(ctx context.Context) error {
 		}
 		if p.Step != "draining" || s.Active.ID != p.CandidateID || s.Revision != p.Revision {
 			return errors.New("inconsistent route journal")
+		}
+		if s.Direct() {
+			if err = m.verify(ctx, s); err != nil {
+				return err
+			}
+			return db.FinishRoute(p.ID, true)
 		}
 		docker, err := m.connect()
 		if err != nil {

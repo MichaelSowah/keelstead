@@ -1,0 +1,140 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package host
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"time"
+
+	"github.com/keelstead/keelstead/internal/inventory"
+	"github.com/keelstead/keelstead/internal/site"
+	"github.com/keelstead/keelstead/internal/static"
+)
+
+var errContainerOnly = errors.New("operation requires a PHP, Go or Docker Image site")
+
+func (l layout) publicRoot() string {
+	return filepath.Join(filepath.Dir(filepath.Dir(l.sites)), filepath.Base(static.Root))
+}
+
+func (m SiteManager) AuthorizeOrigin(ctx context.Context, domain, url string) (o site.Origin, err error) {
+	err = m.writeSite(domain, func(db *inventory.Store, s site.Site) error {
+		if s.Type != "proxy" {
+			return errors.New("upstream approval requires a proxy site")
+		}
+		if s.Candidate.Open() {
+			return errors.New("resolve the current candidate first")
+		}
+		resolved, e := site.ResolveOrigin(ctx, s.Domain, url)
+		if e != nil {
+			return e
+		}
+		o = resolved
+		return db.ApproveOrigin(s, o)
+	})
+	return
+}
+
+func (m SiteManager) Prepare(ctx context.Context, domain, kind, input string, expected int64, dry bool) (c site.Candidate, err error) {
+	prepare := func(db *inventory.Store, s site.Site) error {
+		if !s.Direct() || s.Type != kind {
+			return errors.New("deployment input does not match site type")
+		}
+		if !dry && expected != s.Revision {
+			return errors.New("active revision changed")
+		}
+		if kind == "static" {
+			manifest, e := static.Publish(ctx, m.host.publicRoot(), s.ID, input, dry)
+			if e != nil {
+				return e
+			}
+			c.Digest, c.IndexHash = manifest.Digest(), manifest.Index()
+		} else {
+			o, e := db.Approved(s, input)
+			if e != nil {
+				return e
+			}
+			c.Origin, c.Digest = o, o.Digest(s.Health)
+			if !dry {
+				if e = o.Probe(ctx, s.Spec); e != nil {
+					return e
+				}
+			}
+		}
+		if dry {
+			return nil
+		}
+		var e error
+		c, e = db.StageArtifact(s, c)
+		return e
+	}
+	if !dry {
+		err = m.writeSite(domain, prepare)
+		return
+	}
+	err = m.withInventory(false, func(db *inventory.Store, h inventory.Server) error {
+		s, e := db.Site(domain)
+		if e != nil {
+			return e
+		}
+		if s.ServerID != h.ID {
+			return errors.New("foreign site")
+		}
+		return prepare(db, s)
+	})
+	return
+}
+
+func (m SiteManager) checkArtifact(ctx context.Context, db *inventory.Store, s site.Site, c site.Candidate) error {
+	if s.Type == "static" {
+		manifest, err := static.Verify(ctx, m.host.publicRoot(), s.ID, c.Digest)
+		if err != nil {
+			return err
+		}
+		if manifest.Index() != c.IndexHash {
+			return errors.New("static index changed")
+		}
+		return nil
+	}
+	o, err := db.Approved(s, c.Origin.URL)
+	if err != nil {
+		return err
+	}
+	if o != c.Origin {
+		return errors.New("approved address changed; deploy the upstream again")
+	}
+	return o.Probe(ctx, s.Spec)
+}
+
+func (m SiteManager) switchDirect(ctx context.Context, db *inventory.Store, s site.Site, mode, op string) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	if op == "site.rollback" {
+		for rev := s.Revision - 1; rev > 0; rev-- {
+			prior, _, err := db.Deployment(s, rev)
+			if err != nil {
+				return err
+			}
+			if prior.Digest == s.Active.Digest {
+				continue
+			}
+			if err = m.checkArtifact(ctx, db, s, prior); err != nil {
+				return err
+			}
+			s.Candidate, err = db.StageArtifact(s, prior)
+			if err != nil {
+				return err
+			}
+			break
+		}
+		if !s.Candidate.Open() {
+			return errors.New("no earlier distinct release")
+		}
+	} else if err := m.checkArtifact(ctx, db, s, s.Candidate); err != nil {
+		return err
+	}
+	return m.publish(ctx, db, s, mode, op, nil)
+}

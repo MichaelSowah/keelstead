@@ -70,12 +70,20 @@ func (m SiteManager) updateSite(domain string, retiring bool, fn func(*inventory
 }
 
 func (m SiteManager) Authorize(domain, repo string) error {
-	return m.writeSite(domain, func(db *inventory.Store, s site.Site) error { return db.Authorize(s, repo) })
+	return m.writeSite(domain, func(db *inventory.Store, s site.Site) error {
+		if s.Direct() {
+			return errContainerOnly
+		}
+		return db.Authorize(s, repo)
+	})
 }
 
 func (m SiteManager) Launch(ctx context.Context, domain, image string, expected int64) (site.Candidate, error) {
 	var result site.Candidate
 	err := m.writeSite(domain, func(db *inventory.Store, s site.Site) error {
+		if s.Direct() {
+			return errContainerOnly
+		}
 		if err := s.Allows(image); err != nil {
 			return err
 		}
@@ -202,6 +210,9 @@ func (m SiteManager) Discard(domain, id string) error {
 	return m.writeSite(domain, func(db *inventory.Store, s site.Site) error {
 		if !s.Candidate.Open() || s.Candidate.ID != id {
 			return errors.New("no matching private candidate")
+		}
+		if s.Direct() {
+			return db.DiscardArtifact(s)
 		}
 		docker, err := m.connect()
 		if err != nil {

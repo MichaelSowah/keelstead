@@ -131,6 +131,9 @@ func (m SiteManager) Preview(domain, image string) (site.Plan, error) {
 	if err != nil {
 		return site.Plan{}, err
 	}
+	if item.Direct() {
+		return site.Plan{}, errContainerOnly
+	}
 	if item.Repository != "" {
 		if err = item.Allows(image); err != nil {
 			return site.Plan{}, err

@@ -21,6 +21,9 @@ func (m SiteManager) Database(ctx context.Context, domain, name string, create b
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	err = m.writeSite(domain, func(db *inventory.Store, s site.Site) error {
+		if s.Direct() {
+			return errContainerOnly
+		}
 		key, e := os.ReadFile(m.host.key())
 		if e != nil {
 			return e
