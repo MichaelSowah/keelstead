@@ -1,12 +1,20 @@
 # Keelstead roadmap
 
-**Consolidated roadmap · 16 December 2026 · v0.1.4 implemented**
+**Development status · 16 December 2026 · v0.1.5 in progress**
+
+| Recent checkpoint | Status | Verified on the test VPS |
+|---|---|---|
+| [v0.1.3 · Application operations](milestones/v0.1.3.md) | Implemented | PHP 8.4 → 8.5 → 8.4 with PostgreSQL data preserved, Go deployment and site retirement |
+| [v0.1.4 · Static and proxy routes](milestones/v0.1.4.md) | Implemented | Independent rollback of static files and proxy origins, SPA asset 404s and HTTPS forwarding |
+| [v0.1.5 · CI and recovery](milestones/v0.1.md#v015--ci-templates-recovery-and-operator-guides) | In progress | See the [acceptance checklist](milestones/v0.1.md#acceptance-evidence) |
+
+This roadmap tracks work on `dev`. The [public release checks](#public-release-checks) apply to distribution and remain separate from these implementation checkpoints.
 
 **Make PHP upgrades safe to test and reverse.** A team should be able to clone production privately, test PHP 8.5 against a PHP 8.4 site, promote the exact image that passed and keep every order received since cloning. A production hotfix must block a stale promotion.
 
 Keelstead is a free, self-hosted platform for modern web applications. Its release criteria target commercial-grade reliability. Go and PHP are first-class runtimes from v0.1. Developers can publish a static frontend and deploy its API independently. Existing sites must stay available without a central service, dashboard or management agent.
 
-The [v0.1.4 checkpoint](milestones/v0.1.4.md) verified static releases, SPA fallback and proxy rollback on the VPS. All five application types now have deployment paths. Next come reusable PHP and Go builds, restricted CI deployment and the combined acceptance drill. Private staging, promotion and recovery follow in v0.2.
+All five application types have deployment paths. The current checkpoint covers reusable PHP and Go builds, restricted CI deployment and the combined acceptance drill. Private staging, promotion and recovery follow in v0.2.
 
 This is the current version of the [original commercial platform roadmap](archive/commercial-hosting-platform-roadmap.md). It supersedes the archived scopes and estimates. The [installation guide](INSTALLATION.md) covers the current development build. No public milestone has shipped yet.
 
@@ -44,7 +52,7 @@ Five types use three deployment mechanisms. PHP, Go and Docker Image share one c
 | [v0.1.2 · Implemented](milestones/v0.1.2.md) | Shared container engine, generic HTTP image, Caddy, automatic HTTPS, live health, logs, lifecycle commands and rollback |
 | [v0.1.3 · Implemented](milestones/v0.1.3.md) | PHP and Go presets, PostgreSQL, environment management, one-off commands and safe site retirement |
 | [v0.1.4 · Implemented](milestones/v0.1.4.md) | Static file publication, optional single-page routing and reverse proxies |
-| v0.1.5 | Reusable PHP and Go CI templates, restricted SSH handoff, failure tests and operator documentation |
+| v0.1.5 · In progress | Reusable PHP and Go CI templates, restricted SSH handoff, failure tests and operator documentation |
 
 These are work checkpoints within one release. The [v0.1 checklist](milestones/v0.1.md) defines the evidence for each.
 
