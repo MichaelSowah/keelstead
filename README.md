@@ -2,9 +2,9 @@
 
 Keelstead is a free, open-source, self-hosted platform for deploying, managing and upgrading web applications on your own servers. The goal is commercial-grade reliability from the first deployment through recovery on a replacement server.
 
-The goal for v0.2 is a safe PHP upgrade. Clone a site into private staging, test a newer PHP version, promote the exact image that passed and roll back the code while keeping new orders and uploads. Go services, static websites, prebuilt HTTP images and reverse proxies share the same release history and routing controls.
+Use Keelstead v0.2 to rehearse a PHP upgrade. Clone a site into private staging, test a newer PHP version, promote the exact image that passed and roll back the code while keeping new orders and uploads. Go services, static websites, prebuilt HTTP images and reverse proxies share the same release history and routing controls.
 
-**Project status** · [v0.1 is closed](docs/milestones/v0.1.md). The [independent AI walkthrough](docs/milestones/v0.1.6.md#independent-ai-walkthrough) was accepted on 16 December 2026. [v0.2 is in development](docs/milestones/v0.2.md). A [human operator walkthrough](docs/OPERATOR-CHECKLIST.md) is required before inviting the first real users. No stable public release is available.
+**Project status** · [v0.1 is closed](docs/milestones/v0.1.md). The [independent AI walkthrough](docs/milestones/v0.1.6.md#independent-ai-walkthrough) was accepted on 16 December 2026. [v0.2 closed](docs/milestones/v0.2.md#final-acceptance) after a PHP source hotfix through CI, interrupted promotion, Go request draining and private recovery on a fresh inventory. A [human operator walkthrough](docs/OPERATOR-CHECKLIST.md) is required before inviting the first real users. No stable public release is available.
 
 The `v0.2.0-dev` CLI supports private previews for all five application types. [PHP, Go and Docker](docs/CLI.md#preview-a-container-site) use the production image digest with separate settings, empty managed databases and uploads, and blocked outbound traffic. [Static sites](docs/CLI.md#preview-a-static-site) get an independent copy. [Reverse proxies](docs/CLI.md#preview-a-reverse-proxy) require a dedicated test upstream. Review [integration isolation](docs/SECURITY.md#application-integration-isolation) before testing real applications.
 

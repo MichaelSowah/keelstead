@@ -1,6 +1,6 @@
 # Keelstead roadmap
 
-**Development status · 16 December 2026 · v0.1 closed · v0.2 in development**
+**Development status · 16 December 2026 · v0.1 and v0.2 closed · v0.3 next**
 
 | Recent checkpoint | Status | Evidence or remaining work |
 |---|---|---|
@@ -9,7 +9,9 @@
 | [v0.1.5 · CI and recovery](milestones/v0.1.5.md) | Complete | Go and PHP deployments over SSH, 720 successful requests and seven HTTPS routes restored after reboot |
 | [v0.1.6 · Recovery and application data](milestones/v0.1.6.md) | Complete | Upgraded schema 11 to 16 on the VPS. Verified failed repair, interrupted migration, 32 live container sites, uploads and all five types after a clean VM reboot. The external redirect and [independent AI walkthrough](milestones/v0.1.6.md#independent-ai-walkthrough) passed with documented setup adjustments. The AI walkthrough was accepted for v0.1. |
 
-The [v0.2 development build](milestones/v0.2.md) records and rechecks production baselines for all five types. PHP, Go and Docker support [private container previews](CLI.md#preview-a-container-site) with isolated PostgreSQL, uploads and outbound restrictions. Static previews use independent files. [Proxy previews](CLI.md#preview-a-reverse-proxy) use a separately approved test service. [Integration controls](CLI.md#staging-integration-controls) disable delivery adapters, queues and schedules for cooperating applications. Preview pages get same-origin browser restrictions. [Encrypted backup manifests](BACKUP-RECOVERY.md#encrypted-backups) cover individual environments and the host, with daily UTC scheduling and [verified off-site transfer](BACKUP-RECOVERY.md#off-site-storage). [Migration reconciliation](CLI.md#reconcile-migration-history) checks both histories and preserves operator decisions. [Production promotion](CLI.md#promote-a-tested-release) covers web traffic for all five types. [Worker draining and scheduler ownership](CLI.md#production-processes) follow the committed production deployment. [Retained key checks](SECURITY.md#recovery-drill) cover v1 and v2. [Fresh-host recovery](BACKUP-RECOVERY.md#fresh-server-drill) supports private verification of a whole-host backup. Public cutover and single-site imports remain separate work.
+The [v0.2 CLI](milestones/v0.2.md) records and rechecks production baselines for all five types. PHP, Go and Docker support [private container previews](CLI.md#preview-a-container-site) with isolated PostgreSQL, uploads and outbound restrictions. Static previews use independent files. [Proxy previews](CLI.md#preview-a-reverse-proxy) use a separately approved test service. [Integration controls](CLI.md#staging-integration-controls) disable delivery adapters, queues and schedules for cooperating applications. Preview pages get same-origin browser restrictions. [Encrypted backup manifests](BACKUP-RECOVERY.md#encrypted-backups) cover individual environments and the host, with daily UTC scheduling and [verified off-site transfer](BACKUP-RECOVERY.md#off-site-storage). [Migration reconciliation](CLI.md#reconcile-migration-history) checks both histories and preserves operator decisions. [Production promotion](CLI.md#promote-a-tested-release) covers web traffic for all five types. [Worker draining and scheduler ownership](CLI.md#production-processes) follow the committed production deployment. [Retained key checks](SECURITY.md#recovery-drill) cover v1 and v2. [Fresh-host recovery](BACKUP-RECOVERY.md#fresh-server-drill) supports private verification of a whole-host backup. Public cutover and single-site imports remain separate work.
+
+[Final acceptance](milestones/v0.2.md#final-acceptance) covered a source hotfix delivered through CI, interrupted clone, migration and route changes, HTTP requests across Go switches and a 12-environment restore. For the v0.3 dashboard, show the preview baseline beside the current production revision, the environment blocking a restore, and the desired and running worker and scheduler states. Require separate actions for public cutover and resuming background work.
 
 This roadmap tracks work on `dev`. The [public release checks](#public-release-checks) apply to distribution and remain separate from these implementation checkpoints.
 
@@ -65,7 +67,7 @@ These are work checkpoints within one release. The [v0.1 checklist](milestones/v
 | Milestone | Deliverable | Evidence required to advance |
 |---|---|---|
 | [v0.1 · Deployment engine · Closed](milestones/v0.1.md) | Installer, CLI, five application types, Go and PHP CI templates, secret storage, optional site databases, HTTPS and release tracking | Deploy all five types, reject failed candidates, verify rollback and reboot, pass the [v0.1.6 recovery and data tests](milestones/v0.1.6.md) and accept the [independent AI walkthrough](milestones/v0.1.6.md#independent-ai-walkthrough). |
-| [v0.2 · Staging and recovery](milestones/v0.2.md) | Private clones, migration handling, worker handoff, promotion, backups and restore | Complete PHP upgrade and Go promotion drills, restore static files and routes, and handle a hotfix conflict and an interrupted job. |
+| [v0.2 · Staging and recovery · Closed](milestones/v0.2.md) | Private clones, migration handling, worker handoff, promotion, backups and restore | Complete PHP upgrade and Go promotion drills, restore static files and routes, and handle a hotfix conflict and an interrupted job. |
 | v0.3 · Operator dashboard and Node.js | Nuxt UI, versioned Go API, restricted host agent, job history, logs, charts and Node.js presets. Evaluate repository-triggered CI here. | Demonstrate all CLI types through Add Application, deploy a server-rendered app and restart management services without interrupting sites. |
 | v0.4 · Team operations and Python | Site roles, two-factor authentication, audit history, alerts, runtime catalog, worker controls and Python preset | Demonstrate site boundaries, trace deployments, detect a failed backup and qualify a Python service. |
 | v0.5 · Updates and PHP-FPM | Signed releases, Keelstead upgrades, automated rebuilds, affected-site reports and PHP-FPM support | Recover an interrupted Keelstead upgrade and stage a patch for an existing application on each PHP engine. |
@@ -102,7 +104,7 @@ The original estimate of **12–21 full-time weeks through v0.2** predates the v
 | Static publication, generic image and proxy handling, cross-type tests | 5–10 |
 | **Total through v0.2** | **60–103 working days (about 12–21 weeks)** |
 
-**Estimate after v0.1.5 implementation.** The previous plan allocated 23–40 working days to v0.2 for staging, promotion, recovery and workload tests. Revisit the split between v0.1.6 and v0.2 after the recovery tests. Count shared environment, storage and migration work once. Allow time for a human walkthrough before inviting users. Re-estimate after measuring a real application and a clean-host restore. No public launch date has been set.
+**Estimate after v0.1.5 implementation.** The previous plan allocated 23–40 working days to v0.2 for staging, promotion, recovery and workload tests. The v0.2 recovery measurements use synthetic data. Before inviting users, allow time for a human walkthrough and measure recovery with representative application data. No public launch date has been set.
 
 ## Public release checks
 
