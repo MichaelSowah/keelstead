@@ -45,6 +45,32 @@ Use the printed schedule UUID for `SCHEDULE_ID`. Each host or environment gets o
 
 Unscheduling disables the timer and keeps its unit files, any running capture and all prior backups. Retiring a site leaves the timer bound to the retired UUID. Disable it explicitly. A new site at the same domain needs its own schedule. Recreate schedules deliberately after a restore.
 
+## Off-site storage
+
+Use a dedicated HTTPS collection outside the server's failure domain. Provision the collection first. The receiver must support authenticated GET, 404 for a missing object, atomic conditional PUT with `If-None-Match: *` and immediate read-back. Use the final URL with a trusted TLS certificate. Redirects, query strings, embedded credentials and HTTP are rejected. This interface can use compatible WebDAV storage. It does not implement S3 request signing.
+
+Create `/etc/keelstead/offsite.json` as root with mode `0600` using a protected editor or configuration manager. Replace the placeholders before use. For HTTP Basic authentication add a `username` field and supply an application password as `token`. Otherwise Keelstead uses a bearer token. Keep an independent way to retrieve the objects after losing the server.
+
+```json
+{
+  "url": "https://storage.example.com/keelstead",
+  "token": "REPLACE_WITH_SCOPED_TOKEN"
+}
+```
+
+```bash
+keelstead backup push "$ID"
+keelstead backup create --offsite
+keelstead site backup orders.example.com --offsite
+keelstead backup schedule orders.example.com --daily=03:30 --offsite
+```
+
+`push` copies an existing backup. The other commands request transfer after each successful capture. Rescheduling without `--offsite` returns that timer to local-only operation. Keep `--offsite` last. The service reads the current configuration on every transfer, so replacing the destination changes all opted-in jobs.
+
+The CLI checks the local ciphertext, writes `ID.tar.age` and reads it back to compare its size and SHA-256. Only then does it publish and verify `ID.json`. This unencrypted receipt contains UUIDs, scope, time, size and checksum. The manifest and application data stay encrypted. Allow bandwidth for a full read-back. Only count a pair with a matching receipt as complete.
+
+On failure the command exits unsuccessfully and keeps the local set. Inspect the service journal and retry `keelstead backup push "$ID"`. An identical remote object is reused. A conflicting object stops the transfer. Investigate storage errors before creating a new set. A later scheduled run creates a new ID and does not retry earlier failures. Retrieving an archive uses your storage provider's tools. Compare it against an independently retained checksum and [verify it off-host](#check-a-downloaded-archive).
+
 ## Persistent uploads
 
 For each enabled environment, `site status` lists the application and environment IDs as `Application` and `ID`. Back up `/srv/keelstead/sites/APPLICATION_ID/ID/uploads/` separately from image layers. Production uses its original UUID in both positions. Include retired directories where retention requires them.
@@ -94,11 +120,11 @@ Store encrypted backups off the VPS. Verify the manifest and readability after t
 4. Verify HTTPS for every restored site. For containers, start the pinned image and check readiness, representative requests and any restored data. For static sites, check file hashes, asset URLs, deep links and missing paths. For proxies, validate a test destination before enabling public traffic. Confirm no live integrations ran during the drill.
 5. Record recovery duration and verify the restored release identity and, where applicable, newest transaction. Compare with the agreed targets. Coordinate traffic and any scheduler ownership separately. Keep the old environment intact until verification is complete.
 
-Proposed commands for a disposable recovery destination follow.
+The following restore example is planned for a disposable recovery destination. Replace `ID` with a verified backup UUID.
 
 ```bash
 keelstead site backup api.example.com
-keelstead site restore restored.example.com --backup=backup_20261216_001
+keelstead site restore restored.example.com --backup="$ID"
 keelstead site status restored.example.com
 ```
 

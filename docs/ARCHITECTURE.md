@@ -21,7 +21,7 @@ Operator ─────── local CLI ─────────────
                                                 └── systemd timers and off-site backups
 ```
 
-The [installer](INSTALLATION.md) configures Docker Engine, Caddy and PostgreSQL 16 on Ubuntu 24.04 LTS. Backup tooling follows in v0.2. Keelstead is written in Go. Each hosted Go service gets its own application identity, build, resources and route.
+The [installer](INSTALLATION.md) configures Docker Engine, Caddy and PostgreSQL 16 on Ubuntu 24.04 LTS. The development CLI captures [encrypted backups](BACKUP-RECOVERY.md#encrypted-backups) under the inventory writer lock, then releases it before optional HTTPS transfer. Systemd timers invoke the same CLI with immutable server and environment IDs. Keelstead is written in Go. Each hosted Go service gets its own application identity, build, resources and route.
 
 ## Application types and serving modes
 

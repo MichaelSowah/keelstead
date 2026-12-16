@@ -85,6 +85,10 @@ The CLI stores a 32-byte key in `/etc/keelstead/key-v1` with mode `0600`. Exclud
 
 Subsequent runs verify the local key against an encrypted server ID. If the key is lost, `init` refuses to generate a replacement.
 
+### Off-site backup access
+
+Keep [storage credentials](BACKUP-RECOVERY.md#off-site-storage) outside archives, application settings, service arguments and source control. Use a separate collection per host with read and create permissions. Enforce retention and prevent overwrite and deletion at the destination. Keep the age identity, protected key export and an independent record of archive IDs and checksums outside that collection. A writer with the public age recipient can produce new encrypted files. Matching a receipt from the same storage account alone cannot establish who created an archive.
+
 ### Recovery drill
 
 Use disposable data. On a separate isolated Ubuntu machine, restore a consistent copy of the inventory and its matching configuration into the [private host directories](CONVENTIONS.md#host-paths). On the trusted recovery machine, decrypt the export to a protected file with `age --decrypt -i IDENTITY -o OUTPUT EXPORT.age`. Never pipe the key to a terminal. Transfer that file securely to the isolated target as `/etc/keelstead/key-v1`, owned by root with mode `0600`. Run `sudo keelstead doctor` and verify the inventory check. Keep the original host offline if using its identity outside an isolated drill.

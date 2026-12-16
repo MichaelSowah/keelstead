@@ -20,16 +20,19 @@ import (
 )
 
 type scheduler struct {
-	dir string
-	ctl func(...string) error
+	offsite bool
+	dir     string
+	ctl     func(...string) error
 }
 
 func systemTimers(out io.Writer) scheduler {
-	return scheduler{"/etc/systemd/system", func(args ...string) error { return system(out, "/usr/bin/systemctl", args...) }}
+	return scheduler{dir: "/etc/systemd/system", ctl: func(args ...string) error { return system(out, "/usr/bin/systemctl", args...) }}
 }
 
-func (m SiteManager) ScheduleBackup(domain, daily string, out io.Writer) (string, error) {
-	return m.schedule(domain, daily, systemTimers(out))
+func (m SiteManager) ScheduleBackup(domain, daily string, offsite bool, out io.Writer) (string, error) {
+	t := systemTimers(out)
+	t.offsite = offsite
+	return m.schedule(domain, daily, t)
 }
 func (m SiteManager) UnscheduleBackup(id string, out io.Writer) error {
 	if !backup.ValidID(id) {
@@ -48,6 +51,11 @@ func (m SiteManager) schedule(domain, daily string, t scheduler) (string, error)
 	}
 	var id string
 	err := m.withInventory(true, func(db *inventory.Store, h inventory.Server) error {
+		if t.offsite {
+			if _, err := m.host.remote(); err != nil {
+				return err
+			}
+		}
 		scope := "host"
 		id = h.ID
 		if domain != "" {
@@ -84,7 +92,10 @@ WantedBy=timers.target
 `, daily)
 }
 
-func serviceFile(server, scope string) []byte {
+func serviceFile(server, scope string, offsite bool) []byte {
+	if offsite {
+		scope += " --offsite"
+	}
 	return fmt.Appendf(nil, `[Unit]
 Description=Keelstead encrypted backup
 After=postgresql.service network-online.target
@@ -131,19 +142,22 @@ func (t scheduler) install(id, server, scope, daily string) error {
 	if err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	if err = managedFile(filepath.Join(t.dir, "keelstead-backup-"+id+".service"), serviceFile(server, scope)); err != nil {
-		return err
+	service := filepath.Join(t.dir, "keelstead-backup-"+id+".service")
+	if err = managedFile(service, serviceFile(server, scope, t.offsite)); err != nil {
+		// A prior exact rendering is the only permitted mode change.
+		if managedFile(service, serviceFile(server, scope, !t.offsite)) != nil {
+			return err
+		}
+		if err = replaceUnit(service, serviceFile(server, scope, t.offsite)); err != nil {
+			return err
+		}
 	}
+
 	data := timerFile(daily)
 	if prior == nil {
 		err = managedFile(path, data)
 	} else if !bytes.Equal(prior, data) {
-		err = publishWith(path, func(tmp string) error {
-			if err := os.WriteFile(tmp, data, 0600); err != nil {
-				return err
-			}
-			return os.Chmod(tmp, 0644)
-		}, os.Rename)
+		err = replaceUnit(path, data)
 	}
 	if err != nil {
 		return err
@@ -188,4 +202,13 @@ func (m SiteManager) ScheduledBackup(ctx context.Context, server, scope, version
 	}
 	defer guard.Close()
 	return m.backup(ctx, "", version, server, scope)
+}
+
+func replaceUnit(path string, data []byte) error {
+	return publishWith(path, func(tmp string) error {
+		if err := os.WriteFile(tmp, data, 0600); err != nil {
+			return err
+		}
+		return os.Chmod(tmp, 0644)
+	}, os.Rename)
 }

@@ -345,6 +345,8 @@ Run `keelstead site backup DOMAIN` for one environment or `keelstead backup crea
 
 Use `keelstead backup schedule [DOMAIN] --daily=HH:MM` in UTC. Omit the domain for a host backup. See [timers and cancellation](BACKUP-RECOVERY.md#scheduled-backups) for inspection and `keelstead backup unschedule SCHEDULE_ID`.
 
+Append `--offsite` to capture or schedule commands for [verified HTTPS transfer](BACKUP-RECOVERY.md#off-site-storage). Run `keelstead backup push ID` to transfer or retry an existing local backup.
+
 ## Later commands
 
 The [v0.2 milestone](milestones/v0.2.md) still needs `keelstead site promote` and `keelstead site restore`. See [promotion](DEPLOYMENT.md) and [recovery](BACKUP-RECOVERY.md) for their proposed workflows.

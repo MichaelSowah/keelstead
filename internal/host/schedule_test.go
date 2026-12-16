@@ -21,7 +21,7 @@ func TestBackupSchedule(t *testing.T) {
 	s, err := m.Create(site.Spec{Domain: "demo.test", Type: "static", Health: "/"})
 	must(t, err)
 	var calls []string
-	timers := scheduler{t.TempDir(), func(args ...string) error { calls = append(calls, strings.Join(args, " ")); return nil }}
+	timers := scheduler{dir: t.TempDir(), ctl: func(args ...string) error { calls = append(calls, strings.Join(args, " ")); return nil }}
 	for _, invalid := range []string{"24:00", "00:60", "2:00", "02:00\n", ""} {
 		if _, err = m.schedule(s.Domain, invalid, timers); err == nil {
 			t.Fatal("accepted time", invalid)
@@ -29,7 +29,7 @@ func TestBackupSchedule(t *testing.T) {
 	}
 	id, err := m.schedule(s.Domain, "02:20", timers)
 	must(t, err)
-	if id != s.ID || !bytes.Equal(read(t, filepath.Join(timers.dir, "keelstead-backup-"+id+".service")), serviceFile(s.ServerID, s.ID)) {
+	if id != s.ID || !bytes.Equal(read(t, filepath.Join(timers.dir, "keelstead-backup-"+id+".service")), serviceFile(s.ServerID, s.ID, false)) {
 		t.Fatal("wrong service")
 	}
 	_, err = m.schedule(s.Domain, "03:00", timers)

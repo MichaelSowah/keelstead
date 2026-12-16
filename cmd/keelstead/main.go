@@ -30,9 +30,10 @@ const usage = `Keelstead — single-server host management
   keelstead recovery export > recovery.age
   keelstead recovery confirm --sha256 CHECKSUM
   keelstead doctor
-  keelstead site backup DOMAIN
-  keelstead backup create
-  keelstead backup schedule [DOMAIN] --daily=HH:MM
+  keelstead site backup DOMAIN [--offsite]
+  keelstead backup create [--offsite]
+  keelstead backup push ID
+  keelstead backup schedule [DOMAIN] --daily=HH:MM [--offsite]
   keelstead backup unschedule SCHEDULE_ID
   keelstead backup verify ID [--stdin]
   keelstead ci history DOMAIN
@@ -98,11 +99,11 @@ func run(args []string, out, errs io.Writer) int {
 		return backupCommand(args[1:], os.Stdin, out, errs, host.Sites())
 	case "site":
 		if len(args) > 1 && args[1] == "backup" {
-			if len(args) != 3 || args[2] == "" {
+			if (len(args) != 3 && (len(args) != 4 || args[3] != "--offsite")) || args[2] == "" {
 				fmt.Fprintln(errs, usage)
 				return 2
 			}
-			return createBackup(args[2], "", "", out, errs, host.Sites())
+			return createBackup(args[2], "", "", len(args) == 4, out, errs, host.Sites())
 		}
 		if len(args) > 1 && args[1] == "migrations" {
 			if len(args) != 3 {

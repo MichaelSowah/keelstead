@@ -50,6 +50,7 @@ The installer and CLI initialize the following paths on Ubuntu. Site deployment 
 |---|---|---|
 | Configuration directory | `/etc/keelstead/` | Host configuration |
 | Configuration file | `/etc/keelstead/keelstead.yaml` | Generated server ID and key version |
+| Off-site destination | `/etc/keelstead/offsite.json` | Optional root-only connection settings, excluded from backups |
 | Local backup sets | `/var/lib/keelstead/backups/ID/` | Encrypted archive and private receipt |
 | Host encryption key | `/etc/keelstead/key-v1` | Root-only binary key, kept out of inventory and site backups |
 | Installation journal | `/var/lib/keelstead-installer/install.json` | Root-only phase and public recovery settings before SQLite is available |
