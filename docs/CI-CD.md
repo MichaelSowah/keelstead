@@ -60,6 +60,12 @@ The build script runs the image as UID 65532. It applies `umask 022` inside a pr
 
 For PHP set `RUNTIME=php84` or `php85` and `APP_DIR=templates/examples/php`. Use separate image tags and metadata files. Authenticate only the publisher with a registry-scoped credential. The publisher requires a successful build receipt and an immutable digest. The optional Podman adapter supports local test builds with `ENGINE=podman`. Set `CA_BUNDLE` to a trusted PEM bundle when the runner lacks `/etc/ssl/certs/ca-certificates.crt`.
 
+### Local Podman builds
+
+The AI rehearsal ran on an ARM64 Mac using a Podman Linux VM capable of running AMD64 containers. Verify emulation is available before selecting `ARCH=amd64`. The PHP parents require AMD64. The rehearsal used `ENGINE=podman` and `CA_BUNDLE=/etc/ssl/cert.pem`. Use a CA bundle appropriate for your workstation.
+
+Use a TLS registry accessible from both builder and server. If you choose a disposable HTTP registry, each machine’s loopback address refers to that machine. Arrange a private lab connection and configure the publisher for that exact endpoint. The original publisher assumes HTTP only for the local fixture on `127.0.0.1:5015`. Other ports use the publisher’s normal registry settings.
+
 ## SSH protocol and recovery
 
 Using an SSH alias configured with the dedicated identity, strict host-key checking and the root username, send exactly one request per connection.

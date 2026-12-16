@@ -7,7 +7,7 @@
 | [v0.1.3 · Application operations](milestones/v0.1.3.md) | Implemented | PHP 8.4 → 8.5 → 8.4 with PostgreSQL data preserved, Go deployment and site retirement |
 | [v0.1.4 · Static and proxy routes](milestones/v0.1.4.md) | Implemented | Independent rollback of static files and proxy origins, SPA asset 404s and HTTPS forwarding |
 | [v0.1.5 · CI and recovery](milestones/v0.1.5.md) | Implemented, review pending | Go and PHP deployments over SSH, 720 successful requests and seven HTTPS routes restored after reboot |
-| [v0.1.6 · Recovery and application data](milestones/v0.1.6.md) | Independent review pending | Upgraded schema 11 to 16 on the VPS. Verified failed repair, interrupted migration, 32 live container sites, uploads and all five types after a clean VM reboot. External HTTP redirect verified on 16 December. Only the independent walkthrough remains. |
+| [v0.1.6 · Recovery and application data](milestones/v0.1.6.md) | Independent review pending | Upgraded schema 11 to 16 on the VPS. Verified failed repair, interrupted migration, 32 live container sites, uploads and all five types after a clean VM reboot. The external redirect and [independent AI walkthrough](milestones/v0.1.6.md#independent-ai-walkthrough) passed with documented setup adjustments. Human feedback is outstanding. |
 
 The first [v0.2 development build](milestones/v0.2.md#source-capture-evidence) records a clone source and checks whether production changed. The next step is to bind that record to a private staging environment. No staging routes or data copies are created yet.
 
