@@ -243,3 +243,43 @@ func TestWaitForInventoryWriter(t *testing.T) {
 	must(t, err)
 	must(t, f.Close())
 }
+
+func TestQueuedWriterRejectsStaleRevision(t *testing.T) {
+	l, o, _ := sandbox(t)
+	_, err := l.initialize(o, testMount)
+	must(t, err)
+	m := SiteManager{host: l, supported: func() error { return nil }}
+	s, err := m.Create(site.Spec{Domain: "race.test", Type: "static", Health: "/"})
+	must(t, err)
+	done := make(chan error, 1)
+	must(t, m.writeSite(s.Domain, func(db *inventory.Store, current site.Site) error {
+		_, e := db.StageArtifact(current, site.Candidate{Digest: strings.Repeat("a", 64), IndexHash: strings.Repeat("b", 64)})
+		if e != nil {
+			return e
+		}
+		current, e = db.Site(s.Domain)
+		if e != nil {
+			return e
+		}
+		p, e := db.BeginRoute(current, "local", "site.activate")
+		if e != nil {
+			return e
+		}
+		go func() {
+			_, e := m.Prepare(t.Context(), s.Domain, "static", "", 0, false)
+			done <- e
+		}()
+		select {
+		case <-time.After(100 * time.Millisecond):
+		case e := <-done:
+			t.Fatalf("did not wait for first writer: %v", e)
+		}
+		if e = db.CommitRoute(p); e != nil {
+			return e
+		}
+		return db.FinishRoute(p.ID, true)
+	}))
+	if err = <-done; err == nil || !strings.Contains(err.Error(), "active revision changed") {
+		t.Fatal("stale request was not rejected", err)
+	}
+}
