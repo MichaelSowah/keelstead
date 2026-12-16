@@ -183,25 +183,27 @@ func (m SiteManager) ScheduledBackup(ctx context.Context, server, scope, version
 	if !backup.ValidID(server) || scope != "host" && !backup.ValidID(scope) {
 		return Receipt{}, errors.New("invalid schedule binding")
 	}
-	if err := m.supported(); err != nil {
-		return Receipt{}, err
-	}
-	if err := m.host.directories(false); err != nil {
-		return Receipt{}, err
-	}
-	dir := m.host.backups()
-	if err := os.Mkdir(dir, 0700); err != nil && !os.IsExist(err) {
-		return Receipt{}, err
-	}
-	if err := private(dir, true); err != nil {
-		return Receipt{}, err
-	}
-	guard, err := waitDirectoryLock(ctx, dir, 6*time.Hour)
-	if err != nil {
-		return Receipt{}, err
-	}
-	defer guard.Close()
-	return m.backup(ctx, "", version, server, scope)
+	return m.track("scheduled", scope, func() (Receipt, error) {
+		if err := m.supported(); err != nil {
+			return Receipt{}, err
+		}
+		if err := m.host.directories(false); err != nil {
+			return Receipt{}, err
+		}
+		dir := m.host.backups()
+		if err := os.Mkdir(dir, 0700); err != nil && !os.IsExist(err) {
+			return Receipt{}, err
+		}
+		if err := private(dir, true); err != nil {
+			return Receipt{}, err
+		}
+		guard, err := waitDirectoryLock(ctx, dir, 6*time.Hour)
+		if err != nil {
+			return Receipt{}, err
+		}
+		defer guard.Close()
+		return m.backup(ctx, "", version, server, scope)
+	})
 }
 
 func replaceUnit(path string, data []byte) error {

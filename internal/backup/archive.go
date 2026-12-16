@@ -74,7 +74,7 @@ func ValidID(id string) bool {
 }
 
 func validName(s string) bool {
-	return fs.ValidPath(s) && s != "." && !strings.ContainsAny(s, "\\\x00") && utf8.ValidString(s)
+	return fs.ValidPath(s) && s != "." && !strings.ContainsRune(s, 0) && utf8.ValidString(s)
 }
 
 func (w *Writer) add(e Entry, r io.Reader) error {

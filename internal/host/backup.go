@@ -34,7 +34,15 @@ type Receipt struct {
 func (l layout) backups() string { return filepath.Join(l.data, "backups") }
 
 func (m SiteManager) Backup(ctx context.Context, domain, version string) (Receipt, error) {
-	return m.backup(ctx, domain, version, "", "")
+	scope := "host"
+	if domain != "" {
+		var e error
+		scope, e = site.Domain(domain)
+		if e != nil {
+			return Receipt{}, e
+		}
+	}
+	return m.track("manual", scope, func() (Receipt, error) { return m.backup(ctx, domain, version, "", "") })
 }
 
 func (m SiteManager) backup(ctx context.Context, domain, version, server, scope string) (Receipt, error) {
@@ -60,7 +68,10 @@ func (m SiteManager) backup(ctx context.Context, domain, version, server, scope 
 			}
 		}
 		var e error
-		r, e = m.backupLocked(ctx, db, h, domain, version)
+		r, e = m.captureLocked(ctx, db, h, domain, version)
+		if e != nil && domain == "" && ctx.Err() == nil && r.ID == "" {
+			return m.fallback(ctx, db, h, version, e)
+		}
 		return e
 	})
 	return r, err
@@ -68,14 +79,9 @@ func (m SiteManager) backup(ctx context.Context, domain, version, server, scope 
 
 // backupLocked can capture a pre-migration recovery point without a lock gap.
 func (m SiteManager) backupLocked(ctx context.Context, db *inventory.Store, h inventory.Server, domain, version string) (Receipt, error) {
-	if err := requireSettled(db); err != nil {
-		return Receipt{}, err
-	}
-	if p, err := db.PendingRetirement(); err != nil {
-		return Receipt{}, err
-	} else if p.ID != "" {
-		return Receipt{}, errors.New("finish site retirement first")
-	}
+	return m.track("promotion", domain, func() (Receipt, error) { return m.captureLocked(ctx, db, h, domain, version) })
+}
+func (m SiteManager) captureLocked(ctx context.Context, db *inventory.Store, h inventory.Server, domain, version string) (Receipt, error) {
 	v, err := db.BackupSchema()
 	if err != nil {
 		return Receipt{}, err
@@ -91,9 +97,15 @@ func (m SiteManager) backupLocked(ctx context.Context, db *inventory.Store, h in
 		if err != nil {
 			return Receipt{}, err
 		}
+		if err := db.BackupReady(item.ID); err != nil {
+			return Receipt{}, err
+		}
 		manifest.Scope = item.ID
 		items = []site.Site{item}
 	} else {
+		if err := db.BackupReady(""); err != nil {
+			return Receipt{}, err
+		}
 		items, err = db.Sites()
 		if err != nil {
 			return Receipt{}, err
@@ -302,6 +314,13 @@ func checkArchive(path string, r Receipt) error {
 }
 
 func (m SiteManager) VerifyBackup(id string) (Receipt, error) {
+	r, err := m.readReceipt(id)
+	if err != nil {
+		return r, err
+	}
+	return r, checkArchive(filepath.Join(m.host.backups(), id, backup.Archive), r)
+}
+func (m SiteManager) readReceipt(id string) (Receipt, error) {
 	var r Receipt
 	if !backup.ValidID(id) {
 		return r, errors.New("invalid backup ID")
@@ -327,5 +346,5 @@ func (m SiteManager) VerifyBackup(id string) (Receipt, error) {
 	if json.Unmarshal(b, &r) != nil || r.ID != id || !backup.ValidID(r.ServerID) || r.Scope != "host" && !backup.ValidID(r.Scope) {
 		return Receipt{}, errors.New("invalid backup receipt")
 	}
-	return r, checkArchive(filepath.Join(dir, backup.Archive), r)
+	return r, nil
 }

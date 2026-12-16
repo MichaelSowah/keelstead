@@ -1,0 +1,202 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package host
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/keelstead/keelstead/internal/backup"
+	"github.com/keelstead/keelstead/internal/inventory"
+)
+
+// Fallback sets are individual site archives, never an incomplete host snapshot.
+type PartialBackup struct {
+	Cause   error
+	Saved   []Receipt
+	Skipped []string
+}
+
+func (p *PartialBackup) Error() string {
+	return fmt.Sprintf("host backup incomplete (%v); %d site archives saved; skipped: %s", p.Cause, len(p.Saved), strings.Join(p.Skipped, ", "))
+}
+func (p *PartialBackup) Unwrap() error { return p.Cause }
+
+type Attempt struct {
+	ID, Kind, Scope, State, Archive string
+	Started, Finished               time.Time
+	Skipped                         []string
+}
+
+func (l layout) attempts() string { return filepath.Join(l.data, "backup-attempts") }
+
+// Persist intent before waiting for the inventory. A killed process leaves
+// a visible unfinished record. Avoid writing application or transport errors.
+func (m SiteManager) track(kind, scope string, run func() (Receipt, error)) (r Receipt, err error) {
+	if err = m.supported(); err != nil {
+		return
+	}
+	if err = m.host.directories(false); err != nil {
+		return
+	}
+	root := m.host.attempts()
+	if err = os.Mkdir(root, 0700); err != nil && !os.IsExist(err) {
+		return
+	}
+	if err = private(root, true); err != nil {
+		return
+	}
+	a := Attempt{ID: uuid.NewString(), Kind: kind, Scope: scope, Started: time.Now().UTC(), State: "unfinished"}
+	path := filepath.Join(root, a.ID+".json")
+	data, _ := json.Marshal(a)
+	if err = writeNew(path, data); err != nil {
+		return
+	}
+	r, err = run()
+	a.Finished = time.Now().UTC()
+	a.State = "complete"
+	a.Archive = r.ID
+	if err != nil {
+		a.State = "failed"
+		var p *PartialBackup
+		if errors.As(err, &p) {
+			a.Skipped = p.Skipped
+			if len(p.Saved) > 0 {
+				a.State = "partial"
+			}
+		}
+	}
+	data, _ = json.Marshal(a)
+	if e := publishWith(path, func(tmp string) error { return os.WriteFile(tmp, data, 0600) }, os.Rename); e != nil {
+		err = errors.Join(err, e)
+	}
+	return
+}
+
+func (m SiteManager) BackupHistory() ([]Attempt, error) {
+	if err := m.supported(); err != nil {
+		return nil, err
+	}
+	if err := m.host.directories(false); err != nil {
+		return nil, err
+	}
+	root := m.host.attempts()
+	if err := private(root, true); os.IsNotExist(err) {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return nil, err
+	}
+	var history []Attempt
+	for _, e := range entries {
+		if !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		path := filepath.Join(root, e.Name())
+		if err = private(path, false); err != nil {
+			return nil, err
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return nil, err
+		}
+		var a Attempt
+		if json.Unmarshal(b, &a) != nil || !backup.ValidID(a.ID) || a.ID+".json" != e.Name() || a.Started.IsZero() {
+			return nil, errors.New("invalid backup history entry")
+		}
+		history = append(history, a)
+	}
+	slices.SortFunc(history, func(a, b Attempt) int { return b.Started.Compare(a.Started) })
+	return history, nil
+}
+
+func (m SiteManager) fallback(ctx context.Context, db *inventory.Store, h inventory.Server, version string, cause error) error {
+	items, err := db.Sites()
+	if err != nil || len(items) == 0 {
+		return cause
+	}
+	p := &PartialBackup{Cause: cause}
+	retired, e := db.Retired()
+	if e != nil {
+		return errors.Join(cause, e)
+	}
+	for _, s := range retired {
+		p.Skipped = append(p.Skipped, "retired/"+s.ID)
+	}
+	for _, s := range items {
+		if ctx.Err() != nil {
+			return errors.Join(p, ctx.Err())
+		}
+		r, err := m.track("fallback", s.Domain, func() (Receipt, error) { return m.captureLocked(ctx, db, h, s.Domain, version) })
+		if err != nil {
+			p.Skipped = append(p.Skipped, s.Domain)
+			continue
+		}
+		p.Saved = append(p.Saved, r)
+	}
+	return p
+}
+
+var ErrBackupWarning = errors.New("backup attention required")
+
+func (m SiteManager) backupHealth(now time.Time) Check {
+	history, err := m.BackupHistory()
+	if err != nil {
+		return Check{"Backup history", err}
+	}
+	var issues []string
+	latest := map[string]bool{}
+	for _, a := range history {
+		if a.Kind == "fallback" {
+			continue
+		}
+		k := a.Kind + "/" + a.Scope
+		if latest[k] {
+			continue
+		}
+		latest[k] = true
+		if a.State != "complete" {
+			issues = append(issues, k+" "+a.State+" "+strings.Join(a.Skipped, ","))
+		}
+	}
+	var last time.Time
+	err = m.withInventory(false, func(_ *inventory.Store, h inventory.Server) error {
+		sets, e := m.localReceipts(h.ID)
+		if e != nil {
+			return e
+		}
+		for _, r := range sets {
+			if r.Scope == "host" && r.Completed.After(last) {
+				last = r.Completed
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return Check{"Backup inventory", err}
+	}
+	label := "Last complete local host backup: never"
+	if !last.IsZero() {
+		age := now.Sub(last)
+		label = "Last complete local host backup: " + age.Round(time.Second).String() + " ago"
+		if age > 36*time.Hour || age < 0 {
+			issues = append(issues, "check host backup age")
+		}
+	}
+	if len(issues) > 0 {
+		return Check{label, fmt.Errorf("%w: %s; %s", ErrBackupWarning, label, strings.Join(issues, ", "))}
+	}
+	return Check{label, nil}
+}

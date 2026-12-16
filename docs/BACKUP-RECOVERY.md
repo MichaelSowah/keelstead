@@ -29,6 +29,14 @@ age -d -i recovery.identity archive.tar.age | keelstead backup verify "$ID" --st
 
 This reads the complete decrypted stream without extraction and checks the ID, format, ordered members, hashes and required payloads. A passing check does not prove that the application will restore. Only the fresh-server drill establishes that.
 
+## Attempts and local retention
+
+`keelstead backup history` lists captures, scheduled runs, promotion backups, per-site fallback attempts and off-site transfers, newest first. A durable `unfinished` record also covers an interrupted command. Check whether it is still running before retrying. `doctor` reports the latest local whole-host backup age, or `never`, and warns on incomplete latest attempts or an age over 36 hours. Age uses receipt timestamps and file sizes. Run `backup verify` for the full checksum.
+
+If whole-host capture fails, Keelstead tries independent encrypted backups of each active environment under the inventory lock. It reports individual IDs and skipped environments and exits nonzero, even when every fallback succeeds. Retired environments are only in complete host sets. With `--offsite` each successful fallback is also sent. Resolve the failed job or pause changing writers and repeat the whole-host capture. Literal backslashes in Unix filenames are preserved.
+
+Preview local retention with `keelstead backup prune --keep=7 --check`. Review every listed archive before repeating with `--confirm="$TOKEN"` in place of `--check`. Keep at least two sets per host or environment UUID. Confirmation rechecks the plan and verifies ciphertext before removing complete pairs of local archive and receipt files. Off-site objects, recovery keys and attempt history are separate. Retention is operator-triggered.
+
 ## Scheduled backups
 
 Install the development binary at `/usr/local/bin/keelstead`. Choose a quiet daily window in UTC. The first example covers the host. The second covers only one environment.

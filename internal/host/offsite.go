@@ -29,6 +29,13 @@ func (l layout) remote() (*backup.Remote, error) {
 
 // The network operation must never hold the host inventory writer.
 func (m SiteManager) PushBackup(ctx context.Context, id string) error {
+	if !backup.ValidID(id) {
+		return errors.New("invalid backup ID")
+	}
+	_, err := m.track("offsite", id, func() (Receipt, error) { return Receipt{ID: id}, m.pushBackup(ctx, id) })
+	return err
+}
+func (m SiteManager) pushBackup(ctx context.Context, id string) error {
 	receipt, err := m.VerifyBackup(id)
 	if err != nil {
 		return err

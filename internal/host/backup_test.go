@@ -6,11 +6,14 @@ package host
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"filippo.io/age"
 
@@ -132,10 +135,17 @@ func TestBackupDirectHistory(t *testing.T) {
 	if _, err = m.Backup(ctx, "", "test"); err == nil {
 		t.Fatal("accepted missing static file")
 	}
-	dirs, err := os.ReadDir(m.host.backups())
-	must(t, err)
-	if len(dirs) != 1 {
-		t.Fatal("partial backup published")
+	dirs, readErr := os.ReadDir(m.host.backups())
+	must(t, readErr)
+	var partial *PartialBackup
+	if !errors.As(err, &partial) || len(partial.Saved) != 1 || len(partial.Skipped) != 1 || partial.Skipped[0] != "a.test" || len(dirs) != 2 {
+		t.Fatal("expected independent site recovery", err)
+	}
+	if partial.Saved[0].Scope != host.Environments[1].Site.ID {
+		t.Fatal("wrong fallback scope")
+	}
+	if _, err = m.VerifyBackup(partial.Saved[0].ID); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -179,5 +189,121 @@ func TestBackupChangingUploads(t *testing.T) {
 		if err == nil {
 			t.Fatal(test)
 		}
+	}
+}
+
+func TestFallbackHistoryAndRetention(t *testing.T) {
+	m, id := backupFixture(t)
+	ctx := t.Context()
+	for _, name := range []string{"good.test", "busy.test"} {
+		_, err := m.Create(site.Spec{Domain: name, Type: "static", Health: "/"})
+		must(t, err)
+	}
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	must(t, err)
+	must(t, os.WriteFile(dir+"/index.html", []byte("ok"), 0600))
+	c, err := m.Prepare(ctx, "busy.test", "static", dir, 0, false)
+	must(t, err)
+	_, err = m.Backup(ctx, "", "test")
+	var p *PartialBackup
+	if !errors.As(err, &p) || len(p.Saved) != 1 || len(p.Skipped) != 1 || p.Skipped[0] != "busy.test" {
+		t.Fatal(err)
+	}
+	f, err := os.Open(filepath.Join(m.host.backups(), p.Saved[0].ID, backup.Archive))
+	must(t, err)
+	defer f.Close()
+	plain, err := age.Decrypt(f, id)
+	must(t, err)
+	b, err := backup.Verify(plain, p.Saved[0].ID)
+	must(t, err)
+	if len(b.Environments) != 1 || b.Environments[0].Site.Domain != "good.test" {
+		t.Fatal("wrong fallback")
+	}
+	if !errors.Is(m.backupHealth(time.Now()).Err, ErrBackupWarning) {
+		t.Fatal("hidden partial capture")
+	}
+	must(t, m.Activate(ctx, "busy.test", c.ID, "local", 0))
+	var sets []Receipt
+	for range 3 {
+		r, e := m.Backup(ctx, "", "test")
+		must(t, e)
+		sets = append(sets, r)
+	}
+	if err := m.backupHealth(time.Now()).Err; err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(m.backupHealth(time.Now().Add(37*time.Hour)).Err, ErrBackupWarning) {
+		t.Fatal("stale capture")
+	}
+	if _, err = m.Prune(1, ""); err == nil {
+		t.Fatal("unsafe retention")
+	}
+	plan, err := m.Prune(2, "")
+	must(t, err)
+	if len(plan.Remove) != 1 || plan.Remove[0].ID != sets[0].ID {
+		t.Fatal(plan)
+	}
+	r, err := m.Backup(ctx, "", "test")
+	must(t, err)
+	if _, err = m.Prune(2, plan.Confirmation); err == nil {
+		t.Fatal("stale confirmation")
+	}
+	plan, err = m.Prune(2, "")
+	must(t, err)
+	_, err = m.Prune(2, plan.Confirmation)
+	must(t, err)
+	for _, v := range []Receipt{sets[2], r, p.Saved[0]} {
+		_, err = m.VerifyBackup(v.ID)
+		must(t, err)
+	}
+	if _, err = m.VerifyBackup(sets[1].ID); err == nil {
+		t.Fatal("old host set survived")
+	}
+	history, err := m.BackupHistory()
+	must(t, err)
+	if len(history) != 7 {
+		t.Fatal(len(history))
+	}
+}
+
+func TestBackupLiteralUnixBackslash(t *testing.T) {
+	_, id := backupFixture(t)
+	dir := t.TempDir()
+	name := "receipt\\2026"
+	must(t, os.WriteFile(filepath.Join(dir, name), []byte("ok"), 0600))
+	var buffer bytes.Buffer
+	manifest := backup.Manifest{}
+	must(t, backup.Encrypt(t.Context(), &buffer, id.(*age.HybridIdentity).Recipient(), &manifest, func(w *backup.Writer) error { return w.Path("uploads", dir) }))
+	if len(manifest.Entries) != 2 || !strings.HasSuffix(manifest.Entries[1].Name, name) {
+		t.Fatal("changed upload name")
+	}
+}
+
+func TestUnfinishedAttemptAndDamagedRetention(t *testing.T) {
+	m, _ := backupFixture(t)
+	_, err := m.Create(site.Spec{Domain: "safe.test", Type: "static", Health: "/"})
+	must(t, err)
+	var sets []Receipt
+	for range 3 {
+		r, e := m.Backup(t.Context(), "", "test")
+		must(t, e)
+		sets = append(sets, r)
+	}
+	p, err := m.Prune(2, "")
+	must(t, err)
+	must(t, os.Truncate(filepath.Join(m.host.backups(), sets[2].ID, backup.Archive), 3))
+	if _, err = m.Prune(2, p.Confirmation); err == nil {
+		t.Fatal("ignored truncated survivor")
+	}
+	_, err = m.VerifyBackup(sets[0].ID)
+	must(t, err)
+	func() {
+		defer func() { _ = recover() }()
+		_, _ = m.track("manual", "host", func() (Receipt, error) { panic("interruption") })
+	}()
+	history, err := m.BackupHistory()
+	must(t, err)
+	if history[0].State != "unfinished" {
+		t.Fatal("interruption invisible")
 	}
 }

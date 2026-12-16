@@ -131,3 +131,16 @@ func (s *Store) ScheduledDomain(id string) (string, error) {
 	}
 	return site.Domain(domain)
 }
+
+// An unrelated open job cannot invalidate a scoped export. Whole-host
+// restores require a snapshot without any unfinished inventory work.
+func (s *Store) BackupReady(id string) error {
+	var busy bool
+	if err := s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM jobs WHERE finished_at IS NULL AND (?='' OR target=?))", id, id).Scan(&busy); err != nil {
+		return err
+	}
+	if busy {
+		return errors.New("unfinished inventory work; inspect pending jobs")
+	}
+	return nil
+}

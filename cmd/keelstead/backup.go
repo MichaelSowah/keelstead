@@ -5,10 +5,12 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -18,6 +20,40 @@ import (
 )
 
 func backupCommand(args []string, in io.Reader, out, errs io.Writer, m host.SiteManager) int {
+	if len(args) == 1 && args[0] == "history" {
+		log, e := m.BackupHistory()
+		if e != nil {
+			return operationError(errs, e)
+		}
+		for _, a := range log {
+			fmt.Fprintln(out, a.Started.Format(time.RFC3339), a.Kind, a.Scope, a.State, a.Archive, strings.Join(a.Skipped, ","))
+		}
+		return 0
+	}
+	if len(args) == 3 && args[0] == "prune" && strings.HasPrefix(args[1], "--keep=") {
+		keep, e := strconv.Atoi(strings.TrimPrefix(args[1], "--keep="))
+		token := strings.TrimPrefix(args[2], "--confirm=")
+		if e != nil || args[2] != "--check" && (token == "" || token == args[2]) {
+			fmt.Fprintln(errs, usage)
+			return 2
+		}
+		if args[2] == "--check" {
+			token = ""
+		}
+		plan, e := m.Prune(keep, token)
+		if e != nil {
+			return operationError(errs, e)
+		}
+		for _, r := range plan.Remove {
+			fmt.Fprintln(out, r.ID, r.Scope, r.Completed.Format(time.RFC3339))
+		}
+		if token == "" && plan.Confirmation != "" {
+			fmt.Fprintln(out, "Confirmation:", plan.Confirmation)
+		} else {
+			fmt.Fprintln(out, "Pruned:", len(plan.Remove))
+		}
+		return 0
+	}
 	if len(args) > 0 && args[0] == "restore" {
 		return restoreCommand(args[1:], in, out, errs, m)
 	}
@@ -95,6 +131,15 @@ func createBackup(domain, server, scope string, offsite bool, out, errs io.Write
 		r, err = m.Backup(ctx, domain, version)
 	}
 	if err != nil {
+		var partial *host.PartialBackup
+		if errors.As(err, &partial) {
+			for _, site := range partial.Saved {
+				fmt.Fprintln(out, "Fallback site backup:", site.ID, site.Scope, site.SHA256)
+				if offsite {
+					pushBackup(ctx, m, site.ID, out, errs)
+				}
+			}
+		}
 		return operationError(errs, err)
 	}
 	fmt.Fprintf(out, "Backup: %s\nScope: %s\nCompleted: %s\nBytes: %d\nSHA256: %s\n", r.ID, r.Scope, r.Completed.Format(time.RFC3339), r.Size, r.SHA256)

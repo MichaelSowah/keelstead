@@ -18,7 +18,7 @@ import (
 	"github.com/keelstead/keelstead/internal/host"
 )
 
-var version = "v0.2.0-dev"
+var version = "v0.2.1-dev"
 
 const usage = `Keelstead — single-server host management
 
@@ -32,6 +32,8 @@ const usage = `Keelstead — single-server host management
   keelstead recovery confirm --sha256 CHECKSUM
   keelstead doctor
   keelstead site backup DOMAIN [--offsite]
+  keelstead backup history
+  keelstead backup prune --keep=N (--check | --confirm=TOKEN)
   keelstead backup create [--offsite]
   keelstead backup restore ID --archive=/absolute/host.tar (--check | --confirm=TOKEN) < SOURCE_KEY
   keelstead backup push ID
@@ -251,7 +253,7 @@ func report(out io.Writer, checks []host.Check) int {
 	code := 0
 	for _, c := range checks {
 		switch {
-		case errors.Is(c.Err, host.ErrPending):
+		case errors.Is(c.Err, host.ErrPending), errors.Is(c.Err, host.ErrBackupWarning):
 			fmt.Fprintln(out, "WARN ", c.Err)
 			if code == 0 {
 				code = 3
