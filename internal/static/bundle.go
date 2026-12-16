@@ -63,8 +63,11 @@ func Directory(root, id, digest string) (string, error) {
 }
 
 func allowed(name string) bool {
+	if !utf8.ValidString(name) {
+		return false
+	}
 	name = strings.ToLower(name)
-	if !utf8.ValidString(name) || strings.HasPrefix(name, ".") || strings.ContainsAny(name, "\\\r\n\t") {
+	if strings.HasPrefix(name, ".") || strings.ContainsAny(name, "\\\r\n\t") {
 		return false
 	}
 	switch name {
@@ -160,7 +163,7 @@ func (m *Manifest) copyFile(f *os.File, name, dest string) error {
 		return err
 	}
 	if !info.Mode().IsRegular() || info.Sys().(*syscall.Stat_t).Nlink != 1 || info.Size() > maxBytes-m.Bytes {
-		return errors.New("expected regular unlinked files totaling at most 1 GiB")
+		return errors.New("expected regular files with a single link totaling at most 1 GiB")
 	}
 	hash := sha256.New()
 	var w io.Writer = hash
@@ -213,11 +216,24 @@ func ownedDir(path string) error {
 	return nil
 }
 
+func syncPath(path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return f.Sync()
+}
+
 func Verify(ctx context.Context, root, id, digest string) (Manifest, error) {
 	dir, err := Directory(root, id, digest)
 	if err != nil {
 		return Manifest{}, err
 	}
+	return verifyTree(ctx, dir, digest)
+}
+
+func verifyTree(ctx context.Context, dir, digest string) (Manifest, error) {
 	m, err := scan(ctx, filepath.Join(dir, "public"), "")
 	if err != nil {
 		return m, err
@@ -270,12 +286,26 @@ func Publish(ctx context.Context, root, id, src string, preview bool) (Manifest,
 		if e != nil || !entry.IsDir() {
 			return e
 		}
-		return os.Chmod(path, 0755)
+		if e = os.Chmod(path, 0755); e != nil {
+			return e
+		}
+		return syncPath(path)
 	}); err != nil {
+		return m, err
+	}
+	if err = syncPath(filepath.Join(tmp, "manifest.json")); err != nil {
+		return m, err
+	}
+	if _, err = verifyTree(ctx, tmp, m.Digest()); err != nil {
 		return m, err
 	}
 	if err = os.Rename(tmp, dir); err != nil {
 		return m, err
 	}
-	return Verify(ctx, root, id, m.Digest())
+	for _, path := range []string{parent, root, filepath.Dir(root)} {
+		if err = syncPath(path); err != nil {
+			return m, err
+		}
+	}
+	return m, nil
 }

@@ -47,11 +47,16 @@ func (m SiteManager) Prepare(ctx context.Context, domain, kind, input string, ex
 			return errors.New("active revision changed")
 		}
 		if kind == "static" {
-			manifest, e := static.Publish(ctx, m.host.publicRoot(), s.ID, input, dry)
+			manifest, e := static.Publish(ctx, m.host.publicRoot(), s.ID, input, dry || s.Candidate.Open())
 			if e != nil {
 				return e
 			}
 			c.Digest, c.IndexHash = manifest.Digest(), manifest.Index()
+			if !dry && s.Candidate.Open() && c.Digest == s.Candidate.Digest {
+				if err := m.checkArtifact(ctx, db, s, s.Candidate); err != nil {
+					return err
+				}
+			}
 		} else {
 			o, e := db.Approved(s, input)
 			if e != nil {

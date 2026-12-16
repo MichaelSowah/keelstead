@@ -29,41 +29,45 @@ func (m SiteManager) Status(domain string) (site.Site, error) {
 // Observe outside the inventory read. Docker outages must not hide release
 // information or turn a failed inspection into a reported stop.
 func (m SiteManager) observe(items []site.Site) {
-	var targets []*site.Site
+	var docker candidateEngine
+	var attempted bool
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, 8)
 	for i := range items {
 		s := &items[i]
 		if s.Direct() {
-			if s.Revision > 0 && !s.Stopped {
-				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-				s.Live.Health = "unhealthy"
-				if m.router.Verify(ctx, *s) == nil {
-					s.Live.Health = "healthy"
-				}
-				cancel()
+			if s.Revision == 0 || s.Stopped {
+				continue
 			}
-			continue
-		}
-		if s.Revision > 0 || s.Candidate.Step == "ready" {
+		} else {
+			if s.Revision == 0 && s.Candidate.Step != "ready" {
+				continue
+			}
 			s.Live.State = "unknown"
-			targets = append(targets, s)
+			if !attempted {
+				attempted = true
+				d, err := m.connect()
+				if err == nil {
+					docker = d
+					defer docker.Close()
+				}
+			}
+			if docker == nil {
+				continue
+			}
 		}
-	}
-	if len(targets) == 0 {
-		return
-	}
-	docker, err := m.connect()
-	if err != nil {
-		return
-	}
-	defer docker.Close()
-	var wg sync.WaitGroup
-	slots := make(chan struct{}, 8)
-	for _, s := range targets {
 		slots <- struct{}{}
 		wg.Go(func() {
 			defer func() { <-slots }()
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
+			if s.Direct() {
+				s.Live.Health = "unhealthy"
+				if m.router.Verify(ctx, *s) == nil {
+					s.Live.Health = "healthy"
+				}
+				return
+			}
 			target := *s
 			if target.Revision > 0 {
 				target.Candidate = target.Active
