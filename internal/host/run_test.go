@@ -32,6 +32,7 @@ func TestCommandJournal(t *testing.T) {
 		t.Fatal("incorrect exit or argument handling")
 	}
 	opts.Migration = true
+	opts.MigrationID = "test"
 	if _, err = m.Run(ctx, s.Domain, opts, &out); err == nil {
 		t.Fatal("missing backup confirmation")
 	}

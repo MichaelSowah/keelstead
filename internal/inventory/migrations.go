@@ -1,0 +1,114 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package inventory
+
+import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"regexp"
+
+	"github.com/google/uuid"
+	"github.com/keelstead/keelstead/internal/site"
+)
+
+var migrationName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$`)
+var ErrApplied = errors.New("migration already applied")
+
+func fingerprint(key []byte, args []string) []byte {
+	mac := hmac.New(sha256.New, key)
+	mac.Write([]byte("keelstead/migration/v1"))
+	for _, a := range args {
+		mac.Write(binary.BigEndian.AppendUint64(nil, uint64(len(a))))
+		mac.Write([]byte(a))
+	}
+	return mac.Sum(nil)
+}
+
+// Reserve the logical name and create its job atomically, before Docker runs.
+// A reused name can never launch another process, even after a lost exit.
+func (s *Store) BeginMigration(item site.Site, name, image string, config int64, key []byte, args []string, reviewed bool) (string, error) {
+	if !migrationName.MatchString(name) || len(key) == 0 || len(args) == 0 || item.Allows(image) != nil || item.Database.State != "complete" || config < item.Database.Config {
+		return "", errors.New("invalid migration identity or target")
+	}
+	if err := s.Upgrade(); err != nil {
+		return "", err
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
+	fp := fingerprint(key, args)
+	var digest, step, id string
+	var rev int64
+	var prev []byte
+	err = tx.QueryRow(`SELECT m.job_id,m.image,m.config,m.fingerprint,j.step FROM migrations m JOIN jobs j ON j.id=m.job_id
+ WHERE m.environment_id=? AND m.database_id=? AND m.name=?`, item.ID, item.Database.ID, name).Scan(&id, &digest, &rev, &prev, &step)
+	if err == nil {
+		if digest != image || rev != config || !hmac.Equal(fp, prev) {
+			return "", errors.New("migration ID already reserved with different inputs; review history")
+		}
+		if step == "exit-0" {
+			return id, ErrApplied
+		}
+		return "", fmt.Errorf("migration job %s has outcome %s; verify application state before a new attempt", id, step)
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return "", err
+	}
+	if !reviewed {
+		var unknown bool
+		err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM jobs j LEFT JOIN migrations m ON m.job_id=j.id WHERE j.target=? AND j.operation='site.migrate' AND (m.job_id IS NULL OR j.step!='exit-0'))`, item.ID).Scan(&unknown)
+		if err != nil {
+			return "", err
+		}
+		if unknown {
+			return "", errors.New("legacy or unsuccessful migration found; verify database history before using --history-reviewed")
+		}
+	}
+	id = uuid.NewString()
+	if _, err = tx.Exec("INSERT INTO jobs(id,operation,target,step) VALUES(?,'site.migrate',?,'running')", id, item.ID); err != nil {
+		return "", err
+	}
+	if err = change(tx, `INSERT INTO migrations(job_id,environment_id,database_id,name,image,config,fingerprint)
+ SELECT ?,site_id,id,?,?,?,? FROM databases WHERE site_id=? AND id=?`, id, name, image, config, fp, item.ID, item.Database.ID); err != nil {
+		return "", err
+	}
+	return id, tx.Commit()
+}
+
+type Migration struct {
+	Job, Name, Image, Database, Step, Started, Finished string
+	Config                                              int64
+}
+
+func (s *Store) Migrations(id string) ([]Migration, error) {
+	v, err := s.schemaVersion()
+	if err != nil {
+		return nil, err
+	}
+	query := `SELECT j.id,j.step,j.started_at,COALESCE(j.finished_at,''),'legacy','','',0 FROM jobs j`
+	if v >= 15 {
+		query = `SELECT j.id,j.step,j.started_at,COALESCE(j.finished_at,''),COALESCE(m.name,'legacy'),COALESCE(m.image,''),COALESCE(m.database_id,''),COALESCE(m.config,0)
+ FROM jobs j LEFT JOIN migrations m ON m.job_id=j.id`
+	}
+	rows, err := s.db.Query(query+" WHERE j.target=? AND j.operation='site.migrate' ORDER BY j.rowid DESC", id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var history []Migration
+	for rows.Next() {
+		var r Migration
+		if err := rows.Scan(&r.Job, &r.Step, &r.Started, &r.Finished, &r.Name, &r.Image, &r.Database, &r.Config); err != nil {
+			return nil, err
+		}
+		history = append(history, r)
+	}
+	return history, rows.Err()
+}

@@ -27,6 +27,8 @@ func runCommand(args []string, out, errs io.Writer, m host.SiteManager) int {
 	flags.SetOutput(io.Discard)
 	o := host.RunOptions{Args: args[sep+1:]}
 	flags.StringVar(&o.Image, "image", "", "approved digest")
+	flags.StringVar(&o.MigrationID, "migration-id", "", "stable migration identifier")
+	flags.BoolVar(&o.HistoryReviewed, "history-reviewed", false, "operator checked prior migration outcomes")
 	flags.BoolVar(&o.Migration, "migration", false, "migration role")
 	flags.BoolVar(&o.BackupConfirmed, "backup-confirmed", false, "operator verified a recoverable backup")
 	if err := flags.Parse(args[1:sep]); err != nil || flags.NArg() != 0 || (o.Image != "" && site.Image(o.Image) != nil) || o.Migration != o.BackupConfirmed {

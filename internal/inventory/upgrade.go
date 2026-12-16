@@ -35,10 +35,18 @@ const uploadSchema = `ALTER TABLE environments ADD COLUMN uploads INTEGER NOT NU
 PRAGMA user_version=13;`
 const memorySchema = `ALTER TABLE environments ADD COLUMN memory_mib INTEGER NOT NULL DEFAULT 256 CHECK(memory_mib BETWEEN 128 AND 65536);
 PRAGMA user_version=14;`
-const latest = 14
+const migrationSchema = `CREATE TABLE migrations(
+ job_id TEXT PRIMARY KEY REFERENCES jobs(id),
+ environment_id TEXT NOT NULL REFERENCES environments(id),
+ database_id TEXT NOT NULL REFERENCES databases(id),
+ name TEXT NOT NULL, image TEXT NOT NULL, config INTEGER NOT NULL, fingerprint BLOB NOT NULL,
+ UNIQUE(environment_id,database_id,name)
+) STRICT;
+PRAGMA user_version=15;`
+const latest = 15
 
 func upgrade(tx *sql.Tx, v int) error {
-	steps := [...]string{"", "", candidateSchema, routeSchema, powerSchema, presetSchema, settingsSchema, databaseSchema, archiveSchema, directSchema, ciSchema, environmentSchema, uploadSchema, memorySchema}
+	steps := [...]string{"", "", candidateSchema, routeSchema, powerSchema, presetSchema, settingsSchema, databaseSchema, archiveSchema, directSchema, ciSchema, environmentSchema, uploadSchema, memorySchema, migrationSchema}
 	for ; v < latest; v++ {
 		if _, err := tx.Exec(steps[v]); err != nil {
 			return err

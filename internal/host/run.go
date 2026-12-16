@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -17,6 +18,8 @@ import (
 )
 
 type RunOptions struct {
+	MigrationID                string
+	HistoryReviewed            bool
 	Image                      string
 	Migration, BackupConfirmed bool
 	Args                       []string
@@ -24,8 +27,8 @@ type RunOptions struct {
 
 func (m SiteManager) Run(ctx context.Context, domain string, o RunOptions, out io.Writer) (int, error) {
 	code := -1
-	if len(o.Args) == 0 || o.Args[0] == "" || o.Migration != o.BackupConfirmed {
-		return code, errors.New("supply a command and confirm a recoverable backup for migrations")
+	if len(o.Args) == 0 || o.Args[0] == "" || o.Migration != o.BackupConfirmed || o.Migration != (o.MigrationID != "") || o.HistoryReviewed && !o.Migration {
+		return code, errors.New("supply a command, --migration-id and confirmed backup for migrations")
 	}
 	err := m.writeSite(domain, func(db *inventory.Store, s site.Site) error {
 		if s.Direct() {
@@ -65,7 +68,21 @@ func (m SiteManager) Run(ctx context.Context, domain string, o RunOptions, out i
 		if err = ctx.Err(); err != nil {
 			return err
 		}
-		id, err := db.BeginCommand(s, o.Migration)
+		var id string
+		if o.Migration {
+			key, e := os.ReadFile(m.host.key())
+			if e != nil {
+				return e
+			}
+			id, err = db.BeginMigration(s, o.MigrationID, image, revision, key, o.Args, o.HistoryReviewed)
+			if errors.Is(err, inventory.ErrApplied) {
+				code = 0
+				fmt.Fprintln(out, "Migration already applied in job", id)
+				return nil
+			}
+		} else {
+			id, err = db.BeginCommand(s, false)
+		}
 		if err != nil {
 			return err
 		}
@@ -121,4 +138,17 @@ func resumeCommand(db *inventory.Store, d candidateEngine, s site.Site, p invent
 		return fmt.Errorf("job %s exited with status %d", p.ID, code)
 	}
 	return err
+}
+
+func (m SiteManager) Migrations(domain string) (history []inventory.Migration, err error) {
+	s, err := m.recorded(domain)
+	if err != nil {
+		return nil, err
+	}
+	err = m.withInventory(false, func(db *inventory.Store, _ inventory.Server) error {
+		var e error
+		history, e = db.Migrations(s.ID)
+		return e
+	})
+	return
 }

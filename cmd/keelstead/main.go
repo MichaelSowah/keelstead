@@ -46,7 +46,8 @@ const usage = `Keelstead — single-server host management
   keelstead site env import DOMAIN --stdin
   keelstead site memory DOMAIN MIB
   keelstead site uploads DOMAIN --enable
-  keelstead site run DOMAIN [--image=IMAGE] [--migration --backup-confirmed] -- COMMAND [ARG...]
+  keelstead site migrations DOMAIN
+  keelstead site run DOMAIN [--image=IMAGE] [--migration --migration-id=NAME --backup-confirmed [--history-reviewed]] -- COMMAND [ARG...]
   keelstead site delete DOMAIN [--confirm=TOKEN]
   keelstead site list
   keelstead site status DOMAIN
@@ -78,6 +79,20 @@ func run(args []string, out, errs io.Writer) int {
 	case "database":
 		return databaseCommand(args[1:], out, errs, host.Sites())
 	case "site":
+		if len(args) > 1 && args[1] == "migrations" {
+			if len(args) != 3 {
+				fmt.Fprintln(errs, usage)
+				return 2
+			}
+			items, err := host.Sites().Migrations(args[2])
+			if err != nil {
+				return operationError(errs, err)
+			}
+			for _, r := range items {
+				fmt.Fprintf(out, "%s %s %s db=%s config=%d image=%s started=%s finished=%s\n", r.Job, r.Name, r.Step, r.Database, r.Config, r.Image, r.Started, r.Finished)
+			}
+			return 0
+		}
 		if len(args) > 1 && args[1] == "memory" {
 			if len(args) != 4 {
 				fmt.Fprintln(errs, usage)
