@@ -6,7 +6,7 @@
 
 ## Prepare a staging copy
 
-**Development only, v0.2.0-dev.** Use a disposable host. The first successful preparation advances the whole inventory to schema 17. The first allocation writes schema 18. Promotion requires schema 19 and managed workers require schema 20. Preserve a [compatible recovery set](BACKUP-RECOVERY.md#choose-the-operation) first. The v0.1.6 CLI cannot open schemas 17–20.
+**Development only, v0.2.0-dev.** Use a disposable host. The first successful preparation advances the whole inventory to schema 17. The first allocation writes schema 18. Promotion requires schema 19, managed workers require schema 20 and application schedulers require schema 21. Preserve a [compatible recovery set](BACKUP-RECOVERY.md#choose-the-operation) first. The v0.1.6 CLI cannot open schemas 17–21.
 
 Start with an active production site and an unused `.test` target domain. Read the active revision with `site status`. This example assumes revision 3.
 
@@ -166,22 +166,34 @@ Keelstead verifies every argument array against the corresponding staged command
 
 For a **static site**, use the same check and confirmation commands without schema or command flags. Production receives an independent copy of the verified static bundle. For a **reverse proxy**, also supply `--upstream=URL` to both commands. Explicitly authorize the production URL first. The approval binds its pinned address. Staging keeps its dedicated test endpoint.
 
-A successful switch creates a new production revision. [Rollback](#routing-and-rollback) restores the preceding distinct release and keeps live rows, uploads and applied schema changes. Promotion transfers managed workers. Coordinate external writers and application schedulers separately. Read the [failure and recovery procedure](DEPLOYMENT.md#v02-promotion-workflow) before using it.
+A successful switch creates a new production revision. [Rollback](#routing-and-rollback) restores the preceding distinct release and keeps live rows, uploads and applied schema changes. Promotion transfers managed workers and scheduler ownership. Coordinate external writers separately. Read the [failure and recovery procedure](DEPLOYMENT.md#v02-promotion-workflow) before using it.
 
 ## Production processes
 
-On an active production PHP, Go or Docker site, enable one long-running queue worker. Use an executable present in every release you plan to deploy or roll back to. For example, on a Laravel site with the PHP CLI installed, run
+On an active production PHP, Go or Docker site, enable one long-running queue worker, one application scheduler or both. Use an executable present in every release you plan to deploy or roll back to. For example, on a Laravel site with the PHP CLI installed, run
 
 ```bash
 keelstead site worker orders.example.com --enable --drain-timeout=30 -- php artisan queue:work
 keelstead site worker orders.example.com --status
+keelstead site scheduler orders.example.com --enable -- php artisan schedule:work
+keelstead site scheduler orders.example.com --status
+keelstead site status orders.example.com
 ```
 
-The command after `--` replaces the image entrypoint and arguments. Keelstead stores the arguments in plaintext in SQLite and passes them directly to Docker. Put credentials in [secret settings](#environment-settings-and-secrets). The worker uses the committed image, active settings, runtime database access, uploads and deployment bridge. Budget another container at the configured memory limit. Staging, private candidates, static sites and reverse proxies never receive managed processes.
+The command after `--` replaces the image entrypoint and arguments. Keelstead stores the arguments in plaintext in SQLite and passes them directly to Docker. Put credentials in [secret settings](#environment-settings-and-secrets). Each process uses the committed image, active settings, runtime database access, uploads and deployment bridge. Budget one additional container at the configured memory limit for each enabled role. Staging, private candidates, static sites and reverse proxies never receive managed processes.
 
 Handle SIGTERM by refusing new jobs, completing or safely returning the current job and exiting. The timeout is in seconds, with a default of 30 and a range of 1–60. A timeout stops the switch. Keelstead leaves the job to finish. Inspect `--status` and run `keelstead site reconcile` after it exits. A process that ignores SIGTERM needs operator intervention. Docker restarts the running service after a crash. A running state confirms process liveness only. Monitor queue progress separately.
 
-To change the command or timeout, first run `keelstead site worker orders.example.com --disable`. Repeat the identical enable or disable command to retry it. Site stop drains the worker and retains the command for site start. Deletion drains it before retiring the site. Rollback reuses the current process command with the restored release. Disable any external copy of the same worker before enabling this one.
+Use a foreground scheduler that handles timing itself. Disable any external cron entry or in-app copy first. `Scheduler owner` identifies the production deployment eligible to schedule jobs. Compare it with `Active deployment` in `site status` and the running scheduler’s `deployment=` field. During a drain the old process can still be finishing while the owner reads `none`. If the owner exists but the process is missing, run `keelstead site reconcile`. Investigate conflicting Docker containers before attempting recovery. Keelstead refuses to take over an unverified process.
+
+Ownership covers one Keelstead host and one production site. A handoff can leave a brief gap. Keep scheduled jobs idempotent and decide how the application should handle missed ticks. The [backup timer](BACKUP-RECOVERY.md#scheduled-backups) runs independently.
+
+Repeat an identical enable or disable command to retry it. Site stop drains both roles and keeps their commands for site start. Deletion drains them before retiring the site. Rollback uses the current commands with the restored release. To replace the commands or change their timeouts, disable the relevant roles first.
+
+```bash
+keelstead site scheduler orders.example.com --disable
+keelstead site worker orders.example.com --disable
+```
 
 ## Host setup
 
@@ -225,7 +237,7 @@ keelstead site deploy hello.example.com --image="$HELLO_IMAGE" --dry-run
 |---|---|
 | `site create DOMAIN --type=TYPE --port=PORT --health=PATH [--database=postgresql]` | Save the site and creation job. Repeating the same request returns the original ID. Changing settings for a registered domain fails. Choose `docker`, `php` or `go`. For other types see [static and proxy candidates](#static-and-proxy-candidates). |
 | `site list` | Show domain, type, port, health path, revision, recorded state, observed container state and HTTP readiness. |
-| `site status DOMAIN` | Show the active deployment, image, backend, live state, uptime, readiness and latest candidate details or failure. |
+| `site status DOMAIN` | Show the active deployment ID, release ID, image, backend, live state, uptime, readiness and latest candidate details or failure. |
 | `site deploy DOMAIN --image=IMAGE --dry-run` | Check the reference syntax, host state and services. Print the target platform and planned loopback binding. No image pull, candidate, port reservation, route or deployment job is created. |
 
 For all site types, use an ASCII domain with at least two labels. Case and a final DNS dot are normalized. For a container site, supply an internal port from 1 through 65535 and an absolute HTTP path such as `/health`. Paths accept letters, digits, slashes, periods, underscores, hyphens and tildes. Queries, fragments, repeated slashes and dot segments are rejected.
@@ -418,4 +430,4 @@ Append `--offsite` to capture or schedule commands for [verified HTTPS transfer]
 
 ## Later commands
 
-The [v0.2 milestone](milestones/v0.2.md) still needs scheduler ownership and [fresh-host restore](BACKUP-RECOVERY.md#fresh-server-drill).
+The [v0.2 milestone](milestones/v0.2.md) still needs retained-key verification and [fresh-host restore](BACKUP-RECOVERY.md#fresh-server-drill).

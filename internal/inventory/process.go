@@ -11,6 +11,29 @@ import (
 	"github.com/keelstead/keelstead/internal/site"
 )
 
+// Derive the owner directly from the committed route. A cutover or stop
+// changes eligibility in the same transaction, with no second lease to
+// expire or renew. A draining process retains its physical slot until gone.
+const schedulerVersion = 21
+const schedulerSchema = `CREATE VIEW scheduler_owners AS
+ SELECT e.id AS environment_id,x.generation,r.candidate_id AS deployment_id
+ FROM environments e JOIN processes x ON x.environment_id=e.id
+ JOIN site_policies p ON p.site_id=e.id
+ JOIN route_changes r ON r.site_id=e.id AND r.revision=p.active_revision AND r.committed=1
+ WHERE e.name='production' AND e.retired=0 AND p.stopped=0
+ AND x.role='scheduler' AND x.enabled=1 AND x.draining=0;
+ PRAGMA user_version=21;`
+
+func (s *Store) SchedulerOwner(item site.Site, p site.Process) (string, error) {
+	var owner string
+	err := s.db.QueryRow(`SELECT COALESCE((SELECT deployment_id FROM scheduler_owners
+ WHERE environment_id=? AND generation=?),'')`, item.ID, p.Generation).Scan(&owner)
+	if err == nil && owner != "" && owner != item.Active.ID {
+		return "", errors.New("scheduler deployment changed")
+	}
+	return owner, err
+}
+
 const processVersion = 20
 const processSchema = `CREATE TABLE processes(
  environment_id TEXT NOT NULL REFERENCES environments(id),
@@ -41,7 +64,7 @@ func (s *Store) Processes(item site.Site) ([]site.Process, error) {
 		if err = rows.Scan(&p.Role, &p.Generation, &args, &p.GraceSeconds, &p.Enabled, &p.Draining); err != nil {
 			return nil, err
 		}
-		if !item.CanRunProcesses() || uuid.Validate(p.Generation) != nil || json.Unmarshal([]byte(args), &p.Args) != nil || p.Validate() != nil {
+		if p.Role == "scheduler" && v < schedulerVersion || !item.CanRunProcesses() || uuid.Validate(p.Generation) != nil || json.Unmarshal([]byte(args), &p.Args) != nil || p.Validate() != nil {
 			return nil, errors.New("invalid production process record")
 		}
 		list = append(list, p)
@@ -75,6 +98,11 @@ func (s *Store) EnableProcess(item site.Site, p site.Process) error {
 			if _, err = tx.Exec(step.schema); err != nil {
 				return err
 			}
+		}
+	}
+	if p.Role == "scheduler" && v < schedulerVersion {
+		if _, err = tx.Exec(schedulerSchema); err != nil {
+			return err
 		}
 	}
 	data, err := json.Marshal(p.Args)

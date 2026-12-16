@@ -21,15 +21,15 @@ type processEngine interface {
 }
 
 type ProcessStatus struct {
-	State, Deployment string
-	Enabled, Draining bool
-	GraceSeconds      int
+	State, Deployment, Owner string
+	Enabled, Draining        bool
+	GraceSeconds             int
 }
 
 // SetProcess persists the desired state before touching Docker. A repeat
 // with identical arguments repairs an interrupted enable or disable.
 func (m SiteManager) SetProcess(ctx context.Context, domain string, req site.Process) error {
-	if req.Role != "worker" || req.Enabled && req.Validate() != nil || !req.Enabled && len(req.Args) != 0 {
+	if !req.ValidRole() || req.Enabled && req.Validate() != nil || !req.Enabled && len(req.Args) != 0 {
 		return errors.New("invalid production process request")
 	}
 	return m.updateSite(ctx, domain, false, func(db *inventory.Store, s site.Site) error {
@@ -97,6 +97,12 @@ func (m SiteManager) ProcessStatus(ctx context.Context, domain, role string) (st
 				return errors.New("process control unavailable")
 			}
 			status.Enabled, status.Draining, status.GraceSeconds = p.Enabled, p.Draining, p.GraceSeconds
+			if role == "scheduler" {
+				status.Owner, e = db.SchedulerOwner(s, p)
+				if e != nil {
+					return e
+				}
+			}
 			probe, cancel := context.WithTimeout(ctx, 5*time.Second)
 			defer cancel()
 			status.State, e = ops.InspectProcess(probe, s, p)
@@ -129,16 +135,25 @@ func (m SiteManager) syncProcesses(ctx context.Context, db *inventory.Store, s s
 	if !ok {
 		return errors.New("process control unavailable")
 	}
-	var failures []error
+	// Stop the producer first. Resume consumers before scheduling new jobs.
+	if !drain && !s.Stopped {
+		// A pending scheduler disable must finish even if the worker cannot
+		// restart. The query returns scheduler before worker.
+		if ps[0].Role == "scheduler" && ps[0].Enabled {
+			slices.Reverse(ps)
+		}
+	}
 	for _, p := range ps {
 		if only != "" && p.Role != only {
 			continue
 		}
 		if err = m.syncProcess(ctx, db, d, ops, s, p, drain || s.Stopped); err != nil {
-			failures = append(failures, fmt.Errorf("%s %s incomplete, run site reconcile: %w", s.Domain, p.Role, err))
+			// If the producer cannot drain, leave its consumer available.
+			// If the consumer cannot start, do not resume scheduling yet.
+			return fmt.Errorf("%s %s incomplete, run site reconcile: %w", s.Domain, p.Role, err)
 		}
 	}
-	return errors.Join(failures...)
+	return nil
 }
 
 func (m SiteManager) syncProcess(ctx context.Context, db *inventory.Store, d candidateEngine, ops processEngine, s site.Site, p site.Process, drain bool) error {
@@ -173,6 +188,15 @@ func (m SiteManager) syncProcess(ctx context.Context, db *inventory.Store, d can
 		}
 		p.Draining = false
 		state = "missing"
+	}
+	if p.Role == "scheduler" {
+		owner, err := db.SchedulerOwner(s, p)
+		if err != nil {
+			return err
+		}
+		if owner == "" || owner != s.Active.ID {
+			return errors.New("no scheduler owner for active deployment")
+		}
 	}
 	if state == "running" {
 		return nil

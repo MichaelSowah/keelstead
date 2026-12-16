@@ -54,16 +54,45 @@ func processState(s site.Site, p site.Process, c container.InspectResponse) (str
 	}
 }
 
+// Docker serializes creates under the stable name. Check the role label
+// too, including stopped containers which could be restarted after a rename.
+func schedulerSlot(items []container.Summary, s site.Site, expected string) error {
+	found := false
+	for _, c := range items {
+		if c.Labels["dev.keelstead.site"] != s.ID || c.Labels["dev.keelstead.role"] != "scheduler" {
+			continue
+		}
+		if c.ID == "" || c.ID != expected || found {
+			return errors.New("conflicting scheduler container; inspect ownership before retrying")
+		}
+		found = true
+	}
+	if expected != "" && !found {
+		return errors.New("scheduler ownership changed during inspection")
+	}
+	return nil
+}
+
 func (d *Docker) process(ctx context.Context, s site.Site, p site.Process) (string, string, error) {
 	if !s.CanRunProcesses() || p.Validate() != nil || p.Generation == "" {
 		return "", "", errors.New("invalid production process")
 	}
 	r, err := d.api.ContainerInspect(ctx, processName(s, p), client.ContainerInspectOptions{})
-	if errdefs.IsNotFound(err) {
-		return "", "missing", nil
-	}
-	if err != nil {
+	missing := errdefs.IsNotFound(err)
+	if err != nil && !missing {
 		return "", "", errors.New("cannot inspect production process")
+	}
+	if p.Role == "scheduler" {
+		list, e := d.api.ContainerList(ctx, client.ContainerListOptions{All: true, Filters: make(client.Filters).Add("label", "dev.keelstead.role=scheduler")})
+		if e != nil {
+			return "", "", errors.New("cannot verify exclusive scheduler ownership")
+		}
+		if e = schedulerSlot(list.Items, s, r.Container.ID); e != nil {
+			return "", "", e
+		}
+	}
+	if missing {
+		return "", "missing", nil
 	}
 	state, err := processState(s, p, r.Container)
 	return r.Container.ID, state, err

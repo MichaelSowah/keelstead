@@ -57,5 +57,12 @@ func processCommand(role string, args []string, out, errs io.Writer, m host.Site
 		return operationError(errs, err)
 	}
 	fmt.Fprintf(out, "%s: %s enabled=%t draining=%t drain=%ds deployment=%s\n", role, r.State, r.Enabled, r.Draining, r.GraceSeconds, r.Deployment)
+	if role == "scheduler" {
+		owner := r.Owner
+		if owner == "" {
+			owner = "none"
+		}
+		fmt.Fprintln(out, "Scheduler owner:", owner)
+	}
 	return 0
 }

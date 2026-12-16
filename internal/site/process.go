@@ -19,9 +19,13 @@ type Process struct {
 	Enabled, Draining bool
 }
 
+func (p Process) ValidRole() bool {
+	return p.Role == "worker" || p.Role == "scheduler"
+}
+
 func (p Process) Validate() error {
-	if p.Role != "worker" || p.GraceSeconds < 1 || p.GraceSeconds > 60 || len(p.Args) == 0 || len(p.Args) > 128 || strings.TrimSpace(p.Args[0]) == "" {
-		return errors.New("expected a worker command and a drain timeout of 1 to 60 seconds")
+	if !p.ValidRole() || p.GraceSeconds < 1 || p.GraceSeconds > 60 || len(p.Args) == 0 || len(p.Args) > 128 || strings.TrimSpace(p.Args[0]) == "" {
+		return errors.New("expected a production process command and a drain timeout of 1 to 60 seconds")
 	}
 	size := 0
 	for _, a := range p.Args {

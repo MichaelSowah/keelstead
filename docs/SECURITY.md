@@ -44,6 +44,8 @@ The following keys must be absent or empty in staging. Matching is case insensit
 
 These checks cover known settings. They cannot identify arbitrary credentials or suppress arbitrary code inside an image. Keep the outbound block enabled and use test-only data and credentials. Wire custom schedulers and workers to the managed controls and verify that they skip execution. Build applications without precompiled live configuration.
 
+[Production process commands](CLI.md#production-processes) run with the application identity, network policy, uploads and runtime credentials. Command arguments are visible in the inventory and Docker metadata. Pass secrets through managed settings. Keep scheduling out of the web entrypoint and disable external copies. Keelstead can enforce ownership only for scheduler containers it manages on this host.
+
 For all five preview types Caddy appends a Content Security Policy to existing policies. Browser connections, scripts, frames and form submissions are restricted to the preview origin. The policy permits inline scripts and styles, plus data and blob images. External assets may need local substitutes. Caddy sets `Cache-Control: no-store` and `Referrer-Policy: no-referrer`. Top-level navigation and clients that ignore browser policies remain outside these restrictions.
 
 Staging probes and proxied requests include `X-Keelstead-Environment: staging` and `X-Keelstead-Integrations: disabled`. These are advisory hints. Never authorize access based on them. Configure a separate test service for proxies. Keelstead cannot change another server’s credentials, network or scheduler.

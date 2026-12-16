@@ -55,6 +55,7 @@ const usage = `Keelstead — single-server host management
   keelstead site uploads DOMAIN --enable
   keelstead site clone SOURCE TARGET (--prepare --expected-revision=N | --check=BASELINE_ID | --allocate=BASELINE_ID | --launch=BASELINE_ID)
   keelstead site promote STAGE PRODUCTION --baseline=ID --stage-revision=N [--upstream=URL] (--check | --confirm=TOKEN [--schema=unchanged|expand] [--commands-stdin])
+  keelstead site scheduler DOMAIN (--status | --enable [--drain-timeout=30] -- COMMAND [ARG...] | --disable)
   keelstead site worker DOMAIN (--status | --enable [--drain-timeout=30] -- COMMAND [ARG...] | --disable)
   keelstead site migrations DOMAIN
   keelstead site migrations STAGE --compare=PRODUCTION
@@ -102,7 +103,7 @@ func run(args []string, out, errs io.Writer) int {
 	case "backup":
 		return backupCommand(args[1:], os.Stdin, out, errs, host.Sites())
 	case "site":
-		if len(args) > 1 && args[1] == "worker" {
+		if len(args) > 1 && (args[1] == "worker" || args[1] == "scheduler") {
 			return processCommand(args[1], args[2:], out, errs, host.Sites())
 		}
 		if len(args) > 1 && args[1] == "promote" {
