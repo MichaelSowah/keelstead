@@ -81,7 +81,11 @@ func verifyImage(image string, result client.ImageInspectResult) error {
 }
 
 func labels(s site.Site) map[string]string {
-	return map[string]string{"dev.keelstead.server": s.ServerID, "dev.keelstead.site": s.ID, "dev.keelstead.candidate": s.Candidate.ID}
+	l := map[string]string{"dev.keelstead.server": s.ServerID, "dev.keelstead.site": s.ID, "dev.keelstead.candidate": s.Candidate.ID}
+	if s.EnvironmentName == "staging" {
+		l["dev.keelstead.environment"] = "staging"
+	}
+	return l
 }
 
 func owned(s site.Site, actual map[string]string) bool {
@@ -99,7 +103,7 @@ func backend(s site.Site) network.Port { return network.MustParsePort(fmt.Sprint
 func createOptions(s site.Site, networkID, hostPort string) client.ContainerCreateOptions {
 	port := backend(s)
 	limit := int64(128)
-	return client.ContainerCreateOptions{
+	opts := client.ContainerCreateOptions{
 		Name: name(s), Platform: &target,
 		Config: &container.Config{
 			Image: s.Candidate.Image, User: "65532:65532", Labels: labels(s),
@@ -116,6 +120,11 @@ func createOptions(s site.Site, networkID, hostPort string) client.ContainerCrea
 			RestartPolicy: container.RestartPolicy{Name: container.RestartPolicyUnlessStopped},
 		},
 	}
+	// Never let Docker forward a stage lookup to the host resolver.
+	if s.EnvironmentName == "staging" && networkID != "none" {
+		opts.HostConfig.DNS = []netip.Addr{loopback}
+	}
+	return opts
 }
 
 func (d *Docker) Create(ctx context.Context, s site.Site, env site.Environment) (string, error) {
@@ -128,7 +137,7 @@ func (d *Docker) Create(ctx context.Context, s site.Site, env site.Environment) 
 	if err := d.checkMemory(ctx, s); err != nil {
 		return "", err
 	}
-	options, err := d.bridgeOptions(ctx, labels(s))
+	options, err := d.bridgeOptions(ctx, s)
 	if err != nil {
 		return "", err
 	}
@@ -171,6 +180,22 @@ func (d *Docker) Binding(ctx context.Context, s site.Site) (uint16, error) {
 	res, err := d.api.ContainerInspect(ctx, s.Candidate.ContainerID, client.ContainerInspectOptions{})
 	if err != nil {
 		return 0, errors.New("cannot inspect candidate")
+	}
+	if s.EnvironmentName == "staging" {
+		c := res.Container
+		if c.NetworkSettings == nil || len(c.NetworkSettings.Networks) != 1 || c.HostConfig == nil || len(c.HostConfig.DNS) != 1 || c.HostConfig.DNS[0] != loopback {
+			return 0, errors.New("unexpected staging network or resolver")
+		}
+		for _, ep := range c.NetworkSettings.Networks {
+			if ep == nil || ep.NetworkID == "" {
+				return 0, errors.New("missing staging bridge")
+			}
+			n, err := d.api.NetworkInspect(ctx, ep.NetworkID, client.NetworkInspectOptions{})
+			want, nameErr := bridgeName(s)
+			if err != nil || nameErr != nil || n.Network.Driver != "bridge" || !owned(s, n.Network.Labels) || n.Network.Options["com.docker.network.bridge.name"] != want {
+				return 0, errors.New("unexpected staging bridge")
+			}
+		}
 	}
 	return binding(s, res.Container)
 }

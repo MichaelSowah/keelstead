@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strings"
 	"time"
 )
 
@@ -20,6 +21,8 @@ const unitPath = "/etc/systemd/system/keelstead-network.service"
 
 // Only Keelstead's dedicated bridge interfaces match. Replies to inbound
 // proxied requests traverse INPUT as established connections.
+const stageRule = `  iifname "ks-app-s*" drop
+`
 const bridgeRules = `destroy table inet keelstead_apps
 table inet keelstead_apps {
  chain protect_host {
@@ -29,7 +32,7 @@ table inet keelstead_apps {
  }
  chain protect_metadata {
   type filter hook forward priority -10; policy accept;
-  iifname "ks-app-*" ip daddr 169.254.0.0/16 drop
+` + stageRule + `  iifname "ks-app-*" ip daddr 169.254.0.0/16 drop
   iifname "ks-app-*" ip6 daddr fd00:ec2::254 drop
  }
 }
@@ -51,7 +54,7 @@ RequiredBy=docker.service
 func networkReady() error {
 	for path, data := range map[string]string{policyPath: bridgeRules, unitPath: bridgeUnit} {
 		if err := verifyManaged(path, fmt.Sprintf("%x", sha256.Sum256([]byte(data)))); err != nil {
-			return fmt.Errorf("verify %s or run keelstead network protect: %w", path, err)
+			return fmt.Errorf("verify %s or review keelstead network protect --apply: %w", path, err)
 		}
 	}
 	if err := probe("/usr/bin/systemctl", "is-enabled", "--quiet", "keelstead-network.service"); err != nil {
@@ -59,17 +62,36 @@ func networkReady() error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "/usr/sbin/nft", "list", "table", "inet", "keelstead_apps")
+	cmd := exec.CommandContext(ctx, "/usr/sbin/nft", "-y", "list", "table", "inet", "keelstead_apps")
 	out, err := cmd.Output()
 	if err != nil {
 		return errors.New("application bridge rules unavailable")
 	}
-	for _, rule := range []string{`iifname "ks-app-*" drop`, `iifname "ks-app-*" ip daddr 169.254.0.0/16 drop`, `iifname "ks-app-*" ip6 daddr fd00:ec2::254 drop`} {
-		if !bytes.Contains(out, []byte(rule)) {
-			return errors.New("application bridge rules changed")
-		}
+	return verifyBridgeRules(string(out))
+}
+
+func verifyBridgeRules(out string) error {
+	_, live, _ := strings.Cut(bridgeRules, "\n")
+	normalize := func(s string) string { return strings.Join(strings.Fields(s), " ") }
+	if normalize(out) != normalize(live) {
+		return errors.New("application bridge rules changed; review keelstead network protect --apply")
 	}
 	return nil
+}
+
+// Upgrade only the exact policy installed by v0.1.6. A customized rules
+// file requires operator review just like any other managed install file.
+func installBridgeRules(path string) error {
+	const priorSHA256 = "251e3829250289f9891cf0a00a6f8fa7fc5b9f3c44a863d3d7f1e50160fc9ee7"
+	if verifyManaged(path, priorSHA256) != nil {
+		return managedFile(path, []byte(bridgeRules))
+	}
+	return publishWith(path, func(tmp string) error {
+		if err := os.WriteFile(tmp, []byte(bridgeRules), 0600); err != nil {
+			return err
+		}
+		return os.Chmod(tmp, 0644)
+	}, os.Rename)
 }
 
 // NetworkProtection supports existing installations without restarting Docker.
@@ -90,7 +112,7 @@ func NetworkProtection(out io.Writer, apply bool) error {
 			return errors.New("application policy table already exists without a managed rules file")
 		}
 	}
-	if err := managedFile(policyPath, []byte(bridgeRules)); err != nil {
+	if err := installBridgeRules(policyPath); err != nil {
 		return err
 	}
 	if err := managedFile(unitPath, []byte(bridgeUnit)); err != nil {

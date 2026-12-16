@@ -118,3 +118,26 @@ func TestBridgePool(t *testing.T) {
 		t.Fatal("ignored exhaustion")
 	}
 }
+
+func TestStageBridge(t *testing.T) {
+	s := site.Site{Spec: site.Spec{Port: 8080}, Candidate: site.Candidate{ID: "01234567-abcd-4000-8000-123456789012"}}
+	for _, environment := range []string{"production", "staging"} {
+		s.EnvironmentName = environment
+		name, err := bridgeName(s)
+		h := createOptions(s, "net", "31000").HostConfig
+		if err != nil || len(name) != 15 || !strings.HasPrefix(name, "ks-app-") {
+			t.Fatal(name, err)
+		}
+		if environment == "staging" {
+			if name != "ks-app-s0123456" || len(h.DNS) != 1 || h.DNS[0] != loopback || labels(s)["dev.keelstead.environment"] != "staging" {
+				t.Fatal(name, h.DNS)
+			}
+			run := commandOptions(s, site.Environment{}, []string{"test"}).HostConfig
+			if run.NetworkMode != "none" || len(run.DNS) != 0 {
+				t.Fatal("one-off networking")
+			}
+		} else if name != "ks-app-01234567" || len(h.DNS) != 0 {
+			t.Fatal("changed production networking")
+		}
+	}
+}

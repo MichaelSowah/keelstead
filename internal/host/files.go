@@ -103,6 +103,10 @@ func checkDestination(dir string) error {
 
 // Publish a fully synced private file without replacing an existing name.
 func publish(path string, write func(string) error) error {
+	return publishWith(path, write, renameNew)
+}
+
+func publishWith(path string, write func(string) error, rename func(string, string) error) error {
 	dir, err := os.Open(filepath.Dir(path))
 	if err != nil {
 		return err
@@ -123,7 +127,7 @@ func publish(path string, write func(string) error) error {
 	if err = tmp.Close(); err != nil {
 		return err
 	}
-	if err = renameNew(tmp.Name(), path); err != nil {
+	if err = rename(tmp.Name(), path); err != nil {
 		return fmt.Errorf("publish %s without replacement: %w", path, err)
 	}
 	return dir.Sync()

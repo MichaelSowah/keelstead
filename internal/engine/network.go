@@ -7,11 +7,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/google/uuid"
 	"net/netip"
 	"os/exec"
 	"strings"
 
+	"github.com/google/uuid"
+	"github.com/keelstead/keelstead/internal/site"
 	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/client"
 )
@@ -39,13 +40,26 @@ func chooseSubnet(used []netip.Prefix) (netip.Prefix, error) {
 	return netip.Prefix{}, errors.New("no free /29 in application network pool 10.246.0.0/16")
 }
 
-func (d *Docker) bridgeOptions(ctx context.Context, labels map[string]string) (client.NetworkCreateOptions, error) {
-	opts := client.NetworkCreateOptions{Driver: "bridge", Labels: labels}
-	id, err := uuid.Parse(labels["dev.keelstead.candidate"])
+// Linux interface names are limited to 15 bytes. The non-hex 's' marks
+// staging without falling outside the existing ks-app-* host filter.
+func bridgeName(s site.Site) (string, error) {
+	id, err := uuid.Parse(s.Candidate.ID)
+	if err != nil {
+		return "", err
+	}
+	if s.EnvironmentName == "staging" {
+		return "ks-app-s" + id.String()[:7], nil
+	}
+	return "ks-app-" + id.String()[:8], nil
+}
+
+func (d *Docker) bridgeOptions(ctx context.Context, s site.Site) (client.NetworkCreateOptions, error) {
+	opts := client.NetworkCreateOptions{Driver: "bridge", Labels: labels(s)}
+	bridge, err := bridgeName(s)
 	if err != nil {
 		return opts, err
 	}
-	opts.Options = map[string]string{"com.docker.network.bridge.name": "ks-app-" + id.String()[:8]}
+	opts.Options = map[string]string{"com.docker.network.bridge.name": bridge}
 	nets, err := d.api.NetworkList(ctx, client.NetworkListOptions{})
 	if err != nil {
 		return opts, err

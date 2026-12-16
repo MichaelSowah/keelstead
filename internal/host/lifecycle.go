@@ -203,6 +203,13 @@ func (m SiteManager) applyPower(ctx context.Context, db *inventory.Store, s site
 		return err
 	}
 	stop := p.Operation == "site.stop"
+	if !stop && s.EnvironmentName == "staging" {
+		for _, check := range m.services() {
+			if check.Err != nil {
+				return fmt.Errorf("%s: %w", check.Name, check.Err)
+			}
+		}
+	}
 	if live.State != "running" && live.State != "stopped" && !(stop && live.State == "restarting") {
 		return fmt.Errorf("cannot change container state %s", live.State)
 	}
