@@ -91,3 +91,25 @@ The server accepts only `status` and `deploy REVISION IMAGE`. It never evaluates
 | A healthy deployment needs reversing | Use the operator's [rollback command](CLI.md#routing-and-rollback) with a reviewed revision. |
 
 Static output and reverse proxies use the [operator-controlled paths](CLI.md#static-and-proxy-candidates). The deployment-only key covers PHP, Go and generic image sites.
+
+## PHP source hotfix rehearsal
+
+Run this only in a disposable lab. The [local CI driver](../scripts/acceptance/hotfix-ci.sh) pushes the example app to a new local Git repository. Each push runs the checked-in build and publish scripts from a clean clone. The second commit changes the PHP response and its test. The two source revisions each produce an 8.4 and an 8.5 image. This exercises the CI scripts and the server's restricted SSH protocol. Hosted GitHub Actions permissions and approvals require a separate check.
+
+Use Bash, Git, jq, Podman with Linux AMD64 support and a disposable registry listening on the operator's loopback port 5015. Set `LAB_HOST` to a clean, initialized Ubuntu root SSH target. Keep the repository and output path unique. The registry must remain available during recovery.
+
+```bash
+set -euo pipefail
+work=$(mktemp -d)
+bash scripts/acceptance/hotfix-ci.sh "127.0.0.1:5015/rehearsal-$$/php" "$work/build"
+scp "$work/build/images" scripts/acceptance/promotion.sh "$LAB_HOST:/root/"
+ssh -o ExitOnForwardFailure=yes -R 127.0.0.1:5015:127.0.0.1:5015 "$LAB_HOST" \
+    'bash -se' <<'GUEST'
+mapfile -t pins </root/images
+bash /root/promotion.sh "${pins[@]}"
+GUEST
+```
+
+The [rehearsal](../scripts/acceptance/promotion.sh) uses the four references in file order. It activates the original pair, deploys the 8.4 hotfix through a site-scoped grant, rejects the stale preview and refreshes staging. A separate grant deploys the 8.5 build of the hotfixed source. A temporary SSH daemon on guest loopback port 22252 accepts only the generated grant. The normal SSH service and operator keys stay unchanged.
+
+The four-image run deliberately interrupts the CLI during clone allocation, staging migration and production route change. It requires the new response on both sides of promotion and after rollback, the exact active image, one completed expansion, one scheduler owner and separate database and upload values. The shorter two-image mode exercises a configuration change only.
