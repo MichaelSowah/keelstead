@@ -24,6 +24,12 @@ Each candidate uses a dedicated bridge and one [loopback-only port mapping](http
 
 Keep `/etc/caddy/keelstead/` and its site directories root-owned. They select the live backend. The CLI checks the recorded image, ownership labels and port mapping before lifecycle operations. Log filtering is best effort. Prevent applications from writing credentials to stdout or stderr.
 
+### Calls to sites on the same server
+
+When a hostname resolves directly to this host, a managed application container cannot open an HTTPS connection to it. This includes callbacks to its own public URL and requests to a neighboring API on the same VPS. A browser reaching the site successfully does not prove the application can make the same request. One-off commands also lack network access.
+
+Keep the host restriction for v0.2 staging. Use isolated test services for callbacks and API dependencies. A blanket exception for port 443 would let staging call production services on this host. Treat any future exceptions as an explicit per-environment design decision.
+
 ## Access and isolation
 
 - Keep the browser API unprivileged. Standard [Docker daemon access grants root-level control](https://docs.docker.com/engine/install/linux-postinstall/). Restrict it to the host component and trusted administrators. Never mount the Docker socket into application containers.
