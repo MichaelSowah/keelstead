@@ -6,6 +6,7 @@ package engine
 import (
 	"bytes"
 	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/network"
 	"slices"
 	"testing"
 
@@ -65,5 +66,28 @@ func TestUploadsWithDatabase(t *testing.T) {
 	m := opts.HostConfig.Mounts
 	if len(m) != 2 || !m[0].ReadOnly || m[1].ReadOnly || m[1].Target != "/uploads" || m[1].Source != "/fixture" {
 		t.Fatal(m)
+	}
+}
+
+func TestVerifyStageCommand(t *testing.T) {
+	s := site.Site{EnvironmentName: "staging", ID: "environment", ServerID: "host", Spec: site.Spec{Port: 8080}, Candidate: site.Candidate{ID: "job", ContainerID: "container", ImageID: "image"}}
+	opts := commandOptions(s, site.Environment{Postgres: true}, []string{"migrate"})
+	c := container.InspectResponse{ID: "container", Image: "image", Config: opts.Config, HostConfig: opts.HostConfig, NetworkSettings: &container.NetworkSettings{Networks: map[string]*network.EndpointSettings{"none": {}}}}
+	if err := verifyCommand(s, c); err != nil {
+		t.Fatal(err)
+	}
+	c.HostConfig.NetworkMode = "bridge"
+	if verifyCommand(s, c) == nil {
+		t.Fatal("networked staging command")
+	}
+	c.HostConfig.NetworkMode = "none"
+	c.NetworkSettings.Networks["other"] = &network.EndpointSettings{}
+	if verifyCommand(s, c) == nil {
+		t.Fatal("additional attachment")
+	}
+	delete(c.NetworkSettings.Networks, "other")
+	delete(c.Config.Labels, "dev.keelstead.environment")
+	if verifyCommand(s, c) == nil {
+		t.Fatal("missing staging label")
 	}
 }

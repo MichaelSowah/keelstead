@@ -29,6 +29,23 @@ func commandOptions(s site.Site, env site.Environment, args []string) client.Con
 	return opts
 }
 
+// Commands have no application bridge. Verify their stricter network
+// configuration instead of applying the web container's bridge check.
+func verifyCommand(s site.Site, c container.InspectResponse) error {
+	if c.Config == nil || !owned(s, c.Config.Labels) || c.Image != s.Candidate.ImageID || c.ID == "" || c.ID != s.Candidate.ContainerID ||
+		c.HostConfig == nil || c.HostConfig.NetworkMode != "none" || c.HostConfig.PublishAllPorts || len(c.HostConfig.PortBindings) != 0 || len(c.HostConfig.DNS) != 0 {
+		return errors.New("unexpected one-off identity or network")
+	}
+	if c.NetworkSettings != nil {
+		for name := range c.NetworkSettings.Networks {
+			if name != "none" {
+				return errors.New("unexpected one-off network attachment")
+			}
+		}
+	}
+	return nil
+}
+
 func (d *Docker) Command(ctx context.Context, s site.Site, env site.Environment, args []string, out io.Writer) (int, error) {
 	if len(args) == 0 || args[0] == "" || s.Allows(s.Candidate.Image) != nil {
 		return -1, errors.New("invalid application command")
@@ -43,10 +60,13 @@ func (d *Docker) Command(ctx context.Context, s site.Site, env site.Environment,
 	s.Candidate.ContainerID = result.ID
 	inspected, err := d.api.ContainerInspect(ctx, result.ID, client.ContainerInspectOptions{})
 	c := inspected.Container
-	if err != nil || c.Config == nil || !owned(s, c.Config.Labels) || c.Image != s.Candidate.ImageID || c.ID != result.ID {
-		return -1, errors.New("unexpected one-off identity")
+	if err != nil {
+		return -1, errors.New("cannot inspect one-off container")
 	}
-	if err = d.Start(ctx, s); err != nil {
+	if err = verifyCommand(s, c); err != nil {
+		return -1, err
+	}
+	if _, err = d.api.ContainerStart(ctx, result.ID, client.ContainerStartOptions{}); err != nil {
 		return -1, errors.New("cannot start one-off command")
 	}
 	wait := d.api.ContainerWait(ctx, result.ID, client.ContainerWaitOptions{})
