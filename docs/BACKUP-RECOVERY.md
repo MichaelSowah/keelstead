@@ -2,17 +2,44 @@
 
 [Roadmap](ROADMAP.md) · [Security](SECURITY.md) · [Deployment](DEPLOYMENT.md)
 
+## Encrypted backups
+
+On a development host with [confirmed recovery](INSTALLATION.md#4-download-and-confirm-recovery), choose a single active environment by domain or the whole host. Resolve interrupted operations, finish provisioning and activate or discard outstanding candidates first. Pause application and external writers for a consistent database and uploads recovery point. No command here stops traffic.
+
+```bash
+keelstead site backup orders.example.com
+keelstead backup create
+keelstead backup verify "$ID"
+```
+
+Use the UUID printed as `Backup` for `ID`. Each capture writes `archive.tar.age` and `receipt.json` under `/var/lib/keelstead/backups/ID/`. The private receipt records IDs, completion time, size and the ciphertext SHA-256. Save it independently to detect replacement. The server verifies encrypted bytes before publishing the directory. An interrupted capture may leave a private `.capture-*` directory containing scratch data. Treat it as incomplete and sensitive. Budget space for the full archive, a SQLite snapshot and the largest database dump. There is no automatic pruning.
+
+The encrypted tar ends in `manifest.json` format 1. It records timing, CLI, platform, schema and key versions, environment identities, committed revisions, image references, runtime metadata, static digests, proxy pins, database roles and member hashes, numeric ownership and permissions. The capture includes scoped settings and encrypted records, migration history, approved origins, deployed static bundles, enabled uploads and assigned PostgreSQL 16 custom dumps. Keelstead reads the dumps back through `pg_restore` without executing SQL. It compares uploads before and after the dump, rejecting detected changes, links and special files. That comparison cannot enforce an application transaction across files and PostgreSQL. The inventory writer lock covers local capture. Schedule large jobs away from deployments.
+
+A host set also includes retired environments, a checked SQLite snapshot, Keelstead YAML, rendered Caddy configuration and targets, and the host PostgreSQL access file. A site set excludes sibling environments and shared host files. Keep the matching key export separately. Preserve registry images, external upstream data, operator-managed configuration and any custom cluster roles separately. Each database has its own snapshot time. This is not continuous point-in-time recovery.
+
+### Check a downloaded archive
+
+On the operator computer compare the downloaded ciphertext SHA-256 against the independently saved receipt. Use the same off-host age identity as for recovery. Run the development CLI locally with the expected backup UUID.
+
+```bash
+set -o pipefail
+age -d -i recovery.identity archive.tar.age | keelstead backup verify "$ID" --stdin
+```
+
+This reads the complete decrypted stream without extraction and checks the ID, format, ordered members, hashes and required payloads. A passing check does not prove that the application will restore. Only the fresh-server drill establishes that.
+
 ## Persistent uploads
 
 For each enabled environment, `site status` lists the application and environment IDs as `Application` and `ID`. Back up `/srv/keelstead/sites/APPLICATION_ID/ID/uploads/` separately from image layers. Production uses its original UUID in both positions. Include retired directories where retention requires them.
 
-Pause all writers, including one-offs, and capture uploads with a consistent database and inventory recovery point. Preserve numeric ownership, modes and file hashes in protected off-host storage. Test restoration on a separate machine. Restore the same IDs and directory hierarchy before launching the application. Parent directories are root-owned with mode `0700`. The uploads directory uses UID 65532 and mode `0700`. Verify hashes, a read and a new write. An enabled directory that goes missing causes launch to fail. Automated backup remains planned for v0.2.
+Pause all writers, including one-offs, and capture uploads with a consistent database and inventory recovery point. Preserve numeric ownership, modes and file hashes in protected off-host storage. Test restoration on a separate machine. Restore the same IDs and directory hierarchy before launching the application. Parent directories are root-owned with mode `0700`. The uploads directory uses UID 65532 and mode `0700`. Verify hashes, a read and a new write. An enabled directory that goes missing causes launch to fail. The development CLI captures enabled uploads with their environment.
 
 ## Choose the operation
 
 **Inventory compatibility.** v0.2.0-dev reads schemas 1–18. The first successful `site clone --prepare` writes schema 17 and `--allocate` writes schema 18. Include both the production and staging IDs, baseline history and separate static snapshots in a host recovery set. To go back to v0.1.6, recover a compatible inventory and matching host state. Replacing the binary alone leaves the older CLI unable to read the database. v0.1.6 reads versions 1–16 and can advance the inventory to 16. v0.1.5 can advance the inventory to schema 11. v0.1.4 supports up to schema 10. Review restricted deployment grants separately after a restore, including the target site IDs and pinned host key. v0.1.3 supports up to schema 9. Preserve `/srv/keelstead-public/` including manifests and prior release directories. Verify pinned proxy destinations on a replacement server. v0.1.2 supports up to schema 5. Preserve PostgreSQL data, roles, privileges and `/etc/postgresql/16/main/pg_hba.conf` alongside the encrypted database settings. Keep a consistent inventory with matching CLI, Caddy startup file, `/etc/caddy/keelstead/` target directories and host configuration plus an independently recoverable key. A pre-activation inventory cannot describe later routes or resource ownership. Before any downgrade, account for the active containers and routing changes. Do not restore a stale Caddyfile without checking that the expected backend still owns each port.
 
-**Current limits.** The recovery export protects the host key. Back up application databases separately and check that the backup can be restored before a migration. Automatic site backup and restore are planned for v0.2. Retiring a site retains its database and disables both login roles.
+**Current limits.** The recovery export protects the host key. Back up application databases separately and check that the backup can be restored before a migration. The development CLI creates backups. Automated restore and retained-key recovery tests are still pending. Retiring a site retains its database and disables both login roles.
 
 | Situation | Action | Data effect |
 |---|---|---|

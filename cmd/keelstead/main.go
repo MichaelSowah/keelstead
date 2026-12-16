@@ -30,6 +30,9 @@ const usage = `Keelstead — single-server host management
   keelstead recovery export > recovery.age
   keelstead recovery confirm --sha256 CHECKSUM
   keelstead doctor
+  keelstead site backup DOMAIN
+  keelstead backup create
+  keelstead backup verify ID [--stdin]
   keelstead ci history DOMAIN
   keelstead ci key DOMAIN (--local | --public) < deploy.pub
   keelstead database create DOMAIN NAME
@@ -89,7 +92,16 @@ func run(args []string, out, errs io.Writer) int {
 		return ciCommand(args[1:], os.Stdin, out, errs, host.Sites())
 	case "database":
 		return databaseCommand(args[1:], out, errs, host.Sites())
+	case "backup":
+		return backupCommand(args[1:], os.Stdin, out, errs, host.Sites())
 	case "site":
+		if len(args) > 1 && args[1] == "backup" {
+			if len(args) != 3 || args[2] == "" {
+				fmt.Fprintln(errs, usage)
+				return 2
+			}
+			return createBackup(args[2], out, errs, host.Sites())
+		}
 		if len(args) > 1 && args[1] == "migrations" {
 			if len(args) != 3 {
 				fmt.Fprintln(errs, usage)

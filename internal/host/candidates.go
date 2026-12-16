@@ -30,6 +30,25 @@ type candidateEngine interface {
 	Close() error
 }
 
+func requireSettled(db *inventory.Store) error {
+	if p, err := db.PendingCommand(); err != nil {
+		return err
+	} else if p.ID != "" {
+		return errors.New("one-off command interrupted; run site reconcile before continuing")
+	}
+	if p, err := db.PendingPower(); err != nil {
+		return err
+	} else if p.ID != "" {
+		return errors.New("unfinished start or stop; run keelstead site reconcile")
+	}
+	if p, err := db.PendingRoute(); err != nil {
+		return err
+	} else if p.ID != "" {
+		return errors.New("unfinished route change; run keelstead site reconcile")
+	}
+	return nil
+}
+
 func (m SiteManager) writeSite(domain string, fn func(*inventory.Store, site.Site) error) error {
 	return m.updateSite(context.Background(), domain, false, fn)
 }
@@ -39,20 +58,8 @@ func (m SiteManager) updateSite(ctx context.Context, domain string, retiring boo
 		return err
 	}
 	return m.inventoryContext(ctx, true, func(db *inventory.Store, h inventory.Server) error {
-		if p, err := db.PendingCommand(); err != nil {
+		if err := requireSettled(db); err != nil {
 			return err
-		} else if p.ID != "" {
-			return errors.New("one-off command interrupted; run site reconcile before continuing")
-		}
-		if p, err := db.PendingPower(); err != nil {
-			return err
-		} else if p.ID != "" {
-			return errors.New("unfinished start or stop; run keelstead site reconcile")
-		}
-		if p, err := db.PendingRoute(); err != nil {
-			return err
-		} else if p.ID != "" {
-			return errors.New("unfinished route change; run keelstead site reconcile")
 		}
 		item, err := db.Site(domain)
 		if err != nil {

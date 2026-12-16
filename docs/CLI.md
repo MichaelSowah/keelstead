@@ -317,7 +317,7 @@ keelstead site migrations orders.example.com
 
 By default the command uses the active digest and configuration. An explicit digest from the approved repository uses the latest settings, which allows an initial migration before the first healthy deployment. Both modes pull the image. Supply the executable and arguments after `--`. Keelstead uses a separate container with networking disabled, a 15-minute deadline and the managed database socket when applicable. It filters output after completion and returns the command exit status. Keep secrets out of arguments and output.
 
-For schema changes take and verify a backup first. Supply `--migration`, a stable `--migration-id` and `--backup-confirmed` to use the managed migration role. The operator confirms the backup. Keelstead does not create or validate it. Use 1–96 ASCII letters, digits, dots, underscores or hyphens, starting with a letter or digit. Use a non-sensitive ID for each logical change.
+For schema changes take and verify a backup first. Supply `--migration`, a stable `--migration-id` and `--backup-confirmed` to use the managed migration role. The operator confirms the backup. The migration command does not create or validate it. Use 1–96 ASCII letters, digits, dots, underscores or hyphens, starting with a letter or digit. Use a non-sensitive ID for each logical change.
 
 A repeat of a successful request with the same environment, database, ID, pinned image, settings revision and arguments returns success without running the command again. Changing the inputs under a reserved ID fails. History shows the image, job, database, settings revision, times and result. The journal uses a keyed command fingerprint and omits raw arguments. Keep secrets out of application output and process arguments.
 
@@ -339,6 +339,10 @@ A repeat of a successful request with the same environment, database, ID, pinned
 
 Permanent removal is a separate, explicitly confirmed operation outside the v0.1 delete command.
 
+## Backups
+
+Run `keelstead site backup DOMAIN` for one environment or `keelstead backup create` for the host. Use `keelstead backup verify ID` on the host and `keelstead backup verify ID --stdin` with a decrypted tar on the operator computer. Follow the [capture and verification procedure](BACKUP-RECOVERY.md#encrypted-backups) before relying on either command.
+
 ## Later commands
 
-The [v0.2 milestone](milestones/v0.2.md) adds `keelstead site clone`, `keelstead site promote`, `keelstead site backup` and `keelstead site restore`. See [promotion](DEPLOYMENT.md) and [recovery](BACKUP-RECOVERY.md) for their proposed workflows.
+The [v0.2 milestone](milestones/v0.2.md) still needs `keelstead site promote` and `keelstead site restore`. See [promotion](DEPLOYMENT.md) and [recovery](BACKUP-RECOVERY.md) for their proposed workflows.

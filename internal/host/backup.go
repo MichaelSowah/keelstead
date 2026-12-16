@@ -1,0 +1,305 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package host
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/keelstead/keelstead/internal/backup"
+	"github.com/keelstead/keelstead/internal/inventory"
+	"github.com/keelstead/keelstead/internal/postgres"
+	"github.com/keelstead/keelstead/internal/routing"
+	"github.com/keelstead/keelstead/internal/site"
+	"github.com/keelstead/keelstead/internal/static"
+	"github.com/keelstead/keelstead/internal/vault"
+)
+
+type Receipt struct {
+	ID, ServerID, Scope, SHA256 string
+	Size                        int64
+	Completed                   time.Time
+}
+
+func (l layout) backups() string { return filepath.Join(l.data, "backups") }
+
+func (m SiteManager) Backup(ctx context.Context, domain, version string) (Receipt, error) {
+	var r Receipt
+	var err error
+	if domain != "" {
+		domain, err = site.Domain(domain)
+		if err != nil {
+			return r, err
+		}
+	}
+	err = m.inventoryContext(ctx, true, func(db *inventory.Store, h inventory.Server) error {
+		if err := requireSettled(db); err != nil {
+			return err
+		}
+		if p, err := db.PendingRetirement(); err != nil {
+			return err
+		} else if p.ID != "" {
+			return errors.New("finish site retirement first")
+		}
+		v, err := db.BackupSchema()
+		if err != nil {
+			return err
+		}
+		manifest := backup.Manifest{ID: uuid.NewString(), ServerID: h.ID, Scope: "host", Started: time.Now().UTC(), Schema: v, Version: version, OS: h.OS, Architecture: h.Architecture, Recipient: h.Recipient, KeyVersion: vault.Version}
+		var items, retired []site.Site
+		if domain != "" {
+			item, err := db.Site(domain)
+			if err != nil {
+				return err
+			}
+			manifest.Scope = item.ID
+			items = []site.Site{item}
+		} else {
+			items, err = db.Sites()
+			if err != nil {
+				return err
+			}
+			retired, err = db.Retired()
+			if err != nil {
+				return err
+			}
+		}
+		r, err = m.host.capture(ctx, &manifest, func(tmp string, w *backup.Writer) error {
+			if domain == "" {
+				if err := m.host.hostFiles(ctx, tmp, w, db, items); err != nil {
+					return err
+				}
+			}
+			all := append(items, retired...)
+			for i, s := range all {
+				if s.ServerID != h.ID || s.Candidate.Open() {
+					return fmt.Errorf("%s: wrong server or pending candidate", s.Domain)
+				}
+				env := backup.Environment{Site: s, Retired: i >= len(items)}
+				if err := m.host.siteFiles(ctx, tmp, w, db, &env); err != nil {
+					return fmt.Errorf("%s: %w", s.Domain, err)
+				}
+				manifest.Environments = append(manifest.Environments, env)
+			}
+			return nil
+		})
+		return err
+	})
+	return r, err
+}
+
+func (l layout) hostFiles(ctx context.Context, tmp string, w *backup.Writer, db *inventory.Store, active []site.Site) error {
+	path := filepath.Join(tmp, "inventory.db")
+	if err := db.Snapshot(ctx, path); err != nil {
+		return err
+	}
+	if err := w.Path("host/inventory.db", path); err != nil {
+		return err
+	}
+	if err := os.Remove(path); err != nil {
+		return err
+	}
+	if err := w.Path("host/keelstead.yaml", l.settings()); err != nil {
+		return err
+	}
+	routes, err := routing.Render(active)
+	if err != nil {
+		return err
+	}
+	if err = w.Bytes("host/Caddyfile", routes.File); err != nil {
+		return err
+	}
+	if err = w.JSON("host/targets.json", routes.Targets); err != nil {
+		return err
+	}
+	if l == production {
+		return w.Path("host/pg_hba.conf", postgres.HBAPath)
+	}
+	return nil
+}
+
+func (l layout) siteFiles(ctx context.Context, tmp string, w *backup.Writer, db *inventory.Store, env *backup.Environment) error {
+	s := env.Site
+	prefix := "sites/" + s.ID + "/"
+	rows, err := db.BackupRecords(ctx, s)
+	if err != nil {
+		return err
+	}
+	if err = w.JSON(prefix+"records.json", rows); err != nil {
+		return err
+	}
+	saved := map[string]bool{}
+	for n := int64(1); n <= s.Revision; n++ {
+		c, mode, err := db.Deployment(s, n)
+		if err != nil {
+			return err
+		}
+		env.Revisions = append(env.Revisions, backup.Revision{Number: n, Mode: mode, Release: c})
+		if s.Type != "static" || saved[c.Digest] {
+			continue
+		}
+		manifest, err := static.Verify(ctx, l.publicRoot(), s.ID, c.Digest)
+		if err != nil {
+			return err
+		}
+		if manifest.Index() != c.IndexHash {
+			return errors.New("static index mismatch")
+		}
+		path, err := static.Directory(l.publicRoot(), s.ID, c.Digest)
+		if err != nil {
+			return err
+		}
+		if err = w.Path(prefix+"static/"+c.Digest, path); err != nil {
+			return err
+		}
+		saved[c.Digest] = true
+	}
+	dump := func() error {
+		d := s.Database
+		if d.ID == "" {
+			return nil
+		}
+		env.PostgreSQLMajor = 16
+		env.Database, env.AppRole, env.MigrationRole = d.Physical(), d.Role(false), d.Role(true)
+		f, err := os.CreateTemp(tmp, "postgres-*")
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		if err = os.Remove(f.Name()); err != nil {
+			return err
+		}
+		if err = postgres.Dump(ctx, d, f); err != nil {
+			return err
+		}
+		return w.Dump(prefix+"postgres.dump", f)
+	}
+	if !s.Uploads {
+		return dump()
+	}
+	path, err := l.uploadDir(s, false, 65532)
+	if err != nil {
+		return err
+	}
+	return w.StableTree(prefix+"uploads", path, dump)
+}
+
+// Only publish a whole, synced set after rereading the encrypted bytes.
+func (l layout) capture(ctx context.Context, m *backup.Manifest, fn func(string, *backup.Writer) error) (Receipt, error) {
+	var r Receipt
+	recipient, err := vault.Recipient(m.Recipient)
+	if err != nil {
+		return r, err
+	}
+	root := l.backups()
+	if err = os.Mkdir(root, 0700); err != nil && !os.IsExist(err) {
+		return r, err
+	}
+	if err = private(root, true); err != nil {
+		return r, err
+	}
+	tmp, err := os.MkdirTemp(root, ".capture-")
+	if err != nil {
+		return r, err
+	}
+	defer os.RemoveAll(tmp)
+	path := filepath.Join(tmp, backup.Archive)
+	hash := sha256.New()
+	err = publish(path, func(staging string) error {
+		f, err := os.OpenFile(staging, os.O_WRONLY, 0)
+		if err != nil {
+			return err
+		}
+		err = backup.Encrypt(ctx, io.MultiWriter(f, hash), recipient, m, func(w *backup.Writer) error { return fn(tmp, w) })
+		return errors.Join(err, f.Close())
+	})
+	if err != nil {
+		return r, err
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return r, err
+	}
+	r = Receipt{m.ID, m.ServerID, m.Scope, fmt.Sprintf("%x", hash.Sum(nil)), info.Size(), m.Completed}
+	if err = checkArchive(path, r); err != nil {
+		return Receipt{}, err
+	}
+	b, err := json.Marshal(r)
+	if err != nil {
+		return Receipt{}, err
+	}
+	if err = writeNew(filepath.Join(tmp, "receipt.json"), b); err != nil {
+		return Receipt{}, err
+	}
+	parent, err := os.Open(root)
+	if err != nil {
+		return Receipt{}, err
+	}
+	defer parent.Close()
+	if err = ctx.Err(); err != nil {
+		return Receipt{}, err
+	}
+	if err = renameNew(tmp, filepath.Join(root, r.ID)); err != nil {
+		return Receipt{}, err
+	}
+	return r, parent.Sync()
+}
+
+func checkArchive(path string, r Receipt) error {
+	if err := private(path, false); err != nil {
+		return err
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	h := sha256.New()
+	n, err := io.Copy(h, f)
+	if err != nil {
+		return err
+	}
+	if n != r.Size || n == 0 || fmt.Sprintf("%x", h.Sum(nil)) != r.SHA256 {
+		return errors.New("backup ciphertext checksum mismatch")
+	}
+	return nil
+}
+
+func (m SiteManager) VerifyBackup(id string) (Receipt, error) {
+	var r Receipt
+	if !backup.ValidID(id) {
+		return r, errors.New("invalid backup ID")
+	}
+	if err := m.supported(); err != nil {
+		return r, err
+	}
+	root := m.host.backups()
+	dir := filepath.Join(root, id)
+	for _, d := range []string{m.host.data, root, dir} {
+		if err := private(d, true); err != nil {
+			return r, err
+		}
+	}
+	path := filepath.Join(dir, "receipt.json")
+	if err := private(path, false); err != nil {
+		return r, err
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return r, err
+	}
+	if json.Unmarshal(b, &r) != nil || r.ID != id || !backup.ValidID(r.ServerID) || r.Scope != "host" && !backup.ValidID(r.Scope) {
+		return Receipt{}, errors.New("invalid backup receipt")
+	}
+	return r, checkArchive(filepath.Join(dir, backup.Archive), r)
+}
