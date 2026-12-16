@@ -21,7 +21,7 @@ func (m SiteManager) commandEnvironment(db *inventory.Store, s site.Site, revisi
 	if err != nil {
 		return env, err
 	}
-	settings, err := db.Settings(s.ID, revision, key)
+	settings, err := db.Settings(s, revision, key)
 	if err != nil {
 		return env, err
 	}
@@ -86,7 +86,7 @@ func (m SiteManager) Settings(domain string) (s site.Site, values map[string]sit
 		if s.Direct() {
 			return errContainerOnly
 		}
-		values, e = db.Settings(s.ID, s.Config, nil)
+		values, e = db.Settings(s, s.Config, nil)
 		return e
 	})
 	return

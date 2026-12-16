@@ -48,7 +48,7 @@ func TestArchiveAndReuse(t *testing.T) {
 		t.Fatal("incorrect archive visibility")
 	}
 	must(t, m.writeSite(next.Domain, func(db *inventory.Store, item site.Site) error {
-		values, err := db.Settings(s.ID, current.Config, read(t, l.key()))
+		values, err := db.Settings(s, current.Config, read(t, l.key()))
 		if values["KEY"].Value != "retained" {
 			t.Fatal("lost archived secret")
 		}

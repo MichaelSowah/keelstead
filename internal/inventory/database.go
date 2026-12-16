@@ -39,13 +39,7 @@ func dbScope(item site.Site, d site.Database, migration bool) vault.Scope {
 }
 func (s *Store) Password(key []byte, item site.Site, migration bool) (string, error) {
 	sc := dbScope(item, item.Database, migration)
-	p, err := s.Secret(key, sc)
-	// Early staging inventories used the production label with the stage
-	// UUID. Keep that UUID and role fixed when reading a legacy record.
-	if errors.Is(err, sql.ErrNoRows) && item.EnvironmentName == "staging" {
-		sc.Environment = "production"
-		p, err = s.Secret(key, sc)
-	}
+	p, err := s.environmentSecret(key, sc)
 	if err != nil {
 		return "", errors.New("cannot read database credential")
 	}
@@ -66,7 +60,7 @@ func (s *Store) PlanDatabase(item site.Site, name string, key []byte) (site.Data
 	if item.Candidate.Open() {
 		return site.Database{}, errors.New("resolve the candidate before provisioning")
 	}
-	vars, err := s.Settings(item.ID, item.Config, nil)
+	vars, err := s.Settings(item, item.Config, nil)
 	if err != nil {
 		return site.Database{}, err
 	}

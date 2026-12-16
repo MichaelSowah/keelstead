@@ -188,11 +188,34 @@ func TestEnvironmentUpgradeAndIsolation(t *testing.T) {
 	}
 	_, e = db.ChangeSettings(stage, key, map[string]site.Setting{"APP_KEY": {Secret: true, Value: "example-two"}})
 	must(e)
-	for id, want := range map[string]string{stage.ID: "example-two", prod.ID: "example-one"} {
-		got, e := db.Settings(id, 1, key)
+	for _, item := range []site.Site{stage, prod} {
+		want := "example-one"
+		if item.ID == stage.ID {
+			want = "example-two"
+		}
+		got, e := db.Settings(item, 1, key)
 		must(e)
 		if got["APP_KEY"].Value != want {
 			t.Fatal("environment leak")
 		}
+	}
+	sc := scope(stage, "APP_KEY", 1)
+	if sc.Environment != "staging" {
+		t.Fatal("wrong stage scope")
+	}
+	_, e = db.Secret(key, sc)
+	must(e)
+	sc.Environment = "production"
+	if _, e = db.Secret(key, sc); e == nil {
+		t.Fatal("setting written under production label")
+	}
+	// Reproduce a pre-launch preview's encrypted setting, preserving its UUID.
+	must(db.PutSecret(key, sc, []byte("legacy")))
+	_, e = db.db.Exec("DELETE FROM secrets WHERE site=? AND environment='staging' AND name=?", stage.ID, sc.Name)
+	must(e)
+	gotStage, e := db.Settings(stage, 1, key)
+	must(e)
+	if gotStage["APP_KEY"].Value != "legacy" {
+		t.Fatal("lost stage setting on upgrade")
 	}
 }

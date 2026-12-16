@@ -198,3 +198,15 @@ func (s *Store) Secret(key []byte, scope vault.Scope) ([]byte, error) {
 	}
 	return vault.Open(key, scope, r)
 }
+
+// Early staging records used the production label with the staging UUID.
+// Only a missing entry permits the older label. Never change the environment
+// UUID or try another label after an authentication error.
+func (s *Store) environmentSecret(key []byte, sc vault.Scope) ([]byte, error) {
+	value, err := s.Secret(key, sc)
+	if errors.Is(err, sql.ErrNoRows) && sc.Environment == "staging" {
+		sc.Environment = "production"
+		return s.Secret(key, sc)
+	}
+	return value, err
+}

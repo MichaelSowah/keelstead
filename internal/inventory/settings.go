@@ -42,19 +42,19 @@ func (s *Store) Upgrade() error {
 	return tx.Commit()
 }
 
-func scope(id, name string, revision int64) vault.Scope {
-	return vault.Scope{Site: id, Environment: "production", Name: "env/" + strconv.FormatInt(revision, 10) + "/" + name}
+func scope(item site.Site, name string, revision int64) vault.Scope {
+	return vault.Scope{Site: item.ID, Environment: item.EnvironmentName, Name: "env/" + strconv.FormatInt(revision, 10) + "/" + name}
 }
 
 // Metadata reads never decrypt a value. Each revision only stores changes.
-func (s *Store) Settings(id string, rev int64, key []byte) (map[string]site.Setting, error) {
+func (s *Store) Settings(item site.Site, rev int64, key []byte) (map[string]site.Setting, error) {
 	values := map[string]site.Setting{}
 	if rev == 0 {
 		return values, nil
 	}
 	rows, err := s.db.Query(`SELECT name,secret,revision,removed FROM settings
  JOIN (SELECT site_id,name,max(revision) AS revision FROM settings
- WHERE site_id=? AND revision<=? GROUP BY site_id,name) USING(site_id,name,revision)`, id, rev)
+ WHERE site_id=? AND revision<=? GROUP BY site_id,name) USING(site_id,name,revision)`, item.ID, rev)
 	if err != nil {
 		return nil, err
 	}
@@ -77,7 +77,7 @@ func (s *Store) Settings(id string, rev int64, key []byte) (map[string]site.Sett
 	}
 	if key != nil {
 		for name, v := range values {
-			data, err := s.Secret(key, scope(id, name, versions[name]))
+			data, err := s.environmentSecret(key, scope(item, name, versions[name]))
 			if err != nil {
 				return nil, errors.New("cannot decrypt application settings")
 			}
@@ -95,7 +95,7 @@ func (s *Store) ChangeSettings(item site.Site, key []byte, batch map[string]site
 	if err := site.ValidateChanges(batch); err != nil {
 		return 0, err
 	}
-	existing, err := s.Settings(item.ID, item.Config, key)
+	existing, err := s.Settings(item, item.Config, key)
 	if err != nil {
 		return 0, err
 	}
@@ -132,7 +132,7 @@ func (s *Store) ChangeSettings(item site.Site, key []byte, batch map[string]site
 	}
 	for name, v := range batch {
 		if !v.Unset {
-			sc := scope(item.ID, name, rev)
+			sc := scope(item, name, rev)
 			record, e := vault.Seal(key, sc, []byte(v.Value))
 			if e != nil {
 				return 0, e
