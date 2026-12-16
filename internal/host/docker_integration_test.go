@@ -8,7 +8,7 @@ package host
 import (
 	"bytes"
 	"context"
-	"errors"
+	"crypto/sha256"
 	"io"
 	"os"
 	"os/exec"
@@ -236,6 +236,7 @@ func TestLiveCommandRecovery(t *testing.T) {
 	if len(h) != 1 || h[0].Step != "exit-0" || code != 0 {
 		t.Fatal("migration result", h, code)
 	}
+	t.Logf("migration %.8s result %s", h[0].Job, h[0].Step)
 	code, err = m.Run(t.Context(), s.Domain, RunOptions{Image: image, Args: []string{"php", "-r", `$db=new SQLite3("/uploads/test.db");exit($db->querySingle("select count(*) from sentinel")==1?0:1);`}}, io.Discard)
 	must(t, err)
 	if code != 0 {
@@ -249,20 +250,7 @@ func TestLiveUploadReplacement(t *testing.T) {
 	const b = repo + "@sha256:82588f87a1acd25da9027aeb66b3e5d04a1f905713bb1090fcd3b0e8530f22db"
 	m, s := recoveryManager(t, repo)
 	ctx := t.Context()
-	defer func() {
-		current, e := m.recorded(s.Domain)
-		must(t, e)
-		d, e := m.connect()
-		must(t, e)
-		defer d.Close()
-		if current.Candidate.Open() {
-			must(t, d.Remove(context.Background(), current))
-		}
-		if current.Active.ID != "" {
-			current.Candidate = current.Active
-			must(t, d.Remove(context.Background(), current))
-		}
-	}()
+	defer cleanupRecovery(t, m, s)
 	for i, image := range []string{a, b} {
 		c, e := m.Launch(ctx, s.Domain, image, int64(i))
 		must(t, e)
@@ -281,12 +269,69 @@ func TestLiveUploadReplacement(t *testing.T) {
 	must(t, m.Rollback(ctx, s.Domain, 2))
 	dir, e := m.host.uploadDir(s, false, 65532)
 	must(t, e)
-	if string(read(t, dir+"/file")) != "upload\nupload\n" {
+	data := read(t, dir+"/file")
+	t.Logf("post-rollback SHA256=%x", sha256.Sum256(data))
+	if string(data) != "upload\nupload\n" {
 		t.Fatal("lost data")
 	}
 	current, e := m.Status(s.Domain)
 	must(t, e)
 	if current.Revision != 3 || current.Live.Health != "healthy" || current.Active.Image != a {
-		t.Fatal(errors.New("unexpected rollback state"))
+		t.Fatal("unexpected rollback state")
+	}
+}
+
+func cleanupRecovery(t *testing.T, m SiteManager, s site.Site) {
+	current, e := m.recorded(s.Domain)
+	must(t, e)
+	d, e := m.connect()
+	must(t, e)
+	defer d.Close()
+	if current.Candidate.Open() {
+		must(t, d.Remove(context.Background(), current))
+	}
+	if current.Active.ID != "" {
+		current.Candidate = current.Active
+		must(t, d.Remove(context.Background(), current))
+	}
+
+}
+func TestLivePHPMemory(t *testing.T) {
+	const repo = "127.0.0.1:5015/keelstead/php85"
+	const image = repo + "@sha256:884dc8e010734135a409bc1a9e0a8de1823850562bd24d04fe698bd1c24e4493"
+	m, s := recoveryManager(t, repo)
+	defer cleanupRecovery(t, m, s)
+	ctx := t.Context()
+	must(t, m.SetMemory(s.Domain, 256))
+	first, err := m.Launch(ctx, s.Domain, image, 0)
+	must(t, err)
+	must(t, m.Activate(ctx, s.Domain, first.ID, "local", 0))
+	must(t, m.SetMemory(s.Domain, 384))
+	next, err := m.Launch(ctx, s.Domain, image, 1)
+	must(t, err)
+	for c, limit := range map[site.Candidate]string{first: "268435456", next: "402653184"} {
+		b, e := exec.Command("docker", "inspect", "--format", "{{.HostConfig.Memory}}", c.ContainerID).Output()
+		must(t, e)
+		if strings.TrimSpace(string(b)) != limit {
+			t.Fatal("wrong memory", string(b))
+		}
+	}
+	results := make(chan error, 32)
+	for i := range 32 {
+		port := []uint16{first.Port, next.Port}[i%2]
+		go func() { results <- s.CheckHTTP(ctx, port) }()
+	}
+	for range 32 {
+		must(t, <-results)
+	}
+	must(t, m.Activate(ctx, s.Domain, next.ID, "local", 1))
+	must(t, m.SetMemory(s.Domain, 65536))
+	if _, err = m.Launch(ctx, s.Domain, image, 2); err == nil || !strings.Contains(err.Error(), "insufficient host memory") {
+		t.Fatal("missed budget", err)
+	}
+	current, e := m.Status(s.Domain)
+	must(t, e)
+	if current.Revision != 2 || current.Live.Health != "healthy" {
+		t.Fatal("live release disturbed")
 	}
 }
