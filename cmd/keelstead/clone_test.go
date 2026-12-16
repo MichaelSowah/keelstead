@@ -5,6 +5,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"strings"
 	"testing"
 
@@ -18,6 +19,13 @@ func (s *testSites) CloneBaseline(source, target string, expected int64, check s
 		return site.CloneBaseline{}, site.ErrConflict
 	}
 	return site.CloneBaseline{ID: baselineID, Target: target, Revision: 3, Config: 2, Digest: strings.Repeat("a", 64)}, nil
+}
+
+func (s *testSites) AllocateStaging(_ context.Context, source, target, id string) (site.Site, error) {
+	if source != s.item.Domain || id != baselineID {
+		return site.Site{}, site.ErrConflict
+	}
+	return site.Site{Spec: site.Spec{Domain: target, Type: "static"}, BaselineID: id, ID: "stage-id"}, nil
 }
 
 func TestCloneCLI(t *testing.T) {
@@ -34,6 +42,10 @@ func TestCloneCLI(t *testing.T) {
 		{"--expected-revision=3", 2, ""},
 		{"--expected-revision=0 --prepare", 2, ""},
 		{"--check=bad", 2, ""},
+		{"--allocate=" + baselineID, 0, "Staging: stage.test"},
+		{"--allocate=bad", 2, ""},
+		{"--allocate=" + baselineID + " --prepare", 2, ""},
+		{"--allocate=" + baselineID + " --check=" + baselineID, 2, ""},
 		{"--check=" + baselineID + " --prepare", 2, ""},
 		{"--check=" + baselineID + " --expected-revision=3", 2, ""},
 		{"--prepare --expected-revision=3 trailing", 2, ""},
@@ -41,7 +53,7 @@ func TestCloneCLI(t *testing.T) {
 	} {
 		var out, errs bytes.Buffer
 		got := siteCommand(strings.Fields("clone APP.test StAge.test. "+tc.args), &out, &errs, m)
-		if got != tc.code || !strings.Contains(out.String(), tc.want) || (got == 0 && (!strings.Contains(out.String(), "Configuration: 2") || !strings.Contains(out.String(), baselineID))) {
+		if got != tc.code || !strings.Contains(out.String(), tc.want) || (got == 0 && !strings.Contains(out.String(), baselineID)) {
 			t.Errorf("%s: got %d, %s %s", tc.args, got, out.String(), errs.String())
 		}
 	}

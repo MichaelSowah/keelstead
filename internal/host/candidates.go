@@ -75,6 +75,9 @@ func (m SiteManager) Authorize(domain, repo string) error {
 		if s.Direct() {
 			return errContainerOnly
 		}
+		if s.EnvironmentName == "staging" {
+			return errors.New("container staging is not enabled yet")
+		}
 		return db.Authorize(s, repo)
 	})
 }

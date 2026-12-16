@@ -28,6 +28,9 @@ func (m SiteManager) AuthorizeOrigin(ctx context.Context, domain, url string) (o
 		if s.Candidate.Open() {
 			return errors.New("resolve the current candidate first")
 		}
+		if s.EnvironmentName == "staging" {
+			return errors.New("proxy staging requires separate test upstream support")
+		}
 		resolved, e := site.ResolveOrigin(ctx, s.Domain, url)
 		if e != nil {
 			return e

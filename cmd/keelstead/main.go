@@ -47,7 +47,7 @@ const usage = `Keelstead — single-server host management
   keelstead site env import DOMAIN --stdin
   keelstead site memory DOMAIN MIB
   keelstead site uploads DOMAIN --enable
-  keelstead site clone SOURCE TARGET (--prepare --expected-revision=N | --check=BASELINE_ID)
+  keelstead site clone SOURCE TARGET (--prepare --expected-revision=N | --check=BASELINE_ID | --allocate=BASELINE_ID)
   keelstead site migrations DOMAIN
   keelstead site run DOMAIN [--image=IMAGE] [--migration --migration-id=NAME --backup-confirmed [--history-reviewed]] -- COMMAND [ARG...]
   keelstead site delete DOMAIN [--confirm=TOKEN]

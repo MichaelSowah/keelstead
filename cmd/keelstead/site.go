@@ -23,6 +23,7 @@ import (
 )
 
 type siteManager interface {
+	AllocateStaging(context.Context, string, string, string) (site.Site, error)
 	CloneBaseline(string, string, int64, string) (site.CloneBaseline, error)
 	AuthorizeOrigin(context.Context, string, string) (site.Origin, error)
 	Prepare(context.Context, string, string, string, int64, bool) (site.Candidate, error)
@@ -116,9 +117,27 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 		}
 		prepare := flags.Bool("prepare", false, "save a source baseline")
 		expected := flags.Int64("expected-revision", 0, "production revision")
+		allocate := flags.String("allocate", "", "bind a staging environment to a saved baseline")
 		check := flags.String("check", "", "check a saved baseline")
 		if flags.Parse(args[3:]) != nil || flags.NArg() != 0 {
 			return invalid()
+		}
+		if has("allocate") {
+			if flags.NFlag() != 1 || uuid.Validate(*allocate) != nil {
+				return invalid()
+			}
+			stage, err := manager.AllocateStaging(context.Background(), domain, target, *allocate)
+			if err != nil {
+				return failed(err)
+			}
+			fmt.Fprintf(out, "Staging: %s (%s)\nBaseline: %s\nRevision: %d\n", stage.Domain, stage.ID, stage.BaselineID, stage.Revision)
+			if stage.Candidate.Open() {
+				fmt.Fprintln(out, "Candidate:", stage.Candidate.ID)
+			}
+			if !stage.Direct() || stage.Type == "proxy" {
+				fmt.Fprintln(out, "Inventory only. Runtime and proxy staging are not enabled yet.")
+			}
+			return 0
 		}
 		switch {
 		case *prepare && *expected > 0 && !has("check"):
@@ -216,6 +235,9 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 		fmt.Fprintf(out, "Site: %s\nID: %s\nType: %s\nPort: %s\nHealth: %s\nCreated (UTC): %s\nState: %s\nRevision: %d\n",
 			item.Domain, item.ID, item.Type, portLabel(item), item.Health, item.CreatedAt, item.State(), item.Revision)
 		fmt.Fprintln(out, "Application:", item.ApplicationID, "Environment:", item.EnvironmentName)
+		if item.BaselineID != "" {
+			fmt.Fprintln(out, "Baseline:", item.BaselineID)
+		}
 		if item.Direct() {
 			if item.Type == "static" {
 				fmt.Fprintln(out, "SPA fallback:", item.SPA)
