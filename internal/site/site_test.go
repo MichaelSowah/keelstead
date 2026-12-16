@@ -43,7 +43,13 @@ func TestSpec(t *testing.T) {
 		}
 	}
 	spec.Port = 8080
-	spec.Type = "go"
+	for _, preset := range []string{"go", "php"} {
+		spec.Type = preset
+		if err := spec.Validate(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	spec.Type = "static"
 	if spec.Validate() == nil {
 		t.Fatal("accepted an unimplemented type")
 	}

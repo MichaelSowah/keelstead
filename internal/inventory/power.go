@@ -46,8 +46,7 @@ func (s *Store) BeginPower(item site.Site, stop bool) (Power, error) {
 	}
 	defer tx.Rollback()
 	if v == 4 {
-		if _, err = tx.Exec(`ALTER TABLE site_policies ADD COLUMN stopped INTEGER NOT NULL DEFAULT 0 CHECK(stopped IN (0,1));
-  PRAGMA user_version=5;`); err != nil {
+		if _, err = tx.Exec(powerSchema); err != nil {
 			return Power{}, err
 		}
 	}
@@ -80,3 +79,6 @@ func (s *Store) FinishPower(p Power, item site.Site, success bool) error {
 	}
 	return tx.Commit()
 }
+
+const powerSchema = `ALTER TABLE site_policies ADD COLUMN stopped INTEGER NOT NULL DEFAULT 0 CHECK(stopped IN (0,1));
+  PRAGMA user_version=5;`

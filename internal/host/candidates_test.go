@@ -46,7 +46,8 @@ func (d *testDocker) Logs(ctx context.Context, s site.Site, tail int, follow boo
 	return err
 }
 
-func (d *testDocker) Close() error { return nil }
+func (d *testDocker) Runtime(context.Context, site.Site) (string, error) { return "test", nil }
+func (d *testDocker) Close() error                                       { return nil }
 func (d *testDocker) Pull(context.Context, string) (string, error) {
 	d.pulls++
 	return "verified-id", nil

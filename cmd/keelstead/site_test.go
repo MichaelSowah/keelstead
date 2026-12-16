@@ -131,7 +131,7 @@ func TestInvalidSitesRejectedBeforeHostAccess(t *testing.T) {
 	for _, args := range []string{
 		"status", "status invalid", "restart app.example --expected-revision=0", "start app.example bad", "logs app.example --tail=-1", "logs app.example --tail=10001", "logs app.example --bad", "status app.example extra", "list --image=private-input",
 		"create app.example --port=8080 --health=/", "create app.example --type=docker --health=/",
-		"create app.example --type=docker --port=8080", "create app.example --type=go --port=8080 --health=/",
+		"create app.example --type=docker --port=8080", "create app.example --type=other --port=8080 --health=/",
 		"create app.example --type=docker --port=0x50 --health=/",
 		"create app.example --type=docker --port=80 --health=//private-input",
 		"deploy app.example --dry-run --image=private-input", "deploy app.example --repo=private-input",

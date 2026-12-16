@@ -92,3 +92,25 @@ func TestSiteLifecycleAndPreview(t *testing.T) {
 		t.Fatal("reads or repeat initialization changed server state")
 	}
 }
+
+func TestApplicationPresets(t *testing.T) {
+	l, o, _ := sandbox(t)
+	_, err := l.initialize(o, testMount)
+	must(t, err)
+	m := SiteManager{host: l, supported: func() error { return nil }}
+	for _, kind := range []string{"docker", "php", "go"} {
+		spec := site.Spec{Domain: kind + ".test", Type: kind, Port: 8080, Health: "/"}
+		item, err := m.Create(spec)
+		must(t, err)
+		got, err := m.Status(spec.Domain)
+		must(t, err)
+		if item != got || item.Spec != spec {
+			t.Fatal(got)
+		}
+	}
+	items, err := m.List()
+	must(t, err)
+	if len(items) != 3 || items[0].Type != "docker" {
+		t.Fatal(items)
+	}
+}

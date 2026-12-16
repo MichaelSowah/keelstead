@@ -23,7 +23,10 @@ const siteSchema = `CREATE TABLE sites (
 PRAGMA user_version=2;`
 
 func selectSites(version int) string {
-	const base = `SELECT s.id,s.server_id,s.domain,s.type,s.port,s.health,s.created_at,`
+	base := `SELECT s.id,s.server_id,s.domain,s.type,s.port,s.health,s.created_at,`
+	if version >= 6 {
+		base = `SELECT s.id,s.server_id,s.domain,s.preset,s.port,s.health,s.created_at,`
+	}
 	if version == 2 {
 		return base + `0,'',0,'','','','','','','',0 FROM sites s`
 	}
@@ -126,6 +129,12 @@ func (s *Store) Register(serverID string, spec site.Spec) (site.Site, error) {
 		}
 		version = 2
 	}
+	if spec.Type != "docker" && version < latest {
+		if err = upgrade(tx, version); err != nil {
+			return empty, err
+		}
+		version = latest
+	}
 	lookup := func() (site.Site, error) {
 		return scanSite(tx.QueryRow(selectSites(version)+" WHERE s.domain=?", spec.Domain))
 	}
@@ -141,8 +150,13 @@ func (s *Store) Register(serverID string, spec site.Spec) (site.Site, error) {
 	}
 	id := uuid.NewString()
 	if _, err = tx.Exec(`INSERT INTO sites(id,server_id,domain,type,port,health) VALUES(?,?,?,?,?,?)`,
-		id, serverID, spec.Domain, spec.Type, spec.Port, spec.Health); err != nil {
+		id, serverID, spec.Domain, "docker", spec.Port, spec.Health); err != nil {
 		return empty, err
+	}
+	if version >= 6 {
+		if err = change(tx, "UPDATE sites SET preset=? WHERE id=?", spec.Type, id); err != nil {
+			return empty, err
+		}
 	}
 	if _, err = tx.Exec(`INSERT INTO jobs(id,operation,target,step,finished_at)
         VALUES(?, 'site.create', ?, 'complete', CURRENT_TIMESTAMP)`, uuid.NewString(), id); err != nil {

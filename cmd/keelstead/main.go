@@ -17,7 +17,7 @@ import (
 	"github.com/keelstead/keelstead/internal/host"
 )
 
-var version = "v0.1.2"
+var version = "v0.1.3-dev"
 
 const usage = `Keelstead — single-server host management
 
@@ -28,7 +28,7 @@ const usage = `Keelstead — single-server host management
   keelstead recovery export > recovery.age
   keelstead recovery confirm --sha256 CHECKSUM
   keelstead doctor
-  keelstead site create DOMAIN --type=docker --port=8080 --health=/health
+  keelstead site create DOMAIN --type=php|go|docker --port=8080 --health=/health
   keelstead site list
   keelstead site status DOMAIN
   keelstead site logs DOMAIN [--tail=100] [--follow]

@@ -58,10 +58,16 @@ func (s *Store) Deployment(item site.Site, revision int64) (site.Candidate, stri
 	if uuid.Validate(c.ID) != nil || item.Allows(c.Image) != nil || c.Port == 0 || c.ContainerID == "" || c.ImageID == "" {
 		return c, "", errors.New("invalid deployment record")
 	}
+	if err = s.candidateDetails(&c); err != nil {
+		return c, "", err
+	}
 	return c, mode, nil
 }
 
 func (s *Store) loadActive(item *site.Site) error {
+	if err := s.candidateDetails(&item.Candidate); err != nil {
+		return err
+	}
 	if item.Revision == 0 {
 		return nil
 	}

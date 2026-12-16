@@ -158,6 +158,11 @@ func (s *Store) AdvanceCandidate(c *site.Candidate, next, platform, imageID stri
 		release, c.ContainerID, c.Port, c.Failure, c.ID, c.Image); err != nil {
 		return err
 	}
+	if next == "ready" && c.Runtime != "" {
+		if err = change(tx, "UPDATE candidates SET runtime=? WHERE job_id=?", c.Runtime, c.ID); err != nil {
+			return err
+		}
+	}
 	if err = change(tx, `UPDATE jobs SET step=?,finished_at=CASE WHEN ? IN ('ready','failed','discarded') THEN CURRENT_TIMESTAMP END
         WHERE id=? AND operation='site.private' AND step=?`, next, next, c.ID, c.Step); err != nil {
 		return err

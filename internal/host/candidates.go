@@ -16,6 +16,7 @@ import (
 )
 
 type candidateEngine interface {
+	Runtime(context.Context, site.Site) (string, error)
 	Pull(context.Context, string) (string, error)
 	Create(context.Context, site.Site) (string, error)
 	Start(context.Context, site.Site) error
@@ -150,6 +151,12 @@ func launch(ctx context.Context, db *inventory.Store, docker candidateEngine, s 
 	}
 	if err = checkReady(ctx, docker, s); err != nil {
 		return failed("readiness failed", err)
+	}
+	if s.Type != "docker" {
+		c.Runtime, err = docker.Runtime(ctx, s)
+		if err != nil {
+			return failed("runtime check failed", err)
+		}
 	}
 	if err = db.AdvanceCandidate(c, "ready", "", ""); err != nil {
 		return failed("readiness recording failed", err)

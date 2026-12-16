@@ -46,6 +46,7 @@ const MaxTail = 10000
 
 // Candidate identifies one private deployment attempt, never a public route.
 type Candidate struct {
+	Runtime                                                   string
 	ID, Image, Step, Failure, ContainerID, ReleaseID, ImageID string
 	Port                                                      uint16
 }
@@ -129,8 +130,8 @@ func (s Spec) Validate() error {
 	if name, err := Domain(s.Domain); err != nil || name != s.Domain {
 		return errors.New("expected a normalized site domain")
 	}
-	if s.Type != "docker" {
-		return errors.New("only --type=docker is available in this build")
+	if s.Type != "docker" && s.Type != "go" && s.Type != "php" {
+		return errors.New("choose --type=php, go or docker")
 	}
 	if s.Port < 1 || s.Port > 65535 {
 		return errors.New("--port must be between 1 and 65535")

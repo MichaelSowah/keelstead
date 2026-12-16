@@ -162,6 +162,9 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 			}
 			fmt.Fprintf(out, "Active deployment: %s\nURL: https://%s%s\nActive image: %s\nActive backend: http://127.0.0.1:%d\n", item.Active.ReleaseID, item.Domain, suffix, item.Active.Image, item.Active.Port)
 		}
+		if item.Active.Runtime != "" {
+			fmt.Fprintln(out, "Runtime:", item.Active.Runtime)
+		}
 		if item.Repository != "" {
 			fmt.Fprintln(out, "Approved repository:", item.Repository)
 		}
@@ -267,6 +270,9 @@ func value(s string) string {
 
 func showCandidate(out io.Writer, c site.Candidate) {
 	fmt.Fprintf(out, "Candidate: %s\nLast recorded step: %s\nImage: %s\n", c.ID, c.Step, c.Image)
+	if c.Runtime != "" {
+		fmt.Fprintln(out, "Candidate runtime:", c.Runtime)
+	}
 	if c.ReleaseID != "" {
 		fmt.Fprintln(out, "Release:", c.ReleaseID)
 	}
