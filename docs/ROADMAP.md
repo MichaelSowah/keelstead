@@ -9,7 +9,7 @@
 | [v0.1.5 · CI and recovery](milestones/v0.1.5.md) | Complete | Go and PHP deployments over SSH, 720 successful requests and seven HTTPS routes restored after reboot |
 | [v0.1.6 · Recovery and application data](milestones/v0.1.6.md) | Complete | Upgraded schema 11 to 16 on the VPS. Verified failed repair, interrupted migration, 32 live container sites, uploads and all five types after a clean VM reboot. The external redirect and [independent AI walkthrough](milestones/v0.1.6.md#independent-ai-walkthrough) passed with documented setup adjustments. The AI walkthrough was accepted for v0.1. |
 
-The first [v0.2 development build](milestones/v0.2.md#source-capture-evidence) records a clone source and checks whether production changed. The next step is to bind that record to a private staging environment. No staging routes or data copies are created yet.
+The [v0.2 development build](milestones/v0.2.md) records and rechecks the source, allocates a separate staging identity for all five types and serves private static previews. Container and proxy stages currently stop at registration. Next, isolate application traffic and test dependencies before enabling those previews.
 
 This roadmap tracks work on `dev`. The [public release checks](#public-release-checks) apply to distribution and remain separate from these implementation checkpoints.
 

@@ -24,6 +24,10 @@ Each candidate uses a dedicated bridge and one [loopback-only port mapping](http
 
 Keep `/etc/caddy/keelstead/` and its site directories root-owned. They select the live backend. The CLI checks the recorded image, ownership labels and port mapping before lifecycle operations. Log filtering is best effort. Prevent applications from writing credentials to stdout or stderr.
 
+### Staging visibility
+
+The current development CLI accepts `.test` staging names and requires local HTTPS for static previews. Anyone with access to the host loopback interface can potentially reach a preview. Keep sensitive data out of static builds. A stage starts without production settings, credentials, storage, deployment grants or upstream approvals. Container and proxy stages cannot yet authorize repositories or upstreams.
+
 ### Calls to sites on the same server
 
 When a hostname resolves directly to this host, a managed application container cannot open an HTTPS connection to it. This includes callbacks to its own public URL and requests to a neighboring API on the same VPS. A browser reaching the site successfully does not prove the application can make the same request. One-off commands also lack network access.

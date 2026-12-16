@@ -6,24 +6,57 @@
 
 ## Prepare a staging copy
 
-**Development only, v0.2.0-dev.** Use a disposable host. The first successful preparation advances the whole inventory to schema 17. Preserve a [compatible recovery set](BACKUP-RECOVERY.md#choose-the-operation) first. The v0.1.6 CLI cannot open schema 17.
+**Development only, v0.2.0-dev.** Use a disposable host. The first successful preparation advances the whole inventory to schema 17. The first allocation writes schema 18. Preserve a [compatible recovery set](BACKUP-RECOVERY.md#choose-the-operation) first. The v0.1.6 CLI cannot open either schema.
 
-Start with an active production site and an unused target domain. Read the active revision with `site status`. This example assumes revision 3.
+Start with an active production site and an unused `.test` target domain. Read the active revision with `site status`. This example assumes revision 3.
 
 ```bash
 keelstead site status orders.example.com
-keelstead site clone orders.example.com stage.example.com --prepare --expected-revision=3
+keelstead site clone orders.example.com stage.example.test --prepare --expected-revision=3
 ```
 
 Save the UUID printed on the `Baseline` line. Supply it as `BASELINE_ID` for the next command.
 
 ```bash
-keelstead site clone orders.example.com stage.example.com --check="$BASELINE_ID"
+keelstead site clone orders.example.com stage.example.test --check="$BASELINE_ID"
 ```
 
 Preparation records the production environment ID, requested hostname, committed revision, deployment ID, release identity, SHA-256 digest and applied configuration revision. It does not reserve the domain, copy files or settings, register a site, change routing or contact Docker. Repeating the same preparation returns the original ID. A ready private candidate has no effect on the saved source.
 
-Checking compares the saved record to the current production deployment under the writer lock. It does not update the record. A stopped site, an interrupted switch, pending configuration, a taken target name or a stale source stops the operation. Even a rollback to the same digest advances the revision. Review any change and prepare a fresh baseline. A successful check describes that instant only. Promotion will have to repeat it while holding the production lock.
+Checking compares the saved record to the current production deployment under the writer lock. It does not update the record. A stopped site, an interrupted switch, pending configuration, a target registered to a different site or baseline or a stale source stops the operation. Even a rollback to the same digest advances the revision. Review any change and prepare a fresh baseline. A successful check describes that instant only. Promotion will have to repeat it while holding the production lock.
+
+### Allocate staging
+
+```bash
+keelstead site clone orders.example.com stage.example.test --allocate="$BASELINE_ID"
+keelstead site status stage.example.test
+```
+
+Allocation rechecks the source and target under the writer lock. It creates one staging environment per production site with a new UUID and the recorded baseline. Repeating the command returns the same environment while production still matches. Check the `Application`, `Environment` and `Baseline` fields in status. The stage starts with its own configuration and no inherited database, uploads, settings, repository grant or proxy origin. The container memory default is 256 MiB.
+
+For PHP, Go, Docker Image and Reverse Proxy, this step only registers the environment. Container repository authorization and proxy approval on staging are unavailable until their respective isolation checks are implemented. A static stage also receives a private candidate copied from the committed snapshot. No route is activated during allocation.
+
+### Preview a static site
+
+Use an active static site with a verified snapshot on a disposable host. Substitute its hostname and current revision. The commands below assume revision 1 and a new target.
+
+```bash
+set -euo pipefail
+SOURCE=www.example.com
+TARGET=preview.example.test
+BASELINE_ID=$(keelstead site clone "$SOURCE" "$TARGET" --prepare --expected-revision=1 | awk '/^Baseline:/ {print $2}')
+test -n "$BASELINE_ID"
+CANDIDATE=$(keelstead site clone "$SOURCE" "$TARGET" --allocate="$BASELINE_ID" | awk '/^Candidate:/ {print $2}')
+test -n "$CANDIDATE"
+keelstead site activate "$TARGET" --candidate="$CANDIDATE" --local --expected-revision=0
+CA=/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt
+curl -fsSi --cacert "$CA" --resolve "$TARGET:8443:127.0.0.1" "https://$TARGET:8443/"
+keelstead site clone "$SOURCE" "$TARGET" --check="$BASELINE_ID"
+```
+
+The preview listens on loopback only. Use [static deployment](#static-and-proxy-candidates) on the staging hostname for subsequent edits. If the initial copy fails, verify the original files and retry allocation with the same ID. An existing candidate or active preview is preserved. Use `site status` to inspect it before activating anything.
+
+A production change invalidates the baseline and leaves the preview available for inspection. To refresh, preserve any staging work you need, [retire the stage](#delete-a-site) and prepare a new baseline. Retiring a stage preserves its history and retained files. Reusing its domain assigns a new UUID. Retire staging before deleting its production site.
 
 ## Host setup
 
