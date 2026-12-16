@@ -38,10 +38,33 @@ func TestMigrationIdentity(t *testing.T) {
 	const repo = "ghcr.io/example/app"
 	image := repo + "@sha256:" + strings.Repeat("a", 64)
 	args := []string{"tool", "private-fixture-arg"}
+	passwords := map[string]bool{}
+	roles := map[string]bool{}
 	for _, s := range []site.Site{a, b} {
 		must(db.Authorize(s, repo))
 		s.Database, err = db.PlanDatabase(s, "app", key)
 		must(err)
+		retry, e := db.PlanDatabase(s, "app", key)
+		must(e)
+		if retry != s.Database {
+			t.Fatal("changed database on retry")
+		}
+		for _, migration := range []bool{true, false} {
+			role := s.Database.Role(migration)
+			pw, e := db.Password(key, s, migration)
+			must(e)
+			if roles[role] || passwords[pw] || pw == "" {
+				t.Fatal("shared role or password")
+			}
+			roles[role], passwords[pw] = true, true
+			if s.EnvironmentName == "staging" {
+				other := s
+				other.EnvironmentName = "production"
+				if _, e = db.Password(key, other, migration); e == nil {
+					t.Fatal("wrong credential scope")
+				}
+			}
+		}
 		must(db.FinishDatabase(s))
 		s, err = db.Site(s.Domain)
 		must(err)

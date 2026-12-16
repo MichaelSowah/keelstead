@@ -35,8 +35,8 @@ func (m SiteManager) CloneBaseline(source, target string, expected int64, checkI
 	return
 }
 
-// AllocateStaging never activates a route. A failed static copy leaves a
-// bound, empty stage which can retry against the same production baseline.
+// AllocateStaging never activates a route. A failed resource allocation
+// leaves the stage bound to its original baseline for a safe retry.
 func (m SiteManager) AllocateStaging(ctx context.Context, source, target, id string) (stage site.Site, err error) {
 	target, err = site.Domain(target)
 	if err != nil {
@@ -45,8 +45,22 @@ func (m SiteManager) AllocateStaging(ctx context.Context, source, target, id str
 	err = m.updateSite(ctx, source, false, func(db *inventory.Store, prod site.Site) error {
 		var e error
 		stage, e = db.AllocateStaging(prod, target, id)
-		if e != nil || stage.Type != "static" || stage.Revision != 0 || stage.Candidate.ID != "" {
+		if e != nil || stage.Revision != 0 || stage.Candidate.Open() {
 			return e
+		}
+		if !stage.Direct() {
+			if prod.Database.ID != "" {
+				if prod.Database.State != "complete" {
+					return errors.New("finish production database provisioning before cloning")
+				}
+				if e = m.ensureDatabase(ctx, db, &stage, prod.Database.Name, true); e != nil {
+					return fmt.Errorf("retry staging allocation after checking PostgreSQL: %w", e)
+				}
+			}
+			return nil
+		}
+		if stage.Type != "static" || stage.Candidate.ID != "" {
+			return nil
 		}
 		ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 		defer cancel()

@@ -18,51 +18,61 @@ func (m SiteManager) Database(ctx context.Context, domain, name string, create b
 	if err = site.DatabaseName(name); err != nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
-	defer cancel()
 	err = m.updateSite(ctx, domain, false, func(db *inventory.Store, s site.Site) error {
-		if s.Direct() {
-			return errContainerOnly
+		if err := m.ensureDatabase(ctx, db, &s, name, create); err != nil {
+			return err
 		}
-		key, e := os.ReadFile(m.host.key())
-		if e != nil {
-			return e
-		}
-		if create {
-			s.Database, e = db.PlanDatabase(s, name, key)
-			if e != nil {
-				return e
-			}
-		}
-		d := s.Database
-		if d.ID == "" || d.Name != name {
-			return errors.New("database not found")
-		}
-		app, e := db.Password(key, s, false)
-		if e != nil {
-			return e
-		}
-		ddl, e := db.Password(key, s, true)
-		if e != nil {
-			return e
-		}
-		if d.State == "provisioning" && create {
-			if e = postgres.Provision(ctx, d, app, ddl); e != nil {
-				return e
-			}
-			if e = db.FinishDatabase(s); e != nil {
-				return e
-			}
-			d.State = "complete"
-		} else if d.State != "complete" {
-			return errors.New("provisioning incomplete; repeat database create")
-		} else if e = postgres.Check(ctx, d, app, ddl); e != nil {
-			return e
-		}
-		result = d
+		result = s.Database
 		return nil
 	})
 	return
+}
+
+// The caller holds the inventory writer lock. Provisioning is journaled
+// before touching PostgreSQL so retries use the same database and roles.
+func (m SiteManager) ensureDatabase(ctx context.Context, db *inventory.Store, s *site.Site, name string, create bool) error {
+	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	if s.Direct() {
+		return errContainerOnly
+	}
+	key, e := os.ReadFile(m.host.key())
+	if e != nil {
+		return e
+	}
+	if create {
+		s.Database, e = db.PlanDatabase(*s, name, key)
+		if e != nil {
+			return e
+		}
+	}
+	d := s.Database
+	if d.ID == "" || d.Name != name {
+		return errors.New("database not found")
+	}
+	app, e := db.Password(key, *s, false)
+	if e != nil {
+		return e
+	}
+	ddl, e := db.Password(key, *s, true)
+	if e != nil {
+		return e
+	}
+	if d.State == "provisioning" && create {
+		if e = postgres.Provision(ctx, d, app, ddl); e != nil {
+			return e
+		}
+		if e = db.FinishDatabase(*s); e != nil {
+			return e
+		}
+		s.Database.State = "complete"
+		s.Config = d.Config
+	} else if d.State != "complete" {
+		return errors.New("provisioning incomplete; repeat database create")
+	} else if e = postgres.Check(ctx, d, app, ddl); e != nil {
+		return e
+	}
+	return nil
 }
 
 func attachDatabase(db *inventory.Store, key []byte, s site.Site, env *site.Environment, migration bool) error {

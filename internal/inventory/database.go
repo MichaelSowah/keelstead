@@ -34,11 +34,18 @@ func (s *Store) loadDatabase(item *site.Site) error {
 	}
 	return d.Validate()
 }
-func dbScope(id string, d site.Database, migration bool) vault.Scope {
-	return vault.Scope{Site: id, Environment: "production", Name: "postgres/" + d.Role(migration)}
+func dbScope(item site.Site, d site.Database, migration bool) vault.Scope {
+	return vault.Scope{Site: item.ID, Environment: item.EnvironmentName, Name: "postgres/" + d.Role(migration)}
 }
 func (s *Store) Password(key []byte, item site.Site, migration bool) (string, error) {
-	p, err := s.Secret(key, dbScope(item.ID, item.Database, migration))
+	sc := dbScope(item, item.Database, migration)
+	p, err := s.Secret(key, sc)
+	// Early staging inventories used the production label with the stage
+	// UUID. Keep that UUID and role fixed when reading a legacy record.
+	if errors.Is(err, sql.ErrNoRows) && item.EnvironmentName == "staging" {
+		sc.Environment = "production"
+		p, err = s.Secret(key, sc)
+	}
 	if err != nil {
 		return "", errors.New("cannot read database credential")
 	}
@@ -85,7 +92,7 @@ func (s *Store) PlanDatabase(item site.Site, name string, key []byte) (site.Data
 	for _, migration := range []bool{false, true} {
 		raw := make([]byte, 32)
 		rand.Read(raw)
-		sc := dbScope(item.ID, d, migration)
+		sc := dbScope(item, d, migration)
 		sealed, e := vault.Seal(key, sc, []byte(hex.EncodeToString(raw)))
 		if e != nil {
 			return site.Database{}, e
