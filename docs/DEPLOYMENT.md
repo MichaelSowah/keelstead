@@ -132,17 +132,9 @@ For a different destination, authorize it separately and repeat deployment and a
 
 ## Proposed v0.2 promotion workflow
 
-The development CLI supports [preparation, allocation and baseline checks](CLI.md#prepare-a-staging-copy) for every application type and [private static previews](CLI.md#preview-a-static-site). Container and proxy stages currently stop at registration. The commands below describe the intended end-to-end workflow. For applications that call themselves or another site on the same server, review the [same-host HTTPS restriction](SECURITY.md#calls-to-sites-on-the-same-server) before selecting test dependencies.
+The development CLI supports [private PHP, Go and Docker previews](CLI.md#preview-a-container-site) and [private static previews](CLI.md#preview-a-static-site). Allocate on a `.test` hostname and launch the approved baseline digest. Build the next image in CI and test it on the existing staging hostname. Staging uses separate settings and empty resources and blocks [outbound requests](SECURITY.md#staging-visibility). Keep test dependencies inside the application. Reverse proxy allocation still needs test upstream support.
 
-Continue with the PHP 8.4 site created above. Build a PHP 8.5 image in CI and supply its digest as `ORDERS_PHP85_IMAGE`. The two hostnames select different [environments of the same site](milestones/v0.1.6.md#3-give-each-environment-a-stable-identity). Each has its own settings, credentials, database and uploads. Promotion reuses the tested digest with production settings and leaves production data in place.
-
-```bash
-keelstead site clone orders.example.com staging.example.com
-keelstead site deploy staging.example.com --image="$ORDERS_PHP85_IMAGE"
-keelstead site status staging.example.com
-keelstead site logs staging.example.com
-keelstead site promote staging.example.com --to=orders.example.com
-```
+**Planned promotion workflow.** The steps below are the design for promotion and recovery. The development CLI has no `site promote` command yet.
 
 Apply these steps to each application type. Skip database, migration, worker and scheduler steps when the site has none. For a proxy, require a separate approved test upstream before activating staging. Promote a tested routing policy with the production target explicitly validated for that environment.
 

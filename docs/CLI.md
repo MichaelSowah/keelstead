@@ -32,9 +32,43 @@ keelstead site clone orders.example.com stage.example.test --allocate="$BASELINE
 keelstead site status stage.example.test
 ```
 
-Allocation rechecks the source and target under the writer lock. It creates one staging environment per production site with a new UUID and the recorded baseline. Repeating the command returns the same environment while production still matches. Check the `Application`, `Environment` and `Baseline` fields in status. The stage starts with its own configuration and no inherited database, uploads, settings, repository grant or proxy origin. The container memory default is 256 MiB.
+Allocation rechecks the source and target under the writer lock. One staging environment per application gets a new UUID and the saved baseline. Check `Application`, `Environment` and `Baseline` in status. Repeating the command while production still matches preserves the environment, settings, existing candidate and active route. If resource setup fails, fix the reported problem and retry with the same ID. Allocation never activates a route.
 
-For PHP, Go, Docker Image and Reverse Proxy, this step only registers the environment. Container repository authorization and proxy approval on staging are unavailable until their respective isolation checks are implemented. A static stage also receives a private candidate copied from the committed snapshot. No route is activated during allocation.
+For PHP, Go and Docker, a managed production database triggers creation of an empty staging database with separate application and migration roles. Enabled uploads get a fresh directory mounted at `/uploads`. Keelstead copies no production rows, uploaded files, environment settings, secrets or deployment grants. Memory starts at 256 MiB. Static staging creates a private snapshot candidate. Reverse Proxy currently stops at registration.
+
+### Preview a container site
+
+On an existing v0.1.6 host, [upgrade the bridge policy](INSTALLATION.md#upgrading-a-v016-test-host) first. Continue from allocation above. Replace the example repository with the exact repository of the active production image. Approve it separately for staging. Supply test settings and disable app-specific scheduled work and live integrations before starting the image.
+
+```bash
+SOURCE=orders.example.com
+TARGET=stage.example.test
+keelstead site authorize "$TARGET" --repository=ghcr.io/example/orders
+keelstead site env set "$TARGET" APP_ENV=staging
+```
+
+If the app needs a schema before its health check can pass, use [one-off commands](#one-off-application-commands) on `"$TARGET"` with `--image` set to the approved digest, then seed synthetic data. A migration requires a verified backup. Use separate test credentials. The stage has no external network access, including DNS forwarding. Use in-process fakes for dependencies.
+
+```bash
+set -eo pipefail
+CANDIDATE=$(keelstead site clone "$SOURCE" "$TARGET" --launch="$BASELINE_ID" | awk '/^Candidate:/ {print $2}')
+test -n "$CANDIDATE"
+keelstead site activate "$TARGET" --candidate="$CANDIDATE" --local --expected-revision=0
+keelstead site status "$TARGET"
+curl --cacert /var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt \
+  --resolve "$TARGET:8443:127.0.0.1" "https://$TARGET:8443/"
+```
+
+Launch rechecks the source, pulls the recorded digest and runs readiness and runtime checks. Repeating launch before activation returns the same ready candidate. A changed source, an unrelated candidate or an active preview stops launch. Use `site deploy` with another digest from the approved repository for later tests, including PHP 8.5. The example assumes staging revision 1.
+
+```bash
+NEXT=$(keelstead site deploy "$TARGET" --image="$ORDERS_PHP85_IMAGE" --private --expected-revision=1 | awk '/^Candidate:/ {print $2}')
+test -n "$NEXT"
+keelstead site activate "$TARGET" --candidate="$NEXT" --local --expected-revision=1
+keelstead site clone "$SOURCE" "$TARGET" --check="$BASELINE_ID"
+```
+
+A [rollback](DEPLOYMENT.md) on the staging domain changes its code and keeps its current database and uploads. Review migration compatibility first. Promotion to production is pending.
 
 ### Preview a static site
 
@@ -55,6 +89,8 @@ keelstead site clone "$SOURCE" "$TARGET" --check="$BASELINE_ID"
 ```
 
 The preview listens on loopback only. Use [static deployment](#static-and-proxy-candidates) on the staging hostname for subsequent edits. If the initial copy fails, verify the original files and retry allocation with the same ID. An existing candidate or active preview is preserved. Use `site status` to inspect it before activating anything.
+
+### Refresh a preview
 
 A production change invalidates the baseline and leaves the preview available for inspection. To refresh, preserve any staging work you need, [retire the stage](#delete-a-site) and prepare a new baseline. Retiring a stage preserves its history and retained files. Reusing its domain assigns a new UUID. Retire staging before deleting its production site.
 

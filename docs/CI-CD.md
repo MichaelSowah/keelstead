@@ -77,6 +77,8 @@ ssh -nT keelstead-deploy "deploy 0 $IMAGE"
 ssh -nT keelstead-deploy status
 ```
 
+For a [container preview](CLI.md#preview-a-container-site), launch and activate the baseline first. Bind a separate CI grant to the staging UUID and `.test` domain with `--local`. Use its own protected key and staging revision. Production grants cannot deploy to the stage. A staging deployment updates the preview only.
+
 The server accepts only `status` and `deploy REVISION IMAGE`. It never evaluates the request as a shell command. It checks the bound site, repository, visibility and expected revision under the inventory lock. An existing candidate or stopped site blocks a new CI deployment. Successful deployment returns JSON with `revision`, `image`, `job` and `state` after HTTPS verification and cleanup. The status reply describes committed state and may include a pending `candidate` ID. It does not perform a live health probe.
 
 | Event | Response |

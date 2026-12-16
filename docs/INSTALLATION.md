@@ -6,6 +6,18 @@
 
 For the [human walkthrough](OPERATOR-CHECKLIST.md) before user invitations, build the intended commit from a clean checkout. A local Ubuntu VM with its own disk and systemd is suitable. The [accepted AI run](milestones/v0.1.6.md#independent-ai-walkthrough) used `d8fe9d4`. The current development CLI reports `v0.2.0-dev`.
 
+## Upgrading a v0.1.6 test host
+
+Save a [compatible backup and binary](BACKUP-RECOVERY.md#choose-the-operation) first. The development CLI requires a new staging rule even if you only deploy production containers. Install the new binary, review the proposed policy, then apply and check it.
+
+```bash
+keelstead network protect
+keelstead network protect --apply
+keelstead doctor
+```
+
+The installer journal skips completed steps. The explicit upgrade replaces the original v0.1.6 rules file only when its contents, owner and mode match. Review custom changes manually. Applying this policy updates the Keelstead table without restarting Docker. Existing v0.1.6 production bridges keep their names. Before reverting the CLI, restore the matching inventory and policy together. Never remove staging protection while previews are running.
+
 ## Upgrading a v0.1.5 test host
 
 Keep a current [backup and matching binary](BACKUP-RECOVERY.md) before any write. A v0.1.5 binary cannot open schema 12 or later. Finish outstanding deployments and one-off commands. Install the new CLI and ensure the Ubuntu `nftables` and `iproute2` packages are present. On an existing installation the completed installer journal skips setup. Preview the policy, check that the `10.246.0.0/16` application pool fits the host network, then apply it explicitly.

@@ -6,7 +6,7 @@ The goal for v0.2 is a safe PHP upgrade. Clone a site into private staging, test
 
 **Project status** · [v0.1 is closed](docs/milestones/v0.1.md). The [independent AI walkthrough](docs/milestones/v0.1.6.md#independent-ai-walkthrough) was accepted on 16 December 2026. [v0.2 is in development](docs/milestones/v0.2.md). A [human operator walkthrough](docs/OPERATOR-CHECKLIST.md) is required before inviting the first real users. No stable public release is available.
 
-The `v0.2.0-dev` CLI can [allocate a separate staging environment](docs/CLI.md#prepare-a-staging-copy) for all five types. Static sites can [preview an independent copy over local HTTPS](docs/CLI.md#preview-a-static-site). Container and proxy staging currently stop at registration. Copying application data and promoting a tested release are still planned.
+The `v0.2.0-dev` CLI can [preview PHP, Go and Docker releases](docs/CLI.md#preview-a-container-site) and [copy static sites](docs/CLI.md#preview-a-static-site) over loopback HTTPS. Container previews start with the production image digest, separate settings and blocked outbound traffic. Managed databases and uploads start empty. Reverse proxy staging currently stops at allocation. Promotion and automated recovery remain in development.
 
 ## Build the CLI
 
@@ -33,7 +33,7 @@ The [v0.1.1a test results](docs/milestones/v0.1.1a.md#acceptance-evidence) cover
 
 ## Launch a private Docker site
 
-Use a disposable Ubuntu AMD64 host with `v0.1.6` or `v0.2.0-dev` and confirmed recovery. The example uses the tested Linux AMD64 digest of [NGINX Unprivileged](https://github.com/nginx/docker-nginx-unprivileged). Before upgrading an existing host, [save compatible state](docs/BACKUP-RECOVERY.md#choose-the-operation). Ordinary deployments can advance the inventory to schema 16. Preparing a clone advances it to 17 and allocating staging advances it to 18. Neither schema is readable by v0.1.6. Existing test hosts need the [bridge policy upgrade](docs/INSTALLATION.md#upgrading-a-v015-test-host) before deployment.
+Use a disposable Ubuntu AMD64 host with `v0.1.6` or `v0.2.0-dev` and confirmed recovery. The example uses the tested Linux AMD64 digest of [NGINX Unprivileged](https://github.com/nginx/docker-nginx-unprivileged). Before upgrading an existing host, [save compatible state](docs/BACKUP-RECOVERY.md#choose-the-operation). Ordinary deployments can advance the inventory to schema 16. Preparing a clone advances it to 17 and allocating staging advances it to 18. Neither schema is readable by v0.1.6. Before deploying with the development CLI on a v0.1.6 host, [upgrade the bridge policy](docs/INSTALLATION.md#upgrading-a-v016-test-host).
 
 ```bash
 keelstead doctor
