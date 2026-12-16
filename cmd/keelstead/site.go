@@ -150,7 +150,7 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 			if stage.Type == "proxy" {
 				fmt.Fprintln(out, "Inventory only. Proxy staging requires a test upstream.")
 			} else if !stage.Direct() {
-				fmt.Fprintf(out, "Database: %s\nUploads: %t\nOutbound: blocked\n", stage.Database.Name, stage.Uploads)
+				fmt.Fprintf(out, "Database: %s\nUploads: %t\nOutbound policy: blocked\n", value(stage.Database.Name), stage.Uploads)
 				if stage.Repository == "" {
 					fmt.Fprintln(out, "Set staging settings and authorize the source repository before launch.")
 				}
@@ -255,6 +255,9 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 		fmt.Fprintln(out, "Application:", item.ApplicationID, "Environment:", item.EnvironmentName)
 		if item.BaselineID != "" {
 			fmt.Fprintln(out, "Baseline:", item.BaselineID)
+			if !item.Direct() {
+				fmt.Fprintln(out, "Outbound policy: blocked")
+			}
 		}
 		if item.Direct() {
 			if item.Type == "static" {
