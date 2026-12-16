@@ -34,7 +34,26 @@ get image.test / -f | grep -F 'Keelstead Go'
 get docs.test /deep/link -f | grep -Fx 'recovered homepage'
 get docs.test /assets/a.txt -f | grep -Fx 'exact asset'
 test "$(get docs.test /assets/missing.js -o /dev/null -w '%{http_code}')" = 404
-get proxy.test / -f | grep -Fx 'independent proxy'
+if [[ ${EXTENDED:-0} == 1 ]]; then
+    get proxy.test / -f | grep -Fx 'origin 18222'
+    get preview.test / -f | grep -Fx 'origin 18221'
+    get orders-live.test / -f | grep -Fx source-hotfix-B
+    get orders-stage.test / -f | grep -Fx source-hotfix-B
+    paused_id=$(keelstead site status paused.test | awk '/^ID:/ {print $2}')
+    test -n "$paused_id"
+    starts="/srv/keelstead/sites/$paused_id/$paused_id/uploads/starts"
+    test "$(get paused.test / -o /dev/null -w '%{http_code}')" = 503
+    diff -u <(echo before) "$starts"
+    container=$(docker ps -aq --filter "label=dev.keelstead.site=$paused_id")
+    test "$(docker inspect -f '{{.State.Status}}' "$container")" = created
+    if [[ ${START_PAUSED:-0} == 1 ]]; then
+        keelstead site start paused.test
+        get paused.test / -f | grep -Fx 'Keelstead Go before'
+        diff -u <(printf 'before\nbefore\n') "$starts"
+    fi
+else
+    get proxy.test / -f | grep -Fx 'independent proxy'
+fi
 test "$(keelstead site migrations orders-live.test | grep -c ' expand exit-0 ')" = 1
 # The database and file writes are reversible and limited to the synthetic fixture.
 probe='
