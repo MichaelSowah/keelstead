@@ -38,12 +38,30 @@ PRAGMA user_version=10;`
 // The host writer lock serializes approvals, deployments and retirement.
 // Keep both the current approvals and previous pins of non-retired sites
 // separate. Re-approving DNS must not free an address still used by a route.
-func (s *Store) checkOrigin(item site.Site, o site.Origin) error {
+func (s *Store) checkOrigin(item site.Site, o site.Origin, restoring bool) error {
 	if item.Type != "proxy" || o.Validate(item.Domain) != nil {
 		return errors.New("expected a valid proxy origin")
 	}
 	stage := item.EnvironmentName == "staging"
-	if stage {
+	// An existing stage normally becomes stale as soon as its release is
+	// promoted. Only recovery of that committed route may use its old
+	// baseline. New approvals, deployments and promotions still need freshness.
+	if stage && restoring {
+		var bound bool
+		err := s.db.QueryRow(`SELECT EXISTS(
+          SELECT 1 FROM environments e JOIN clone_baselines b ON b.job_id=e.baseline_id
+          JOIN environments prod ON prod.id=b.production_id
+          WHERE e.id=? AND e.application_id=prod.id AND prod.id=? AND b.target=?
+          AND e.name='staging' AND prod.name='production'
+          AND e.retired=0 AND prod.retired=0 AND b.retired=0)`,
+			item.ID, item.ApplicationID, item.Domain).Scan(&bound)
+		if err != nil {
+			return err
+		}
+		if !bound {
+			return errors.New("missing staging proxy binding")
+		}
+	} else if stage {
 		if _, err := s.StagingSource(item); err != nil {
 			return err
 		}
@@ -73,7 +91,7 @@ func (s *Store) checkOrigin(item site.Site, o site.Origin) error {
 }
 
 func (s *Store) ApproveOrigin(item site.Site, o site.Origin) error {
-	if err := s.checkOrigin(item, o); err != nil {
+	if err := s.checkOrigin(item, o, false); err != nil {
 		return err
 	}
 	tx, err := s.db.Begin()
@@ -95,6 +113,19 @@ func (s *Store) ApproveOrigin(item site.Site, o site.Origin) error {
 }
 
 func (s *Store) Approved(item site.Site, url string) (site.Origin, error) {
+	return s.approved(item, url, false)
+}
+
+// RecoveryOrigin checks only the previously committed endpoint. It cannot
+// authorize a different pin or publish a new route.
+func (s *Store) RecoveryOrigin(item site.Site) (site.Origin, error) {
+	if !item.Recovery || item.Mode != "local" || item.Revision == 0 || !validArtifact(item, item.Active) {
+		return site.Origin{}, errors.New("expected committed recovery proxy")
+	}
+	return s.approved(item, item.Active.Origin.URL, true)
+}
+
+func (s *Store) approved(item site.Site, url string, restoring bool) (site.Origin, error) {
 	o := site.Origin{URL: url}
 	err := s.db.QueryRow("SELECT address FROM origins WHERE site_id=? AND url=?", item.ID, url).Scan(&o.Address)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -103,7 +134,7 @@ func (s *Store) Approved(item site.Site, url string) (site.Origin, error) {
 	if err != nil {
 		return o, err
 	}
-	return o, s.checkOrigin(item, o)
+	return o, s.checkOrigin(item, o, restoring)
 }
 
 var sha = regexp.MustCompile(`^[0-9a-f]{64}$`)

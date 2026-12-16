@@ -6,10 +6,12 @@ package host
 import (
 	"bytes"
 	"context"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -240,5 +242,82 @@ func TestFreshRoutesPrepareOneBackendPerSwitch(t *testing.T) {
 	}
 	if !equal(routes.file, initial) {
 		t.Fatal("bootstrap not restored")
+	}
+}
+
+func TestRestoreCommittedProxyAfterSourceChanges(t *testing.T) {
+	for _, change := range []string{"unchanged", "promoted", "route-only hotfix"} {
+		t.Run(change, func(t *testing.T) {
+			m, key := backupFixture(t)
+			ctx := t.Context()
+			upstream := func() string {
+				return localUpstream(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) }))
+			}
+			a, b, c, d := upstream(), upstream(), upstream(), upstream()
+			deploy := func(name, url string, n int64) {
+				_, err := m.AuthorizeOrigin(ctx, name, url, name == stageTarget)
+				must(t, err)
+				cand, err := m.Prepare(ctx, name, "proxy", url, n, false)
+				must(t, err)
+				must(t, m.Activate(ctx, name, cand.ID, "local", n))
+			}
+			_, err := m.Create(site.Spec{Domain: stageSource, Type: "proxy", Health: "/"})
+			must(t, err)
+			deploy(stageSource, a, 0)
+			base, err := m.CloneBaseline(stageSource, stageTarget, 1, "")
+			must(t, err)
+			_, err = m.AllocateStaging(ctx, stageSource, stageTarget, base.ID)
+			must(t, err)
+			deploy(stageTarget, b, 0)
+			_, err = m.AuthorizeOrigin(ctx, stageSource, c, false)
+			must(t, err)
+			req := previewPromotion(t, m, PromotionRequest{Production: stageSource, Stage: stageTarget, StageRevision: 1, Baseline: base.ID, Upstream: c, Version: "review"})
+			switch change {
+			case "promoted":
+				_, err = m.Promote(ctx, req, io.Discard)
+				must(t, err)
+			case "route-only hotfix":
+				deploy(stageSource, d, 1)
+				if _, err = m.Promote(ctx, req, io.Discard); err == nil || !strings.Contains(err.Error(), "stale") {
+					t.Fatalf("stale review: %v", err)
+				}
+				if _, err = os.Stat(m.host.backups()); !os.IsNotExist(err) {
+					t.Fatal("unexpected backup")
+				}
+				t.Log("stale promotion blocked before backup")
+			}
+			_, err = m.Create(site.Spec{Domain: "neighbor.test", Type: "static", Health: "/"})
+			must(t, err)
+			dir, err := filepath.EvalSymlinks(t.TempDir())
+			must(t, err)
+			must(t, os.WriteFile(filepath.Join(dir, "index.html"), []byte("neighbor"), 0600))
+			candidate, err := m.Prepare(ctx, "neighbor.test", "static", dir, 0, false)
+			must(t, err)
+			must(t, m.Activate(ctx, "neighbor.test", candidate.ID, "local", 0))
+			r, _, data := openBackup(t, m, key, "")
+			t.Log("verified host archive")
+			restored, apply := restoreFixture(t, m, r.ID, data)
+			p, err := apply("")
+			if err != nil {
+				t.Fatal("restore preview", err)
+			}
+			if len(p.Sites) != 3 {
+				t.Fatal("missing site")
+			}
+			_, err = apply(p.Confirmation)
+			must(t, err)
+			st, err := restored.recorded(stageTarget)
+			must(t, err)
+			if st.Active.Origin.URL != b || !st.Isolated() {
+				t.Fatal("staging pin changed")
+			}
+			if change != "unchanged" {
+				if _, e := restored.Promote(ctx, req, io.Discard); e == nil {
+					t.Fatal("stale promotion accepted after recovery")
+				}
+			}
+			_, err = restored.recorded("neighbor.test")
+			must(t, err)
+		})
 	}
 }

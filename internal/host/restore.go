@@ -223,7 +223,14 @@ func (m SiteManager) checkPayload(ctx context.Context, db *inventory.Store, tmp 
 	}
 	if s.Type == "proxy" {
 		if live && s.Revision > 0 {
-			return m.checkArtifact(ctx, db, s, s.Active)
+			o, err := db.RecoveryOrigin(s)
+			if err != nil {
+				return err
+			}
+			if o != s.Active.Origin || !strings.HasPrefix(o.URL, "http://127.0.0.1:") {
+				return errors.New("private restore requires the approved loopback test origin")
+			}
+			return o.Probe(ctx, s)
 		}
 		return nil
 	}
