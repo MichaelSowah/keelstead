@@ -343,6 +343,8 @@ Permanent removal is a separate, explicitly confirmed operation outside the v0.1
 
 Run `keelstead site backup DOMAIN` for one environment or `keelstead backup create` for the host. Use `keelstead backup verify ID` on the host and `keelstead backup verify ID --stdin` with a decrypted tar on the operator computer. Follow the [capture and verification procedure](BACKUP-RECOVERY.md#encrypted-backups) before relying on either command.
 
+Use `keelstead backup schedule [DOMAIN] --daily=HH:MM` in UTC. Omit the domain for a host backup. See [timers and cancellation](BACKUP-RECOVERY.md#scheduled-backups) for inspection and `keelstead backup unschedule SCHEDULE_ID`.
+
 ## Later commands
 
 The [v0.2 milestone](milestones/v0.2.md) still needs `keelstead site promote` and `keelstead site restore`. See [promotion](DEPLOYMENT.md) and [recovery](BACKUP-RECOVERY.md) for their proposed workflows.

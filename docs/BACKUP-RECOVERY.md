@@ -29,6 +29,22 @@ age -d -i recovery.identity archive.tar.age | keelstead backup verify "$ID" --st
 
 This reads the complete decrypted stream without extraction and checks the ID, format, ordered members, hashes and required payloads. A passing check does not prove that the application will restore. Only the fresh-server drill establishes that.
 
+## Scheduled backups
+
+Install the development binary at `/usr/local/bin/keelstead`. Choose a quiet daily window in UTC. The first example covers the host. The second covers only one environment.
+
+```bash
+keelstead backup schedule --daily=02:00
+keelstead backup schedule orders.example.com --daily=03:30
+systemctl list-timers 'keelstead-backup-*'
+journalctl -u "keelstead-backup-$SCHEDULE_ID.service"
+keelstead backup unschedule "$SCHEDULE_ID"
+```
+
+Use the printed schedule UUID for `SCHEDULE_ID`. Each host or environment gets one persistent systemd timer. Repeat the command to update the time. A missed run can start when the timer becomes active again. Check the journal for a new backup ID and checksum. Check disk space and alert on failed or overdue runs externally. Timers queue behind other scheduled captures. Each service has a six-hour limit including queue time. Ordinary changes can still make capture fail, so check the result after a busy deployment window.
+
+Unscheduling disables the timer and keeps its unit files, any running capture and all prior backups. Retiring a site leaves the timer bound to the retired UUID. Disable it explicitly. A new site at the same domain needs its own schedule. Recreate schedules deliberately after a restore.
+
 ## Persistent uploads
 
 For each enabled environment, `site status` lists the application and environment IDs as `Application` and `ID`. Back up `/srv/keelstead/sites/APPLICATION_ID/ID/uploads/` separately from image layers. Production uses its original UUID in both positions. Include retired directories where retention requires them.

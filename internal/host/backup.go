@@ -34,6 +34,10 @@ type Receipt struct {
 func (l layout) backups() string { return filepath.Join(l.data, "backups") }
 
 func (m SiteManager) Backup(ctx context.Context, domain, version string) (Receipt, error) {
+	return m.backup(ctx, domain, version, "", "")
+}
+
+func (m SiteManager) backup(ctx context.Context, domain, version, server, scope string) (Receipt, error) {
 	var r Receipt
 	var err error
 	if domain != "" {
@@ -43,6 +47,18 @@ func (m SiteManager) Backup(ctx context.Context, domain, version string) (Receip
 		}
 	}
 	err = m.inventoryContext(ctx, true, func(db *inventory.Store, h inventory.Server) error {
+		if server != "" {
+			if server != h.ID {
+				return errors.New("backup schedule belongs to another server")
+			}
+			if scope != "host" {
+				var e error
+				domain, e = db.ScheduledDomain(scope)
+				if e != nil {
+					return e
+				}
+			}
+		}
 		if err := requireSettled(db); err != nil {
 			return err
 		}

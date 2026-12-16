@@ -32,6 +32,8 @@ const usage = `Keelstead — single-server host management
   keelstead doctor
   keelstead site backup DOMAIN
   keelstead backup create
+  keelstead backup schedule [DOMAIN] --daily=HH:MM
+  keelstead backup unschedule SCHEDULE_ID
   keelstead backup verify ID [--stdin]
   keelstead ci history DOMAIN
   keelstead ci key DOMAIN (--local | --public) < deploy.pub
@@ -100,7 +102,7 @@ func run(args []string, out, errs io.Writer) int {
 				fmt.Fprintln(errs, usage)
 				return 2
 			}
-			return createBackup(args[2], out, errs, host.Sites())
+			return createBackup(args[2], "", "", out, errs, host.Sites())
 		}
 		if len(args) > 1 && args[1] == "migrations" {
 			if len(args) != 3 {

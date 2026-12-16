@@ -119,3 +119,12 @@ func (s *Store) BackupRecords(ctx context.Context, item site.Site) (map[string][
 	}
 	return out, nil
 }
+
+// Scheduled jobs never follow a domain from a retired site to its replacement.
+func (s *Store) ScheduledDomain(id string) (string, error) {
+	var domain string
+	if err := s.db.QueryRow("SELECT domain FROM sites WHERE id=? AND domain NOT LIKE '@%'", id).Scan(&domain); err != nil {
+		return "", errors.New("scheduled environment missing or retired")
+	}
+	return site.Domain(domain)
+}

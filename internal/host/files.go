@@ -168,7 +168,11 @@ func ensure(path string, b []byte) error {
 
 // Site writers always reload inventory and check revisions after this wait.
 func waitLock(ctx context.Context, dir string) (*os.File, error) {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	return waitDirectoryLock(ctx, dir, 5*time.Second)
+}
+
+func waitDirectoryLock(ctx context.Context, dir string, timeout time.Duration) (*os.File, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	tick := time.NewTicker(50 * time.Millisecond)
 	defer tick.Stop()
