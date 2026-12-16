@@ -22,6 +22,7 @@ type testRoutes struct {
 	file        routing.Config
 	reject      context.CancelFunc
 	failRestore bool
+	down        bool
 }
 
 func (r *testRoutes) Install(ctx context.Context, from, to routing.Config, recovering bool) error {
@@ -39,6 +40,9 @@ func (r *testRoutes) Verify(ctx context.Context, s site.Site) error {
 		r.reject()
 		r.reject = nil
 		return errors.New("wrong revision")
+	}
+	if r.down {
+		return errors.New("backend unavailable")
 	}
 	return nil
 }
@@ -91,6 +95,7 @@ func TestActivationRecoveryAndRollback(t *testing.T) {
 	}
 	for _, interrupt := range []bool{false, true} {
 		bad, cancel := context.WithCancel(ctx)
+		routes.down = true
 		routes.reject = cancel
 		routes.failRestore = interrupt
 		err = m.Activate(bad, domain, next.ID, "local", 1)
@@ -110,14 +115,17 @@ func TestActivationRecoveryAndRollback(t *testing.T) {
 			t.Fatal("failed switch affected original release")
 		}
 	}
+	routes.down = false
 	d.removeErr = errors.New("interrupted drain")
 	if m.Activate(ctx, domain, next.ID, "local", 1) == nil {
 		t.Fatal("missed interrupted drain")
 	}
 	check(2, b)
+	routes.down = true
 	d.removeErr = nil
 	must(t, m.Reconcile(ctx))
 	must(t, m.Reconcile(ctx))
+	routes.down = false
 	if m.Rollback(ctx, domain, 1) == nil {
 		t.Fatal("stale rollback accepted")
 	}
@@ -133,4 +141,54 @@ func TestActivationRecoveryAndRollback(t *testing.T) {
 
 func equal(a, b routing.Config) bool {
 	return bytes.Equal(a.File, b.File) && maps.Equal(a.Targets, b.Targets)
+}
+
+func TestFailedRepairLeavesNeighborWritable(t *testing.T) {
+	l, o, _ := sandbox(t)
+	_, err := l.initialize(o, testMount)
+	must(t, err)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) }))
+	defer srv.Close()
+	d := &testDocker{port: uint16(srv.Listener.Addr().(*net.TCPAddr).Port)}
+	routes := &testRoutes{file: routing.Config{File: []byte(routing.Bootstrap)}}
+	m := SiteManager{l, func() []Check { return nil }, func() error { return nil }, func() (candidateEngine, error) { return d, nil }, routes}
+	const domain = "demo.test"
+	const repo = "ghcr.io/team/demo"
+	a := repo + "@sha256:" + strings.Repeat("a", 64)
+	b := repo + "@sha256:" + strings.Repeat("b", 64)
+	ctx := t.Context()
+	_, err = m.Create(site.Spec{Domain: domain, Type: "docker", Health: "/", Port: 8080})
+	must(t, err)
+	must(t, m.Authorize(domain, repo))
+	c, err := m.Launch(ctx, domain, a, 0)
+	must(t, err)
+	if m.Activate(ctx, domain, c.ID, "public", 0) == nil || m.Activate(ctx, domain, "stale", "local", 0) == nil {
+		t.Fatal("ignored target guard")
+	}
+	must(t, m.Activate(ctx, domain, c.ID, "local", 0))
+	first := routes.file
+
+	_, err = m.Create(site.Spec{Domain: "other.test", Type: "docker", Health: "/", Port: 8080})
+	must(t, err)
+	routes.down = true
+	next, err := m.Launch(ctx, domain, b, 1)
+	must(t, err)
+	attempt, cancel := context.WithCancel(ctx)
+	defer cancel()
+	routes.reject = cancel
+	if m.Activate(attempt, domain, next.ID, "local", 1) == nil || !equal(first, routes.file) {
+		t.Fatal("unexpected activation or wrong target")
+	}
+	must(t, m.Authorize("other.test", repo))
+	must(t, m.Reconcile(ctx))
+	must(t, m.Reconcile(ctx))
+	routes.down = false
+	must(t, m.Activate(ctx, domain, next.ID, "local", 1))
+}
+
+func (r *testRoutes) Confirm(_ context.Context, expected routing.Config, _ site.Site) error {
+	if !equal(expected, r.file) {
+		return errors.New("unexpected recovered route")
+	}
+	return nil
 }

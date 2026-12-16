@@ -15,6 +15,7 @@ import (
 )
 
 type router interface {
+	Confirm(context.Context, routing.Config, site.Site) error
 	Install(context.Context, routing.Config, routing.Config, bool) error
 	Verify(context.Context, site.Site) error
 }
@@ -197,8 +198,8 @@ func (m SiteManager) restore(db *inventory.Store, p inventory.Change, s site.Sit
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
 	err := m.router.Install(ctx, after, before, true)
-	if err == nil && s.Revision != 0 {
-		err = m.verify(ctx, s)
+	if err == nil {
+		err = m.router.Confirm(ctx, before, s)
 	}
 	if err != nil {
 		return fmt.Errorf("route recovery incomplete; run keelstead site reconcile: %w", err)
@@ -285,10 +286,16 @@ func (m SiteManager) Reconcile(ctx context.Context) error {
 		if p.Step != "draining" || s.Active.ID != p.CandidateID || s.Revision != p.Revision {
 			return errors.New("inconsistent route journal")
 		}
+		committed, _, err := renderChange(db, s)
+		if err != nil {
+			return err
+		}
+		verifyCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
+		defer cancel()
+		if err = m.router.Confirm(verifyCtx, committed, s); err != nil {
+			return err
+		}
 		if s.Direct() {
-			if err = m.verify(ctx, s); err != nil {
-				return err
-			}
 			return db.FinishRoute(p.ID, true)
 		}
 		docker, err := m.connect()
@@ -296,13 +303,6 @@ func (m SiteManager) Reconcile(ctx context.Context) error {
 			return err
 		}
 		defer docker.Close()
-		s.Candidate = s.Active
-		if err = checkReady(ctx, docker, s); err != nil {
-			return err
-		}
-		if err = m.verify(ctx, s); err != nil {
-			return err
-		}
 		var previous site.Candidate
 		if p.Revision > 1 {
 			previous, _, err = db.Deployment(s, p.Revision-1)

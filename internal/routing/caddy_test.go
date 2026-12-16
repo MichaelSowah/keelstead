@@ -315,3 +315,29 @@ func TestPersistentTarget(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestConfirmUsesCommittedTargetWithoutHTTP(t *testing.T) {
+	root := t.TempDir()
+	s := route("down.test", 12345)
+	cfg, err := Render([]site.Site{s})
+	if err != nil {
+		t.Fatal(err)
+	}
+	loads := 0
+	c := Caddy{path: filepath.Join(root, "Caddyfile"), validate: func(context.Context, string) error { return nil }, reload: func(context.Context) error { loads++; return nil }}
+	if err = replace(c.path, cfg.File, 0644, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err = c.switchTarget(nil, cfg.Targets, false); err != nil {
+		t.Fatal(err)
+	}
+	if err = c.Confirm(t.Context(), cfg, s); err != nil {
+		t.Fatal(err)
+	}
+	if err = c.switchTarget(cfg.Targets, map[string]string{s.Domain: "12345-2.live"}, false); err != nil {
+		t.Fatal(err)
+	}
+	if c.Confirm(t.Context(), cfg, s) == nil || loads != 1 {
+		t.Fatal("accepted unrelated route")
+	}
+}

@@ -284,3 +284,46 @@ func (c Caddy) Verify(ctx context.Context, s site.Site) error {
 	}
 	return nil
 }
+
+// Confirm reloads the proven startup file and checks the live target Caddy
+// resolves on every request. Recovery must also work with an offline app.
+func (c Caddy) Confirm(ctx context.Context, expected Config, s site.Site) error {
+	b, err := checked(c.path)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(b, expected.File) {
+		return errors.New("recovery Caddyfile mismatch")
+	}
+	if !s.Direct() {
+		domain, err := site.Domain(s.Domain)
+		if err != nil || domain != s.Domain {
+			return errors.New("invalid recovery domain")
+		}
+		root := filepath.Join(filepath.Dir(c.path), "keelstead")
+		dir := filepath.Join(root, domain)
+		for _, p := range []string{root, dir} {
+			if err := targetDir(p); err != nil {
+				return err
+			}
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return err
+		}
+		if want := expected.Targets[domain]; want != "" {
+			if len(entries) != 1 || entries[0].Name() != want {
+				return errors.New("recovery target mismatch")
+			}
+			if _, err = checked(filepath.Join(dir, want)); err != nil {
+				return err
+			}
+		} else if len(entries) != 0 {
+			return errors.New("unexpected recovery target")
+		}
+	}
+	if err = c.validate(ctx, c.path); err != nil {
+		return err
+	}
+	return c.reload(ctx)
+}
