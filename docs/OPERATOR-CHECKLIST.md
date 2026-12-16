@@ -4,6 +4,8 @@
 
 Use this exercise on an empty, disposable Ubuntu 24.04 AMD64 server. A second operator should complete it from the published instructions without help from the implementer. Use synthetic data and a dedicated repository. Record any missing or ambiguous steps. A successful automated run covers different evidence.
 
+For the v0.1.6 walkthrough, use a clean Git checkout of `d8fe9d43dc37b4695f67d12e0a59bd4ec124eb3e`. Verify the commit and an empty `git status --porcelain` before building. Run the checklist from that checkout even if `dev` has advanced. Record the results separately. The automated rehearsal and the independent review of individual fixes are supporting evidence only.
+
 ## 1. Establish the host
 
 - [ ] Follow [installation](INSTALLATION.md) from a clean checkout. Record the Git revision, build architecture and `keelstead version`.
