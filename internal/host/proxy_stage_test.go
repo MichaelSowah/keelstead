@@ -20,22 +20,27 @@ import (
 // Use only bound local test servers in the proxy port range.
 func testUpstream(t *testing.T, hits *atomic.Int32, status *atomic.Int32, staging bool) string {
 	t.Helper()
+	return localUpstream(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		if (r.Header.Get("X-Keelstead-Environment") == "staging") != staging || (r.Header.Get("X-Keelstead-Integrations") == "disabled") != staging {
+			t.Error("unexpected integration markers")
+		}
+		if r.URL.Path != "/ready" {
+			w.WriteHeader(404)
+			return
+		}
+		w.WriteHeader(int(status.Load()))
+	}))
+}
+
+func localUpstream(t *testing.T, handler http.Handler) string {
+	t.Helper()
 	for port := 17000; port <= 19999; port++ {
 		l, err := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", port))
 		if err != nil {
 			continue
 		}
-		server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			hits.Add(1)
-			if (r.Header.Get("X-Keelstead-Environment") == "staging") != staging || (r.Header.Get("X-Keelstead-Integrations") == "disabled") != staging {
-				t.Error("unexpected integration markers")
-			}
-			if r.URL.Path != "/ready" {
-				w.WriteHeader(404)
-				return
-			}
-			w.WriteHeader(int(status.Load()))
-		}))
+		server := httptest.NewUnstartedServer(handler)
 		server.Listener.Close()
 		server.Listener = l
 		server.Start()

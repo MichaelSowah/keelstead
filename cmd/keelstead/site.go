@@ -253,6 +253,9 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 		fmt.Fprintf(out, "Site: %s\nID: %s\nType: %s\nPort: %s\nHealth: %s\nCreated (UTC): %s\nState: %s\nRevision: %d\n",
 			item.Domain, item.ID, item.Type, portLabel(item), item.Health, item.CreatedAt, item.State(), item.Revision)
 		fmt.Fprintln(out, "Application:", item.ApplicationID, "Environment:", item.EnvironmentName)
+		if item.Recovery {
+			fmt.Fprintln(out, "Recovery copy: private HTTPS, isolated integrations and suspended processes")
+		}
 		if item.BaselineID != "" {
 			fmt.Fprintln(out, "Baseline:", item.BaselineID)
 			if !item.Direct() {

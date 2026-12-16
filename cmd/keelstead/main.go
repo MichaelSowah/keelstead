@@ -33,6 +33,7 @@ const usage = `Keelstead — single-server host management
   keelstead doctor
   keelstead site backup DOMAIN [--offsite]
   keelstead backup create [--offsite]
+  keelstead backup restore ID --archive=/absolute/host.tar (--check | --confirm=TOKEN) < SOURCE_KEY
   keelstead backup push ID
   keelstead backup schedule [DOMAIN] --daily=HH:MM [--offsite]
   keelstead backup unschedule SCHEDULE_ID

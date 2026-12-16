@@ -103,6 +103,8 @@ age -d -i recovery.identity key-v1.age |
 
 This read-only check takes exactly 32 bytes on stdin and authenticates the server proof and every encrypted record, including old settings. Compare the reported count against a known fixture. A zero count proves only the server binding. Repeat with the matching export and version 2 for a new installation. No installed target key is needed or replaced. Retain every export separately for as long as its backups are needed.
 
+[Whole-host restore](BACKUP-RECOVERY.md#fresh-server-drill) requires a separately initialized destination. Only import a trusted backup. Recovery decrypts source records, generates new managed database passwords and seals the records under the replacement host’s own key. The operator retains the original export separately. Keep recovery isolated even after the HTTPS checks pass. The database, settings, uploads and private archive contain sensitive data. The application may still use integrations unknown to Keelstead. Treat both machines as containing production data.
+
 ### Material and recovery policy
 
 | Material | Where it belongs | Recovery rule |

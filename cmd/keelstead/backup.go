@@ -18,6 +18,9 @@ import (
 )
 
 func backupCommand(args []string, in io.Reader, out, errs io.Writer, m host.SiteManager) int {
+	if len(args) > 0 && args[0] == "restore" {
+		return restoreCommand(args[1:], in, out, errs, m)
+	}
 	if len(args) == 2 && args[0] == "push" && backup.ValidID(args[1]) {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()

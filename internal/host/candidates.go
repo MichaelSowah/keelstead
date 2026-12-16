@@ -197,7 +197,7 @@ func (m SiteManager) launch(ctx context.Context, db *inventory.Store, docker can
 		return failed("container recording failed", err)
 	}
 	// A long image pull may outlive the initial policy check.
-	if s.EnvironmentName == "staging" {
+	if s.Isolated() {
 		if err = m.requireServices(); err != nil {
 			return failed("staging prerequisites changed", err)
 		}

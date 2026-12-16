@@ -9,6 +9,7 @@ import (
 )
 
 func TestBackupUsage(t *testing.T) {
+	const id = "11111111-2222-4333-8444-555555555555"
 	for _, args := range [][]string{
 		{"site", "backup"},
 		{"site", "backup", "", "--offsite"},
@@ -18,6 +19,11 @@ func TestBackupUsage(t *testing.T) {
 		{"backup", "schedule", "site.test", "--offsite", "--daily=01:30"},
 		{"backup", "verify", "../", "--stdin"},
 		{"backup", "push", "not-an-id"},
+		{"backup", "restore", "invalid", "--archive=/root/archive.tar", "--check"},
+		{"backup", "restore", id, "--check"},
+		{"backup", "restore", id, "--archive=/root/archive.tar"},
+		{"backup", "restore", id, "--archive=/root/archive.tar", "--confirm=bad"},
+		{"backup", "restore", id, "--archive=/root/archive.tar", "--check", "--confirm=bad"},
 		{"backup", "run", "not-an-id", "host", "--offsite"},
 		{"backup", "unschedule", "host"},
 	} {

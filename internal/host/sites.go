@@ -46,6 +46,9 @@ func (m SiteManager) inventoryContext(ctx context.Context, write bool, fn func(*
 		}
 		defer guard.Close()
 	}
+	if err := l.checkRestore(); err != nil {
+		return err
+	}
 	if err := private(l.database(), false); err != nil {
 		return err
 	}

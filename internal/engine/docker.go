@@ -82,7 +82,7 @@ func verifyImage(image string, result client.ImageInspectResult) error {
 
 func labels(s site.Site) map[string]string {
 	l := map[string]string{"dev.keelstead.server": s.ServerID, "dev.keelstead.site": s.ID, "dev.keelstead.candidate": s.Candidate.ID}
-	if s.EnvironmentName == "staging" {
+	if s.Isolated() {
 		l["dev.keelstead.environment"] = "staging"
 	}
 	return l
@@ -121,7 +121,7 @@ func createOptions(s site.Site, networkID, hostPort string) client.ContainerCrea
 		},
 	}
 	// Never let Docker forward a stage lookup to the host resolver.
-	if s.EnvironmentName == "staging" && networkID != "none" {
+	if s.Isolated() && networkID != "none" {
 		opts.HostConfig.DNS = []netip.Addr{loopback}
 	}
 	return opts
@@ -195,7 +195,7 @@ func (d *Docker) verifyStageNetwork(ctx context.Context, s site.Site, c containe
 }
 
 func (d *Docker) Start(ctx context.Context, s site.Site) error {
-	if s.EnvironmentName == "staging" {
+	if s.Isolated() {
 		r, err := d.api.ContainerInspect(ctx, s.Candidate.ContainerID, client.ContainerInspectOptions{})
 		if err != nil {
 			return errors.New("cannot inspect stage before start")
@@ -216,7 +216,7 @@ func (d *Docker) Binding(ctx context.Context, s site.Site) (uint16, error) {
 	if err != nil {
 		return 0, errors.New("cannot inspect candidate")
 	}
-	if s.EnvironmentName == "staging" {
+	if s.Isolated() {
 		if err = d.verifyStageNetwork(ctx, s, res.Container); err != nil {
 			return 0, err
 		}

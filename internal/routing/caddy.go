@@ -102,7 +102,7 @@ func render(sites []site.Site, root string) (Config, error) {
 			address += ":8443"
 			options = "    bind 127.0.0.1\n    tls internal\n"
 		}
-		if s.EnvironmentName == "staging" {
+		if s.Isolated() {
 			if s.Mode != "local" {
 				return Config{}, errors.New("staging requires local HTTPS")
 			}
@@ -322,7 +322,7 @@ func (c Caddy) Verify(ctx context.Context, s site.Site) error {
 	if resp.StatusCode != 200 || resp.Header.Get("X-Keelstead-Revision") != strconv.FormatInt(s.Revision, 10) {
 		return errors.New("unexpected HTTPS response or deployment revision")
 	}
-	if s.EnvironmentName == "staging" && !slices.Contains(resp.Header.Values("Content-Security-Policy"), stageCSP) {
+	if s.Isolated() && !slices.Contains(resp.Header.Values("Content-Security-Policy"), stageCSP) {
 		return errors.New("missing staging browser policy")
 	}
 	if s.Type == "static" {

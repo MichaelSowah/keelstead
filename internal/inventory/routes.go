@@ -78,6 +78,11 @@ func (s *Store) loadActive(item *site.Site) error {
 	if err != nil {
 		return err
 	}
+	if v >= restoreVersion {
+		if err = s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM restored_sites WHERE site_id=?)", item.ID).Scan(&item.Recovery); err != nil {
+			return err
+		}
+	}
 	if v >= 12 {
 		if err = loadEnvironment(s.db, item, v); err != nil {
 			return err

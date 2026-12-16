@@ -79,7 +79,7 @@ Pause all writers, including one-offs, and capture uploads with a consistent dat
 
 ## Choose the operation
 
-**Inventory compatibility.** v0.2.0-dev reads schemas 1–21. The first successful `site clone --prepare` writes schema 17 and `--allocate` writes schema 18. Creating a promotion candidate requires at least schema 19, even if the switch fails. Workers require schema 20 and application schedulers require schema 21. Scoped records include commands and desired state. Stop the old host from scheduling and consuming jobs before starting processes on a replacement. Recheck the new owner against the restored deployment. Keep the matching development binary. Include both the production and staging IDs, baseline history and separate static snapshots in a host recovery set. To go back to v0.1.6, recover a compatible inventory and matching host state. Replacing the binary alone leaves the older CLI unable to read the database. v0.1.6 reads versions 1–16 and can advance the inventory to 16. v0.1.5 can advance the inventory to schema 11. v0.1.4 supports up to schema 10. Review restricted deployment grants separately after a restore, including the target site IDs and pinned host key. v0.1.3 supports up to schema 9. Preserve `/srv/keelstead-public/` including manifests and prior release directories. Verify pinned proxy destinations on a replacement server. v0.1.2 supports up to schema 5. Preserve PostgreSQL data, roles, privileges and `/etc/postgresql/16/main/pg_hba.conf` alongside the encrypted database settings. Keep a consistent inventory with matching CLI, Caddy startup file, `/etc/caddy/keelstead/` target directories and host configuration plus an independently recoverable key. A pre-activation inventory cannot describe later routes or resource ownership. Before any downgrade, account for the active containers and routing changes. Do not restore a stale Caddyfile without checking that the expected backend still owns each port.
+**Inventory compatibility.** v0.2.0-dev reads schemas 1–22. The first successful `site clone --prepare` writes schema 17 and `--allocate` writes schema 18. Creating a promotion candidate requires at least schema 19, even if the switch fails. Workers require schema 20 and application schedulers require schema 21. Whole-host restore writes schema 22 on the destination. Scoped records include commands and desired state. Stop the old host from scheduling and consuming jobs before starting processes on a replacement. Recheck the new owner against the restored deployment. Keep the matching development binary. Include both the production and staging IDs, baseline history and separate static snapshots in a host recovery set. To go back to v0.1.6, recover a compatible inventory and matching host state. Replacing the binary alone leaves the older CLI unable to read the database. v0.1.6 reads versions 1–16 and can advance the inventory to 16. v0.1.5 can advance the inventory to schema 11. v0.1.4 supports up to schema 10. Review restricted deployment grants separately after a restore, including the target site IDs and pinned host key. v0.1.3 supports up to schema 9. Preserve `/srv/keelstead-public/` including manifests and prior release directories. Verify pinned proxy destinations on a replacement server. v0.1.2 supports up to schema 5. Preserve PostgreSQL data, roles, privileges and `/etc/postgresql/16/main/pg_hba.conf` alongside the encrypted database settings. Keep a consistent inventory with matching CLI, Caddy startup file, `/etc/caddy/keelstead/` target directories and host configuration plus an independently recoverable key. A pre-activation inventory cannot describe later routes or resource ownership. Before any downgrade, account for the active containers and routing changes. Do not restore a stale Caddyfile without checking that the expected backend still owns each port.
 
 **Current limits.** The recovery export protects the host key. Back up application databases separately and check that the backup can be restored before a migration. The development CLI creates backups. [Verify retained keys](SECURITY.md#recovery-drill) before restoration. Retiring a site retains its database and disables both login roles.
 
@@ -120,12 +120,31 @@ Store encrypted backups off the VPS. Verify the manifest and readability after t
 4. Verify HTTPS for every restored site. For containers, start the pinned image and check readiness, representative requests and any restored data. For static sites, check file hashes, asset URLs, deep links and missing paths. For proxies, validate a test destination before enabling public traffic. Confirm no live integrations ran during the drill.
 5. Record recovery duration and verify the restored release identity and, where applicable, newest transaction. Compare with the agreed targets. Coordinate traffic and any scheduler ownership separately. Keep the old environment intact until verification is complete.
 
-The following restore example is planned for a disposable recovery destination. Replace `ID` with a verified backup UUID.
+### Run the private restore
+
+Use a trusted whole-host set from a settled inventory. Only use a clean, [initialized Ubuntu server](INSTALLATION.md) of the same architecture with its own confirmed key export, working network policy and no sites. Reserve space for the decrypted tar, a private copy during verification, extracted data, all retained images, uploads and restored databases. Recreate any approved proxy test service on its original loopback port first. A non-loopback active origin stops this drill. External services and their data remain the upstream operator’s responsibility.
+
+On the operator computer, verify the ciphertext against the independently retained receipt and [check the archive](#check-a-downloaded-archive). Use a trusted SSH connection to the replacement as root. Set `TARGET` and `ID` to the new host and the backup UUID. Use the original operator identity, host key export and archive below. Keep the source host offline during verification.
 
 ```bash
-keelstead site backup api.example.com
-keelstead site restore restored.example.com --backup="$ID"
-keelstead site status restored.example.com
+set -euo pipefail
+age -d -i recovery.identity archive.tar.age |
+    ssh "$TARGET" 'umask 077 && set -C && cat > /root/host.tar'
+age -d -i recovery.identity export.age |
+    ssh "$TARGET" "keelstead backup restore '$ID' --archive=/root/host.tar --check"
 ```
 
-Repeat with missing recovery material, an unavailable image, a damaged static bundle, an unavailable upstream and an interrupted transfer. Each case should leave the source untouched, mark the target incomplete and describe what is needed to resume.
+Review both server IDs, recovery time, environment count, local names, revisions and storage. Preview validates the inventory, key, dumps, static files and active proxy responses. It writes only private scratch files and does not pull images. Copy the printed confirmation into `TOKEN`. Confirmation binds the exact tar and replacement identity.
+
+```bash
+set -euo pipefail
+age -d -i recovery.identity export.age |
+    ssh "$TARGET" "keelstead backup restore '$ID' --archive=/root/host.tar --confirm='$TOKEN'"
+ssh "$TARGET" 'keelstead doctor && keelstead site list'
+```
+
+The replacement pulls the retained digests for active sites and recreates managed PostgreSQL roles with fresh passwords. It restores custom dumps using the migration role, disables retired logins, restores uploads under UID 65532 and verifies local HTTPS. Public names become `SITE_UUID.restore.test`. Existing `.test` names stay local. The host keeps its own key, recipient and network settings. Backup timers and deployment access on the source machine are not installed.
+
+Treat the replacement as sensitive. It contains real data and settings. Recovery uses [staging integration controls](CLI.md#staging-integration-controls) at runtime. Keep the machine isolated and confirm each application respects those controls. Workers and schedulers remain suspended. Previous migration IDs remain reserved. A fingerprint made with the original host key cannot authenticate a newly submitted command under the replacement key. Never replay a migration solely because its fingerprint differs.
+
+After checking records and new writes, remove the private plaintext tar from the target. Retain the encrypted set and both hosts’ separate recovery material. This command does not perform public cutover, resume background work or merge a site into an existing installation. If a preflight fails, correct the dependency and rerun the check. After provisioning starts, an interrupted restore can leave private files, databases or containers. Keep the host isolated and discard that disposable target before retrying. Never remove the pending marker to bypass recovery checks.

@@ -47,7 +47,7 @@ func bridgeName(s site.Site) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if s.EnvironmentName == "staging" {
+	if s.Isolated() {
 		return "ks-app-s" + id.String()[:7], nil
 	}
 	return "ks-app-" + id.String()[:8], nil

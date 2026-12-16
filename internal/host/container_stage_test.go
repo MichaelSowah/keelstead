@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"filippo.io/age"
 	"github.com/keelstead/keelstead/internal/routing"
 	"github.com/keelstead/keelstead/internal/site"
 )
@@ -44,7 +45,13 @@ var sourceImage = stageRepo + "@sha256:" + strings.Repeat("a", 64)
 
 func stagingFixture(t *testing.T, kind, runtime string) (SiteManager, *stageDocker, site.CloneBaseline) {
 	t.Helper()
-	l, o, _ := sandbox(t)
+	m, d, b, _ := stagingWithIdentity(t, kind, runtime)
+	return m, d, b
+}
+
+func stagingWithIdentity(t *testing.T, kind, runtime string) (SiteManager, *stageDocker, site.CloneBaseline, *age.HybridIdentity) {
+	t.Helper()
+	l, o, identity := sandbox(t)
 	_, err := l.initialize(o, testMount)
 	must(t, err)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) }))
@@ -68,7 +75,7 @@ func stagingFixture(t *testing.T, kind, runtime string) (SiteManager, *stageDock
 	if st.Repository != "" || st.Config != 0 || st.Revision != 0 || st.Candidate.Open() {
 		t.Fatal("inherited production state")
 	}
-	return m, d, b
+	return m, d, b, identity
 }
 
 func TestDockerStage(t *testing.T) {

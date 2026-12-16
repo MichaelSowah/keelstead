@@ -6,7 +6,7 @@
 
 ## Prepare a staging copy
 
-**Development only, v0.2.0-dev.** Use a disposable host. The first successful preparation advances the whole inventory to schema 17. The first allocation writes schema 18. Promotion requires schema 19, managed workers require schema 20 and application schedulers require schema 21. Preserve a [compatible recovery set](BACKUP-RECOVERY.md#choose-the-operation) first. The v0.1.6 CLI cannot open schemas 17–21.
+**Development only, v0.2.0-dev.** Use a disposable host. The first successful preparation advances the whole inventory to schema 17. The first allocation writes schema 18. Promotion requires schema 19, managed workers require schema 20 and application schedulers require schema 21. Preserve a [compatible recovery set](BACKUP-RECOVERY.md#choose-the-operation) first. The v0.1.6 CLI cannot open schemas 17–22.
 
 Start with an active production site and an unused `.test` target domain. Read the active revision with `site status`. This example assumes revision 3.
 
@@ -430,6 +430,11 @@ Use `keelstead backup schedule [DOMAIN] --daily=HH:MM` in UTC. Omit the domain f
 
 Append `--offsite` to capture or schedule commands for [verified HTTPS transfer](BACKUP-RECOVERY.md#off-site-storage). Run `keelstead backup push ID` to transfer or retry an existing local backup.
 
-## Later commands
+## Private host restore
 
-The [v0.2 milestone](milestones/v0.2.md) still needs [fresh-host restore](BACKUP-RECOVERY.md#fresh-server-drill).
+| Command | Effect |
+|---|---|
+| `keelstead backup restore ID --archive=/root/host.tar --check` | Verify the decrypted whole-host set and show a destination-specific confirmation token. Requires an empty, initialized server. |
+| `keelstead backup restore ID --archive=/root/host.tar --confirm=TOKEN` | Repeat verification, fetch pinned images and recover the sites on loopback HTTPS. Writes schema 22. |
+
+Both commands read the 32-byte source key from standard input. Follow the [fresh-server drill](BACKUP-RECOVERY.md#fresh-server-drill) for receipt checks, isolation, space requirements and cleanup. Keep the age private identity off the replacement server.

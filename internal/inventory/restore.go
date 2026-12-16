@@ -1,0 +1,171 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package inventory
+
+import (
+	"crypto/rand"
+	"database/sql"
+	"encoding/hex"
+	"errors"
+	"strings"
+
+	"github.com/google/uuid"
+	"github.com/keelstead/keelstead/internal/site"
+	"github.com/keelstead/keelstead/internal/vault"
+)
+
+const restoreVersion = 22
+const restoreSchema = `CREATE TABLE restored_sites(
+ site_id TEXT PRIMARY KEY REFERENCES sites(id), original_domain TEXT NOT NULL,
+ source_server TEXT NOT NULL, backup_id TEXT NOT NULL
+) STRICT;
+CREATE TABLE suspended_processes AS SELECT * FROM processes WHERE 0;
+PRAGMA user_version=22;`
+
+func (s *Store) CheckSnapshot() error {
+	var quick string
+	if err := s.db.QueryRow("PRAGMA quick_check").Scan(&quick); err != nil || quick != "ok" {
+		return errors.New("invalid inventory snapshot")
+	}
+	var n int
+	if err := s.db.QueryRow("SELECT count(*) FROM pragma_foreign_key_check").Scan(&n); err != nil || n != 0 {
+		return errors.New("invalid inventory references")
+	}
+	if err := s.db.QueryRow("SELECT count(*) FROM jobs WHERE finished_at IS NULL").Scan(&n); err != nil || n != 0 {
+		return errors.New("incomplete jobs in snapshot")
+	}
+	return nil
+}
+
+// Rebind runs only on an unpublished copy. Keep application and release IDs,
+// replace server trust and DB credentials, and suspend every process.
+// Old migrations retain their name reservations and opaque fingerprints.
+func (s *Store) Rebind(target Server, version int, oldKey, newKey []byte, backupID string) error {
+	src, err := s.Server()
+	if err != nil {
+		return err
+	}
+	if target.ID == src.ID || target.Step != "complete" || src.Step != "complete" || target.Architecture != src.Architecture || target.OS != src.OS {
+		return errors.New("expected a different initialized host on the source platform")
+	}
+	v, err := s.schemaVersion()
+	if err != nil {
+		return err
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err = upgrade(tx, v); err != nil {
+		return err
+	}
+	for _, step := range []struct {
+		version int
+		schema  string
+	}{{cloneVersion, cloneSchema}, {stagingVersion, stagingSchema}, {promotionVersion, promotionSchema}, {processVersion, processSchema}, {schedulerVersion, schedulerSchema}, {restoreVersion, restoreSchema}} {
+		if v < step.version {
+			if _, err = tx.Exec(step.schema); err != nil {
+				return err
+			}
+		}
+	}
+	if err = rekey(tx, src.ID, target.ID, version, oldKey, newKey); err != nil {
+		return err
+	}
+	if _, err = tx.Exec("PRAGMA defer_foreign_keys=ON"); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(`INSERT INTO jobs(id,operation,target,step,finished_at) VALUES(?,'init',?,'complete',CURRENT_TIMESTAMP)`, target.Job, target.ID); err != nil {
+		return err
+	}
+	if err = change(tx, `UPDATE server SET id=?,init_job=?,recipient=?,recovery_dir=? WHERE id=? AND pending_export IS NULL`, target.ID, target.Job, target.Recipient, target.RecoveryDir, src.ID); err != nil {
+		return err
+	}
+	if _, err = tx.Exec("UPDATE sites SET server_id=? WHERE server_id=?", target.ID, src.ID); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(`INSERT OR IGNORE INTO restored_sites SELECT id,domain,?,? FROM sites`, src.ID, backupID); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(`INSERT INTO suspended_processes SELECT * FROM processes;
+ DELETE FROM processes;
+ UPDATE sites SET domain=id||'.restore.test' WHERE domain NOT LIKE '@%' AND domain NOT LIKE '%.test';
+ UPDATE route_changes SET mode='local' WHERE committed=1 AND revision=(SELECT active_revision FROM site_policies WHERE site_id=route_changes.site_id);`); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(`INSERT INTO jobs(id,operation,target,step,finished_at) VALUES(?,'host.restore',?,'complete',CURRENT_TIMESTAMP)`, uuid.NewString(), backupID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func rekey(tx *sql.Tx, source, target string, version int, oldKey, newKey []byte) error {
+	rows, err := tx.Query("SELECT site,environment,name,key_version,nonce,ciphertext FROM secrets")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	records := map[vault.Scope]vault.Record{}
+	for rows.Next() {
+		var sc vault.Scope
+		var r vault.Record
+		if err = rows.Scan(&sc.Site, &sc.Environment, &sc.Name, &r.Version, &r.Nonce, &r.Ciphertext); err != nil {
+			return err
+		}
+		b, e := vault.Open(oldKey, sc, r)
+		if e != nil {
+			return errors.New("cannot authenticate retained record")
+		}
+		if sc.Site == "@host" {
+			if sc != Proof(source) || string(b) != source {
+				return errors.New("unexpected host proof")
+			}
+			sc = Proof(target)
+			b = []byte(target)
+		} else if strings.HasPrefix(sc.Name, "postgres/") {
+			clear(b)
+			raw := make([]byte, 32)
+			rand.Read(raw)
+			b = []byte(hex.EncodeToString(raw))
+			clear(raw)
+		}
+		r, e = vault.SealVersion(newKey, sc, b, version)
+		clear(b)
+		if e != nil {
+			return e
+		}
+		records[sc] = r
+	}
+	if err = rows.Err(); err != nil {
+		return err
+	}
+	if _, err = tx.Exec("DELETE FROM secrets"); err != nil {
+		return err
+	}
+	for sc, r := range records {
+		if err = put(tx, sc, r); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Store) RestoreBinding(item site.Site, c site.Candidate) error {
+	if !item.Recovery || item.Active.ID != c.ID || item.Active.Image != c.Image || c.ImageID == "" || c.ContainerID == "" || c.Port == 0 {
+		return errors.New("invalid recovery binding")
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err = change(tx, "UPDATE candidates SET container_id=?,port=? WHERE job_id=? AND site_id=?", c.ContainerID, c.Port, c.ID, item.ID); err != nil {
+		return err
+	}
+	if err = change(tx, "UPDATE local_images SET image_id=? WHERE job_id=?", c.ImageID, c.ID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}

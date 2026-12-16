@@ -25,6 +25,7 @@ func (m SiteManager) commandEnvironment(db *inventory.Store, s site.Site, revisi
 	if err != nil {
 		return env, err
 	}
+	s.FilterRecovery(settings)
 	if err = s.CheckIntegrations(settings); err != nil {
 		return env, err
 	}

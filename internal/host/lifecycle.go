@@ -203,7 +203,7 @@ func (m SiteManager) applyPower(ctx context.Context, db *inventory.Store, s site
 		return err
 	}
 	stop := p.Operation == "site.stop"
-	if !stop && s.EnvironmentName == "staging" {
+	if !stop && s.Isolated() {
 		if err := m.requireServices(); err != nil {
 			return err
 		}

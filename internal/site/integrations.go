@@ -9,11 +9,29 @@ import (
 	"strings"
 )
 
+// Recovery copies keep their original scope for authenticated records,
+// while sharing the network and integration restrictions of previews.
+func (s Site) Isolated() bool { return s.Recovery || s.EnvironmentName == "staging" }
+
+// Keep the original settings encrypted. Remove conflicting live adapter
+// settings from the recovery runtime before injecting preview controls.
+func (s Site) FilterRecovery(values map[string]Setting) {
+	if !s.Recovery {
+		return
+	}
+	controls := s.StagingControls()
+	for k, v := range values {
+		if checkIntegration(k, v.Value, controls) != nil {
+			delete(values, k)
+		}
+	}
+}
+
 // StagingControls supplies the same application contract to web processes,
 // CI releases, migrations and one-offs. The bridge policy and separate
 // credentials enforce isolation even for images without an adapter.
 func (s Site) StagingControls() map[string]string {
-	if s.EnvironmentName != "staging" || s.Direct() {
+	if !s.Isolated() || s.Direct() {
 		return nil
 	}
 	return map[string]string{

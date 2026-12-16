@@ -72,7 +72,7 @@ func (s Site) probe(ctx context.Context, backendPort uint16, retry bool) error {
 }
 
 func (s Site) markPreview(req *http.Request) {
-	if s.EnvironmentName == "staging" {
+	if s.Isolated() {
 		req.Header.Set("X-Keelstead-Environment", "staging")
 		req.Header.Set("X-Keelstead-Integrations", "disabled")
 	}

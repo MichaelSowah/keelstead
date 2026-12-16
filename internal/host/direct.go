@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/keelstead/keelstead/internal/inventory"
@@ -66,6 +67,9 @@ func (m SiteManager) Prepare(ctx context.Context, domain, kind, input string, ex
 				return e
 			}
 			c.Origin, c.Digest = o, o.Digest(s.Health)
+			if s.Recovery && !strings.HasPrefix(o.URL, "http://127.0.0.1:") {
+				return errors.New("private restore requires an approved loopback test origin")
+			}
 			if !dry {
 				if e = o.Probe(ctx, s); e != nil {
 					return e
@@ -106,6 +110,9 @@ func (m SiteManager) checkArtifact(ctx context.Context, db *inventory.Store, s s
 			return errors.New("static index changed")
 		}
 		return nil
+	}
+	if s.Recovery && !strings.HasPrefix(c.Origin.URL, "http://127.0.0.1:") {
+		return errors.New("private restore requires an approved loopback test origin")
 	}
 	o, err := db.Approved(s, c.Origin.URL)
 	if err != nil {
