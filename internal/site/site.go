@@ -1,0 +1,187 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// Package site defines the contract for HTTP container sites and deployment plans.
+package site
+
+import (
+	_ "crypto/sha256" // Register the digest algorithm used by distribution/reference.
+	"errors"
+	"net"
+	"net/netip"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/distribution/reference"
+)
+
+type Spec struct {
+	Domain, Type string
+	Port         int
+	Health       string
+}
+
+type Site struct {
+	Spec
+	ID, ServerID, CreatedAt string
+	Repository              string
+	Revision                int64
+	Candidate               Candidate
+	Active                  Candidate
+	Mode                    string
+	Stopped                 bool
+	Live                    Runtime
+}
+
+// Runtime is observed from Docker and HTTP, never persisted in the inventory.
+type Runtime struct {
+	State     string
+	Health    string
+	StartedAt time.Time
+}
+
+const MaxTail = 10000
+
+// Candidate identifies one private deployment attempt, never a public route.
+type Candidate struct {
+	ID, Image, Step, Failure, ContainerID, ReleaseID, ImageID string
+	Port                                                      uint16
+}
+
+func (c Candidate) Open() bool {
+	return c.ID != "" && c.Step != "failed" && c.Step != "discarded"
+}
+
+func (s Site) State() string {
+	if s.Stopped {
+		return "stopped"
+	}
+	if s.Revision > 0 {
+		return s.Mode + "-active"
+	}
+	if s.Candidate.Open() {
+		return "private-" + s.Candidate.Step
+	}
+	return "registered"
+}
+
+func Repository(name string) error {
+	if Image(name+"@sha256:"+strings.Repeat("0", 64)) != nil {
+		return errors.New("expected a fully qualified repository without tag or digest")
+	}
+	return nil
+}
+
+func (s Site) Allows(image string) error {
+	if err := Image(image); err != nil {
+		return err
+	}
+	repo, _, _ := strings.Cut(image, "@")
+	if s.Repository == "" || s.Repository != repo {
+		return errors.New("image repository is not authorized for this site")
+	}
+	return nil
+}
+
+type Plan struct {
+	Site            Site
+	Image, Platform string
+}
+
+var (
+	label       = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+	healthPath  = regexp.MustCompile(`^/[A-Za-z0-9._~/-]*$`)
+	ErrMissing  = errors.New("site not found")
+	ErrConflict = errors.New("domain already registered with different settings")
+)
+
+// Domain returns the single key used for registration, lookup and routing.
+func Domain(value string) (string, error) {
+	invalid := errors.New("expected an ASCII domain such as app.example.com")
+	if !isASCII(value) {
+		return "", invalid
+	}
+	name := strings.ToLower(strings.TrimSuffix(value, "."))
+	labels := strings.Split(name, ".")
+	if len(name) > 253 || len(labels) < 2 || strings.Trim(labels[len(labels)-1], "0123456789") == "" {
+		return "", invalid
+	}
+	for _, part := range labels {
+		if !label.MatchString(part) {
+			return "", invalid
+		}
+	}
+	return name, nil
+}
+
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 128 {
+			return false
+		}
+	}
+	return true
+}
+
+func (s Spec) Validate() error {
+	if name, err := Domain(s.Domain); err != nil || name != s.Domain {
+		return errors.New("expected a normalized site domain")
+	}
+	if s.Type != "docker" {
+		return errors.New("only --type=docker is available in this build")
+	}
+	if s.Port < 1 || s.Port > 65535 {
+		return errors.New("--port must be between 1 and 65535")
+	}
+	return validateHealth(s.Health)
+}
+
+func validateHealth(value string) error {
+	if len(value) > 1024 || !healthPath.MatchString(value) || strings.Contains(value, "//") ||
+		strings.Contains(value+"/", "/../") || strings.Contains(value+"/", "/./") {
+		return errors.New("--health must be an absolute HTTP path without query, fragment or traversal")
+	}
+	return nil
+}
+
+// Image validates syntax only. Registry authorization and manifest selection
+// must happen before the engine starts a candidate.
+func Image(value string) error {
+	invalid := errors.New("expected a fully qualified image pinned by SHA-256 digest, without a tag")
+	if len(value) > 330 || !strings.Contains(value, "@sha256:") {
+		return invalid
+	}
+	ref, err := reference.Parse(value)
+	if err != nil {
+		return invalid
+	}
+	pinned, ok := ref.(reference.Canonical)
+	if !ok || pinned.String() != value || pinned.Digest().Algorithm() != "sha256" {
+		return invalid
+	}
+	if _, tagged := ref.(reference.Tagged); tagged {
+		return invalid
+	}
+	registry := reference.Domain(pinned)
+	if registry == "" || registry != strings.ToLower(registry) {
+		return invalid
+	}
+	host := registry
+	if strings.Contains(registry, ":") && !strings.HasSuffix(registry, "]") {
+		h, p, err := net.SplitHostPort(registry)
+		port, parseErr := strconv.ParseUint(p, 10, 16)
+		if err != nil || parseErr != nil || port == 0 {
+			return invalid
+		}
+		host = h
+	}
+	if _, err := netip.ParseAddr(strings.Trim(host, "[]")); err == nil {
+		return nil
+	}
+	if _, err := Domain(host); err != nil && host != "localhost" {
+		return invalid
+	}
+	return nil
+}

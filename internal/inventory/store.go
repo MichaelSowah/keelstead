@@ -82,14 +82,21 @@ func (s *Store) Create(osName, recipient, dir string) error {
 	return tx.Commit()
 }
 
-func (s *Store) Server() (Server, error) {
-	var h Server
+func (s *Store) schemaVersion() (int, error) {
 	var version int
 	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
-		return h, err
+		return 0, err
 	}
-	if version != 1 {
-		return h, errors.New("unsupported inventory schema")
+	if version < 1 || version > 2 {
+		return 0, errors.New("unsupported inventory schema")
+	}
+	return version, nil
+}
+
+func (s *Store) Server() (Server, error) {
+	var h Server
+	if _, err := s.schemaVersion(); err != nil {
+		return h, err
 	}
 	err := s.db.QueryRow(`SELECT s.id,s.os,s.architecture,j.id,j.step,s.recipient,s.recovery_dir,s.pending_export
  FROM server s JOIN jobs j ON j.id=s.init_job WHERE s.singleton=1 AND j.operation='init' AND j.target=s.id`).

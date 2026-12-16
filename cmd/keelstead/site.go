@@ -1,0 +1,161 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package main
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+
+	"strconv"
+
+	"text/tabwriter"
+
+	"github.com/keelstead/keelstead/internal/host"
+	"github.com/keelstead/keelstead/internal/site"
+)
+
+type siteManager interface {
+	Create(site.Spec) (site.Site, error)
+	List() ([]site.Site, error)
+	Status(string) (site.Site, error)
+	Preview(string, string) (site.Plan, error)
+}
+
+func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
+	invalid := func() int {
+		fmt.Fprintln(errs, usage)
+		return 2
+	}
+	failed := func(err error) int {
+		fmt.Fprintln(errs, "Site:", err)
+		if errors.Is(err, host.ErrPending) {
+			return 3
+		}
+		return 1
+	}
+	if len(args) == 0 || args[0] == "--help" || args[0] == "help" || args[0] == "-h" ||
+		(len(args) == 2 && (args[1] == "--help" || args[1] == "-h")) {
+		fmt.Fprintln(out, usage)
+		return 0
+	}
+	if args[0] == "list" {
+		if len(args) != 1 {
+			return invalid()
+		}
+		items, err := manager.List()
+		if err != nil {
+			return failed(err)
+		}
+		tw := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(tw, "DOMAIN\tTYPE\tPORT\tHEALTH PATH\tREVISION\tSTATE")
+		for _, s := range items {
+			fmt.Fprintf(tw, "%s\t%s\t%d\t%s\t%d\t%s\n", s.Domain, s.Type, s.Port, s.Health, s.Revision, s.State())
+		}
+		if err := tw.Flush(); err != nil {
+			return failed(err)
+		}
+		return 0
+	}
+	if len(args) < 2 {
+		return invalid()
+	}
+	domain, err := site.Domain(args[1])
+	if err != nil {
+		fmt.Fprintln(errs, err)
+		return 2
+	}
+	flags := flag.NewFlagSet("site", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	switch args[0] {
+	case "create":
+		spec := site.Spec{Domain: domain}
+		flags.StringVar(&spec.Type, "type", "", "application type")
+		port := flags.String("port", "", "internal HTTP port")
+		flags.StringVar(&spec.Health, "health", "", "HTTP readiness path")
+		if err := flags.Parse(args[2:]); err != nil || flags.NArg() != 0 {
+			return invalid()
+		}
+		n, err := strconv.ParseUint(*port, 10, 16)
+		if err != nil {
+			fmt.Fprintln(errs, "--port must be between 1 and 65535")
+			return 2
+		}
+		spec.Port = int(n)
+		if err = spec.Validate(); err != nil {
+			fmt.Fprintln(errs, err)
+			return 2
+		}
+		item, err := manager.Create(spec)
+		if err != nil {
+			return failed(err)
+		}
+		fmt.Fprintf(out, "Registered %s (%s).\n", item.Domain, item.ID)
+	case "status":
+		if len(args) != 2 {
+			return invalid()
+		}
+		item, err := manager.Status(domain)
+		if err != nil {
+			return failed(err)
+		}
+		fmt.Fprintf(out, "Site: %s\nID: %s\nType: %s\nPort: %d\nHealth: %s\nCreated (UTC): %s\nState: %s\nRevision: %d\n",
+			item.Domain, item.ID, item.Type, item.Port, item.Health, item.CreatedAt, item.State(), item.Revision)
+		if item.Revision == 0 {
+			fmt.Fprintln(out, "Active deployment: none")
+		} else {
+			suffix := ""
+			if item.Mode == "local" {
+				suffix = ":8443"
+			}
+			fmt.Fprintf(out, "Active deployment: %s\nURL: https://%s%s\nActive image: %s\nActive backend: http://127.0.0.1:%d\n", item.Active.ReleaseID, item.Domain, suffix, item.Active.Image, item.Active.Port)
+		}
+		if item.Repository != "" {
+			fmt.Fprintln(out, "Approved repository:", item.Repository)
+		}
+		if item.Candidate.ID != "" {
+			showCandidate(out, item.Candidate)
+		}
+	case "deploy":
+		image := flags.String("image", "", "digest-pinned image")
+		dry := flags.Bool("dry-run", false, "preview deployment")
+		if err := flags.Parse(args[2:]); err != nil || flags.NArg() != 0 {
+			return invalid()
+		}
+		if !*dry {
+			fmt.Fprintln(errs, "Choose --dry-run.")
+			return 2
+		}
+		if err = site.Image(*image); err != nil {
+			fmt.Fprintln(errs, err)
+			return 2
+		}
+		plan, err := manager.Preview(domain, *image)
+		if err != nil {
+			return failed(err)
+		}
+		fmt.Fprintf(out, "Site: %s\nImage: %s\nTarget: %s\nBackend: 127.0.0.1 (port unallocated) -> %d/tcp\nReadiness: GET %s (HTTP 200)\nDry run only. Image contents unverified. No changes made.\n",
+			plan.Site.Domain, plan.Image, plan.Platform, plan.Site.Port, plan.Site.Health)
+	default:
+		return invalid()
+	}
+	return 0
+}
+
+func showCandidate(out io.Writer, c site.Candidate) {
+	fmt.Fprintf(out, "Candidate: %s\nLast recorded step: %s\nImage: %s\n", c.ID, c.Step, c.Image)
+	if c.ReleaseID != "" {
+		fmt.Fprintln(out, "Release:", c.ReleaseID)
+	}
+	if c.ContainerID != "" {
+		fmt.Fprintln(out, "Container:", c.ContainerID)
+	}
+	if c.Step == "ready" {
+		fmt.Fprintf(out, "Private backend: http://127.0.0.1:%d\n", c.Port)
+	}
+	if c.Failure != "" {
+		fmt.Fprintln(out, "Failure:", c.Failure)
+	}
+}

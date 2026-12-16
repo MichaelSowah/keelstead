@@ -1,0 +1,94 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package host
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"io"
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/keelstead/keelstead/internal/site"
+)
+
+func TestSiteLifecycleAndPreview(t *testing.T) {
+	l, o, _ := sandbox(t)
+	o.RecoveryDir = ""
+	init, err := l.initialize(o, testMount)
+	must(t, err)
+	key := read(t, l.key())
+	before := read(t, l.database())
+	spec := site.Spec{Domain: "hello.example", Type: "docker", Port: 8080, Health: "/ready"}
+	image := "ghcr.io/example/hello@sha256:" + strings.Repeat("1", 64)
+	var probes int
+	var failure error
+	m := SiteManager{host: l, supported: func() error { return nil }, services: func() []Check {
+		probes++
+		return []Check{{"Docker Engine", nil}, {"Caddy", failure}, {"PostgreSQL", nil}}
+	}}
+	if _, err = m.Create(spec); !errors.Is(err, ErrPending) {
+		t.Fatal("registered before recovery", err)
+	}
+	if _, err = m.Preview(spec.Domain, image); !errors.Is(err, ErrPending) {
+		t.Fatal("preview before recovery", err)
+	}
+	if probes != 0 || !bytes.Equal(before, read(t, l.database())) {
+		t.Fatal("changed pending recovery")
+	}
+	var file bytes.Buffer
+	_, err = l.recovery("export", "", &file)
+	must(t, err)
+	_, err = l.recovery("confirm", fmt.Sprintf("%x", sha256.Sum256(file.Bytes())), io.Discard)
+	must(t, err)
+	before = read(t, l.database())
+	if items, err := m.List(); err != nil || len(items) != 0 {
+		t.Fatal("legacy list", err)
+	}
+	if _, err = m.Status(spec.Domain); !errors.Is(err, site.ErrMissing) {
+		t.Fatal("missing site", err)
+	}
+	guard, err := lock(l.data)
+	must(t, err)
+	if _, err = m.Create(spec); err == nil {
+		t.Fatal("ignored writer lock")
+	}
+	must(t, guard.Close())
+	if !bytes.Equal(before, read(t, l.database())) {
+		t.Fatal("unexpected migration")
+	}
+	item, err := m.Create(spec)
+	must(t, err)
+	if item.ServerID != init.ID {
+		t.Fatal("wrong host")
+	}
+	before = read(t, l.database())
+	got, err := m.Status("HELLO.Example.")
+	must(t, err)
+	if got != item {
+		t.Fatal("registration changed")
+	}
+	if _, err = m.Preview(spec.Domain, "ghcr.io/example/hello:main"); err == nil || probes != 0 {
+		t.Fatal("invalid reference probed")
+	}
+	failure = io.ErrUnexpectedEOF
+	if _, err = m.Preview(spec.Domain, image); !errors.Is(err, failure) {
+		t.Fatal("ignored service failure", err)
+	}
+	failure = nil
+	plan, err := m.Preview(spec.Domain, image)
+	must(t, err)
+	if probes != 2 || plan.Site != item || plan.Platform != "linux/"+runtime.GOARCH || plan.Image != image {
+		t.Fatal("unexpected preview")
+	}
+	must(t, l.inspect())
+	again, err := l.initialize(Options{}, testMount)
+	must(t, err)
+	if again.ID != init.ID || !again.Existing || !bytes.Equal(before, read(t, l.database())) || !bytes.Equal(key, read(t, l.key())) {
+		t.Fatal("reads or repeat initialization changed server state")
+	}
+}

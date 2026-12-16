@@ -1,0 +1,135 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package inventory
+
+import (
+	"database/sql"
+	"errors"
+
+	"github.com/google/uuid"
+	"github.com/keelstead/keelstead/internal/site"
+)
+
+// Upgrade only on the first registration, in the same transaction as the
+// site and its completed job. Older inventories stay readable without writes.
+const siteSchema = `CREATE TABLE sites (
+ id TEXT PRIMARY KEY, server_id TEXT NOT NULL REFERENCES server(id),
+ domain TEXT NOT NULL UNIQUE COLLATE NOCASE,
+ type TEXT NOT NULL CHECK(type='docker'),
+ port INTEGER NOT NULL CHECK(port BETWEEN 1 AND 65535),
+ health TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+) STRICT;
+PRAGMA user_version=2;`
+
+func selectSites(version int) string {
+	const base = `SELECT s.id,s.server_id,s.domain,s.type,s.port,s.health,s.created_at,`
+	return base + `0,'',0,'','','','','','','',0 FROM sites s`
+}
+
+func scanSite(row interface{ Scan(...any) error }) (site.Site, error) {
+	var s site.Site
+	c := &s.Candidate
+	err := row.Scan(&s.ID, &s.ServerID, &s.Domain, &s.Type, &s.Port, &s.Health, &s.CreatedAt,
+		&s.Stopped, &s.Repository, &s.Revision, &c.ID, &c.Image, &c.Step, &c.Failure, &c.ContainerID, &c.ReleaseID, &c.ImageID, &c.Port)
+	if errors.Is(err, sql.ErrNoRows) {
+		return s, site.ErrMissing
+	}
+	if err != nil {
+		return s, err
+	}
+	if uuid.Validate(s.ID) != nil || uuid.Validate(s.ServerID) != nil || s.Spec.Validate() != nil {
+		return site.Site{}, errors.New("invalid site record")
+	}
+	if (s.Repository != "" && site.Repository(s.Repository) != nil) || (c.ID != "" && (uuid.Validate(c.ID) != nil || s.Allows(c.Image) != nil)) {
+		return site.Site{}, errors.New("invalid deployment record")
+	}
+	return s, nil
+}
+
+func (s *Store) Site(domain string) (site.Site, error) {
+	version, err := s.schemaVersion()
+	if err != nil {
+		return site.Site{}, err
+	}
+	if version == 1 {
+		return site.Site{}, site.ErrMissing
+	}
+	item, err := scanSite(s.db.QueryRow(selectSites(version)+" WHERE s.domain=?", domain))
+	return item, err
+}
+
+func (s *Store) Sites() ([]site.Site, error) {
+	version, err := s.schemaVersion()
+	if err != nil || version == 1 {
+		return nil, err
+	}
+	rows, err := s.db.Query(selectSites(version) + " ORDER BY s.domain")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var sites []site.Site
+	for rows.Next() {
+		item, err := scanSite(rows)
+		if err != nil {
+			return nil, err
+		}
+		sites = append(sites, item)
+	}
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+	return sites, nil
+}
+
+// Register is serialized by the host inventory lock. Identical retries return
+// the existing site without changing its ID or adding a second job.
+func (s *Store) Register(serverID string, spec site.Spec) (site.Site, error) {
+	var empty site.Site
+	if err := spec.Validate(); err != nil {
+		return empty, err
+	}
+	version, err := s.schemaVersion()
+	if err != nil {
+		return empty, err
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return empty, err
+	}
+	defer tx.Rollback()
+	if version == 1 {
+		if _, err = tx.Exec(siteSchema); err != nil {
+			return empty, err
+		}
+		version = 2
+	}
+	lookup := func() (site.Site, error) {
+		return scanSite(tx.QueryRow(selectSites(version)+" WHERE s.domain=?", spec.Domain))
+	}
+	current, err := lookup()
+	if err == nil {
+		if current.Spec != spec || current.ServerID != serverID {
+			return empty, site.ErrConflict
+		}
+		return current, nil
+	}
+	if !errors.Is(err, site.ErrMissing) {
+		return empty, err
+	}
+	id := uuid.NewString()
+	if _, err = tx.Exec(`INSERT INTO sites(id,server_id,domain,type,port,health) VALUES(?,?,?,?,?,?)`,
+		id, serverID, spec.Domain, spec.Type, spec.Port, spec.Health); err != nil {
+		return empty, err
+	}
+	if _, err = tx.Exec(`INSERT INTO jobs(id,operation,target,step,finished_at)
+        VALUES(?, 'site.create', ?, 'complete', CURRENT_TIMESTAMP)`, uuid.NewString(), id); err != nil {
+		return empty, err
+	}
+	created, err := lookup()
+	if err != nil {
+		return empty, err
+	}
+	return created, tx.Commit()
+}

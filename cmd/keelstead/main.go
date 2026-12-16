@@ -17,7 +17,7 @@ import (
 	"github.com/keelstead/keelstead/internal/host"
 )
 
-var version = "v0.1.1a-dev"
+var version = "v0.1.2-dev"
 
 const usage = `Keelstead — single-server host management
 
@@ -28,6 +28,10 @@ const usage = `Keelstead — single-server host management
   keelstead recovery export > recovery.age
   keelstead recovery confirm --sha256 CHECKSUM
   keelstead doctor
+  keelstead site create DOMAIN --type=docker --port=8080 --health=/health
+  keelstead site list
+  keelstead site status DOMAIN
+  keelstead site deploy DOMAIN --image=REGISTRY/PATH@sha256:DIGEST --dry-run
 
 Download from a separate computer or use mounted recovery storage.
 Keep your age private identity off this host. Run init again without flags to verify existing state.`
@@ -40,6 +44,8 @@ func run(args []string, out, errs io.Writer) int {
 		return 0
 	}
 	switch args[0] {
+	case "site":
+		return siteCommand(args[1:], out, errs, host.Sites())
 	case "install":
 		return install(args[1:], out, errs)
 	case "recovery":

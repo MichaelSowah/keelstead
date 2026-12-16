@@ -1,0 +1,134 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package host
+
+import (
+	"errors"
+	"fmt"
+	"runtime"
+
+	"github.com/keelstead/keelstead/internal/inventory"
+
+	"github.com/keelstead/keelstead/internal/site"
+)
+
+// SiteManager keeps the host checks common to every caller of the site API.
+type SiteManager struct {
+	host      layout
+	services  func() []Check
+	supported func() error
+}
+
+func Sites() SiteManager {
+	return SiteManager{production, Services, Supported}
+}
+
+func (m SiteManager) withInventory(write bool, fn func(*inventory.Store, inventory.Server) error) error {
+	if err := m.supported(); err != nil {
+		return err
+	}
+	l := m.host
+	if err := l.directories(false); err != nil {
+		return err
+	}
+	if write {
+		guard, err := lock(l.data)
+		if err != nil {
+			return err
+		}
+		defer guard.Close()
+	}
+	if err := private(l.database(), false); err != nil {
+		return err
+	}
+	s, err := inventory.Open(l.database(), !write)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	h, err := s.Server()
+	if err != nil {
+		return err
+	}
+	if err = l.verify(s, h); err != nil {
+		return err
+	}
+	if h.Step == "awaiting_confirmation" {
+		return ErrPending
+	}
+	if h.Step != "complete" || len(h.Pending) != 0 {
+		return errors.New("host initialization incomplete")
+	}
+	return fn(s, h)
+}
+
+func (m SiteManager) Create(spec site.Spec) (item site.Site, err error) {
+	if err = spec.Validate(); err != nil {
+		return
+	}
+	err = m.withInventory(true, func(s *inventory.Store, h inventory.Server) error {
+		var e error
+		item, e = s.Register(h.ID, spec)
+		return e
+	})
+	return
+}
+
+func (m SiteManager) List() (items []site.Site, err error) {
+	err = m.withInventory(false, func(s *inventory.Store, h inventory.Server) error {
+		var e error
+		items, e = s.Sites()
+		if e != nil {
+			return e
+		}
+		for _, item := range items {
+			if item.ServerID != h.ID {
+				return errors.New("site belongs to another server")
+			}
+		}
+		return nil
+	})
+	return
+}
+
+func (m SiteManager) Status(domain string) (item site.Site, err error) {
+	domain, err = site.Domain(domain)
+	if err != nil {
+		return
+	}
+	err = m.withInventory(false, func(s *inventory.Store, h inventory.Server) error {
+		var e error
+		item, e = s.Site(domain)
+		if e != nil {
+			return e
+		}
+		if item.ServerID != h.ID {
+			return errors.New("site belongs to another server")
+		}
+		return nil
+	})
+	return
+}
+
+// Preview never pulls an image, binds a port or changes the inventory.
+func (m SiteManager) Preview(domain, image string) (site.Plan, error) {
+	if err := site.Image(image); err != nil {
+		return site.Plan{}, err
+	}
+	item, err := m.Status(domain)
+	if err != nil {
+		return site.Plan{}, err
+	}
+	if item.Repository != "" {
+		if err = item.Allows(image); err != nil {
+			return site.Plan{}, err
+		}
+	}
+	for _, check := range m.services() {
+		if check.Err != nil {
+			return site.Plan{}, fmt.Errorf("%s: %w", check.Name, check.Err)
+		}
+	}
+	return site.Plan{Site: item, Image: image, Platform: "linux/" + runtime.GOARCH}, nil
+}

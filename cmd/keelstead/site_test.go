@@ -1,0 +1,80 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package main
+
+import (
+	"bytes"
+
+	"strings"
+	"testing"
+
+	"github.com/keelstead/keelstead/internal/host"
+	"github.com/keelstead/keelstead/internal/site"
+)
+
+type testSites struct {
+	item site.Site
+}
+
+func (s *testSites) Create(spec site.Spec) (site.Site, error) {
+	s.item = site.Site{Spec: spec, ID: "test-id"}
+	return s.item, nil
+}
+func (s *testSites) List() ([]site.Site, error) { return []site.Site{s.item}, nil }
+func (s *testSites) Status(domain string) (site.Site, error) {
+	if domain != s.item.Domain {
+		return site.Site{}, site.ErrMissing
+	}
+	return s.item, nil
+}
+func (s *testSites) Preview(domain, image string) (site.Plan, error) {
+	if domain != s.item.Domain {
+		return site.Plan{}, host.ErrPending
+	}
+	return site.Plan{Site: s.item, Platform: "linux/amd64", Image: image}, nil
+}
+
+func TestSiteCommands(t *testing.T) {
+	image := "ghcr.io/example/app@sha256:" + strings.Repeat("a", 64)
+	m := new(testSites)
+	for _, tc := range []struct {
+		args string
+		code int
+		want string
+	}{
+		{"create App.Example. --type=docker --port=8080 --health=/ready", 0, "Registered app.example"},
+		{"list", 0, "app.example"},
+		{"status app.example", 0, "Active deployment: none"},
+		{"status missing.example", 1, "site not found"},
+		{"deploy app.example --dry-run --image=" + image, 0, "Readiness: GET /ready"},
+		{"deploy pending.example --image=" + image + " --dry-run", 3, "recovery pending"},
+		{"deploy app.example --image=" + image, 2, "--dry-run"},
+	} {
+		var output bytes.Buffer
+		code := siteCommand(strings.Fields(tc.args), &output, &output, m)
+		if code != tc.code || !strings.Contains(output.String(), tc.want) {
+			t.Errorf("%s: %d %s", tc.args, code, output.String())
+		}
+	}
+}
+
+func TestInvalidSitesRejectedBeforeHostAccess(t *testing.T) {
+	for _, args := range []string{
+		"status", "status invalid", "restart app.example --expected-revision=0", "start app.example bad", "logs app.example --tail=-1", "logs app.example --tail=10001", "logs app.example --bad", "status app.example extra", "list --image=private-input",
+		"create app.example --port=8080 --health=/", "create app.example --type=docker --health=/",
+		"create app.example --type=docker --port=8080", "create app.example --type=go --port=8080 --health=/",
+		"create app.example --type=docker --port=0x50 --health=/",
+		"create app.example --type=docker --port=80 --health=//private-input",
+		"deploy app.example --dry-run --image=private-input", "deploy app.example --repo=private-input",
+		"authorize app.example --repository=ghcr.io/app:tag", "discard app.example --candidate=private-input",
+		"deploy app.example --private --dry-run", "deploy app.example --private --expected-revision=-1",
+		"activate app.example --candidate=00000000-0000-4000-8000-000000000001",
+		"activate app.example --local --public", "rollback app.example", "rollback app.example --expected-revision=1",
+	} {
+		var output bytes.Buffer
+		if code := siteCommand(strings.Fields(args), &output, &output, nil); code != 2 || strings.Contains(output.String(), "private-input") {
+			t.Errorf("%s: %d %s", args, code, output.String())
+		}
+	}
+}
