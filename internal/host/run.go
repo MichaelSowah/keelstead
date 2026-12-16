@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/keelstead/keelstead/internal/inventory"
@@ -69,19 +71,54 @@ func (m SiteManager) Run(ctx context.Context, domain string, o RunOptions, out i
 		}
 		s.Candidate = site.Candidate{ID: id, Image: image, ImageID: imageID}
 		code, err = d.Command(ctx, s, env, o.Args, out)
-		if code < 0 {
-			err = errors.Join(err, fmt.Errorf("job %s outcome uncertain; inspect application state before retrying", id))
-		}
-		return errors.Join(err, finishCommand(db, d, s, code))
+		var cleanupErr error
+		code, cleanupErr = finishCommand(db, d, s, code)
+		return errors.Join(err, cleanupErr)
 	})
 	return code, err
 }
 
-func finishCommand(db *inventory.Store, d candidateEngine, s site.Site, code int) error {
+func finishCommand(db *inventory.Store, d candidateEngine, s site.Site, code int) (int, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	if err := d.Remove(ctx, s); err != nil {
-		return fmt.Errorf("one-off cleanup incomplete; run site reconcile: %w", err)
+	id := s.Candidate.ID
+	s.Candidate.Step = "command"
+	if code < 0 {
+		var err error
+		code, err = d.CommandExit(ctx, s)
+		if err != nil {
+			return -1, fmt.Errorf("job %s remains pending: %w", id, err)
+		}
 	}
-	return db.FinishCommand(s.Candidate.ID, code)
+	if code >= 0 {
+		if err := db.RecordExit(id, code); err != nil {
+			return code, err
+		}
+	}
+	if err := d.Remove(ctx, s); err != nil {
+		return code, fmt.Errorf("one-off cleanup incomplete; run site reconcile: %w", err)
+	}
+	if err := db.FinishCommand(id, code); err != nil {
+		return code, err
+	}
+	if code < 0 {
+		return code, fmt.Errorf("job %s outcome uncertain; inspect application state before retrying", id)
+	}
+	return code, nil
+}
+
+func resumeCommand(db *inventory.Store, d candidateEngine, s site.Site, p inventory.CommandJob) error {
+	code := -1
+	if p.Step != "running" {
+		n, err := strconv.Atoi(strings.TrimPrefix(p.Step, "exit-"))
+		if err != nil || n < 0 || n > 255 || p.Step != fmt.Sprintf("exit-%d", n) {
+			return errors.New("unexpected command journal state")
+		}
+		code = n
+	}
+	code, err := finishCommand(db, d, s, code)
+	if err == nil && code != 0 {
+		return fmt.Errorf("job %s exited with status %d", p.ID, code)
+	}
+	return err
 }

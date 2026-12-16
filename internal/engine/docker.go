@@ -219,10 +219,13 @@ func (d *Docker) Remove(ctx context.Context, s site.Site) error {
 				return errors.New("old container did not stop cleanly")
 			}
 		}
-		_, err = d.api.ContainerRemove(ctx, c.ID, client.ContainerRemoveOptions{Force: s.Candidate.Step != "draining"})
+		_, err = d.api.ContainerRemove(ctx, c.ID, client.ContainerRemoveOptions{Force: s.Candidate.Step != "draining" && s.Candidate.Step != "command"})
 	}
 	if err != nil && !errdefs.IsNotFound(err) {
 		return errors.New("cannot remove candidate container")
+	}
+	if s.Candidate.Step == "command" {
+		return nil
 	}
 	n, err := d.api.NetworkInspect(ctx, key, client.NetworkInspectOptions{})
 	if errdefs.IsNotFound(err) {

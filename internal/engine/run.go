@@ -6,8 +6,10 @@ package engine
 import (
 	"context"
 	"errors"
+	"github.com/containerd/errdefs"
 	"io"
 	"strconv"
+	"strings"
 
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
@@ -62,4 +64,33 @@ func (d *Docker) Command(ctx context.Context, s site.Site, env site.Environment,
 		defer stream.Close()
 		return status, copyLogs(stream, out, env.Mask...)
 	}
+}
+
+// CommandExit returns a terminal status, or -1 if no execution result exists.
+// Errors (including a still-running process) prohibit cleanup.
+func (d *Docker) CommandExit(ctx context.Context, s site.Site) (int, error) {
+	result, err := d.api.ContainerInspect(ctx, name(s), client.ContainerInspectOptions{})
+	if errdefs.IsNotFound(err) {
+		return -1, nil
+	}
+	if err != nil {
+		return -1, errors.New("cannot inspect one-off command")
+	}
+	return commandExit(s, result.Container)
+}
+
+func commandExit(s site.Site, c container.InspectResponse) (int, error) {
+	if c.ID == "" || strings.TrimPrefix(c.Name, "/") != name(s) || c.Config == nil || !owned(s, c.Config.Labels) || c.HostConfig == nil || c.HostConfig.NetworkMode != "none" || c.State == nil {
+		return -1, errors.New("cannot verify one-off container identity")
+	}
+	if c.State.Running || c.State.Paused || c.State.Restarting {
+		return -1, errors.New("one-off command still running; reconcile after it exits")
+	}
+	if c.State.Status == "created" {
+		return -1, nil
+	}
+	if c.State.Status != "exited" || c.State.ExitCode < 0 || c.State.ExitCode > 255 {
+		return -1, errors.New("unknown one-off container state")
+	}
+	return c.State.ExitCode, nil
 }

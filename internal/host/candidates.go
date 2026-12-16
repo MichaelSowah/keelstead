@@ -16,6 +16,7 @@ import (
 )
 
 type candidateEngine interface {
+	CommandExit(context.Context, site.Site) (int, error)
 	Command(context.Context, site.Site, site.Environment, []string, io.Writer) (int, error)
 	Runtime(context.Context, site.Site) (string, error)
 	Pull(context.Context, string) (string, error)

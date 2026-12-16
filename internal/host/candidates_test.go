@@ -17,6 +17,8 @@ import (
 )
 
 type testDocker struct {
+	commandCode             int
+	commandErr              error
 	pulls, creates, removes int
 	stopped                 bool
 	stopErr, inspectErr     error
@@ -154,4 +156,8 @@ func TestPrivateCandidate(t *testing.T) {
 	docker.removeErr = nil
 	must(t, m.Discard(name, s.Candidate.ID))
 	must(t, l.inspect())
+}
+
+func (d *testDocker) CommandExit(context.Context, site.Site) (int, error) {
+	return d.commandCode, d.commandErr
 }

@@ -13,7 +13,7 @@ import (
 	"github.com/keelstead/keelstead/internal/site"
 )
 
-type CommandJob struct{ ID, Domain string }
+type CommandJob struct{ ID, Domain, Step string }
 
 func (s *Store) PendingCommand() (CommandJob, error) {
 	var p CommandJob
@@ -21,7 +21,7 @@ func (s *Store) PendingCommand() (CommandJob, error) {
 	if err != nil || v < 2 {
 		return p, err
 	}
-	err = s.db.QueryRow(`SELECT j.id,s.domain FROM jobs j JOIN sites s ON j.target=s.id WHERE j.operation IN ('site.run','site.migrate') AND j.finished_at IS NULL LIMIT 1`).Scan(&p.ID, &p.Domain)
+	err = s.db.QueryRow(`SELECT j.id,s.domain,j.step FROM jobs j JOIN sites s ON j.target=s.id WHERE j.operation IN ('site.run','site.migrate') AND j.finished_at IS NULL LIMIT 1`).Scan(&p.ID, &p.Domain, &p.Step)
 	if errors.Is(err, sql.ErrNoRows) {
 		return CommandJob{}, nil
 	}
@@ -49,6 +49,21 @@ func (s *Store) FinishCommand(id string, code int) error {
 	}
 	if n, err := res.RowsAffected(); err != nil || n != 1 {
 		return errors.New("one-off journal changed")
+	}
+	return nil
+}
+
+// Keep a durable exit status if cleanup is interrupted after container removal.
+func (s *Store) RecordExit(id string, code int) error {
+	if code < 0 || code > 255 {
+		return errors.New("invalid exit status")
+	}
+	res, err := s.db.Exec("UPDATE jobs SET step=? WHERE id=? AND operation IN ('site.run','site.migrate') AND finished_at IS NULL AND step IN ('running',?)", fmt.Sprintf("exit-%d", code), id, fmt.Sprintf("exit-%d", code))
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		return errors.New("one-off exit changed")
 	}
 	return nil
 }

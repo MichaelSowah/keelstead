@@ -5,6 +5,7 @@ package engine
 
 import (
 	"bytes"
+	"github.com/moby/moby/api/types/container"
 	"slices"
 	"testing"
 
@@ -39,5 +40,22 @@ func TestSettingRedaction(t *testing.T) {
 	}
 	if out.String() != "[redacted]\n[redacted]\nvisible\n" {
 		t.Fatal("unfiltered application output")
+	}
+}
+
+func TestCommandExitRequiresTerminalOwnedJob(t *testing.T) {
+	s := site.Site{Spec: site.Spec{Port: 8080}, ID: "site", ServerID: "host", Candidate: site.Candidate{ID: "job"}}
+	opts := commandOptions(s, site.Environment{}, []string{"test"})
+	c := container.InspectResponse{ID: "id", Name: "/" + name(s), Config: opts.Config, HostConfig: opts.HostConfig, State: &container.State{Running: true}}
+	if _, err := commandExit(s, c); err == nil {
+		t.Fatal("accepted running command")
+	}
+	c.State = &container.State{Status: "exited", ExitCode: 23}
+	if code, err := commandExit(s, c); err != nil || code != 23 {
+		t.Fatal(code, err)
+	}
+	c.Config.Labels["dev.keelstead.site"] = "other"
+	if _, err := commandExit(s, c); err == nil {
+		t.Fatal("adopted foreign command")
 	}
 }

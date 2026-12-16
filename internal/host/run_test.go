@@ -5,6 +5,7 @@ package host
 
 import (
 	"bytes"
+	"errors"
 	"strings"
 	"testing"
 
@@ -39,6 +40,14 @@ func TestCommandJournal(t *testing.T) {
 		t.Fatal("no migration database")
 	}
 	must(t, m.writeSite(s.Domain, func(db *inventory.Store, s site.Site) error { _, err := db.BeginCommand(s, true); return err }))
+	d.commandErr = errors.New("still running")
+	for range 2 {
+		if m.Reconcile(ctx) == nil || d.removes != 1 {
+			t.Fatal("removed running migration")
+		}
+	}
+	d.commandErr = nil
+	d.commandCode = -1
 	if err = m.Reconcile(ctx); err == nil || !strings.Contains(err.Error(), "uncertain") {
 		t.Fatal("failed to surface interrupted command")
 	}
@@ -46,4 +55,16 @@ func TestCommandJournal(t *testing.T) {
 	if d.pulls != 1 || d.removes != 2 {
 		t.Fatal("replayed migration")
 	}
+	must(t, m.writeSite(s.Domain, func(db *inventory.Store, s site.Site) error { _, err := db.BeginCommand(s, true); return err }))
+	d.commandCode = 23
+	d.removeErr = errors.New("lost connection")
+	if m.Reconcile(ctx) == nil {
+		t.Fatal("missed cleanup failure")
+	}
+	d.commandCode = -1
+	d.removeErr = nil
+	if err = m.Reconcile(ctx); err == nil || !strings.Contains(err.Error(), "status 23") {
+		t.Fatal("lost durable exit", err)
+	}
+	must(t, m.Reconcile(ctx))
 }

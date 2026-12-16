@@ -245,10 +245,7 @@ func (m SiteManager) Reconcile(ctx context.Context) error {
 			}
 			defer d.Close()
 			s.Candidate = site.Candidate{ID: p.ID}
-			if err = finishCommand(db, d, s, -1); err != nil {
-				return err
-			}
-			return fmt.Errorf("removed interrupted job %s; outcome uncertain, review application state before retrying", p.ID)
+			return resumeCommand(db, d, s, p)
 		}
 		if power, err := db.PendingPower(); err != nil {
 			return err
