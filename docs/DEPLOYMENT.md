@@ -75,6 +75,8 @@ CANDIDATE=$(keelstead site status api.example.com | awk '/^Candidate:/ {print $2
 keelstead site activate api.example.com --candidate="$CANDIDATE" --public --expected-revision=0
 ```
 
+Run the HTTP server as the container entrypoint or forward SIGTERM to it. Docker allows 15 seconds for web shutdown. The [example API](../templates/examples/go/cmd/api/main.go) stops accepting requests and waits up to 10 seconds for active handlers before exiting. Set a bounded drain time within the stop window. A route switch alone cannot finish a request if the old application exits immediately.
+
 The Go CI template resolves the source revision, compiler and main package before publishing. Verify the image platform and service contract on the host. Failed tests stop publication. Failed readiness prevents activation.
 
 ### Static Website

@@ -33,6 +33,25 @@ check() {
     test "$(docker ps -aq --filter "label=dev.keelstead.site=$id" --filter label=dev.keelstead.role=scheduler | wc -l)" -eq 1
 }
 
+responses=$(mktemp -d)
+trap 'rm -f "$responses/request"; rmdir "$responses"' EXIT
+begin_request() {
+    : > "$responses/request"
+    curl --noproxy '*' --cacert "$ca" --resolve "$live:8443:127.0.0.1" -fsSN --max-time 200 \
+        "https://$live:8443/drain-test" > "$responses/request" &
+    request=$!
+    for attempt in {1..100}; do
+        if grep -Fx "started $1" "$responses/request"; then return 0; fi
+        sleep 0.1
+    done
+    echo "request never reached the old release" >&2
+    return 1
+}
+finish_request() {
+    wait "$request"
+    grep -Fx "finished $1" "$responses/request"
+}
+
 keelstead site create "$live" --type=go --port=8080 --health=/
 keelstead site uploads "$live" --enable
 keelstead site authorize "$live" --repository="$repo"
@@ -53,9 +72,13 @@ done
 promote=(keelstead site promote "$stage" "$live" --baseline="$baseline" --stage-revision=1)
 token=$("${promote[@]}" --check | awk '/^Confirmation:/ {print $2}')
 test -n "$token"
+begin_request before
 "${promote[@]}" --confirm="$token" --schema=unchanged
+finish_request before
 check after
+begin_request after
 keelstead site rollback "$live" --expected-revision=2
+finish_request after
 keelstead site reconcile
 keelstead site reconcile
 check before
