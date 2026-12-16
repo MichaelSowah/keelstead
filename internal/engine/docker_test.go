@@ -94,3 +94,27 @@ func TestMemoryAdmission(t *testing.T) {
 		t.Fatal("incorrect admission")
 	}
 }
+
+func TestBridgePool(t *testing.T) {
+	used := []netip.Prefix{netip.MustParsePrefix("10.246.0.0/24"), netip.MustParsePrefix("10.246.1.2/32")}
+	for range 80 {
+		p, err := chooseSubnet(used)
+		if err != nil || p.Bits() != 29 {
+			t.Fatal(p, err)
+		}
+		for _, u := range used {
+			if u.Overlaps(p) {
+				t.Fatal("overlap", p, u)
+			}
+		}
+		used = append(used, p)
+	}
+	released := used[2]
+	p, err := chooseSubnet(append(used[:2], used[3:]...))
+	if err != nil || p != released {
+		t.Fatal("failed reuse", p, err)
+	}
+	if _, err = chooseSubnet([]netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}); err == nil {
+		t.Fatal("ignored exhaustion")
+	}
+}

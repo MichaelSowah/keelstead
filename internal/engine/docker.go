@@ -128,7 +128,11 @@ func (d *Docker) Create(ctx context.Context, s site.Site, env site.Environment) 
 	if err := d.checkMemory(ctx, s); err != nil {
 		return "", err
 	}
-	bridge, err := d.api.NetworkCreate(ctx, name(s), client.NetworkCreateOptions{Driver: "bridge", Labels: labels(s)})
+	options, err := d.bridgeOptions(ctx, labels(s))
+	if err != nil {
+		return "", err
+	}
+	bridge, err := d.api.NetworkCreate(ctx, name(s), options)
 	if err != nil || bridge.ID == "" {
 		return "", errors.New("cannot create candidate bridge")
 	}

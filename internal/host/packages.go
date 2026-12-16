@@ -178,5 +178,5 @@ func packages(out io.Writer) error {
 	if err := system(out, "/usr/bin/apt-get", "-o", "APT::Update::Error-Mode=any", "update"); err != nil {
 		return err
 	}
-	return system(out, "/usr/bin/apt-get", "-y", "--no-remove", "--no-install-recommends", "-o", "Dpkg::Options::=--force-confold", "install", "docker-ce", "docker-ce-cli", "containerd.io", "caddy", "postgresql-16")
+	return system(out, "/usr/bin/apt-get", "-y", "--no-remove", "--no-install-recommends", "-o", "Dpkg::Options::=--force-confold", "install", "docker-ce", "docker-ce-cli", "containerd.io", "caddy", "postgresql-16", "iproute2")
 }
