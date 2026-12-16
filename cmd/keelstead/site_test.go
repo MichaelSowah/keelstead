@@ -18,6 +18,9 @@ type testSites struct {
 	item site.Site
 }
 
+func (s *testSites) Database(context.Context, string, string, bool) (site.Database, error) {
+	return site.Database{Name: "app", State: "complete"}, nil
+}
 func (s *testSites) Lifecycle(ctx context.Context, domain, action string, expected int64) error {
 	if domain != s.item.Domain || expected != s.item.Revision {
 		return site.ErrMissing

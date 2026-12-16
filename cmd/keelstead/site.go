@@ -22,6 +22,7 @@ import (
 )
 
 type siteManager interface {
+	Database(context.Context, string, string, bool) (site.Database, error)
 	Create(site.Spec) (site.Site, error)
 	List() ([]site.Site, error)
 	Status(string) (site.Site, error)
@@ -115,6 +116,7 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 		}
 		fmt.Fprintf(out, "%s: %s complete.\n", domain, args[0])
 	case "create":
+		database := flags.String("database", "", "managed database")
 		spec := site.Spec{Domain: domain}
 		flags.StringVar(&spec.Type, "type", "", "application type")
 		port := flags.String("port", "", "internal HTTP port")
@@ -132,11 +134,21 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 			fmt.Fprintln(errs, err)
 			return 2
 		}
+		if *database != "" && *database != "postgresql" {
+			return invalid()
+		}
 		item, err := manager.Create(spec)
 		if err != nil {
 			return failed(err)
 		}
 		fmt.Fprintf(out, "Registered %s (%s).\n", item.Domain, item.ID)
+		if *database == "postgresql" {
+			d, err := manager.Database(context.Background(), domain, "app", true)
+			if err != nil {
+				return failed(err)
+			}
+			fmt.Fprintln(out, "Database:", d.Name, d.State)
+		}
 	case "status":
 		if len(args) != 2 {
 			return invalid()
@@ -148,6 +160,9 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 		fmt.Fprintf(out, "Site: %s\nID: %s\nType: %s\nPort: %d\nHealth: %s\nCreated (UTC): %s\nState: %s\nRevision: %d\n",
 			item.Domain, item.ID, item.Type, item.Port, item.Health, item.CreatedAt, item.State(), item.Revision)
 		fmt.Fprintf(out, "Configuration: active %d, latest %d\n", item.Active.Config, item.Config)
+		if item.Database.ID != "" {
+			fmt.Fprintln(out, "Database:", item.Database.Name, item.Database.State)
+		}
 		if item.Live.State != "" {
 			fmt.Fprintf(out, "Container state: %s\nReadiness: %s\n", item.Live.State, value(item.Live.Health))
 			if !item.Live.StartedAt.IsZero() {

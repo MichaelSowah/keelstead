@@ -82,7 +82,7 @@ func (d *Docker) Runtime(ctx context.Context, s site.Site) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		return phpRuntime(info, cli, web, false)
+		return phpRuntime(info, cli, web, s.Database.ID != "" && s.Candidate.Config >= s.Database.Config)
 	}
 	return "", errRuntime
 }

@@ -154,3 +154,44 @@ func TestPendingSettings(t *testing.T) {
 		return err
 	}))
 }
+
+func TestDatabasePlan(t *testing.T) {
+	l, o, _ := sandbox(t)
+	_, err := l.initialize(o, testMount)
+	must(t, err)
+	m := SiteManager{host: l, supported: func() error { return nil }}
+	s, err := m.Create(site.Spec{Domain: "db.test", Type: "php", Port: 8080, Health: "/"})
+	must(t, err)
+	key := read(t, l.key())
+	must(t, m.writeSite(s.Domain, func(db *inventory.Store, item site.Site) error {
+		d, err := db.PlanDatabase(item, "app", key)
+		must(t, err)
+		item, err = db.Site(s.Domain)
+		must(t, err)
+		again, err := db.PlanDatabase(item, "app", key)
+		if err != nil || d != again {
+			t.Fatal("database retry changed credentials")
+		}
+		if _, err = db.PlanDatabase(item, "other", key); err == nil {
+			t.Fatal("replaced database")
+		}
+		a, err := db.Password(key, item, false)
+		must(t, err)
+		b, err := db.Password(key, item, true)
+		must(t, err)
+		if a == b || bytes.Contains(read(t, l.database()), []byte(a)) {
+			t.Fatal("incorrect database credential handling")
+		}
+		must(t, db.FinishDatabase(item))
+		item, err = db.Site(s.Domain)
+		must(t, err)
+		before, err := m.environment(db, item, 0)
+		must(t, err)
+		after, err := m.environment(db, item, 1)
+		must(t, err)
+		if before.Postgres || !after.Postgres || len(after.Mask) != 1 || after.Mask[0] != a {
+			t.Fatal("wrong database environment")
+		}
+		return nil
+	}))
+}

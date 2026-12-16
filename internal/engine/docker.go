@@ -18,6 +18,7 @@ import (
 	"github.com/containerd/errdefs"
 	"github.com/distribution/reference"
 	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/client"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
@@ -140,7 +141,7 @@ func (d *Docker) Create(ctx context.Context, s site.Site, env site.Environment) 
 		return "", err
 	}
 	opts := createOptions(s, bridge.ID, hostPort)
-	opts.Config.Env = env.Values
+	applyEnvironment(&opts, env)
 	res, err := d.api.ContainerCreate(ctx, opts)
 	if err != nil || res.ID == "" {
 		return "", errors.New("cannot create candidate container")
@@ -235,4 +236,11 @@ func (d *Docker) Remove(ctx context.Context, s site.Site) error {
 		return errors.New("cannot remove candidate network")
 	}
 	return nil
+}
+
+func applyEnvironment(opts *client.ContainerCreateOptions, env site.Environment) {
+	opts.Config.Env = env.Values
+	if env.Postgres {
+		opts.HostConfig.Mounts = []mount.Mount{{Type: mount.TypeBind, Source: site.Socket, Target: site.Socket, ReadOnly: true}}
+	}
 }

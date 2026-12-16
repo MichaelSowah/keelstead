@@ -1,0 +1,207 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// Package postgres provisions only Keelstead-generated database and role names.
+package postgres
+
+import (
+	"bytes"
+	"context"
+	"crypto/hmac"
+	"crypto/pbkdf2"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/keelstead/keelstead/internal/site"
+)
+
+const hba = "/etc/postgresql/16/main/pg_hba.conf"
+
+func sql(ctx context.Context, db, user, password, query string) (string, error) {
+	args := []string{"-XqAtw", "-v", "ON_ERROR_STOP=1", "-h", site.Socket, "-p", "5432", "-d", db, "-U", user}
+	cmd := exec.CommandContext(ctx, "/usr/bin/psql", args...)
+	if user == "postgres" {
+		cmd = exec.CommandContext(ctx, "/usr/sbin/runuser", append([]string{"-u", "postgres", "--", "/usr/bin/psql"}, args...)...)
+	} else if password == "" {
+		return "", errors.New("database password required")
+	}
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=/nonexistent", "PGCONNECT_TIMEOUT=4", "PGPASSWORD=" + password}
+	cmd.Stdin = strings.NewReader(query)
+	data, err := cmd.Output()
+	if err != nil {
+		return "", errors.New("PostgreSQL operation failed")
+	}
+	return strings.TrimSpace(string(data)), nil
+}
+
+// Send only a SCRAM verifier in the administration statement.
+func verifier(password string) (string, error) {
+	salt := make([]byte, 16)
+	rand.Read(salt)
+	key, err := pbkdf2.Key(sha256.New, password, salt, 4096, 32)
+	if err != nil {
+		return "", err
+	}
+	mac := func(label string) []byte { m := hmac.New(sha256.New, key); m.Write([]byte(label)); return m.Sum(nil) }
+	stored := sha256.Sum256(mac("Client Key"))
+	encode := base64.StdEncoding.EncodeToString
+	return "SCRAM-SHA-256$4096:" + encode(salt) + "$" + encode(stored[:]) + ":" + encode(mac("Server Key")), nil
+}
+
+func rules(d site.Database) string {
+	users := d.Role(false) + "," + d.Role(true)
+	return fmt.Sprintf("# Keelstead %s\nlocal %s %s scram-sha-256\nlocal all %s reject\nhost all %s all reject\n", d.ID, d.Physical(), users, users, users)
+}
+
+func replaceHBA(before, after []byte) error {
+	info, err := os.Lstat(hba)
+	if err != nil || !info.Mode().IsRegular() {
+		return errors.New("expected regular PostgreSQL authentication file")
+	}
+	st := info.Sys().(*syscall.Stat_t)
+	f, err := os.CreateTemp(filepath.Dir(hba), ".keelstead-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	defer f.Close()
+	if _, err = f.Write(after); err != nil {
+		return err
+	}
+	if err = f.Chown(int(st.Uid), int(st.Gid)); err != nil {
+		return err
+	}
+	if err = f.Chmod(info.Mode().Perm()); err != nil {
+		return err
+	}
+	if err = f.Sync(); err != nil {
+		return err
+	}
+	if err = f.Close(); err != nil {
+		return err
+	}
+	data, err := os.ReadFile(hba)
+	if err != nil || !bytes.Equal(before, data) {
+		return errors.New("PostgreSQL authentication settings changed")
+	}
+	return os.Rename(f.Name(), hba)
+}
+
+func allowSocket(ctx context.Context, d site.Database) error {
+	current, err := sql(ctx, "postgres", "postgres", "", "SHOW hba_file;")
+	if err != nil || current != hba {
+		return errors.New("expected Ubuntu PostgreSQL 16 main cluster")
+	}
+	old, err := os.ReadFile(hba)
+	if err != nil {
+		return err
+	}
+	rule := rules(d)
+	next := old
+	if !bytes.Contains(old, []byte(rule)) {
+		if bytes.Contains(old, []byte(d.Physical())) {
+			return errors.New("conflicting managed role rules")
+		}
+		next = append([]byte(rule), old...)
+		if err = replaceHBA(old, next); err != nil {
+			return err
+		}
+	}
+	result, err := sql(ctx, "postgres", "postgres", "", "SELECT pg_reload_conf() WHERE NOT EXISTS(SELECT FROM pg_hba_file_rules WHERE error IS NOT NULL);")
+	if err != nil || result != "t" {
+		if !bytes.Equal(next, old) {
+			return errors.Join(errors.New("authentication reload failed"), replaceHBA(next, old))
+		}
+		return errors.New("authentication reload failed")
+	}
+	return nil
+}
+
+func Provision(ctx context.Context, d site.Database, appPassword, ddlPassword string) error {
+	if err := d.Validate(); err != nil {
+		return err
+	}
+	if err := allowSocket(ctx, d); err != nil {
+		return err
+	}
+	name, app, ddl := d.Physical(), d.Role(false), d.Role(true)
+	for _, role := range []string{app, ddl} {
+		q := fmt.Sprintf(`DO $$ BEGIN
+ IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='%[1]s') THEN
+ CREATE ROLE %[1]s NOLOGIN;
+ COMMENT ON ROLE %[1]s IS 'Keelstead %[2]s';
+ ELSIF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='%[1]s' AND shobj_description(oid,'pg_authid')='Keelstead %[2]s' AND NOT rolsuper AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolreplication AND NOT rolbypassrls) THEN
+ RAISE EXCEPTION 'foreign role';
+ END IF; END $$;`, role, d.ID)
+		if _, err := sql(ctx, "postgres", "postgres", "", q); err != nil {
+			return errors.New("cannot prepare database roles")
+		}
+	}
+	// CREATE DATABASE runs outside a transaction. The generated migration
+	// role owns only this database and has no cluster-wide create privilege.
+	owner, err := sql(ctx, "postgres", "postgres", "", "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname='"+name+"';")
+	if err != nil {
+		return err
+	}
+	if owner == "" {
+		if _, err = sql(ctx, "postgres", "postgres", "", "CREATE DATABASE "+name+" OWNER "+ddl+";"); err != nil {
+			return errors.New("cannot create site database")
+		}
+	} else if owner != ddl {
+		return errors.New("database ownership mismatch")
+	}
+	appHash, err := verifier(appPassword)
+	if err != nil {
+		return err
+	}
+	ddlHash, err := verifier(ddlPassword)
+	if err != nil {
+		return err
+	}
+	q := fmt.Sprintf(`BEGIN;
+ REVOKE ALL ON DATABASE %[1]s FROM PUBLIC;
+ GRANT CONNECT ON DATABASE %[1]s TO %[2]s;
+ REVOKE ALL ON SCHEMA public FROM PUBLIC;
+ GRANT USAGE ON SCHEMA public TO %[2]s;
+ ALTER DEFAULT PRIVILEGES FOR ROLE %[3]s IN SCHEMA public GRANT SELECT,INSERT,UPDATE,DELETE ON TABLES TO %[2]s;
+ ALTER DEFAULT PRIVILEGES FOR ROLE %[3]s IN SCHEMA public GRANT USAGE,SELECT ON SEQUENCES TO %[2]s;
+ ALTER ROLE %[2]s LOGIN PASSWORD '%[4]s';
+ ALTER ROLE %[3]s LOGIN PASSWORD '%[5]s';
+ COMMIT;`, name, app, ddl, appHash, ddlHash)
+	if _, err = sql(ctx, name, "postgres", "", q); err != nil {
+		return errors.New("cannot grant application access")
+	}
+	for i := 0; i < 5; i++ {
+		if Check(ctx, d, appPassword, ddlPassword) == nil {
+			return nil
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return errors.New("database access verification failed")
+}
+
+func Check(ctx context.Context, d site.Database, appPassword, ddlPassword string) error {
+	if err := d.Validate(); err != nil {
+		return err
+	}
+	for migration, pw := range map[bool]string{false: appPassword, true: ddlPassword} {
+		expected := "f"
+		if migration {
+			expected = "t"
+		}
+		out, err := sql(ctx, d.Physical(), d.Role(migration), pw, "SELECT has_schema_privilege('public','CREATE');")
+		if err != nil || out != expected {
+			return errors.New("database role access check failed")
+		}
+	}
+	return nil
+}

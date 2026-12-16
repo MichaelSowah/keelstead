@@ -74,6 +74,11 @@ func (s *Store) loadActive(item *site.Site) error {
 			return err
 		}
 	}
+	if v >= 8 {
+		if err = s.loadDatabase(item); err != nil {
+			return err
+		}
+	}
 	if err := s.candidateDetails(&item.Candidate); err != nil {
 		return err
 	}

@@ -4,6 +4,7 @@
 package host
 
 import (
+	"errors"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/site"
 	"os"
@@ -26,12 +27,32 @@ func (m SiteManager) environment(db *inventory.Store, s site.Site, revision int6
 			env.Mask = append(env.Mask, v.Value)
 		}
 	}
+	if s.Database.ID != "" {
+		if s.Database.State != "complete" {
+			return env, errors.New("database provisioning incomplete; repeat database create")
+		}
+		if revision >= s.Database.Config {
+			if err = attachDatabase(db, key, s, &env, false); err != nil {
+				return env, err
+			}
+		}
+	}
 	sort.Strings(env.Values)
 	return env, nil
 }
 
 func (m SiteManager) ChangeSettings(domain string, batch map[string]site.Setting) (revision int64, err error) {
 	err = m.writeSite(domain, func(db *inventory.Store, s site.Site) error {
+		if s.Database.ID != "" {
+			if s.Database.State != "complete" {
+				return errors.New("database provisioning incomplete")
+			}
+			for k := range batch {
+				if site.Reserved(k) {
+					return errors.New("managed database setting is reserved")
+				}
+			}
+		}
 		key, e := os.ReadFile(m.host.key())
 		if e != nil {
 			return e

@@ -24,7 +24,8 @@ type Spec struct {
 }
 
 type Site struct {
-	Config int64
+	Database Database
+	Config   int64
 	Spec
 	ID, ServerID, CreatedAt string
 	Repository              string
