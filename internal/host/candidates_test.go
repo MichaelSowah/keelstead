@@ -47,7 +47,10 @@ func (d *testDocker) Logs(ctx context.Context, s site.Site, tail int, follow boo
 }
 
 func (d *testDocker) Runtime(context.Context, site.Site) (string, error) { return "test", nil }
-func (d *testDocker) Close() error                                       { return nil }
+func (d *testDocker) Command(context.Context, site.Site, site.Environment, []string, io.Writer) (int, error) {
+	return 17, nil
+}
+func (d *testDocker) Close() error { return nil }
 func (d *testDocker) Pull(context.Context, string) (string, error) {
 	d.pulls++
 	return "verified-id", nil
@@ -67,7 +70,7 @@ func (d *testDocker) Start(context.Context, site.Site) error {
 }
 func (d *testDocker) Binding(context.Context, site.Site) (uint16, error) { return d.port, nil }
 func (d *testDocker) Remove(ctx context.Context, s site.Site) error {
-	if ctx.Err() != nil || (s.Candidate.ContainerID != "container" && s.Candidate.ContainerID != "interrupted") {
+	if ctx.Err() != nil || (s.Candidate.ContainerID != "" && s.Candidate.ContainerID != "container" && s.Candidate.ContainerID != "interrupted") {
 		return errors.New("wrong cleanup target or context")
 	}
 	d.removes++

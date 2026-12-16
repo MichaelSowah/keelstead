@@ -16,6 +16,7 @@ import (
 )
 
 type candidateEngine interface {
+	Command(context.Context, site.Site, site.Environment, []string, io.Writer) (int, error)
 	Runtime(context.Context, site.Site) (string, error)
 	Pull(context.Context, string) (string, error)
 	Create(context.Context, site.Site, site.Environment) (string, error)
@@ -34,6 +35,11 @@ func (m SiteManager) writeSite(domain string, fn func(*inventory.Store, site.Sit
 		return err
 	}
 	return m.withInventory(true, func(db *inventory.Store, h inventory.Server) error {
+		if p, err := db.PendingCommand(); err != nil {
+			return err
+		} else if p.ID != "" {
+			return errors.New("one-off command interrupted; run site reconcile before continuing")
+		}
 		if p, err := db.PendingPower(); err != nil {
 			return err
 		} else if p.ID != "" {

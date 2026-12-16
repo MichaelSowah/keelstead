@@ -210,6 +210,27 @@ func finishDrain(db *inventory.Store, docker candidateEngine, p inventory.Change
 // died between writing the Caddyfile and recording the reload outcome.
 func (m SiteManager) Reconcile(ctx context.Context) error {
 	return m.withInventory(true, func(db *inventory.Store, h inventory.Server) error {
+		if p, err := db.PendingCommand(); err != nil {
+			return err
+		} else if p.ID != "" {
+			s, err := db.Site(p.Domain)
+			if err != nil {
+				return err
+			}
+			if s.ServerID != h.ID || p.ID == s.Active.ID || p.ID == s.Candidate.ID {
+				return errors.New("invalid interrupted job")
+			}
+			d, err := m.connect()
+			if err != nil {
+				return err
+			}
+			defer d.Close()
+			s.Candidate = site.Candidate{ID: p.ID}
+			if err = finishCommand(db, d, s, -1); err != nil {
+				return err
+			}
+			return fmt.Errorf("removed interrupted job %s; outcome uncertain, review application state before retrying", p.ID)
+		}
 		if power, err := db.PendingPower(); err != nil {
 			return err
 		} else if power.ID != "" {

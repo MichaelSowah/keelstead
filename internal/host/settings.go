@@ -12,6 +12,9 @@ import (
 )
 
 func (m SiteManager) environment(db *inventory.Store, s site.Site, revision int64) (site.Environment, error) {
+	return m.commandEnvironment(db, s, revision, false)
+}
+func (m SiteManager) commandEnvironment(db *inventory.Store, s site.Site, revision int64, migration bool) (site.Environment, error) {
 	var env site.Environment
 	key, err := os.ReadFile(m.host.key())
 	if err != nil {
@@ -32,7 +35,7 @@ func (m SiteManager) environment(db *inventory.Store, s site.Site, revision int6
 			return env, errors.New("database provisioning incomplete; repeat database create")
 		}
 		if revision >= s.Database.Config {
-			if err = attachDatabase(db, key, s, &env, false); err != nil {
+			if err = attachDatabase(db, key, s, &env, migration); err != nil {
 				return env, err
 			}
 		}
