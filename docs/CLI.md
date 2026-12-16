@@ -2,7 +2,7 @@
 
 [Roadmap](ROADMAP.md) · [CI/CD](CI-CD.md) · [Deployment](DEPLOYMENT.md) · [Security](SECURITY.md)
 
-**v0.1.2** supports host setup, recovery, Docker deployment, HTTPS, rollback, live health, logs and lifecycle commands. See the [milestone](milestones/v0.1.2.md) for test coverage.
+**v0.1.3** supports host setup, recovery, Docker, PHP and Go deployments, HTTPS, rollback, lifecycle operations, PostgreSQL, settings, one-off commands and retirement. See the [VPS results](milestones/v0.1.3.md#acceptance-evidence).
 
 ## Host setup
 
@@ -44,7 +44,7 @@ keelstead site deploy hello.example.com --image="$HELLO_IMAGE" --dry-run
 
 | Current command | Result |
 |---|---|
-| `site create DOMAIN --type=docker --port=PORT --health=PATH` | Save the site and creation job. Repeating the same request returns the original ID. Changing settings for a registered domain fails. The first creation upgrades the inventory to schema 2. |
+| `site create DOMAIN --type=TYPE --port=PORT --health=PATH [--database=postgresql]` | Save the site and creation job. Repeating the same request returns the original ID. Changing settings for a registered domain fails. Choose `docker`, `php` or `go`. |
 | `site list` | Show domain, type, port, health path, revision, recorded state, observed container state and HTTP readiness. |
 | `site status DOMAIN` | Show the active deployment, image, backend, live state, uptime, readiness and latest candidate details or failure. |
 | `site deploy DOMAIN --image=IMAGE --dry-run` | Check the reference syntax, host state and services. Print the target platform and planned loopback binding. No image pull, candidate, port reservation, route or deployment job is created. |
@@ -59,7 +59,7 @@ Use the [working AMD64 example](../README.md#launch-a-private-docker-site) or a 
 
 | Command | Result |
 |---|---|
-| `site authorize DOMAIN --repository=REGISTRY/PATH` | Bind the site to one exact repository as the host administrator. The first approval upgrades the inventory to schema 3. Repeating it is safe. Changing repositories is unsupported. |
+| `site authorize DOMAIN --repository=REGISTRY/PATH` | Bind the site to one exact repository as the host administrator. Repeating it is safe. Changing repositories is unsupported. |
 | `site deploy DOMAIN --image=IMAGE --private` | Verify the repository, pull and inspect the pinned image, start one private instance and require HTTP 200. The optional `--expected-revision=0` guard defaults to zero. |
 | `site discard DOMAIN --candidate=ID` | Remove the named current private container and bridge after verifying ownership. Keep the registration, cached image and history. |
 
@@ -73,8 +73,8 @@ Read the current revision and candidate ID with `site status`. First activation 
 |---|---|
 | `keelstead site activate DOMAIN --candidate=ID --local --expected-revision=N` | Serve a `.test` site on `127.0.0.1:8443` using the local Caddy CA. See the [tested example](../README.md#activate-local-https). |
 | `keelstead site activate DOMAIN --candidate=ID --public --expected-revision=N` | Expose the application over public HTTPS for an owned hostname. See the [tested example](../README.md#activate-public-https). |
-| `keelstead site rollback DOMAIN --expected-revision=N` | With two or more successful revisions and no open candidate, launch the preceding distinct digest as revision N+1. The registry must still supply the image. |
-| `keelstead site reconcile` | Resume an interrupted start or stop, restore the last committed route, finish retirement or remove incomplete launches. Ready private candidates remain available. |
+| `keelstead site rollback DOMAIN --expected-revision=N` | With two or more successful revisions and no open candidate, launch the preceding distinct digest as revision N+1. The registry must still supply the image and the previous configuration revision must match the active one. |
+| `keelstead site reconcile` | Resume an interrupted start or stop, restore the last committed route, drain replaced containers or remove incomplete launches. Review uncertain one-off commands before retrying. Resume an interrupted site deletion with a fresh preview and confirmation. Ready private candidates remain available. |
 
 Public activation requires an owned hostname with correct DNS and external connectivity for [automatic HTTPS](https://caddyserver.com/docs/automatic-https). The CLI leaves DNS and firewall configuration to the operator. HTTP redirects are disabled. Verification connects locally to Caddy with the site's hostname and requires a trusted certificate, HTTP 200 and the expected revision header. Test external reachability independently.
 
@@ -82,7 +82,7 @@ If verification fails, the CLI restores the previous routes and keeps the candid
 
 ## Operate a site
 
-Run these commands against a Docker site. Status and list observe the active container, or a ready private candidate before the first activation. `unknown` means Docker inspection failed. `missing` means Docker could not find the recorded ID. Readiness is one direct HTTP check on the verified loopback binding. It does not check public DNS or TLS.
+These commands work with all three container types. Status and list observe the active container, or a ready private candidate before the first activation. `unknown` means Docker inspection failed. `missing` means Docker could not find the recorded ID. Readiness is one direct HTTP check on the verified loopback binding. It does not check public DNS or TLS.
 
 | Command | Behavior |
 |---|---|
@@ -91,25 +91,25 @@ Run these commands against a Docker site. Status and list observe the active con
 | `keelstead site start DOMAIN` | Start the same container, check its binding and readiness, restore forwarding and verify HTTPS. |
 | `keelstead site restart DOMAIN` | Launch a fresh instance at the active digest. Keep the original serving through readiness, switch and verify, then retire it. This needs registry access and advances the revision. |
 
-Start, stop and restart accept `--expected-revision=N` with a positive revision. Omit it to target the current deployment under the writer lock. The first journaled start or stop upgrades inventory to schema 5. Repeating a successful start or stop is safe. Start a stopped site before activation, restart or rollback. Resolve open candidates before restarting. After an interruption run `keelstead site reconcile` and check status again.
+Start, stop and restart accept `--expected-revision=N` with a positive revision. Omit it to target the current deployment under the writer lock. Repeating a successful start or stop is safe. Start a stopped site before activation, restart or rollback. Resolve open candidates before restarting. After an interruption run `keelstead site reconcile` and check status again.
 
 Log filtering masks common sensitive fields and oversized lines. Treat application output as sensitive even after filtering. Historical container logs and Caddy logs are outside this command.
 
-The remaining sections describe planned interfaces.
+## Database commands
 
-## Planned database commands
-
-Database management follows in v0.1.3. PostgreSQL itself is installed during host setup.
+Host setup installs PostgreSQL 16. Use `--database=postgresql` at registration to create a database called `app`, or add one later. If provisioning stops after registration, repeat `keelstead database create SITE app`. Each site supports one database. A name starts with a lowercase letter and accepts up to 31 lowercase letters, digits and underscores in total. The physical name is generated independently.
 
 | Command | Behavior |
 |---|---|
-| `keelstead database create SITE NAME` | Provision an isolated PostgreSQL database and restricted role for an eligible site. Store connection settings securely. |
-| `keelstead database list` | List managed databases and their owning environments. |
-| `keelstead database status SITE NAME` | Check availability and the assigned role's access. |
+| `keelstead database create SITE NAME` | Provision an isolated PostgreSQL database and separate application and migration roles. Store connection settings securely. |
+| `keelstead database list` | List managed databases for current sites. |
+| `keelstead database status SITE NAME` | Check availability and both roles' access. |
+
+Deployment or rolling restart applies the database settings. The app receives `PGHOST=/var/run/postgresql`, `PGPORT`, `PGDATABASE`, `PGUSER` and `PGPASSWORD`. Configure the application to use these variables. Keelstead also reserves `PGSERVICE`, `PGSERVICEFILE` and `DATABASE_URL`. Remove conflicting settings before provisioning.
 
 ## Site creation and deployment
 
-Use `keelstead site create SITE --type=TYPE` followed by `keelstead site deploy SITE` with one matching input. In v0.1, a site is addressed by its domain. Each type has a distinct set of valid options.
+For PHP, Go and Docker Image, register the domain, authorize a repository, deploy privately and then activate the specific candidate. See the [examples](DEPLOYMENT.md#common-container-behavior). Static and proxy commands below are planned for v0.1.4.
 
 | Type | Creation options | Deployment input |
 |---|---|---|
@@ -133,26 +133,28 @@ keelstead site env unset orders.example.com LEGACY_FLAG
 
 Use `KEY=value` for non-sensitive settings only. The `--secret` form reads from a hidden prompt. Import reads literal key-value pairs from protected input, treats values as sensitive and rejects an invalid batch atomically. Never evaluate input as shell code. Listing shows names, revision and pending status with values masked.
 
-Each change creates a pending configuration revision. Deploy or restart to apply it through readiness checks. Failure leaves the active configuration intact. A rollback that references a retired credential must stop for operator review.
+Import one literal `KEY=value` per line. Values must be single-line UTF-8 without NUL. The environment is limited to 512 variables and 128 KiB. Resolve an open candidate before changing settings. Each change stays pending until a healthy deployment or restart. A failed check keeps the active revision intact.
+
+Rollback refuses a previous release with a different configuration revision. Review the current settings and schema compatibility before deploying the earlier digest explicitly. Code rollback leaves database changes in place.
 
 ## One-off application commands
 
 ```bash
 keelstead site run orders.example.com -- php artisan about
-keelstead site run orders.example.com --image="$ORDERS_IMAGE" --migration -- php artisan migrate --force
+keelstead site run orders.example.com --image="$ORDERS_IMAGE" --migration --backup-confirmed -- php artisan migrate --force
 ```
 
-By default, run the active image and its active configuration. An explicit verified candidate digest selects that image and the pending settings, if any. This allows an initial migration before the web service can pass readiness. Pass arguments after `--` directly to a short-lived, restricted application container. Never execute them in a host shell. Return the process exit status and record the outcome without persisting sensitive arguments.
+By default the command uses the active digest and configuration. An explicit digest from the approved repository uses the latest settings, which allows an initial migration before the first healthy deployment. Both modes pull the image. Supply the executable and arguments after `--`. Keelstead uses a separate container with networking disabled, a 15-minute deadline and the managed database socket when applicable. It filters output after completion and returns the command exit status. Keep secrets out of arguments and output.
 
-Only an authorized operator can request `--migration`. Confirm a recoverable backup for existing data, use the migration identity, serialize the operation and record the result. Never retry an uncertain migration automatically. The deployment-only CI identity cannot invoke `run`.
+For schema changes take and verify a backup first. The operator must pass both `--migration` and `--backup-confirmed` to use the managed migration role. The flag confirms that the operator has checked the backup. Keelstead does not take or verify the backup. After interruption, run `keelstead site reconcile` and inspect migration history before retrying. An uncertain command is never replayed automatically.
 
 ## Delete a site
 
-`keelstead site delete SITE` previews the affected resources and requires confirmation of the target. Canceling leaves the site unchanged. Successful deletion retires the site and its route. Reusing the domain must never attach retained data to a new site automatically.
+`keelstead site delete SITE` previews the affected resources. Review the site ID and run the printed `keelstead site delete SITE --confirm=TOKEN` command to proceed. If the target changes or retirement is interrupted, preview again and confirm the current target. Reusing a domain creates a fresh identity without inherited settings or database access.
 
 | Resource | Default result |
 |---|---|
-| Public route, running containers and scheduled work | Remove or stop after confirmation |
+| Local or public route, containers and bridges | Remove or stop after confirmation |
 | Managed database, uploads and persistent storage | Retain under the original site ID with application access disabled |
 | Backups and retained releases | Preserve under existing retention rules |
 | Deployment history and audit events | Archive |

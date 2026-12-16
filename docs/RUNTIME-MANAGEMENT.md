@@ -4,7 +4,7 @@
 
 ## Select the application type first
 
-The [v0.1.2 development build](milestones/v0.1.2.md) accepts `docker` for registration, preview, private deployment, HTTPS activation and lifecycle commands. PHP and Go presets follow in v0.1.3 and dedicated CI templates in v0.1.5. The intended design shares a container engine, an explicit internal HTTP port and a readiness path across all three. The type determines additional validation. Static Website and Reverse Proxy have no per-site language runtime.
+The [v0.1.3 build](milestones/v0.1.3.md) accepts `docker`, `php` and `go`. Each needs an internal HTTP port, a readiness path and an approved image pinned by digest. Static Website and Reverse Proxy follow in v0.1.4. CI templates follow in v0.1.5.
 
 | v0.1 type | Operator input | Release identity |
 |---|---|---|
@@ -16,7 +16,9 @@ The [v0.1.2 development build](milestones/v0.1.2.md) accepts `docker` for regist
 
 ## Go services
 
-The first three steps belong to the Go CI template. The host performs the final step.
+Use an absolute executable path as the container entrypoint. Keelstead reads Go build information from that regular file (up to 128 MiB), checks the reported OS and architecture when present, and records the compiler version. A shell wrapper fails the Go check.
+
+The first three steps belong to the planned Go CI template. The host performs the final step.
 
 1. Select the module directory containing `go.mod` and a main package such as `./cmd/api`. Use `.` for a main package at the module root. Read the [Go toolchain directives](https://go.dev/doc/toolchain). The `go` directive sets the minimum version. The optional `toolchain` directive suggests a toolchain. Resolve a compatible supported compiler, record the actual version and fail clearly if none is available.
 2. Run module checks and `go test ./...` in CI, then compile the selected package for Linux and the destination CPU architecture. Record build flags and dependencies. For cgo builds, verify the target libraries are present in the final image.
@@ -33,7 +35,7 @@ Ordinary sites return 404 for missing files. For client-side routing, offer an e
 
 ## PHP and FrankenPHP
 
-Select PHP 8.4 or 8.5 and the extension set in the PHP CI template. In v0.1 the server verifies the resulting image and records its runtime. It rejects version overrides on deployment. To upgrade, publish a replacement image and deploy it by digest. In v0.2, test that replacement in private staging first.
+Package PHP 8.4 or 8.5 and the required extensions in your image. Keelstead compares `frankenphp version` with both `php -r` and `frankenphp php-cli -r`. Both probes must report the same PHP version, `Core` and `json`. Managed PostgreSQL requires `pdo_pgsql` in both. The [tested image settings](milestones/v0.1.3.md#php-fixture) cover the non-root runtime and temporary files. In v0.1 the server verifies the resulting image and records its runtime. It rejects version overrides on deployment. To upgrade, publish a replacement image and deploy it by digest. In v0.2, test that replacement in private staging first.
 
 Configure the image and the site with matching values for `--port` and `--health`. The PHP application should serve the readiness path without authentication redirects or writes. For example, use port 8080 and `/health` when the image implements that contract.
 

@@ -6,7 +6,7 @@ A release identifies the immutable artifact. A deployment records where, when an
 
 ## Current development build
 
-The [v0.1.2 CLI](CLI.md#private-candidates) registers Docker Image sites and previews a digest-pinned deployment with `--dry-run`. A private deployment requires a separate repository approval. Under the inventory writer lock, `--private` rechecks host readiness and the current active revision. It journals intent, pulls the digest, verifies the image and starts a container on a dedicated bridge. It checks Docker's actual image ID, labels and loopback mapping before and after the HTTP probe. The deployment has a five-minute deadline. Activation is a separate [explicit operation](CLI.md#routing-and-rollback).
+The [v0.1.3 CLI](CLI.md#private-candidates) registers PHP, Go and Docker Image sites and previews a digest-pinned deployment with `--dry-run`. A private deployment requires a separate repository approval. Under the inventory writer lock, `--private` rechecks host readiness and the current active revision. It journals intent, pulls the digest, verifies the image and starts a container on a dedicated bridge. It checks Docker's actual image ID, labels and loopback mapping before and after the HTTP probe. The deployment has a five-minute deadline. Activation is a separate [explicit operation](CLI.md#routing-and-rollback).
 
 The private readiness probe accepts an allocated loopback port and the registered HTTP path. It sends the site's Host header, expects HTTP 200, ignores proxy environment settings and refuses redirects. Each attempt has two seconds, with a 250 ms pause between attempts and a 30 second overall limit. A shorter caller deadline takes precedence. A failed initial launch triggers a separate 30-second cleanup attempt. A failed recheck of an existing ready candidate leaves that instance in place for inspection.
 
@@ -40,9 +40,9 @@ runtime: frankenphp
 
 Inject environment settings at startup. Generate [Laravel's configuration cache](https://laravel.com/docs/13.x/configuration) only after loading the target environment. [Vite replaces build-time variables](https://vite.dev/guide/env-and-mode). Use relative URLs or a public runtime configuration file for environment-dependent browser values. Never put credentials in public configuration.
 
-## Proposed v0.1 CLI
+## Deploying with the CLI
 
-Complete [installation and recovery](INSTALLATION.md) first. The planned deployment command must check readiness and refuse a pending recovery export. Each image variable below stands for a complete registry reference pinned by digest from the [CI/CD workflow](CI-CD.md). An operator or a deployment-only CI job can request activation. The host accepts finished images only for PHP, Go and Docker Image. A directory deployment uses files already present on the server.
+Complete [installation and recovery](INSTALLATION.md) first. Set the image variables to registry references pinned by digest from your build. These examples assume a new site, public DNS pointing at the server and an operator who intends to publish it. Inspect each candidate before running `activate`. For private testing, use a `.test` name and [local activation](../README.md#activate-local-https). The restricted CI handoff is planned for v0.1.5.
 
 ### Common container behavior
 
@@ -55,21 +55,29 @@ Changes to site settings stay pending until the next deployment or restart. For 
 ```bash
 keelstead site create orders.example.com --type=php --port=8080 --health=/health --database=postgresql
 keelstead site env set orders.example.com APP_ENV=production
-keelstead site deploy orders.example.com --image="$ORDERS_IMAGE"
+keelstead site authorize orders.example.com --repository="${ORDERS_IMAGE%@*}"
+keelstead site deploy orders.example.com --image="$ORDERS_IMAGE" --private
+keelstead site status orders.example.com
+CANDIDATE=$(keelstead site status orders.example.com | awk '/^Candidate:/ {print $2}')
+keelstead site activate orders.example.com --candidate="$CANDIDATE" --public --expected-revision=0
 ```
 
-The PHP template builds the selected PHP version in CI. The example assumes a FrankenPHP image configured for HTTP on port 8080 with an application readiness handler at `/health`. These are example settings. Use the values the image actually serves.
+Build the selected PHP version into the image. Configure the app to read [PostgreSQL settings](CLI.md#database-commands). If readiness needs tables, run an approved [migration](CLI.md#one-off-application-commands) before private deployment. The example assumes a FrankenPHP image configured for HTTP on port 8080 with an application readiness handler at `/health`. These are example settings. Use the values the image actually serves.
 
 ### Go HTTP service
 
 ```bash
 keelstead site create api.example.com --type=go --port=8080 --health=/health --database=postgresql
-keelstead site deploy api.example.com --image="$API_IMAGE"
+keelstead site authorize api.example.com --repository="${API_IMAGE%@*}"
+keelstead site deploy api.example.com --image="$API_IMAGE" --private
+keelstead site status api.example.com
+CANDIDATE=$(keelstead site status api.example.com | awk '/^Candidate:/ {print $2}')
+keelstead site activate api.example.com --candidate="$CANDIDATE" --public --expected-revision=0
 ```
 
-The Go CI template resolves the source revision, compiler and main package before publishing. Verify the image platform and service contract on the host. Failed tests stop publication. Failed readiness prevents activation.
+The planned Go CI template resolves the source revision, compiler and main package before publishing. Verify the image platform and service contract on the host. Failed tests stop publication. Failed readiness prevents activation.
 
-### Static Website
+### Static Website (planned for v0.1.4)
 
 ```bash
 keelstead site create www.example.com --type=static
@@ -80,16 +88,25 @@ keelstead site deploy app.example.com --dir=./build/web
 
 Prepare each release in a fresh directory. Check its manifest, index and representative assets before changing the Caddy root. Never overwrite live files in place. After switching, verify the public paths. On failure, switch back to the prior directory. No application image, port or database is required.
 
-### Docker Image and Reverse Proxy
+### Docker Image
 
 ```bash
 keelstead site create service.example.com --type=docker --port=8080 --health=/ready
-keelstead site deploy service.example.com --image="$SERVICE_IMAGE"
+keelstead site authorize service.example.com --repository="${SERVICE_IMAGE%@*}"
+keelstead site deploy service.example.com --image="$SERVICE_IMAGE" --private
+keelstead site status service.example.com
+CANDIDATE=$(keelstead site status service.example.com | awk '/^Candidate:/ {print $2}')
+keelstead site activate service.example.com --candidate="$CANDIDATE" --public --expected-revision=0
+```
+
+### Reverse Proxy (planned for v0.1.4)
+
+```bash
 keelstead site create proxy.example.com --type=proxy
 keelstead site deploy proxy.example.com --upstream=https://origin.example.com
 ```
 
-The Docker Image path uses a prebuilt HTTP container. The proxy path manages the route only. Restoring a route cannot revert the service running at its destination.
+The proxy path manages the route only. Restoring a route cannot revert the service running at its destination.
 
 ## Proposed v0.2 promotion workflow
 

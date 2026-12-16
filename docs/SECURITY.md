@@ -4,7 +4,11 @@
 
 The first deployment assumes one trusted server owner. An unrelated tenant hosting service would require a separate review.
 
-**Current scope.** The [v0.1.2 build](milestones/v0.1.2.md) checks host ownership, inventory, key proof and recovery completion for site commands. Preview also checks the services and requires a digest-pinned reference. It performs no registry lookup and grants no authority to deploy.
+**Current scope.** The [v0.1.3 build](milestones/v0.1.3.md) checks host ownership, inventory, key proof and recovery completion for site commands. Preview also checks the services and requires a digest-pinned reference. It performs no registry lookup and grants no authority to deploy.
+
+The current operator has root access. SQLite stores encrypted setting values and database credentials. Docker receives plaintext at runtime and privileged users can read container metadata. CLI output filtering covers known secret values on a best-effort basis. Keep secrets out of logs, command arguments and images.
+
+Only containers using a managed database receive a read-only mount of `/var/run/postgresql`. Keelstead prepends [PostgreSQL 16 authentication rules](https://www.postgresql.org/docs/16/auth-pg-hba-conf.html) for the generated roles. They require SCRAM over the socket for the assigned database and reject other databases and TCP. The migration role owns the database. [Default privileges](https://www.postgresql.org/docs/16/sql-alterdefaultprivileges.html) let the application use tables and sequences created by that role in `public`. Retirement disables both logins and ends their sessions.
 
 ## Private container settings
 

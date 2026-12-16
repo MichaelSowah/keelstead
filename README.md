@@ -2,9 +2,9 @@
 
 Keelstead is a free, open-source, self-hosted platform for deploying, managing and upgrading web applications on your own servers. The goal is commercial-grade reliability from the first deployment through recovery on a replacement server.
 
-The defining workflow is a safe PHP upgrade. Clone a site into private staging, test a newer PHP version, promote the exact image that passed and roll back the code while keeping new orders and uploads. Go services, static websites, prebuilt HTTP images and reverse proxies share the same release history and routing controls.
+The goal for v0.2 is a safe PHP upgrade. Clone a site into private staging, test a newer PHP version, promote the exact image that passed and roll back the code while keeping new orders and uploads. Go services, static websites, prebuilt HTTP images and reverse proxies share the same release history and routing controls.
 
-**Project status** · [v0.1.2](docs/milestones/v0.1.2.md) is implemented and tested on Ubuntu 24.04. The CLI deploys digest-pinned Docker images over HTTPS, checks live health and supports rolling restarts and rollback. Both test sites recovered after a VPS reboot. PHP and Go presets follow in v0.1.3. No stable public release is available.
+**Project status** · [v0.1.3](docs/milestones/v0.1.3.md) runs PHP, Go and Docker Image sites on Ubuntu 24.04. On the test VPS we upgraded a FrankenPHP site from PHP 8.4 to 8.5, rolled it back and verified its PostgreSQL data. Private staging and promotion follow in v0.2. No stable public release is available.
 
 ## Build the CLI
 
@@ -31,7 +31,7 @@ The [v0.1.1a test results](docs/milestones/v0.1.1a.md#acceptance-evidence) cover
 
 ## Launch a private Docker site
 
-Use a disposable Ubuntu AMD64 host with `v0.1.2` and confirmed recovery. The example uses the tested Linux AMD64 digest of [NGINX Unprivileged](https://github.com/nginx/docker-nginx-unprivileged). First registration upgrades the inventory to schema 2 and first repository approval upgrades it to schema 3. Save compatible state before testing an upgrade.
+Use a disposable Ubuntu AMD64 host with `v0.1.3` and confirmed recovery. The example uses the tested Linux AMD64 digest of [NGINX Unprivileged](https://github.com/nginx/docker-nginx-unprivileged). Before upgrading an existing host, [save compatible state](docs/BACKUP-RECOVERY.md#choose-the-operation). New features can advance the inventory to schema 9.
 
 ```bash
 keelstead doctor
@@ -49,7 +49,7 @@ The preview makes no changes. The private launch pulls the pinned image through 
 
 ## Activate local HTTPS
 
-Continue from the fresh candidate above on the server. First activation adds inventory schema 4. The `.test` route uses Caddy's local CA and listens on loopback. The example verifies the certificate for this request without installing it into the system trust store.
+Continue from the fresh candidate above on the server. The `.test` route uses Caddy's local CA and listens on loopback. The example verifies the certificate for this request without installing it into the system trust store.
 
 ```bash
 CANDIDATE=$(keelstead site status "$SITE" | awk '/^Candidate:/ {print $2}')
@@ -84,7 +84,13 @@ keelstead site logs "$SITE" --tail=20
 
 Use `site restart` for a rolling replacement. It starts a new container at the same digest and advances the revision. Use `site stop` to return HTTP 503 and stop the container. Use `site start` to bring it back at the same revision. See [lifecycle commands](docs/CLI.md#operate-a-site) for revision guards and recovery.
 
-## Application types planned for v0.1
+## Run PHP and Go
+
+Choose the runtime in the image you build. Keelstead checks the running candidate before activation. Follow the [deployment examples](docs/DEPLOYMENT.md#php-with-frankenphp) or try the [local Go exercise](docs/milestones/v0.1.3.md#try-a-go-service). A site can have one [managed PostgreSQL database](docs/CLI.md#database-commands). Use `site env` for encrypted settings, `site run` for one-off commands and `site delete` to preview retirement.
+
+## Application types
+
+PHP, Go and Docker Image are available. Static Website and Reverse Proxy are planned for v0.1.4.
 
 | Application type | CLI value | What Keelstead deploys |
 |---|---|---|
@@ -96,7 +102,7 @@ Use `site restart` for a rolling replacement. It starts a new container at the s
 
 Choose **Static Website** for plain HTML or an exported React, Vue, Nuxt or Flutter Web build. It needs no app container, listening port or database. Choose **Go** for a Go API, even when the frontend is a separate static site. The two can deploy and roll back independently.
 
-## First deployment goal
+## Deployment milestones
 
 The [first VPS demonstration](docs/milestones/v0.1.2.md#evidence-so-far) verified HTTPS, failed deployment handling, replacement and rollback with pinned NGINX images. CI templates follow in v0.1.5. Private staging and promotion follow in v0.2.
 
@@ -107,7 +113,7 @@ Start with the [CLI reference](docs/CLI.md), [CI/CD workflow](docs/CI-CD.md) and
 | Question | Document |
 |---|---|
 | How do I install Keelstead and confirm recovery? | [Installation](docs/INSTALLATION.md) |
-| What can I test in the current build? | [v0.1.2 shared container engine](docs/milestones/v0.1.2.md) |
+| What can I test in the current build? | [v0.1.3 application operations](docs/milestones/v0.1.3.md) |
 | How do I configure a site, run a command or retire it? | [CLI](docs/CLI.md) |
 | How does a build reach the server? | [CI/CD](docs/CI-CD.md) |
 | Who would use it and why switch? | [Product](docs/PRODUCT.md) |

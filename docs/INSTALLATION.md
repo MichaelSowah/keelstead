@@ -108,6 +108,6 @@ If APT reports a partially configured package or a repository key changes, resol
 
 ## After installation
 
-Check `keelstead version`. The v0.1.1a build stops at host setup and recovery. On a disposable host running `v0.1.2`, follow the [registration and HTTPS exercise](milestones/v0.1.2.md#try-the-current-build). The first registration, repository approval and activation upgrade the inventory to schemas 2, 3 and 4 in order. The first start or stop job adds schema 5. Preserve compatible state before testing a transition.
+Check `keelstead version`. With `v0.1.3`, try the [local Go exercise](milestones/v0.1.3.md#try-a-go-service) after recovery confirmation. Before upgrading an existing test server, [preserve compatible state](BACKUP-RECOVERY.md#choose-the-operation). Application operations can advance the inventory to schema 9. Provisioning a database updates the PostgreSQL 16 main cluster's `pg_hba.conf` and reloads its authentication rules.
 
 The signed download bootstrap, upgrade and uninstall commands are future work. See the [roadmap](ROADMAP.md).

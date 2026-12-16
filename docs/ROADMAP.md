@@ -1,12 +1,12 @@
 # Keelstead roadmap
 
-**Consolidated roadmap · 16 December 2026 · v0.1.2 implemented**
+**Consolidated roadmap · 16 December 2026 · v0.1.3 implemented**
 
 **Make PHP upgrades safe to test and reverse.** A team should be able to clone production privately, test PHP 8.5 against a PHP 8.4 site, promote the exact image that passed and keep every order received since cloning. A production hotfix must block a stale promotion.
 
 Keelstead is a free, self-hosted platform for modern web applications. Its release criteria target commercial-grade reliability. Go and PHP are first-class runtimes from v0.1. Developers can publish a static frontend and deploy its API independently. Existing sites must stay available without a central service, dashboard or management agent.
 
-The [v0.1.2 checkpoint](milestones/v0.1.2.md) passed on the test VPS. Both public and local HTTPS sites recovered after reboot. The next milestone adds PHP and Go presets, PostgreSQL provisioning, settings, one-off commands and site retirement. The full PHP upgrade and recovery drill follows in v0.2.
+The [v0.1.3 checkpoint](milestones/v0.1.3.md) verified PHP 8.4 and 8.5 alongside Go on the same VPS. A PHP upgrade and rollback preserved the application's PostgreSQL row. Static sites and reverse proxies come next. The private staging, promotion and recovery drill follows in v0.2.
 
 This is the current version of the [original commercial platform roadmap](archive/commercial-hosting-platform-roadmap.md). It supersedes the archived scopes and estimates. The [installation guide](INSTALLATION.md) covers the current development build. No public milestone has shipped yet.
 
@@ -42,7 +42,7 @@ Five types use three deployment mechanisms. PHP, Go and Docker Image share one c
 | v0.1.1 · Implemented | Repeatable initialization, diagnostics, SQLite inventory, encrypted secrets and mounted key recovery |
 | [v0.1.1a · Implemented](milestones/v0.1.1a.md) | Fresh-server installation, conflict checks, dry run, unattended mode, resumable phases, workstation recovery download and confirmation |
 | [v0.1.2 · Implemented](milestones/v0.1.2.md) | Shared container engine, generic HTTP image, Caddy, automatic HTTPS, live health, logs, lifecycle commands and rollback |
-| v0.1.3 | PHP and Go presets, PostgreSQL, environment management, one-off commands and safe site retirement |
+| [v0.1.3 · Implemented](milestones/v0.1.3.md) | PHP and Go presets, PostgreSQL, environment management, one-off commands and safe site retirement |
 | v0.1.4 | Static file publication, optional single-page routing and reverse proxies |
 | v0.1.5 | Reusable PHP and Go CI templates, restricted SSH handoff, failure tests and operator documentation |
 
@@ -90,7 +90,7 @@ Allow **12–21 full-time weeks through v0.2** as a provisional estimate. It ass
 | Static publication, generic image and proxy handling, cross-type tests | 5–10 |
 | **Total through v0.2** | **60–103 working days (about 12–21 weeks)** |
 
-**Estimate after v0.1.2.** Allow another 40–70 working days (8–14 full-time weeks) through v0.2. The CLI, installer, Docker and HTTPS work is in place. Budget 8–14 days for v0.1.3, 4–7 for v0.1.4, 5–9 for v0.1.5 and 23–40 for staging, promotion, recovery and workload tests in v0.2. These are planning ranges based on the remaining scope. The [VPS measurements](milestones/v0.1.2.md#evidence-so-far) cover a small NGINX application. Re-estimate after running PHP and Go workloads and the restore drill. No public launch date has been set.
+**Estimate after v0.1.3.** The remaining plan totals 32–56 working days through v0.2. Allow 4–7 days for v0.1.4, 5–9 for v0.1.5 and 23–40 for staging, promotion, recovery and workload tests in v0.2. The [VPS exercises](milestones/v0.1.3.md#acceptance-evidence) verify behavior with small fixtures. Re-estimate after measuring a real workload and a full restore. No public launch date has been set.
 
 ## Public release checks
 
