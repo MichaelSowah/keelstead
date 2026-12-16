@@ -228,3 +228,17 @@ func (s *Store) EnableUploads(item site.Site) error {
 	_, err := s.db.Exec("UPDATE environments SET uploads=1 WHERE id=?", item.ID)
 	return err
 }
+
+func (s *Store) SetMemory(item site.Site, n int64) error {
+	if err := item.ValidateMemory(n); err != nil {
+		return err
+	}
+	if item.Candidate.Open() {
+		return errors.New("resolve pending candidate first")
+	}
+	if err := s.Upgrade(); err != nil {
+		return err
+	}
+	_, err := s.db.Exec("UPDATE environments SET memory_mib=? WHERE id=?", n, item.ID)
+	return err
+}

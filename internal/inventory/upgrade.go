@@ -33,10 +33,12 @@ INSERT INTO environments SELECT id,id,'production' FROM sites;
 PRAGMA user_version=12;`
 const uploadSchema = `ALTER TABLE environments ADD COLUMN uploads INTEGER NOT NULL DEFAULT 0 CHECK(uploads IN (0,1));
 PRAGMA user_version=13;`
-const latest = 13
+const memorySchema = `ALTER TABLE environments ADD COLUMN memory_mib INTEGER NOT NULL DEFAULT 256 CHECK(memory_mib BETWEEN 128 AND 65536);
+PRAGMA user_version=14;`
+const latest = 14
 
 func upgrade(tx *sql.Tx, v int) error {
-	steps := [...]string{"", "", candidateSchema, routeSchema, powerSchema, presetSchema, settingsSchema, databaseSchema, archiveSchema, directSchema, ciSchema, environmentSchema, uploadSchema}
+	steps := [...]string{"", "", candidateSchema, routeSchema, powerSchema, presetSchema, settingsSchema, databaseSchema, archiveSchema, directSchema, ciSchema, environmentSchema, uploadSchema, memorySchema}
 	for ; v < latest; v++ {
 		if _, err := tx.Exec(steps[v]); err != nil {
 			return err

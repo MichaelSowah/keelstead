@@ -146,3 +146,7 @@ func (m SiteManager) Preview(domain, image string) (site.Plan, error) {
 	}
 	return site.Plan{Site: item, Image: image, Platform: "linux/" + runtime.GOARCH}, nil
 }
+
+func (m SiteManager) SetMemory(domain string, n int64) error {
+	return m.writeSite(domain, func(db *inventory.Store, s site.Site) error { return db.SetMemory(s, n) })
+}

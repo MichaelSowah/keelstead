@@ -33,6 +33,9 @@ func (d *Docker) Command(ctx context.Context, s site.Site, env site.Environment,
 	if len(args) == 0 || args[0] == "" || s.Allows(s.Candidate.Image) != nil {
 		return -1, errors.New("invalid application command")
 	}
+	if err := d.checkMemory(ctx, s); err != nil {
+		return -1, err
+	}
 	result, err := d.api.ContainerCreate(ctx, commandOptions(s, env, args))
 	if err != nil || result.ID == "" || len(result.Warnings) != 0 {
 		return -1, errors.New("cannot create one-off container")

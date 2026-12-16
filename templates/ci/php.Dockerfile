@@ -22,6 +22,8 @@ RUN composer install --no-dev --no-interaction --prefer-dist --no-progress --opt
  && composer check-platform-reqs --no-dev
 
 FROM runtime
+# Two requests share the default 256 MiB container with FrankenPHP and tmpfs.
+RUN echo "memory_limit=64M" > "$PHP_INI_DIR/conf.d/zz-keelstead.ini"
 COPY --from=packaged /app/ /app/
 USER 65532:65532
 EXPOSE 8080

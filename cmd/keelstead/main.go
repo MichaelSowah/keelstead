@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 
 	"golang.org/x/term"
@@ -43,6 +44,7 @@ const usage = `Keelstead — single-server host management
   keelstead site env set DOMAIN KEY --secret
   keelstead site env unset DOMAIN KEY
   keelstead site env import DOMAIN --stdin
+  keelstead site memory DOMAIN MIB
   keelstead site uploads DOMAIN --enable
   keelstead site run DOMAIN [--image=IMAGE] [--migration --backup-confirmed] -- COMMAND [ARG...]
   keelstead site delete DOMAIN [--confirm=TOKEN]
@@ -76,6 +78,22 @@ func run(args []string, out, errs io.Writer) int {
 	case "database":
 		return databaseCommand(args[1:], out, errs, host.Sites())
 	case "site":
+		if len(args) > 1 && args[1] == "memory" {
+			if len(args) != 4 {
+				fmt.Fprintln(errs, usage)
+				return 2
+			}
+			n, err := strconv.ParseInt(args[3], 10, 64)
+			if err != nil {
+				fmt.Fprintln(errs, usage)
+				return 2
+			}
+			if err = host.Sites().SetMemory(args[2], n); err != nil {
+				return operationError(errs, err)
+			}
+			fmt.Fprintln(out, "Memory limit for new containers (MiB):", n)
+			return 0
+		}
 		if len(args) > 1 && args[1] == "uploads" {
 			if len(args) != 4 || args[3] != "--enable" {
 				fmt.Fprintln(errs, usage)

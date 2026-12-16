@@ -78,3 +78,19 @@ func TestPrivateBinding(t *testing.T) {
 		t.Fatal("accepted different owner")
 	}
 }
+
+func TestMemoryAdmission(t *testing.T) {
+	s := site.Site{Spec: site.Spec{Type: "php", Port: 8080}}
+	if s.ValidateMemory(128) == nil || s.ValidateMemory(65537) == nil || s.MemoryLimit() != 256 {
+		t.Fatal("invalid PHP limits")
+	}
+	s.MemoryMiB = 512
+	h := createOptions(s, "net", "45000").HostConfig
+	if h.Memory != 512<<20 || h.MemorySwap != h.Memory {
+		t.Fatal("incorrect limit")
+	}
+	mem := "MemTotal: 1048576 kB\nMemAvailable: 819200 kB"
+	if capacity(mem, 256, 512) != nil || capacity(mem, 512, 512) == nil || capacity(mem, 0, 768) == nil {
+		t.Fatal("incorrect admission")
+	}
+}

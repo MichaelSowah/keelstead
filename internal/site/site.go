@@ -25,6 +25,7 @@ type Spec struct {
 }
 
 type Site struct {
+	MemoryMiB int64
 	// ID is the environment UUID used by every deployment, grant and secret.
 	// ApplicationID links sibling environments to the original production UUID.
 	ApplicationID, EnvironmentName string
@@ -204,6 +205,19 @@ func Image(value string) error {
 	}
 	if _, err := Domain(host); err != nil && host != "localhost" {
 		return invalid
+	}
+	return nil
+}
+
+func (s Site) MemoryLimit() int64 {
+	if s.MemoryMiB == 0 {
+		return 256
+	}
+	return s.MemoryMiB
+}
+func (s Site) ValidateMemory(n int64) error {
+	if s.Direct() || n < 128 || n > 65536 || s.Type == "php" && n < 256 {
+		return errors.New("memory requires 128–65536 MiB for container sites, at least 256 for PHP")
 	}
 	return nil
 }

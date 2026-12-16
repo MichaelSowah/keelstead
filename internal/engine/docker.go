@@ -111,7 +111,7 @@ func createOptions(s site.Site, networkID, hostPort string) client.ContainerCrea
 			PortBindings: network.PortMap{port: {{HostIP: loopback, HostPort: hostPort}}},
 			CapDrop:      []string{"ALL"}, SecurityOpt: []string{"no-new-privileges=true"},
 			ReadonlyRootfs: true, Tmpfs: map[string]string{"/tmp": "rw,nosuid,nodev,noexec,size=32m,mode=1777"},
-			Resources:     container.Resources{Memory: 256 << 20, MemorySwap: 256 << 20, NanoCPUs: 500_000_000, PidsLimit: &limit},
+			Resources:     container.Resources{Memory: s.MemoryLimit() << 20, MemorySwap: s.MemoryLimit() << 20, NanoCPUs: 500_000_000, PidsLimit: &limit},
 			LogConfig:     container.LogConfig{Type: "local", Config: map[string]string{"max-size": "5m", "max-file": "2"}},
 			RestartPolicy: container.RestartPolicy{Name: container.RestartPolicyUnlessStopped},
 		},
@@ -123,6 +123,9 @@ func (d *Docker) Create(ctx context.Context, s site.Site, env site.Environment) 
 		return "", err
 	}
 	if err := s.Allows(s.Candidate.Image); err != nil {
+		return "", err
+	}
+	if err := d.checkMemory(ctx, s); err != nil {
 		return "", err
 	}
 	bridge, err := d.api.NetworkCreate(ctx, name(s), client.NetworkCreateOptions{Driver: "bridge", Labels: labels(s)})
