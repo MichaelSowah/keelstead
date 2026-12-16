@@ -1,13 +1,13 @@
 # Keelstead roadmap
 
-**Development status · 16 December 2026 · v0.1.6 tested on an upgraded VPS and a clean VM · independent review pending · v0.2 in development**
+**Development status · 16 December 2026 · v0.1 closed · v0.2 in development**
 
 | Recent checkpoint | Status | Evidence or remaining work |
 |---|---|---|
 | [v0.1.3 · Application operations](milestones/v0.1.3.md) | Implemented | PHP 8.4 → 8.5 → 8.4 with PostgreSQL data preserved, Go deployment and site retirement |
 | [v0.1.4 · Static and proxy routes](milestones/v0.1.4.md) | Implemented | Independent rollback of static files and proxy origins, SPA asset 404s and HTTPS forwarding |
-| [v0.1.5 · CI and recovery](milestones/v0.1.5.md) | Implemented, review pending | Go and PHP deployments over SSH, 720 successful requests and seven HTTPS routes restored after reboot |
-| [v0.1.6 · Recovery and application data](milestones/v0.1.6.md) | Independent review pending | Upgraded schema 11 to 16 on the VPS. Verified failed repair, interrupted migration, 32 live container sites, uploads and all five types after a clean VM reboot. The external redirect and [independent AI walkthrough](milestones/v0.1.6.md#independent-ai-walkthrough) passed with documented setup adjustments. Human feedback is outstanding. |
+| [v0.1.5 · CI and recovery](milestones/v0.1.5.md) | Complete | Go and PHP deployments over SSH, 720 successful requests and seven HTTPS routes restored after reboot |
+| [v0.1.6 · Recovery and application data](milestones/v0.1.6.md) | Complete | Upgraded schema 11 to 16 on the VPS. Verified failed repair, interrupted migration, 32 live container sites, uploads and all five types after a clean VM reboot. The external redirect and [independent AI walkthrough](milestones/v0.1.6.md#independent-ai-walkthrough) passed with documented setup adjustments. The AI walkthrough was accepted for v0.1. |
 
 The first [v0.2 development build](milestones/v0.2.md#source-capture-evidence) records a clone source and checks whether production changed. The next step is to bind that record to a private staging environment. No staging routes or data copies are created yet.
 
@@ -17,7 +17,7 @@ This roadmap tracks work on `dev`. The [public release checks](#public-release-c
 
 Keelstead is a free, self-hosted platform for modern web applications. Its release criteria target commercial-grade reliability. Go and PHP are first-class runtimes from v0.1. Developers can publish a static frontend and deploy its API independently. Existing sites must stay available without a central service, dashboard or management agent.
 
-All five application types now have deployment paths. Run the [independent walkthrough](OPERATOR-CHECKLIST.md) on v0.1.6 while developing v0.2. Complete it before closing [v0.1](milestones/v0.1.md) or inviting users. Keep the tester’s checkout separate from staging development.
+**Before inviting real users**, have a human operator complete the [existing walkthrough](OPERATOR-CHECKLIST.md) on the build intended for them. Record their result and address any blocking setup problems. This applies to the first private pilot as well as public access.
 
 This is the current version of the [original commercial platform roadmap](archive/commercial-hosting-platform-roadmap.md). It supersedes the archived scopes and estimates. The [installation guide](INSTALLATION.md) covers the current development build. No public milestone has shipped yet.
 
@@ -55,8 +55,8 @@ Five types use three deployment mechanisms. PHP, Go and Docker Image share one c
 | [v0.1.2 · Implemented](milestones/v0.1.2.md) | Shared container engine, generic HTTP image, Caddy, automatic HTTPS, live health, logs, lifecycle commands and rollback |
 | [v0.1.3 · Implemented](milestones/v0.1.3.md) | PHP and Go presets, PostgreSQL, environment management, one-off commands and safe site retirement |
 | [v0.1.4 · Implemented](milestones/v0.1.4.md) | Static file publication, optional single-page routing and reverse proxies |
-| [v0.1.5 · Implemented, review pending](milestones/v0.1.5.md) | Reusable [CI templates](../templates/ci), restricted SSH handoff, failure tests, capacity sampler and [operator guide](OPERATOR-CHECKLIST.md) |
-| [v0.1.6 · Implemented, acceptance pending](milestones/v0.1.6.md) | Recover routes despite an unhealthy backend, protect running commands, record migration history, introduce environments and persist uploads with configurable container memory |
+| [v0.1.5 · Complete](milestones/v0.1.5.md) | Reusable [CI templates](../templates/ci), restricted SSH handoff, failure tests, capacity sampler and [operator guide](OPERATOR-CHECKLIST.md) |
+| [v0.1.6 · Complete](milestones/v0.1.6.md) | Recover routes despite an unhealthy backend, protect running commands, record migration history, introduce environments and persist uploads with configurable container memory |
 
 These are work checkpoints within one release. The [v0.1 checklist](milestones/v0.1.md) defines the evidence for each.
 
@@ -64,7 +64,7 @@ These are work checkpoints within one release. The [v0.1 checklist](milestones/v
 
 | Milestone | Deliverable | Evidence required to advance |
 |---|---|---|
-| [v0.1 · Deployment engine](milestones/v0.1.md) | Installer, CLI, five application types, Go and PHP CI templates, secret storage, optional site databases, HTTPS and release tracking | Deploy all five types, reject failed candidates, verify rollback and reboot, pass the [v0.1.6 recovery and data tests](milestones/v0.1.6.md) and complete the independent walkthrough. |
+| [v0.1 · Deployment engine · Closed](milestones/v0.1.md) | Installer, CLI, five application types, Go and PHP CI templates, secret storage, optional site databases, HTTPS and release tracking | Deploy all five types, reject failed candidates, verify rollback and reboot, pass the [v0.1.6 recovery and data tests](milestones/v0.1.6.md) and accept the [independent AI walkthrough](milestones/v0.1.6.md#independent-ai-walkthrough). |
 | [v0.2 · Staging and recovery](milestones/v0.2.md) | Private clones, migration handling, worker handoff, promotion, backups and restore | Complete PHP upgrade and Go promotion drills, restore static files and routes, and handle a hotfix conflict and an interrupted job. |
 | v0.3 · Operator dashboard and Node.js | Nuxt UI, versioned Go API, restricted host agent, job history, logs, charts and Node.js presets. Evaluate repository-triggered CI here. | Demonstrate all CLI types through Add Application, deploy a server-rendered app and restart management services without interrupting sites. |
 | v0.4 · Team operations and Python | Site roles, two-factor authentication, audit history, alerts, runtime catalog, worker controls and Python preset | Demonstrate site boundaries, trace deployments, detect a failed backup and qualify a Python service. |
@@ -102,7 +102,7 @@ The original estimate of **12–21 full-time weeks through v0.2** predates the v
 | Static publication, generic image and proxy handling, cross-type tests | 5–10 |
 | **Total through v0.2** | **60–103 working days (about 12–21 weeks)** |
 
-**Estimate after v0.1.5 implementation.** The previous plan allocated 23–40 working days to v0.2 for staging, promotion, recovery and workload tests. Revisit the split between v0.1.6 and v0.2 after the recovery tests. Count shared environment, storage and migration work once. Allow separately for the independent walkthrough. Re-estimate after measuring a real application and a clean-host restore. No public launch date has been set.
+**Estimate after v0.1.5 implementation.** The previous plan allocated 23–40 working days to v0.2 for staging, promotion, recovery and workload tests. Revisit the split between v0.1.6 and v0.2 after the recovery tests. Count shared environment, storage and migration work once. Allow time for a human walkthrough before inviting users. Re-estimate after measuring a real application and a clean-host restore. No public launch date has been set.
 
 ## Public release checks
 

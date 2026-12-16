@@ -1,12 +1,12 @@
-# Independent operator walkthrough
+# Human operator walkthrough
 
 [Installer](INSTALLATION.md) · [CI/CD](CI-CD.md) · [CLI reference](CLI.md) · [Recovery](BACKUP-RECOVERY.md)
 
-Use this exercise on an empty, disposable Ubuntu 24.04 AMD64 server. A second operator should complete it from the published instructions without help from the implementer. Use synthetic data and a dedicated repository. Record any missing or ambiguous steps. A successful automated run covers different evidence.
+**Pending · required before inviting real users.** A person unfamiliar with the setup should follow the published instructions without help from the implementer. Use synthetic data, a dedicated repository and a disposable Ubuntu 24.04 AMD64 machine. A clean local VM with systemd is sufficient.
 
-For the v0.1.6 walkthrough, use a clean Git checkout of `d8fe9d43dc37b4695f67d12e0a59bd4ec124eb3e`. Verify the commit and an empty `git status --porcelain` before building. Run the checklist from that checkout even if `dev` has advanced. Record the results separately. The automated rehearsal and the independent review of individual fixes are supporting evidence only.
+Use a clean checkout of the exact commit intended for the first users. Record `git rev-parse HEAD` and verify an empty `git status --porcelain` before building. Use that checkout throughout the exercise.
 
-The [AI rehearsal](milestones/v0.1.6.md#independent-ai-walkthrough) records results for the pinned build. The boxes below are for a separate human run.
+The [independent AI walkthrough](milestones/v0.1.6.md#independent-ai-walkthrough) of `d8fe9d4` was accepted to close v0.1. The boxes below record a human operator’s experience on the invitation build.
 
 ## 1. Establish the host
 
@@ -52,4 +52,4 @@ keelstead site run php84.keelstead.test -- php -r 'if (file_put_contents("/uploa
 
 ## 4. Record the independent result
 
-Report the operator, date, commit, architecture, completed steps, sanitized job IDs, timings, recovery result and deviations. Name any step that needed undocumented help. Keep the independent check open until a second person has supplied the results. The v0.2 clean-host application restore is a separate exercise.
+Report the operator, date, commit, architecture, completed steps, sanitized job IDs, timings, recovery result and deviations. Name any step that needed undocumented help. Record who completed the walkthrough and when. Resolve any blocking steps and retest them before inviting users. The v0.2 clean-host application restore is a separate exercise.

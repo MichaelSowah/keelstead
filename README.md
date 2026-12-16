@@ -4,7 +4,7 @@ Keelstead is a free, open-source, self-hosted platform for deploying, managing a
 
 The goal for v0.2 is a safe PHP upgrade. Clone a site into private staging, test a newer PHP version, promote the exact image that passed and roll back the code while keeping new orders and uploads. Go services, static websites, prebuilt HTTP images and reverse proxies share the same release history and routing controls.
 
-**Project status** · [v0.2 development](docs/milestones/v0.2.md) has started. [v0.1.6](docs/milestones/v0.1.6.md) passed the VPS upgrade, clean VM reboot and external redirect checks. The [independent walkthrough](docs/OPERATOR-CHECKLIST.md) still needs a second operator before we close v0.1 or invite users. No stable public release is available.
+**Project status** · [v0.1 is closed](docs/milestones/v0.1.md). The [independent AI walkthrough](docs/milestones/v0.1.6.md#independent-ai-walkthrough) was accepted on 16 December 2026. [v0.2 is in development](docs/milestones/v0.2.md). A [human operator walkthrough](docs/OPERATOR-CHECKLIST.md) is required before inviting the first real users. No stable public release is available.
 
 The `v0.2.0-dev` CLI can [record a staging source and check it for changes](docs/CLI.md#prepare-a-staging-copy). This first step saves deployment metadata only. Creating a private staging site, copying its data and promoting a release are still planned.
 

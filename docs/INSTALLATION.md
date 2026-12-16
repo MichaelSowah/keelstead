@@ -4,7 +4,7 @@
 
 **Development build.** Use a disposable Ubuntu 24.04 LTS VM with systemd, AMD64 or ARM64, root access, working DNS, trusted CA certificates and outbound access to the package repositories. Keep the provider console available. Installation changes system packages and networking. Existing hosting stacks and production servers are outside this test.
 
-For the [independent v0.1.6 walkthrough](OPERATOR-CHECKLIST.md), build commit `d8fe9d4` on a clean checkout. A local Ubuntu VM with its own disk and systemd is suitable. The current development CLI reports `v0.2.0-dev`. Keep [clone preparation](CLI.md#prepare-a-staging-copy) on a separate test inventory because it writes schema 17.
+For the [human walkthrough](OPERATOR-CHECKLIST.md) before user invitations, build the intended commit from a clean checkout. A local Ubuntu VM with its own disk and systemd is suitable. The [accepted AI run](milestones/v0.1.6.md#independent-ai-walkthrough) used `d8fe9d4`. The current development CLI reports `v0.2.0-dev`.
 
 ## Upgrading a v0.1.5 test host
 
