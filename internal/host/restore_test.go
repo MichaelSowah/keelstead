@@ -74,6 +74,38 @@ func TestFreshStaticRestore(t *testing.T) {
 		t.Fatal("replayed incomplete restore")
 	}
 	must(t, target.Rollback(ctx, plan.Sites[0].Domain, 2))
+	name := plan.Sites[0].Domain
+	cp, e := target.Cutover(ctx, name, "")
+	must(t, e)
+	if cp.Domain != s.Domain || cp.Confirmation == "" {
+		t.Fatal(cp)
+	}
+	if _, e = target.Cutover(ctx, name, "wrong"); e == nil {
+		t.Fatal("accepted stale token")
+	}
+	failure, cancel := context.WithCancel(ctx)
+	defer cancel()
+	target.router.(*testRoutes).reject = cancel
+	if _, e = target.Cutover(failure, name, cp.Confirmation); e == nil {
+		t.Fatal("ignored HTTPS failure")
+	}
+	kept, e := target.recorded(name)
+	must(t, e)
+	if !kept.Recovery || kept.Candidate.Open() || kept.Mode != "local" {
+		t.Fatal("private rollback failed")
+	}
+	cp, e = target.Cutover(ctx, name, "")
+	must(t, e)
+	_, e = target.Cutover(ctx, name, cp.Confirmation)
+	must(t, e)
+	live, e := target.recorded(s.Domain)
+	must(t, e)
+	if live.Isolated() || live.ID != s.ID || live.Mode != "public" || live.Revision != 4 {
+		t.Fatal("wrong cutover")
+	}
+	if _, e = target.Cutover(ctx, name, cp.Confirmation); e == nil {
+		t.Fatal("replayed cutover")
+	}
 	if _, err = try(plan.Confirmation); err == nil {
 		t.Fatal("overwrote existing inventory")
 	}
@@ -357,5 +389,47 @@ func TestRestoreStoppedUntilExplicitStart(t *testing.T) {
 	must(t, target.Lifecycle(t.Context(), stageSource, "start", 1))
 	if d.stopped || observer.starts != 2 {
 		t.Fatal("expected an explicit start")
+	}
+}
+
+func TestContainerCutover(t *testing.T) {
+	ctx := t.Context()
+	m, d, _, id := stagingWithIdentity(t, "go", "go1.26.0")
+	const domain = "checkout.example.org"
+	s, err := m.Create(site.Spec{Domain: domain, Type: "go", Health: "/", Port: 8080})
+	must(t, err)
+	must(t, m.Authorize(domain, stageRepo))
+	c, err := m.Launch(ctx, domain, sourceImage, 0)
+	must(t, err)
+	must(t, m.Activate(ctx, domain, c.ID, "public", 0))
+	r, _, data := openBackup(t, m, id, "")
+	target, restore := restoreFixture(t, m, r.ID, data)
+	plan, err := restore("")
+	must(t, err)
+	_, err = restore(plan.Confirmation)
+	must(t, err)
+	private := s.ID + ".restore.test"
+	if _, err = target.Cutover(ctx, private, ""); err == nil {
+		t.Fatal("live copy allowed")
+	}
+	must(t, target.Lifecycle(ctx, private, "stop", 1))
+	preview, err := target.Cutover(ctx, private, "")
+	must(t, err)
+	if preview.Domain != domain {
+		t.Fatal(preview)
+	}
+	if _, err = target.Cutover(ctx, private, "stale"); err == nil {
+		t.Fatal("accepted changed plan")
+	}
+	_, err = target.Cutover(ctx, private, preview.Confirmation)
+	must(t, err)
+	live, err := target.recorded(domain)
+	must(t, err)
+	if live.Recovery || live.Stopped || live.Mode != "public" || live.Active.Image != sourceImage || live.Revision != 2 || d.last.Isolated() || d.last.Domain != domain {
+		t.Fatal("wrong production policy")
+	}
+	must(t, target.Reconcile(ctx))
+	if _, err = target.Cutover(ctx, stageTarget, ""); err == nil {
+		t.Fatal("staging cutover")
 	}
 }

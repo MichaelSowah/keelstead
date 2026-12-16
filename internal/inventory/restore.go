@@ -169,3 +169,30 @@ func (s *Store) RestoreBinding(item site.Site, c site.Candidate) error {
 	}
 	return tx.Commit()
 }
+
+func (s *Store) CutoverTarget(item site.Site) (site.Site, error) {
+	if !item.Recovery || item.EnvironmentName != "production" || item.Mode != "local" || item.Revision == 0 || !item.Direct() && !item.Stopped {
+		return site.Site{}, errors.New("expected a recovered production site; stop the web container first")
+	}
+	var original string
+	err := s.db.QueryRow(`SELECT original_domain FROM restored_sites WHERE site_id=? AND NOT EXISTS(SELECT 1 FROM sites WHERE domain=original_domain)`, item.ID).Scan(&original)
+	if err != nil {
+		return site.Site{}, errors.New("original production hostname unavailable")
+	}
+	item.Stopped = false
+	item.Recovery = false
+	item.Domain = original
+	item.Mode = "public"
+	return item, item.Spec.Validate()
+}
+func (s *Store) BeginCutover(item site.Site) (site.Candidate, error) {
+	if _, err := s.CutoverTarget(item); err != nil {
+		return site.Candidate{}, err
+	}
+	return s.beginCandidate(item, item.Active.Image, item.Revision, "", "public", nil)
+}
+func (s *Store) IsCutover(id string) (bool, error) {
+	var found bool
+	err := s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM jobs WHERE id=? AND operation='site.cutover.prepare')", id).Scan(&found)
+	return found, err
+}

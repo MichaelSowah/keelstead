@@ -32,6 +32,7 @@ const usage = `Keelstead — single-server host management
   keelstead recovery confirm --sha256 CHECKSUM
   keelstead doctor
   keelstead site backup DOMAIN [--offsite]
+  keelstead backup cutover PRIVATE_DOMAIN (--check | --confirm=TOKEN)
   keelstead backup history
   keelstead backup prune --keep=N (--check | --confirm=TOKEN)
   keelstead backup create [--offsite]

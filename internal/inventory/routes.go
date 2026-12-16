@@ -119,6 +119,15 @@ func (s *Store) BeginRoute(item site.Site, mode, operation string) (Change, erro
 	if err != nil {
 		return p, err
 	}
+	if !item.Direct() {
+		cutover, e := s.IsCutover(item.Candidate.ID)
+		if e != nil {
+			return p, e
+		}
+		if cutover != (operation == "site.cutover") {
+			return p, errors.New("interrupted cutover; run site reconcile")
+		}
+	}
 	promoting, err := s.IsPromotion(item.Candidate.ID)
 	if err != nil {
 		return p, err
@@ -165,6 +174,22 @@ func (s *Store) CommitRoute(p Change) error {
         WHERE site_id=(SELECT site_id FROM route_changes WHERE job_id=?) AND latest_job=? AND active_revision=?`,
 		p.Revision, p.ID, p.CandidateID, p.Revision-1); err != nil {
 		return err
+	}
+	var op, target string
+	if err = tx.QueryRow("SELECT operation,target FROM jobs WHERE id=?", p.ID).Scan(&op, &target); err != nil {
+		return err
+	}
+	if op == "site.cutover" {
+		if err = change(tx, `UPDATE sites SET domain=(SELECT original_domain FROM restored_sites WHERE site_id=sites.id)
+    WHERE id=? AND domain=? AND EXISTS(SELECT 1 FROM environments WHERE id=sites.id AND name='production' AND retired=0)`, target, p.Domain); err != nil {
+			return err
+		}
+		if err = change(tx, "UPDATE site_policies SET stopped=0 WHERE site_id=?", target); err != nil {
+			return err
+		}
+		if err = change(tx, "DELETE FROM restored_sites WHERE site_id=?", target); err != nil {
+			return err
+		}
 	}
 	if err = change(tx, "UPDATE jobs SET step='draining' WHERE id=? AND step='switching'", p.ID); err != nil {
 		return err

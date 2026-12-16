@@ -113,7 +113,11 @@ func (s *Store) beginCandidate(item site.Site, image string, expected int64, act
 	}
 	defer tx.Rollback()
 	id := uuid.NewString()
-	if _, err = tx.Exec("INSERT INTO jobs(id,operation,target,step) VALUES(?,'site.private',?,'pulling')", id, item.ID); err != nil {
+	op := "site.private"
+	if actor == "" && mode == "public" && item.Recovery && item.Stopped {
+		op = "site.cutover.prepare"
+	}
+	if _, err = tx.Exec("INSERT INTO jobs(id,operation,target,step) VALUES(?,?,?,'pulling')", id, op, item.ID); err != nil {
 		return c, err
 	}
 	if _, err = tx.Exec("INSERT INTO candidates(job_id,site_id,expected_revision,image) VALUES(?,?,?,?)", id, item.ID, expected, image); err != nil {
@@ -198,7 +202,7 @@ func (s *Store) AdvanceCandidate(c *site.Candidate, next, platform, imageID stri
 		}
 	}
 	if err = change(tx, `UPDATE jobs SET step=?,finished_at=CASE WHEN ? IN ('ready','failed','discarded') THEN CURRENT_TIMESTAMP END
-        WHERE id=? AND operation='site.private' AND step=?`, next, next, c.ID, c.Step); err != nil {
+        WHERE id=? AND operation IN ('site.private','site.cutover.prepare') AND step=?`, next, next, c.ID, c.Step); err != nil {
 		return err
 	}
 	if err = tx.Commit(); err != nil {

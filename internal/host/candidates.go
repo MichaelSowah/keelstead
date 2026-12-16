@@ -256,6 +256,13 @@ func (m SiteManager) Discard(domain, id string) error {
 			return err
 		}
 		defer docker.Close()
+		cutover, e := db.IsCutover(id)
+		if e != nil {
+			return e
+		}
+		if cutover {
+			s.Recovery = false
+		}
 		return removeCandidate(db, docker, s, "discarded")
 	})
 }
@@ -273,7 +280,14 @@ func (m SiteManager) reconcileCandidates(db *inventory.Store, h inventory.Server
 		if !c.Open() {
 			continue
 		}
-		if c.Step == "ready" {
+		cutover, e := db.IsCutover(c.ID)
+		if e != nil {
+			return e
+		}
+		if cutover {
+			s.Recovery = false
+		}
+		if c.Step == "ready" && !cutover {
 			isPromotion, err := db.IsPromotion(c.ID)
 			if err != nil {
 				return err

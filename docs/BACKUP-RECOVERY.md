@@ -156,3 +156,15 @@ The replacement pulls the retained digests for active sites and recreates manage
 Treat the replacement as sensitive. It contains real data and settings. Recovery uses [staging integration controls](CLI.md#staging-integration-controls) at runtime. Keep the machine isolated and confirm each application respects those controls. Workers and schedulers remain suspended. Previous migration IDs remain reserved. A fingerprint made with the original host key cannot authenticate a newly submitted command under the replacement key. Never replay a migration solely because its fingerprint differs.
 
 After checking records and new writes, remove the private plaintext tar from the target. Retain the encrypted set and both hosts’ separate recovery material. This command does not perform public cutover, resume background work or merge a site into an existing installation. If a preflight fails, correct the dependency and rerun the check. After provisioning starts, an interrupted restore can leave private files, databases or containers. Keep the host isolated and discard that disposable target before retrying. Never remove the pending marker to bypass recovery checks.
+
+## Public cutover
+
+Keep the old production server offline. Check the private recovery site, original domain ownership, DNS, TLS reachability, settings, third-party delivery and database contents. Stop the recovered web container with `keelstead site stop PRIVATE_DOMAIN`. Static and reverse proxy sites do not require a stop. Resolve pending settings and candidates first.
+
+```bash
+keelstead backup cutover "$PRIVATE_DOMAIN" --check
+# Review the hostname and revision before copying the confirmation to TOKEN.
+keelstead backup cutover "$PRIVATE_DOMAIN" --confirm="$TOKEN"
+```
+
+Only a recovered production site with its original public name available is eligible. Confirmation starts a fresh container with production settings and network access. Integrations may run during startup, before HTTPS verification. Caddy must verify the public route before the hostname and recovery flag commit together. A failed switch restores the private route. After interruption inspect both names and use `site reconcile` until the route and candidate are settled. Re-enable workers and schedules separately after verifying writes. Staging remains private.

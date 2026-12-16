@@ -129,7 +129,11 @@ func (m SiteManager) publish(ctx context.Context, db *inventory.Store, s site.Si
 		return errors.Join(err, m.abortSwitch(db, p, s))
 	}
 	if err == nil && !s.Direct() {
-		err = checkReady(ctx, docker, s)
+		probe := s
+		if op == "site.cutover" {
+			probe = next
+		}
+		err = checkReady(ctx, docker, probe)
 	}
 	if err != nil {
 		return errors.Join(err, m.restore(db, p, s, before, after))
@@ -147,6 +151,13 @@ func (m SiteManager) publish(ctx context.Context, db *inventory.Store, s site.Si
 
 func configs(db *inventory.Store, s site.Site, mode string) (routing.Config, routing.Config, site.Site, error) {
 	next := s
+	if s.Recovery && mode == "public" {
+		var e error
+		next, e = db.CutoverTarget(s)
+		if e != nil {
+			return routing.Config{}, routing.Config{}, site.Site{}, e
+		}
+	}
 	next.Revision++
 	next.Mode = mode
 	next.Active = s.Candidate

@@ -20,6 +20,28 @@ import (
 )
 
 func backupCommand(args []string, in io.Reader, out, errs io.Writer, m host.SiteManager) int {
+	if len(args) == 3 && args[0] == "cutover" {
+		token := strings.TrimPrefix(args[2], "--confirm=")
+		if args[2] == "--check" {
+			token = ""
+		} else if token == "" || token == args[2] {
+			return 2
+		}
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer cancel()
+		plan, e := m.Cutover(ctx, args[1], token)
+		if e != nil {
+			return operationError(errs, e)
+		}
+		fmt.Fprintln(out, "Public HTTPS:", plan.Domain)
+		if token == "" {
+			fmt.Fprintln(out, "Reviewed revision:", plan.Revision, "Production integrations and outbound traffic will be enabled. Keep the original host offline.")
+			fmt.Fprintln(out, "Confirmation:", plan.Confirmation)
+		} else {
+			fmt.Fprintln(out, "Verified public route. Workers and schedulers remain suspended.")
+		}
+		return 0
+	}
 	if len(args) == 1 && args[0] == "history" {
 		log, e := m.BackupHistory()
 		if e != nil {
