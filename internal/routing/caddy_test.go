@@ -1,0 +1,270 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package routing
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/keelstead/keelstead/internal/site"
+)
+
+func route(name string, port uint16) site.Site {
+	return site.Site{Spec: site.Spec{Domain: name, Health: "/"}, Revision: 1, Mode: "local", Active: site.Candidate{Port: port}}
+}
+
+func TestRender(t *testing.T) {
+	a, b := route("a.test", 32000), route("b.test", 32001)
+	config, err := Render([]site.Site{a, b})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := Render([]site.Site{b, a})
+	if err != nil || !bytes.Equal(config.File, other.File) || !strings.Contains(string(config.File), Bootstrap) || bytes.Count(config.File, []byte("tls internal")) != 2 {
+		t.Fatal("unexpected local routes")
+	}
+	if CheckMode("x.test", "public") == nil || CheckMode("x.keelstead.dev", "local") == nil || CheckMode("not-a-domain", "public") == nil {
+		t.Fatal("unexpected visibility")
+	}
+	a.Mode = "public"
+	a.Domain = "app.keelstead.dev"
+	config, err = Render([]site.Site{a})
+	if err != nil || !strings.Contains(string(config.File), "https://app.keelstead.dev {") || strings.Contains(string(config.File), "tls internal") {
+		t.Fatal("unexpected public configuration")
+	}
+}
+
+func TestConfigPreservesEditsAndRejectedFiles(t *testing.T) {
+	dir := t.TempDir()
+	c := Caddy{path: filepath.Join(dir, "Caddyfile"), backup: filepath.Join(dir, "before")}
+	before := []byte(Bootstrap)
+	if err := os.WriteFile(c.path, before, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(c.path, 0644); err != nil {
+		t.Fatal(err)
+	}
+	c.reload = func(context.Context) error { t.Fatal("unexpected reload"); return nil }
+	c.validate = func(context.Context, string) error { return errors.New("invalid") }
+	if c.Install(t.Context(), Config{File: before}, Config{File: []byte("reject")}, false) == nil {
+		t.Fatal("invalid config accepted")
+	}
+	for _, path := range []string{c.path, c.backup} {
+		if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, before) {
+			t.Fatal("previous file lost")
+		}
+	}
+	if err := os.WriteFile(c.path, []byte("manual edit"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if c.Install(t.Context(), Config{File: before}, Config{File: []byte("reject")}, true) == nil {
+		t.Fatal("ignored manual edit")
+	}
+	if got, err := os.ReadFile(c.path); err != nil || string(got) != "manual edit" {
+		t.Fatal("overwrote operator changes")
+	}
+}
+
+// Run only in a disposable network namespace with an isolated Caddy home.
+func TestIsolatedCaddy(t *testing.T) {
+	if os.Getenv("KEELSTEAD_TEST_CADDY") != "1" {
+		t.Skip("requires isolated loopback and Caddy")
+	}
+	interfaces, err := net.Interfaces()
+	if err != nil || len(interfaces) != 1 || interfaces[0].Flags&net.FlagLoopback == 0 {
+		t.Fatal("expected only a loopback interface")
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_DATA_HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", home)
+	path := filepath.Join(home, "Caddyfile")
+	if err = os.WriteFile(path, []byte(Bootstrap), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Chmod(path, 0644); err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	cmd := exec.CommandContext(ctx, "caddy", "run", "--config", path)
+	var log bytes.Buffer
+	cmd.Stderr = &log
+	if err = cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		cmd.Process.Kill()
+		cmd.Wait()
+		if t.Failed() {
+			t.Log(log.String())
+		}
+	}()
+	for i := 0; i < 100; i++ {
+		if resp, err := http.Get("http://127.0.0.1:8080"); err == nil {
+			resp.Body.Close()
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	run := func(ctx context.Context, args ...string) error {
+		output, err := exec.CommandContext(ctx, "caddy", args...).CombinedOutput()
+		if err != nil {
+			t.Log(string(output))
+		}
+		return err
+	}
+	reload := func(ctx context.Context) error { return run(ctx, "reload", "--config", path, "--force") }
+	c := Caddy{path: path, backup: path + ".previous", ca: filepath.Join(home, "caddy/pki/authorities/local/root.crt"),
+		validate: func(ctx context.Context, file string) error {
+			return run(ctx, "validate", "--config", file, "--adapter", "caddyfile")
+		}, reload: reload}
+	backend := func() uint16 {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("X-Keelstead-Revision", "bogus")
+			w.WriteHeader(200)
+		}))
+		t.Cleanup(srv.Close)
+		return uint16(srv.Listener.Addr().(*net.TCPAddr).Port)
+	}
+	verify := func(s site.Site) {
+		for i := 0; i < 40; i++ {
+			if err = c.Verify(ctx, s); err == nil {
+				return
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		t.Fatal(err)
+	}
+	a, b := route("first.test", backend()), route("other.test", backend())
+	root := filepath.Join(home, "keelstead")
+	active, err := render([]site.Site{a, b}, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := render([]site.Site{a}, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = c.Install(ctx, Config{File: []byte(Bootstrap)}, first, false); err != nil {
+		t.Fatal(err)
+	}
+	if err = c.Install(ctx, first, active, false); err != nil {
+		t.Fatal(err)
+	}
+	verify(a)
+	verify(b)
+	next := a
+	next.Active.Port = backend()
+	next.Revision++
+	changed, err := render([]site.Site{next, b}, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.reload = func(context.Context) error { return errors.New("injected reload failure") }
+	extra, err := render([]site.Site{a, b, route("new.test", backend())}, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Install(ctx, active, extra, false) == nil {
+		t.Fatal("missed reload failure")
+	}
+	verify(a)
+	verify(b)
+	c.reload = reload
+	if err = c.Install(ctx, extra, active, true); err != nil {
+		t.Fatal(err)
+	}
+	c.reload = func(context.Context) error { t.Fatal("reloaded for a backend switch"); return nil }
+	if err = c.Install(ctx, active, changed, false); err != nil {
+		t.Fatal(err)
+	}
+	verify(next)
+	verify(b)
+	if c.Verify(ctx, a) == nil {
+		t.Fatal("accepted stale revision")
+	}
+	if err = c.Install(ctx, changed, active, true); err != nil {
+		t.Fatal(err)
+	}
+	verify(a)
+	verify(b)
+	a.Stopped = true
+	stopped, err := render([]site.Site{a, b}, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = c.Install(ctx, active, stopped, false); err != nil {
+		t.Fatal(err)
+	}
+	verify(a)
+	verify(b)
+	if err = c.Install(ctx, stopped, active, false); err != nil {
+		t.Fatal(err)
+	}
+	a.Stopped = false
+	verify(a)
+	out, err := exec.Command("ss", "-ltn").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		if strings.HasPrefix(line, "LISTEN") && !strings.Contains(line, "127.0.0.1:") {
+			t.Fatal("unexpected listener", line)
+		}
+	}
+}
+
+func TestPersistentTarget(t *testing.T) {
+	dir := t.TempDir()
+	c := Caddy{path: filepath.Join(dir, "Caddyfile")}
+	a := route("sample.test", 31000)
+	old, err := render([]site.Site{a}, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.Revision++
+	a.Active.Port++
+	next, err := render([]site.Site{a}, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(c.path, old.File, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Chmod(c.path, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err = c.switchTarget(nil, old.Targets, false); err != nil {
+		t.Fatal(err)
+	}
+	if err = c.Install(t.Context(), old, next, false); err != nil {
+		t.Fatal(err)
+	}
+	if err = c.Install(t.Context(), old, next, false); !errors.Is(err, ErrUntouched) {
+		t.Fatal("ignored stale backend")
+	}
+	if err = c.Install(t.Context(), old, next, true); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "keelstead", a.Domain)
+	if err = os.WriteFile(filepath.Join(path, "unexpected.live"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = c.Install(t.Context(), next, old, true); !errors.Is(err, ErrUntouched) {
+		t.Fatal("overwrote unrecognized targets")
+	}
+	if _, err = os.Stat(filepath.Join(path, "31001-2.live")); err != nil {
+		t.Fatal(err)
+	}
+}

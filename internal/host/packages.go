@@ -16,6 +16,8 @@ import (
 	"runtime"
 	"syscall"
 	"time"
+
+	"github.com/keelstead/keelstead/internal/routing"
 )
 
 var environment = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/root", "LANG=C", "DEBIAN_FRONTEND=noninteractive"}
@@ -110,7 +112,7 @@ func repositories() error {
 
 var serviceFiles = []struct{ path, content string }{
 	{"/etc/docker/daemon.json", "{\"live-restore\":true}\n"},
-	{"/etc/caddy/Caddyfile", "http://127.0.0.1:8080 {\n    bind 127.0.0.1\n    respond \"Keelstead\" 200\n}\n"},
+	{"/etc/caddy/Caddyfile", routing.Bootstrap},
 }
 
 func configure() error {

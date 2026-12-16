@@ -18,6 +18,23 @@ type testSites struct {
 	item site.Site
 }
 
+func (s *testSites) Activate(_ context.Context, domain, id, mode string, expected int64) error {
+	if domain != s.item.Domain || id != s.item.Candidate.ID || expected != s.item.Revision {
+		return site.ErrMissing
+	}
+	s.item.Active, s.item.Candidate = s.item.Candidate, site.Candidate{}
+	s.item.Revision++
+	s.item.Mode = mode
+	return nil
+}
+func (s *testSites) Rollback(_ context.Context, domain string, expected int64) error {
+	if domain != s.item.Domain || expected != 2 {
+		return site.ErrMissing
+	}
+	return nil
+}
+func (s *testSites) Reconcile(context.Context) error { return nil }
+
 func (s *testSites) Authorize(domain, repo string) error {
 	s.item.Repository = repo
 	return nil
@@ -79,6 +96,10 @@ func TestSiteCommands(t *testing.T) {
 		{"list", 0, "private-ready"},
 		{"discard app.example --candidate=00000000-0000-4000-8000-000000000001", 0, "Discarded"},
 		{"deploy app.example --image=" + image + " --private", 0, "Private readiness passed"},
+		{"activate app.example --candidate=00000000-0000-4000-8000-000000000001 --public", 0, "revision 1"},
+		{"status app.example", 0, "URL: https://app.example"},
+		{"rollback app.example --expected-revision=2", 0, "revision 3"},
+		{"reconcile", 0, "No pending"},
 	} {
 		var output bytes.Buffer
 		code := siteCommand(strings.Fields(tc.args), &output, &output, m)

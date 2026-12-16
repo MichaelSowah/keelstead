@@ -30,6 +30,11 @@ func (m SiteManager) writeSite(domain string, fn func(*inventory.Store, site.Sit
 		return err
 	}
 	return m.withInventory(true, func(db *inventory.Store, h inventory.Server) error {
+		if p, err := db.PendingRoute(); err != nil {
+			return err
+		} else if p.ID != "" {
+			return errors.New("unfinished route change; run keelstead site reconcile")
+		}
 		item, err := db.Site(domain)
 		if err != nil {
 			return err
@@ -172,4 +177,37 @@ func (m SiteManager) Discard(domain, id string) error {
 		defer docker.Close()
 		return removeCandidate(db, docker, s, "discarded")
 	})
+}
+
+// With the writer lock held and no route change pending, any incomplete
+// launch is abandoned. Ready candidates are deliberate operator checkpoints.
+func (m SiteManager) reconcileCandidates(db *inventory.Store, h inventory.Server) error {
+	items, err := db.Sites()
+	if err != nil {
+		return err
+	}
+	var docker candidateEngine
+	for _, s := range items {
+		c := &s.Candidate
+		if !c.Open() || c.Step == "ready" {
+			continue
+		}
+		if s.ServerID != h.ID || c.ID == s.Active.ID || (c.ContainerID != "" && c.ContainerID == s.Active.ContainerID) {
+			return errors.New("invalid cleanup target")
+		}
+		if docker == nil {
+			docker, err = m.connect()
+			if err != nil {
+				return err
+			}
+			defer docker.Close()
+		}
+		if c.Failure == "" {
+			c.Failure = "interrupted deployment"
+		}
+		if err = removeCandidate(db, docker, s, "failed"); err != nil {
+			return err
+		}
+	}
+	return nil
 }

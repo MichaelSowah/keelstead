@@ -28,6 +28,9 @@ type siteManager interface {
 	Authorize(string, string) error
 	Launch(context.Context, string, string, int64) (site.Candidate, error)
 	Discard(string, string) error
+	Activate(context.Context, string, string, string, int64) error
+	Rollback(context.Context, string, int64) error
+	Reconcile(context.Context) error
 }
 
 func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
@@ -45,6 +48,16 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 	if len(args) == 0 || args[0] == "--help" || args[0] == "help" || args[0] == "-h" ||
 		(len(args) == 2 && (args[1] == "--help" || args[1] == "-h")) {
 		fmt.Fprintln(out, usage)
+		return 0
+	}
+	if args[0] == "reconcile" {
+		if len(args) != 1 {
+			return invalid()
+		}
+		if err := manager.Reconcile(context.Background()); err != nil {
+			return failed(err)
+		}
+		fmt.Fprintln(out, "No pending route changes.")
 		return 0
 	}
 	if args[0] == "list" {
@@ -124,6 +137,39 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 		if item.Candidate.ID != "" {
 			showCandidate(out, item.Candidate)
 		}
+	case "activate", "rollback":
+		revision := flags.Int64("expected-revision", 0, "current active revision")
+		var id string
+		var local, public bool
+		if args[0] == "activate" {
+			flags.StringVar(&id, "candidate", "", "ready candidate ID")
+			flags.BoolVar(&local, "local", false, "loopback TLS for .test")
+			flags.BoolVar(&public, "public", false, "public HTTPS")
+		}
+		if err := flags.Parse(args[2:]); err != nil || flags.NArg() != 0 || *revision < 0 {
+			return invalid()
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		if args[0] == "rollback" {
+			if *revision < 2 {
+				return invalid()
+			}
+			err = manager.Rollback(ctx, domain, *revision)
+		} else {
+			if local == public || uuid.Validate(id) != nil {
+				return invalid()
+			}
+			mode := "local"
+			if public {
+				mode = "public"
+			}
+			err = manager.Activate(ctx, domain, id, mode, *revision)
+		}
+		if err != nil {
+			return failed(err)
+		}
+		fmt.Fprintf(out, "Verified HTTPS for %s at revision %d.\n", domain, *revision+1)
 	case "authorize":
 		repo := flags.String("repository", "", "allowed repository")
 		if err := flags.Parse(args[2:]); err != nil || flags.NArg() != 0 || site.Repository(*repo) != nil {
@@ -151,7 +197,7 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 			return invalid()
 		}
 		if *dry == *private || *expected < 0 || (*dry && *expected != 0) {
-			fmt.Fprintln(errs, "Choose --dry-run or --private.")
+			fmt.Fprintln(errs, "Choose --dry-run or --private. Use site activate after a private launch.")
 			return 2
 		}
 		if err = site.Image(*image); err != nil {

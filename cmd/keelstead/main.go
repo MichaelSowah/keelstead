@@ -35,7 +35,9 @@ const usage = `Keelstead — single-server host management
   keelstead site deploy DOMAIN --image=REGISTRY/PATH@sha256:DIGEST --dry-run
   keelstead site deploy DOMAIN --image=REGISTRY/PATH@sha256:DIGEST --private [--expected-revision=0]
   keelstead site discard DOMAIN --candidate=ID
-
+  keelstead site activate DOMAIN --candidate=ID (--local|--public) [--expected-revision=0]
+  keelstead site rollback DOMAIN --expected-revision=N
+  keelstead site reconcile
 
 Download from a separate computer or use mounted recovery storage.
 Keep your age private identity off this host. Run init again without flags to verify existing state.`

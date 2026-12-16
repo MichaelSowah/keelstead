@@ -1,0 +1,140 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package inventory
+
+import (
+	"database/sql"
+	"errors"
+
+	"github.com/google/uuid"
+	"github.com/keelstead/keelstead/internal/site"
+)
+
+// Only verified changes become revisions. A failed switch can retry the same
+// candidate at the same revision without losing the earlier attempt.
+const routeSchema = `CREATE TABLE route_changes (
+ job_id TEXT PRIMARY KEY REFERENCES jobs(id),
+ site_id TEXT NOT NULL REFERENCES sites(id),
+ revision INTEGER NOT NULL CHECK(revision>0),
+ candidate_id TEXT NOT NULL REFERENCES candidates(job_id),
+ mode TEXT NOT NULL CHECK(mode IN ('local','public')),
+ committed INTEGER NOT NULL DEFAULT 0 CHECK(committed IN (0,1))
+) STRICT;
+CREATE UNIQUE INDEX published_revision ON route_changes(site_id,revision) WHERE committed=1;
+PRAGMA user_version=4;`
+
+type Change struct {
+	ID, Domain, CandidateID, Mode, Step string
+	Revision                            int64
+}
+
+func (s *Store) PendingRoute() (Change, error) {
+	var p Change
+	v, err := s.schemaVersion()
+	if err != nil || v < 4 {
+		return p, err
+	}
+	err = s.db.QueryRow(`SELECT j.id,s.domain,r.candidate_id,r.mode,j.step,r.revision
+        FROM route_changes r JOIN jobs j ON j.id=r.job_id JOIN sites s ON s.id=r.site_id
+        WHERE j.finished_at IS NULL LIMIT 1`).Scan(&p.ID, &p.Domain, &p.CandidateID, &p.Mode, &p.Step, &p.Revision)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Change{}, nil
+	}
+	return p, err
+}
+
+func (s *Store) Deployment(item site.Site, revision int64) (site.Candidate, string, error) {
+	var c site.Candidate
+	var mode string
+	err := s.db.QueryRow(`SELECT c.job_id,c.image,c.container_id,c.port,c.release_id,r.image_id,d.mode
+        FROM route_changes d JOIN candidates c ON c.job_id=d.candidate_id AND c.site_id=d.site_id
+        JOIN releases r ON r.id=c.release_id AND r.image=c.image
+        WHERE d.site_id=? AND d.revision=? AND d.committed=1`, item.ID, revision).
+		Scan(&c.ID, &c.Image, &c.ContainerID, &c.Port, &c.ReleaseID, &c.ImageID, &mode)
+	if err != nil {
+		return c, "", err
+	}
+	if uuid.Validate(c.ID) != nil || item.Allows(c.Image) != nil || c.Port == 0 || c.ContainerID == "" || c.ImageID == "" {
+		return c, "", errors.New("invalid deployment record")
+	}
+	return c, mode, nil
+}
+
+func (s *Store) loadActive(item *site.Site) error {
+	if item.Revision == 0 {
+		return nil
+	}
+	var err error
+	item.Active, item.Mode, err = s.Deployment(*item, item.Revision)
+	return err
+}
+
+func (s *Store) BeginRoute(item site.Site, mode, operation string) (Change, error) {
+	var p Change
+	v, err := s.schemaVersion()
+	if err != nil {
+		return p, err
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return p, err
+	}
+	defer tx.Rollback()
+	if v == 3 {
+		if _, err = tx.Exec(routeSchema); err != nil {
+			return p, err
+		}
+	}
+	p = Change{uuid.NewString(), item.Domain, item.Candidate.ID, mode, "switching", item.Revision + 1}
+	if err = change(tx, `INSERT INTO jobs(id,operation,target,step)
+        SELECT ?,?,p.site_id,'switching' FROM site_policies p
+        JOIN candidates c ON c.site_id=p.site_id AND c.job_id=p.latest_job
+        JOIN jobs j ON j.id=c.job_id
+        WHERE p.site_id=? AND p.latest_job=? AND p.active_revision=? AND c.expected_revision=p.active_revision AND j.step='ready'
+        AND NOT EXISTS(SELECT 1 FROM route_changes r JOIN jobs a ON a.id=r.job_id WHERE a.finished_at IS NULL)`,
+		p.ID, operation, item.ID, p.CandidateID, item.Revision); err != nil {
+		return Change{}, err
+	}
+	if _, err = tx.Exec("INSERT INTO route_changes(job_id,site_id,revision,candidate_id,mode) VALUES(?,?,?,?,?)", p.ID, item.ID, p.Revision, p.CandidateID, p.Mode); err != nil {
+		return Change{}, err
+	}
+	return p, tx.Commit()
+}
+
+func (s *Store) CommitRoute(p Change) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err = change(tx, `UPDATE route_changes SET committed=1 WHERE job_id=? AND candidate_id=? AND revision=? AND committed=0`, p.ID, p.CandidateID, p.Revision); err != nil {
+		return err
+	}
+	if err = change(tx, `UPDATE site_policies SET latest_job=NULL,active_revision=?
+        WHERE site_id=(SELECT site_id FROM route_changes WHERE job_id=?) AND latest_job=? AND active_revision=?`,
+		p.Revision, p.ID, p.CandidateID, p.Revision-1); err != nil {
+		return err
+	}
+	if err = change(tx, "UPDATE jobs SET step='draining' WHERE id=? AND step='switching'", p.ID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *Store) FinishRoute(id string, committed bool) error {
+	from, to := "switching", "failed"
+	if committed {
+		from, to = "draining", "complete"
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err = change(tx, `UPDATE jobs SET step=?,finished_at=CURRENT_TIMESTAMP WHERE id=? AND step=?
+        AND EXISTS(SELECT 1 FROM route_changes WHERE job_id=? AND committed=?)`, to, id, from, id, committed); err != nil {
+		return err
+	}
+	return tx.Commit()
+}

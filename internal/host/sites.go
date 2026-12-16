@@ -10,7 +10,7 @@ import (
 
 	"github.com/keelstead/keelstead/internal/engine"
 	"github.com/keelstead/keelstead/internal/inventory"
-
+	"github.com/keelstead/keelstead/internal/routing"
 	"github.com/keelstead/keelstead/internal/site"
 )
 
@@ -20,10 +20,11 @@ type SiteManager struct {
 	services  func() []Check
 	supported func() error
 	connect   func() (candidateEngine, error)
+	router    router
 }
 
 func Sites() SiteManager {
-	return SiteManager{production, Services, Supported, func() (candidateEngine, error) { return engine.Local() }}
+	return SiteManager{production, Services, Supported, func() (candidateEngine, error) { return engine.Local() }, routing.System()}
 }
 
 func (m SiteManager) withInventory(write bool, fn func(*inventory.Store, inventory.Server) error) error {

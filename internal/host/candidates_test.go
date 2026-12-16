@@ -55,7 +55,7 @@ func TestPrivateCandidate(t *testing.T) {
 	defer srv.Close()
 	docker := &testDocker{port: uint16(srv.Listener.Addr().(*net.TCPAddr).Port)}
 	var unhealthy error
-	m := SiteManager{l, func() []Check { return []Check{{"Caddy", unhealthy}} }, func() error { return nil }, func() (candidateEngine, error) { return docker, nil }}
+	m := SiteManager{l, func() []Check { return []Check{{"Caddy", unhealthy}} }, func() error { return nil }, func() (candidateEngine, error) { return docker, nil }, nil}
 	const name = "hello.example"
 	const repo = "ghcr.io/team/app"
 	image := repo + "@sha256:" + strings.Repeat("a", 64)

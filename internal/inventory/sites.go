@@ -66,6 +66,9 @@ func (s *Store) Site(domain string) (site.Site, error) {
 		return site.Site{}, site.ErrMissing
 	}
 	item, err := scanSite(s.db.QueryRow(selectSites(version)+" WHERE s.domain=?", domain))
+	if err == nil {
+		err = s.loadActive(&item)
+	}
 	return item, err
 }
 
@@ -89,6 +92,11 @@ func (s *Store) Sites() ([]site.Site, error) {
 	}
 	if err = rows.Err(); err != nil {
 		return nil, err
+	}
+	for i := range sites {
+		if err = s.loadActive(&sites[i]); err != nil {
+			return nil, err
+		}
 	}
 	return sites, nil
 }
