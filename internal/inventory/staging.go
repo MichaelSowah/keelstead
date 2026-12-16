@@ -110,11 +110,11 @@ func (s *Store) AllocateStaging(prod site.Site, target, id string) (site.Site, e
 	return stage, nil
 }
 
-// StagingSource verifies a bound, live stage before its first repository
-// grant or launch. Later test releases can diverge from production.
+// StagingSource checks the live binding before a repository grant,
+// baseline launch or test upstream operation.
 func (s *Store) StagingSource(stage site.Site) (site.Site, error) {
-	if stage.EnvironmentName != "staging" || stage.BaselineID == "" || stage.Direct() || !strings.HasSuffix(stage.Domain, ".test") {
-		return site.Site{}, errors.New("expected an allocated container staging environment")
+	if stage.EnvironmentName != "staging" || stage.BaselineID == "" || stage.Type == "static" || !strings.HasSuffix(stage.Domain, ".test") {
+		return site.Site{}, errors.New("expected a bound staging environment")
 	}
 	var domain string
 	if err := s.db.QueryRow("SELECT domain FROM sites WHERE id=?", stage.ApplicationID).Scan(&domain); err != nil {

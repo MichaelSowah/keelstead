@@ -26,7 +26,7 @@ Keep `/etc/caddy/keelstead/` and its site directories root-owned. They select th
 
 ### Staging visibility
 
-The development CLI requires a `.test` name and local HTTPS for static, PHP, Go and Docker previews. Processes with access to host loopback can reach them. Staging receives no inherited settings, credentials, deployment grants or upstream approvals. A new repository grant must match the source. Keep credentials out of images and static bundles. Proxy previews are pending.
+The development CLI requires a `.test` name and local HTTPS for every preview. Processes with access to host loopback can reach them. Staging receives no inherited settings, credentials, deployment grants or upstream approvals. A new repository grant must match the source. Keep credentials out of images and static bundles. [Proxy previews](CLI.md#preview-a-reverse-proxy) require an explicit test upstream with a dedicated URL and pinned address. Different endpoints can still lead to the same application behind a load balancer. Verify the backend and its data, integration settings and access controls independently. Container network controls do not apply to an external service.
 
 Staging bridges use `ks-app-s*`. The host policy drops forwarded IPv4 and IPv6 traffic from those interfaces and denies new connections to the host. Caddy can still receive responses to loopback requests. The resolver uses container loopback to prevent forwarding external queries through Docker. Keelstead checks the live rules and managed files, and verifies the candidate bridge and resolver before start and at readiness. The host still pulls approved images. One-off containers run without networking. PostgreSQL uses its Unix socket and environment-specific roles.
 

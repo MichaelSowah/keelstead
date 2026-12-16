@@ -128,11 +128,13 @@ Approve an exact origin without credentials, a trailing slash, path, query or fr
 - `http://127.0.0.1:PORT` for a dedicated local application on ports 10000–19999. Keep administrative services outside this range and never approve them.
 - `https://origin.example.com` for a lowercase DNS name on port 443. Approval requires public IPv4 resolution. Review the printed address. The health check and Caddy dial that address with the original hostname for Host and TLS verification.
 
+For staging, `site authorize --test-upstream` checks the saved source and reserves a distinct URL and pinned address. The check includes approvals and previous route pins of all non-retired environments. Production cannot claim a reserved staging endpoint either. Use a separate test service with its own address if several HTTPS hostnames share one public IP. A managed site hostname cannot be a staging upstream.
+
 For a different destination, authorize it separately and repeat deployment and activation with the current revision. DNS changes require fresh approval and deployment. A previous address that no longer matches the approval cannot be rolled back automatically. A failed health check leaves the active route intact. Rolling back or retiring the proxy leaves its upstream service running.
 
 ## Proposed v0.2 promotion workflow
 
-The development CLI supports [private PHP, Go and Docker previews](CLI.md#preview-a-container-site) and [private static previews](CLI.md#preview-a-static-site). Allocate on a `.test` hostname and launch the approved baseline digest. Build the next image in CI and test it on the existing staging hostname. Staging uses separate settings and empty resources and blocks [outbound requests](SECURITY.md#staging-visibility). Keep test dependencies inside the application. Reverse proxy allocation still needs test upstream support.
+The development CLI supports [private PHP, Go and Docker previews](CLI.md#preview-a-container-site) and [private static previews](CLI.md#preview-a-static-site). Allocate on a `.test` hostname and launch the approved baseline digest. Build the next image in CI and test it on the existing staging hostname. Staging uses separate settings and empty resources and blocks [outbound requests](SECURITY.md#staging-visibility). Keep test dependencies inside the application. For [proxy previews](CLI.md#preview-a-reverse-proxy), approve a separate test service instead of launching an image.
 
 **Planned promotion workflow.** The steps below are the design for promotion and recovery. The development CLI has no `site promote` command yet.
 

@@ -6,7 +6,7 @@ The goal for v0.2 is a safe PHP upgrade. Clone a site into private staging, test
 
 **Project status** · [v0.1 is closed](docs/milestones/v0.1.md). The [independent AI walkthrough](docs/milestones/v0.1.6.md#independent-ai-walkthrough) was accepted on 16 December 2026. [v0.2 is in development](docs/milestones/v0.2.md). A [human operator walkthrough](docs/OPERATOR-CHECKLIST.md) is required before inviting the first real users. No stable public release is available.
 
-The `v0.2.0-dev` CLI can [preview PHP, Go and Docker releases](docs/CLI.md#preview-a-container-site) and [copy static sites](docs/CLI.md#preview-a-static-site) over loopback HTTPS. Container previews start with the production image digest, separate settings and blocked outbound traffic. Managed databases and uploads start empty. Reverse proxy staging currently stops at allocation. Promotion and automated recovery remain in development.
+The `v0.2.0-dev` CLI supports private previews for all five application types. [PHP, Go and Docker](docs/CLI.md#preview-a-container-site) use the production image digest with separate settings, empty managed databases and uploads, and blocked outbound traffic. [Static sites](docs/CLI.md#preview-a-static-site) get an independent copy. [Reverse proxies](docs/CLI.md#preview-a-reverse-proxy) require a dedicated test upstream. Promotion and automated recovery remain in development.
 
 ## Build the CLI
 

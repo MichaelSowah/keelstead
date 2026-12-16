@@ -181,6 +181,16 @@ func registerTx(tx *sql.Tx, version int, serverID string, spec site.Spec, parent
 	if !errors.Is(err, site.ErrMissing) {
 		return empty, err
 	}
+	if version >= stagingVersion {
+		var reserved bool
+		if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM origins o JOIN environments e ON e.id=o.site_id
+ WHERE e.name='staging' AND e.retired=0 AND o.url='https://'||?)`, spec.Domain).Scan(&reserved); err != nil {
+			return empty, err
+		}
+		if reserved {
+			return empty, errors.New("domain reserved by a staging upstream")
+		}
+	}
 	id := uuid.NewString()
 	if version >= 10 {
 		if _, err = tx.Exec(`INSERT INTO sites(id,server_id,domain,type,port,health,spa) VALUES(?,?,?,?,NULLIF(?,0),?,?)`, id, serverID, spec.Domain, spec.Type, spec.Port, spec.Health, spec.SPA); err != nil {

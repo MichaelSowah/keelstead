@@ -34,7 +34,7 @@ keelstead site status stage.example.test
 
 Allocation rechecks the source and target under the writer lock. One staging environment per application gets a new UUID and the saved baseline. Check `Application`, `Environment` and `Baseline` in status. Repeating the command while production still matches preserves the environment, settings, existing candidate and active route. If resource setup fails, fix the reported problem and retry with the same ID. Allocation never activates a route.
 
-For PHP, Go and Docker, a managed production database triggers creation of an empty staging database with separate application and migration roles. Enabled uploads get a fresh directory mounted at `/uploads`. Keelstead copies no production rows, uploaded files, environment settings, secrets or deployment grants. Memory starts at 256 MiB. Static staging creates a private snapshot candidate. Reverse Proxy currently stops at registration.
+For PHP, Go and Docker, a managed production database triggers creation of an empty staging database with separate application and migration roles. Enabled uploads get a fresh directory mounted at `/uploads`. Keelstead copies no production rows, uploaded files, environment settings, secrets or deployment grants. Memory starts at 256 MiB. Static staging creates a private snapshot candidate. Reverse proxy allocation copies the health path and leaves the upstream unassigned.
 
 ### Preview a container site
 
@@ -69,6 +69,28 @@ keelstead site clone "$SOURCE" "$TARGET" --check="$BASELINE_ID"
 ```
 
 A [rollback](DEPLOYMENT.md) on the staging domain changes its code and keeps its current database and uploads. Review migration compatibility first. Promotion to production is pending.
+
+### Preview a reverse proxy
+
+Start with a deployed proxy and a separate test service. This example assumes production revision 1 and a dedicated application listening on `127.0.0.1:18082`. The test service must return HTTP 200 at the source health path. Use an application with test data and disabled delivery and scheduling. Keelstead manages the route only.
+
+```bash
+set -eo pipefail
+SOURCE=api.example.com
+TARGET=api-stage.test
+TEST_ORIGIN=http://127.0.0.1:18082
+BASELINE_ID=$(keelstead site clone "$SOURCE" "$TARGET" --prepare --expected-revision=1 | awk '/^Baseline:/ {print $2}')
+test -n "$BASELINE_ID"
+keelstead site clone "$SOURCE" "$TARGET" --allocate="$BASELINE_ID"
+keelstead site authorize "$TARGET" --test-upstream="$TEST_ORIGIN"
+keelstead site deploy "$TARGET" --upstream="$TEST_ORIGIN" --dry-run
+CANDIDATE=$(keelstead site deploy "$TARGET" --upstream="$TEST_ORIGIN" --private --expected-revision=0 | awk '/^Candidate:/ {print $2}')
+test -n "$CANDIDATE"
+keelstead site activate "$TARGET" --candidate="$CANDIDATE" --local --expected-revision=0
+keelstead site status "$TARGET"
+```
+
+Use `--test-upstream` only at approval. Deployment and rollback recheck the saved approval and production baseline before probing the test service. Dry runs skip the probe. A production change leaves the old preview available for inspection and blocks further upstream changes until you [refresh the preview](#refresh-a-preview). Retiring the stage leaves the external application running.
 
 ### Preview a static site
 
@@ -171,7 +193,8 @@ Run `keelstead ci history DOMAIN` on the host to inspect the last 25 accepted CI
 | `site deploy DOMAIN --dir=PATH --dry-run` | Read the server-side directory and print its manifest digest without saving a release. |
 | `site deploy DOMAIN --dir=PATH --private` | Snapshot and verify the files. Retain the candidate ID for activation. |
 | `site create DOMAIN --type=proxy [--health=/]` | Register a reverse proxy. Readiness defaults to `/`. |
-| `site authorize DOMAIN --upstream=URL` | Approve an exact destination for this site and print the pinned address. Use only trusted application services. |
+| `site authorize DOMAIN --test-upstream=URL` | Approve a separate destination for a bound staging proxy. |
+| `site authorize DOMAIN --upstream=URL` | Approve an exact production destination and print the pinned address. Use only trusted application services. |
 | `site deploy DOMAIN --upstream=URL --dry-run` | Check approval and preview the digest without calling the upstream. |
 | `site deploy DOMAIN --upstream=URL --private` | Require HTTP 200 from the approved destination without following redirects. |
 

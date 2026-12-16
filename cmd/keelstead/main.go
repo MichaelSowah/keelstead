@@ -38,7 +38,7 @@ const usage = `Keelstead — single-server host management
   keelstead site create DOMAIN --type=php|go|docker --port=8080 --health=/health [--database=postgresql]
   keelstead site create DOMAIN --type=static [--spa]
   keelstead site create DOMAIN --type=proxy [--health=/]
-  keelstead site authorize DOMAIN --upstream=URL
+  keelstead site authorize DOMAIN (--upstream=URL | --test-upstream=URL)
   keelstead site deploy DOMAIN (--dir=PATH | --upstream=URL) (--dry-run | --private [--expected-revision=N])
   keelstead site env list DOMAIN
   keelstead site env set DOMAIN KEY=value

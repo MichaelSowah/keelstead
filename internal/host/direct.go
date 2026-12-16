@@ -20,7 +20,7 @@ func (l layout) publicRoot() string {
 	return filepath.Join(filepath.Dir(filepath.Dir(l.sites)), filepath.Base(static.Root))
 }
 
-func (m SiteManager) AuthorizeOrigin(ctx context.Context, domain, url string) (o site.Origin, err error) {
+func (m SiteManager) AuthorizeOrigin(ctx context.Context, domain, url string, test bool) (o site.Origin, err error) {
 	err = m.updateSite(ctx, domain, false, func(db *inventory.Store, s site.Site) error {
 		if s.Type != "proxy" {
 			return errors.New("upstream approval requires a proxy site")
@@ -28,8 +28,8 @@ func (m SiteManager) AuthorizeOrigin(ctx context.Context, domain, url string) (o
 		if s.Candidate.Open() {
 			return errors.New("resolve the current candidate first")
 		}
-		if s.EnvironmentName == "staging" {
-			return errors.New("proxy staging requires separate test upstream support")
+		if test != (s.EnvironmentName == "staging") {
+			return errors.New("use --test-upstream for staging and --upstream for production")
 		}
 		resolved, e := site.ResolveOrigin(ctx, s.Domain, url)
 		if e != nil {

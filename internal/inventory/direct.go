@@ -35,9 +35,46 @@ CREATE TABLE route_artifacts(
 ) STRICT;
 PRAGMA user_version=10;`
 
-func (s *Store) ApproveOrigin(item site.Site, o site.Origin) error {
+// The host writer lock serializes approvals, deployments and retirement.
+// Keep both the current approvals and previous pins of non-retired sites
+// separate. Re-approving DNS must not free an address still used by a route.
+func (s *Store) checkOrigin(item site.Site, o site.Origin) error {
 	if item.Type != "proxy" || o.Validate(item.Domain) != nil {
 		return errors.New("expected a valid proxy origin")
+	}
+	stage := item.EnvironmentName == "staging"
+	if stage {
+		if _, err := s.StagingSource(item); err != nil {
+			return err
+		}
+	}
+	v, err := s.schemaVersion()
+	if err != nil || v < stagingVersion {
+		return err
+	}
+	var conflict bool
+	err = s.db.QueryRow(`SELECT EXISTS(
+ SELECT 1 FROM (
+   SELECT site_id,url,address FROM origins
+   UNION ALL
+   SELECT c.site_id,a.upstream,a.address FROM route_artifacts a JOIN candidates c ON a.job_id=c.job_id
+ ) o JOIN environments e ON e.id=o.site_id
+ WHERE e.retired=0 AND e.id<>? AND (? OR e.name='staging')
+ AND (o.url=? OR o.address=?)
+ ) OR (? AND EXISTS(SELECT 1 FROM sites WHERE 'https://'||domain=?))`,
+		item.ID, stage, o.URL, o.Address, stage, o.URL).Scan(&conflict)
+	if err != nil {
+		return err
+	}
+	if conflict {
+		return errors.New("staging requires a dedicated test upstream with a separate URL and pinned address")
+	}
+	return nil
+}
+
+func (s *Store) ApproveOrigin(item site.Site, o site.Origin) error {
+	if err := s.checkOrigin(item, o); err != nil {
+		return err
 	}
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -66,7 +103,7 @@ func (s *Store) Approved(item site.Site, url string) (site.Origin, error) {
 	if err != nil {
 		return o, err
 	}
-	return o, o.Validate(item.Domain)
+	return o, s.checkOrigin(item, o)
 }
 
 var sha = regexp.MustCompile(`^[0-9a-f]{64}$`)

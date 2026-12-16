@@ -26,7 +26,7 @@ type siteManager interface {
 	LaunchStaging(context.Context, string, string, string) (site.Candidate, error)
 	AllocateStaging(context.Context, string, string, string) (site.Site, error)
 	CloneBaseline(string, string, int64, string) (site.CloneBaseline, error)
-	AuthorizeOrigin(context.Context, string, string) (site.Origin, error)
+	AuthorizeOrigin(context.Context, string, string, bool) (site.Origin, error)
 	Prepare(context.Context, string, string, string, int64, bool) (site.Candidate, error)
 	Database(context.Context, string, string, bool) (site.Database, error)
 	Create(site.Spec) (site.Site, error)
@@ -148,7 +148,7 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 				fmt.Fprintln(out, "Candidate:", stage.Candidate.ID)
 			}
 			if stage.Type == "proxy" {
-				fmt.Fprintln(out, "Inventory only. Proxy staging requires a test upstream.")
+				fmt.Fprintln(out, "Use site authorize --test-upstream with a dedicated test service before deployment.")
 			} else if !stage.Direct() {
 				fmt.Fprintf(out, "Database: %s\nUploads: %t\nOutbound policy: blocked\n", value(stage.Database.Name), stage.Uploads)
 				if stage.Repository == "" {
@@ -335,20 +335,29 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 		}
 		fmt.Fprintf(out, "Verified HTTPS for %s at revision %d.\n", domain, *revision+1)
 	case "authorize":
-		origin := flags.String("upstream", "", "approved upstream")
+		origin := flags.String("upstream", "", "approved production upstream")
+		testOrigin := flags.String("test-upstream", "", "dedicated staging upstream")
 		repo := flags.String("repository", "", "allowed repository")
 		if err := flags.Parse(args[2:]); err != nil || flags.NArg() != 0 || flags.NFlag() != 1 {
 			return invalid()
 		}
-		if has("upstream") {
+		if has("upstream") || has("test-upstream") {
+			test := has("test-upstream")
+			if test {
+				origin = testOrigin
+			}
 			if _, err = site.OriginURL(*origin); err != nil {
 				return invalid()
 			}
-			o, e := manager.AuthorizeOrigin(context.Background(), domain, *origin)
+			o, e := manager.AuthorizeOrigin(context.Background(), domain, *origin, test)
 			if e != nil {
 				return failed(e)
 			}
-			fmt.Fprintln(out, "Approved upstream:", o.URL, o.Address)
+			if test {
+				fmt.Fprintln(out, "Approved test upstream:", o.URL, o.Address)
+			} else {
+				fmt.Fprintln(out, "Approved upstream:", o.URL, o.Address)
+			}
 			return 0
 		}
 		if site.Repository(*repo) != nil {

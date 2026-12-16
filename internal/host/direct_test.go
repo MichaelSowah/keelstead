@@ -114,7 +114,7 @@ func TestDirectLifecycle(t *testing.T) {
 	if _, err = m.Prepare(ctx, domain, "proxy", url, 0, true); err == nil {
 		t.Fatal("unapproved proxy")
 	}
-	_, err = m.AuthorizeOrigin(ctx, domain, url)
+	_, err = m.AuthorizeOrigin(ctx, domain, url, false)
 	must(t, err)
 	c, err = m.Prepare(ctx, domain, "proxy", url, 0, true)
 	must(t, err)
