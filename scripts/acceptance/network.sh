@@ -13,7 +13,7 @@ pids=()
 trap 'kill "${pids[@]}" 2>/dev/null || true' EXIT
 peer() {
     local name=$1 net=$2 pid
-    unshare --net sleep 45 &
+    unshare --net sleep 120 &
     pid=$!
     pids+=("$pid")
     for _ in {1..100}; do
@@ -30,6 +30,8 @@ peer() {
 }
 peer ks-app-test 192.0.2
 peer fixture 198.51.100
+peer ks-app-s0123456 203.0.113
+stage=${pids[2]}
 app=${pids[0]}
 upstream=${pids[1]}
 nsenter -t "$upstream" -n ip addr add 198.51.100.3/24 dev eth0
@@ -37,12 +39,19 @@ python3 -m http.server 2222 --bind 192.0.2.1 >/dev/null 2>&1 &
 pids+=("$!")
 nsenter -t "$upstream" -n python3 -m http.server 8080 --bind 0.0.0.0 >/dev/null 2>&1 &
 pids+=("$!")
-sleep 1
 request() {
     nsenter -t "$1" -n curl --noproxy '*' --silent --max-time 2 --output /dev/null "http://$2/"
 }
-request "$app" 192.0.2.1:2222
-request "$app" 198.51.100.3:8080
+ready=0
+# On emulated hosts Python can take several seconds to bind.
+for _ in {1..30}; do
+    if request "$app" 192.0.2.1:2222 && request "$app" 198.51.100.3:8080 && request "$stage" 198.51.100.2:8080; then
+        ready=1
+        break
+    fi
+    sleep 0.25
+done
+[[ $ready == 1 ]] || { echo "fixtures unavailable" >&2; exit 1; }
 echo "Fixtures ready"
 for _ in 1 2; do
     sed 's|169.254.0.0/16|198.51.100.3/32|' "$1" | nft -f -
@@ -51,7 +60,11 @@ if request "$app" 192.0.2.1:2222 || request "$app" 198.51.100.3:8080; then
     echo "unexpected fixture access" >&2
     exit 1
 fi
+if request "$stage" 198.51.100.2:8080 || request "$stage" 203.0.113.1:2222; then
+    echo "unexpected staging fixture access" >&2
+    exit 1
+fi
 request "$upstream" 192.0.2.1:2222
 request "$app" 198.51.100.2:8080
-echo "PASS: isolated app denied host and mock metadata, operator and ordinary egress preserved"
+echo "PASS: isolated app denied host and mock metadata, staging egress denied, operator and production egress preserved"
 FIXTURE
