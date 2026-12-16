@@ -56,6 +56,8 @@ templates/ci/build.sh && templates/ci/publish.sh
 jq '{image,revision,platform,compiler,php,extensions,parent}' "$METADATA"
 ```
 
+The build script runs the image as UID 65532. It applies `umask 022` inside a private temporary directory for image inputs and restores the caller’s mask before writing the receipt. If testing the pinned v0.1.6 checkout, use a separate build shell with `umask 022`. Its original templates inherit the recovery shell’s `077` mask, which can leave the application unreadable inside the image. Keep the recovery shell private.
+
 For PHP set `RUNTIME=php84` or `php85` and `APP_DIR=templates/examples/php`. Use separate image tags and metadata files. Authenticate only the publisher with a registry-scoped credential. The publisher requires a successful build receipt and an immutable digest. The optional Podman adapter supports local test builds with `ENGINE=podman`. Set `CA_BUNDLE` to a trusted PEM bundle when the runner lacks `/etc/ssl/certs/ca-certificates.crt`.
 
 ## SSH protocol and recovery

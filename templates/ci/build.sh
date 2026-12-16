@@ -21,6 +21,10 @@ cleanup() {
   rm -rf "$tmp"
 }
 trap cleanup EXIT
+# The recovery guide uses umask 077. Keep the outer mktemp directory
+# private, but let the image's unprivileged user read its build inputs.
+caller_mask=$(umask)
+umask 022
 mkdir "$tmp/app" "$tmp/image"
 tree=$rev
 if [[ $app != . ]]; then tree="$rev:${app%/}"; fi
@@ -50,7 +54,7 @@ case "$runtime" in
       GOOS=linux GOARCH="$arch" go build -mod=readonly -trimpath -buildvcs=false -o "$tmp/image/service" "$main"
       go version -m "$tmp/image/service" | tail -n +2 > "$tmp/modules"
     )
-    cp "${CA_BUNDLE:-/etc/ssl/certs/ca-certificates.crt}" "$tmp/image/ca-certificates.crt"
+    install -m 0444 "${CA_BUNDLE:-/etc/ssl/certs/ca-certificates.crt}" "$tmp/image/ca-certificates.crt"
     "$engine" "${build[@]}" --label "dev.keelstead.compiler=$(cat "$tmp/compiler")" -f "$here/go.Dockerfile" "$tmp/image"
     jq -n --arg compiler "$(cat "$tmp/compiler")" --arg main "$main" --rawfile modules "$tmp/modules" \
       '{compiler:$compiler,main:$main,modules:$modules,cgo:false}' > "$tmp/meta"
@@ -66,6 +70,7 @@ case "$runtime" in
     ;;
   *) echo 'Unknown runtime' >&2; exit 2 ;;
 esac
+umask "$caller_mask"
 
 cid=$("$engine" run --platform "linux/$arch" -d --read-only --cap-drop=ALL --security-opt=no-new-privileges --user 65532:65532 \
   --tmpfs /tmp:rw,nosuid,nodev,size=32m --memory 256m --pids-limit 128 -p "127.0.0.1::$port" "$tag")
