@@ -17,16 +17,20 @@ import (
 	"github.com/keelstead/keelstead/internal/host"
 )
 
-var version = "v0.1.1-dev"
+var version = "v0.1.1a-dev"
 
 const usage = `Keelstead — single-server host management
 
   keelstead version
-  keelstead init --recipient AGE_PUBLIC_KEY --recovery-dir /mnt/recovery
+  keelstead install [--dry-run] [--non-interactive --config install.yaml]
+  keelstead init --recipient AGE_PUBLIC_KEY [--recovery-dir /mnt/recovery]
+  keelstead recovery status
+  keelstead recovery export > recovery.age
+  keelstead recovery confirm --sha256 CHECKSUM
   keelstead doctor
 
-Use a private directory on mounted off-server storage. Keep the age private
-identity off this host. Run init again without flags to verify existing state.`
+Download from a separate computer or use mounted recovery storage.
+Keep your age private identity off this host. Run init again without flags to verify existing state.`
 
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 
@@ -35,7 +39,12 @@ func run(args []string, out, errs io.Writer) int {
 		fmt.Fprintln(out, usage)
 		return 0
 	}
-	if args[0] == "init" {
+	switch args[0] {
+	case "install":
+		return install(args[1:], out, errs)
+	case "recovery":
+		return recovery(args[1:], out, errs)
+	case "init":
 		return initialize(args[1:], out, errs)
 	}
 	if len(args) != 1 {
@@ -48,10 +57,7 @@ func run(args []string, out, errs io.Writer) int {
 	case "version", "--version":
 		fmt.Fprintln(out, "keelstead", version)
 	case "doctor":
-		if !report(out, host.Doctor()) {
-			return 1
-		}
-		fmt.Fprintln(out, "Recovery export recorded. Test decryption separately off-host.")
+		return doctor(out)
 	default:
 		fmt.Fprintln(errs, usage)
 		return 2
@@ -76,20 +82,11 @@ func initialize(args []string, out, errs io.Writer) int {
 		fmt.Fprintln(errs, err)
 		return 1
 	}
-	if term.IsTerminal(int(os.Stdin.Fd())) && host.NeedsRecovery() {
-		in := bufio.NewReader(os.Stdin)
-		for _, p := range []struct {
-			label string
-			value *string
-		}{{"age public recipient", &o.Recipient}, {"Off-server recovery directory", &o.RecoveryDir}} {
-			if *p.value == "" {
-				fmt.Fprint(errs, p.label, ": ")
-				value, err := in.ReadString('\n')
-				if err != nil {
-					break
-				}
-				*p.value = strings.TrimSpace(value)
-			}
+	if term.IsTerminal(int(os.Stdin.Fd())) && host.NeedsRecovery() && o.Recipient == "" {
+		fmt.Fprint(errs, "age public recipient: ")
+		value, err := bufio.NewReader(os.Stdin).ReadString('\n')
+		if err == nil {
+			o.Recipient = strings.TrimSpace(value)
 		}
 	}
 	result, err := host.Init(o)
@@ -97,27 +94,85 @@ func initialize(args []string, out, errs io.Writer) int {
 		fmt.Fprintln(errs, "Initialization failed:", err)
 		return 1
 	}
-	if result.Existing {
-		fmt.Fprintln(out, "Verified existing server", result.ID)
-	} else {
-		fmt.Fprintln(out, "Initialized server", result.ID)
-		fmt.Fprintln(out, "Encrypted recovery export:", result.Export)
-	}
-	if !report(out, host.Services()) {
+	summary(out, result)
+	if report(out, host.Services()) != 0 {
 		fmt.Fprintln(errs, "Inventory ready. Resolve service checks before deploying and rerun keelstead doctor.")
+	}
+	if result.Pending {
+		return 3
 	}
 	return 0
 }
 
-func report(out io.Writer, checks []host.Check) bool {
-	ok := true
+func summary(out io.Writer, result host.Result) {
+	if result.Existing {
+		fmt.Fprintln(out, "Verified existing server", result.ID)
+	} else {
+		fmt.Fprintln(out, "Initialized server", result.ID)
+	}
+	if result.Export != "" {
+		fmt.Fprintln(out, "Encrypted recovery export:", result.Export)
+	}
+	if result.Pending {
+		fmt.Fprintln(out, "Run keelstead recovery export from your workstation over SSH, then confirm the downloaded checksum.")
+	}
+}
+
+func doctor(out io.Writer) int {
+	code := report(out, host.Doctor())
+	if code == 0 {
+		fmt.Fprintln(out, "Recovery export recorded. Test decryption separately off-host.")
+	}
+	return code
+}
+
+func report(out io.Writer, checks []host.Check) int {
+	code := 0
 	for _, c := range checks {
-		if c.Err != nil {
+		switch {
+		case errors.Is(c.Err, host.ErrPending):
+			fmt.Fprintln(out, "WARN ", c.Err)
+			if code == 0 {
+				code = 3
+			}
+		case c.Err != nil:
 			fmt.Fprintf(out, "FAIL  %s: %v\n", c.Name, c.Err)
-			ok = false
-		} else {
+			code = 1
+		default:
 			fmt.Fprintln(out, "OK   ", c.Name)
 		}
 	}
-	return ok
+	return code
+}
+
+func recovery(args []string, out, errs io.Writer) int {
+	checksum := ""
+	switch {
+	case len(args) == 1 && args[0] == "status":
+	case len(args) == 1 && args[0] == "export":
+		if file, ok := out.(*os.File); ok && term.IsTerminal(int(file.Fd())) {
+			fmt.Fprintln(errs, "Redirect the encrypted export to a protected file on your workstation.")
+			return 2
+		}
+	case len(args) == 3 && args[0] == "confirm" && args[1] == "--sha256":
+		checksum = args[2]
+	case len(args) == 1 && args[0] == "--help":
+		fmt.Fprintln(out, usage)
+		return 0
+	default:
+		fmt.Fprintln(errs, usage)
+		return 2
+	}
+	message, err := host.Recovery(args[0], checksum, out)
+	if message != "" {
+		fmt.Fprintln(out, message)
+	}
+	if errors.Is(err, host.ErrPending) {
+		return 3
+	}
+	if err != nil {
+		fmt.Fprintln(errs, err)
+		return 1
+	}
+	return 0
 }

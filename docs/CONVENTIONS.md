@@ -44,13 +44,14 @@ The [CLI](CLI.md) runs locally in v0.1 and v0.2. Neither release requires an API
 
 ## Host paths
 
-The v0.1.1 CLI initializes the following paths on Ubuntu. Site deployment and service sockets arrive in later checkpoints.
+The installer and CLI initialize the following paths on Ubuntu. Site deployment and service sockets arrive in later checkpoints.
 
 | Purpose | Path | Contents |
 |---|---|---|
 | Configuration directory | `/etc/keelstead/` | Host configuration |
 | Configuration file | `/etc/keelstead/keelstead.yaml` | Generated server ID and key version |
 | Host encryption key | `/etc/keelstead/key-v1` | Root-only binary key, kept out of inventory and site backups |
+| Installation journal | `/var/lib/keelstead-installer/install.json` | Root-only phase and public recovery settings before SQLite is available |
 | Application data | `/var/lib/keelstead/` | Persistent Keelstead state |
 | SQLite database | `/var/lib/keelstead/keelstead.db` | Inventory, deployment revisions and job history |
 | Logs | `/var/log/keelstead/` | Keelstead log files |

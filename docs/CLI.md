@@ -2,51 +2,39 @@
 
 [Roadmap](ROADMAP.md) · [CI/CD](CI-CD.md) · [Deployment](DEPLOYMENT.md) · [Security](SECURITY.md)
 
-**v0.1.1 development build.** Only `version`, `init` and `doctor` are implemented. Site, database and CI deployment commands below describe later checkpoints.
+**v0.1.1a development build.** Host setup and recovery commands are available for testing. The remaining site, database and CI commands describe later checkpoints.
 
 ## Host setup
 
-Build on a development machine with Go 1.26.3 or newer. Set `GOARCH=arm64` instead for an ARM64 server.
+Read the [installation guide](INSTALLATION.md) before running the CLI as root on a fresh Ubuntu 24.04 LTS test host.
 
-```bash
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o bin/keelstead-linux-amd64 ./cmd/keelstead
-```
-
-Transfer the matching binary to a disposable Ubuntu 24.04 LTS host. Install Docker Engine, native Caddy and PostgreSQL separately. Keelstead checks those services and leaves their configuration alone.
-
-Prepare [recovery storage](SECURITY.md#v01-secret-storage-and-recovery) first. Use one public age recipient and a root-owned directory with mode `0700` on an independent, writable off-server filesystem. Keep the private identity off the host. Verify the mount and its persistence yourself. Use its absolute path without symlinks.
-
-Run these commands on the server, adjusting the binary name for the target architecture. An interactive first run prompts for the public recipient and directory.
-
-```bash
-sudo install -m 0755 ./keelstead-linux-amd64 /usr/local/bin/keelstead
-keelstead version
-sudo keelstead init
-sudo keelstead doctor
-```
-
-For unattended initialization, set `AGE_RECIPIENT` to the public key and supply both options.
-
-```bash
-sudo keelstead init --recipient "$AGE_RECIPIENT" --recovery-dir /mnt/recovery
-```
-
-Initialization prints the server ID and the encrypted export path. After an interruption, remount the same storage and repeat `sudo keelstead init`. A completed installation verifies its existing identity and key even with the recovery volume disconnected. Changing either recovery option is refused.
-
-| Exit code | Meaning |
+| Command | Behavior |
 |---|---|
-| `0` | Command succeeded. For `init` this means inventory and recovery succeeded. Service failures appear as warnings and require attention before deployment. |
-| `1` | Initialization failed or a required `doctor` check failed. |
-| `2` | Invalid command or arguments. |
+| `keelstead install --dry-run` | Print the proposed phases and check for conflicts without provisioning the host. |
+| `keelstead install` | Review changes interactively, install dependencies, initialize state and run diagnostics. |
+| `keelstead install --non-interactive --config install.yaml` | Apply the same phases using a public `recipient` and optional `recovery_dir`. |
+| `keelstead init --recipient PUBLIC_KEY` | Initialize state separately and leave an encrypted export pending. Add `--recovery-dir /mnt/recovery` to write directly to protected mounted storage. |
+| `keelstead init` | Prompt for a public recipient on a fresh terminal or retry existing host initialization. Preserve the key and server ID. |
+| `keelstead recovery status` | Show pending download, confirmed download or mounted export status. |
+| `keelstead recovery export` | Stream only the pending age ciphertext to redirected output. Run from a workstation over SSH without a pseudo-terminal. |
+| `keelstead recovery confirm --sha256 CHECKSUM` | Compare the downloaded file's digest and clear the pending download on a match. |
+| `keelstead doctor` | Check host paths and permissions, inventory, local key, recovery state, Docker Engine, Caddy and PostgreSQL. |
+| `keelstead version` | Print the build version on the workstation or server. |
 
-Use `doctor` for readiness checks. It reads the inventory, verifies the local key against an encrypted record, queries the local Docker daemon, checks the Caddy systemd unit and probes PostgreSQL over its Unix socket. Verify off-host recovery separately. Site routing checks follow in v0.1.2.
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| `0` | Success. Standalone `init` reports service failures separately from initialization. |
+| `1` | Operation or readiness check failed. A service failure takes priority over a recovery warning in `doctor` and `install`. |
+| `2` | Invalid command or arguments, or binary export to a terminal. |
+| `3` | Recovery download awaiting confirmation. Follow the [workstation steps](INSTALLATION.md#4-download-and-confirm-recovery). |
 
 ## Planned first deployment
 
-Start with a prebuilt HTTP service. Point the domain at the test server and supply `HELLO_IMAGE` as a complete registry reference ending in `@sha256:` followed by 64 hexadecimal digits. The sample service must listen on port 8080 and return HTTP 200 on `/health`. During initialization, choose a protected off-server recovery destination when prompted.
+Start with a prebuilt HTTP service. Point the domain at the test server and supply `HELLO_IMAGE` as a complete registry reference ending in `@sha256:` followed by 64 hexadecimal digits. The sample service must listen on port 8080 and return HTTP 200 on `/health`. Complete recovery and verify readiness before deployment.
 
 ```bash
-keelstead init
 keelstead doctor
 keelstead site create hello.example.com --type=docker --port=8080 --health=/health
 keelstead site deploy hello.example.com --image="$HELLO_IMAGE"
@@ -56,15 +44,12 @@ keelstead site logs hello.example.com
 
 Creation records the site. The first successful deployment activates the public HTTPS route. To test failure handling, deploy a second image that fails readiness. The command must return a nonzero status and the first release must keep serving. Explicit rollback requires a previous successful release.
 
-## Host and database commands
+## Planned database commands
 
-The CLI location is `/usr/local/bin/keelstead`. See [host paths](CONVENTIONS.md#host-paths) for the configuration file, inventory and site storage used by `keelstead init`. Database commands are planned for v0.1.3.
+Database management follows in v0.1.3. PostgreSQL itself is installed during host setup.
 
 | Command | Behavior |
 |---|---|
-| `keelstead init` | Initialize local state and [key recovery](SECURITY.md). Report service readiness. Repeated runs preserve the inventory and key. |
-| `keelstead version` | Show the installed Keelstead version. |
-| `keelstead doctor` | Report service readiness, host paths, permissions and local key verification without changing state or printing credentials. |
 | `keelstead database create SITE NAME` | Provision an isolated PostgreSQL database and restricted role for an eligible site. Store connection settings securely. |
 | `keelstead database list` | List managed databases and their owning environments. |
 | `keelstead database status SITE NAME` | Check availability and the assigned role's access. |

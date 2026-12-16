@@ -75,10 +75,17 @@ func (l layout) inspect() error {
 	if err != nil {
 		return err
 	}
-	if h.Step != "complete" {
-		return errors.New("recovery export unfinished; mount the original destination and retry keelstead init")
+	switch h.Step {
+	case "complete":
+		return l.verify(s, h)
+	case "awaiting_confirmation":
+		if err := l.verify(s, h); err != nil {
+			return err
+		}
+		return ErrPending
+	default:
+		return errors.New("recovery export unfinished; retry keelstead init with the original settings")
 	}
-	return l.verify(s, h)
 }
 
 func probe(path string, args ...string) error {

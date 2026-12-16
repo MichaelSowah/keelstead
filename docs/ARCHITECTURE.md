@@ -21,7 +21,7 @@ Operator ─────── local CLI ─────────────
                                                 └── systemd timers and off-site backups
 ```
 
-Install Keelstead, Docker Engine, Caddy, PostgreSQL and backup tools on Ubuntu 24.04 LTS. Keelstead is written in Go. Each hosted Go service gets its own application identity, build, resources and route.
+The [installer](INSTALLATION.md) configures Docker Engine, Caddy and PostgreSQL 16 on Ubuntu 24.04 LTS. Backup tooling follows in v0.2. Keelstead is written in Go. Each hosted Go service gets its own application identity, build, resources and route.
 
 ## Application types and serving modes
 
@@ -66,7 +66,9 @@ Separate site files under `/srv/keelstead/sites/` by stable site and environment
 
 ## State model
 
-The first SQLite schema covers one server, its initialization job and encrypted records. The CLI takes an exclusive writer lock on the inventory directory. The job advances from `planned` to `exporting` to `complete`. A retry resumes the unfinished job with the same IDs. See [key recovery](SECURITY.md#what-initialization-writes) for the export sequence. Site, release, deployment and backup records follow in later checkpoints.
+Before SQLite exists, the installer persists the current phase and public recovery settings in a private JSON journal. A directory lock serializes provisioners. A repeat invocation resumes the recorded phase or skips provisioning when complete. Host diagnostics and recovery readiness are checked separately.
+
+The first SQLite schema covers one server, its initialization job and encrypted records. The CLI takes an exclusive writer lock on the inventory directory. The job advances from `planned` to `exporting`. An export to mounted storage goes directly to `complete` after verification. A download goes through `awaiting_confirmation` until the operator supplies a matching checksum. A retry resumes the unfinished job with the same IDs. See [key recovery](SECURITY.md#what-initialization-writes) for the export sequence. Site, release, deployment and backup records follow in later checkpoints.
 
 | Record | Fields and invariant |
 |---|---|

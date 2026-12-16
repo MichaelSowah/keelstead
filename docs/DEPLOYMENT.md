@@ -24,7 +24,7 @@ Inject environment settings at startup. Generate [Laravel's configuration cache]
 
 ## Proposed v0.1 CLI
 
-Run `keelstead init` once on the host. Each image variable below stands for a complete registry reference pinned by digest from the [CI/CD workflow](CI-CD.md). An operator or a deployment-only CI job can request activation. The host accepts finished images only for PHP, Go and Docker Image. A directory deployment uses files already present on the server.
+Complete [installation and recovery](INSTALLATION.md) first. The planned deployment command must check readiness and refuse a pending recovery export. Each image variable below stands for a complete registry reference pinned by digest from the [CI/CD workflow](CI-CD.md). An operator or a deployment-only CI job can request activation. The host accepts finished images only for PHP, Go and Docker Image. A directory deployment uses files already present on the server.
 
 ### Common container behavior
 

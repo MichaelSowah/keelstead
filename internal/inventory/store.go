@@ -120,6 +120,16 @@ func (s *Store) Complete(h Server) error {
 	return s.advance(h, "exporting", "complete", nil, nil)
 }
 
+// WaitForDownload preserves the original ciphertext until the operator confirms
+// their copy. Mounted exports keep the original v0.1.1 completion path.
+func (s *Store) WaitForDownload(h Server) error {
+	return s.advance(h, "exporting", "awaiting_confirmation", h.Pending, nil)
+}
+
+func (s *Store) ConfirmDownload(h Server) error {
+	return s.advance(h, "awaiting_confirmation", "complete", nil, nil)
+}
+
 func (s *Store) advance(h Server, from, to string, export []byte, write func(*sql.Tx) error) error {
 	tx, err := s.db.Begin()
 	if err != nil {

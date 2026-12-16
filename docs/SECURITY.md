@@ -2,7 +2,7 @@
 
 [Roadmap](ROADMAP.md) · [Architecture](ARCHITECTURE.md) · [Recovery](BACKUP-RECOVERY.md)
 
-The v0.1.1 build implements host initialization and key storage. The remaining controls describe later milestones. The first deployment assumes one trusted server owner. An unrelated tenant hosting service would require a separate review.
+The v0.1.1a build adds installation and recovery download to the v0.1.1 host foundation. The remaining controls describe later milestones. The first deployment assumes one trusted server owner. An unrelated tenant hosting service would require a separate review.
 
 ## Access and isolation
 
@@ -22,13 +22,18 @@ The v0.1.1 build implements host initialization and key storage. The remaining c
 
 Before [initialization](CLI.md#host-setup), generate a dedicated [age identity](https://age-encryption.org/) on a separate trusted machine. Keep that identity in an independent recovery store. Supply only its public recipient to Keelstead. The build accepts a single native age public key.
 
-Use an existing, root-owned `0700` directory on separately mounted off-server storage outside the backup set. The mount must support private files, atomic rename without replacement and directory sync. Keelstead rejects common local filesystems, volatile memory mounts and symlinks. It cannot establish physical independence or retention. Confirm both before use.
+By default, the operator pulls an encrypted export over SSH. [Download and verify the file](INSTALLATION.md#4-download-and-confirm-recovery) on the workstation. Verify decryption before confirmation and store the private identity separately. A checksum verifies file equality only.
+
+For mounted recovery, use an existing, root-owned `0700` directory on separately mounted off-server storage outside the backup set. The mount must support private files, atomic rename without replacement and directory sync. Keelstead rejects common local filesystems, volatile memory mounts and symlinks. It cannot establish physical independence or retention. Confirm both before use.
 
 ### What initialization writes
 
-The CLI creates a 32-byte key in `/etc/keelstead/key-v1` and writes one encrypted `keelstead-<server-id>-v1.age` export to the recovery directory. Both files use mode `0600`. Exclude the local key from backups. Keep the export and the private age identity separate. The CLI never displays key bytes.
+The CLI stores a 32-byte key in `/etc/keelstead/key-v1` with mode `0600`. Exclude this key from backups. The inventory holds one pending age-encrypted copy. The CLI never displays the plaintext key.
 
-The inventory records a pending encrypted export until the file is written and checked. A retry compares existing bytes and refuses to overwrite a different file. Once complete, the CLI clears the pending export. Subsequent runs verify the local key against an encrypted server ID in the inventory. Losing the local key after initialization requires recovery. Running `init` again will not create a replacement.
+- **Workstation download.** `recovery export` streams the same ciphertext on each retry and refuses terminal output. Confirmation compares the supplied SHA-256 digest and clears the pending record in a transaction. Until then, `doctor` warns and the host is unready for deployment.
+- **Mounted destination.** The CLI writes `keelstead-<server-id>-v1.age` with mode `0600`. A retry compares existing bytes and refuses to overwrite a different file. A successful check clears the pending record.
+
+Subsequent runs verify the local key against an encrypted server ID. If the key is lost, `init` refuses to generate a replacement.
 
 ### Recovery drill
 

@@ -6,7 +6,7 @@ Keelstead is in early development. The public contribution process is still bein
 
 ## Local checks
 
-Run `go test ./...`, `go vet ./...` and `go test -race ./...` from the repository root. The tests use temporary directories and generated identities. They need no root privileges, installed host services or production keys. Test the installed CLI separately on a disposable Ubuntu machine using the [host setup guide](CLI.md#host-setup).
+Run `go test ./...`, `go vet ./...` and `go test -race ./...` from the repository root. The tests use temporary directories and generated identities. They need no root privileges, installed host services or production keys. Test the installed CLI separately on a disposable Ubuntu machine using the [installation guide](INSTALLATION.md). Use the [installer acceptance matrix](milestones/v0.1.1a.md#acceptance-evidence) for changes to packages, journaling or recovery.
 
 ## Licensing contributions
 

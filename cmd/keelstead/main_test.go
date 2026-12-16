@@ -5,6 +5,7 @@ package main
 
 import (
 	"bytes"
+	"io"
 	"strings"
 	"testing"
 
@@ -34,5 +35,38 @@ func TestCLI(t *testing.T) {
 		if run([]string{"doctor"}, &buf, &buf) != 1 || !strings.Contains(buf.String(), "FAIL") {
 			t.Fatal("unsupported host passed")
 		}
+	}
+}
+
+func TestInstallerUsage(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		code int
+	}{
+		{[]string{"install", "--help"}, 0},
+		{[]string{"install", "--non-interactive"}, 2},
+		{[]string{"install", "--unrecognized=private-input"}, 2},
+		{[]string{"recovery", "--help"}, 0},
+		{[]string{"recovery", "confirm"}, 2},
+		{[]string{"recovery", "export", "private-input"}, 2},
+	} {
+		var buf bytes.Buffer
+		if code := run(tc.args, &buf, &buf); code != tc.code || strings.Contains(buf.String(), "private-input") {
+			t.Fatal("unexpected handling of install or recovery arguments")
+		}
+	}
+}
+
+func TestPendingDoesNotHideFailure(t *testing.T) {
+	var b bytes.Buffer
+	pending := host.Check{Name: "Recovery", Err: host.ErrPending}
+	failed := host.Check{Name: "Docker", Err: io.ErrUnexpectedEOF}
+	for _, checks := range [][]host.Check{{pending, failed}, {failed, pending}} {
+		if report(&b, checks) != 1 {
+			t.Fatal("service failure was hidden")
+		}
+	}
+	if report(&b, []host.Check{pending}) != 3 || !strings.Contains(b.String(), "WARN") {
+		t.Fatal("missing pending warning")
 	}
 }

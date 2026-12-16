@@ -1,6 +1,6 @@
 # Keelstead roadmap
 
-**Consolidated roadmap · 16 December 2026 · v0.1.1 in development**
+**Consolidated roadmap · 16 December 2026 · v0.1.1a installed on the test VPS**
 
 **Make PHP upgrades safe to test and reverse.** A team should be able to clone production privately, test PHP 8.5 against a PHP 8.4 site, promote the exact image that passed and keep every order received since cloning. A production hotfix must block a stale promotion.
 
@@ -8,14 +8,14 @@ Keelstead is a free, self-hosted platform for modern web applications. Its relea
 
 The first engineering proof is smaller. Deploy one prebuilt HTTP image with automatic HTTPS, attempt an unhealthy replacement and verify that the previous release keeps serving. The full PHP upgrade and recovery drill follows in v0.2.
 
-This is the current version of the [original commercial platform roadmap](archive/commercial-hosting-platform-roadmap.md). It supersedes the archived scopes and estimates. The [host setup guide](CLI.md#host-setup) covers the first development build. No public milestone has shipped yet.
+This is the current version of the [original commercial platform roadmap](archive/commercial-hosting-platform-roadmap.md). It supersedes the archived scopes and estimates. The [installation guide](INSTALLATION.md) covers the current development build. No public milestone has shipped yet.
 
 ## Product commitments and decisions
 
 - **Quality and price.** Aim for commercial-grade reliability and a free self-hosted release. No billing, mandatory hosted account or license activation is planned for v1.0. Long-term pricing remains open.
 - **Licensing.** Release the core, API, CLI, agent and dashboard under [AGPL-3.0-only](../LICENSE). Publish original documentation under [CC BY 4.0](../LICENSE-DOCS). Reserve the Keelstead name, logo and official artwork under the [branding policy](../TRADEMARKS.md).
 - **Scope.** Start with trusted operators on one Ubuntu 24.04 LTS server. Ship a dashboard, CLI, API, team permissions, diagnostics and recovery before the first stable release. Preserve identifiers and data ownership for multi-server management in v1.x.
-- **Stack.** Use Go for Keelstead and support hosted Go applications as a first-class runtime from v0.1. Install SQLite, Caddy, PostgreSQL and Docker Engine on Linux. Run Go, PHP and generic HTTP images in containers. Caddy serves static files and proxies approved upstreams directly.
+- **Stack.** Use Go for Keelstead and support hosted Go applications as a first-class runtime from v0.1. Embed SQLite and install native Caddy, PostgreSQL 16 and Docker Engine on Ubuntu. Run Go, PHP and generic HTTP images in containers. Caddy serves static files and proxies approved upstreams directly.
 - **Releases.** CI builds PHP and Go images. The host accepts finished images by digest through the [CLI](CLI.md). A deployment-only CI job can invoke that operation over SSH. Keep site settings and secrets outside artifacts. Static bundles and proxy policies have their own versioned references. See the [CI/CD contract](CI-CD.md).
 - **Recovery.** Preserve Keelstead state, release artifacts and any site data as distinct recovery assets. Reverting an application, static directory or route preserves live records. Database recovery is a separate, explicit operation.
 
@@ -39,7 +39,8 @@ Five types use three deployment mechanisms. PHP, Go and Docker Image share one c
 
 | Internal milestone | Outcome |
 |---|---|
-| v0.1.1 | Repeatable initialization, diagnostics, SQLite inventory, encrypted secrets and independent key recovery |
+| v0.1.1 · Implemented | Repeatable initialization, diagnostics, SQLite inventory, encrypted secrets and mounted key recovery |
+| [v0.1.1a · Implemented](milestones/v0.1.1a.md) | Fresh-server installation, conflict checks, dry run, unattended mode, resumable phases, workstation recovery download and confirmation |
 | v0.1.2 | Shared container engine, generic HTTP image, Caddy, automatic HTTPS, readiness checks and rollback |
 | v0.1.3 | PHP and Go presets, PostgreSQL, environment management, one-off commands and safe site retirement |
 | v0.1.4 | Static file publication, optional single-page routing and reverse proxies |
@@ -51,7 +52,7 @@ These are work checkpoints within one release. The [v0.1 checklist](milestones/v
 
 | Milestone | Deliverable | Evidence required to advance |
 |---|---|---|
-| [v0.1 · Deployment engine](milestones/v0.1.md) | CLI, five application types, Go and PHP CI templates, secret storage, optional site databases, HTTPS and release tracking | Deploy all five types, reject failed candidates, verify independent rollback and reboot without losing routes. |
+| [v0.1 · Deployment engine](milestones/v0.1.md) | Installer, CLI, five application types, Go and PHP CI templates, secret storage, optional site databases, HTTPS and release tracking | Deploy all five types, reject failed candidates, verify independent rollback and reboot without losing routes. |
 | [v0.2 · Staging and recovery](milestones/v0.2.md) | Private clones, migration handling, worker handoff, promotion, backups and restore | Complete PHP upgrade and Go promotion drills, restore static files and routes, and handle a hotfix conflict and an interrupted job. |
 | v0.3 · Operator dashboard and Node.js | Nuxt UI, versioned Go API, restricted host agent, job history, logs, charts and Node.js presets. Evaluate repository-triggered CI here. | Demonstrate all CLI types through Add Application, deploy a server-rendered app and restart management services without interrupting sites. |
 | v0.4 · Team operations and Python | Site roles, two-factor authentication, audit history, alerts, runtime catalog, worker controls and Python preset | Demonstrate site boundaries, trace deployments, detect a failed backup and qualify a Python service. |
@@ -74,26 +75,28 @@ The [deployment guide](DEPLOYMENT.md) defines failure behavior. [Runtime managem
 
 ## Effort through v0.2
 
-Allow **11–19 full-time weeks through v0.2** as a provisional estimate. It assumes one experienced developer, one Linux distribution, a shared container engine and external CI. It includes implementing the templates and core CLI. It excludes the dashboard, builds initiated by Keelstead and public release.
+Allow **12–21 full-time weeks through v0.2** as a provisional estimate. It assumes one experienced developer, one Linux distribution, a shared container engine and external CI. It includes implementing the templates and core CLI. It excludes the dashboard, builds initiated by Keelstead and public release.
 
 | Work | Working days |
 |---|---:|
 | Go CLI, SQLite, server initialization and Docker integration | 10–16 |
-| Caddy, HTTPS and PostgreSQL provisioning | 6–10 |
+| Automated installation, recovery download and installer failure tests | 5–8 |
+| Caddy routing, HTTPS and site database provisioning | 6–10 |
 | Deployment, staging, promotion and rollback | 10–16 |
 | Backups, restore and failure tests | 10–18 |
 | Additional base images, CI template and secret recovery work | 4–7 |
 | Additional migration, concurrency, worker and scheduler tests | 5–8 |
 | Go build, image verification, readiness and recovery tests | 5–10 |
 | Static publication, generic image and proxy handling, cross-type tests | 5–10 |
-| **Total through v0.2** | **55–95 working days (11–19 weeks)** |
+| **Total through v0.2** | **60–103 working days (about 12–21 weeks)** |
 
 Re-estimate after v0.1.2 and again after the restore drill. Measure time spent on readiness, configuration changes, lifecycle commands and recovery, along with peak resource use and unresolved failure cases. No public launch date has been set.
 
 ## Public release checks
 
 - [ ] Verify control of the [publishing locations](CONVENTIONS.md#source-and-images) and test each public domain and contact address before advertising it.
-
+- [ ] Ship a signed download bootstrap only after release verification is available. Read prompts directly from the terminal.
+- [ ] Test uninstall and explicit data retention before public beta. Keep platform upgrades in v0.5.
 - [ ] Publish supported application types, OS, build toolchains, runtime and database combinations with measured resource requirements.
 - [ ] Verify signed installation packages and updates. Demonstrate rollback of Keelstead and its state after an interrupted upgrade.
 - [ ] Prove access limits, secret recovery, audit redaction and a private reporting process using the [security guide](SECURITY.md).

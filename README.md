@@ -4,7 +4,7 @@ Keelstead is a free, open-source, self-hosted platform for deploying, managing a
 
 The defining workflow is a safe PHP upgrade. Clone a site into private staging, test a newer PHP version, promote the exact image that passed and roll back the code while keeping new orders and uploads. Go services, static websites, prebuilt HTTP images and reverse proxies share the same release history and routing controls.
 
-**Project status** · v0.1.1 development build. The project domain is `keelstead.dev`. No stable release is available.
+**Project status** · The v0.1.1a development build is installed on the first test VPS. The project domain is `keelstead.dev`. No stable release is available.
 
 ## Build the CLI
 
@@ -16,7 +16,18 @@ go build -o bin/keelstead ./cmd/keelstead
 ./bin/keelstead version
 ```
 
-The current commands are `version`, `init` and `doctor`. The last two require root on Ubuntu 24.04 LTS. Follow the [host setup guide](docs/CLI.md#host-setup) on a disposable machine with independent recovery storage. Site deployment starts in v0.1.2.
+## Try the installer
+
+Follow the [installation guide](docs/INSTALLATION.md) to prepare an age recipient and copy the CLI to a fresh Ubuntu 24.04 LTS test server. Preview the changes before applying them.
+
+```bash
+sudo keelstead install --dry-run
+sudo keelstead install
+```
+
+The installer sets up Docker Engine, Caddy and PostgreSQL 16, initializes the inventory and runs diagnostics. By default, download the encrypted recovery export from your workstation and confirm its checksum. Exit code `3` means that step is pending. Independent mounted storage is also supported.
+
+The [v0.1.1a test results](docs/milestones/v0.1.1a.md#acceptance-evidence) cover interruptions, recovery, reboot and the first VPS installation. Site deployment starts in v0.1.2.
 
 ## Application types planned for v0.1
 
@@ -35,7 +46,7 @@ Choose **Static Website** for plain HTML or an exported React, Vue, Nuxt or Flut
 In v0.1, CI builds PHP and Go applications and pushes the images to a registry. The host accepts a finished image by digest. The first demonstration uses a simple HTTP container. Set `HELLO_IMAGE` to the complete digest-pinned reference from CI.
 
 ```bash
-keelstead init
+keelstead doctor
 keelstead site create hello.example.com --type=docker --port=8080 --health=/health
 keelstead site deploy hello.example.com --image="$HELLO_IMAGE"
 keelstead site status hello.example.com
@@ -49,6 +60,7 @@ Start with the [CLI reference](docs/CLI.md), [CI/CD workflow](docs/CI-CD.md) and
 
 | Question | Document |
 |---|---|
+| How do I install Keelstead and confirm recovery? | [Installation](docs/INSTALLATION.md) |
 | How do I configure a site, run a command or retire it? | [CLI](docs/CLI.md) |
 | How does a build reach the server? | [CI/CD](docs/CI-CD.md) |
 | Who would use it and why switch? | [Product](docs/PRODUCT.md) |

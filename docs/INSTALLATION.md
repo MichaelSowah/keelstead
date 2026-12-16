@@ -1,0 +1,109 @@
+# Install Keelstead on a fresh Ubuntu server
+
+[CLI](CLI.md) · [Recovery policy](SECURITY.md#v01-secret-storage-and-recovery) · [v0.1.1a checklist](milestones/v0.1.1a.md)
+
+**Development build.** Use a disposable Ubuntu 24.04 LTS VM with systemd, AMD64 or ARM64, root access, working DNS, trusted CA certificates and outbound access to the package repositories. Keep the provider console available. Installation changes system packages and networking. Existing hosting stacks and production servers are outside this test.
+
+## 1. Prepare recovery on the workstation
+
+Use a dedicated [age identity](https://age-encryption.org/) on a trusted computer. Keep the private identity in a protected store separate from the downloaded export. Give the server only the public recipient. For an existing identity, skip key generation.
+
+```bash
+umask 077
+age-keygen -o "$HOME/keelstead-test.identity"
+age-keygen -y "$HOME/keelstead-test.identity"
+```
+
+The default flow lets your workstation pull an encrypted file over SSH. The VPS never needs to connect to your computer. For a pre-mounted recovery volume, see [unattended setup](#unattended-setup).
+
+## 2. Build and transfer the CLI
+
+On the workstation, use Go 1.26.3 or newer. Set `TARGET` to a trusted root SSH alias and select the server architecture. These examples use an AMD64 server.
+
+```bash
+TARGET=keelstead-test
+ARCH=amd64
+CGO_ENABLED=0 GOOS=linux GOARCH="$ARCH" go build -trimpath -o "bin/keelstead-linux-$ARCH" ./cmd/keelstead
+shasum -a 256 "bin/keelstead-linux-$ARCH"
+scp "bin/keelstead-linux-$ARCH" "$TARGET:keelstead.new"
+ssh "$TARGET" 'sha256sum keelstead.new'
+```
+
+Compare the checksums before continuing. On a fresh host, put the binary on the executable path. If Keelstead is already installed, use the installed binary for a retry.
+
+```bash
+ssh "$TARGET" 'test ! -e /usr/local/bin/keelstead && install -m 0755 keelstead.new /usr/local/bin/keelstead'
+ssh "$TARGET" 'keelstead version && keelstead install --dry-run'
+```
+
+The preview checks the OS, installation prerequisites, known packages and paths, and local TCP listeners on ports 80, 443, 2019, 5432 and 8080. It does not write a journal, fetch keys, run APT or start services. APT resolves exact package versions and dependency upgrades during installation. Package removals are disabled. Use a clean VM if existing software is detected.
+
+## 3. Run the installer
+
+```bash
+ssh -t "$TARGET" 'keelstead install'
+```
+
+Paste the public recipient, review the proposed changes and confirm. The installer reads prompts from the terminal. It runs the following phases and then calls `doctor`.
+
+| Phase | Changes |
+|---|---|
+| Repositories | Check signing key downloads against pinned SHA-256 values and configure source-specific APT keyrings for [Docker](https://docs.docker.com/engine/install/ubuntu/) and [Caddy](https://caddyserver.com/docs/install). |
+| Configuration | Enable [Docker live restore](https://docs.docker.com/engine/daemon/live-restore/) and bind the initial Caddy response to `127.0.0.1:8080`. |
+| Packages | Install Docker Engine, the Docker CLI, containerd, Caddy and Ubuntu PostgreSQL 16. SQLite is embedded. |
+| Services | Enable and start Docker, Caddy and PostgreSQL through systemd. Verify Docker responds, Caddy is active and PostgreSQL accepts connections before initialization. |
+| Initialization | Create the inventory, local encryption key and encrypted recovery export. |
+
+Keelstead leaves SSH and UFW configuration alone. Docker manages [bridge networking and firewall rules](https://docs.docker.com/engine/network/packet-filtering-firewalls/). Keep a second working SSH session during testing. This build does not expose a dashboard or deploy sites.
+
+Exit code **3** means recovery confirmation is pending. Continue with the download. Exit code **1** means a check or operation failed. Read the output and fix the reported problem before retrying.
+
+## 4. Download and confirm recovery
+
+Run these commands on the workstation. Use a new, private directory outside the repository. The verification step discards decrypted bytes without displaying them. Keep the export in durable independent storage before confirming.
+
+```bash
+umask 077
+EXPORT_DIR=$(mktemp -d "$HOME/keelstead-recovery.XXXXXXXX")
+FILE="$EXPORT_DIR/key-v1.age"
+ssh -T "$TARGET" 'keelstead recovery export' > "$FILE" &&
+  age --decrypt -i "$HOME/keelstead-test.identity" "$FILE" > /dev/null &&
+  shasum -a 256 "$FILE"
+```
+
+After successful verification, confirm the checksum of the downloaded file. A matching checksum confirms byte equality. It cannot prove that storage will remain available.
+
+```bash
+CHECKSUM=$(shasum -a 256 "$FILE" | awk '{print $1}')
+ssh "$TARGET" "keelstead recovery confirm --sha256 $CHECKSUM"
+ssh "$TARGET" 'keelstead recovery status && keelstead doctor'
+```
+
+Before confirmation, interrupted transfers can be retried and return the same ciphertext. A wrong checksum leaves the export pending. Confirmation clears the pending copy in SQLite. Further downloads are unavailable. Keep the private identity and export separate and run the [recovery drill](SECURITY.md#recovery-drill).
+
+## Unattended setup
+
+On the server, create `install.yaml` with one public recipient. Replace the example value. Unknown fields and multiple YAML documents are rejected.
+
+```yaml
+recipient: "age1..."
+# Optional, for an independently mounted recovery volume
+# recovery_dir: /mnt/recovery
+```
+
+```bash
+keelstead install --dry-run --config install.yaml
+keelstead install --non-interactive --config install.yaml
+```
+
+Omit `recovery_dir` to use the same download and confirmation flow. With a [protected mount](SECURITY.md#preparing-recovery), the installer writes the encrypted file directly and checks the saved bytes. Verify off-host decryption independently. The private identity stays off the server in both modes.
+
+## Interruptions and retries
+
+The root-only journal at `/var/lib/keelstead-installer/install.json` records the current phase and public recovery settings. Use the same installation command and settings after an interruption. A retry checks files from prior configuration phases for changes. A completed install skips provisioning and runs diagnostics again. The journal and SQLite inventory have different roles. Inspect failures before changing either.
+
+If a service fails, inspect its systemd status and journal. The installer stays at `services` until each check passes. For Caddy configuration errors, verify that the service account can traverse `/etc/caddy` and read `Caddyfile`. The installer sets new service configuration directories to `0755` even under a restrictive umask. Keelstead keeps its own inventory and key directories private.
+
+If APT reports a partially configured package or a repository key changes, resolve the package or trust issue before retrying. The installer does not remove unrelated software, force a package repair or roll back every package change. A lost host key requires the [recovery procedure](SECURITY.md#recovery-drill).
+
+The signed download bootstrap, upgrade and uninstall commands are future work. See the [roadmap](ROADMAP.md).

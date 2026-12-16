@@ -16,6 +16,8 @@
 
 ## Capture a recoverable set
 
+Complete [key recovery setup](INSTALLATION.md#4-download-and-confirm-recovery) before relying on backups. The encrypted key export alone contains no site files or database records. Keep the age identity outside both the backup and the export location.
+
 Assign a backup ID and record the site, source revision, timestamps, component versions, checksums, storage location, key references and verification status. Define the maximum acceptable data loss and time to restore for the pilot before the drill. Retention and schedule follow those targets.
 
 Use the [host layout](CONVENTIONS.md#host-paths) to distinguish shared Keelstead state from individual site files. Keep the full SQLite backup in the host recovery set. For a single-site backup, export only the relevant records and resources for that site. A static site needs its files and route settings. A proxy needs its routing policy and a reference to an independently managed upstream.

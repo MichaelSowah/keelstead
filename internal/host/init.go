@@ -19,6 +19,7 @@ type Options struct{ Recipient, RecoveryDir string }
 type Result struct {
 	ID, Export string
 	Existing   bool
+	Pending    bool
 }
 
 func Init(o Options) (Result, error) {
@@ -29,13 +30,16 @@ func Init(o Options) (Result, error) {
 }
 
 func (o Options) validate(check func(string) error) error {
-	if o.RecoveryDir == "" || o.Recipient == "" {
-		return errors.New("first initialization needs --recipient and --recovery-dir on protected off-server storage")
+	if o.Recipient == "" {
+		return errors.New("first initialization needs --recipient with an off-host age public key")
 	}
 	if _, err := vault.Recipient(o.Recipient); err != nil {
 		return err
 	}
-	return check(o.RecoveryDir)
+	if o.RecoveryDir != "" {
+		return check(o.RecoveryDir)
+	}
+	return nil
 }
 
 func (l layout) start(o Options) error {
@@ -100,11 +104,13 @@ func (l layout) initialize(o Options, check func(string) error) (Result, error) 
 	if (o.Recipient != "" && o.Recipient != h.Recipient) || (o.RecoveryDir != "" && o.RecoveryDir != h.RecoveryDir) {
 		return result, errors.New("recovery settings differ from the original initialization; refusing to change them")
 	}
-	if h.Step == "complete" {
+	if h.Step == "complete" || h.Step == "awaiting_confirmation" {
 		result.Existing = true
+		result.Pending = h.Step == "awaiting_confirmation"
 		return result, l.verify(s, h)
 	}
 	result.Export, err = l.finish(s, h, fresh, check)
+	result.Pending = err == nil && h.RecoveryDir == ""
 	return result, err
 }
 
@@ -140,6 +146,9 @@ func (l layout) finish(s *inventory.Store, h inventory.Server, fresh bool, check
 	}
 	if len(h.Pending) == 0 {
 		return "", errors.New("missing encrypted recovery export")
+	}
+	if h.RecoveryDir == "" {
+		return "", s.WaitForDownload(h)
 	}
 	// Recheck the mount after staging in case storage went offline.
 	if err := check(h.RecoveryDir); err != nil {
