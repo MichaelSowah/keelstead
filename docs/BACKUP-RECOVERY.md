@@ -26,7 +26,9 @@ Pause all writers, including one-offs, and capture uploads with a consistent dat
 
 ## Capture a recoverable set
 
-Complete [key recovery setup](INSTALLATION.md#4-download-and-confirm-recovery) before relying on backups. The encrypted key export alone contains no site files or database records. Keep the age identity outside both the backup and the export location.
+Complete [key recovery setup](INSTALLATION.md#4-download-and-confirm-recovery) before relying on backups. The encrypted key export alone contains no site files or database records. Keep the age identity outside both the backup and the export location. Exclude `/etc/keelstead/key-v1` from the capture itself, including recursive configuration archives. Check the archive member list before transfer. Keep the [encrypted key export](SECURITY.md#recovery-drill) separately and verify it opens off-host.
+
+Treat Docker inspection output, PostgreSQL role dumps and Caddy state as sensitive. Encrypt off-host copies, check every payload checksum after decryption and restore the database dumps on an isolated cluster before upgrading. Verify saved image archives against the recorded digests and platform. Never infer a successful restore from archive checksums alone.
 
 Assign a backup ID and record the site, source revision, timestamps, component versions, checksums, storage location, key references and verification status. Define the maximum acceptable data loss and time to restore for the pilot before the drill. Retention and schedule follow those targets.
 

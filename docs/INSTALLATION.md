@@ -14,6 +14,8 @@ keelstead network protect --apply
 keelstead doctor
 ```
 
+Use the corrected development build from `a707d6e` or later. The earlier build restarted Docker when applying the policy. Check Docker's start time with `systemctl show docker --property=ActiveEnterTimestamp` before and after applying it. Reapplying the policy should leave the timestamp unchanged. See the [VPS upgrade results](milestones/v0.1.6.md#vps-upgrade).
+
 The policy installs its own nftables table and systemd service. It leaves existing bridges in place. Restart each container site through `keelstead site restart DOMAIN` after confirming registry access and capacity. This creates a protected replacement. Check status and readiness before proceeding to the next site. Discard and recreate any old private candidates. The next route update migrates an exact v0.1.5 Caddyfile to include public redirects. Keep inbound SSH access and allow TCP 80 and 443 for public HTTP and HTTPS where appropriate. Existing operator edits still require review.
 
 ## 1. Prepare recovery on the workstation

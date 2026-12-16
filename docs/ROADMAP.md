@@ -1,13 +1,13 @@
 # Keelstead roadmap
 
-**Development status · 16 December 2026 · v0.1.6 implemented · clean-host checks pending · v0.2 on hold**
+**Development status · 16 December 2026 · v0.1.6 tested on an upgraded VPS and a clean VM · independent review pending · v0.2 on hold**
 
 | Recent checkpoint | Status | Evidence or remaining work |
 |---|---|---|
 | [v0.1.3 · Application operations](milestones/v0.1.3.md) | Implemented | PHP 8.4 → 8.5 → 8.4 with PostgreSQL data preserved, Go deployment and site retirement |
 | [v0.1.4 · Static and proxy routes](milestones/v0.1.4.md) | Implemented | Independent rollback of static files and proxy origins, SPA asset 404s and HTTPS forwarding |
 | [v0.1.5 · CI and recovery](milestones/v0.1.5.md) | Implemented, review pending | Go and PHP deployments over SSH, 720 successful requests and seven HTTPS routes restored after reboot |
-| [v0.1.6 · Recovery and application data](milestones/v0.1.6.md) | Implemented, acceptance pending | Tested recovery with an unhealthy backend, one migration result, uploads through rollback, 32 concurrent PHP requests, bridge policy and HTTP redirects. Clean-host install and reboot remain open. |
+| [v0.1.6 · Recovery and application data](milestones/v0.1.6.md) | Independent review pending | Upgraded schema 11 to 16 on the VPS. Verified failed repair, interrupted migration, 32 live container sites, uploads and all five types after a clean VM reboot. External HTTP redirect verification remains open. |
 
 This roadmap tracks work on `dev`. The [public release checks](#public-release-checks) apply to distribution and remain separate from these implementation checkpoints.
 
@@ -15,7 +15,7 @@ This roadmap tracks work on `dev`. The [public release checks](#public-release-c
 
 Keelstead is a free, self-hosted platform for modern web applications. Its release criteria target commercial-grade reliability. Go and PHP are first-class runtimes from v0.1. Developers can publish a static frontend and deploy its API independently. Existing sites must stay available without a central service, dashboard or management agent.
 
-All five application types now have deployment paths. Before starting private staging and promotion, complete the [v0.1.6 tests](milestones/v0.1.6.md) and the [independent walkthrough](OPERATOR-CHECKLIST.md) on a clean host. The existing VPS review covers only part of the [v0.1 checklist](milestones/v0.1.md).
+All five application types now have deployment paths. Before starting private staging and promotion, complete the [v0.1.6 tests](milestones/v0.1.6.md) and the [independent walkthrough](OPERATOR-CHECKLIST.md) on a clean host. The automated clean-host run covers the reboot portion of the [v0.1 checklist](milestones/v0.1.md).
 
 This is the current version of the [original commercial platform roadmap](archive/commercial-hosting-platform-roadmap.md). It supersedes the archived scopes and estimates. The [installation guide](INSTALLATION.md) covers the current development build. No public milestone has shipped yet.
 
