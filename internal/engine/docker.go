@@ -174,6 +174,9 @@ func (d *Docker) verifyStageNetwork(ctx context.Context, s site.Site, c containe
 	if c.ID != s.Candidate.ContainerID || c.Config == nil || !owned(s, c.Config.Labels) || c.HostConfig == nil || len(c.HostConfig.DNS) != 1 || c.HostConfig.DNS[0] != loopback || c.NetworkSettings == nil || len(c.NetworkSettings.Networks) != 1 {
 		return errors.New("unexpected staging network or resolver")
 	}
+	if err := s.VerifyIntegrations(c.Config.Env); err != nil {
+		return err
+	}
 	id := string(c.HostConfig.NetworkMode)
 	want, err := bridgeName(s)
 	if err != nil || id == "" {

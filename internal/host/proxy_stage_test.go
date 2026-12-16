@@ -18,7 +18,7 @@ import (
 )
 
 // Use only bound local test servers in the proxy port range.
-func testUpstream(t *testing.T, hits *atomic.Int32, status *atomic.Int32) string {
+func testUpstream(t *testing.T, hits *atomic.Int32, status *atomic.Int32, staging bool) string {
 	t.Helper()
 	for port := 17000; port <= 19999; port++ {
 		l, err := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", port))
@@ -27,6 +27,9 @@ func testUpstream(t *testing.T, hits *atomic.Int32, status *atomic.Int32) string
 		}
 		server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			hits.Add(1)
+			if (r.Header.Get("X-Keelstead-Environment") == "staging") != staging || (r.Header.Get("X-Keelstead-Integrations") == "disabled") != staging {
+				t.Error("unexpected integration markers")
+			}
 			if r.URL.Path != "/ready" {
 				w.WriteHeader(404)
 				return
@@ -56,9 +59,9 @@ func TestProxyStaging(t *testing.T) {
 	must(t, err)
 	var liveHits, stageHits, status atomic.Int32
 	status.Store(200)
-	live := testUpstream(t, &liveHits, &status)
-	a := testUpstream(t, &stageHits, &status)
-	b := testUpstream(t, &stageHits, &status)
+	live := testUpstream(t, &liveHits, &status, false)
+	a := testUpstream(t, &stageHits, &status, true)
+	b := testUpstream(t, &stageHits, &status, true)
 	approve := func(domain, url string, test bool) error {
 		_, err := m.AuthorizeOrigin(ctx, domain, url, test)
 		return err

@@ -174,6 +174,7 @@ func TestIsolatedCaddy(t *testing.T) {
 		t.Fatal(err)
 	}
 	a, b := route("first.test", backend()), route("other.test", backend())
+	b.EnvironmentName = "staging"
 	root := filepath.Join(home, "keelstead")
 	active, err := render([]site.Site{a, b}, root)
 	if err != nil {
@@ -267,6 +268,7 @@ func TestIsolatedCaddy(t *testing.T) {
 	// cannot detect a rewrite that sends HTML for missing assets.
 	c.reload = reload
 	s := site.Site{ID: "5b236508-44c4-4abe-bb3a-7abed22cee92", Spec: site.Spec{Domain: "spa.test", Type: "static", SPA: true, Health: "/"}, Revision: 1, Mode: "local"}
+	s.EnvironmentName = "staging"
 	s.Active.Digest = strings.Repeat("a", 64)
 	index := []byte("SPA index")
 	s.Active.IndexHash = fmt.Sprintf("%x", sha256.Sum256(index))
@@ -409,5 +411,27 @@ func TestPublicRedirectUpgrade(t *testing.T) {
 	b, err := checked(c.path)
 	if err != nil || !bytes.Equal(b, cfg.File) {
 		t.Fatal("startup missing redirect")
+	}
+}
+
+func TestStagingHeadersUpgrade(t *testing.T) {
+	live := route("www.example.org", 39000)
+	live.Mode = "public"
+	preview := route("stage.test", 39001)
+	orig, err := Render([]site.Site{live, preview})
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview.EnvironmentName = "staging"
+	cfg, err := Render([]site.Site{live, preview})
+	if err != nil || !cfg.matches(orig.File) || cfg.matches(append(orig.File, ' ')) {
+		t.Fatal("old staging file or operator edit mishandled", err)
+	}
+	if bytes.Count(cfg.File, []byte(previewOptions)) != 1 || !strings.Contains(string(cfg.File), "connect-src 'self'") {
+		t.Fatal("unexpected preview policy")
+	}
+	live.EnvironmentName = "staging"
+	if _, err = Render([]site.Site{live}); err == nil {
+		t.Fatal("rendered public preview")
 	}
 }

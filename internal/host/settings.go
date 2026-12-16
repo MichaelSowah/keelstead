@@ -25,6 +25,14 @@ func (m SiteManager) commandEnvironment(db *inventory.Store, s site.Site, revisi
 	if err != nil {
 		return env, err
 	}
+	if err = s.CheckIntegrations(settings); err != nil {
+		return env, err
+	}
+	for k, v := range s.StagingControls() {
+		if _, exists := settings[k]; !exists {
+			env.Values = append(env.Values, k+"="+v)
+		}
+	}
 	for k, v := range settings {
 		env.Values = append(env.Values, k+"="+v.Value)
 		if v.Secret {

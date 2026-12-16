@@ -38,13 +38,13 @@ For PHP, Go and Docker, a managed production database triggers creation of an em
 
 ### Preview a container site
 
-On an existing v0.1.6 host, [upgrade the bridge policy](INSTALLATION.md#upgrading-a-v016-test-host) first. Continue from allocation above. Replace the example repository with the exact repository of the active production image. Approve it separately for staging. Supply test settings and disable app-specific scheduled work and live integrations before starting the image.
+On an existing v0.1.6 host, [upgrade the bridge policy](INSTALLATION.md#upgrading-a-v016-test-host) first. Continue from allocation above. Replace the example repository with the exact repository of the active production image. Approve it separately for staging. Check the [managed staging controls](#staging-integration-controls) and configure application-specific test adapters before starting the image.
 
 ```bash
 SOURCE=orders.example.com
 TARGET=stage.example.test
 keelstead site authorize "$TARGET" --repository=ghcr.io/example/orders
-keelstead site env set "$TARGET" APP_ENV=staging
+keelstead site env list "$TARGET"
 ```
 
 If the app needs a schema before its health check can pass, use [one-off commands](#one-off-application-commands) on `"$TARGET"` with `--image` set to the approved digest, then seed synthetic data. A migration requires a verified backup. Use separate test credentials. The stage has no external network access, including DNS forwarding. Use in-process fakes for dependencies.
@@ -69,6 +69,23 @@ keelstead site clone "$SOURCE" "$TARGET" --check="$BASELINE_ID"
 ```
 
 A [rollback](DEPLOYMENT.md) on the staging domain changes its code and keeps its current database and uploads. Review migration compatibility first. Promotion to production is pending.
+
+### Staging integration controls
+
+Run `keelstead site env list STAGE.test` to see the managed settings. These values apply automatically to staging PHP, Go and Docker web processes, one-off commands and migrations. They also apply to replacements, rollbacks and CI releases. Production receives none of these automatic overrides. Check the [isolation limits](SECURITY.md#application-integration-isolation) before testing an application.
+
+| Function | Managed staging values | Application behavior |
+|---|---|---|
+| Environment | `APP_ENV=staging`, `KEELSTEAD_ENVIRONMENT=staging` | Select test configuration. |
+| Email | `KEELSTEAD_EMAIL=disabled`, `EMAIL_ENABLED=false`, `MAIL_MAILER=array`, `MAILER_DSN=null://null` | Capture messages in memory or discard them. |
+| Payments | `KEELSTEAD_PAYMENTS=disabled`, `PAYMENTS_ENABLED=false` | Use a simulated result and omit provider calls. |
+| Webhooks | `KEELSTEAD_WEBHOOKS=disabled`, `WEBHOOKS_ENABLED=false` | Disable dispatch and retries. |
+| Queues | `KEELSTEAD_QUEUE=disabled`, `QUEUE_ENABLED=false`, `KEELSTEAD_QUEUE_NAMESPACE=staging-<environment UUID>` | Disable publishing and consumption. Keep test fixtures in the stage namespace. |
+| Scheduling | `KEELSTEAD_SCHEDULER=disabled`, `SCHEDULER_ENABLED=false` | Skip timer registration and scheduled jobs. |
+
+Read the strings explicitly. For example, compare `KEELSTEAD_EMAIL` with `disabled` before constructing a mail client. A nonempty string such as `false` can evaluate as true in some languages. Confirm your application's adapters recognize these controls. Test the actual checkout, email and background job paths using synthetic data.
+
+Conflicting values fail the entire settings change. Use `site env unset` to remove a conflicting stored key. Unsetting a stored value leaves the built-in control in effect. A conflicting image default requires a clean build. Discard obsolete private candidates and deploy fresh ones after upgrading an earlier development build.
 
 ### Preview a reverse proxy
 
@@ -284,7 +301,7 @@ keelstead site env list orders.example.com
 keelstead site env unset orders.example.com LEGACY_FLAG
 ```
 
-Use `KEY=value` for non-sensitive settings only. The `--secret` form reads from a hidden prompt. Import reads literal key-value pairs from protected input, treats values as sensitive and rejects an invalid batch atomically. Never evaluate input as shell code. Listing shows names, revision and pending status with values masked.
+Use `KEY=value` for non-sensitive settings only. The `--secret` form reads from a hidden prompt. Import reads literal key-value pairs from protected input, treats values as sensitive and rejects an invalid batch atomically. Never evaluate input as shell code. Listing masks stored values and shows the revision and pending status. Non-secret, platform-managed staging controls are printed separately.
 
 Import one literal `KEY=value` per line. Values must be single-line UTF-8 without NUL. The environment is limited to 512 variables and 128 KiB. Resolve an open candidate before changing settings. Each change stays pending until a healthy deployment or restart. A failed check keeps the active revision intact.
 

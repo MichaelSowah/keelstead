@@ -67,7 +67,7 @@ func (m SiteManager) Prepare(ctx context.Context, domain, kind, input string, ex
 			}
 			c.Origin, c.Digest = o, o.Digest(s.Health)
 			if !dry {
-				if e = o.Probe(ctx, s.Spec); e != nil {
+				if e = o.Probe(ctx, s); e != nil {
 					return e
 				}
 			}
@@ -114,7 +114,7 @@ func (m SiteManager) checkArtifact(ctx context.Context, db *inventory.Store, s s
 	if o != c.Origin {
 		return errors.New("approved address changed; deploy the upstream again")
 	}
-	return o.Probe(ctx, s.Spec)
+	return o.Probe(ctx, s)
 }
 
 func (m SiteManager) switchDirect(ctx context.Context, db *inventory.Store, s site.Site, mode, op string) error {

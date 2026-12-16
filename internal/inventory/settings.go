@@ -95,6 +95,9 @@ func (s *Store) ChangeSettings(item site.Site, key []byte, batch map[string]site
 	if err := site.ValidateChanges(batch); err != nil {
 		return 0, err
 	}
+	if err := item.CheckIntegrations(batch); err != nil {
+		return 0, err
+	}
 	existing, err := s.Settings(item, item.Config, key)
 	if err != nil {
 		return 0, err

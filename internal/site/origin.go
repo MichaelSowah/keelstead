@@ -97,7 +97,7 @@ func ResolveOrigin(ctx context.Context, domain, raw string) (Origin, error) {
 	return o, o.Validate(domain)
 }
 
-func (o Origin) Probe(ctx context.Context, s Spec) error {
+func (o Origin) Probe(ctx context.Context, s Site) error {
 	if err := o.Validate(s.Domain); err != nil {
 		return err
 	}
@@ -110,6 +110,7 @@ func (o Origin) Probe(ctx context.Context, s Spec) error {
 	if err != nil {
 		return err
 	}
+	s.markPreview(req)
 	res, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("upstream check: %w", err)

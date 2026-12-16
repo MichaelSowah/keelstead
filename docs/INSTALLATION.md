@@ -6,6 +6,12 @@
 
 For the [human walkthrough](OPERATOR-CHECKLIST.md) before user invitations, build the intended commit from a clean checkout. A local Ubuntu VM with its own disk and systemd is suitable. The [accepted AI run](milestones/v0.1.6.md#independent-ai-walkthrough) used `d8fe9d4`. The current development CLI reports `v0.2.0-dev`.
 
+## Updating existing v0.2 previews
+
+Save a compatible backup. After installing this CLI on an earlier development host, inspect [managed integration controls](CLI.md#staging-integration-controls). Remove conflicting keys and rebuild images that contain live service settings. Replace existing staging containers with a fresh deployment. An existing process keeps its original environment. Discard old private candidates. If a stopped preview predates these controls, preserve any test data you need and [recreate the preview](CLI.md#refresh-a-preview).
+
+The next successful route change adds browser restrictions to existing previews. On a host with only static previews, deploy and activate the approved snapshot again. Verify the preview headers before admitting testers.
+
 ## Upgrading a v0.1.6 test host
 
 Save a [compatible backup and binary](BACKUP-RECOVERY.md#choose-the-operation) first. The development CLI requires a new staging rule even if you only deploy production containers. Install the new binary, review the proposed policy, then apply and check it.

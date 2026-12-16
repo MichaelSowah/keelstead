@@ -95,8 +95,11 @@ func TestDockerStage(t *testing.T) {
 	m.services = original
 	c, err := launch()
 	must(t, err)
-	if c.Image != sourceImage || c.ReleaseID != b.ReleaseID || c.ID == b.DeploymentID || d.last.EnvironmentName != "staging" || !slices.Equal(d.env.Values, []string{"FIXTURE=private"}) || !slices.Equal(d.env.Mask, []string{"private"}) {
-		t.Fatal("wrong stage release or settings")
+	if c.Image != sourceImage || c.ReleaseID != b.ReleaseID || c.ID == b.DeploymentID || d.last.EnvironmentName != "staging" {
+		t.Fatal("wrong staging identity or release")
+	}
+	if !slices.Contains(d.env.Values, "FIXTURE=private") || len(d.env.Values) != len(d.last.StagingControls())+1 || d.last.VerifyIntegrations(d.env.Values) != nil || !slices.Equal(d.env.Mask, []string{"private"}) {
+		t.Fatal("wrong staging settings")
 	}
 	retry, err := launch()
 	must(t, err)
@@ -142,7 +145,7 @@ func TestPHPStageUpgrade(t *testing.T) {
 	d.runtimeErr = nil
 	first, err := m.LaunchStaging(ctx, stageSource, stageTarget, b.ID)
 	must(t, err)
-	if first.Runtime != php84 || !slices.Equal(d.env.Values, []string{"APP_ENV=staging"}) {
+	if first.Runtime != php84 || d.last.VerifyIntegrations(d.env.Values) != nil || len(d.env.Values) != len(d.last.StagingControls()) {
 		t.Fatal("wrong PHP environment")
 	}
 	must(t, m.Activate(ctx, stageTarget, first.ID, "local", 0))

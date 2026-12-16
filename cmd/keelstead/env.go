@@ -64,6 +64,15 @@ func envCommand(args []string, in io.Reader, out, errs io.Writer, m host.SiteMan
 			return operationError(errs, e)
 		}
 		fmt.Fprintf(out, "Active: %d  Latest: %d  Pending: %t\n", s.Active.Config, s.Config, s.Config != s.Active.Config)
+		controls := s.StagingControls()
+		for _, k := range slices.Sorted(maps.Keys(controls)) {
+			if _, stored := values[k]; stored {
+				fmt.Fprintf(out, "%s=%s (managed, stored value masked)\n", k, controls[k])
+				delete(values, k)
+				continue
+			}
+			fmt.Fprintf(out, "%s=%s (managed)\n", k, controls[k])
+		}
 		for _, k := range slices.Sorted(maps.Keys(values)) {
 			fmt.Fprintf(out, "%s=********\n", k)
 		}

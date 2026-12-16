@@ -32,6 +32,22 @@ Staging bridges use `ks-app-s*`. The host policy drops forwarded IPv4 and IPv6 t
 
 Keep the managed service enabled and the rules loaded throughout the lifetime of the previews. A privileged operator can change live firewall rules outside Keelstead. Checks at deployment and in `doctor` cannot enforce continuous protection against host changes. The outbound policy does not govern code running in a visitor’s browser, secrets baked into images or application jobs writing to local storage. Use synthetic fixtures, test keys and disabled delivery and scheduling settings.
 
+### Application integration isolation
+
+[Staging controls](CLI.md#staging-integration-controls) select disabled adapters for mail, payments, webhooks, queues and scheduling. Keelstead checks new settings before writing a revision, checks stored settings when assembling the process environment, then verifies Docker’s effective settings before startup. Missing or duplicate managed controls fail the launch. This also covers one-offs and commands using migration credentials.
+
+The following keys must be absent or empty in staging. Matching is case insensitive.
+
+- Mail settings include `MAIL_URL`, `MAIL_HOST`, `SMTP_URL` and `SMTP_HOST`.
+- Payment settings include `STRIPE_SECRET`, `STRIPE_SECRET_KEY` and `PAYPAL_CLIENT_SECRET`.
+- Callback and queue settings include `WEBHOOK_URL`, `WEBHOOK_SECRET`, `QUEUE_URL`, `REDIS_URL` and `SQS_QUEUE`.
+
+These checks cover known settings. They cannot identify arbitrary credentials or suppress arbitrary code inside an image. Keep the outbound block enabled and use test-only data and credentials. Wire custom schedulers and workers to the managed controls and verify that they skip execution. Build applications without precompiled live configuration.
+
+For all five preview types Caddy appends a Content Security Policy to existing policies. Browser connections, scripts, frames and form submissions are restricted to the preview origin. The policy permits inline scripts and styles, plus data and blob images. External assets may need local substitutes. Caddy sets `Cache-Control: no-store` and `Referrer-Policy: no-referrer`. Top-level navigation and clients that ignore browser policies remain outside these restrictions.
+
+Staging probes and proxied requests include `X-Keelstead-Environment: staging` and `X-Keelstead-Integrations: disabled`. These are advisory hints. Never authorize access based on them. Configure a separate test service for proxies. Keelstead cannot change another server’s credentials, network or scheduler.
+
 ### Calls to sites on the same server
 
 When a hostname resolves directly to this host, a managed application container cannot open an HTTPS connection to it. This includes callbacks to its own public URL and requests to a neighboring API on the same VPS. A browser reaching the site successfully does not prove the application can make the same request. One-off commands also lack network access.

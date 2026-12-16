@@ -36,6 +36,9 @@ func verifyCommand(s site.Site, c container.InspectResponse) error {
 		c.HostConfig == nil || c.HostConfig.NetworkMode != "none" || c.HostConfig.PublishAllPorts || len(c.HostConfig.PortBindings) != 0 || len(c.HostConfig.DNS) != 0 {
 		return errors.New("unexpected one-off identity or network")
 	}
+	if err := s.VerifyIntegrations(c.Config.Env); err != nil {
+		return err
+	}
 	if c.NetworkSettings != nil {
 		for name := range c.NetworkSettings.Networks {
 			if name != "none" {

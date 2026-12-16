@@ -15,7 +15,7 @@ import (
 )
 
 func TestWaitReady(t *testing.T) {
-	spec := Spec{"app.example", "docker", 8080, "/health", false}
+	spec := Site{Spec: Spec{"app.example", "docker", 8080, "/health", false}}
 	var calls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Host != spec.Domain || r.URL.Path != spec.Health || r.Method != http.MethodGet {
@@ -36,7 +36,7 @@ func TestWaitReady(t *testing.T) {
 }
 
 func TestWaitReadyDoesNotFollowRedirects(t *testing.T) {
-	spec := Spec{"app.example", "docker", 8080, "/ready", false}
+	spec := Site{Spec: Spec{"app.example", "docker", 8080, "/ready", false}}
 	var redirected atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/other" {

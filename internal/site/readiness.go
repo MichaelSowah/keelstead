@@ -15,15 +15,15 @@ import (
 
 // WaitReady probes the candidate's allocated loopback port before a route
 // switch. The public Host header supports applications that check their domain.
-func (s Spec) WaitReady(ctx context.Context, backendPort uint16) error {
+func (s Site) WaitReady(ctx context.Context, backendPort uint16) error {
 	return s.probe(ctx, backendPort, true)
 }
 
-func (s Spec) CheckHTTP(ctx context.Context, port uint16) error {
+func (s Site) CheckHTTP(ctx context.Context, port uint16) error {
 	return s.probe(ctx, port, false)
 }
 
-func (s Spec) probe(ctx context.Context, backendPort uint16, retry bool) error {
+func (s Site) probe(ctx context.Context, backendPort uint16, retry bool) error {
 	if err := s.Validate(); err != nil {
 		return err
 	}
@@ -49,6 +49,7 @@ func (s Spec) probe(ctx context.Context, backendPort uint16, retry bool) error {
 			return err
 		}
 		req.Host = s.Domain
+		s.markPreview(req)
 		resp, err := client.Do(req)
 		if err == nil {
 			resp.Body.Close()
@@ -67,5 +68,12 @@ func (s Spec) probe(ctx context.Context, backendPort uint16, retry bool) error {
 			return fmt.Errorf("candidate readiness (%s): %w", last, ctx.Err())
 		case <-time.After(250 * time.Millisecond):
 		}
+	}
+}
+
+func (s Site) markPreview(req *http.Request) {
+	if s.EnvironmentName == "staging" {
+		req.Header.Set("X-Keelstead-Environment", "staging")
+		req.Header.Set("X-Keelstead-Integrations", "disabled")
 	}
 }

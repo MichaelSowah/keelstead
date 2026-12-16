@@ -257,6 +257,9 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 			fmt.Fprintln(out, "Baseline:", item.BaselineID)
 			if !item.Direct() {
 				fmt.Fprintln(out, "Outbound policy: blocked")
+				fmt.Fprintln(out, "Staging policy: email, payments, webhooks, queues and scheduler disabled")
+			} else if item.Type == "proxy" {
+				fmt.Fprintln(out, "External test upstream: verify application isolation separately")
 			}
 		}
 		if item.Direct() {

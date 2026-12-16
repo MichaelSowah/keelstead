@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -28,6 +29,19 @@ import (
 )
 
 const Bootstrap = "http://127.0.0.1:8080 {\n    bind 127.0.0.1\n    respond \"Keelstead\" 200\n}\n"
+
+// Append a second policy so a preview can never relax the app's own CSP.
+// Request hints are for integration adapters, never for authentication.
+const stageCSP = "default-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'self'; object-src 'none'; img-src 'self' data: blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'"
+const previewOptions = `    request_header X-Keelstead-Environment staging
+    request_header X-Keelstead-Integrations disabled
+    header {
+        +Content-Security-Policy "` + stageCSP + `"
+        Cache-Control "no-store"
+        Referrer-Policy "no-referrer"
+        defer
+    }
+`
 const localCA = "/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt"
 
 var ErrUntouched = errors.New("Caddy startup file unchanged")
@@ -57,7 +71,7 @@ func CheckMode(domain, mode string) error {
 // Config separates the listener configuration from per-site targets.
 // A release change can then leave unrelated TLS handshakes undisturbed.
 type Config struct {
-	legacy  []byte // exact pre-redirect render, for the first v0.1.6 switch
+	legacy  []byte // exact previous render for the first switch after an upgrade
 	File    []byte
 	Targets map[string]string
 }
@@ -87,6 +101,12 @@ func render(sites []site.Site, root string) (Config, error) {
 		if s.Mode == "local" {
 			address += ":8443"
 			options = "    bind 127.0.0.1\n    tls internal\n"
+		}
+		if s.EnvironmentName == "staging" {
+			if s.Mode != "local" {
+				return Config{}, errors.New("staging requires local HTTPS")
+			}
+			options += previewOptions
 		}
 		if s.Direct() {
 			block, err := directBlock(s, address, options)
@@ -127,6 +147,11 @@ https://%s {
 		sort.Strings(redirects)
 		cfg.legacy = cfg.File
 		cfg.File = append(bytes.Clone(cfg.File), strings.Join(redirects, "")...)
+	}
+	// Staging postdates redirects. Recognize exactly the old managed
+	// configuration without preview headers on the next route change.
+	if bytes.Contains(cfg.File, []byte(previewOptions)) {
+		cfg.legacy = bytes.ReplaceAll(cfg.File, []byte(previewOptions), nil)
 	}
 	return cfg, nil
 }
@@ -296,6 +321,9 @@ func (c Caddy) Verify(ctx context.Context, s site.Site) error {
 	}
 	if resp.StatusCode != 200 || resp.Header.Get("X-Keelstead-Revision") != strconv.FormatInt(s.Revision, 10) {
 		return errors.New("unexpected HTTPS response or deployment revision")
+	}
+	if s.EnvironmentName == "staging" && !slices.Contains(resp.Header.Values("Content-Security-Policy"), stageCSP) {
+		return errors.New("missing staging browser policy")
 	}
 	if s.Type == "static" {
 		hash := sha256.New()

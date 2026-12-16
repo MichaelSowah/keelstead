@@ -71,7 +71,11 @@ func TestUploadsWithDatabase(t *testing.T) {
 
 func TestVerifyStageCommand(t *testing.T) {
 	s := site.Site{EnvironmentName: "staging", ID: "environment", ServerID: "host", Spec: site.Spec{Port: 8080}, Candidate: site.Candidate{ID: "job", ContainerID: "container", ImageID: "image"}}
-	opts := commandOptions(s, site.Environment{Postgres: true}, []string{"migrate"})
+	env := site.Environment{Postgres: true}
+	for k, v := range s.StagingControls() {
+		env.Values = append(env.Values, k+"="+v)
+	}
+	opts := commandOptions(s, env, []string{"migrate"})
 	c := container.InspectResponse{ID: "container", Image: "image", Config: opts.Config, HostConfig: opts.HostConfig, NetworkSettings: &container.NetworkSettings{Networks: map[string]*network.EndpointSettings{"none": {}}}}
 	if err := verifyCommand(s, c); err != nil {
 		t.Fatal(err)
