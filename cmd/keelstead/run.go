@@ -31,7 +31,7 @@ func runCommand(args []string, out, errs io.Writer, m host.SiteManager) int {
 	flags.BoolVar(&o.HistoryReviewed, "history-reviewed", false, "operator checked prior migration outcomes")
 	flags.BoolVar(&o.Migration, "migration", false, "migration role")
 	flags.BoolVar(&o.BackupConfirmed, "backup-confirmed", false, "operator verified a recoverable backup")
-	if err := flags.Parse(args[1:sep]); err != nil || flags.NArg() != 0 || (o.Image != "" && site.Image(o.Image) != nil) || o.Migration != o.BackupConfirmed {
+	if err := flags.Parse(args[1:sep]); err != nil || flags.NArg() != 0 || (o.Image != "" && site.Image(o.Image) != nil) || o.Migration != o.BackupConfirmed || o.Migration != (o.MigrationID != "") || o.HistoryReviewed && !o.Migration {
 		fmt.Fprintln(errs, usage)
 		return 2
 	}

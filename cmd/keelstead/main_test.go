@@ -20,6 +20,12 @@ func TestCLI(t *testing.T) {
 	}{
 		{nil, 0, "keelstead init"},
 		{[]string{"version"}, 0, version},
+		{[]string{"network", "protect"}, 0, "keelstead_apps"},
+		{[]string{"network", "protect", "--private-input"}, 2, "keelstead network protect"},
+		{[]string{"site", "memory", "example.test", "private-input"}, 2, "keelstead site memory"},
+		{[]string{"site", "uploads", "example.test", "private-input"}, 2, "keelstead site uploads"},
+		{[]string{"site", "run", "example.test", "--migration", "--backup-confirmed", "--", "private-input"}, 2, "--migration-id"},
+		{[]string{"site", "run", "example.test", "--history-reviewed", "--", "private-input"}, 2, "--migration-id"},
 		{[]string{"init", "--help"}, 0, "--recipient"},
 		{[]string{"init", "--unknown=private-input"}, 2, "keelstead init"},
 		{[]string{"private-input"}, 2, "keelstead doctor"},

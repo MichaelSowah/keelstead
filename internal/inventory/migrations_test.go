@@ -56,6 +56,9 @@ func TestMigrationIdentity(t *testing.T) {
 		if _, err = begin("first", []string{"changed"}); err == nil || errors.Is(err, ErrApplied) {
 			t.Fatal("missed conflict")
 		}
+		if _, err = db.BeginMigration(s, "first", repo+"@sha256:"+strings.Repeat("b", 64), s.Config, key, args, false); err == nil || errors.Is(err, ErrApplied) {
+			t.Fatal("changed digest accepted")
+		}
 		id, err = begin("second", args)
 		must(err)
 		must(db.FinishCommand(id, -1))
@@ -66,6 +69,18 @@ func TestMigrationIdentity(t *testing.T) {
 		must(err)
 		if len(history) != 2 || history[1].Step != "exit-0" || history[1].Image != image || history[0].Database != s.Database.ID {
 			t.Fatal(history)
+		}
+		legacy, e := db.BeginCommand(s, true)
+		must(e)
+		must(db.FinishCommand(legacy, 0))
+		if _, err = begin("legacy-review", args); err == nil {
+			t.Fatal("legacy state treated as verified")
+		}
+		reviewed, e := db.BeginMigration(s, "new-reviewed", image, s.Config, key, args, true)
+		must(e)
+		must(db.FinishCommand(reviewed, 23))
+		if _, e = db.BeginMigration(s, "new-reviewed", image, s.Config, key, args, true); e == nil {
+			t.Fatal("replayed previous failure")
 		}
 	}
 	data, err := os.ReadFile(path)
