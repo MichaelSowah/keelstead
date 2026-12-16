@@ -19,6 +19,14 @@ import (
 // directories can enter the new scratch directory. Apply no archive modes,
 // ownership, links or saved host configuration to the running installation.
 func Unpack(ctx context.Context, src io.Reader, id, dir string) (Manifest, string, error) {
+	return unpack(ctx, src, id, dir, false)
+}
+
+func UnpackSite(ctx context.Context, src io.Reader, id, dir string) (Manifest, string, error) {
+	return unpack(ctx, src, id, dir, true)
+}
+
+func unpack(ctx context.Context, src io.Reader, id, dir string, one bool) (Manifest, string, error) {
 	var empty Manifest
 	f, err := os.CreateTemp(dir, ".verified-*")
 	if err != nil {
@@ -33,7 +41,16 @@ func Unpack(ctx context.Context, src io.Reader, id, dir string) (Manifest, strin
 	if err != nil {
 		return empty, "", err
 	}
-	if m.Scope != "host" {
+	if one {
+		if !ValidID(m.Scope) || len(m.Environments) != 1 {
+			return empty, "", errors.New("expected one site backup")
+		}
+		for _, e := range m.Entries {
+			if !strings.HasPrefix(e.Name, "sites/"+m.Scope+"/") {
+				return empty, "", errors.New("unexpected sibling or host payload")
+			}
+		}
+	} else if m.Scope != "host" {
 		return empty, "", errors.New("fresh-server restore requires a whole-host backup")
 	}
 	if _, err = f.Seek(0, 0); err != nil {

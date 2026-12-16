@@ -168,3 +168,22 @@ keelstead backup cutover "$PRIVATE_DOMAIN" --confirm="$TOKEN"
 ```
 
 Only a recovered production site with its original public name available is eligible. Confirmation starts a fresh container with production settings and network access. Integrations may run during startup, before HTTPS verification. Caddy must verify the public route before the hostname and recovery flag commit together. A failed switch restores the private route. After interruption inspect both names and use `site reconcile` until the route and candidate are settled. Re-enable workers and schedules separately after verifying writes. Staging remains private.
+
+## Restore a site without overwriting production
+
+Use a trusted site archive, including a pre-migration backup or a fallback capture, and a new `.test` name. Verify the ciphertext against the independently held receipt and decrypt to a private 0600 file on the destination as in the [fresh-server drill](#fresh-server-drill). The destination may already host other sites. Keep the source key on the operator computer.
+
+```bash
+set -euo pipefail
+age -d -i recovery.identity export.age |
+    ssh "$TARGET" "keelstead backup restore '$ID' --archive=/root/site.tar --to=recovered.test --check"
+# Inspect the source, private destination and release before setting TOKEN.
+age -d -i recovery.identity export.age |
+    ssh "$TARGET" "keelstead backup restore '$ID' --archive=/root/site.tar --to=recovered.test --confirm='$TOKEN'"
+```
+
+The importer creates a new site ID, new PostgreSQL identities, independent uploads and a new private route. It imports the backed-up active release and settings, re-encrypts settings locally and preserves migration name reservations. Deployment history, pending settings, prior worker commands, timers and CI grants do not transfer. A stopped or undeployed source stays unstarted. Deploy the reviewed image explicitly when ready. Private proxies require an available loopback origin. Already recovered sites require whole-host recovery.
+
+Check HTTPS, application records, upload contents and the migration list. A deployment failure after the data import leaves the new private site registered. Inspect its status before retrying. A failure before registration may leave unreferenced storage or a database. Keep the source and a current backup until verification is complete. Remove the plaintext tar after verification.
+
+This is a point-in-time copy. Reconcile subsequent writes before retiring a production hostname. [Cutover](#public-cutover) refuses a hostname still owned by another site. An import never retires the current site automatically.

@@ -36,6 +36,7 @@ const usage = `Keelstead — single-server host management
   keelstead backup history
   keelstead backup prune --keep=N (--check | --confirm=TOKEN)
   keelstead backup create [--offsite]
+  keelstead backup restore ID --to=NEW.test --archive=/absolute/site.tar (--check | --confirm=TOKEN) < SOURCE_KEY
   keelstead backup restore ID --archive=/absolute/host.tar (--check | --confirm=TOKEN) < SOURCE_KEY
   keelstead backup push ID
   keelstead backup schedule [DOMAIN] --daily=HH:MM [--offsite]

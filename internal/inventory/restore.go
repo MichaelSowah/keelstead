@@ -58,18 +58,8 @@ func (s *Store) Rebind(target Server, version int, oldKey, newKey []byte, backup
 		return err
 	}
 	defer tx.Rollback()
-	if err = upgrade(tx, v); err != nil {
+	if err = upgradeRecovery(tx, v); err != nil {
 		return err
-	}
-	for _, step := range []struct {
-		version int
-		schema  string
-	}{{cloneVersion, cloneSchema}, {stagingVersion, stagingSchema}, {promotionVersion, promotionSchema}, {processVersion, processSchema}, {schedulerVersion, schedulerSchema}, {restoreVersion, restoreSchema}} {
-		if v < step.version {
-			if _, err = tx.Exec(step.schema); err != nil {
-				return err
-			}
-		}
 	}
 	if err = rekey(tx, src.ID, target.ID, version, oldKey, newKey); err != nil {
 		return err
@@ -195,4 +185,45 @@ func (s *Store) IsCutover(id string) (bool, error) {
 	var found bool
 	err := s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM jobs WHERE id=? AND operation='site.cutover.prepare')", id).Scan(&found)
 	return found, err
+}
+
+func upgradeRecovery(tx *sql.Tx, v int) error {
+	var err error
+	if err = upgrade(tx, v); err != nil {
+		return err
+	}
+	for _, step := range []struct {
+		version int
+		schema  string
+	}{{cloneVersion, cloneSchema}, {stagingVersion, stagingSchema}, {promotionVersion, promotionSchema}, {processVersion, processSchema}, {schedulerVersion, schedulerSchema}, {restoreVersion, restoreSchema}} {
+		if v < step.version {
+			if _, err = tx.Exec(step.schema); err != nil {
+				return err
+			}
+		}
+	}
+
+	return nil
+}
+
+func (s *Store) MarkRecovered(item site.Site, source site.Site, backupID string) error {
+	v, err := s.schemaVersion()
+	if err != nil {
+		return err
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err = upgradeRecovery(tx, v); err != nil {
+		return err
+	}
+	if err = change(tx, "INSERT INTO restored_sites(site_id,original_domain,source_server,backup_id) VALUES(?,?,?,?)", item.ID, source.Domain, source.ServerID, backupID); err != nil {
+		return err
+	}
+	if err = change(tx, "INSERT INTO jobs(id,operation,target,step,finished_at) VALUES(?,'site.restore',?,'complete',CURRENT_TIMESTAMP)", uuid.NewString(), item.ID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }

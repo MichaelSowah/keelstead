@@ -26,6 +26,7 @@ func restoreCommand(args []string, in io.Reader, out, errs io.Writer, m host.Sit
 	flags := flag.NewFlagSet("restore", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	path := flags.String("archive", "", "private decrypted host tar")
+	target := flags.String("to", "", "new private .test site for a scoped archive")
 	check := flags.Bool("check", false, "check source and target")
 	token := flags.String("confirm", "", "reviewed confirmation")
 	if flags.Parse(args[1:]) != nil || flags.NArg() != 0 || *path == "" || *check == (*token != "") {
@@ -39,6 +40,24 @@ func restoreCommand(args []string, in io.Reader, out, errs io.Writer, m host.Sit
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	start := time.Now()
+	if *target != "" {
+		p, e := m.RestoreSite(ctx, args[0], *path, *target, *token, in)
+		if e != nil {
+			return operationError(errs, e)
+		}
+		fmt.Fprintf(out, "Source: %s revision %d\nPrivate target: %s\n", p.Source, p.Revision, p.Target)
+		if p.Image != "" {
+			fmt.Fprintln(out, "Image:", p.Image)
+		}
+		if *check {
+			fmt.Fprintln(out, "Confirmation:", p.Confirmation)
+		} else if p.Stopped || p.Revision == 0 {
+			fmt.Fprintln(out, "Data imported without starting the application. Deploy explicitly to start it.")
+		} else {
+			fmt.Fprintln(out, "Verified private recovery over HTTPS. Processes remain suspended.")
+		}
+		return 0
+	}
 	plan, err := m.Restore(ctx, args[0], *path, *token, in)
 	if err != nil {
 		return operationError(errs, err)

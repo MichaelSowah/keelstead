@@ -433,3 +433,79 @@ func TestContainerCutover(t *testing.T) {
 		t.Fatal("staging cutover")
 	}
 }
+
+func TestSingleSiteRecovery(t *testing.T) {
+	ctx := t.Context()
+	for _, kind := range []string{"static", "go"} {
+		t.Run(kind, func(t *testing.T) {
+			src, id := backupFixture(t)
+			name := "shop.example.com"
+			if kind == "go" {
+				m, _, _, identity := stagingWithIdentity(t, "go", "go1.26.0")
+				src, id, name = m, identity, stageSource
+			} else {
+				_, err := src.Create(site.Spec{Type: "static", Domain: name, Health: "/"})
+				must(t, err)
+				dir, err := filepath.EvalSymlinks(t.TempDir())
+				must(t, err)
+				must(t, os.WriteFile(filepath.Join(dir, "index.html"), []byte("hello"), 0600))
+				c, e := src.Prepare(ctx, name, "static", dir, 0, false)
+				must(t, e)
+				must(t, src.Activate(ctx, name, c.ID, "public", 0))
+			}
+			r, _, data := openBackup(t, src, id, name)
+			target, _ := backupFixture(t)
+			target.services = func() []Check { return nil }
+			target.connect = src.connect
+			_, err := target.Create(site.Spec{Type: "static", Domain: "keep.test", Health: "/"})
+			must(t, err)
+			path := filepath.Join(t.TempDir(), "site.tar")
+			must(t, os.WriteFile(path, data, 0600))
+			key := read(t, src.host.key())
+			run := func(name, confirm string, key []byte) (ImportPlan, error) {
+				return target.RestoreSite(ctx, r.ID, path, name, confirm, bytes.NewReader(key))
+			}
+			if _, e := run("keep.test", "", key); e == nil {
+				t.Fatal("existing site")
+			}
+			if _, e := run("live.example.org", "", key); e == nil {
+				t.Fatal("direct publication")
+			}
+			if kind == "go" {
+				if _, e := run("copy.test", "", make([]byte, 32)); e == nil {
+					t.Fatal("wrong key")
+				}
+			}
+			before := read(t, target.host.database())
+			plan, e := run("copy.test", "", key)
+			must(t, e)
+			if _, e = run("different.test", plan.Confirmation, key); e == nil {
+				t.Fatal("retargeted plan")
+			}
+			if !bytes.Equal(before, read(t, target.host.database())) {
+				t.Fatal("preview changed inventory")
+			}
+			_, e = run("copy.test", plan.Confirmation, key)
+			must(t, e)
+			live, e := target.recorded("copy.test")
+			must(t, e)
+			if live.ID == r.Scope || !live.Recovery || live.Mode != "local" || live.Revision != 1 {
+				t.Fatal(live)
+			}
+			if kind == "go" {
+				must(t, target.withInventory(false, func(db *inventory.Store, _ inventory.Server) error {
+					settings, e := db.Settings(live, live.Config, read(t, target.host.key()))
+					if settings["LIVE_ONLY"].Value != "production-test" {
+						t.Fatal("setting lost")
+					}
+					return e
+				}))
+			}
+			_, e = target.recorded("keep.test")
+			must(t, e)
+			if _, e = run("copy.test", plan.Confirmation, key); e == nil {
+				t.Fatal("replayed")
+			}
+		})
+	}
+}

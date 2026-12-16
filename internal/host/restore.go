@@ -264,17 +264,20 @@ func (m SiteManager) environmentForRestore(db *inventory.Store, s site.Site) (si
 }
 
 func (l layout) restoreUploads(tmp string, s site.Site, entries []backup.Entry) error {
+	return l.importUploads(tmp, s, s.ID, entries)
+}
+func (l layout) importUploads(tmp string, s site.Site, source string, entries []backup.Entry) error {
 	// The new leaf has no running writers yet. Never honor arbitrary archive
 	// owners or special permission bits. Apply directory modes last.
 	root, err := l.uploadDir(s, true, 65532)
 	if err != nil {
 		return err
 	}
-	src := filepath.Join(sitePayload(tmp, s), "uploads")
+	src := filepath.Join(tmp, "sites", source, "uploads")
 	if err = os.CopyFS(root, os.DirFS(src)); err != nil {
 		return err
 	}
-	prefix := "sites/" + s.ID + "/uploads/"
+	prefix := "sites/" + source + "/uploads/"
 	for _, e := range slices.Backward(entries) {
 		rel, ok := strings.CutPrefix(e.Name, prefix)
 		if !ok {
