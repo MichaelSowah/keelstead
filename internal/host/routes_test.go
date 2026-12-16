@@ -42,7 +42,7 @@ func (r *testRoutes) Verify(ctx context.Context, s site.Site) error {
 		r.reject = nil
 		return errors.New("wrong revision")
 	}
-	if r.down {
+	if r.down && s.Domain == "demo.test" {
 		return errors.New("backend unavailable")
 	}
 	return nil
@@ -178,10 +178,13 @@ func TestFailedRepairLeavesNeighborWritable(t *testing.T) {
 		t.Fatal("ignored target guard")
 	}
 	must(t, m.Activate(ctx, domain, c.ID, "local", 0))
-	first := routes.file
-
 	_, err = m.Create(site.Spec{Domain: "other.test", Type: "docker", Health: "/", Port: 8080})
 	must(t, err)
+	must(t, m.Authorize("other.test", repo))
+	neighbor, err := m.Launch(ctx, "other.test", a, 0)
+	must(t, err)
+	must(t, m.Activate(ctx, "other.test", neighbor.ID, "local", 0))
+	first := routes.file
 	routes.down = true
 	next, err := m.Launch(ctx, domain, b, 1)
 	must(t, err)
@@ -191,7 +194,9 @@ func TestFailedRepairLeavesNeighborWritable(t *testing.T) {
 	if m.Activate(attempt, domain, next.ID, "local", 1) == nil || !equal(first, routes.file) {
 		t.Fatal("unexpected activation or wrong target")
 	}
-	must(t, m.Authorize("other.test", repo))
+	replacement, err := m.Launch(ctx, "other.test", b, 1)
+	must(t, err)
+	must(t, m.Activate(ctx, "other.test", replacement.ID, "local", 1))
 	must(t, m.Reconcile(ctx))
 	must(t, m.Reconcile(ctx))
 	routes.down = false

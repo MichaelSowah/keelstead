@@ -10,6 +10,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/containerd/errdefs"
 	"github.com/keelstead/keelstead/internal/site"
 	"github.com/moby/moby/client"
 )
@@ -25,6 +26,11 @@ func (d *Docker) checkMemory(ctx context.Context, s site.Site) error {
 	var active int64
 	if s.Active.ContainerID != "" && !s.Stopped {
 		r, err := d.api.ContainerInspect(ctx, s.Active.ContainerID, client.ContainerInspectOptions{})
+		// A deleted active container consumes no RAM. It must not prevent
+		// a replacement that repairs the missing backend.
+		if errdefs.IsNotFound(err) {
+			return capacity(string(b), 0, s.MemoryLimit())
+		}
 		if err != nil || r.Container.HostConfig == nil {
 			return errors.New("cannot determine existing memory budget")
 		}

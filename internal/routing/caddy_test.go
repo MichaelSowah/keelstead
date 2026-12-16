@@ -241,6 +241,28 @@ func TestIsolatedCaddy(t *testing.T) {
 	}
 	a.Stopped = false
 	verify(a)
+	// Restore an offline target and prove that the neighbor still serves.
+	c.reload = reload
+	unavailable := a
+	unavailable.Active.Port = 1
+	offline, err := render([]site.Site{unavailable, b}, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = c.Install(ctx, active, offline, true); err != nil {
+		t.Fatal(err)
+	}
+	if c.Verify(ctx, unavailable) == nil {
+		t.Fatal("offline backend passed health check")
+	}
+	if err = c.Confirm(ctx, offline, unavailable); err != nil {
+		t.Fatal(err)
+	}
+	verify(b)
+	if err = c.Install(ctx, offline, active, true); err != nil {
+		t.Fatal(err)
+	}
+	verify(a)
 	// Exercise the adapted Caddyfile, since successful validation alone
 	// cannot detect a rewrite that sends HTML for missing assets.
 	c.reload = reload
