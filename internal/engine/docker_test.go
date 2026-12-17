@@ -99,7 +99,7 @@ func TestBridgePool(t *testing.T) {
 	used := []netip.Prefix{netip.MustParsePrefix("10.246.0.0/24"), netip.MustParsePrefix("10.246.1.2/32")}
 	for range 80 {
 		p, err := chooseSubnet(used)
-		if err != nil || p.Bits() != 29 {
+		if err != nil || p.Bits() != 26 {
 			t.Fatal(p, err)
 		}
 		for _, u := range used {
@@ -157,5 +157,21 @@ func TestCreatedRecoveryBinding(t *testing.T) {
 	c.HostConfig.PortBindings[backend(s)][0].HostIP = netip.MustParseAddr("0.0.0.0")
 	if _, err := createdBinding(s, c); err == nil {
 		t.Fatal("accepted public binding")
+	}
+}
+
+func TestReleaseBridgeLimits(t *testing.T) {
+	used := []netip.Prefix{netip.MustParsePrefix("10.246.0.24/29"), netip.MustParsePrefix("10.246.0.99/32")}
+	if got, err := chooseSubnet(used); err != nil || got.String() != "10.246.0.128/26" {
+		t.Fatal(got, err)
+	}
+	if got, err := findSubnets(nil, 1024); err != nil || got.String() != "10.246.255.192/26" {
+		t.Fatal(got, err)
+	}
+	if _, err := findSubnets(nil, 1025); err != ErrBridgePool {
+		t.Fatal(err)
+	}
+	if CheckReleaseSize(60) != nil || CheckReleaseSize(61) == nil {
+		t.Fatal("expected room for web plus 60 processes")
 	}
 }

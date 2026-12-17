@@ -363,7 +363,7 @@ func TestDockerBridgeCapacity(t *testing.T) {
 		must(t, e)
 		subnet, e := netip.ParsePrefix(strings.TrimSpace(string(data)))
 		must(t, e)
-		if subnet.Bits() != 29 {
+		if subnet.Bits() != 26 {
 			t.Fatal("unexpected prefix length", subnet)
 		}
 		for _, other := range prefixes {

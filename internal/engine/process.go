@@ -339,14 +339,13 @@ func (d *Docker) startProcess(ctx context.Context, s site.Site, p site.Process, 
 		return err
 	}
 	s.Candidate = s.Active
-	n, err := d.api.NetworkInspect(ctx, name(s), client.NetworkInspectOptions{})
-	bridge, e := bridgeName(s)
-	if e != nil || err != nil || n.Network.ID == "" || n.Network.Driver != "bridge" || !owned(s, n.Network.Labels) || n.Network.Options["com.docker.network.bridge.name"] != bridge {
-		return errors.New("cannot verify production bridge")
+	n, err := d.productionBridge(ctx, s)
+	if err != nil {
+		return err
 	}
-	r, err := d.api.ContainerCreate(ctx, processOptions(s, p, env, n.Network.ID))
+	r, err := d.api.ContainerCreate(ctx, processOptions(s, p, env, n.ID))
 	if err != nil || r.ID == "" || len(r.Warnings) != 0 {
-		return errors.New("cannot create production process")
+		return containerError(err, "cannot create production process")
 	}
 	id, state, err := d.process(ctx, s, p)
 	if err != nil || id != r.ID || state != "stopped" {
@@ -357,7 +356,7 @@ func (d *Docker) startProcess(ctx context.Context, s site.Site, p site.Process, 
 	}
 
 	if _, err = d.api.ContainerStart(ctx, id, client.ContainerStartOptions{}); err != nil {
-		return errors.New("cannot start production process")
+		return containerError(err, "cannot start production process")
 	}
 	if b != nil {
 		b.Record(s.MemoryLimit())

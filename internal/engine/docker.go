@@ -143,7 +143,7 @@ func (d *Docker) Create(ctx context.Context, s site.Site, env site.Environment) 
 	}
 	bridge, err := d.api.NetworkCreate(ctx, name(s), options)
 	if err != nil || bridge.ID == "" {
-		return "", errors.New("cannot create candidate bridge")
+		return "", containerError(err, "cannot create candidate bridge")
 	}
 	// Keep an explicit port in Docker's persistent HostConfig so a restart
 	// still agrees with Caddy. If another process claims it after Close,
@@ -160,7 +160,7 @@ func (d *Docker) Create(ctx context.Context, s site.Site, env site.Environment) 
 	applyEnvironment(&opts, env)
 	res, err := d.api.ContainerCreate(ctx, opts)
 	if err != nil || res.ID == "" {
-		return "", errors.New("cannot create candidate container")
+		return "", containerError(err, "cannot create candidate container")
 	}
 	if len(res.Warnings) != 0 {
 		return res.ID, errors.New("Docker reported warnings for candidate settings")
@@ -210,7 +210,7 @@ func (d *Docker) Start(ctx context.Context, s site.Site) error {
 
 	_, err := d.api.ContainerStart(ctx, s.Candidate.ContainerID, client.ContainerStartOptions{})
 	if err != nil {
-		return errors.New("cannot start candidate")
+		return containerError(err, "cannot start candidate")
 	}
 	return nil
 }
