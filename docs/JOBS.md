@@ -2,7 +2,7 @@
 
 [CLI](CLI.md) · [Installation](INSTALLATION.md) · [v0.3.1 acceptance](milestones/v0.3.md#v031-queue-and-local-agent)
 
-**Development build · v0.3.1-dev.3.** One local root operator can queue work on an initialized Ubuntu test host. The agent has no network listener. Sites keep serving when it stops. Direct CLI commands, timers and restricted SSH deployments retain their existing behavior and share the host writer lock.
+**Development build · v0.3.2-dev.1.** One local root operator can queue work on an initialized Ubuntu test host. The agent has no network listener. Sites keep serving when it stops. Direct CLI commands, timers and restricted SSH deployments retain their existing behavior and share the host writer lock.
 
 ## Enable the agent
 
@@ -85,6 +85,10 @@ An operator pause persists across restarts. It accepts ordinary submissions whil
 - `Holds` lists outstanding review and switched requests. A site hold covers its environment, any linked staging environment and overlapping full backups. Unrelated sites can proceed. A host-wide hold covers all ordinary jobs. Inspect and resolve the issue, then use `keelstead job ack ID` for that specific request. This releases waiting work immediately if other controls permit. Resume alone leaves holds intact. Acknowledgement neither reruns the request nor repairs the site.
 
 An eligible emergency rollback bypasses review holds and goes ahead of ordinary jobs. The agent checks the prior distinct release, configuration, site state and prerequisites before preempting a backup. Deployment can still fail later if conditions change. It can request cancellation of a running standalone queued backup. It waits for a safe stop or completion. It cannot interrupt a migration, promotion, traffic switch, restore or a direct CLI or timer operation. The [next checkpoint](milestones/v0.3.md#v032-backup-concurrency) addresses backup concurrency.
+
+**Recovery in `v0.3.2-dev.1`.** The agent records `switched` with the committed revision or `review` when the outcome is uncertain. These states describe the request. A related migration may still be running. Check the linked steps in `keelstead job journal ID`, available offline. If a busy writer prevented the agent from updating the journal on restart, `keelstead site reconcile` records the recovered outcome under the writer lock. Repeat reconciliation after a running command exits.
+
+`job ack` checks the inventory identity and refuses to release a hold with unfinished steps or an uncertain migration awaiting [review](CLI.md#reconcile-migration-history). Acknowledgement releases the queue hold and preserves the historical result. `doctor` now names the affected site and role when Docker reports an enabled worker or scheduler as restarting, missing or stopped. This is a point-in-time check. Intentionally stopped sites and draining processes are skipped.
 
 **Recovery caution for `v0.3.1-dev.3`.** The [live drill](milestones/v0.3.1-review.md#live-vps-drill) showed that `job ack` can release a hold while a migration is still running. Wait for every linked operation to finish and [reconcile the migration](CLI.md#reconcile-migration-history) before acknowledging. The request journal can still show `started` after recovery. Compare the queue result, site revision and database effects before acting. Check `keelstead site worker DOMAIN --status` after a switch because `doctor` can report OK while a worker repeatedly restarts.
 
