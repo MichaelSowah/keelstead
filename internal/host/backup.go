@@ -248,10 +248,20 @@ func (l layout) capture(ctx context.Context, m *backup.Manifest, fn func(string,
 	if err = private(root, true); err != nil {
 		return r, err
 	}
+	if err = l.cleanCaptures(); err != nil {
+		return r, err
+	}
+
 	tmp, err := os.MkdirTemp(root, ".capture-")
 	if err != nil {
 		return r, err
 	}
+	guard, err := lock(tmp)
+	if err != nil {
+		os.Remove(tmp)
+		return r, err
+	}
+	defer guard.Close()
 	defer os.RemoveAll(tmp)
 	path := filepath.Join(tmp, backup.Archive)
 	hash := sha256.New()

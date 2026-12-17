@@ -309,7 +309,7 @@ func (m SiteManager) Reconcile(ctx context.Context) error {
 			return err
 		}
 		if p.ID == "" {
-			return errors.Join(m.reconcileCandidates(db, h), m.reconcileProcesses(ctx, db, h))
+			return errors.Join(m.reconcileCandidates(db, h), m.reconcileProcesses(ctx, db, h), m.host.cleanCaptures())
 		}
 		s, err := db.Site(p.Domain)
 		if err != nil {

@@ -8,9 +8,11 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -304,5 +306,89 @@ func TestUnfinishedAttemptAndDamagedRetention(t *testing.T) {
 	must(t, err)
 	if history[0].State != "unfinished" {
 		t.Fatal("interruption invisible")
+	}
+}
+
+func TestCaptureKilledBeforePublication(t *testing.T) {
+	if dir := os.Getenv("KS_CAPTURE_TEST_DIR"); dir != "" {
+		id, err := age.GenerateX25519Identity()
+		must(t, err)
+		l := layout{data: dir}
+		guard, err := lock(dir)
+		must(t, err)
+		defer guard.Close()
+		_, err = l.capture(t.Context(), &backup.Manifest{Recipient: id.Recipient().String()}, func(tmp string, _ *backup.Writer) error {
+			return syscall.Kill(os.Getpid(), syscall.SIGKILL)
+		})
+		t.Fatal("missed capture kill", err)
+	}
+	m, _ := backupFixture(t)
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestCaptureKilledBeforePublication$")
+	cmd.Env = append(os.Environ(), "KS_CAPTURE_TEST_DIR="+m.host.data)
+	if out, err := cmd.CombinedOutput(); err == nil || cmd.ProcessState == nil || cmd.ProcessState.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
+		t.Fatalf("%v: %s", err, out)
+	}
+	entries, err := os.ReadDir(m.host.backups())
+	must(t, err)
+	if len(entries) != 1 || !captureName.MatchString(entries[0].Name()) {
+		t.Fatal(entries)
+	}
+	must(t, m.Reconcile(t.Context()))
+	entries, err = os.ReadDir(m.host.backups())
+	must(t, err)
+	if len(entries) != 0 {
+		t.Fatal(entries)
+	}
+}
+
+func TestCleanInterruptedCapture(t *testing.T) {
+	m, _ := backupFixture(t)
+	r, err := m.Backup(t.Context(), "", "test")
+	must(t, err)
+	root := m.host.backups()
+	makeDir := func() string {
+		dir, err := os.MkdirTemp(root, ".capture-")
+		must(t, err)
+		return dir
+	}
+	write := func(dir, name string) string {
+		p := filepath.Join(dir, name)
+		must(t, os.WriteFile(p, []byte("test"), 0600))
+		return p
+	}
+	abandoned := makeDir()
+	for _, name := range []string{".init-123", "inventory.db", "postgres-456", "upload-789"} {
+		write(abandoned, name)
+	}
+	active := makeDir()
+	archive := write(active, backup.Archive)
+	guard, err := lock(active)
+	must(t, err)
+	defer guard.Close()
+	unknown := makeDir()
+	keep := write(unknown, "notes")
+	partial := write(unknown, ".init-42")
+	outside := write(t.TempDir(), "keep")
+	link := filepath.Join(makeDir(), "postgres-123")
+	must(t, os.Symlink(outside, link))
+	alias := filepath.Join(root, ".capture-123")
+	must(t, os.Symlink(filepath.Dir(outside), alias))
+	for range 2 {
+		must(t, m.Reconcile(t.Context()))
+		if _, e := os.Stat(abandoned); !os.IsNotExist(e) {
+			t.Fatalf("capture retained: %v", e)
+		}
+		for _, p := range []string{archive, keep, partial, outside, link, alias} {
+			_, e := os.Lstat(p)
+			must(t, e)
+		}
+		_, err = m.VerifyBackup(r.ID)
+		must(t, err)
+	}
+	must(t, guard.Close())
+	_, err = m.Backup(t.Context(), "", "test")
+	must(t, err)
+	if _, e := os.Stat(active); !os.IsNotExist(e) {
+		t.Fatal("next backup did not reclaim abandoned capture", e)
 	}
 }
