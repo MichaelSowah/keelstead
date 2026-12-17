@@ -1,0 +1,48 @@
+{
+  "engine": "firefox",
+  "destinations": [
+    "https://127.0.0.1:9443/",
+    "https://127.0.0.1:9443/assets/index-BZA0OKpv.js",
+    "https://127.0.0.1:9443/assets/index-CilGWsAQ.css",
+    "https://127.0.0.1:9443/assets/Toast-nlV5kGBL.js"
+  ],
+  "console": [
+    "error [JavaScript Error: \"Content-Security-Policy: The page’s settings blocked an inline style (style-src-elem) from being applied because it violates the following directive: “style-src 'self'”. Consider using a hash ('sha256-47NzARAs29Exbqi4lRl4SkEOVTsvCj20QEkpp/8wlPw=', requires 'unsafe-hashes' for sty",
+    "error [JavaScript Error: \"Content-Security-Policy: The page’s settings blocked an inline style (style-src-elem) from being applied because it violates the following directive: “style-src 'self'”. Consider using a hash ('sha256-47NzARAs29Exbqi4lRl4SkEOVTsvCj20QEkpp/8wlPw=', requires 'unsafe-hashes' for sty"
+  ],
+  "violations": [
+    [
+      "style-src-elem",
+      "inline",
+      "https://127.0.0.1:9443/assets/index-BZA0OKpv.js",
+      15
+    ],
+    [
+      "style-src-elem",
+      "inline",
+      "https://127.0.0.1:9443/assets/index-BZA0OKpv.js",
+      1
+    ]
+  ],
+  "errors": [],
+  "version": "162.0",
+  "headers": {
+    "content-security-policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'none'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self'; worker-src 'none'",
+    "x-content-type-options": "nosniff",
+    "referrer-policy": "no-referrer",
+    "x-frame-options": "DENY",
+    "permissions-policy": "camera=(), microphone=(), geolocation=()",
+    "cache-control": "no-store",
+    "content-type": "text/html",
+    "date": "Thu, 17 Dec 2026 23:44:35 GMT",
+    "connection": "keep-alive",
+    "keep-alive": "timeout=5",
+    "transfer-encoding": "chunked"
+  },
+  "color": "rgba(0, 0, 0, 0)",
+  "styles": [
+    "nuxt-ui-colors"
+  ],
+  "focus": "modal",
+  "error": "AssertionError [ERR_ASSERTION]: The expression evaluated to a falsy value:\n\n  assert(!['rgba(0, 0, 0, 0)','transparent'].includes(report.color))\n"
+}
