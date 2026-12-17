@@ -19,3 +19,14 @@ func TestInvalidWorker(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkerListShowsPartialResults(t *testing.T) {
+	var out bytes.Buffer
+	printWorkerGroups(&out, []host.WorkerGroupStatus{{Name: "mail", Desired: 3, Running: 2, Slots: []host.WorkerSlotStatus{
+		{Number: 1, State: "running"}, {Number: 2, State: "unknown", InspectionError: "conflicting worker container abc"}, {Number: 3, State: "running"},
+	}}})
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 4 || !strings.Contains(lines[1], "slot=1 state=running") || !strings.Contains(lines[2], "slot=2 state=unknown") || !strings.Contains(lines[2], `error="conflicting worker container abc"`) || !strings.Contains(lines[3], "slot=3 state=running") {
+		t.Fatal(out.String())
+	}
+}

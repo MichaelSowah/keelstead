@@ -482,3 +482,28 @@ func TestGroupLowerTargetWithStuckSurplus(t *testing.T) {
 		t.Fatal(d.live)
 	}
 }
+
+type workerInspectionFailure struct{ *replicaDocker }
+
+func (d workerInspectionFailure) InspectProcessHealth(ctx context.Context, s site.Site, p site.Process) (string, error) {
+	if p.Group == "mail" && p.Slot == 2 {
+		return "", errors.New("conflicting worker container abc")
+	}
+	return d.replicaDocker.InspectProcessHealth(ctx, s, p)
+}
+func TestGroupListRetainsHealthySlots(t *testing.T) {
+	m, d := replicaFixture(t)
+	ctx := t.Context()
+	must(t, m.SetProcess(ctx, stageSource, groupRequest("mail", 3)))
+	must(t, m.SetProcess(ctx, stageSource, groupRequest("other", 1)))
+	m.connect = func() (candidateEngine, error) { return workerInspectionFailure{d}, nil }
+	groups, err := m.WorkerGroups(ctx, stageSource)
+	must(t, err)
+	if len(groups) != 2 || len(groups[0].Slots) != 3 || groups[0].Running != 2 || groups[0].Desired != 3 || groups[1].Running != 1 {
+		t.Fatal(groups)
+	}
+	slots := groups[0].Slots
+	if slots[0].State != "running" || slots[2].State != "running" || slots[1].State != "unknown" || !strings.Contains(slots[1].InspectionError, "container abc") || slots[1].Container != d.live["mail/2"] {
+		t.Fatal(slots)
+	}
+}

@@ -38,15 +38,7 @@ func processCommand(role string, args []string, out, errs io.Writer, m host.Site
 		if err != nil {
 			return operationError(errs, err)
 		}
-		if len(groups) == 0 {
-			fmt.Fprintln(out, "No worker groups.")
-		}
-		for _, g := range groups {
-			fmt.Fprintf(out, "%s desired=%d running=%d draining=%d\n", g.Name, g.Desired, g.Running, g.Draining)
-			for _, slot := range g.Slots {
-				fmt.Fprintf(out, "  slot=%d state=%s draining=%t deployment=%s container=%s\n", slot.Number, slot.State, slot.Draining, slot.Deployment, slot.Container)
-			}
-		}
+		printWorkerGroups(out, groups)
 		return 0
 	}
 
@@ -114,4 +106,20 @@ func processCommand(role string, args []string, out, errs io.Writer, m host.Site
 		fmt.Fprintln(out, "Scheduler owner:", owner)
 	}
 	return 0
+}
+
+func printWorkerGroups(out io.Writer, groups []host.WorkerGroupStatus) {
+	if len(groups) == 0 {
+		fmt.Fprintln(out, "No worker groups.")
+	}
+	for _, g := range groups {
+		fmt.Fprintf(out, "%s desired=%d running=%d draining=%d\n", g.Name, g.Desired, g.Running, g.Draining)
+		for _, slot := range g.Slots {
+			fmt.Fprintf(out, "  slot=%d state=%s draining=%t deployment=%s container=%s", slot.Number, slot.State, slot.Draining, slot.Deployment, slot.Container)
+			if slot.InspectionError != "" {
+				fmt.Fprintf(out, " error=%q", slot.InspectionError)
+			}
+			fmt.Fprintln(out)
+		}
+	}
 }

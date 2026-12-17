@@ -249,6 +249,7 @@ type WorkerGroupStatus struct {
 type WorkerSlotStatus struct {
 	Number                       int
 	State, Deployment, Container string
+	InspectionError              string
 	Draining                     bool
 }
 
@@ -288,8 +289,10 @@ func (m SiteManager) WorkerGroups(ctx context.Context, domain string) (groups []
 				continue
 			}
 			state, e := ops.InspectProcessHealth(probe, s, p)
+			var inspectionError string
 			if e != nil {
-				return e
+				state = "unknown"
+				inspectionError = e.Error()
 			}
 			if p.Group == "" {
 				p.Group, p.Replicas, p.Slot = "default", 1, 1
@@ -308,7 +311,7 @@ func (m SiteManager) WorkerGroups(ctx context.Context, domain string) (groups []
 				g.Running++
 				p.DeploymentID = s.Active.ID
 			}
-			g.Slots = append(g.Slots, WorkerSlotStatus{Number: p.Slot, State: state, Container: p.ContainerID, Deployment: p.DeploymentID, Draining: p.Draining})
+			g.Slots = append(g.Slots, WorkerSlotStatus{Number: p.Slot, State: state, Container: p.ContainerID, Deployment: p.DeploymentID, Draining: p.Draining, InspectionError: inspectionError})
 		}
 		return nil
 	})
