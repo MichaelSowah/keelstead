@@ -79,6 +79,7 @@ func (d *killDocker) Command(ctx context.Context, s site.Site, _ site.Environmen
 	if e != nil {
 		return 1, e
 	}
+	d.point("migration-running")
 	return 0, nil
 }
 
@@ -118,7 +119,7 @@ func TestQueuedMigrationCrash(t *testing.T) {
 		phase string
 		count int
 		steps int
-	}{{"backup", 0, 0}, {"migration1", 1, 1}, {"migration2", 2, 3}, {"candidate", 2, 3}, {"commit", 2, 4}} {
+	}{{"backup", 0, 0}, {"migration-running", 1, 1}, {"migration1", 1, 1}, {"migration2", 2, 3}, {"candidate", 2, 3}, {"commit", 2, 4}} {
 		t.Run(tc.phase, func(t *testing.T) {
 			m, r := queuedMigrationFixture(t)
 			live, e := m.recorded(stageSource)
@@ -158,6 +159,9 @@ func TestQueuedMigrationCrash(t *testing.T) {
 				t.Fatal(string(b))
 			}
 			for i := 0; i < tc.count; i++ {
+				if tc.phase == "migration-running" && ev.Jobs[i].Finished == "" && ev.Jobs[i].Step == "running" {
+					continue
+				}
 				if ev.Jobs[i].Step != "exit-0" {
 					t.Fatal(ev)
 				}
@@ -174,6 +178,21 @@ func TestQueuedMigrationCrash(t *testing.T) {
 			if len(a.call("status", "", nil).Status.Holds) != 1 {
 				t.Fatal("missing review hold")
 			}
+			if tc.phase == "migration-running" {
+				engine, err := m.connect()
+				must(t, err)
+				d := engine.(*stageDocker)
+				d.commandErr = fmt.Errorf("command still running")
+				if m.Reconcile(t.Context()) == nil {
+					t.Fatal("lost running command")
+				}
+				_, err = agent.Call(a.path, agent.Message{Version: agent.Version, Action: "ack", ID: r.ID})
+				if err == nil || !strings.Contains(err.Error(), "unsettled") || len(a.call("status", "", nil).Status.Holds) != 1 {
+					t.Fatal("released live migration", err)
+				}
+				d.commandErr = nil
+			}
+
 			must(t, m.Reconcile(t.Context()))
 			must(t, m.Reconcile(t.Context()))
 			a.call("ack", r.ID, nil)

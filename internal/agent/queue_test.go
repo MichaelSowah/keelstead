@@ -37,7 +37,8 @@ func (f *fake) Execute(c context.Context, j Job, r Request, begin func() bool) R
 	}
 	return Result{Success, "ok"}
 }
-func (f *fake) Recover(Job) Result { return f.recovered }
+func (f *fake) Recover(Job) Result       { return f.recovered }
+func (f *fake) CanAcknowledge(Job) error { return nil }
 func must(t *testing.T, err error) {
 	t.Helper()
 	if err != nil {

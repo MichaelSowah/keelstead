@@ -131,6 +131,25 @@ func (s *Store) RequestJobs(id string) ([]JournalEntry, error) {
 	return entries, rows.Err()
 }
 
+// A crash before BeginRequest has no linked steps, even on a pre-23 host.
+func (s *Store) CheckRequestSettled(id string) error {
+	v, err := s.schemaVersion()
+	if err != nil || v < 23 {
+		return err
+	}
+	var open bool
+	err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM jobs j WHERE j.request_id=? AND
+ (j.finished_at IS NULL OR (j.operation='site.migrate' AND j.step='uncertain'
+ AND NOT EXISTS (SELECT 1 FROM jobs r WHERE r.target=j.id AND r.operation='site.migration.review' AND r.finished_at IS NOT NULL))))`, id).Scan(&open)
+	if err != nil {
+		return err
+	}
+	if open {
+		return errors.New("request has unsettled steps, inspect job journal, reconcile the site and review any uncertain migration before acknowledgement")
+	}
+	return nil
+}
+
 func (s *Store) RequestRevision(id string) (int64, error) {
 	var rev int64
 	err := s.db.QueryRow(`SELECT COALESCE(MAX(r.revision),0) FROM route_changes r

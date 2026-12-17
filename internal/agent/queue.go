@@ -76,8 +76,6 @@ func (q *Queue) recover() error {
 
 // A terminal state creates its hold atomically through the review_holds view.
 func (q *Queue) acknowledge(id string) (Job, error) {
-	q.mu.Lock()
-	defer q.mu.Unlock()
 	j, err := q.lookup(id)
 	if err != nil {
 		return Job{}, err
@@ -85,6 +83,12 @@ func (q *Queue) acknowledge(id string) (Job, error) {
 	if j.State != Review && j.State != Switched {
 		return Job{}, errors.New("request has no review hold")
 	}
+	// Holds are terminal. No more operations can be appended to this request.
+	// Keep inventory I/O outside the dispatch mutex.
+	if err = q.host.CanAcknowledge(j); err != nil {
+		return Job{}, err
+	}
+
 	_, err = q.store.db.Exec("INSERT OR IGNORE INTO acknowledgements VALUES(?,?)", id, now())
 	if err == nil {
 		q.notify()

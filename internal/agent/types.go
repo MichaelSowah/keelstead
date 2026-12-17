@@ -142,4 +142,5 @@ type Backend interface {
 	// Call start under the host writer lock, before committing any intent.
 	Execute(context.Context, Job, Request, func() bool) Result
 	Recover(Job) Result
+	CanAcknowledge(Job) error
 }

@@ -278,6 +278,19 @@ func (m SiteManager) changeError(db *inventory.Store, r agent.Request) agent.Res
 	return agent.Result{State: agent.Failed, Info: "inspect site status and candidate"}
 }
 
+func (m SiteManager) CanAcknowledge(j agent.Job) error {
+	return m.withInventory(false, func(db *inventory.Store, h inventory.Server) error {
+		id, err := db.InventoryID()
+		if err != nil {
+			return err
+		}
+		if h.ID != j.Server || id != j.Inventory {
+			return errors.New("cannot verify request against a different inventory")
+		}
+		return db.CheckRequestSettled(j.ID)
+	})
+}
+
 func (m SiteManager) Recover(j agent.Job) agent.Result {
 	res := agent.Result{State: agent.Review, Info: "interrupted request: inspect journal and site state"}
 	_ = m.withInventory(false, func(db *inventory.Store, h inventory.Server) error {
