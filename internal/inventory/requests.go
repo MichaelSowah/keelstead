@@ -98,3 +98,30 @@ func (s *Store) RequestOutcome(id string) (state, result string, err error) {
 	}
 	return
 }
+
+// JournalEntry exposes only generated operation metadata, never arguments.
+type JournalEntry struct{ ID, Operation, Step, Started, Finished string }
+
+func (s *Store) RequestJobs(id string) ([]JournalEntry, error) {
+	state, _, err := s.RequestOutcome(id)
+	if err != nil {
+		return nil, err
+	}
+	if state == "" {
+		return nil, errors.New("no committed inventory request")
+	}
+	rows, err := s.db.Query("SELECT id,operation,step,started_at,COALESCE(finished_at,'') FROM jobs WHERE request_id=? ORDER BY rowid", id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var entries []JournalEntry
+	for rows.Next() {
+		var j JournalEntry
+		if err = rows.Scan(&j.ID, &j.Operation, &j.Step, &j.Started, &j.Finished); err != nil {
+			return nil, err
+		}
+		entries = append(entries, j)
+	}
+	return entries, rows.Err()
+}

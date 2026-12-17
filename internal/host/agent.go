@@ -1,0 +1,245 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package host
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"syscall"
+
+	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/inventory"
+	"github.com/keelstead/keelstead/internal/routing"
+	"github.com/keelstead/keelstead/internal/site"
+)
+
+// queuedWriter exists only for the duration of Execute's outer inventory
+// callback. Nested host operations share its lock and request-bound store.
+type queuedWriter struct {
+	db     *inventory.Store
+	server inventory.Server
+}
+type writerKey struct{}
+
+func (m SiteManager) inventoryIdentity() (string, error) {
+	// Import atomically replaces this file, even on the same server. Do not
+	// apply waiting work to a different inventory with matching revisions.
+	f, err := os.Stat(m.host.database())
+	if err != nil {
+		return "", err
+	}
+	st := f.Sys().(*syscall.Stat_t)
+	return fmt.Sprintf("%d/%d", st.Dev, st.Ino), nil
+}
+
+func (m SiteManager) binding(db *inventory.Store, h inventory.Server, r agent.Request) (agent.Binding, error) {
+	identity, err := m.inventoryIdentity()
+	if err != nil {
+		return agent.Binding{}, err
+	}
+	b := agent.Binding{Server: h.ID, Inventory: identity}
+	if r.Domain == "" {
+		return b, nil
+	}
+	s, err := db.Site(r.Domain)
+	if err != nil || s.ServerID != h.ID || s.Revision != r.ExpectedRevision {
+		return b, errors.New("site or revision changed")
+	}
+	b.Environment, b.Config = s.ID, s.Config
+	if r.Operation == "deploy" {
+		if s.Direct() || s.Stopped || s.Candidate.Open() || s.Allows(r.Image) != nil || routing.CheckMode(s.Domain, r.Mode) != nil || s.Mode != "" && s.Mode != r.Mode {
+			return b, errors.New("check site, repository, visibility and candidate")
+		}
+	}
+	if r.Operation == "rollback" && (s.Stopped || s.Candidate.Open()) {
+		return b, errors.New("site stopped or candidate pending")
+	}
+	if r.Stage != "" {
+		stage, e := db.Site(r.Stage)
+		if e != nil || stage.ServerID != h.ID || stage.ApplicationID != s.ID || stage.Revision != r.StageRevision || stage.BaselineID != r.Baseline {
+			return b, errors.New("staging binding changed")
+		}
+		b.StageID = stage.ID
+	}
+	return b, nil
+}
+
+func (m SiteManager) Bind(r agent.Request) (b agent.Binding, err error) {
+	err = m.withInventory(false, func(db *inventory.Store, h inventory.Server) error {
+		var e error
+		b, e = m.binding(db, h, r)
+		return e
+	})
+	return
+}
+
+func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, start func() bool) agent.Result {
+	result := agent.Result{State: agent.Failed, Info: "inventory unavailable"}
+	err := m.inventoryContext(ctx, true, func(db *inventory.Store, h inventory.Server) error {
+		b, err := m.binding(db, h, r)
+		if err != nil || b != j.Binding {
+			result.Info = "stale target or inventory"
+			return nil
+		}
+		if !start() {
+			return nil
+		}
+		result = agent.Result{State: agent.Review, Info: "check request journal before proceeding"}
+		target := b.Environment
+		if target == "" {
+			target = h.ID
+		}
+		if err = db.BeginRequest(r.ID, r.Operation, target); err != nil {
+			return err
+		}
+		ctx = context.WithValue(ctx, writerKey{}, queuedWriter{db, h})
+		outcome := m.dispatch(ctx, db, r)
+		if err = db.FinishRequest(outcome.State, outcome.Info); err != nil {
+			return err
+		}
+		result = outcome
+		return nil
+	})
+	if errors.Is(err, context.DeadlineExceeded) && result.State == agent.Failed {
+		return agent.Result{State: "waiting"}
+	}
+	return result
+}
+
+func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.Request) agent.Result {
+	var err error
+	info := "complete"
+	switch r.Operation {
+	case "backup":
+		scope := r.Domain
+		if scope == "" {
+			scope = "host"
+		}
+		var receipt Receipt
+		receipt, err = m.trackRequest(db.RequestID(), "manual", scope, func() (Receipt, error) {
+			return m.backup(ctx, r.Domain, agent.Version, "", "")
+		})
+		if err == nil {
+			info = receipt.ID
+		} else if receipt.ID != "" {
+			return agent.Result{State: agent.Review, Info: "verify archive and backup history"}
+		} else if errors.Is(err, context.Canceled) || ctx.Err() != nil {
+			return agent.Result{State: agent.Cancelled, Info: "backup stopped, check history for any fallback archives"}
+		}
+	case "deploy":
+		var c site.Candidate
+		c, err = m.Launch(ctx, r.Domain, r.Image, r.ExpectedRevision)
+		if err == nil {
+			err = m.Activate(ctx, r.Domain, c.ID, r.Mode, r.ExpectedRevision)
+		}
+	case "rollback":
+		err = m.Rollback(ctx, r.Domain, r.ExpectedRevision)
+	case "migrate":
+		var code int
+		code, err = m.Run(ctx, r.Domain, RunOptions{Image: r.Image, Migration: true, MigrationID: r.MigrationID, BackupConfirmed: r.BackupConfirmed, Args: r.Commands[0]}, io.Discard)
+		if err == nil && code != 0 {
+			err = errors.New("nonzero migration exit")
+		}
+	case "promote":
+		_, err = m.Promote(ctx, PromotionRequest{Stage: r.Stage, Production: r.Domain, Baseline: r.Baseline, Upstream: r.Upstream, StageRevision: r.StageRevision, Confirm: r.Confirm, Schema: r.Schema, Version: agent.Version, Commands: r.Commands}, io.Discard)
+	default:
+		return agent.Result{State: agent.Failed, Info: "unsupported operation"}
+	}
+	if err != nil {
+		// Never return application output, command lines or service errors.
+		if r.Operation == "promote" || r.Operation == "migrate" || requireSettled(db) != nil {
+			return agent.Result{State: agent.Review, Info: "inspect journal and application state"}
+		}
+		return agent.Result{State: agent.Failed, Info: "inspect site status and backup history"}
+	}
+	return agent.Result{State: agent.Success, Info: info}
+}
+
+func (m SiteManager) Recover(j agent.Job) agent.Result {
+	res := agent.Result{State: agent.Review, Info: "interrupted request: inspect journal and site state"}
+	_ = m.withInventory(false, func(db *inventory.Store, h inventory.Server) error {
+		identity, err := m.inventoryIdentity()
+		if err != nil || identity != j.Inventory || h.ID != j.Server {
+			return nil
+		}
+		state, info, e := db.RequestOutcome(j.ID)
+		if e == nil && (state == agent.Success || state == agent.Cancelled || state == agent.Failed || state == agent.Review) {
+			res = agent.Result{State: state, Info: info}
+		}
+		return e
+	})
+	return res
+}
+
+func (m SiteManager) ServeAgent(ctx context.Context) error {
+	if err := m.supported(); err != nil {
+		return err
+	}
+	l := m.host
+	if err := l.directories(false); err != nil {
+		return err
+	}
+	if err := os.Mkdir(l.run, 0700); err != nil && !os.IsExist(err) {
+		return err
+	}
+	if err := private(l.run, true); err != nil {
+		return err
+	}
+	guard, err := lock(l.run)
+	if err != nil {
+		return errors.New("agent already running")
+	}
+	defer guard.Close()
+	if err = m.withInventory(false, func(*inventory.Store, inventory.Server) error { return nil }); err != nil {
+		return err
+	}
+	if err = private(l.key(), false); err != nil {
+		return err
+	}
+	key, err := os.ReadFile(l.key())
+	if err != nil {
+		return err
+	}
+	defer clear(key)
+	q, err := agent.Open(filepath.Join(l.data, "queue.db"), key, m)
+	if err != nil {
+		return err
+	}
+	defer q.Close()
+	return q.Serve(ctx, filepath.Join(l.run, "agent.sock"))
+}
+
+// JobJournal works without the daemon, including during operator recovery.
+type JobJournal struct {
+	ID, State, Result string
+	Jobs              []inventory.JournalEntry
+	Backups           []Attempt
+}
+
+func (m SiteManager) JobJournal(id string) (j JobJournal, err error) {
+	j.ID = id
+	err = m.withInventory(false, func(db *inventory.Store, h inventory.Server) error {
+		var e error
+		j.State, j.Result, e = db.RequestOutcome(id)
+		if e != nil {
+			return e
+		}
+		j.Jobs, e = db.RequestJobs(id)
+		return e
+	})
+	if err != nil {
+		return
+	}
+	history, err := m.BackupHistory()
+	for _, a := range history {
+		if a.RequestID == id {
+			j.Backups = append(j.Backups, a)
+		}
+	}
+	return
+}

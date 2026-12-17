@@ -32,6 +32,9 @@ func (m SiteManager) withInventory(write bool, fn func(*inventory.Store, invento
 	return m.inventoryContext(context.Background(), write, fn)
 }
 func (m SiteManager) inventoryContext(ctx context.Context, write bool, fn func(*inventory.Store, inventory.Server) error) error {
+	if w, ok := ctx.Value(writerKey{}).(queuedWriter); ok && write {
+		return fn(w.db, w.server)
+	}
 	if err := m.supported(); err != nil {
 		return err
 	}

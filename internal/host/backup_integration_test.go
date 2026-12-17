@@ -9,6 +9,8 @@ import (
 	"bytes"
 	"fmt"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/site"
@@ -149,4 +152,72 @@ func TestBusyUploadPromotion(t *testing.T) {
 		t.Fatal("promotion test failed")
 	}
 	t.Log("verified promotion backup during", writes, "writes, no reload")
+}
+
+// Real PostgreSQL capture and socket dispatch, with Docker commands and
+// Caddy simulated by the same adapters as the host promotion tests.
+func TestQueuedMigrationPromotion(t *testing.T) {
+	requireBackupLab(t)
+	m, _ := backupFixture(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) }))
+	defer srv.Close()
+	d := &stageDocker{testDocker: &testDocker{port: uint16(srv.Listener.Addr().(*net.TCPAddr).Port)}}
+	m.services = func() []Check { return nil }
+	m.connect = func() (candidateEngine, error) { return d, nil }
+	_, err := m.Create(site.Spec{Domain: stageSource, Type: "docker", Port: 8080, Health: "/"})
+	must(t, err)
+	setup := func(domain, image string) {
+		must(t, m.writeSite(domain, func(db *inventory.Store, s site.Site) error {
+			return planImportDB(db, &s, "app", read(t, m.host.key()))
+		}))
+		must(t, m.Authorize(domain, stageRepo))
+		item, err := m.recorded(domain)
+		must(t, err)
+		pg := func(action string) {
+			b, e := exec.Command("/usr/sbin/runuser", "-u", "postgres", "--", action, item.Database.Physical()).CombinedOutput()
+			if e != nil {
+				t.Fatal(string(b), e)
+			}
+		}
+		pg("createdb")
+		t.Cleanup(func() { pg("dropdb") })
+		c, e := m.Launch(t.Context(), domain, image, 0)
+		must(t, e)
+		must(t, m.Activate(t.Context(), domain, c.ID, "local", 0))
+	}
+	setup(stageSource, sourceImage)
+	base, err := m.CloneBaseline(stageSource, stageTarget, 1, "")
+	must(t, err)
+	must(t, m.writeSite(stageSource, func(db *inventory.Store, s site.Site) error {
+		_, e := db.AllocateStaging(s, stageTarget, base.ID)
+		return e
+	}))
+	setup(stageTarget, stageRepo+"@sha256:"+strings.Repeat("b", 64))
+	a, _ := labAgent(t, m)
+	commands := [][]string{{"migrate", "first-private-command"}, {"migrate", "second-private-command"}}
+	for i, cmd := range commands {
+		j := a.success(agent.Request{Operation: "migrate", Domain: stageTarget, ExpectedRevision: 1, MigrationID: fmt.Sprintf("change%d", i), BackupConfirmed: true, Commands: [][]string{cmd}})
+		evidence, e := m.JobJournal(j.ID)
+		must(t, e)
+		if len(evidence.Jobs) != 1 || evidence.Jobs[0].Step != "exit-0" {
+			t.Fatal(evidence)
+		}
+	}
+	o := previewPromotion(t, m, PromotionRequest{Production: stageSource, Stage: stageTarget, Baseline: base.ID, StageRevision: 1})
+	j := a.success(agent.Request{Operation: "promote", Domain: stageSource, ExpectedRevision: 1, Stage: stageTarget, StageRevision: 1, Baseline: base.ID, Confirm: o.Confirm, Schema: "expand", Commands: commands})
+	evidence, e := m.JobJournal(j.ID)
+	must(t, e)
+	if len(evidence.Jobs) != 4 || len(evidence.Backups) != 1 || evidence.Backups[0].RequestID != j.ID {
+		t.Fatal(evidence)
+	}
+	for i, op := range []string{"site.migrate", "site.migrate", "site.private", "site.promote"} {
+		if evidence.Jobs[i].Operation != op || evidence.Jobs[i].Finished == "" {
+			t.Fatal(evidence)
+		}
+	}
+	for _, path := range []string{m.host.database(), filepath.Join(m.host.data, "queue.db")} {
+		if bytes.Contains(read(t, path), []byte("private-command")) {
+			t.Fatal("plaintext command persisted")
+		}
+	}
 }

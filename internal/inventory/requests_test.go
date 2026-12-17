@@ -5,11 +5,12 @@ package inventory
 
 import (
 	"errors"
-	"github.com/google/uuid"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
+
+	"github.com/google/uuid"
 )
 
 // A process exit bypasses deferred rollbacks. Both the job and binding must
