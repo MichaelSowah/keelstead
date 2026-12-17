@@ -250,8 +250,12 @@ func TestAgentRestoreExcludesQueue(t *testing.T) {
 	target, try := restoreFixture(t, src, r.ID, data)
 	p, e := try("")
 	must(t, e)
+	original := inventoryUUID(t, target)
 	_, e = try(p.Confirmation)
 	must(t, e)
+	if id := inventoryUUID(t, target); id == original || id == inventoryUUID(t, src) {
+		t.Fatal("restore did not rotate identity")
+	}
 	if _, e = os.Stat(filepath.Join(target.host.data, "queue.db")); !os.IsNotExist(e) {
 		t.Fatal("queue imported")
 	}

@@ -10,7 +10,7 @@ import (
 	"github.com/google/uuid"
 )
 
-const requestVersion = 23
+const requestVersion = 24
 
 // Only evidence belongs in the inventory. Restoring it never creates work.
 // Keep the request distinct from unfinished jobs (which block host backups).
@@ -25,7 +25,7 @@ PRAGMA user_version=23;`
 
 // BeginRequest binds this short-lived writer to exactly one queue dispatch.
 // A duplicate must fail even if the queue was rolled back independently.
-func (s *Store) BeginRequest(id, operation, target string) error {
+func (s *Store) BeginRequest(id, operation, target string, fingerprint [32]byte) error {
 	if s.request != "" || uuid.Validate(id) != nil || target == "" || operation == "" {
 		return errors.New("invalid request binding")
 	}
@@ -38,7 +38,7 @@ func (s *Store) BeginRequest(id, operation, target string) error {
 		return err
 	}
 	defer tx.Rollback()
-	if v < requestVersion {
+	if v < 23 {
 		if v == 1 {
 			if _, err = tx.Exec(siteSchema); err != nil {
 				return err
@@ -52,7 +52,12 @@ func (s *Store) BeginRequest(id, operation, target string) error {
 			return err
 		}
 	}
-	if err = change(tx, "INSERT INTO request_journal(id,operation,target) VALUES(?,?,?)", id, operation, target); err != nil {
+	if v < 24 {
+		if _, err = tx.Exec("ALTER TABLE request_journal ADD COLUMN fingerprint BLOB; PRAGMA user_version=24;"); err != nil {
+			return err
+		}
+	}
+	if err = change(tx, "INSERT INTO request_journal(id,operation,target,fingerprint) VALUES(?,?,?,?)", id, operation, target, fingerprint[:]); err != nil {
 		return err
 	}
 	if err = tx.Commit(); err != nil {
@@ -89,7 +94,7 @@ func (s *Store) FinishRequest(state, result string) error {
 
 func (s *Store) RequestOutcome(id string) (state, result string, err error) {
 	v, err := s.schemaVersion()
-	if err != nil || v < requestVersion {
+	if err != nil || v < 23 {
 		return
 	}
 	err = s.db.QueryRow("SELECT state,result FROM request_journal WHERE id=?", id).Scan(&state, &result)
@@ -131,4 +136,36 @@ func (s *Store) RequestRevision(id string) (int64, error) {
 	err := s.db.QueryRow(`SELECT COALESCE(MAX(r.revision),0) FROM route_changes r
  JOIN jobs j ON j.id=r.job_id WHERE j.request_id=? AND r.committed=1`, id).Scan(&rev)
 	return rev, err
+}
+
+// The init and replacement transactions already mint a new random UUID.
+// It survives a file move and changes atomically on import and host restore.
+func (s *Store) InventoryID() (string, error) {
+	var id string
+	err := s.db.QueryRow(`SELECT id FROM jobs WHERE operation IN ('init','host.restore','site.restore') ORDER BY rowid DESC LIMIT 1`).Scan(&id)
+	if err == nil {
+		err = uuid.Validate(id)
+	}
+	return id, err
+}
+
+type PriorRequest struct {
+	Target, State, Result, Started, Finished string
+	Fingerprint                              []byte
+}
+
+func (s *Store) PriorRequest(id string) (p PriorRequest, err error) {
+	v, err := s.schemaVersion()
+	if err != nil || v < 23 {
+		return p, err
+	}
+	digest := "fingerprint"
+	if v == 23 {
+		digest = "NULL"
+	}
+	err = s.db.QueryRow(`SELECT target,state,result,started_at,COALESCE(finished_at,''),`+digest+` FROM request_journal WHERE id=?`, id).Scan(&p.Target, &p.State, &p.Result, &p.Started, &p.Finished, &p.Fingerprint)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
+	return
 }

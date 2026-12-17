@@ -112,6 +112,7 @@ type Binding struct {
 	Config                       int64
 }
 type Job struct {
+	Fingerprint                           [32]byte `json:"-"`
 	ID, Operation, Actor, Domain, Version string
 	ExpectedRevision                      int64
 	Binding
@@ -130,6 +131,7 @@ const (
 )
 
 type Backend interface {
+	Prior(Request, []byte) (Job, error)
 	Bind(Request) (Binding, error)
 	// Call start under the host writer lock, before committing any intent.
 	Execute(context.Context, Job, Request, func() bool) Result

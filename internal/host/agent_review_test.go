@@ -7,12 +7,14 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/inventory"
 )
 
 func queuedPromotion(o PromotionRequest) agent.Request {
@@ -110,5 +112,55 @@ func TestAgentUnavailableInventory(t *testing.T) {
 	a.call("resume", "", nil)
 	for _, id := range ids {
 		a.wait(id, agent.Success)
+	}
+}
+
+func inventoryUUID(t *testing.T, m SiteManager) string {
+	t.Helper()
+	var id string
+	must(t, m.withInventory(false, func(db *inventory.Store, h inventory.Server) error {
+		var e error
+		id, e = db.InventoryID()
+		return e
+	}))
+	must(t, uuid.Validate(id))
+	return id
+}
+
+func TestAgentRecreatedQueue(t *testing.T) {
+	m, _, o := promotionFixture(t, "docker", "")
+	before := inventoryUUID(t, m)
+	r := queuedPromotion(previewPromotion(t, m, o))
+	a, stop := labAgent(t, m)
+	a.call("submit", "", &r)
+	j := a.wait(r.ID, agent.Success)
+	stop()
+	path := m.host.database()
+	raw := read(t, path)
+	must(t, os.Rename(path, path+".saved"))
+	must(t, os.WriteFile(path, raw, 0600))
+	if inventoryUUID(t, m) != before {
+		t.Fatal("file copy changed inventory identity")
+	}
+	must(t, os.Remove(filepath.Join(m.host.data, "queue.db")))
+	a, _ = labAgent(t, m)
+	changed := r
+	changed.Confirm = strings.Repeat("0", 64)
+	if _, err := agent.Call(a.path, agent.Message{Version: agent.Version, Action: "submit", Input: &changed}); err == nil {
+		t.Fatal("accepted conflicting request")
+	}
+	got := a.call("submit", "", &r).Job
+	if got.State != j.State || got.Result != j.Result || got.ID != j.ID {
+		t.Fatal(got)
+	}
+	a.wait(r.ID, agent.Success)
+	s := a.call("status", "", nil).Status
+	if s.Paused || len(s.Holds) > 0 || s.Queued != 0 {
+		t.Fatal(s)
+	}
+	ev, e := m.JobJournal(j.ID)
+	must(t, e)
+	if len(ev.Backups) != 1 || len(ev.Jobs) != 2 {
+		t.Fatal(ev)
 	}
 }

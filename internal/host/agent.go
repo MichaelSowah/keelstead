@@ -5,12 +5,12 @@ package host
 
 import (
 	"context"
+	"crypto/hmac"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
-	"syscall"
 	"time"
 
 	"github.com/keelstead/keelstead/internal/agent"
@@ -30,19 +30,8 @@ var errInventory = errors.New("inventory unavailable")
 
 type writerKey struct{}
 
-func (m SiteManager) inventoryIdentity() (string, error) {
-	// Import atomically replaces this file, even on the same server. Do not
-	// apply waiting work to a different inventory with matching revisions.
-	f, err := os.Stat(m.host.database())
-	if err != nil {
-		return "", err
-	}
-	st := f.Sys().(*syscall.Stat_t)
-	return fmt.Sprintf("%d/%d", st.Dev, st.Ino), nil
-}
-
 func (m SiteManager) binding(db *inventory.Store, h inventory.Server, r agent.Request) (agent.Binding, error) {
-	identity, err := m.inventoryIdentity()
+	identity, err := db.InventoryID()
 	if err != nil {
 		return agent.Binding{}, fmt.Errorf("%w: %w", errInventory, err)
 	}
@@ -77,6 +66,30 @@ func (m SiteManager) binding(db *inventory.Store, h inventory.Server, r agent.Re
 		b.StageID = stage.ID
 	}
 	return b, nil
+}
+
+// Consult the inventory before resolving the current revision. A successful
+// rollback or promotion will already have advanced it.
+func (m SiteManager) Prior(r agent.Request, fingerprint []byte) (j agent.Job, err error) {
+	err = m.withInventory(false, func(db *inventory.Store, h inventory.Server) error {
+		p, e := db.PriorRequest(r.ID)
+		if e != nil || p.State == "" {
+			return e
+		}
+		if !hmac.Equal(p.Fingerprint, fingerprint) {
+			return errors.New("request ID already used, inputs differ or legacy fingerprint unavailable")
+		}
+		if p.Finished == "" {
+			return errors.New("request already started, inspect its journal before recovery")
+		}
+		j = agent.Job{ID: r.ID, Operation: r.Operation, Domain: r.Domain, ExpectedRevision: r.ExpectedRevision, Actor: "local-root", State: p.State, Step: "done", Result: p.Result, Started: p.Started, Finished: p.Finished}
+		j.Server = h.ID
+		if r.Domain != "" {
+			j.Environment = p.Target
+		}
+		return nil
+	})
+	return
 }
 
 func (m SiteManager) Bind(r agent.Request) (b agent.Binding, err error) {
@@ -129,7 +142,7 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 		if target == "" {
 			target = h.ID
 		}
-		if err = db.BeginRequest(r.ID, r.Operation, target); err != nil {
+		if err = db.BeginRequest(r.ID, r.Operation, target, j.Fingerprint); err != nil {
 			return err
 		}
 		ctx = context.WithValue(ctx, writerKey{}, queuedWriter{db, h})
@@ -235,7 +248,7 @@ func (m SiteManager) changeError(db *inventory.Store, r agent.Request) agent.Res
 func (m SiteManager) Recover(j agent.Job) agent.Result {
 	res := agent.Result{State: agent.Review, Info: "interrupted request: inspect journal and site state"}
 	_ = m.withInventory(false, func(db *inventory.Store, h inventory.Server) error {
-		identity, err := m.inventoryIdentity()
+		identity, err := db.InventoryID()
 		if err != nil || identity != j.Inventory || h.ID != j.Server {
 			return nil
 		}

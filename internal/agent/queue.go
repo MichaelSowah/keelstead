@@ -125,6 +125,18 @@ func (q *Queue) Submit(r Request) (Job, error) {
 	if found {
 		return q.store.lookup(r.ID)
 	}
+	prior, err := q.host.Prior(r, q.store.mac("input", data))
+	if err != nil {
+		return Job{}, err
+	}
+	if prior.ID != "" {
+		q.mu.Lock()
+		defer q.mu.Unlock()
+		if err = q.store.remember(prior, data); err != nil {
+			return Job{}, err
+		}
+		return q.store.lookup(r.ID)
+	}
 	q.mu.Lock()
 	err = q.rollbackAllowed(r)
 	var backupID string
@@ -284,6 +296,13 @@ func (q *Queue) runOne() (bool, error) {
 		q.mu.Unlock()
 		return false, err
 	}
+	raw, err := json.Marshal(req)
+	if err != nil {
+		q.mu.Unlock()
+		return false, err
+	}
+	copy(j.Fingerprint[:], s.mac("input", raw))
+	clear(raw)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	j.State, j.Step = "waiting", "host writer"

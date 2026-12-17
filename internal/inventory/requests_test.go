@@ -25,7 +25,7 @@ func TestRequestJournalCrash(t *testing.T) {
 	if path := os.Getenv("KS_JOURNAL_FIXTURE"); path != "" {
 		s, err := Open(path, false)
 		must(err)
-		must(s.BeginRequest(os.Getenv("KS_REQUEST"), "promote", "test"))
+		must(s.BeginRequest(os.Getenv("KS_REQUEST"), "promote", "test", [32]byte{1}))
 		tx, err := s.db.Begin()
 		must(err)
 		_, err = tx.Exec("INSERT INTO jobs(id,operation,target,step) VALUES('example','site.migrate','test','running')")
@@ -55,7 +55,7 @@ func TestRequestJournalCrash(t *testing.T) {
 		must(err)
 		var n, linked int
 		must(s.db.QueryRow("SELECT count(*),count(CASE WHEN request_id=? THEN 1 END) FROM jobs WHERE id='example'", id).Scan(&n, &linked))
-		if n != want || linked != want || s.BeginRequest(id, "promote", "test") == nil {
+		if n != want || linked != want || s.BeginRequest(id, "promote", "test", [32]byte{1}) == nil {
 			t.Fatal(phase, n, linked)
 		}
 		must(s.Close())

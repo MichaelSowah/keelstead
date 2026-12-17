@@ -485,8 +485,12 @@ func TestSingleSiteRecovery(t *testing.T) {
 			if !bytes.Equal(before, read(t, target.host.database())) {
 				t.Fatal("preview changed inventory")
 			}
+			original := inventoryUUID(t, target)
 			_, e = run("copy.test", plan.Confirmation, key)
 			must(t, e)
+			if inventoryUUID(t, target) == original {
+				t.Fatal("import did not rotate inventory identity")
+			}
 			live, e := target.recorded("copy.test")
 			must(t, e)
 			if live.ID == r.Scope || !live.Recovery || live.Mode != "local" || live.Revision != 1 {

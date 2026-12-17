@@ -136,6 +136,24 @@ func (s *store) insert(r Request, b Binding, data []byte) error {
 	return err
 }
 
+// Cache a proven terminal result without ever creating runnable work.
+func (s *store) remember(j Job, data []byte) error {
+	if j.Finished == "" {
+		return errors.New("missing completion")
+	}
+	binding, err := json.Marshal(j.Binding)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(`INSERT INTO requests(id,operation,actor,domain,version,revision,binding,priority,state,step,submitted,started,finished,result,fingerprint)
+ VALUES(?,?,?,?,?,?,?,0,?,'done',?,?,?,?,?) ON CONFLICT(id) DO NOTHING`, j.ID, j.Operation, j.Actor, j.Domain, Version, j.ExpectedRevision, string(binding), j.State, j.Started, j.Started, j.Finished, j.Result, s.mac("input", data))
+	if err != nil {
+		return err
+	}
+	_, err = s.matching(j.ID, data)
+	return err
+}
+
 func (s *store) load(j Job) (Request, error) {
 	var data []byte
 	var rec vault.Record
