@@ -15,12 +15,18 @@ import (
 
 	"golang.org/x/term"
 
+	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/host"
 )
 
-var version = "v0.2.2-dev"
+var version = agent.Version
 
 const usage = `Keelstead — single-server host management
+
+  keelstead agent status|pause|resume
+  keelstead job submit < request.json
+  keelstead job list
+  keelstead job status|cancel|journal REQUEST_ID
 
   keelstead network protect [--apply]
   keelstead version
@@ -95,6 +101,8 @@ func run(args []string, out, errs io.Writer) int {
 		return 0
 	}
 	switch args[0] {
+	case "agent", "job":
+		return jobCommand(args, os.Stdin, out, errs, agent.Socket)
 	case "network":
 		if len(args) < 2 || args[1] != "protect" || len(args) > 3 || len(args) == 3 && args[2] != "--apply" {
 			fmt.Fprintln(errs, usage)
