@@ -161,7 +161,7 @@ func TestWorkerRecoverySnapshot(t *testing.T) {
 	// Recapture a recovered host. Only mail has resumed. The other two
 	// definitions must survive and the new mail generation must be unique.
 	r, _, data := openBackup(t, target, identity, "")
-	again, d2, _ := restoreWorkers(t, target, r.ID, data)
+	again, d2, nextKey := restoreWorkers(t, target, r.ID, data)
 	got, e := again.SuspendedProcesses(ctx, private)
 	must(t, e)
 	if len(got) != 3 || !reflect.DeepEqual(got[:2], remaining) || got[2].Generation != active[0].Generation {
@@ -176,6 +176,27 @@ func TestWorkerRecoverySnapshot(t *testing.T) {
 	must(t, again.ResumeWorker(ctx, workerDomain, "imports"))
 	if len(d2.live) != 3 || d2.live["/0"] != "" {
 		t.Fatal(d2.live)
+	}
+
+	// A manually enabled group can shadow a different saved command.
+	// Recover both generations, but only the newer one may ever resume.
+	r, _, data = openBackup(t, again, nextKey, "")
+	last, d3, _ := restoreWorkers(t, again, r.ID, data)
+	history, e := last.SuspendedProcesses(ctx, private)
+	must(t, e)
+	if len(history) != 4 || history[2].Group != "mail" || !history[2].Enabled || history[2].Replicas != 1 ||
+		history[3].Enabled || history[3].Generation != got[2].Generation {
+		t.Fatal(history)
+	}
+	cutoverWorkers(t, last, private)
+	must(t, last.ResumeWorker(ctx, workerDomain, "mail"))
+	ps := workerRecords(t, last, workerDomain)
+	if len(ps) != 1 || !reflect.DeepEqual(ps[0].Args, groupRequest("mail", 1).Args) || len(d3.live) != 1 {
+		t.Fatal(ps, d3.live)
+	}
+	must(t, last.SetProcess(ctx, workerDomain, site.Process{Role: "worker", Group: "mail"}))
+	if last.ResumeWorker(ctx, workerDomain, "mail") == nil || len(d3.live) != 0 {
+		t.Fatal("superseded definition became eligible again")
 	}
 }
 func TestWorkerRecoveryPendingDrains(t *testing.T) {
