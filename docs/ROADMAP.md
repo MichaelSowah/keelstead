@@ -17,7 +17,7 @@ The [v0.2 CLI](milestones/v0.2.md) records and rechecks production baselines for
 
 [Final acceptance](milestones/v0.2.md#final-acceptance) covered a source hotfix delivered through CI, interrupted clone, migration and route changes, HTTP requests across Go switches and a 12-environment restore. For the v0.3 dashboard, show the preview baseline beside the current production revision, the environment blocking a restore, and the desired and running worker and scheduler states. Require separate actions for public cutover and resuming background work.
 
-This roadmap tracks work on `dev`. The [public release checks](#public-release-checks) apply to distribution and remain separate from these implementation checkpoints.
+This roadmap tracks work on `dev`. Complete the [milestone release checks](#milestone-release-checks) at each checkpoint. The [public release checks](#public-release-checks) also apply before distribution.
 
 **Make PHP upgrades safe to test and reverse.** A team should be able to clone production privately, test PHP 8.5 against a PHP 8.4 site, promote the exact image that passed and keep every order received since cloning. A production hotfix must block a stale promotion.
 
@@ -127,6 +127,12 @@ The original estimate of **12–21 full-time weeks through v0.2** predates the v
 | **Total through v0.2** | **60–103 working days (about 12–21 weeks)** |
 
 **Estimate after v0.1.5 implementation.** The previous plan allocated 23–40 working days to v0.2 for staging, promotion, recovery and workload tests. The v0.2 recovery measurements use synthetic data. Before inviting users, allow time for a human walkthrough and measure recovery with representative application data. No public launch date has been set.
+
+## Milestone release checks
+
+- [ ] Record the exact source commit and Go version. Verify the CLI and agent build metadata for Linux AMD64 and ARM64 using `go version -m`.
+- [ ] Record dated `govulncheck` results for both Linux architectures on the final source revision. Distinguish reachable findings from those in code the programs do not call. Review outstanding advisories, document the disposition of each and repeat the checks after changes.
+- [ ] Record test, race, vet and applicable acceptance results in the milestone report. Track installed services and hosted application images separately from Keelstead's own binaries.
 
 ## Public release checks
 

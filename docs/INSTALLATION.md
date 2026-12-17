@@ -4,7 +4,7 @@
 
 **Development build.** Use a disposable Ubuntu 24.04 LTS VM with systemd, AMD64 or ARM64, root access, working DNS, trusted CA certificates and outbound access to the package repositories. Keep the provider console available. Installation changes system packages and networking. Existing hosting stacks and production servers are outside this test.
 
-For the [human walkthrough](OPERATOR-CHECKLIST.md) before user invitations, build the intended commit from a clean checkout. A local Ubuntu VM with its own disk and systemd is suitable. The [accepted AI run](milestones/v0.1.6.md#independent-ai-walkthrough) used `d8fe9d4`. The current development CLI reports `v0.3.1-dev.2`.
+For the [human walkthrough](OPERATOR-CHECKLIST.md) before user invitations, build the intended commit from a clean checkout. A local Ubuntu VM with its own disk and systemd is suitable. The [accepted AI run](milestones/v0.1.6.md#independent-ai-walkthrough) used `d8fe9d4`. The current development CLI reports `v0.3.1-dev.3`.
 
 The current installer sets up the CLI and hosting services. Enable the [optional local agent](JOBS.md#enable-the-agent) separately. Preserve a compatible full backup before the first queued operation upgrades the inventory to schema 24. For an existing agent follow the [upgrade order](JOBS.md#upgrade-order). The [Vue dashboard](ARCHITECTURE.md#dashboard-delivery) and API are planned. The Vue 3 + Nuxt UI + Vite build will ship as static files, so operators will not need to install Node.js to serve the dashboard.
 
@@ -62,7 +62,7 @@ The default flow lets your workstation pull an encrypted file over SSH. The VPS 
 
 ## 2. Build and transfer the CLI
 
-On the workstation, use Go 1.26.3 or newer. Set `TARGET` to a trusted root SSH alias and select the server architecture. These examples use an AMD64 server.
+On the workstation, use Go 1.26.12 or newer. Set `TARGET` to a trusted root SSH alias and select the server architecture. These examples use an AMD64 server.
 
 ```bash
 TARGET=keelstead-test
@@ -152,6 +152,6 @@ If APT reports a partially configured package or a repository key changes, resol
 
 ## After installation
 
-Check `keelstead version`. With `v0.1.6`, try the [local static exercise](milestones/v0.1.4.md#try-it-locally) or [Go exercise](milestones/v0.1.3.md#try-a-go-service) after recovery confirmation. Before upgrading an existing test server, [preserve compatible state](BACKUP-RECOVERY.md#choose-the-operation). Ordinary application operations can advance the inventory to schema 16. In v0.3.1-dev.2, [preparing and allocating staging](CLI.md#prepare-a-staging-copy) can advance it to 17 and 18 respectively. Back up the inventory and corresponding host state before these writes. The optional [CI setup](CI-CD.md#prepare-the-host) requires an operator-installed SSH grant. The installer leaves existing SSH access untouched. The first static publication creates `/srv/keelstead-public/` separately from private site storage. Provisioning a database updates the PostgreSQL 16 main cluster's `pg_hba.conf` and reloads its authentication rules.
+Check `keelstead version`. With `v0.1.6`, try the [local static exercise](milestones/v0.1.4.md#try-it-locally) or [Go exercise](milestones/v0.1.3.md#try-a-go-service) after recovery confirmation. Before upgrading an existing test server, [preserve compatible state](BACKUP-RECOVERY.md#choose-the-operation). Ordinary application operations can advance the inventory to schema 16. In v0.3.1-dev.3, [preparing and allocating staging](CLI.md#prepare-a-staging-copy) can advance it to 17 and 18 respectively. Back up the inventory and corresponding host state before these writes. The optional [CI setup](CI-CD.md#prepare-the-host) requires an operator-installed SSH grant. The installer leaves existing SSH access untouched. The first static publication creates `/srv/keelstead-public/` separately from private site storage. Provisioning a database updates the PostgreSQL 16 main cluster's `pg_hba.conf` and reloads its authentication rules.
 
 The signed download bootstrap, upgrade and uninstall commands are future work. See the [roadmap](ROADMAP.md).
