@@ -320,6 +320,23 @@ func TestHandoffPreservesRunningScheduler(t *testing.T) {
 	})
 }
 
+func TestHandoffMissingSchedulerStartRefused(t *testing.T) {
+	m, d, _ := handoffFixture(t, 2)
+	delete(d.live, "/0")
+	d.fail = "/0"
+	for range 2 {
+		err := m.Reconcile(t.Context())
+		if err == nil || !strings.Contains(err.Error(), "scheduled tasks are off") || !strings.Contains(err.Error(), "start refused") {
+			t.Fatal(err)
+		}
+	}
+	d.fail = ""
+	must(t, m.Reconcile(t.Context()))
+	if d.live["/0"] == "" {
+		t.Fatal("scheduler still absent after repair")
+	}
+}
+
 func TestHandoffExitedSchedulerWaitsForWorkers(t *testing.T) {
 	m, d, _ := handoffFixture(t, 2)
 	d.exited = map[string]bool{"/0": true}

@@ -213,7 +213,8 @@ func (m SiteManager) startWanted(ctx context.Context, db *inventory.Store, d can
 	// interrupt a scheduler running on the committed deployment.
 	if blocked == nil && scheduler.Enabled && !scheduler.Draining && pass.only == "" {
 		if e := start(scheduler); e != nil {
-			return &handoffError{[]string{"scheduler"}, e}
+			pending = append(pending, "scheduler")
+			blocked = e
 		}
 	}
 	// Keep reporting a scheduling gap on retries. A worker failure by
