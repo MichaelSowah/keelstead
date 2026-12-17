@@ -158,7 +158,7 @@ The signed download bootstrap, upgrade and uninstall commands are future work. S
 
 ## Optional management probe
 
-**Development only · v0.3.4-dev.2.** This installs an inert HTTPS endpoint for [Step A review](milestones/v0.3.4-step-a.md). There is no account setup, login or customer data. The base installer leaves it off. Before upgrading a review host, disable any earlier probe, follow the [agent upgrade order](JOBS.md#upgrade-order) and keep an independent root SSH session open. Preserve a verified full backup and compatible state. Never import the source host's management policy onto a restore target.
+**Development only · v0.3.4-dev.2.** This installs an inert HTTPS endpoint for [Step A recheck](milestones/v0.3.4-step-a-recheck.md). There is no account setup, login or customer data. The base installer leaves it off. Before upgrading a review host, disable any earlier probe, follow the [agent upgrade order](JOBS.md#upgrade-order) and keep an independent root SSH session open. Preserve a verified full backup and compatible state. Never import the source host's management policy onto a restore target.
 
 Use the matching Linux development package on a disposable Ubuntu 24.04 system. After initialization and recovery confirmation, verify the package against the independently supplied checksum. Install the matching CLI and agent using the [agent instructions](JOBS.md#enable-the-agent). Then, as root from the unpacked package, check that `keelstead-api` is an unused local identity or the dedicated account from a prior installation. Never reuse another service's account.
 
