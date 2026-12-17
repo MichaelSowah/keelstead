@@ -5,6 +5,7 @@
 package host
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -74,7 +75,7 @@ func (l layout) initialize(o Options, check func(string) error) (Result, error) 
 	if err := l.directories(true); err != nil {
 		return result, err
 	}
-	guard, err := lock(l.data)
+	guard, err := waitLock(asCaller(context.Background(), exclusive), l.data)
 	if err != nil {
 		return result, err
 	}

@@ -54,7 +54,7 @@ func (m SiteManager) Restore(ctx context.Context, id, path, confirm string, in i
 		return plan, errors.New("expected recovered source key on stdin")
 	}
 	l := m.host
-	err = m.inventoryContext(ctx, true, func(live *inventory.Store, target inventory.Server) error {
+	err = m.inventoryContext(asCaller(ctx, exclusive), true, func(live *inventory.Store, target inventory.Server) error {
 		v, e := live.BackupSchema()
 		if e != nil || v != 1 {
 			return errors.New("restore requires a newly initialized empty target")

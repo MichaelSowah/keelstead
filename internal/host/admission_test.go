@@ -1,0 +1,204 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package host
+
+import (
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/keelstead/keelstead/internal/inventory"
+	"github.com/keelstead/keelstead/internal/site"
+)
+
+func scaledWait(ctx context.Context) context.Context {
+	return context.WithValue(ctx, limitsKey{}, waitLimits{interactive: 80 * time.Millisecond, ci: 160 * time.Millisecond, timerWriter: 240 * time.Millisecond, timerTotal: 4 * time.Second, margin: 20 * time.Millisecond, poll: 3 * time.Millisecond})
+}
+
+func ticketsAt(t *testing.T, data string, n int) {
+	t.Helper()
+	until := time.Now().Add(4 * time.Second)
+	for {
+		files, err := os.ReadDir(filepath.Join(data, ".admission"))
+		if err == nil && len(files) == n {
+			return
+		}
+		if time.Now().After(until) {
+			t.Fatalf("wanted %d tickets, got %v (%v)", n, files, err)
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+}
+
+func TestAdmissionFIFO(t *testing.T) {
+	dir := t.TempDir()
+	guard, err := lock(dir)
+	must(t, err)
+	defer guard.Close()
+	out := make(chan caller, 5)
+	order := []caller{ciWriter, agentWriter, nightlyCopy, interactive, agentCopy}
+	for i, kind := range order {
+		go func() {
+			g, e := waitLock(asCaller(t.Context(), kind), dir)
+			if e != nil {
+				t.Error(e)
+				out <- ""
+				return
+			}
+			out <- kind
+			g.Close()
+		}()
+		ticketsAt(t, dir, i+1)
+	}
+	must(t, guard.Close())
+	for _, kind := range order {
+		if got := <-out; got != kind {
+			t.Errorf("wanted %s, got %s", kind, got)
+		}
+	}
+	ticketsAt(t, dir, 0)
+}
+
+func TestThreeTimersSeparateBudgets(t *testing.T) {
+	m, _ := backupFixture(t)
+	s, err := m.Create(site.Spec{Domain: "timer.test", Type: "static", Health: "/"})
+	must(t, err)
+	ctx := scaledWait(t.Context())
+	// Hold the first timer inside its copy beyond the scaled writer limit.
+	// Later timers must not start their writer clocks while waiting for its slot.
+	first := make(chan struct{})
+	release := make(chan struct{})
+	results := make(chan error, 3)
+	go func() {
+		results <- m.inventoryContext(asCaller(ctx, nightlyCopy), true, func(db *inventory.Store, h inventory.Server) error {
+			close(first)
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+			_, e := m.captureLocked(ctx, db, h, "", "test")
+			return e
+		})
+	}()
+	select {
+	case <-first:
+	case <-time.After(3 * time.Second):
+		t.Fatal("first timer did not start")
+	}
+	for i := range 2 {
+		go func() { _, e := m.ScheduledBackup(ctx, s.ServerID, "host", "test"); results <- e }()
+		ticketsAt(t, m.host.data, i+2)
+	}
+	time.Sleep(budgets(ctx).timerWriter + 60*time.Millisecond)
+	close(release)
+	for range 3 {
+		must(t, <-results)
+	}
+	sets, e := m.localReceipts(s.ServerID)
+	must(t, e)
+	if len(sets) != 3 {
+		t.Fatal(sets)
+	}
+	for _, r := range sets {
+		_, e = m.VerifyBackup(r.ID)
+		must(t, e)
+	}
+}
+
+func TestAdmissionDeadlines(t *testing.T) {
+	m, _ := backupFixture(t)
+	s, e := m.Create(site.Spec{Domain: "timer.test", Type: "static", Health: "/"})
+	must(t, e)
+	w := budgets(t.Context())
+	if w.interactive != 5*time.Second || w.ci != 10*time.Minute || w.timerWriter != 30*time.Minute || w.timerTotal != 6*time.Hour {
+		t.Fatal(w)
+	}
+	ctx := scaledWait(t.Context())
+	g, e := lock(m.host.data)
+	must(t, e)
+	defer g.Close()
+	for _, kind := range []caller{interactive, ciWriter, nightlyCopy} {
+		var err error
+		switch kind {
+		case nightlyCopy:
+			_, err = m.ScheduledBackup(ctx, s.ServerID, "host", "test")
+		case ciWriter:
+			_, err = m.DeployCI(ctx, Grant{Domain: s.Domain}, "", 0)
+		default:
+			_, err = waitLock(ctx, m.host.data)
+		}
+		if !errors.Is(err, ErrAdmissionTimeout) || !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatal(kind, err)
+		}
+		ticketsAt(t, m.host.data, 0)
+	}
+	short, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
+	defer cancel()
+	if _, e = m.DeployCI(short, Grant{Domain: s.Domain}, "", 0); !errors.Is(e, context.DeadlineExceeded) || errors.Is(e, ErrAdmissionTimeout) {
+		t.Fatal("ignored caller deadline", e)
+	}
+	h, e := m.BackupHistory()
+	must(t, e)
+	if len(h) != 1 || h[0].State != "failed" {
+		t.Fatal(h)
+	}
+}
+
+func TestExclusiveOwnerExit(t *testing.T) {
+	if dir := os.Getenv("KS_EXCLUSIVE_WAITER"); dir != "" {
+		_, err := waitLock(asCaller(t.Context(), exclusive), dir)
+		t.Fatal(err)
+	}
+	for _, kill := range []bool{false, true} {
+		dir := t.TempDir()
+		guard, e := lock(dir)
+		must(t, e)
+		defer guard.Close()
+		var cmd *exec.Cmd
+		done := make(chan error, 1)
+		if kill {
+			cmd = exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestExclusiveOwnerExit$")
+			cmd.Env = append(os.Environ(), "KS_EXCLUSIVE_WAITER="+dir)
+			must(t, cmd.Start())
+			defer cmd.Process.Kill()
+		} else {
+			go func() { _, err := waitLock(asCaller(scaledWait(t.Context()), exclusive), dir); done <- err }()
+		}
+		ticketsAt(t, dir, 1)
+		blocked := make(chan string, 1)
+		result := make(chan error, 1)
+		go func() {
+			ctx := WithWaitReporter(asCaller(t.Context(), nightlyCopy), func(b string) error {
+				select {
+				case blocked <- b:
+				default:
+				}
+				return nil
+			})
+			g, err := waitLock(ctx, dir)
+			if err == nil {
+				err = g.Close()
+			}
+			result <- err
+		}()
+		if b := <-blocked; !strings.Contains(b, "exclusive") {
+			t.Fatal(b)
+		}
+		if kill {
+			must(t, cmd.Process.Kill())
+			_ = cmd.Wait()
+		} else if err := <-done; !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatal(err)
+		}
+		must(t, guard.Close())
+		must(t, <-result)
+		ticketsAt(t, dir, 0)
+	}
+}

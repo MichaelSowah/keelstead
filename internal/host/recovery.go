@@ -5,6 +5,7 @@ package host
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -32,7 +33,7 @@ func (l layout) recovery(action, checksum string, dst io.Writer) (string, error)
 		return "", err
 	}
 	// Serialize export and confirmation so a failed transfer remains retryable.
-	guard, err := lock(l.data)
+	guard, err := waitLock(asCaller(context.Background(), exclusive), l.data)
 	if err != nil {
 		return "", err
 	}

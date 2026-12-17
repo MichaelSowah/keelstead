@@ -76,7 +76,7 @@ func (m SiteManager) CIHistory(domain string) (history []inventory.CIEntry, err 
 }
 
 func (m SiteManager) DeployCI(ctx context.Context, g Grant, image string, expected int64) (result CIResult, err error) {
-	err = m.updateSite(ctx, g.Domain, false, func(db *inventory.Store, s site.Site) error {
+	err = m.updateSite(asCaller(ctx, ciWriter), g.Domain, false, func(db *inventory.Store, s site.Site) error {
 		if e := g.check(s); e != nil {
 			return e
 		}

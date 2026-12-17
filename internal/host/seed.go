@@ -36,7 +36,7 @@ func (m SiteManager) SeedStage(ctx context.Context, source, target, baseline, ma
 		return
 	}
 	l := m.host
-	err = m.inventoryContext(ctx, true, func(live *inventory.Store, h inventory.Server) error {
+	err = m.inventoryContext(asCaller(ctx, exclusive), true, func(live *inventory.Store, h inventory.Server) error {
 		if e := requireSettled(live); e != nil {
 			return e
 		}

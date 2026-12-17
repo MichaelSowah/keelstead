@@ -143,6 +143,13 @@ func (m SiteManager) Bind(r agent.Request) (b agent.Binding, err error) {
 
 func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, start func() bool) agent.Result {
 	result := agent.Result{State: agent.Blocked, Info: "host or inventory check failed, run keelstead doctor then keelstead agent resume"}
+	parent := ctx
+	ctx = WithWaitReporter(ctx, func(reason string) error { return agent.Waiting(parent, reason) })
+	ctx = asCaller(ctx, agentWriter)
+	if r.Operation == "backup" {
+		ctx = asCaller(ctx, agentCopy)
+	}
+
 	err := m.inventoryContext(ctx, true, func(db *inventory.Store, h inventory.Server) error {
 		b, err := m.binding(db, h, r)
 		if err == nil && b.Server == j.Server && b.Inventory != j.Inventory {

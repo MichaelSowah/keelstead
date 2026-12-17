@@ -17,7 +17,7 @@ import (
 	"github.com/keelstead/keelstead/internal/site"
 )
 
-const Version = "v0.3.2-dev.2"
+const Version = "v0.3.2-dev.3"
 const Protocol = 1
 const Socket = "/run/keelstead/agent.sock"
 const MaxInput = 1 << 20
@@ -135,6 +135,18 @@ const (
 	Switched  = "switched"
 	Cancelled = "cancelled"
 )
+
+type progressKey struct{}
+
+func WithProgress(ctx context.Context, report func(string)) context.Context {
+	return context.WithValue(ctx, progressKey{}, report)
+}
+func Waiting(ctx context.Context, reason string) error {
+	if report, ok := ctx.Value(progressKey{}).(func(string)); ok {
+		report(reason)
+	}
+	return ctx.Err()
+}
 
 type Backend interface {
 	Prior(Request, []byte) (Job, error)

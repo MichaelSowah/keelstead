@@ -5,14 +5,12 @@ package host
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"syscall"
-	"time"
 
 	"github.com/keelstead/keelstead/internal/vault"
 	"golang.org/x/sys/unix"
@@ -175,36 +173,4 @@ func ensure(path string, b []byte) error {
 		return writeNew(path, b)
 	}
 	return err
-}
-
-// Site writers always reload inventory and check revisions after this wait.
-func waitLock(ctx context.Context, dir string) (*os.File, error) {
-	return waitDirectoryLock(ctx, dir, 5*time.Second)
-}
-
-func waitDirectoryLock(ctx context.Context, dir string, timeout time.Duration) (*os.File, error) {
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	tick := time.NewTicker(50 * time.Millisecond)
-	defer tick.Stop()
-	for {
-		if err := ctx.Err(); err != nil {
-			return nil, fmt.Errorf("waiting for inventory writer: %w", err)
-		}
-		f, err := lock(dir)
-		if err == nil {
-			if ctx.Err() != nil {
-				f.Close()
-				return nil, ctx.Err()
-			}
-			return f, nil
-		}
-		if !errors.Is(err, unix.EWOULDBLOCK) {
-			return nil, err
-		}
-		select {
-		case <-ctx.Done():
-		case <-tick.C:
-		}
-	}
 }

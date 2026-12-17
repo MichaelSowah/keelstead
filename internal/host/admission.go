@@ -1,0 +1,295 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package host
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+// Tickets live outside the inventory. The coordinator directory lock protects
+// only ticket assignment and nonblocking lock attempts, never host operations.
+type caller string
+
+const (
+	interactive caller = "interactive"
+	ciWriter    caller = "ci"
+	agentWriter caller = "agent"
+	exclusive   caller = "exclusive"
+	manualCopy  caller = "backup"
+	agentCopy   caller = "queuedBackup"
+	nightlyCopy caller = "timer"
+)
+
+func (c caller) backup() bool { return c == manualCopy || c == agentCopy || c == nightlyCopy }
+
+type callerKey struct{}
+
+func asCaller(ctx context.Context, c caller) context.Context {
+	return context.WithValue(ctx, callerKey{}, c)
+}
+
+// Wait status is advisory. It contains only the blocker class.
+type reportKey struct{}
+
+func WithWaitReporter(ctx context.Context, report func(string) error) context.Context {
+	return context.WithValue(ctx, reportKey{}, report)
+}
+
+var ErrAdmissionTimeout = errors.New("admission timed out")
+
+func admissionTimeout(blocker string) error {
+	return fmt.Errorf("%w waiting for %s: %w", ErrAdmissionTimeout, blocker, context.DeadlineExceeded)
+}
+
+type waitLimits struct {
+	interactive, ci, timerWriter, timerTotal, margin, poll time.Duration
+}
+type limitsKey struct{}
+
+func budgets(ctx context.Context) waitLimits {
+	if w, ok := ctx.Value(limitsKey{}).(waitLimits); ok {
+		return w
+	}
+	return waitLimits{5 * time.Second, 10 * time.Minute, 30 * time.Minute, 6 * time.Hour, 5 * time.Second, 25 * time.Millisecond}
+}
+
+type admission struct {
+	owner, slot, writer *os.File
+	path                string
+}
+
+func (a *admission) Close() error {
+	var err error
+	if a.writer != nil {
+		err = a.writer.Close()
+	}
+	if a.slot != nil {
+		err = errors.Join(err, a.slot.Close())
+	}
+	if a.owner != nil {
+		// Unlink before unlocking. A concurrent scan may see a vanished entry.
+		err = errors.Join(err, os.Remove(a.path), a.owner.Close())
+	}
+	return err
+}
+
+type ticket struct {
+	name   string
+	number int64
+	kind   caller
+	active bool
+}
+
+// The OS drops flock on process exit. No PID reuse, clock-based eviction or
+// running agent is required to retire a dead waiter.
+func liveTickets(dir string) ([]ticket, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	var tickets []ticket
+	for _, e := range entries {
+		fields := strings.Split(e.Name(), "-")
+		if len(fields) != 3 || len(fields[0]) != 20 {
+			continue
+		}
+		n, err := strconv.ParseInt(fields[0], 10, 64)
+		if err != nil {
+			return nil, err
+		}
+		path := filepath.Join(dir, e.Name())
+		if err = private(path, false); os.IsNotExist(err) {
+			continue
+		} else if err != nil {
+			return nil, err
+		}
+		f, err := lock(path)
+		switch {
+		case err == nil:
+			err = os.Remove(path)
+			f.Close()
+			if err != nil && !os.IsNotExist(err) {
+				return nil, err
+			}
+		case errors.Is(err, unix.EWOULDBLOCK):
+			tickets = append(tickets, ticket{e.Name(), n, caller(fields[1]), strings.HasSuffix(fields[2], ".active")})
+		case !os.IsNotExist(err):
+			return nil, err
+		}
+	}
+	return tickets, nil
+}
+
+func (a *admission) register(dir string, c caller, tickets []ticket) error {
+	n := time.Now().UnixNano()
+	if len(tickets) > 0 {
+		n = max(n, tickets[len(tickets)-1].number+1)
+	}
+	f, err := os.CreateTemp(dir, fmt.Sprintf("%020d-%s-", n, c))
+	if err != nil {
+		return err
+	}
+	a.owner, a.path = f, f.Name()
+	return unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB)
+}
+
+func tryLock(path string) (*os.File, error) {
+	f, err := lock(path)
+	if errors.Is(err, unix.EWOULDBLOCK) {
+		return nil, nil
+	}
+	return f, err
+}
+
+func (a *admission) attempt(dir, data string, c caller) (string, error) {
+	gate, err := tryLock(dir)
+	if err != nil || gate == nil {
+		return "admission", err
+	}
+	defer gate.Close()
+	tickets, err := liveTickets(dir)
+	if err != nil {
+		return "", err
+	}
+	if a.owner == nil {
+		if err = a.register(dir, c, tickets); err != nil {
+			return "", err
+		}
+	}
+	name := filepath.Base(a.path)
+	var ahead string
+	for _, t := range tickets {
+		if t.name == name {
+			break
+		}
+		if c.backup() && a.slot == nil && (t.kind.backup() || t.kind == exclusive) {
+			return "backup slot behind " + string(t.kind), nil
+		}
+		if ahead == "" {
+			ahead = "host writer behind " + string(t.kind)
+		}
+	}
+	if c.backup() && a.slot == nil {
+		root := filepath.Join(data, "backups")
+		if err = os.Mkdir(root, 0700); err != nil && !os.IsExist(err) {
+			return "", err
+		}
+		if err = private(root, true); err != nil {
+			return "", err
+		}
+		a.slot, err = tryLock(root)
+		if err != nil || a.slot == nil {
+			return "backup slot", err
+		}
+	}
+	if ahead != "" {
+		return ahead, nil
+	}
+	a.writer, err = tryLock(data)
+	if err != nil || a.writer == nil {
+		return "host writer", err
+	}
+	active := a.path + ".active"
+	if err = os.Rename(a.path, active); err != nil {
+		return "", err
+	}
+	a.path = active
+	return "", nil
+}
+
+func waitLock(ctx context.Context, data string) (*admission, error) {
+	c, _ := ctx.Value(callerKey{}).(caller)
+	if c == "" {
+		c = interactive
+	}
+	limits := budgets(ctx)
+	dir := filepath.Join(data, ".admission")
+	if err := os.Mkdir(dir, 0700); err != nil && !os.IsExist(err) {
+		return nil, err
+	}
+	if err := private(dir, true); err != nil {
+		return nil, err
+	}
+	a := new(admission)
+	acquired := false
+	defer func() {
+		if !acquired {
+			a.Close()
+		}
+	}()
+	var deadline time.Time
+	switch c {
+	case agentWriter, agentCopy: // Keep one ticket until dispatch or withdrawal.
+	case nightlyCopy:
+		end, ok := ctx.Deadline()
+		if !ok {
+			end = time.Now().Add(limits.timerTotal)
+		}
+		deadline = end.Add(-limits.margin)
+	case ciWriter:
+		deadline = time.Now().Add(limits.ci)
+	default:
+		deadline = time.Now().Add(limits.interactive)
+	}
+	blocker := "admission"
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, fmt.Errorf("waiting for %s: %w", blocker, err)
+		}
+		if !deadline.IsZero() && !time.Now().Before(deadline) {
+			return nil, admissionTimeout(blocker)
+		}
+		hadSlot := a.slot != nil
+		reason, err := a.attempt(dir, data, c)
+		if err != nil {
+			return nil, err
+		}
+		if c == nightlyCopy && !hadSlot && a.slot != nil {
+			deadline = minTime(deadline, time.Now().Add(limits.timerWriter))
+		}
+		if reason == "" {
+			if err = ctx.Err(); err != nil {
+				return nil, err
+			}
+			if !deadline.IsZero() && !time.Now().Before(deadline) {
+				return nil, admissionTimeout(blocker)
+			}
+			acquired = true
+			return a, nil
+		}
+		if reason != "admission" {
+			blocker = reason
+		}
+		if report, ok := ctx.Value(reportKey{}).(func(string) error); ok {
+			if err = report(blocker); err != nil {
+				return nil, err
+			}
+		}
+
+		next := limits.poll
+		if !deadline.IsZero() {
+			next = min(next, time.Until(deadline))
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(next):
+		}
+	}
+}
+
+func minTime(a, b time.Time) time.Time {
+	if a.Before(b) {
+		return a
+	}
+	return b
+}

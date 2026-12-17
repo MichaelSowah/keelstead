@@ -101,7 +101,7 @@ func (m SiteManager) RestoreSite(ctx context.Context, id, path, domain, confirm 
 		return plan, errors.New("expected source recovery key on stdin")
 	}
 	l := m.host
-	err = m.inventoryContext(ctx, true, func(live *inventory.Store, h inventory.Server) error {
+	err = m.inventoryContext(asCaller(ctx, exclusive), true, func(live *inventory.Store, h inventory.Server) error {
 		if e := requireSettled(live); e != nil {
 			return e
 		}

@@ -42,7 +42,7 @@ func (m SiteManager) Backup(ctx context.Context, domain, version string) (Receip
 			return Receipt{}, e
 		}
 	}
-	return m.track("manual", scope, func() (Receipt, error) { return m.backup(ctx, domain, version, "", "") })
+	return m.track("manual", scope, func() (Receipt, error) { return m.backup(asCaller(ctx, manualCopy), domain, version, "", "") })
 }
 
 func (m SiteManager) backup(ctx context.Context, domain, version, server, scope string) (Receipt, error) {

@@ -12,8 +12,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/google/uuid"
 	"golang.org/x/crypto/ssh"
@@ -92,7 +94,13 @@ func ciCommand(args []string, in io.Reader, out, errs io.Writer, m host.SiteMana
 		if e != nil {
 			return invalid()
 		}
-		r, err = m.DeployCI(context.Background(), g, image, expected)
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGHUP, syscall.SIGTERM)
+		defer stop()
+		r, err = m.DeployCI(ctx, g, image, expected)
+		if errors.Is(err, host.ErrAdmissionTimeout) {
+			fmt.Fprintln(errs, "CI timed out waiting for the host writer. Deployment did not start.")
+			return 1
+		}
 	}
 	if err != nil {
 		fmt.Fprintln(errs, "CI request failed. Check status and ask the operator to inspect the site before retrying.")

@@ -319,6 +319,14 @@ func (q *Queue) runOne() (bool, error) {
 	j.State, j.Step = "waiting", "host writer"
 	q.active, q.cancel = &j, cancel
 	q.mu.Unlock()
+	ctx = WithProgress(ctx, func(reason string) {
+		q.mu.Lock()
+		defer q.mu.Unlock()
+		if j.State == "waiting" {
+			j.Step = reason
+		}
+	})
+
 	var startErr error
 	result := q.host.Execute(ctx, j, req, func() bool {
 		q.mu.Lock()
