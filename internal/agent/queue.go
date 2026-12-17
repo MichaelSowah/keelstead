@@ -118,6 +118,10 @@ func (q *Queue) acknowledge(id string, afterRestore bool) (Job, error) {
 		return Job{}, err
 	}
 
+	// Keep the status snapshot of waits and review holds consistent.
+	q.mu.Lock()
+	defer q.mu.Unlock()
+
 	_, err = q.store.db.Exec("INSERT OR IGNORE INTO acknowledgements VALUES(?,?)", id, now())
 	if err == nil {
 		q.notify()
@@ -278,7 +282,11 @@ func (q *Queue) Cancel(id string) (Job, error) {
 
 type Hold struct{ ID, Domain, Environment, StageID string }
 
+// JobWait describes the current blocker without exposing the sealed request.
+type JobWait struct{ ID, WaitReason string }
+
 type Status struct {
+	Waits                  []JobWait `json:",omitempty"`
 	BlockedID, BlockReason string
 	Paused, Stopping       bool
 	Holds                  []Hold
@@ -289,26 +297,94 @@ type Status struct {
 	OldestIncompatible     string
 }
 
+// Sample host tickets before taking q.mu, as in runOne. The host rechecks
+// reservations at admission. A wait reason is never persisted or replayed.
+func (q *Queue) reservations() map[string]string {
+	if h, ok := q.host.(interface{ ReservedEnvironments() map[string]string }); ok {
+		return h.ReservedEnvironments()
+	}
+	return nil
+}
+
+// Caller holds q.mu. A blank id returns the whole queue in request order.
+func (q *Queue) waits(reserved map[string]string, id string) ([]JobWait, error) {
+	busy, _ := json.Marshal(reserved)
+	rows, err := q.store.db.Query(dispatchSQL+`SELECT id,operation,env,
+ coalesce(hold,''),coalesce(earlier,''),coalesce(reserved,''),coalesce(executor,'')
+ FROM candidates WHERE ?='' OR id=? ORDER BY position`, string(busy), id, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var waits []JobWait
+	for rows.Next() {
+		var w JobWait
+		var op, env, hold, earlier, domain, executor string
+		if err := rows.Scan(&w.ID, &op, &env, &hold, &earlier, &domain, &executor); err != nil {
+			return nil, err
+		}
+		switch {
+		case hold != "":
+			w.WaitReason = "review hold " + hold + ". Resolve it, then run keelstead job ack " + hold
+			if op == "backup" && env == "" {
+				w.WaitReason += ". Alternatively, cancel this full backup with keelstead job cancel " + w.ID
+			}
+		case earlier != "":
+			w.WaitReason = "waiting for earlier job " + earlier
+		case domain != "":
+			w.WaitReason = "site " + domain + " is reserved by a backup"
+		case executor != "":
+			w.WaitReason = "executor busy with job " + executor
+		case q.stopping:
+			w.WaitReason = "agent stopping"
+		case q.paused:
+			w.WaitReason = "agent paused"
+		case q.reason != "":
+			w.WaitReason = q.reason
+		default:
+			w.WaitReason = "ready for dispatch"
+		}
+		waits = append(waits, w)
+	}
+	return waits, rows.Err()
+}
+
+// Once an executor takes a job, its admission progress replaces the
+// queue dependency. A running agent change owns the writer until it exits.
+func (q *Queue) liveJob(active *Job) Job {
+	j := *active
+	if j.State == "waiting" {
+		j.WaitReason = j.Step
+		if active == q.capture && q.active != nil && q.active.State == "running" {
+			j.WaitReason = "waiting for host writer held by job " + q.active.ID
+		}
+	}
+	return j
+}
+
 func (q *Queue) status() (Status, error) {
+	reserved := q.reservations()
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	s := Status{Paused: q.paused, Stopping: q.stopping, BlockedID: q.blockedID, BlockReason: q.reason}
 	if q.active != nil {
-		j := *q.active
+		j := q.liveJob(q.active)
 		s.Active = &j
 	}
 	if q.capture != nil {
-		j := *q.capture
+		j := q.liveJob(q.capture)
 		if s.Active == nil {
 			s.Active = &j
 		} else {
 			s.Backup = &j
 		}
 	}
-	err := q.store.db.QueryRow("SELECT count(*) FROM requests WHERE state='queued'").Scan(&s.Queued)
+	var err error
+	s.Waits, err = q.waits(reserved, "")
 	if err != nil {
 		return s, err
 	}
+	s.Queued = len(s.Waits)
 	if err = q.store.db.QueryRow(`SELECT count(*),coalesce((SELECT id FROM requests WHERE state='incompatible' ORDER BY rowid LIMIT 1),'') FROM requests WHERE state='incompatible'`).Scan(&s.Incompatible, &s.OldestIncompatible); err != nil {
 		return s, err
 	}
@@ -373,17 +449,14 @@ func (q *Queue) stop() {
 // The backup and change executors share selection. The mutex serializes admission with
 // pause, priority and cancellation, and is released for all host operations.
 func (q *Queue) runOne() (bool, error) {
-	var reserved []string
-	if h, ok := q.host.(interface{ ReservedEnvironments() []string }); ok {
-		reserved = h.ReservedEnvironments()
-	}
+	reserved := q.reservations()
 	q.mu.Lock()
 	if q.stopping || q.paused || q.reason != "" {
 		q.mu.Unlock()
 		return false, nil
 	}
 	s := q.store
-	j, err := s.next(reserved...)
+	j, err := s.next(reserved)
 	if err == nil && ((q.capture != nil && j.Operation == "backup") || (q.active != nil && j.Operation != "backup")) {
 		q.mu.Unlock()
 		return false, nil
@@ -592,5 +665,27 @@ func (q *Queue) lookup(id string) (Job, error) {
 	if !backup.ValidID(id) {
 		return Job{}, errors.New("invalid request ID")
 	}
-	return q.store.lookup(id)
+	reserved := q.reservations()
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	j, err := q.store.lookup(id)
+	if err != nil {
+		return Job{}, err
+	}
+	if j.State == "queued" {
+		waits, e := q.waits(reserved, id)
+		if e != nil {
+			return Job{}, e
+		}
+		if len(waits) > 0 {
+			j.WaitReason = waits[0].WaitReason
+		}
+	} else if j.State == "waiting" {
+		for _, active := range []*Job{q.active, q.capture} {
+			if active != nil && active.ID == id {
+				j.WaitReason = q.liveJob(active).WaitReason
+			}
+		}
+	}
+	return j, nil
 }

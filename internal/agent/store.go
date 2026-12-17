@@ -217,30 +217,39 @@ func (s *store) load(j *Job) (Request, error) {
 	return r, nil
 }
 
-// Compare both ends of a promotion before filtering reserved sites. An
-// older waiter can be bypassed only by work on disjoint sites. Once a job
-// starts under the writer, the writer and capture reservations take over.
-func (s *store) next(reserved ...string) (Job, error) {
-	busy, _ := json.Marshal(append([]string{}, reserved...))
-	var id string
-	err := s.db.QueryRow(`WITH pending AS (
+// Dispatch and inspection use the same blockers. Both ends of a promotion
+// participate in ordering. After a job starts, the writer and reservations
+// take over. A rollback only needs a free change executor. Materialize the
+// queue once in arrival order so a matching predecessor can stop the scan.
+const dispatchSQL = `WITH pending AS MATERIALIZED (
  SELECT rowid AS position,id,operation,state,priority,
         json_extract(binding,'$.Environment') AS env,
         NULLIF(json_extract(binding,'$.StageID'),'') AS stage
- FROM requests WHERE state IN ('queued','waiting')
+ FROM requests WHERE state IN ('queued','waiting') ORDER BY rowid
+), candidates AS (
+ SELECT r.*,
+ (SELECT a.id FROM requests a WHERE a.state IN ('running','waiting')
+  AND (a.operation='backup')=(r.operation='backup')) AS executor,
+ CASE WHEN r.operation!='rollback' THEN (
+  SELECT older.id FROM pending older WHERE older.position < r.position
+  AND (older.env='' OR r.env='' OR older.env IN (r.env,r.stage) OR older.stage IN (r.env,r.stage))
+  LIMIT 1) END AS earlier,
+ CASE WHEN r.operation NOT IN ('rollback','backup') THEN (
+  SELECT b.value FROM json_each(?) b WHERE b.key IN (r.env,r.stage) LIMIT 1) END AS reserved,
+ CASE WHEN r.operation!='rollback' THEN (
+  SELECT h.id FROM review_holds h WHERE h.environment='' OR r.env=''
+  OR h.environment IN (r.env,r.stage) OR h.stage IN (r.env,r.stage)
+  ORDER BY h.id LIMIT 1) END AS hold
+ FROM pending r WHERE r.state='queued'
 )
-SELECT r.id FROM pending r WHERE r.state='queued'
- AND NOT EXISTS (SELECT 1 FROM requests a WHERE a.state IN ('running','waiting')
- AND (a.operation='backup')=(r.operation='backup'))
- AND (r.operation='rollback' OR NOT EXISTS (
- SELECT 1 FROM pending older WHERE older.position < r.position
- AND (older.env='' OR r.env='' OR older.env IN (r.env,r.stage) OR older.stage IN (r.env,r.stage))))
- AND (r.operation IN ('rollback','backup') OR NOT EXISTS (
- SELECT 1 FROM json_each(?) b WHERE b.value IN (r.env,r.stage)))
- AND (r.operation='rollback' OR NOT EXISTS (
- SELECT 1 FROM review_holds h WHERE h.environment='' OR r.env=''
- OR h.environment IN (r.env,r.stage) OR h.stage IN (r.env,r.stage)))
- ORDER BY r.priority DESC,r.position LIMIT 1`, string(busy)).Scan(&id)
+`
+
+func (s *store) next(reserved map[string]string) (Job, error) {
+	busy, _ := json.Marshal(reserved)
+	var id string
+	err := s.db.QueryRow(dispatchSQL+`SELECT id FROM candidates
+ WHERE executor IS NULL AND earlier IS NULL AND reserved IS NULL AND hold IS NULL
+ ORDER BY priority DESC,position LIMIT 1`, string(busy)).Scan(&id)
 	if err != nil {
 		return Job{}, err
 	}

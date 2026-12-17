@@ -316,7 +316,13 @@ func TestAgentSwitchCannotBeCancelled(t *testing.T) {
 	}
 	b := agent.Request{ID: uuid.NewString(), Operation: "backup", Domain: o.Production, ExpectedRevision: 1}
 	a.call("submit", "", &b)
-	a.wait(b.ID, "queued")
+	// The independent backup executor can take this job immediately, but
+	// cannot start it while the switching promotion owns the writer.
+	waiting := a.wait(b.ID, "waiting")
+	status := a.call("status", "", nil).Status
+	if waiting.Started != "" || !strings.Contains(waiting.WaitReason, r.ID) || status.Backup == nil || status.Backup.ID != b.ID || status.Backup.WaitReason != waiting.WaitReason {
+		t.Fatalf("missing writer dependency %+v status %+v", waiting, status)
+	}
 	close(h.release)
 	a.wait(r.ID, agent.Success)
 	a.wait(b.ID, agent.Failed)

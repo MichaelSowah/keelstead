@@ -167,7 +167,14 @@ func Call(path string, m Message) (Reply, error) {
 	if err = c.(*net.UnixConn).CloseWrite(); err != nil {
 		return reply, err
 	}
-	if err = json.NewDecoder(io.LimitReader(c, MaxInput)).Decode(&reply); err != nil {
+	// A status reply includes a reason for every queued request. Keep the
+	// individual request limit independent of this aggregate response.
+	limit := int64(MaxInput)
+	switch m.Action {
+	case "status", "pause", "resume":
+		limit = 16 << 20
+	}
+	if err = json.NewDecoder(io.LimitReader(c, limit)).Decode(&reply); err != nil {
 		return reply, err
 	}
 	if reply.Protocol != m.Protocol {

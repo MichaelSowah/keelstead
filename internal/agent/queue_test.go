@@ -246,7 +246,7 @@ func TestRollbackPreemptionAndStop(t *testing.T) {
 			must(t, <-done)
 			state(t, q, first.ID, Success)
 			state(t, q, ordinary.ID, "queued")
-			next, e := q.store.next()
+			next, e := q.store.next(nil)
 			must(t, e)
 			if next.ID != urgent.ID {
 				t.Fatal("priority")
@@ -296,6 +296,11 @@ func TestSocketVersionAndDisconnect(t *testing.T) {
 		t.Fatal("stale resume")
 	}
 	j := submit(t, q, request("backup"))
+	res, e = Call(path, Message{Version: Version, Action: "get", ID: j.ID})
+	must(t, e)
+	if res.Job.WaitReason != "agent paused" {
+		t.Fatal(res.Job)
+	}
 	res, e = Call(path, Message{Version: "other", Action: "cancel", ID: j.ID})
 	must(t, e)
 	if res.Job.State != Cancelled {

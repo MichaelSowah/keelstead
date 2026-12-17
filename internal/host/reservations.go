@@ -157,9 +157,16 @@ func (s ticketScope) has(d string) bool { return slices.Contains(s.Domains, d) }
 
 // The agent can skip ineligible jobs before assigning the next change
 // executor. This is advisory only. Admission checks the live reservations.
-func (m SiteManager) ReservedEnvironments() []string {
+func (m SiteManager) ReservedEnvironments() map[string]string {
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 	busy, _ := m.host.reservations(ctx)
-	return busy.IDs
+	domains := make(map[string]string, len(busy.IDs))
+	for i, id := range busy.IDs {
+		domains[id] = id
+		if i < len(busy.Domains) {
+			domains[id] = busy.Domains[i]
+		}
+	}
+	return domains
 }

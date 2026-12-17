@@ -2,7 +2,7 @@
 
 [CLI](CLI.md) · [Installation](INSTALLATION.md) · [v0.3.1 acceptance](milestones/v0.3.md#v031-queue-and-local-agent)
 
-**Development build · v0.3.2-dev.5.** One local root operator can queue work on an initialized Ubuntu test host. The agent has no network listener. Sites keep serving when it stops. Direct CLI commands, timers and restricted SSH deployments share the host writer lock with the agent.
+**Development build · v0.3.2-dev.6.** One local root operator can queue work on an initialized Ubuntu test host. The agent has no network listener. Sites keep serving when it stops. Direct CLI commands, timers and restricted SSH deployments share the host writer lock with the agent.
 
 ## Waiting for the host writer
 
@@ -12,7 +12,18 @@ Ordinary CLI changes wait five seconds. Restricted CI waits up to ten minutes, s
 
 Within the queue, a pending site backup precedes later changes to that site, even while waiting for the backup slot. A pending host backup covers every site. After the snapshot, individual reservations decide which sites can change. Emergency rollbacks retain priority. A timer waiting for the slot does not reserve sites.
 
-The agent runs at most one change and one standalone backup concurrently. `keelstead agent status` shows a single job under `Active`. When both executors are occupied, `Active` shows the change and `Backup` shows the capture. Pausing or stopping withdraws waiters and lets running jobs finish. Use matching builds throughout the host, including timers and restricted SSH commands. Older binaries cannot see the reservations.
+The agent runs at most one change and one standalone backup concurrently. `keelstead agent status` shows a single job under `Active`. When both executors are occupied, `Active` shows the change and `Backup` shows the capture. Once an executor takes a request, follow its `WaitReason` there until it starts. Pausing or stopping withdraws waiters and lets running jobs finish. Use matching builds throughout the host, including timers and restricted SSH commands. Older binaries cannot see the reservations.
+
+### Find out why a job is queued
+
+Read `Status.Waits` in `keelstead agent status`. Each queued request has an `ID` and a `WaitReason`. Run `keelstead job status ID` for the same reason under `Job.WaitReason`. Follow an earlier job ID to see what holds it up. A reserved site is named by domain, including the staging domain when a promotion needs both environments. The agent recalculates reasons as work proceeds. A request ready for its next turn shows `ready for dispatch`.
+
+For example, a review hold on site A prevents a full backup from starting. A deployment to site B submitted after that backup must wait its turn too. `Paused` can be false and `BlockReason` empty because the queue is respecting request order. The deployment points to the backup ID. The backup names the hold ID and gives two options.
+
+1. **Keep the backup.** Inspect `keelstead job journal HOLD_ID` and [resolve the hold](#which-control-to-use). Once the work is settled, run `keelstead job ack HOLD_ID`. The backup can start when all its holds clear. Site B can deploy once the backup releases it.
+2. **Skip this backup.** Run `keelstead job cancel BACKUP_ID`. Site B can proceed if it has no other blocker. Site A still needs review. Submit a new backup when ready.
+
+The queued backup does not take the host writer while waiting for review. Direct commands and eligible emergency rollbacks can still run.
 
 ## Enable the agent
 
@@ -81,7 +92,7 @@ An operator pause persists across restarts. It accepts ordinary submissions whil
 
 | Job state | Operator action |
 |---|---|
-| `queued` or `waiting` | The operation has not started. `waiting` means the agent needs the host writer. Use `keelstead job cancel "$id"` to withdraw the request. |
+| `queued` or `waiting` | The operation has not started. Check `WaitReason`. A `waiting` job has an executor and is waiting for host admission, which may include the backup slot. Use `keelstead job cancel "$id"` to withdraw the request. |
 | `running` | Read the journal for detailed steps. Only standalone queued backups accept `job cancel`. Wait for the final result. A published archive may already exist. |
 | `succeeded`, `failed` or `cancelled` | Check the recorded result and site state. Inspect `keelstead backup history` for partial captures and fallback archives. |
 | `incompatible` | Unstarted work from an older build is set aside together. Inspect `Incompatible` and `OldestIncompatible` in agent status. Cancel old entries before deliberately submitting equivalent new requests under new UUIDs. |
@@ -92,7 +103,7 @@ An operator pause persists across restarts. It accepts ordinary submissions whil
 
 - `Paused` means an operator stopped dispatch. Use `keelstead agent resume` when ready.
 - `BlockedID` and `BlockReason` identify a pre-start host or inventory failure. Requests remain queued. Repair the problem, run `keelstead doctor` and resume. A persistent fault blocks again.
-- `Holds` lists outstanding review and switched requests. A site hold covers its environment, any linked staging environment and overlapping full backups. Unrelated sites can proceed. A host-wide hold covers all ordinary jobs. Inspect and resolve the issue, then use `keelstead job ack ID` for that specific request. This releases waiting work immediately if other controls permit. Resume alone leaves holds intact. Acknowledgement neither reruns the request nor repairs the site.
+- `Holds` lists outstanding review and switched requests. A site hold covers its environment, any linked staging environment and overlapping full backups. Unrelated queued changes can proceed unless they depend on an earlier job, such as a [full backup waiting on that hold](#find-out-why-a-job-is-queued). A host-wide hold covers all ordinary jobs. Inspect and resolve the issue, then use `keelstead job ack ID` for that specific request. This releases waiting work immediately if other controls permit. Resume alone leaves holds intact. Acknowledgement neither reruns the request nor repairs the site.
 
 An eligible rollback goes ahead of ordinary work and waiting exclusive operations. The queue allows rollback during a review hold. An operator pause or dispatch block still prevents a new queued rollback. Direct rollback works with the agent stopped. Check the previous distinct release, current revision and site state before submitting.
 

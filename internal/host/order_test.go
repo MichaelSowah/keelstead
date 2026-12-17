@@ -6,6 +6,7 @@ package host
 import (
 	"bytes"
 	"io"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -152,4 +153,93 @@ func TestOrderPromotionBeforeStageChange(t *testing.T) {
 			}
 		})
 	}
+}
+
+func assertQueuedWait(t *testing.T, a agentLab, id string, parts ...string) {
+	t.Helper()
+	s := a.call("status", "", nil).Status
+	j := a.call("get", id, nil).Job
+	if s.Paused || s.BlockReason != "" || s.Queued != len(s.Waits) || j.State != "queued" {
+		t.Fatalf("unexpected dispatch state %+v job %+v", s, j)
+	}
+	for _, w := range s.Waits {
+		if w.ID != id {
+			continue
+		}
+		if w.WaitReason != j.WaitReason {
+			t.Fatalf("different wait reasons %+v %+v", w, j)
+		}
+		for _, part := range parts {
+			if !strings.Contains(j.WaitReason, part) {
+				t.Fatalf("missing %q in %q", part, j.WaitReason)
+			}
+		}
+		return
+	}
+	t.Fatalf("missing queued request %s in %+v", id, s)
+}
+
+func TestAgentFullBackupBehindHold(t *testing.T) {
+	for _, action := range []string{"ack", "cancel"} {
+		t.Run(action, func(t *testing.T) {
+			m, _, o := promotionFixture(t, "docker", "")
+			setupRescue(t, m)
+			a, _ := labAgent(t, m)
+			// Fail the promotion safety backup to produce a real review hold.
+			held := queuedPromotion(previewPromotion(t, m, o))
+			must(t, os.WriteFile(m.host.backups(), []byte("occupied"), 0600))
+			a.call("submit", "", &held)
+			a.wait(held.ID, agent.Review)
+			must(t, os.Remove(m.host.backups()))
+
+			full := agent.Request{ID: uuid.NewString(), Operation: "backup"}
+			deploy := nextDeploy(rescue)
+			deploy.ExpectedRevision = 2
+			a.call("submit", "", &full)
+			a.call("submit", "", &deploy)
+			check := func() {
+				assertQueuedWait(t, a, full.ID, "review hold", "keelstead job ack "+held.ID, "keelstead job cancel "+full.ID)
+				assertQueuedWait(t, a, deploy.ID, full.ID)
+			}
+			check()
+
+			// Direct changes and an emergency rollback can still take the writer.
+			change := nextDeploy(stageTarget)
+			c, err := m.Launch(t.Context(), stageTarget, change.Image, 1)
+			must(t, err)
+			must(t, m.Activate(t.Context(), stageTarget, c.ID, "local", 1))
+			a.success(agent.Request{Operation: "rollback", Domain: stageTarget, ExpectedRevision: 2})
+			check()
+			if action == "ack" {
+				a.call("ack", held.ID, nil)
+				saved := a.wait(full.ID, agent.Success)
+				_, err = m.VerifyBackup(saved.Result)
+				must(t, err)
+			} else {
+				a.call("cancel", full.ID, nil)
+				a.wait(full.ID, agent.Cancelled)
+				if len(a.call("status", "", nil).Status.Holds) != 1 {
+					t.Fatal("cancelling backup released review hold")
+				}
+			}
+			if j := a.wait(deploy.ID, agent.Success); j.WaitReason != "" {
+				t.Fatal("stale reason", j)
+			}
+			if s := a.call("status", "", nil).Status; len(s.Waits) != 0 {
+				t.Fatal("stale waits", s)
+			}
+		})
+	}
+}
+
+func TestAgentReservedStageWait(t *testing.T) {
+	m, _, o := promotionFixture(t, "docker", "")
+	p := queuedPromotion(previewPromotion(t, m, o))
+	release := slowCapture(t, m, stageTarget, stageTarget)
+	a, _ := labAgent(t, m)
+	a.call("submit", "", &p)
+	assertQueuedWait(t, a, p.ID, "reserved", stageTarget)
+	_, err := release()
+	must(t, err)
+	a.wait(p.ID, agent.Success)
 }

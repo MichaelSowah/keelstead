@@ -17,7 +17,7 @@ import (
 	"github.com/keelstead/keelstead/internal/site"
 )
 
-const Version = "v0.3.2-dev.5"
+const Version = "v0.3.2-dev.6"
 const Protocol = 1
 const Socket = "/run/keelstead/agent.sock"
 const MaxInput = 1 << 20
@@ -124,6 +124,7 @@ type Job struct {
 	Binding
 	Priority                                          int
 	State, Step, Submitted, Started, Finished, Result string
+	WaitReason                                        string `json:",omitempty"`
 }
 type Result struct{ State, Info string }
 
