@@ -91,6 +91,11 @@ func (m SiteManager) inventoryContext(ctx context.Context, write bool, fn func(*
 	if h.Step != "complete" || len(h.Pending) != 0 {
 		return errors.New("host initialization incomplete")
 	}
+	if write && l == production {
+		if err := recoverAPI(ctx, s, h); err != nil {
+			return err
+		}
+	}
 	return fn(s, h)
 }
 

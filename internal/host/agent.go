@@ -17,6 +17,7 @@ import (
 	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/engine"
 	"github.com/keelstead/keelstead/internal/inventory"
+	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/postgres"
 	"github.com/keelstead/keelstead/internal/routing"
 	"github.com/keelstead/keelstead/internal/site"
@@ -517,6 +518,19 @@ func (m SiteManager) ServeAgent(ctx context.Context) error {
 		return err
 	}
 	defer q.Close()
+	if l == production {
+		optional, cancel := context.WithCancel(ctx)
+		stopped := make(chan struct{})
+		go func() {
+			defer close(stopped)
+			management.Watch(optional, agent.Version, func() bool {
+				state, err := routing.ReadManagement()
+				return err == nil && state.Enabled()
+			})
+		}()
+		defer func() { cancel(); <-stopped }()
+	}
+
 	return q.Serve(ctx, filepath.Join(l.run, "agent.sock"))
 }
 

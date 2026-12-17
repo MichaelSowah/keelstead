@@ -29,6 +29,8 @@ import (
 	"github.com/keelstead/keelstead/internal/site"
 )
 
+const globalOptions = "{\n    auto_https disable_redirects\n    skip_install_trust\n}\n\n"
+
 const Bootstrap = "http://127.0.0.1:8080 {\n    bind 127.0.0.1\n    respond \"Keelstead\" 200\n}\n"
 
 // Append a second policy so a preview can never relax the app's own CSP.
@@ -165,7 +167,7 @@ https://%s {
 	}
 	if len(blocks) > 0 {
 		sort.Strings(blocks)
-		cfg.File = []byte("{\n    auto_https disable_redirects\n    skip_install_trust\n}\n\n" + Bootstrap + strings.Join(blocks, ""))
+		cfg.File = []byte(globalOptions + Bootstrap + strings.Join(blocks, ""))
 	}
 	if len(redirects) != 0 {
 		sort.Strings(redirects)
@@ -187,6 +189,9 @@ func (c Config) matches(b []byte) bool {
 }
 
 type Caddy struct {
+	policy           string
+	applyManagement  func(context.Context) error
+	checkPort        func() error
 	path, backup, ca string
 	validate         func(context.Context, string) error
 	reload           func(context.Context) error
@@ -194,6 +199,7 @@ type Caddy struct {
 
 func System() Caddy {
 	return Caddy{
+		policy: managementPath, checkPort: PortAvailable, applyManagement: applyManagement,
 		path: "/etc/caddy/Caddyfile", backup: "/var/lib/keelstead/Caddyfile.previous", ca: localCA,
 		validate: func(ctx context.Context, path string) error {
 			ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
@@ -280,6 +286,11 @@ func (c Caddy) Restore(ctx context.Context, from, to Config, s site.Site) error 
 }
 
 func (c Caddy) install(ctx context.Context, from, to Config, recovering, deferReload bool) error {
+	m, e := readManagement(c.policy)
+	if e != nil {
+		return errors.Join(ErrUntouched, e)
+	}
+	from, to = m.render(from), m.render(to)
 	var original []byte
 	valid := func() error {
 		b, err := checked(c.path)
@@ -392,6 +403,11 @@ func (c Caddy) Check(ctx context.Context, expected Config, s site.Site) error {
 	if err != nil {
 		return err
 	}
+	m, e := readManagement(c.policy)
+	if e != nil {
+		return e
+	}
+	expected = m.render(expected)
 	if !expected.matches(b) {
 		return errors.New("Caddyfile mismatch")
 	}

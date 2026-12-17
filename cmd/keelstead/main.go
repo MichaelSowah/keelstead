@@ -5,6 +5,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -23,6 +24,7 @@ var version = agent.Version
 
 const usage = `Keelstead — single-server host management
 
+  keelstead api enable|disable
   keelstead agent status|pause|resume
   keelstead job submit < request.json
   keelstead job list
@@ -106,6 +108,17 @@ func run(args []string, out, errs io.Writer) int {
 		return 0
 	}
 	switch args[0] {
+	case "api":
+		if len(args) != 2 || args[1] != "enable" && args[1] != "disable" {
+			fmt.Fprintln(errs, "usage: keelstead api enable|disable")
+			return 2
+		}
+		msg, err := host.ToggleAPI(context.Background(), args[1] == "enable")
+		if err != nil {
+			return operationError(errs, err)
+		}
+		fmt.Fprintln(out, msg)
+		return 0
 	case "agent", "job":
 		return jobCommand(args, os.Stdin, out, errs, agent.Socket)
 	case "network":
@@ -273,7 +286,7 @@ func report(out io.Writer, checks []host.Check) int {
 	code := 0
 	for _, c := range checks {
 		switch {
-		case errors.Is(c.Err, host.ErrPending), errors.Is(c.Err, host.ErrBackupWarning), errors.Is(c.Err, host.ErrProcessWarning):
+		case errors.Is(c.Err, host.ErrPending), errors.Is(c.Err, host.ErrBackupWarning), errors.Is(c.Err, host.ErrProcessWarning), errors.Is(c.Err, host.ErrAPIWarning):
 			fmt.Fprintln(out, "WARN ", c.Err)
 			if code == 0 {
 				code = 3

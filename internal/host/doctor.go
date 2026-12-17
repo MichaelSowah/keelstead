@@ -60,7 +60,7 @@ func Doctor() []Check {
 		checks = append(checks, Check{"Inventory, configuration and key", production.inspect()})
 	}
 	if len(checks) == 3 && checks[2].Err == nil {
-		checks = append(checks, Sites().backupHealth(time.Now()), Sites().processHealth())
+		checks = append(checks, Sites().backupHealth(time.Now()), Sites().processHealth(), managementHealth())
 	}
 	return append(checks, Services()...)
 }
