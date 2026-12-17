@@ -31,6 +31,20 @@ age -d -i recovery.identity archive.tar.age | keelstead backup verify "$ID" --st
 
 This reads the complete decrypted stream without extraction and checks the ID, format, ordered members, hashes and required payloads. A passing check does not prove that the application will restore. Only the fresh-server drill establishes that.
 
+## Database time limits
+
+Each PostgreSQL dump, dump validation, restore and staging mask gets the lesser of six hours and the caller’s remaining time. Validation gets its own limit after export. Restore has the same ceiling as export. The mask’s SQL statement ceiling is also six hours. Short administrative queries retain a two-minute limit. Connection and initial dump lock waits have separate, shorter safeguards.
+
+Manual and scheduled CLI backups share six hours across the whole run. For example, after five hours of export, the CLI has at most one hour for validation and all remaining work. A direct restore can spend up to six hours validating the dump and up to six hours loading it. A helper timeout reports the operation and effective limit. An unreadable dump is a separate error. Check the receipt and retry on a clean, isolated target before concluding that the source archive is damaged.
+
+### Stopping a stalled database helper
+
+1. Check `keelstead agent status`, `keelstead job journal ID` and `keelstead backup history`. Check disk space and I/O and inspect PostgreSQL lock waits before declaring a helper stuck. A long restore may still be progressing.
+2. For a standalone queued backup, use `keelstead job cancel ID`. For a direct foreground backup, use Ctrl-C. For a scheduled backup, identify the exact active backup service with `systemctl list-units 'keelstead-backup-*.service'` and stop only that unit. Stopping the agent drains its active request.
+3. If cancellation is unavailable, identify the exact database helper under the expected Keelstead process using `ps -eo pid,ppid,pgid,etime,comm --forest`. In PostgreSQL, check `pg_stat_activity` for the matching database, role, application and start time. For a confirmed stalled query, use [PostgreSQL query cancellation](https://www.postgresql.org/docs/16/functions-admin.html#FUNCTIONS-ADMIN-SIGNAL) with `SELECT pg_cancel_backend(PID)` in an administrative session. Use the PostgreSQL backend PID here. A validation-only `pg_restore` reads a file and has no database session.
+4. If the client itself is still stuck, reconfirm its operating-system PID and parent, then send `kill -TERM CLIENT_PID` to that individual `pg_dump`, `pg_restore` or masking `psql` process. Check that the client and its session have exited. Never signal the whole process group, the PostgreSQL server or an unrelated application migration.
+5. Inspect the journal and backup attempts again. A failed capture can leave fallback archives. The restore uses [one transaction](https://www.postgresql.org/docs/16/app-pgrestore.html) for the dump contents. Provisioning can still leave a private database and roles. Keep an interrupted recovery host isolated, and check for unpublished staging or import resources before retrying. Verify site state before acknowledging any review hold or resuming dispatch.
+
 ## Attempts and local retention
 
 `keelstead backup history` lists captures, scheduled runs, promotion backups, per-site fallback attempts and off-site transfers, newest first. A durable `unfinished` record also covers an interrupted command. Check whether it is still running before retrying. `doctor` reports the latest local whole-host backup age, or `never`, and warns on incomplete latest attempts or an age over 36 hours. Age uses receipt timestamps and file sizes. Run `backup verify` for the full checksum.

@@ -25,7 +25,7 @@ func TestMaskPolicy(t *testing.T) {
 		}
 	}
 	stmt, err := r.statements(valid)
-	if err != nil || !strings.Contains(stmt, "@example.invalid") || strings.Contains(stmt, `"id"=`) || !strings.Contains(stmt, `"details"=NULL`) {
+	if err != nil || !strings.Contains(stmt, "statement_timeout=21600000;") || !strings.Contains(stmt, "@example.invalid") || strings.Contains(stmt, `"id"=`) || !strings.Contains(stmt, `"details"=NULL`) {
 		t.Fatal(stmt, err)
 	}
 }

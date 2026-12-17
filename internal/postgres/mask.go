@@ -95,7 +95,7 @@ func (rules maskPlan) statements(raw string) (string, error) {
 		statements = append(statements, fmt.Sprintf(`UPDATE ONLY public."%s" SET %s;`, table, strings.Join(assignments, ",")))
 	}
 	sort.Strings(statements)
-	return "BEGIN; SET LOCAL search_path=pg_catalog; SET LOCAL statement_timeout='10min'; " + strings.Join(statements, " ") + " COMMIT;", nil
+	return "BEGIN; SET LOCAL search_path=pg_catalog; SET LOCAL statement_timeout=" + fmt.Sprint(dataLimit.Milliseconds()) + "; " + strings.Join(statements, " ") + " COMMIT;", nil
 }
 
 func (rules maskPlan) Check(ctx context.Context, source site.Database, ddl string) error {
@@ -117,6 +117,8 @@ func (rules maskPlan) Apply(ctx context.Context, target site.Database, ddl strin
 	if err != nil {
 		return err
 	}
-	_, err = sql(ctx, target.Physical(), target.Role(true), ddl, query)
-	return err
+	return timed(ctx, "staging mask", dataLimit, func(ctx context.Context) error {
+		_, err := executeSQL(ctx, target.Physical(), target.Role(true), ddl, query)
+		return err
+	})
 }

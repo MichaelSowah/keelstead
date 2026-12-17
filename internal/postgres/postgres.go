@@ -15,7 +15,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -28,8 +27,16 @@ import (
 const hba = "/etc/postgresql/16/main/pg_hba.conf"
 
 func sql(ctx context.Context, db, user, password, query string) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	defer cancel()
+	var result string
+	err := timed(ctx, "administrative query", adminLimit, func(ctx context.Context) error {
+		var e error
+		result, e = executeSQL(ctx, db, user, password, query)
+		return e
+	})
+	return result, err
+}
+
+func executeSQL(ctx context.Context, db, user, password, query string) (string, error) {
 	args := []string{"-XqAtw", "-v", "ON_ERROR_STOP=1", "-h", site.Socket, "-p", "5432", "-d", db, "-U", user}
 	cmd := helper.Command(ctx, "/usr/bin/psql", args...)
 	if user == "postgres" {
@@ -101,7 +108,10 @@ func replaceHBA(before, after []byte) error {
 
 func allowSocket(ctx context.Context, d site.Database) error {
 	current, err := sql(ctx, "postgres", "postgres", "", "SHOW hba_file;")
-	if err != nil || current != hba {
+	if err != nil {
+		return err
+	}
+	if current != hba {
 		return errors.New("expected Ubuntu PostgreSQL 16 main cluster")
 	}
 	old, err := os.ReadFile(hba)
@@ -122,9 +132,9 @@ func allowSocket(ctx context.Context, d site.Database) error {
 	result, err := sql(ctx, "postgres", "postgres", "", "SELECT pg_reload_conf() WHERE NOT EXISTS(SELECT FROM pg_hba_file_rules WHERE error IS NOT NULL);")
 	if err != nil || result != "t" {
 		if !bytes.Equal(next, old) {
-			return errors.Join(errors.New("authentication reload failed"), replaceHBA(next, old))
+			return errors.Join(errors.New("authentication reload failed"), err, replaceHBA(next, old))
 		}
-		return errors.New("authentication reload failed")
+		return errors.Join(errors.New("authentication reload failed"), err)
 	}
 	return nil
 }
@@ -146,7 +156,7 @@ func Provision(ctx context.Context, d site.Database, appPassword, ddlPassword st
  RAISE EXCEPTION 'foreign role';
  END IF; END $$;`, role, d.ID)
 		if _, err := sql(ctx, "postgres", "postgres", "", q); err != nil {
-			return errors.New("cannot prepare database roles")
+			return errors.Join(errors.New("cannot prepare database roles"), err)
 		}
 	}
 	// CREATE DATABASE runs outside a transaction. The generated migration
@@ -157,7 +167,7 @@ func Provision(ctx context.Context, d site.Database, appPassword, ddlPassword st
 	}
 	if owner == "" {
 		if _, err = sql(ctx, "postgres", "postgres", "", "CREATE DATABASE "+name+" OWNER "+ddl+";"); err != nil {
-			return errors.New("cannot create site database")
+			return errors.Join(errors.New("cannot create site database"), err)
 		}
 	} else if owner != ddl {
 		return errors.New("database ownership mismatch")
@@ -181,11 +191,11 @@ func Provision(ctx context.Context, d site.Database, appPassword, ddlPassword st
  ALTER ROLE %[3]s LOGIN PASSWORD '%[5]s';
  COMMIT;`, name, app, ddl, appHash, ddlHash)
 	if _, err = sql(ctx, name, "postgres", "", q); err != nil {
-		return errors.New("cannot grant application access")
+		return errors.Join(errors.New("cannot grant application access"), err)
 	}
 	for i := 0; i < 5; i++ {
-		if Check(ctx, d, appPassword, ddlPassword) == nil {
-			return nil
+		if err = Check(ctx, d, appPassword, ddlPassword); err == nil || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+			return err
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
@@ -203,7 +213,7 @@ func Check(ctx context.Context, d site.Database, appPassword, ddlPassword string
 		}
 		out, err := sql(ctx, d.Physical(), d.Role(migration), pw, "SELECT has_schema_privilege('public','CREATE');")
 		if err != nil || out != expected {
-			return errors.New("database role access check failed")
+			return errors.Join(errors.New("database role access check failed"), err)
 		}
 	}
 	return nil
@@ -224,7 +234,7 @@ func Disable(ctx context.Context, d site.Database) error {
  SELECT pg_terminate_backend(pid,5000) FROM pg_stat_activity WHERE usename IN ('%[1]s','%[2]s');`, a, b, d.Physical())
 	result, err := sql(ctx, "postgres", "postgres", "", query)
 	if err != nil || strings.Contains(result, "f") {
-		return errors.New("database access retirement incomplete")
+		return errors.Join(errors.New("database access retirement incomplete"), err)
 	}
 	return nil
 }

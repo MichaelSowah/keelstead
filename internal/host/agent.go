@@ -15,6 +15,7 @@ import (
 
 	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/inventory"
+	"github.com/keelstead/keelstead/internal/postgres"
 	"github.com/keelstead/keelstead/internal/routing"
 	"github.com/keelstead/keelstead/internal/site"
 )
@@ -195,7 +196,7 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 			info = receipt.ID
 		} else if receipt.ID != "" {
 			return agent.Result{State: agent.Review, Info: "verify archive and backup history"}
-		} else if errors.Is(err, context.Canceled) || ctx.Err() != nil {
+		} else if errors.Is(err, context.Canceled) || ctx.Err() == context.Canceled {
 			return agent.Result{State: agent.Cancelled, Info: "backup stopped, check history for any fallback archives"}
 		}
 	case "discard":
@@ -221,10 +222,15 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 	}
 	if err != nil {
 		// Never return application output, command lines or service errors.
+		result := agent.Result{State: agent.Failed, Info: "inspect site status and backup history"}
 		if r.Operation != "backup" {
-			return m.changeError(db, r)
+			result = m.changeError(db, r)
 		}
-		return agent.Result{State: agent.Failed, Info: "inspect site status and backup history"}
+		var timeout *postgres.TimeoutError
+		if errors.As(err, &timeout) {
+			result.Info = timeout.Error() + ". " + result.Info
+		}
+		return result
 	}
 	return agent.Result{State: agent.Success, Info: info}
 }
