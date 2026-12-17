@@ -6,7 +6,7 @@
 
 ## Local job controls
 
-The [job guide](JOBS.md) covers the optional `v0.3.3-dev.8` agent, request JSON and upgrade order. The first dispatched job can upgrade the inventory to schema 24. Existing commands remain synchronous.
+The [job guide](JOBS.md) covers the optional `v0.3.3-dev.9` agent, request JSON and upgrade order. The first dispatched job can upgrade the inventory to schema 24. Existing commands remain synchronous.
 
 | Command | Use |
 |---|---|
@@ -21,7 +21,7 @@ The [job guide](JOBS.md) covers the optional `v0.3.3-dev.8` agent, request JSON 
 
 ## Prepare a staging copy
 
-**Development only, v0.3.3-dev.8.** Use a disposable host. The first successful preparation advances the whole inventory to schema 17. The first allocation writes schema 18. Promotion requires schema 19, managed workers require schema 20 and application schedulers require schema 21. Preserve a [compatible recovery set](BACKUP-RECOVERY.md#choose-the-operation) first. The v0.1.6 CLI cannot open schemas 17–24.
+**Development only, v0.3.3-dev.9.** Use a disposable host. The first successful preparation advances the whole inventory to schema 17. The first allocation writes schema 18. Promotion requires schema 19, managed workers require schema 20 and application schedulers require schema 21. Preserve a [compatible recovery set](BACKUP-RECOVERY.md#choose-the-operation) first. The v0.1.6 CLI cannot open schemas 17–24.
 
 Start with an active production site and an unused `.test` target domain. Read the active revision with `site status`. This example assumes revision 3.
 
@@ -250,6 +250,17 @@ keelstead site worker orders.example.com --group=imports --disable
 
 Choose 1–32 replicas per group. Omitting `--replicas` starts one worker in a new group and preserves the count on a repeat. Use `--scale=N` to change the count and `--disable` to remove the group. Disable and drain a group before changing its command or timeout. A stuck surplus slot blocks an increase. Inspect that group before retrying.
 
+**Count workers across all groups, including `default`.** The following limits assume one web container and no other attached endpoints. Each replica still needs [memory](RUNTIME-MANAGEMENT.md#container-memory). A draining worker continues to use an address while attached.
+
+| Release bridge | Container addresses | Workers with scheduler | Workers without scheduler |
+|---|---:|---:|---:|
+| New release from dev.9 (`/26`) | 61 | 59 | 60 |
+| Older release (`/29`) | 5 | 3 | 4 |
+
+Upgrading the CLI and agent leaves existing networks in place. If a `/29` cannot fit the requested count, deploy the site again first to obtain a `/26`, then retry. A candidate prepared before the upgrade also keeps its original bridge. Discard it and prepare a fresh candidate if it is too small. Leave Docker networks under Keelstead's control.
+
+Before increasing a count, enabling the scheduler or resuming a group, Keelstead counts all desired replicas, including missing ones. A refused increase preserves the previous counts and scheduler. New releases need a free [network block](SECURITY.md) even during rollback. If dev.8 already switched traffic with missing workers, reduce or disable excess groups, run `keelstead site reconcile` and check the active revision, workers and scheduler. For a queued switch, [review and acknowledge the hold](JOBS.md#which-control-to-use) only after recovery.
+
 The command after `--` replaces the image entrypoint and arguments. Keelstead stores the arguments in plaintext in SQLite and passes them directly to Docker. Put credentials in [secret settings](#environment-settings-and-secrets). Each process uses the committed image, active settings, runtime database access, uploads and deployment bridge. Budget one additional container at the configured memory limit for each worker replica and one for the scheduler. Staging, private candidates, static sites and reverse proxies never receive managed processes.
 
 Handle SIGTERM by refusing new jobs, completing or safely returning the current job and exiting. The timeout is in seconds, with a default of 30 and a range of 1–60. A timeout stops the switch. Keelstead leaves the job to finish. Inspect `--status` and run `keelstead site reconcile` after it exits. A process that ignores SIGTERM needs operator intervention. Docker restarts the running service after a crash. A running state confirms process liveness only. Monitor queue progress separately.
@@ -361,7 +372,7 @@ See the [static file limits](DEPLOYMENT.md#static-website) and [upstream policy]
 
 ## Routing and rollback
 
-In `v0.3.3-dev.8` direct `site rollback` waits without a fixed admission deadline and prints the blocker when it changes. This includes [live work on another site](JOBS.md#which-control-to-use). An abandoned operation still requires reconciliation. Ctrl-C, a hangup or a detected output disconnect withdraws a waiting command.
+In `v0.3.3-dev.9` direct `site rollback` waits without a fixed admission deadline and prints the blocker when it changes. This includes [live work on another site](JOBS.md#which-control-to-use). An abandoned operation still requires reconciliation. Ctrl-C, a hangup or a detected output disconnect withdraws a waiting command.
 
 If you press Ctrl-C during a drain, workers may still be stopping and the scheduler may already be off. Check `keelstead site status DOMAIN` and run `keelstead site reconcile` to finish pending drains and resume processes on the committed release. Check worker and scheduler status before retrying.
 
