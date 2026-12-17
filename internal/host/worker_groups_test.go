@@ -528,3 +528,37 @@ func TestGroupListRetainsHealthySlots(t *testing.T) {
 		t.Fatal(slots)
 	}
 }
+
+func TestWorkerGroupUpgradeRequired(t *testing.T) {
+	ctx := t.Context()
+	m, _, _ := processFixture(t)
+	must(t, m.SetProcess(ctx, stageSource, worker()))
+	_, status := m.WorkerGroup(ctx, stageSource, "default")
+	_, force := m.ForceWorkerGroup(ctx, stageSource, "default", "")
+	_, saved := m.SuspendedProcesses(ctx, stageSource)
+	for _, e := range []error{status, force, saved,
+		m.SetProcess(ctx, stageSource, groupRequest("", 2)),
+		m.SetProcess(ctx, stageSource, site.Process{Role: "worker", Group: "default"}),
+		m.ScaleWorkers(ctx, stageSource, "default", 2),
+		m.ResumeWorker(ctx, stageSource, "default")} {
+		if !errors.Is(e, errUpgradeWorkers) {
+			t.Fatal(e)
+		}
+	}
+	original, e := m.ProcessStatus(ctx, stageSource, "worker")
+	must(t, e)
+	if original.State != "running" {
+		t.Fatal(original)
+	}
+	must(t, m.UpgradeWorkers(ctx))
+	selected, e := m.WorkerGroup(ctx, stageSource, "default")
+	must(t, e)
+	if selected.Running != 1 || selected.Name != "default" {
+		t.Fatal(selected)
+	}
+	missing, e := m.WorkerGroup(ctx, stageSource, "other")
+	must(t, e)
+	if missing.Name != "other" || len(missing.Slots) != 0 {
+		t.Fatal(missing)
+	}
+}

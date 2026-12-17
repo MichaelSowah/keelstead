@@ -173,11 +173,11 @@ func (m SiteManager) ScaleWorkers(ctx context.Context, domain, group string, n i
 		return errors.New("expected a group and 1 to 32 replicas")
 	}
 	return m.updateSite(ctx, domain, false, func(db *inventory.Store, s site.Site) error {
-		if !s.CanRunProcesses() {
-			return errors.New("expected an active production container site")
-		}
 		if err := requireWorkerGroups(db); err != nil {
 			return err
+		}
+		if !s.CanRunProcesses() {
+			return errors.New("expected an active production container site")
 		}
 		ps, err := db.Processes(s)
 		if err != nil {
@@ -275,12 +275,32 @@ type WorkerSlotStatus struct {
 	Draining                     bool
 }
 
-func (m SiteManager) WorkerGroups(ctx context.Context, domain string) (groups []WorkerGroupStatus, err error) {
+func (m SiteManager) WorkerGroups(ctx context.Context, domain string) ([]WorkerGroupStatus, error) {
+	return m.workerGroups(ctx, domain, "")
+}
+
+func (m SiteManager) WorkerGroup(ctx context.Context, domain, group string) (WorkerGroupStatus, error) {
+	if !site.ValidGroup(group) {
+		return WorkerGroupStatus{}, errors.New("invalid worker group")
+	}
+	groups, err := m.workerGroups(ctx, domain, group)
+	if err != nil || len(groups) == 0 {
+		return WorkerGroupStatus{Name: group}, err
+	}
+	return groups[0], nil
+}
+
+func (m SiteManager) workerGroups(ctx context.Context, domain, filter string) (groups []WorkerGroupStatus, err error) {
 	domain, err = site.Domain(domain)
 	if err != nil {
 		return nil, err
 	}
-	err = m.withInventory(false, func(db *inventory.Store, h inventory.Server) error {
+	err = m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) error {
+		if filter != "" {
+			if e := requireWorkerGroups(db); e != nil {
+				return e
+			}
+		}
 		s, e := db.Site(domain)
 		if e != nil {
 			return e
@@ -292,7 +312,8 @@ func (m SiteManager) WorkerGroups(ctx context.Context, domain string) (groups []
 		if e != nil {
 			return e
 		}
-		if !slices.ContainsFunc(ps, func(p site.Process) bool { return p.Role == "worker" }) {
+		selected := func(p site.Process) bool { return p.Role == "worker" && (filter == "" || p.Group == filter) }
+		if !slices.ContainsFunc(ps, selected) {
 			return nil
 		}
 		d, e := m.connect()
@@ -307,7 +328,7 @@ func (m SiteManager) WorkerGroups(ctx context.Context, domain string) (groups []
 		probe, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
 		for _, p := range ps {
-			if p.Role != "worker" {
+			if !selected(p) {
 				continue
 			}
 			state, e := ops.InspectProcessHealth(probe, s, p)

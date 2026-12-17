@@ -52,6 +52,13 @@ func (m SiteManager) SetProcess(ctx context.Context, domain string, req site.Pro
 		return errors.New("invalid production process request")
 	}
 	return m.updateSite(ctx, domain, false, func(db *inventory.Store, s site.Site) error {
+		groups, err := db.WorkerGroupsReady()
+		if err != nil {
+			return err
+		}
+		if !groups && (req.Group != "" || req.Replicas != 0) {
+			return errUpgradeWorkers
+		}
 		if !s.CanRunProcesses() || req.Enabled && s.Stopped {
 			return errors.New("expected a running PHP, Go or Docker production deployment")
 		}
@@ -59,17 +66,8 @@ func (m SiteManager) SetProcess(ctx context.Context, domain string, req site.Pro
 		if err != nil {
 			return err
 		}
-		if req.Role == "worker" {
-			ready, e := db.WorkerGroupsReady()
-			if e != nil {
-				return e
-			}
-			if ready {
-				return m.changeGroup(ctx, db, s, ps, req, false)
-			}
-			if req.Group != "" || req.Replicas != 0 {
-				return errUpgradeWorkers
-			}
+		if req.Role == "worker" && groups {
+			return m.changeGroup(ctx, db, s, ps, req, false)
 		}
 
 		idx := slices.IndexFunc(ps, func(p site.Process) bool { return p.Role == req.Role })
@@ -333,16 +331,25 @@ type emergencyWorker interface {
 }
 
 func (m SiteManager) ForceWorker(ctx context.Context, domain, confirm string) (token string, err error) {
-	return m.ForceWorkerGroup(ctx, domain, "default", confirm)
+	return m.forceWorker(ctx, domain, "", confirm)
 }
 
 func (m SiteManager) ForceWorkerGroup(ctx context.Context, domain, group, confirm string) (token string, err error) {
 	if !site.ValidGroup(group) {
 		return "", errors.New("invalid worker group")
 	}
+	return m.forceWorker(ctx, domain, group, confirm)
+}
+
+func (m SiteManager) forceWorker(ctx context.Context, domain, group, confirm string) (token string, err error) {
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	err = m.updateSite(ctx, domain, false, func(db *inventory.Store, s site.Site) error {
+		if group == "" {
+			group = "default"
+		} else if e := requireWorkerGroups(db); e != nil {
+			return e
+		}
 		if !s.CanRunProcesses() {
 			return errors.New("expected production deployment")
 		}
