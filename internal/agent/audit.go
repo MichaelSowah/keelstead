@@ -60,11 +60,7 @@ func record(ctx context.Context, db executor, actor, event, id string) error {
 }
 
 func denial(ctx context.Context, db executor, reason string) error {
-	switch reason {
-	case "origin", "csrf", "session", "login", "throttled", "invalid", "unavailable", "anonymous", "busy":
-	default:
-		reason = "invalid"
-	}
+	reason = denialReason(reason)
 	_, err := db.ExecContext(ctx, `INSERT INTO denials(minute,reason,total) VALUES(unixepoch()/60,?,1)
  ON CONFLICT(minute,reason) DO UPDATE SET total=total+1`, reason)
 	return err

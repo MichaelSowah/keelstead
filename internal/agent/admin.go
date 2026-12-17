@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"errors"
+	"os"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -16,6 +17,42 @@ import (
 // Local root operations use their own connection to the migrated queue.
 // They must never claim jobs, run recovery or create a missing database.
 type Admin struct{ db *sql.DB }
+
+// Pre-account queues need no revocation. Do not create or migrate a
+// queue during emergency shutdown, or swallow corruption as an old version.
+func DisableAccess(ctx context.Context, path string) error {
+	if _, err := os.Lstat(path); os.IsNotExist(err) {
+		return nil
+	}
+	db, err := queueDB(path, false)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	var v int
+	if err = db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&v); err != nil {
+		return err
+	}
+	if v >= 0 && v < queueSchemaVersion {
+		var valid bool
+		if err = db.QueryRowContext(ctx, `SELECT count(*)=2 AND NOT EXISTS(SELECT 1 FROM sqlite_schema WHERE name IN ('operator','sessions'))
+          FROM sqlite_schema WHERE type='table' AND name IN ('control','requests')`).Scan(&valid); err != nil {
+			return err
+		}
+		if !valid {
+			return errors.New("invalid legacy queue")
+		}
+		var integrity string
+		if err = db.QueryRowContext(ctx, "PRAGMA quick_check").Scan(&integrity); err != nil || integrity != "ok" {
+			return errors.New("damaged legacy queue")
+		}
+		return nil
+	}
+	if v != queueSchemaVersion {
+		return errors.New("unsupported queue version")
+	}
+	return (&Admin{db}).Control(ctx, "api.disable")
+}
 
 func OpenAdmin(path string) (*Admin, error) {
 	db, e := queueDB(path, false)

@@ -82,9 +82,7 @@ func (a *authenticator) consume(id, proof string) bool {
 }
 
 func (a *authenticator) deny(ctx context.Context, reason string) management.Response {
-	if err := denial(ctx, a.s.db, reason); err != nil {
-		reason = "unavailable"
-	}
+	a.s.denied.add(reason)
 	return management.Response{Code: reason}
 }
 
@@ -135,7 +133,15 @@ func (a *authenticator) login(ctx context.Context, r management.Request, id stri
 		return empty, err
 	}
 	defer clear(verifier)
-	if wait := retry - a.now().UnixMilli(); wait > 0 {
+	stamp := a.now().UnixMilli()
+	if retry > stamp+30000 {
+		// Persist the shortened deadline exactly once across restarts.
+		retry = stamp + 30000
+		if _, err = a.s.db.ExecContext(ctx, "UPDATE operator SET retry=?,last_failure=? WHERE generation=? AND retry>?", retry, stamp, generation, retry); err != nil {
+			return empty, err
+		}
+	}
+	if wait := retry - stamp; wait > 0 {
 		res := a.deny(ctx, "throttled")
 		res.Retry = int(min(30, (wait+999)/1000))
 		return res, nil
@@ -210,9 +216,7 @@ func (a *authenticator) session(ctx context.Context, r management.Request, logou
 		if logout {
 			return a.deny(ctx, "session"), nil
 		}
-		if err = denial(ctx, a.s.db, "anonymous"); err != nil {
-			return empty, err
-		}
+		a.s.denied.add("anonymous")
 		return a.issue(), nil
 	}
 	if err != nil {

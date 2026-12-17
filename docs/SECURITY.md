@@ -86,6 +86,12 @@ The [optional probe](INSTALLATION.md#optional-management-probe) has a [dedicated
 
 The [original Linux checks](milestones/v0.3.4-step-a.md) and [dev.2 recovery checks](milestones/v0.3.4-step-a-recheck.md) cover startup restrictions, saturation and port clashes. The API unit hides other users' processes, restricts system calls to the native system service set, protects the clock and hostname, disallows realtime scheduling and hides `/srv/keelstead-public`. Management hostnames are reserved across ports, including on restore. The loopback listener rejects a different HTTP host with 421. Keep the Caddy signing root out of the workstation's system trust store. The browser probe uses a dedicated profile. Omit the local policy and service runtime files from restore media.
 
+### Shared login limits
+
+The login delay and the 256 outstanding challenges are shared by everyone who can reach loopback port 9443. A local shell user can delay or temporarily block browser login by exhausting the challenge pool or triggering the delay. Local CLI control remains independent. A backwards clock adjustment caps the remaining delay at 30 seconds.
+
+The agent buffers anonymous and denial counters by minute and reason, flushing once per second and on clean shutdown. A crash can lose the last second of counts, or more during storage failure. Failed password checks still update the delay and its counter atomically. Account changes, session events, API controls and backup transitions remain transactional. The agent and API units disable core dumps.
+
 ## Planned management access
 
 The [v0.3.4 access plan](milestones/v0.3.4.md) starts with one trusted operator. In v0.3.4, grant the API service only the operations it needs. Run `keelstead-api` under a dedicated unprivileged identity without Docker group membership, sudo, inventory access or host encryption keys.

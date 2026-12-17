@@ -6,9 +6,11 @@ package host
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"strings"
 	"testing"
 
+	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/routing"
 	"github.com/keelstead/keelstead/internal/site"
@@ -80,4 +82,33 @@ func TestWithdrawnDisableAdvice(t *testing.T) {
 		t.Fatal(e)
 	}
 	must(t, checkEnabledSockets(func() error { return nil }))
+}
+
+func TestLoginHealthAdvice(t *testing.T) {
+	for _, test := range []struct {
+		enabled, helper bool
+		advice          string
+	}{
+		{false, true, "keelstead api enable"}, {true, false, "systemctl start keelstead-password.socket"}, {true, true, ""},
+	} {
+		path := t.TempDir() + "/queue.db"
+		q, err := agent.Open(path, make([]byte, 32), nil)
+		must(t, err)
+		must(t, q.Close())
+		db, err := sql.Open("sqlite", path)
+		must(t, err)
+		_, err = db.Exec("INSERT INTO operator(singleton,id,salt,verifier,enabled) VALUES(1,'fixture',zeroblob(16),zeroblob(32),?)", test.enabled)
+		must(t, err)
+		must(t, db.Close())
+		a, err := agent.OpenAdmin(path)
+		must(t, err)
+		var stopped error
+		if !test.helper {
+			stopped = context.Canceled
+		}
+		e := loginHealth(a, nil, stopped)
+		if (e == nil) != (test.advice == "") || e != nil && !strings.Contains(e.Error(), test.advice) {
+			t.Fatal(e)
+		}
+	}
 }

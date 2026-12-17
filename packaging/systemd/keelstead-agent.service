@@ -9,6 +9,7 @@ Type=exec
 ExecStart=/usr/local/bin/keelstead-agent
 User=root
 UMask=0077
+LimitCORE=0
 # Let the agent drain. Do not signal running dump or helper processes.
 KillMode=mixed
 TimeoutStopSec=infinity

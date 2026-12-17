@@ -48,8 +48,9 @@ DROP INDEX IF EXISTS single_executor;
 CREATE UNIQUE INDEX IF NOT EXISTS executor_by_kind ON requests((operation='backup')) WHERE state IN ('waiting','running');`
 
 type store struct {
-	db  *sql.DB
-	key []byte
+	denied denialBuffer
+	db     *sql.DB
+	key    []byte
 }
 
 func open(path string, key []byte) (*store, error) {
@@ -64,7 +65,7 @@ func open(path string, key []byte) (*store, error) {
 		db.Close()
 		return nil, err
 	}
-	return &store{db, key}, nil
+	return &store{db: db, key: key}, nil
 }
 
 func queueDB(path string, create bool) (*sql.DB, error) {

@@ -10,6 +10,7 @@ User=keelstead-api
 Group=keelstead-api
 ExecStart=/usr/local/bin/keelstead-api
 UMask=0077
+LimitCORE=0
 PrivateNetwork=yes
 RestrictAddressFamilies=AF_UNIX
 CapabilityBoundingSet=

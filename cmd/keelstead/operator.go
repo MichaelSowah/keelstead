@@ -11,18 +11,23 @@ import (
 	"io"
 	"os"
 
+	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/host"
 	"golang.org/x/term"
 )
 
 func operatorCommand(args []string, in *os.File, out, errs io.Writer) int {
+	return operatorWith(args, out, errs, term.IsTerminal(int(in.Fd())), func() ([]byte, error) { return term.ReadPassword(int(in.Fd())) }, host.LocalOperator)
+}
+
+func operatorWith(args []string, out, errs io.Writer, terminal bool, readHidden func() ([]byte, error), acquire func() (*agent.Admin, func(), error)) int {
 	if len(args) != 2 {
 		return 2
 	}
 	action := args[0] + " " + args[1]
 	switch action {
 	case "operator reset", "operator create":
-		if !term.IsTerminal(int(in.Fd())) {
+		if !terminal {
 			fmt.Fprintln(errs, "A local terminal is required for hidden password entry.")
 			return 2
 		}
@@ -30,7 +35,30 @@ func operatorCommand(args []string, in *os.File, out, errs io.Writer) int {
 	default:
 		return 2
 	}
-	admin, release, err := host.LocalOperator()
+	var first []byte
+	if action == "operator create" || action == "operator reset" {
+		read := func(prompt string) ([]byte, error) {
+			fmt.Fprint(errs, prompt)
+			password, e := readHidden()
+			fmt.Fprintln(errs)
+			return password, e
+		}
+		var e error
+		first, e = read("New password (15+ characters): ")
+		defer clear(first)
+		if e != nil {
+			return operationError(errs, e)
+		}
+		second, e := read("Confirm password: ")
+		defer clear(second)
+		if e != nil {
+			return operationError(errs, e)
+		}
+		if !bytes.Equal(first, second) {
+			return operationError(errs, errors.New("password confirmation did not match"))
+		}
+	}
+	admin, release, err := acquire()
 	if err != nil {
 		return operationError(errs, err)
 	}
@@ -45,25 +73,6 @@ func operatorCommand(args []string, in *os.File, out, errs io.Writer) int {
 	case "operator revoke":
 		err = admin.Control(ctx, "operator.revoke")
 	default:
-		read := func(prompt string) ([]byte, error) {
-			fmt.Fprint(errs, prompt)
-			password, e := term.ReadPassword(int(in.Fd()))
-			fmt.Fprintln(errs)
-			return password, e
-		}
-		first, e := read("New password (15+ characters): ")
-		defer clear(first)
-		if e != nil {
-			return operationError(errs, e)
-		}
-		second, e := read("Confirm password: ")
-		defer clear(second)
-		if e != nil {
-			return operationError(errs, e)
-		}
-		if !bytes.Equal(first, second) {
-			return operationError(errs, errors.New("password confirmation did not match"))
-		}
 		err = admin.Password(ctx, action == "operator reset", first)
 	}
 	if err != nil {

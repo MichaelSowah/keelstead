@@ -29,6 +29,19 @@ func checkEnabledSockets(check func() error) error {
 	return nil
 }
 
+func loginHealth(a *agent.Admin, err error, helper error) error {
+	if helper != nil {
+		helper = errors.New("password helper stopped, run systemctl start keelstead-password.socket")
+	}
+	if err == nil {
+		defer a.Close()
+		if err = a.Ready(context.Background()); err == nil && !a.Enabled(context.Background()) {
+			err = errors.New("operator access not enabled, run keelstead api enable")
+		}
+	}
+	return errors.Join(err, helper)
+}
+
 func managementHealth() Check {
 	check := Check{Name: "Optional management listener"}
 	state, err := routing.ReadManagement()
@@ -39,6 +52,8 @@ func managementHealth() Check {
 		case state.Enabled():
 			if err = checkEnabledSockets(management.CheckSockets); err == nil {
 				_, err = state.Probe(context.Background())
+				a, e := OperatorAdmin()
+				err = errors.Join(err, loginHealth(a, e, probe("/usr/bin/systemctl", "is-active", "--quiet", "keelstead-password.socket")))
 			}
 		default:
 			if err = errors.Join(routing.PortAvailable(), checkAPIOff(context.Background())); err == nil {
@@ -236,12 +251,10 @@ func adminEnabled(ctx context.Context) bool {
 }
 
 func disableAccess(ctx context.Context) error {
-	a, err := OperatorAdmin()
-	if err != nil {
+	if err := private(production.data, true); err != nil {
 		return err
 	}
-	defer a.Close()
-	return a.Control(ctx, "api.disable")
+	return agent.DisableAccess(ctx, filepath.Join(production.data, "queue.db"))
 }
 
 func ToggleAPI(ctx context.Context, on bool) (string, error) {

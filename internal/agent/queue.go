@@ -41,12 +41,13 @@ func Open(path string, key []byte, host Backend) (*Queue, error) {
 		s.db.Close()
 		return nil, err
 	}
+	q.store.denied.start(s.db)
 	return q, nil
 }
 func (q *Queue) Close() error {
 	q.releaseParked()
 	q.releasePriority()
-	return q.store.db.Close()
+	return errors.Join(q.store.denied.stop(), q.store.db.Close())
 }
 func (q *Queue) releaseParked() {
 	if q.parked != nil {

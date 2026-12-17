@@ -16,6 +16,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"strconv"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -175,6 +176,8 @@ func serve(ctx context.Context, ln *net.UnixListener, uid uint32, version string
 	defer ln.Close()
 	stop := context.AfterFunc(ctx, func() { ln.Close() })
 	defer stop()
+	var pending sync.WaitGroup
+	defer pending.Wait()
 	slots := make(chan struct{}, 8)
 	for {
 		c, e := ln.AcceptUnix()
@@ -187,7 +190,7 @@ func serve(ctx context.Context, ln *net.UnixListener, uid uint32, version string
 		}
 		select {
 		case slots <- struct{}{}:
-			go func() { defer func() { <-slots }(); respond(c, version, handle) }()
+			pending.Go(func() { defer func() { <-slots }(); respond(c, version, handle) })
 		default:
 			c.Close()
 		}
