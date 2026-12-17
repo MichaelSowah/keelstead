@@ -208,6 +208,11 @@ func (s *Store) AdvanceCandidate(c *site.Candidate, next, platform, imageID stri
         WHERE id=? AND operation IN ('site.private','site.cutover.prepare') AND step=?`, next, next, c.ID, c.Step); err != nil {
 		return err
 	}
+	if next == "discarded" {
+		if err = s.recordDiscard(tx, c.ID); err != nil {
+			return err
+		}
+	}
 	if err = tx.Commit(); err != nil {
 		return err
 	}

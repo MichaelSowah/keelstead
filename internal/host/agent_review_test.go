@@ -4,7 +4,10 @@
 package host
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"github.com/keelstead/keelstead/internal/routing"
 	"io"
 	"os"
 	"path/filepath"
@@ -163,4 +166,41 @@ func TestAgentRecreatedQueue(t *testing.T) {
 	if len(ev.Backups) != 1 || len(ev.Jobs) != 2 {
 		t.Fatal(ev)
 	}
+}
+
+type refuseInstall struct{ router }
+
+func (x refuseInstall) Install(context.Context, routing.Config, routing.Config, bool) error {
+	return errors.New("activation rejected")
+}
+
+func TestAgentDiscardFailedActivation(t *testing.T) {
+	m, _, _ := promotionFixture(t, "docker", "")
+	router := m.router
+	m.router = refuseInstall{router}
+	a, stop := labAgent(t, m)
+	r := agent.Request{ID: uuid.NewString(), Operation: "deploy", Domain: stageSource, Mode: "local", ExpectedRevision: 1, Image: stageRepo + "@sha256:" + strings.Repeat("c", 64)}
+	a.call("submit", "", &r)
+	a.wait(r.ID, agent.Failed)
+	stop()
+	s, e := m.recorded(stageSource)
+	must(t, e)
+	if !s.Candidate.Open() {
+		t.Fatal("expected pending candidate")
+	}
+	m.router = router
+	a, _ = labAgent(t, m)
+	reject := agent.Request{ID: uuid.NewString(), Operation: "discard", Domain: stageSource, ExpectedRevision: 1, CandidateID: s.Active.ID}
+	if _, e := agent.Call(a.path, agent.Message{Version: agent.Version, Action: "submit", Input: &reject}); e == nil {
+		t.Fatal("discarded active deployment")
+	}
+	reject.CandidateID = s.Candidate.ID
+	j := a.success(reject)
+	ev, e := m.JobJournal(j.ID)
+	must(t, e)
+	if len(ev.Jobs) != 1 || ev.Jobs[0].Operation != "site.discard" {
+		t.Fatal(ev)
+	}
+	a.success(r)
+	a.success(agent.Request{Operation: "rollback", Domain: stageSource, ExpectedRevision: 2})
 }

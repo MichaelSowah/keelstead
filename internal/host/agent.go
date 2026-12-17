@@ -47,6 +47,10 @@ func (m SiteManager) binding(db *inventory.Store, h inventory.Server, r agent.Re
 		return b, errors.New("site or revision changed")
 	}
 	b.Environment, b.Config = s.ID, s.Config
+	if r.Operation == "discard" && (!s.Candidate.Open() || s.Candidate.ID != r.CandidateID || s.Active.ID == r.CandidateID) {
+		return b, errors.New("no matching private candidate")
+	}
+
 	if r.Operation == "deploy" {
 		if s.Direct() || s.Stopped || s.Candidate.Open() || s.Allows(r.Image) != nil || routing.CheckMode(s.Domain, r.Mode) != nil || s.Mode != "" && s.Mode != r.Mode {
 			return b, errors.New("check site, repository, visibility and candidate")
@@ -179,6 +183,8 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 		} else if errors.Is(err, context.Canceled) || ctx.Err() != nil {
 			return agent.Result{State: agent.Cancelled, Info: "backup stopped, check history for any fallback archives"}
 		}
+	case "discard":
+		err = m.discard(ctx, r.Domain, r.CandidateID)
 	case "deploy":
 		var c site.Candidate
 		c, err = m.Launch(ctx, r.Domain, r.Image, r.ExpectedRevision)
@@ -226,6 +232,12 @@ func (m SiteManager) changeError(db *inventory.Store, r agent.Request) agent.Res
 	jobs, err := db.RequestJobs(r.ID)
 	if err != nil {
 		return review
+	}
+	if r.Operation == "discard" {
+		s, e := db.Site(r.Domain)
+		if e != nil || s.Candidate.Step == "removing" {
+			return review
+		}
 	}
 	if len(jobs) == 0 {
 		attempts, e := m.BackupHistory()

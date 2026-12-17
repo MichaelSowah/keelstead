@@ -244,7 +244,10 @@ func removeCandidate(db *inventory.Store, docker candidateEngine, s site.Site, f
 }
 
 func (m SiteManager) Discard(domain, id string) error {
-	return m.writeSite(domain, func(db *inventory.Store, s site.Site) error {
+	return m.discard(context.Background(), domain, id)
+}
+func (m SiteManager) discard(ctx context.Context, domain, id string) error {
+	return m.updateSite(ctx, domain, false, func(db *inventory.Store, s site.Site) error {
 		if !s.Candidate.Open() || s.Candidate.ID != id {
 			return errors.New("no matching private candidate")
 		}

@@ -169,3 +169,13 @@ func (s *Store) PriorRequest(id string) (p PriorRequest, err error) {
 	}
 	return
 }
+
+// Keep the original candidate's request ID. Commit a separate receipt in
+// the same transaction that records the discard.
+func (s *Store) recordDiscard(tx *sql.Tx, candidate string) error {
+	if s.request == "" {
+		return nil
+	}
+	return change(tx, `INSERT INTO jobs(id,operation,target,step,finished_at,request_id)
+ VALUES(?,'site.discard',?,'discarded',CURRENT_TIMESTAMP,?)`, uuid.NewString(), candidate, s.request)
+}

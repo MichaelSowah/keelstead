@@ -39,6 +39,7 @@ type Request struct {
 	Schema           string
 	Upstream         string
 	Commands         [][]string
+	CandidateID      string `json:",omitempty"`
 }
 
 func Decode(data []byte, value any) error {
@@ -63,7 +64,7 @@ func (r Request) Validate() error {
 	} else if r.Operation != "backup" || r.ExpectedRevision != 0 {
 		return bad
 	}
-	if r.Operation != "deploy" && r.Mode != "" || r.Operation != "migrate" && (r.MigrationID != "" || r.BackupConfirmed) ||
+	if r.Operation != "discard" && r.CandidateID != "" || r.Operation != "deploy" && r.Mode != "" || r.Operation != "migrate" && (r.MigrationID != "" || r.BackupConfirmed) ||
 		r.Operation != "deploy" && r.Operation != "migrate" && r.Image != "" ||
 		r.Operation != "promote" && (r.Stage != "" || r.StageRevision != 0 || r.Baseline != "" || r.Confirm != "" || r.Schema != "" || r.Upstream != "") ||
 		r.Operation != "promote" && r.Operation != "migrate" && r.Commands != nil {
@@ -81,6 +82,10 @@ func (r Request) Validate() error {
 	}
 	switch r.Operation {
 	case "backup":
+	case "discard":
+		if !backup.ValidID(r.CandidateID) {
+			return bad
+		}
 	case "rollback":
 		if r.ExpectedRevision < 2 {
 			return bad

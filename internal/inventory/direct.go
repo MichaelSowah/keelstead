@@ -228,5 +228,8 @@ func (s *Store) DiscardArtifact(item site.Site) error {
 	if err = change(tx, `UPDATE jobs SET step='discarded' WHERE id=? AND target=? AND step='ready' AND id=(SELECT latest_job FROM site_policies WHERE site_id=?)`, item.Candidate.ID, item.ID, item.ID); err != nil {
 		return err
 	}
+	if err = s.recordDiscard(tx, item.Candidate.ID); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
