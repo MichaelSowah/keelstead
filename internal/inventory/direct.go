@@ -174,6 +174,15 @@ func (s *Store) stageArtifact(item site.Site, c site.Candidate, promotion *Promo
 	if !validArtifact(item, c) {
 		return c, errors.New("invalid release")
 	}
+	if item.Type == "proxy" {
+		origin, err := s.Approved(item, c.Origin.URL)
+		if err != nil {
+			return c, err
+		}
+		if origin != c.Origin {
+			return c, errors.New("candidate differs from the approved upstream pin")
+		}
+	}
 	if item.Candidate.Open() {
 		if item.Candidate.Step == "ready" && item.Candidate.Digest == c.Digest {
 			return item.Candidate, nil

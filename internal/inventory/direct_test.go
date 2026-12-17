@@ -55,6 +55,15 @@ func TestMixedRoutes(t *testing.T) {
 	proxy, err := db.Register(h.ID, site.Spec{Domain: "proxy.test", Type: "proxy", Health: "/ready"})
 	must(err)
 	o := site.Origin{URL: "http://127.0.0.1:15100", Address: "127.0.0.1:15100"}
+	if _, err = db.StageArtifact(proxy, site.Candidate{Origin: o, Digest: o.Digest(proxy.Health)}); err == nil {
+		t.Fatal("unapproved proxy candidate accepted")
+	}
+	approved := site.Origin{URL: "https://backend.example.org", Address: "11.22.33.44:443"}
+	must(db.ApproveOrigin(proxy, approved))
+	changed := site.Origin{URL: approved.URL, Address: "11.22.33.45:443"}
+	if _, err = db.StageArtifact(proxy, site.Candidate{Origin: changed, Digest: changed.Digest(proxy.Health)}); err == nil {
+		t.Fatal("changed pin accepted")
+	}
 	must(db.ApproveOrigin(proxy, o))
 	must(db.ApproveOrigin(proxy, o))
 	if _, err = db.Approved(stored, o.URL); err == nil {
