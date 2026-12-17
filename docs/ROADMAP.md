@@ -1,6 +1,6 @@
 # Keelstead roadmap
 
-**Development status · 17 December 2026 · v0.1, v0.2, v0.2.1, v0.2.2, v0.3.1 and v0.3.2 closed · v0.3.3 Steps A–E accepted, dev.9 VPS recheck pending**
+**Development status · 17 December 2026 · v0.1, v0.2, v0.2.1, v0.2.2, v0.3.1, v0.3.2 and v0.3.3 closed · v0.3.4 design review pending**
 
 | Recent checkpoint | Status | Evidence or remaining work |
 |---|---|---|
@@ -86,13 +86,13 @@ Future candidates include Rust, Java and .NET build presets, MySQL or MariaDB, R
 
 ## Proposed v0.3 checkpoints
 
-The test VPS runs `v0.3.2-dev.7` with inventory schema 24 and queue schema 2. The [operator drill](milestones/v0.3.md#operator-drill-on-17-december-2026) verified single-site restore. The [targeted retest](milestones/v0.3.md#final-acceptance-on-17-december-2026) confirmed that rollbacks wait for live operations and require reconciliation after an interrupted change.
+The operator reports the VPS running `v0.3.3-dev.9` with inventory schema 25 and queue schema 2. The [v0.3.3 release checklist](milestones/v0.3.3.md#release-checklist) still needs both Linux scan results. The [operator drill](milestones/v0.3.md#operator-drill-on-17-december-2026) verified single-site restore. The [targeted retest](milestones/v0.3.md#final-acceptance-on-17-december-2026) confirmed that rollbacks wait for live operations and require reconciliation after an interrupted change.
 
 | Step | Work | Evidence to advance |
 |---|---|---|
 | [v0.3.1](milestones/v0.3.md#v031-queue-and-local-agent) | Durable SQLite request queue and minimal local Go agent. Keep the host writer lock. | Recover after interruption without duplicate execution. Keep emergency CLI access. |
 | [v0.3.2](milestones/v0.3.md#v032-backup-concurrency) · Closed | Concurrent backups, site reservations and emergency rollback priority. Deployments remain serialized. | [41 successful live rollbacks](milestones/v0.3.md#final-acceptance-on-17-december-2026), interrupted promotion recovery and backup isolation. |
-| [v0.3.3](milestones/v0.3.3.md#step-e-review) · VPS recheck pending | Named worker groups, a separate scheduler and a test-only Node.js schema migration. | [Steps A through E accepted](milestones/v0.3.3.md#step-e-review). Recheck [seven workers and a scheduler](milestones/v0.3.3.md#release-bridge-capacity) on Docker Engine on the VPS. Production stays at schema 25 or earlier. |
+| [v0.3.3](milestones/v0.3.3.md#final-acceptance) · Closed | Named worker groups, a separate scheduler and a test-only Node.js schema migration. | Seven workers and one scheduler passed deployment, rollback, promotion and 16 interruption tests on the VPS. |
 | [v0.3.4](milestones/v0.3.md#v034-api-and-login) | Versioned Go API, restricted agent access, login, sessions and audit log. Limit remote access to an SSH tunnel. | Independently review the implementation and resolve blocking findings before dashboard work. |
 | [v0.3.5](milestones/v0.3.md#v035-dashboard-and-retired-data) | Vue 3 + Nuxt UI + Vite dashboard with job history, logs and charts. Review permanent deletion of retired data separately. | Exercise all five existing types through the UI and prove deletion cannot affect a reused domain. |
 | [v0.3.6](milestones/v0.3.md#v036-nodejs-hosting) | Node.js hosting preset and CI template. | Stage, promote and roll back a server-rendered application. Serve the dashboard without a Node.js runtime. |
@@ -129,6 +129,8 @@ The original estimate of **12–21 full-time weeks through v0.2** predates the v
 **Estimate after v0.1.5 implementation.** The previous plan allocated 23–40 working days to v0.2 for staging, promotion, recovery and workload tests. The v0.2 recovery measurements use synthetic data. Before inviting users, allow time for a human walkthrough and measure recovery with representative application data. No public launch date has been set.
 
 ## Milestone release checks
+
+Use this template per milestone. See the [v0.3.3 checklist](milestones/v0.3.3.md#release-checklist) for the latest results.
 
 - [ ] Record the exact source commit and Go version. Verify the CLI and agent build metadata for Linux AMD64 and ARM64 using `go version -m`.
 - [ ] Record dated `govulncheck` results for both Linux architectures on the final source revision. Distinguish reachable findings from those in code the programs do not call. Review outstanding advisories, document the disposition of each and repeat the checks after changes.

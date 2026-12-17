@@ -52,4 +52,8 @@ keelstead site run php84.keelstead.test -- php -r 'if (file_put_contents("/uploa
 
 ## 4. Record the independent result
 
-Report the operator, date, commit, architecture, completed steps, sanitized job IDs, timings, recovery result and deviations. Name any step that needed undocumented help. Record who completed the walkthrough and when. Resolve any blocking steps and retest them before inviting users. The v0.2 clean-host application restore is a separate exercise.
+Report the operator, date, commit, architecture, completed steps, sanitized job IDs, timings, recovery result and deviations. Name any step that needed undocumented help. Record who completed the walkthrough and when. Resolve any blocking steps and retest them before inviting users.
+
+## Separate recovery check
+
+- [ ] Before inviting users, restore a current full backup to an empty Ubuntu machine with isolated storage. A fresh VM is sufficient. Use the [fresh-server drill](BACKUP-RECOVERY.md#fresh-server-drill) with disposable application data. Verify private routes, database records, uploads, migration history and suspended worker definitions. After controlled cutover and explicit resume, verify worker counts and a single scheduler. Record the source and target versions, elapsed time and any manual repairs. Keep this result separate from the human walkthrough.
