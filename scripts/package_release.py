@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Package and verify Linux release archives. Never execute an input archive."""
+import argparse
+import gzip
+import io
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tarfile
+import tempfile
+
+sys.dont_write_bytecode = True
+from dashboard import ROOT, digest, revision, verify
+
+VERSION = "v0.3.5-dev.1"
+RC = "4d8cbcf2058aa31f676af57045b17510a2e89215"
+RC_HASH = {
+    "amd64": "d039fc9aa40e111c2c2934b4544b302ffc6e6bb5ccd804990ba748e513dedae0",
+    "arm64": "73e03c51f350e9c1c45eb948f4ade38030162736811deea8bfb1353838af96a2",
+}
+BINS = ("keelstead", "keelstead-agent", "keelstead-api")
+UNITS = ("keelstead-agent.service", "keelstead-api.service", "keelstead-password@.service",
+         "keelstead-api.socket", "keelstead-password.socket")
+COMMON = {*BINS, *UNITS, "keelstead-api.sysusers", "keelstead-api.tmpfiles", "LICENSE", "REVISION"}
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def metadata(rev, manifest):
+    require(re.fullmatch("[a-f0-9]{40}", rev), "invalid revision")
+    if rev == RC:
+        require(manifest is None, "unexpected legacy manifest")
+        return (rev + "\n").encode()
+    require(manifest and json.loads(manifest)["revision"] == rev, "missing or stale manifest")
+    return f"{rev}\ndashboard-sha256={digest(manifest)}\n".encode()
+
+
+def check(archive, arch, rev, expected):
+    data = archive.read_bytes()
+    require(digest(data) == expected, "archive checksum mismatch")
+    names = COMMON | {"SHA256SUMS"}
+    if rev == RC:
+        require(expected == RC_HASH[arch], "unknown rc.1 package")
+    else:
+        names.add("dashboard.json")
+    files = {}
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tf:
+        for item in tf:
+            require(item.isfile() and item.name in names and item.name not in files
+                    and item.size <= 64 << 20, "unexpected archive member")
+            files[item.name] = tf.extractfile(item).read()
+    require(set(files) == names, "incomplete package")
+    sums = files.pop("SHA256SUMS").decode().splitlines()
+    require(sorted(sums) == sorted(f"{digest(b)}  {n}" for n, b in files.items()), "payload checksum mismatch")
+    manifest = files.get("dashboard.json")
+    require(files["REVISION"] == metadata(rev, manifest), "REVISION mismatch")
+    with tempfile.TemporaryDirectory() as tmp:
+        for name in BINS:
+            exe = Path(tmp) / name
+            exe.write_bytes(files[name])
+            info = subprocess.check_output(["go", "version", "-m", exe], text=True)
+            for flag in ("GOOS=linux", "GOARCH=" + arch, "vcs.revision=" + rev, "vcs.modified=false"):
+                require("\tbuild\t" + flag + "\n" in info, f"{name} metadata mismatch for {flag}")
+            if manifest and name == "keelstead-api":
+                require(manifest in files[name] and "\tbuild\t-tags=dashboard\n" in info,
+                        "unbuilt or mismatched dashboard")
+    print(archive.name, expected, files["REVISION"].decode().strip().replace("\n", " "))
+
+
+def build(arch):
+    rev = revision()
+    raw = verify(rev)
+    files = {"dashboard.json": raw, "REVISION": metadata(rev, raw), "LICENSE": (ROOT / "LICENSE").read_bytes()}
+    for unit in UNITS:
+        files[unit] = (ROOT / "packaging/systemd" / unit).read_bytes()
+    for kind in ("sysusers", "tmpfiles"):
+        files["keelstead-api." + kind] = (ROOT / f"packaging/{kind}.d/keelstead-api.conf").read_bytes()
+    with tempfile.TemporaryDirectory() as tmp:
+        for name in BINS:
+            flags = ["-tags", "dashboard"] if name == "keelstead-api" else []
+            exe = Path(tmp) / name
+            subprocess.run(["go", "build", "-buildvcs=true", "-trimpath", "-ldflags=-s -w",
+                            *flags, "-o", exe, "./cmd/" + name], cwd=ROOT, check=True,
+                           env=dict(os.environ, CGO_ENABLED="0", GOOS="linux", GOARCH=arch))
+            files[name] = exe.read_bytes()
+    require(revision() == rev and verify(rev) == raw, "inputs changed during build")
+    files["SHA256SUMS"] = "".join(f"{digest(files[n])}  {n}\n" for n in sorted(files)).encode()
+    dest = ROOT / "bin" / VERSION
+    dest.mkdir(parents=True, exist_ok=True)
+    archive = dest / f"keelstead-{VERSION}-linux-{arch}.tar.gz"
+    with archive.open("wb") as output, gzip.GzipFile(filename="", fileobj=output, mode="wb", mtime=0) as zipped:
+        with tarfile.open(fileobj=zipped, mode="w") as tf:
+            for name, content in sorted(files.items()):
+                info = tarfile.TarInfo(name)
+                info.size = len(content)
+                info.mode = 0o755 if name in BINS else 0o644
+                tf.addfile(info, io.BytesIO(content))
+    checksum = digest(archive.read_bytes())
+    check(archive, arch, rev, checksum)
+    Path(str(archive) + ".sha256").write_text(f"{checksum}  {archive.name}\n")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("arch", choices=RC_HASH)
+    sub = parser.add_subparsers(dest="action", required=True)
+    sub.add_parser("build")
+    reader = sub.add_parser("verify")
+    reader.add_argument("archive", type=Path)
+    reader.add_argument("revision")
+    reader.add_argument("sha256")
+    args = parser.parse_args()
+    if args.action == "build":
+        build(args.arch)
+    else:
+        check(args.archive, args.arch, args.revision, args.sha256)
