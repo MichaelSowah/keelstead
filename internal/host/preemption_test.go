@@ -4,6 +4,7 @@
 package host
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -197,5 +198,19 @@ func TestQueuedBackupKeepsPlaceAfterRollback(t *testing.T) {
 	a.wait(b.ID, agent.Success)
 	if !<-later {
 		t.Fatal("direct writer passed older queued backup")
+	}
+}
+
+func TestArchiveHashStopsAfterYield(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	src := bytes.NewReader(make([]byte, 1<<20))
+	r := archiveReader{ctx, src}
+	_, err := r.Read(make([]byte, 4096))
+	must(t, err)
+	cancel()
+	left := src.Len()
+	if _, err = io.Copy(io.Discard, r); !errors.Is(err, context.Canceled) || src.Len() != left {
+		t.Fatal("read past cancellation", err, src.Len())
 	}
 }

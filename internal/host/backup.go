@@ -287,7 +287,7 @@ func (l layout) capture(ctx context.Context, m *backup.Manifest, fn func(string,
 		return r, err
 	}
 	r = Receipt{m.ID, m.ServerID, m.Scope, fmt.Sprintf("%x", hash.Sum(nil)), info.Size(), m.Completed}
-	if err = checkArchive(path, r); err != nil {
+	if err = checkArchive(ctx, path, r); err != nil {
 		return Receipt{}, err
 	}
 	b, err := json.Marshal(r)
@@ -311,7 +311,21 @@ func (l layout) capture(ctx context.Context, m *backup.Manifest, fn func(string,
 	return r, parent.Sync()
 }
 
-func checkArchive(path string, r Receipt) error {
+// Bound rollback latency during the final ciphertext verification to
+// one read. Do not expose os.File.WriteTo, which would bypass Read.
+type archiveReader struct {
+	ctx context.Context
+	src io.Reader
+}
+
+func (r archiveReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.src.Read(p)
+}
+
+func checkArchive(ctx context.Context, path string, r Receipt) error {
 	if err := private(path, false); err != nil {
 		return err
 	}
@@ -321,7 +335,7 @@ func checkArchive(path string, r Receipt) error {
 	}
 	defer f.Close()
 	h := sha256.New()
-	n, err := io.Copy(h, f)
+	n, err := io.Copy(h, archiveReader{ctx, f})
 	if err != nil {
 		return err
 	}
@@ -336,7 +350,7 @@ func (m SiteManager) VerifyBackup(id string) (Receipt, error) {
 	if err != nil {
 		return r, err
 	}
-	return r, checkArchive(filepath.Join(m.host.backups(), id, backup.Archive), r)
+	return r, checkArchive(context.Background(), filepath.Join(m.host.backups(), id, backup.Archive), r)
 }
 func (m SiteManager) readReceipt(id string) (Receipt, error) {
 	var r Receipt
