@@ -2,7 +2,7 @@
 
 [CLI](CLI.md) · [Installation](INSTALLATION.md) · [v0.3.1 acceptance](milestones/v0.3.md#v031-queue-and-local-agent)
 
-**Development build · v0.3.4-dev.5.** One local root operator can queue work on an initialized Ubuntu test host. The agent has no network listener. Sites keep serving when it stops. Direct CLI commands, timers and restricted SSH deployments share the host writer lock with the agent. [Worker groups and the application scheduler](CLI.md#production-processes) are managed through the direct CLI. The agent never queues group changes or resumes suspended definitions.
+**Development build · v0.3.4-rc.1.** One local root operator can queue work on an initialized Ubuntu test host. The agent has no network listener. Sites keep serving when it stops. Direct CLI commands, timers and restricted SSH deployments share the host writer lock with the agent. [Worker groups and the application scheduler](CLI.md#production-processes) are managed through the direct CLI. The agent never queues group changes or resumes suspended definitions.
 
 ## Waiting for the host writer
 
@@ -111,7 +111,7 @@ An operator pause persists across restarts. It accepts ordinary submissions whil
 
 An eligible rollback goes ahead of ordinary work and waiting exclusive operations. The queue allows rollback during a review hold. An operator pause or dispatch block still prevents a new queued rollback. Direct rollback works with the agent stopped. Check the previous distinct release, current revision and site state before submitting.
 
-In `v0.3.4-dev.5`, if another site's migration, promotion after intent or route switch still owns the writer, direct rollback waits and the agent accepts an eligible queued rollback. The rollback checks the current revision and unfinished operations again before switching. If the owner dies or leaves cleanup unfinished, inspect the journal and run `keelstead site reconcile` before retrying. A rollback refused at that point leaves a running backup alone.
+In `v0.3.4-rc.1`, if another site's migration, promotion after intent or route switch still owns the writer, direct rollback waits and the agent accepts an eligible queued rollback. The rollback checks the current revision and unfinished operations again before switching. If the owner dies or leaves cleanup unfinished, inspect the journal and run `keelstead site reconcile` before retrying. A rollback refused at that point leaves a running backup alone.
 
 On `v0.3.2-dev.6` the same live work can produce an incorrect interruption warning. Check the active job and let it finish before retrying. Use reconciliation if an unfinished entry remains after the writer exits.
 
@@ -149,7 +149,7 @@ This option requires the same target server, its original initialization UUID, a
 
 For a downgrade from schema 25, [stop and remove all labelled worker and scheduler containers](BACKUP-RECOVERY.md#downgrading-from-schema-25) before starting the older binaries.
 
-The local `queue.db` has its own schema version, currently 4. Startup upgrades earlier queues in place. Drain schema 2 or 3 first. A queued, waiting or running request on either version prevents upgrade. Schema 4 adds durable API backup attribution and cancellation on account generation changes. Schema 3 adds the operator, session digests, audit events and minute counters. The migration commits all four tables together. Version 2 permits one backup and one change. An older agent cannot open the upgraded file. Save the drained queue and its matching binaries before upgrading. If startup reports a newer queue schema, keep the queue intact and install a compatible agent and CLI. Do not clear the version marker or recreate the file. Inventory schema 24 and socket protocol 1 are separate compatibility checks.
+For dev.9 hosts, use the [candidate upgrade and rollback runbook](UPGRADE-v0.3.4.md). The local `queue.db` has its own schema version, currently 4. Startup upgrades earlier queues in place. Drain schema 2 or 3 first. A queued, waiting or running request on either version prevents upgrade. Schema 4 adds durable API backup attribution and cancellation on account generation changes. Schema 3 adds the operator, session digests, audit events and minute counters. The migration commits all four tables together. Version 2 permits one backup and one change. An older agent cannot open the upgraded file. Save the drained queue and its matching binaries before upgrading. If startup reports a newer queue schema, keep the queue intact and install a compatible agent and CLI. Do not clear the version marker or recreate the file. Inventory schema 25 and socket protocol 1 are separate compatibility checks.
 
 1. Disable management with the matching CLI if installed. On Step B or later export the audit to private storage. Stop new submissions and coordinate CI, scheduled backups and direct operators. Drain the queue or cancel waiting requests. Resolve reviews first.
 2. Run `keelstead agent pause` and check `keelstead agent status` for `Paused` true, `Active` null and `Queued` and `Incompatible` zero, no outstanding holds and no host block. Stop the unit and wait for it to exit.
