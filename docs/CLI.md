@@ -4,9 +4,21 @@
 
 **v0.1.6** adds [persistent uploads and memory limits](#persistent-uploads-and-memory), [migration history](#one-off-application-commands) and safer recovery. Ordinary interactive site changes wait up to five seconds for the host lock, then check the current revision. After a timeout inspect status before retrying. See [CI deployment](CI-CD.md) and [operator checks](OPERATOR-CHECKLIST.md).
 
+## Management probe
+
+The [Step A setup guide](INSTALLATION.md#optional-management-probe) covers the optional service, certificate and SSH tunnel. The agent and CLI still work without it.
+
+| Local root command | Effect |
+|---|---|
+| `keelstead api enable` | Check the account, directories, agent and port before enabling the loopback listener. Print the exact probe URL and CA fingerprint after an end-to-end check. |
+| `keelstead api disable` | Remove the management route and disable the socket. Use this to recover customer sites if another program claimed port 9443 while Caddy was starting. |
+| `keelstead doctor` | Warn about a clash, unfinished toggle, unavailable probe or missing optional components. A management warning alone exits 3. |
+
+A successful change normally reloads Caddy once. Repeating the same setting requires no reload. An interrupted toggle returns to off on the next inventory write. `GET /api/v1/` returns `{"status":"inert"}`. There is no login, browser operation or dashboard yet.
+
 ## Local job controls
 
-The [job guide](JOBS.md) covers the optional `v0.3.3-dev.9` agent, request JSON and upgrade order. The first dispatched job can upgrade the inventory to schema 24. Existing commands remain synchronous.
+The [job guide](JOBS.md) covers the optional `v0.3.4-dev.1` agent, request JSON and upgrade order. The first dispatched job can upgrade the inventory to schema 24. Existing commands remain synchronous.
 
 | Command | Use |
 |---|---|
@@ -21,7 +33,7 @@ The [job guide](JOBS.md) covers the optional `v0.3.3-dev.9` agent, request JSON 
 
 ## Prepare a staging copy
 
-**Development only, v0.3.3-dev.9.** Use a disposable host. The first successful preparation advances the whole inventory to schema 17. The first allocation writes schema 18. Promotion requires schema 19, managed workers require schema 20 and application schedulers require schema 21. Preserve a [compatible recovery set](BACKUP-RECOVERY.md#choose-the-operation) first. The v0.1.6 CLI cannot open schemas 17–24.
+**Development only, v0.3.4-dev.1.** Use a disposable host. The first successful preparation advances the whole inventory to schema 17. The first allocation writes schema 18. Promotion requires schema 19, managed workers require schema 20 and application schedulers require schema 21. Preserve a [compatible recovery set](BACKUP-RECOVERY.md#choose-the-operation) first. The v0.1.6 CLI cannot open schemas 17–24.
 
 Start with an active production site and an unused `.test` target domain. Read the active revision with `site status`. This example assumes revision 3.
 
@@ -372,7 +384,7 @@ See the [static file limits](DEPLOYMENT.md#static-website) and [upstream policy]
 
 ## Routing and rollback
 
-In `v0.3.3-dev.9` direct `site rollback` waits without a fixed admission deadline and prints the blocker when it changes. This includes [live work on another site](JOBS.md#which-control-to-use). An abandoned operation still requires reconciliation. Ctrl-C, a hangup or a detected output disconnect withdraws a waiting command.
+In `v0.3.4-dev.1` direct `site rollback` waits without a fixed admission deadline and prints the blocker when it changes. This includes [live work on another site](JOBS.md#which-control-to-use). An abandoned operation still requires reconciliation. Ctrl-C, a hangup or a detected output disconnect withdraws a waiting command.
 
 If you press Ctrl-C during a drain, workers may still be stopping and the scheduler may already be off. Check `keelstead site status DOMAIN` and run `keelstead site reconcile` to finish pending drains and resume processes on the committed release. Check worker and scheduler status before retrying.
 

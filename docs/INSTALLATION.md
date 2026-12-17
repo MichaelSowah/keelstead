@@ -4,7 +4,7 @@
 
 **Development build.** Use a disposable Ubuntu 24.04 LTS VM with systemd, AMD64 or ARM64, root access, working DNS, trusted CA certificates and outbound access to the package repositories. Keep the provider console available. Installation changes system packages and networking. Existing hosting stacks and production servers are outside this test.
 
-For the [human walkthrough](OPERATOR-CHECKLIST.md) before user invitations, build the intended commit from a clean checkout. A local Ubuntu VM with its own disk and systemd is suitable. The [accepted AI run](milestones/v0.1.6.md#independent-ai-walkthrough) used `d8fe9d4`. The current development CLI reports `v0.3.3-dev.9`.
+For the [human walkthrough](OPERATOR-CHECKLIST.md) before user invitations, build the intended commit from a clean checkout. A local Ubuntu VM with its own disk and systemd is suitable. The [accepted AI run](milestones/v0.1.6.md#independent-ai-walkthrough) used `d8fe9d4`. The current development CLI reports `v0.3.4-dev.1`.
 
 The current installer sets up the CLI and hosting services. It leaves the [schema 25 migration](CLI.md#worker-inventory-upgrade) to an explicit administrator command. Enable the [optional local agent](JOBS.md#enable-the-agent) separately. Preserve a compatible full backup before the first queued operation upgrades the inventory to schema 24. For an existing agent follow the [upgrade order](JOBS.md#upgrade-order). The [Vue dashboard](ARCHITECTURE.md#dashboard-delivery) and API are planned. The Vue 3 + Nuxt UI + Vite build will ship as static files, so operators will not need to install Node.js to serve the dashboard.
 
@@ -152,6 +152,60 @@ If APT reports a partially configured package or a repository key changes, resol
 
 ## After installation
 
-Check `keelstead version`. With `v0.1.6`, try the [local static exercise](milestones/v0.1.4.md#try-it-locally) or [Go exercise](milestones/v0.1.3.md#try-a-go-service) after recovery confirmation. Before upgrading an existing test server, [preserve compatible state](BACKUP-RECOVERY.md#choose-the-operation). Ordinary application operations can advance the inventory to schema 16. In v0.3.3-dev.9, [preparing and allocating staging](CLI.md#prepare-a-staging-copy) can advance it to 17 and 18 respectively. Back up the inventory and corresponding host state before these writes. The optional [CI setup](CI-CD.md#prepare-the-host) requires an operator-installed SSH grant. The installer leaves existing SSH access untouched. The first static publication creates `/srv/keelstead-public/` separately from private site storage. Provisioning a database updates the PostgreSQL 16 main cluster's `pg_hba.conf` and reloads its authentication rules.
+Check `keelstead version`. With `v0.1.6`, try the [local static exercise](milestones/v0.1.4.md#try-it-locally) or [Go exercise](milestones/v0.1.3.md#try-a-go-service) after recovery confirmation. Before upgrading an existing test server, [preserve compatible state](BACKUP-RECOVERY.md#choose-the-operation). Ordinary application operations can advance the inventory to schema 16. In v0.3.4-dev.1, [preparing and allocating staging](CLI.md#prepare-a-staging-copy) can advance it to 17 and 18 respectively. Back up the inventory and corresponding host state before these writes. The optional [CI setup](CI-CD.md#prepare-the-host) requires an operator-installed SSH grant. The installer leaves existing SSH access untouched. The first static publication creates `/srv/keelstead-public/` separately from private site storage. Provisioning a database updates the PostgreSQL 16 main cluster's `pg_hba.conf` and reloads its authentication rules.
 
 The signed download bootstrap, upgrade and uninstall commands are future work. See the [roadmap](ROADMAP.md).
+
+## Optional management probe
+
+**Development only · v0.3.4-dev.1.** This installs an inert HTTPS endpoint for [Step A review](milestones/v0.3.4-step-a.md). There is no account setup, login or customer data. The base installer leaves it off. Before upgrading a review host, disable any earlier probe, follow the [agent upgrade order](JOBS.md#upgrade-order) and keep an independent root SSH session open. Preserve a verified full backup and compatible state. Never import the source host's management policy onto a restore target.
+
+Use the matching Linux development package on a disposable Ubuntu 24.04 system. After initialization and recovery confirmation, verify the package against the independently supplied checksum. Install the matching CLI and agent using the [agent instructions](JOBS.md#enable-the-agent). Then, as root from the unpacked package, check that `keelstead-api` is an unused local identity or the dedicated account from a prior installation. Never reuse another service's account.
+
+```bash
+sha256sum -c SHA256SUMS
+./keelstead-api version
+install -m 0755 keelstead-api /usr/local/bin/
+install -D -m 0644 keelstead-api.sysusers /etc/sysusers.d/keelstead-api.conf
+install -D -m 0644 keelstead-api.tmpfiles /etc/tmpfiles.d/keelstead-api.conf
+systemd-sysusers /etc/sysusers.d/keelstead-api.conf
+systemd-tmpfiles --create /etc/tmpfiles.d/keelstead-api.conf
+install -m 0644 keelstead-api.service keelstead-api.socket /etc/systemd/system/
+systemctl daemon-reload
+keelstead agent status
+keelstead doctor
+keelstead api enable
+```
+
+Keep the two runtime directories owned by root. Do not start the service directly or edit the Caddyfile. Caddy connects to a systemd socket. The API service can only use Unix sockets. The main agent has a separate bounded listener for this channel. If the account or runtime directories are wrong, repair the dedicated account and reapply the tmpfiles definition. The CLI and jobs remain available.
+
+### Reach the probe from a workstation
+
+Keep the printed URL and SHA-256 fingerprint. Replace `HOST` with the SSH destination. Verify the SSH host key. In one terminal keep the following tunnel running.
+
+```bash
+ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:9443:127.0.0.1:9443 root@HOST
+```
+
+In another terminal, download only the public certificate and compare the printed digest with the one from `keelstead api enable`. Stop on any mismatch. Enter the exact printed URL, including its server-specific `.localhost` name and port. The expected response is `{"status":"inert"}`.
+
+```bash
+ssh root@HOST 'cat /var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt' > keelstead-review-ca.crt
+openssl x509 -in keelstead-review-ca.crt -outform DER | shasum -a 256
+read -r PROBE_URL
+curl --noproxy '*' --cacert keelstead-review-ca.crt "$PROBE_URL"
+```
+
+**Do not trust this CA system-wide or import it into the macOS Keychain.** Its signing key lives on the VPS and can sign for any hostname. Use `--cacert` for a single request or a fresh, disposable Firefox profile used exclusively for this server. Firefox 161.0 on macOS resolved the server-specific `.localhost` name and used a profile-local certificate database in the lab.
+
+1. Use `about:profiles` to create and launch a separate profile. Keep browser sync off. Set `security.enterprise_roots.enabled` to `false` in `about:config` and check that no device policy overrides it.
+2. In that profile open Settings → Privacy & Security → Certificates → View Certificates → Authorities → Import. Choose the verified certificate and trust it for websites only in this profile. Never browse other sites in this profile. Do not accept a certificate exception.
+3. Visit the exact probe URL through the tunnel. A different hostname, scheme or port is outside the supported origin. Close the tunnel and remove the disposable profile after review. The lab tested profile-local NSS trust and a loopback relay. The menu steps and a remote SSH tunnel still need an operator walkthrough.
+
+### Port conflicts and shutdown
+
+Port 9443 is optional, so it does not block installation. `doctor` warns about conflicts and enablement checks both loopback TCP and UDP before changing the configuration. A successful toggle normally reloads Caddy once, which can drop opening or idle connections. Repeating the setting requires no reload.
+
+**If another process takes 9443 while Caddy is stopped, the entire web server can fail to start.** From the root SSH session run `keelstead api disable`. This removes the managed listener and asks systemd to start Caddy if necessary. Check `systemctl is-active caddy`, a customer URL and `keelstead doctor`. A warning remains while the port is occupied. Resolve ownership of the port before enabling again. An interrupted toggle leaves a pending record that the next writer recovers to off. Use `keelstead api disable` explicitly for immediate recovery.
+
+Disable the listener before reverting to a build that does not recognize it. Stop the API socket and service before removing the optional units. Remove only Keelstead-owned runtime paths and the dedicated account after checking that no other service depends on them. Leave `keelstead-agent.service` and its private socket intact.

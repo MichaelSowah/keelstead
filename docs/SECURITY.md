@@ -76,9 +76,15 @@ Keep the host restriction for v0.2 staging. Use in-process test doubles for call
 
 ## Local job agent
 
-The optional [v0.3.1 agent](JOBS.md) runs as root. Filesystem access to its `0600` Unix socket inside a private `0700` directory is the local trust boundary. The agent sets the actor to `local-root`. Keep the socket private. Remote operators and applications have no direct access.
+The optional [local job agent](JOBS.md) runs as root. Filesystem access to its `0600` Unix socket inside a private `0700` directory is the local trust boundary. The agent sets the root CLI actor to `local-root`. Keep the socket private. Remote operators and applications have no direct access.
 
 The queue encrypts the typed payload with XChaCha20-Poly1305 under a key derived from the host key. Associated data binds the request ID, version and inventory target. A separate keyed fingerprint detects conflicting ID reuse. The agent stores it in the local queue and in the schema 24 inventory. The journal contains no queued command arguments. Terminal transitions clear the payload, including on cancellation or review. SQLite uses [secure deletion](https://www.sqlite.org/pragma.html#pragma_secure_delete) and a delete-mode journal. This cannot erase earlier disk snapshots. Protect offline copies separately. Status exposes operational metadata and coarse results. Never submit secret settings, recovery keys or restore keys.
+
+## Step A isolation
+
+The [optional probe](INSTALLATION.md#optional-management-probe) has a [dedicated systemd service](../packaging/systemd/keelstead-api.service). Caddy alone serves the loopback management route. It passes requests over a [systemd socket](../packaging/systemd/keelstead-api.socket) to a service with a private network namespace and only Unix sockets. The agent uses a separate restricted socket and checks the API peer identity. Step A responds to a version handshake only. A missing API identity or invalid runtime directory keeps this channel unavailable without disabling local CLI jobs.
+
+The [Linux checks](milestones/v0.3.4-step-a.md) cover startup restrictions, saturation and port clashes. Keep the Caddy signing root out of the workstation's system trust store. The browser probe uses a dedicated profile. Omit the local policy and service runtime files from restore media.
 
 ## Planned management access
 

@@ -2,7 +2,7 @@
 
 [CLI](CLI.md) · [Installation](INSTALLATION.md) · [v0.3.1 acceptance](milestones/v0.3.md#v031-queue-and-local-agent)
 
-**Development build · v0.3.3-dev.9.** One local root operator can queue work on an initialized Ubuntu test host. The agent has no network listener. Sites keep serving when it stops. Direct CLI commands, timers and restricted SSH deployments share the host writer lock with the agent. [Worker groups and the application scheduler](CLI.md#production-processes) are managed through the direct CLI. The agent never queues group changes or resumes suspended definitions.
+**Development build · v0.3.4-dev.1.** One local root operator can queue work on an initialized Ubuntu test host. The agent has no network listener. Sites keep serving when it stops. Direct CLI commands, timers and restricted SSH deployments share the host writer lock with the agent. [Worker groups and the application scheduler](CLI.md#production-processes) are managed through the direct CLI. The agent never queues group changes or resumes suspended definitions.
 
 ## Waiting for the host writer
 
@@ -24,6 +24,8 @@ For example, a review hold on site A prevents a full backup from starting. A dep
 2. **Skip this backup.** Run `keelstead job cancel BACKUP_ID`. Site B can proceed if it has no other blocker. Site A still needs review. Submit a new backup when ready.
 
 The queued backup does not take the host writer while waiting for review. Direct commands and eligible emergency rollbacks can still run.
+
+The [optional API probe](INSTALLATION.md#optional-management-probe) uses a different socket, peer check and protocol. Step A accepts a version handshake only. It has no queue operations. The root CLI socket and job runner remain independent. Queue schema 2 stays in use until Step B.
 
 ## Enable the agent
 
@@ -107,7 +109,7 @@ An operator pause persists across restarts. It accepts ordinary submissions whil
 
 An eligible rollback goes ahead of ordinary work and waiting exclusive operations. The queue allows rollback during a review hold. An operator pause or dispatch block still prevents a new queued rollback. Direct rollback works with the agent stopped. Check the previous distinct release, current revision and site state before submitting.
 
-In `v0.3.3-dev.9`, if another site's migration, promotion after intent or route switch still owns the writer, direct rollback waits and the agent accepts an eligible queued rollback. The rollback checks the current revision and unfinished operations again before switching. If the owner dies or leaves cleanup unfinished, inspect the journal and run `keelstead site reconcile` before retrying. A rollback refused at that point leaves a running backup alone.
+In `v0.3.4-dev.1`, if another site's migration, promotion after intent or route switch still owns the writer, direct rollback waits and the agent accepts an eligible queued rollback. The rollback checks the current revision and unfinished operations again before switching. If the owner dies or leaves cleanup unfinished, inspect the journal and run `keelstead site reconcile` before retrying. A rollback refused at that point leaves a running backup alone.
 
 On `v0.3.2-dev.6` the same live work can produce an incorrect interruption warning. Check the active job and let it finish before retrying. Use reconciliation if an unfinished entry remains after the writer exits.
 
@@ -150,5 +152,5 @@ The local `queue.db` has its own schema version, currently 2. Startup upgrades u
 1. Stop new submissions and coordinate CI, scheduled backups and direct operators. Drain the queue or cancel waiting requests. Resolve reviews first.
 2. Run `keelstead agent pause` and check `keelstead agent status` for `Paused` true, `Active` null and `Queued` and `Incompatible` zero, no outstanding holds and no host block. Stop the unit and wait for it to exit.
 3. Verify a compatible full backup. Keep a separate private, encrypted local rollback copy of the stopped, drained `queue.db` alongside the matching inventory, configuration and binaries. Host restore excludes the queue. Never copy pending requests onto a replacement host.
-4. Replace both binaries and the unit together. Reload systemd, start the service and compare `keelstead version`, `keelstead-agent version` and `keelstead agent status`. The two programs must agree on the socket protocol. Protocol 1 allows status, list, inspection, pause and cancellation across builds. Submission, acknowledgement and resume require matching builds. Use the previous matching pair to drain a pre-protocol installation.
+4. Replace both binaries and the unit together. If the optional management probe is installed, disable it first and update its matching binary and units using the [probe guide](INSTALLATION.md#optional-management-probe). Reload systemd, start the service and compare `keelstead version`, `keelstead-agent version` and `keelstead agent status`. The two programs must agree on the socket protocol. Protocol 1 allows status, list, inspection, pause and cancellation across builds. Submission, acknowledgement and resume require matching builds. Use the previous matching pair to drain a pre-protocol installation.
 5. Inspect job history and host health. Resume dispatch explicitly and restore the normal submission schedule.

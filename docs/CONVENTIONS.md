@@ -36,7 +36,7 @@ Hosted Go applications keep their own module paths. A PHP build can use a Keelst
 |---|---|---|
 | CLI | `keelstead` | v0.1 |
 | CLI binary | `/usr/local/bin/keelstead` | v0.1 |
-| API service | `keelstead-api` | Proposed v0.3.4, systemd unit `keelstead-api.service` |
+| API service | `keelstead-api` | v0.3.4 Step A, systemd unit `keelstead-api.service` |
 | Server agent | `keelstead-agent` | Optional v0.3.1 host executable |
 | Agent service | `keelstead-agent` | Optional v0.3.1 systemd unit `keelstead-agent.service` |
 | Operator dashboard | Vue dashboard | Proposed v0.3.5, static assets built with Vue 3 + Nuxt UI + Vite |
@@ -59,8 +59,10 @@ The installer, CLI and optional [local agent](JOBS.md) use these paths on Ubuntu
 | SQLite database | `/var/lib/keelstead/keelstead.db` | Inventory, deployment revisions and job history |
 | Agent queue | `/var/lib/keelstead/queue.db` | Local requests and status, excluded from host restores |
 | Agent socket | `/run/keelstead/agent.sock` | Root-only Unix socket |
-| Management HTTP socket | `/run/keelstead-http/api.sock` | Proposed v0.3.4, Caddy to API |
-| Restricted agent socket | `/run/keelstead-control/api.sock` | Proposed v0.3.4, API to agent |
+| Management policy | `/etc/keelstead/api.state` | Local toggle state, excluded from host restore |
+| Management origin | `https://ks-<server-uuid>.localhost:9443` | Opt-in Caddy listener on loopback |
+| Management HTTP socket | `/run/keelstead-http/api.sock` | v0.3.4 Step A, Caddy to API |
+| Restricted agent socket | `/run/keelstead-control/api.sock` | v0.3.4 Step A, API to agent |
 | Logs | `/var/log/keelstead/` | Keelstead log files |
 | Runtime directory | `/run/keelstead/` | Temporary files and local service sockets |
 | Sites directory | `/srv/keelstead/sites/` | Private site data and future persistent uploads |
