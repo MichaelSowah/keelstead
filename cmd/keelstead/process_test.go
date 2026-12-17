@@ -57,6 +57,9 @@ func (m *cliProcesses) SetProcess(_ context.Context, _ string, p site.Process) e
 }
 
 func (m *cliProcesses) WorkerGroup(_ context.Context, _, group string) (host.WorkerGroupStatus, error) {
+	if group == "typo" {
+		return host.WorkerGroupStatus{Name: group}, nil
+	}
 	return host.WorkerGroupStatus{Name: group, Desired: 4}, nil
 }
 
@@ -124,6 +127,16 @@ func TestWorkerCLI(t *testing.T) {
 				t.Fatal(m.req)
 			}
 		})
+	}
+}
+
+func TestMissingWorkerGroup(t *testing.T) {
+	for action, code := range map[string]int{"--status": 1, "--disable": 0} {
+		var out, errs bytes.Buffer
+		got := processCommand("worker", []string{"app.test", "--group=typo", action}, &out, &errs, new(cliProcesses))
+		if got != code || strings.TrimSpace(out.String()+errs.String()) != "No worker group named typo" {
+			t.Fatal(action, got, out.String(), errs.String())
+		}
 	}
 }
 

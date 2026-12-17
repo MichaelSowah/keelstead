@@ -188,6 +188,13 @@ func processCommand(role string, args []string, out, errs io.Writer, m processCo
 		if err != nil {
 			return operationError(errs, err)
 		}
+		if g.Desired == 0 && len(g.Slots) == 0 {
+			if *disable {
+				fmt.Fprintln(out, "No worker group named", group)
+				return 0
+			}
+			return operationError(errs, fmt.Errorf("No worker group named %s", group))
+		}
 		printWorkerGroups(out, []host.WorkerGroupStatus{g})
 		return 0
 	}

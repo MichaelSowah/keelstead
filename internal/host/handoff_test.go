@@ -325,7 +325,7 @@ func TestHandoffExitedSchedulerWaitsForWorkers(t *testing.T) {
 	d.exited = map[string]bool{"/0": true}
 	d.restarting = "mail/1"
 	count := len(d.starts)
-	if err := m.Reconcile(t.Context()); err == nil || len(d.starts) != count {
+	if err := m.Reconcile(t.Context()); err == nil || !strings.Contains(err.Error(), "scheduled tasks are off") || len(d.starts) != count {
 		t.Fatal(err, d.starts)
 	}
 	status, err := m.ProcessStatus(t.Context(), stageSource, "scheduler")
@@ -359,8 +359,8 @@ func TestHandoffFailedGroup(t *testing.T) {
 		t.Fatal(err)
 	}
 	delete(d.live, "mail/1")
-	if m.Reconcile(t.Context()) == nil || d.live["mail/1"] == "" || d.live["/0"] != "" {
-		t.Fatal("did not repair later group", d.live)
+	if err := m.Reconcile(t.Context()); err == nil || !strings.Contains(err.Error(), "scheduled tasks are off") || d.live["mail/1"] == "" || d.live["/0"] != "" {
+		t.Fatal("expected a repaired sibling and a scheduler warning", err, d.live)
 	}
 	d.fail = ""
 	must(t, m.Reconcile(t.Context()))
