@@ -4,6 +4,10 @@
 
 A repository builds and tests a service, a publisher pushes the tested image, and a separate job sends its immutable reference over SSH. The server has no build runner or source checkout. The same release can be deployed again while its digest remains pullable.
 
+## Planned dashboard build
+
+Keelstead's own [Vue 3 + Nuxt UI + Vite dashboard](ARCHITECTURE.md#dashboard-delivery) will have a separate CI build. Install dependencies from the lockfile, run type checks and tests, then package Vite's `dist/` with the corresponding Go release. Verify deep links and API routing through Caddy. Keep credentials out of the static assets. The application templates below remain for hosted sites. The proposed Node.js hosting template comes in v0.3.6.
+
 ## Choose a template
 
 Copy [templates/ci](../templates/ci) to `.keelstead/ci` in the application repository. Copy [deploy.yml](../templates/ci/deploy.yml) into `.github/workflows/`. Commit both directories. The workflow runs manually on the default branch for one application, one environment and one Linux AMD64 target.

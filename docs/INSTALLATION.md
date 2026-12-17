@@ -6,6 +6,8 @@
 
 For the [human walkthrough](OPERATOR-CHECKLIST.md) before user invitations, build the intended commit from a clean checkout. A local Ubuntu VM with its own disk and systemd is suitable. The [accepted AI run](milestones/v0.1.6.md#independent-ai-walkthrough) used `d8fe9d4`. The current development CLI reports `v0.2.2-dev`.
 
+The current installer sets up the CLI and hosting services. The [planned Vue dashboard](ARCHITECTURE.md#dashboard-delivery), API and agent are not included. The Vue 3 + Nuxt UI + Vite build will ship as static files, so operators will not need to install Node.js to serve the dashboard.
+
 ## Updating existing v0.2 previews
 
 Before [promoting](CLI.md#promote-a-tested-release), save a compatible host backup and retain this build. Promotion requires schema 19. Enabling a [production worker](CLI.md#production-processes) requires at least schema 20. Enabling the application scheduler requires schema 21. Keep a compatible backup before enabling it. Older binaries that lack the corresponding schema cannot read it. For [whole-host restore](BACKUP-RECOVERY.md#fresh-server-drill), complete a fresh installation with its own recovery export and stop before registering any sites. Both whole-host restore and [single-site import](BACKUP-RECOVERY.md#restore-a-site-without-overwriting-production) write schema 22. Before importing a site on an existing host, preserve its inventory and application data.

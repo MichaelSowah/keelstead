@@ -36,9 +36,10 @@ Hosted Go applications keep their own module paths. A PHP build can use a Keelst
 |---|---|---|
 | CLI | `keelstead` | v0.1 |
 | CLI binary | `/usr/local/bin/keelstead` | v0.1 |
-| API service | `keelstead-api` | v0.3, systemd unit `keelstead-api.service` |
-| Server agent | `keelstead-agent` | v0.3, host executable |
-| Agent service | `keelstead-agent` | v0.3, systemd unit `keelstead-agent.service` |
+| API service | `keelstead-api` | Proposed v0.3.4, systemd unit `keelstead-api.service` |
+| Server agent | `keelstead-agent` | Proposed v0.3.1, host executable |
+| Agent service | `keelstead-agent` | Proposed v0.3.1, systemd unit `keelstead-agent.service` |
+| Operator dashboard | Vue dashboard | Proposed v0.3.5, static assets built with Vue 3 + Nuxt UI + Vite |
 
 The [CLI](CLI.md) runs locally in v0.1 and v0.2. Neither release requires an API or agent. See [process boundaries](ARCHITECTURE.md#process-boundaries) for how the services work together from v0.3.
 

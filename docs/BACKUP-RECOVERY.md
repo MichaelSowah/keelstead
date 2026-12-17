@@ -18,6 +18,8 @@ The encrypted tar ends in `manifest.json` format 1. It records timing, CLI, plat
 
 A host set also includes retired environments, a checked SQLite snapshot, Keelstead YAML, rendered Caddy configuration and targets, and the host PostgreSQL access file. A site set excludes sibling environments and shared host files. Keep the matching key export separately. Preserve registry images, external upstream data, operator-managed configuration and any custom cluster roles separately. Each database has its own snapshot time. This is not continuous point-in-time recovery.
 
+The [v0.3.2 proposal](milestones/v0.3.md#v032-backup-concurrency) targets single-site captures so a change to another site can proceed. Whole-host captures remain exclusive under that proposal. The current CLI holds the host writer throughout both kinds of local capture.
+
 ### Check a downloaded archive
 
 On the operator computer compare the downloaded ciphertext SHA-256 against the independently saved receipt. Use the same off-host age identity as for recovery. Run the development CLI locally with the expected backup UUID.
@@ -36,6 +38,14 @@ This reads the complete decrypted stream without extraction and checks the ID, f
 If whole-host capture fails, Keelstead tries independent encrypted backups of each active environment under the inventory lock. It reports individual IDs and skipped environments and exits nonzero, even when every fallback succeeds. Retired environments are only in complete host sets. With `--offsite` each successful fallback is also sent. Resolve the failed job or pause changing writers and repeat the whole-host capture. Literal backslashes in Unix filenames are preserved.
 
 Preview local retention with `keelstead backup prune --keep=7 --check`. Review every listed archive before repeating with `--confirm="$TOKEN"` in place of `--check`. Keep at least two sets per host or environment UUID. Confirmation rechecks the plan and verifies ciphertext before removing complete pairs of local archive and receipt files. Off-site objects, recovery keys and attempt history are separate. Retention is operator-triggered.
+
+## Planned retired data removal
+
+[Site deletion](CLI.md#delete-a-site) currently archives the environment. The [v0.3.5 proposal](milestones/v0.3.md#v035-dashboard-and-retired-data) adds a separate operation for permanently removing its retained data. It is unavailable in `v0.2.2-dev`.
+
+Preview the exact retired environment UUID, managed database and roles, encrypted settings, uploads and exclusively owned releases. Show dependencies and retained copies. Refuse an active identity, an unresolved reference or a conflicting backup, restore or promotion. Bind confirmation to the reviewed identity and resource list. Recheck both under lock and record progress. After interruption, require review and fresh confirmation.
+
+Preserve shared artifacts, external upstreams, the replacement site at a reused domain and a minimal audit record. Future host backups must omit purged payloads and remain restorable. Previous local and off-site backups can still contain the removed data. Apply their separate retention policies and warn operators before restoring an earlier copy.
 
 ## Scheduled backups
 

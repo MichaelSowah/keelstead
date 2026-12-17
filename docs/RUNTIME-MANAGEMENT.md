@@ -33,6 +33,12 @@ Accept a plain HTML directory or the output of a CI build, such as `dist/` or `b
 
 Ordinary sites return 404 for missing files. For client-side routing, offer an explicit [single-page app fallback](https://caddyserver.com/docs/caddyfile/patterns#single-page-apps-spas) to the index for navigation paths. Serve real files first. Missing assets and API paths must never receive the HTML fallback. Use a running service for server-side rendering.
 
+## Planned Node.js hosting
+
+The [v0.3.6 proposal](milestones/v0.3.md#v036-nodejs-hosting) adds a preset for hosted HTTP services, including server-rendered web applications. Build and test the service in CI. Package Node.js and its runtime dependencies in the pinned application image. Apply the same readiness, isolation, promotion and rollback checks as other container sites.
+
+A static export still uses Static Website. Keelstead's own [Vue 3 + Nuxt UI + Vite dashboard](ARCHITECTURE.md#dashboard-delivery) uses Node.js only during development and builds. Serving it requires no Node.js installation on the host.
+
 ## PHP and FrankenPHP
 
 Package PHP 8.4 or 8.5 and the required extensions in your image. Keelstead compares `frankenphp version` with both `php -r` and `frankenphp php-cli -r`. Both probes must report the same PHP version, `Core` and `json`. Managed PostgreSQL requires `pdo_pgsql` in both. The [tested image settings](milestones/v0.1.3.md#php-fixture) cover the non-root runtime and temporary files. In v0.1 the server verifies the resulting image and records its runtime. It rejects version overrides on deployment. To upgrade, publish a replacement image and deploy it by digest. In v0.2, test that replacement in private staging first.
@@ -61,6 +67,8 @@ The first catalog should display compatible versions, installed images, dependen
 The [memory command](CLI.md#persistent-uploads-and-memory) sets equal Docker memory and memory-plus-swap limits for new containers. The PHP template sets two FrankenPHP threads and a 64 MiB PHP request limit in its final image. At the default 256 MiB, this leaves 128 MiB for runtime overhead and temporary data if both requests reach their limits. Review custom images separately. Changing a container limit does not rewrite its PHP configuration.
 
 Before creating a container, Keelstead requires enough available memory for the new limit plus a 256 MiB host reserve. Total physical memory must also fit the active and new limits plus the reserve. This check uses a point-in-time reading. Measure neighboring workloads and PostgreSQL under load.
+
+The [v0.3.3 worker proposal](milestones/v0.3.md#v033-worker-groups) must budget each replica separately, plus the single scheduler. At 256 MiB each, six workers and one scheduler have combined limits of 1,792 MiB (1.75 GiB). Add the web process, deployment overlap, other workloads and host reserve when checking peak capacity. Configured limits differ from measured usage.
 
 ## Capacity test
 

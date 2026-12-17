@@ -197,6 +197,8 @@ A successful switch creates a new production revision. [Rollback](#routing-and-r
 
 ## Production processes
 
+The [planned management queue](milestones/v0.3.md#v031-queue-and-local-agent) will track operator requests. The workers below run inside hosted applications. Named groups are [proposed for v0.3.3](milestones/v0.3.md#v033-worker-groups).
+
 On an active production PHP, Go or Docker site, enable one long-running queue worker, one application scheduler or both. Use an executable present in every release you plan to deploy or roll back to. For example, on a Laravel site with the PHP CLI installed, run
 
 ```bash
@@ -449,7 +451,7 @@ Use `not-applied` only when the change is absent. A reviewed attempt keeps its o
 | Static manifests and release directories | Retain under the archived ID |
 | External proxy destination | Leave untouched |
 
-Permanent removal is a separate, explicitly confirmed operation outside the v0.1 delete command.
+The current CLI only retires sites. [Permanent removal of retired data](BACKUP-RECOVERY.md#planned-retired-data-removal) is proposed as a separate operation in v0.3.5.
 
 ## Backups
 

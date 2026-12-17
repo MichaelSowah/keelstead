@@ -33,6 +33,7 @@ This is the current version of the [original commercial platform roadmap](archiv
 - **Licensing.** Release the core, API, CLI, agent and dashboard under [AGPL-3.0-only](../LICENSE). Publish original documentation under [CC BY 4.0](../LICENSE-DOCS). Reserve the Keelstead name, logo and official artwork under the [branding policy](../TRADEMARKS.md).
 - **Scope.** Start with trusted operators on one Ubuntu 24.04 LTS server. Ship a dashboard, CLI, API, team permissions, diagnostics and recovery before the first stable release. Preserve identifiers and data ownership for multi-server management in v1.x.
 - **Stack.** Use Go for Keelstead and support hosted Go applications as a first-class runtime from v0.1. Embed SQLite and install native Caddy, PostgreSQL 16 and Docker Engine on Ubuntu. Run Go, PHP and generic HTTP images in containers. Caddy serves static files and proxies approved upstreams directly.
+- **Dashboard.** Build a [Vue 3 + Nuxt UI + Vite single-page application](ARCHITECTURE.md#dashboard-delivery) in CI and serve static assets through Caddy. Keep API operations in Go. The dashboard requires no Node.js service on the host.
 - **Releases.** CI builds PHP and Go images. The host accepts finished images by digest through the [CLI](CLI.md). A deployment-only CI job can invoke that operation over SSH. Keep site settings and secrets outside artifacts. Static bundles and proxy policies have their own versioned references. See the [CI/CD contract](CI-CD.md).
 - **Recovery.** Preserve Keelstead state, release artifacts and any site data as distinct recovery assets. Reverting an application, static directory or route preserves live records. Database recovery is a separate, explicit operation.
 
@@ -74,14 +75,29 @@ These are work checkpoints within one release. The [v0.1 checklist](milestones/v
 | [v0.2 · Staging and recovery · Closed](milestones/v0.2.md) | Private clones, migration handling, worker handoff, promotion, backups and restore | Complete PHP upgrade and Go promotion drills, restore static files and routes, and handle a hotfix conflict and an interrupted job. |
 | [v0.2.1 · Backup and recovery · Closed](milestones/v0.2.1.md) | Isolate backup failures, recover one site, return recovered sites to service and rehearse migrations against masked data. | Prove partial capture and retention, recover pre-migration data, verify masking and exercise a public cutover over HTTPS. |
 | [v0.2.2 · Traffic switching and busy uploads](milestones/v0.2.2.md#vps-acceptance) · Closed | Switch existing routes by atomic rename and retry changing files individually. | Zero reloads during static, HTTPS proxy and Docker switches. Recovered PostgreSQL data and matching uploads from both site and host backups. |
-| v0.3 · Operator dashboard and Node.js · On hold | Nuxt UI, versioned Go API, restricted host agent, job history, logs, charts and Node.js presets. Evaluate repository-triggered CI here. | Demonstrate all CLI types through Add Application, deploy a server-rendered app and restart management services without interrupting sites. |
-| v0.4 · Team operations and Python | Site roles, two-factor authentication, audit history, alerts, runtime catalog, worker controls and Python preset | Demonstrate site boundaries, trace deployments, detect a failed backup and qualify a Python service. |
+| [v0.3 · Operator dashboard and Node.js](#proposed-v03-checkpoints) · On hold | Local job queue and agent, backup concurrency, worker groups, authenticated Go API, Vue dashboard and a separate Node.js preset. | Demonstrate all CLI types through Add Application, deploy a server-rendered app and restart management services without interrupting sites. |
+| v0.4 · Team operations and Python | Site roles, two-factor authentication, team audit history, alerts, runtime catalog, team worker controls and Python preset | Demonstrate site boundaries, trace deployments, detect a failed backup and qualify a Python service. |
 | v0.5 · Updates and PHP-FPM | Signed releases, Keelstead upgrades, automated rebuilds, affected-site reports and PHP-FPM support | Recover an interrupted Keelstead upgrade and stage a patch for an existing application on each PHP engine. |
 | v0.6 · Docker Compose | Multi-service deployments, service dependencies, storage and recovery rules | Verify coordinated upgrades and restore a multi-service application. Publish the tested compatibility matrix. |
 | v1.0 · Stable public release | Independent single-server installs, documented upgrades, support diagnostics, migration by restore | A second operator installs, upgrades and restores the platform on supported hardware using only the published guides. |
 | v1.x · Fleet operations | Server enrollment, capacity views, coordinated upgrades, site transfers and optional central management | Disconnect the controller, operate a host locally and reconcile state without replaying old jobs. |
 
 Future candidates include Rust, Java and .NET build presets, MySQL or MariaDB, Redis, file management, branch previews and provider integrations. A compatible prebuilt HTTP image can use the Docker Image type before a dedicated preset exists.
+
+## Proposed v0.3 checkpoints
+
+Implementation remains on hold. These are proposed internal checkpoints, with [acceptance tests and failure cases](milestones/v0.3.md) for each. The current CLI remains `v0.2.2-dev`.
+
+| Step | Work | Evidence to advance |
+|---|---|---|
+| [v0.3.1](milestones/v0.3.md#v031-queue-and-local-agent) | Durable SQLite request queue and minimal local Go agent. Keep the host writer lock. | Recover after interruption without duplicate execution. Keep emergency CLI access. |
+| [v0.3.2](milestones/v0.3.md#v032-backup-concurrency) | Allow a site backup to overlap an unrelated change. Keep deployments serialized. | Deploy B while capturing A, restore A and reject conflicting changes to A. |
+| [v0.3.3](milestones/v0.3.md#v033-worker-groups) | Named worker groups, a separate scheduler and inventory preparation for Node.js. | Migrate existing workers, enforce memory limits and prove single scheduler ownership during rollback. |
+| [v0.3.4](milestones/v0.3.md#v034-api-and-login) | Versioned Go API, restricted agent access, login, sessions and audit log. Limit remote access to an SSH tunnel. | Independently review the implementation and resolve blocking findings before dashboard work. |
+| [v0.3.5](milestones/v0.3.md#v035-dashboard-and-retired-data) | Vue 3 + Nuxt UI + Vite dashboard with job history, logs and charts. Review permanent deletion of retired data separately. | Exercise all five existing types through the UI and prove deletion cannot affect a reused domain. |
+| [v0.3.6](milestones/v0.3.md#v036-nodejs-hosting) | Node.js hosting preset and CI template. | Stage, promote and roll back a server-rendered application. Serve the dashboard without a Node.js runtime. |
+
+The proposal keeps two-factor authentication in v0.4. Require it and review access controls before exposing management endpoints publicly. Evaluate repository-triggered CI separately from the dashboard build.
 
 ## What promotion must guarantee
 

@@ -8,9 +8,15 @@ A developer wants to test a PHP upgrade without putting live orders at risk. The
 
 The same team may run a Go API and a static frontend on that VPS. Each site needs its own history, readiness checks and rollback. The aim is to make the PHP upgrade easier to repeat and verify than a collection of manual scripts while giving other applications the same operational controls.
 
+## Operator dashboard
+
+The [planned dashboard](ARCHITECTURE.md#dashboard-delivery) uses **Vue 3 + Nuxt UI + Vite**. Caddy serves the static interface. The Go API handles login and management requests. The proposed first version is private to the operator through an SSH tunnel. Customer sites keep serving during management outages.
+
+Show the active release and its staging baseline together. If a production hotfix makes promotion unsafe, explain what changed. Show why a job is waiting, whether cancellation is safe and when operator review is required.
+
 ## Application type
 
-The first choice in Add Application is the type. Use the same five values in the v0.1 CLI and the v0.3 dashboard. Each form starts with a domain, then asks only for settings that apply to that type.
+The first choice in Add Application is the type. The proposed v0.3.5 dashboard starts with the five existing CLI types. [Node.js hosting](RUNTIME-MANAGEMENT.md#planned-nodejs-hosting) adds a sixth choice in v0.3.6. Each form starts with a domain, then asks only for settings that apply to that type.
 
 | Type | Inputs | Result |
 |---|---|---|
@@ -20,7 +26,7 @@ The first choice in Add Application is the type. Use the same five values in the
 | Docker Image (`docker`) | Image reference, port, health path, environment settings and optional storage | Run an existing HTTP image without a language-specific build. |
 | Reverse Proxy (`proxy`) | Approved upstream URL and health path | Manage a domain and route to a service the operator runs elsewhere. |
 
-In v0.1, choose PHP versions, extensions, Go toolchains and package paths in the [CI templates](CI-CD.md). The [site CLI](CLI.md) consumes finished images. A later dashboard can initiate those builds. Treat a static frontend and an API as independently versioned sites. Server-side rendering requires a running service.
+In v0.1, choose PHP versions, extensions, Go toolchains and package paths in the [CI templates](CI-CD.md). The [site CLI](CLI.md) consumes finished images. Repository-triggered builds remain a separate proposal. Treat a static frontend and an API as independently versioned sites. Server-side rendering requires a running service.
 
 ## What belongs in the product
 

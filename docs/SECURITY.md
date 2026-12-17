@@ -70,6 +70,15 @@ Keep the host restriction for v0.2 staging. Use in-process test doubles for call
 - On each managed application database, revoke the default public connection grant and explicitly allow only approved roles. Match the [PostgreSQL privileges](https://www.postgresql.org/docs/current/ddl-priv.html) with [local authentication rules](https://www.postgresql.org/docs/current/auth-pg-hba-conf.html). Test both directions between production and staging. Reserve schema changes for a migration identity.
 - Before team access, enforce site-scoped permissions in the API and agent, require strong authentication and log the actor, target, time, outcome and revision for each change. Redact secrets from logs, errors and support bundles.
 
+## Planned management access
+
+The [v0.3 proposal](milestones/v0.3.md#v034-api-and-login) starts with one trusted operator. In v0.3.1, restrict the agent socket to local administrators. In v0.3.4, grant the API service only the operations it needs. Run `keelstead-api` under a dedicated unprivileged identity without Docker group membership, sudo, inventory access or host encryption keys.
+
+- Bind the management listener to loopback. Use an SSH tunnel for remote access and require application login even through the tunnel. Keep both dashboard and API off public site routes. Prevent hosted proxy destinations from targeting management listeners. Require two-factor login and an access review before any public exposure. Two-factor login is planned for v0.4.
+- Require [authorization for each request](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html) and each target. Rotate sessions on login, expire and revoke them, protect state changes against CSRF, rate-limit login attempts and test logout. A static bundle or a hidden button grants no authority.
+- Check the local peer and restrict agent requests to named operations. Resolve resource IDs on the host. Recheck grants, revisions and confirmations at execution time. Reject arbitrary host commands, paths and Docker options. Keep emergency CLI capabilities separate from browser permissions.
+- Record the actor, operation, target, request ID, time, revision and result, including denied actions. Redact secrets and session data. Review authentication, the API and the agent together before building the dashboard. Review new destructive operations before enabling them in the browser.
+
 ## v0.1 secret storage and recovery
 
 ### Preparing recovery

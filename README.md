@@ -12,6 +12,12 @@ The CLI creates [encrypted site and host backups](docs/BACKUP-RECOVERY.md#encryp
 
 When a host capture fails, check [backup history](docs/BACKUP-RECOVERY.md#attempts-and-local-retention) for skipped sites and individual archives. [Restore one site](docs/BACKUP-RECOVERY.md#restore-a-site-without-overwriting-production) under a private name to check a pre-migration backup. [Public cutover](docs/BACKUP-RECOVERY.md#public-cutover) requires separate confirmation.
 
+## Planned operator dashboard
+
+Keelstead will use **Vue 3 + Nuxt UI + Vite** for a static single-page application. Nuxt UI supplies Vue components. Vite builds the assets in CI. Caddy will serve the dashboard at `/` and forward `/api/v1/` to the Go API. The dashboard needs no full Nuxt application, server-side rendering or Node.js process on the VPS.
+
+The [proposed v0.3 sequence](docs/ROADMAP.md#proposed-v03-checkpoints) starts with a local job queue and agent. Login and an independent security review come before the dashboard. The first dashboard would be accessible through an SSH tunnel. A later Node.js preset will serve hosted applications independently of Keelstead's own UI.
+
 ## Build the CLI
 
 With Go 1.26.3 or newer, run these commands from the repository root on macOS or Linux.
