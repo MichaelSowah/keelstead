@@ -31,6 +31,7 @@ type challenge struct {
 }
 type authenticator struct {
 	s          *store
+	queue      *Queue
 	authority  func() string
 	now        func() time.Time
 	hash       hasher
@@ -40,7 +41,7 @@ type authenticator struct {
 }
 
 func (q *Queue) Management(authority func() string) management.Handler {
-	a := &authenticator{s: q.store, authority: authority, now: time.Now, hash: isolatedHash}
+	a := &authenticator{queue: q, s: q.store, authority: authority, now: time.Now, hash: isolatedHash}
 	return a.handle
 }
 func token() string {
@@ -89,14 +90,20 @@ func (a *authenticator) deny(ctx context.Context, reason string) management.Resp
 func (a *authenticator) handle(ctx context.Context, r management.Request) management.Response {
 	id := uuid.NewString()
 	host := a.authority()
-	if host == "" || r.Host != host || ((r.Action != "session" || r.Origin != "") && r.Origin != "https://"+host) {
+	read := r.Action == "environments" || r.Action == "environment" || r.Action == "job"
+	if host == "" || r.Host != host || ((!read && r.Action != "session" && r.Action != "invalid" || r.Origin != "") && r.Origin != "https://"+host) {
 		res := a.deny(ctx, "origin")
 		res.ID = id
 		return res
 	}
 	var res management.Response
 	var err error
+	if !read && (r.Target != "" || r.Cursor != "") {
+		r.Action = "invalid"
+	}
 	switch r.Action {
+	case "environments", "environment", "job":
+		res, err = a.read(ctx, r)
 	case "session":
 		res, err = a.session(ctx, r, false, id)
 	case "login":
@@ -208,10 +215,7 @@ func (a *authenticator) login(ctx context.Context, r management.Request, id stri
 func (a *authenticator) session(ctx context.Context, r management.Request, logout bool, id string) (management.Response, error) {
 	var empty management.Response
 	d := digest(r.Session)
-	var issued, seen int64
-	var actor string
-	now := a.now().Unix()
-	err := a.s.db.QueryRowContext(ctx, `SELECT issued,seen,id FROM sessions CROSS JOIN operator WHERE digest=? AND enabled=1 AND issued>? AND seen>?`, d[:], now-int64(maxLife.Seconds()), now-int64(idleLife.Seconds())).Scan(&issued, &seen, &actor)
+	actor, expiry, err := a.authenticated(ctx, d, !logout)
 	if errors.Is(err, sql.ErrNoRows) {
 		if logout {
 			return a.deny(ctx, "session"), nil
@@ -244,15 +248,27 @@ func (a *authenticator) session(ctx context.Context, r management.Request, logou
 		}
 		return management.Response{Code: "logout_ok"}, tx.Commit()
 	}
-	if now-seen >= 60 {
+	return management.Response{Code: "authenticated", Proof: proof, Expiry: expiry}, nil
+}
+
+func (a *authenticator) authenticated(ctx context.Context, d [32]byte, touch bool) (string, int64, error) {
+	var issued, seen int64
+	var actor string
+	now := a.now().Unix()
+	err := a.s.db.QueryRowContext(ctx, `SELECT issued,seen,id FROM sessions CROSS JOIN operator WHERE digest=? AND enabled=1 AND issued>? AND seen>?`, d[:], now-int64(maxLife.Seconds()), now-int64(idleLife.Seconds())).Scan(&issued, &seen, &actor)
+	if err != nil {
+		return "", 0, err
+	}
+	if touch && now-seen >= 60 {
 		// Concurrent reads coalesce. Never upsert a session after revocation.
 		err = a.s.db.QueryRowContext(ctx, "UPDATE sessions SET seen=? WHERE digest=? AND seen<=? RETURNING seen", now, d[:], now-60).Scan(&seen)
 		if errors.Is(err, sql.ErrNoRows) {
 			err = a.s.db.QueryRowContext(ctx, "SELECT seen FROM sessions WHERE digest=?", d[:]).Scan(&seen)
 		}
 		if err != nil {
-			return empty, err
+			return "", 0, err
 		}
 	}
-	return management.Response{Code: "authenticated", Proof: proof, Expiry: min(seen+int64(idleLife.Seconds()), issued+int64(maxLife.Seconds()))}, nil
+
+	return actor, min(seen+int64(idleLife.Seconds()), issued+int64(maxLife.Seconds())), nil
 }

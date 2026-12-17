@@ -16,6 +16,7 @@ import (
 )
 
 type Queue struct {
+	captureWait       string
 	mu                sync.Mutex
 	store             *store
 	host              Backend
@@ -535,6 +536,17 @@ func (q *Queue) runOne() (bool, error) {
 	isCapture := j.Operation == "backup"
 	if isCapture {
 		q.capture, q.cancelCapture = &j, cancel
+		q.captureWait = "unknown"
+		ctx = context.WithValue(ctx, captureWaitKey{}, func(slot bool) {
+			q.mu.Lock()
+			defer q.mu.Unlock()
+			if q.capture == &j && j.State == "waiting" {
+				q.captureWait = "backup_slot"
+				if slot {
+					q.captureWait = "writer"
+				}
+			}
+		})
 	} else {
 		q.active, q.cancel = &j, cancel
 	}

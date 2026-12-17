@@ -4,6 +4,7 @@
 package inventory
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 
@@ -77,6 +78,43 @@ func (s *Store) Site(domain string) (site.Site, error) {
 		return site.Site{}, site.ErrMissing
 	}
 	item, err := scanSite(s.db.QueryRow(selectSites(version)+" WHERE s.domain=?", domain))
+	if err == nil {
+		err = s.loadActive(&item)
+	}
+	return item, err
+}
+
+// ManagementPage uses a stable UUID keyset, even if domains are reused.
+func (s *Store) ManagementPage(ctx context.Context, after string, limit int) ([]site.Site, error) {
+	v, err := s.schemaVersion()
+	if err != nil || v == 1 {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx, selectSites(v)+" WHERE s.domain NOT LIKE '@%' AND s.id>? ORDER BY s.id LIMIT ?", after, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []site.Site
+	for rows.Next() {
+		item, e := scanSite(rows)
+		if e != nil {
+			return nil, e
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) ActiveEnvironment(ctx context.Context, id string) (site.Site, error) {
+	v, err := s.schemaVersion()
+	if err != nil {
+		return site.Site{}, err
+	}
+	if v == 1 {
+		return site.Site{}, site.ErrMissing
+	}
+	item, err := scanSite(s.db.QueryRowContext(ctx, selectSites(v)+" WHERE s.id=? AND s.domain NOT LIKE '@%'", id))
 	if err == nil {
 		err = s.loadActive(&item)
 	}

@@ -361,6 +361,9 @@ func waitLock(ctx context.Context, data string) (*admission, error) {
 		if err != nil {
 			return nil, err
 		}
+		if c == agentCopy && reason != "" {
+			agent.ReportCaptureWait(ctx, a.slot != nil)
+		}
 		if c == nightlyCopy && !hadSlot && a.slot != nil {
 			deadline = minTime(deadline, time.Now().Add(limits.timerWriter))
 		}

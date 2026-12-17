@@ -103,6 +103,8 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			if r.ContentLength == 0 {
 				req.Action = "logout"
 			}
+		default:
+			parseRead(r, &req)
 		}
 		if len(r.Header.Values("Origin")) > 1 || len(r.Header.Values("X-CSRF-Token")) > 1 || len(r.CookiesNamed(sessionCookie)) > 1 || len(r.CookiesNamed(challengeCookie)) > 1 || len(r.Header.Values("Origin")) == 1 && req.Origin == "" {
 			req.Action = "invalid"
@@ -120,6 +122,12 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 		expiry := time.Unix(res.Expiry, 0).UTC().Format(time.RFC3339)
 		enc := json.NewEncoder(w)
 		switch res.Code {
+		case "environments":
+			_ = enc.Encode(res.Page)
+		case "environment":
+			_ = enc.Encode(res.Environment)
+		case "job":
+			_ = enc.Encode(res.Job)
 		case "challenge", "authenticated":
 			if res.Code == "challenge" {
 				setCookie(w, challengeCookie, res.Challenge)
@@ -145,6 +153,8 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 				status = http.StatusForbidden
 			case "throttled", "busy":
 				status = http.StatusTooManyRequests
+			case "not_found":
+				status = http.StatusNotFound
 			case "invalid":
 				status = http.StatusBadRequest
 			default:

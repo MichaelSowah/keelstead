@@ -37,7 +37,7 @@ type authLab struct {
 func newAuth(t *testing.T) *authLab {
 	q := testQueue(t, &fake{})
 	l := &authLab{t: t, at: time.Now(), admin: &Admin{q.store.db}}
-	l.authenticator = &authenticator{s: q.store, hash: testHash, now: func() time.Time { return l.at }, authority: func() string { return authority }}
+	l.authenticator = &authenticator{queue: q, s: q.store, hash: testHash, now: func() time.Time { return l.at }, authority: func() string { return authority }}
 	must(t, l.admin.password(t.Context(), false, []byte(testPassword), testHash))
 	must(t, l.admin.Control(t.Context(), "api.enable"))
 	return l

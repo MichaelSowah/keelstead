@@ -103,17 +103,21 @@ func CheckSockets() error {
 	return checkNode(Control, os.ModeSocket|0660, a.GID)
 }
 
-// The wire protocol has no job or local account control operations.
+// The wire protocol has no job submission or local account controls.
 type hello struct {
 	Protocol int
 	Version  string
 	*Request
 }
 type Request struct {
+	Target, Cursor                                  string `json:",omitempty"`
 	Action, Host, Origin, Session, Challenge, Proof string
 	Password                                        []byte
 }
 type Response struct {
+	Page                        *Page        `json:",omitempty"`
+	Environment                 *Environment `json:",omitempty"`
+	Job                         *JobStatus   `json:",omitempty"`
 	Code                        string
 	ID, Token, Challenge, Proof string `json:",omitempty"`
 	Expiry                      int64  `json:",omitempty"`
