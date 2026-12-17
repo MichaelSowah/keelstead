@@ -64,7 +64,7 @@ Use one writer for each resource change. Local CLI, timer and API actions must s
 
 ### Dashboard delivery
 
-**Vue 3 + Nuxt UI + Vite** is the planned frontend stack. Use [Nuxt UI's Vue plugin](https://ui.nuxt.com/docs/getting-started/installation/vue) with TypeScript, Vue Router, Pinia and Tailwind CSS. CI builds [Vite's static output](https://vite.dev/guide/static-deploy.html). Package the assets with the matching API release. The dashboard runs in the browser without Nitro, server-side rendering or a Node.js process on the VPS.
+**Vue 3 + Nuxt UI + Vite** is the planned frontend stack. Use [Nuxt UI's Vue plugin](https://ui.nuxt.com/docs/getting-started/installation/vue) with TypeScript, Vue Router, Pinia and Tailwind CSS. First verify compatibility with the [browser policy](milestones/v0.3.5.md#step-a-starts-with-a-browser-test). Generate [Vite's static output](https://vite.dev/guide/static-deploy.html) on the build machine. The [release build](milestones/v0.3.5.md#build-and-release) requires verified assets. Default Go builds need no Node.js or generated files. The dashboard runs in the browser without Nitro, server-side rendering or a Node.js process on the VPS.
 
 ```text
 Operator browser → SSH tunnel → loopback Caddy → HTTP Unix socket → keelstead-api

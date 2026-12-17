@@ -531,7 +531,7 @@ Use `not-applied` only when the change is absent. A reviewed attempt keeps its o
 | Static manifests and release directories | Retain under the archived ID |
 | External proxy destination | Leave untouched |
 
-The current CLI only retires sites. [Permanent removal of retired data](BACKUP-RECOVERY.md#planned-retired-data-removal) is proposed as a separate operation in v0.3.5.
+The current CLI only retires sites. [Permanent removal of retired data](BACKUP-RECOVERY.md#planned-retired-data-removal) is planned for [v0.3.7](milestones/v0.3.7.md) as a local root operation for eligible retired environments.
 
 ## Backups
 

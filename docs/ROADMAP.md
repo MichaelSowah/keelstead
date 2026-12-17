@@ -33,7 +33,7 @@ This is the current version of the [original commercial platform roadmap](archiv
 - **Licensing.** Release the core, API, CLI, agent and dashboard under [AGPL-3.0-only](../LICENSE). Publish original documentation under [CC BY 4.0](../LICENSE-DOCS). Reserve the Keelstead name, logo and official artwork under the [branding policy](../TRADEMARKS.md).
 - **Scope.** Start with trusted operators on one Ubuntu 24.04 LTS server. Ship a dashboard, CLI, API, team permissions, diagnostics and recovery before the first stable release. Preserve identifiers and data ownership for multi-server management in v1.x.
 - **Stack.** Use Go for Keelstead and support hosted Go applications as a first-class runtime from v0.1. Embed SQLite and install native Caddy, PostgreSQL 16 and Docker Engine on Ubuntu. Run Go, PHP and generic HTTP images in containers. Caddy serves static files and proxies approved upstreams directly.
-- **Dashboard.** Build a [Vue 3 + Nuxt UI + Vite single-page application](ARCHITECTURE.md#dashboard-delivery) in CI and serve static assets through Caddy. Keep API operations in Go. The dashboard requires no Node.js service on the host.
+- **Dashboard.** Build a [Vue 3 + Nuxt UI + Vite single-page application](ARCHITECTURE.md#dashboard-delivery) on the build machine and serve embedded assets through Caddy and `keelstead-api`. Keep API operations in Go. The dashboard requires no Node.js service on the host.
 - **Releases.** CI builds PHP and Go images. The host accepts finished images by digest through the [CLI](CLI.md). A deployment-only CI job can invoke that operation over SSH. Keep site settings and secrets outside artifacts. Static bundles and proxy policies have their own versioned references. See the [CI/CD contract](CI-CD.md).
 - **Recovery.** Preserve Keelstead state, release artifacts and any site data as distinct recovery assets. Reverting an application, static directory or route preserves live records. Database recovery is a separate, explicit operation.
 
@@ -86,7 +86,7 @@ Future candidates include Rust, Java and .NET build presets, MySQL or MariaDB, R
 
 ## Proposed v0.3 checkpoints
 
-The operator reports the VPS running `v0.3.3-dev.9` with inventory schema 25 and queue schema 2. The [v0.3.3 release checklist](milestones/v0.3.3.md#release-checklist) records both Linux scans on the later Step A source. The [operator drill](milestones/v0.3.md#operator-drill-on-17-december-2026) verified single-site restore. The [targeted retest](milestones/v0.3.md#final-acceptance-on-17-december-2026) confirmed that rollbacks wait for live operations and require reconciliation after an interrupted change.
+The operator confirmed the [v0.3.5 starting baseline](milestones/v0.3.5.md#vps-starting-state) on 17 December 2026. The VPS runs `v0.3.4-rc.1` with inventory schema 25, queue schema 4 and management disabled. Both sites stayed online during the upgrade. The [v0.3.3 release checklist](milestones/v0.3.3.md#release-checklist) records both Linux scans on the later Step A source. The [operator drill](milestones/v0.3.md#operator-drill-on-17-december-2026) verified single-site restore. The [targeted retest](milestones/v0.3.md#final-acceptance-on-17-december-2026) confirmed that rollbacks wait for live operations and require reconciliation after an interrupted change.
 
 | Step | Work | Evidence to advance |
 |---|---|---|
@@ -94,8 +94,10 @@ The operator reports the VPS running `v0.3.3-dev.9` with inventory schema 25 and
 | [v0.3.2](milestones/v0.3.md#v032-backup-concurrency) · Closed | Concurrent backups, site reservations and emergency rollback priority. Deployments remain serialized. | [41 successful live rollbacks](milestones/v0.3.md#final-acceptance-on-17-december-2026), interrupted promotion recovery and backup isolation. |
 | [v0.3.3](milestones/v0.3.3.md#final-acceptance) · Closed | Named worker groups, a separate scheduler and a test-only Node.js schema migration. | Seven workers and one scheduler passed deployment, rollback, promotion and 16 interruption tests on the VPS. |
 | [v0.3.4](milestones/v0.3.4.md) · Closed | SSH tunnel to Caddy, Unix-only API, agent-enforced login and audit, status reads and single-site backups. | [Release checks](milestones/v0.3.4-step-e.md#release-checks) and the [live upgrade and rollback](milestones/v0.3.4-step-e.md#live-vps-rehearsal) passed. Both sites stayed online. |
-| [v0.3.5](milestones/v0.3.5.md) · Design review | Vue 3 + Nuxt UI + Vite dashboard using the accepted API first. Review CLI-only permanent removal separately. | Exercise all five types, test a backup through the tunnel and prove removal preserves a replacement site. Review the [wider dashboard scope](milestones/v0.3.md#v035-dashboard-and-retired-data) before coding. |
+| [v0.3.5](milestones/v0.3.5.md) · Revised design | Dashboard for login, site inspection and single-environment backups through the v0.3.4 API. | Prove strict CSP compatibility first. Exercise all five types, follow a backup through the tunnel and rehearse upgrade and rollback independently of removal. |
 | [v0.3.6](milestones/v0.3.md#v036-nodejs-hosting) | Node.js hosting preset and CI template. | Stage, promote and roll back a server-rendered application. Serve the dashboard without a Node.js runtime. |
+| [v0.3.7](milestones/v0.3.7.md) | CLI-only permanent removal of retired environments with no surviving dependencies. | Reject linked sites, preserve a replacement site and pass separate migration, recovery and VPS reviews. |
+| [v0.3.8](milestones/v0.3.md#v038-dashboard-actions-and-api-contracts) | Reviewed API contracts and screens for Add Application, rollback, job history, logs, charts, promotion baselines and restore status. | Exercise all six types. Verify scoped reads, audited actions and fresh confirmation after a switch. |
 
 The proposal keeps two-factor authentication in v0.4. Require it and review access controls before exposing management endpoints publicly. Evaluate repository-triggered CI separately from the dashboard build.
 
@@ -134,6 +136,7 @@ Use this template per milestone. See the [v0.3.4 release checklist](milestones/v
 
 - [ ] Record the exact source commit and Go version. Verify the CLI and agent build metadata for Linux AMD64 and ARM64 using `go version -m`.
 - [ ] Record dated `govulncheck` results for both Linux architectures on the final source revision. Distinguish reachable findings from those in code the programs do not call. Review outstanding advisories, document the disposition of each and repeat the checks after changes.
+- [ ] For releases with a dashboard, verify the [Go-only and tagged builds](milestones/v0.3.5.md#build-and-release), record the full npm dependency check and match the embedded manifest digest to both packages.
 - [ ] Record test, race, vet and applicable acceptance results in the milestone report. Track installed services and hosted application images separately from Keelstead's own binaries.
 
 ## Public release checks
