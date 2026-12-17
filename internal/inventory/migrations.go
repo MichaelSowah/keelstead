@@ -76,6 +76,9 @@ func (s *Store) BeginMigration(item site.Site, name, image string, config int64,
 	if _, err = tx.Exec("INSERT INTO jobs(id,operation,target,step) VALUES(?,'site.migrate',?,'running')", id, item.ID); err != nil {
 		return "", err
 	}
+	if err = s.linkJob(tx, id); err != nil {
+		return "", err
+	}
 	if err = change(tx, `INSERT INTO migrations(job_id,environment_id,database_id,name,image,config,fingerprint)
  SELECT ?,site_id,id,?,?,?,? FROM databases WHERE site_id=? AND id=?`, id, name, image, config, fp, item.ID, item.Database.ID); err != nil {
 		return "", err

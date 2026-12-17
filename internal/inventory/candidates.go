@@ -120,6 +120,9 @@ func (s *Store) beginCandidate(item site.Site, image string, expected int64, act
 	if _, err = tx.Exec("INSERT INTO jobs(id,operation,target,step) VALUES(?,?,?,'pulling')", id, op, item.ID); err != nil {
 		return c, err
 	}
+	if err = s.linkJob(tx, id); err != nil {
+		return c, err
+	}
 	if _, err = tx.Exec("INSERT INTO candidates(job_id,site_id,expected_revision,image) VALUES(?,?,?,?)", id, item.ID, expected, image); err != nil {
 		return c, err
 	}

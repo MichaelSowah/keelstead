@@ -32,6 +32,7 @@ func (p *PartialBackup) Error() string {
 func (p *PartialBackup) Unwrap() error { return p.Cause }
 
 type Attempt struct {
+	RequestID                       string `json:",omitempty"`
 	ID, Kind, Scope, State, Archive string
 	Started, Finished               time.Time
 	Skipped                         []string
@@ -42,6 +43,9 @@ func (l layout) attempts() string { return filepath.Join(l.data, "backup-attempt
 // Persist intent before waiting for the inventory. A killed process leaves
 // a visible unfinished record. Avoid writing application or transport errors.
 func (m SiteManager) track(kind, scope string, run func() (Receipt, error)) (r Receipt, err error) {
+	return m.trackRequest("", kind, scope, run)
+}
+func (m SiteManager) trackRequest(request, kind, scope string, run func() (Receipt, error)) (r Receipt, err error) {
 	if err = m.supported(); err != nil {
 		return
 	}
@@ -55,7 +59,7 @@ func (m SiteManager) track(kind, scope string, run func() (Receipt, error)) (r R
 	if err = private(root, true); err != nil {
 		return
 	}
-	a := Attempt{ID: uuid.NewString(), Kind: kind, Scope: scope, Started: time.Now().UTC(), State: "unfinished"}
+	a := Attempt{RequestID: request, ID: uuid.NewString(), Kind: kind, Scope: scope, Started: time.Now().UTC(), State: "unfinished"}
 	path := filepath.Join(root, a.ID+".json")
 	data, _ := json.Marshal(a)
 	if err = writeNew(path, data); err != nil {
@@ -139,7 +143,7 @@ func (m SiteManager) fallback(ctx context.Context, db *inventory.Store, h invent
 		if ctx.Err() != nil {
 			return errors.Join(p, ctx.Err())
 		}
-		r, err := m.track("fallback", s.Domain, func() (Receipt, error) { return m.captureLocked(ctx, db, h, s.Domain, version) })
+		r, err := m.trackRequest(db.RequestID(), "fallback", s.Domain, func() (Receipt, error) { return m.captureLocked(ctx, db, h, s.Domain, version) })
 		if err != nil {
 			p.Skipped = append(p.Skipped, s.Domain)
 			continue

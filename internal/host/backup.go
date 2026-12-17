@@ -79,7 +79,7 @@ func (m SiteManager) backup(ctx context.Context, domain, version, server, scope 
 
 // backupLocked can capture a pre-migration recovery point without a lock gap.
 func (m SiteManager) backupLocked(ctx context.Context, db *inventory.Store, h inventory.Server, domain, version string) (Receipt, error) {
-	return m.track("promotion", domain, func() (Receipt, error) { return m.captureLocked(ctx, db, h, domain, version) })
+	return m.trackRequest(db.RequestID(), "promotion", domain, func() (Receipt, error) { return m.captureLocked(ctx, db, h, domain, version) })
 }
 func (m SiteManager) captureLocked(ctx context.Context, db *inventory.Store, h inventory.Server, domain, version string) (Receipt, error) {
 	v, err := db.BackupSchema()

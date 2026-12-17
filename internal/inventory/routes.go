@@ -155,6 +155,9 @@ func (s *Store) BeginRoute(item site.Site, mode, operation string) (Change, erro
 		p.ID, operation, item.ID, p.CandidateID, item.Revision); err != nil {
 		return Change{}, err
 	}
+	if err = s.linkJob(tx, p.ID); err != nil {
+		return Change{}, err
+	}
 	if _, err = tx.Exec("INSERT INTO route_changes(job_id,site_id,revision,candidate_id,mode) VALUES(?,?,?,?,?)", p.ID, item.ID, p.Revision, p.CandidateID, p.Mode); err != nil {
 		return Change{}, err
 	}

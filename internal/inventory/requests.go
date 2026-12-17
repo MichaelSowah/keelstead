@@ -1,0 +1,100 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package inventory
+
+import (
+	"database/sql"
+	"errors"
+
+	"github.com/google/uuid"
+)
+
+const requestVersion = 23
+
+// Only evidence belongs in the inventory. Restoring it never creates work.
+// Keep the request distinct from unfinished jobs (which block host backups).
+const requestSchema = `CREATE TABLE request_journal (
+ id TEXT PRIMARY KEY, operation TEXT NOT NULL, target TEXT NOT NULL,
+ state TEXT NOT NULL DEFAULT 'started', result TEXT NOT NULL DEFAULT '',
+ started_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, finished_at TEXT
+) STRICT;
+ALTER TABLE jobs ADD COLUMN request_id TEXT REFERENCES request_journal(id);
+CREATE INDEX jobs_by_request ON jobs(request_id) WHERE request_id IS NOT NULL;
+PRAGMA user_version=23;`
+
+// BeginRequest binds this short-lived writer to exactly one queue dispatch.
+// A duplicate must fail even if the queue was rolled back independently.
+func (s *Store) BeginRequest(id, operation, target string) error {
+	if s.request != "" || uuid.Validate(id) != nil || target == "" || operation == "" {
+		return errors.New("invalid request binding")
+	}
+	v, err := s.schemaVersion()
+	if err != nil {
+		return err
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if v < requestVersion {
+		if v == 1 {
+			if _, err = tx.Exec(siteSchema); err != nil {
+				return err
+			}
+			v = 2
+		}
+		if err = upgradeRecovery(tx, v); err != nil {
+			return err
+		}
+		if _, err = tx.Exec(requestSchema); err != nil {
+			return err
+		}
+	}
+	if err = change(tx, "INSERT INTO request_journal(id,operation,target) VALUES(?,?,?)", id, operation, target); err != nil {
+		return err
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	s.request = id
+	return nil
+}
+
+func (s *Store) RequestID() string { return s.request }
+
+// Link inside the transaction creating the job, before its first commit.
+// The same statements still work for direct callers on older inventories.
+func (s *Store) linkJob(tx *sql.Tx, job string) error {
+	if s.request == "" {
+		return nil
+	}
+	return change(tx, "UPDATE jobs SET request_id=? WHERE id=? AND request_id IS NULL", s.request, job)
+}
+
+func (s *Store) FinishRequest(state, result string) error {
+	if s.request == "" {
+		return errors.New("no request bound")
+	}
+	res, err := s.db.Exec("UPDATE request_journal SET state=?,result=?,finished_at=CURRENT_TIMESTAMP WHERE id=? AND state='started'", state, result, s.request)
+	if err != nil {
+		return err
+	}
+	if n, e := res.RowsAffected(); e != nil || n != 1 {
+		return errors.New("request journal changed")
+	}
+	return nil
+}
+
+func (s *Store) RequestOutcome(id string) (state, result string, err error) {
+	v, err := s.schemaVersion()
+	if err != nil || v < requestVersion {
+		return
+	}
+	err = s.db.QueryRow("SELECT state,result FROM request_journal WHERE id=?", id).Scan(&state, &result)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
+	return
+}

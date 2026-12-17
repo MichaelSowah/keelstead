@@ -198,6 +198,9 @@ func (s *Store) stageArtifact(item site.Site, c site.Candidate, promotion *Promo
 	if _, err = tx.Exec(`INSERT INTO jobs(id,operation,target,step,finished_at) VALUES(?,'site.private',?,'ready',CURRENT_TIMESTAMP)`, c.ID, item.ID); err != nil {
 		return c, err
 	}
+	if err = s.linkJob(tx, c.ID); err != nil {
+		return c, err
+	}
 	if _, err = tx.Exec(`INSERT INTO candidates(job_id,site_id,expected_revision,image) VALUES(?,?,?,'')`, c.ID, item.ID, item.Revision); err != nil {
 		return c, err
 	}

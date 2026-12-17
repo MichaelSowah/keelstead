@@ -35,7 +35,10 @@ CREATE TABLE secrets (
 ) STRICT;
 PRAGMA user_version=1;`
 
-type Store struct{ db *sql.DB }
+type Store struct {
+	db      *sql.DB
+	request string
+}
 
 type Server struct {
 	ID, OS, Architecture, Job, Step, Recipient, RecoveryDir string
@@ -57,7 +60,7 @@ func Open(path string, readOnly bool) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	return &Store{db}, nil
+	return &Store{db: db}, nil
 }
 
 func (s *Store) Close() error { return s.db.Close() }
@@ -87,7 +90,7 @@ func (s *Store) schemaVersion() (int, error) {
 	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return 0, err
 	}
-	if version < 1 || version > restoreVersion {
+	if version < 1 || version > requestVersion {
 		return 0, errors.New("unsupported inventory schema")
 	}
 	return version, nil

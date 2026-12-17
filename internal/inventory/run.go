@@ -34,8 +34,18 @@ func (s *Store) BeginCommand(item site.Site, migrate bool) (string, error) {
 		op = "site.migrate"
 	}
 	id := uuid.NewString()
-	_, err := s.db.Exec(`INSERT INTO jobs(id,operation,target,step) VALUES(?,?,?,'running')`, id, op, item.ID)
-	return id, err
+	tx, err := s.db.Begin()
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
+	if err = change(tx, `INSERT INTO jobs(id,operation,target,step) VALUES(?,?,?,'running')`, id, op, item.ID); err != nil {
+		return "", err
+	}
+	if err = s.linkJob(tx, id); err != nil {
+		return "", err
+	}
+	return id, tx.Commit()
 }
 
 func (s *Store) FinishCommand(id string, code int) error {
