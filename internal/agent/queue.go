@@ -20,7 +20,8 @@ type Queue struct {
 	store             *store
 	host              Backend
 	active            *Job
-	priority          RollbackTicket
+	priority, parked  RollbackTicket
+	parkedID          string
 	cancel            context.CancelFunc
 	paused, stopping  bool
 	blockedID, reason string
@@ -41,9 +42,17 @@ func Open(path string, key []byte, host Backend) (*Queue, error) {
 	return q, nil
 }
 func (q *Queue) Close() error {
+	q.releaseParked()
 	q.releasePriority()
 	return q.store.db.Close()
 }
+func (q *Queue) releaseParked() {
+	if q.parked != nil {
+		q.parked.Close()
+		q.parked, q.parkedID = nil, ""
+	}
+}
+
 func (q *Queue) releasePriority() {
 	if q.priority != nil {
 		q.priority.Close()
@@ -232,6 +241,9 @@ func (q *Queue) Cancel(id string) (Job, error) {
 	if q.active != nil && q.active.ID == id {
 		q.cancel()
 	}
+	if id == q.parkedID {
+		q.releaseParked()
+	}
 	if j.Operation == "rollback" && q.priority != nil {
 		var pending bool
 		err = q.store.db.QueryRow("SELECT EXISTS(SELECT 1 FROM requests WHERE state='queued' AND operation='rollback')").Scan(&pending)
@@ -297,6 +309,7 @@ func (q *Queue) pause(paused bool) error {
 	}
 	q.paused = paused
 	if paused {
+		q.releaseParked()
 		q.releasePriority()
 	}
 	if !paused {
@@ -315,6 +328,7 @@ func (q *Queue) stop() {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	q.stopping = true
+	q.releaseParked()
 	q.releasePriority()
 	if q.active != nil && q.active.State == "waiting" {
 		q.cancel()
@@ -332,6 +346,9 @@ func (q *Queue) runOne() (bool, error) {
 	}
 	s := q.store
 	j, err := s.next()
+	if err != nil || j.Operation != "rollback" && j.ID != q.parkedID {
+		q.releaseParked()
+	}
 	if err != nil || j.Operation != "rollback" {
 		q.releasePriority()
 	}
@@ -344,6 +361,7 @@ func (q *Queue) runOne() (bool, error) {
 	}
 	req, err := s.load(&j)
 	if err != nil || j.Version != Version {
+		q.releaseParked()
 		q.releasePriority()
 		err = q.store.finish(j.ID, Result{Review, "version or sealed request mismatch"})
 		q.mu.Unlock()
@@ -360,6 +378,31 @@ func (q *Queue) runOne() (bool, error) {
 		defer q.priority.Close()
 		q.priority = nil
 	}
+	if j.ID == q.parkedID {
+		parked := q.parked
+		ctx = parked.Attach(ctx)
+		defer func() {
+			q.mu.Lock()
+			defer q.mu.Unlock()
+			if q.parked != parked {
+				parked.Close()
+			}
+		}()
+		q.parked, q.parkedID = nil, ""
+	}
+	ctx = context.WithValue(ctx, parkKey{}, func(ticket RollbackTicket) bool {
+		q.mu.Lock()
+		defer q.mu.Unlock()
+		if q.priority == nil || j.Priority != 0 || j.State != "waiting" || q.paused || q.stopping {
+			return false
+		}
+		current, err := s.lookup(j.ID)
+		if err != nil || current.State != "waiting" {
+			return false
+		}
+		q.parked, q.parkedID = ticket, j.ID
+		return true
+	})
 	j.State, j.Step = "waiting", "host writer"
 	q.active, q.cancel = &j, cancel
 	q.mu.Unlock()
@@ -400,6 +443,7 @@ func (q *Queue) runOne() (bool, error) {
 		}
 		q.releasePriority()
 		q.blockedID, q.reason = j.ID, result.Info
+		q.releaseParked()
 	}
 	if j.State == "waiting" && (ctx.Err() != nil || result.State == "waiting" || result.State == Blocked) {
 		_, err = s.db.Exec("UPDATE requests SET state='queued',step='dispatch' WHERE id=? AND state='waiting'", j.ID)

@@ -155,6 +155,15 @@ type RollbackTicket interface {
 	Close() error
 }
 
+type parkKey struct{}
+
+// ParkWaiter transfers a waiting ticket to the dispatcher when an urgent
+// rollback interrupts admission. The dispatcher releases it on withdrawal.
+func ParkWaiter(ctx context.Context, ticket RollbackTicket) bool {
+	park, ok := ctx.Value(parkKey{}).(func(RollbackTicket) bool)
+	return ok && park(ticket)
+}
+
 type Backend interface {
 	ReserveRollback() (RollbackTicket, error)
 	Prior(Request, []byte) (Job, error)

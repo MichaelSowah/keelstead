@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/keelstead/keelstead/internal/agent"
 	"golang.org/x/sys/unix"
 )
 
@@ -251,6 +252,9 @@ func waitLock(ctx context.Context, data string) (*admission, error) {
 	acquired := false
 	defer func() {
 		if !acquired {
+			if ctx.Err() != nil && a.owner != nil && a.writer == nil && agent.ParkWaiter(ctx, a) {
+				return
+			}
 			a.Close()
 		}
 	}()

@@ -157,3 +157,45 @@ func TestRollbackPreemptsOnlyEligibleCapture(t *testing.T) {
 	must(t, g.Close())
 	must(t, <-done)
 }
+
+func TestQueuedBackupKeepsPlaceAfterRollback(t *testing.T) {
+	m, _, o := promotionFixture(t, "docker", "")
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	_, err := m.Promote(ctx, previewPromotion(t, m, o), io.Discard)
+	must(t, err)
+	g, err := waitLock(asCaller(ctx, ciWriter), m.host.data)
+	must(t, err)
+	defer g.Close()
+	a, _ := labAgent(t, m)
+	b := agent.Request{ID: uuid.NewString(), Operation: "backup"}
+	a.call("submit", "", &b)
+	ticketsAt(t, m.host.data, 2)
+	later := make(chan bool, 1)
+	go func() {
+		w, err := waitLock(ctx, m.host.data)
+		if err != nil {
+			later <- false
+			return
+		}
+		defer w.Close()
+		log, err := m.BackupHistory()
+		for _, item := range log {
+			if err == nil && item.RequestID == b.ID {
+				later <- true
+				return
+			}
+		}
+		later <- false
+	}()
+	ticketsAt(t, m.host.data, 3)
+	r := agent.Request{ID: uuid.NewString(), Operation: "rollback", Domain: stageSource, ExpectedRevision: 2}
+	a.call("submit", "", &r)
+	ticketsAt(t, m.host.data, 4)
+	must(t, g.Close())
+	a.wait(r.ID, agent.Success)
+	a.wait(b.ID, agent.Success)
+	if !<-later {
+		t.Fatal("direct writer passed older queued backup")
+	}
+}
