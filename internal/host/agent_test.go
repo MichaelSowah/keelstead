@@ -337,3 +337,89 @@ func TestAgentRestartDuringDirectWrite(t *testing.T) {
 	must(t, err)
 	a.wait(r.ID, agent.Success)
 }
+
+func TestJournalRecoveryWithBusyWriter(t *testing.T) {
+	m, _, o := promotionFixture(t, "docker", "")
+	r := queuedPromotion(previewPromotion(t, m, o))
+	a, stop := labAgent(t, m)
+	a.call("submit", "", &r)
+	job := a.wait(r.ID, agent.Success)
+	stop()
+
+	// Simulate an old agent that recovered a committed switch only in its queue.
+	db, err := sql.Open("sqlite", m.host.database())
+	must(t, err)
+	_, err = db.Exec("UPDATE request_journal SET state='started',result='',finished_at=NULL WHERE id=?", r.ID)
+	must(t, err)
+	must(t, db.Close())
+	guard, err := lock(m.host.data)
+	must(t, err)
+	defer guard.Close()
+	result := m.Recover(job)
+	if result.State != agent.Switched {
+		t.Fatal(result)
+	}
+	ev, err := m.JobJournal(r.ID)
+	must(t, err)
+	if ev.State != "started" {
+		t.Fatal("wrote to busy inventory", ev)
+	}
+	must(t, guard.Close())
+	must(t, m.Reconcile(t.Context()))
+	must(t, m.Reconcile(t.Context()))
+	ev, err = m.JobJournal(r.ID)
+	must(t, err)
+	if ev.State != agent.Switched || ev.Result != result.Info || !strings.Contains(ev.Result, "revision 2") {
+		t.Fatal(ev)
+	}
+
+	// A rebuilt queue must preserve the hold's inventory and site identities.
+	must(t, os.Remove(filepath.Join(m.host.data, "queue.db")))
+	a, _ = labAgent(t, m)
+	recovered := a.call("submit", "", &r).Job
+	if recovered.State != ev.State || recovered.Inventory != job.Inventory || recovered.StageID != job.StageID || recovered.Environment != job.Environment {
+		t.Fatal(recovered)
+	}
+	a.call("ack", r.ID, nil)
+	if len(a.call("status", "", nil).Status.Holds) != 0 {
+		t.Fatal("hold remained after acknowledgement")
+	}
+}
+
+func TestJournalUncertainMigration(t *testing.T) {
+	m, _, _ := promotionFixture(t, "docker", "")
+	r := agent.Request{ID: uuid.NewString(), Domain: stageSource, ExpectedRevision: 1, Operation: "migrate"}
+	binding, err := m.Bind(r)
+	must(t, err)
+	j := agent.Job{ID: r.ID, Binding: binding}
+	var migration string
+	must(t, m.writeSite(stageSource, func(db *inventory.Store, s site.Site) error {
+		if err := db.BeginRequest(r.ID, r.Operation, s.ID, [32]byte{1}); err != nil {
+			return err
+		}
+		first, err := db.BeginCommand(s, true)
+		if err != nil {
+			return err
+		}
+		if err = db.FinishCommand(first, 0); err != nil {
+			return err
+		}
+		migration, err = db.BeginCommand(s, true)
+		if err != nil {
+			return err
+		}
+		return db.FinishCommand(migration, -1)
+	}))
+	must(t, m.Reconcile(t.Context()))
+	ev, err := m.JobJournal(j.ID)
+	must(t, err)
+	if ev.State != agent.Review || len(ev.Jobs) != 2 || ev.Jobs[1].Step != "uncertain" || m.CanAcknowledge(j) == nil {
+		t.Fatal(ev)
+	}
+	must(t, m.ReviewMigration(stageSource, migration, "historical"))
+	must(t, m.CanAcknowledge(j))
+	j.Inventory = uuid.NewString()
+	if m.CanAcknowledge(j) == nil {
+		t.Fatal("acknowledged in a different inventory")
+	}
+}

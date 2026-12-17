@@ -82,7 +82,41 @@ func (s *Store) FinishRequest(state, result string) error {
 	if s.request == "" {
 		return errors.New("no request bound")
 	}
-	res, err := s.db.Exec("UPDATE request_journal SET state=?,result=?,finished_at=CURRENT_TIMESTAMP WHERE id=? AND state='started'", state, result, s.request)
+	return s.finishRequest(s.request, state, result)
+}
+
+// InterruptedRequests is only for exclusive recovery. Queued work owns
+// the host writer from BeginRequest until its final journal commit.
+func (s *Store) InterruptedRequests() ([]string, error) {
+	v, err := s.schemaVersion()
+	if err != nil || v < 23 {
+		return nil, err
+	}
+	rows, err := s.db.Query("SELECT id FROM request_journal WHERE state='started' AND id<>?", s.request)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+func (s *Store) FinishInterrupted(id, state, result string) error {
+	if id == s.request || (state != "review" && state != "switched") {
+		return errors.New("invalid recovery outcome")
+	}
+	return s.finishRequest(id, state, result)
+}
+
+func (s *Store) finishRequest(id, state, result string) error {
+	res, err := s.db.Exec("UPDATE request_journal SET state=?,result=?,finished_at=CURRENT_TIMESTAMP WHERE id=? AND state='started'", state, result, id)
 	if err != nil {
 		return err
 	}

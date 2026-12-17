@@ -89,6 +89,18 @@ func (m SiteManager) Prior(r agent.Request, fingerprint []byte) (j agent.Job, er
 		}
 		j = agent.Job{ID: r.ID, Operation: r.Operation, Domain: r.Domain, ExpectedRevision: r.ExpectedRevision, Actor: "local-root", State: p.State, Step: "done", Result: p.Result, Started: p.Started, Finished: p.Finished}
 		j.Server = h.ID
+		j.Inventory, e = db.InventoryID()
+		if e != nil {
+			return e
+		}
+		if r.Stage != "" {
+			stage, err := db.Site(r.Stage)
+			if err == nil && stage.ApplicationID == p.Target {
+				j.StageID = stage.ID
+			} else if err != nil && !errors.Is(err, site.ErrMissing) {
+				return err
+			}
+		}
 		if r.Domain != "" {
 			j.Environment = p.Target
 		}
@@ -291,23 +303,69 @@ func (m SiteManager) CanAcknowledge(j agent.Job) error {
 	})
 }
 
+var interrupted = agent.Result{State: agent.Review, Info: "interrupted request: inspect journal and site state"}
+
+func interruptedOutcome(db *inventory.Store, id string) (agent.Result, error) {
+	rev, err := db.RequestRevision(id)
+	if err != nil {
+		return interrupted, err
+	}
+	if rev > 0 {
+		return switched(rev), nil
+	}
+	return interrupted, nil
+}
+
+// Reconcile also repairs journals left by older agents or a busy writer
+// during restart. Never infer success from individual completed steps.
+func reconcileRequests(db *inventory.Store) error {
+	ids, err := db.InterruptedRequests()
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		result, err := interruptedOutcome(db, id)
+		if err != nil {
+			return err
+		}
+		if err = db.FinishInterrupted(id, result.State, result.Info); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (m SiteManager) Recover(j agent.Job) agent.Result {
-	res := agent.Result{State: agent.Review, Info: "interrupted request: inspect journal and site state"}
-	_ = m.withInventory(false, func(db *inventory.Store, h inventory.Server) error {
+	res := interrupted
+	// A direct CLI writer may be busy when the agent restarts. In that case
+	// read committed evidence immediately and let site reconcile persist it.
+	ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+	defer cancel()
+	write := true
+	recoverJob := func(db *inventory.Store, h inventory.Server) error {
 		identity, err := db.InventoryID()
 		if err != nil || identity != j.Inventory || h.ID != j.Server {
-			return nil
+			return err
 		}
-		state, info, e := db.RequestOutcome(j.ID)
-		if e == nil && (state == agent.Success || state == agent.Cancelled || state == agent.Failed || state == agent.Review || state == agent.Switched) {
+		state, info, err := db.RequestOutcome(j.ID)
+		if err != nil {
+			return err
+		}
+		switch state {
+		case agent.Success, agent.Cancelled, agent.Failed, agent.Review, agent.Switched:
 			res = agent.Result{State: state, Info: info}
-		} else if e == nil && state == "started" {
-			if rev, err := db.RequestRevision(j.ID); err == nil && rev > 0 {
-				res = switched(rev)
+		case "started":
+			res, err = interruptedOutcome(db, j.ID)
+			if err == nil && write {
+				return db.FinishInterrupted(j.ID, res.State, res.Info)
 			}
 		}
-		return e
-	})
+		return err
+	}
+	if err := m.inventoryContext(ctx, true, recoverJob); err != nil {
+		write = false
+		_ = m.withInventory(false, recoverJob)
+	}
 	return res
 }
 

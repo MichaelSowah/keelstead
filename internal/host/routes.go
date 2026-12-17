@@ -268,7 +268,8 @@ func finishDrain(db *inventory.Store, docker candidateEngine, p inventory.Change
 // Reconcile always restores the last SQLite commit, including when a process
 // died between writing the Caddyfile and recording the reload outcome.
 func (m SiteManager) Reconcile(ctx context.Context) error {
-	return m.inventoryContext(ctx, true, func(db *inventory.Store, h inventory.Server) error {
+	return m.inventoryContext(ctx, true, func(db *inventory.Store, h inventory.Server) (err error) {
+		defer func() { err = errors.Join(err, reconcileRequests(db)) }()
 		if p, e := db.PendingRetirement(); e != nil {
 			return e
 		} else if p.ID != "" {

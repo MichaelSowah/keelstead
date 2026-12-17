@@ -174,7 +174,12 @@ func TestQueuedMigrationCrash(t *testing.T) {
 			if tc.phase == "commit" {
 				want, revision = agent.Switched, 2
 			}
-			a.wait(r.ID, want)
+			recovered := a.wait(r.ID, want)
+			ev, e = m.JobJournal(r.ID)
+			must(t, e)
+			if ev.State != want || ev.Result != recovered.Result || len(ev.Jobs) != tc.steps {
+				t.Fatal("journal disagrees with recovery", ev, recovered)
+			}
 			if len(a.call("status", "", nil).Status.Holds) != 1 {
 				t.Fatal("missing review hold")
 			}
@@ -200,6 +205,11 @@ func TestQueuedMigrationCrash(t *testing.T) {
 				t.Fatal(got)
 			}
 			stop()
+			ev, e = m.JobJournal(r.ID)
+			must(t, e)
+			if ev.State != want || ev.Result != recovered.Result || len(ev.Jobs) != tc.steps {
+				t.Fatal("offline journal lost recovered result", ev)
+			}
 			after, e := m.recorded(stageSource)
 			must(t, e)
 			if after.Revision != revision || after.Candidate.Open() {
