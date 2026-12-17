@@ -23,6 +23,9 @@ func main() {
 		fmt.Fprintln(os.Stderr, "usage: keelstead-agent [version]")
 		os.Exit(2)
 	}
+	// There is no reloadable configuration. A terminal hangup must not
+	// interrupt an operation. SIGTERM and SIGINT still request a drain.
+	signal.Ignore(syscall.SIGHUP)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := host.Sites().ServeAgent(ctx); err != nil {

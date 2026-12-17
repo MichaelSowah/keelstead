@@ -72,6 +72,8 @@ submit
 expect queued
 keelstead agent resume
 capture_started
+kill -HUP "$pid"
+keelstead agent status
 kill -TERM "$pid"
 wait "$pid"
 start_agent

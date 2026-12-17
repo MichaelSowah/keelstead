@@ -8,7 +8,9 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"time"
 
+	"github.com/keelstead/keelstead/internal/helper"
 	"github.com/keelstead/keelstead/internal/site"
 )
 
@@ -20,8 +22,10 @@ func Dump(ctx context.Context, d site.Database, f *os.File) error {
 	if d.Validate() != nil || d.State != "complete" {
 		return errors.New("finish database provisioning before backup")
 	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
+	defer cancel()
 	run := func(tool string, args ...string) *exec.Cmd {
-		cmd := exec.CommandContext(ctx, "/usr/sbin/runuser", append([]string{"-u", "postgres", "--", "/usr/lib/postgresql/16/bin/" + tool}, args...)...)
+		cmd := helper.Command(ctx, "/usr/sbin/runuser", append([]string{"-u", "postgres", "--", "/usr/lib/postgresql/16/bin/" + tool}, args...)...)
 		cmd.Dir = "/"
 		cmd.Env = []string{"PATH=/usr/bin:/bin", "PGCONNECT_TIMEOUT=5"}
 		return cmd

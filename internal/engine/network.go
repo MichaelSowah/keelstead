@@ -8,10 +8,12 @@ import (
 	"encoding/json"
 	"errors"
 	"net/netip"
-	"os/exec"
+	"time"
+
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/keelstead/keelstead/internal/helper"
 	"github.com/keelstead/keelstead/internal/site"
 	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/client"
@@ -72,7 +74,9 @@ func (d *Docker) bridgeOptions(ctx context.Context, s site.Site) (client.Network
 			}
 		}
 	}
-	data, err := exec.CommandContext(ctx, "/usr/sbin/ip", "-j", "-4", "route", "show", "table", "all").Output()
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	data, err := helper.Command(ctx, "/usr/sbin/ip", "-j", "-4", "route", "show", "table", "all").Output()
 	if err != nil {
 		return opts, errors.New("cannot check host routes for bridge allocation")
 	}

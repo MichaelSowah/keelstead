@@ -16,7 +16,7 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
+
 	"path/filepath"
 	"slices"
 	"sort"
@@ -25,6 +25,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/keelstead/keelstead/internal/helper"
 	"github.com/keelstead/keelstead/internal/site"
 )
 
@@ -195,7 +196,9 @@ func System() Caddy {
 	return Caddy{
 		path: "/etc/caddy/Caddyfile", backup: "/var/lib/keelstead/Caddyfile.previous", ca: localCA,
 		validate: func(ctx context.Context, path string) error {
-			cmd := exec.CommandContext(ctx, "/usr/sbin/runuser", "-u", "caddy", "--", "/usr/bin/caddy", "validate", "--config", path, "--adapter", "caddyfile")
+			ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+			defer cancel()
+			cmd := helper.Command(ctx, "/usr/sbin/runuser", "-u", "caddy", "--", "/usr/bin/caddy", "validate", "--config", path, "--adapter", "caddyfile")
 			cmd.Env = []string{"HOME=/var/lib/caddy", "PATH=/usr/bin:/usr/sbin"}
 			if err := cmd.Run(); err != nil {
 				return errors.New("Caddy rejected generated configuration")
@@ -203,7 +206,9 @@ func System() Caddy {
 			return nil
 		},
 		reload: func(ctx context.Context) error {
-			cmd := exec.CommandContext(ctx, "/usr/bin/systemctl", "reload", "caddy.service")
+			ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+			defer cancel()
+			cmd := helper.Command(ctx, "/usr/bin/systemctl", "reload", "caddy.service")
 			cmd.Env = []string{"PATH=/usr/bin:/usr/sbin"}
 			if err := cmd.Run(); err != nil {
 				return errors.New("Caddy reload failed")

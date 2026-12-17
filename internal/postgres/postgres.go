@@ -15,22 +15,25 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
+
 	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/keelstead/keelstead/internal/helper"
 	"github.com/keelstead/keelstead/internal/site"
 )
 
 const hba = "/etc/postgresql/16/main/pg_hba.conf"
 
 func sql(ctx context.Context, db, user, password, query string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
 	args := []string{"-XqAtw", "-v", "ON_ERROR_STOP=1", "-h", site.Socket, "-p", "5432", "-d", db, "-U", user}
-	cmd := exec.CommandContext(ctx, "/usr/bin/psql", args...)
+	cmd := helper.Command(ctx, "/usr/bin/psql", args...)
 	if user == "postgres" {
-		cmd = exec.CommandContext(ctx, "/usr/sbin/runuser", append([]string{"-u", "postgres", "--", "/usr/bin/psql"}, args...)...)
+		cmd = helper.Command(ctx, "/usr/sbin/runuser", append([]string{"-u", "postgres", "--", "/usr/bin/psql"}, args...)...)
 	} else if password == "" {
 		return "", errors.New("database password required")
 	}

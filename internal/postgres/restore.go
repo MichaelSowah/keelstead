@@ -7,8 +7,9 @@ import (
 	"context"
 	"errors"
 	"os"
-	"os/exec"
+	"time"
 
+	"github.com/keelstead/keelstead/internal/helper"
 	"github.com/keelstead/keelstead/internal/site"
 )
 
@@ -38,7 +39,9 @@ func restoreDump(ctx context.Context, d site.Database, path, password string) er
 	} else {
 		args = append(args, "--single-transaction", "-w", "-h", site.Socket, "-p", "5432", "-d", d.Physical(), "-U", d.Role(true))
 	}
-	cmd := exec.CommandContext(ctx, "/usr/sbin/runuser", args...)
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
+	defer cancel()
+	cmd := helper.Command(ctx, "/usr/sbin/runuser", args...)
 	cmd.Dir = "/"
 	cmd.Stdin = f
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "PGCONNECT_TIMEOUT=5", "PGPASSWORD=" + password}
