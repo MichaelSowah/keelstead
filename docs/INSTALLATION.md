@@ -24,7 +24,7 @@ keelstead network protect --apply
 keelstead doctor
 ```
 
-The installer journal skips completed steps. The explicit upgrade replaces the original v0.1.6 rules file only when its contents, owner and mode match. Review custom changes manually. Applying this policy updates the Keelstead table without restarting Docker. Existing v0.1.6 production bridges keep their names. Before reverting the CLI, restore the matching inventory and policy together. Never remove staging protection while previews are running.
+The installer journal skips completed steps. The explicit upgrade replaces the original v0.1.6 rules file only when its contents, owner and mode match. Review custom changes manually. Applying this policy updates the Keelstead table without restarting Docker. Existing v0.1.6 production bridges keep their names. The [v0.2.1 VPS drill](milestones/v0.2.1.md#vps-upgrade-and-public-cutover) verified this upgrade and then advanced the inventory to schema 22 during a single-site restore. Before reverting the CLI, restore the matching inventory and policy together. Never remove staging protection while previews are running.
 
 ## Upgrading a v0.1.5 test host
 
