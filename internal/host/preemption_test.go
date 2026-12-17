@@ -67,8 +67,22 @@ func TestRollbackAheadOfExclusive(t *testing.T) {
 	}
 }
 
-func TestRollbackWithdrawal(t *testing.T) {
+func TestRollbackRefusesStaleBeforeWaiting(t *testing.T) {
 	m, _, _ := promotionFixture(t, "docker", "")
+	g, err := waitLock(asCaller(t.Context(), ciWriter), m.host.data)
+	must(t, err)
+	defer g.Close()
+	ctx := WithWaitReporter(t.Context(), func(string) error { t.Fatal("stale request entered line"); return context.Canceled })
+	if err = m.Rollback(ctx, stageSource, 99); err == nil {
+		t.Fatal("invalid revision")
+	}
+	ticketsAt(t, m.host.data, 1)
+}
+
+func TestRollbackWithdrawal(t *testing.T) {
+	m, _, o := promotionFixture(t, "docker", "")
+	_, err := m.Promote(t.Context(), previewPromotion(t, m, o), io.Discard)
+	must(t, err)
 	g, e := waitLock(asCaller(t.Context(), agentWriter), m.host.data)
 	must(t, e)
 	defer g.Close()

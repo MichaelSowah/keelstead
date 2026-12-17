@@ -62,7 +62,13 @@ func (m SiteManager) Rollback(ctx context.Context, domain string, expected int64
 	if expected < 2 {
 		return errors.New("rollback requires two successful revisions")
 	}
-	ctx = m.rollbackWait(ctx, agent.Request{Domain: domain, Operation: "rollback", ExpectedRevision: expected}, nil)
+	r := agent.Request{Domain: domain, Operation: "rollback", ExpectedRevision: expected}
+	if _, queued := ctx.Value(writerKey{}).(queuedWriter); !queued {
+		if _, err := m.Bind(r); err != nil {
+			return err
+		}
+	}
+	ctx = m.rollbackWait(ctx, r, nil)
 	return m.switchSite(ctx, domain, "", "", expected, "site.rollback")
 }
 
