@@ -47,7 +47,8 @@ func labAgent(t *testing.T, m SiteManager) (agentLab, func()) {
 	}
 	t.Cleanup(stop)
 	for range 500 {
-		if _, err = os.Stat(a.path); err == nil {
+		// The socket file can exist before the listener accepts connections.
+		if _, err = agent.Call(a.path, agent.Message{Version: agent.Version, Action: "status"}); err == nil {
 			return a, stop
 		}
 		time.Sleep(5 * time.Millisecond)
