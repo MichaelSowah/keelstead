@@ -86,7 +86,7 @@ Future candidates include Rust, Java and .NET build presets, MySQL or MariaDB, R
 
 ## Proposed v0.3 checkpoints
 
-The test VPS runs `v0.3.1-dev.3` with inventory schema 24. The [live drill and both Linux scans](milestones/v0.3.1-review.md) passed on 17 December 2026. The [four recovery and reporting fixes](milestones/v0.3.md#v032-backup-concurrency) passed local tests in `v0.3.2-dev.1`. The [writer scheduling proposal](milestones/v0.3.md#backup-scheduling-and-capture) awaits review. The existing lock behavior is unchanged.
+The test VPS runs `v0.3.1-dev.3` with inventory schema 24. The [live drill and both Linux scans](milestones/v0.3.1-review.md) passed on 17 December 2026. The [recovery and reporting fixes](milestones/v0.3.md#v032-backup-concurrency), including the site restore and restart history corrections, passed local tests in `v0.3.2-dev.2`. The [writer scheduling proposal](milestones/v0.3.md#backup-scheduling-and-capture) awaits review. The existing lock behavior is unchanged.
 
 | Step | Work | Evidence to advance |
 |---|---|---|
