@@ -1,0 +1,165 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package management
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"mime"
+	"net/http"
+	"strconv"
+	"time"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+)
+
+const (
+	sessionCookie   = "__Host-keelstead"
+	challengeCookie = "__Host-keelstead-login"
+)
+
+func setCookie(w http.ResponseWriter, name, value string) {
+	c := &http.Cookie{Name: name, Value: value, Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode, Path: "/"}
+	if value == "" {
+		c.MaxAge = -1
+	}
+	if name == challengeCookie && value != "" {
+		c.MaxAge = 300
+	}
+	http.SetCookie(w, c)
+}
+
+// Accept exactly one string field. Reject duplicate keys and trailing JSON.
+func passwordBody(r *http.Request) []byte {
+	typ, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || typ != "application/json" || len(r.Header.Values("Content-Type")) != 1 {
+		return nil
+	}
+	data, err := io.ReadAll(io.LimitReader(r.Body, 8193))
+	defer clear(data)
+	if err != nil || len(data) > 8192 || !utf8.Valid(data) {
+		return nil
+	}
+	d := json.NewDecoder(bytes.NewReader(data))
+	start, err := d.Token()
+	if err != nil || start != json.Delim('{') {
+		return nil
+	}
+	name, err := d.Token()
+	if err != nil || name != "password" {
+		return nil
+	}
+	var pw string
+	if d.Decode(&pw) != nil || pw == "" || len(pw) > 1024 {
+		return nil
+	}
+	end, err := d.Token()
+	if err != nil || end != json.Delim('}') || d.Decode(new(any)) != io.EOF {
+		return nil
+	}
+	return []byte(pw)
+}
+
+func sessionHTTP(call func(*Request) Response) http.Handler {
+	probe := inert(func() error {
+		if call(nil).Code != "inert" {
+			return errors.New("unavailable")
+		}
+		return nil
+	})
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == "GET" && r.URL.RequestURI() == "/api/v1/" && r.Header.Get("Origin") == "" {
+			probe.ServeHTTP(w, r)
+			return
+		}
+		req := Request{Host: r.Host, Origin: r.Header.Get("Origin"), Proof: r.Header.Get("X-CSRF-Token")}
+		for _, c := range r.Cookies() {
+			switch c.Name {
+			case sessionCookie:
+				req.Session = c.Value
+			case challengeCookie:
+				req.Challenge = c.Value
+			}
+		}
+		switch r.Method + " " + r.URL.RequestURI() {
+		case "GET /api/v1/session":
+			if r.ContentLength == 0 {
+				req.Action = "session"
+			}
+		case "POST /api/v1/login":
+			req.Password = passwordBody(r)
+			defer clear(req.Password)
+			if len(req.Password) > 0 {
+				req.Action = "login"
+			}
+		case "POST /api/v1/logout":
+			if r.ContentLength == 0 {
+				req.Action = "logout"
+			}
+		}
+		if len(r.Header.Values("Origin")) > 1 || len(r.Header.Values("X-CSRF-Token")) > 1 || len(r.CookiesNamed(sessionCookie)) > 1 || len(r.CookiesNamed(challengeCookie)) > 1 || len(r.Header.Values("Origin")) == 1 && req.Origin == "" {
+			req.Action = "invalid"
+		}
+		if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" {
+			req.Origin = "null"
+		}
+		if req.Action == "" {
+			req.Action = "invalid"
+		}
+		if req.Action == "invalid" {
+			req.Password = nil
+		}
+		res := call(&req)
+		expiry := time.Unix(res.Expiry, 0).UTC().Format(time.RFC3339)
+		enc := json.NewEncoder(w)
+		switch res.Code {
+		case "challenge", "authenticated":
+			if res.Code == "challenge" {
+				setCookie(w, challengeCookie, res.Challenge)
+				if req.Session != "" {
+					setCookie(w, sessionCookie, "")
+				}
+			}
+			_ = enc.Encode(map[string]any{"authenticated": res.Code == "authenticated", "csrfToken": res.Proof, "expiresAt": expiry})
+		case "login_ok":
+			setCookie(w, sessionCookie, res.Token)
+			setCookie(w, challengeCookie, "")
+			_ = enc.Encode(map[string]string{"csrfToken": res.Proof, "expiresAt": expiry})
+		case "logout_ok":
+			setCookie(w, sessionCookie, "")
+			setCookie(w, challengeCookie, "")
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			status := http.StatusServiceUnavailable
+			switch res.Code {
+			case "login", "session":
+				status = http.StatusUnauthorized
+			case "origin", "csrf":
+				status = http.StatusForbidden
+			case "throttled", "busy":
+				status = http.StatusTooManyRequests
+			case "invalid":
+				status = http.StatusBadRequest
+			default:
+				res.Code = "unavailable"
+			}
+			if res.ID == "" {
+				res.ID = uuid.NewString()
+			}
+			body := map[string]any{"code": res.Code, "requestId": res.ID}
+			if res.Retry > 0 {
+				w.Header().Set("Retry-After", strconv.Itoa(res.Retry))
+				body["retryAfterSeconds"] = res.Retry
+			}
+			w.WriteHeader(status)
+			_ = enc.Encode(body)
+		}
+	})
+}

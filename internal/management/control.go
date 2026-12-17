@@ -102,17 +102,30 @@ func CheckSockets() error {
 	return checkNode(Control, os.ModeSocket|0660, a.GID)
 }
 
-// Step A supports only a version handshake. Unknown fields, including an
-// action or a queue payload, cannot be interpreted by a privileged handler.
+// The wire protocol has no job or local account control operations.
 type hello struct {
 	Protocol int
 	Version  string
+	*Request
 }
-type reply struct{ Code string }
+type Request struct {
+	Action, Host, Origin, Session, Challenge, Proof string
+	Password                                        []byte
+}
+type Response struct {
+	Code                        string
+	ID, Token, Challenge, Proof string `json:",omitempty"`
+	Expiry                      int64  `json:",omitempty"`
+	Retry                       int    `json:",omitempty"`
+}
+type Handler func(context.Context, Request) Response
 
-func respond(c *net.UnixConn, version string) {
+func respond(c *net.UnixConn, version string, handle Handler) {
 	defer c.Close()
-	_ = c.SetDeadline(time.Now().Add(Deadline))
+	ctx, cancel := context.WithTimeout(context.Background(), Deadline)
+	defer cancel()
+	until, _ := ctx.Deadline()
+	_ = c.SetDeadline(until)
 	data, err := io.ReadAll(io.LimitReader(c, MaxFrame+1))
 	defer clear(data)
 	if err != nil || len(data) > MaxFrame {
@@ -121,9 +134,14 @@ func respond(c *net.UnixConn, version string) {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	var h hello
-	result := reply{"incompatible"}
-	if dec.Decode(&h) == nil && dec.Decode(new(any)) == io.EOF && h == (hello{Protocol, version}) {
-		result.Code = "inert"
+	result := Response{Code: "incompatible"}
+	if dec.Decode(&h) == nil && dec.Decode(new(any)) == io.EOF && h.Protocol == Protocol && h.Version == version {
+		if h.Request == nil {
+			result.Code = "inert"
+		} else if handle != nil {
+			defer clear(h.Password)
+			result = handle(ctx, *h.Request)
+		}
 	}
 	_ = json.NewEncoder(c).Encode(result)
 }
@@ -153,7 +171,7 @@ func listen(path string, api Identity) (*net.UnixListener, error) {
 	return ln, nil
 }
 
-func serve(ctx context.Context, ln *net.UnixListener, uid uint32, version string) error {
+func serve(ctx context.Context, ln *net.UnixListener, uid uint32, version string, handle Handler) error {
 	defer ln.Close()
 	stop := context.AfterFunc(ctx, func() { ln.Close() })
 	defer stop()
@@ -169,7 +187,7 @@ func serve(ctx context.Context, ln *net.UnixListener, uid uint32, version string
 		}
 		select {
 		case slots <- struct{}{}:
-			go func() { defer func() { <-slots }(); respond(c, version) }()
+			go func() { defer func() { <-slots }(); respond(c, version, handle) }()
 		default:
 			c.Close()
 		}
@@ -178,14 +196,14 @@ func serve(ctx context.Context, ln *net.UnixListener, uid uint32, version string
 
 // Run independently of the root CLI accept loop, the queue and the writer.
 // Missing optional components leave the CLI and running jobs alone.
-func Watch(ctx context.Context, version string, enabled func() bool) {
+func Watch(ctx context.Context, version string, enabled func() bool, handle Handler) {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for ctx.Err() == nil {
 		if enabled() {
 			if api, err := CheckParts(); err == nil {
 				if ln, err := listen(Control, api); err == nil {
-					watchListener(ctx, ln, api, version, ticker.C, enabled)
+					watchListener(ctx, ln, api, version, ticker.C, enabled, handle)
 				}
 			}
 		}
@@ -197,12 +215,12 @@ func Watch(ctx context.Context, version string, enabled func() bool) {
 	}
 }
 
-func watchListener(parent context.Context, ln *net.UnixListener, api Identity, version string, ticks <-chan time.Time, enabled func() bool) {
+func watchListener(parent context.Context, ln *net.UnixListener, api Identity, version string, ticks <-chan time.Time, enabled func() bool, handle Handler) {
 	ctx, stop := context.WithCancel(parent)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		_ = serve(ctx, ln, api.UID, version)
+		_ = serve(ctx, ln, api.UID, version, handle)
 	}()
 	defer func() { stop(); <-done }()
 	for {

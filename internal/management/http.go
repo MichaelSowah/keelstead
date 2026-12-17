@@ -34,34 +34,28 @@ func (l caddyListener) Accept() (net.Conn, error) {
 	}
 }
 
-func handshake(path, version string) error {
+func exchange(path, version string, req *Request) Response {
+	failure := Response{Code: "unavailable"}
 	c, e := net.DialTimeout("unix", path, time.Second)
 	if e != nil {
-		return e
+		return failure
 	}
 	defer c.Close()
 	u := c.(*net.UnixConn)
-	if !peer(u, 0) {
-		return errors.New("unexpected agent identity")
+	if !peer(u, 0) || u.SetDeadline(time.Now().Add(Deadline)) != nil {
+		return failure
 	}
-	if e = u.SetDeadline(time.Now().Add(Deadline)); e != nil {
-		return e
+	if json.NewEncoder(u).Encode(hello{Protocol, version, req}) != nil || u.CloseWrite() != nil {
+		return failure
 	}
-	if e = json.NewEncoder(u).Encode(hello{Protocol, version}); e != nil {
-		return e
+	var r Response
+	if json.NewDecoder(io.LimitReader(u, MaxFrame)).Decode(&r) != nil {
+		return failure
 	}
-	if e = u.CloseWrite(); e != nil {
-		return e
-	}
-	var r reply
-	if json.NewDecoder(io.LimitReader(u, MaxFrame)).Decode(&r) != nil || r.Code != "inert" {
-		return errors.New("agent unavailable or version mismatch")
-	}
-	return nil
+	return r
 }
 
-// No login or host operations exist yet. The fixed response allows the
-// operator to verify routing, peer authentication and protocol agreement.
+// Keep the zero-data probe for Caddy startup checks.
 func inert(ready func() error) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -107,7 +101,7 @@ func Run(ctx context.Context, version string) error {
 	if err := isolated(); err != nil {
 		return err
 	}
-	srv := http.Server{Handler: inert(func() error { return handshake(Control, version) }), ReadTimeout: Deadline, WriteTimeout: Deadline + 2*time.Second, IdleTimeout: 15 * time.Second, MaxHeaderBytes: MaxFrame}
+	srv := http.Server{Handler: sessionHTTP(func(r *Request) Response { return exchange(Control, version, r) }), ReadTimeout: Deadline, WriteTimeout: Deadline + 2*time.Second, IdleTimeout: 15 * time.Second, MaxHeaderBytes: MaxFrame}
 	stop := context.AfterFunc(ctx, func() { srv.Close() })
 	defer stop()
 	if err := srv.Serve(caddyListener{listener, caddy.UID}); err != http.ErrServerClosed {

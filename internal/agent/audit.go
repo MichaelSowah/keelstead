@@ -90,7 +90,7 @@ func (a *Admin) Export(ctx context.Context, out io.Writer) error {
 		return err
 	}
 	enc := json.NewEncoder(out)
-	for _, query := range []string{
+	for index, query := range []string{
 		`SELECT seq,at,actor,event,target,revision,request,job,outcome,0 FROM audit WHERE seq>? AND seq<=? AND at>unixepoch()-7776000 ORDER BY seq LIMIT 256`,
 		`SELECT rowid,minute*60,'anonymous','denial','',0,'','',reason,total FROM denials WHERE rowid>? AND rowid<=? AND minute>unixepoch()/60-1440 ORDER BY rowid LIMIT 256`,
 	} {
@@ -122,6 +122,9 @@ func (a *Admin) Export(ctx context.Context, out io.Writer) error {
 			if len(batch) < 256 {
 				break
 			}
+		}
+		if index == 1 {
+			break
 		}
 		last = 0
 		if err := a.db.QueryRowContext(ctx, "SELECT coalesce(max(rowid),0) FROM denials").Scan(&end); err != nil {

@@ -30,11 +30,11 @@ func operatorCommand(args []string, in *os.File, out, errs io.Writer) int {
 	default:
 		return 2
 	}
-	admin, err := host.OperatorAdmin()
+	admin, release, err := host.LocalOperator()
 	if err != nil {
 		return operationError(errs, err)
 	}
-	defer admin.Close()
+	defer release()
 	ctx := context.Background()
 	switch action {
 	case "audit export":

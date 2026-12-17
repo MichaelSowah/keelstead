@@ -63,7 +63,7 @@ func TestVersionHandshakeOnly(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		go respond(peer, "build")
+		go respond(peer, "build", nil)
 		if _, err = io.WriteString(c, tt.data); err != nil {
 			t.Fatal(err)
 		}

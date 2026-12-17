@@ -523,10 +523,14 @@ func (m SiteManager) ServeAgent(ctx context.Context) error {
 		stopped := make(chan struct{})
 		go func() {
 			defer close(stopped)
-			management.Watch(optional, agent.Version, func() bool {
+			authority := func() string {
 				state, err := routing.ReadManagement()
-				return err == nil && state.Enabled()
-			})
+				if err != nil || !state.Enabled() {
+					return ""
+				}
+				return state.Host() + ":9443"
+			}
+			management.Watch(optional, agent.Version, func() bool { return authority() != "" }, q.Management(authority))
 		}()
 		defer func() { cancel(); <-stopped }()
 	}

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/keelstead/keelstead/internal/agent"
@@ -183,6 +184,36 @@ func recoverAPI(ctx context.Context, db *inventory.Store, h inventory.Server) er
 		return err
 	}
 	return errors.Join(apiSocket(ctx, false), disableRoutes(ctx, db, h, routing.System().Toggle), disableAccess(ctx))
+}
+
+// An offline operator takes the agent singleton lock. Online controls
+// serialize with the running agent through SQLite and the account generation.
+func LocalOperator() (*agent.Admin, func(), error) {
+	if err := Supported(); err != nil {
+		return nil, nil, err
+	}
+	dir := production.run
+	if err := os.Mkdir(dir, 0700); err != nil && !os.IsExist(err) {
+		return nil, nil, err
+	}
+	if err := private(dir, true); err != nil {
+		return nil, nil, err
+	}
+	guard, err := lock(dir)
+	if err != nil && !errors.Is(err, syscall.EWOULDBLOCK) {
+		return nil, nil, err
+	}
+	release := func() {
+		if guard != nil {
+			guard.Close()
+		}
+	}
+	a, err := OperatorAdmin()
+	if err != nil {
+		release()
+		return nil, nil, err
+	}
+	return a, func() { a.Close(); release() }, nil
 }
 
 func OperatorAdmin() (*agent.Admin, error) {

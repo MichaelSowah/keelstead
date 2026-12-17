@@ -80,17 +80,24 @@ func (m Management) render(c Config) Config {
 		return c
 	}
 	old := m.overlay(c, "")
-	current := m.overlay(c, `
+	fallback := `
 https://:9443 {
     bind 127.0.0.1
     respond 421
 }
-`)
-	current.priorAPI = &old
+`
+	previous := m.overlay(c, fallback)
+	previous.priorAPI = &old
+	current := m.renderOverlay(c, fallback, true)
+	current.priorAPI = &previous
 	return current
 }
 
 func (m Management) overlay(c Config, fallback string) Config {
+	return m.renderOverlay(c, fallback, false)
+}
+
+func (m Management) renderOverlay(c Config, fallback string, redact bool) Config {
 	h := m.Host()
 	block := fmt.Sprintf(`
 https://%[1]s:9443 {
@@ -103,6 +110,11 @@ https://%[1]s:9443 {
     respond 421
 }
 `, h, management.HTTP) + fallback
+	// Handle upstream failures locally. Caddy's default error logger can
+	// otherwise include request headers, including a CSRF proof.
+	if redact {
+		block = strings.Replace(block, "    handle @api {", "    handle_errors {\n        respond 503\n    }\n    handle @api {", 1)
+	}
 	add := func(data []byte) []byte {
 		if len(data) == 0 {
 			return nil
@@ -115,7 +127,7 @@ https://%[1]s:9443 {
 	c.File = add(c.File)
 	c.legacy = add(c.legacy)
 	if c.previous != nil {
-		prev := m.overlay(*c.previous, fallback)
+		prev := m.renderOverlay(*c.previous, fallback, redact)
 		c.previous = &prev
 	}
 	return c
