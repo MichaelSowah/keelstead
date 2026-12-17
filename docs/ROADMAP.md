@@ -1,6 +1,6 @@
 # Keelstead roadmap
 
-**Development status · 17 December 2026 · v0.1, v0.2, v0.2.1, v0.2.2, v0.3.1, v0.3.2 and v0.3.3 closed · v0.3.4 candidate accepted, runbook review pending**
+**Development status · 17 December 2026 · v0.1, v0.2, v0.2.1, v0.2.2, v0.3.1, v0.3.2, v0.3.3 and v0.3.4 closed**
 
 | Recent checkpoint | Status | Evidence or remaining work |
 |---|---|---|
@@ -93,7 +93,7 @@ The operator reports the VPS running `v0.3.3-dev.9` with inventory schema 25 and
 | [v0.3.1](milestones/v0.3.md#v031-queue-and-local-agent) | Durable SQLite request queue and minimal local Go agent. Keep the host writer lock. | Recover after interruption without duplicate execution. Keep emergency CLI access. |
 | [v0.3.2](milestones/v0.3.md#v032-backup-concurrency) · Closed | Concurrent backups, site reservations and emergency rollback priority. Deployments remain serialized. | [41 successful live rollbacks](milestones/v0.3.md#final-acceptance-on-17-december-2026), interrupted promotion recovery and backup isolation. |
 | [v0.3.3](milestones/v0.3.3.md#final-acceptance) · Closed | Named worker groups, a separate scheduler and a test-only Node.js schema migration. | Seven workers and one scheduler passed deployment, rollback, promotion and 16 interruption tests on the VPS. |
-| [v0.3.4](milestones/v0.3.4.md) · Runbook review | SSH tunnel to Caddy, Unix-only API, agent-enforced login and audit, status reads and single-site backups. | [Step E software accepted and both Linux scans clean](milestones/v0.3.4-step-e.md#release-checks). Review the [revised runbook](UPGRADE-v0.3.4.md) before requesting approval for the VPS rehearsal. |
+| [v0.3.4](milestones/v0.3.4.md) · Closed | SSH tunnel to Caddy, Unix-only API, agent-enforced login and audit, status reads and single-site backups. | [Release checks](milestones/v0.3.4-step-e.md#release-checks) and the [live upgrade and rollback](milestones/v0.3.4-step-e.md#live-vps-rehearsal) passed. Both sites stayed online. |
 | [v0.3.5](milestones/v0.3.md#v035-dashboard-and-retired-data) | Vue 3 + Nuxt UI + Vite dashboard with job history, logs and charts. Review permanent deletion of retired data separately. | Exercise all five existing types through the UI and prove deletion cannot affect a reused domain. |
 | [v0.3.6](milestones/v0.3.md#v036-nodejs-hosting) | Node.js hosting preset and CI template. | Stage, promote and roll back a server-rendered application. Serve the dashboard without a Node.js runtime. |
 
@@ -130,7 +130,7 @@ The original estimate of **12–21 full-time weeks through v0.2** predates the v
 
 ## Milestone release checks
 
-Use this template per milestone. See the [v0.3.4 candidate checklist](milestones/v0.3.4-step-e.md#release-checks) for the latest results.
+Use this template per milestone. See the [v0.3.4 release checklist](milestones/v0.3.4-step-e.md#release-checks) for the latest results.
 
 - [ ] Record the exact source commit and Go version. Verify the CLI and agent build metadata for Linux AMD64 and ARM64 using `go version -m`.
 - [ ] Record dated `govulncheck` results for both Linux architectures on the final source revision. Distinguish reachable findings from those in code the programs do not call. Review outstanding advisories, document the disposition of each and repeat the checks after changes.

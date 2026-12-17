@@ -1,6 +1,6 @@
 # Upgrade and rollback rehearsal for v0.3.4-rc.1
 
-**Runbook under review. The VPS rehearsal still needs separate permission.** The [candidate and both scans passed](milestones/v0.3.4-step-e.md). This guide covers one Ubuntu 24.04 host running dev.9 with the packaged agent, queue 2, inventory 25 and standard paths. Allow for brief Caddy reloads during API toggles. Keep a second root console available.
+**Accepted · 17 December 2026.** The [ARM64 lab and AMD64 VPS rehearsals](milestones/v0.3.4-step-e.md#independent-runbook-acceptance) used all 17 blocks at `3389897`. The VPS returned to dev.9 as planned. This guide covers one Ubuntu 24.04 host running dev.9 with the packaged agent, queue 2, inventory 25 and standard paths. Allow for brief Caddy reloads during API toggles. Keep a second root console available.
 
 Use a normal interactive shell. Each block starts its own Bash process. **Stop at the first error** and inspect the output. Strict mode ends that block without enabling `errexit` in your SSH shell. A failed block does not undo earlier commands. Do not paste multiple blocks together. Run **Host** blocks as root and **Mac** blocks from the Keelstead checkout.
 
@@ -35,7 +35,7 @@ EOF
 
 The VPS requires **linux/amd64**. Its archive SHA-256 is `d039fc9aa40e111c2c2934b4544b302ffc6e6bb5ccd804990ba748e513dedae0`. Expect `v0.3.3-dev.9` twice, the agent unit under `/etc/systemd/system`, no overrides and a clean doctor. For custom paths, drop-ins or pre-existing API resources, stop and adapt the preservation and removal steps before proceeding.
 
-**Mac.** Use a configured SSH alias for this host. Supply the path to the existing age identity that decrypts Keelstead backups. Keep that identity on the Mac. Generate a separate rollback identity on the Mac and keep it with the recovery materials. Only its **public recipient** goes to the host. The host checks that its installed age accepts the recipient before stopping anything. If the recipient check fails, resolve it on the Mac and repeat the check before freezing work. Use an encrypted local disk. The commands below assume an age key file and the accepted source checkout for [manifest verification](BACKUP-RECOVERY.md#encrypted-backups). The Mac uses `go run ./cmd/keelstead` locally. The separate rollback key uses the classic age format for compatibility with Ubuntu's packaged age.
+**Mac.** Use a configured SSH alias for this host. Supply the path to the existing age identity that decrypts Keelstead backups. Keep that identity on the Mac. Generate a separate rollback identity on the Mac and keep it with the recovery materials. Only its **public recipient** goes to the host. The host checks that its installed age accepts the recipient before stopping anything. If the recipient check fails, resolve it on the Mac and repeat the check before freezing work. Use an encrypted local disk. The commands below assume an age key file and the accepted source checkout for [manifest verification](BACKUP-RECOVERY.md#encrypted-backups). The first `go run` may need network access to download the Go toolchain and modules. Before freezing the host, run `go run ./cmd/keelstead version` from the accepted checkout to populate the cache. The separate rollback key uses the classic age format for compatibility with Ubuntu's packaged age.
 
 ```bash
 bash -euo pipefail <<'EOF'
@@ -59,6 +59,8 @@ echo "d039fc9aa40e111c2c2934b4544b302ffc6e6bb5ccd804990ba748e513dedae0  $pkg" | 
 scp "$pkg" "$M/recipient" "root@$host:/root/ks034/"
 EOF
 ```
+
+The Mac block copies the AMD64 package only. For a local ARM64 rehearsal, also copy `keelstead-v0.3.4-rc.1-linux-arm64.tar.gz` from the same directory to `/root/ks034/` on the lab host. The next block selects the archive by host architecture.
 
 **Host.** Verify the package before stopping anything. The ARM64 case is for a local rehearsal only.
 
@@ -88,7 +90,7 @@ EOF
 
 ## 2. Save the same checks at every transition
 
-**Host.** Save these helper functions once. They keep private output under `/root/ks034`. Files named `before.txt`, `drained.txt`, `upgraded.txt`, `current.txt`, `rollback.txt` and `fresh.txt` record successive checkpoints. The readiness check allows up to 30 attempts, with three seconds per call and a one-second delay. It stops the block if none succeed. SQLite checks run only after the agent answers. HTTPS checks probe active production routes on loopback with the correct hostname and certificate. Expect 200 on the hello sites. Confirm every expected hostname appears in the output. Compare any application-specific redirects with the baseline.
+**Host.** Save these helper functions once. They keep private output under `/root/ks034`. Files named `before.txt`, `drained.txt`, `upgraded.txt`, `current.txt`, `rollback.txt` and `fresh.txt` record successive checkpoints. The readiness check allows up to 30 attempts, with three seconds per call and a one-second delay. It stops the block if none succeed. SQLite checks run only after the agent answers. HTTPS checks probe active production routes on loopback with the correct hostname and certificate. Expect 200 on the hello sites. Confirm every expected hostname appears in the output. Compare any application-specific redirects with the baseline. With active timers, expect `NEXT` and `LEFT` to change between snapshots. Compare timer names and activation states separately from the countdown.
 
 ```bash
 bash -euo pipefail <<'EOF'
@@ -288,6 +290,8 @@ EOF
 ```
 
 Require `Paused=true`, no active job or backup, queue and incompatible counts zero, no hold or dispatch block. Compare the drained output with the baseline. If job history changed while draining, account for every difference before proceeding. Use `drained.jobs` as the authoritative list saved with the original queue. If a capture fails, inspect history and retained files before retrying. Never overwrite a valid set.
+
+During control archive decryption, age 1.4 may warn about a future quantum computer because the rollback key uses the classic format. Still require successful decryption, matching checksums and a verified backup manifest.
 
 **Mac.** Run the following block twice, once at each checkpoint. Enter `old` now and `rc` before restoring dev.9. Compare the displayed hashes with the host output. The Mac verifies the decrypted full manifest, checks the control archive and extracts only the original queue, binaries and unit to private staging. Never copy the private identity or the complete decrypted archive to the VPS.
 
@@ -537,7 +541,7 @@ keelstead backup verify "$(cat "$W/rc/id")"
 EOF
 ```
 
-Expect dev.9 paused, the original job list, current site list including any newly added site, unchanged customer configuration, working HTTPS and the new host archive verified. Check the application rows, uploads and scheduler ownership. Use `keelstead backup history` to identify the browser-created archive and verify it with `keelstead backup verify UUID`. The archive UUID differs from the job ID.
+Expect dev.9 paused, the original job list, current site list including any newly added site, unchanged customer configuration, working HTTPS and the new host archive verified. Check the application rows, uploads and scheduler ownership. Use `keelstead backup history` to identify the browser-created archive and verify it with `keelstead backup verify UUID`. The archive UUID differs from the job ID. New backup records can change the inventory hash relative to `before.txt`. The hash must still match `keep.sha256` across the actual rollback. Investigate a mismatch there before resuming dispatch.
 
 ### Prove that only a fresh job runs
 
