@@ -16,13 +16,14 @@ import (
 )
 
 type Queue struct {
-	mu               sync.Mutex
-	store            *store
-	host             Backend
-	active           *Job
-	cancel           context.CancelFunc
-	paused, stopping bool
-	wake             chan struct{}
+	mu                sync.Mutex
+	store             *store
+	host              Backend
+	active            *Job
+	cancel            context.CancelFunc
+	paused, stopping  bool
+	blockedID, reason string
+	wake              chan struct{}
 }
 
 // The caller holds the singleton agent lock until Close.
@@ -43,6 +44,9 @@ func (q *Queue) Close() error { return q.store.db.Close() }
 func (q *Queue) recover() error {
 	s := q.store
 	if err := s.db.QueryRow("SELECT paused FROM control").Scan(&q.paused); err != nil {
+		return err
+	}
+	if err := s.db.QueryRow("SELECT request_id,reason FROM dispatch_block").Scan(&q.blockedID, &q.reason); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
 	// A waiter has never passed the running commit below. Running jobs are
@@ -84,6 +88,9 @@ func (q *Queue) acknowledge(id string) (Job, error) {
 }
 
 func (q *Queue) rollbackAllowed(r Request) error {
+	if r.Operation == "rollback" && q.reason != "" {
+		return errors.New("dispatch blocked, check agent status")
+	}
 	if r.Operation == "rollback" && q.paused {
 		return fmt.Errorf("agent paused. Inspect pending work before running keelstead site rollback %s --expected-revision=%d", r.Domain, r.ExpectedRevision)
 	}
@@ -185,16 +192,17 @@ func (q *Queue) Cancel(id string) (Job, error) {
 type Hold struct{ ID, Domain, Environment, StageID string }
 
 type Status struct {
-	Paused, Stopping bool
-	Holds            []Hold
-	Active           *Job
-	Queued           int
+	BlockedID, BlockReason string
+	Paused, Stopping       bool
+	Holds                  []Hold
+	Active                 *Job
+	Queued                 int
 }
 
 func (q *Queue) status() (Status, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	s := Status{Paused: q.paused, Stopping: q.stopping}
+	s := Status{Paused: q.paused, Stopping: q.stopping, BlockedID: q.blockedID, BlockReason: q.reason}
 	if q.active != nil {
 		j := *q.active
 		s.Active = &j
@@ -227,6 +235,12 @@ func (q *Queue) pause(paused bool) error {
 		return err
 	}
 	q.paused = paused
+	if !paused {
+		if _, err := q.store.db.Exec("DELETE FROM dispatch_block"); err != nil {
+			return err
+		}
+		q.blockedID, q.reason = "", ""
+	}
 	if paused && q.active != nil && q.active.State == "waiting" {
 		q.cancel()
 	}
@@ -247,7 +261,7 @@ func (q *Queue) stop() {
 // pause, priority and cancellation, and is released for all host operations.
 func (q *Queue) runOne() (bool, error) {
 	q.mu.Lock()
-	if q.stopping || q.paused {
+	if q.stopping || q.paused || q.reason != "" {
 		q.mu.Unlock()
 		return false, nil
 	}
@@ -296,7 +310,15 @@ func (q *Queue) runOne() (bool, error) {
 	if startErr != nil {
 		return false, startErr
 	}
-	if j.State == "waiting" && (ctx.Err() != nil || result.State == "waiting") {
+	if j.State == "waiting" && result.State == Blocked && ctx.Err() == nil {
+		// Persist the reason before requeueing. Recovery requeues a waiting
+		// request if the process dies between the two statements.
+		if _, err = s.db.Exec("INSERT INTO dispatch_block VALUES(1,?,?)", j.ID, result.Info); err != nil {
+			return false, err
+		}
+		q.blockedID, q.reason = j.ID, result.Info
+	}
+	if j.State == "waiting" && (ctx.Err() != nil || result.State == "waiting" || result.State == Blocked) {
 		_, err = s.db.Exec("UPDATE requests SET state='queued',step='dispatch' WHERE id=? AND state='waiting'", j.ID)
 		return true, err
 	}

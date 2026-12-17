@@ -25,6 +25,9 @@ type queuedWriter struct {
 	db     *inventory.Store
 	server inventory.Server
 }
+
+var errInventory = errors.New("inventory unavailable")
+
 type writerKey struct{}
 
 func (m SiteManager) inventoryIdentity() (string, error) {
@@ -41,13 +44,16 @@ func (m SiteManager) inventoryIdentity() (string, error) {
 func (m SiteManager) binding(db *inventory.Store, h inventory.Server, r agent.Request) (agent.Binding, error) {
 	identity, err := m.inventoryIdentity()
 	if err != nil {
-		return agent.Binding{}, err
+		return agent.Binding{}, fmt.Errorf("%w: %w", errInventory, err)
 	}
 	b := agent.Binding{Server: h.ID, Inventory: identity}
 	if r.Domain == "" {
 		return b, nil
 	}
 	s, err := db.Site(r.Domain)
+	if err != nil && !errors.Is(err, site.ErrMissing) {
+		return b, fmt.Errorf("%w: %w", errInventory, err)
+	}
 	if err != nil || s.ServerID != h.ID || s.Revision != r.ExpectedRevision {
 		return b, errors.New("site or revision changed")
 	}
@@ -62,6 +68,9 @@ func (m SiteManager) binding(db *inventory.Store, h inventory.Server, r agent.Re
 	}
 	if r.Stage != "" {
 		stage, e := db.Site(r.Stage)
+		if e != nil && !errors.Is(e, site.ErrMissing) {
+			return b, fmt.Errorf("%w: %w", errInventory, e)
+		}
 		if e != nil || stage.ServerID != h.ID || stage.ApplicationID != s.ID || stage.Revision != r.StageRevision || stage.BaselineID != r.Baseline {
 			return b, errors.New("staging binding changed")
 		}
@@ -103,11 +112,13 @@ func (m SiteManager) Bind(r agent.Request) (b agent.Binding, err error) {
 }
 
 func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, start func() bool) agent.Result {
-	result := agent.Result{State: agent.Failed, Info: "inventory unavailable"}
+	result := agent.Result{State: agent.Blocked, Info: "host or inventory check failed, run keelstead doctor then keelstead agent resume"}
 	err := m.inventoryContext(ctx, true, func(db *inventory.Store, h inventory.Server) error {
 		b, err := m.binding(db, h, r)
 		if err != nil || b != j.Binding {
-			result.Info = "stale target or inventory"
+			if !errors.Is(err, errInventory) {
+				result = agent.Result{State: agent.Failed, Info: "stale target or inventory"}
+			}
 			return nil
 		}
 		if !start() {
@@ -129,7 +140,7 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 		result = outcome
 		return nil
 	})
-	if errors.Is(err, context.DeadlineExceeded) && result.State == agent.Failed {
+	if errors.Is(err, context.DeadlineExceeded) && result.State == agent.Blocked {
 		return agent.Result{State: "waiting"}
 	}
 	return result
@@ -260,9 +271,6 @@ func (m SiteManager) ServeAgent(ctx context.Context) error {
 		return errors.New("agent already running")
 	}
 	defer guard.Close()
-	if err = m.withInventory(false, func(*inventory.Store, inventory.Server) error { return nil }); err != nil {
-		return err
-	}
 	if err = private(l.key(), false); err != nil {
 		return err
 	}

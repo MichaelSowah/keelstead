@@ -121,6 +121,7 @@ type Job struct {
 type Result struct{ State, Info string }
 
 const (
+	Blocked   = "blocked"
 	Success   = "succeeded"
 	Failed    = "failed"
 	Review    = "review"

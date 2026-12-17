@@ -29,6 +29,9 @@ CREATE TABLE IF NOT EXISTS requests(
  started TEXT NOT NULL DEFAULT '', finished TEXT NOT NULL DEFAULT '', result TEXT NOT NULL DEFAULT '',
  fingerprint BLOB NOT NULL, payload BLOB
 ) STRICT;
+CREATE TABLE IF NOT EXISTS dispatch_block(
+ singleton INTEGER PRIMARY KEY CHECK(singleton=1), request_id TEXT NOT NULL, reason TEXT NOT NULL
+) STRICT;
 CREATE TABLE IF NOT EXISTS acknowledgements (
  id TEXT PRIMARY KEY, acknowledged TEXT NOT NULL
 ) STRICT;

@@ -5,11 +5,14 @@ package host
 
 import (
 	"fmt"
-	"github.com/google/uuid"
-	"github.com/keelstead/keelstead/internal/agent"
 	"io"
+	"os"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/keelstead/keelstead/internal/agent"
 )
 
 func queuedPromotion(o PromotionRequest) agent.Request {
@@ -72,5 +75,40 @@ func TestAgentRejectsIneligibleRollback(t *testing.T) {
 	must(t, m.Activate(t.Context(), stageSource, c.ID, "local", 1))
 	if _, e = m.Bind(agent.Request{Operation: "rollback", Domain: stageSource, ExpectedRevision: 2}); e == nil {
 		t.Fatal("no distinct release to roll back to")
+	}
+}
+
+func TestAgentUnavailableInventory(t *testing.T) {
+	m, _, _ := promotionFixture(t, "docker", "")
+	a, stop := labAgent(t, m)
+	a.call("pause", "", nil)
+	ids := []string{uuid.NewString(), uuid.NewString(), uuid.NewString()}
+	for _, id := range ids {
+		a.call("submit", "", &agent.Request{Operation: "backup", ID: id})
+	}
+	path := m.host.database()
+	must(t, os.Rename(path, path+".away"))
+	a.call("resume", "", nil)
+	for i := 0; i < 200; i++ {
+		if a.call("status", "", nil).Status.BlockReason != "" {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	stop()
+	a, _ = labAgent(t, m)
+	status := a.call("status", "", nil).Status
+	if status.BlockReason == "" || status.BlockedID != ids[0] || status.Queued != 3 {
+		t.Fatal(status)
+	}
+	for _, id := range ids {
+		if j := a.wait(id, "queued"); j.Started != "" {
+			t.Fatal(j)
+		}
+	}
+	must(t, os.Rename(path+".away", path))
+	a.call("resume", "", nil)
+	for _, id := range ids {
+		a.wait(id, agent.Success)
 	}
 }
