@@ -19,7 +19,8 @@ type Queue struct {
 	mu                sync.Mutex
 	store             *store
 	host              Backend
-	active            *Job
+	active, capture   *Job
+	cancelCapture     context.CancelFunc
 	priority, parked  RollbackTicket
 	parkedID          string
 	cancel            context.CancelFunc
@@ -78,19 +79,23 @@ func (q *Queue) recover() error {
 		return err
 	}
 
-	var id string
-	err := s.db.QueryRow("SELECT id FROM requests WHERE state='running'").Scan(&id)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
+	for {
+		var id string
+		err := s.db.QueryRow("SELECT id FROM requests WHERE state='running' ORDER BY rowid LIMIT 1").Scan(&id)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		job, err := s.lookup(id)
+		if err != nil {
+			return err
+		}
+		if err = q.store.finish(id, q.host.Recover(job)); err != nil {
+			return err
+		}
 	}
-	if err != nil {
-		return err
-	}
-	job, err := s.lookup(id)
-	if err != nil {
-		return err
-	}
-	return q.store.finish(id, q.host.Recover(job))
 }
 
 // A terminal state creates its hold atomically through the review_holds view.
@@ -171,10 +176,6 @@ func (q *Queue) Submit(r Request) (Job, error) {
 	}
 	q.mu.Lock()
 	err = q.rollbackAllowed(r)
-	var backupID string
-	if q.active != nil && q.active.Operation == "backup" && q.active.State == "running" {
-		backupID = q.active.ID
-	}
 	q.mu.Unlock()
 	if err != nil {
 		return Job{}, err
@@ -210,7 +211,7 @@ func (q *Queue) Submit(r Request) (Job, error) {
 		}
 		return Job{}, err
 	}
-	if r.Operation == "rollback" && q.active != nil && (q.active.State == "waiting" && q.active.Priority == 0 || q.active.ID == backupID) {
+	if r.Operation == "rollback" && q.active != nil && q.active.State == "waiting" && q.active.Priority == 0 {
 		q.cancel()
 	}
 	q.notify()
@@ -228,15 +229,18 @@ func (q *Queue) Cancel(id string) (Job, error) {
 		return j, nil
 	}
 	if j.State == "running" {
-		if j.Operation != "backup" || q.active == nil || q.active.ID != id {
+		if j.Operation != "backup" || q.capture == nil || q.capture.ID != id {
 			return j, errors.New("cannot cancel a running change")
 		}
-		q.cancel()
+		q.cancelCapture()
 		j.Step = "cancellation requested"
 		return j, nil
 	}
 	if err = q.store.finish(id, Result{Cancelled, "cancelled before execution"}); err != nil {
 		return j, err
+	}
+	if q.capture != nil && q.capture.ID == id {
+		q.cancelCapture()
 	}
 	if q.active != nil && q.active.ID == id {
 		q.cancel()
@@ -264,6 +268,7 @@ type Status struct {
 	Paused, Stopping       bool
 	Holds                  []Hold
 	Active                 *Job
+	Backup                 *Job `json:",omitempty"`
 	Queued                 int
 	Incompatible           int
 	OldestIncompatible     string
@@ -276,6 +281,14 @@ func (q *Queue) status() (Status, error) {
 	if q.active != nil {
 		j := *q.active
 		s.Active = &j
+	}
+	if q.capture != nil {
+		j := *q.capture
+		if s.Active == nil {
+			s.Active = &j
+		} else {
+			s.Backup = &j
+		}
 	}
 	err := q.store.db.QueryRow("SELECT count(*) FROM requests WHERE state='queued'").Scan(&s.Queued)
 	if err != nil {
@@ -318,6 +331,9 @@ func (q *Queue) pause(paused bool) error {
 		}
 		q.blockedID, q.reason = "", ""
 	}
+	if paused && q.capture != nil && q.capture.State == "waiting" {
+		q.cancelCapture()
+	}
 	if paused && q.active != nil && q.active.State == "waiting" {
 		q.cancel()
 	}
@@ -328,6 +344,9 @@ func (q *Queue) stop() {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	q.stopping = true
+	if q.capture != nil && q.capture.State == "waiting" {
+		q.cancelCapture()
+	}
 	q.releaseParked()
 	q.releasePriority()
 	if q.active != nil && q.active.State == "waiting" {
@@ -336,17 +355,32 @@ func (q *Queue) stop() {
 	q.notify()
 }
 
-// Only the dispatcher calls runOne. The mutex serializes admission with
+// The backup and change executors share selection. The mutex serializes admission with
 // pause, priority and cancellation, and is released for all host operations.
 func (q *Queue) runOne() (bool, error) {
+	var reserved []string
+	if h, ok := q.host.(interface{ ReservedEnvironments() []string }); ok {
+		reserved = h.ReservedEnvironments()
+	}
 	q.mu.Lock()
 	if q.stopping || q.paused || q.reason != "" {
 		q.mu.Unlock()
 		return false, nil
 	}
 	s := q.store
-	j, err := s.next()
-	if err != nil || j.Operation != "rollback" && j.ID != q.parkedID {
+	j, err := s.next(reserved...)
+	if err == nil && ((q.capture != nil && j.Operation == "backup") || (q.active != nil && j.Operation != "backup")) {
+		q.mu.Unlock()
+		return false, nil
+	}
+	if q.active != nil && (err != nil || q.priority != nil) {
+		q.mu.Unlock()
+		if errors.Is(err, sql.ErrNoRows) {
+			err = nil
+		}
+		return false, err
+	}
+	if err != nil || (j.Operation != "backup" && j.Operation != "rollback" && j.ID != q.parkedID) {
 		q.releaseParked()
 	}
 	if err != nil || j.Operation != "rollback" {
@@ -393,7 +427,7 @@ func (q *Queue) runOne() (bool, error) {
 	ctx = context.WithValue(ctx, parkKey{}, func(ticket RollbackTicket) bool {
 		q.mu.Lock()
 		defer q.mu.Unlock()
-		if q.priority == nil || j.Priority != 0 || j.State != "waiting" || q.paused || q.stopping {
+		if q.priority == nil || j.Operation == "backup" || j.Priority != 0 || j.State != "waiting" || q.paused || q.stopping {
 			return false
 		}
 		current, err := s.lookup(j.ID)
@@ -404,12 +438,17 @@ func (q *Queue) runOne() (bool, error) {
 		return true
 	})
 	j.State, j.Step = "waiting", "host writer"
-	q.active, q.cancel = &j, cancel
+	isCapture := j.Operation == "backup"
+	if isCapture {
+		q.capture, q.cancelCapture = &j, cancel
+	} else {
+		q.active, q.cancel = &j, cancel
+	}
 	q.mu.Unlock()
 	ctx = WithProgress(ctx, func(reason string) {
 		q.mu.Lock()
 		defer q.mu.Unlock()
-		if j.State == "waiting" {
+		if j.State == "waiting" || (isCapture && reason != "") {
 			j.Step = reason
 		}
 	})
@@ -427,15 +466,30 @@ func (q *Queue) runOne() (bool, error) {
 			return false
 		}
 		j.State, j.Step = "running", j.Operation
+		q.notify()
 		return true
 	})
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	q.active, q.cancel = nil, nil
+	if isCapture {
+		q.capture, q.cancelCapture = nil, nil
+	} else {
+		q.active, q.cancel = nil, nil
+	}
+	q.notify()
 	if startErr != nil {
 		return false, startErr
 	}
+	if j.State == "waiting" && result.State == Blocked && ctx.Err() == nil && q.reason != "" {
+		result.State = "waiting"
+	}
 	if j.State == "waiting" && result.State == Blocked && ctx.Err() == nil {
+		if q.active != nil && q.active.State == "waiting" {
+			q.cancel()
+		}
+		if q.capture != nil && q.capture.State == "waiting" {
+			q.cancelCapture()
+		}
 		// Persist the reason before requeueing. Recovery requeues a waiting
 		// request if the process dies between the two statements.
 		if _, err = s.db.Exec("INSERT INTO dispatch_block VALUES(1,?,?)", j.ID, result.Info); err != nil {
@@ -453,6 +507,19 @@ func (q *Queue) runOne() (bool, error) {
 }
 
 func (q *Queue) run(ctx context.Context) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	done := make(chan error, 2)
+	for range 2 {
+		go func() { done <- q.dispatch(ctx) }()
+	}
+	first := <-done
+	cancel()
+	q.stop()
+	return errors.Join(first, <-done)
+}
+
+func (q *Queue) dispatch(ctx context.Context) error {
 	for ctx.Err() == nil {
 		did, err := q.runOne()
 		if err != nil {
@@ -463,7 +530,7 @@ func (q *Queue) run(ctx context.Context) error {
 			case <-ctx.Done():
 				return nil
 			case <-q.wake:
-			case <-time.After(time.Minute):
+			case <-time.After(250 * time.Millisecond):
 			}
 		}
 	}

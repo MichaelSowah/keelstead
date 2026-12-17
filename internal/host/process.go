@@ -226,13 +226,16 @@ func (m SiteManager) syncProcess(ctx context.Context, db *inventory.Store, d can
 	return ops.StartProcess(ctx, s, p, env)
 }
 
-func (m SiteManager) reconcileProcesses(ctx context.Context, db *inventory.Store, h inventory.Server) error {
+func (m SiteManager) reconcileProcesses(ctx context.Context, db *inventory.Store, h inventory.Server, busy ticketScope) error {
 	items, err := db.Sites()
 	if err != nil {
 		return err
 	}
 	var failures []error
 	for _, s := range items {
+		if busy.has(s.Domain) {
+			continue
+		}
 		if s.ServerID != h.ID {
 			return errors.New("foreign process environment")
 		}

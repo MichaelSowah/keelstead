@@ -42,7 +42,7 @@ func (m SiteManager) AllocateStaging(ctx context.Context, source, target, id str
 	if err != nil {
 		return
 	}
-	err = m.updateSite(ctx, source, false, func(db *inventory.Store, prod site.Site) error {
+	err = m.updateSite(targets(ctx, target), source, false, func(db *inventory.Store, prod site.Site) error {
 		var e error
 		stage, e = db.AllocateStaging(prod, target, id)
 		if e != nil || stage.Revision != 0 || stage.Candidate.Open() {

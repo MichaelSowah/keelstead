@@ -57,7 +57,7 @@ func (m SiteManager) updateSite(ctx context.Context, domain string, retiring boo
 	if err != nil {
 		return err
 	}
-	return m.inventoryContext(ctx, true, func(db *inventory.Store, h inventory.Server) error {
+	return m.inventoryContext(targets(ctx, domain), true, func(db *inventory.Store, h inventory.Server) error {
 		if err := requireSettled(db); err != nil {
 			return err
 		}
@@ -272,13 +272,16 @@ func (m SiteManager) discard(ctx context.Context, domain, id string) error {
 
 // With the writer lock held and no route change pending, any incomplete
 // launch is abandoned. Only ordinary ready candidates are operator checkpoints.
-func (m SiteManager) reconcileCandidates(db *inventory.Store, h inventory.Server) error {
+func (m SiteManager) reconcileCandidates(db *inventory.Store, h inventory.Server, busy ticketScope) error {
 	items, err := db.Sites()
 	if err != nil {
 		return err
 	}
 	var docker candidateEngine
 	for _, s := range items {
+		if busy.has(s.Domain) {
+			continue
+		}
 		c := &s.Candidate
 		if !c.Open() {
 			continue

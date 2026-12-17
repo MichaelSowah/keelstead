@@ -4,10 +4,13 @@
 package postgres
 
 import (
+	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -37,6 +40,48 @@ func finishCancelledDump(parent context.Context, d site.Database, name string) e
 // Dump uses peer authentication. The caller supplies an unlinked private
 // scratch file. Read the custom archive back without executing its SQL.
 func Dump(ctx context.Context, d site.Database, f *os.File) error {
+	return DumpSnapshot(ctx, d, f, nil)
+}
+
+// Keep the exporting transaction open until pg_dump has consumed its
+// snapshot. Timestamp the first snapshot-taking statement on the DB clock.
+func withSnapshot(psql *exec.Cmd, stamp *time.Time, dump func(string) error) (err error) {
+	in, err := psql.StdinPipe()
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := psql.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	if err = psql.Start(); err != nil {
+		return err
+	}
+	defer func() {
+		in.Close()
+		if e := psql.Wait(); e != nil && err == nil {
+			err = errors.New("PostgreSQL snapshot session failed")
+		}
+	}()
+	if _, err = fmt.Fprintln(in, `BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SELECT pg_export_snapshot(), to_char(statement_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"');`); err != nil {
+		return err
+	}
+	row, err := bufio.NewReader(out).ReadString('\n')
+	if err != nil {
+		return errors.New("could not export PostgreSQL snapshot")
+	}
+	id, ts, ok := strings.Cut(strings.TrimSpace(row), "|")
+	if !ok || id == "" {
+		return errors.New("invalid PostgreSQL snapshot")
+	}
+	if *stamp, err = time.Parse(time.RFC3339Nano, ts); err != nil {
+		return err
+	}
+	return dump(id)
+}
+
+func DumpSnapshot(ctx context.Context, d site.Database, f *os.File, stamp *time.Time) error {
 	if d.Validate() != nil || d.State != "complete" {
 		return errors.New("finish database provisioning before backup")
 	}
@@ -48,13 +93,24 @@ func Dump(ctx context.Context, d site.Database, f *os.File) error {
 	}
 	name := "keelstead-dump-" + uuid.NewString()
 	if err := timed(ctx, "dump", dataLimit, func(ctx context.Context) error {
-		dump := run(ctx, "pg_dump", "-Fc", "-w", "-h", site.Socket, "-p", "5432", "--lock-wait-timeout=30s", "-d", d.Physical())
-		dump.Env = append(dump.Env, "PGAPPNAME="+name)
-		dump.Stdout = f
-		if err := dump.Run(); err != nil {
-			return errors.New("PostgreSQL 16 export failed")
+		export := func(id string) error {
+			dump := run(ctx, "pg_dump", "-Fc", "-w", "-h", site.Socket, "-p", "5432", "--lock-wait-timeout=30s", "-d", d.Physical())
+			if id != "" {
+				dump.Args = append(dump.Args, "--snapshot="+id)
+			}
+			dump.Env = append(dump.Env, "PGAPPNAME="+name)
+			dump.Stdout = f
+			if err := dump.Run(); err != nil {
+				return errors.New("PostgreSQL 16 export failed")
+			}
+			return nil
 		}
-		return nil
+		if stamp == nil {
+			return export("")
+		}
+		psql := run(ctx, "psql", "-XqAtw", "-v", "ON_ERROR_STOP=1", "-h", site.Socket, "-p", "5432", "-d", d.Physical())
+		psql.Env = append(psql.Env, "PGAPPNAME="+name)
+		return withSnapshot(psql, stamp, export)
 	}); err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return errors.Join(err, finishCancelledDump(ctx, d, name))

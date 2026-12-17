@@ -16,6 +16,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/postgres"
@@ -54,7 +55,7 @@ func (m SiteManager) backup(ctx context.Context, domain, version, server, scope 
 			return r, err
 		}
 	}
-	err = m.inventoryContext(ctx, true, func(db *inventory.Store, h inventory.Server) error {
+	err = m.inventoryContext(targets(ctx, domain), true, func(db *inventory.Store, h inventory.Server) error {
 		if server != "" {
 			if server != h.ID {
 				return errors.New("backup schedule belongs to another server")
@@ -71,11 +72,8 @@ func (m SiteManager) backup(ctx context.Context, domain, version, server, scope 
 		defer stop()
 
 		var e error
-		r, e = m.captureLocked(capture, db, h, domain, version)
-		if e != nil && domain == "" && capture.Err() == nil && r.ID == "" && !errors.Is(e, postgres.ErrDumpCleanup) {
-			e = m.fallback(capture, db, h, version, e)
-		}
-		if e != nil && r.ID == "" && !errors.Is(e, postgres.ErrDumpCleanup) && errors.Is(context.Cause(capture), errYield) {
+		r, e = m.snapshotBackup(capture, db, h, domain, version)
+		if e != nil && r.ID == "" && !errors.Is(e, postgres.ErrDumpCleanup) && (errors.Is(e, errYield) || errors.Is(context.Cause(capture), errYield)) {
 			return errYield
 		}
 		return e
@@ -129,6 +127,14 @@ func (m SiteManager) captureLocked(ctx context.Context, db *inventory.Store, h i
 		}
 		all := append(items, retired...)
 		for i, s := range all {
+			if p := captureSnapshot(ctx); p != nil {
+				if !p.protected(s) {
+					return errors.New("site no longer reserved")
+				}
+				if err := agent.Waiting(ctx, "copying "+s.Domain); err != nil {
+					return err
+				}
+			}
 			if s.ServerID != h.ID || s.Candidate.Open() {
 				return fmt.Errorf("%s: wrong server or pending candidate", s.Domain)
 			}
@@ -137,24 +143,39 @@ func (m SiteManager) captureLocked(ctx context.Context, db *inventory.Store, h i
 				return fmt.Errorf("%s: %w", s.Domain, err)
 			}
 			manifest.Environments = append(manifest.Environments, env)
+			if p := captureSnapshot(ctx); p != nil {
+				if err := p.guard.releaseSite(ctx, s.ID); err != nil {
+					return err
+				}
+			}
 		}
 		return nil
 	})
 }
 
 func (l layout) hostFiles(ctx context.Context, tmp string, w *backup.Writer, db *inventory.Store, active []site.Site) error {
-	path := filepath.Join(tmp, "inventory.db")
-	if err := db.Snapshot(ctx, path); err != nil {
-		return err
-	}
-	if err := w.Path("host/inventory.db", path); err != nil {
-		return err
-	}
-	if err := os.Remove(path); err != nil {
-		return err
-	}
-	if err := w.Path("host/keelstead.yaml", l.settings()); err != nil {
-		return err
+	p := captureSnapshot(ctx)
+	if p != nil {
+		if err := w.Path("host/inventory.db", p.path); err != nil {
+			return err
+		}
+		if err := w.Bytes("host/keelstead.yaml", p.settings); err != nil {
+			return err
+		}
+	} else {
+		path := filepath.Join(tmp, "inventory.db")
+		if err := db.Snapshot(ctx, path); err != nil {
+			return err
+		}
+		if err := w.Path("host/inventory.db", path); err != nil {
+			return err
+		}
+		if err := os.Remove(path); err != nil {
+			return err
+		}
+		if err := w.Path("host/keelstead.yaml", l.settings()); err != nil {
+			return err
+		}
 	}
 	routes, err := routing.Render(active)
 	if err != nil {
@@ -167,6 +188,9 @@ func (l layout) hostFiles(ctx context.Context, tmp string, w *backup.Writer, db 
 		return err
 	}
 	if l == production {
+		if p != nil {
+			return w.Bytes("host/pg_hba.conf", p.hba)
+		}
 		return w.Path("host/pg_hba.conf", postgres.HBAPath)
 	}
 	return nil
@@ -223,7 +247,7 @@ func (l layout) siteFiles(ctx context.Context, tmp string, w *backup.Writer, db 
 		if err = os.Remove(f.Name()); err != nil {
 			return err
 		}
-		if err = postgres.Dump(ctx, d, f); err != nil {
+		if err = postgres.DumpSnapshot(ctx, d, f, &env.DatabaseSnapshot); err != nil {
 			return err
 		}
 		return w.Dump(prefix+"postgres.dump", f)
@@ -254,20 +278,25 @@ func (l layout) capture(ctx context.Context, m *backup.Manifest, fn func(string,
 	if err = private(root, true); err != nil {
 		return r, err
 	}
-	if err = l.cleanCaptures(); err != nil {
+	p := captureSnapshot(ctx)
+	if err = p.takeWriter(ctx); err != nil {
 		return r, err
 	}
-
-	tmp, err := os.MkdirTemp(root, ".capture-")
+	if p == nil {
+		if err = l.cleanCaptures(); err != nil {
+			return r, err
+		}
+	}
+	tmp, guard, err := l.scratch()
+	p.dropWriter()
 	if err != nil {
 		return r, err
 	}
-	guard, err := lock(tmp)
-	if err != nil {
-		os.Remove(tmp)
-		return r, err
-	}
-	defer guard.Close()
+	defer func() {
+		if guard != nil {
+			guard.Close()
+		}
+	}()
 	defer os.RemoveAll(tmp)
 	path := filepath.Join(tmp, backup.Archive)
 	hash := sha256.New()
@@ -305,8 +334,23 @@ func (l layout) capture(ctx context.Context, m *backup.Manifest, fn func(string,
 	if err = ctx.Err(); err != nil {
 		return Receipt{}, err
 	}
+	if err = p.takeWriter(ctx); err != nil {
+		return Receipt{}, err
+	}
+	defer p.dropWriter()
+	if err = p.validate(); err != nil {
+		return Receipt{}, err
+	}
+	if err = ctx.Err(); err != nil {
+		return Receipt{}, err
+	}
 	if err = renameNew(tmp, filepath.Join(root, r.ID)); err != nil {
 		return Receipt{}, err
+	}
+	if p != nil {
+		// Keep each published fallback locked through the rest of this capture.
+		p.pins = append(p.pins, guard)
+		guard = nil
 	}
 	return r, parent.Sync()
 }

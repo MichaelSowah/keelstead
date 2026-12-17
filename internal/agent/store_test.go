@@ -90,3 +90,31 @@ func TestQueueMigrationFailureIsAtomic(t *testing.T) {
 		t.Fatal("partial migration", v, n)
 	}
 }
+
+func TestQueueUpgradeAndTwoExecutorRecovery(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "queue.db")
+	key := vault.Generate()
+	f := &fake{recovered: Result{Review, "interrupted"}}
+	q, e := Open(path, key, f)
+	must(t, e)
+	a := submit(t, q, request("backup"))
+	b := submit(t, q, request("migrate"))
+	c := submit(t, q, request("backup"))
+	_, e = q.store.db.Exec("DROP INDEX executor_by_kind; CREATE UNIQUE INDEX single_executor ON requests((1)) WHERE state IN ('waiting','running'); PRAGMA user_version=1")
+	must(t, e)
+	must(t, q.Close())
+	q, e = Open(path, key, f)
+	must(t, e)
+	_, e = q.store.db.Exec("UPDATE requests SET state='running' WHERE id IN (?,?)", a.ID, b.ID)
+	must(t, e)
+	if _, err := q.store.db.Exec("UPDATE requests SET state='running' WHERE id=?", c.ID); err == nil {
+		t.Fatal("two capture executors")
+	}
+	must(t, q.Close())
+	q, e = Open(path, key, f)
+	must(t, e)
+	defer q.Close()
+	state(t, q, a.ID, Review)
+	state(t, q, b.ID, Review)
+	state(t, q, c.ID, "queued")
+}

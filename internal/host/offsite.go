@@ -36,6 +36,11 @@ func (m SiteManager) PushBackup(ctx context.Context, id string) error {
 	return err
 }
 func (m SiteManager) pushBackup(ctx context.Context, id string) error {
+	pin, err := lock(filepath.Join(m.host.backups(), id))
+	if err != nil {
+		return err
+	}
+	defer pin.Close()
 	receipt, err := m.VerifyBackup(id)
 	if err != nil {
 		return err

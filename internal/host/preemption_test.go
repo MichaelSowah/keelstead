@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/site"
 )
 
 func TestRollbackAheadOfExclusive(t *testing.T) {
@@ -139,6 +140,9 @@ func TestRollbackPreemptsOnlyEligibleCapture(t *testing.T) {
 	g, err := waitLock(asCaller(ctx, manualCopy), m.host.data)
 	must(t, err)
 	defer g.Close()
+	s, err := m.recorded(stageSource)
+	must(t, err)
+	must(t, g.detach(ctx, []site.Site{s}))
 	watched, stop := watchCapture(context.WithValue(ctx, captureKey{}, &captureOwner{file: g.owner}))
 	defer stop()
 	if m.Rollback(ctx, stageSource, 1) == nil || m.Rollback(ctx, stageSource, 3) == nil {

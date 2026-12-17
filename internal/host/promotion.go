@@ -40,7 +40,7 @@ func (m SiteManager) Promote(ctx context.Context, o PromotionRequest, out io.Wri
 	if err != nil {
 		return
 	}
-	err = m.updateSite(ctx, o.Production, false, func(db *inventory.Store, prod site.Site) error {
+	err = m.updateSite(targets(ctx, o.Stage), o.Production, false, func(db *inventory.Store, prod site.Site) error {
 		stage, e := db.Site(o.Stage)
 		if e != nil {
 			return e

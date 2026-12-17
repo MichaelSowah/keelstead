@@ -92,6 +92,10 @@ func TestBusyPostgresBackup(t *testing.T) {
 	for _, domain := range []string{s.Domain, ""} {
 		before := count.Load()
 		receipt, manifest, plain := openBackup(t, m, id, domain)
+		stamp := manifest.Environments[0].DatabaseSnapshot
+		if stamp.Before(manifest.Started) || stamp.After(manifest.Completed) {
+			t.Fatal("wrong database snapshot time", stamp)
+		}
 		writes := count.Load() - before
 		if writes < 1 {
 			t.Fatal("writer idle")
@@ -229,5 +233,96 @@ func TestQueuedMigrationPromotion(t *testing.T) {
 		if bytes.Contains(read(t, path), []byte("private-command")) {
 			t.Fatal("plaintext command persisted")
 		}
+	}
+}
+
+// Use an empty ephemeral cluster with the Ubuntu HBA path. Source and target
+// have distinct inventories, settings keys, site roots and Caddy adapters.
+func TestSnapshotPostgresRestore(t *testing.T) {
+	requireBackupLab(t)
+	if _, err := os.Stat("/etc/postgresql/16/main/pg_hba.conf"); os.IsNotExist(err) {
+		t.Skip("needs disposable cluster with Ubuntu HBA path")
+	}
+	m, key := backupFixture(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }))
+	defer srv.Close()
+	engine := &stageDocker{testDocker: &testDocker{port: uint16(srv.Listener.Addr().(*net.TCPAddr).Port)}}
+	m.connect = func() (candidateEngine, error) { return engine, nil }
+	m.services = func() []Check { return nil }
+	ctx := t.Context()
+	pg := func(action string, s site.Site) {
+		t.Helper()
+		if data, err := exec.CommandContext(ctx, "/usr/sbin/runuser", "-u", "postgres", "--", action, s.Database.Physical()).CombinedOutput(); err != nil {
+			t.Fatal(err, string(data))
+		}
+	}
+	var sites []site.Site
+	for _, d := range []string{"first.test", "last.test"} {
+		_, err := m.Create(site.Spec{Type: "docker", Domain: d, Health: "/", Port: 8080})
+		must(t, err)
+		must(t, m.EnableUploads(d))
+		must(t, m.Authorize(d, stageRepo))
+		_, err = m.ChangeSettings(d, map[string]site.Setting{"VALUE": {Value: d}})
+		must(t, err)
+		must(t, m.writeSite(d, func(db *inventory.Store, s site.Site) error {
+			return planImportDB(db, &s, "app", read(t, m.host.key()))
+		}))
+		c, err := m.recorded(d)
+		must(t, err)
+		pg("createdb", c)
+		_, err = probeSQL(ctx, c, "CREATE TABLE uploads(value text); INSERT INTO uploads VALUES ('"+d+"')")
+		must(t, err)
+		dir, err := m.host.uploadDir(c, false, 65532)
+		must(t, err)
+		must(t, os.WriteFile(filepath.Join(dir, "asset"), []byte(d), 0600))
+		candidate, err := m.Launch(ctx, d, sourceImage, 0)
+		must(t, err)
+		must(t, m.Activate(ctx, d, candidate.ID, "local", 0))
+		c, err = m.recorded(d)
+		must(t, err)
+		sites = append(sites, c)
+	}
+	first, last := sites[0], sites[1]
+	finish := slowCapture(t, m, "", last.Domain)
+	_, err := probeSQL(ctx, first, "UPDATE uploads SET value='new'")
+	must(t, err)
+	dir, err := m.host.uploadDir(first, false, 65532)
+	must(t, err)
+	must(t, os.WriteFile(filepath.Join(dir, "asset"), []byte("new"), 0600))
+	_, err = m.ChangeSettings(first.Domain, map[string]site.Setting{"VALUE": {Value: "new"}})
+	must(t, err)
+	c, err := m.Launch(ctx, first.Domain, stageRepo+"@sha256:"+strings.Repeat("c", 64), 1)
+	must(t, err)
+	must(t, m.Activate(ctx, first.Domain, c.ID, "local", 1))
+	r, err := finish()
+	must(t, err)
+	data := plaintext(t, m, key, r)
+	// The isolated test uses a single cluster. Vacate only the databases
+	// created above to simulate an empty target with the same physical names.
+	for _, s := range sites {
+		pg("dropdb", s)
+	}
+	target, restore := restoreFixture(t, m, r.ID, data)
+	plan, err := restore("")
+	must(t, err)
+	_, err = restore(plan.Confirmation)
+	must(t, err)
+	for _, want := range sites {
+		s, err := target.recorded(want.Domain)
+		must(t, err)
+		db, err := inventory.Open(target.host.database(), true)
+		must(t, err)
+		values, err := db.Settings(s, s.Config, read(t, target.host.key()))
+		db.Close()
+		must(t, err)
+		dir, err := target.host.uploadDir(s, false, 65532)
+		must(t, err)
+		got, err := probeSQL(ctx, s, "SELECT value FROM uploads")
+		must(t, err)
+		if got != want.Domain || string(read(t, filepath.Join(dir, "asset"))) != want.Domain || values["VALUE"].Value != want.Domain ||
+			s.ID != want.ID || s.Database.ID != want.Database.ID || s.Active.Image != want.Active.Image || s.Config != want.Config || s.Revision != want.Revision {
+			t.Fatal("restored state differs from original snapshot", s.Domain, s.Revision, s.Config)
+		}
+		t.Log("restored identity, revision, image, settings, database and upload for", want.Domain)
 	}
 }

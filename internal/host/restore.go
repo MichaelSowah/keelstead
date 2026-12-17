@@ -31,6 +31,16 @@ type RestorePlan struct {
 	Retired                      int
 }
 
+// Invalidate synchronous waiters on host replacement only. Agent jobs
+// additionally check their durable inventory binding after admission.
+func (l layout) restoreEpoch() (string, error) {
+	b, err := os.ReadFile(filepath.Join(l.data, "restore.epoch"))
+	if os.IsNotExist(err) {
+		return "", nil
+	}
+	return string(b), err
+}
+
 func (l layout) restoreMarker() string { return filepath.Join(l.data, "restore.pending") }
 func (l layout) checkRestore() error {
 	if _, err := os.Lstat(l.restoreMarker()); !errors.Is(err, os.ErrNotExist) {
@@ -462,6 +472,9 @@ func (m SiteManager) installRestore(ctx context.Context, db *inventory.Store, sn
 	}
 	defer dir.Close()
 	if err = dir.Sync(); err != nil {
+		return err
+	}
+	if err = publish(filepath.Join(l.data, "restore.epoch"), func(path string) error { return os.WriteFile(path, []byte(token), 0600) }); err != nil {
 		return err
 	}
 	if err = os.Remove(l.restoreMarker()); err != nil {

@@ -43,13 +43,24 @@ func (m SiteManager) inventoryContext(ctx context.Context, write bool, fn func(*
 		return err
 	}
 	if write {
+		epoch, err := l.restoreEpoch()
+		if err != nil {
+			return err
+		}
 		guard, err := waitLock(ctx, l.data)
 		if err != nil {
 			return err
 		}
 		defer guard.Close()
+		current, err := l.restoreEpoch()
+		if err != nil {
+			return err
+		}
+		if epoch != current {
+			return errors.New("host restored during admission, inspect the new inventory")
+		}
 		if owner, ok := ctx.Value(captureKey{}).(*captureOwner); ok {
-			owner.file = guard.owner
+			owner.file, owner.guard = guard.owner, guard
 		}
 	}
 	if err := l.checkRestore(); err != nil {

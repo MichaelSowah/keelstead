@@ -46,6 +46,8 @@ func WithWaitReporter(ctx context.Context, report func(string) error) context.Co
 	return context.WithValue(ctx, reportKey{}, report)
 }
 
+var errReserved = errors.New("agent target reserved for capture")
+
 var ErrAdmissionTimeout = errors.New("admission timed out")
 
 func admissionTimeout(blocker string) error {
@@ -66,6 +68,7 @@ func budgets(ctx context.Context) waitLimits {
 
 type admission struct {
 	owner, slot, writer    *os.File
+	scope                  ticketScope
 	path                   string
 	blockedCopy, signalled string
 }
@@ -95,10 +98,12 @@ func (a *admission) Close() error {
 }
 
 type ticket struct {
-	name   string
-	number int64
-	kind   caller
-	active bool
+	name    string
+	number  int64
+	kind    caller
+	active  bool
+	copying bool
+	scope   ticketScope
 }
 
 // The OS drops flock on process exit. No PID reuse, clock-based eviction or
@@ -136,7 +141,13 @@ func liveTickets(dir string) ([]ticket, error) {
 				return nil, err
 			}
 		case errors.Is(err, unix.EWOULDBLOCK):
-			tickets = append(tickets, ticket{e.Name(), n, caller(fields[1]), strings.HasSuffix(fields[2], ".active")})
+			t := ticket{name: e.Name(), number: n, kind: caller(fields[1]), active: strings.HasSuffix(fields[2], ".active"), copying: strings.HasSuffix(fields[2], ".copy")}
+			if err := readScope(path, &t.scope); os.IsNotExist(err) {
+				continue
+			} else if err != nil {
+				return nil, err
+			}
+			tickets = append(tickets, t)
 		case !os.IsNotExist(err):
 			return nil, err
 		}
@@ -154,7 +165,10 @@ func (a *admission) register(dir string, c caller, tickets []ticket) error {
 		return err
 	}
 	a.owner, a.path = f, f.Name()
-	return unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB)
+	if err = unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		return err
+	}
+	return a.saveScope()
 }
 
 func tryLock(path string) (*os.File, error) {
@@ -181,6 +195,13 @@ func (a *admission) attempt(dir, data string, c caller) (string, error) {
 		}
 	}
 	name := filepath.Base(a.path)
+	var copy *ticket
+	for i := range tickets {
+		if tickets[i].copying {
+			copy = &tickets[i]
+			break
+		}
+	}
 	a.blockedCopy = ""
 	// The oldest rollback bypasses ordinary and exclusive waiters. It never
 	// bypasses an active writer, even when that writer is cancelling.
@@ -189,12 +210,20 @@ func (a *admission) attempt(dir, data string, c caller) (string, error) {
 			return "emergency rollback", nil
 		}
 	}
+	if copy != nil && copy.blocks(c, a.scope) {
+		if c == emergency {
+			a.blockedCopy = filepath.Join(dir, copy.name)
+		}
+		if c == agentWriter {
+			// An earlier admission raced the snapshot. Return the unstarted
+			// job to the queue so another eligible change can use this lane.
+			return "", errReserved
+		}
+		return "reserved by " + string(copy.kind), nil
+	}
 	if c == emergency {
 		for _, t := range tickets {
 			if t.active {
-				if t.kind.backup() {
-					a.blockedCopy = filepath.Join(dir, t.name)
-				}
 				return "active " + string(t.kind), nil
 			}
 		}
@@ -204,6 +233,9 @@ func (a *admission) attempt(dir, data string, c caller) (string, error) {
 	for _, t := range tickets {
 		if c == emergency || t.name == name {
 			break
+		}
+		if t.copying || copy != nil && copy.blocks(t.kind, t.scope) {
+			continue
 		}
 		if c.backup() && a.slot == nil && (t.kind.backup() || t.kind == exclusive) {
 			return "backup slot behind " + string(t.kind), nil
@@ -256,6 +288,10 @@ func waitLock(ctx context.Context, data string) (*admission, error) {
 	a, ok := ctx.Value(reservedKey{}).(*admission)
 	if !ok {
 		a = new(admission)
+	}
+	a.scope.Domains, _ = ctx.Value(targetKey{}).([]string)
+	if owner, ok := ctx.Value(captureKey{}).(*captureOwner); ok {
+		a.scope.Request = owner.request
 	}
 	acquired := false
 	defer func() {

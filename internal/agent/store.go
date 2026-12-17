@@ -19,7 +19,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const queueSchemaVersion = 1
+const queueSchemaVersion = 2
 
 const schema = `CREATE TABLE IF NOT EXISTS control (
  singleton INTEGER PRIMARY KEY CHECK(singleton=1),paused INTEGER NOT NULL
@@ -44,7 +44,8 @@ CREATE VIEW IF NOT EXISTS review_holds AS SELECT id,domain,
  FROM requests WHERE state IN ('review','switched')
  AND id NOT IN (SELECT id FROM acknowledgements);
 CREATE INDEX IF NOT EXISTS pending ON requests(state,priority DESC);
-CREATE UNIQUE INDEX IF NOT EXISTS single_executor ON requests((1)) WHERE state IN ('waiting','running');`
+DROP INDEX IF EXISTS single_executor;
+CREATE UNIQUE INDEX IF NOT EXISTS executor_by_kind ON requests((operation='backup')) WHERE state IN ('waiting','running');`
 
 type store struct {
 	db  *sql.DB
@@ -112,7 +113,7 @@ func prepareQueue(db *sql.DB) error {
 	if _, err = tx.Exec(schema); err != nil {
 		return err
 	}
-	if _, err = tx.Exec("PRAGMA user_version=1"); err != nil {
+	if _, err = tx.Exec("PRAGMA user_version=2"); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -216,14 +217,20 @@ func (s *store) load(j *Job) (Request, error) {
 	return r, nil
 }
 
-func (s *store) next() (Job, error) {
+func (s *store) next(reserved ...string) (Job, error) {
+	busy, _ := json.Marshal(append([]string{}, reserved...))
 	var id string
 	err := s.db.QueryRow(`SELECT r.id FROM requests r WHERE r.state='queued'
+ AND NOT EXISTS (SELECT 1 FROM requests a WHERE a.state IN ('running','waiting')
+ AND (a.operation='backup')=(r.operation='backup'))
+ AND (r.operation IN ('rollback','backup') OR NOT EXISTS (
+ SELECT 1 FROM json_each(?) b WHERE b.value IN
+ (json_extract(r.binding,'$.Environment'),json_extract(r.binding,'$.StageID'))))
  AND (r.operation='rollback' OR NOT EXISTS (
  SELECT 1 FROM review_holds h WHERE h.environment='' OR r.domain=''
  OR h.environment IN (json_extract(r.binding,'$.Environment'),json_extract(r.binding,'$.StageID'))
  OR (h.stage!='' AND h.stage IN (json_extract(r.binding,'$.Environment'),json_extract(r.binding,'$.StageID')))))
- ORDER BY priority DESC,rowid LIMIT 1`).Scan(&id)
+ ORDER BY priority DESC,rowid LIMIT 1`, string(busy)).Scan(&id)
 	if err != nil {
 		return Job{}, err
 	}

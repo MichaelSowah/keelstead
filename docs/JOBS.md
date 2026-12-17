@@ -2,13 +2,15 @@
 
 [CLI](CLI.md) · [Installation](INSTALLATION.md) · [v0.3.1 acceptance](milestones/v0.3.md#v031-queue-and-local-agent)
 
-**Development build · v0.3.2-dev.3.** One local root operator can queue work on an initialized Ubuntu test host. The agent has no network listener. Sites keep serving when it stops. Direct CLI commands, timers and restricted SSH deployments share the host writer lock with the agent.
+**Development build · v0.3.2-dev.4.** One local root operator can queue work on an initialized Ubuntu test host. The agent has no network listener. Sites keep serving when it stops. Direct CLI commands, timers and restricted SSH deployments share the host writer lock with the agent.
 
 ## Waiting for the host writer
 
 The CLI, restricted CI, systemd timers and active agent requests share host-local tickets. The oldest eligible ordinary ticket goes first. A waiting agent job retains its ticket until dispatch or withdrawal. Check `keelstead agent status` for the current blocker. Pausing or stopping the agent withdraws its waiter. A disconnected queue client leaves its accepted job intact.
 
-Ordinary CLI changes wait five seconds. Restricted CI waits up to ten minutes, shortened by an earlier caller deadline. A timeout before admission leaves no hidden deployment. Standalone backups acquire the backup slot before the writer and hold both during capture. Promotion uses only the writer for its own safety backup.
+Ordinary CLI changes wait five seconds. Restricted CI waits up to ten minutes, shortened by an earlier caller deadline. A timeout before admission leaves no hidden deployment. Standalone backups acquire their slot before the writer. Once the inventory snapshot and reservations are ready, the copy releases the writer. Each site becomes available for changes once its files have been captured. An older change to a reserved site can wait while a later eligible change proceeds. Host restore, site import, masked seed, initialization and recovery wait for the entire copy. Reconcile can still repair unreserved sites.
+
+The agent runs at most one change and one standalone backup concurrently. `keelstead agent status` shows a single job under `Active`. When both executors are occupied, `Active` shows the change and `Backup` shows the capture. Pausing or stopping withdraws waiters and lets running jobs finish. Use matching builds throughout the host, including timers and restricted SSH commands. Older binaries cannot see the reservations.
 
 ## Enable the agent
 
@@ -71,7 +73,7 @@ keelstead job status "$id"
 keelstead job journal "$id"
 ```
 
-An operator pause persists across restarts. It accepts ordinary submissions while a running change finishes. A new rollback is refused with the direct CLI command. Check the current revision and pending operations before using it. `Active` becomes null when idle. `Queued` counts pending requests outside the active slot. `systemctl stop keelstead-agent` closes admission and waits for running work. The unit uses [mixed signal delivery](https://man7.org/linux/man-pages/man5/systemd.kill.5.html) and [an unlimited stop timeout](https://man7.org/linux/man-pages/man5/systemd.service.5.html). The process ignores `SIGHUP`. Each PostgreSQL dump, validation, restore and staging mask gets up to six hours within the caller’s remaining budget. Administrative queries have two minutes, Caddy validation and reload have 45 seconds each, and the IP route helper has ten seconds.
+An operator pause persists across restarts. It accepts ordinary submissions while a running change finishes. A new rollback is refused with the direct CLI command. Check the current revision and pending operations before using it. `Active` becomes null when idle. `Queued` counts requests waiting outside both executors. `systemctl stop keelstead-agent` closes admission and waits for running work. The unit uses [mixed signal delivery](https://man7.org/linux/man-pages/man5/systemd.kill.5.html) and [an unlimited stop timeout](https://man7.org/linux/man-pages/man5/systemd.service.5.html). The process ignores `SIGHUP`. Each PostgreSQL dump, validation, restore and staging mask gets up to six hours within the caller’s remaining budget. Administrative queries have two minutes, Caddy validation and reload have 45 seconds each, and the IP route helper has ten seconds.
 
 **Before a reboot**, pause dispatch and check the active request. Shutdown waits for it to drain, which can take longer than six hours across several databases. For a genuinely stalled standalone backup, request `keelstead job cancel ID` and check the result. If the socket is already closed during shutdown, use the [database helper recovery procedure](BACKUP-RECOVERY.md#stopping-a-stalled-database-helper). Avoid killing the agent or interrupting a promotion to speed up a reboot.
 
@@ -94,7 +96,7 @@ An eligible rollback goes ahead of ordinary work and waiting exclusive operation
 
 An eligible direct or queued rollback can ask a running standalone backup to stop, including a timer or a backup started in another process. Keelstead checks eligibility before requesting cancellation and rechecks the target under the writer. The rollback waits for safe cleanup or completion. Conditions can change before the switch. Migrations, promotions including their safety backups, traffic switches and restores stay protected.
 
-Only an interrupted [nightly backup](BACKUP-RECOVERY.md#scheduled-backups) can retry automatically after yielding. Inspect `keelstead backup history` before resubmitting other captures. All copies still hold the host writer through [step B](milestones/v0.3.md#backup-scheduling-and-capture).
+A rollback leaves a copy of an unrelated or already released site running. Only an interrupted [nightly backup](BACKUP-RECOVERY.md#scheduled-backups) can retry automatically after yielding. Inspect `keelstead backup history` before resubmitting other captures. The promotion safety backup stays under the writer through [step C](milestones/v0.3.md#backup-scheduling-and-capture).
 
 **Recovery since `v0.3.2-dev.2`.** The agent records `switched` with the committed revision or `review` when the outcome is uncertain. These states describe the request. A related migration may still be running. Check the linked steps in `keelstead job journal ID`, available offline. If a busy writer prevented the agent from updating the journal on restart, `keelstead site reconcile` records the recovered outcome under the writer lock. Repeat reconciliation after a running command exits.
 
@@ -120,7 +122,7 @@ This option requires the same target server, its original initialization UUID, a
 
 ## Upgrade order
 
-The local `queue.db` has its own schema version, currently 1. On startup the agent upgrades an unversioned v0.3.1 queue in place. If startup reports a newer queue schema, keep the queue intact and install a compatible agent and CLI. Do not clear the version marker or recreate the file. Inventory schema 24 and socket protocol 1 are separate compatibility checks.
+The local `queue.db` has its own schema version, currently 2. Startup upgrades unversioned and version 1 queues in place. Version 2 permits one backup and one change. An older agent cannot open the upgraded file. Save the drained queue and its matching binaries before upgrading. If startup reports a newer queue schema, keep the queue intact and install a compatible agent and CLI. Do not clear the version marker or recreate the file. Inventory schema 24 and socket protocol 1 are separate compatibility checks.
 
 1. Stop new submissions and coordinate CI, scheduled backups and direct operators. Drain the queue or cancel waiting requests. Resolve reviews first.
 2. Run `keelstead agent pause` and check `keelstead agent status` for `Paused` true, `Active` null and `Queued` and `Incompatible` zero, no outstanding holds and no host block. Stop the unit and wait for it to exit.

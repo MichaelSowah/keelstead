@@ -179,9 +179,10 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 	result := agent.Result{State: agent.Blocked, Info: "host or inventory check failed, run keelstead doctor then keelstead agent resume"}
 	parent := ctx
 	ctx = WithWaitReporter(ctx, func(reason string) error { return agent.Waiting(parent, reason) })
-	ctx = asCaller(ctx, agentWriter)
+	ctx = targets(asCaller(ctx, agentWriter), r.Domain, r.Stage)
 	if r.Operation == "backup" {
 		ctx = standalone(ctx, agentCopy)
+		ctx.Value(captureKey{}).(*captureOwner).request = j.ID
 	} else if r.Operation == "rollback" {
 		ctx = m.rollbackWait(ctx, r, &j.Binding)
 	}
@@ -228,7 +229,7 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 	if errors.Is(err, errStaleBinding) && result.State == agent.Blocked {
 		return agent.Result{State: agent.Failed, Info: errStaleBinding.Error()}
 	}
-	if errors.Is(err, context.DeadlineExceeded) && result.State == agent.Blocked {
+	if (errors.Is(err, context.DeadlineExceeded) || errors.Is(err, errReserved)) && result.State == agent.Blocked {
 		return agent.Result{State: "waiting"}
 	}
 	return result
@@ -386,12 +387,15 @@ func interruptedOutcome(db *inventory.Store, id string) (agent.Result, error) {
 
 // Reconcile also repairs journals left by older agents or a busy writer
 // during restart. Never infer success from individual completed steps.
-func reconcileRequests(db *inventory.Store) error {
+func reconcileRequests(db *inventory.Store, active string) error {
 	ids, err := db.InterruptedRequests()
 	if err != nil {
 		return err
 	}
 	for _, id := range ids {
+		if id == active {
+			continue
+		}
 		result, err := interruptedOutcome(db, id)
 		if err != nil {
 			return err

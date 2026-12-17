@@ -284,7 +284,11 @@ func finishDrain(db *inventory.Store, docker candidateEngine, p inventory.Change
 // died between writing the Caddyfile and recording the reload outcome.
 func (m SiteManager) Reconcile(ctx context.Context) error {
 	return m.inventoryContext(ctx, true, func(db *inventory.Store, h inventory.Server) (err error) {
-		defer func() { err = errors.Join(err, reconcileRequests(db)) }()
+		busy, err := m.host.reservations(ctx)
+		if err != nil {
+			return err
+		}
+		defer func() { err = errors.Join(err, reconcileRequests(db, busy.Request)) }()
 		if p, e := db.PendingRetirement(); e != nil {
 			return e
 		} else if p.ID != "" {
@@ -293,6 +297,9 @@ func (m SiteManager) Reconcile(ctx context.Context) error {
 		if p, err := db.PendingCommand(); err != nil {
 			return err
 		} else if p.ID != "" {
+			if busy.has(p.Domain) {
+				return errors.New("repair target reserved for capture")
+			}
 			s, err := db.Site(p.Domain)
 			if err != nil {
 				return err
@@ -311,6 +318,9 @@ func (m SiteManager) Reconcile(ctx context.Context) error {
 		if power, err := db.PendingPower(); err != nil {
 			return err
 		} else if power.ID != "" {
+			if busy.has(power.Domain) {
+				return errors.New("repair target reserved for capture")
+			}
 			s, err := db.Site(power.Domain)
 			if err != nil {
 				return err
@@ -325,7 +335,10 @@ func (m SiteManager) Reconcile(ctx context.Context) error {
 			return err
 		}
 		if p.ID == "" {
-			return errors.Join(m.reconcileCandidates(db, h), m.reconcileProcesses(ctx, db, h), m.host.cleanCaptures())
+			return errors.Join(m.reconcileCandidates(db, h, busy), m.reconcileProcesses(ctx, db, h, busy), m.host.cleanCaptures())
+		}
+		if busy.has(p.Domain) {
+			return errors.New("route reserved for capture")
 		}
 		s, err := db.Site(p.Domain)
 		if err != nil {

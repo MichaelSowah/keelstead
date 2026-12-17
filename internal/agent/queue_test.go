@@ -237,16 +237,14 @@ func TestRollbackPreemptionAndStop(t *testing.T) {
 				}
 			}
 			q.stop()
-			if (c.Err() != nil) != (op == "backup") {
-				t.Fatal("incorrect preemption", op)
+			// The host, which knows the reserved domains, decides if a
+			// rollback needs to stop this capture. Submission alone cannot.
+			if c.Err() != nil {
+				t.Fatal("submission cancelled running work", op)
 			}
 			close(release)
 			must(t, <-done)
-			expected := Success
-			if op == "backup" {
-				expected = Cancelled
-			}
-			state(t, q, first.ID, expected)
+			state(t, q, first.ID, Success)
 			state(t, q, ordinary.ID, "queued")
 			next, e := q.store.next()
 			must(t, e)

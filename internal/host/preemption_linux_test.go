@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"strings"
 	"testing"
 	"time"
 
@@ -23,7 +24,7 @@ import (
 // queued migration drill.
 func TestBackupPreemptionLab(t *testing.T) {
 	requireBackupLab(t)
-	for _, kind := range []string{"manual", "nightly", "retry-cap", "queued", "same-agent", "three-timers"} {
+	for _, kind := range []string{"manual", "nightly", "retry-cap", "queued", "same-agent", "three-timers", "unrelated"} {
 		t.Run(kind, func(t *testing.T) {
 			m, p := queuedMigrationFixture(t)
 			a, stop := labAgent(t, m)
@@ -108,6 +109,30 @@ func TestBackupPreemptionLab(t *testing.T) {
 				if len(seen) != 3 {
 					t.Fatal(history)
 				}
+				return
+			}
+
+			if kind == "unrelated" {
+				a, _ = labAgent(t, m)
+				id := uuid.NewString()
+				a.call("submit", "", &agent.Request{ID: id, Operation: "backup"})
+				waitForDump()
+				must(t, m.Reconcile(ctx))
+				journal, e := m.JobJournal(id)
+				must(t, e)
+				if journal.State != "started" {
+					t.Fatal("reconcile closed live backup", journal)
+				}
+				deferred := uuid.NewString()
+				a.call("submit", "", &agent.Request{ID: deferred, Operation: "deploy", Domain: stageSource, ExpectedRevision: 2, Mode: "local", Image: stageRepo + "@sha256:" + strings.Repeat("c", 64)})
+				a.success(agent.Request{Operation: "deploy", Domain: stageTarget, ExpectedRevision: 1, Image: stageRepo + "@sha256:" + strings.Repeat("e", 64), Mode: "local"})
+				a.success(agent.Request{Operation: "rollback", Domain: stageTarget, ExpectedRevision: 2})
+				if j := a.call("get", id, nil).Job; j.State != "running" {
+					t.Fatal("unrelated rollback stopped backup", j)
+				}
+				release()
+				a.wait(id, agent.Success)
+				a.wait(deferred, agent.Success)
 				return
 			}
 

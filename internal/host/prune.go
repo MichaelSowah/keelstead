@@ -102,6 +102,13 @@ func (m SiteManager) Prune(keep int, confirm string) (p Retention, err error) {
 		if confirm != p.Confirmation {
 			return errors.New("retention plan changed; repeat --check")
 		}
+		for _, r := range p.Remove {
+			pin, e := lock(filepath.Join(m.host.backups(), r.ID))
+			if e != nil {
+				return fmt.Errorf("backup %s in use: %w", r.ID, e)
+			}
+			defer pin.Close()
+		}
 		for _, r := range sets {
 			if _, e = m.VerifyBackup(r.ID); e != nil {
 				return e

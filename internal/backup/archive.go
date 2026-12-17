@@ -44,6 +44,7 @@ type Environment struct {
 	Revisions                        []Revision
 	Database, AppRole, MigrationRole string
 	PostgreSQLMajor                  int
+	DatabaseSnapshot                 time.Time `json:",omitzero"`
 }
 
 type Manifest struct {

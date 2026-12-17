@@ -152,10 +152,18 @@ func (m SiteManager) fallback(ctx context.Context, db *inventory.Store, h invent
 		if ctx.Err() != nil {
 			return errors.Join(p, ctx.Err())
 		}
-		r, err := m.trackRequest(db.RequestID(), "fallback", s.Domain, func() (Receipt, error) { return m.captureLocked(ctx, db, h, s.Domain, version) })
+		request := db.RequestID()
+		if plan := captureSnapshot(ctx); plan != nil {
+			request = plan.request
+			if !plan.protected(s) {
+				p.Skipped = append(p.Skipped, s.Domain)
+				continue
+			}
+		}
+		r, err := m.trackRequest(request, "fallback", s.Domain, func() (Receipt, error) { return m.captureLocked(ctx, db, h, s.Domain, version) })
 		if err != nil {
 			p.Skipped = append(p.Skipped, s.Domain)
-			if errors.Is(err, postgres.ErrDumpCleanup) {
+			if errors.Is(err, postgres.ErrDumpCleanup) || errors.Is(err, errYield) {
 				return errors.Join(p, err)
 			}
 			continue

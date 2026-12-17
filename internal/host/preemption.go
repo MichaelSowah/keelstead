@@ -6,6 +6,7 @@ package host
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"time"
@@ -35,6 +36,22 @@ func requestYield(ctx context.Context, path string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	// The site might have been released while the preflight ran.
+	gate, err := gateLock(ctx, filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer gate.Close()
+	var scope ticketScope
+	if err = readScope(path, &scope); os.IsNotExist(err) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	domains, _ := ctx.Value(targetKey{}).([]string)
+	if !scope.overlap(ticketScope{Domains: domains}) {
+		return nil
+	}
 	f, err := os.OpenFile(path, os.O_WRONLY|unix.O_NOFOLLOW, 0)
 	if os.IsNotExist(err) {
 		return nil
@@ -56,7 +73,11 @@ func (m SiteManager) rollbackWait(ctx context.Context, r agent.Request, bound *a
 
 // The agent already owns the writer when it dispatches a queued backup.
 // Pass its active ticket through the nested inventory call.
-type captureOwner struct{ file *os.File }
+type captureOwner struct {
+	file    *os.File
+	guard   *admission
+	request string
+}
 
 func standalone(ctx context.Context, kind caller) context.Context {
 	return context.WithValue(asCaller(ctx, kind), captureKey{}, &captureOwner{})
@@ -70,12 +91,13 @@ func watchCapture(parent context.Context) (context.Context, func()) {
 		tick := time.NewTicker(budgets(ctx).poll)
 		defer tick.Stop()
 		for {
-			info, err := owner.file.Stat()
-			if err != nil {
+			var flag [1]byte
+			_, err := owner.file.ReadAt(flag[:], 0)
+			if err != nil && err != io.EOF {
 				cancel(err)
 				return
 			}
-			if info.Size() > 0 {
+			if flag[0] == 1 {
 				cancel(errYield)
 				return
 			}
