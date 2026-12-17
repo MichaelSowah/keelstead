@@ -349,6 +349,8 @@ func (m SiteManager) reconcileProcesses(ctx context.Context, db *inventory.Store
 }
 
 type emergencyWorker interface {
+	InspectProcess(context.Context, site.Site, site.Process) (string, error)
+	RemoveExitedWorker(context.Context, site.Site, site.Process) error
 	WorkerID(context.Context, site.Site, site.Process) (string, error)
 	ForceWorker(context.Context, site.Site, site.Process, string) error
 }
@@ -389,6 +391,36 @@ func (m SiteManager) ForceWorkerGroup(ctx context.Context, domain, group, confir
 		if !ok {
 			return errors.New("worker removal unavailable")
 		}
+		if confirm == "" {
+			// Finish clean exits without waiting for or signalling live peers.
+			// For an enabled slot, clear its binding for later reconciliation.
+			running := stuck[:0]
+			for _, p := range stuck {
+				state, err := ops.InspectProcess(ctx, s, p)
+				if err != nil {
+					return err
+				}
+				switch state {
+				case "running", "restarting":
+					running = append(running, p)
+					continue
+				case "missing", "stopped":
+					if err = ops.RemoveExitedWorker(ctx, s, p); err != nil {
+						return err
+					}
+				default:
+					return errors.New("unknown draining worker state")
+				}
+				if err = db.SetProcessState(s, p, p.Enabled, false); err != nil {
+					return err
+				}
+			}
+			stuck = running
+			if len(stuck) == 0 {
+				return nil
+			}
+		}
+
 		// Processes orders slots numerically. Verify the entire immutable
 		// set before removing any member, then recheck each ID in Docker.
 		hash := sha256.New()

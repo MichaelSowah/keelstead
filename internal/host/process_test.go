@@ -256,6 +256,13 @@ func TestWorkerRetry(t *testing.T) {
 	}
 }
 
+func (d *processDocker) RemoveExitedWorker(ctx context.Context, s site.Site, p site.Process) error {
+	if d.owners[p.Role] != "" {
+		return errors.New("worker still running")
+	}
+	return nil
+}
+
 func (d *processDocker) WorkerID(ctx context.Context, s site.Site, p site.Process) (string, error) {
 	st, e := d.InspectProcess(ctx, s, p)
 	if e != nil || st != "running" || p.Role != "worker" || !p.Draining {

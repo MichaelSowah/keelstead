@@ -61,7 +61,9 @@ func processCommand(role string, args []string, out, errs io.Writer, m host.Site
 		if e != nil {
 			return operationError(errs, e)
 		}
-		if confirm == "" {
+		if confirm == "" && token == "" {
+			fmt.Fprintln(out, "Drain completed. No workers need forced removal. Reconcile enabled processes.")
+		} else if confirm == "" {
 			fmt.Fprintln(out, "Forcing this draining worker can lose or duplicate in-flight jobs. Check the queue before retrying rollback.")
 			fmt.Fprintln(out, "Confirmation:", token)
 		} else {

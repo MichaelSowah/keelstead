@@ -24,6 +24,7 @@ type replicaDocker struct {
 	live           map[string]string
 	identities     map[string]site.Process
 	stuck          map[string]bool
+	exited         map[string]bool
 	starts, forced []string
 	fail           string
 	over           bool
@@ -74,6 +75,9 @@ func (r *replicaDocker) InspectProcess(_ context.Context, s site.Site, p site.Pr
 	if r.live[replicaKey(p)] == "" {
 		return "missing", nil
 	}
+	if r.exited[replicaKey(p)] {
+		return "stopped", nil
+	}
 	return "running", nil
 }
 func (r *replicaDocker) InspectProcessHealth(ctx context.Context, s site.Site, p site.Process) (string, error) {
@@ -116,7 +120,21 @@ func (r *replicaDocker) DrainProcess(ctx context.Context, _ site.Site, p site.Pr
 	delete(r.live, k)
 	return nil
 }
+func (r *replicaDocker) RemoveExitedWorker(ctx context.Context, s site.Site, p site.Process) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	k := replicaKey(p)
+	if !r.exited[k] && r.live[k] != "" {
+		return errors.New("cannot remove running worker")
+	}
+	delete(r.live, k)
+	return nil
+}
+
 func (r *replicaDocker) WorkerID(ctx context.Context, s site.Site, p site.Process) (string, error) {
+	if state, err := r.InspectProcess(ctx, s, p); err != nil || state != "running" {
+		return "", errors.New("worker no longer running")
+	}
 	return r.RunningWorker(ctx, s, p)
 }
 func (r *replicaDocker) ForceWorker(_ context.Context, _ site.Site, p site.Process, id string) error {
@@ -378,6 +396,52 @@ func TestGroupRefreshesReplacedPeers(t *testing.T) {
 						t.Fatal(lost, p)
 					}
 				}
+			}
+		})
+	}
+}
+
+func TestGroupForceAfterExit(t *testing.T) {
+	for _, state := range []string{"stopped", "missing", "all stopped"} {
+		t.Run(state, func(t *testing.T) {
+			ctx := t.Context()
+			m, d := replicaFixture(t)
+			must(t, m.SetProcess(ctx, stageSource, groupRequest("mail", 4)))
+			d.stuck = map[string]bool{"mail/1": true, "mail/2": true, "mail/3": true, "mail/4": true}
+			if err := m.SetProcess(ctx, stageSource, site.Process{Role: "worker", Group: "mail"}); !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatal(err)
+			}
+			old, err := m.ForceWorkerGroup(ctx, stageSource, "mail", "")
+			must(t, err)
+			switch state {
+			case "stopped":
+				d.exited = map[string]bool{"mail/3": true}
+			case "missing":
+				delete(d.live, "mail/3")
+			case "all stopped":
+				d.exited = d.stuck
+			}
+			if _, err = m.ForceWorkerGroup(ctx, stageSource, "mail", old); err == nil || len(d.forced) != 0 {
+				t.Fatal("accepted changed live set")
+			}
+			token, err := m.ForceWorkerGroup(ctx, stageSource, "mail", "")
+			must(t, err)
+			if state == "all stopped" {
+				if token != "" || len(replicas(t, m)) != 0 || len(d.live) != 0 {
+					t.Fatal("expected no force targets")
+				}
+				return
+			}
+			if token == "" || token == old || len(replicas(t, m)) != 3 || len(d.live) != 3 || len(d.forced) != 0 {
+				t.Fatal("preview did not retire the exited worker")
+			}
+			if _, err = m.ForceWorkerGroup(ctx, stageSource, "mail", old); err == nil || len(d.forced) != 0 {
+				t.Fatal("stale token accepted")
+			}
+			_, err = m.ForceWorkerGroup(ctx, stageSource, "mail", token)
+			must(t, err)
+			if len(replicas(t, m)) != 0 || !slices.Equal(d.forced, []string{"mail/1", "mail/2", "mail/4"}) {
+				t.Fatal(d.forced)
 			}
 		})
 	}

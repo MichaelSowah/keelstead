@@ -239,10 +239,30 @@ func (d *Docker) DrainProcess(ctx context.Context, s site.Site, p site.Process) 
 			return errors.New("graceful stop incomplete")
 		}
 	}
-	if _, err = d.api.ContainerRemove(ctx, id, client.ContainerRemoveOptions{}); err != nil && !errdefs.IsNotFound(err) {
+	return d.removeStoppedProcess(ctx, s, p, id)
+}
+
+// Force preview may finish a graceful drain, but must never signal a
+// restarted worker. Docker refuses a non-forced removal if it is running.
+func (d *Docker) RemoveExitedWorker(ctx context.Context, s site.Site, p site.Process) error {
+	if p.Role != "worker" || !p.Draining {
+		return errors.New("expected a draining worker")
+	}
+	id, state, err := d.process(ctx, s, p)
+	if err != nil || state == "missing" {
+		return err
+	}
+	if state != "stopped" {
+		return errors.New("worker state changed; repeat --check")
+	}
+	return d.removeStoppedProcess(ctx, s, p, id)
+}
+
+func (d *Docker) removeStoppedProcess(ctx context.Context, s site.Site, p site.Process, id string) error {
+	if _, err := d.api.ContainerRemove(ctx, id, client.ContainerRemoveOptions{}); err != nil && !errdefs.IsNotFound(err) {
 		return errors.New("could not remove stopped process")
 	}
-	state, err = d.InspectProcess(ctx, s, p)
+	state, err := d.InspectProcess(ctx, s, p)
 	if err != nil || state != "missing" {
 		return errors.New("cannot confirm process retirement")
 	}
@@ -307,7 +327,7 @@ func (d *Docker) WorkerID(ctx context.Context, s site.Site, p site.Process) (str
 		return "", err
 	}
 	if state != "running" && state != "restarting" {
-		return "", errors.New("worker no longer running; reconcile instead")
+		return "", errors.New("worker state changed; repeat --check")
 	}
 	return id, nil
 }
