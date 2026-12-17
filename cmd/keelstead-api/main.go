@@ -15,8 +15,13 @@ import (
 )
 
 func main() {
+	pages, err := loadDashboard()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 	if len(os.Args) == 2 && os.Args[1] == "version" {
-		fmt.Println("keelstead-api", agent.Version)
+		fmt.Println(apiVersion(agent.Version, pages))
 		return
 	}
 	if len(os.Args) != 1 {
@@ -25,7 +30,7 @@ func main() {
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	if err := management.Run(ctx, agent.Version); err != nil {
+	if err := management.Run(ctx, agent.Version, pages); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}

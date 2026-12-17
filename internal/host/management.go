@@ -357,7 +357,7 @@ func ToggleAPI(ctx context.Context, on bool) (string, error) {
 			defer cancel()
 			return errors.Join(err, router.Toggle(recovery, base, h.ID, false, nil), apiSocket(recovery, false))
 		}
-		message = fmt.Sprintf("Management probe %s (operator login available)\nCaddy root SHA-256 %s", target.URL(), fingerprint)
+		message = fmt.Sprintf("Management probe %s (operator login available)\nDashboard %s\nCaddy root SHA-256 %s", target.URL(), target.DashboardURL(), fingerprint)
 		return nil
 	})
 	return message, err

@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -72,7 +73,23 @@ func inert(ready func() error) http.Handler {
 	})
 }
 
-func Run(ctx context.Context, version string) error {
+// Keep the existing API router independent of the public, data-free shell.
+func managementHTTP(api, pages http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/v1/") {
+			api.ServeHTTP(w, r)
+			return
+		}
+		if r.URL.Path == "/api" || strings.HasPrefix(r.URL.Path, "/api/") {
+			w.Header().Set("Cache-Control", "no-store")
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		pages.ServeHTTP(w, r)
+	})
+}
+
+func Run(ctx context.Context, version string, pages http.Handler) error {
 	api, e := identity(account)
 	if e != nil || os.Geteuid() != int(api.UID) || os.Getegid() != int(api.GID) {
 		return errors.New("expected dedicated API account")
@@ -101,7 +118,7 @@ func Run(ctx context.Context, version string) error {
 	if err := isolated(); err != nil {
 		return err
 	}
-	srv := http.Server{Handler: sessionHTTP(func(r *Request) Response { return exchange(Control, version, r) }), ReadTimeout: Deadline, WriteTimeout: Deadline + 2*time.Second, IdleTimeout: 15 * time.Second, MaxHeaderBytes: MaxFrame}
+	srv := http.Server{Handler: managementHTTP(sessionHTTP(func(r *Request) Response { return exchange(Control, version, r) }), pages), ReadTimeout: Deadline, WriteTimeout: Deadline + 2*time.Second, IdleTimeout: 15 * time.Second, MaxHeaderBytes: MaxFrame}
 	stop := context.AfterFunc(ctx, func() { srv.Close() })
 	defer stop()
 	if err := srv.Serve(caddyListener{listener, caddy.UID}); err != http.ErrServerClosed {

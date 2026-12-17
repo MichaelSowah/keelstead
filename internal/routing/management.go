@@ -35,9 +35,10 @@ type Management struct {
 	Pending bool
 }
 
-func (m Management) Enabled() bool { return m.ID != "" && !m.Pending }
-func (m Management) Host() string  { return "ks-" + m.ID + ".localhost" }
-func (m Management) URL() string   { return "https://" + m.Host() + ":9443/api/v1/" }
+func (m Management) Enabled() bool        { return m.ID != "" && !m.Pending }
+func (m Management) Host() string         { return "ks-" + m.ID + ".localhost" }
+func (m Management) DashboardURL() string { return "https://" + m.Host() + ":9443/" }
+func (m Management) URL() string          { return m.DashboardURL() + "api/v1/" }
 
 func ReadManagement() (Management, error) { return readManagement(managementPath) }
 func readManagement(path string) (Management, error) {
@@ -88,11 +89,49 @@ https://:9443 {
 `
 	previous := m.overlay(c, fallback)
 	previous.priorAPI = &old
-	current := m.renderOverlay(c, fallback, true)
-	current.priorAPI = &previous
+	rc := m.renderOverlay(c, fallback, true)
+	rc.priorAPI = &previous
+	current := withOverlay(c, m.dashboardBlock())
+	current.priorAPI = &rc
 	return current
 }
 
+const dashboardHeaders = `    header {
+        Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'none'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self'; worker-src 'none'"
+        X-Content-Type-Options nosniff
+        Referrer-Policy no-referrer
+        X-Frame-Options DENY
+        Permissions-Policy "camera=(), microphone=(), geolocation=()"
+        defer
+    }
+`
+
+// Reject the wrong authority before forwarding to the socket. The API
+// owns the exact navigation and asset allowlists, including 404 responses.
+func (m Management) dashboardBlock() string {
+	return fmt.Sprintf(`
+https://%[1]s:9443 {
+    bind 127.0.0.1
+    tls internal
+%[3]s    @management expression `+"\x60"+`{http.request.hostport} == "%[1]s:9443" && {http.request.tls.server_name} == "%[1]s"`+"\x60"+`
+    handle_errors {
+%[3]s        header Cache-Control no-store
+        respond 503
+    }
+    handle @management {
+        reverse_proxy unix/%[2]s
+    }
+    respond 421
+}
+
+https://:9443 {
+    bind 127.0.0.1
+%[3]s    respond 421
+}
+`, m.Host(), management.HTTP, dashboardHeaders)
+}
+
+// Retain exact v0.3.4 renderings for upgrade and interrupted toggles.
 func (m Management) overlay(c Config, fallback string) Config {
 	return m.renderOverlay(c, fallback, false)
 }
@@ -115,6 +154,10 @@ https://%[1]s:9443 {
 	if redact {
 		block = strings.Replace(block, "    handle @api {", "    handle_errors {\n        respond 503\n    }\n    handle @api {", 1)
 	}
+	return withOverlay(c, block)
+}
+
+func withOverlay(c Config, block string) Config {
 	add := func(data []byte) []byte {
 		if len(data) == 0 {
 			return nil
@@ -127,7 +170,7 @@ https://%[1]s:9443 {
 	c.File = add(c.File)
 	c.legacy = add(c.legacy)
 	if c.previous != nil {
-		prev := m.renderOverlay(*c.previous, fallback, redact)
+		prev := withOverlay(*c.previous, block)
 		c.previous = &prev
 	}
 	return c
