@@ -198,6 +198,23 @@ func (m SiteManager) syncProcesses(ctx context.Context, db *inventory.Store, s s
 }
 
 func (m SiteManager) syncProcess(ctx context.Context, db *inventory.Store, d candidateEngine, ops processEngine, s site.Site, p site.Process, drain bool) error {
+	// Earlier slots in this pass may now have different container IDs
+	// or have left a legacy name. Refresh under the same writer before
+	// asking Docker to validate siblings, including after a partial start.
+	if p.Role == "worker" && len(p.Peers) > 1 {
+		current, err := db.Processes(s)
+		if err != nil {
+			return err
+		}
+		i := slices.IndexFunc(current, func(q site.Process) bool {
+			return q.GroupID == p.GroupID && q.Slot == p.Slot && q.Generation == p.Generation
+		})
+		if i < 0 {
+			return errors.New("worker slot changed during synchronization")
+		}
+		p = current[i]
+	}
+
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(p.GraceSeconds+45)*time.Second)
 	defer cancel()
 	state, err := ops.InspectProcess(ctx, s, p)

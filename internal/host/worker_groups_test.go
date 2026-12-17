@@ -22,6 +22,7 @@ type replicaDocker struct {
 	*processDocker
 	mu             sync.Mutex
 	live           map[string]string
+	identities     map[string]site.Process
 	stuck          map[string]bool
 	starts, forced []string
 	fail           string
@@ -35,7 +36,7 @@ type replicaDocker struct {
 func replicaFixture(t *testing.T) (SiteManager, *replicaDocker) {
 	t.Helper()
 	m, d, _ := processFixture(t)
-	r := &replicaDocker{processDocker: d, live: map[string]string{}, stuck: map[string]bool{}}
+	r := &replicaDocker{processDocker: d, live: map[string]string{}, identities: map[string]site.Process{}, stuck: map[string]bool{}}
 	m.connect = func() (candidateEngine, error) { return r, nil }
 	must(t, m.UpgradeWorkers(t.Context()))
 	return m, r
@@ -48,9 +49,28 @@ func (r *replicaDocker) CheckCapacity(_ context.Context, _ string, w map[string]
 	}
 	return nil
 }
-func (r *replicaDocker) InspectProcess(_ context.Context, _ site.Site, p site.Process) (string, error) {
+func (r *replicaDocker) InspectProcess(_ context.Context, s site.Site, p site.Process) (string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	// Use the name and labels captured at creation, independently of
+	// SQLite. Docker lists the other slots even on a missing-name lookup.
+	for k, id := range r.live {
+		actual := r.identities[k]
+		if actual.Role != "worker" || p.Role != "worker" {
+			continue
+		}
+		if k == replicaKey(p) && p.ContainerName(s) == actual.ContainerName(s) {
+			if p.ContainerID != "" && id != p.ContainerID {
+				return "", errors.New("worker container binding changed")
+			}
+			continue
+		}
+		peer, ok := p.Peers[actual.ContainerName(s)]
+		if !ok || peer.GroupID == p.GroupID && peer.Slot == p.Slot || peer.Generation != actual.Generation || peer.Legacy != actual.Legacy || peer.GroupID != actual.GroupID || peer.Slot != actual.Slot || peer.ContainerID != "" && peer.ContainerID != id {
+			return "", fmt.Errorf("conflicting worker container %q", id)
+		}
+	}
+
 	if r.live[replicaKey(p)] == "" {
 		return "missing", nil
 	}
@@ -69,6 +89,8 @@ func (r *replicaDocker) StartProcess(_ context.Context, _ site.Site, p site.Proc
 	}
 	r.starts = append(r.starts, k)
 	r.live[k] = fmt.Sprintf("id-%d", len(r.starts))
+	p.Peers = nil
+	r.identities[k] = p
 	return nil
 }
 func (r *replicaDocker) RunningWorker(_ context.Context, _ site.Site, p site.Process) (string, error) {
@@ -317,5 +339,46 @@ func TestWorkerGroupIntentRecovery(t *testing.T) {
 	got := replicas(t, m)
 	if len(got) != 2 || got[0].ContainerID != ps[0].ContainerID || got[1].ContainerID != ps[1].ContainerID || len(d.live) != 2 || len(d.starts) != 4 {
 		t.Fatal(got, d.starts)
+	}
+}
+
+func TestGroupRefreshesReplacedPeers(t *testing.T) {
+	for _, operation := range []string{"reconcile", "repeat-scale"} {
+		t.Run(operation, func(t *testing.T) {
+			ctx := t.Context()
+			m, old, _ := processFixture(t)
+			must(t, m.SetProcess(ctx, stageSource, worker()))
+			must(t, m.UpgradeWorkers(ctx))
+			legacy := replicas(t, m)[0]
+			if !legacy.Legacy || legacy.Slot != 1 {
+				t.Fatal("expected migrated worker")
+			}
+			d := &replicaDocker{processDocker: old, live: map[string]string{"default/1": "legacy-id"}, identities: map[string]site.Process{"default/1": legacy}}
+			m.connect = func() (candidateEngine, error) { return d, nil }
+			scale := func() error { return m.ScaleWorkers(ctx, stageSource, "default", 3) }
+			must(t, scale())
+			repair := func() error { return m.Reconcile(ctx) }
+			if operation == "repeat-scale" {
+				repair = scale
+			}
+			for _, lost := range [][]int{{1}, {1, 2, 3}, {2}} {
+				previous := replicas(t, m)
+				for _, slot := range lost {
+					delete(d.live, fmt.Sprintf("default/%d", slot))
+				}
+				starts := len(d.starts)
+				must(t, repair())
+				ps := replicas(t, m)
+				if len(ps) != 3 || len(d.live) != 3 || len(d.starts) != starts+len(lost) {
+					t.Fatal(lost, ps, d.live)
+				}
+				for i, p := range ps {
+					changed := p.ContainerID != previous[i].ContainerID
+					if p.Legacy || p.ContainerID == "" || p.ContainerID != d.live[replicaKey(p)] || changed != slices.Contains(lost, p.Slot) {
+						t.Fatal(lost, p)
+					}
+				}
+			}
+		})
 	}
 }
