@@ -56,7 +56,7 @@ The [earlier runtime comparison](archive/native-first-hosting-panel.md) explains
 |---|---|
 | v0.1–v0.2 | The local `keelstead` CLI invokes shared Go packages. A deployment-only SSH request calls the same validated operation. Limit privileged actions to host management. Run one-off commands in short-lived application containers. Timers invoke the same operations in v0.2. |
 | [v0.3.1 development](JOBS.md) | The CLI explicitly submits typed jobs to `keelstead-agent` over a restricted Unix socket. The minimal Go agent executes jobs locally using shared host operations. The existing writer lock also protects direct CLI recovery. |
-| v0.3.4 proposal | Add `keelstead-api` as a separate unprivileged Go service. Authenticate operators, authorize requests and audit changes. Give the API a narrower set of agent operations than the local administrator. |
+| [v0.3.4 proposal](milestones/v0.3.4.md) | Add `keelstead-api` as a separate unprivileged Go service. Authenticate operators, authorize requests and audit changes. Give the API a narrower set of agent operations than the local administrator. |
 | v0.3.5 proposal | Serve the static Vue dashboard and proxy `/api/v1/` to the API through a dedicated loopback listener. Remote operators use an SSH tunnel. |
 | v1.x | A controller can coordinate multiple hosts. Hosts retain the last working configuration. Define ownership, conflict resolution and offline behavior before introducing remote writes. |
 

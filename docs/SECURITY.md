@@ -82,7 +82,7 @@ The queue encrypts the typed payload with XChaCha20-Poly1305 under a key derived
 
 ## Planned management access
 
-The [v0.3 proposal](milestones/v0.3.md#v034-api-and-login) starts with one trusted operator. In v0.3.4, grant the API service only the operations it needs. Run `keelstead-api` under a dedicated unprivileged identity without Docker group membership, sudo, inventory access or host encryption keys.
+The [v0.3.4 access plan](milestones/v0.3.4.md) starts with one trusted operator. In v0.3.4, grant the API service only the operations it needs. Run `keelstead-api` under a dedicated unprivileged identity without Docker group membership, sudo, inventory access or host encryption keys.
 
 - Bind the management listener to loopback. Use an SSH tunnel for remote access and require application login even through the tunnel. Keep both dashboard and API off public site routes. Prevent hosted proxy destinations from targeting management listeners. Require two-factor login and an access review before any public exposure. Two-factor login is planned for v0.4.
 - Require [authorization for each request](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html) and each target. Rotate sessions on login, expire and revoke them, protect state changes against CSRF, rate-limit login attempts and test logout. A static bundle or a hidden button grants no authority.
