@@ -218,13 +218,13 @@ A successful switch creates a new production revision. [Rollback](#routing-and-r
 2. On the isolated review host, run `keelstead site worker --upgrade`. It uses the exclusive writer, checks for unfinished operations and commits all missing prerequisites and worker tables together. A repeat leaves schema 25 intact. The command does not contact Docker.
 3. Compare `keelstead site worker DOMAIN --status` and `keelstead site scheduler DOMAIN --status` with the previous state. Run `keelstead site reconcile` to verify the running containers. A matching old worker keeps its name until it drains. Inspect conflicting container IDs before retrying.
 
-After a whole-host restore, suspended definitions stay inactive through public cutover. Once the old host stops processing work, use the existing `--enable` commands below with the reviewed arguments. Named groups, scaling and `--resume` remain [planned](milestones/v0.3.3.md).
+After a whole-host restore, suspended definitions stay inactive through public cutover. Review the [saved commands and counts](BACKUP-RECOVERY.md#resume-suspended-workers) with `keelstead site worker DOMAIN --suspended`. Resume chosen groups after cutover and enable the scheduler separately.
 
 ## Production processes
 
-The [management queue](JOBS.md) tracks operator requests. The workers below run inside hosted applications. The [Step B review](milestones/v0.3.3.md#step-b-review) covers internal scaling. Named group changes and scaling remain disabled in the CLI. Use `keelstead site worker DOMAIN --list` to inspect desired, running and draining counts, slot numbers, health, deployments and recorded container IDs. A draining worker can still be running. A blank container ID means the inventory has no binding yet. If inspection fails, the slot shows `state=unknown` and an error alongside its recorded binding. The running count includes only confirmed running slots.
+The [management queue](JOBS.md) tracks operator requests. The workers below run inside hosted applications. Named groups, explicit counts, scaling, suspended listings and resume require the [worker inventory upgrade](#worker-inventory-upgrade). The existing single-worker commands and `--list` also work on older inventories. Use `keelstead site worker DOMAIN --list` to inspect desired, running and draining counts, slot numbers, health, deployments and recorded container IDs. A draining worker can still be running. A blank container ID means the inventory has no binding yet. If inspection fails, the slot shows `state=unknown` and an error alongside its recorded binding. The running count includes only confirmed running slots.
 
-On an active production PHP, Go or Docker site, enable one long-running queue worker, one application scheduler or both. Use an executable present in every release you plan to deploy or roll back to. For example, on a Laravel site with the PHP CLI installed, run
+On an active production PHP, Go or Docker site, enable one or more worker groups, a single application scheduler or both. Use an executable present in every release you plan to deploy or roll back to. For example, on a Laravel site with the PHP CLI installed, run
 
 ```bash
 keelstead site worker orders.example.com --enable --drain-timeout=30 -- php artisan queue:work
@@ -235,15 +235,30 @@ keelstead site scheduler orders.example.com --status
 keelstead site status orders.example.com
 ```
 
-The command after `--` replaces the image entrypoint and arguments. Keelstead stores the arguments in plaintext in SQLite and passes them directly to Docker. Put credentials in [secret settings](#environment-settings-and-secrets). Each process uses the committed image, active settings, runtime database access, uploads and deployment bridge. Budget one additional container at the configured memory limit for each enabled role. Staging, private candidates, static sites and reverse proxies never receive managed processes.
+Omitting `--group` selects `default`. The original `--status` keeps its single-worker output. Use `--group=default --status` to see every slot in that group. The scheduler has no group, replica, resume or force flags.
+
+For separate application queues, choose group names of 1–32 lowercase ASCII letters, digits or hyphens, starting and ending with a letter or digit. On an upgraded host, use
+
+```bash
+keelstead site worker orders.example.com --group=mail --enable --replicas=4 -- php artisan queue:work --queue=mail
+keelstead site worker orders.example.com --group=imports --enable --replicas=2 -- php artisan queue:work --queue=imports
+keelstead site worker orders.example.com --list
+keelstead site worker orders.example.com --group=mail --scale=2
+keelstead site worker orders.example.com --group=mail --status
+keelstead site worker orders.example.com --group=imports --disable
+```
+
+Choose 1–32 replicas per group. Omitting `--replicas` starts one worker in a new group and preserves the count on a repeat. Use `--scale=N` to change the count and `--disable` to remove the group. Disable and drain a group before changing its command or timeout. A stuck surplus slot blocks an increase. Inspect that group before retrying.
+
+The command after `--` replaces the image entrypoint and arguments. Keelstead stores the arguments in plaintext in SQLite and passes them directly to Docker. Put credentials in [secret settings](#environment-settings-and-secrets). Each process uses the committed image, active settings, runtime database access, uploads and deployment bridge. Budget one additional container at the configured memory limit for each worker replica and one for the scheduler. Staging, private candidates, static sites and reverse proxies never receive managed processes.
 
 Handle SIGTERM by refusing new jobs, completing or safely returning the current job and exiting. The timeout is in seconds, with a default of 30 and a range of 1–60. A timeout stops the switch. Keelstead leaves the job to finish. Inspect `--status` and run `keelstead site reconcile` after it exits. A process that ignores SIGTERM needs operator intervention. Docker restarts the running service after a crash. A running state confirms process liveness only. Monitor queue progress separately.
 
 During a switch Keelstead saves the drain state of all affected processes, stops the scheduler, then lets workers finish concurrently. If a worker times out before commit, Keelstead keeps the old release live and gives the other workers up to two minutes to resume. It preserves outstanding drains for reconciliation. A further reduction can succeed in lowering the target while reporting an earlier slot still draining. That slot continues to count against memory.
 
-After a switch, read `site scheduler DOMAIN --status` for blocking worker slots and `doctor` for conflicts, including the container ID. If a job reports `switched`, check the active revision before taking action. Repair the worker problem and run `keelstead site reconcile`. A second rollback can switch traffic back to the release you just left.
+If a committed switch leaves a worker broken and the scheduler missing, the direct command reports that scheduled tasks are off. After a switch, read `site scheduler DOMAIN --status` for blocking worker slots and `doctor` for conflicts, including the container ID. If a job reports `switched`, check the active revision before taking action. Repair the worker problem and run `keelstead site reconcile`. A second rollback can switch traffic back to the release you just left.
 
-If a production worker remains stuck after a graceful drain times out, use `keelstead site worker DOMAIN --force --check`. Preview completes cleanup of any draining worker that has already exited. If no force is needed it returns no token. A changed set of workers invalidates an earlier token. Repeat `--check` before confirming. Inspect the queue and current deployment. Forced removal can lose or duplicate an in-flight job. Confirm with `keelstead site worker DOMAIN --force --confirm="$TOKEN"` only after accepting that risk. Keelstead checks the worker generation, deployment and exact Docker container again. Retry the interrupted rollback immediately, or reconcile to resume an enabled worker. A worker disabled before forcing remains disabled. Schedulers have no force option.
+If a production worker remains stuck after a graceful drain times out, use `keelstead site worker DOMAIN --group=mail --force --check` for the mail group. Omit `--group` on both commands for the default group. Preview completes cleanup of any draining worker that has already exited. If no force is needed it returns no token. A changed set of workers invalidates an earlier token. Repeat `--check` before confirming. Inspect the queue and current deployment. Forced removal can lose or duplicate an in-flight job. Confirm with `keelstead site worker DOMAIN --group=mail --force --confirm="$TOKEN"` only after accepting that risk. Keelstead checks the worker generation, deployment and exact Docker container again. Retry the interrupted rollback immediately, or reconcile to resume an enabled worker. A worker disabled before forcing remains disabled. Schedulers have no force option.
 
 Use a foreground scheduler that handles timing itself. Disable any external cron entry or in-app copy first. `Scheduler owner` identifies the production deployment eligible to schedule jobs. Compare it with `Active deployment` in `site status` and the running scheduler’s `deployment=` field. During a drain the old process can still be finishing while the owner reads `none`. If the owner exists but the process is missing, run `keelstead site reconcile`. Investigate conflicting Docker containers before attempting recovery. Keelstead refuses to take over an unverified process.
 

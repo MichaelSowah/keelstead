@@ -232,6 +232,38 @@ keelstead backup cutover "$PRIVATE_DOMAIN" --confirm="$TOKEN"
 
 Only a recovered production site with its original public name available is eligible. Confirmation starts a fresh container with production settings and network access. Integrations may run during startup, before HTTPS verification. Caddy must verify the public route before the hostname and recovery flag commit together. A failed switch restores the private route. After interruption inspect both names and use `site reconcile` until the route and candidate are settled. Re-enable workers and schedules separately after verifying writes. Staging remains private.
 
+## Resume suspended workers
+
+Whole-host restore keeps application processes off through public cutover. On an older inventory, follow the [worker upgrade instructions](CLI.md#worker-inventory-upgrade) first. Inspect the saved commands on the private site before approving cutover.
+
+```bash
+keelstead site worker "$PRIVATE_DOMAIN" --suspended
+```
+
+The list shows the argument array, timeout and generation, plus each worker group's name and count. Review arguments as data. Never evaluate this output as shell code.
+
+| State | Operator action |
+|---|---|
+| `suspended` | Eligible for `--resume` by name once the site is public and running. |
+| `inactive` | A disabled or superseded command stays off. |
+| `name-in-use` | Check the active group's status. Resume refuses to replace it. |
+| `manual-enable` | Review the scheduler command and enable it separately after worker recovery. |
+
+Before resuming, stop the old host from consuming jobs or scheduling tasks. Complete [public cutover](#public-cutover), verify writes and check for another scheduler. Use the public name and resume only the groups you reviewed. For example, if the backup contained a mail group and the Laravel scheduler below, run
+
+```bash
+keelstead site worker orders.example.com --suspended
+keelstead site worker orders.example.com --group=mail --resume
+keelstead site worker orders.example.com --group=mail --status
+# Repeat for any other selected groups before enabling the scheduler.
+keelstead site scheduler orders.example.com --enable --drain-timeout=30 -- php artisan schedule:work
+keelstead site scheduler orders.example.com --status
+```
+
+The default group accepts `--resume` without a group name. A capacity refusal keeps the saved command. A successful admission creates a fresh group and consumes its saved definition together. If the command disconnects or only some replicas start, check `--list` and `--suspended`. Run `keelstead site reconcile` for an active group. Retry resume only if the definition is still suspended and no group is active.
+
+A second whole-host restore preserves earlier suspended commands. A newer saved generation with the same name supersedes the older one, even when the newer group was being disabled. An unfinished scale-down restores the lower count. Single-site imports and staging copies inherit no worker or scheduler definitions.
+
 ## Restore a site without overwriting production
 
 Use a trusted site archive, including a pre-migration backup or a fallback capture, and a new `.test` name. Verify the ciphertext against the independently held receipt and decrypt to a private 0600 file on the destination as in the [fresh-server drill](#fresh-server-drill). The destination may already host other sites. Save its inventory and application data first because confirmation can advance the whole inventory to schema 22. Keep the source key on the operator computer.

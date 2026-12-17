@@ -70,10 +70,12 @@ const usage = `Keelstead — single-server host management
   keelstead site clone SOURCE TARGET (--prepare --expected-revision=N | --check=BASELINE_ID | --allocate=BASELINE_ID | --launch=BASELINE_ID)
   keelstead site promote STAGE PRODUCTION --baseline=ID --stage-revision=N [--upstream=URL] (--check | --confirm=TOKEN [--schema=unchanged|expand] [--commands-stdin])
   keelstead site scheduler DOMAIN (--status | --enable [--drain-timeout=30] -- COMMAND [ARG...] | --disable)
-  keelstead site worker DOMAIN --list
   keelstead site worker --upgrade
-  keelstead site worker DOMAIN --force (--check | --confirm=TOKEN)
-  keelstead site worker DOMAIN (--status | --enable [--drain-timeout=30] -- COMMAND [ARG...] | --disable)
+  keelstead site worker DOMAIN --list
+  keelstead site worker DOMAIN --suspended
+  keelstead site worker DOMAIN [--group=NAME] --enable [--replicas=N] [--drain-timeout=30] -- COMMAND [ARG...]
+  keelstead site worker DOMAIN [--group=NAME] (--status | --scale=N | --disable | --resume)
+  keelstead site worker DOMAIN [--group=NAME] --force (--check | --confirm=TOKEN)
   keelstead site migrations DOMAIN
   keelstead site migrations STAGE --compare=PRODUCTION
   keelstead site migrations DOMAIN --review=JOB --outcome=applied|not-applied|historical --history-reviewed
