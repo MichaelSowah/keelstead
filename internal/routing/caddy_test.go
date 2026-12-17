@@ -101,6 +101,7 @@ func TestIsolatedCaddy(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := t.Context()
+	tlsAddr := tlsOrigin(t, home)
 	cmd := exec.CommandContext(ctx, "caddy", "run", "--config", path)
 	var log bytes.Buffer
 	cmd.Stderr = &log
@@ -136,7 +137,7 @@ func TestIsolatedCaddy(t *testing.T) {
 	backend := func() uint16 {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("X-Keelstead-Revision", "bogus")
-			w.WriteHeader(200)
+			fmt.Fprint(w, "neighbor")
 		}))
 		t.Cleanup(srv.Close)
 		return uint16(srv.Listener.Addr().(*net.TCPAddr).Port)
@@ -334,9 +335,20 @@ func TestIsolatedCaddy(t *testing.T) {
 		t.Fatal(err)
 	}
 	mix.File = bytes.ReplaceAll(mix.File, []byte(static.Root), []byte(home))
-	if err = c.Install(ctx, active, mix, false); err != nil {
-		t.Fatal(err)
+	// Serve the previous literal format first, then exercise a real
+	// single-reload conversion. Repeating the upgrade must be a no-op.
+	mix.previous.File = bytes.ReplaceAll(mix.previous.File, []byte(static.Root), []byte(home))
+	require(t, c.Install(ctx, active, *mix.previous, false))
+	verify(s)
+	loads := 0
+	c.reload = func(ctx context.Context) error { loads++; return reload(ctx) }
+	require(t, c.Check(ctx, mix, s))
+	require(t, c.Install(ctx, mix, mix, false))
+	require(t, c.Install(ctx, mix, mix, false))
+	if loads != 1 {
+		t.Fatal("unexpected migration reload count", loads)
 	}
+	c.reload = reload
 	verify(s)
 	s.Health = "/orders/42"
 	verify(s)
@@ -348,6 +360,8 @@ func TestIsolatedCaddy(t *testing.T) {
 	}
 	verify(a)
 	verify(b)
+	s.Health = "/"
+	exerciseDirect(t, c, home, tlsAddr, mix, a, b, s, verify)
 	out, err := exec.Command("ss", "-ltn").Output()
 	if err != nil {
 		t.Fatal(err)

@@ -5,10 +5,13 @@ package host
 
 import (
 	"context"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/routing"
 	"github.com/keelstead/keelstead/internal/site"
 	"github.com/keelstead/keelstead/internal/static"
@@ -79,8 +82,12 @@ func TestDirectLifecycle(t *testing.T) {
 	if again != baseline {
 		t.Fatal("failed switch changed baseline")
 	}
+	r.reloads = 0
 	must(t, m.Activate(ctx, domain, b.ID, "local", 1))
 	must(t, m.Rollback(ctx, domain, 2))
+	if r.reloads != 0 {
+		t.Fatal("static update or rollback reloaded", r.reloads)
+	}
 	if _, err = m.CloneBaseline(domain, "stage.test", 0, baseline.ID); err == nil {
 		t.Fatal("rollback to the same digest revived a stale baseline")
 	}
@@ -120,5 +127,75 @@ func TestDirectLifecycle(t *testing.T) {
 	must(t, err)
 	if c.ID != "" || c.Digest == "" {
 		t.Fatal(c)
+	}
+}
+
+// Leave only the durable evidence available after an interrupted deploy.
+// Reopen SQLite for each reconcile and rollback.
+func TestDirectSwitchJournal(t *testing.T) {
+	for _, kind := range []string{"static", "proxy"} {
+		for _, phase := range []string{"before marker", "after marker", "committed"} {
+			t.Run(kind+"/"+phase, func(t *testing.T) {
+				m, _ := backupFixture(t)
+				ctx := t.Context()
+				const name = "journal.test"
+				_, err := m.Create(site.Spec{Domain: name, Type: kind, Health: "/"})
+				must(t, err)
+				prepare := func(body string, rev int64) site.Candidate {
+					src, err := filepath.EvalSymlinks(t.TempDir())
+					must(t, err)
+					if kind == "static" {
+						must(t, os.WriteFile(src+"/index.html", []byte(body), 0600))
+					} else {
+						src = localUpstream(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, body) }))
+						_, err = m.AuthorizeOrigin(ctx, name, src, false)
+						must(t, err)
+					}
+					c, err := m.Prepare(ctx, name, kind, src, rev, false)
+					must(t, err)
+					return c
+				}
+				first := prepare("one", 0)
+				must(t, m.Activate(ctx, name, first.ID, "local", 0))
+				second := prepare("two", 1)
+				routes := m.router.(*testRoutes)
+				must(t, m.writeSite(name, func(db *inventory.Store, s site.Site) error {
+					before, after, _, e := configs(db, s, "local")
+					if e != nil {
+						return e
+					}
+					pending, e := db.BeginRoute(s, "local", "site.activate")
+					if e != nil || phase == "before marker" {
+						return e
+					}
+					if e = routes.Install(ctx, before, after, false); e != nil {
+						return e
+					}
+					if phase == "committed" {
+						return db.CommitRoute(pending)
+					}
+					return nil
+				}))
+				must(t, m.Reconcile(ctx))
+				must(t, m.Reconcile(ctx))
+				s, err := m.recorded(name)
+				must(t, err)
+				routes.reloads = 0
+				if phase != "committed" {
+					if s.Active.ID != first.ID || s.Revision != 1 {
+						t.Fatal("lost committed route")
+					}
+					must(t, m.Activate(ctx, name, second.ID, "local", 1))
+				} else if s.Active.ID != second.ID || s.Revision != 2 {
+					t.Fatal("reverted a committed deployment")
+				}
+				must(t, m.Rollback(ctx, name, 2))
+				s, err = m.recorded(name)
+				must(t, err)
+				if s.Active.Digest != first.Digest || routes.file.Targets[name] != first.Digest+"-3.live" || routes.reloads != 0 {
+					t.Fatal("rollback failed after reconciliation")
+				}
+			})
+		}
 	}
 }

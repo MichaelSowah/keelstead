@@ -15,6 +15,7 @@ import (
 )
 
 type router interface {
+	Restore(context.Context, routing.Config, routing.Config, site.Site) error
 	Check(context.Context, routing.Config, site.Site) error
 	Confirm(context.Context, routing.Config, site.Site) error
 	Install(context.Context, routing.Config, routing.Config, bool) error
@@ -210,10 +211,7 @@ func (m SiteManager) verify(ctx context.Context, s site.Site) error {
 func (m SiteManager) restore(db *inventory.Store, p inventory.Change, s site.Site, before, after routing.Config) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
-	err := m.router.Install(ctx, after, before, true)
-	if err == nil {
-		err = m.router.Confirm(ctx, before, s)
-	}
+	err := m.router.Restore(ctx, after, before, s)
 	if err != nil {
 		return fmt.Errorf("route recovery incomplete; run keelstead site reconcile: %w", err)
 	}

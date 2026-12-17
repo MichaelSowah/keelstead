@@ -1,0 +1,269 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package routing
+
+import (
+	"bytes"
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/pem"
+	"fmt"
+	"io"
+	"math/big"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/keelstead/keelstead/internal/site"
+	"github.com/keelstead/keelstead/internal/static"
+)
+
+func require(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Two names on one pinned socket exercise both SNI and Host when the
+// address stays constant. Only this isolated Caddy process trusts the cert.
+func tlsOrigin(t *testing.T, home string) string {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require(t, err)
+	cert := &x509.Certificate{SerialNumber: big.NewInt(1), DNSNames: []string{"one.example.org", "two.example.org"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour)}
+	der, err := x509.CreateCertificate(rand.Reader, cert, cert, &key.PublicKey, key)
+	require(t, err)
+	path := filepath.Join(home, "origin.pem")
+	require(t, os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0600))
+	t.Setenv("SSL_CERT_FILE", path)
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.TLS.ServerName != r.Host || r.Host == "" {
+			http.Error(w, "wrong SNI", 421)
+			return
+		}
+		w.Header().Set("X-Keelstead-Revision", "spoofed")
+		fmt.Fprint(w, r.Host)
+	}))
+	srv.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}}
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	return srv.Listener.Addr().String()
+}
+
+func exerciseDirect(t *testing.T, c Caddy, home, tlsAddr string, current Config, a, b, s site.Site, waitForCertificate func(site.Site)) {
+	ctx := t.Context()
+	proxy := site.Site{ID: "e8131482-f064-4f30-97ea-799efde64f21", Spec: site.Spec{Domain: "edge.test", Type: "proxy", Health: "/"}, Mode: "local", Revision: 1}
+	origins := []site.Origin{{URL: "https://one.example.org", Address: "11.22.33.44:443"}, {URL: "https://two.example.org", Address: "11.22.33.44:443"}}
+	setOrigin := func(o site.Origin) { proxy.Active.Origin = o; proxy.Active.Digest = o.Digest(proxy.Health) }
+	setOrigin(origins[0])
+	config := func() Config {
+		cfg, err := render([]site.Site{a, b, s, proxy}, filepath.Join(home, "keelstead"))
+		require(t, err)
+		cfg.File = bytes.ReplaceAll(cfg.File, []byte(static.Root), []byte(home))
+		// Route the test pin to a real TLS fixture inside the loopback-only
+		// namespace. Production still requires a validated public IPv4 pin.
+		p := cfg.pins[proxy.Domain]
+		if p.scheme == "https" {
+			p.address = tlsAddr
+			cfg.pins[proxy.Domain] = p
+		}
+		return cfg
+	}
+	next := config()
+	reload := c.reload
+	loads := 0
+	c.reload = func(ctx context.Context) error { loads++; return reload(ctx) }
+	require(t, c.Install(ctx, current, next, false))
+	if loads != 1 {
+		t.Fatal("unexpected proxy hostname reload count", loads)
+	}
+	current = next
+	waitForCertificate(proxy)
+	c.reload = func(context.Context) error { t.Fatal("unexpected direct route reload"); return nil }
+	pool := x509.NewCertPool()
+	data, err := os.ReadFile(c.ca)
+	require(t, err)
+	if !pool.AppendCertsFromPEM(data) {
+		t.Fatal("invalid fixture CA")
+	}
+	client := http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{DisableKeepAlives: true, TLSClientConfig: &tls.Config{RootCAs: pool}, DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "tcp", "127.0.0.1:8443")
+	}}}
+	check := func(domain string, bodies [2]string, expected int64) error {
+		resp, err := client.Get("https://" + domain + ":8443/")
+		if err != nil {
+			return err
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		if err != nil {
+			return err
+		}
+		rev, err := strconv.ParseInt(resp.Header.Get("X-Keelstead-Revision"), 10, 64)
+		if err != nil || rev < 1 || resp.StatusCode != 200 || expected != 0 && rev != expected || string(body) != bodies[(rev-1)%2] {
+			return fmt.Errorf("%s status %d revision %d (expected %d), body %q", domain, resp.StatusCode, rev, expected, body)
+		}
+		return nil
+	}
+	switches := func(item *site.Site, bodies [2]string, selectRelease func(int)) {
+		stop := make(chan struct{})
+		done := make(chan int, 2)
+		for _, neighbor := range []bool{true, false} {
+			go func() {
+				n := 0
+				defer func() { done <- n }()
+				for {
+					select {
+					case <-stop:
+						return
+					default:
+					}
+					var e error
+					if neighbor {
+						e = check(b.Domain, [2]string{"neighbor", "neighbor"}, b.Revision)
+					} else {
+						e = check(item.Domain, bodies, 0)
+					}
+					if e != nil {
+						t.Error(e)
+						return
+					}
+					n++
+				}
+			}()
+		}
+		defer func() {
+			close(stop)
+			n, m := <-done, <-done
+			if n == 0 || m == 0 {
+				t.Error("missing concurrent HTTPS traffic")
+			}
+			t.Logf("%s: %d concurrent HTTPS responses across 30 switches", item.Domain, n+m)
+		}()
+		for range 30 {
+			item.Revision++
+			selectRelease(int((item.Revision - 1) % 2))
+			cfg := config()
+			require(t, c.Install(ctx, current, cfg, false))
+			current = cfg
+			require(t, check(item.Domain, bodies, item.Revision))
+		}
+	}
+	digest := strings.Repeat("b", 64)
+	dir, err := static.Directory(home, s.ID, digest)
+	require(t, err)
+	require(t, os.MkdirAll(dir+"/public", 0755))
+	require(t, os.WriteFile(dir+"/public/index.html", []byte("second"), 0644))
+	bodies := [2]string{"SPA index", "second"}
+	switches(&s, bodies, func(k int) {
+		s.Active.Digest = strings.Repeat([]string{"a", "b"}[k], 64)
+		s.Active.IndexHash = fmt.Sprintf("%x", sha256.Sum256([]byte(bodies[k])))
+	})
+	switches(&proxy, [2]string{"one.example.org", "two.example.org"}, func(k int) { setOrigin(origins[k]) })
+	listener, err := net.Listen("tcp4", "127.0.0.1:17432")
+	require(t, err)
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, r.Host) })}
+	go srv.Serve(listener)
+	defer srv.Close()
+	local := site.Origin{URL: "http://127.0.0.1:17432", Address: "127.0.0.1:17432"}
+	switches(&proxy, [2]string{"one.example.org", local.Address}, func(k int) { setOrigin([]site.Origin{origins[0], local}[k]) })
+	// The same TLS socket must fail for a name absent from the certificate.
+	proxy.Revision++
+	setOrigin(site.Origin{URL: "https://wrong.example.org", Address: origins[0].Address})
+	require(t, c.Install(ctx, current, config(), false))
+	resp, err := client.Get("https://" + proxy.Domain + ":8443/")
+	require(t, err)
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusBadGateway {
+		t.Fatalf("wrong-certificate origin returned %d", resp.StatusCode)
+	}
+}
+
+func TestDirectMigrationAndRecovery(t *testing.T) {
+	for _, phase := range []string{"upgrade", "pin prepared", "one marker", "before reload", "after reload", "manual edit", "retire", "cutover"} {
+		t.Run(phase, func(t *testing.T) {
+			ctx := t.Context()
+			dir := t.TempDir()
+			loads := 0
+			c := Caddy{path: filepath.Join(dir, "Caddyfile"), backup: filepath.Join(dir, "previous"), validate: func(context.Context, string) error { return nil }, reload: func(context.Context) error { loads++; return nil }}
+			a := site.Site{ID: "5b236508-44c4-4abe-bb3a-7abed22cee92", Spec: site.Spec{Domain: "files.test", Type: "static", Health: "/"}, Revision: 1, Mode: "local"}
+			a.Active.Digest = strings.Repeat("a", 64)
+			b := site.Site{ID: "e8131482-f064-4f30-97ea-799efde64f21", Spec: site.Spec{Domain: "proxy.test", Type: "proxy", Health: "/"}, Revision: 1, Mode: "local"}
+			b.Active.Origin = site.Origin{URL: "https://one.example.org", Address: "11.22.33.44:443"}
+			b.Active.Digest = b.Active.Origin.Digest("/")
+			old, err := Render([]site.Site{a, b})
+			require(t, err)
+			require(t, replace(c.path, old.previous.File, 0644, nil))
+			require(t, c.Check(ctx, old, a))
+			require(t, c.Check(ctx, old, b))
+			a2 := a
+			a2.Revision++
+			a2.Active.Digest = strings.Repeat("c", 64)
+			if phase == "retire" {
+				a2.Revision = 0
+			}
+			if phase == "cutover" {
+				a2.Domain = "files.example.org"
+				a2.Mode = "public"
+			}
+			next, err := Render([]site.Site{a2, b})
+			require(t, err)
+			switch phase {
+			case "manual edit":
+				require(t, os.WriteFile(c.path, append(bytes.Clone(old.previous.File), '#'), 0644))
+				if c.Install(ctx, old, next, false) == nil || loads != 0 {
+					t.Fatal("accepted an operator edit")
+				}
+				return
+			case "upgrade", "retire", "cutover":
+				require(t, c.Install(ctx, old, next, false))
+				require(t, c.Check(ctx, next, b))
+				require(t, c.Check(ctx, next, a2))
+				wrong := next.pins[b.Domain]
+				wrong.address = "11.22.33.45:443"
+				if c.checkPin(wrong, true) == nil {
+					t.Fatal("changed an existing proxy binding")
+				}
+				require(t, c.Check(ctx, next, b))
+				if loads != 1 {
+					t.Fatalf("migration reloaded %d times", loads)
+				}
+				require(t, c.Install(ctx, next, old, false))
+				require(t, c.Check(ctx, old, a))
+				if phase == "upgrade" && loads != 1 || phase != "upgrade" && loads != 2 {
+					t.Fatalf("reverse transition: %d reloads", loads)
+				}
+				return
+			case "pin prepared":
+				require(t, c.checkPin(next.pins[b.Domain], true))
+			case "one marker":
+				require(t, c.switchOne(a.Domain, "", next.Targets[a.Domain], false, false))
+			case "before reload", "after reload":
+				require(t, c.install(ctx, old, next, false, phase == "before reload"))
+			}
+			loads = 0
+			require(t, c.Restore(ctx, next, old, a))
+			if loads != 1 {
+				t.Fatal("expected one recovery reload")
+			}
+			require(t, c.Check(ctx, old, b))
+			require(t, c.Install(ctx, old, next, false))
+			require(t, c.Install(ctx, next, old, false))
+			if loads != 1 {
+				t.Fatal("recovered update or rollback reloaded Caddy")
+			}
+		})
+	}
+}

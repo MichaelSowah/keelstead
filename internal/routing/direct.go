@@ -6,15 +6,17 @@ package routing
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
+
+	"github.com/google/uuid"
 
 	"github.com/keelstead/keelstead/internal/site"
 	"github.com/keelstead/keelstead/internal/static"
 )
 
-// Bind a literal directory or pinned address and the same revision in one
-// validated Caddyfile. There are no per-request inventory or DNS lookups.
-func directBlock(s site.Site, address, options string) (string, error) {
+// Reproduce only the exact old managed Caddyfile for migration.
+func literalBlock(s site.Site, address, options string) (string, error) {
 	if err := s.Spec.Validate(); err != nil {
 		return "", err
 	}
@@ -51,4 +53,84 @@ func directBlock(s site.Site, address, options string) (string, error) {
 		head += fmt.Sprintf("        transport http {\n            tls\n            tls_server_name %s\n        }\n", u.Host)
 	}
 	return head + "    }\n}\n", nil
+}
+
+// The first file matcher selects one immutable release per request. Freeze
+// both values before SPA rewrites or pin lookups replace file_match.relative.
+func (cfg *Config) directBlock(s site.Site, address, options, root string) (string, error) {
+	id, err := uuid.Parse(s.ID)
+	if err != nil || id.String() != s.ID {
+		return "", errors.New("invalid route identity")
+	}
+	if !s.Stopped {
+		cfg.Targets[s.Domain] = fmt.Sprintf("%s-%d.live", s.Active.Digest, s.Revision)
+	}
+	head := fmt.Sprintf(`
+https://%s {
+%s    @live file {
+        root "%s"
+        try_files *.live *.live *.live
+    }
+    handle @live {
+        route {
+            map {file_match.relative} {release} {revision} {
+                ~^/?([a-f0-9]+)-([0-9]+)[.]live$ ${1} ${2}
+            }
+            vars ks_digest {release}
+            vars ks_revision {revision}
+`, address, options, filepath.Join(root, s.Domain))
+	const tail = `        }
+    }
+    respond 503
+}
+`
+	if s.Type == "static" {
+		head += fmt.Sprintf(`            root * "%s/{vars.ks_digest}/public"
+            header X-Keelstead-Revision {vars.ks_revision}
+`, filepath.Join(static.Root, s.ID))
+		if s.SPA {
+			head += `            @navigation {
+                method GET HEAD
+                not path_regexp asset [.]|^/(assets|static|_next|_nuxt)(/|$)
+                file {path} {path}/ /index.html
+            }
+            rewrite @navigation {file_match.relative}
+`
+		}
+		return head + "            file_server\n" + tail, nil
+	}
+	if !s.Stopped {
+		u, err := site.OriginURL(s.Active.Origin.URL)
+		if err != nil {
+			return "", err
+		}
+		cfg.pins[s.Domain] = pin{s.ID, s.Active.Digest, u.Scheme, s.Active.Origin.Address, u.Host}
+	}
+	// A pin is immutable even after the marker changes. A request that has
+	// already selected a release must be able to finish against that origin.
+	for _, scheme := range []string{"http", "https"} {
+		head += fmt.Sprintf(`            @%[1]sOrigin file {
+                root "%[2]s/{vars.ks_digest}/%[1]s"
+                try_files */*
+            }
+            handle @%[1]sOrigin {
+                map {file_match.relative} {dial} {authority} {
+                    ~^/?([0-9.:]+)/([a-z0-9.:-]+)$ ${1} ${2}
+                }
+                reverse_proxy {dial} {
+                    header_up Host {authority}
+                    header_down X-Keelstead-Revision {vars.ks_revision}
+`, scheme, filepath.Join(root, ".pins", s.ID))
+		if scheme == "https" {
+			// Never reuse TLS connections across names sharing an IP.
+			head += `                    transport http {
+                        tls
+                        tls_server_name {authority}
+                        keepalive off
+                    }
+`
+		}
+		head += "                }\n            }\n"
+	}
+	return head + "            respond 503\n" + tail, nil
 }

@@ -204,6 +204,7 @@ func TestPromoteStaticRecovery(t *testing.T) {
 		t.Fatal("bypassed promotion", err)
 	}
 	must(t, m.Reconcile(ctx))
+	r.reloads = 0
 	o = previewPromotion(t, m, req)
 	plan, err := m.Promote(ctx, o, io.Discard)
 	must(t, err)
@@ -221,6 +222,9 @@ func TestPromoteStaticRecovery(t *testing.T) {
 		t.Fatal("shared artifact")
 	}
 	must(t, m.Rollback(ctx, stageSource, 2))
+	if r.reloads != 0 {
+		t.Fatal("static promotion or rollback reloaded", r.reloads)
+	}
 }
 
 func TestPromoteApprovedProxy(t *testing.T) {
@@ -254,6 +258,8 @@ func TestPromoteApprovedProxy(t *testing.T) {
 			t.Fatal("unapproved production target")
 		}
 	}
+	routes := m.router.(*testRoutes)
+	routes.reloads = 0
 	_, err = m.AuthorizeOrigin(ctx, live, target, false)
 	must(t, err)
 	o := previewPromotion(t, m, req)
@@ -265,6 +271,9 @@ func TestPromoteApprovedProxy(t *testing.T) {
 		t.Fatal("lost approved target or visibility")
 	}
 	must(t, m.Rollback(ctx, live, 2))
+	if routes.reloads != 0 {
+		t.Fatal("proxy promotion or rollback reloaded", routes.reloads)
+	}
 }
 
 func TestPromotionRequiresTestedCommands(t *testing.T) {

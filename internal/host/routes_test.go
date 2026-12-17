@@ -219,6 +219,16 @@ func (r *testRoutes) Check(_ context.Context, expected routing.Config, _ site.Si
 	return nil
 }
 
+func (r *testRoutes) Restore(ctx context.Context, from, to routing.Config, s site.Site) error {
+	if err := r.Install(ctx, from, to, true); err != nil {
+		return err
+	}
+	if bytes.Equal(from.File, to.File) {
+		return r.Confirm(ctx, to, s)
+	}
+	return r.Check(ctx, to, s)
+}
+
 func (r *testRoutes) Confirm(ctx context.Context, expected routing.Config, s site.Site) error {
 	if err := r.Check(ctx, expected, s); err != nil {
 		return err

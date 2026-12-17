@@ -119,14 +119,18 @@ func TestProxyStaging(t *testing.T) {
 	status.Store(200)
 	must(t, m.Activate(ctx, target, c.ID, "local", 0))
 	must(t, approve(target, b, true))
+	routes.reloads = 0
 	deploy(target, b, "local", 1)
 	must(t, m.Rollback(ctx, target, 2))
+	if routes.reloads != 0 {
+		t.Fatal("proxy update or rollback reloaded", routes.reloads)
+	}
 	st, err := m.Status(target)
 	must(t, err)
 	if st.Active.Origin.URL != a || st.Mode != "local" || st.Revision != 3 || liveHits.Load() != liveCount {
 		t.Fatal("unexpected rollback or production request")
 	}
-	if !strings.Contains(string(routes.file.File), "https://preview.test:8443") || !strings.Contains(string(routes.file.File), "reverse_proxy "+st.Active.Origin.Address) {
+	if !strings.Contains(string(routes.file.File), "https://preview.test:8443") || routes.file.Targets[target] != st.Active.Digest+"-3.live" {
 		t.Fatal("wrong stage target")
 	}
 	c, err = m.Prepare(ctx, target, "proxy", b, 3, false)
