@@ -12,19 +12,27 @@ The private readiness probe accepts an allocated loopback port and the registere
 
 ## Switching traffic
 
-The CLI renders the committed routes and proposed change under a single writer lock. For a new hostname it checks the existing startup file, backs it up at `/var/lib/keelstead/Caddyfile.previous`, validates the new configuration as Caddy, atomically replaces the file and reloads. A reload can interrupt new TLS handshakes on **any site on the host**. Schedule changes that require a reload for quieter periods.
+On a host with a current Caddyfile, routine releases keep Caddy running with the same configuration. A reload can drop **opening or idle connections to any site on the host**. Schedule the operations that need one for quieter periods, especially if the host receives webhooks or API requests.
 
-| Operation | Caddy reload |
+| Operation | Caddy reloads |
 |---|---|
-| Promotion preview for any site type | None. Keelstead validates the saved routes, checks the backends and probes live HTTPS. |
-| Successful PHP, Go or Docker promotion, deployment or rollback on an existing hostname with a current Caddyfile | None. Only the backend marker changes. |
-| Add or remove a routed hostname, including public cutover after recovery | Required |
-| Change a static or reverse proxy route | Required |
-| Recover an interrupted route change or upgrade an older Caddyfile | May reload to restore the committed configuration. |
+| Preview a promotion | None, including on a recognized older configuration |
+| Deploy, roll back or promote PHP, Go, Docker, static or reverse proxy on an existing hostname | None on the current configuration |
+| Add or remove a routed hostname, or switch a private recovery site to its public hostname | One per successful operation |
+| [Upgrade an older managed Caddyfile](INSTALLATION.md#upgrading-managed-routes) | At most one, shared with the first route change |
+| Recover an interrupted or failed switch | Recovery can reload once to reassert the committed routes |
 
-For an existing container hostname Caddy uses the filename `/etc/caddy/keelstead/DOMAIN/PORT-REVISION.live` to select the backend and revision header. Keelstead checks the previous filename and switches both values in one rename without reloading Caddy. Removing the file disables forwarding. Keep these directories under Keelstead's control.
+Keelstead checks the current target under the host writer lock and atomically renames one file in `/etc/caddy/keelstead/DOMAIN/`. Caddy selects the target and `X-Keelstead-Revision` together for each request. An empty directory returns HTTP 503.
 
-Verification checks the certificate chain, hostname, HTTP 200 and response revision. Container deployments also check the Docker binding. Static sites verify the served index hash. Static and proxy changes replace the validated Caddyfile and reload Caddy, including on the same hostname. Only then does SQLite advance the revision. When replacing a container, the old instance receives a graceful stop request with a 15-second deadline before removal. After an interrupted switch, check for [running one-off commands](CLI.md#one-off-application-commands) before using `keelstead site reconcile`. [Recovery](milestones/v0.1.6.md) verifies the generated file and committed target independently of backend health. An unhealthy application still needs repair. An unverified target leaves the journal open.
+- **Containers** use `PORT-REVISION.live` to select a loopback port.
+- **Static sites** use `DIGEST-REVISION.live` to select the release's `public/` directory. SPA navigation stays within that release.
+- **Reverse proxies** use `DIGEST-REVISION.live` to select a site-specific binding under `/etc/caddy/keelstead/.pins/`. Keelstead checks the approved URL and pinned address. Caddy dials that address and sends the approved Host header. HTTPS verifies the approved hostname and sends it as the TLS server name. Upstream HTTPS connection reuse is disabled so two names on the same IP cannot share a TLS session. Keelstead retains previous bindings for in-flight requests and rollback. A rollback requires current approval.
+
+Keep these directories under Keelstead's control. When the listener configuration changes, the CLI checks the startup file, saves it at `/var/lib/keelstead/Caddyfile.previous`, validates the new configuration as the Caddy user, prepares the targets, atomically replaces the file and reloads Caddy.
+
+Before committing the revision in SQLite, Keelstead checks the certificate chain, hostname, HTTP 200 and response revision. Container deployments also check the Docker binding. Static sites verify the served index hash. When replacing a container, the old instance receives a graceful stop request with a 15-second deadline before removal.
+
+After an interrupted switch, check for [running one-off commands](CLI.md#one-off-application-commands) before using `keelstead site reconcile`. [Recovery](milestones/v0.1.6.md) verifies the generated file and committed target independently of backend health. An unhealthy application still needs repair. An unverified target leaves the journal open.
 
 The candidate port is written into Docker's saved configuration. Port conflicts during startup abort the candidate. A local activation uses the Caddy CA and loopback port 8443 for a `.test` name. Public activation uses the hostname and port 443. Caddy also listens for the registered public hostname on port 80 and returns a 308 redirect with the original path and query. The first route change after upgrading a public host can require a reload. DNS, public issuance and external reachability need separate verification. Public and local visibility cannot be interchanged during replacement.
 

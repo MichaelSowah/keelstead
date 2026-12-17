@@ -169,7 +169,7 @@ After checking records and new writes, remove the private plaintext tar from the
 
 ## Public cutover
 
-Public cutover changes hostnames and [reloads Caddy](DEPLOYMENT.md#switching-traffic). New TLS connections to other sites on that host can reset during the reload. Keep the old production server offline. Check the private recovery site, original domain ownership, DNS, TLS reachability, settings, third-party delivery and database contents. Stop the recovered web container with `keelstead site stop PRIVATE_DOMAIN`. Static and reverse proxy sites do not require a stop. Resolve pending settings and candidates first.
+Public cutover changes hostnames and [reloads Caddy once](DEPLOYMENT.md#switching-traffic). Opening or idle connections to any site on that host can reset during the reload. Keelstead generates route markers and proxy bindings from the restored inventory. Leave those files under its control. Keep the old production server offline. Check the private recovery site, original domain ownership, DNS, TLS reachability, settings, third-party delivery and database contents. Stop the recovered web container with `keelstead site stop PRIVATE_DOMAIN`. Static and reverse proxy sites do not require a stop. Resolve pending settings and candidates first.
 
 ```bash
 keelstead backup cutover "$PRIVATE_DOMAIN" --check

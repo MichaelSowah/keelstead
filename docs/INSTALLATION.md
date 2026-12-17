@@ -14,6 +14,12 @@ Save a compatible backup. After installing this CLI on an earlier development ho
 
 The next successful route change adds browser restrictions to existing previews. On a host with only static previews, deploy and activate the approved snapshot again. Verify the preview headers before admitting testers.
 
+## Upgrading managed routes
+
+Before moving to `v0.2.2-dev`, retain the previous binary, configuration, inventory and application data together. The first route change converts static and proxy routes from an exact earlier Keelstead Caddyfile to [per-site markers](DEPLOYMENT.md#switching-traffic). A promotion preview leaves the file in place. The CLI refuses unrecognized edits. Review any mismatch before proceeding.
+
+Allow one reload for the whole conversion, even if the host has multiple sites. Opening or idle connections on any site can reset. After an interrupted switch, run `keelstead site reconcile` and check each site's HTTPS response and revision. If it reports an interrupted deletion, preview and confirm that deletion again. Keep the upgraded binary with the new configuration. An older binary cannot manage the marker format for static and proxy sites.
+
 ## Upgrading a v0.1.6 test host
 
 Save a [compatible backup and binary](BACKUP-RECOVERY.md#choose-the-operation) first. The development CLI requires a new staging rule even if you only deploy production containers. Install the new binary, review the proposed policy, then apply and check it.
