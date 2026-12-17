@@ -266,3 +266,24 @@ func TestAdmissionProcesses(t *testing.T) {
 	must(t, g.Close())
 	ticketsAt(t, dir, 0)
 }
+
+func TestAdmissionCloseWaitsForScan(t *testing.T) {
+	dir := t.TempDir()
+	g, err := waitLock(t.Context(), dir)
+	must(t, err)
+	path := g.path
+	gate, err := lock(filepath.Dir(path))
+	must(t, err)
+	defer gate.Close()
+	done := make(chan error, 1)
+	go func() { done <- g.Close() }()
+	select {
+	case <-time.After(20 * time.Millisecond):
+	case <-done:
+		t.Fatal("ticket removed during inspection")
+	}
+	must(t, private(path, false))
+	must(t, gate.Close())
+	must(t, <-done)
+	ticketsAt(t, dir, 0)
+}

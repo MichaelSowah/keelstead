@@ -79,8 +79,16 @@ func (a *admission) Close() error {
 		err = errors.Join(err, a.slot.Close())
 	}
 	if a.owner != nil {
-		// Unlink before unlocking. A concurrent scan may see a vanished entry.
-		err = errors.Join(err, os.Remove(a.path), a.owner.Close())
+		// Keep the name stable throughout another process's ticket scan.
+		// On failure, dropping the owner lock lets the next scan reap it.
+		gate, e := os.Open(filepath.Dir(a.path))
+		if e == nil {
+			if e = unix.Flock(int(gate.Fd()), unix.LOCK_EX); e == nil {
+				e = os.Remove(a.path)
+			}
+			gate.Close()
+		}
+		err = errors.Join(err, e, a.owner.Close())
 	}
 	*a = admission{}
 	return err
@@ -112,7 +120,7 @@ func liveTickets(dir string) ([]ticket, error) {
 		}
 		path := filepath.Join(dir, e.Name())
 		if err = private(path, false); err != nil {
-			// Close unlinks without taking the gate. Lstat may observe
+			// Older callers can unlink without the gate. Lstat may see
 			// a zero link count just before the name disappears.
 			if _, again := os.Lstat(path); os.IsNotExist(again) {
 				continue

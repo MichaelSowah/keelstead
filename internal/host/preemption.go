@@ -113,7 +113,11 @@ func (m SiteManager) ReserveRollback() (agent.RollbackTicket, error) {
 			}
 			a := new(admission)
 			if err = a.register(dir, emergency, entries); err != nil {
-				a.Close()
+				// We already hold the gate that Close would acquire.
+				if a.owner != nil {
+					os.Remove(a.path)
+					a.owner.Close()
+				}
 				return nil, err
 			}
 			return a, nil
