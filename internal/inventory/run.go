@@ -45,7 +45,7 @@ func (s *Store) BeginCommand(item site.Site, migrate bool) (string, error) {
 	if err = s.linkJob(tx, id); err != nil {
 		return "", err
 	}
-	return id, tx.Commit()
+	return id, s.commitOperation(tx, id)
 }
 
 func (s *Store) FinishCommand(id string, code int) error {

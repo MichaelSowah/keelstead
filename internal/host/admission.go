@@ -75,12 +75,6 @@ type admission struct {
 
 func (a *admission) Close() error {
 	var err error
-	if a.writer != nil {
-		err = a.writer.Close()
-	}
-	if a.slot != nil {
-		err = errors.Join(err, a.slot.Close())
-	}
 	if a.owner != nil {
 		// Keep the name stable throughout another process's ticket scan.
 		// On failure, dropping the owner lock lets the next scan reap it.
@@ -92,6 +86,13 @@ func (a *admission) Close() error {
 			gate.Close()
 		}
 		err = errors.Join(err, e, a.owner.Close())
+	}
+	// Withdraw the operation claim before handing the writer to anyone else.
+	if a.writer != nil {
+		err = errors.Join(err, a.writer.Close())
+	}
+	if a.slot != nil {
+		err = errors.Join(err, a.slot.Close())
 	}
 	*a = admission{}
 	return err
@@ -219,7 +220,15 @@ func (a *admission) attempt(dir, data string, c caller) (string, error) {
 				return "promotion safety backup", nil
 			}
 		}
+		// A protected writer may leave an unfinished operation. Let it
+		// finish before deciding whether to interrupt a standalone capture.
+		for _, t := range tickets {
+			if t.active {
+				return "active " + string(t.kind), nil
+			}
+		}
 	}
+
 	if copy != nil && copy.blocks(c, a.scope) {
 		if c == emergency {
 			a.blockedCopy = filepath.Join(dir, copy.name)
@@ -230,13 +239,6 @@ func (a *admission) attempt(dir, data string, c caller) (string, error) {
 			return "", errReserved
 		}
 		return "reserved by " + string(copy.kind), nil
-	}
-	if c == emergency {
-		for _, t := range tickets {
-			if t.active {
-				return "active " + string(t.kind), nil
-			}
-		}
 	}
 
 	// A waiter blocked on production also protects its staging target.

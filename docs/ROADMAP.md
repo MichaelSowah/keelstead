@@ -86,7 +86,7 @@ Future candidates include Rust, Java and .NET build presets, MySQL or MariaDB, R
 
 ## Proposed v0.3 checkpoints
 
-The test VPS runs `v0.3.1-dev.3` with inventory schema 24. The [live drill and both Linux scans](milestones/v0.3.1-review.md) passed on 17 December 2026. The [recovery and reporting fixes](milestones/v0.3.md#v032-backup-concurrency), including the site restore and restart history corrections, passed local tests in `v0.3.2-dev.2`. The local `v0.3.2-dev.6` build includes [scheduling steps A through D](milestones/v0.3.md#backup-scheduling-and-capture). An eligible rollback can stop a promotion during its safety backup. The ordering fixes and step D passed review. [Per-job wait reasons](JOBS.md#find-out-why-a-job-is-queued) are ready for review before the VPS drill.
+The test VPS runs `v0.3.2-dev.6` with inventory schema 24 and queue schema 2. The [operator drill](milestones/v0.3.md#operator-drill-on-17-december-2026) passed the single-site restore and identified a rollback refusal while another site was busy. The local `v0.3.2-dev.7` build distinguishes live work from abandoned journal entries. **v0.3.2 remains open** for review and a targeted live retest.
 
 | Step | Work | Evidence to advance |
 |---|---|---|

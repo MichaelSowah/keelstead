@@ -161,7 +161,7 @@ func (s *Store) BeginRoute(item site.Site, mode, operation string) (Change, erro
 	if _, err = tx.Exec("INSERT INTO route_changes(job_id,site_id,revision,candidate_id,mode) VALUES(?,?,?,?,?)", p.ID, item.ID, p.Revision, p.CandidateID, p.Mode); err != nil {
 		return Change{}, err
 	}
-	return p, tx.Commit()
+	return p, s.commitOperation(tx, p.ID)
 }
 
 func (s *Store) CommitRoute(p Change) error {

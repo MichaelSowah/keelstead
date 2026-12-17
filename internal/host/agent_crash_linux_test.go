@@ -340,3 +340,74 @@ func TestSafetyDecisionCrash(t *testing.T) {
 		}
 	}
 }
+
+// A real SIGKILL releases the writer and ticket locks but leaves the
+// on-disk ticket and journal. Neither a restart nor a different writer on
+// the same domain may legitimize that unfinished operation.
+func TestRollbackDeadWriter(t *testing.T) {
+	requireBackupLab(t)
+	if root := os.Getenv("KS_CRASH_ROOT"); root != "" {
+		runCrashAgent(t, root)
+		return
+	}
+	for _, op := range []string{"migrate", "promote", "deploy"} {
+		t.Run(op, func(t *testing.T) {
+			m, r := queuedMigrationFixture(t)
+			setupRescue(t, m)
+			phase := "migration-running"
+			switch op {
+			case "migrate":
+				r = migrationRequest()
+			case "deploy":
+				r = nextDeploy(stageSource)
+				phase = "commit"
+			}
+			live, err := m.recorded(stageSource)
+			must(t, err)
+			_, err = probeSQL(t.Context(), live, "CREATE TABLE effects (n integer)")
+			must(t, err)
+			q, err := agent.Open(filepath.Join(m.host.data, "queue.db"), read(t, m.host.key()), m)
+			must(t, err)
+			_, err = q.Submit(r)
+			must(t, err)
+			must(t, q.Close())
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestRollbackDeadWriter$")
+			cmd.Env = append(os.Environ(), "KS_CRASH_ROOT="+filepath.Dir(m.host.data), "KS_PHASE="+phase)
+			out, err := cmd.CombinedOutput()
+			if err == nil || ctx.Err() != nil || cmd.ProcessState == nil || cmd.ProcessState.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
+				t.Fatalf("missed crash: %v %s", err, out)
+			}
+			ev, err := m.JobJournal(r.ID)
+			must(t, err)
+			if len(ev.Jobs) == 0 || ev.Jobs[len(ev.Jobs)-1].Finished != "" {
+				t.Fatal(ev)
+			}
+			refuse := func(e error) {
+				t.Helper()
+				if e == nil || !strings.Contains(e.Error(), "site reconcile") {
+					t.Fatalf("expected reconcile refusal: %v", e)
+				}
+			}
+			// Inspect before the restarted agent can reap the dead ticket.
+			refuse(m.Rollback(ctx, rescue, 2))
+			a, _ := labAgent(t, m)
+			check := func() {
+				t.Helper()
+				rb := agent.Request{ID: uuid.NewString(), Operation: "rollback", Domain: rescue, ExpectedRevision: 2}
+				_, e := agent.Call(a.path, agent.Message{Version: agent.Version, Action: "submit", Input: &rb})
+				refuse(e)
+			}
+			check()
+			other, err := waitLock(targets(ctx, stageSource), m.host.data)
+			must(t, err)
+			defer other.Close()
+			refuse(m.Rollback(ctx, rescue, 2))
+			check()
+			if s := a.call("status", "", nil).Status; s.Queued != 0 || s.BlockReason != "" {
+				t.Fatal(s)
+			}
+		})
+	}
+}

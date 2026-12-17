@@ -33,10 +33,11 @@ func targets(ctx context.Context, domains ...string) context.Context {
 // remaining bytes is serialized by the directory gate. If a writer dies
 // during an update, its owner lock disappears before we read the record.
 type ticketScope struct {
-	Domains []string
-	IDs     []string
-	Request string
-	Safety  bool
+	Domains     []string
+	IDs         []string
+	Request     string
+	OperationID string `json:",omitempty"`
+	Safety      bool
 }
 
 func readScope(path string, s *ticketScope) error {

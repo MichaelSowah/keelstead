@@ -110,7 +110,7 @@ func (m SiteManager) Prior(r agent.Request, fingerprint []byte) (j agent.Job, er
 }
 
 func (m SiteManager) Bind(r agent.Request) (agent.Binding, error) {
-	return m.bind(r, nil)
+	return m.bind(r, nil, m.host.settledOrOwned)
 }
 
 var errStaleBinding = errors.New("stale target or inventory")
@@ -137,15 +137,15 @@ func (m SiteManager) checkBinding(db *inventory.Store, h inventory.Server, r age
 	return b, nil
 }
 
-func (m SiteManager) bind(r agent.Request, expected *agent.Binding) (b agent.Binding, err error) {
+func (m SiteManager) bind(r agent.Request, expected *agent.Binding, settled func(*inventory.Store) error) (b agent.Binding, err error) {
 	err = m.withInventory(false, func(db *inventory.Store, h inventory.Server) error {
 		var e error
 		b, e = m.checkBinding(db, h, r, expected)
 		if e != nil || r.Operation != "rollback" {
 			return e
 		}
-		// Check eligibility before allowing this request to stop a backup.
-		if e = requireSettled(db); e != nil {
+		// Admission may wait for a live owner. Signalling a backup requires strict settlement.
+		if e = settled(db); e != nil {
 			return e
 		}
 		if retired, err := db.PendingRetirement(); err != nil || retired.ID != "" {
@@ -234,6 +234,13 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 		result = outcome
 		return nil
 	})
+	// The writer can die after submission but before a rollback can yield
+	// a conflicting backup. Fail this request and keep dispatch running.
+	var unfinished *unfinishedOperation
+	if r.Operation == "rollback" && result.State == agent.Blocked && errors.As(err, &unfinished) {
+		return agent.Result{State: agent.Failed, Info: unfinished.Error()}
+	}
+
 	if errors.Is(err, errStaleBinding) && result.State == agent.Blocked {
 		return agent.Result{State: agent.Failed, Info: errStaleBinding.Error()}
 	}
@@ -287,6 +294,11 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 		return agent.Result{State: agent.Failed, Info: "unsupported operation"}
 	}
 	if err != nil {
+		var unfinished *unfinishedOperation
+		if r.Operation == "rollback" && errors.As(err, &unfinished) {
+			return agent.Result{State: agent.Failed, Info: unfinished.Error()}
+		}
+
 		if errors.Is(err, errPromotionCancelled) {
 			return agent.Result{State: agent.Cancelled, Info: errPromotionCancelled.Error()}
 		}

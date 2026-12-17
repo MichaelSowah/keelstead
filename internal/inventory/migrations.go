@@ -83,7 +83,7 @@ func (s *Store) BeginMigration(item site.Site, name, image string, config int64,
  SELECT ?,site_id,id,?,?,?,? FROM databases WHERE site_id=? AND id=?`, id, name, image, config, fp, item.ID, item.Database.ID); err != nil {
 		return "", err
 	}
-	return id, tx.Commit()
+	return id, s.commitOperation(tx, id)
 }
 
 type Migration struct {

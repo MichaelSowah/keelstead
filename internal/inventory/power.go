@@ -59,7 +59,7 @@ func (s *Store) BeginPower(item site.Site, stop bool) (Power, error) {
 	if err != nil {
 		return Power{}, err
 	}
-	return p, tx.Commit()
+	return p, s.commitOperation(tx, p.ID)
 }
 
 func (s *Store) FinishPower(p Power, item site.Site, success bool) error {

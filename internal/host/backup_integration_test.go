@@ -216,6 +216,15 @@ func queuedMigrationFixture(t *testing.T) (SiteManager, agent.Request) {
 	return m, r
 }
 
+func TestRollbackDuringPromotionMigration(t *testing.T) {
+	for _, caller := range []string{"direct", "queued"} {
+		t.Run(caller, func(t *testing.T) {
+			m, r := queuedMigrationFixture(t)
+			exerciseRollbackWait(t, m, r, caller)
+		})
+	}
+}
+
 func TestQueuedMigrationPromotion(t *testing.T) {
 	m, r := queuedMigrationFixture(t)
 	a, _ := labAgent(t, m)

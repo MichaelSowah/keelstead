@@ -36,8 +36,22 @@ CREATE TABLE secrets (
 PRAGMA user_version=1;`
 
 type Store struct {
-	db      *sql.DB
-	request string
+	db             *sql.DB
+	request        string
+	claimOperation func(string) error
+}
+
+// TrackOperations lets the host publish ownership before a command, route
+// or power journal becomes visible. The next operation gets a fresh job ID.
+func (s *Store) TrackOperations(claim func(string) error) { s.claimOperation = claim }
+
+func (s *Store) commitOperation(tx *sql.Tx, id string) error {
+	if s.claimOperation != nil {
+		if err := s.claimOperation(id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 type Server struct {

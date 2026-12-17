@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/inventory"
 	"golang.org/x/sys/unix"
 )
 
@@ -23,6 +24,66 @@ type captureKey struct{}
 
 var errYield = errors.New("backup stopped for emergency rollback")
 
+// The owner lock dies with the process. A different writer, even on the
+// same site, cannot vouch for the abandoned operation.
+func (a *admission) claimOperation(id string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	gate, err := gateLock(ctx, filepath.Dir(a.path))
+	if err != nil {
+		return err
+	}
+	defer gate.Close()
+	a.scope.OperationID = id
+	return a.saveScope()
+}
+
+func (l layout) ownsOperation(id string) (bool, error) {
+	dir := filepath.Join(l.data, ".admission")
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	gate, err := gateLock(ctx, dir)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer gate.Close()
+	tickets, err := liveTickets(dir)
+	if err != nil {
+		return false, err
+	}
+	for _, t := range tickets {
+		if t.active && t.scope.OperationID == id {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// Only rollback preflight may defer a settlement check. Never hold the
+// ticket gate across a SQLite read. If the owner finished between reads,
+// recheck the journal before calling the operation abandoned.
+func (l layout) settledOrOwned(db *inventory.Store) error {
+	var checked string
+	for {
+		err := requireSettled(db)
+		var pending *unfinishedOperation
+		if !errors.As(err, &pending) || pending.id == checked {
+			return err
+		}
+		live, e := l.ownsOperation(pending.id)
+		if e != nil {
+			return e
+		}
+		if live {
+			return nil
+		}
+		checked = pending.id
+	}
+}
+
 // The signal is scoped to a single writer ticket. It cannot reach a later
 // capture, a protected promotion, or a process that reused an old PID.
 func requestYield(ctx context.Context, path string) error {
@@ -30,9 +91,9 @@ func requestYield(ctx context.Context, path string) error {
 	if !ok {
 		return errors.New("missing rollback eligibility check")
 	}
-	if err := check(); err != nil {
-		return err
-	}
+	// A promotion can cross its intent boundary while we inspect the
+	// inventory. Only act on the check if this exact copy can still yield.
+	checkErr := check()
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -54,6 +115,10 @@ func requestYield(ctx context.Context, path string) error {
 	if !scope.Safety && (filepath.Ext(path) != ".copy" || !scope.overlap(ticketScope{Domains: domains})) {
 		return nil
 	}
+	if checkErr != nil {
+		return checkErr
+	}
+
 	f, err := os.OpenFile(path, os.O_WRONLY|unix.O_NOFOLLOW, 0)
 	if os.IsNotExist(err) {
 		return nil
@@ -68,7 +133,7 @@ func requestYield(ctx context.Context, path string) error {
 
 func (m SiteManager) rollbackWait(ctx context.Context, r agent.Request, bound *agent.Binding) context.Context {
 	return context.WithValue(asCaller(ctx, emergency), preflightKey{}, func() error {
-		_, err := m.bind(r, bound)
+		_, err := m.bind(r, bound, requireSettled)
 		return err
 	})
 }

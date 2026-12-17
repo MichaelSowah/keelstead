@@ -42,12 +42,13 @@ func (m SiteManager) inventoryContext(ctx context.Context, write bool, fn func(*
 	if err := l.directories(false); err != nil {
 		return err
 	}
+	var guard *admission
 	if write {
 		epoch, err := l.restoreEpoch()
 		if err != nil {
 			return err
 		}
-		guard, err := waitLock(ctx, l.data)
+		guard, err = waitLock(ctx, l.data)
 		if err != nil {
 			return err
 		}
@@ -74,6 +75,9 @@ func (m SiteManager) inventoryContext(ctx context.Context, write bool, fn func(*
 		return err
 	}
 	defer s.Close()
+	if guard != nil {
+		s.TrackOperations(guard.claimOperation)
+	}
 	h, err := s.Server()
 	if err != nil {
 		return err

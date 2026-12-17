@@ -30,21 +30,29 @@ type candidateEngine interface {
 	Close() error
 }
 
+type unfinishedOperation struct {
+	id, kind string
+}
+
+func (e *unfinishedOperation) Error() string {
+	return "unfinished " + e.kind + "; run keelstead site reconcile"
+}
+
 func requireSettled(db *inventory.Store) error {
 	if p, err := db.PendingCommand(); err != nil {
 		return err
 	} else if p.ID != "" {
-		return errors.New("one-off command interrupted; run site reconcile before continuing")
+		return &unfinishedOperation{p.ID, "one-off command"}
 	}
 	if p, err := db.PendingPower(); err != nil {
 		return err
 	} else if p.ID != "" {
-		return errors.New("unfinished start or stop; run keelstead site reconcile")
+		return &unfinishedOperation{p.ID, "start or stop"}
 	}
 	if p, err := db.PendingRoute(); err != nil {
 		return err
 	} else if p.ID != "" {
-		return errors.New("unfinished route change; run keelstead site reconcile")
+		return &unfinishedOperation{p.ID, "route change"}
 	}
 	return nil
 }
