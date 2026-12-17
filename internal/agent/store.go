@@ -4,6 +4,7 @@
 package agent
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"database/sql"
@@ -19,7 +20,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const queueSchemaVersion = 3
+const queueSchemaVersion = 4
 
 const schema = `CREATE TABLE IF NOT EXISTS control (
  singleton INTEGER PRIMARY KEY CHECK(singleton=1),paused INTEGER NOT NULL
@@ -131,19 +132,19 @@ func upgradeQueue(tx *sql.Tx, version int) error {
 	if _, err = tx.Exec(schema); err != nil {
 		return err
 	}
-	if version == 2 {
+	if version == 2 || version == 3 {
 		var n int
 		if err = tx.QueryRow("SELECT count(*) FROM requests WHERE state IN ('queued','waiting','running')").Scan(&n); err != nil {
 			return err
 		}
 		if n != 0 {
-			return errors.New("drain the schema 2 queue with the previous agent before upgrading")
+			return fmt.Errorf("drain the schema %d queue with the previous agent before upgrading", version)
 		}
 	}
 	if _, err = tx.Exec(accountSchema); err != nil {
 		return err
 	}
-	if _, err = tx.Exec("PRAGMA user_version=3"); err != nil {
+	if _, err = tx.Exec(apiBackupSchema + "PRAGMA user_version=4;"); err != nil {
 		return err
 	}
 	return nil
@@ -167,7 +168,7 @@ func (s *store) lookup(id string) (j Job, err error) {
 
 func (s *store) matching(id string, data []byte) (bool, error) {
 	var prev []byte
-	err := s.db.QueryRow("SELECT fingerprint FROM requests WHERE id=?", id).Scan(&prev)
+	err := s.db.QueryRow("SELECT fingerprint FROM requests WHERE id=? UNION ALL SELECT fingerprint FROM api_backups WHERE job=? LIMIT 1", id, id).Scan(&prev)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -184,7 +185,16 @@ func scope(id, version, binding string) vault.Scope {
 	return vault.Scope{Site: id, Environment: version, Name: "queue/" + binding}
 }
 
-func (s *store) insert(r Request, b Binding, data []byte) error {
+const localActor = "local-root"
+
+func (s *store) fingerprint(actor, environment string, data []byte) []byte {
+	if actor == localActor {
+		return s.mac("input", data)
+	}
+	return s.mac("api/backup/"+actor+"/"+environment, data)
+}
+
+func (s *store) insert(ctx context.Context, db executor, actor string, r Request, b Binding, data []byte) error {
 	binding, err := json.Marshal(b)
 	if err != nil {
 		return err
@@ -201,8 +211,8 @@ func (s *store) insert(r Request, b Binding, data []byte) error {
 	if r.Operation == "rollback" {
 		priority = 1
 	}
-	_, err = s.db.Exec(`INSERT INTO requests(id,operation,actor,domain,version,revision,binding,priority,state,step,submitted,fingerprint,payload)
- VALUES(?,?,'local-root',?,?,?,?,?,'queued','dispatch',?,?,?)`, r.ID, r.Operation, r.Domain, Version, r.ExpectedRevision, string(binding), priority, now(), s.mac("input", data), blob)
+	_, err = db.ExecContext(ctx, `INSERT INTO requests(id,operation,actor,domain,version,revision,binding,priority,state,step,submitted,fingerprint,payload)
+ VALUES(?,?,?,?,?,?,?,?,'queued','dispatch',?,?,?)`, r.ID, r.Operation, actor, r.Domain, Version, r.ExpectedRevision, string(binding), priority, now(), s.fingerprint(actor, b.Environment, data), blob)
 	return err
 }
 
@@ -225,10 +235,10 @@ func (s *store) remember(j Job, data []byte) error {
 }
 
 func (s *store) load(j *Job) (Request, error) {
-	var data []byte
+	var data, stored []byte
 	var rec vault.Record
 	var r Request
-	if err := s.db.QueryRow("SELECT payload FROM requests WHERE id=?", j.ID).Scan(&data); err != nil {
+	if err := s.db.QueryRow("SELECT payload,fingerprint FROM requests WHERE id=?", j.ID).Scan(&data, &stored); err != nil {
 		return r, err
 	}
 	if err := json.Unmarshal(data, &rec); err != nil {
@@ -240,9 +250,22 @@ func (s *store) load(j *Job) (Request, error) {
 		return r, err
 	}
 	defer clear(raw)
-	copy(j.Fingerprint[:], s.mac("input", raw))
+	fp := s.fingerprint(j.Actor, j.Environment, raw)
+	if !hmac.Equal(stored, fp) {
+		return r, errors.New("request attribution changed")
+	}
+	copy(j.Fingerprint[:], fp)
 	if Decode(raw, &r) != nil || r.Validate() != nil || r.ID != j.ID || r.Operation != j.Operation || r.Domain != j.Domain || r.ExpectedRevision != j.ExpectedRevision {
 		return r, errors.New("request metadata mismatch")
+	}
+	if j.Actor != localActor {
+		if j.Operation != "backup" || r.Domain == "" || j.Environment == "" {
+			return r, errors.New("invalid operator target")
+		}
+		var verified bool
+		if err = s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM api_backups WHERE job=? AND actor=? AND fingerprint=? AND environment=? AND server=? AND inventory=? AND revision=? AND domain=?)", j.ID, j.Actor, fp, j.Environment, j.Server, j.Inventory, j.ExpectedRevision, j.Domain).Scan(&verified); err != nil || !verified {
+			return r, errors.New("operator provenance unavailable")
+		}
 	}
 	return r, nil
 }
@@ -297,6 +320,9 @@ func (s *store) finish(id string, res Result) error {
 		return err
 	}
 	if n, err := r.RowsAffected(); err != nil || n != 1 {
+		if j, e := s.lookup(id); e == nil && j.State == Cancelled {
+			return nil
+		}
 		return errors.New("job already finished")
 	}
 	return nil

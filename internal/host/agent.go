@@ -78,19 +78,19 @@ func (m SiteManager) binding(db *inventory.Store, h inventory.Server, r agent.Re
 
 // Consult the inventory before resolving the current revision. A successful
 // rollback or promotion will already have advanced it.
-func (m SiteManager) Prior(r agent.Request, fingerprint []byte) (j agent.Job, err error) {
+func (m SiteManager) Prior(r agent.Request, fingerprint []byte, actor string) (j agent.Job, err error) {
 	err = m.withInventory(false, func(db *inventory.Store, h inventory.Server) error {
 		p, e := db.PriorRequest(r.ID)
 		if e != nil || p.State == "" {
 			return e
 		}
-		if !hmac.Equal(p.Fingerprint, fingerprint) {
+		if actor == "" || len(fingerprint) != 32 || !hmac.Equal(p.Fingerprint, fingerprint) {
 			return errors.New("request ID already used, inputs differ or legacy fingerprint unavailable")
 		}
 		if p.Finished == "" {
 			return errors.New("request already started, inspect its journal before recovery")
 		}
-		j = agent.Job{ID: r.ID, Operation: r.Operation, Domain: r.Domain, ExpectedRevision: r.ExpectedRevision, Actor: "local-root", State: p.State, Step: "done", Result: p.Result, Started: p.Started, Finished: p.Finished}
+		j = agent.Job{ID: r.ID, Operation: r.Operation, Domain: r.Domain, ExpectedRevision: r.ExpectedRevision, Actor: actor, State: p.State, Step: "done", Result: p.Result, Started: p.Started, Finished: p.Finished}
 		j.Server = h.ID
 		j.Inventory, e = db.InventoryID()
 		if e != nil {

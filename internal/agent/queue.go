@@ -169,7 +169,7 @@ func (q *Queue) Submit(r Request) (Job, error) {
 	if found {
 		return q.store.lookup(r.ID)
 	}
-	prior, err := q.host.Prior(r, q.store.mac("input", data))
+	prior, err := q.host.Prior(r, q.store.mac("input", data), localActor)
 	if err != nil {
 		return Job{}, err
 	}
@@ -223,7 +223,7 @@ func (q *Queue) Submit(r Request) (Job, error) {
 		}
 		reserved = true
 	}
-	if err = q.store.insert(r, binding, data); err != nil {
+	if err = q.store.insert(context.Background(), q.store.db, localActor, r, binding, data); err != nil {
 		if reserved {
 			q.releasePriority()
 		}
@@ -453,6 +453,12 @@ func (q *Queue) stop() {
 func (q *Queue) runOne() (bool, error) {
 	reserved := q.reservations()
 	q.mu.Lock()
+	if q.reason != "" && q.blockedID != "" {
+		var cancelled bool
+		if q.store.db.QueryRow("SELECT EXISTS(SELECT 1 FROM api_backups WHERE job=? AND state='cancelled')", q.blockedID).Scan(&cancelled) == nil && cancelled {
+			q.reason, q.blockedID = "", ""
+		}
+	}
 	if q.stopping || q.paused || q.reason != "" {
 		q.mu.Unlock()
 		return false, nil
@@ -491,9 +497,14 @@ func (q *Queue) runOne() (bool, error) {
 		q.mu.Unlock()
 		return true, err
 	}
-	if _, err = s.db.Exec("UPDATE requests SET state='waiting',step='host writer' WHERE id=?", j.ID); err != nil {
+	waiting, err := s.db.Exec("UPDATE requests SET state='waiting',step='host writer' WHERE id=? AND state='queued'", j.ID)
+	if err != nil {
 		q.mu.Unlock()
 		return false, err
+	}
+	if n, e := waiting.RowsAffected(); e != nil || n == 0 {
+		q.mu.Unlock()
+		return true, e
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -559,6 +570,11 @@ func (q *Queue) runOne() (bool, error) {
 		}
 	})
 
+	if j.Actor != localActor {
+		done := make(chan struct{})
+		go func() { defer close(done); s.watchAdmission(ctx, j.ID, cancel) }()
+		defer func() { cancel(); <-done }()
+	}
 	var startErr error
 	result := q.host.Execute(ctx, j, req, func() bool {
 		q.mu.Lock()
@@ -567,8 +583,9 @@ func (q *Queue) runOne() (bool, error) {
 			return false
 		}
 		j.Started = now()
-		_, startErr = s.db.Exec("UPDATE requests SET state='running',step=?,started=? WHERE id=?", j.Operation, j.Started, j.ID)
-		if startErr != nil {
+		var started bool
+		started, startErr = s.startJob(j)
+		if !started || startErr != nil {
 			return false
 		}
 		j.State, j.Step = "running", j.Operation
@@ -589,6 +606,15 @@ func (q *Queue) runOne() (bool, error) {
 	if startErr != nil {
 		return false, startErr
 	}
+	if j.Actor != localActor && j.State == "waiting" {
+		current, e := s.lookup(j.ID)
+		if e != nil {
+			return false, e
+		}
+		if current.Finished != "" {
+			return true, nil
+		}
+	}
 	if j.State == "waiting" && result.State == Blocked && ctx.Err() == nil && q.reason != "" {
 		result.State = "waiting"
 	}
@@ -601,7 +627,7 @@ func (q *Queue) runOne() (bool, error) {
 		}
 		// Persist the reason before requeueing. Recovery requeues a waiting
 		// request if the process dies between the two statements.
-		if _, err = s.db.Exec("INSERT INTO dispatch_block VALUES(1,?,?)", j.ID, result.Info); err != nil {
+		if _, err = s.db.Exec("INSERT INTO dispatch_block SELECT 1,id,? FROM requests WHERE id=? AND state='waiting'", result.Info, j.ID); err != nil {
 			return false, err
 		}
 		q.releasePriority()

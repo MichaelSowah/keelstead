@@ -140,7 +140,8 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, acto
 	out := management.JobStatus{ID: id, WaitCode: "none"}
 	err := q.store.db.QueryRowContext(ctx, `SELECT domain,state,revision,
  json_extract(binding,'$.Server'),json_extract(binding,'$.Inventory'),json_extract(binding,'$.Environment')
- FROM requests WHERE id=? AND actor=? AND operation='backup'`, id, actor).Scan(&domain, &state, &out.Revision, &b.Server, &b.Inventory, &b.Environment)
+ FROM requests WHERE id=? AND actor=? AND operation='backup'
+ UNION ALL SELECT domain,state,revision,server,inventory,environment FROM api_backups WHERE job=? AND actor=? LIMIT 1`, id, actor, id, actor).Scan(&domain, &state, &out.Revision, &b.Server, &b.Inventory, &b.Environment)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, site.ErrMissing
 	}

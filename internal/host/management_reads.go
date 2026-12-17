@@ -9,6 +9,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
@@ -186,4 +187,32 @@ func (m SiteManager) lastEnvironmentBackup(ctx context.Context, s site.Site) (*s
 	}
 	stamp := latest.UTC().Format(time.RFC3339)
 	return &stamp, nil
+}
+
+// Resolve only a current environment. Execute repeats the binding check
+// under admission, before the queue may make its running transition.
+func (m SiteManager) ManagementBackup(ctx context.Context, id string, revision int64) (domain string, b agent.Binding, err error) {
+	if !backup.ValidID(id) {
+		return "", b, site.ErrMissing
+	}
+	err = m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) error {
+		s, e := db.ActiveEnvironment(ctx, id)
+		if e != nil {
+			return e
+		}
+		if s.ServerID != h.ID || s.Domain == "" {
+			return site.ErrMissing
+		}
+		if s.Revision != revision {
+			return agent.ErrRevision
+		}
+		inv, e := db.InventoryID()
+		if e != nil {
+			return e
+		}
+		b = agent.Binding{Server: h.ID, Inventory: inv, Config: s.Config, Environment: id}
+		domain = s.Domain
+		return m.host.captureSpace(ctx)
+	})
+	return
 }

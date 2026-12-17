@@ -33,7 +33,7 @@ func DisableAccess(ctx context.Context, path string) error {
 	if err = db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&v); err != nil {
 		return err
 	}
-	if v >= 0 && v < queueSchemaVersion {
+	if v >= 0 && v < 3 {
 		var valid bool
 		if err = db.QueryRowContext(ctx, `SELECT count(*)=2 AND NOT EXISTS(SELECT 1 FROM sqlite_schema WHERE name IN ('operator','sessions'))
           FROM sqlite_schema WHERE type='table' AND name IN ('control','requests')`).Scan(&valid); err != nil {
@@ -48,7 +48,7 @@ func DisableAccess(ctx context.Context, path string) error {
 		}
 		return nil
 	}
-	if v != queueSchemaVersion {
+	if v != 3 && v != queueSchemaVersion {
 		return errors.New("unsupported queue version")
 	}
 	return (&Admin{db}).Control(ctx, "api.disable")

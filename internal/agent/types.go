@@ -17,7 +17,7 @@ import (
 	"github.com/keelstead/keelstead/internal/site"
 )
 
-const Version = "v0.3.4-dev.4"
+const Version = "v0.3.4-dev.5"
 const Protocol = 1
 const Socket = "/run/keelstead/agent.sock"
 const MaxInput = 1 << 20
@@ -167,7 +167,7 @@ func ParkWaiter(ctx context.Context, ticket RollbackTicket) bool {
 
 type Backend interface {
 	ReserveRollback() (RollbackTicket, error)
-	Prior(Request, []byte) (Job, error)
+	Prior(Request, []byte, string) (Job, error)
 	Bind(Request) (Binding, error)
 	// Call start under the host writer lock, before committing any intent.
 	Execute(context.Context, Job, Request, func() bool) Result

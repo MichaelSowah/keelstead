@@ -50,7 +50,7 @@ func TestDrainedQueueCrash(t *testing.T) {
 		must(t, db.QueryRow("PRAGMA user_version").Scan(&v))
 		must(t, db.QueryRow("SELECT count(*) FROM sqlite_master WHERE name IN ('audit','operator','sessions','denials')").Scan(&n))
 		must(t, db.QueryRow("SELECT paused FROM control").Scan(&p))
-		if p != 1 || which == "0" && (v != 2 || n != 0) || which == "1" && (v != 3 || n != 4) {
+		if p != 1 || which == "0" && (v != 2 || n != 0) || which == "1" && (v != queueSchemaVersion || n != 4) {
 			t.Fatal(v, n, p)
 		}
 		t.Logf("commit=%s schema=%d new tables=%d paused=%d", which, v, n, p)

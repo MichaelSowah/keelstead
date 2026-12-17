@@ -23,7 +23,7 @@ type fake struct {
 	recovered Result
 }
 
-func (f *fake) Prior(Request, []byte) (Job, error) { return Job{}, nil }
+func (f *fake) Prior(Request, []byte, string) (Job, error) { return Job{}, nil }
 
 func (f *fake) Bind(Request) (Binding, error) {
 	return Binding{Server: "test", Environment: "one"}, nil

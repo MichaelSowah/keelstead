@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/site"
 )
@@ -165,5 +167,50 @@ func TestManagementUnreadableReceipt(t *testing.T) {
 		if e := m.backupHealth(time.Now()).Err; !errors.Is(e, ErrBackupWarning) || !strings.Contains(e.Error(), id) {
 			t.Fatal(e)
 		}
+	}
+}
+
+func TestManagementBackupBinding(t *testing.T) {
+	for _, change := range []string{"retire", "replace", "settings", "revision"} {
+		t.Run(change, func(t *testing.T) {
+			ctx := t.Context()
+			m, _ := backupFixture(t)
+			s, err := m.Create(site.Spec{Domain: "bound.test", Type: "docker", Port: 8080, Health: "/"})
+			must(t, err)
+			if _, _, err = m.ManagementBackup(ctx, "", 0); !errors.Is(err, site.ErrMissing) {
+				t.Fatal(err)
+			}
+			if _, _, err = m.ManagementBackup(ctx, s.ID, 1); !errors.Is(err, agent.ErrRevision) {
+				t.Fatal(err)
+			}
+			if _, _, err = m.ManagementBackup(lowSpace(ctx), s.ID, 0); !errors.Is(err, backup.ErrSpace) {
+				t.Fatal(err)
+			}
+			domain, b, err := m.ManagementBackup(ctx, s.ID, 0)
+			must(t, err)
+			r := agent.Request{ID: uuid.NewString(), Domain: domain, Operation: "backup"}
+			switch change {
+			case "retire", "replace":
+				must(t, m.Delete(ctx, s.Domain, Confirmation(s)))
+				if change == "replace" {
+					_, err = m.Create(s.Spec)
+					must(t, err)
+				}
+			case "settings":
+				_, err = m.ChangeSettings(s.Domain, map[string]site.Setting{"VALUE": {Value: "changed"}})
+				must(t, err)
+			case "revision":
+				r.ExpectedRevision = 1
+			}
+			result := m.Execute(ctx, agent.Job{ID: r.ID, Actor: uuid.NewString(), Binding: b}, r, func() bool { t.Fatal("stale request reached running"); return false })
+			if result.State != agent.Failed {
+				t.Fatal(result)
+			}
+			attempts, err := m.BackupHistory()
+			must(t, err)
+			if len(attempts) != 0 {
+				t.Fatal("unexpected capture")
+			}
+		})
 	}
 }

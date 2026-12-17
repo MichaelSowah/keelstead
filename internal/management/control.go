@@ -110,11 +110,17 @@ type hello struct {
 	*Request
 }
 type Request struct {
-	Target, Cursor                                  string `json:",omitempty"`
+	Revision                                        *int64 `json:",omitempty"`
+	Target, Cursor, Key                             string `json:",omitempty"`
 	Action, Host, Origin, Session, Challenge, Proof string
 	Password                                        []byte
 }
+type Submission struct {
+	JobID string `json:"jobId"`
+	State string `json:"state"`
+}
 type Response struct {
+	Submission                  *Submission  `json:",omitempty"`
 	Page                        *Page        `json:",omitempty"`
 	Environment                 *Environment `json:",omitempty"`
 	Job                         *JobStatus   `json:",omitempty"`

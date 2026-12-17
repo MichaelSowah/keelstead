@@ -124,7 +124,7 @@ func TestManagementJobOwnershipAndCodes(t *testing.T) {
 	cli := submit(t, q, request("backup"))
 	r.Target = cli.ID
 	l.check(r, "not_found")
-	// A browser cannot enqueue in Step C. Seed an otherwise identical
+	// Seed an otherwise identical
 	// operator-owned row directly to exercise the authorized projection.
 	var actor string
 	must(t, l.s.db.QueryRow("SELECT id FROM operator").Scan(&actor))

@@ -98,10 +98,12 @@ func (a *authenticator) handle(ctx context.Context, r management.Request) manage
 	}
 	var res management.Response
 	var err error
-	if !read && (r.Target != "" || r.Cursor != "") {
+	if r.Action != "backup" && (r.Key != "" || r.Revision != nil || !read && (r.Target != "" || r.Cursor != "")) {
 		r.Action = "invalid"
 	}
 	switch r.Action {
+	case "backup":
+		res, err = a.submitBackup(ctx, r)
 	case "environments", "environment", "job":
 		res, err = a.read(ctx, r)
 	case "session":

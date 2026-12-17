@@ -11,6 +11,7 @@ import (
 	"mime"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -64,6 +65,49 @@ func passwordBody(r *http.Request) []byte {
 	return []byte(pw)
 }
 
+// The only write contract is a single nonnegative integer. In particular
+// an absent or null revision is different from an explicit revision zero.
+func parseBackup(r *http.Request, q *Request) {
+	if r.Method != "POST" || r.URL.RawQuery != "" || r.URL.ForceQuery || r.URL.RawPath != "" {
+		return
+	}
+	path, ok := strings.CutPrefix(r.URL.Path, "/api/v1/environments/")
+	if !ok {
+		return
+	}
+	id, ok := strings.CutSuffix(path, "/backups")
+	if !ok || len(id) != 36 || strings.Contains(id, "/") || len(r.Header.Values("Idempotency-Key")) != 1 {
+		return
+	}
+	key := r.Header.Get("Idempotency-Key")
+	if len(key) != 36 {
+		return
+	}
+	typ, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || typ != "application/json" || len(r.Header.Values("Content-Type")) != 1 {
+		return
+	}
+	data, err := io.ReadAll(io.LimitReader(r.Body, 257))
+	if err != nil || len(data) > 256 {
+		return
+	}
+	d := json.NewDecoder(bytes.NewReader(data))
+	if v, e := d.Token(); e != nil || v != json.Delim('{') {
+		return
+	}
+	if v, e := d.Token(); e != nil || v != "revision" {
+		return
+	}
+	var revision *int64
+	if d.Decode(&revision) != nil || revision == nil || *revision < 0 {
+		return
+	}
+	if v, e := d.Token(); e != nil || v != json.Delim('}') || d.Decode(new(any)) != io.EOF {
+		return
+	}
+	q.Action, q.Target, q.Key, q.Revision = "backup", id, key, revision
+}
+
 func sessionHTTP(call func(*Request) Response) http.Handler {
 	probe := inert(func() error {
 		if call(nil).Code != "inert" {
@@ -104,7 +148,11 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 				req.Action = "logout"
 			}
 		default:
-			parseRead(r, &req)
+			if r.Method == "POST" {
+				parseBackup(r, &req)
+			} else {
+				parseRead(r, &req)
+			}
 		}
 		if len(r.Header.Values("Origin")) > 1 || len(r.Header.Values("X-CSRF-Token")) > 1 || len(r.CookiesNamed(sessionCookie)) > 1 || len(r.CookiesNamed(challengeCookie)) > 1 || len(r.Header.Values("Origin")) == 1 && req.Origin == "" {
 			req.Action = "invalid"
@@ -122,6 +170,11 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 		expiry := time.Unix(res.Expiry, 0).UTC().Format(time.RFC3339)
 		enc := json.NewEncoder(w)
 		switch res.Code {
+		case "accepted", "replayed":
+			if res.Code == "accepted" {
+				w.WriteHeader(http.StatusAccepted)
+			}
+			_ = enc.Encode(res.Submission)
 		case "environments":
 			_ = enc.Encode(res.Page)
 		case "environment":
@@ -151,7 +204,11 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 				status = http.StatusUnauthorized
 			case "origin", "csrf":
 				status = http.StatusForbidden
-			case "throttled", "busy":
+			case "conflict", "stale_revision":
+				status = http.StatusConflict
+			case "insufficient_storage":
+				status = http.StatusInsufficientStorage
+			case "throttled", "busy", "backup_limit":
 				status = http.StatusTooManyRequests
 			case "not_found":
 				status = http.StatusNotFound
