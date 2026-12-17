@@ -70,9 +70,15 @@ Keep the host restriction for v0.2 staging. Use in-process test doubles for call
 - On each managed application database, revoke the default public connection grant and explicitly allow only approved roles. Match the [PostgreSQL privileges](https://www.postgresql.org/docs/current/ddl-priv.html) with [local authentication rules](https://www.postgresql.org/docs/current/auth-pg-hba-conf.html). Test both directions between production and staging. Reserve schema changes for a migration identity.
 - Before team access, enforce site-scoped permissions in the API and agent, require strong authentication and log the actor, target, time, outcome and revision for each change. Redact secrets from logs, errors and support bundles.
 
+## Local job agent
+
+The optional [v0.3.1 agent](JOBS.md) runs as root. Filesystem access to its `0600` Unix socket inside a private `0700` directory is the local trust boundary. The agent sets the actor to `local-root`. Keep the socket private. Remote operators and applications have no direct access.
+
+The queue encrypts the typed payload with XChaCha20-Poly1305 under a key derived from the host key. Associated data binds the request ID, version and inventory target. A separate keyed fingerprint detects conflicting ID reuse. Terminal transitions clear the payload, including on cancellation or review. SQLite uses [secure deletion](https://www.sqlite.org/pragma.html#pragma_secure_delete) and a delete-mode journal. This cannot erase earlier disk snapshots. Protect offline copies separately. Status exposes operational metadata and coarse results. Never submit secret settings, recovery keys or restore keys.
+
 ## Planned management access
 
-The [v0.3 proposal](milestones/v0.3.md#v034-api-and-login) starts with one trusted operator. In v0.3.1, restrict the agent socket to local administrators. In v0.3.4, grant the API service only the operations it needs. Run `keelstead-api` under a dedicated unprivileged identity without Docker group membership, sudo, inventory access or host encryption keys.
+The [v0.3 proposal](milestones/v0.3.md#v034-api-and-login) starts with one trusted operator. In v0.3.4, grant the API service only the operations it needs. Run `keelstead-api` under a dedicated unprivileged identity without Docker group membership, sudo, inventory access or host encryption keys.
 
 - Bind the management listener to loopback. Use an SSH tunnel for remote access and require application login even through the tunnel. Keep both dashboard and API off public site routes. Prevent hosted proxy destinations from targeting management listeners. Require two-factor login and an access review before any public exposure. Two-factor login is planned for v0.4.
 - Require [authorization for each request](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html) and each target. Rotate sessions on login, expire and revoke them, protect state changes against CSRF, rate-limit login attempts and test logout. A static bundle or a hidden button grants no authority.

@@ -1,6 +1,6 @@
 # Keelstead roadmap
 
-**Development status · 17 December 2026 · v0.1, v0.2, v0.2.1 and v0.2.2 closed · v0.3.1 in development**
+**Development status · 17 December 2026 · v0.1, v0.2, v0.2.1 and v0.2.2 closed · v0.3.1 ready for review**
 
 | Recent checkpoint | Status | Evidence or remaining work |
 |---|---|---|
@@ -86,7 +86,7 @@ Future candidates include Rust, Java and .NET build presets, MySQL or MariaDB, R
 
 ## Proposed v0.3 checkpoints
 
-Work has started on v0.3.1. See [acceptance tests and failure cases](milestones/v0.3.md) for each checkpoint.
+The [v0.3.1 CLI and optional agent](JOBS.md) are ready for local review. The test VPS remains on `v0.2.2-dev`. Work on backup concurrency has not started. See [acceptance tests and failure cases](milestones/v0.3.md) for each checkpoint.
 
 | Step | Work | Evidence to advance |
 |---|---|---|

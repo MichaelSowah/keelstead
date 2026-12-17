@@ -1,0 +1,90 @@
+# Local jobs and recovery
+
+[CLI](CLI.md) · [Installation](INSTALLATION.md) · [v0.3.1 acceptance](milestones/v0.3.md#v031-queue-and-local-agent)
+
+**Development build · v0.3.1-dev.** One local root operator can queue work on an initialized Ubuntu test host. The agent has no network listener. Sites keep serving when it stops. Direct CLI commands, timers and restricted SSH deployments retain their existing behavior and share the host writer lock.
+
+## Enable the agent
+
+The agent is optional. Complete [installation and recovery confirmation](INSTALLATION.md) first. **Before the first queued operation**, verify a [full backup](BACKUP-RECOVERY.md#encrypted-backups), retain the matching binaries and save the configuration and application data. The first request that starts an inventory transaction can advance the whole host to schema 23, including a backup request. The v0.2.2 CLI reads through schema 22. A binary downgrade alone cannot reverse the change.
+
+Build both programs from the same checkout. Choose `amd64` or `arm64` to match the server. Transfer the two binaries and the [service unit](../packaging/systemd/keelstead-agent.service) to a private directory on the host.
+
+```bash
+mkdir -p bin/linux
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o bin/linux/ ./cmd/keelstead ./cmd/keelstead-agent
+```
+
+On a test host with no running agent, as root in that directory, verify the versions and install the pair. For a running agent follow the [upgrade order](#upgrade-order) first.
+
+```bash
+./keelstead version
+./keelstead-agent version
+install -m 0755 keelstead keelstead-agent /usr/local/bin/
+install -m 0644 keelstead-agent.service /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now keelstead-agent.service
+keelstead agent status
+```
+
+## Submit and inspect
+
+Save a fresh lowercase UUID before submitting. Send one JSON object on standard input, at most 1 MiB. A successful submission acknowledges receipt. Check the job's final state separately.
+
+```bash
+id=$(cat /proc/sys/kernel/random/uuid)
+echo "$id"
+printf '{"ID":"%s","Operation":"backup"}\n' "$id" | keelstead job submit
+keelstead job status "$id"
+keelstead job list
+```
+
+For a successful backup, use the `Result` archive UUID with `keelstead backup verify`. The request UUID, backup attempt and archive have different identities. A lost connection does not cancel a request. Look it up by ID. Resubmitting the same ID and inputs returns the existing entry while its queue record exists. Changed inputs are refused. The list shows the latest 50 submissions.
+
+All site requests require `Domain` and the current `ExpectedRevision` from `keelstead site status DOMAIN`. Zero denotes a site with no deployment. Use the canonical lowercase domain. The agent checks the site, settings revision and inventory identity again under the writer lock.
+
+| Operation | Additional fields and checks |
+|---|---|
+| `backup` | Omit the site fields for a local full-host backup. Include both for a single environment. |
+| `deploy` | `Image` is an authorized digest-pinned container image. Set `Mode` to `local` or `public`. The job launches and activates the candidate. Existing visibility must match. |
+| `rollback` | Every queued rollback has emergency priority. Use a current revision of at least 2 and review the previous release first. |
+| `migrate` | Supply `MigrationID`, `BackupConfirmed` set to true after verifying a backup, and `Commands` containing one argument array. Optional `Image` selects an approved digest. The managed database and [migration rules](CLI.md#one-off-application-commands) apply. |
+| `promote` | Use the production domain and revision. Supply `Stage`, `StageRevision`, `Baseline` and `Confirm` from a fresh [promotion check](CLI.md#promote-a-tested-release). Containers require `Schema` set to `unchanged` or `expand`. For `expand` include the exact pending `Commands` in order. Omit schema and commands for static and proxy sites. Include the reviewed production `Upstream` for a proxy. |
+
+For example, a migration command has the shape `[["php","artisan","migrate","--force"]]`. Use a trusted producer to stream the complete request. Keep credentials out of arguments, shell history and CI logs. Application processes and Docker may expose arguments during execution.
+
+**Direct CLI only.** Use the existing commands for settings and secrets, recovery material, restore and its input keys, forced worker removal, retirement, reconciliation, previews and any operation outside this table. Permanent deletion is planned as a local command. The queue accepts no raw host commands. Do not expose the socket to applications, CI keys or the future API.
+
+## Stop, cancel and recover
+
+```bash
+keelstead agent pause
+keelstead agent status
+keelstead job status "$id"
+keelstead job journal "$id"
+```
+
+Pause persists across restarts. It allows submissions and stops new execution while a running change finishes. `Active` becomes null when idle. `Queued` counts pending requests outside the active slot. `systemctl stop keelstead-agent` closes admission and waits for running work. The unit uses [mixed signal delivery](https://man7.org/linux/man-pages/man5/systemd.kill.5.html) and [an unlimited stop timeout](https://man7.org/linux/man-pages/man5/systemd.service.5.html). A hung helper can delay shutdown. Inspect it before intervening.
+
+| Job state | Operator action |
+|---|---|
+| `queued` or `waiting` | The operation has not started. `waiting` means the agent needs the host writer. Use `keelstead job cancel "$id"` to withdraw the request. |
+| `running` | Read the journal for detailed steps. Only standalone queued backups accept cancellation. Wait for the final result. A published archive may already exist. |
+| `succeeded`, `failed` or `cancelled` | Check the recorded result and site state. Inspect `keelstead backup history` for partial captures and fallback archives. |
+| `review` | Dispatch pauses automatically. Inspect the journal and real effects before explicitly resuming. The request stays terminal. |
+
+An emergency rollback goes ahead of waiting ordinary jobs. It can request cancellation of a running standalone queued backup. It waits for a safe stop or completion. It cannot interrupt a migration, promotion, traffic switch, restore or a direct CLI or timer operation. The [next checkpoint](milestones/v0.3.md#v032-backup-concurrency) addresses backup concurrency.
+
+After an unexpected exit, only unstarted waiters return to the queue. A running request with a committed journal outcome recovers that outcome. An uncertain request enters review even if the inventory has no committed entry. There is no automatic replay.
+
+1. Use `keelstead job journal "$id"` even when the agent is down. An absent journal entry alone cannot prove a queued request was cancelled. Check the queue after restart.
+2. Inspect site status, routes, migration history and affected database records, or verify backup receipts as appropriate. Use `keelstead site reconcile` for interrupted site operations. Investigate any open candidate or ambiguous migration separately.
+3. Resolve the original request before issuing a replacement. Use direct CLI recovery under the same host lock when needed. Review waiting jobs and cancel stale ones. Run `keelstead agent resume` when safe. Resuming never retries a review entry.
+
+## Upgrade order
+
+1. Stop new submissions and coordinate CI, scheduled backups and direct operators. Drain the queue or cancel waiting requests. Resolve reviews first.
+2. Run `keelstead agent pause` and check `keelstead agent status` for `Paused` true, `Active` null and `Queued` zero. Stop the unit and wait for it to exit.
+3. Verify a compatible full backup. Keep a separate private, encrypted local rollback copy of the stopped, drained `queue.db` alongside the matching inventory, configuration and binaries. Host restore excludes the queue. Never copy pending requests onto a replacement host.
+4. Replace both binaries and the unit together. Reload systemd, start the service and compare `keelstead version`, `keelstead-agent version` and `keelstead agent status`. A version mismatch refuses socket operations. Correct the pair before proceeding.
+5. Inspect job history and host health. Resume dispatch explicitly and restore the normal submission schedule.

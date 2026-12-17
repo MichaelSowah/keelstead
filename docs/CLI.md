@@ -4,9 +4,22 @@
 
 **v0.1.6** adds [persistent uploads and memory limits](#persistent-uploads-and-memory), [migration history](#one-off-application-commands) and safer recovery. Site writers wait up to five seconds for the host lock, then check the current revision. After a timeout inspect status before retrying. See [CI deployment](CI-CD.md) and [operator checks](OPERATOR-CHECKLIST.md).
 
+## Local job controls
+
+The [job guide](JOBS.md) covers the optional `v0.3.1-dev` agent, request JSON and upgrade order. The first dispatched job can upgrade the inventory to schema 23. Existing commands remain synchronous.
+
+| Command | Use |
+|---|---|
+| `keelstead agent status` | Inspect the active job, queue depth and pause state. |
+| `keelstead agent pause` or `keelstead agent resume` | Suspend or restart dispatch. |
+| `keelstead job submit` | Read one typed request from stdin. Keep its UUID to recover a lost reply. |
+| `keelstead job list` or `keelstead job status ID` | Inspect recent requests or a specific outcome. |
+| `keelstead job cancel ID` | Withdraw pending work or request a safe stop for a standalone backup. |
+| `keelstead job journal ID` | Read committed execution records and backup attempts without the agent. |
+
 ## Prepare a staging copy
 
-**Development only, v0.2.2-dev.** Use a disposable host. The first successful preparation advances the whole inventory to schema 17. The first allocation writes schema 18. Promotion requires schema 19, managed workers require schema 20 and application schedulers require schema 21. Preserve a [compatible recovery set](BACKUP-RECOVERY.md#choose-the-operation) first. The v0.1.6 CLI cannot open schemas 17–22.
+**Development only, v0.3.1-dev.** Use a disposable host. The first successful preparation advances the whole inventory to schema 17. The first allocation writes schema 18. Promotion requires schema 19, managed workers require schema 20 and application schedulers require schema 21. Preserve a [compatible recovery set](BACKUP-RECOVERY.md#choose-the-operation) first. The v0.1.6 CLI cannot open schemas 17–23.
 
 Start with an active production site and an unused `.test` target domain. Read the active revision with `site status`. This example assumes revision 3.
 
@@ -197,7 +210,7 @@ A successful switch creates a new production revision. [Rollback](#routing-and-r
 
 ## Production processes
 
-The [planned management queue](milestones/v0.3.md#v031-queue-and-local-agent) will track operator requests. The workers below run inside hosted applications. Named groups are [proposed for v0.3.3](milestones/v0.3.md#v033-worker-groups).
+The [management queue](JOBS.md) tracks operator requests. The workers below run inside hosted applications. Named groups are [proposed for v0.3.3](milestones/v0.3.md#v033-worker-groups).
 
 On an active production PHP, Go or Docker site, enable one long-running queue worker, one application scheduler or both. Use an executable present in every release you plan to deploy or roll back to. For example, on a Laravel site with the PHP CLI installed, run
 
@@ -468,13 +481,13 @@ Run `keelstead backup history` to find failed or partial captures. Check `keelst
 | Command | Effect |
 |---|---|
 | `keelstead backup restore ID --archive=/root/host.tar --check` | Verify the decrypted whole-host set and show a destination-specific confirmation token. Requires an empty, initialized server. |
-| `keelstead backup restore ID --archive=/root/host.tar --confirm=TOKEN` | Repeat verification, fetch pinned images and recover the sites on loopback HTTPS. Writes schema 22. |
+| `keelstead backup restore ID --archive=/root/host.tar --confirm=TOKEN` | Repeat verification, fetch pinned images and recover the sites on loopback HTTPS. Requires at least schema 22. |
 
 Both commands read the 32-byte source key from standard input. Follow the [fresh-server drill](BACKUP-RECOVERY.md#fresh-server-drill) for receipt checks, isolation, space requirements and cleanup. Keep the age private identity off the replacement server.
 
 ## Restore one site and return it to service
 
-Use [single-site restore](BACKUP-RECOVERY.md#restore-a-site-without-overwriting-production) for a pre-migration or fallback archive. The new private hostname keeps the current deployment available for comparison. Both restore steps require the source key on standard input. Confirmation writes schema 22 on the destination.
+Use [single-site restore](BACKUP-RECOVERY.md#restore-a-site-without-overwriting-production) for a pre-migration or fallback archive. The new private hostname keeps the current deployment available for comparison. Both restore steps require the source key on standard input. Confirmation requires at least schema 22 on the destination.
 
 | Preview | Effect after replacing `--check` with `--confirm=TOKEN` |
 |---|---|
