@@ -109,10 +109,38 @@ func (m SiteManager) Prior(r agent.Request, fingerprint []byte) (j agent.Job, er
 	return
 }
 
-func (m SiteManager) Bind(r agent.Request) (b agent.Binding, err error) {
+func (m SiteManager) Bind(r agent.Request) (agent.Binding, error) {
+	return m.bind(r, nil)
+}
+
+var errStaleBinding = errors.New("stale target or inventory")
+
+// Apply the same revision and restore identity checks before signalling a
+// backup and again under the writer. Host failures must still hold dispatch.
+func (m SiteManager) checkBinding(db *inventory.Store, h inventory.Server, r agent.Request, expected *agent.Binding) (agent.Binding, error) {
+	b, err := m.binding(db, h, r)
+	if expected == nil || errors.Is(err, errInventory) {
+		return b, err
+	}
+	if err == nil && b.Server == expected.Server && b.Inventory != expected.Inventory {
+		matches, e := db.MatchesInventory(expected.Inventory)
+		if e != nil {
+			return b, e
+		}
+		if matches {
+			b.Inventory = expected.Inventory
+		}
+	}
+	if err != nil || b != *expected {
+		return b, errStaleBinding
+	}
+	return b, nil
+}
+
+func (m SiteManager) bind(r agent.Request, expected *agent.Binding) (b agent.Binding, err error) {
 	err = m.withInventory(false, func(db *inventory.Store, h inventory.Server) error {
 		var e error
-		b, e = m.binding(db, h, r)
+		b, e = m.checkBinding(db, h, r, expected)
 		if e != nil || r.Operation != "rollback" {
 			return e
 		}
@@ -131,7 +159,13 @@ func (m SiteManager) Bind(r agent.Request) (b agent.Binding, err error) {
 		if e != nil {
 			return e
 		}
+		if e = routing.CheckMode(s.Domain, s.Mode); e != nil {
+			return e
+		}
 		if !s.Direct() {
+			if e = s.Allows(prior.Image); e != nil {
+				return e
+			}
 			return m.requireServices()
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -147,25 +181,15 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 	ctx = WithWaitReporter(ctx, func(reason string) error { return agent.Waiting(parent, reason) })
 	ctx = asCaller(ctx, agentWriter)
 	if r.Operation == "backup" {
-		ctx = asCaller(ctx, agentCopy)
+		ctx = standalone(ctx, agentCopy)
+	} else if r.Operation == "rollback" {
+		ctx = m.rollbackWait(ctx, r, &j.Binding)
 	}
 
 	err := m.inventoryContext(ctx, true, func(db *inventory.Store, h inventory.Server) error {
-		b, err := m.binding(db, h, r)
-		if err == nil && b.Server == j.Server && b.Inventory != j.Inventory {
-			matches, e := db.MatchesInventory(j.Inventory)
-			if e != nil {
-				return e
-			}
-			if matches {
-				b.Inventory = j.Inventory
-			}
-		}
-		if err != nil || b != j.Binding {
-			if !errors.Is(err, errInventory) {
-				result = agent.Result{State: agent.Failed, Info: "stale target or inventory"}
-			}
-			return nil
+		b, err := m.checkBinding(db, h, r, &j.Binding)
+		if err != nil {
+			return err
 		}
 		// A failed prerequisite is not evidence of a failed operation. Keep
 		// the running boundary after these checks, including on a retry.
@@ -201,6 +225,9 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 		result = outcome
 		return nil
 	})
+	if errors.Is(err, errStaleBinding) && result.State == agent.Blocked {
+		return agent.Result{State: agent.Failed, Info: errStaleBinding.Error()}
+	}
 	if errors.Is(err, context.DeadlineExceeded) && result.State == agent.Blocked {
 		return agent.Result{State: "waiting"}
 	}
@@ -224,7 +251,9 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 			info = receipt.ID
 		} else if receipt.ID != "" {
 			return agent.Result{State: agent.Review, Info: "verify archive and backup history"}
-		} else if errors.Is(err, context.Canceled) || ctx.Err() == context.Canceled {
+		} else if errors.Is(err, postgres.ErrDumpCleanup) {
+			return agent.Result{State: agent.Review, Info: "check PostgreSQL dump cleanup and backup history"}
+		} else if errors.Is(err, errYield) || errors.Is(err, context.Canceled) || ctx.Err() == context.Canceled {
 			return agent.Result{State: agent.Cancelled, Info: "backup stopped, check history for any fallback archives"}
 		}
 	case "discard":

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/routing"
 	"github.com/keelstead/keelstead/internal/site"
@@ -54,6 +55,14 @@ func previousRelease(db *inventory.Store, s site.Site) (site.Candidate, error) {
 }
 
 func (m SiteManager) Rollback(ctx context.Context, domain string, expected int64) error {
+	domain, err := site.Domain(domain)
+	if err != nil {
+		return err
+	}
+	if expected < 2 {
+		return errors.New("rollback requires two successful revisions")
+	}
+	ctx = m.rollbackWait(ctx, agent.Request{Domain: domain, Operation: "rollback", ExpectedRevision: expected}, nil)
 	return m.switchSite(ctx, domain, "", "", expected, "site.rollback")
 }
 

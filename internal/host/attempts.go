@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/inventory"
+	"github.com/keelstead/keelstead/internal/postgres"
 )
 
 // Fallback sets are individual site archives, never an incomplete host snapshot.
@@ -33,6 +34,7 @@ func (p *PartialBackup) Unwrap() error { return p.Cause }
 
 type Attempt struct {
 	RequestID                       string `json:",omitempty"`
+	RetryOf                         string `json:",omitempty"`
 	ID, Kind, Scope, State, Archive string
 	Started, Finished               time.Time
 	Skipped                         []string
@@ -45,7 +47,11 @@ func (l layout) attempts() string { return filepath.Join(l.data, "backup-attempt
 func (m SiteManager) track(kind, scope string, run func() (Receipt, error)) (r Receipt, err error) {
 	return m.trackRequest("", kind, scope, run)
 }
-func (m SiteManager) trackRequest(request, kind, scope string, run func() (Receipt, error)) (r Receipt, err error) {
+func (m SiteManager) trackRequest(request, kind, scope string, run func() (Receipt, error)) (Receipt, error) {
+	return m.trackAttempt(Attempt{RequestID: request, ID: uuid.NewString(), Kind: kind, Scope: scope}, run)
+}
+
+func (m SiteManager) trackAttempt(a Attempt, run func() (Receipt, error)) (r Receipt, err error) {
 	if err = m.supported(); err != nil {
 		return
 	}
@@ -59,7 +65,7 @@ func (m SiteManager) trackRequest(request, kind, scope string, run func() (Recei
 	if err = private(root, true); err != nil {
 		return
 	}
-	a := Attempt{RequestID: request, ID: uuid.NewString(), Kind: kind, Scope: scope, Started: time.Now().UTC(), State: "unfinished"}
+	a.Started, a.State = time.Now().UTC(), "unfinished"
 	path := filepath.Join(root, a.ID+".json")
 	data, _ := json.Marshal(a)
 	if err = writeNew(path, data); err != nil {
@@ -71,6 +77,9 @@ func (m SiteManager) trackRequest(request, kind, scope string, run func() (Recei
 	a.Archive = r.ID
 	if err != nil {
 		a.State = "failed"
+		if !errors.Is(err, postgres.ErrDumpCleanup) && (errors.Is(err, errYield) || errors.Is(err, context.Canceled)) {
+			a.State = "cancelled"
+		}
 		var p *PartialBackup
 		if errors.As(err, &p) {
 			a.Skipped = p.Skipped
@@ -146,6 +155,9 @@ func (m SiteManager) fallback(ctx context.Context, db *inventory.Store, h invent
 		r, err := m.trackRequest(db.RequestID(), "fallback", s.Domain, func() (Receipt, error) { return m.captureLocked(ctx, db, h, s.Domain, version) })
 		if err != nil {
 			p.Skipped = append(p.Skipped, s.Domain)
+			if errors.Is(err, postgres.ErrDumpCleanup) {
+				return errors.Join(p, err)
+			}
 			continue
 		}
 		p.Saved = append(p.Saved, r)

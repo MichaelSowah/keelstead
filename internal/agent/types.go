@@ -148,7 +148,15 @@ func Waiting(ctx context.Context, reason string) error {
 	return ctx.Err()
 }
 
+// RollbackTicket bridges the gap between cancelling an active agent job
+// and the dispatcher taking its next turn. It never authorizes a change.
+type RollbackTicket interface {
+	Attach(context.Context) context.Context
+	Close() error
+}
+
 type Backend interface {
+	ReserveRollback() (RollbackTicket, error)
 	Prior(Request, []byte) (Job, error)
 	Bind(Request) (Binding, error)
 	// Call start under the host writer lock, before committing any intent.

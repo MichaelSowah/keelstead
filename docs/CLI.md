@@ -2,7 +2,7 @@
 
 [Roadmap](ROADMAP.md) · [CI/CD](CI-CD.md) · [Deployment](DEPLOYMENT.md) · [Security](SECURITY.md)
 
-**v0.1.6** adds [persistent uploads and memory limits](#persistent-uploads-and-memory), [migration history](#one-off-application-commands) and safer recovery. Site writers wait up to five seconds for the host lock, then check the current revision. After a timeout inspect status before retrying. See [CI deployment](CI-CD.md) and [operator checks](OPERATOR-CHECKLIST.md).
+**v0.1.6** adds [persistent uploads and memory limits](#persistent-uploads-and-memory), [migration history](#one-off-application-commands) and safer recovery. Ordinary interactive site changes wait up to five seconds for the host lock, then check the current revision. After a timeout inspect status before retrying. See [CI deployment](CI-CD.md) and [operator checks](OPERATOR-CHECKLIST.md).
 
 ## Local job controls
 
@@ -330,6 +330,8 @@ Use one deployment input and one mode. `--private` records a candidate without p
 See the [static file limits](DEPLOYMENT.md#static-website) and [upstream policy](DEPLOYMENT.md#reverse-proxy).
 
 ## Routing and rollback
+
+In `v0.3.2-dev.3` direct `site rollback` waits without a fixed admission deadline and prints the blocker when it changes. Ctrl-C, a hangup or a detected output disconnect withdraws a waiting command. If the connection drops during a switch, inspect site status and the journal before trying again. Another rollback can bring the unwanted release back. A [queued rollback](JOBS.md#waiting-for-the-host-writer) survives client disconnects.
 
 Read the current revision and candidate ID with `site status`. First activation expects revision zero. For a replacement, supply the current `--expected-revision=N` to both `deploy --private` and `activate`. Stale requests fail before switching. The first activation fixes the site's visibility.
 

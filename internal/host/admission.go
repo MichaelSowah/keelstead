@@ -64,8 +64,9 @@ func budgets(ctx context.Context) waitLimits {
 }
 
 type admission struct {
-	owner, slot, writer *os.File
-	path                string
+	owner, slot, writer    *os.File
+	path                   string
+	blockedCopy, signalled string
 }
 
 func (a *admission) Close() error {
@@ -80,6 +81,7 @@ func (a *admission) Close() error {
 		// Unlink before unlocking. A concurrent scan may see a vanished entry.
 		err = errors.Join(err, os.Remove(a.path), a.owner.Close())
 	}
+	*a = admission{}
 	return err
 }
 
@@ -167,9 +169,28 @@ func (a *admission) attempt(dir, data string, c caller) (string, error) {
 		}
 	}
 	name := filepath.Base(a.path)
+	a.blockedCopy = ""
+	// The oldest rollback bypasses ordinary and exclusive waiters. It never
+	// bypasses an active writer, even when that writer is cancelling.
+	for _, t := range tickets {
+		if t.kind == emergency && (c != emergency || t.name < name) {
+			return "emergency rollback", nil
+		}
+	}
+	if c == emergency {
+		for _, t := range tickets {
+			if t.active {
+				if t.kind.backup() {
+					a.blockedCopy = filepath.Join(dir, t.name)
+				}
+				return "active " + string(t.kind), nil
+			}
+		}
+	}
+
 	var ahead string
 	for _, t := range tickets {
-		if t.name == name {
+		if c == emergency || t.name == name {
 			break
 		}
 		if c.backup() && a.slot == nil && (t.kind.backup() || t.kind == exclusive) {
@@ -220,7 +241,10 @@ func waitLock(ctx context.Context, data string) (*admission, error) {
 	if err := private(dir, true); err != nil {
 		return nil, err
 	}
-	a := new(admission)
+	a, ok := ctx.Value(reservedKey{}).(*admission)
+	if !ok {
+		a = new(admission)
+	}
 	acquired := false
 	defer func() {
 		if !acquired {
@@ -229,7 +253,7 @@ func waitLock(ctx context.Context, data string) (*admission, error) {
 	}()
 	var deadline time.Time
 	switch c {
-	case agentWriter, agentCopy: // Keep one ticket until dispatch or withdrawal.
+	case agentWriter, agentCopy, emergency: // Keep one ticket until dispatch or withdrawal.
 	case nightlyCopy:
 		end, ok := ctx.Deadline()
 		if !ok {
@@ -264,6 +288,13 @@ func waitLock(ctx context.Context, data string) (*admission, error) {
 			if !deadline.IsZero() && !time.Now().Before(deadline) {
 				return nil, admissionTimeout(blocker)
 			}
+			// Check the connection again at handoff, including when a writer
+			// was released between two polls. An empty reason clears the wait.
+			if report, ok := ctx.Value(reportKey{}).(func(string) error); c == emergency && ok {
+				if err = report(""); err != nil {
+					return nil, err
+				}
+			}
 			acquired = true
 			return a, nil
 		}
@@ -274,6 +305,13 @@ func waitLock(ctx context.Context, data string) (*admission, error) {
 			if err = report(blocker); err != nil {
 				return nil, err
 			}
+		}
+
+		if a.blockedCopy != "" && a.blockedCopy != a.signalled {
+			if err = requestYield(ctx, a.blockedCopy); err != nil {
+				return nil, err
+			}
+			a.signalled = a.blockedCopy
 		}
 
 		next := limits.poll

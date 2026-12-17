@@ -42,7 +42,7 @@ func (m SiteManager) Backup(ctx context.Context, domain, version string) (Receip
 			return Receipt{}, e
 		}
 	}
-	return m.track("manual", scope, func() (Receipt, error) { return m.backup(asCaller(ctx, manualCopy), domain, version, "", "") })
+	return m.track("manual", scope, func() (Receipt, error) { return m.backup(standalone(ctx, manualCopy), domain, version, "", "") })
 }
 
 func (m SiteManager) backup(ctx context.Context, domain, version, server, scope string) (Receipt, error) {
@@ -67,10 +67,16 @@ func (m SiteManager) backup(ctx context.Context, domain, version, server, scope 
 				}
 			}
 		}
+		capture, stop := watchCapture(ctx)
+		defer stop()
+
 		var e error
-		r, e = m.captureLocked(ctx, db, h, domain, version)
-		if e != nil && domain == "" && ctx.Err() == nil && r.ID == "" {
-			return m.fallback(ctx, db, h, version, e)
+		r, e = m.captureLocked(capture, db, h, domain, version)
+		if e != nil && domain == "" && capture.Err() == nil && r.ID == "" && !errors.Is(e, postgres.ErrDumpCleanup) {
+			e = m.fallback(capture, db, h, version, e)
+		}
+		if e != nil && r.ID == "" && !errors.Is(e, postgres.ErrDumpCleanup) && errors.Is(context.Cause(capture), errYield) {
+			return errYield
 		}
 		return e
 	})

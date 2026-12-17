@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"golang.org/x/sys/unix"
 
 	"github.com/keelstead/keelstead/internal/host"
 	"github.com/keelstead/keelstead/internal/site"
@@ -41,6 +42,29 @@ type siteManager interface {
 	Reconcile(context.Context) error
 	Lifecycle(context.Context, string, string, int64) error
 	Logs(context.Context, string, int, bool, io.Writer) error
+}
+
+// SSH may close its output pipe without delivering SIGHUP. Poll for a
+// disconnect while queued without consuming stdin or printing every poll.
+func rollbackReporter(out io.Writer) func(string) error {
+	var last string
+	return func(reason string) error {
+		if f, ok := out.(*os.File); ok {
+			fds := []unix.PollFd{{Fd: int32(f.Fd()), Events: unix.POLLOUT}}
+			if _, err := unix.Poll(fds, 0); err != nil && !errors.Is(err, unix.EINTR) {
+				return err
+			}
+			if fds[0].Revents&(unix.POLLHUP|unix.POLLERR|unix.POLLNVAL) != 0 {
+				return context.Canceled
+			}
+		}
+		if reason == "" || last == reason {
+			return nil
+		}
+		last = reason
+		_, err := fmt.Fprintf(out, "Rollback waiting for %s. Press Ctrl-C to withdraw.\n", reason)
+		return err
+	}
 }
 
 func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
@@ -319,13 +343,13 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 		if err := flags.Parse(args[2:]); err != nil || flags.NArg() != 0 || *revision < 0 {
 			return invalid()
 		}
-		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 		defer stop()
 		if args[0] == "rollback" {
 			if *revision < 2 {
 				return invalid()
 			}
-			err = manager.Rollback(ctx, domain, *revision)
+			err = manager.Rollback(host.WithWaitReporter(ctx, rollbackReporter(errs)), domain, *revision)
 		} else {
 			if local == public || uuid.Validate(id) != nil {
 				return invalid()

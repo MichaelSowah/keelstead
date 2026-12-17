@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 
+	"github.com/google/uuid"
 	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/site"
@@ -184,9 +185,20 @@ func (m SiteManager) ScheduledBackup(ctx context.Context, server, scope, version
 	}
 	ctx, cancel := context.WithTimeout(ctx, budgets(ctx).timerTotal)
 	defer cancel()
-	return m.track("scheduled", scope, func() (Receipt, error) {
-		return m.backup(asCaller(ctx, nightlyCopy), "", version, server, scope)
-	})
+	run := func() (Receipt, error) {
+		return m.backup(standalone(ctx, nightlyCopy), "", version, server, scope)
+	}
+	first := Attempt{ID: uuid.NewString(), Kind: "scheduled", Scope: scope}
+	r, err := m.trackAttempt(first, run)
+	// Only an explicit yield with durable history is retryable. A timeout,
+	// process shutdown, uncertain publication or recording failure is final.
+	if err != errYield {
+		return r, err
+	}
+	if err = m.waitForRollback(ctx); err != nil {
+		return Receipt{}, fmt.Errorf("nightly retry skipped after rollback: %w", err)
+	}
+	return m.trackAttempt(Attempt{ID: uuid.NewString(), Kind: "scheduled", Scope: scope, RetryOf: first.ID}, run)
 }
 
 func replaceUnit(path string, data []byte) error {

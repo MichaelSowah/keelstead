@@ -48,7 +48,11 @@ func backupCommand(args []string, in io.Reader, out, errs io.Writer, m host.Site
 			return operationError(errs, e)
 		}
 		for _, a := range log {
-			fmt.Fprintln(out, a.Started.Format(time.RFC3339), a.Kind, a.Scope, a.State, a.Archive, strings.Join(a.Skipped, ","))
+			detail := "attempt=" + a.ID
+			if a.RetryOf != "" {
+				detail += " retry-of=" + a.RetryOf
+			}
+			fmt.Fprintln(out, a.Started.Format(time.RFC3339), a.Kind, a.Scope, a.State, a.Archive, strings.Join(a.Skipped, ","), detail)
 		}
 		return 0
 	}

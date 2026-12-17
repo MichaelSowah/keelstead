@@ -5,6 +5,7 @@ package main
 
 import (
 	"bytes"
+	"os"
 	"strings"
 	"testing"
 
@@ -30,5 +31,21 @@ func TestJobCLIRejectsSensitiveOrMalformedInput(t *testing.T) {
 		if rc != 2 || out.Len() != 0 || strings.Contains(errs.String(), "private-value") {
 			t.Fatal(tc.args, rc, out.String(), errs.String())
 		}
+	}
+}
+
+func TestRollbackReporterDisconnect(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	report := rollbackReporter(w)
+	if err = report("active timer"); err != nil {
+		t.Fatal(err)
+	}
+	r.Close()
+	if report("active timer") == nil {
+		t.Fatal("lost connection remained in line")
 	}
 }

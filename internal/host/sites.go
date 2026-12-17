@@ -48,6 +48,9 @@ func (m SiteManager) inventoryContext(ctx context.Context, write bool, fn func(*
 			return err
 		}
 		defer guard.Close()
+		if owner, ok := ctx.Value(captureKey{}).(*captureOwner); ok {
+			owner.file = guard.owner
+		}
 	}
 	if err := l.checkRestore(); err != nil {
 		return err
