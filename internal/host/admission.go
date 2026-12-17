@@ -110,9 +110,12 @@ func liveTickets(dir string) ([]ticket, error) {
 			return nil, err
 		}
 		path := filepath.Join(dir, e.Name())
-		if err = private(path, false); os.IsNotExist(err) {
-			continue
-		} else if err != nil {
+		if err = private(path, false); err != nil {
+			// Close unlinks without taking the gate. Lstat may observe
+			// a zero link count just before the name disappears.
+			if _, again := os.Lstat(path); os.IsNotExist(again) {
+				continue
+			}
 			return nil, err
 		}
 		f, err := lock(path)

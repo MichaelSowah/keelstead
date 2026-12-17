@@ -4,6 +4,7 @@
 package host
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -201,4 +202,67 @@ func TestExclusiveOwnerExit(t *testing.T) {
 		must(t, <-result)
 		ticketsAt(t, dir, 0)
 	}
+}
+
+func TestAdmissionTicketStillUnsafe(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "00000000000000000001-agent-1")
+	must(t, os.WriteFile(path, nil, 0600))
+	must(t, os.Link(path, filepath.Join(dir, "other")))
+	if _, err := liveTickets(dir); err == nil || !strings.Contains(err.Error(), "unsafe owner") {
+		t.Fatal("accepted hard-linked ticket", err)
+	}
+}
+
+func TestAdmissionProcesses(t *testing.T) {
+	if dir := os.Getenv("KS_ADMISSION_STRESS"); dir != "" {
+		ctx, cancel := context.WithTimeout(scaledWait(t.Context()), 20*time.Second)
+		defer cancel()
+		w := budgets(ctx)
+		w.poll, w.interactive = 250*time.Microsecond, 10*time.Second
+		ctx = context.WithValue(ctx, limitsKey{}, w)
+		kinds := []caller{agentWriter, exclusive, manualCopy, nightlyCopy}
+		for i := range 120 {
+			a, err := waitLock(asCaller(ctx, kinds[i%len(kinds)]), dir)
+			must(t, err)
+			if f, err := tryLock(dir); err != nil || f != nil {
+				t.Fatal("writer not held", err)
+			}
+			must(t, a.Close())
+		}
+		return
+	}
+	dir := t.TempDir()
+	type child struct {
+		cmd *exec.Cmd
+		log bytes.Buffer
+	}
+	start := func() *child {
+		c := &child{cmd: exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestAdmissionProcesses$")}
+		c.cmd.Env = append(os.Environ(), "KS_ADMISSION_STRESS="+dir)
+		c.cmd.Stdout, c.cmd.Stderr = &c.log, &c.log
+		must(t, c.cmd.Start())
+		return c
+	}
+	var workers []*child
+	for range 4 {
+		workers = append(workers, start())
+	}
+	for range 10 {
+		c := start()
+		time.Sleep(12 * time.Millisecond)
+		must(t, c.cmd.Process.Kill())
+		if err := c.cmd.Wait(); err == nil || c.cmd.ProcessState.ExitCode() != -1 {
+			t.Errorf("unexpected child exit %v %s", err, &c.log)
+		}
+	}
+	for _, c := range workers {
+		if err := c.cmd.Wait(); err != nil {
+			t.Errorf("%v %s", err, &c.log)
+		}
+	}
+	g, err := waitLock(t.Context(), dir)
+	must(t, err)
+	must(t, g.Close())
+	ticketsAt(t, dir, 0)
 }
