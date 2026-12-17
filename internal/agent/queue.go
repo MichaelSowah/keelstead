@@ -296,7 +296,7 @@ func (q *Queue) runOne() (bool, error) {
 		}
 		return false, err
 	}
-	req, err := s.load(j)
+	req, err := s.load(&j)
 	if err != nil || j.Version != Version {
 		err = q.store.finish(j.ID, Result{Review, "version or sealed request mismatch"})
 		q.mu.Unlock()
@@ -306,13 +306,6 @@ func (q *Queue) runOne() (bool, error) {
 		q.mu.Unlock()
 		return false, err
 	}
-	raw, err := json.Marshal(req)
-	if err != nil {
-		q.mu.Unlock()
-		return false, err
-	}
-	copy(j.Fingerprint[:], s.mac("input", raw))
-	clear(raw)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	j.State, j.Step = "waiting", "host writer"

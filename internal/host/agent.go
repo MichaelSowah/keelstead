@@ -138,6 +138,18 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 			}
 			return nil
 		}
+		// A failed prerequisite is not evidence of a failed operation. Keep
+		// the running boundary after these checks, including on a retry.
+		if r.Operation == "deploy" || r.Operation == "rollback" || r.Operation == "promote" || r.Operation == "migrate" {
+			s, e := db.Site(r.Domain)
+			if e != nil {
+				return e
+			}
+			if !s.Direct() && m.services != nil && m.requireServices() != nil {
+				result.Info = "required host service unavailable, run keelstead doctor then keelstead agent resume"
+				return nil
+			}
+		}
 		if !start() {
 			return nil
 		}
@@ -152,6 +164,9 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 		ctx = context.WithValue(ctx, writerKey{}, queuedWriter{db, h})
 		outcome := m.dispatch(ctx, db, r)
 		if err = db.FinishRequest(outcome.State, outcome.Info); err != nil {
+			if rev, e := db.RequestRevision(r.ID); e == nil && rev > 0 {
+				result = switched(rev)
+			}
 			return err
 		}
 		result = outcome

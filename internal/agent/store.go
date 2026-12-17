@@ -154,7 +154,7 @@ func (s *store) remember(j Job, data []byte) error {
 	return err
 }
 
-func (s *store) load(j Job) (Request, error) {
+func (s *store) load(j *Job) (Request, error) {
 	var data []byte
 	var rec vault.Record
 	var r Request
@@ -170,6 +170,7 @@ func (s *store) load(j Job) (Request, error) {
 		return r, err
 	}
 	defer clear(raw)
+	copy(j.Fingerprint[:], s.mac("input", raw))
 	if Decode(raw, &r) != nil || r.Validate() != nil || r.ID != j.ID || r.Operation != j.Operation || r.Domain != j.Domain || r.ExpectedRevision != j.ExpectedRevision {
 		return r, errors.New("request metadata mismatch")
 	}

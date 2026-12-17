@@ -7,17 +7,19 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/keelstead/keelstead/internal/routing"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/inventory"
+	"github.com/keelstead/keelstead/internal/routing"
+	"github.com/keelstead/keelstead/internal/site"
 )
 
 func queuedPromotion(o PromotionRequest) agent.Request {
@@ -54,10 +56,21 @@ func TestAgentCommittedSwitch(t *testing.T) {
 			} else if op == "deploy" {
 				r = agent.Request{ID: uuid.NewString(), Operation: op, Domain: stageSource, ExpectedRevision: 1, Image: stageRepo + "@sha256:" + strings.Repeat("c", 64), Mode: "local"}
 			}
+			_, err := m.Create(site.Spec{Type: "static", Domain: "other.test", Health: "/"})
+			must(t, err)
 			d.failStart = true
 			a, stop := labAgent(t, m)
 			a.call("submit", "", &r)
 			j := a.wait(r.ID, agent.Switched)
+			st := a.call("status", "", nil).Status
+			if len(st.Holds) != 1 || st.Holds[0].Domain != stageSource {
+				t.Fatal(st)
+			}
+			b := agent.Request{ID: uuid.NewString(), Operation: "backup", Domain: stageSource, ExpectedRevision: r.ExpectedRevision + 1}
+			a.call("submit", "", &b)
+			a.success(agent.Request{Operation: "backup", Domain: "other.test"})
+			a.wait(b.ID, "queued")
+			a.call("cancel", b.ID, nil)
 			stop()
 			live, e := m.recorded(stageSource)
 			must(t, e)
@@ -203,4 +216,34 @@ func TestAgentDiscardFailedActivation(t *testing.T) {
 	}
 	a.success(r)
 	a.success(agent.Request{Operation: "rollback", Domain: stageSource, ExpectedRevision: 2})
+}
+
+func TestAgentUnavailableService(t *testing.T) {
+	m, _, _ := promotionFixture(t, "docker", "")
+	var unavailable atomic.Bool
+	m.services = func() []Check {
+		if unavailable.Load() {
+			return []Check{{"Docker", errors.New("offline")}}
+		}
+		return nil
+	}
+	a, _ := labAgent(t, m)
+	r := agent.Request{ID: uuid.NewString(), Operation: "deploy", Domain: stageSource, Mode: "local", ExpectedRevision: 1, Image: stageRepo + "@sha256:" + strings.Repeat("c", 64)}
+	unavailable.Store(true)
+	a.call("submit", "", &r)
+	for i := 0; i < 200; i++ {
+		if a.call("status", "", nil).Status.BlockedID == r.ID {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if st := a.call("status", "", nil).Status; st.BlockedID != r.ID || st.Queued != 1 {
+		t.Fatal(st)
+	}
+	if _, err := m.JobJournal(r.ID); err == nil {
+		t.Fatal("created intent during outage")
+	}
+	unavailable.Store(false)
+	a.call("resume", "", nil)
+	a.wait(r.ID, agent.Success)
 }
