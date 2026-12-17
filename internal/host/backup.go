@@ -222,14 +222,16 @@ func (l layout) siteFiles(ctx context.Context, tmp string, w *backup.Writer, db 
 		}
 		return w.Dump(prefix+"postgres.dump", f)
 	}
-	if !s.Uploads {
-		return dump()
+	// Capture the database first so append-only uploads that were committed
+	// before its snapshot are available when we enumerate their directories.
+	if err := dump(); err != nil || !s.Uploads {
+		return err
 	}
 	path, err := l.uploadDir(s, false, 65532)
 	if err != nil {
 		return err
 	}
-	return w.StableTree(prefix+"uploads", path, dump)
+	return w.Uploads(prefix+"uploads", path, tmp)
 }
 
 // Only publish a whole, synced set after rereading the encrypted bytes.

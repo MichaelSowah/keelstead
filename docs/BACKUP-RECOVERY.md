@@ -4,7 +4,7 @@
 
 ## Encrypted backups
 
-On a development host with [confirmed recovery](INSTALLATION.md#4-download-and-confirm-recovery), choose a single active environment by domain or the whole host. Resolve interrupted operations, finish provisioning and activate or discard outstanding candidates first. Pause application and external writers for a consistent database and uploads recovery point. No command here stops traffic.
+On a development host with [confirmed recovery](INSTALLATION.md#4-download-and-confirm-recovery), choose a single active environment by domain or the whole host. Resolve interrupted operations, finish provisioning and activate or discard outstanding candidates first. New uploads can continue under the [append-only conditions](#persistent-uploads). Pause application and external writers if you need an exact recovery point across the database and files. These commands leave traffic running.
 
 ```bash
 keelstead site backup orders.example.com
@@ -12,9 +12,9 @@ keelstead backup create
 keelstead backup verify "$ID"
 ```
 
-Use the UUID printed as `Backup` for `ID`. Each capture writes `archive.tar.age` and `receipt.json` under `/var/lib/keelstead/backups/ID/`. The private receipt records IDs, completion time, size and the ciphertext SHA-256. Save it independently to detect replacement. The server verifies encrypted bytes before publishing the directory. An interrupted capture may leave a private `.capture-*` directory containing scratch data. Treat it as incomplete and sensitive. Budget space for the full archive, a SQLite snapshot and the largest database dump. There is no automatic pruning.
+Use the UUID printed as `Backup` for `ID`. Each capture writes `archive.tar.age` and `receipt.json` under `/var/lib/keelstead/backups/ID/`. The private receipt records IDs, completion time, size and the ciphertext SHA-256. Save it independently to detect replacement. The server verifies encrypted bytes before publishing the directory. An interrupted capture may leave a private `.capture-*` directory containing scratch data. Treat it as incomplete and sensitive. Budget space for the full archive, a SQLite snapshot, the largest database dump and a temporary copy of the largest upload. There is no automatic pruning.
 
-The encrypted tar ends in `manifest.json` format 1. It records timing, CLI, platform, schema and key versions, environment identities, committed revisions, image references, runtime metadata, static digests, proxy pins, database roles and member hashes, numeric ownership and permissions. The capture includes scoped settings and encrypted records, migration history, approved origins, deployed static bundles, enabled uploads and assigned PostgreSQL 16 custom dumps. Keelstead reads the dumps back through `pg_restore` without executing SQL. It compares uploads before and after the dump, rejecting detected changes, links and special files. That comparison cannot enforce an application transaction across files and PostgreSQL. The inventory writer lock covers local capture. Schedule large jobs away from deployments.
+The encrypted tar ends in `manifest.json` format 1. It records timing, CLI, platform, schema and key versions, environment identities, committed revisions, image references, runtime metadata, static digests, proxy pins, database roles and member hashes, numeric ownership and permissions. The capture includes scoped settings and encrypted records, migration history, approved origins, deployed static bundles, enabled uploads and assigned PostgreSQL 16 custom dumps. Keelstead reads the dumps back through `pg_restore` without executing SQL. For each site Keelstead finishes the database dump before scanning its uploads. It checks each copied file separately and rejects links and special files. The inventory writer lock covers local capture. Schedule large jobs away from deployments.
 
 A host set also includes retired environments, a checked SQLite snapshot, Keelstead YAML, rendered Caddy configuration and targets, and the host PostgreSQL access file. A site set excludes sibling environments and shared host files. Keep the matching key export separately. Preserve registry images, external upstream data, operator-managed configuration and any custom cluster roles separately. Each database has its own snapshot time. This is not continuous point-in-time recovery.
 
@@ -83,7 +83,17 @@ On failure the command exits unsuccessfully and keeps the local set. Inspect the
 
 For each enabled environment, `site status` lists the application and environment IDs as `Application` and `ID`. Back up `/srv/keelstead/sites/APPLICATION_ID/ID/uploads/` separately from image layers. Production uses its original UUID in both positions. Include retired directories where retention requires them.
 
-Pause all writers, including one-offs, and capture uploads with a consistent database and inventory recovery point. Preserve numeric ownership, modes and file hashes in protected off-host storage. Test restoration on a separate machine. Restore the same IDs and directory hierarchy before launching the application. Parent directories are root-owned with mode `0700`. The uploads directory uses UID 65532 and mode `0700`. Verify hashes, a read and a new write. An enabled directory that goes missing causes launch to fail. The development CLI captures enabled uploads with their environment.
+### Backing up a busy site
+
+Starting with `v0.2.2-dev`, manual, scheduled and pre-promotion backups tolerate new uploads. For append-only storage, publish a complete file under a unique permanent name before committing its database reference. Keep those files in place through capture. Keelstead dumps PostgreSQL first and lists each upload directory once. A later upload may be included without its newer database row, or may first appear in the next backup.
+
+Keelstead copies each file into an unlinked temporary file in the private backup directory. It rechecks the name, file identity, size, ownership, permissions and timestamps before writing that version to the encrypted archive. It reopens a changed file up to twice more. A listed file that stays missing or unstable fails that site's capture. [Host fallback](#attempts-and-local-retention) can still save other sites. A failed pre-promotion capture stops promotion before migrations.
+
+If the application overwrites or deletes referenced files, or requires an exact match between records and files, pause all writers including one-offs. The CLI cannot take an atomic snapshot across PostgreSQL and the filesystem.
+
+### Checking a restore
+
+Preserve numeric ownership, modes and file hashes in protected off-host storage. Test restoration on a separate machine. Restore the same IDs and directory hierarchy before launching the application. Parent directories are root-owned with mode `0700`. The uploads directory uses UID 65532 and mode `0700`. Verify hashes, a read and a new write. An enabled directory that goes missing causes launch to fail. The development CLI captures enabled uploads with their environment.
 
 ## Choose the operation
 

@@ -124,8 +124,28 @@ func (w *Writer) JSON(name string, item any) error {
 	return w.Bytes(name, b)
 }
 
+func children(dir *os.File) ([]os.DirEntry, error) {
+	entries, err := dir.ReadDir(-1)
+	if err != nil {
+		return nil, err
+	}
+	slices.SortFunc(entries, func(a, b os.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
+	return entries, nil
+}
+
 // Use descriptors relative to an already opened directory. Never follow
 // application-controlled links or open a FIFO in blocking mode.
+func openChild(dir *os.File, child os.DirEntry) (*os.File, error) {
+	if !child.Type().IsRegular() && !child.IsDir() {
+		return nil, errors.New("links and special files are not supported in backups")
+	}
+	fd, err := unix.Openat(int(dir.Fd()), child.Name(), unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	return os.NewFile(uintptr(fd), child.Name()), nil
+}
+
 func (w *Writer) File(name string, f *os.File) error {
 	info, err := f.Stat()
 	if err != nil {
@@ -143,20 +163,15 @@ func (w *Writer) File(name string, f *os.File) error {
 		return err
 	}
 	if e.Directory {
-		entries, err := f.ReadDir(-1)
+		entries, err := children(f)
 		if err != nil {
 			return err
 		}
-		slices.SortFunc(entries, func(a, b os.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
 		for _, child := range entries {
-			if !child.Type().IsRegular() && !child.IsDir() {
-				return errors.New("links and special files are not supported in backups")
-			}
-			fd, err := unix.Openat(int(f.Fd()), child.Name(), unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+			sub, err := openChild(f, child)
 			if err != nil {
 				return err
 			}
-			sub := os.NewFile(uintptr(fd), child.Name())
 			err = w.File(name+"/"+child.Name(), sub)
 			sub.Close()
 			if err != nil {
@@ -180,27 +195,6 @@ func (w *Writer) Path(name, path string) error {
 	}
 	defer f.Close()
 	return w.File(name, f)
-}
-
-// Compare uploads on both sides of a database export. Operators still need
-// to quiesce external writers for application-level consistency.
-func (w *Writer) StableTree(name, path string, between func() error) error {
-	start := len(w.entries)
-	if err := w.Path(name, path); err != nil {
-		return err
-	}
-	captured := w.entries[start:]
-	if err := between(); err != nil {
-		return err
-	}
-	check := Writer{ctx: w.ctx, tar: tar.NewWriter(io.Discard), names: map[string]bool{}}
-	if err := check.Path(name, path); err != nil {
-		return err
-	}
-	if !slices.Equal(captured, check.entries) {
-		return errors.New("uploads changed during backup; pause writers and retry")
-	}
-	return nil
 }
 
 func Encrypt(ctx context.Context, dst io.Writer, recipient age.Recipient, m *Manifest, capture func(*Writer) error) error {

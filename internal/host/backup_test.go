@@ -5,7 +5,6 @@ package host
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"io"
 	"os"
@@ -171,12 +170,12 @@ func TestBackupContainerHistory(t *testing.T) {
 		})
 	}
 }
-func TestBackupChangingUploads(t *testing.T) {
+func TestBackupRejectsLinkedUploads(t *testing.T) {
 	m, id := backupFixture(t)
 	dir := t.TempDir()
 	must(t, os.WriteFile(dir+"/example", []byte("a"), 0600))
-	for _, test := range []string{"changed", "link", "hardlink"} {
-		err := backup.Encrypt(context.Background(), io.Discard, id.(*age.HybridIdentity).Recipient(), &backup.Manifest{}, func(w *backup.Writer) error {
+	for _, test := range []string{"link", "hardlink"} {
+		err := backup.Encrypt(t.Context(), io.Discard, id.(*age.HybridIdentity).Recipient(), &backup.Manifest{}, func(w *backup.Writer) error {
 			if test == "link" {
 				must(t, os.Symlink(m.host.key(), dir+"/link"))
 				defer os.Remove(dir + "/link")
@@ -184,7 +183,7 @@ func TestBackupChangingUploads(t *testing.T) {
 			if test == "hardlink" {
 				must(t, os.Link(dir+"/example", dir+"/second"))
 			}
-			return w.StableTree("uploads", dir, func() error { return os.WriteFile(dir+"/example", []byte("b"), 0600) })
+			return w.Uploads("uploads", dir, t.TempDir())
 		})
 		if err == nil {
 			t.Fatal(test)
@@ -273,7 +272,7 @@ func TestBackupLiteralUnixBackslash(t *testing.T) {
 	must(t, os.WriteFile(filepath.Join(dir, name), []byte("ok"), 0600))
 	var buffer bytes.Buffer
 	manifest := backup.Manifest{}
-	must(t, backup.Encrypt(t.Context(), &buffer, id.(*age.HybridIdentity).Recipient(), &manifest, func(w *backup.Writer) error { return w.Path("uploads", dir) }))
+	must(t, backup.Encrypt(t.Context(), &buffer, id.(*age.HybridIdentity).Recipient(), &manifest, func(w *backup.Writer) error { return w.Uploads("uploads", dir, t.TempDir()) }))
 	if len(manifest.Entries) != 2 || !strings.HasSuffix(manifest.Entries[1].Name, name) {
 		t.Fatal("changed upload name")
 	}
