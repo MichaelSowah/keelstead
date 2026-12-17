@@ -212,7 +212,7 @@ A successful switch creates a new production revision. [Rollback](#routing-and-r
 
 ## Production processes
 
-The [management queue](JOBS.md) tracks operator requests. The workers below run inside hosted applications. Named groups are [proposed for v0.3.3](milestones/v0.3.md#v033-worker-groups).
+The [management queue](JOBS.md) tracks operator requests. The workers below run inside hosted applications. Named groups are [proposed for v0.3.3](milestones/v0.3.3.md).
 
 On an active production PHP, Go or Docker site, enable one long-running queue worker, one application scheduler or both. Use an executable present in every release you plan to deploy or roll back to. For example, on a Laravel site with the PHP CLI installed, run
 

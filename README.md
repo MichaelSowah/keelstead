@@ -22,7 +22,7 @@ The optional [local agent](docs/JOBS.md) queues backups, digest-pinned container
 
 Keelstead will use **Vue 3 + Nuxt UI + Vite** for a static single-page application. Nuxt UI supplies Vue components. Vite builds the assets in CI. Caddy will serve the dashboard at `/` and forward `/api/v1/` to the Go API. The dashboard needs no full Nuxt application, server-side rendering or Node.js process on the VPS.
 
-The [v0.3 sequence](docs/ROADMAP.md#proposed-v03-checkpoints) continues with worker groups and inventory preparation for Node.js. Login and an independent security review come before the dashboard. The first dashboard would be accessible through an SSH tunnel. A later Node.js preset will serve hosted applications independently of Keelstead's own UI.
+The [v0.3.3 plan](docs/milestones/v0.3.3.md) proposes named worker groups and inventory preparation for Node.js. It is awaiting review. Login and an independent security review come before the dashboard. The first dashboard would be accessible through an SSH tunnel. A later Node.js preset will serve hosted applications independently of Keelstead's own UI.
 
 ## Build the CLI
 
