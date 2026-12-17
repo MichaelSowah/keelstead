@@ -6,7 +6,7 @@
 
 ## Prepare a staging copy
 
-**Development only, v0.2.0-dev.** Use a disposable host. The first successful preparation advances the whole inventory to schema 17. The first allocation writes schema 18. Promotion requires schema 19, managed workers require schema 20 and application schedulers require schema 21. Preserve a [compatible recovery set](BACKUP-RECOVERY.md#choose-the-operation) first. The v0.1.6 CLI cannot open schemas 17–22.
+**Development only, v0.2.1-dev.** Use a disposable host. The first successful preparation advances the whole inventory to schema 17. The first allocation writes schema 18. Promotion requires schema 19, managed workers require schema 20 and application schedulers require schema 21. Preserve a [compatible recovery set](BACKUP-RECOVERY.md#choose-the-operation) first. The v0.1.6 CLI cannot open schemas 17–22.
 
 Start with an active production site and an unused `.test` target domain. Read the active revision with `site status`. This example assumes revision 3.
 
@@ -457,6 +457,8 @@ Use `keelstead backup schedule [DOMAIN] --daily=HH:MM` in UTC. Omit the domain f
 
 Append `--offsite` to capture or schedule commands for [verified HTTPS transfer](BACKUP-RECOVERY.md#off-site-storage). Run `keelstead backup push ID` to transfer or retry an existing local backup.
 
+Run `keelstead backup history` to find failed or partial captures. Check `keelstead doctor` for the age of the last complete local host set. Preview local retention with `keelstead backup prune --keep=2 --check`. Review [retention safeguards](BACKUP-RECOVERY.md#attempts-and-local-retention) before confirming deletion.
+
 ## Private host restore
 
 | Command | Effect |
@@ -465,3 +467,14 @@ Append `--offsite` to capture or schedule commands for [verified HTTPS transfer]
 | `keelstead backup restore ID --archive=/root/host.tar --confirm=TOKEN` | Repeat verification, fetch pinned images and recover the sites on loopback HTTPS. Writes schema 22. |
 
 Both commands read the 32-byte source key from standard input. Follow the [fresh-server drill](BACKUP-RECOVERY.md#fresh-server-drill) for receipt checks, isolation, space requirements and cleanup. Keep the age private identity off the replacement server.
+
+## Restore one site and return it to service
+
+Use [single-site restore](BACKUP-RECOVERY.md#restore-a-site-without-overwriting-production) for a pre-migration or fallback archive. The new private hostname keeps the current deployment available for comparison. Both restore steps require the source key on standard input. Confirmation writes schema 22 on the destination.
+
+| Preview | Effect after replacing `--check` with `--confirm=TOKEN` |
+|---|---|
+| `keelstead backup restore ID --archive=/root/site.tar --to=recovered.test --check` | Import the saved active release, settings, database, uploads and migration history under a new identity. |
+| `keelstead backup cutover recovered.test --check` | Return a recovered production site to its original public hostname after verifying HTTPS. Background work remains disabled. |
+
+Reconcile writes since capture and follow the [cutover procedure](BACKUP-RECOVERY.md#public-cutover) before confirming. Confirming may start production integrations immediately.
