@@ -187,6 +187,27 @@ func (m SiteManager) ScaleWorkers(ctx context.Context, domain, group string, n i
 	})
 }
 
+// Decide from the same snapshot used for the drain, under the writer.
+// A later status read cannot distinguish a missing name from removal.
+func (m SiteManager) disableGroup(ctx context.Context, db *inventory.Store, s site.Site, ps []site.Process, group string) (bool, error) {
+	if group == "" {
+		group = "default"
+	}
+	for _, p := range ps {
+		if p.Group != group {
+			continue
+		}
+		if err := db.ResizeWorker(s, p, 0); err != nil {
+			return false, err
+		}
+		if err := m.syncGroup(ctx, db, s, group, nil); err != nil {
+			return false, err
+		}
+		return true, nil
+	}
+	return false, nil
+}
+
 func (m SiteManager) changeGroup(ctx context.Context, db *inventory.Store, s site.Site, ps []site.Process, req site.Process, scale bool) error {
 	if req.Group == "" {
 		req.Group = "default"
@@ -195,13 +216,9 @@ func (m SiteManager) changeGroup(ctx context.Context, db *inventory.Store, s sit
 	// still checks whether previously stuck containers have finished.
 	var priorDrains map[int]bool
 	idx := slices.IndexFunc(ps, func(p site.Process) bool { return p.Group == req.Group })
-	switch {
-	case idx < 0:
+	if idx < 0 {
 		if scale {
 			return errors.New("enable the worker group before scaling")
-		}
-		if !req.Enabled {
-			return nil
 		}
 		if err := m.requireServices(); err != nil {
 			return err
@@ -212,11 +229,7 @@ func (m SiteManager) changeGroup(ctx context.Context, db *inventory.Store, s sit
 		if err := db.EnableProcess(s, req); err != nil {
 			return err
 		}
-	case !req.Enabled:
-		if err := db.ResizeWorker(s, ps[idx], 0); err != nil {
-			return err
-		}
-	default:
+	} else {
 		p := ps[idx]
 		if !p.Enabled {
 			return errors.New("finish disabling the worker group first")

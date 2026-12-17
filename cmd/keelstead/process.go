@@ -29,6 +29,7 @@ type processControl interface {
 	SuspendedProcesses(context.Context, string) ([]inventory.SuspendedProcess, error)
 	ResumeWorker(context.Context, string, string) error
 	ScaleWorkers(context.Context, string, string, int) error
+	DisableWorkerGroup(context.Context, string, string) (bool, error)
 	ForceWorker(context.Context, string, string) (string, error)
 	ForceWorkerGroup(context.Context, string, string, string) (string, error)
 }
@@ -178,6 +179,17 @@ func processCommand(role string, args []string, out, errs io.Writer, m processCo
 		if err := m.ScaleWorkers(ctx, domain, group, scale); err != nil {
 			return operationError(errs, err)
 		}
+	case *disable && req.Group != "":
+		disabled, err := m.DisableWorkerGroup(ctx, domain, group)
+		if err != nil {
+			return operationError(errs, err)
+		}
+		if disabled {
+			fmt.Fprintf(out, "Worker group %s disabled.\n", group)
+		} else {
+			fmt.Fprintln(out, "No worker group named", group)
+		}
+		return 0
 	case !*status:
 		if err := m.SetProcess(ctx, domain, req); err != nil {
 			return operationError(errs, err)
@@ -189,10 +201,6 @@ func processCommand(role string, args []string, out, errs io.Writer, m processCo
 			return operationError(errs, err)
 		}
 		if g.Desired == 0 && len(g.Slots) == 0 {
-			if *disable {
-				fmt.Fprintln(out, "No worker group named", group)
-				return 0
-			}
 			return operationError(errs, fmt.Errorf("No worker group named %s", group))
 		}
 		printWorkerGroups(out, []host.WorkerGroupStatus{g})

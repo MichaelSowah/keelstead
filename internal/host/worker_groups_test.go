@@ -187,6 +187,44 @@ func groupRequest(name string, n int) site.Process {
 	return p
 }
 
+func TestGroupDisableOutcome(t *testing.T) {
+	ctx := t.Context()
+	m, d := replicaFixture(t)
+	must(t, m.SetProcess(ctx, stageSource, groupRequest("mail", 2)))
+	must(t, m.SetProcess(ctx, stageSource, groupRequest("imports", 1)))
+	other := d.live["imports/1"]
+	for _, tc := range []struct {
+		name      string
+		disabled  bool
+		remaining int
+	}{
+		{"typo", false, 3},
+		{"mail", true, 1},
+		{"mail", false, 1},
+	} {
+		got, err := m.DisableWorkerGroup(ctx, stageSource, tc.name)
+		must(t, err)
+		if got != tc.disabled || len(replicas(t, m)) != tc.remaining || len(d.live) != tc.remaining || d.live["imports/1"] != other {
+			t.Fatalf("disable %s returned %t, live workers %v", tc.name, got, d.live)
+		}
+	}
+}
+
+func TestGroupDisableOutcomeAfterDrainFailure(t *testing.T) {
+	ctx := t.Context()
+	m, d := replicaFixture(t)
+	must(t, m.SetProcess(ctx, stageSource, groupRequest("mail", 2)))
+	d.stuck["mail/2"] = true
+	if disabled, err := m.DisableWorkerGroup(ctx, stageSource, "mail"); disabled || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal(disabled, err)
+	}
+	delete(d.stuck, "mail/2")
+	disabled, err := m.DisableWorkerGroup(ctx, stageSource, "mail")
+	if err != nil || !disabled || len(replicas(t, m)) != 0 || len(d.live) != 0 {
+		t.Fatal(disabled, err, d.live)
+	}
+}
+
 func TestGroupDisablePreservesStuckSlot(t *testing.T) {
 	ctx := t.Context()
 	m, d := replicaFixture(t)
@@ -536,10 +574,12 @@ func TestWorkerGroupUpgradeRequired(t *testing.T) {
 	_, status := m.WorkerGroup(ctx, stageSource, "default")
 	_, force := m.ForceWorkerGroup(ctx, stageSource, "default", "")
 	_, saved := m.SuspendedProcesses(ctx, stageSource)
+	_, disable := m.DisableWorkerGroup(ctx, stageSource, "default")
 	for _, e := range []error{status, force, saved,
 		m.SetProcess(ctx, stageSource, groupRequest("", 2)),
 		m.SetProcess(ctx, stageSource, site.Process{Role: "worker", Group: "default"}),
 		m.ScaleWorkers(ctx, stageSource, "default", 2),
+		disable,
 		m.ResumeWorker(ctx, stageSource, "default")} {
 		if !errors.Is(e, errUpgradeWorkers) {
 			t.Fatal(e)

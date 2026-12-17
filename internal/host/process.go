@@ -45,13 +45,28 @@ type ProcessStatus struct {
 // SetProcess persists the desired state before touching Docker. A repeat
 // with identical arguments repairs an interrupted enable or disable.
 func (m SiteManager) SetProcess(ctx context.Context, domain string, req site.Process) error {
+	_, err := m.setProcess(ctx, domain, req)
+	return err
+}
+
+// DisableWorkerGroup reports whether this call finished disabling a group.
+// A missing group is a successful no-op, including on a retry.
+func (m SiteManager) DisableWorkerGroup(ctx context.Context, domain, group string) (bool, error) {
+	if !site.ValidGroup(group) {
+		return false, errors.New("invalid worker group")
+	}
+	return m.setProcess(ctx, domain, site.Process{Role: "worker", Group: group})
+}
+
+func (m SiteManager) setProcess(ctx context.Context, domain string, req site.Process) (bool, error) {
 	if req.Group != "" && (req.Role != "worker" || !site.ValidGroup(req.Group)) || req.Replicas != 0 && (!req.Enabled || req.Role != "worker" || req.Replicas < 1 || req.Replicas > site.MaxReplicas) {
-		return errors.New("invalid worker group or replica count")
+		return false, errors.New("invalid worker group or replica count")
 	}
 	if !req.ValidRole() || req.Enabled && req.Validate() != nil || !req.Enabled && len(req.Args) != 0 {
-		return errors.New("invalid production process request")
+		return false, errors.New("invalid production process request")
 	}
-	return m.updateSite(ctx, domain, false, func(db *inventory.Store, s site.Site) error {
+	var disabledGroup bool
+	err := m.updateSite(ctx, domain, false, func(db *inventory.Store, s site.Site) error {
 		groups, err := db.WorkerGroupsReady()
 		if err != nil {
 			return err
@@ -67,7 +82,11 @@ func (m SiteManager) SetProcess(ctx context.Context, domain string, req site.Pro
 			return err
 		}
 		if req.Role == "worker" && groups {
-			return m.changeGroup(ctx, db, s, ps, req, false)
+			if req.Enabled {
+				return m.changeGroup(ctx, db, s, ps, req, false)
+			}
+			disabledGroup, err = m.disableGroup(ctx, db, s, ps, req.Group)
+			return err
 		}
 
 		idx := slices.IndexFunc(ps, func(p site.Process) bool { return p.Role == req.Role })
@@ -103,6 +122,7 @@ func (m SiteManager) SetProcess(ctx context.Context, domain string, req site.Pro
 		}
 		return m.syncProcesses(ctx, db, s, false, req.Role)
 	})
+	return disabledGroup && err == nil, err
 }
 
 func (m SiteManager) ProcessStatus(ctx context.Context, domain, role string) (status ProcessStatus, err error) {

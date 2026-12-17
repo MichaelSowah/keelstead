@@ -56,6 +56,11 @@ func (m *cliProcesses) SetProcess(_ context.Context, _ string, p site.Process) e
 	return nil
 }
 
+func (m *cliProcesses) DisableWorkerGroup(_ context.Context, _, group string) (bool, error) {
+	m.op, m.group = "disable", group
+	return group != "typo", nil
+}
+
 func (m *cliProcesses) WorkerGroup(_ context.Context, _, group string) (host.WorkerGroupStatus, error) {
 	if group == "typo" {
 		return host.WorkerGroupStatus{Name: group}, nil
@@ -101,7 +106,7 @@ func TestWorkerCLI(t *testing.T) {
 		{"--group=mail --status", "", "", "", "mail desired=4"},
 		{"--status", "", "", "", "worker: running enabled=true"},
 		{"--disable", "disable", "", "", "worker: running"},
-		{"--group=mail --disable", "disable", "mail", "", "mail desired="},
+		{"--group=mail --disable", "disable", "mail", "", "Worker group mail disabled."},
 		{"--scale=4", "scale", "default", "", "default desired=4"},
 		{"--group mail --scale 4", "scale", "mail", "", "mail desired=4"},
 		{"--resume", "resume", "default", "", "default desired=4"},
