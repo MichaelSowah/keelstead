@@ -6,7 +6,7 @@
 
 ## Local job controls
 
-The [job guide](JOBS.md) covers the optional `v0.3.3-dev.5` agent, request JSON and upgrade order. The first dispatched job can upgrade the inventory to schema 24. Existing commands remain synchronous.
+The [job guide](JOBS.md) covers the optional `v0.3.3-dev.6` agent, request JSON and upgrade order. The first dispatched job can upgrade the inventory to schema 24. Existing commands remain synchronous.
 
 | Command | Use |
 |---|---|
@@ -21,7 +21,7 @@ The [job guide](JOBS.md) covers the optional `v0.3.3-dev.5` agent, request JSON 
 
 ## Prepare a staging copy
 
-**Development only, v0.3.3-dev.5.** Use a disposable host. The first successful preparation advances the whole inventory to schema 17. The first allocation writes schema 18. Promotion requires schema 19, managed workers require schema 20 and application schedulers require schema 21. Preserve a [compatible recovery set](BACKUP-RECOVERY.md#choose-the-operation) first. The v0.1.6 CLI cannot open schemas 17–24.
+**Development only, v0.3.3-dev.6.** Use a disposable host. The first successful preparation advances the whole inventory to schema 17. The first allocation writes schema 18. Promotion requires schema 19, managed workers require schema 20 and application schedulers require schema 21. Preserve a [compatible recovery set](BACKUP-RECOVERY.md#choose-the-operation) first. The v0.1.6 CLI cannot open schemas 17–24.
 
 Start with an active production site and an unused `.test` target domain. Read the active revision with `site status`. This example assumes revision 3.
 
@@ -346,7 +346,7 @@ See the [static file limits](DEPLOYMENT.md#static-website) and [upstream policy]
 
 ## Routing and rollback
 
-In `v0.3.3-dev.5` direct `site rollback` waits without a fixed admission deadline and prints the blocker when it changes. This includes [live work on another site](JOBS.md#which-control-to-use). An abandoned operation still requires reconciliation. Ctrl-C, a hangup or a detected output disconnect withdraws a waiting command.
+In `v0.3.3-dev.6` direct `site rollback` waits without a fixed admission deadline and prints the blocker when it changes. This includes [live work on another site](JOBS.md#which-control-to-use). An abandoned operation still requires reconciliation. Ctrl-C, a hangup or a detected output disconnect withdraws a waiting command.
 
 If you press Ctrl-C during a drain, workers may still be stopping and the scheduler may already be off. Check `keelstead site status DOMAIN` and run `keelstead site reconcile` to finish pending drains and resume processes on the committed release. Check worker and scheduler status before retrying.
 
