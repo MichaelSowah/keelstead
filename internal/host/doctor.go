@@ -106,7 +106,7 @@ func (m SiteManager) processHealth() Check {
 						return errors.New("process inspection unavailable")
 					}
 				}
-				state, err := ops.InspectProcess(ctx, s, p)
+				state, err := ops.InspectProcessHealth(ctx, s, p)
 				if err != nil {
 					state = "inspection failed"
 				}

@@ -73,7 +73,11 @@ func worker() site.Process {
 
 type restartingWorker struct{ *processDocker }
 
-func (d restartingWorker) InspectProcess(ctx context.Context, s site.Site, p site.Process) (string, error) {
+func (d *processDocker) InspectProcessHealth(ctx context.Context, s site.Site, p site.Process) (string, error) {
+	return d.InspectProcess(ctx, s, p)
+}
+
+func (d restartingWorker) InspectProcessHealth(ctx context.Context, s site.Site, p site.Process) (string, error) {
 	if p.Role == "worker" {
 		return "restarting", nil
 	}

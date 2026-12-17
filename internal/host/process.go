@@ -16,6 +16,7 @@ import (
 )
 
 type processEngine interface {
+	InspectProcessHealth(context.Context, site.Site, site.Process) (string, error)
 	InspectProcess(context.Context, site.Site, site.Process) (string, error)
 	DrainProcess(context.Context, site.Site, site.Process) error
 	StartProcess(context.Context, site.Site, site.Process, site.Environment) error

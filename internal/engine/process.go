@@ -6,12 +6,14 @@ package engine
 import (
 	"context"
 	"errors"
+	"io"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/containerd/errdefs"
 	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/events"
 	"github.com/moby/moby/client"
 
 	"github.com/keelstead/keelstead/internal/site"
@@ -74,6 +76,17 @@ func schedulerSlot(items []container.Summary, s site.Site, expected string) erro
 }
 
 func (d *Docker) process(ctx context.Context, s site.Site, p site.Process) (string, string, error) {
+	return d.inspectProcess(ctx, s, p, false)
+}
+
+// InspectProcessHealth adds restart history only for doctor. A warning must
+// never cause reconciliation to stop or replace a running process.
+func (d *Docker) InspectProcessHealth(ctx context.Context, s site.Site, p site.Process) (string, error) {
+	_, state, err := d.inspectProcess(ctx, s, p, true)
+	return state, err
+}
+
+func (d *Docker) inspectProcess(ctx context.Context, s site.Site, p site.Process, health bool) (string, string, error) {
 	if !s.CanRunProcesses() || p.Validate() != nil || p.Generation == "" {
 		return "", "", errors.New("invalid production process")
 	}
@@ -95,7 +108,56 @@ func (d *Docker) process(ctx context.Context, s site.Site, p site.Process) (stri
 		return "", "missing", nil
 	}
 	state, err := processState(s, p, r.Container)
+	if health && err == nil && state == "running" && r.Container.RestartCount >= 2 {
+		state, err = d.restartHealth(ctx, r.Container, time.Now().UTC())
+	}
 	return r.Container.ID, state, err
+}
+
+const restartWindow = 2 * time.Minute
+
+func (d *Docker) restartHealth(ctx context.Context, c container.InspectResponse, now time.Time) (string, error) {
+	since := now.Add(-restartWindow)
+	started, err := time.Parse(time.RFC3339Nano, c.State.StartedAt)
+	if err != nil || started.IsZero() || started.After(now) {
+		return "", errors.New("invalid process start time")
+	}
+	if !started.After(since) {
+		return "running", nil
+	}
+
+	// RestartCount is cumulative. For older containers confirm two exits in
+	// the window so one isolated restart after months of uptime stays healthy.
+	const warning = "repeated restarts within two minutes"
+	if created, err := time.Parse(time.RFC3339Nano, c.Created); err == nil && created.After(since) && !created.After(started) {
+		return warning, nil
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stream := d.api.Events(ctx, client.EventsListOptions{
+		Since: since.Format(time.RFC3339Nano), Until: now.Format(time.RFC3339Nano),
+		Filters: make(client.Filters).Add("type", "container").Add("container", c.ID).Add("event", "die"),
+	})
+	var first int64
+	for {
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case err := <-stream.Err:
+			if !errors.Is(err, io.EOF) || first == 0 {
+				return "recent restart history unavailable", nil
+			}
+			return "running", nil
+		case event := <-stream.Messages:
+			if event.Actor.ID != c.ID || event.Action != events.ActionDie || event.Type != events.ContainerEventType || event.TimeNano <= since.UnixNano() || event.TimeNano > now.UnixNano() {
+				continue
+			}
+			if first != 0 && event.TimeNano != first {
+				return warning, nil
+			}
+			first = event.TimeNano
+		}
+	}
 }
 
 func (d *Docker) InspectProcess(ctx context.Context, s site.Site, p site.Process) (string, error) {
