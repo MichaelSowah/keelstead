@@ -217,12 +217,20 @@ func (s *store) load(j *Job) (Request, error) {
 	return r, nil
 }
 
+// Waiting backups have no reservations yet. Preserve their queue order
+// until start commits under the writer. A racing change must still take
+// that writer and recheck reservations after the snapshot handoff.
 func (s *store) next(reserved ...string) (Job, error) {
 	busy, _ := json.Marshal(append([]string{}, reserved...))
 	var id string
 	err := s.db.QueryRow(`SELECT r.id FROM requests r WHERE r.state='queued'
  AND NOT EXISTS (SELECT 1 FROM requests a WHERE a.state IN ('running','waiting')
  AND (a.operation='backup')=(r.operation='backup'))
+ AND (r.operation IN ('rollback','backup') OR NOT EXISTS (
+ SELECT 1 FROM requests older WHERE older.rowid < r.rowid
+ AND older.operation='backup' AND older.state IN ('queued','waiting')
+ AND (older.domain='' OR json_extract(older.binding,'$.Environment') IN
+ (json_extract(r.binding,'$.Environment'),json_extract(r.binding,'$.StageID')))))
  AND (r.operation IN ('rollback','backup') OR NOT EXISTS (
  SELECT 1 FROM json_each(?) b WHERE b.value IN
  (json_extract(r.binding,'$.Environment'),json_extract(r.binding,'$.StageID'))))

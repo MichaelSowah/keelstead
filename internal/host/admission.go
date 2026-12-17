@@ -234,6 +234,11 @@ func (a *admission) attempt(dir, data string, c caller) (string, error) {
 		if c == emergency || t.name == name {
 			break
 		}
+		// A queued backup still waiting for its slot precedes later
+		// agent changes to its sites. Timer waits carry no such ordering.
+		if c == agentWriter && t.kind == agentCopy && !t.copying && (len(t.scope.Domains) == 0 || t.scope.overlap(a.scope)) {
+			return "earlier queued backup", nil
+		}
 		if t.copying || copy != nil && copy.blocks(t.kind, t.scope) {
 			continue
 		}

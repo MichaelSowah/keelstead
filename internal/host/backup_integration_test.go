@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/inventory"
@@ -325,4 +326,25 @@ func TestSnapshotPostgresRestore(t *testing.T) {
 		}
 		t.Log("restored identity, revision, image, settings, database and upload for", want.Domain)
 	}
+}
+
+func TestQueuedBackupBeforeMigration(t *testing.T) {
+	m, _ := queuedMigrationFixture(t)
+	a, _ := labAgent(t, m)
+	other, err := m.Create(site.Spec{Domain: "other.test", Type: "static", Health: "/"})
+	must(t, err)
+	finish := slowCapture(t, m, other.Domain, other.Domain)
+	b := agent.Request{ID: uuid.NewString(), Operation: "backup", Domain: stageSource, ExpectedRevision: 1}
+	change := agent.Request{ID: uuid.NewString(), Operation: "migrate", Domain: stageSource, ExpectedRevision: 1, MigrationID: "new-change", BackupConfirmed: true, Commands: [][]string{{"migrate", "next"}}}
+	a.call("submit", "", &b)
+	a.call("submit", "", &change)
+	a.wait(b.ID, "waiting")
+	time.Sleep(100 * time.Millisecond)
+	state := a.call("get", change.ID, nil).Job.State
+	_, err = finish()
+	must(t, err)
+	if state != "queued" {
+		t.Fatal("migration overtook backup", state)
+	}
+	beforeJob(t, a.wait(b.ID, agent.Success), a.wait(change.ID, agent.Success))
 }
