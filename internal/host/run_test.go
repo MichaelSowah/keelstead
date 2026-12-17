@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/keelstead/keelstead/internal/inventory"
+	"github.com/keelstead/keelstead/internal/routing"
 	"github.com/keelstead/keelstead/internal/site"
 )
 
@@ -41,6 +42,7 @@ func TestCommandJournal(t *testing.T) {
 		t.Fatal("no migration database")
 	}
 	must(t, m.writeSite(s.Domain, func(db *inventory.Store, s site.Site) error { _, err := db.BeginCommand(s, true); return err }))
+	disableDuringRepair(t, m, []byte(routing.Bootstrap), 0)
 	d.commandErr = errors.New("still running")
 	for range 2 {
 		if m.Reconcile(ctx) == nil || d.removes != 1 {

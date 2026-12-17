@@ -59,7 +59,8 @@ func checkOutput(out io.Writer) error {
 	return nil
 }
 
-func rollbackReporter(out io.Writer) func(string) error {
+func rollbackReporter(out io.Writer) func(string) error { return waitReporter(out, "Rollback") }
+func waitReporter(out io.Writer, operation string) func(string) error {
 	var last string
 	return func(reason string) error {
 		if err := checkOutput(out); err != nil {
@@ -69,7 +70,7 @@ func rollbackReporter(out io.Writer) func(string) error {
 			return nil
 		}
 		last = reason
-		_, err := fmt.Fprintf(out, "Rollback waiting for %s. Press Ctrl-C to withdraw.\n", reason)
+		_, err := fmt.Fprintf(out, "%s waiting for %s. Press Ctrl-C to withdraw.\n", operation, reason)
 		return err
 	}
 }

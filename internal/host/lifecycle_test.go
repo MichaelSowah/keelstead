@@ -74,6 +74,7 @@ func TestLifecycle(t *testing.T) {
 		t.Fatal("lost pending stop")
 	}
 	d.stopErr = nil
+	disableDuringRepair(t, m, r.file.File, 1)
 	must(t, m.Reconcile(ctx))
 	must(t, m.Lifecycle(ctx, domain, "stop", 0))
 	if !status("stopped", "", 1).Stopped || m.Lifecycle(ctx, domain, "restart", 0) == nil {
@@ -89,6 +90,7 @@ func TestLifecycle(t *testing.T) {
 		_, err := db.BeginPower(s, false)
 		return err
 	}))
+	disableDuringRepair(t, m, r.file.File, 1)
 	must(t, m.Reconcile(ctx))
 	must(t, m.Lifecycle(ctx, domain, "start", 1))
 	if status("running", "healthy", 1).Stopped || r.file.Targets[domain] == "" {

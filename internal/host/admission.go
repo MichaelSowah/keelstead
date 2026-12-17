@@ -23,6 +23,7 @@ type caller string
 
 const (
 	interactive caller = "interactive"
+	apiDisable  caller = "apiDisable"
 	ciWriter    caller = "ci"
 	agentWriter caller = "agent"
 	exclusive   caller = "exclusive"
@@ -335,7 +336,7 @@ func waitLock(ctx context.Context, data string) (*admission, error) {
 	}()
 	var deadline time.Time
 	switch c {
-	case agentWriter, agentCopy, emergency: // Keep one ticket until dispatch or withdrawal.
+	case agentWriter, agentCopy, emergency, apiDisable: // Keep one ticket until dispatch or withdrawal.
 	case nightlyCopy:
 		end, ok := ctx.Deadline()
 		if !ok {
@@ -372,7 +373,7 @@ func waitLock(ctx context.Context, data string) (*admission, error) {
 			}
 			// Check the connection again at handoff, including when a writer
 			// was released between two polls. An empty reason clears the wait.
-			if report, ok := ctx.Value(reportKey{}).(func(string) error); (c == emergency || c == ciWriter) && ok {
+			if report, ok := ctx.Value(reportKey{}).(func(string) error); (c == emergency || c == ciWriter || c == apiDisable) && ok {
 				if err = report(""); err != nil {
 					return nil, err
 				}

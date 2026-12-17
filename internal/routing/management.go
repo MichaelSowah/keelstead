@@ -25,6 +25,8 @@ import (
 	"github.com/keelstead/keelstead/internal/management"
 )
 
+var errInvalidManagement = errors.New("invalid API state; run keelstead api disable")
+
 const managementPath = "/etc/keelstead/api.state"
 const managementAddress = "127.0.0.1:9443"
 
@@ -49,9 +51,13 @@ func readManagement(path string) (Management, error) {
 	if err != nil {
 		return Management{}, err
 	}
-	if st.Mode() != 0600 || int(st.Sys().(*syscall.Stat_t).Uid) != os.Geteuid() || st.Size() > 64 {
+	if st.Mode() != 0600 || int(st.Sys().(*syscall.Stat_t).Uid) != os.Geteuid() {
 		return Management{}, errors.New("unsafe API state")
 	}
+	if st.Size() > 64 {
+		return Management{}, errInvalidManagement
+	}
+
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return Management{}, err
@@ -62,7 +68,7 @@ func readManagement(path string) (Management, error) {
 	id, pending := strings.CutPrefix(string(data), "pending ")
 	parsed, err := uuid.Parse(id)
 	if err != nil || parsed.String() != id || parsed == uuid.Nil {
-		return Management{}, errors.New("invalid API state")
+		return Management{}, errInvalidManagement
 	}
 	return Management{id, pending}, nil
 }
@@ -73,6 +79,18 @@ func (m Management) render(c Config) Config {
 	if !m.Enabled() {
 		return c
 	}
+	old := m.overlay(c, "")
+	current := m.overlay(c, `
+https://:9443 {
+    bind 127.0.0.1
+    respond 421
+}
+`)
+	current.priorAPI = &old
+	return current
+}
+
+func (m Management) overlay(c Config, fallback string) Config {
 	h := m.Host()
 	block := fmt.Sprintf(`
 https://%[1]s:9443 {
@@ -84,7 +102,7 @@ https://%[1]s:9443 {
     }
     respond 421
 }
-`, h, management.HTTP)
+`, h, management.HTTP) + fallback
 	add := func(data []byte) []byte {
 		if len(data) == 0 {
 			return nil
@@ -97,7 +115,7 @@ https://%[1]s:9443 {
 	c.File = add(c.File)
 	c.legacy = add(c.legacy)
 	if c.previous != nil {
-		prev := m.render(*c.previous)
+		prev := m.overlay(*c.previous, fallback)
 		c.previous = &prev
 	}
 	return c
@@ -119,12 +137,17 @@ func PortAvailable() error {
 // Toggle is called under the host writer. Publish intent before changing the
 // startup file. Either side of its atomic rename is accepted on recovery.
 // Pending never grants agent access. Recover a pending operation to off.
-func (c Caddy) Toggle(ctx context.Context, base Config, id string, on bool, startSocket func(context.Context) error) error {
+func (c Caddy) Toggle(ctx context.Context, base Config, id string, on bool, startSocket func(context.Context) error, pending ...Config) error {
 	u, err := uuid.Parse(id)
 	if err != nil || u.String() != id || u == uuid.Nil {
 		return errors.New("invalid management server ID")
 	}
 	state, err := readManagement(c.policy)
+	if !on && (errors.Is(err, errInvalidManagement) || state.ID != "" && state.ID != id) {
+		// Only a known customer file, optionally carrying this server's
+		// exact overlay, can authorize repair of a damaged policy.
+		state, err = Management{Pending: true}, nil
+	}
 	if err != nil {
 		return err
 	}
@@ -138,37 +161,48 @@ func (c Caddy) Toggle(ctx context.Context, base Config, id string, on bool, star
 	}
 	// Preserve the exact route generation and markers during toggles, including
 	// older supported Caddyfiles. Customer upgrades have their own transaction.
-	var from, to []byte
-	for cfg := &base; cfg != nil; cfg = cfg.previous {
-		for _, data := range [][]byte{cfg.File, cfg.legacy} {
-			if len(data) == 0 {
-				continue
-			}
-			with := enabled.render(Config{File: data}).File
-			if (!state.Enabled() && bytes.Equal(original, data)) || ((state.Enabled() || state.Pending) && bytes.Equal(original, with)) {
-				from, to = data, with
-				break
+	choices := []Config{base}
+	if !on {
+		choices = append(choices, pending...)
+	}
+	var to []byte
+	for _, choice := range choices {
+		for cfg := &choice; cfg != nil && to == nil; cfg = cfg.previous {
+			for _, data := range [][]byte{cfg.File, cfg.legacy} {
+				if len(data) == 0 {
+					continue
+				}
+				with := enabled.render(Config{File: data})
+				plain, managed := bytes.Equal(original, data), with.matches(original)
+				if !on && (plain || managed) {
+					to = data
+					break
+				}
+				if on && ((!state.Enabled() && plain) || (state.Enabled() && managed)) {
+					to = with.File
+					break
+				}
 			}
 		}
-		if from != nil {
+		if to != nil {
 			break
 		}
 	}
-	if from == nil {
+	if to == nil {
 		return errors.New("unrecognized Caddyfile changes; refusing to overwrite")
 	}
-	if !state.Pending && state.Enabled() == on {
+	if !state.Pending && state.Enabled() == on && bytes.Equal(original, to) {
 		return nil
 	}
 	if on {
 		if state.Pending {
 			return errors.New("finish interrupted API disable first")
 		}
-		if err = c.checkPort(); err != nil {
-			return err
+		if !state.Enabled() {
+			if err = c.checkPort(); err != nil {
+				return err
+			}
 		}
-	} else {
-		to = from
 	}
 	if err = replace(c.policy, []byte("pending "+id), 0600, nil); err != nil {
 		return err

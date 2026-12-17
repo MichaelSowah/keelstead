@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/keelstead/keelstead/internal/helper"
@@ -30,7 +31,7 @@ func managementHealth() Check {
 				_, err = state.Probe(context.Background())
 			}
 		default:
-			if err = routing.PortAvailable(); err == nil {
+			if err = errors.Join(routing.PortAvailable(), checkAPIOff(context.Background())); err == nil {
 				if _, e := os.Stat("/etc/systemd/system/keelstead-api.socket"); e == nil {
 					_, err = management.CheckParts()
 				}
@@ -43,17 +44,125 @@ func managementHealth() Check {
 	return check
 }
 
-func apiSocket(ctx context.Context, on bool) error {
-	action := "disable"
-	if on {
-		action = "enable"
+const (
+	socketUnit  = "keelstead-api.socket"
+	serviceUnit = "keelstead-api.service"
+)
+
+func offUnitStatus(unit, output string) error {
+	fields := map[string]string{}
+	for _, line := range strings.Split(output, "\n") {
+		k, v, _ := strings.Cut(line, "=")
+		fields[k] = v
 	}
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	active, file := fields["ActiveState"], fields["UnitFileState"]
+	if active == "inactive" || active == "failed" {
+		switch file {
+		case "disabled", "masked", "masked-runtime", "static", "indirect":
+			return nil
+		case "":
+			if fields["LoadState"] == "not-found" {
+				return nil
+			}
+		}
+	}
+	return fmt.Errorf("policy off but %s is %s/%s; run keelstead api disable", unit, active, file)
+}
+
+func checkAPIOff(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	if err := helper.Command(ctx, "/usr/bin/systemctl", action, "--now", "keelstead-api.socket").Run(); err != nil {
-		return fmt.Errorf("cannot %s keelstead-api.socket", action)
+	var problems []error
+	for _, unit := range []string{socketUnit, serviceUnit} {
+		b, err := helper.Command(ctx, "/usr/bin/systemctl", "show", "-p", "LoadState,ActiveState,UnitFileState", unit).Output()
+		if err != nil {
+			return fmt.Errorf("cannot inspect %s: %w", unit, err)
+		}
+		problems = append(problems, offUnitStatus(unit, string(b)))
 	}
-	return nil
+	return errors.Join(problems...)
+}
+
+func apiSocket(ctx context.Context, on bool) error {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	if on {
+		if err := helper.Command(ctx, "/usr/bin/systemctl", "enable", "--now", socketUnit).Run(); err != nil {
+			return fmt.Errorf("cannot enable %s: %w", socketUnit, err)
+		}
+		return nil
+	}
+	// An interrupted disable may have committed the off policy before
+	// systemd finished. Inspect both units even on an apparently idle host.
+	if checkAPIOff(ctx) == nil {
+		return nil
+	}
+	var problems []error
+	for _, args := range [][]string{{"stop", socketUnit, serviceUnit}, {"disable", socketUnit, serviceUnit}, {"disable", "--runtime", socketUnit, serviceUnit}} {
+		if err := helper.Command(ctx, "/usr/bin/systemctl", args...).Run(); err != nil {
+			problems = append(problems, fmt.Errorf("cannot %s API units: %w", args[0], err))
+		}
+	}
+	return errors.Join(append(problems, checkAPIOff(ctx))...)
+}
+
+// A management repair never advances a customer journal. In addition to the
+// committed file, recognize the exact render that an interrupted rename may
+// have published. Live markers and all customer bytes stay in place.
+func disableRoutes(ctx context.Context, db *inventory.Store, h inventory.Server, toggle func(context.Context, routing.Config, string, bool, func(context.Context) error, ...routing.Config) error) error {
+	items, err := db.Sites()
+	if err != nil {
+		return err
+	}
+	base, err := routing.Render(items)
+	if err != nil {
+		return err
+	}
+	pending, err := pendingManagementRoute(db)
+	if err != nil {
+		return err
+	}
+	return toggle(ctx, base, h.ID, false, nil, pending...)
+}
+
+func pendingManagementRoute(db *inventory.Store) ([]routing.Config, error) {
+	if p, err := db.PendingRoute(); err != nil {
+		return nil, err
+	} else if p.ID != "" && p.Step == "switching" {
+		s, err := db.Site(p.Domain)
+		if err != nil {
+			return nil, err
+		}
+		if s.Candidate.ID != p.CandidateID || s.Revision+1 != p.Revision {
+			return nil, errors.New("inconsistent route journal")
+		}
+		_, next, _, err := configs(db, s, p.Mode)
+		return []routing.Config{next}, err
+	}
+	var domain string
+	var stopped, retiring bool
+	if p, err := db.PendingPower(); err != nil {
+		return nil, err
+	} else if p.ID != "" {
+		domain, stopped = p.Domain, p.Operation == "site.stop"
+	} else if r, err := db.PendingRetirement(); err != nil {
+		return nil, err
+	} else if r.ID != "" {
+		domain, retiring = r.Domain, true
+	} else {
+		return nil, nil
+	}
+	s, err := db.Site(domain)
+	if err != nil {
+		return nil, err
+	}
+	if retiring {
+		s.Revision = 0
+	} else {
+		s.Stopped = stopped
+	}
+	_, next, err := renderChange(db, s)
+	return []routing.Config{next}, err
 }
 
 // Complete a pending toggle before the next writer computes customer routes.
@@ -64,29 +173,32 @@ func recoverAPI(ctx context.Context, db *inventory.Store, h inventory.Server) er
 	if err != nil || !state.Pending {
 		return err
 	}
-	items, err := db.Sites()
-	if err != nil {
-		return err
-	}
-	base, err := routing.Render(items)
-	if err != nil {
-		return err
-	}
-	if err = routing.System().Toggle(ctx, base, h.ID, false, nil); err != nil {
-		return err
-	}
-	_ = apiSocket(ctx, false)
-	return nil
+	return errors.Join(apiSocket(ctx, false), disableRoutes(ctx, db, h, routing.System().Toggle))
 }
 
 func ToggleAPI(ctx context.Context, on bool) (string, error) {
+	if !on {
+		if err := Supported(); err != nil {
+			return "", err
+		}
+		// Close the public path before admission. Recheck under the writer
+		// in case an earlier enable was finishing while we waited.
+		stopErr := apiSocket(ctx, false)
+		err := Sites().inventoryContext(asCaller(ctx, apiDisable), true, func(db *inventory.Store, h inventory.Server) error {
+			return errors.Join(apiSocket(ctx, false), disableRoutes(ctx, db, h, routing.System().Toggle))
+		})
+		if err = errors.Join(stopErr, err); err != nil {
+			return "", err
+		}
+		return "Management listener disabled.", nil
+	}
 	var message string
 	err := Sites().inventoryContext(ctx, true, func(db *inventory.Store, h inventory.Server) error {
 		state, err := routing.ReadManagement()
 		if err != nil {
 			return err
 		}
-		if on && !state.Enabled() {
+		if !state.Enabled() {
 			if err = routing.PortAvailable(); err != nil {
 				return err
 			}
@@ -109,17 +221,10 @@ func ToggleAPI(ctx context.Context, on bool) (string, error) {
 			return err
 		}
 		router := routing.System()
-		if err = router.Toggle(ctx, base, h.ID, on, func(ctx context.Context) error { return apiSocket(ctx, true) }); err != nil {
+		if err = router.Toggle(ctx, base, h.ID, true, func(ctx context.Context) error { return apiSocket(ctx, true) }); err != nil {
 			recovery, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 			defer cancel()
 			return errors.Join(err, recoverAPI(recovery, db, h))
-		}
-		if !on {
-			message = "Management listener disabled."
-			if state.Enabled() {
-				return apiSocket(ctx, false)
-			}
-			return nil
 		}
 		target := routing.Management{ID: h.ID}
 		if !state.Enabled() {

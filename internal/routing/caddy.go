@@ -74,6 +74,7 @@ func CheckMode(domain, mode string) error {
 // Config separates the listener configuration from per-site targets.
 // A release change can then leave unrelated TLS handshakes undisturbed.
 type Config struct {
+	priorAPI *Config // dev.1 management overlay before the fallback 421
 	previous *Config // literal static and proxy routes before marker support
 	pins     map[string]pin
 	legacy   []byte // exact previous render for the first switch after an upgrade
@@ -185,7 +186,7 @@ func redirectBlock(domain string) string {
 	return fmt.Sprintf("\nhttp://%s {\n    redir https://%s{uri} 308\n}\n", domain, domain)
 }
 func (c Config) matches(b []byte) bool {
-	return bytes.Equal(c.File, b) || len(c.legacy) > 0 && bytes.Equal(c.legacy, b) || c.previous != nil && c.previous.matches(b)
+	return c.priorAPI != nil && c.priorAPI.matches(b) || bytes.Equal(c.File, b) || len(c.legacy) > 0 && bytes.Equal(c.legacy, b) || c.previous != nil && c.previous.matches(b)
 }
 
 type Caddy struct {

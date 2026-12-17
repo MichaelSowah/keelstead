@@ -11,8 +11,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"golang.org/x/term"
 
@@ -113,7 +115,12 @@ func run(args []string, out, errs io.Writer) int {
 			fmt.Fprintln(errs, "usage: keelstead api enable|disable")
 			return 2
 		}
-		msg, err := host.ToggleAPI(context.Background(), args[1] == "enable")
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+		defer stop()
+		if args[1] == "disable" {
+			ctx = host.WithWaitReporter(ctx, waitReporter(errs, "API disable"))
+		}
+		msg, err := host.ToggleAPI(ctx, args[1] == "enable")
 		if err != nil {
 			return operationError(errs, err)
 		}

@@ -145,3 +145,88 @@ func TestManagementRecovery(t *testing.T) {
 		})
 	}
 }
+
+func TestDisablePreservesPendingCustomerFile(t *testing.T) {
+	for _, policy := range []string{apiID, "", "corrupt", string(bytes.Repeat([]byte("x"), 65)), "off", "pending " + apiID} {
+		for _, side := range []string{"original", "pending"} {
+			c, base, n := managementFixture(t)
+			next, err := Render([]site.Site{route("other.test", 32111)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			expected := base
+			if side == "pending" {
+				expected = next
+			}
+			raw := (Management{ID: apiID}).render(expected).File
+			if err = os.WriteFile(c.path, raw, 0644); err != nil {
+				t.Fatal(err)
+			}
+			if err = os.WriteFile(c.policy, []byte(policy), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if policy == "" || policy == "corrupt" || len(policy) > 64 {
+				if err = c.Toggle(t.Context(), base, apiID, true, socketOK); !errors.Is(err, errInvalidManagement) {
+					t.Fatal(err)
+				}
+			}
+			if err = c.Toggle(t.Context(), base, apiID, false, nil, next); err != nil {
+				t.Fatal(err)
+			}
+			got, err := os.ReadFile(c.path)
+			if err != nil || !bytes.Equal(got, expected.File) || *n != 1 {
+				t.Fatalf("%q %s: changed customer routes: %v", policy, side, err)
+			}
+			if state, e := readManagement(c.policy); e != nil || state != (Management{}) {
+				t.Fatal(state, e)
+			}
+		}
+	}
+}
+
+func TestDisableRefusesUnknownFileOrUnsafePolicy(t *testing.T) {
+	c, base, n := managementFixture(t)
+	if err := os.WriteFile(c.policy, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(c.path, append(bytes.Clone(base.File), '#'), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Toggle(t.Context(), base, apiID, false, nil); err == nil || *n != 0 {
+		t.Fatal("overwrote unknown file")
+	}
+	if err := os.WriteFile(c.path, base.File, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(c.policy, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Toggle(t.Context(), base, apiID, false, nil); err == nil || *n != 0 {
+		t.Fatal("accepted unsafe policy")
+	}
+}
+
+func TestUpgradeManagementFallback(t *testing.T) {
+	c, base, n := managementFixture(t)
+	m := Management{ID: apiID}
+	old := m.overlay(base, "")
+	if err := os.WriteFile(c.path, old.File, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(c.policy, []byte(apiID), 0600); err != nil {
+		t.Fatal(err)
+	}
+	c.checkPort = func() error { return errors.New("existing listener") }
+	for range 2 {
+		if err := c.Toggle(t.Context(), base, apiID, true, socketOK); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := os.ReadFile(c.path)
+	if err != nil || *n != 1 || !bytes.Contains(got, []byte("https://:9443 {")) {
+		t.Fatal(*n, err)
+	}
+	if err = c.Toggle(t.Context(), base, apiID, false, nil); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -307,6 +307,7 @@ func TestAbruptRouteInterruption(t *testing.T) {
 			t.Fatal("target did not switch")
 		}
 		r.file = observed
+		disableDuringRepair(t, m, r.file.File, 1-i)
 		must(t, m.withInventory(false, func(db *inventory.Store, _ inventory.Server) error {
 			pending, e := db.PendingRoute()
 			if e != nil {
