@@ -1,0 +1,23 @@
+{
+  "name": "keelstead-dashboard",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@nuxt/ui": "4.13.3",
+    "@vitejs/plugin-vue": "6.1.1",
+    "pinia": "3.0.4",
+    "tailwindcss": "4.3.5",
+    "typescript": "6.0.3",
+    "vite": "8.4.1",
+    "vue": "3.5.47",
+    "vue-router": "4.6.5",
+    "vue-tsc": "3.3.14"
+  },
+  "packageManager": "npm@11.17.0",
+  "engines": {
+    "node": "24.16.0"
+  },
+  "scripts": {
+    "build": "node theme.mjs && vite build && vue-tsc --noEmit"
+  }
+}
