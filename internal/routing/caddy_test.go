@@ -214,15 +214,56 @@ func TestIsolatedCaddy(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.reload = func(context.Context) error { t.Fatal("reloaded for a backend switch"); return nil }
-	for _, s := range []site.Site{a, b} {
-		if err = c.Check(ctx, active, s); err != nil {
-			t.Fatal(err)
+	// Exercise promotion checks and marker switches under neighboring traffic.
+	// Verify opens a fresh TLS connection each time. Never retry a failed probe.
+	func() {
+		stop := make(chan struct{})
+		done := make(chan int)
+		go func() {
+			n := 0
+			defer func() { done <- n }()
+			for {
+				select {
+				case <-stop:
+					return
+				case <-time.After(3 * time.Millisecond):
+				}
+				if e := c.Verify(ctx, b); e != nil {
+					t.Errorf("neighboring HTTPS failed: %v", e)
+					return
+				}
+				n++
+			}
+		}()
+		defer func() {
+			close(stop)
+			n := <-done
+			if n == 0 {
+				t.Error("no neighboring HTTPS traffic")
+			}
+			t.Logf("%d fresh neighboring HTTPS connections during 11 backend switches", n)
+		}()
+		from, to := active, changed
+		source, target := a, next
+		for range 11 {
+			for _, s := range []site.Site{source, b} {
+				if err = c.Check(ctx, from, s); err != nil {
+					t.Fatal(err)
+				}
+				if err = c.Verify(ctx, s); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err = c.Install(ctx, from, to, false); err != nil {
+				t.Fatal(err)
+			}
+			if err = c.Verify(ctx, target); err != nil {
+				t.Fatal(err)
+			}
+			from, to = to, from
+			source, target = target, source
 		}
-		verify(s)
-	}
-	if err = c.Install(ctx, active, changed, false); err != nil {
-		t.Fatal(err)
-	}
+	}()
 	verify(next)
 	verify(b)
 	if c.Verify(ctx, a) == nil {
