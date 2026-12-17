@@ -214,7 +214,7 @@ A successful switch creates a new production revision. [Rollback](#routing-and-r
 
 **Step A is for local review.** The optional `keelstead site worker --upgrade` command upgrades every environment on the host to inventory schema 25. It takes no domain. Only this command applies the migration. Existing single-worker commands continue to work on older inventories.
 
-1. Follow the [agent upgrade order](JOBS.md#upgrade-order). Save a verified full backup and the matching binaries, configuration, queue state, inventory and application data. A rollback to `v0.3.2-dev.7` requires compatible state.
+1. Follow the [agent upgrade order](JOBS.md#upgrade-order). Save a verified full backup and the matching binaries, configuration, queue state, inventory and application data. Before starting `v0.3.2-dev.7`, [drain and remove all labelled worker and scheduler containers](BACKUP-RECOVERY.md#downgrading-from-schema-25) and restore compatible state.
 2. On the isolated review host, run `keelstead site worker --upgrade`. It uses the exclusive writer, checks for unfinished operations and commits all missing prerequisites and worker tables together. A repeat leaves schema 25 intact. The command does not contact Docker.
 3. Compare `keelstead site worker DOMAIN --status` and `keelstead site scheduler DOMAIN --status` with the previous state. Run `keelstead site reconcile` to verify the running containers. A matching old worker keeps its name until it drains. Inspect conflicting container IDs before retrying.
 

@@ -143,6 +143,8 @@ This option requires the same target server, its original initialization UUID, a
 
 ## Upgrade order
 
+For a downgrade from schema 25, [stop and remove all labelled worker and scheduler containers](BACKUP-RECOVERY.md#downgrading-from-schema-25) before starting the older binaries.
+
 The local `queue.db` has its own schema version, currently 2. Startup upgrades unversioned and version 1 queues in place. Version 2 permits one backup and one change. An older agent cannot open the upgraded file. Save the drained queue and its matching binaries before upgrading. If startup reports a newer queue schema, keep the queue intact and install a compatible agent and CLI. Do not clear the version marker or recreate the file. Inventory schema 24 and socket protocol 1 are separate compatibility checks.
 
 1. Stop new submissions and coordinate CI, scheduled backups and direct operators. Drain the queue or cancel waiting requests. Resolve reviews first.

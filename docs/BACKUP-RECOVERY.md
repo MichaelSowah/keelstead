@@ -149,6 +149,21 @@ Preserve numeric ownership, modes and file hashes in protected off-host storage.
 | A site is deleted | Retire routing and running processes under the [CLI retention rules](CLI.md#delete-a-site) | Keep stored data and inactive encrypted settings tied to the original site ID |
 | A Keelstead upgrade fails | Restore the previous Keelstead binary and compatible state | Leave live site databases untouched and reconcile actual deployments |
 
+### Downgrading from schema 25
+
+**Remove the newer worker and scheduler containers before starting v0.3.2-dev.7.** The older build only checks the old worker name. A schema 24 inventory alone can leave a second consumer running.
+
+1. Stop new requests, deployments and timers. Drain the queue and stop the agent using the [upgrade procedure](JOBS.md#upgrade-order). Keep the old binaries stopped. Save current state and verify the matching pre-upgrade recovery set.
+2. With the newer CLI, drain schedulers first and workers second. Let in-flight jobs finish. Resolve any stuck drains before continuing. Inspect both running and stopped containers on the host.
+
+```bash
+docker ps -a --no-trunc --filter label=dev.keelstead.role=scheduler
+docker ps -a --no-trunc --filter label=dev.keelstead.role=worker
+```
+
+3. Verify ownership and stop and remove every container with either role label, including renamed containers and stopped leftovers. Do not remove web or database containers. Repeat both checks and confirm zero matching rows. If ownership is unclear, pause the downgrade.
+4. Restore the matching inventory, application state, configuration and drained queue. Check that routing still matches the recovered releases. Only then start the matching older CLI and agent. Verify workers and the single scheduler owner before resuming dispatch and timers.
+
 ## Capture a recoverable set
 
 Complete [key recovery setup](INSTALLATION.md#4-download-and-confirm-recovery) before relying on backups. The encrypted key export alone contains no site files or database records. Keep the age identity outside both the backup and the export location. Exclude all `/etc/keelstead/key-v*` files from the capture itself, including recursive configuration archives. Check the archive member list before transfer. Keep the [encrypted key export](SECURITY.md#recovery-drill) separately and verify it opens off-host.
