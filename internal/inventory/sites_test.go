@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/keelstead/keelstead/internal/site"
@@ -105,5 +106,65 @@ func TestSiteMigrationAndRegistration(t *testing.T) {
 	}
 	if _, err = s.Register(h.ID, spec); err == nil {
 		t.Fatal("wrote future inventory")
+	}
+}
+
+func TestReservedManagementDomains(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "db")
+	must := func(e error) {
+		t.Helper()
+		if e != nil {
+			t.Fatal(e)
+		}
+	}
+	must(os.WriteFile(path, nil, 0600))
+	db, err := Open(path, false)
+	must(err)
+	defer db.Close()
+	must(db.Create("ubuntu", "recipient", ""))
+	h, err := db.Server()
+	must(err)
+	name := "ks-" + h.ID + ".localhost"
+	spec := site.Spec{Domain: name, Type: "static", Health: "/"}
+	if _, err = db.Register(h.ID, spec); err == nil {
+		t.Fatal("reserved registration")
+	}
+	spec.Domain = "valid.test"
+	prod, err := db.Register(h.ID, spec)
+	must(err)
+	if _, err = db.RegisterStaging(prod, name); err == nil {
+		t.Fatal("reserved staging")
+	}
+	if _, err = db.CloneBaseline(prod, name, 1, ""); err == nil || !strings.Contains(err.Error(), "reserved") {
+		t.Fatal(err)
+	}
+	source := prod
+	source.Domain = name
+	if err = db.MarkRecovered(prod, source, "backup"); err == nil {
+		t.Fatal("reserved source")
+	}
+	must(db.CheckManagementNames())
+	_, err = db.db.Exec("UPDATE sites SET domain=?", name)
+	must(err)
+	if err = db.CheckManagementNames(); err == nil {
+		t.Fatal("enable with pre-existing site")
+	}
+	if _, err = db.Site(name); err != nil {
+		t.Fatal("cannot access legacy site to retire it", err)
+	}
+	_, err = db.db.Exec("UPDATE sites SET domain=?", prod.Domain)
+	must(err)
+	source.Domain = "original.example"
+	must(db.MarkRecovered(prod, source, "backup"))
+	_, err = db.db.Exec("UPDATE restored_sites SET original_domain=?", name)
+	must(err)
+	if err = db.CheckManagementNames(); err == nil {
+		t.Fatal("missed restored cutover name")
+	}
+	if _, err = db.CutoverTarget(prod); err == nil {
+		t.Fatal("reserved cutover")
+	}
+	if err = db.Rebind(Server{}, 1, nil, nil, "backup"); err == nil || !strings.Contains(err.Error(), "reserved") {
+		t.Fatal(err)
 	}
 }

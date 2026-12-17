@@ -130,6 +130,17 @@ func Domain(value string) (string, error) {
 	return name, nil
 }
 
+// Keep Domain usable for looking up and retiring pre-reservation sites.
+// Every assignment, including a future cutover target, must also pass this check.
+var managementHost = regexp.MustCompile(`(?i)^ks-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\.localhost\.?$`)
+
+func CheckCustomerDomain(name string) error {
+	if managementHost.MatchString(name) {
+		return errors.New(name + " is reserved for the Keelstead management listener")
+	}
+	return nil
+}
+
 func isASCII(s string) bool {
 	for i := 0; i < len(s); i++ {
 		if s[i] >= 128 {

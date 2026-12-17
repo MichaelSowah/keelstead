@@ -36,6 +36,9 @@ func (s *Store) CloneBaseline(prod site.Site, target string, expected int64, che
 
 func (s *Store) clone(prod site.Site, target string, expected int64, checkID string, allocate bool) (site.CloneBaseline, error) {
 	var b site.CloneBaseline
+	if err := site.CheckCustomerDomain(target); err != nil {
+		return b, err
+	}
 	if name, err := site.Domain(target); err != nil || name != target || name == prod.Domain {
 		return b, errors.New("choose a different staging domain")
 	}

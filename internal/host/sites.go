@@ -100,6 +100,9 @@ func (m SiteManager) inventoryContext(ctx context.Context, write bool, fn func(*
 }
 
 func (m SiteManager) Create(spec site.Spec) (item site.Site, err error) {
+	if err = site.CheckCustomerDomain(spec.Domain); err != nil {
+		return
+	}
 	if err = spec.Validate(); err != nil {
 		return
 	}

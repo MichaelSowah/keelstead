@@ -23,6 +23,34 @@ const restoreSchema = `CREATE TABLE restored_sites(
 CREATE TABLE suspended_processes AS SELECT * FROM processes WHERE 0;
 PRAGMA user_version=22;`
 
+// Check current names and names retained for future public cutover. A
+// retired site's history cannot acquire a route and remains recoverable.
+func (s *Store) CheckManagementNames() error {
+	v, err := s.schemaVersion()
+	if err != nil || v < 2 {
+		return err
+	}
+	query := `SELECT domain FROM sites WHERE domain NOT LIKE '@%'`
+	if v >= restoreVersion {
+		query += ` UNION ALL SELECT r.original_domain FROM restored_sites r JOIN sites s ON s.id=r.site_id WHERE s.domain NOT LIKE '@%'`
+	}
+	rows, err := s.db.Query(query)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name string
+		if err = rows.Scan(&name); err != nil {
+			return err
+		}
+		if err = site.CheckCustomerDomain(name); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
+}
+
 func (s *Store) CheckSnapshot() error {
 	var quick string
 	if err := s.db.QueryRow("PRAGMA quick_check").Scan(&quick); err != nil || quick != "ok" {
@@ -42,6 +70,9 @@ func (s *Store) CheckSnapshot() error {
 // replace server trust and DB credentials, and suspend every process.
 // Old migrations retain their name reservations and opaque fingerprints.
 func (s *Store) Rebind(target Server, version int, oldKey, newKey []byte, backupID string) error {
+	if err := s.CheckManagementNames(); err != nil {
+		return err
+	}
 	src, err := s.Server()
 	if err != nil {
 		return err
@@ -172,6 +203,9 @@ func (s *Store) CutoverTarget(item site.Site) (site.Site, error) {
 	}
 	item.Stopped = false
 	item.Recovery = false
+	if err := site.CheckCustomerDomain(original); err != nil {
+		return site.Site{}, err
+	}
 	item.Domain = original
 	item.Mode = "public"
 	return item, item.Spec.Validate()
@@ -208,6 +242,11 @@ func upgradeRecovery(tx *sql.Tx, v int) error {
 }
 
 func (s *Store) MarkRecovered(item site.Site, source site.Site, backupID string) error {
+	for _, name := range []string{item.Domain, source.Domain} {
+		if err := site.CheckCustomerDomain(name); err != nil {
+			return err
+		}
+	}
 	v, err := s.schemaVersion()
 	if err != nil {
 		return err

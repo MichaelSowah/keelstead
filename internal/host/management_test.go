@@ -6,10 +6,12 @@ package host
 import (
 	"bytes"
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/routing"
+	"github.com/keelstead/keelstead/internal/site"
 )
 
 func TestOffUnitStatus(t *testing.T) {
@@ -53,4 +55,21 @@ func disableDuringRepair(t *testing.T, m SiteManager, file []byte, alternatives 
 		}
 		return err
 	}))
+}
+
+func TestRejectReservedDomainBeforeAdmission(t *testing.T) {
+	const name = "KS-12345678-abcd-1234-9876-123456789012.Localhost."
+	m := SiteManager{}
+	_, create := m.Create(site.Spec{Domain: name})
+	_, clone := m.CloneBaseline("source.test", name, 1, "")
+	_, stage := m.AllocateStaging(t.Context(), "source.test", name, "")
+	_, restore := m.RestoreSite(t.Context(), "", "", name, "", nil)
+	for _, e := range []error{create, clone, stage, restore} {
+		if e == nil || !strings.Contains(e.Error(), "reserved") {
+			t.Fatal(e)
+		}
+	}
+	for _, other := range []string{"ks-example.localhost", name + "example.com", "customer.test"} {
+		must(t, site.CheckCustomerDomain(other))
+	}
 }

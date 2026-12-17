@@ -18,6 +18,9 @@ import (
 
 // CloneBaseline only journals or checks the source identity.
 func (m SiteManager) CloneBaseline(source, target string, expected int64, checkID string) (b site.CloneBaseline, err error) {
+	if err = site.CheckCustomerDomain(target); err != nil {
+		return
+	}
 	target, err = site.Domain(target)
 	if err != nil {
 		return
@@ -38,6 +41,9 @@ func (m SiteManager) CloneBaseline(source, target string, expected int64, checkI
 // AllocateStaging never activates a route. A failed resource allocation
 // leaves the stage bound to its original baseline for a safe retry.
 func (m SiteManager) AllocateStaging(ctx context.Context, source, target, id string) (stage site.Site, err error) {
+	if err = site.CheckCustomerDomain(target); err != nil {
+		return
+	}
 	target, err = site.Domain(target)
 	if err != nil {
 		return

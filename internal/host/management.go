@@ -209,6 +209,9 @@ func ToggleAPI(ctx context.Context, on bool) (string, error) {
 				return err
 			}
 		}
+		if err = db.CheckManagementNames(); err != nil {
+			return err
+		}
 		if err = requireSettled(db); err != nil {
 			return err
 		}

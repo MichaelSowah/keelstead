@@ -89,6 +89,9 @@ type ImportPlan struct {
 }
 
 func (m SiteManager) RestoreSite(ctx context.Context, id, path, domain, confirm string, in io.Reader) (plan ImportPlan, err error) {
+	if err = site.CheckCustomerDomain(domain); err != nil {
+		return
+	}
 	if !backup.ValidID(id) || !filepath.IsAbs(path) || routing.CheckMode(domain, "local") != nil {
 		return plan, errors.New("expected backup ID, absolute archive path and fresh .test domain")
 	}
@@ -128,6 +131,9 @@ func (m SiteManager) RestoreSite(ctx context.Context, id, path, domain, confirm 
 		}
 		env := b.Environments[0]
 		src := env.Site
+		if e = site.CheckCustomerDomain(src.Domain); e != nil {
+			return e
+		}
 		if b.OS != h.OS || b.Architecture != h.Architecture || src.Spec.Validate() != nil || src.Candidate.Open() || env.Retired || src.Recovery {
 			return errors.New("incompatible source site or platform")
 		}
