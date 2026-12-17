@@ -24,6 +24,8 @@ import (
 
 type testRoutes struct {
 	file        routing.Config
+	checks      int
+	reloads     int
 	reject      context.CancelFunc
 	failRestore bool
 	down        bool
@@ -35,6 +37,9 @@ func (r *testRoutes) Install(ctx context.Context, from, to routing.Config, recov
 	}
 	if !equal(r.file, from) && !(recovering && equal(r.file, to)) {
 		return errors.New("unexpected config")
+	}
+	if !bytes.Equal(from.File, to.File) {
+		r.reloads++
 	}
 	r.file = to
 	return nil
@@ -206,10 +211,19 @@ func TestFailedRepairLeavesNeighborWritable(t *testing.T) {
 	must(t, m.Activate(ctx, domain, next.ID, "local", 1))
 }
 
-func (r *testRoutes) Confirm(_ context.Context, expected routing.Config, _ site.Site) error {
+func (r *testRoutes) Check(_ context.Context, expected routing.Config, _ site.Site) error {
+	r.checks++
 	if !equal(expected, r.file) {
-		return errors.New("unexpected recovered route")
+		return errors.New("unexpected route")
 	}
+	return nil
+}
+
+func (r *testRoutes) Confirm(ctx context.Context, expected routing.Config, s site.Site) error {
+	if err := r.Check(ctx, expected, s); err != nil {
+		return err
+	}
+	r.reloads++
 	return nil
 }
 

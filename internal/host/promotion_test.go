@@ -51,13 +51,22 @@ func TestPromoteContainers(t *testing.T) {
 	for kind, runtime := range map[string]string{"php": "FrankenPHP v1.0.0 PHP 8.5.1 extensions Core,json,pdo_pgsql", "go": "go1.26.0", "docker": ""} {
 		t.Run(kind, func(t *testing.T) {
 			m, d, req := promotionFixture(t, kind, runtime)
+			routes := m.router.(*testRoutes)
+			routes.checks, routes.reloads = 0, 0
 			o := previewPromotion(t, m, req)
+			if routes.checks != 2 || routes.reloads != 0 {
+				t.Fatalf("preview checked %d routes and reloaded %d times", routes.checks, routes.reloads)
+			}
+			routes.checks = 0
 			if _, err := os.Stat(m.host.backups()); !os.IsNotExist(err) {
 				t.Fatal("preview created a backup")
 			}
 			var out bytes.Buffer
 			plan, err := m.Promote(t.Context(), o, &out)
 			must(t, err)
+			if routes.checks != 4 || routes.reloads != 0 {
+				t.Fatalf("promotion checked %d routes and reloaded %d times", routes.checks, routes.reloads)
+			}
 			receipt, err := m.VerifyBackup(strings.TrimSpace(strings.TrimPrefix(out.String(), "Production backup: ")))
 			must(t, err)
 			live, err := m.recorded(stageSource)

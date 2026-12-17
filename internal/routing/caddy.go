@@ -334,20 +334,20 @@ func (c Caddy) Verify(ctx context.Context, s site.Site) error {
 	return nil
 }
 
-// Confirm reloads the proven startup file and checks the live target Caddy
-// resolves on every request. Recovery must also work with an offline app.
-func (c Caddy) Confirm(ctx context.Context, expected Config, s site.Site) error {
+// Check validates the persisted configuration and the target Caddy reads
+// on each request. Call Verify separately to check the live HTTPS response.
+func (c Caddy) Check(ctx context.Context, expected Config, s site.Site) error {
 	b, err := checked(c.path)
 	if err != nil {
 		return err
 	}
 	if !expected.matches(b) {
-		return errors.New("recovery Caddyfile mismatch")
+		return errors.New("Caddyfile mismatch")
 	}
 	if !s.Direct() {
 		domain, err := site.Domain(s.Domain)
 		if err != nil || domain != s.Domain {
-			return errors.New("invalid recovery domain")
+			return errors.New("invalid route domain")
 		}
 		root := filepath.Join(filepath.Dir(c.path), "keelstead")
 		dir := filepath.Join(root, domain)
@@ -362,16 +362,22 @@ func (c Caddy) Confirm(ctx context.Context, expected Config, s site.Site) error 
 		}
 		if want := expected.Targets[domain]; want != "" {
 			if len(entries) != 1 || entries[0].Name() != want {
-				return errors.New("recovery target mismatch")
+				return errors.New("route target mismatch")
 			}
 			if _, err = checked(filepath.Join(dir, want)); err != nil {
 				return err
 			}
 		} else if len(entries) != 0 {
-			return errors.New("unexpected recovery target")
+			return errors.New("unexpected route target")
 		}
 	}
-	if err = c.validate(ctx, c.path); err != nil {
+	return c.validate(ctx, c.path)
+}
+
+// Confirm is for recovery only. Reassert the committed configuration even
+// when the application is offline or an earlier reload was interrupted.
+func (c Caddy) Confirm(ctx context.Context, expected Config, s site.Site) error {
+	if err := c.Check(ctx, expected, s); err != nil {
 		return err
 	}
 	return c.reload(ctx)

@@ -174,7 +174,7 @@ func (m SiteManager) checkPair(ctx context.Context, db *inventory.Store, p Promo
 		return err
 	}
 	for _, s := range []site.Site{p.Stage, p.Production} {
-		if err = m.router.Confirm(ctx, routes, s); err != nil {
+		if err = m.router.Check(ctx, routes, s); err != nil {
 			return fmt.Errorf("check %s route: %w", s.Domain, err)
 		}
 		if s.Direct() {

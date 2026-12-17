@@ -214,6 +214,12 @@ func TestIsolatedCaddy(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.reload = func(context.Context) error { t.Fatal("reloaded for a backend switch"); return nil }
+	for _, s := range []site.Site{a, b} {
+		if err = c.Check(ctx, active, s); err != nil {
+			t.Fatal(err)
+		}
+		verify(s)
+	}
 	if err = c.Install(ctx, active, changed, false); err != nil {
 		t.Fatal(err)
 	}
@@ -378,13 +384,16 @@ func TestConfirmUsesCommittedTargetWithoutHTTP(t *testing.T) {
 	if err = c.switchTarget(nil, cfg.Targets, false); err != nil {
 		t.Fatal(err)
 	}
+	if err = c.Check(t.Context(), cfg, s); err != nil || loads != 0 {
+		t.Fatal("route check must not reload", err, loads)
+	}
 	if err = c.Confirm(t.Context(), cfg, s); err != nil {
 		t.Fatal(err)
 	}
 	if err = c.switchTarget(cfg.Targets, map[string]string{s.Domain: "12345-2.live"}, false); err != nil {
 		t.Fatal(err)
 	}
-	if c.Confirm(t.Context(), cfg, s) == nil || loads != 1 {
+	if c.Check(t.Context(), cfg, s) == nil || c.Confirm(t.Context(), cfg, s) == nil || loads != 1 {
 		t.Fatal("accepted unrelated route")
 	}
 }

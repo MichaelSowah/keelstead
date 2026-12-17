@@ -12,7 +12,15 @@ The private readiness probe accepts an allocated loopback port and the registere
 
 ## Switching traffic
 
-The CLI renders the committed routes and proposed change under a single writer lock. For a new hostname it checks the existing startup file, backs it up at `/var/lib/keelstead/Caddyfile.previous`, validates the new configuration as Caddy, atomically replaces the file and reloads. A reload can interrupt new TLS handshakes.
+The CLI renders the committed routes and proposed change under a single writer lock. For a new hostname it checks the existing startup file, backs it up at `/var/lib/keelstead/Caddyfile.previous`, validates the new configuration as Caddy, atomically replaces the file and reloads. A reload can interrupt new TLS handshakes on **any site on the host**. Schedule changes that require a reload for quieter periods.
+
+| Operation | Caddy reload |
+|---|---|
+| Promotion preview for any site type | None. Keelstead validates the saved routes, checks the backends and probes live HTTPS. |
+| Successful PHP, Go or Docker promotion, deployment or rollback on an existing hostname with a current Caddyfile | None. Only the backend marker changes. |
+| Add or remove a routed hostname, including public cutover after recovery | Required |
+| Change a static or reverse proxy route | Required |
+| Recover an interrupted route change or upgrade an older Caddyfile | May reload to restore the committed configuration. |
 
 For an existing container hostname Caddy uses the filename `/etc/caddy/keelstead/DOMAIN/PORT-REVISION.live` to select the backend and revision header. Keelstead checks the previous filename and switches both values in one rename without reloading Caddy. Removing the file disables forwarding. Keep these directories under Keelstead's control.
 

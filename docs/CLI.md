@@ -191,6 +191,8 @@ Keelstead verifies every argument array against the corresponding staged command
 
 For a **static site**, use the same check and confirmation commands without schema or command flags. Production receives an independent copy of the verified static bundle. For a **reverse proxy**, also supply `--upstream=URL` to both commands. Explicitly authorize the production URL first. The approval binds its pinned address. Staging keeps its dedicated test endpoint.
 
+Promotion preview validates routes without reloading Caddy. Successful container promotion on an existing hostname with a current configuration also avoids a reload. Check [which operations can interrupt new connections](DEPLOYMENT.md#switching-traffic) before scheduling other changes.
+
 A successful switch creates a new production revision. [Rollback](#routing-and-rollback) restores the preceding distinct release and keeps live rows, uploads and applied schema changes. Promotion transfers managed workers and scheduler ownership. Coordinate external writers separately. Read the [failure and recovery procedure](DEPLOYMENT.md#v02-promotion-workflow) before using it.
 
 ## Production processes

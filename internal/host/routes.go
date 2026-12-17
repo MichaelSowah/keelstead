@@ -15,6 +15,7 @@ import (
 )
 
 type router interface {
+	Check(context.Context, routing.Config, site.Site) error
 	Confirm(context.Context, routing.Config, site.Site) error
 	Install(context.Context, routing.Config, routing.Config, bool) error
 	Verify(context.Context, site.Site) error
