@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[Unit]
+Description=Keelstead private Caddy upstream
+After=systemd-tmpfiles-setup.service
+ConditionPathIsDirectory=/run/keelstead-http
+
+[Socket]
+ListenStream=/run/keelstead-http/api.sock
+SocketUser=root
+SocketGroup=caddy
+SocketMode=0660
+DirectoryMode=0710
+RemoveOnStop=yes
+Backlog=32
+
+[Install]
+WantedBy=sockets.target
