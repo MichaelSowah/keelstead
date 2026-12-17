@@ -4,10 +4,12 @@
 package host
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -95,4 +97,73 @@ func TestManagementWorkerProjection(t *testing.T) {
 		return
 	}
 	t.Fatal("missing production")
+}
+
+type stalledInspection struct {
+	*replicaDocker
+	entered chan struct{}
+}
+
+func (d stalledInspection) InspectProcessHealth(ctx context.Context, s site.Site, p site.Process) (string, error) {
+	d.entered <- struct{}{}
+	<-ctx.Done()
+	return "", ctx.Err()
+}
+func TestManagementInspectionBound(t *testing.T) {
+	m, d := replicaFixture(t)
+	ctx := t.Context()
+	must(t, m.SetProcess(ctx, stageSource, groupRequest("imports", 1)))
+	list, err := m.ManagementList(ctx, "", 26)
+	must(t, err)
+	var id string
+	for _, s := range list {
+		if s.Domain == stageSource {
+			id = s.ID
+		}
+	}
+	stalled := stalledInspection{d, make(chan struct{}, 3)}
+	m.connect = func() (candidateEngine, error) { return stalled, nil }
+	result := make(chan error, 2)
+	for range 2 {
+		go func() { _, e := m.ManagementEnvironment(ctx, id); result <- e }()
+		select {
+		case <-stalled.entered:
+		case err := <-result:
+			t.Fatal(err)
+		case <-time.After(3 * time.Second):
+			t.Fatal("inspection never started")
+		}
+	}
+	start := time.Now()
+	if _, err = m.ManagementEnvironment(ctx, id); err == nil || time.Since(start) > time.Second {
+		t.Fatal("excess detail not rejected immediately")
+	}
+	_, err = m.ManagementList(ctx, "", 26)
+	must(t, err)
+	for range 2 {
+		if !errors.Is(<-result, context.DeadlineExceeded) {
+			t.Fatal("inspection not bounded")
+		}
+	}
+}
+
+func TestManagementUnreadableReceipt(t *testing.T) {
+	m, _ := replicaFixture(t)
+	list, err := m.ManagementList(t.Context(), "", 26)
+	must(t, err)
+	id := uuid.NewString()
+	dir := filepath.Join(m.host.backups(), id)
+	must(t, os.MkdirAll(dir, 0700))
+	path := filepath.Join(dir, "receipt.json")
+	must(t, os.WriteFile(path, []byte("{"), 0600))
+	for _, mode := range []os.FileMode{0600, 0644} {
+		must(t, os.Chmod(path, mode))
+		for _, s := range list {
+			_, err = m.ManagementEnvironment(t.Context(), s.ID)
+			must(t, err)
+		}
+		if e := m.backupHealth(time.Now()).Err; !errors.Is(e, ErrBackupWarning) || !strings.Contains(e.Error(), id) {
+			t.Fatal(e)
+		}
+	}
 }

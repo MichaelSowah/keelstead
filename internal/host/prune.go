@@ -33,11 +33,8 @@ func (m SiteManager) localReceipts(server string) ([]Receipt, error) {
 			continue
 		}
 		r, e := m.readReceipt(d.Name())
-		if e != nil {
-			return nil, e
-		}
-		if r.ServerID != server || r.Completed.IsZero() {
-			return nil, errors.New("unexpected backup identity or timestamp")
+		if e != nil || r.ServerID != server || r.Completed.IsZero() {
+			return nil, fmt.Errorf("%w: check %s/receipt.json, backup times may be incomplete", ErrBackupWarning, d.Name())
 		}
 		path := filepath.Join(root, r.ID, backup.Archive)
 		if e = private(path, false); e != nil {

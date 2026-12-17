@@ -35,12 +35,14 @@ func TestRunningWorkerRestartHealth(t *testing.T) {
 		{"older worker crashing every twenty seconds", 40, time.Hour, 10 * time.Second, 2, loop},
 		{"only one recent exit", 40, time.Hour, 10 * time.Second, 1, "running"},
 		{"missing event history", 40, time.Hour, 10 * time.Second, 0, "recent restart history unavailable"},
+		{"paused", 0, time.Minute, time.Minute, 0, "paused"},
 		{"single restart", 1, time.Minute, 10 * time.Second, 0, "running"},
 		{"stable again", 40, time.Hour, 3 * time.Minute, 0, "running"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			now := time.Now().UTC()
 			c := container.InspectResponse{ID: "container-id", Image: "verified", Name: "/" + opts.Name, Config: opts.Config, HostConfig: opts.HostConfig, Created: now.Add(-tc.age).Format(time.RFC3339Nano), RestartCount: tc.restarts, State: &container.State{Running: true, StartedAt: now.Add(-tc.uptime).Format(time.RFC3339Nano)}}
+			c.State.Paused = tc.want == "paused"
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				enc := json.NewEncoder(w)
 				switch {
@@ -80,6 +82,12 @@ func TestRunningWorkerRestartHealth(t *testing.T) {
 			defer d.Close()
 			if state, err := d.InspectProcessHealth(t.Context(), s, p); err != nil || state != tc.want {
 				t.Fatalf("doctor got %q (%v), want %q", state, err, tc.want)
+			}
+			if tc.want == "paused" {
+				if _, err := d.InspectProcess(t.Context(), s, p); err == nil {
+					t.Fatal("paused lifecycle accepted")
+				}
+				return
 			}
 			if state, err := d.InspectProcess(t.Context(), s, p); err != nil || state != "running" {
 				t.Fatal("changed lifecycle state", state, err)

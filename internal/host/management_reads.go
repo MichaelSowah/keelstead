@@ -59,6 +59,9 @@ func (m SiteManager) ManagementTarget(ctx context.Context, server, inventoryID, 
 	})
 }
 
+// Leave control connections available even while Docker is unresponsive.
+var inspectionSlots = make(chan struct{}, 2)
+
 func (m SiteManager) ManagementEnvironment(ctx context.Context, id string) (out management.Environment, err error) {
 	var s site.Site
 	var ps []site.Process
@@ -86,6 +89,14 @@ func (m SiteManager) ManagementEnvironment(ctx context.Context, id string) (out 
 	out.SchedulerState = "disabled"
 	out.Workers = []management.Worker{}
 	if len(ps) > 0 {
+		select {
+		case inspectionSlots <- struct{}{}:
+			defer func() { <-inspectionSlots }()
+		default:
+			return out, errors.New("inspection busy")
+		}
+		ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
 		d, e := m.connect()
 		if e != nil {
 			return out, e
@@ -105,7 +116,7 @@ func (m SiteManager) ManagementEnvironment(ctx context.Context, id string) (out 
 			}
 			if p.Role == "scheduler" {
 				switch state {
-				case "running", "stopped", "missing", "restarting":
+				case "running", "stopped", "missing", "restarting", "paused":
 					out.SchedulerState = state
 				case "repeated restarts within two minutes":
 					out.SchedulerState = "restarting"
@@ -161,11 +172,10 @@ func (m SiteManager) lastEnvironmentBackup(ctx context.Context, s site.Site) (*s
 			continue
 		}
 		r, e := m.readReceipt(entry.Name())
-		if os.IsNotExist(e) {
-			continue
-		}
+		// Doctor reports damaged receipts by ID. Keep the latest readable
+		// observation available even if another environment lost its receipt.
 		if e != nil {
-			return nil, e
+			continue
 		}
 		if r.ServerID == s.ServerID && r.Scope == s.ID && r.Completed.After(latest) {
 			latest = r.Completed

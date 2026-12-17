@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/management"
@@ -118,6 +119,21 @@ func resultCodes(state string) (string, string) {
 	}
 }
 
+func (q *Queue) lockForRead(ctx context.Context) bool {
+	ctx, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+	defer cancel()
+	tick := time.NewTicker(2 * time.Millisecond)
+	defer tick.Stop()
+	for !q.mu.TryLock() {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-tick.C:
+		}
+	}
+	return true
+}
+
 func (q *Queue) managementJob(ctx context.Context, reader managementReader, actor, id string) (*management.JobStatus, error) {
 	var domain, state string
 	var b Binding
@@ -145,7 +161,7 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, acto
 		err = q.queuedRead(ctx, actor, b, &out)
 	case "waiting":
 		out.BlocksLaterChanges = true
-		if !q.mu.TryLock() {
+		if !q.lockForRead(ctx) {
 			return nil, errors.New("dispatcher busy")
 		}
 		out.WaitCode = "unknown"
@@ -168,6 +184,7 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, acto
 		out.WaitCode = "unknown"
 	case Success, Failed, Cancelled:
 	default:
+		out.BlocksLaterChanges = true
 		out.WaitCode = "unknown"
 	}
 	return &out, err
@@ -193,7 +210,7 @@ func (q *Queue) queuedRead(ctx context.Context, actor string, b Binding, out *ma
 	if err != nil {
 		return err
 	}
-	if !q.mu.TryLock() {
+	if !q.lockForRead(ctx) {
 		return errors.New("dispatcher busy")
 	}
 	defer q.mu.Unlock()

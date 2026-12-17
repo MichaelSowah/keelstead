@@ -9,6 +9,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/keelstead/keelstead/internal/management"
@@ -180,6 +181,8 @@ func TestManagementJobOwnershipAndCodes(t *testing.T) {
 	set(job.ID, actor, "waiting", h.binding)
 	q.capture = &job
 	q.captureWait = "writer"
+	q.mu.Lock()
+	time.AfterFunc(15*time.Millisecond, q.mu.Unlock)
 	check("writer", "pending", "", true)
 	q.capture = nil
 	set(job.ID, actor, Review, h.binding)
@@ -189,7 +192,7 @@ func TestManagementJobOwnershipAndCodes(t *testing.T) {
 		check("none", result, "", false)
 	}
 	set(job.ID, actor, "secret text", h.binding)
-	check("unknown", "unknown", "", false)
+	check("unknown", "unknown", "", true)
 	_, err := l.s.db.Exec("UPDATE requests SET operation='deploy' WHERE id=?", job.ID)
 	must(t, err)
 	l.check(r, "not_found")

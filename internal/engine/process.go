@@ -42,6 +42,8 @@ func processOptions(s site.Site, p site.Process, env site.Environment, bridge st
 	return opts
 }
 
+var errPausedProcess = errors.New("production process is paused")
+
 func processState(s site.Site, p site.Process, c container.InspectResponse) (string, error) {
 	s.Candidate = s.Active
 	if c.ID == "" || strings.TrimPrefix(c.Name, "/") != processName(s, p) || c.Config == nil || c.State == nil || c.HostConfig == nil ||
@@ -63,7 +65,9 @@ func processState(s site.Site, p site.Process, c container.InspectResponse) (str
 	}
 
 	switch {
-	case c.State.Paused || c.State.Dead:
+	case c.State.Paused && !c.State.Dead:
+		return "", errPausedProcess
+	case c.State.Dead:
 		return "", errors.New("production process is paused or dead")
 	case c.State.Restarting:
 		return "restarting", nil
@@ -150,6 +154,9 @@ func (d *Docker) process(ctx context.Context, s site.Site, p site.Process) (stri
 // never cause reconciliation to stop or replace a running process.
 func (d *Docker) InspectProcessHealth(ctx context.Context, s site.Site, p site.Process) (string, error) {
 	_, state, err := d.inspectProcess(ctx, s, p, true)
+	if errors.Is(err, errPausedProcess) {
+		return "paused", nil
+	}
 	return state, err
 }
 
