@@ -86,6 +86,8 @@ An operator pause persists across restarts. It accepts ordinary submissions whil
 
 An eligible emergency rollback bypasses review holds and goes ahead of ordinary jobs. The agent checks the prior distinct release, configuration, site state and prerequisites before preempting a backup. Deployment can still fail later if conditions change. It can request cancellation of a running standalone queued backup. It waits for a safe stop or completion. It cannot interrupt a migration, promotion, traffic switch, restore or a direct CLI or timer operation. The [next checkpoint](milestones/v0.3.md#v032-backup-concurrency) addresses backup concurrency.
 
+**Recovery caution for `v0.3.1-dev.3`.** The [live drill](milestones/v0.3.1-review.md#live-vps-drill) showed that `job ack` can release a hold while a migration is still running. Wait for every linked operation to finish and [reconcile the migration](CLI.md#reconcile-migration-history) before acknowledging. The request journal can still show `started` after recovery. Compare the queue result, site revision and database effects before acting. Check `keelstead site worker DOMAIN --status` after a switch because `doctor` can report OK while a worker repeatedly restarts.
+
 After an unexpected exit, only unstarted waiters return to the queue. A running request with a committed journal outcome recovers that outcome. If only the route committed, check `switched`. Other uncertain requests enter review even if the inventory has no committed entry. There is no automatic replay.
 
 1. Use `keelstead job journal "$id"` even when the agent is down. An absent journal entry alone cannot prove a queued request was cancelled. Check the queue after restart.

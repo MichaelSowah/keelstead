@@ -1,6 +1,6 @@
 # Keelstead roadmap
 
-**Development status · 17 December 2026 · v0.1, v0.2, v0.2.1 and v0.2.2 closed · v0.3.1 ready for review**
+**Development status · 17 December 2026 · v0.1, v0.2, v0.2.1 and v0.2.2 closed · v0.3.1 live drill passed, ARM64 scan pending**
 
 | Recent checkpoint | Status | Evidence or remaining work |
 |---|---|---|
@@ -86,7 +86,7 @@ Future candidates include Rust, Java and .NET build presets, MySQL or MariaDB, R
 
 ## Proposed v0.3 checkpoints
 
-The [v0.3.1 CLI and optional agent](JOBS.md) are ready for a [second review](milestones/v0.3.1-review.md). Verify a full backup before the live upgrade and crash drill. The test VPS remains on `v0.2.2-dev`. Work on backup concurrency has not started. See [acceptance tests and failure cases](milestones/v0.3.md) for each checkpoint.
+The test VPS runs `v0.3.1-dev.3` with inventory schema 24. The [live drill](milestones/v0.3.1-review.md#live-vps-drill) passed and the operator reported a clean Linux AMD64 scan. Close v0.3.1 after recording a clean [Linux ARM64 result](milestones/v0.3.1-review.md#go-dependency-update). Start v0.3.2 with the [four recovery and reporting fixes](milestones/v0.3.md#v032-backup-concurrency) before changing backup concurrency.
 
 | Step | Work | Evidence to advance |
 |---|---|---|
