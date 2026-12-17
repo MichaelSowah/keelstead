@@ -33,3 +33,48 @@ func TestProcessIdentity(t *testing.T) {
 		t.Fatal("adopted unrelated command")
 	}
 }
+
+func TestMigratedWorkerIdentity(t *testing.T) {
+	s := site.Site{ID: "prod", ServerID: "host", Active: site.Candidate{ID: "active", Image: "digest", ImageID: "sha"}}
+	p := site.Process{Role: "worker", Generation: "old", Args: []string{"work"}, GraceSeconds: 60}
+	original := processOptions(s, p, site.Environment{}, "bridge")
+	c := container.InspectResponse{ID: "original", Name: "/" + original.Name, Image: "sha", Config: original.Config, HostConfig: original.HostConfig, State: &container.State{Running: true}}
+	p.GroupID, p.Group, p.Slot, p.Legacy = "group", "default", 1, true
+	if state, err := processState(s, p, c); err != nil || state != "running" {
+		t.Fatal(state, err)
+	}
+	p.Generation = "foreign"
+	if _, err := processState(s, p, c); err == nil {
+		t.Fatal("adopted wrong generation")
+	}
+	p.Generation = "old"
+	p.ContainerID, p.DeploymentID = "different", "active"
+	if _, err := processState(s, p, c); err == nil {
+		t.Fatal("adopted different container")
+	}
+	p.ContainerID, p.DeploymentID = "", ""
+	p.Legacy = false
+	if _, err := processState(s, p, c); err == nil {
+		t.Fatal("reused old name")
+	}
+	next := processOptions(s, p, site.Environment{}, "bridge")
+	c.Name, c.Config, c.HostConfig = "/"+next.Name, next.Config, next.HostConfig
+	c.State = &container.State{Status: "created"}
+	if state, err := processState(s, p, c); err != nil || state != "stopped" {
+		t.Fatal(state, err)
+	}
+	labels := c.Config.Labels
+	if labels["dev.keelstead.group"] != "group" || labels["dev.keelstead.slot"] != "1" {
+		t.Fatal(labels)
+	}
+	items := []container.Summary{{ID: "renamed", Labels: labels}}
+	for _, expected := range []string{"", "original"} {
+		if processSlot(items, s, "worker", expected) == nil {
+			t.Fatal("missed renamed or extra worker")
+		}
+	}
+	labels["dev.keelstead.slot"] = "2"
+	if _, err := processState(s, p, c); err == nil {
+		t.Fatal("accepted wrong slot")
+	}
+}

@@ -104,7 +104,7 @@ func (s *Store) schemaVersion() (int, error) {
 	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return 0, err
 	}
-	if version < 1 || version > requestVersion {
+	if version < 1 || version > workerGroupVersion {
 		return 0, errors.New("unsupported inventory schema")
 	}
 	return version, nil

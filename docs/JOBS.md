@@ -2,7 +2,7 @@
 
 [CLI](CLI.md) · [Installation](INSTALLATION.md) · [v0.3.1 acceptance](milestones/v0.3.md#v031-queue-and-local-agent)
 
-**Development build · v0.3.2-dev.7.** One local root operator can queue work on an initialized Ubuntu test host. The agent has no network listener. Sites keep serving when it stops. Direct CLI commands, timers and restricted SSH deployments share the host writer lock with the agent.
+**Development build · v0.3.3-dev.1.** One local root operator can queue work on an initialized Ubuntu test host. The agent has no network listener. Sites keep serving when it stops. Direct CLI commands, timers and restricted SSH deployments share the host writer lock with the agent.
 
 ## Waiting for the host writer
 
@@ -27,7 +27,7 @@ The queued backup does not take the host writer while waiting for review. Direct
 
 ## Enable the agent
 
-The agent is optional. Complete [installation and recovery confirmation](INSTALLATION.md) first. **Before the first queued operation**, verify a [full backup](BACKUP-RECOVERY.md#encrypted-backups), retain the matching binaries and save the configuration and application data. The first request that starts an inventory transaction can advance the whole host to schema 24, including a backup request. The v0.2.2 CLI reads through schema 22 and the initial v0.3.1 development build reads through schema 23. A binary downgrade alone cannot reverse the change.
+The agent is optional. Complete [installation and recovery confirmation](INSTALLATION.md) first. **Before the first queued operation**, verify a [full backup](BACKUP-RECOVERY.md#encrypted-backups), retain the matching binaries and save the configuration and application data. The first request that starts an inventory transaction can advance the whole host to schema 24, including a backup request. The v0.2.2 CLI reads through schema 22 and the initial v0.3.1 development build reads through schema 23. A binary downgrade alone cannot reverse the change. Neither agent startup nor dispatch applies the [schema 25 worker migration](CLI.md#worker-inventory-upgrade).
 
 Build both programs from the same checkout. Choose `amd64` or `arm64` to match the server. Transfer the two binaries and the [service unit](../packaging/systemd/keelstead-agent.service) to a private directory on the host.
 
@@ -107,7 +107,7 @@ An operator pause persists across restarts. It accepts ordinary submissions whil
 
 An eligible rollback goes ahead of ordinary work and waiting exclusive operations. The queue allows rollback during a review hold. An operator pause or dispatch block still prevents a new queued rollback. Direct rollback works with the agent stopped. Check the previous distinct release, current revision and site state before submitting.
 
-In `v0.3.2-dev.7`, if another site's migration, promotion after intent or route switch still owns the writer, direct rollback waits and the agent accepts an eligible queued rollback. The rollback checks the current revision and unfinished operations again before switching. If the owner dies or leaves cleanup unfinished, inspect the journal and run `keelstead site reconcile` before retrying. A rollback refused at that point leaves a running backup alone.
+In `v0.3.3-dev.1`, if another site's migration, promotion after intent or route switch still owns the writer, direct rollback waits and the agent accepts an eligible queued rollback. The rollback checks the current revision and unfinished operations again before switching. If the owner dies or leaves cleanup unfinished, inspect the journal and run `keelstead site reconcile` before retrying. A rollback refused at that point leaves a running backup alone.
 
 On `v0.3.2-dev.6` the same live work can produce an incorrect interruption warning. Check the active job and let it finish before retrying. Use reconciliation if an unfinished entry remains after the writer exits.
 

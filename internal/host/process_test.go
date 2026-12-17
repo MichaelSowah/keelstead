@@ -22,6 +22,17 @@ type processDocker struct {
 	failStart, failDrain bool
 }
 
+func (d *processDocker) CheckNoWorker(_ context.Context, _ site.Site) error {
+	if d.owners["worker"] != "" {
+		return errors.New("unrecorded worker")
+	}
+	return nil
+}
+
+func (d *processDocker) RunningWorker(_ context.Context, _ site.Site, p site.Process) (string, error) {
+	return "container-" + p.Generation, nil
+}
+
 func (d *processDocker) InspectProcess(_ context.Context, s site.Site, p site.Process) (string, error) {
 	owner := d.owners[p.Role]
 	if owner == "" {
@@ -278,5 +289,116 @@ func TestEmergencyWorkerRemoval(t *testing.T) {
 	}
 	if d.owners["worker"] != "" {
 		t.Fatal("worker remained")
+	}
+}
+
+func TestWorkerUpgradeRetainsLiveProcesses(t *testing.T) {
+	m, d, o := processFixture(t)
+	ctx := t.Context()
+	must(t, m.SetProcess(ctx, stageSource, worker()))
+	must(t, m.SetProcess(ctx, stageSource, schedulerProcess()))
+	readProcesses := func(want int) []site.Process {
+		t.Helper()
+		var ps []site.Process
+		must(t, m.withInventory(false, func(db *inventory.Store, _ inventory.Server) error {
+			v, e := db.BackupSchema()
+			if e != nil || v != want {
+				t.Fatalf("version %d want %d: %v", v, want, e)
+			}
+			s, e := db.Site(stageSource)
+			if e != nil {
+				return e
+			}
+			ps, e = db.Processes(s)
+			return e
+		}))
+		return ps
+	}
+	_, err := m.ProcessStatus(ctx, stageSource, "worker")
+	must(t, err)
+	must(t, m.processHealth().Err)
+	_, err = m.Backup(ctx, "", "test")
+	must(t, err)
+	before := readProcesses(21)
+	original := d.owners["worker"]
+	conn := m.connect
+	m.connect = func() (candidateEngine, error) { t.Fatal("upgrade contacted Docker"); return nil, nil }
+	must(t, m.UpgradeWorkers(ctx))
+	must(t, m.UpgradeWorkers(ctx))
+	m.connect = conn
+	for range 2 {
+		must(t, m.Reconcile(ctx))
+	}
+	got := readProcesses(25)
+	if len(got) != 2 || len(d.events) != 2 || got[0].Generation != before[0].Generation || got[1].Generation != before[1].Generation || !got[1].Legacy || got[1].Group != "default" || got[1].Slot != 1 || got[1].ContainerID == "" || got[1].DeploymentID != original {
+		t.Fatal(got, d.events)
+	}
+	status, err := m.ProcessStatus(ctx, stageSource, "scheduler")
+	must(t, err)
+	if status.Owner != original || d.owners["scheduler"] != original {
+		t.Fatal(status, d.owners)
+	}
+	_, err = m.Promote(ctx, previewPromotion(t, m, o), io.Discard)
+	must(t, err)
+	next := readProcesses(25)
+	if next[1].Legacy || next[1].DeploymentID == original || next[1].GroupID != got[1].GroupID {
+		t.Fatal(next)
+	}
+	must(t, m.Rollback(ctx, stageSource, 2))
+	for _, p := range []site.Process{schedulerProcess(), worker()} {
+		must(t, m.SetProcess(ctx, stageSource, site.Process{Role: p.Role}))
+	}
+	if ps := readProcesses(25); len(ps) != 0 {
+		t.Fatal(ps)
+	}
+	for _, p := range []site.Process{worker(), schedulerProcess()} {
+		must(t, m.SetProcess(ctx, stageSource, p))
+	}
+	if ps := readProcesses(25); len(ps) != 2 || ps[1].Legacy || ps[1].GroupID == got[1].GroupID {
+		t.Fatal(ps)
+	}
+}
+
+type createdWorker struct {
+	*processDocker
+	created bool
+}
+
+func (d *createdWorker) InspectProcess(ctx context.Context, s site.Site, p site.Process) (string, error) {
+	if d.created {
+		return "stopped", nil
+	}
+	return d.processDocker.InspectProcess(ctx, s, p)
+}
+
+func (d *createdWorker) DrainProcess(ctx context.Context, s site.Site, p site.Process) error {
+	d.created = false
+	return d.processDocker.DrainProcess(ctx, s, p)
+}
+
+func TestWorkerReconcileCreatedAndOrphaned(t *testing.T) {
+	m, d, _ := processFixture(t)
+	ctx := t.Context()
+	must(t, m.UpgradeWorkers(ctx))
+	d.owners["worker"] = "orphan"
+	if err := m.Reconcile(ctx); err == nil || !strings.Contains(err.Error(), "unrecorded worker") || len(d.events) != 0 {
+		t.Fatal(err, d.events)
+	}
+	delete(d.owners, "worker")
+	d.failStart = true
+	if err := m.SetProcess(ctx, stageSource, worker()); err == nil {
+		t.Fatal("expected interrupted enable")
+	}
+	d.failStart = false
+	// Docker created a container but the agent never started or bound it.
+	d.owners["worker"] = "created"
+	interrupted := &createdWorker{d, true}
+	m.connect = func() (candidateEngine, error) { return interrupted, nil }
+	must(t, m.Reconcile(ctx))
+	must(t, m.Reconcile(ctx))
+	active, err := m.recorded(stageSource)
+	must(t, err)
+	if interrupted.created || !slices.Equal(d.events, []string{"drain worker " + active.Active.ID, "start worker " + active.Active.ID}) {
+		t.Fatal(d.events)
 	}
 }

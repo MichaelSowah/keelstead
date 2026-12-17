@@ -6,7 +6,7 @@
 
 ## Local job controls
 
-The [job guide](JOBS.md) covers the optional `v0.3.2-dev.7` agent, request JSON and upgrade order. The first dispatched job can upgrade the inventory to schema 24. Existing commands remain synchronous.
+The [job guide](JOBS.md) covers the optional `v0.3.3-dev.1` agent, request JSON and upgrade order. The first dispatched job can upgrade the inventory to schema 24. Existing commands remain synchronous.
 
 | Command | Use |
 |---|---|
@@ -21,7 +21,7 @@ The [job guide](JOBS.md) covers the optional `v0.3.2-dev.7` agent, request JSON 
 
 ## Prepare a staging copy
 
-**Development only, v0.3.2-dev.7.** Use a disposable host. The first successful preparation advances the whole inventory to schema 17. The first allocation writes schema 18. Promotion requires schema 19, managed workers require schema 20 and application schedulers require schema 21. Preserve a [compatible recovery set](BACKUP-RECOVERY.md#choose-the-operation) first. The v0.1.6 CLI cannot open schemas 17–24.
+**Development only, v0.3.3-dev.1.** Use a disposable host. The first successful preparation advances the whole inventory to schema 17. The first allocation writes schema 18. Promotion requires schema 19, managed workers require schema 20 and application schedulers require schema 21. Preserve a [compatible recovery set](BACKUP-RECOVERY.md#choose-the-operation) first. The v0.1.6 CLI cannot open schemas 17–24.
 
 Start with an active production site and an unused `.test` target domain. Read the active revision with `site status`. This example assumes revision 3.
 
@@ -210,6 +210,16 @@ Promotion preview validates routes without reloading Caddy. Successful promotion
 
 A successful switch creates a new production revision. [Rollback](#routing-and-rollback) restores the preceding distinct release and keeps live rows, uploads and applied schema changes. Promotion transfers managed workers and scheduler ownership. Coordinate external writers separately. Read the [failure and recovery procedure](DEPLOYMENT.md#v02-promotion-workflow) before using it.
 
+## Worker inventory upgrade
+
+**Step A is for local review.** The optional `keelstead site worker --upgrade` command upgrades every environment on the host to inventory schema 25. It takes no domain. Only this command applies the migration. Existing single-worker commands continue to work on older inventories.
+
+1. Follow the [agent upgrade order](JOBS.md#upgrade-order). Save a verified full backup and the matching binaries, configuration, queue state, inventory and application data. A rollback to `v0.3.2-dev.7` requires compatible state.
+2. On the isolated review host, run `keelstead site worker --upgrade`. It uses the exclusive writer, checks for unfinished operations and commits all missing prerequisites and worker tables together. A repeat leaves schema 25 intact. The command does not contact Docker.
+3. Compare `keelstead site worker DOMAIN --status` and `keelstead site scheduler DOMAIN --status` with the previous state. Run `keelstead site reconcile` to verify the running containers. A matching old worker keeps its name until it drains. Inspect conflicting container IDs before retrying.
+
+After a whole-host restore, suspended definitions stay inactive through public cutover. Once the old host stops processing work, use the existing `--enable` commands below with the reviewed arguments. Named groups, scaling and `--resume` remain [planned](milestones/v0.3.3.md).
+
 ## Production processes
 
 The [management queue](JOBS.md) tracks operator requests. The workers below run inside hosted applications. Named groups are [proposed for v0.3.3](milestones/v0.3.3.md).
@@ -331,7 +341,7 @@ See the [static file limits](DEPLOYMENT.md#static-website) and [upstream policy]
 
 ## Routing and rollback
 
-In `v0.3.2-dev.7` direct `site rollback` waits without a fixed admission deadline and prints the blocker when it changes. This includes [live work on another site](JOBS.md#which-control-to-use). An abandoned operation still requires reconciliation. Ctrl-C, a hangup or a detected output disconnect withdraws a waiting command. If the connection drops during a switch, inspect site status and the journal before trying again. Another rollback can bring the unwanted release back. A [queued rollback](JOBS.md#waiting-for-the-host-writer) survives client disconnects. Either entry point can interrupt a promotion during its safety backup. After the first production intent commits, rollback waits and rechecks the revision.
+In `v0.3.3-dev.1` direct `site rollback` waits without a fixed admission deadline and prints the blocker when it changes. This includes [live work on another site](JOBS.md#which-control-to-use). An abandoned operation still requires reconciliation. Ctrl-C, a hangup or a detected output disconnect withdraws a waiting command. If the connection drops during a switch, inspect site status and the journal before trying again. Another rollback can bring the unwanted release back. A [queued rollback](JOBS.md#waiting-for-the-host-writer) survives client disconnects. Either entry point can interrupt a promotion during its safety backup. After the first production intent commits, rollback waits and rechecks the revision.
 
 Read the current revision and candidate ID with `site status`. First activation expects revision zero. For a replacement, supply the current `--expected-revision=N` to both `deploy --private` and `activate`. Stale requests fail before switching. The first activation fixes the site's visibility.
 

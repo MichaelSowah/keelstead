@@ -6,8 +6,10 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,7 +21,13 @@ import (
 	"github.com/keelstead/keelstead/internal/site"
 )
 
-func processName(s site.Site, p site.Process) string { return "keelstead-" + s.ID + "-" + p.Role }
+func processName(s site.Site, p site.Process) string {
+	name := "keelstead-" + s.ID + "-" + p.Role
+	if p.GroupID != "" && !p.Legacy {
+		name += "-" + p.GroupID + "-" + strconv.Itoa(p.Slot)
+	}
+	return name
+}
 
 func processOptions(s site.Site, p site.Process, env site.Environment, bridge string) client.ContainerCreateOptions {
 	s.Candidate = s.Active
@@ -27,6 +35,10 @@ func processOptions(s site.Site, p site.Process, env site.Environment, bridge st
 	opts.Name = processName(s, p)
 	opts.Config.Labels["dev.keelstead.role"] = p.Role
 	opts.Config.Labels["dev.keelstead.generation"] = p.Generation
+	if p.GroupID != "" && !p.Legacy {
+		opts.Config.Labels["dev.keelstead.group"] = p.GroupID
+		opts.Config.Labels["dev.keelstead.slot"] = strconv.Itoa(p.Slot)
+	}
 	opts.Config.StopSignal = "SIGTERM"
 	opts.Config.StopTimeout = &p.GraceSeconds
 	opts.HostConfig.NetworkMode = container.NetworkMode(bridge)
@@ -42,6 +54,18 @@ func processState(s site.Site, p site.Process, c container.InspectResponse) (str
 		!slices.Equal(c.Config.Entrypoint, p.Args[:1]) || !slices.Equal(c.Config.Cmd, p.Args[1:]) {
 		return "", errors.New("production process identity or configuration mismatch")
 	}
+	if p.ContainerID != "" && (c.ID != p.ContainerID || p.DeploymentID != s.Active.ID) {
+		return "", errors.New("worker container binding changed")
+	}
+	group, slot := c.Config.Labels["dev.keelstead.group"], c.Config.Labels["dev.keelstead.slot"]
+	if p.GroupID != "" && !p.Legacy {
+		if group != p.GroupID || slot != strconv.Itoa(p.Slot) {
+			return "", errors.New("worker group or slot mismatch")
+		}
+	} else if group != "" || slot != "" {
+		return "", errors.New("unexpected grouped process")
+	}
+
 	switch {
 	case c.State.Paused || c.State.Dead:
 		return "", errors.New("production process is paused or dead")
@@ -58,21 +82,45 @@ func processState(s site.Site, p site.Process, c container.InspectResponse) (str
 
 // Docker serializes creates under the stable name. Check the role label
 // too, including stopped containers which could be restarted after a rename.
-func schedulerSlot(items []container.Summary, s site.Site, expected string) error {
+func processSlot(items []container.Summary, s site.Site, role, expected string) error {
 	found := false
 	for _, c := range items {
-		if c.Labels["dev.keelstead.site"] != s.ID || c.Labels["dev.keelstead.role"] != "scheduler" {
+		if c.Labels["dev.keelstead.site"] != s.ID || c.Labels["dev.keelstead.role"] != role {
 			continue
 		}
 		if c.ID == "" || c.ID != expected || found {
-			return errors.New("conflicting scheduler container; inspect ownership before retrying")
+			return fmt.Errorf("conflicting %s container %q; inspect ownership before retrying", role, c.ID)
 		}
 		found = true
 	}
 	if expected != "" && !found {
-		return errors.New("scheduler ownership changed during inspection")
+		return fmt.Errorf("%s ownership changed during inspection", role)
 	}
 	return nil
+}
+
+func (d *Docker) checkProcessSlot(ctx context.Context, s site.Site, role, id string) error {
+	filters := make(client.Filters).Add("label", "dev.keelstead.role="+role).Add("label", "dev.keelstead.site="+s.ID)
+	list, err := d.api.ContainerList(ctx, client.ContainerListOptions{All: true, Filters: filters})
+	if err != nil {
+		return fmt.Errorf("cannot verify %s ownership", role)
+	}
+	return processSlot(list.Items, s, role, id)
+}
+
+func (d *Docker) CheckNoWorker(ctx context.Context, s site.Site) error {
+	return d.checkProcessSlot(ctx, s, "worker", "")
+}
+
+func (d *Docker) RunningWorker(ctx context.Context, s site.Site, p site.Process) (string, error) {
+	id, state, err := d.process(ctx, s, p)
+	if err != nil {
+		return "", err
+	}
+	if state != "running" {
+		return "", errors.New("worker no longer running")
+	}
+	return id, nil
 }
 
 func (d *Docker) process(ctx context.Context, s site.Site, p site.Process) (string, string, error) {
@@ -95,14 +143,8 @@ func (d *Docker) inspectProcess(ctx context.Context, s site.Site, p site.Process
 	if err != nil && !missing {
 		return "", "", errors.New("cannot inspect production process")
 	}
-	if p.Role == "scheduler" {
-		list, e := d.api.ContainerList(ctx, client.ContainerListOptions{All: true, Filters: make(client.Filters).Add("label", "dev.keelstead.role=scheduler")})
-		if e != nil {
-			return "", "", errors.New("cannot verify exclusive scheduler ownership")
-		}
-		if e = schedulerSlot(list.Items, s, r.Container.ID); e != nil {
-			return "", "", e
-		}
+	if err = d.checkProcessSlot(ctx, s, p.Role, r.Container.ID); err != nil {
+		return "", "", err
 	}
 	if missing {
 		return "", "missing", nil

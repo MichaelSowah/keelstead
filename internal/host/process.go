@@ -15,7 +15,20 @@ import (
 	"github.com/keelstead/keelstead/internal/site"
 )
 
+// UpgradeWorkers changes the whole host inventory. Serialize it with
+// restores and captures, without requiring or modifying Docker.
+func (m SiteManager) UpgradeWorkers(ctx context.Context) error {
+	return m.inventoryContext(asCaller(ctx, exclusive), true, func(db *inventory.Store, _ inventory.Server) error {
+		if err := requireSettled(db); err != nil {
+			return err
+		}
+		return db.UpgradeWorkers()
+	})
+}
+
 type processEngine interface {
+	CheckNoWorker(context.Context, site.Site) error
+	RunningWorker(context.Context, site.Site, site.Process) (string, error)
 	InspectProcessHealth(context.Context, site.Site, site.Process) (string, error)
 	InspectProcess(context.Context, site.Site, site.Process) (string, error)
 	DrainProcess(context.Context, site.Site, site.Process) error
@@ -195,6 +208,7 @@ func (m SiteManager) syncProcess(ctx context.Context, db *inventory.Store, d can
 			return nil
 		}
 		p.Draining = false
+		p.Legacy, p.ContainerID, p.DeploymentID = false, "", ""
 		state = "missing"
 	}
 	if p.Role == "scheduler" {
@@ -206,8 +220,18 @@ func (m SiteManager) syncProcess(ctx context.Context, db *inventory.Store, d can
 			return errors.New("no scheduler owner for active deployment")
 		}
 	}
+	bind := func() error {
+		if p.GroupID == "" || p.ContainerID != "" {
+			return nil
+		}
+		id, e := ops.RunningWorker(ctx, s, p)
+		if e != nil {
+			return e
+		}
+		return db.BindWorker(s, p, id)
+	}
 	if state == "running" {
-		return nil
+		return bind()
 	}
 	if state != "missing" {
 		return errors.New("process not ready")
@@ -223,11 +247,45 @@ func (m SiteManager) syncProcess(ctx context.Context, db *inventory.Store, d can
 	if err != nil {
 		return err
 	}
-	return ops.StartProcess(ctx, s, p, env)
+	// A confirmed missing legacy container must never be recreated with
+	// the old name. Clear its binding durably before Docker create.
+	if p.Legacy || p.ContainerID != "" {
+		if err = db.SetProcessState(s, p, true, false); err != nil {
+			return err
+		}
+		p.Legacy, p.ContainerID, p.DeploymentID = false, "", ""
+	}
+	if err = ops.StartProcess(ctx, s, p, env); err != nil {
+		return err
+	}
+	return bind()
+}
+
+func (m SiteManager) checkUnrecordedWorker(ctx context.Context, db *inventory.Store, s site.Site) error {
+	ps, err := db.Processes(s)
+	if err != nil || slices.ContainsFunc(ps, func(p site.Process) bool { return p.Role == "worker" }) {
+		return err
+	}
+	d, err := m.connect()
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	ops, ok := d.(processEngine)
+	if !ok {
+		return errors.New("process inspection unavailable")
+	}
+	probe, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	return ops.CheckNoWorker(probe, s)
 }
 
 func (m SiteManager) reconcileProcesses(ctx context.Context, db *inventory.Store, h inventory.Server, busy ticketScope) error {
 	items, err := db.Sites()
+	if err != nil {
+		return err
+	}
+	groups, err := db.WorkerGroupsReady()
 	if err != nil {
 		return err
 	}
@@ -239,6 +297,13 @@ func (m SiteManager) reconcileProcesses(ctx context.Context, db *inventory.Store
 		if s.ServerID != h.ID {
 			return errors.New("foreign process environment")
 		}
+		if groups && s.CanRunProcesses() {
+			if err = m.checkUnrecordedWorker(ctx, db, s); err != nil {
+				failures = append(failures, fmt.Errorf("%s: %w", s.Domain, err))
+				continue
+			}
+		}
+
 		if err = m.syncProcesses(ctx, db, s, false, ""); err != nil {
 			failures = append(failures, err)
 		}

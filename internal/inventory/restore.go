@@ -79,9 +79,10 @@ func (s *Store) Rebind(target Server, version int, oldKey, newKey []byte, backup
 	if _, err = tx.Exec(`INSERT OR IGNORE INTO restored_sites SELECT id,domain,?,? FROM sites`, src.ID, backupID); err != nil {
 		return err
 	}
-	if _, err = tx.Exec(`INSERT INTO suspended_processes SELECT * FROM processes;
- DELETE FROM processes;
- UPDATE sites SET domain=id||'.restore.test' WHERE domain NOT LIKE '@%' AND domain NOT LIKE '%.test';
+	if err = suspendProcesses(tx, v); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(`UPDATE sites SET domain=id||'.restore.test' WHERE domain NOT LIKE '@%' AND domain NOT LIKE '%.test';
  UPDATE route_changes SET mode='local' WHERE committed=1 AND revision=(SELECT active_revision FROM site_policies WHERE site_id=route_changes.site_id);`); err != nil {
 		return err
 	}

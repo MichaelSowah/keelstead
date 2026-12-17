@@ -45,6 +45,13 @@ func TestRunningWorkerRestartHealth(t *testing.T) {
 				switch {
 				case strings.HasSuffix(r.URL.Path, "/containers/"+opts.Name+"/json"):
 					_ = enc.Encode(c)
+				case strings.HasSuffix(r.URL.Path, "/containers/json"):
+					q := r.URL.Query()
+					if q.Get("all") == "" || !strings.Contains(q.Get("filters"), "dev.keelstead.site=site") || !strings.Contains(q.Get("filters"), "dev.keelstead.role=worker") {
+						t.Errorf("unscoped worker lookup %v", q)
+					}
+					_ = enc.Encode([]container.Summary{{ID: c.ID, Labels: c.Config.Labels}})
+
 				case strings.HasSuffix(r.URL.Path, "/events"):
 					q := r.URL.Query()
 					if q.Get("since") == "" || q.Get("until") == "" || !strings.Contains(q.Get("filters"), c.ID) {

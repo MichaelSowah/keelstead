@@ -20,6 +20,14 @@ import (
 
 func processCommand(role string, args []string, out, errs io.Writer, m host.SiteManager) int {
 	invalid := func() int { fmt.Fprintln(errs, usage); return 2 }
+	if role == "worker" && len(args) == 1 && args[0] == "--upgrade" {
+		if err := m.UpgradeWorkers(context.Background()); err != nil {
+			return operationError(errs, err)
+		}
+		fmt.Fprintln(out, "Worker inventory ready (schema 25). Running processes unchanged.")
+		return 0
+	}
+
 	if len(args) < 2 {
 		return invalid()
 	}

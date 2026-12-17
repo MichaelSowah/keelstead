@@ -17,6 +17,13 @@ type Process struct {
 	GraceSeconds      int
 	Generation        string
 	Enabled, Draining bool
+	GroupID           string `json:",omitempty"`
+	Group             string `json:",omitempty"`
+	Slot              int    `json:",omitempty"`
+	// Physical observations do not change promotion inputs.
+	Legacy       bool   `json:"-"`
+	ContainerID  string `json:"-"`
+	DeploymentID string `json:"-"`
 }
 
 func (p Process) ValidRole() bool {

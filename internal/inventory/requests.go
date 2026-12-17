@@ -23,6 +23,30 @@ ALTER TABLE jobs ADD COLUMN request_id TEXT REFERENCES request_journal(id);
 CREATE INDEX jobs_by_request ON jobs(request_id) WHERE request_id IS NOT NULL;
 PRAGMA user_version=23;`
 
+func upgradeRequests(tx *sql.Tx, v int) error {
+	var err error
+	if v < 23 {
+		if v == 1 {
+			if _, err = tx.Exec(siteSchema); err != nil {
+				return err
+			}
+			v = 2
+		}
+		if err = upgradeRecovery(tx, v); err != nil {
+			return err
+		}
+		if _, err = tx.Exec(requestSchema); err != nil {
+			return err
+		}
+	}
+	if v < requestVersion {
+		if _, err = tx.Exec("ALTER TABLE request_journal ADD COLUMN fingerprint BLOB; PRAGMA user_version=24;"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // BeginRequest binds this short-lived writer to exactly one queue dispatch.
 // A duplicate must fail even if the queue was rolled back independently.
 func (s *Store) BeginRequest(id, operation, target string, fingerprint [32]byte) error {
@@ -38,24 +62,8 @@ func (s *Store) BeginRequest(id, operation, target string, fingerprint [32]byte)
 		return err
 	}
 	defer tx.Rollback()
-	if v < 23 {
-		if v == 1 {
-			if _, err = tx.Exec(siteSchema); err != nil {
-				return err
-			}
-			v = 2
-		}
-		if err = upgradeRecovery(tx, v); err != nil {
-			return err
-		}
-		if _, err = tx.Exec(requestSchema); err != nil {
-			return err
-		}
-	}
-	if v < 24 {
-		if _, err = tx.Exec("ALTER TABLE request_journal ADD COLUMN fingerprint BLOB; PRAGMA user_version=24;"); err != nil {
-			return err
-		}
+	if err = upgradeRequests(tx, v); err != nil {
+		return err
 	}
 	if err = change(tx, "INSERT INTO request_journal(id,operation,target,fingerprint) VALUES(?,?,?,?)", id, operation, target, fingerprint[:]); err != nil {
 		return err

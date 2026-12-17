@@ -122,6 +122,11 @@ func TestFreshContainerRestore(t *testing.T) {
 			s, err := m.recorded(stageSource)
 			must(t, err)
 			must(t, m.withInventory(true, func(db *inventory.Store, _ inventory.Server) error { return db.EnableProcess(s, schedulerProcess()) }))
+			if kind == "go" {
+				must(t, m.withInventory(true, func(db *inventory.Store, _ inventory.Server) error { return db.EnableProcess(s, worker()) }))
+				must(t, m.UpgradeWorkers(t.Context()))
+			}
+
 			receipt, _, data := openBackup(t, m, identity, "")
 			previouslyPulled := d.pulls
 			target, run := restoreFixture(t, m, receipt.ID, data)

@@ -293,6 +293,13 @@ func TestSnapshotPostgresRestore(t *testing.T) {
 		sites = append(sites, c)
 	}
 	first, last := sites[0], sites[1]
+	must(t, m.withInventory(true, func(db *inventory.Store, _ inventory.Server) error {
+		if err := db.EnableProcess(last, worker()); err != nil {
+			return err
+		}
+		return db.EnableProcess(last, schedulerProcess())
+	}))
+	must(t, m.UpgradeWorkers(ctx))
 	finish := slowCapture(t, m, "", last.Domain)
 	_, err := probeSQL(ctx, first, "UPDATE uploads SET value='new'")
 	must(t, err)
@@ -322,6 +329,13 @@ func TestSnapshotPostgresRestore(t *testing.T) {
 		must(t, err)
 		db, err := inventory.Open(target.host.database(), true)
 		must(t, err)
+		v, err := db.BackupSchema()
+		must(t, err)
+		ps, err := db.Processes(s)
+		must(t, err)
+		if v != 25 || len(ps) != 0 {
+			t.Fatal("recovery reactivated production processes", v, ps)
+		}
 		values, err := db.Settings(s, s.Config, read(t, target.host.key()))
 		db.Close()
 		must(t, err)

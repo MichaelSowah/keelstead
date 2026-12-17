@@ -15,14 +15,14 @@ import (
 // changes eligibility in the same transaction, with no second lease to
 // expire or renew. A draining process retains its physical slot until gone.
 const schedulerVersion = 21
-const schedulerSchema = `CREATE VIEW scheduler_owners AS
+const schedulerView = `CREATE VIEW scheduler_owners AS
  SELECT e.id AS environment_id,x.generation,r.candidate_id AS deployment_id
  FROM environments e JOIN processes x ON x.environment_id=e.id
  JOIN site_policies p ON p.site_id=e.id
  JOIN route_changes r ON r.site_id=e.id AND r.revision=p.active_revision AND r.committed=1
  WHERE e.name='production' AND e.retired=0 AND p.stopped=0
- AND x.role='scheduler' AND x.enabled=1 AND x.draining=0;
- PRAGMA user_version=21;`
+ AND x.role='scheduler' AND x.enabled=1 AND x.draining=0;`
+const schedulerSchema = schedulerView + ` PRAGMA user_version=21;`
 
 func (s *Store) SchedulerOwner(item site.Site, p site.Process) (string, error) {
 	var owner string
@@ -52,7 +52,11 @@ func (s *Store) Processes(item site.Site) ([]site.Process, error) {
 	if err != nil || v < processVersion {
 		return nil, err
 	}
-	rows, err := s.db.Query("SELECT role,generation,argv,grace_seconds,enabled,draining FROM processes WHERE environment_id=? ORDER BY role", item.ID)
+	fields := "role,generation,argv,grace_seconds,enabled,draining"
+	if v >= workerGroupVersion {
+		fields += ",group_id,group_name,slot,legacy,container_id,deployment_id,replicas"
+	}
+	rows, err := s.db.Query("SELECT "+fields+" FROM processes WHERE environment_id=? ORDER BY role", item.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -61,9 +65,18 @@ func (s *Store) Processes(item site.Site) ([]site.Process, error) {
 	for rows.Next() {
 		var p site.Process
 		var args string
-		if err = rows.Scan(&p.Role, &p.Generation, &args, &p.GraceSeconds, &p.Enabled, &p.Draining); err != nil {
+		dest := []any{&p.Role, &p.Generation, &args, &p.GraceSeconds, &p.Enabled, &p.Draining}
+		var count int
+		if v >= workerGroupVersion {
+			dest = append(dest, &p.GroupID, &p.Group, &p.Slot, &p.Legacy, &p.ContainerID, &p.DeploymentID, &count)
+		}
+		if err = rows.Scan(dest...); err != nil {
 			return nil, err
 		}
+		if v >= workerGroupVersion && p.Role == "worker" && (count != 1 || p.Group != "default" || p.Slot != 1 || uuid.Validate(p.GroupID) != nil) {
+			return nil, errors.New("unsupported worker group or missing replica")
+		}
+
 		if p.Role == "scheduler" && v < schedulerVersion || !item.CanRunProcesses() || uuid.Validate(p.Generation) != nil || json.Unmarshal([]byte(args), &p.Args) != nil || p.Validate() != nil {
 			return nil, errors.New("invalid production process record")
 		}
@@ -109,6 +122,13 @@ func (s *Store) EnableProcess(item site.Site, p site.Process) error {
 	if err != nil {
 		return err
 	}
+	if v >= workerGroupVersion {
+		if err = insertProcess(tx, item, p, string(data)); err != nil {
+			return err
+		}
+		return tx.Commit()
+	}
+
 	if err = change(tx, `INSERT INTO processes(environment_id,role,generation,argv,grace_seconds,enabled)
  SELECT e.id,?,?,?,?,1 FROM environments e JOIN site_policies p ON p.site_id=e.id
  WHERE e.id=? AND e.name='production' AND e.retired=0 AND p.active_revision=? AND p.stopped=0`, p.Role, uuid.NewString(), string(data), p.GraceSeconds, item.ID, item.Revision); err != nil {
@@ -118,11 +138,22 @@ func (s *Store) EnableProcess(item site.Site, p site.Process) error {
 }
 
 func (s *Store) SetProcessState(item site.Site, p site.Process, enabled, draining bool) error {
+	v, err := s.schemaVersion()
+	if err != nil {
+		return err
+	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	if v >= workerGroupVersion {
+		if err = updateProcess(tx, item, p, enabled, draining); err != nil {
+			return err
+		}
+		return tx.Commit()
+	}
+
 	q := `UPDATE processes SET enabled=?,draining=? WHERE environment_id=? AND role=? AND generation=?`
 	if err = change(tx, q, enabled, draining, item.ID, p.Role, p.Generation); err != nil {
 		return err
