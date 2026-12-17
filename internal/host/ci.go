@@ -101,6 +101,9 @@ func (m SiteManager) DeployCI(ctx context.Context, g Grant, image string, expect
 		defer docker.Close()
 		ctx, cancel := context.WithTimeout(ctx, 7*time.Minute)
 		defer cancel()
+		if e = checkNewRelease(ctx, db, docker, s); e != nil {
+			return e
+		}
 		// Service probes may have taken time since writer handoff.
 		if report, ok := ctx.Value(reportKey{}).(func(string) error); ok {
 			if err := report(""); err != nil {

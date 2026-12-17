@@ -47,6 +47,9 @@ func (m SiteManager) Cutover(ctx context.Context, domain, confirm string) (plan 
 				return e
 			}
 			defer d.Close()
+			if e = d.CheckNewBridges(ctx, 1); e != nil {
+				return e
+			}
 			old := s
 			old.Candidate = old.Active
 			state, e := d.Inspect(ctx, old)

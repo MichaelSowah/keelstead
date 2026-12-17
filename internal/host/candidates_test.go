@@ -28,6 +28,9 @@ type testDocker struct {
 	cancel                  context.CancelFunc
 }
 
+func (*testDocker) CheckNewBridges(context.Context, int) error                        { return nil }
+func (*testDocker) CheckBridge(context.Context, site.Site, []site.Process, int) error { return nil }
+
 func (d *testDocker) Inspect(ctx context.Context, s site.Site) (site.Runtime, error) {
 	if d.inspectErr != nil {
 		return site.Runtime{}, d.inspectErr

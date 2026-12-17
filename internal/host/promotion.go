@@ -103,6 +103,9 @@ func (m SiteManager) Promote(ctx context.Context, o PromotionRequest, out io.Wri
 				return e
 			}
 			defer docker.Close()
+			if e = checkNewRelease(ctx, db, docker, prod); e != nil {
+				return e
+			}
 		}
 		if e = m.checkPair(ctx, db, plan, docker); e != nil {
 			return e

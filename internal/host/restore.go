@@ -102,6 +102,23 @@ func (m SiteManager) Restore(ctx context.Context, id, path, confirm string, in i
 		if e = checkSource(db, manifest, oldKey); e != nil {
 			return e
 		}
+		// Check source intent before Rebind suspends its active definitions.
+		bridges := 0
+		for _, env := range manifest.Environments {
+			s := env.Site
+			if env.Retired || s.Direct() || s.Revision == 0 {
+				continue
+			}
+			if e = checkReleaseSize(db, s); e != nil {
+				return fmt.Errorf("%s: %w", s.Domain, e)
+			}
+			bridges++
+		}
+		if bridges > 0 {
+			if e = m.checkBridgePool(ctx, bridges); e != nil {
+				return e
+			}
+		}
 		newKey, e := os.ReadFile(l.key())
 		if e != nil {
 			return e

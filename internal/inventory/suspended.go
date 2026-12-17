@@ -85,6 +85,9 @@ func (s *Store) ResumeWorker(ctx context.Context, item site.Site, group string, 
 	if err != nil {
 		return err
 	}
+	if err = admit(p.Replicas); err != nil {
+		return err
+	}
 	// change requires exactly one row. Reject ambiguous histories instead
 	// of choosing an arbitrary command, even on a damaged inventory.
 	if err = change(tx, `DELETE FROM suspended_processes WHERE environment_id=? AND role='worker'
@@ -96,9 +99,6 @@ func (s *Store) ResumeWorker(ctx context.Context, item site.Site, group string, 
 		return err
 	}
 	if err = insertProcess(tx, item, p.Process, string(argv)); err != nil {
-		return err
-	}
-	if err = admit(p.Replicas); err != nil {
 		return err
 	}
 	return tx.Commit()

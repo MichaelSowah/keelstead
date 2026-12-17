@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/engine"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/postgres"
 	"github.com/keelstead/keelstead/internal/routing"
@@ -167,7 +168,13 @@ func (m SiteManager) bind(r agent.Request, expected *agent.Binding, settled func
 			if e = s.Allows(prior.Image); e != nil {
 				return e
 			}
-			return m.requireServices()
+			if e = m.requireServices(); e != nil {
+				return e
+			}
+			if e = checkReleaseSize(db, s); e != nil {
+				return e
+			}
+			return m.checkBridgePool(context.Background(), 1)
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -311,6 +318,15 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 			if result.State == agent.Switched && errors.As(err, &handoff) {
 				result.Info += ", pending " + strings.Join(handoff.pending, ", ")
 			}
+		}
+		var capacity *engine.BridgeCapacityError
+		switch {
+		case errors.As(err, &capacity):
+			result.Info += ". " + capacity.Error()
+		case errors.Is(err, engine.ErrBridgePool):
+			result.Info += ". " + engine.ErrBridgePool.Error()
+		case errors.Is(err, engine.ErrNoAddress):
+			result.Info += ". " + engine.ErrNoAddress.Error()
 		}
 		var timeout *postgres.TimeoutError
 		if errors.As(err, &timeout) {

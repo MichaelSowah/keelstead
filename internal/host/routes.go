@@ -130,6 +130,9 @@ func (m SiteManager) switchSite(ctx context.Context, domain, id, mode string, ex
 				s.Config = s.Active.Config
 
 			}
+			if err := checkNewRelease(ctx, db, docker, s); err != nil {
+				return err
+			}
 			s.Candidate, err = db.BeginCandidate(s, image, expected)
 			if err != nil {
 				return err
@@ -151,6 +154,15 @@ func (m SiteManager) switchSite(ctx context.Context, domain, id, mode string, ex
 }
 
 func (m SiteManager) publish(ctx context.Context, db *inventory.Store, s site.Site, mode, op string, docker candidateEngine) error {
+	if !s.Direct() {
+		release := s
+		if op == "site.cutover" {
+			release.Recovery = false
+		}
+		if err := checkCandidateBridge(ctx, db, docker, release); err != nil {
+			return err
+		}
+	}
 	before, after, next, err := configs(db, s, mode)
 	if err != nil {
 		return err

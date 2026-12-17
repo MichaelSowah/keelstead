@@ -16,6 +16,8 @@ import (
 )
 
 type candidateEngine interface {
+	CheckNewBridges(context.Context, int) error
+	CheckBridge(context.Context, site.Site, []site.Process, int) error
 	CommandExit(context.Context, site.Site) (int, error)
 	Command(context.Context, site.Site, site.Environment, []string, io.Writer) (int, error)
 	Runtime(context.Context, site.Site) (string, error)
@@ -153,10 +155,16 @@ func (m SiteManager) launchPrivate(ctx context.Context, db *inventory.Store, s s
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 	if c.Step == "ready" {
+		if err = checkCandidateBridge(ctx, db, docker, s); err != nil {
+			return site.Candidate{}, err
+		}
 		if err = checkReady(ctx, docker, s); err != nil {
 			return site.Candidate{}, err
 		}
 		return c, nil
+	}
+	if err = checkNewRelease(ctx, db, docker, s); err != nil {
+		return site.Candidate{}, err
 	}
 	s.Candidate, err = db.BeginCandidate(s, image, expected)
 	if err != nil {

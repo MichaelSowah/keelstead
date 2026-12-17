@@ -97,7 +97,7 @@ func (m SiteManager) setProcess(ctx context.Context, domain string, req site.Pro
 			if err = m.requireServices(); err != nil {
 				return err
 			}
-			if err = m.admitProcesses(ctx, db, s, 1); err != nil {
+			if err = m.admitProcesses(ctx, db, s, ps, 1); err != nil {
 				return err
 			}
 

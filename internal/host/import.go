@@ -229,6 +229,9 @@ func (m SiteManager) RestoreSite(ctx context.Context, id, path, domain, confirm 
 					return e
 				}
 			default:
+				if e = m.checkBridgePool(ctx, 1); e != nil {
+					return e
+				}
 				if e = s.Allows(src.Active.Image); e != nil {
 					return e
 				}

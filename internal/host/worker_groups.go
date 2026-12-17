@@ -67,7 +67,15 @@ func processLimits(db *inventory.Store) (map[string]int64, error) {
 	return desired, nil
 }
 
-func (m SiteManager) admitProcesses(ctx context.Context, db *inventory.Store, s site.Site, n int) error {
+func (m SiteManager) admitProcesses(ctx context.Context, db *inventory.Store, s site.Site, ps []site.Process, n int) error {
+	desired, err := processLimits(db)
+	if err != nil {
+		return err
+	}
+	return m.checkGrowth(ctx, s, ps, desired, n)
+}
+
+func (m SiteManager) checkGrowth(ctx context.Context, s site.Site, ps []site.Process, desired map[string]int64, n int) error {
 	d, err := m.connect()
 	if err != nil {
 		return err
@@ -75,7 +83,11 @@ func (m SiteManager) admitProcesses(ctx context.Context, db *inventory.Store, s 
 	defer d.Close()
 	probe, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	return processCapacity(probe, db, d, s, int64(n)*s.MemoryLimit())
+	s.Candidate = s.Active
+	if err := d.CheckBridge(probe, s, ps, n); err != nil {
+		return err
+	}
+	return checkProcessLimits(probe, d, s, desired, int64(n)*s.MemoryLimit())
 }
 
 type capacityWarningKey struct{}
@@ -151,15 +163,12 @@ func (m SiteManager) ResumeWorker(ctx context.Context, domain, group string) err
 		if err != nil {
 			return err
 		}
+		ps, err := db.Processes(s)
+		if err != nil {
+			return err
+		}
 		err = db.ResumeWorker(ctx, s, group, func(n int) error {
-			d, e := m.connect()
-			if e != nil {
-				return e
-			}
-			defer d.Close()
-			probe, cancel := context.WithTimeout(ctx, 30*time.Second)
-			defer cancel()
-			return checkProcessLimits(probe, d, s, desired, int64(n)*s.MemoryLimit())
+			return m.checkGrowth(ctx, s, ps, desired, n)
 		})
 		if err != nil {
 			return err
@@ -223,7 +232,7 @@ func (m SiteManager) changeGroup(ctx context.Context, db *inventory.Store, s sit
 		if err := m.requireServices(); err != nil {
 			return err
 		}
-		if err := m.admitProcesses(ctx, db, s, max(1, req.Replicas)); err != nil {
+		if err := m.admitProcesses(ctx, db, s, ps, max(1, req.Replicas)); err != nil {
 			return err
 		}
 		if err := db.EnableProcess(s, req); err != nil {
@@ -258,7 +267,7 @@ func (m SiteManager) changeGroup(ctx context.Context, db *inventory.Store, s sit
 				if s.Stopped {
 					return errors.New("start the site before scaling up")
 				}
-				if err := m.admitProcesses(ctx, db, s, req.Replicas-p.Replicas); err != nil {
+				if err := m.admitProcesses(ctx, db, s, ps, req.Replicas-p.Replicas); err != nil {
 					return err
 				}
 			}
