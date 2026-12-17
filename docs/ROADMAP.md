@@ -1,6 +1,6 @@
 # Keelstead roadmap
 
-**Development status · 17 December 2026 · v0.1, v0.2, v0.2.1, v0.2.2, v0.3.1, v0.3.2 and v0.3.3 closed · v0.3.4 Step A awaiting dev.2 recheck**
+**Development status · 17 December 2026 · v0.1, v0.2, v0.2.1, v0.2.2, v0.3.1, v0.3.2 and v0.3.3 closed · v0.3.4 Step A accepted**
 
 | Recent checkpoint | Status | Evidence or remaining work |
 |---|---|---|
@@ -86,14 +86,14 @@ Future candidates include Rust, Java and .NET build presets, MySQL or MariaDB, R
 
 ## Proposed v0.3 checkpoints
 
-The operator reports the VPS running `v0.3.3-dev.9` with inventory schema 25 and queue schema 2. The [v0.3.3 release checklist](milestones/v0.3.3.md#release-checklist) still needs both Linux scan results. The [operator drill](milestones/v0.3.md#operator-drill-on-17-december-2026) verified single-site restore. The [targeted retest](milestones/v0.3.md#final-acceptance-on-17-december-2026) confirmed that rollbacks wait for live operations and require reconciliation after an interrupted change.
+The operator reports the VPS running `v0.3.3-dev.9` with inventory schema 25 and queue schema 2. The [v0.3.3 release checklist](milestones/v0.3.3.md#release-checklist) records both Linux scans on the later Step A source. The [operator drill](milestones/v0.3.md#operator-drill-on-17-december-2026) verified single-site restore. The [targeted retest](milestones/v0.3.md#final-acceptance-on-17-december-2026) confirmed that rollbacks wait for live operations and require reconciliation after an interrupted change.
 
 | Step | Work | Evidence to advance |
 |---|---|---|
 | [v0.3.1](milestones/v0.3.md#v031-queue-and-local-agent) | Durable SQLite request queue and minimal local Go agent. Keep the host writer lock. | Recover after interruption without duplicate execution. Keep emergency CLI access. |
 | [v0.3.2](milestones/v0.3.md#v032-backup-concurrency) · Closed | Concurrent backups, site reservations and emergency rollback priority. Deployments remain serialized. | [41 successful live rollbacks](milestones/v0.3.md#final-acceptance-on-17-december-2026), interrupted promotion recovery and backup isolation. |
 | [v0.3.3](milestones/v0.3.3.md#final-acceptance) · Closed | Named worker groups, a separate scheduler and a test-only Node.js schema migration. | Seven workers and one scheduler passed deployment, rollback, promotion and 16 interruption tests on the VPS. |
-| [v0.3.4](milestones/v0.3.4.md) · Step A review | SSH tunnel to Caddy, Unix-only API, agent-enforced login and audit, status reads and single-site backups. | Recheck [Step A recovery and routing](milestones/v0.3.4-step-a-recheck.md) before login. Independently review each subsequent step. |
+| [v0.3.4](milestones/v0.3.4.md) · Step A review | SSH tunnel to Caddy, Unix-only API, agent-enforced login and audit, status reads and single-site backups. | [Step A passed](milestones/v0.3.4-step-a-recheck.md). Independently review each subsequent step. |
 | [v0.3.5](milestones/v0.3.md#v035-dashboard-and-retired-data) | Vue 3 + Nuxt UI + Vite dashboard with job history, logs and charts. Review permanent deletion of retired data separately. | Exercise all five existing types through the UI and prove deletion cannot affect a reused domain. |
 | [v0.3.6](milestones/v0.3.md#v036-nodejs-hosting) | Node.js hosting preset and CI template. | Stage, promote and roll back a server-rendered application. Serve the dashboard without a Node.js runtime. |
 
