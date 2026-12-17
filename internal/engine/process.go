@@ -168,3 +168,33 @@ func (d *Docker) StartProcess(ctx context.Context, s site.Site, p site.Process, 
 	}
 	return nil
 }
+
+// ForceWorker is only reachable on an explicit confirmed request. Reinspect
+// the immutable Docker ID after review, never remove by slot name.
+func (d *Docker) WorkerID(ctx context.Context, s site.Site, p site.Process) (string, error) {
+	if p.Role != "worker" || !p.Draining {
+		return "", errors.New("expected a draining worker")
+	}
+	id, state, err := d.process(ctx, s, p)
+	if err != nil {
+		return "", err
+	}
+	if state != "running" && state != "restarting" {
+		return "", errors.New("worker no longer running; reconcile instead")
+	}
+	return id, nil
+}
+func (d *Docker) ForceWorker(ctx context.Context, s site.Site, p site.Process, expected string) error {
+	id, err := d.WorkerID(ctx, s, p)
+	if err != nil || id == "" || id != expected {
+		return errors.New("draining worker identity changed")
+	}
+	if _, err = d.api.ContainerRemove(ctx, id, client.ContainerRemoveOptions{Force: true}); err != nil {
+		return errors.New("forced worker removal incomplete; inspect status")
+	}
+	_, state, err := d.process(ctx, s, p)
+	if err != nil || state != "missing" {
+		return errors.New("cannot confirm forced retirement")
+	}
+	return nil
+}

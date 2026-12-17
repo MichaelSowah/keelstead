@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"slices"
+	"strings"
 	"syscall"
 
 	"github.com/keelstead/keelstead/internal/host"
@@ -21,6 +22,25 @@ func processCommand(role string, args []string, out, errs io.Writer, m host.Site
 	invalid := func() int { fmt.Fprintln(errs, usage); return 2 }
 	if len(args) < 2 {
 		return invalid()
+	}
+	if role == "worker" && len(args) == 3 && args[1] == "--force" {
+		confirm, ok := strings.CutPrefix(args[2], "--confirm=")
+		if args[2] == "--check" {
+			confirm = ""
+		} else if !ok || confirm == "" {
+			return invalid()
+		}
+		token, e := m.ForceWorker(context.Background(), args[0], confirm)
+		if e != nil {
+			return operationError(errs, e)
+		}
+		if confirm == "" {
+			fmt.Fprintln(out, "Forcing this draining worker can lose or duplicate in-flight jobs. Check the queue before retrying rollback.")
+			fmt.Fprintln(out, "Confirmation:", token)
+		} else {
+			fmt.Fprintln(out, "Worker removed. Retry the interrupted operation or reconcile enabled processes.")
+		}
+		return 0
 	}
 	req := site.Process{Role: role}
 	f := flag.NewFlagSet(role, flag.ContinueOnError)

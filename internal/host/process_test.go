@@ -208,3 +208,43 @@ func TestWorkerRetry(t *testing.T) {
 		})
 	}
 }
+
+func (d *processDocker) WorkerID(ctx context.Context, s site.Site, p site.Process) (string, error) {
+	st, e := d.InspectProcess(ctx, s, p)
+	if e != nil || st != "running" || p.Role != "worker" || !p.Draining {
+		return "", errors.New("wrong worker")
+	}
+	return "worker-" + p.Generation, nil
+}
+func (d *processDocker) ForceWorker(ctx context.Context, s site.Site, p site.Process, expected string) error {
+	if id, e := d.WorkerID(ctx, s, p); e != nil || id != expected {
+		return errors.New("wrong target")
+	}
+	delete(d.owners, p.Role)
+	return nil
+}
+func TestEmergencyWorkerRemoval(t *testing.T) {
+	m, d, _ := processFixture(t)
+	ctx := t.Context()
+	must(t, m.SetProcess(ctx, stageSource, worker()))
+	if _, e := m.ForceWorker(ctx, stageSource, ""); e == nil {
+		t.Fatal("skipped graceful drain")
+	}
+	d.failDrain = true
+	if e := m.SetProcess(ctx, stageSource, site.Process{Role: "worker"}); e == nil {
+		t.Fatal("expected timeout")
+	}
+	token, e := m.ForceWorker(ctx, stageSource, "")
+	must(t, e)
+	if _, e = m.ForceWorker(ctx, stageSource, "stale"); e == nil || d.owners["worker"] == "" {
+		t.Fatal("unconfirmed removal")
+	}
+	_, e = m.ForceWorker(ctx, stageSource, token)
+	must(t, e)
+	if _, e = m.ForceWorker(ctx, stageSource, token); e == nil {
+		t.Fatal("replayed token")
+	}
+	if d.owners["worker"] != "" {
+		t.Fatal("worker remained")
+	}
+}

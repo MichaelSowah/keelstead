@@ -5,6 +5,7 @@ package host
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"slices"
@@ -239,4 +240,53 @@ func (m SiteManager) reconcileProcesses(ctx context.Context, db *inventory.Store
 		}
 	}
 	return errors.Join(failures...)
+}
+
+type emergencyWorker interface {
+	WorkerID(context.Context, site.Site, site.Process) (string, error)
+	ForceWorker(context.Context, site.Site, site.Process, string) error
+}
+
+func (m SiteManager) ForceWorker(ctx context.Context, domain, confirm string) (token string, err error) {
+	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	err = m.updateSite(ctx, domain, false, func(db *inventory.Store, s site.Site) error {
+		if !s.CanRunProcesses() {
+			return errors.New("expected production deployment")
+		}
+		ps, e := db.Processes(s)
+		if e != nil {
+			return e
+		}
+		i := slices.IndexFunc(ps, func(p site.Process) bool { return p.Role == "worker" && p.Draining })
+		if i < 0 {
+			return errors.New("try a graceful worker drain first")
+		}
+		p := ps[i]
+		d, e := m.connect()
+		if e != nil {
+			return e
+		}
+		defer d.Close()
+		ops, ok := d.(emergencyWorker)
+		if !ok {
+			return errors.New("worker removal unavailable")
+		}
+		id, e := ops.WorkerID(ctx, s, p)
+		if e != nil {
+			return e
+		}
+		token = fmt.Sprintf("%x", sha256.Sum256(fmt.Appendf(nil, "force-worker-v1/%s/%s/%s/%s/%s/%t", s.ServerID, s.ID, s.Active.ID, p.Generation, id, p.Enabled)))
+		if confirm == "" {
+			return nil
+		}
+		if confirm != token {
+			return errors.New("worker changed; repeat --check")
+		}
+		if e = ops.ForceWorker(ctx, s, p, id); e != nil {
+			return e
+		}
+		return db.SetProcessState(s, p, p.Enabled, false)
+	})
+	return
 }
