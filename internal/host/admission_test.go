@@ -177,6 +177,11 @@ func TestExclusiveOwnerExit(t *testing.T) {
 		result := make(chan error, 1)
 		go func() {
 			ctx := WithWaitReporter(asCaller(t.Context(), nightlyCopy), func(b string) error {
+				// An exclusive waiter may still be assigning its ticket.
+				// Only assert the blocker after the first completed scan.
+				if b == "admission" {
+					return nil
+				}
 				select {
 				case blocked <- b:
 				default:
@@ -189,8 +194,15 @@ func TestExclusiveOwnerExit(t *testing.T) {
 			}
 			result <- err
 		}()
-		if b := <-blocked; !strings.Contains(b, "exclusive") {
-			t.Fatal(b)
+		select {
+		case b := <-blocked:
+			if !strings.Contains(b, "exclusive") {
+				t.Fatal(b)
+			}
+		case err := <-result:
+			t.Fatal("timer returned before observing exclusive waiter", err)
+		case <-time.After(3 * time.Second):
+			t.Fatal("no completed admission scan")
 		}
 		if kill {
 			must(t, cmd.Process.Kill())
