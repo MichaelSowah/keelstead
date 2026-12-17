@@ -275,7 +275,7 @@ func TestSocketVersionAndDisconnect(t *testing.T) {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	if _, e = Call(path, Message{Version: "old", Action: "pause"}); e == nil {
+	if _, e = Call(path, Message{Version: "old", Protocol: Protocol + 1, Action: "pause"}); e == nil {
 		t.Fatal("old client accepted")
 	}
 	res, e := Call(path, Message{Version: Version, Action: "status"})
@@ -283,10 +283,27 @@ func TestSocketVersionAndDisconnect(t *testing.T) {
 	if res.Status.Paused {
 		t.Fatal("old client affected state")
 	}
+	for _, action := range []string{"pause", "status"} {
+		res, e = Call(path, Message{Version: "other", Action: action})
+		must(t, e)
+		if !res.Status.Paused {
+			t.Fatal("missing cross-build pause")
+		}
+	}
+	if _, e = Call(path, Message{Version: "other", Action: "resume"}); e == nil {
+		t.Fatal("stale resume")
+	}
+	j := submit(t, q, request("backup"))
+	res, e = Call(path, Message{Version: "other", Action: "cancel", ID: j.ID})
+	must(t, e)
+	if res.Job.State != Cancelled {
+		t.Fatal(res)
+	}
+	must(t, q.pause(false))
 	r := request("backup")
 	c, e := net.Dial("unix", path)
 	must(t, e)
-	must(t, json.NewEncoder(c).Encode(Message{Version: Version, Action: "submit", Input: &r}))
+	must(t, json.NewEncoder(c).Encode(Message{Version: Version, Protocol: Protocol, Action: "submit", Input: &r}))
 	must(t, c.Close())
 	for i := 0; i < 200; i++ {
 		j, _ := q.lookup(r.ID)
@@ -365,4 +382,26 @@ func TestPausedRollbackPreservesRunningBackup(t *testing.T) {
 		t.Fatal("paused rollback stopped backup")
 	}
 	state(t, q, b.ID, Success)
+}
+
+func TestOldBuildDoesNotBlockDispatch(t *testing.T) {
+	q := testQueue(t, &fake{})
+	for i := 0; i < 3; i++ {
+		submit(t, q, request("backup"))
+	}
+	_, e := q.store.db.Exec("UPDATE requests SET version='old'")
+	must(t, e)
+	must(t, q.recover())
+	j := submit(t, q, request("backup"))
+	run(t, q)
+	state(t, q, j.ID, Success)
+	for i := 3; i > 0; i-- {
+		st, e := q.status()
+		must(t, e)
+		if st.Paused || len(st.Holds) != 0 || st.Incompatible != i {
+			t.Fatal(st)
+		}
+		_, e = q.Cancel(st.OldestIncompatible)
+		must(t, e)
+	}
 }

@@ -17,7 +17,8 @@ import (
 	"github.com/keelstead/keelstead/internal/site"
 )
 
-const Version = "v0.3.1-dev"
+const Version = "v0.3.1-dev.2"
+const Protocol = 1
 const Socket = "/run/keelstead/agent.sock"
 const MaxInput = 1 << 20
 

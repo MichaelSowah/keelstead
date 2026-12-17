@@ -15,22 +15,36 @@ import (
 )
 
 type Message struct {
-	Version string
-	Action  string
-	ID      string
-	Input   *Request
+	Protocol int
+	Version  string
+	Action   string
+	ID       string
+	Input    *Request
 }
 type Reply struct {
-	Version string
-	Error   string  `json:",omitempty"`
-	Job     *Job    `json:",omitempty"`
-	Jobs    []Job   `json:",omitempty"`
-	Status  *Status `json:",omitempty"`
+	Protocol int
+	Version  string
+	Error    string  `json:",omitempty"`
+	Job      *Job    `json:",omitempty"`
+	Jobs     []Job   `json:",omitempty"`
+	Status   *Status `json:",omitempty"`
+}
+
+func crossBuild(action string) bool {
+	switch action {
+	case "status", "pause", "cancel", "list", "get":
+		return true
+	}
+	return false
 }
 
 func (q *Queue) handle(m Message) Reply {
-	reply := Reply{Version: Version}
-	if m.Version != Version {
+	reply := Reply{Version: Version, Protocol: Protocol}
+	if m.Protocol != Protocol || m.Version == "" {
+		reply.Error = "incompatible agent protocol"
+		return reply
+	}
+	if m.Version != Version && !crossBuild(m.Action) {
 		reply.Error = "CLI and agent versions differ"
 		return reply
 	}
@@ -79,7 +93,7 @@ func (q *Queue) respond(conn net.Conn) {
 	data, err := io.ReadAll(io.LimitReader(conn, limit+1))
 	defer clear(data)
 	var msg Message
-	reply := Reply{Version: Version, Error: "invalid agent request"}
+	reply := Reply{Version: Version, Protocol: Protocol, Error: "invalid agent request"}
 	if err == nil && len(data) <= limit && Decode(data, &msg) == nil {
 		reply = q.handle(msg)
 	}
@@ -138,6 +152,9 @@ func (q *Queue) Serve(ctx context.Context, path string) error {
 
 func Call(path string, m Message) (Reply, error) {
 	var reply Reply
+	if m.Protocol == 0 {
+		m.Protocol = Protocol
+	}
 	c, err := net.DialTimeout("unix", path, 3*time.Second)
 	if err != nil {
 		return reply, err
@@ -153,7 +170,10 @@ func Call(path string, m Message) (Reply, error) {
 	if err = json.NewDecoder(io.LimitReader(c, MaxInput)).Decode(&reply); err != nil {
 		return reply, err
 	}
-	if reply.Version != m.Version {
+	if reply.Protocol != m.Protocol {
+		return reply, errors.New("incompatible agent protocol")
+	}
+	if reply.Version != m.Version && !crossBuild(m.Action) {
 		return reply, errors.New("CLI and agent versions differ")
 	}
 	if reply.Error != "" {

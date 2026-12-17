@@ -54,6 +54,11 @@ func (q *Queue) recover() error {
 	if _, err := s.db.Exec("UPDATE requests SET state='queued',step='dispatch' WHERE state='waiting'"); err != nil {
 		return err
 	}
+	// Unstarted work from other builds stays visible and cancellable.
+	if _, err := s.db.Exec("UPDATE requests SET state='incompatible',step='cancel and resubmit after review' WHERE state='queued' AND version<>?", Version); err != nil {
+		return err
+	}
+
 	var id string
 	err := s.db.QueryRow("SELECT id FROM requests WHERE state='running'").Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -209,6 +214,8 @@ type Status struct {
 	Holds                  []Hold
 	Active                 *Job
 	Queued                 int
+	Incompatible           int
+	OldestIncompatible     string
 }
 
 func (q *Queue) status() (Status, error) {
@@ -221,6 +228,9 @@ func (q *Queue) status() (Status, error) {
 	}
 	err := q.store.db.QueryRow("SELECT count(*) FROM requests WHERE state='queued'").Scan(&s.Queued)
 	if err != nil {
+		return s, err
+	}
+	if err = q.store.db.QueryRow(`SELECT count(*),coalesce((SELECT id FROM requests WHERE state='incompatible' ORDER BY rowid LIMIT 1),'') FROM requests WHERE state='incompatible'`).Scan(&s.Incompatible, &s.OldestIncompatible); err != nil {
 		return s, err
 	}
 	rows, err := q.store.db.Query("SELECT id,domain,environment,stage FROM review_holds ORDER BY id")
