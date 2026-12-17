@@ -30,7 +30,10 @@ func (w *Writer) Uploads(name, path, tmp string) error {
 	if err = os.Remove(scratch.Name()); err != nil {
 		return err
 	}
-	return w.uploadDir(name, root, scratch)
+	return w.uploadDir(name, root, struct {
+		io.ReadSeeker
+		io.Writer
+	}{scratch, GuardWrites(w.ctx, tmp, scratch)})
 }
 
 func (w *Writer) uploadDir(name string, dir *os.File, scratch io.ReadWriteSeeker) error {

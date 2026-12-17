@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/google/uuid"
@@ -137,6 +138,10 @@ func (m SiteManager) BackupHistory() ([]Attempt, error) {
 	return history, nil
 }
 
+func storageError(err error) bool {
+	return errors.Is(err, backup.ErrSpace) || errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT) || errors.Is(err, syscall.EIO)
+}
+
 func (m SiteManager) fallback(ctx context.Context, db *inventory.Store, h inventory.Server, version string, cause error) error {
 	items, err := db.Sites()
 	if err != nil || len(items) == 0 {
@@ -165,7 +170,7 @@ func (m SiteManager) fallback(ctx context.Context, db *inventory.Store, h invent
 		r, err := m.trackRequest(request, "fallback", s.Domain, func() (Receipt, error) { return m.captureLocked(ctx, db, h, s.Domain, version) })
 		if err != nil {
 			p.Skipped = append(p.Skipped, s.Domain)
-			if errors.Is(err, postgres.ErrDumpCleanup) || errors.Is(err, errYield) {
+			if storageError(err) || errors.Is(err, postgres.ErrDumpCleanup) || errors.Is(err, errYield) {
 				return errors.Join(p, err)
 			}
 			continue

@@ -34,6 +34,24 @@ type Receipt struct {
 
 func (l layout) backups() string { return filepath.Join(l.data, "backups") }
 
+// History and queue writes live under data. Scratch, database dumps and
+// encrypted output live under backups, possibly on a separate mount.
+func (l layout) captureSpace(ctx context.Context) error {
+	root := l.backups()
+	if err := private(root, true); os.IsNotExist(err) {
+		root = l.data
+	} else if err != nil {
+		return err
+	}
+	info, err := os.Stat(l.database())
+	if err != nil {
+		return err
+	}
+	size := uint64(info.Size())
+	return backup.CheckSpace(ctx, backup.SpaceNeed{Path: l.data, Bytes: 1 << 20},
+		backup.SpaceNeed{Path: root, Bytes: size}, backup.SpaceNeed{Path: root, Bytes: size + 1<<20})
+}
+
 func (m SiteManager) Backup(ctx context.Context, domain, version string) (Receipt, error) {
 	scope := "host"
 	if domain != "" {
@@ -86,6 +104,9 @@ func (m SiteManager) backupLocked(ctx context.Context, db *inventory.Store, h in
 	return m.trackRequest(db.RequestID(), "promotion", domain, func() (Receipt, error) { return m.captureLocked(ctx, db, h, domain, version) })
 }
 func (m SiteManager) captureLocked(ctx context.Context, db *inventory.Store, h inventory.Server, domain, version string) (Receipt, error) {
+	if err := m.host.captureSpace(ctx); err != nil {
+		return Receipt{}, err
+	}
 	v, err := db.BackupSchema()
 	if err != nil {
 		return Receipt{}, err
@@ -247,7 +268,7 @@ func (l layout) siteFiles(ctx context.Context, tmp string, w *backup.Writer, db 
 		if err = os.Remove(f.Name()); err != nil {
 			return err
 		}
-		if err = postgres.DumpSnapshot(ctx, d, f, &env.DatabaseSnapshot); err != nil {
+		if err = postgres.DumpSnapshotTo(ctx, d, f, &env.DatabaseSnapshot, backup.GuardWrites(ctx, tmp, f)); err != nil {
 			return err
 		}
 		return w.Dump(prefix+"postgres.dump", f)
@@ -305,7 +326,7 @@ func (l layout) capture(ctx context.Context, m *backup.Manifest, fn func(string,
 		if err != nil {
 			return err
 		}
-		err = backup.Encrypt(ctx, io.MultiWriter(f, hash), recipient, m, func(w *backup.Writer) error { return fn(tmp, w) })
+		err = backup.Encrypt(ctx, io.MultiWriter(backup.GuardWrites(ctx, tmp, f), hash), recipient, m, func(w *backup.Writer) error { return fn(tmp, w) })
 		return errors.Join(err, f.Close())
 	})
 	if err != nil {
@@ -321,6 +342,9 @@ func (l layout) capture(ctx context.Context, m *backup.Manifest, fn func(string,
 	}
 	b, err := json.Marshal(r)
 	if err != nil {
+		return Receipt{}, err
+	}
+	if err = backup.CheckSpace(ctx, backup.SpaceNeed{Path: tmp, Bytes: 65536}); err != nil {
 		return Receipt{}, err
 	}
 	if err = writeNew(filepath.Join(tmp, "receipt.json"), b); err != nil {

@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
@@ -82,6 +83,23 @@ func withSnapshot(psql *exec.Cmd, stamp *time.Time, dump func(string) error) (er
 }
 
 func DumpSnapshot(ctx context.Context, d site.Database, f *os.File, stamp *time.Time) error {
+	return DumpSnapshotTo(ctx, d, f, stamp, f)
+}
+
+// Preserve the guard error even if pg_dump also exits on a broken pipe.
+type dumpSink struct {
+	dst io.Writer
+	err error
+}
+
+func (d *dumpSink) Write(p []byte) (int, error) {
+	n, err := d.dst.Write(p)
+	d.err = err
+	return n, err
+}
+
+// dst writes into f, optionally through the backup space guard.
+func DumpSnapshotTo(ctx context.Context, d site.Database, f *os.File, stamp *time.Time, dst io.Writer) error {
 	if d.Validate() != nil || d.State != "complete" {
 		return errors.New("finish database provisioning before backup")
 	}
@@ -99,9 +117,17 @@ func DumpSnapshot(ctx context.Context, d site.Database, f *os.File, stamp *time.
 				dump.Args = append(dump.Args, "--snapshot="+id)
 			}
 			dump.Env = append(dump.Env, "PGAPPNAME="+name)
-			dump.Stdout = f
-			if err := dump.Run(); err != nil {
-				return errors.New("PostgreSQL 16 export failed")
+			sink := &dumpSink{dst: dst}
+			dump.Stdout = sink
+			if dst == f {
+				dump.Stdout = f
+			}
+			err := dump.Run()
+			if sink.err != nil {
+				return sink.err
+			}
+			if err != nil {
+				return fmt.Errorf("PostgreSQL 16 export failed: %w", err)
 			}
 			return nil
 		}
