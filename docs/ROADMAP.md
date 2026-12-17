@@ -1,6 +1,6 @@
 # Keelstead roadmap
 
-**Development status · 17 December 2026 · v0.1, v0.2, v0.2.1, v0.2.2 and v0.3.1 closed · v0.3.2 in development**
+**Development status · 17 December 2026 · v0.1, v0.2, v0.2.1, v0.2.2, v0.3.1 and v0.3.2 closed · v0.3.3 planning**
 
 | Recent checkpoint | Status | Evidence or remaining work |
 |---|---|---|
@@ -86,12 +86,12 @@ Future candidates include Rust, Java and .NET build presets, MySQL or MariaDB, R
 
 ## Proposed v0.3 checkpoints
 
-The test VPS runs `v0.3.2-dev.6` with inventory schema 24 and queue schema 2. The [operator drill](milestones/v0.3.md#operator-drill-on-17-december-2026) passed the single-site restore and identified a rollback refusal while another site was busy. The local `v0.3.2-dev.7` build distinguishes live work from abandoned journal entries. **v0.3.2 remains open** for review and a targeted live retest.
+The test VPS runs `v0.3.2-dev.7` with inventory schema 24 and queue schema 2. The [operator drill](milestones/v0.3.md#operator-drill-on-17-december-2026) verified single-site restore. The [targeted retest](milestones/v0.3.md#final-acceptance-on-17-december-2026) confirmed that rollbacks wait for live operations and require reconciliation after an interrupted change.
 
 | Step | Work | Evidence to advance |
 |---|---|---|
 | [v0.3.1](milestones/v0.3.md#v031-queue-and-local-agent) | Durable SQLite request queue and minimal local Go agent. Keep the host writer lock. | Recover after interruption without duplicate execution. Keep emergency CLI access. |
-| [v0.3.2](milestones/v0.3.md#v032-backup-concurrency) | Allow unrelated changes during site and nightly host backups. Define fair writer order across the CLI, CI, timers and the agent. Keep deployments serialized. | Deploy a captured site while another copies, then restore the entire snapshot. |
+| [v0.3.2](milestones/v0.3.md#v032-backup-concurrency) · Closed | Concurrent backups, site reservations and emergency rollback priority. Deployments remain serialized. | [41 successful live rollbacks](milestones/v0.3.md#final-acceptance-on-17-december-2026), interrupted promotion recovery and backup isolation. |
 | [v0.3.3](milestones/v0.3.md#v033-worker-groups) | Named worker groups, a separate scheduler and inventory preparation for Node.js. | Migrate existing workers, enforce memory limits and prove single scheduler ownership during rollback. |
 | [v0.3.4](milestones/v0.3.md#v034-api-and-login) | Versioned Go API, restricted agent access, login, sessions and audit log. Limit remote access to an SSH tunnel. | Independently review the implementation and resolve blocking findings before dashboard work. |
 | [v0.3.5](milestones/v0.3.md#v035-dashboard-and-retired-data) | Vue 3 + Nuxt UI + Vite dashboard with job history, logs and charts. Review permanent deletion of retired data separately. | Exercise all five existing types through the UI and prove deletion cannot affect a reused domain. |
