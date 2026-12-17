@@ -17,7 +17,11 @@ import (
 	"github.com/keelstead/keelstead/internal/site"
 )
 
-const Version = "v0.3.4-dev.5"
+// BackupStorageFailure is a stable queue outcome. The API projects only
+// an exact match to a fixed code, never the result text.
+const BackupStorageFailure = "backup storage unavailable, check disk space and backup history"
+
+const Version = "v0.3.4-rc.1"
 const Protocol = 1
 const Socket = "/run/keelstead/agent.sock"
 const MaxInput = 1 << 20

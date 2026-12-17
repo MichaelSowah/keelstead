@@ -280,6 +280,8 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 			return agent.Result{State: agent.Review, Info: "check PostgreSQL dump cleanup and backup history"}
 		} else if errors.Is(err, errYield) || errors.Is(err, context.Canceled) || ctx.Err() == context.Canceled {
 			return agent.Result{State: agent.Cancelled, Info: "backup stopped, check history for any fallback archives"}
+		} else if storageError(err) {
+			return agent.Result{State: agent.Failed, Info: agent.BackupStorageFailure}
 		}
 	case "discard":
 		err = m.discard(ctx, r.Domain, r.CandidateID)

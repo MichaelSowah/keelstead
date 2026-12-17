@@ -19,6 +19,7 @@ import (
 	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/postgres"
+	"github.com/keelstead/keelstead/internal/site"
 )
 
 // Fallback sets are individual site archives, never an incomplete host snapshot.
@@ -34,6 +35,7 @@ func (p *PartialBackup) Error() string {
 func (p *PartialBackup) Unwrap() error { return p.Cause }
 
 type Attempt struct {
+	Reason                          string `json:",omitempty"`
 	RequestID                       string `json:",omitempty"`
 	RetryOf                         string `json:",omitempty"`
 	ID, Kind, Scope, State, Archive string
@@ -80,8 +82,16 @@ func (m SiteManager) trackAttempt(a Attempt, run func() (Receipt, error)) (r Rec
 	a.Archive = r.ID
 	if err != nil {
 		a.State = "failed"
+		switch {
+		case storageError(err):
+			a.Reason = "storage"
+		case errors.Is(err, errStaleBinding), errors.Is(err, site.ErrMissing):
+			a.Reason = "stale_target"
+		default:
+			a.Reason = "other"
+		}
 		if !errors.Is(err, postgres.ErrDumpCleanup) && (errors.Is(err, errYield) || errors.Is(err, context.Canceled)) {
-			a.State = "cancelled"
+			a.State, a.Reason = "cancelled", "cancelled"
 		}
 		var p *PartialBackup
 		if errors.As(err, &p) {
@@ -132,6 +142,12 @@ func (m SiteManager) BackupHistory() ([]Attempt, error) {
 		if json.Unmarshal(b, &a) != nil || !backup.ValidID(a.ID) || a.ID+".json" != e.Name() || a.Started.IsZero() {
 			return nil, errors.New("invalid backup history entry")
 		}
+		switch a.Reason {
+		case "", "storage", "stale_target", "cancelled", "other":
+		default:
+			a.Reason = "other"
+		}
+
 		history = append(history, a)
 	}
 	slices.SortFunc(history, func(a, b Attempt) int { return b.Started.Compare(a.Started) })
@@ -183,6 +199,10 @@ func (m SiteManager) fallback(ctx context.Context, db *inventory.Store, h invent
 var ErrBackupWarning = errors.New("backup attention required")
 
 func (m SiteManager) backupHealth(now time.Time) Check {
+	return m.backupHealthContext(context.Background(), now)
+}
+
+func (m SiteManager) backupHealthContext(ctx context.Context, now time.Time) Check {
 	history, err := m.BackupHistory()
 	if err != nil {
 		return Check{"Backup history", err}
@@ -226,6 +246,10 @@ func (m SiteManager) backupHealth(now time.Time) Check {
 			issues = append(issues, "check host backup age")
 		}
 	}
+	if e := m.host.captureSpace(ctx); e != nil {
+		issues = append(issues, e.Error())
+	}
+
 	if len(issues) > 0 {
 		return Check{label, fmt.Errorf("%w: %s; %s", ErrBackupWarning, label, strings.Join(issues, ", "))}
 	}

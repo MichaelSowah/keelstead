@@ -49,6 +49,9 @@ func backupCommand(args []string, in io.Reader, out, errs io.Writer, m host.Site
 		}
 		for _, a := range log {
 			detail := "attempt=" + a.ID
+			if a.Reason != "" {
+				detail += " reason=" + a.Reason
+			}
 			if a.RetryOf != "" {
 				detail += " retry-of=" + a.RetryOf
 			}

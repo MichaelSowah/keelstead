@@ -140,6 +140,44 @@ func TestBrowserBackupParallelRetry(t *testing.T) {
 	}
 	assertCount(t, db, 1, "requests")
 }
+func TestBackupFailureProjectionAndCooldown(t *testing.T) {
+	for name, tc := range map[string]struct {
+		out  Result
+		code string
+	}{
+		"storage":   {Result{Failed, BackupStorageFailure}, "storage"},
+		"stale":     {Result{Failed, "stale target or inventory"}, "failed"},
+		"private":   {Result{Failed, BackupStorageFailure + " /private/path"}, "failed"},
+		"cancelled": {Result{}, "cancelled"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l, _, r := backupLab(t)
+			id := l.check(r, "accepted").Submission.JobID
+			if name == "cancelled" {
+				_, err := l.queue.Cancel(id)
+				must(t, err)
+			} else {
+				must(t, l.s.finish(id, tc.out))
+			}
+			view := req("job")
+			view.Session, view.Target = r.Session, id
+			if got := l.check(view, "job").Job.ResultCode; got != tc.code {
+				t.Fatal(got)
+			}
+			if l.check(r, "replayed").Submission.JobID != id {
+				t.Fatal("changed job")
+			}
+			r.Key = uuid.NewString()
+			l.at = l.at.Add(13 * time.Second)
+			if delay := l.check(r, "backup_limit").Retry; delay != 887 {
+				t.Fatal(delay)
+			}
+			l.at = l.at.Add(887 * time.Second)
+			l.check(r, "accepted")
+		})
+	}
+}
+
 func TestBrowserBackupRefusalsAndLimits(t *testing.T) {
 	l, h, r := backupLab(t)
 	for _, key := range []string{"", "host", "one.test"} {

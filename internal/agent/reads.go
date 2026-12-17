@@ -136,12 +136,13 @@ func (q *Queue) lockForRead(ctx context.Context) bool {
 
 func (q *Queue) managementJob(ctx context.Context, reader managementReader, actor, id string) (*management.JobStatus, error) {
 	var domain, state string
+	var storage bool
 	var b Binding
 	out := management.JobStatus{ID: id, WaitCode: "none"}
-	err := q.store.db.QueryRowContext(ctx, `SELECT domain,state,revision,
+	err := q.store.db.QueryRowContext(ctx, `SELECT domain,state,result=?,revision,
  json_extract(binding,'$.Server'),json_extract(binding,'$.Inventory'),json_extract(binding,'$.Environment')
  FROM requests WHERE id=? AND actor=? AND operation='backup'
- UNION ALL SELECT domain,state,revision,server,inventory,environment FROM api_backups WHERE job=? AND actor=? LIMIT 1`, id, actor, id, actor).Scan(&domain, &state, &out.Revision, &b.Server, &b.Inventory, &b.Environment)
+ UNION ALL SELECT domain,state,0,revision,server,inventory,environment FROM api_backups WHERE job=? AND actor=? LIMIT 1`, BackupStorageFailure, id, actor, id, actor).Scan(&domain, &state, &storage, &out.Revision, &b.Server, &b.Inventory, &b.Environment)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, site.ErrMissing
 	}
@@ -156,6 +157,9 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, acto
 	}
 	out.EnvironmentID = b.Environment
 	out.State, out.ResultCode = resultCodes(state)
+	if state == Failed && storage {
+		out.ResultCode = "storage"
+	}
 	switch state {
 	case "queued":
 		out.BlocksLaterChanges = true

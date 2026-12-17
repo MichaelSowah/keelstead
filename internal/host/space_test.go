@@ -30,6 +30,29 @@ type constrained struct{ SiteManager }
 func (m constrained) Execute(ctx context.Context, j agent.Job, r agent.Request, begin func() bool) agent.Result {
 	return m.SiteManager.Execute(lowSpace(ctx), j, r, begin)
 }
+func TestDoctorWarnsBeforeCapture(t *testing.T) {
+	m, _ := backupFixture(t)
+	e := m.backupHealthContext(lowSpace(t.Context()), time.Now()).Err
+	if !errors.Is(e, ErrBackupWarning) || !strings.Contains(e.Error(), m.host.data) || !strings.Contains(e.Error(), "5369757696 bytes free") || !strings.Contains(e.Error(), "4294967296 available") {
+		t.Fatal(e)
+	}
+}
+
+func TestBackupReasonCodes(t *testing.T) {
+	m, _ := backupFixture(t)
+	for want, cause := range map[string]error{"cancelled": errYield, "stale_target": site.ErrMissing, "other": errors.New("private details"), "storage": backup.ErrSpace} {
+		_, err := m.track("manual", "one.test", func() (Receipt, error) { return Receipt{}, cause })
+		if !errors.Is(err, cause) {
+			t.Fatal(err)
+		}
+		rows, err := m.BackupHistory()
+		must(t, err)
+		if rows[0].Reason != want {
+			t.Fatal(rows)
+		}
+	}
+}
+
 func TestSpaceOnlyGuardsCaptures(t *testing.T) {
 	m, _, o := promotionFixture(t, "docker", "")
 	ctx := lowSpace(t.Context())
@@ -96,7 +119,7 @@ func TestSpacePreservesVerifiedBackup(t *testing.T) {
 		}
 		history, err := m.BackupHistory()
 		must(t, err)
-		if history[0].State != "failed" {
+		if history[0].State != "failed" || history[0].Reason != "storage" {
 			t.Fatal(history)
 		}
 	}

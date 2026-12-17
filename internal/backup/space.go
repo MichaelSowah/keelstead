@@ -65,7 +65,10 @@ func CheckSpace(ctx context.Context, needs ...SpaceNeed) error {
 		reserve := max(uint64(1<<30), 1+(c.Total-1)/20)
 		used := booked[c.Device]
 		if c.Available < reserve || used > c.Available-reserve || n.Bytes > c.Available-reserve-used {
-			return fmt.Errorf("%w: %s requires %d bytes free after capture", ErrSpace, n.Path, reserve)
+			if n.Bytes > math.MaxUint64-reserve-used {
+				return fmt.Errorf("%w: %s space estimate exceeds filesystem capacity", ErrSpace, n.Path)
+			}
+			return fmt.Errorf("%w: %s needs %d bytes free including %d bytes reserve, %d available", ErrSpace, n.Path, reserve+used+n.Bytes, reserve, c.Available)
 		}
 		booked[c.Device] = used + n.Bytes
 	}
