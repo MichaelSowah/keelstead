@@ -56,8 +56,8 @@ The [earlier runtime comparison](archive/native-first-hosting-panel.md) explains
 |---|---|
 | v0.1–v0.2 | The local `keelstead` CLI invokes shared Go packages. A deployment-only SSH request calls the same validated operation. Limit privileged actions to host management. Run one-off commands in short-lived application containers. Timers invoke the same operations in v0.2. |
 | [v0.3.1 development](JOBS.md) | The CLI explicitly submits typed jobs to `keelstead-agent` over a restricted Unix socket. The minimal Go agent executes jobs locally using shared host operations. The existing writer lock also protects direct CLI recovery. |
-| [v0.3.4 proposal](milestones/v0.3.4.md) | Add `keelstead-api` as a separate unprivileged Go service. Authenticate operators, authorize requests and audit changes. Give the API a narrower set of agent operations than the local administrator. |
-| v0.3.5 proposal | Serve the static Vue dashboard and proxy `/api/v1/` to the API through a dedicated loopback listener. Remote operators use an SSH tunnel. |
+| [v0.3.4 proposal](milestones/v0.3.4.md) | Caddy serves opt-in loopback HTTPS and passes HTTP over a Unix socket to `keelstead-api`. The unprivileged service has no IP networking. The agent authenticates operators, authorizes requests and audits actions through a separate restricted interface. |
+| v0.3.5 proposal | Add the static Vue dashboard to the management listener introduced in v0.3.4. Keep `/api/v1/` on the same origin. Remote operators use an SSH tunnel. |
 | v1.x | A controller can coordinate multiple hosts. Hosts retain the last working configuration. Define ownership, conflict resolution and offline behavior before introducing remote writes. |
 
 Use one writer for each resource change. Local CLI, timer and API actions must share locking, validation and job history. Verify permissions through the [security model](SECURITY.md).
@@ -69,9 +69,9 @@ Use one writer for each resource change. Local CLI, timer and API actions must s
 ```text
 Operator browser → SSH tunnel → loopback HTTPS on Caddy
                                 ├─ /          → static Vue assets
-                                └─ /api/v1/   → keelstead-api (unprivileged)
-                                                   ↓ restricted Unix socket
-Local CLI ───────────────────────────────────→ keelstead-agent → shared Go operations
+                                └─ /api/v1/ → HTTP Unix socket → keelstead-api
+                                                                     ↓ restricted API socket
+Local CLI ────────────────────────────────→ root-only agent.sock → keelstead-agent
 ```
 
 Keep this listener separate from customer routes. Use the SPA fallback only for dashboard navigation. Missing assets return 404 and API errors keep their status and JSON response. Deliver no secrets in the bundle. [Node.js hosting](RUNTIME-MANAGEMENT.md#planned-nodejs-hosting) is independent of the dashboard.
