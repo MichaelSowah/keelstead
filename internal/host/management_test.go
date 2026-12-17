@@ -73,3 +73,11 @@ func TestRejectReservedDomainBeforeAdmission(t *testing.T) {
 		must(t, site.CheckCustomerDomain(other))
 	}
 }
+
+func TestWithdrawnDisableAdvice(t *testing.T) {
+	e := checkEnabledSockets(func() error { return context.Canceled })
+	if e == nil || !strings.Contains(e.Error(), "run keelstead api disable") {
+		t.Fatal(e)
+	}
+	must(t, checkEnabledSockets(func() error { return nil }))
+}

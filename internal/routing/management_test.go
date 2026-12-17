@@ -9,6 +9,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/keelstead/keelstead/internal/site"
@@ -228,5 +229,38 @@ func TestUpgradeManagementFallback(t *testing.T) {
 	}
 	if err = c.Toggle(t.Context(), base, apiID, false, nil); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestStartLimitAndPolicyDiagnostics(t *testing.T) {
+	for _, active := range []bool{true, false} {
+		var calls []string
+		err := reloadManagement(func(args ...string) error {
+			calls = append(calls, args[0])
+			if args[0] == "is-active" && !active {
+				return errors.New("failed")
+			}
+			return nil
+		})
+		want := "is-active,reload-or-restart"
+		if !active {
+			want = "is-active,reset-failed,reload-or-restart"
+		}
+		if err != nil || strings.Join(calls, ",") != want {
+			t.Fatal(err, calls)
+		}
+	}
+	path := filepath.Join(t.TempDir(), "api.state")
+	if e := os.WriteFile(path, nil, 0644); e != nil {
+		t.Fatal(e)
+	}
+	if e := os.Chmod(path, 0644); e != nil {
+		t.Fatal(e)
+	}
+	_, e := readManagement(path)
+	for _, word := range []string{path, "root", "0600"} {
+		if e == nil || !strings.Contains(e.Error(), word) {
+			t.Fatal(e)
+		}
 	}
 }

@@ -19,6 +19,13 @@ import (
 
 var ErrAPIWarning = errors.New("management API needs attention")
 
+func checkEnabledSockets(check func() error) error {
+	if err := check(); err != nil {
+		return fmt.Errorf("management sockets unavailable, run keelstead api disable before enabling again: %w", err)
+	}
+	return nil
+}
+
 func managementHealth() Check {
 	check := Check{Name: "Optional management listener"}
 	state, err := routing.ReadManagement()
@@ -27,7 +34,7 @@ func managementHealth() Check {
 		case state.Pending:
 			err = errors.New("interrupted toggle; run keelstead api disable")
 		case state.Enabled():
-			if err = management.CheckSockets(); err == nil {
+			if err = checkEnabledSockets(management.CheckSockets); err == nil {
 				_, err = state.Probe(context.Background())
 			}
 		default:
@@ -198,7 +205,11 @@ func ToggleAPI(ctx context.Context, on bool) (string, error) {
 		if err != nil {
 			return err
 		}
-		if !state.Enabled() {
+		if state.Enabled() {
+			if err = checkEnabledSockets(management.CheckSockets); err != nil {
+				return err
+			}
+		} else {
 			if err = routing.PortAvailable(); err != nil {
 				return err
 			}

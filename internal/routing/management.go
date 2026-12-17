@@ -52,7 +52,7 @@ func readManagement(path string) (Management, error) {
 		return Management{}, err
 	}
 	if st.Mode() != 0600 || int(st.Sys().(*syscall.Stat_t).Uid) != os.Geteuid() {
-		return Management{}, errors.New("unsafe API state")
+		return Management{}, fmt.Errorf("unsafe API state at %s: expected a regular file owned by root with mode 0600", path)
 	}
 	if st.Size() > 64 {
 		return Management{}, errInvalidManagement
@@ -244,8 +244,17 @@ func (c Caddy) Toggle(ctx context.Context, base Config, id string, on bool, star
 func applyManagement(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
-	if err := helper.Command(ctx, "/usr/bin/systemctl", "reload-or-restart", "caddy.service").Run(); err != nil {
-		return errors.New("Caddy management reload failed")
+	return reloadManagement(func(args ...string) error { return helper.Command(ctx, "/usr/bin/systemctl", args...).Run() })
+}
+
+func reloadManagement(run func(...string) error) error {
+	if run("is-active", "--quiet", "caddy.service") != nil {
+		if err := run("reset-failed", "caddy.service"); err != nil {
+			return fmt.Errorf("cannot clear Caddy startup limit: %w", err)
+		}
+	}
+	if err := run("reload-or-restart", "caddy.service"); err != nil {
+		return fmt.Errorf("Caddy management reload failed: %w", err)
 	}
 	return nil
 }
