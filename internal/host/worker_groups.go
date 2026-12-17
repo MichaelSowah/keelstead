@@ -20,16 +20,28 @@ var errUpgradeWorkers = errors.New("worker groups require keelstead site worker 
 // The sole host writer serializes growth with other starts. Count desired
 // slots even during recovery. Docker adds live drains, one-offs and orphans.
 func processCapacity(ctx context.Context, db *inventory.Store, d candidateEngine, s site.Site, extra int64) error {
+	desired, err := processLimits(db)
+	if err != nil {
+		return err
+	}
+	return checkProcessLimits(ctx, d, s, desired, extra)
+}
+
+func checkProcessLimits(ctx context.Context, d candidateEngine, s site.Site, desired map[string]int64, extra int64) error {
 	checker, ok := d.(interface {
 		CheckCapacity(context.Context, string, map[string]int64, int64) error
 	})
 	if !ok {
 		return errors.New("host capacity inspection unavailable")
 	}
+	return checker.CheckCapacity(ctx, s.ServerID, desired, extra)
+}
+
+func processLimits(db *inventory.Store) (map[string]int64, error) {
 	desired := map[string]int64{}
 	items, err := db.Sites()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	for _, item := range items {
 		if item.Direct() {
@@ -44,7 +56,7 @@ func processCapacity(ctx context.Context, db *inventory.Store, d candidateEngine
 		desired["keelstead-"+item.Active.ID] = item.MemoryLimit()
 		ps, e := db.Processes(item)
 		if e != nil {
-			return e
+			return nil, e
 		}
 		for _, p := range ps {
 			if p.Enabled {
@@ -52,7 +64,7 @@ func processCapacity(ctx context.Context, db *inventory.Store, d candidateEngine
 			}
 		}
 	}
-	return checker.CheckCapacity(ctx, s.ServerID, desired, extra)
+	return desired, nil
 }
 
 func (m SiteManager) admitProcesses(ctx context.Context, db *inventory.Store, s site.Site, n int) error {
@@ -86,6 +98,76 @@ func warnRollbackCapacity(ctx context.Context, db *inventory.Store, d candidateE
 	}
 }
 
+func requireWorkerGroups(db *inventory.Store) error {
+	ready, err := db.WorkerGroupsReady()
+	if err != nil {
+		return err
+	}
+	if !ready {
+		return errUpgradeWorkers
+	}
+	return nil
+}
+
+func (m SiteManager) SuspendedProcesses(ctx context.Context, domain string) (saved []inventory.SuspendedProcess, err error) {
+	domain, err = site.Domain(domain)
+	if err != nil {
+		return nil, err
+	}
+	err = m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) error {
+		if e := requireWorkerGroups(db); e != nil {
+			return e
+		}
+		s, e := db.Site(domain)
+		if e != nil {
+			return e
+		}
+		if s.ServerID != h.ID || s.EnvironmentName != "production" || s.Direct() {
+			return errors.New("expected a production container site")
+		}
+		saved, e = db.SuspendedProcesses(ctx, s)
+		return e
+	})
+	return
+}
+
+func (m SiteManager) ResumeWorker(ctx context.Context, domain, group string) error {
+	if !site.ValidGroup(group) {
+		return errors.New("invalid worker group")
+	}
+	return m.updateSite(ctx, domain, false, func(db *inventory.Store, s site.Site) error {
+		if e := requireWorkerGroups(db); e != nil {
+			return e
+		}
+		if !s.CanRunProcesses() || s.Stopped || s.Mode != "public" {
+			return errors.New("resume requires a running production site after public cutover")
+		}
+		if err := m.requireServices(); err != nil {
+			return err
+		}
+		// Freeze the existing host budget under the writer before entering
+		// the transaction. Only the resumed replicas add new demand.
+		desired, err := processLimits(db)
+		if err != nil {
+			return err
+		}
+		err = db.ResumeWorker(ctx, s, group, func(n int) error {
+			d, e := m.connect()
+			if e != nil {
+				return e
+			}
+			defer d.Close()
+			probe, cancel := context.WithTimeout(ctx, 30*time.Second)
+			defer cancel()
+			return checkProcessLimits(probe, d, s, desired, int64(n)*s.MemoryLimit())
+		})
+		if err != nil {
+			return err
+		}
+		return m.syncGroup(ctx, db, s, group, nil)
+	})
+}
+
 func (m SiteManager) ScaleWorkers(ctx context.Context, domain, group string, n int) error {
 	if !site.ValidGroup(group) || n < 1 || n > site.MaxReplicas {
 		return errors.New("expected a group and 1 to 32 replicas")
@@ -94,12 +176,8 @@ func (m SiteManager) ScaleWorkers(ctx context.Context, domain, group string, n i
 		if !s.CanRunProcesses() {
 			return errors.New("expected an active production container site")
 		}
-		ready, err := db.WorkerGroupsReady()
-		if err != nil {
+		if err := requireWorkerGroups(db); err != nil {
 			return err
-		}
-		if !ready {
-			return errUpgradeWorkers
 		}
 		ps, err := db.Processes(s)
 		if err != nil {
