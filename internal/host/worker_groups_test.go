@@ -26,6 +26,7 @@ type replicaDocker struct {
 	stuck          map[string]bool
 	drains         []string
 	exited         map[string]bool
+	restarting     string
 	starts, forced []string
 	fail           string
 	over           bool
@@ -48,7 +49,13 @@ func groupPromotionFixture(t *testing.T) (SiteManager, *replicaDocker, Promotion
 	must(t, m.UpgradeWorkers(t.Context()))
 	return m, r, o
 }
-func replicaKey(p site.Process) string { return fmt.Sprintf("%s/%d", p.Group, p.Slot) }
+func replicaKey(p site.Process) string {
+	// Before schema 25 the single worker and scheduler both have slot zero.
+	if p.Role == "worker" && p.Group == "" {
+		return "default/1"
+	}
+	return fmt.Sprintf("%s/%d", p.Group, p.Slot)
+}
 func (r *replicaDocker) CheckCapacity(_ context.Context, _ string, w map[string]int64, n int64) error {
 	r.desired, r.extra = w, n
 	if r.over {
@@ -86,6 +93,9 @@ func (r *replicaDocker) InspectProcess(_ context.Context, s site.Site, p site.Pr
 	}
 	if r.exited[replicaKey(p)] {
 		return "stopped", nil
+	}
+	if r.restarting == replicaKey(p) {
+		return "restarting", nil
 	}
 	return "running", nil
 }

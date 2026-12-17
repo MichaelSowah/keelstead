@@ -122,7 +122,7 @@ func (m SiteManager) processHealth() Check {
 					if p.Enabled && p.Role == "worker" {
 						blocked = append(blocked, label)
 					}
-					if p.Enabled && p.Role == "scheduler" {
+					if schedulerAwaitingStart(p, state) {
 						waiting = true
 					}
 				}

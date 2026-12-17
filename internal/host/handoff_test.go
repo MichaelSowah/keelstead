@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/keelstead/keelstead/internal/engine"
+	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/site"
 )
 
@@ -264,6 +265,73 @@ func TestHandoffSchedulerFailure(t *testing.T) {
 		if p.Draining != (p.Role == "scheduler") || p.ContainerID != before[i].ContainerID {
 			t.Fatal("lost an unsignalled binding", p)
 		}
+	}
+}
+
+func TestHandoffPreservesRunningScheduler(t *testing.T) {
+	check := func(t *testing.T, m SiteManager, d *replicaDocker, id string, err error, worker string) {
+		t.Helper()
+		if err == nil || !strings.Contains(err.Error(), worker) || strings.Contains(err.Error(), "scheduler waiting") {
+			t.Errorf("expected a worker failure, got %v", err)
+		}
+		status, e := m.ProcessStatus(t.Context(), stageSource, "scheduler")
+		must(t, e)
+		if id == "" || d.live["/0"] != id || len(d.drains) != 0 || status.State != "running" || status.Draining || status.BlockedBy != "" || status.Deployment != d.identities["/0"].DeploymentID || status.Owner != status.Deployment {
+			t.Fatalf("scheduler changed from %q to %q, drains %v, status %+v", id, d.live["/0"], d.drains, status)
+		}
+		if e = m.processHealth().Err; !errors.Is(e, ErrProcessWarning) || !strings.Contains(e.Error(), worker) || strings.Contains(e.Error(), "scheduler waiting") {
+			t.Fatal(e)
+		}
+	}
+	t.Run("scale-up memory refusal", func(t *testing.T) {
+		m, r, _ := handoffFixture(t, 2)
+		id := r.live["/0"]
+		d := &tightDocker{replicaDocker: r, tries: map[string]int{}}
+		m.connect = func() (candidateEngine, error) { return d, nil }
+		err := m.ScaleWorkers(t.Context(), stageSource, "mail", 3)
+		if !errors.Is(err, engine.ErrInsufficientMemory) || d.tries["mail/3"] != 1 {
+			t.Fatal(err, d.tries)
+		}
+		check(t, m, r, id, err, "worker mail slot 3")
+	})
+	t.Run("crash loop in another group", func(t *testing.T) {
+		m, d, _ := handoffFixture(t, 2)
+		id := d.live["/0"]
+		d.restarting = "imports/1"
+		check(t, m, d, id, m.Reconcile(t.Context()), "worker imports slot 1")
+	})
+	t.Run("schema 21 missing worker", func(t *testing.T) {
+		m, base, _ := processFixture(t)
+		d := &replicaDocker{processDocker: base, live: map[string]string{}, identities: map[string]site.Process{}}
+		m.connect = func() (candidateEngine, error) { return d, nil }
+		must(t, m.SetProcess(t.Context(), stageSource, worker()))
+		must(t, m.SetProcess(t.Context(), stageSource, schedulerProcess()))
+		must(t, m.withInventory(false, func(db *inventory.Store, _ inventory.Server) error {
+			v, e := db.BackupSchema()
+			if e == nil && v != 21 {
+				t.Fatalf("expected schema 21, got %d", v)
+			}
+			return e
+		}))
+		id := d.live["/0"]
+		delete(d.live, "default/1")
+		d.fail = "default/1"
+		check(t, m, d, id, m.Reconcile(t.Context()), "worker")
+	})
+}
+
+func TestHandoffExitedSchedulerWaitsForWorkers(t *testing.T) {
+	m, d, _ := handoffFixture(t, 2)
+	d.exited = map[string]bool{"/0": true}
+	d.restarting = "mail/1"
+	count := len(d.starts)
+	if err := m.Reconcile(t.Context()); err == nil || len(d.starts) != count {
+		t.Fatal(err, d.starts)
+	}
+	status, err := m.ProcessStatus(t.Context(), stageSource, "scheduler")
+	must(t, err)
+	if !strings.Contains(status.BlockedBy, "worker mail slot 1") || status.Deployment != "" {
+		t.Fatal(status)
 	}
 }
 

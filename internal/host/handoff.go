@@ -208,16 +208,12 @@ func (m SiteManager) startWanted(ctx context.Context, db *inventory.Store, d can
 	}
 	pending, ready := workerReadiness(ctx, ops, s, ps)
 	blocked := errors.Join(errors.Join(startErrors...), ready)
-	if scheduler.Enabled && !scheduler.Draining && pass.only == "" {
-		if blocked == nil {
-			if e := start(scheduler); e != nil {
-				return &handoffError{[]string{"scheduler"}, e}
-			}
-		} else {
-			if e := m.syncProcess(ctx, db, d, ops, s, scheduler, true, nil); e != nil {
-				blocked = errors.Join(blocked, fmt.Errorf("cannot pause scheduler: %w", e))
-			}
-			blocked = fmt.Errorf("scheduler waiting for workers: %w", blocked)
+	// Readiness gates startup only. Handoffs and explicit drains already
+	// stop the scheduler before this pass. A worker failure must never
+	// interrupt a scheduler running on the committed deployment.
+	if blocked == nil && scheduler.Enabled && !scheduler.Draining && pass.only == "" {
+		if e := start(scheduler); e != nil {
+			return &handoffError{[]string{"scheduler"}, e}
 		}
 	}
 	if len(pending) > 0 {

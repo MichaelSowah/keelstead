@@ -147,20 +147,26 @@ func (m SiteManager) ProcessStatus(ctx context.Context, domain, role string) (st
 			}
 			probe, cancel := context.WithTimeout(ctx, 5*time.Second)
 			defer cancel()
-			if role == "scheduler" && p.Enabled && !s.Stopped {
+			status.State, e = ops.InspectProcess(probe, s, p)
+			if e != nil {
+				return e
+			}
+			if status.State == "running" {
+				status.Deployment = s.Active.ID
+			} else if !s.Stopped && schedulerAwaitingStart(p, status.State) {
 				if _, blocked := workerReadiness(probe, ops, s, ps); blocked != nil {
 					status.BlockedBy = blocked.Error()
 				}
 			}
-			status.State, e = ops.InspectProcess(probe, s, p)
-			if e == nil && status.State == "running" {
-				status.Deployment = s.Active.ID
-			}
-			return e
+			return nil
 		}
 		return nil
 	})
 	return
+}
+
+func schedulerAwaitingStart(p site.Process, state string) bool {
+	return p.Role == "scheduler" && p.Enabled && !p.Draining && (state == "missing" || state == "stopped")
 }
 
 func (m SiteManager) syncProcess(ctx context.Context, db *inventory.Store, d candidateEngine, ops processEngine, s site.Site, p site.Process, drain bool, batch *engine.WorkerStarts) error {
