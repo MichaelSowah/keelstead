@@ -96,6 +96,7 @@ func ciCommand(args []string, in io.Reader, out, errs io.Writer, m host.SiteMana
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGHUP, syscall.SIGTERM)
 		defer stop()
+		ctx = host.WithWaitReporter(ctx, func(string) error { return checkOutput(out) })
 		r, err = m.DeployCI(ctx, g, image, expected)
 		if errors.Is(err, host.ErrAdmissionTimeout) {
 			fmt.Fprintln(errs, "CI timed out waiting for the host writer. Deployment did not start.")

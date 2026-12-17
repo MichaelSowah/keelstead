@@ -293,7 +293,7 @@ func waitLock(ctx context.Context, data string) (*admission, error) {
 			}
 			// Check the connection again at handoff, including when a writer
 			// was released between two polls. An empty reason clears the wait.
-			if report, ok := ctx.Value(reportKey{}).(func(string) error); c == emergency && ok {
+			if report, ok := ctx.Value(reportKey{}).(func(string) error); (c == emergency || c == ciWriter) && ok {
 				if err = report(""); err != nil {
 					return nil, err
 				}

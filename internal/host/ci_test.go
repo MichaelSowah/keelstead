@@ -4,6 +4,8 @@
 package host
 
 import (
+	"context"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -49,6 +51,34 @@ func TestCIScopeAndLostReply(t *testing.T) {
 	}
 	image := repo + "@sha256:" + strings.Repeat("a", 64)
 	ctx := t.Context()
+	for _, disconnect := range []int{0, 1, 2} {
+		gate, e := waitLock(ctx, l.data)
+		must(t, e)
+		checks := 0
+		wait := WithWaitReporter(ctx, func(reason string) error {
+			if reason != "" {
+				must(t, gate.Close())
+			} else {
+				checks++
+			}
+			if checks == disconnect {
+				return context.Canceled
+			}
+			return nil
+		})
+		_, e = m.DeployCI(wait, g, image, 0)
+		gate.Close()
+		if !errors.Is(e, context.Canceled) || d.pulls != 0 {
+			t.Fatal(disconnect, e, d.pulls)
+		}
+		history, e := m.CIHistory(domain)
+		must(t, e)
+		if len(history) != 0 {
+			t.Fatal("deployment intent after disconnect", history)
+		}
+		ticketsAt(t, l.data, 0)
+	}
+
 	reject := func(grant Grant, img string, n int64) {
 		t.Helper()
 		before := d.pulls

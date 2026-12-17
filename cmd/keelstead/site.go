@@ -46,17 +46,24 @@ type siteManager interface {
 
 // SSH may close its output pipe without delivering SIGHUP. Poll for a
 // disconnect while queued without consuming stdin or printing every poll.
+func checkOutput(out io.Writer) error {
+	if f, ok := out.(*os.File); ok {
+		fds := []unix.PollFd{{Fd: int32(f.Fd()), Events: unix.POLLOUT}}
+		if _, err := unix.Poll(fds, 0); err != nil && !errors.Is(err, unix.EINTR) {
+			return err
+		}
+		if fds[0].Revents&(unix.POLLHUP|unix.POLLERR|unix.POLLNVAL) != 0 {
+			return context.Canceled
+		}
+	}
+	return nil
+}
+
 func rollbackReporter(out io.Writer) func(string) error {
 	var last string
 	return func(reason string) error {
-		if f, ok := out.(*os.File); ok {
-			fds := []unix.PollFd{{Fd: int32(f.Fd()), Events: unix.POLLOUT}}
-			if _, err := unix.Poll(fds, 0); err != nil && !errors.Is(err, unix.EINTR) {
-				return err
-			}
-			if fds[0].Revents&(unix.POLLHUP|unix.POLLERR|unix.POLLNVAL) != 0 {
-				return context.Canceled
-			}
+		if err := checkOutput(out); err != nil {
+			return err
 		}
 		if reason == "" || last == reason {
 			return nil
