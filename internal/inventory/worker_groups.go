@@ -58,6 +58,7 @@ ALTER TABLE suspended_processes ADD COLUMN group_id TEXT;
 ALTER TABLE suspended_processes ADD COLUMN group_name TEXT;
 ALTER TABLE suspended_processes ADD COLUMN replicas INTEGER;
 UPDATE suspended_processes SET group_id=generation,group_name='default',replicas=1 WHERE role='worker';
+` + normalizeSuspended + `
 DROP TABLE processes;
 CREATE VIEW processes AS
  SELECT environment_id,'scheduler' AS role,generation,argv,grace_seconds,enabled,draining,
@@ -215,14 +216,35 @@ func (s *Store) BindWorker(item site.Site, p site.Process, id string) error {
 	return tx.Commit()
 }
 
+// Both records.json and host recovery use desired definitions. Replica
+// bindings, legacy names and partial drains belong only to the source host.
+const processDefinitions = `SELECT environment_id,'worker' AS role,generation,argv,grace_seconds,enabled,
+ id AS group_id,name AS group_name,replicas FROM worker_groups
+ UNION ALL SELECT environment_id,'scheduler',generation,argv,grace_seconds,enabled,NULL,NULL,NULL FROM schedulers`
+
+const definitionColumns = "environment_id,role,generation,argv,grace_seconds,enabled,group_id,group_name,replicas"
+
+// Preserve historical generations, but only the last saved definition for
+// a name may resume. A later disable must also supersede an older command.
+// Normalize inside the same transaction, before VACUUM can renumber rows.
+const deduplicateSuspended = `
+ DELETE FROM suspended_processes WHERE rowid NOT IN (
+   SELECT MAX(rowid) FROM suspended_processes GROUP BY environment_id,role,generation);`
+
+const normalizeSuspended = deduplicateSuspended + `
+ UPDATE suspended_processes SET enabled=0 WHERE rowid NOT IN (
+   SELECT MAX(rowid) FROM suspended_processes GROUP BY environment_id,role,group_name);`
+
 func suspendProcesses(tx *sql.Tx, v int) error {
-	const fields = "environment_id,role,generation,argv,grace_seconds,enabled,draining"
-	columns := fields
-	remove := "DELETE FROM processes"
-	if v >= workerGroupVersion {
-		columns += ",group_id,group_name,replicas"
-		remove = "DELETE FROM worker_groups; DELETE FROM schedulers"
+	if v < workerGroupVersion {
+		// Recovery upgrades pre-22 inventories before calling this function.
+		const fields = "environment_id,role,generation,argv,grace_seconds,enabled"
+		_, err := tx.Exec("INSERT INTO suspended_processes(" + fields + ",draining) SELECT " + fields + ",0 FROM processes ORDER BY environment_id,role; DELETE FROM processes;" + deduplicateSuspended)
+		return err
 	}
-	_, err := tx.Exec("INSERT INTO suspended_processes(" + columns + ") SELECT " + columns + " FROM processes; " + remove)
+	_, err := tx.Exec(`INSERT INTO suspended_processes(` + definitionColumns + `,draining)
+ SELECT ` + definitionColumns + `,0 FROM (` + processDefinitions + `) ORDER BY environment_id,role,group_name;
+ DELETE FROM worker_groups;
+ DELETE FROM schedulers;` + normalizeSuspended)
 	return err
 }

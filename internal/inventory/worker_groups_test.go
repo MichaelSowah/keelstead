@@ -4,6 +4,8 @@
 package inventory
 
 import (
+	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -133,10 +135,9 @@ func TestWorkerInventoryUpgrade(t *testing.T) {
 			defer tx.Rollback()
 			workerCheck(t, suspendProcesses(tx, 25))
 			workerCheck(t, tx.Commit())
+			// The fixture saved the same generation before the upgrade.
+			// Re-suspending it must not duplicate that definition.
 			want := 1
-			if version >= 22 {
-				want++
-			}
 			workerCheck(t, s.db.QueryRow(`SELECT count(*) FROM suspended_processes WHERE role='worker' AND group_name='default' AND replicas=1 AND group_id=generation AND grace_seconds=57`).Scan(&n))
 			if n != want {
 				t.Fatal(n, want)
@@ -225,4 +226,65 @@ func TestWorkerUpgradeCrash(t *testing.T) {
 		t.Fatal("partial upgrade", v, got)
 	}
 	workerCheck(t, s.UpgradeWorkers())
+}
+
+func TestWorkerDefinitionFingerprint(t *testing.T) {
+	s, item := workerInventory(t, 21)
+	workerCheck(t, s.UpgradeWorkers())
+	ps, err := s.Processes(item)
+	workerCheck(t, err)
+	workerCheck(t, s.ResizeWorker(item, ps[1], 4))
+	fingerprint := func() [32]byte {
+		rows, e := s.BackupRecords(t.Context(), item)
+		workerCheck(t, e)
+		b, e := json.Marshal(rows)
+		workerCheck(t, e)
+		return sha256.Sum256(b)
+	}
+	initial := fingerprint()
+	rows, err := s.BackupRecords(t.Context(), item)
+	workerCheck(t, err)
+	defs := rows["processes"]
+	if len(defs) != 2 || defs[0]["role"] != "scheduler" || defs[1]["group_name"] != "default" || defs[1]["replicas"] != int64(4) {
+		t.Fatal(defs)
+	}
+	exec := func(query string) {
+		_, e := s.db.Exec(query)
+		workerCheck(t, e)
+	}
+	exec("UPDATE worker_replicas SET legacy=0,draining=1 WHERE slot=1; UPDATE schedulers SET draining=1")
+	if fingerprint() != initial {
+		t.Fatal("drain changed definition")
+	}
+	exec("UPDATE worker_replicas SET draining=0; UPDATE schedulers SET draining=0")
+	for _, q := range []string{
+		"UPDATE worker_groups SET name='mail'",
+		"UPDATE worker_groups SET argv='[\"changed\"]'",
+		"UPDATE worker_groups SET grace_seconds=58",
+		"UPDATE worker_groups SET replicas=2",
+		"UPDATE schedulers SET grace_seconds=12",
+	} {
+		before := fingerprint()
+		exec(q)
+		if fingerprint() == before {
+			t.Fatal("unchanged definition", q)
+		}
+	}
+	before := fingerprint()
+	exec("DELETE FROM worker_replicas WHERE slot>2")
+	if fingerprint() != before {
+		t.Fatal("retiring surplus slots changed definition")
+	}
+	for range 2 {
+		tx, e := s.db.Begin()
+		workerCheck(t, e)
+		workerCheck(t, suspendProcesses(tx, 25))
+		workerCheck(t, tx.Commit())
+	}
+	rows, err = s.BackupRecords(t.Context(), item)
+	workerCheck(t, err)
+	defs = rows["suspended_processes"]
+	if len(rows["processes"]) != 0 || len(defs) != 2 || defs[1]["group_name"] != "mail" || defs[1]["replicas"] != int64(2) {
+		t.Fatal(rows)
+	}
 }

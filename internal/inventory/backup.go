@@ -73,6 +73,12 @@ func (s *Store) BackupRecords(ctx context.Context, item site.Site) (map[string][
 	if err != nil {
 		return nil, err
 	}
+	// Keep the legacy payload byte-compatible. For grouped inventories
+	// the manifest hash of records.json tracks configuration, not slots.
+	processes := "SELECT environment_id,role,generation,argv,grace_seconds,enabled FROM processes WHERE environment_id=? ORDER BY role"
+	if v >= workerGroupVersion {
+		processes = "SELECT " + definitionColumns + " FROM (" + processDefinitions + ") WHERE environment_id=? ORDER BY role,group_name"
+	}
 	out := make(map[string][]map[string]any)
 	for _, t := range []struct {
 		version     int
@@ -84,7 +90,8 @@ func (s *Store) BackupRecords(ctx context.Context, item site.Site) (map[string][
 		{10, "origins", "SELECT * FROM origins WHERE site_id=? ORDER BY url"},
 		{1, "migration_jobs", "SELECT j.*,r.id AS review_id,r.step AS review,r.finished_at AS reviewed_at FROM jobs j LEFT JOIN jobs r ON r.operation='site.migration.review' AND r.target=j.id WHERE j.target=? AND j.operation='site.migrate' ORDER BY j.rowid"},
 		{15, "migrations", "SELECT m.*,j.step,j.started_at,j.finished_at FROM migrations m JOIN jobs j ON j.id=m.job_id WHERE environment_id=? ORDER BY job_id"},
-		{processVersion, "processes", "SELECT environment_id,role,generation,argv,grace_seconds,enabled FROM processes WHERE environment_id=? ORDER BY role"},
+		{processVersion, "processes", processes},
+		{workerGroupVersion, "suspended_processes", "SELECT " + definitionColumns + " FROM suspended_processes WHERE environment_id=? ORDER BY role,group_name,generation"},
 		{19, "promotions", "SELECT p.* FROM promotions p JOIN candidates c ON c.job_id=p.candidate_id WHERE c.site_id=? ORDER BY p.rowid"},
 		{18, "baseline", "SELECT b.* FROM clone_baselines b JOIN environments e ON e.baseline_id=b.job_id WHERE e.id=?"},
 	} {
