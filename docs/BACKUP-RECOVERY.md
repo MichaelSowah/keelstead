@@ -75,7 +75,7 @@ Preview local retention with `keelstead backup prune --keep=7 --check`. Review e
 
 ## Planned retired data removal
 
-[Site deletion](CLI.md#delete-a-site) currently archives the environment. The [v0.3.5 proposal](milestones/v0.3.md#v035-dashboard-and-retired-data) adds a separate operation for permanently removing its retained data. It is unavailable in `v0.3.4-rc.1`.
+[Site deletion](CLI.md#delete-a-site) currently archives the environment. The [v0.3.5 proposal](milestones/v0.3.5.md#permanent-removal) adds a separate operation for permanently removing its retained data. It is unavailable in `v0.3.4-rc.1`.
 
 Preview the exact retired environment UUID, managed database and roles, encrypted settings, uploads and exclusively owned releases. Show dependencies and retained copies. Refuse an active identity, an unresolved reference or a conflicting backup, restore or promotion. Bind confirmation to the reviewed identity and resource list. Recheck both under lock and record progress. After interruption, require review and fresh confirmation.
 

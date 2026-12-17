@@ -1,6 +1,6 @@
 # Keelstead roadmap
 
-**Development status · 17 December 2026 · v0.1, v0.2, v0.2.1, v0.2.2, v0.3.1, v0.3.2, v0.3.3 and v0.3.4 closed**
+**Development status · 17 December 2026 · v0.1, v0.2, v0.2.1, v0.2.2, v0.3.1, v0.3.2, v0.3.3 and v0.3.4 closed · [v0.3.5 design under review](milestones/v0.3.5.md)**
 
 | Recent checkpoint | Status | Evidence or remaining work |
 |---|---|---|
@@ -94,7 +94,7 @@ The operator reports the VPS running `v0.3.3-dev.9` with inventory schema 25 and
 | [v0.3.2](milestones/v0.3.md#v032-backup-concurrency) · Closed | Concurrent backups, site reservations and emergency rollback priority. Deployments remain serialized. | [41 successful live rollbacks](milestones/v0.3.md#final-acceptance-on-17-december-2026), interrupted promotion recovery and backup isolation. |
 | [v0.3.3](milestones/v0.3.3.md#final-acceptance) · Closed | Named worker groups, a separate scheduler and a test-only Node.js schema migration. | Seven workers and one scheduler passed deployment, rollback, promotion and 16 interruption tests on the VPS. |
 | [v0.3.4](milestones/v0.3.4.md) · Closed | SSH tunnel to Caddy, Unix-only API, agent-enforced login and audit, status reads and single-site backups. | [Release checks](milestones/v0.3.4-step-e.md#release-checks) and the [live upgrade and rollback](milestones/v0.3.4-step-e.md#live-vps-rehearsal) passed. Both sites stayed online. |
-| [v0.3.5](milestones/v0.3.md#v035-dashboard-and-retired-data) | Vue 3 + Nuxt UI + Vite dashboard with job history, logs and charts. Review permanent deletion of retired data separately. | Exercise all five existing types through the UI and prove deletion cannot affect a reused domain. |
+| [v0.3.5](milestones/v0.3.5.md) · Design review | Vue 3 + Nuxt UI + Vite dashboard using the accepted API first. Review CLI-only permanent removal separately. | Exercise all five types, test a backup through the tunnel and prove removal preserves a replacement site. Review the [wider dashboard scope](milestones/v0.3.md#v035-dashboard-and-retired-data) before coding. |
 | [v0.3.6](milestones/v0.3.md#v036-nodejs-hosting) | Node.js hosting preset and CI template. | Stage, promote and roll back a server-rendered application. Serve the dashboard without a Node.js runtime. |
 
 The proposal keeps two-factor authentication in v0.4. Require it and review access controls before exposing management endpoints publicly. Evaluate repository-triggered CI separately from the dashboard build.
