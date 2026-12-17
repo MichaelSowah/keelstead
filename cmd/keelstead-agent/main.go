@@ -15,6 +15,13 @@ import (
 )
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "password-helper" {
+		if agent.PasswordHelper(os.Stdin, os.Stdout) != nil {
+			os.Exit(1)
+		}
+		return
+	}
+
 	if len(os.Args) == 2 && os.Args[1] == "version" {
 		fmt.Println("keelstead-agent", agent.Version)
 		return

@@ -8,9 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/helper"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
@@ -180,7 +182,35 @@ func recoverAPI(ctx context.Context, db *inventory.Store, h inventory.Server) er
 	if err != nil || !state.Pending {
 		return err
 	}
-	return errors.Join(apiSocket(ctx, false), disableRoutes(ctx, db, h, routing.System().Toggle))
+	return errors.Join(apiSocket(ctx, false), disableRoutes(ctx, db, h, routing.System().Toggle), disableAccess(ctx))
+}
+
+func OperatorAdmin() (*agent.Admin, error) {
+	if err := Supported(); err != nil {
+		return nil, err
+	}
+	if err := private(production.data, true); err != nil {
+		return nil, err
+	}
+	return agent.OpenAdmin(filepath.Join(production.data, "queue.db"))
+}
+
+func adminEnabled(ctx context.Context) bool {
+	a, err := OperatorAdmin()
+	if err != nil {
+		return true
+	}
+	defer a.Close()
+	return a.Enabled(ctx)
+}
+
+func disableAccess(ctx context.Context) error {
+	a, err := OperatorAdmin()
+	if err != nil {
+		return err
+	}
+	defer a.Close()
+	return a.Control(ctx, "api.disable")
 }
 
 func ToggleAPI(ctx context.Context, on bool) (string, error) {
@@ -191,10 +221,16 @@ func ToggleAPI(ctx context.Context, on bool) (string, error) {
 		// Close the public path before admission. Recheck under the writer
 		// in case an earlier enable was finishing while we waited.
 		stopErr := apiSocket(ctx, false)
+		revokeErr := disableAccess(ctx)
 		err := Sites().inventoryContext(asCaller(ctx, apiDisable), true, func(db *inventory.Store, h inventory.Server) error {
-			return errors.Join(apiSocket(ctx, false), disableRoutes(ctx, db, h, routing.System().Toggle))
+			shutdown := errors.Join(apiSocket(ctx, false), disableRoutes(ctx, db, h, routing.System().Toggle))
+			// Revoke under the writer too if a concurrent enable committed.
+			if revokeErr != nil || adminEnabled(ctx) {
+				revokeErr = disableAccess(ctx)
+			}
+			return shutdown
 		})
-		if err = errors.Join(stopErr, err); err != nil {
+		if err = errors.Join(stopErr, err, revokeErr); err != nil {
 			return "", err
 		}
 		return "Management listener disabled.", nil
@@ -234,6 +270,17 @@ func ToggleAPI(ctx context.Context, on bool) (string, error) {
 		if err != nil {
 			return err
 		}
+		admin, err := OperatorAdmin()
+		if err != nil {
+			return err
+		}
+		defer admin.Close()
+		if err = admin.Ready(ctx); err != nil {
+			return err
+		}
+		if err = probe("/usr/bin/systemctl", "is-active", "--quiet", "keelstead-password.socket"); err != nil {
+			return errors.New("start keelstead-password.socket first")
+		}
 		router := routing.System()
 		if err = router.Toggle(ctx, base, h.ID, true, func(ctx context.Context) error { return apiSocket(ctx, true) }); err != nil {
 			recovery, cancel := context.WithTimeout(context.Background(), 90*time.Second)
@@ -254,6 +301,9 @@ func ToggleAPI(ctx context.Context, on bool) (string, error) {
 		var fingerprint string
 		if err == nil {
 			fingerprint, err = target.Probe(ctx)
+			if err == nil && (!state.Enabled() || !admin.Enabled(ctx)) {
+				err = admin.Control(ctx, "api.enable")
+			}
 		}
 		if err != nil {
 			if state.Enabled() {
@@ -263,7 +313,7 @@ func ToggleAPI(ctx context.Context, on bool) (string, error) {
 			defer cancel()
 			return errors.Join(err, router.Toggle(recovery, base, h.ID, false, nil), apiSocket(recovery, false))
 		}
-		message = fmt.Sprintf("Management probe %s (inert, no login)\nCaddy root SHA-256 %s", target.URL(), fingerprint)
+		message = fmt.Sprintf("Management probe %s (operator login available)\nCaddy root SHA-256 %s", target.URL(), fingerprint)
 		return nil
 	})
 	return message, err

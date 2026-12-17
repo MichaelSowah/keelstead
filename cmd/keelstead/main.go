@@ -27,6 +27,8 @@ var version = agent.Version
 const usage = `Keelstead — single-server host management
 
   keelstead api enable|disable
+  keelstead operator create|reset|revoke
+  keelstead audit export
   keelstead agent status|pause|resume
   keelstead job submit < request.json
   keelstead job list
@@ -110,6 +112,8 @@ func run(args []string, out, errs io.Writer) int {
 		return 0
 	}
 	switch args[0] {
+	case "operator", "audit":
+		return operatorCommand(args, os.Stdin, out, errs)
 	case "api":
 		if len(args) != 2 || args[1] != "enable" && args[1] != "disable" {
 			fmt.Fprintln(errs, "usage: keelstead api enable|disable")

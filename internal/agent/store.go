@@ -19,7 +19,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const queueSchemaVersion = 2
+const queueSchemaVersion = 3
 
 const schema = `CREATE TABLE IF NOT EXISTS control (
  singleton INTEGER PRIMARY KEY CHECK(singleton=1),paused INTEGER NOT NULL
@@ -56,13 +56,27 @@ func open(path string, key []byte) (*store, error) {
 	if len(key) != 32 {
 		return nil, errors.New("invalid queue key")
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
-	if err == nil {
-		if err = f.Close(); err != nil {
+	db, err := queueDB(path, true)
+	if err != nil {
+		return nil, err
+	}
+	if err = prepareQueue(db); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return &store{db, key}, nil
+}
+
+func queueDB(path string, create bool) (*sql.DB, error) {
+	if create {
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+		if err == nil {
+			if err = f.Close(); err != nil {
+				return nil, err
+			}
+		} else if !os.IsExist(err) {
 			return nil, err
 		}
-	} else if !os.IsExist(err) {
-		return nil, err
 	}
 	info, err := os.Lstat(path)
 	if err != nil || info.Mode() != 0600 || int(info.Sys().(*syscall.Stat_t).Uid) != os.Geteuid() || info.Sys().(*syscall.Stat_t).Nlink != 1 {
@@ -76,11 +90,7 @@ func open(path string, key []byte) (*store, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	if err = prepareQueue(db); err != nil {
-		db.Close()
-		return nil, err
-	}
-	return &store{db, key}, nil
+	return db, nil
 }
 
 // The singleton agent lock covers this check and the migration. Check
@@ -110,13 +120,32 @@ func prepareQueue(db *sql.DB) error {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err = tx.Exec(schema); err != nil {
-		return err
-	}
-	if _, err = tx.Exec("PRAGMA user_version=2"); err != nil {
+	if err = upgradeQueue(tx, version); err != nil {
 		return err
 	}
 	return tx.Commit()
+}
+func upgradeQueue(tx *sql.Tx, version int) error {
+	var err error
+	if _, err = tx.Exec(schema); err != nil {
+		return err
+	}
+	if version == 2 {
+		var n int
+		if err = tx.QueryRow("SELECT count(*) FROM requests WHERE state IN ('queued','waiting','running')").Scan(&n); err != nil {
+			return err
+		}
+		if n != 0 {
+			return errors.New("drain the schema 2 queue with the previous agent before upgrading")
+		}
+	}
+	if _, err = tx.Exec(accountSchema); err != nil {
+		return err
+	}
+	if _, err = tx.Exec("PRAGMA user_version=3"); err != nil {
+		return err
+	}
+	return nil
 }
 
 func now() string { return time.Now().UTC().Format(time.RFC3339Nano) }
