@@ -209,10 +209,10 @@ func TestAgentCrashBoundary(t *testing.T) {
 			j := a.call("submit", "", &r).Job
 			ev, e := m.JobJournal(r.ID)
 			if phase == "before" {
-				if j.State != agent.Review || !a.call("status", "", nil).Status.Paused || e == nil {
+				if j.State != agent.Review || len(a.call("status", "", nil).Status.Holds) != 1 || e == nil {
 					t.Fatal(j, ev, e)
 				}
-				a.call("resume", "", nil)
+				a.call("ack", r.ID, nil)
 			} else {
 				must(t, e)
 				if j.State != agent.Success || j.Result != ev.Result || len(ev.Backups) != 1 {

@@ -91,11 +91,12 @@ kill -KILL "$pid"
 wait "$pid" || test $? -eq 137
 start_agent
 expect review
-keelstead agent status | grep '"Paused":true'
+keelstead agent status | grep '"Paused":false' | grep "$id"
 keelstead job journal "$id" | grep '"State":"started"' | grep '"State":"unfinished"'
 keelstead site reconcile
 keelstead site reconcile
-keelstead agent resume | grep '"Paused":false'
+keelstead job ack "$id"
+keelstead agent status | grep '"Paused":false'
 kill -TERM "$pid"
 wait "$pid"
 keelstead site list

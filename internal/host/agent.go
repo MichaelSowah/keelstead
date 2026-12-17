@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+	"time"
 
 	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/inventory"
@@ -73,7 +74,30 @@ func (m SiteManager) Bind(r agent.Request) (b agent.Binding, err error) {
 	err = m.withInventory(false, func(db *inventory.Store, h inventory.Server) error {
 		var e error
 		b, e = m.binding(db, h, r)
-		return e
+		if e != nil || r.Operation != "rollback" {
+			return e
+		}
+		// Check eligibility before allowing this request to stop a backup.
+		if e = requireSettled(db); e != nil {
+			return e
+		}
+		if retired, err := db.PendingRetirement(); err != nil || retired.ID != "" {
+			return errors.New("check pending retirement")
+		}
+		s, e := db.Site(r.Domain)
+		if e != nil {
+			return e
+		}
+		prior, e := previousRelease(db, s)
+		if e != nil {
+			return e
+		}
+		if !s.Direct() {
+			return m.requireServices()
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		return m.checkArtifact(ctx, db, s, prior)
 	})
 	return
 }

@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 
@@ -61,19 +62,32 @@ func (q *Queue) recover() error {
 	if err != nil {
 		return err
 	}
-	return q.finish(id, q.host.Recover(job))
+	return q.store.finish(id, q.host.Recover(job))
 }
 
-// Persist the hold before clearing an uncertain payload. A crash between
-// these two writes leaves dispatch paused while startup checks the journal.
-func (q *Queue) finish(id string, res Result) error {
-	if res.State == Review || res.State == Switched {
-		if _, err := q.store.db.Exec("UPDATE control SET paused=1"); err != nil {
-			return err
-		}
-		q.paused = true
+// A terminal state creates its hold atomically through the review_holds view.
+func (q *Queue) acknowledge(id string) (Job, error) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	j, err := q.lookup(id)
+	if err != nil {
+		return Job{}, err
 	}
-	return q.store.finish(id, res)
+	if j.State != Review && j.State != Switched {
+		return Job{}, errors.New("request has no review hold")
+	}
+	_, err = q.store.db.Exec("INSERT OR IGNORE INTO acknowledgements VALUES(?,?)", id, now())
+	if err == nil {
+		q.notify()
+	}
+	return j, err
+}
+
+func (q *Queue) rollbackAllowed(r Request) error {
+	if r.Operation == "rollback" && q.paused {
+		return fmt.Errorf("agent paused. Inspect pending work before running keelstead site rollback %s --expected-revision=%d", r.Domain, r.ExpectedRevision)
+	}
+	return nil
 }
 
 func (q *Queue) notify() {
@@ -104,6 +118,16 @@ func (q *Queue) Submit(r Request) (Job, error) {
 	if found {
 		return q.store.lookup(r.ID)
 	}
+	q.mu.Lock()
+	err = q.rollbackAllowed(r)
+	var backupID string
+	if q.active != nil && q.active.Operation == "backup" && q.active.State == "running" {
+		backupID = q.active.ID
+	}
+	q.mu.Unlock()
+	if err != nil {
+		return Job{}, err
+	}
 	binding, err := q.host.Bind(r)
 	if err != nil {
 		return Job{}, err
@@ -118,10 +142,13 @@ func (q *Queue) Submit(r Request) (Job, error) {
 	} else if ok {
 		return q.store.lookup(r.ID)
 	}
+	if err = q.rollbackAllowed(r); err != nil {
+		return Job{}, err
+	}
 	if err = q.store.insert(r, binding, data); err != nil {
 		return Job{}, err
 	}
-	if r.Operation == "rollback" && q.active != nil && (q.active.State == "waiting" && q.active.Priority == 0 || q.active.Operation == "backup") {
+	if r.Operation == "rollback" && q.active != nil && (q.active.State == "waiting" && q.active.Priority == 0 || q.active.ID == backupID) {
 		q.cancel()
 	}
 	q.notify()
@@ -155,8 +182,11 @@ func (q *Queue) Cancel(id string) (Job, error) {
 	return q.store.lookup(id)
 }
 
+type Hold struct{ ID, Domain, Environment, StageID string }
+
 type Status struct {
 	Paused, Stopping bool
+	Holds            []Hold
 	Active           *Job
 	Queued           int
 }
@@ -170,7 +200,22 @@ func (q *Queue) status() (Status, error) {
 		s.Active = &j
 	}
 	err := q.store.db.QueryRow("SELECT count(*) FROM requests WHERE state='queued'").Scan(&s.Queued)
-	return s, err
+	if err != nil {
+		return s, err
+	}
+	rows, err := q.store.db.Query("SELECT id,domain,environment,stage FROM review_holds ORDER BY id")
+	if err != nil {
+		return s, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var h Hold
+		if err := rows.Scan(&h.ID, &h.Domain, &h.Environment, &h.StageID); err != nil {
+			return s, err
+		}
+		s.Holds = append(s.Holds, h)
+	}
+	return s, rows.Err()
 }
 func (q *Queue) pause(paused bool) error {
 	q.mu.Lock()
@@ -217,7 +262,7 @@ func (q *Queue) runOne() (bool, error) {
 	}
 	req, err := s.load(j)
 	if err != nil || j.Version != Version {
-		err = q.finish(j.ID, Result{Review, "version or sealed request mismatch"})
+		err = q.store.finish(j.ID, Result{Review, "version or sealed request mismatch"})
 		q.mu.Unlock()
 		return true, err
 	}
@@ -255,7 +300,7 @@ func (q *Queue) runOne() (bool, error) {
 		_, err = s.db.Exec("UPDATE requests SET state='queued',step='dispatch' WHERE id=? AND state='waiting'", j.ID)
 		return true, err
 	}
-	return true, q.finish(j.ID, result)
+	return true, q.store.finish(j.ID, result)
 }
 
 func (q *Queue) run(ctx context.Context) error {

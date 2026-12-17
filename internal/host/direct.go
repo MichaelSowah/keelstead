@@ -128,25 +128,16 @@ func (m SiteManager) switchDirect(ctx context.Context, db *inventory.Store, s si
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 	if op == "site.rollback" {
-		for rev := s.Revision - 1; rev > 0; rev-- {
-			prior, _, err := db.Deployment(s, rev)
-			if err != nil {
-				return err
-			}
-			if prior.Digest == s.Active.Digest {
-				continue
-			}
-			if err = m.checkArtifact(ctx, db, s, prior); err != nil {
-				return err
-			}
-			s.Candidate, err = db.StageArtifact(s, prior)
-			if err != nil {
-				return err
-			}
-			break
+		prior, err := previousRelease(db, s)
+		if err != nil {
+			return err
 		}
-		if !s.Candidate.Open() {
-			return errors.New("no earlier distinct release")
+		if err = m.checkArtifact(ctx, db, s, prior); err != nil {
+			return err
+		}
+		s.Candidate, err = db.StageArtifact(s, prior)
+		if err != nil {
+			return err
 		}
 	} else if err := m.checkArtifact(ctx, db, s, s.Candidate); err != nil {
 		return err

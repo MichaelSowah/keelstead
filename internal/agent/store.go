@@ -29,6 +29,14 @@ CREATE TABLE IF NOT EXISTS requests(
  started TEXT NOT NULL DEFAULT '', finished TEXT NOT NULL DEFAULT '', result TEXT NOT NULL DEFAULT '',
  fingerprint BLOB NOT NULL, payload BLOB
 ) STRICT;
+CREATE TABLE IF NOT EXISTS acknowledgements (
+ id TEXT PRIMARY KEY, acknowledged TEXT NOT NULL
+) STRICT;
+CREATE VIEW IF NOT EXISTS review_holds AS SELECT id,domain,
+ json_extract(binding,'$.Environment') AS environment,
+ json_extract(binding,'$.StageID') AS stage
+ FROM requests WHERE state IN ('review','switched')
+ AND id NOT IN (SELECT id FROM acknowledgements);
 CREATE INDEX IF NOT EXISTS pending ON requests(state,priority DESC);
 CREATE UNIQUE INDEX IF NOT EXISTS single_executor ON requests((1)) WHERE state IN ('waiting','running');`
 
@@ -149,7 +157,12 @@ func (s *store) load(j Job) (Request, error) {
 
 func (s *store) next() (Job, error) {
 	var id string
-	err := s.db.QueryRow("SELECT id FROM requests WHERE state='queued' ORDER BY priority DESC,rowid LIMIT 1").Scan(&id)
+	err := s.db.QueryRow(`SELECT r.id FROM requests r WHERE r.state='queued'
+ AND (r.operation='rollback' OR NOT EXISTS (
+ SELECT 1 FROM review_holds h WHERE h.environment='' OR r.domain=''
+ OR h.environment IN (json_extract(r.binding,'$.Environment'),json_extract(r.binding,'$.StageID'))
+ OR (h.stage!='' AND h.stage IN (json_extract(r.binding,'$.Environment'),json_extract(r.binding,'$.StageID')))))
+ ORDER BY priority DESC,rowid LIMIT 1`).Scan(&id)
 	if err != nil {
 		return Job{}, err
 	}

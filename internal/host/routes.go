@@ -28,6 +28,31 @@ func (m SiteManager) Activate(ctx context.Context, domain, id, mode string, expe
 	return m.switchSite(ctx, domain, id, mode, expected, "site.activate")
 }
 
+// A restart can record the same release again. Resolve the first distinct
+// release using the same rules at queue admission and execution.
+func previousRelease(db *inventory.Store, s site.Site) (site.Candidate, error) {
+	for rev := s.Revision - 1; rev > 0; rev-- {
+		prior, _, err := db.Deployment(s, rev)
+		if err != nil {
+			return prior, err
+		}
+		if s.Direct() {
+			if prior.Digest == s.Active.Digest {
+				continue
+			}
+		} else {
+			if prior.Image == s.Active.Image {
+				continue
+			}
+			if prior.Config != s.Active.Config {
+				return prior, errors.New("rollback references a different configuration; deploy the earlier digest explicitly after reviewing settings")
+			}
+		}
+		return prior, nil
+	}
+	return site.Candidate{}, errors.New("no earlier distinct release")
+}
+
 func (m SiteManager) Rollback(ctx context.Context, domain string, expected int64) error {
 	return m.switchSite(ctx, domain, "", "", expected, "site.rollback")
 }
@@ -81,21 +106,13 @@ func (m SiteManager) switchSite(ctx context.Context, domain, id, mode string, ex
 		if op == "site.restart" || op == "site.rollback" {
 			image := s.Active.Image
 			if op == "site.rollback" {
-				// A rolling restart creates a revision with the same digest.
-				for rev := s.Revision - 1; rev > 0 && image == s.Active.Image; rev-- {
-					prior, _, err := db.Deployment(s, rev)
-					if err != nil {
-						return err
-					}
-					image = prior.Image
-					if image != s.Active.Image && prior.Config != s.Active.Config {
-						return errors.New("rollback references a different configuration; deploy the earlier digest explicitly after reviewing settings")
-					}
+				prior, e := previousRelease(db, s)
+				if e != nil {
+					return e
 				}
+				image = prior.Image
 				s.Config = s.Active.Config
-				if image == s.Active.Image {
-					return errors.New("no earlier distinct image to restore")
-				}
+
 			}
 			s.Candidate, err = db.BeginCandidate(s, image, expected)
 			if err != nil {

@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -123,8 +124,10 @@ func TestEncryptedIdempotentQueue(t *testing.T) {
 				run(t, q)
 			}
 			state(t, q, r.ID, end)
-			if q.paused != (end == Review) {
-				t.Fatal("review must pause dispatch")
+			status, err := q.status()
+			must(t, err)
+			if status.Paused || (len(status.Holds) > 0) != (end == Review) {
+				t.Fatal("incorrect hold", status)
 			}
 			if submit(t, q, r).State != end {
 				t.Fatal("duplicate replay")
@@ -293,4 +296,71 @@ func TestSocketVersionAndDisconnect(t *testing.T) {
 	state(t, q, r.ID, Success)
 	stop()
 	must(t, <-done)
+}
+
+func TestReviewHoldAndPausedRollback(t *testing.T) {
+	f := &fake{execute: func(c context.Context, j Job, r Request, begin func() bool) Result {
+		if !begin() {
+			return Result{Failed, "refused"}
+		}
+		if j.Operation == "migrate" {
+			return Result{Review, "inspect"}
+		}
+		return Result{Success, "done"}
+	}}
+	q := testQueue(t, f)
+	m := submit(t, q, request("migrate"))
+	run(t, q)
+	b := submit(t, q, request("backup"))
+	must(t, q.pause(true))
+	if _, err := q.Submit(request("rollback")); err == nil || !strings.Contains(err.Error(), "keelstead site rollback one.test --expected-revision=3") {
+		t.Fatal(err)
+	}
+	must(t, q.pause(false))
+	if did, e := q.runOne(); did || e != nil {
+		t.Fatal("resume bypassed review")
+	}
+	rb := submit(t, q, request("rollback"))
+	run(t, q)
+	state(t, q, rb.ID, Success)
+	state(t, q, b.ID, "queued")
+	st, e := q.status()
+	must(t, e)
+	if st.Paused || len(st.Holds) != 1 || st.Holds[0].ID != m.ID || st.Holds[0].Domain != "one.test" {
+		t.Fatal(st)
+	}
+	if _, e = q.acknowledge(rb.ID); e == nil {
+		t.Fatal("wrong acknowledgement")
+	}
+	_, e = q.acknowledge(m.ID)
+	must(t, e)
+	run(t, q)
+	state(t, q, b.ID, Success)
+}
+
+func TestPausedRollbackPreservesRunningBackup(t *testing.T) {
+	started := make(chan context.Context, 1)
+	release := make(chan struct{})
+	f := &fake{execute: func(c context.Context, j Job, r Request, begin func() bool) Result {
+		if !begin() {
+			return Result{Failed, "refused"}
+		}
+		started <- c
+		<-release
+		return Result{Success, "done"}
+	}}
+	q := testQueue(t, f)
+	b := submit(t, q, request("backup"))
+	done := make(chan error, 1)
+	go func() { _, e := q.runOne(); done <- e }()
+	c := <-started
+	must(t, q.pause(true))
+	_, e := q.Submit(request("rollback"))
+	cancelled := c.Err()
+	close(release)
+	must(t, <-done)
+	if e == nil || cancelled != nil {
+		t.Fatal("paused rollback stopped backup")
+	}
+	state(t, q, b.ID, Success)
 }

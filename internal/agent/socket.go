@@ -34,7 +34,7 @@ func (q *Queue) handle(m Message) Reply {
 		reply.Error = "CLI and agent versions differ"
 		return reply
 	}
-	if (m.Action == "submit") != (m.Input != nil) || (m.Action == "get" || m.Action == "cancel") != (m.ID != "") {
+	if (m.Action == "submit") != (m.Input != nil) || (m.Action == "get" || m.Action == "cancel" || m.Action == "ack") != (m.ID != "") {
 		reply.Error = "invalid operation parameters"
 		return reply
 	}
@@ -54,6 +54,8 @@ func (q *Queue) handle(m Message) Reply {
 		job, err = q.Submit(*m.Input)
 	case "get":
 		job, err = q.lookup(m.ID)
+	case "ack":
+		job, err = q.acknowledge(m.ID)
 	case "cancel":
 		job, err = q.Cancel(m.ID)
 	case "list":

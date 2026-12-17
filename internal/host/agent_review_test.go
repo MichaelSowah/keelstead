@@ -64,3 +64,13 @@ func TestAgentCommittedSwitch(t *testing.T) {
 		})
 	}
 }
+
+func TestAgentRejectsIneligibleRollback(t *testing.T) {
+	m, _, _ := promotionFixture(t, "docker", "")
+	c, e := m.Launch(t.Context(), stageSource, sourceImage, 1)
+	must(t, e)
+	must(t, m.Activate(t.Context(), stageSource, c.ID, "local", 1))
+	if _, e = m.Bind(agent.Request{Operation: "rollback", Domain: stageSource, ExpectedRevision: 2}); e == nil {
+		t.Fatal("no distinct release to roll back to")
+	}
+}

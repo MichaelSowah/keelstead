@@ -26,7 +26,7 @@ const usage = `Keelstead — single-server host management
   keelstead agent status|pause|resume
   keelstead job submit < request.json
   keelstead job list
-  keelstead job status|cancel|journal REQUEST_ID
+  keelstead job status|cancel|ack|journal REQUEST_ID
 
   keelstead network protect [--apply]
   keelstead version
