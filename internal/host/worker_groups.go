@@ -179,64 +179,8 @@ func (m SiteManager) changeGroup(ctx context.Context, db *inventory.Store, s sit
 	return m.syncGroup(ctx, db, s, req.Group, priorDrains)
 }
 
-// Only touch the requested group. All surplus slots already carry durable
-// drain intent. Start their waits together, then retire successes individually.
 func (m SiteManager) syncGroup(ctx context.Context, db *inventory.Store, s site.Site, group string, priorDrains map[int]bool) error {
-	ps, err := db.Processes(s)
-	if err != nil {
-		return err
-	}
-	d, err := m.connect()
-	if err != nil {
-		return err
-	}
-	defer d.Close()
-	ops, ok := d.(processEngine)
-	if !ok {
-		return errors.New("process control unavailable")
-	}
-	type result struct {
-		p   site.Process
-		err error
-	}
-	done := make(chan result, len(ps))
-	pending := 0
-	for i := len(ps) - 1; i >= 0; i-- {
-		p := ps[i]
-		if p.Group != group || p.Enabled || priorDrains[p.Slot] {
-			continue
-		}
-		pending++
-		go func() {
-			wait, cancel := context.WithTimeout(ctx, time.Duration(p.GraceSeconds)*time.Second)
-			defer cancel()
-			done <- result{p, ops.DrainProcess(wait, s, p)}
-		}()
-	}
-	var failures []error
-	for range pending {
-		r := <-done
-		if r.err == nil {
-			r.err = db.SetProcessState(s, r.p, false, false)
-		}
-		if r.err != nil {
-			failures = append(failures, fmt.Errorf("worker %s slot %d drain incomplete: %w", group, r.p.Slot, r.err))
-		}
-	}
-	if pending != 0 || len(priorDrains) != 0 || s.Stopped {
-		return errors.Join(failures...)
-	}
-	// Serialize creates so every start rechecks available memory after the
-	// preceding startup. Cross-group handoff is a separate deployment step.
-	for _, p := range ps {
-		if p.Group != group {
-			continue
-		}
-		if e := m.syncProcess(ctx, db, d, ops, s, p, false); e != nil {
-			failures = append(failures, fmt.Errorf("worker %s slot %d: %w", group, p.Slot, e))
-		}
-	}
-	return errors.Join(failures...)
+	return m.runProcesses(ctx, db, s, processPass{group: group, prior: priorDrains})
 }
 
 // WorkerGroups reports each bound slot, including retired slots whose

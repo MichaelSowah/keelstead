@@ -11,6 +11,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/keelstead/keelstead/internal/engine"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/site"
 )
@@ -36,9 +37,9 @@ type processEngine interface {
 }
 
 type ProcessStatus struct {
-	State, Deployment, Owner string
-	Enabled, Draining        bool
-	GraceSeconds             int
+	State, Deployment, Owner, BlockedBy string
+	Enabled, Draining                   bool
+	GraceSeconds                        int
 }
 
 // SetProcess persists the desired state before touching Docker. A repeat
@@ -146,6 +147,11 @@ func (m SiteManager) ProcessStatus(ctx context.Context, domain, role string) (st
 			}
 			probe, cancel := context.WithTimeout(ctx, 5*time.Second)
 			defer cancel()
+			if role == "scheduler" && p.Enabled && !s.Stopped {
+				if _, blocked := workerReadiness(probe, ops, s, ps); blocked != nil {
+					status.BlockedBy = blocked.Error()
+				}
+			}
 			status.State, e = ops.InspectProcess(probe, s, p)
 			if e == nil && status.State == "running" {
 				status.Deployment = s.Active.ID
@@ -157,47 +163,7 @@ func (m SiteManager) ProcessStatus(ctx context.Context, domain, role string) (st
 	return
 }
 
-// The writer lock fences configuration, deployment and power changes.
-// The active SQLite deployment is the only release allowed to start jobs.
-func (m SiteManager) syncProcesses(ctx context.Context, db *inventory.Store, s site.Site, drain bool, only string) error {
-	if !s.CanRunProcesses() {
-		return nil
-	}
-	ps, err := db.Processes(s)
-	if err != nil || len(ps) == 0 {
-		return err
-	}
-	d, err := m.connect()
-	if err != nil {
-		return err
-	}
-	defer d.Close()
-	ops, ok := d.(processEngine)
-	if !ok {
-		return errors.New("process control unavailable")
-	}
-	// Stop the producer first. Resume consumers before scheduling new jobs.
-	if !drain && !s.Stopped {
-		// A pending scheduler disable must finish even if the worker cannot
-		// restart. The query returns scheduler before worker.
-		if ps[0].Role == "scheduler" && ps[0].Enabled {
-			slices.Reverse(ps)
-		}
-	}
-	for _, p := range ps {
-		if only != "" && p.Role != only {
-			continue
-		}
-		if err = m.syncProcess(ctx, db, d, ops, s, p, drain || s.Stopped); err != nil {
-			// If the producer cannot drain, leave its consumer available.
-			// If the consumer cannot start, do not resume scheduling yet.
-			return fmt.Errorf("%s %s incomplete, run site reconcile: %w", s.Domain, p.Role, err)
-		}
-	}
-	return nil
-}
-
-func (m SiteManager) syncProcess(ctx context.Context, db *inventory.Store, d candidateEngine, ops processEngine, s site.Site, p site.Process, drain bool) error {
+func (m SiteManager) syncProcess(ctx context.Context, db *inventory.Store, d candidateEngine, ops processEngine, s site.Site, p site.Process, drain bool, batch *engine.WorkerStarts) error {
 	// Earlier slots in this pass may now have different container IDs
 	// or have left a legacy name. Refresh under the same writer before
 	// asking Docker to validate siblings, including after a partial start.
@@ -232,9 +198,7 @@ func (m SiteManager) syncProcess(ctx context.Context, db *inventory.Store, d can
 				return err
 			}
 		}
-		wait, stop := context.WithTimeout(ctx, time.Duration(p.GraceSeconds)*time.Second)
-		err = ops.DrainProcess(wait, s, p)
-		stop()
+		err = drainSlot(ctx, ops, s, p)
 		if err != nil {
 			return err
 		}
@@ -292,7 +256,14 @@ func (m SiteManager) syncProcess(ctx context.Context, db *inventory.Store, d can
 		}
 		p.Legacy, p.ContainerID, p.DeploymentID = false, "", ""
 	}
-	if err = ops.StartProcess(ctx, s, p, env); err != nil {
+	if starter, ok := ops.(interface {
+		StartWorker(context.Context, site.Site, site.Process, site.Environment, *engine.WorkerStarts) error
+	}); ok && p.GroupID != "" && batch != nil {
+		err = starter.StartWorker(ctx, s, p, env, batch)
+	} else {
+		err = ops.StartProcess(ctx, s, p, env)
+	}
+	if err != nil {
 		return err
 	}
 	return bind()

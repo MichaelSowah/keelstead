@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/keelstead/keelstead/internal/agent"
@@ -159,12 +160,12 @@ func (m SiteManager) publish(ctx context.Context, db *inventory.Store, s site.Si
 		return err
 	}
 	if err = m.syncProcesses(ctx, db, s, true, ""); err != nil {
-		return errors.Join(err, db.FinishRoute(p.ID, false))
+		return errors.Join(err, m.abortSwitch(db, p, s, true))
 	}
 	if err = m.router.Install(ctx, before, after, false); err == nil {
 		err = m.verify(ctx, next)
 	} else if errors.Is(err, routing.ErrUntouched) {
-		return errors.Join(err, m.abortSwitch(db, p, s))
+		return errors.Join(err, m.abortSwitch(db, p, s, false))
 	}
 	if err == nil && !s.Direct() {
 		probe := s
@@ -251,27 +252,36 @@ func (m SiteManager) restore(db *inventory.Store, p inventory.Change, s site.Sit
 	if err != nil {
 		return fmt.Errorf("route recovery incomplete; run keelstead site reconcile: %w", err)
 	}
-	return m.abortSwitch(db, p, s)
+	return m.abortSwitch(db, p, s, false)
 }
 
-func (m SiteManager) abortSwitch(db *inventory.Store, p inventory.Change, s site.Site) error {
+func (m SiteManager) abortSwitch(db *inventory.Store, p inventory.Change, s site.Site, partial bool) error {
 	if err := db.FinishRoute(p.ID, false); err != nil {
 		return err
 	}
-	return m.syncProcesses(context.Background(), db, s, false, "")
+	return m.resumeProcesses(db, s, partial)
 }
 
 // A failed process start must not roll traffic back across a commit or
 // leave the host-wide route journal blocking repairs on unrelated sites.
 func (m SiteManager) finishSwitch(ctx context.Context, db *inventory.Store, d candidateEngine, p inventory.Change, s site.Site, previous site.Candidate) error {
-	err := m.syncProcesses(ctx, db, s, false, "")
-	if err != nil {
-		err = fmt.Errorf("route committed, background work pending: %w", err)
+	// Keep the journal pending through cleanup and any memory retry.
+	release := sync.OnceValue(func() error { return removePrevious(d, s, previous) })
+	pass := processPass{}
+	if previous.ID != "" {
+		pass.releaseWeb = release
 	}
-	return errors.Join(err, finishDrain(db, d, p, s, previous))
+	err := m.runProcesses(ctx, db, s, pass)
+	if err != nil {
+		err = fmt.Errorf("route committed, switched to revision %d with background work pending: %w", s.Revision, err)
+	}
+	if cleanup := release(); cleanup != nil {
+		return errors.Join(err, cleanup)
+	}
+	return errors.Join(err, db.FinishRoute(p.ID, true))
 }
 
-func finishDrain(db *inventory.Store, docker candidateEngine, p inventory.Change, s site.Site, previous site.Candidate) error {
+func removePrevious(docker candidateEngine, s site.Site, previous site.Candidate) error {
 	if previous.ID != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
 		defer cancel()
@@ -281,7 +291,7 @@ func finishDrain(db *inventory.Store, docker candidateEngine, p inventory.Change
 			return fmt.Errorf("route committed, cleanup pending; run keelstead site reconcile: %w", err)
 		}
 	}
-	return db.FinishRoute(p.ID, true)
+	return nil
 }
 
 // Reconcile always restores the last SQLite commit, including when a process

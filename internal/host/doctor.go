@@ -90,32 +90,53 @@ func (m SiteManager) processHealth() Check {
 			if err != nil {
 				return err
 			}
+			if ops == nil {
+				d, err := m.connect()
+				if err != nil {
+					return err
+				}
+				defer d.Close()
+				var ok bool
+				ops, ok = d.(processEngine)
+				if !ok {
+					return errors.New("process inspection unavailable")
+				}
+			}
+			hasWorker := false
+			var blocked []string
+			waiting := false
 			for _, p := range ps {
-				if !p.Enabled || p.Draining {
+				hasWorker = hasWorker || p.Role == "worker"
+				if !p.Enabled && !p.Draining {
 					continue
 				}
-				if ops == nil {
-					d, err := m.connect()
-					if err != nil {
-						return err
-					}
-					defer d.Close()
-					var ok bool
-					ops, ok = d.(processEngine)
-					if !ok {
-						return errors.New("process inspection unavailable")
-					}
-				}
-				state, err := ops.InspectProcessHealth(ctx, s, p)
-				if err != nil {
-					state = "inspection failed"
+				state, e := ops.InspectProcessHealth(ctx, s, p)
+				if e != nil {
+					state = "inspection failed: " + e.Error()
+				} else if p.Draining {
+					state = "draining"
 				}
 				if state != "running" {
-					issues = append(issues, s.Domain+" "+p.Role+" "+state)
+					label := processLabel(p)
+					issues = append(issues, s.Domain+" "+label+" "+state)
+					if p.Enabled && p.Role == "worker" {
+						blocked = append(blocked, label)
+					}
+					if p.Enabled && p.Role == "scheduler" {
+						waiting = true
+					}
 				}
 				if ctx.Err() != nil {
 					return ctx.Err()
 				}
+			}
+			if !hasWorker {
+				if e := ops.CheckNoWorker(ctx, s); e != nil {
+					issues = append(issues, s.Domain+" "+e.Error())
+				}
+			}
+			if waiting && len(blocked) > 0 {
+				issues = append(issues, s.Domain+" scheduler waiting for "+strings.Join(blocked, ", "))
 			}
 		}
 		return nil

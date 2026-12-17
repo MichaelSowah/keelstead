@@ -41,6 +41,9 @@ func (m SiteManager) Delete(ctx context.Context, domain, confirmation string) er
 			}
 		}
 		if err = m.syncProcesses(ctx, db, s, true, ""); err != nil {
+			if !recovering && !s.Stopped {
+				return errors.Join(err, m.resumeProcesses(db, s, true))
+			}
 			return err
 		}
 		if !recovering {

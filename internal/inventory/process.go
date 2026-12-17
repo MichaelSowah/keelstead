@@ -150,6 +150,39 @@ func (s *Store) EnableProcess(item site.Site, p site.Process) error {
 	return tx.Commit()
 }
 
+// SetDrainIntent fences the entire handoff in one commit. If the scheduler
+// refused to stop, undo only new, unsignalled worker intents. Unlike a
+// completed drain, this must retain their original names and bindings.
+func (s *Store) SetDrainIntent(item site.Site, ps []site.Process, begin bool) error {
+	grouped, err := s.WorkerGroupsReady()
+	if err != nil {
+		return err
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, p := range ps {
+		if p.Draining || (!begin && p.Role == "scheduler") {
+			continue
+		}
+		switch {
+		case !grouped:
+			err = change(tx, "UPDATE processes SET draining=? WHERE environment_id=? AND role=? AND generation=?", begin, item.ID, p.Role, p.Generation)
+		case p.Role == "scheduler":
+			err = change(tx, "UPDATE schedulers SET draining=1 WHERE environment_id=? AND generation=?", item.ID, p.Generation)
+		default:
+			err = change(tx, `UPDATE worker_replicas SET draining=? WHERE group_id=? AND slot=?
+ AND EXISTS(SELECT 1 FROM worker_groups WHERE id=? AND environment_id=? AND generation=?)`, begin, p.GroupID, p.Slot, p.GroupID, item.ID, p.Generation)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 func (s *Store) SetProcessState(item site.Site, p site.Process, enabled, draining bool) error {
 	v, err := s.schemaVersion()
 	if err != nil {

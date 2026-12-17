@@ -99,6 +99,9 @@ func processCommand(role string, args []string, out, errs io.Writer, m host.Site
 	}
 	fmt.Fprintf(out, "%s: %s enabled=%t draining=%t drain=%ds deployment=%s\n", role, r.State, r.Enabled, r.Draining, r.GraceSeconds, r.Deployment)
 	if role == "scheduler" {
+		if r.BlockedBy != "" {
+			fmt.Fprintln(out, "Waiting for", r.BlockedBy)
+		}
 		owner := r.Owner
 		if owner == "" {
 			owner = "none"

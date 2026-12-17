@@ -233,6 +233,9 @@ func (m SiteManager) applyPower(ctx context.Context, db *inventory.Store, s site
 	}
 	if stop {
 		if err = m.syncProcesses(ctx, db, s, true, ""); err != nil {
+			if !recovering && !s.Stopped {
+				return errors.Join(err, m.resumeProcesses(db, s, true))
+			}
 			return err
 		}
 	}
@@ -251,7 +254,7 @@ func (m SiteManager) applyPower(ctx context.Context, db *inventory.Store, s site
 	if stop {
 		if err = m.router.Install(ctx, before, after, recovering); err != nil {
 			if !recovering && errors.Is(err, routing.ErrUntouched) {
-				return errors.Join(err, db.FinishPower(p, s, false), m.syncProcesses(context.Background(), db, s, false, ""))
+				return errors.Join(err, db.FinishPower(p, s, false), m.resumeProcesses(db, s, false))
 			}
 			return pending(err)
 		}

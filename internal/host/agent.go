@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/keelstead/keelstead/internal/agent"
@@ -306,6 +307,10 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 		result := agent.Result{State: agent.Failed, Info: "inspect site status and backup history"}
 		if r.Operation != "backup" {
 			result = m.changeError(db, r)
+			var handoff *handoffError
+			if result.State == agent.Switched && errors.As(err, &handoff) {
+				result.Info += ", pending " + strings.Join(handoff.pending, ", ")
+			}
 		}
 		var timeout *postgres.TimeoutError
 		if errors.As(err, &timeout) {

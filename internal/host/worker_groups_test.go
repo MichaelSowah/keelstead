@@ -37,11 +37,16 @@ type replicaDocker struct {
 
 func replicaFixture(t *testing.T) (SiteManager, *replicaDocker) {
 	t.Helper()
-	m, d, _ := processFixture(t)
+	m, r, _ := groupPromotionFixture(t)
+	return m, r
+}
+func groupPromotionFixture(t *testing.T) (SiteManager, *replicaDocker, PromotionRequest) {
+	t.Helper()
+	m, d, o := processFixture(t)
 	r := &replicaDocker{processDocker: d, live: map[string]string{}, identities: map[string]site.Process{}, stuck: map[string]bool{}}
 	m.connect = func() (candidateEngine, error) { return r, nil }
 	must(t, m.UpgradeWorkers(t.Context()))
-	return m, r
+	return m, r, o
 }
 func replicaKey(p site.Process) string { return fmt.Sprintf("%s/%d", p.Group, p.Slot) }
 func (r *replicaDocker) CheckCapacity(_ context.Context, _ string, w map[string]int64, n int64) error {
@@ -73,6 +78,9 @@ func (r *replicaDocker) InspectProcess(_ context.Context, s site.Site, p site.Pr
 		}
 	}
 
+	if r.live[replicaKey(p)] != "" && r.identities[replicaKey(p)].DeploymentID != "" && r.identities[replicaKey(p)].DeploymentID != s.Active.ID {
+		return "", errors.New("wrong live deployment")
+	}
 	if r.live[replicaKey(p)] == "" {
 		return "missing", nil
 	}
@@ -85,7 +93,7 @@ func (r *replicaDocker) InspectProcessHealth(ctx context.Context, s site.Site, p
 	return r.InspectProcess(ctx, s, p)
 }
 
-func (r *replicaDocker) StartProcess(_ context.Context, _ site.Site, p site.Process, _ site.Environment) error {
+func (r *replicaDocker) StartProcess(_ context.Context, s site.Site, p site.Process, _ site.Environment) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	k := replicaKey(p)
@@ -95,6 +103,7 @@ func (r *replicaDocker) StartProcess(_ context.Context, _ site.Site, p site.Proc
 	r.starts = append(r.starts, k)
 	r.live[k] = fmt.Sprintf("id-%d", len(r.starts))
 	p.Peers = nil
+	p.DeploymentID = s.Active.ID
 	r.identities[k] = p
 	return nil
 }
@@ -459,7 +468,9 @@ func TestGroupLowerTargetWithStuckSurplus(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.over = true
-	must(t, m.ScaleWorkers(ctx, stageSource, "mail", 1))
+	if err := m.ScaleWorkers(ctx, stageSource, "mail", 1); err == nil || !strings.Contains(err.Error(), "slot 4 is still draining") {
+		t.Fatal(err)
+	}
 	after := replicas(t, m)
 	if len(after) != 2 || !after[0].Enabled || after[0].ContainerID != before[0].ContainerID || after[0].Replicas != 1 || after[1].Slot != 4 || after[1].Enabled || !after[1].Draining || after[1].ContainerID != before[3].ContainerID {
 		t.Fatal(after)
