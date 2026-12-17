@@ -9,6 +9,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/url"
 	"os"
 	"syscall"
@@ -17,6 +18,8 @@ import (
 	"github.com/keelstead/keelstead/internal/vault"
 	_ "modernc.org/sqlite"
 )
+
+const queueSchemaVersion = 1
 
 const schema = `CREATE TABLE IF NOT EXISTS control (
  singleton INTEGER PRIMARY KEY CHECK(singleton=1),paused INTEGER NOT NULL
@@ -66,17 +69,53 @@ func open(path string, key []byte) (*store, error) {
 	}
 	// No WAL retaining old payloads. Terminal transitions clear payloads and
 	// retain only a keyed duplicate check and bounded, non-sensitive metadata.
-	u := url.URL{Scheme: "file", Path: path, RawQuery: "mode=rw&_pragma=secure_delete(ON)&_pragma=journal_mode(DELETE)&_pragma=synchronous(FULL)&_pragma=busy_timeout(3000)"}
+	u := url.URL{Scheme: "file", Path: path, RawQuery: "mode=rw&_pragma=secure_delete(ON)&_pragma=synchronous(FULL)&_pragma=busy_timeout(3000)"}
 	db, err := sql.Open("sqlite", u.String())
 	if err != nil {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	if _, err = db.Exec(schema); err != nil {
+	if err = prepareQueue(db); err != nil {
 		db.Close()
 		return nil, err
 	}
 	return &store{db, key}, nil
+}
+
+// The singleton agent lock covers this check and the migration. Check
+// compatibility before changing even the persistent journal mode.
+func prepareQueue(db *sql.DB) error {
+	var version int
+	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+		return err
+	}
+	if version < 0 || version > queueSchemaVersion {
+		return fmt.Errorf("unsupported queue.db schema %d (agent supports up to %d)", version, queueSchemaVersion)
+	}
+	var mode string
+	if err := db.QueryRow("PRAGMA journal_mode=DELETE").Scan(&mode); err != nil {
+		return err
+	}
+	if mode != "delete" {
+		return errors.New("queue requires SQLite DELETE journal mode")
+	}
+	if version == queueSchemaVersion {
+		return nil
+	}
+	// Version zero covers both new files and unversioned v0.3.1 queues.
+	// Keep the version marker atomic with the idempotent schema creation.
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec(schema); err != nil {
+		return err
+	}
+	if _, err = tx.Exec("PRAGMA user_version=1"); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func now() string { return time.Now().UTC().Format(time.RFC3339Nano) }

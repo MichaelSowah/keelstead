@@ -84,6 +84,8 @@ The agent commits `running` to `queue.db` under the host writer lock. Schema 23 
 
 Both [single-site import](../internal/host/import.go) and [host restore](../internal/host/restore.go) can replace the inventory file. Keep pending requests outside the replaceable inventory. The UUID of the latest initialization, host restore or site import journal entry identifies the inventory. File copies preserve it, and each replacement transaction generates a new UUID. Pause dispatch during replacement, invalidate stale work and recheck server identity, environment identity and revision before execution. Never import runnable requests from a backup. Keep the same checks for the direct CLI recovery path.
 
+The queue uses its own [SQLite user version](https://www.sqlite.org/pragma.html#pragma_user_version). Under the singleton lock, the agent reads that version before changing journal mode, running migrations or recovering interrupted work. Version 0 covers new and unversioned files. The first migration commits the queue tables and version 1 marker together. A newer schema stops startup. The inventory and socket protocol evolve independently.
+
 ## Host layout
 
 Use the [standard host paths](CONVENTIONS.md#host-paths). The CLI checks the generated server ID and key version in `/etc/keelstead/keelstead.yaml` against the inventory in `/var/lib/keelstead/keelstead.db`. Keep temporary sockets under `/run/keelstead/` so they can be recreated after a reboot.

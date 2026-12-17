@@ -94,6 +94,8 @@ After an unexpected exit, only unstarted waiters return to the queue. A running 
 
 ## Upgrade order
 
+The local `queue.db` has its own schema version, currently 1. On startup the agent upgrades an unversioned v0.3.1 queue in place. If startup reports a newer queue schema, keep the queue intact and install a compatible agent and CLI. Do not clear the version marker or recreate the file. Inventory schema 24 and socket protocol 1 are separate compatibility checks.
+
 1. Stop new submissions and coordinate CI, scheduled backups and direct operators. Drain the queue or cancel waiting requests. Resolve reviews first.
 2. Run `keelstead agent pause` and check `keelstead agent status` for `Paused` true, `Active` null and `Queued` and `Incompatible` zero, no outstanding holds and no host block. Stop the unit and wait for it to exit.
 3. Verify a compatible full backup. Keep a separate private, encrypted local rollback copy of the stopped, drained `queue.db` alongside the matching inventory, configuration and binaries. Host restore excludes the queue. Never copy pending requests onto a replacement host.
