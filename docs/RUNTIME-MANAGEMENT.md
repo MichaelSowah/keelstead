@@ -70,6 +70,10 @@ Before creating a container, Keelstead requires enough available memory for the 
 
 The [Step B memory check](milestones/v0.3.3.md#step-b-review) budgets each replica separately, plus the single scheduler. At 256 MiB each, six workers and one scheduler have combined limits of 1,792 MiB (1.75 GiB). Add the web process, deployment overlap, other workloads and host reserve when increasing desired capacity. Deployments, promotions, rollbacks, starts and reconciliation retain per-site checks and available-memory checks. Host-wide overcommit is a warning during emergency rollback. Configured limits differ from measured usage.
 
+Worker creation stays serial while the one-second startup checks overlap. Before each Docker start, Keelstead reserves the full limits of workers still in that observation window. If the next worker only fits without those reservations, it waits for the window to finish and reads `MemAvailable` again. The scheduler waits for the final worker checks.
+
+After a route commit, a memory refusal can trigger early cleanup of the previous web container. Keelstead retries that start once after confirmed removal. Cleanup runs once per pass. A failed removal leaves the route journal open for reconciliation. A persistent memory shortage leaves traffic on the committed revision and reports the affected processes.
+
 Before enabling a worker or scheduler, Keelstead counts the limits of desired containers across the host, including missing workers. For a matching Docker name, it takes the larger of the live and configured limits. Live one-offs and draining containers continue to count until they exit. A growth request must fit both total memory and currently available memory for the additional containers plus the reserve. The host writer serializes these changes. A rollback can complete with a capacity warning in CLI output or the queued result. The warning check runs after a successful switch and is best effort.
 
 ## Capacity test

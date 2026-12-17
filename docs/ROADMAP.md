@@ -1,6 +1,6 @@
 # Keelstead roadmap
 
-**Development status · 17 December 2026 · v0.1, v0.2, v0.2.1, v0.2.2, v0.3.1 and v0.3.2 closed · v0.3.3 Step C**
+**Development status · 17 December 2026 · v0.1, v0.2, v0.2.1, v0.2.2, v0.3.1 and v0.3.2 closed · v0.3.3 Step C under review**
 
 | Recent checkpoint | Status | Evidence or remaining work |
 |---|---|---|
@@ -92,7 +92,7 @@ The test VPS runs `v0.3.2-dev.7` with inventory schema 24 and queue schema 2. Th
 |---|---|---|
 | [v0.3.1](milestones/v0.3.md#v031-queue-and-local-agent) | Durable SQLite request queue and minimal local Go agent. Keep the host writer lock. | Recover after interruption without duplicate execution. Keep emergency CLI access. |
 | [v0.3.2](milestones/v0.3.md#v032-backup-concurrency) · Closed | Concurrent backups, site reservations and emergency rollback priority. Deployments remain serialized. | [41 successful live rollbacks](milestones/v0.3.md#final-acceptance-on-17-december-2026), interrupted promotion recovery and backup isolation. |
-| [v0.3.3](milestones/v0.3.3.md#c-protect-deployment-and-scheduler-ownership) · Step C | Named worker groups, a separate scheduler and inventory preparation for Node.js. | Migrate existing workers, enforce memory limits and prove single scheduler ownership during rollback. |
+| [v0.3.3](milestones/v0.3.3.md#c-protect-deployment-and-scheduler-ownership) · Step C | Named worker groups, a separate scheduler and inventory preparation for Node.js. | Steps A and B accepted. [Review the handoff and crash tests](milestones/v0.3.3.md#step-c-review) before starting Step D. Multi-replica commands remain disabled. |
 | [v0.3.4](milestones/v0.3.md#v034-api-and-login) | Versioned Go API, restricted agent access, login, sessions and audit log. Limit remote access to an SSH tunnel. | Independently review the implementation and resolve blocking findings before dashboard work. |
 | [v0.3.5](milestones/v0.3.md#v035-dashboard-and-retired-data) | Vue 3 + Nuxt UI + Vite dashboard with job history, logs and charts. Review permanent deletion of retired data separately. | Exercise all five existing types through the UI and prove deletion cannot affect a reused domain. |
 | [v0.3.6](milestones/v0.3.md#v036-nodejs-hosting) | Node.js hosting preset and CI template. | Stage, promote and roll back a server-rendered application. Serve the dashboard without a Node.js runtime. |
