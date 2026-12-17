@@ -68,7 +68,7 @@ The [memory command](CLI.md#persistent-uploads-and-memory) sets equal Docker mem
 
 Before creating a container, Keelstead requires enough available memory for the new limit plus a 256 MiB host reserve. Total physical memory must also fit the active and new limits plus the reserve. This check uses a point-in-time reading. Measure neighboring workloads and PostgreSQL under load.
 
-The [v0.3.3 worker proposal](milestones/v0.3.3.md) must budget each replica separately, plus the single scheduler. At 256 MiB each, six workers and one scheduler have combined limits of 1,792 MiB (1.75 GiB). Add the web process, deployment overlap, other workloads and host reserve when checking peak capacity. Configured limits differ from measured usage.
+The [v0.3.3 worker proposal](milestones/v0.3.3.md) must budget each replica separately, plus the single scheduler. At 256 MiB each, six workers and one scheduler have combined limits of 1,792 MiB (1.75 GiB). Add the web process, deployment overlap, other workloads and host reserve when increasing desired capacity. Deployments, promotions, rollbacks, starts and reconciliation retain per-site checks and available-memory checks. Host-wide overcommit is a warning during emergency rollback. Configured limits differ from measured usage.
 
 ## Capacity test
 
