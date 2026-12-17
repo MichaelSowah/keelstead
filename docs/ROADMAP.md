@@ -1,6 +1,6 @@
 # Keelstead roadmap
 
-**Development status · 17 December 2026 · v0.1, v0.2, v0.2.1 and v0.2.2 closed · v0.3 on hold**
+**Development status · 17 December 2026 · v0.1, v0.2, v0.2.1 and v0.2.2 closed · v0.3.1 in development**
 
 | Recent checkpoint | Status | Evidence or remaining work |
 |---|---|---|
@@ -75,7 +75,7 @@ These are work checkpoints within one release. The [v0.1 checklist](milestones/v
 | [v0.2 · Staging and recovery · Closed](milestones/v0.2.md) | Private clones, migration handling, worker handoff, promotion, backups and restore | Complete PHP upgrade and Go promotion drills, restore static files and routes, and handle a hotfix conflict and an interrupted job. |
 | [v0.2.1 · Backup and recovery · Closed](milestones/v0.2.1.md) | Isolate backup failures, recover one site, return recovered sites to service and rehearse migrations against masked data. | Prove partial capture and retention, recover pre-migration data, verify masking and exercise a public cutover over HTTPS. |
 | [v0.2.2 · Traffic switching and busy uploads](milestones/v0.2.2.md#vps-acceptance) · Closed | Switch existing routes by atomic rename and retry changing files individually. | Zero reloads during static, HTTPS proxy and Docker switches. Recovered PostgreSQL data and matching uploads from both site and host backups. |
-| [v0.3 · Operator dashboard and Node.js](#proposed-v03-checkpoints) · On hold | Local job queue and agent, backup concurrency, worker groups, authenticated Go API, Vue dashboard and a separate Node.js preset. | Demonstrate all CLI types through Add Application, deploy a server-rendered app and restart management services without interrupting sites. |
+| [v0.3 · Operator dashboard and Node.js](#proposed-v03-checkpoints) · In development | Local job queue and agent, backup concurrency, worker groups, authenticated Go API, Vue dashboard and a separate Node.js preset. | Demonstrate all CLI types through Add Application, deploy a server-rendered app and restart management services without interrupting sites. |
 | v0.4 · Team operations and Python | Site roles, two-factor authentication, team audit history, alerts, runtime catalog, team worker controls and Python preset | Demonstrate site boundaries, trace deployments, detect a failed backup and qualify a Python service. |
 | v0.5 · Updates and PHP-FPM | Signed releases, Keelstead upgrades, automated rebuilds, affected-site reports and PHP-FPM support | Recover an interrupted Keelstead upgrade and stage a patch for an existing application on each PHP engine. |
 | v0.6 · Docker Compose | Multi-service deployments, service dependencies, storage and recovery rules | Verify coordinated upgrades and restore a multi-service application. Publish the tested compatibility matrix. |
@@ -86,12 +86,12 @@ Future candidates include Rust, Java and .NET build presets, MySQL or MariaDB, R
 
 ## Proposed v0.3 checkpoints
 
-Implementation remains on hold. These are proposed internal checkpoints, with [acceptance tests and failure cases](milestones/v0.3.md) for each. The current CLI remains `v0.2.2-dev`.
+Work has started on v0.3.1. See [acceptance tests and failure cases](milestones/v0.3.md) for each checkpoint.
 
 | Step | Work | Evidence to advance |
 |---|---|---|
 | [v0.3.1](milestones/v0.3.md#v031-queue-and-local-agent) | Durable SQLite request queue and minimal local Go agent. Keep the host writer lock. | Recover after interruption without duplicate execution. Keep emergency CLI access. |
-| [v0.3.2](milestones/v0.3.md#v032-backup-concurrency) | Allow a site backup to overlap an unrelated change. Keep deployments serialized. | Deploy B while capturing A, restore A and reject conflicting changes to A. |
+| [v0.3.2](milestones/v0.3.md#v032-backup-concurrency) | Allow unrelated changes during site and nightly host backups. Keep deployments serialized. | Deploy a captured site while another copies, then restore the entire snapshot. |
 | [v0.3.3](milestones/v0.3.md#v033-worker-groups) | Named worker groups, a separate scheduler and inventory preparation for Node.js. | Migrate existing workers, enforce memory limits and prove single scheduler ownership during rollback. |
 | [v0.3.4](milestones/v0.3.md#v034-api-and-login) | Versioned Go API, restricted agent access, login, sessions and audit log. Limit remote access to an SSH tunnel. | Independently review the implementation and resolve blocking findings before dashboard work. |
 | [v0.3.5](milestones/v0.3.md#v035-dashboard-and-retired-data) | Vue 3 + Nuxt UI + Vite dashboard with job history, logs and charts. Review permanent deletion of retired data separately. | Exercise all five existing types through the UI and prove deletion cannot affect a reused domain. |

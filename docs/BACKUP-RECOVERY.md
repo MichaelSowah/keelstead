@@ -18,7 +18,7 @@ The encrypted tar ends in `manifest.json` format 1. It records timing, CLI, plat
 
 A host set also includes retired environments, a checked SQLite snapshot, Keelstead YAML, rendered Caddy configuration and targets, and the host PostgreSQL access file. A site set excludes sibling environments and shared host files. Keep the matching key export separately. Preserve registry images, external upstream data, operator-managed configuration and any custom cluster roles separately. Each database has its own snapshot time. This is not continuous point-in-time recovery.
 
-The [v0.3.2 proposal](milestones/v0.3.md#v032-backup-concurrency) targets single-site captures so a change to another site can proceed. Whole-host captures remain exclusive under that proposal. The current CLI holds the host writer throughout both kinds of local capture.
+The [v0.3.2 plan](milestones/v0.3.md#v032-backup-concurrency) covers single-site and whole-host captures. A host snapshot reserves every site and releases each after capture. The current CLI holds the host writer throughout both kinds of local capture.
 
 ### Check a downloaded archive
 
