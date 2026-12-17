@@ -7,6 +7,7 @@ package inventory
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	_ "modernc.org/sqlite"
 	"net/url"
 	"runtime"
@@ -70,11 +71,14 @@ func Open(path string, readOnly bool) (*Store, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	if err = db.Ping(); err != nil {
+	s := &Store{db: db}
+	// A new, empty file is version zero until Create. Refuse a newer
+	// inventory before returning a handle, even for read-only operations.
+	if _, err = s.readVersion(); err != nil {
 		db.Close()
 		return nil, err
 	}
-	return &Store{db: db}, nil
+	return s, nil
 }
 
 func (s *Store) Close() error { return s.db.Close() }
@@ -100,12 +104,20 @@ func (s *Store) Create(osName, recipient, dir string) error {
 }
 
 func (s *Store) schemaVersion() (int, error) {
+	version, err := s.readVersion()
+	if err == nil && version < 1 {
+		return 0, errors.New("unsupported inventory schema")
+	}
+	return version, err
+}
+
+func (s *Store) readVersion() (int, error) {
 	var version int
 	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return 0, err
 	}
-	if version < 1 || version > workerGroupVersion {
-		return 0, errors.New("unsupported inventory schema")
+	if version > workerGroupVersion {
+		return 0, fmt.Errorf("unsupported inventory schema %d (this build supports up to %d)", version, workerGroupVersion)
 	}
 	return version, nil
 }

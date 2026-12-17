@@ -274,6 +274,9 @@ func Verify(src io.Reader, id string) (Manifest, error) {
 			}
 			for _, env := range m.Environments {
 				s := env.Site
+				if err := s.Spec.Validate(); err != nil {
+					return m, fmt.Errorf("invalid backup site specification: %w", err)
+				}
 				prefix := "sites/" + s.ID + "/"
 				if !ValidID(s.ID) || s.ServerID != m.ServerID || !seen[prefix+"records.json"] || int64(len(env.Revisions)) != s.Revision || s.Uploads && !seen[prefix+"uploads"] || s.Database.ID != "" && !seen[prefix+"postgres.dump"] {
 					return m, errors.New("incomplete site set")

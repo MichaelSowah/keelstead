@@ -59,3 +59,20 @@ func TestTransitionsAndIsolation(t *testing.T) {
 		t.Fatal("ignored incompatible schema")
 	}
 }
+
+func TestRefuseNewerInventoryOnOpen(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "future.db")
+	workerCheck(t, os.WriteFile(path, nil, 0600))
+	s, err := Open(path, false)
+	workerCheck(t, err)
+	workerCheck(t, s.Create("ubuntu", "recipient", ""))
+	_, err = s.db.Exec("PRAGMA user_version=26")
+	workerCheck(t, err)
+	workerCheck(t, s.Close())
+	for _, readOnly := range []bool{true, false} {
+		db, err := Open(path, readOnly)
+		if db != nil || err == nil || err.Error() != "unsupported inventory schema 26 (this build supports up to 25)" {
+			t.Fatal(readOnly, db, err)
+		}
+	}
+}
