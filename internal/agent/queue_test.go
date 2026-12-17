@@ -37,8 +37,9 @@ func (f *fake) Execute(c context.Context, j Job, r Request, begin func() bool) R
 	}
 	return Result{Success, "ok"}
 }
-func (f *fake) Recover(Job) Result       { return f.recovered }
-func (f *fake) CanAcknowledge(Job) error { return nil }
+func (f *fake) Recover(Job) Result               { return f.recovered }
+func (f *fake) CanAcknowledge(Job) error         { return nil }
+func (f *fake) CanAcknowledgeRestored(Job) error { return nil }
 func must(t *testing.T, err error) {
 	t.Helper()
 	if err != nil {
@@ -349,10 +350,10 @@ func TestReviewHoldAndPausedRollback(t *testing.T) {
 	if st.Paused || len(st.Holds) != 1 || st.Holds[0].ID != m.ID || st.Holds[0].Domain != "one.test" {
 		t.Fatal(st)
 	}
-	if _, e = q.acknowledge(rb.ID); e == nil {
+	if _, e = q.acknowledge(rb.ID, false); e == nil {
 		t.Fatal("wrong acknowledgement")
 	}
-	_, e = q.acknowledge(m.ID)
+	_, e = q.acknowledge(m.ID, false)
 	must(t, e)
 	run(t, q)
 	state(t, q, b.ID, Success)

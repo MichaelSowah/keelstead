@@ -191,15 +191,28 @@ func (s *Store) RequestRevision(id string) (int64, error) {
 	return rev, err
 }
 
-// The init and replacement transactions already mint a new random UUID.
-// It survives a file move and changes atomically on import and host restore.
+// Single-site imports extend the existing host. Only a fresh initialization
+// or a whole-host restore starts a new inventory identity.
 func (s *Store) InventoryID() (string, error) {
 	var id string
-	err := s.db.QueryRow(`SELECT id FROM jobs WHERE operation IN ('init','host.restore','site.restore') ORDER BY rowid DESC LIMIT 1`).Scan(&id)
+	err := s.db.QueryRow(`SELECT id FROM jobs WHERE operation IN ('init','host.restore') ORDER BY rowid DESC LIMIT 1`).Scan(&id)
 	if err == nil {
 		err = uuid.Validate(id)
 	}
 	return id, err
+}
+
+// Older agents bound jobs to the last site import. Accept that UUID only
+// when the import belongs to the current host inventory's journal.
+func (s *Store) MatchesInventory(bound string) (bool, error) {
+	current, err := s.InventoryID()
+	if err != nil || bound == current {
+		return err == nil, err
+	}
+	var legacy bool
+	err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM jobs WHERE id=? AND operation='site.restore'
+ AND rowid > (SELECT rowid FROM jobs WHERE id=?))`, bound, current).Scan(&legacy)
+	return legacy, err
 }
 
 type PriorRequest struct {

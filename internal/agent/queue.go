@@ -75,7 +75,7 @@ func (q *Queue) recover() error {
 }
 
 // A terminal state creates its hold atomically through the review_holds view.
-func (q *Queue) acknowledge(id string) (Job, error) {
+func (q *Queue) acknowledge(id string, afterRestore bool) (Job, error) {
 	j, err := q.lookup(id)
 	if err != nil {
 		return Job{}, err
@@ -85,7 +85,11 @@ func (q *Queue) acknowledge(id string) (Job, error) {
 	}
 	// Holds are terminal. No more operations can be appended to this request.
 	// Keep inventory I/O outside the dispatch mutex.
-	if err = q.host.CanAcknowledge(j); err != nil {
+	check := q.host.CanAcknowledge
+	if afterRestore {
+		check = q.host.CanAcknowledgeRestored
+	}
+	if err = check(j); err != nil {
 		return Job{}, err
 	}
 

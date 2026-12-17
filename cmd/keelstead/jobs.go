@@ -44,6 +44,9 @@ func jobCommand(args []string, in io.Reader, out, errs io.Writer, socket string)
 		m.Action, m.Input = "submit", &r
 	case len(args) == 2 && args[0] == "job" && args[1] == "list":
 		m.Action = "list"
+	case len(args) == 4 && args[0] == "job" && args[1] == "ack" && args[3] == "--after-host-restore" && backup.ValidID(args[2]):
+		m.Action, m.ID = "ack-restored", args[2]
+
 	case len(args) == 3 && args[0] == "job" && (args[1] == "status" || args[1] == "cancel" || args[1] == "ack"):
 		if !backup.ValidID(args[2]) {
 			fmt.Fprintln(errs, "Expected a request UUID")

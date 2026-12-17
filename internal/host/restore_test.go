@@ -488,8 +488,8 @@ func TestSingleSiteRecovery(t *testing.T) {
 			original := inventoryUUID(t, target)
 			_, e = run("copy.test", plan.Confirmation, key)
 			must(t, e)
-			if inventoryUUID(t, target) == original {
-				t.Fatal("import did not rotate inventory identity")
+			if inventoryUUID(t, target) != original {
+				t.Fatal("site import changed host inventory identity")
 			}
 			live, e := target.recorded("copy.test")
 			must(t, e)

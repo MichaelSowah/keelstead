@@ -2,7 +2,7 @@
 
 [CLI](CLI.md) · [Installation](INSTALLATION.md) · [v0.3.1 acceptance](milestones/v0.3.md#v031-queue-and-local-agent)
 
-**Development build · v0.3.2-dev.1.** One local root operator can queue work on an initialized Ubuntu test host. The agent has no network listener. Sites keep serving when it stops. Direct CLI commands, timers and restricted SSH deployments retain their existing behavior and share the host writer lock.
+**Development build · v0.3.2-dev.2.** One local root operator can queue work on an initialized Ubuntu test host. The agent has no network listener. Sites keep serving when it stops. Direct CLI commands, timers and restricted SSH deployments retain their existing behavior and share the host writer lock.
 
 ## Enable the agent
 
@@ -86,7 +86,7 @@ An operator pause persists across restarts. It accepts ordinary submissions whil
 
 An eligible emergency rollback bypasses review holds and goes ahead of ordinary jobs. The agent checks the prior distinct release, configuration, site state and prerequisites before preempting a backup. Deployment can still fail later if conditions change. It can request cancellation of a running standalone queued backup. It waits for a safe stop or completion. It cannot interrupt a migration, promotion, traffic switch, restore or a direct CLI or timer operation. The [next checkpoint](milestones/v0.3.md#v032-backup-concurrency) addresses backup concurrency.
 
-**Recovery in `v0.3.2-dev.1`.** The agent records `switched` with the committed revision or `review` when the outcome is uncertain. These states describe the request. A related migration may still be running. Check the linked steps in `keelstead job journal ID`, available offline. If a busy writer prevented the agent from updating the journal on restart, `keelstead site reconcile` records the recovered outcome under the writer lock. Repeat reconciliation after a running command exits.
+**Recovery in `v0.3.2-dev.2`.** The agent records `switched` with the committed revision or `review` when the outcome is uncertain. These states describe the request. A related migration may still be running. Check the linked steps in `keelstead job journal ID`, available offline. If a busy writer prevented the agent from updating the journal on restart, `keelstead site reconcile` records the recovered outcome under the writer lock. Repeat reconciliation after a running command exits.
 
 `job ack` checks the inventory identity and refuses to release a hold with unfinished steps or an uncertain migration awaiting [review](CLI.md#reconcile-migration-history). Acknowledgement releases the queue hold and preserves the historical result. `doctor` now names the affected site and role when Docker reports an enabled worker or scheduler as restarting, missing or stopped. This is a point-in-time check. Intentionally stopped sites and draining processes are skipped.
 
@@ -97,6 +97,14 @@ After an unexpected exit, only unstarted waiters return to the queue. A running 
 1. Use `keelstead job journal "$id"` even when the agent is down. An absent journal entry alone cannot prove a queued request was cancelled. Check the queue after restart.
 2. Inspect site status, routes, migration history and affected database records, or verify backup receipts as appropriate. Use `keelstead site reconcile` for interrupted site operations. Investigate any open candidate or ambiguous migration separately.
 3. Resolve the original request before issuing a replacement. Use direct CLI recovery under the same host lock when needed. Review waiting jobs and cancel stale ones. Acknowledge each resolved hold with `keelstead job ack "$id"`. Resume separately after an operator pause or host block.
+
+## Holds after restore
+
+After a **single-site restore**, use the ordinary `keelstead job ack ID` after verifying the original effects and settling the linked operations. An imported site gets its own identity. Queued jobs keep their original targets and still undergo revision checks.
+
+A **whole-host restore** requires an empty, freshly initialized target and excludes the source queue. In rare cases the target agent may have stopped after marking a full backup running but before writing any inventory intent. Its local review hold can outlive the restore. Keep dispatch paused, inspect `keelstead agent status`, `keelstead job status ID` and `keelstead backup history`, and confirm that the old backup was requested on the empty target. Then run `keelstead job ack ID --after-host-restore` with that single request ID.
+
+This option requires the same target server, its original initialization UUID, a subsequent host restore and no matching request in the restored inventory. It cannot release a site hold or skip a migration check. Review remaining holds, cancel stale waiters and resume separately. Never copy the source queue, delete the queue file or edit the journal to clear a hold.
 
 ## Upgrade order
 

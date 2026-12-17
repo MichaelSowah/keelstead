@@ -145,6 +145,15 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 	result := agent.Result{State: agent.Blocked, Info: "host or inventory check failed, run keelstead doctor then keelstead agent resume"}
 	err := m.inventoryContext(ctx, true, func(db *inventory.Store, h inventory.Server) error {
 		b, err := m.binding(db, h, r)
+		if err == nil && b.Server == j.Server && b.Inventory != j.Inventory {
+			matches, e := db.MatchesInventory(j.Inventory)
+			if e != nil {
+				return e
+			}
+			if matches {
+				b.Inventory = j.Inventory
+			}
+		}
 		if err != nil || b != j.Binding {
 			if !errors.Is(err, errInventory) {
 				result = agent.Result{State: agent.Failed, Info: "stale target or inventory"}
@@ -292,14 +301,37 @@ func (m SiteManager) changeError(db *inventory.Store, r agent.Request) agent.Res
 
 func (m SiteManager) CanAcknowledge(j agent.Job) error {
 	return m.withInventory(false, func(db *inventory.Store, h inventory.Server) error {
-		id, err := db.InventoryID()
+		matches, err := db.MatchesInventory(j.Inventory)
 		if err != nil {
 			return err
 		}
-		if h.ID != j.Server || id != j.Inventory {
-			return errors.New("cannot verify request against a different inventory")
+		if h.ID != j.Server || !matches {
+			return errors.New("cannot verify request against a different inventory. For a reviewed pre-restore hold see job ack ID --after-host-restore")
 		}
 		return db.CheckRequestSettled(j.ID)
+	})
+}
+
+// A full restore requires a schema-1 target. Its original init job is
+// retained, so we can prove the hold belongs to this formerly empty host.
+// Never waive settlement checks on the restored inventory.
+func (m SiteManager) CanAcknowledgeRestored(j agent.Job) error {
+	return m.withInventory(false, func(db *inventory.Store, h inventory.Server) error {
+		current, err := db.InventoryID()
+		if err != nil {
+			return err
+		}
+		if h.ID != j.Server || current == h.Job || j.Inventory != h.Job || j.Operation != "backup" || j.Domain != "" {
+			return errors.New("expected a pre-restore full backup hold on this newly restored host")
+		}
+		state, _, err := db.RequestOutcome(j.ID)
+		if err != nil {
+			return err
+		}
+		if state != "" {
+			return errors.New("request exists in the restored inventory, inspect its journal")
+		}
+		return nil
 	})
 }
 
@@ -343,8 +375,8 @@ func (m SiteManager) Recover(j agent.Job) agent.Result {
 	defer cancel()
 	write := true
 	recoverJob := func(db *inventory.Store, h inventory.Server) error {
-		identity, err := db.InventoryID()
-		if err != nil || identity != j.Inventory || h.ID != j.Server {
+		matches, err := db.MatchesInventory(j.Inventory)
+		if err != nil || !matches || h.ID != j.Server {
 			return err
 		}
 		state, info, err := db.RequestOutcome(j.ID)

@@ -20,6 +20,9 @@ func TestJobCLIRejectsSensitiveOrMalformedInput(t *testing.T) {
 		{"job submit private-value", ""},
 		{"job journal private-value", ""},
 		{"job status private-value", ""},
+		{"job ack private-value --after-host-restore", ""},
+		{"job ack " + id + " --force", ""},
+		{"job cancel " + id + " --after-host-restore", ""},
 		{"agent resume private-value", ""},
 	} {
 		var out, errs bytes.Buffer
