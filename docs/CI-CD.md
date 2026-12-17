@@ -6,7 +6,7 @@ A repository builds and tests a service, a publisher pushes the tested image, an
 
 ## Planned dashboard build
 
-Keelstead's own [Vue 3 + Nuxt UI + Vite dashboard](ARCHITECTURE.md#dashboard-delivery) uses a separate [release build machine](milestones/v0.3.5.md#build-and-release) in the proposal. Run `npm ci --ignore-scripts` from the pinned lockfile, type-check and test, then verify the reproducible Vite assets before embedding them in the tagged API build. Match the manifest hash in the API version output and `REVISION`. Verify deep links and API routing through Caddy. Keep credentials out of the static assets. The application templates below remain for hosted sites. The proposed Node.js hosting template comes in v0.3.6.
+Keelstead's own [Vue 3 + Nuxt UI + Vite dashboard](ARCHITECTURE.md#dashboard-delivery) uses a separate [release build machine](UPGRADE-v0.3.5.md). Run `npm ci --ignore-scripts` from the pinned lockfile, type-check and test, then verify the reproducible Vite assets before embedding them in the tagged API build. Match the manifest hash in the API version output and `REVISION`. Verify deep links and API routing through Caddy. Keep credentials out of the static assets. The application templates below remain for hosted sites. The proposed Node.js hosting template comes in v0.3.6.
 
 ## Choose a template
 

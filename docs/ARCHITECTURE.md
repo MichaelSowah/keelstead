@@ -57,14 +57,14 @@ The [earlier runtime comparison](archive/native-first-hosting-panel.md) explains
 | v0.1–v0.2 | The local `keelstead` CLI invokes shared Go packages. A deployment-only SSH request calls the same validated operation. Limit privileged actions to host management. Run one-off commands in short-lived application containers. Timers invoke the same operations in v0.2. |
 | [v0.3.1 development](JOBS.md) | The CLI explicitly submits typed jobs to `keelstead-agent` over a restricted Unix socket. The minimal Go agent executes jobs locally using shared host operations. The existing writer lock also protects direct CLI recovery. |
 | [v0.3.4 Step D](milestones/v0.3.4-step-d.md) | Caddy serves opt-in loopback HTTPS and passes HTTP over a Unix socket to `keelstead-api`. The unprivileged service has no IP networking. The agent owns authentication, audit and idempotency in queue schema 4. Password hashing runs in a separate one-shot service. The agent checks the session before an environment or job read and again before returning data. Only named response fields cross the socket. |
-| [v0.3.5 proposal](milestones/v0.3.5.md) | Add the static Vue dashboard to the management listener introduced in v0.3.4. Keep `/api/v1/` on the same origin. Remote operators use an SSH tunnel. |
+| [v0.3.5 Step A](milestones/v0.3.5-step-a.md) | Add the static Vue dashboard to the management listener introduced in v0.3.4. Keep `/api/v1/` on the same origin. Remote operators use an SSH tunnel. |
 | v1.x | A controller can coordinate multiple hosts. Hosts retain the last working configuration. Define ownership, conflict resolution and offline behavior before introducing remote writes. |
 
 Use one writer for each resource change. Local CLI, timer and API actions must share locking, validation and job history. Verify permissions through the [security model](SECURITY.md).
 
 ### Dashboard delivery
 
-**Vue 3 + Nuxt UI + Vite** is the planned frontend stack. Use [Nuxt UI's Vue plugin](https://ui.nuxt.com/docs/getting-started/installation/vue) with TypeScript, Vue Router, Pinia and Tailwind CSS. First verify compatibility with the [browser policy](milestones/v0.3.5.md#step-a-starts-with-a-browser-test). Generate [Vite's static output](https://vite.dev/guide/static-deploy.html) on the build machine. The [release build](milestones/v0.3.5.md#build-and-release) requires verified assets. Default Go builds need no Node.js or generated files. The dashboard runs in the browser without Nitro, server-side rendering or a Node.js process on the VPS.
+**Vue 3 + Nuxt UI + Vite** powers the dashboard shell. Use build-time Nuxt UI component resolution and generated CSS. The [browser test](milestones/v0.3.5-browser.md) found that the runtime installer injects styles blocked by the policy. Generate [Vite's static output](https://vite.dev/guide/static-deploy.html) on the build machine. The [release build](milestones/v0.3.5.md#build-and-release) requires verified assets. Default Go builds need no Node.js or generated files. The dashboard runs in the browser without Nitro, server-side rendering or a Node.js process on the VPS.
 
 ```text
 Operator browser → SSH tunnel → loopback Caddy → HTTP Unix socket → keelstead-api
@@ -74,7 +74,7 @@ Operator browser → SSH tunnel → loopback Caddy → HTTP Unix socket → keel
 Local CLI ──────────────────────────────────────→ root-only agent.sock → keelstead-agent
 ```
 
-The [delivery proposal](milestones/v0.3.5.md#delivery-and-isolation) embeds the verified static build in `keelstead-api`. Keep this listener separate from customer routes. Serve the application shell only for known dashboard navigation paths. Missing assets return 404 and API errors keep their status and JSON response. Deliver no secrets in the bundle. [Node.js hosting](RUNTIME-MANAGEMENT.md#planned-nodejs-hosting) is independent of the dashboard.
+The [delivery design](milestones/v0.3.5.md#delivery-and-isolation) embeds the verified static build in `keelstead-api`. Keep this listener separate from customer routes. Serve the application shell only for known dashboard navigation paths. Missing assets return 404 and API errors keep their status and JSON response. Deliver no secrets in the bundle. [Node.js hosting](RUNTIME-MANAGEMENT.md#planned-nodejs-hosting) is independent of the dashboard.
 
 ### Concurrent backups
 
