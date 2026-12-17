@@ -6,7 +6,7 @@
 
 ## Local job controls
 
-The [job guide](JOBS.md) covers the optional `v0.3.3-dev.6` agent, request JSON and upgrade order. The first dispatched job can upgrade the inventory to schema 24. Existing commands remain synchronous.
+The [job guide](JOBS.md) covers the optional `v0.3.3-dev.7` agent, request JSON and upgrade order. The first dispatched job can upgrade the inventory to schema 24. Existing commands remain synchronous.
 
 | Command | Use |
 |---|---|
@@ -21,7 +21,7 @@ The [job guide](JOBS.md) covers the optional `v0.3.3-dev.6` agent, request JSON 
 
 ## Prepare a staging copy
 
-**Development only, v0.3.3-dev.6.** Use a disposable host. The first successful preparation advances the whole inventory to schema 17. The first allocation writes schema 18. Promotion requires schema 19, managed workers require schema 20 and application schedulers require schema 21. Preserve a [compatible recovery set](BACKUP-RECOVERY.md#choose-the-operation) first. The v0.1.6 CLI cannot open schemas 17–24.
+**Development only, v0.3.3-dev.7.** Use a disposable host. The first successful preparation advances the whole inventory to schema 17. The first allocation writes schema 18. Promotion requires schema 19, managed workers require schema 20 and application schedulers require schema 21. Preserve a [compatible recovery set](BACKUP-RECOVERY.md#choose-the-operation) first. The v0.1.6 CLI cannot open schemas 17–24.
 
 Start with an active production site and an unused `.test` target domain. Read the active revision with `site status`. This example assumes revision 3.
 
@@ -256,7 +256,7 @@ Handle SIGTERM by refusing new jobs, completing or safely returning the current 
 
 During a switch Keelstead saves the drain state of all affected processes, stops the scheduler, then lets workers finish concurrently. If a worker times out before commit, Keelstead keeps the old release live and gives the other workers up to two minutes to resume. It preserves outstanding drains for reconciliation. A further reduction can succeed in lowering the target while reporting an earlier slot still draining. That slot continues to count against memory.
 
-If a committed switch leaves a worker broken and the scheduler missing, the direct command reports that scheduled tasks are off. Reconciliation repeats the warning while a worker failure prevents a missing or exited scheduler from starting. After a switch, read `site scheduler DOMAIN --status` for blocking worker slots and `doctor` for conflicts, including the container ID. If a job reports `switched`, check the active revision before taking action. Repair the worker problem and run `keelstead site reconcile`. A second rollback can switch traffic back to the release you just left.
+If a committed switch leaves a worker broken and the scheduler missing, the direct command reports that scheduled tasks are off. Reconciliation repeats the warning when it confirms the scheduler is missing or exited, including when the scheduler itself fails to start. After a switch, read `site scheduler DOMAIN --status` for blocking worker slots and `doctor` for conflicts, including the container ID. If a job reports `switched`, check the active revision before taking action. Repair the worker problem and run `keelstead site reconcile`. A second rollback can switch traffic back to the release you just left.
 
 If a production worker remains stuck after a graceful drain times out, use `keelstead site worker DOMAIN --group=mail --force --check` for the mail group. Omit `--group` on both commands for the default group. Preview completes cleanup of any draining worker that has already exited. If no force is needed it returns no token. A changed set of workers invalidates an earlier token. Repeat `--check` before confirming. Inspect the queue and current deployment. Forced removal can lose or duplicate an in-flight job. Confirm with `keelstead site worker DOMAIN --group=mail --force --confirm="$TOKEN"` only after accepting that risk. Keelstead checks the worker generation, deployment and exact Docker container again. Retry the interrupted rollback immediately, or reconcile to resume an enabled worker. A worker disabled before forcing remains disabled. Schedulers have no force option.
 
@@ -361,7 +361,7 @@ See the [static file limits](DEPLOYMENT.md#static-website) and [upstream policy]
 
 ## Routing and rollback
 
-In `v0.3.3-dev.6` direct `site rollback` waits without a fixed admission deadline and prints the blocker when it changes. This includes [live work on another site](JOBS.md#which-control-to-use). An abandoned operation still requires reconciliation. Ctrl-C, a hangup or a detected output disconnect withdraws a waiting command.
+In `v0.3.3-dev.7` direct `site rollback` waits without a fixed admission deadline and prints the blocker when it changes. This includes [live work on another site](JOBS.md#which-control-to-use). An abandoned operation still requires reconciliation. Ctrl-C, a hangup or a detected output disconnect withdraws a waiting command.
 
 If you press Ctrl-C during a drain, workers may still be stopping and the scheduler may already be off. Check `keelstead site status DOMAIN` and run `keelstead site reconcile` to finish pending drains and resume processes on the committed release. Check worker and scheduler status before retrying.
 
