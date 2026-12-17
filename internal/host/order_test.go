@@ -5,6 +5,7 @@ package host
 
 import (
 	"bytes"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -102,4 +103,53 @@ func TestTimerWaitingForSlotDoesNotStopAgentChange(t *testing.T) {
 	_, err = finish()
 	must(t, err)
 	must(t, <-done)
+}
+
+func TestOrderPromotionBeforeStageChange(t *testing.T) {
+	for _, kind := range []string{"agent", "direct"} {
+		t.Run(kind, func(t *testing.T) {
+			m, _, o := promotionFixture(t, "docker", "")
+			o = previewPromotion(t, m, o)
+			finish := slowCapture(t, m, stageSource, stageSource)
+			deploy := nextDeploy(stageTarget)
+			if kind == "agent" {
+				a, _ := labAgent(t, m)
+				p := queuedPromotion(o)
+				a.call("submit", "", &p)
+				a.call("submit", "", &deploy)
+				time.Sleep(150 * time.Millisecond)
+				state := a.call("get", deploy.ID, nil).Job.State
+				_, err := finish()
+				must(t, err)
+				if state != "queued" {
+					t.Fatal("stage change bypassed promotion", state)
+				}
+				beforeJob(t, a.wait(p.ID, agent.Success), a.wait(deploy.ID, agent.Success))
+			} else {
+				p, d := make(chan error, 1), make(chan error, 1)
+				ctx := t.Context()
+				go func() { _, err := m.Promote(ctx, o, io.Discard); p <- err }()
+				ticketsAt(t, m.host.data, 2)
+				go func() {
+					c, err := m.Launch(ctx, stageTarget, deploy.Image, 1)
+					if err == nil {
+						err = m.Activate(ctx, stageTarget, c.ID, "local", 1)
+					}
+					d <- err
+				}()
+				ticketsAt(t, m.host.data, 3)
+				_, err := finish()
+				must(t, err)
+				must(t, <-p)
+				must(t, <-d)
+			}
+			prod, err := m.recorded(stageSource)
+			must(t, err)
+			stage, err := m.recorded(stageTarget)
+			must(t, err)
+			if prod.Revision != 2 || stage.Revision != 2 || stage.Active.Image != deploy.Image || prod.Active.Image == deploy.Image {
+				t.Fatal("incorrect release order")
+			}
+		})
+	}
 }

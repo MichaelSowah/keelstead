@@ -229,6 +229,13 @@ func (a *admission) attempt(dir, data string, c caller) (string, error) {
 		}
 	}
 
+	// A waiter blocked on production also protects its staging target.
+	// Carry conflicts forward so a chain of waiting changes still lets
+	// unrelated work through. Slot waiters have separate ordering above.
+	var blocked ticketScope
+	if copy != nil {
+		blocked.Domains = copy.scope.Domains
+	}
 	var ahead string
 	for _, t := range tickets {
 		if c == emergency || t.name == name {
@@ -239,7 +246,14 @@ func (a *admission) attempt(dir, data string, c caller) (string, error) {
 		if c == agentWriter && t.kind == agentCopy && !t.copying && (len(t.scope.Domains) == 0 || t.scope.overlap(a.scope)) {
 			return "earlier queued backup", nil
 		}
-		if t.copying || copy != nil && copy.blocks(t.kind, t.scope) {
+		if t.copying || copy != nil && (t.kind.backup() || t.kind == exclusive) {
+			continue
+		}
+		if blocked.overlap(t.scope) {
+			if t.scope.overlap(a.scope) {
+				return "earlier change to shared site", nil
+			}
+			blocked.Domains = append(blocked.Domains, t.scope.Domains...)
 			continue
 		}
 		if c.backup() && a.slot == nil && (t.kind.backup() || t.kind == exclusive) {
