@@ -6,7 +6,7 @@
 
 ## Local job controls
 
-The [job guide](JOBS.md) covers the optional `v0.3.3-dev.2` agent, request JSON and upgrade order. The first dispatched job can upgrade the inventory to schema 24. Existing commands remain synchronous.
+The [job guide](JOBS.md) covers the optional `v0.3.3-dev.3` agent, request JSON and upgrade order. The first dispatched job can upgrade the inventory to schema 24. Existing commands remain synchronous.
 
 | Command | Use |
 |---|---|
@@ -21,7 +21,7 @@ The [job guide](JOBS.md) covers the optional `v0.3.3-dev.2` agent, request JSON 
 
 ## Prepare a staging copy
 
-**Development only, v0.3.3-dev.2.** Use a disposable host. The first successful preparation advances the whole inventory to schema 17. The first allocation writes schema 18. Promotion requires schema 19, managed workers require schema 20 and application schedulers require schema 21. Preserve a [compatible recovery set](BACKUP-RECOVERY.md#choose-the-operation) first. The v0.1.6 CLI cannot open schemas 17–24.
+**Development only, v0.3.3-dev.3.** Use a disposable host. The first successful preparation advances the whole inventory to schema 17. The first allocation writes schema 18. Promotion requires schema 19, managed workers require schema 20 and application schedulers require schema 21. Preserve a [compatible recovery set](BACKUP-RECOVERY.md#choose-the-operation) first. The v0.1.6 CLI cannot open schemas 17–24.
 
 Start with an active production site and an unused `.test` target domain. Read the active revision with `site status`. This example assumes revision 3.
 
@@ -222,7 +222,7 @@ After a whole-host restore, suspended definitions stay inactive through public c
 
 ## Production processes
 
-The [management queue](JOBS.md) tracks operator requests. The workers below run inside hosted applications. The [Step B review](milestones/v0.3.3.md#step-b-review) covers internal scaling. Named group changes and scaling remain disabled in the CLI. Use `keelstead site worker DOMAIN --list` to inspect desired, running and draining counts, slot numbers, health, deployments and recorded container IDs. A draining worker can still be running. A blank container ID means the inventory has no binding yet.
+The [management queue](JOBS.md) tracks operator requests. The workers below run inside hosted applications. The [Step B review](milestones/v0.3.3.md#step-b-review) covers internal scaling. Named group changes and scaling remain disabled in the CLI. Use `keelstead site worker DOMAIN --list` to inspect desired, running and draining counts, slot numbers, health, deployments and recorded container IDs. A draining worker can still be running. A blank container ID means the inventory has no binding yet. If inspection fails, the slot shows `state=unknown` and an error alongside its recorded binding. The running count includes only confirmed running slots.
 
 On an active production PHP, Go or Docker site, enable one long-running queue worker, one application scheduler or both. Use an executable present in every release you plan to deploy or roll back to. For example, on a Laravel site with the PHP CLI installed, run
 
@@ -239,7 +239,7 @@ The command after `--` replaces the image entrypoint and arguments. Keelstead st
 
 Handle SIGTERM by refusing new jobs, completing or safely returning the current job and exiting. The timeout is in seconds, with a default of 30 and a range of 1–60. A timeout stops the switch. Keelstead leaves the job to finish. Inspect `--status` and run `keelstead site reconcile` after it exits. A process that ignores SIGTERM needs operator intervention. Docker restarts the running service after a crash. A running state confirms process liveness only. Monitor queue progress separately.
 
-If a production worker remains stuck after a graceful drain times out, use `keelstead site worker DOMAIN --force --check`. Inspect the queue and current deployment. Forced removal can lose or duplicate an in-flight job. Confirm with `keelstead site worker DOMAIN --force --confirm="$TOKEN"` only after accepting that risk. Keelstead checks the worker generation, deployment and exact Docker container again. Retry the interrupted rollback immediately, or reconcile to resume an enabled worker. A worker disabled before forcing remains disabled. Schedulers have no force option.
+If a production worker remains stuck after a graceful drain times out, use `keelstead site worker DOMAIN --force --check`. Preview completes cleanup of any draining worker that has already exited. If no force is needed it returns no token. A changed set of workers invalidates an earlier token. Repeat `--check` before confirming. Inspect the queue and current deployment. Forced removal can lose or duplicate an in-flight job. Confirm with `keelstead site worker DOMAIN --force --confirm="$TOKEN"` only after accepting that risk. Keelstead checks the worker generation, deployment and exact Docker container again. Retry the interrupted rollback immediately, or reconcile to resume an enabled worker. A worker disabled before forcing remains disabled. Schedulers have no force option.
 
 Use a foreground scheduler that handles timing itself. Disable any external cron entry or in-app copy first. `Scheduler owner` identifies the production deployment eligible to schedule jobs. Compare it with `Active deployment` in `site status` and the running scheduler’s `deployment=` field. During a drain the old process can still be finishing while the owner reads `none`. If the owner exists but the process is missing, run `keelstead site reconcile`. Investigate conflicting Docker containers before attempting recovery. Keelstead refuses to take over an unverified process.
 
@@ -342,7 +342,7 @@ See the [static file limits](DEPLOYMENT.md#static-website) and [upstream policy]
 
 ## Routing and rollback
 
-In `v0.3.3-dev.2` direct `site rollback` waits without a fixed admission deadline and prints the blocker when it changes. This includes [live work on another site](JOBS.md#which-control-to-use). An abandoned operation still requires reconciliation. Ctrl-C, a hangup or a detected output disconnect withdraws a waiting command. If the connection drops during a switch, inspect site status and the journal before trying again. Another rollback can bring the unwanted release back. A [queued rollback](JOBS.md#waiting-for-the-host-writer) survives client disconnects. Either entry point can interrupt a promotion during its safety backup. After the first production intent commits, rollback waits and rechecks the revision.
+In `v0.3.3-dev.3` direct `site rollback` waits without a fixed admission deadline and prints the blocker when it changes. This includes [live work on another site](JOBS.md#which-control-to-use). An abandoned operation still requires reconciliation. Ctrl-C, a hangup or a detected output disconnect withdraws a waiting command. If the connection drops during a switch, inspect site status and the journal before trying again. Another rollback can bring the unwanted release back. A [queued rollback](JOBS.md#waiting-for-the-host-writer) survives client disconnects. Either entry point can interrupt a promotion during its safety backup. After the first production intent commits, rollback waits and rechecks the revision.
 
 Read the current revision and candidate ID with `site status`. First activation expects revision zero. For a replacement, supply the current `--expected-revision=N` to both `deploy --private` and `activate`. Stale requests fail before switching. The first activation fixes the site's visibility.
 
