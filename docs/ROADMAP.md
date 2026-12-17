@@ -86,12 +86,12 @@ Future candidates include Rust, Java and .NET build presets, MySQL or MariaDB, R
 
 ## Proposed v0.3 checkpoints
 
-The [v0.3.1 CLI and optional agent](JOBS.md) are ready for local review. The test VPS remains on `v0.2.2-dev`. Work on backup concurrency has not started. See [acceptance tests and failure cases](milestones/v0.3.md) for each checkpoint.
+The [v0.3.1 CLI and optional agent](JOBS.md) are ready for a [second review](milestones/v0.3.1-review.md). Verify a full backup before the live upgrade and crash drill. The test VPS remains on `v0.2.2-dev`. Work on backup concurrency has not started. See [acceptance tests and failure cases](milestones/v0.3.md) for each checkpoint.
 
 | Step | Work | Evidence to advance |
 |---|---|---|
 | [v0.3.1](milestones/v0.3.md#v031-queue-and-local-agent) | Durable SQLite request queue and minimal local Go agent. Keep the host writer lock. | Recover after interruption without duplicate execution. Keep emergency CLI access. |
-| [v0.3.2](milestones/v0.3.md#v032-backup-concurrency) | Allow unrelated changes during site and nightly host backups. Keep deployments serialized. | Deploy a captured site while another copies, then restore the entire snapshot. |
+| [v0.3.2](milestones/v0.3.md#v032-backup-concurrency) | Allow unrelated changes during site and nightly host backups. Define fair writer order across the CLI, CI, timers and the agent. Keep deployments serialized. | Deploy a captured site while another copies, then restore the entire snapshot. |
 | [v0.3.3](milestones/v0.3.md#v033-worker-groups) | Named worker groups, a separate scheduler and inventory preparation for Node.js. | Migrate existing workers, enforce memory limits and prove single scheduler ownership during rollback. |
 | [v0.3.4](milestones/v0.3.md#v034-api-and-login) | Versioned Go API, restricted agent access, login, sessions and audit log. Limit remote access to an SSH tunnel. | Independently review the implementation and resolve blocking findings before dashboard work. |
 | [v0.3.5](milestones/v0.3.md#v035-dashboard-and-retired-data) | Vue 3 + Nuxt UI + Vite dashboard with job history, logs and charts. Review permanent deletion of retired data separately. | Exercise all five existing types through the UI and prove deletion cannot affect a reused domain. |

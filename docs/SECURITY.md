@@ -74,7 +74,7 @@ Keep the host restriction for v0.2 staging. Use in-process test doubles for call
 
 The optional [v0.3.1 agent](JOBS.md) runs as root. Filesystem access to its `0600` Unix socket inside a private `0700` directory is the local trust boundary. The agent sets the actor to `local-root`. Keep the socket private. Remote operators and applications have no direct access.
 
-The queue encrypts the typed payload with XChaCha20-Poly1305 under a key derived from the host key. Associated data binds the request ID, version and inventory target. A separate keyed fingerprint detects conflicting ID reuse. Terminal transitions clear the payload, including on cancellation or review. SQLite uses [secure deletion](https://www.sqlite.org/pragma.html#pragma_secure_delete) and a delete-mode journal. This cannot erase earlier disk snapshots. Protect offline copies separately. Status exposes operational metadata and coarse results. Never submit secret settings, recovery keys or restore keys.
+The queue encrypts the typed payload with XChaCha20-Poly1305 under a key derived from the host key. Associated data binds the request ID, version and inventory target. A separate keyed fingerprint detects conflicting ID reuse. The agent stores it in the local queue and in the schema 24 inventory. The journal contains no queued command arguments. Terminal transitions clear the payload, including on cancellation or review. SQLite uses [secure deletion](https://www.sqlite.org/pragma.html#pragma_secure_delete) and a delete-mode journal. This cannot erase earlier disk snapshots. Protect offline copies separately. Status exposes operational metadata and coarse results. Never submit secret settings, recovery keys or restore keys.
 
 ## Planned management access
 
