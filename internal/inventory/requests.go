@@ -125,3 +125,10 @@ func (s *Store) RequestJobs(id string) ([]JournalEntry, error) {
 	}
 	return entries, rows.Err()
 }
+
+func (s *Store) RequestRevision(id string) (int64, error) {
+	var rev int64
+	err := s.db.QueryRow(`SELECT COALESCE(MAX(r.revision),0) FROM route_changes r
+ JOIN jobs j ON j.id=r.job_id WHERE j.request_id=? AND r.committed=1`, id).Scan(&rev)
+	return rev, err
+}

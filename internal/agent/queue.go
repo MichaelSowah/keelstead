@@ -67,7 +67,7 @@ func (q *Queue) recover() error {
 // Persist the hold before clearing an uncertain payload. A crash between
 // these two writes leaves dispatch paused while startup checks the journal.
 func (q *Queue) finish(id string, res Result) error {
-	if res.State == Review {
+	if res.State == Review || res.State == Switched {
 		if _, err := q.store.db.Exec("UPDATE control SET paused=1"); err != nil {
 			return err
 		}

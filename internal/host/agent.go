@@ -152,12 +152,49 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 	}
 	if err != nil {
 		// Never return application output, command lines or service errors.
-		if r.Operation == "promote" || r.Operation == "migrate" || requireSettled(db) != nil {
-			return agent.Result{State: agent.Review, Info: "inspect journal and application state"}
+		if r.Operation != "backup" {
+			return m.changeError(db, r)
 		}
 		return agent.Result{State: agent.Failed, Info: "inspect site status and backup history"}
 	}
 	return agent.Result{State: agent.Success, Info: info}
+}
+
+func switched(revision int64) agent.Result {
+	return agent.Result{State: agent.Switched, Info: fmt.Sprintf("switched, follow-up needed at revision %d, inspect workers and cleanup before retrying", revision)}
+}
+
+// Classify an ordinary refusal only when all evidence is readable. A crash
+// with missing intent remains ambiguous and goes through Recover instead.
+func (m SiteManager) changeError(db *inventory.Store, r agent.Request) agent.Result {
+	review := agent.Result{State: agent.Review, Info: "inspect journal and application state"}
+	rev, err := db.RequestRevision(r.ID)
+	if err != nil {
+		return review
+	}
+	if rev > 0 {
+		return switched(rev)
+	}
+	jobs, err := db.RequestJobs(r.ID)
+	if err != nil {
+		return review
+	}
+	if len(jobs) == 0 {
+		attempts, e := m.BackupHistory()
+		if e != nil {
+			return review
+		}
+		for _, a := range attempts {
+			if a.RequestID == r.ID {
+				return review
+			}
+		}
+		return agent.Result{State: agent.Failed, Info: "refused before changes"}
+	}
+	if r.Operation == "promote" || r.Operation == "migrate" || requireSettled(db) != nil {
+		return review
+	}
+	return agent.Result{State: agent.Failed, Info: "inspect site status and candidate"}
 }
 
 func (m SiteManager) Recover(j agent.Job) agent.Result {
@@ -168,8 +205,12 @@ func (m SiteManager) Recover(j agent.Job) agent.Result {
 			return nil
 		}
 		state, info, e := db.RequestOutcome(j.ID)
-		if e == nil && (state == agent.Success || state == agent.Cancelled || state == agent.Failed || state == agent.Review) {
+		if e == nil && (state == agent.Success || state == agent.Cancelled || state == agent.Failed || state == agent.Review || state == agent.Switched) {
 			res = agent.Result{State: state, Info: info}
+		} else if e == nil && state == "started" {
+			if rev, err := db.RequestRevision(j.ID); err == nil && rev > 0 {
+				res = switched(rev)
+			}
 		}
 		return e
 	})

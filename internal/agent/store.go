@@ -158,7 +158,7 @@ func (s *store) next() (Job, error) {
 
 func (s *store) finish(id string, res Result) error {
 	switch res.State {
-	case Success, Cancelled, Failed, Review:
+	case Success, Cancelled, Failed, Review, Switched:
 	default:
 		return errors.New("invalid queue outcome")
 	}

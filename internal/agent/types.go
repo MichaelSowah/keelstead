@@ -124,6 +124,7 @@ const (
 	Success   = "succeeded"
 	Failed    = "failed"
 	Review    = "review"
+	Switched  = "switched"
 	Cancelled = "cancelled"
 )
 

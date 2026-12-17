@@ -1,0 +1,66 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package host
+
+import (
+	"fmt"
+	"github.com/google/uuid"
+	"github.com/keelstead/keelstead/internal/agent"
+	"io"
+	"strings"
+	"testing"
+)
+
+func queuedPromotion(o PromotionRequest) agent.Request {
+	return agent.Request{ID: uuid.NewString(), Operation: "promote", Domain: o.Production, ExpectedRevision: 1, Stage: o.Stage, StageRevision: o.StageRevision, Baseline: o.Baseline, Schema: o.Schema, Confirm: o.Confirm}
+}
+
+func TestAgentNoEffectRefusal(t *testing.T) {
+	m, _, o := promotionFixture(t, "docker", "")
+	a, _ := labAgent(t, m)
+	bad := queuedPromotion(previewPromotion(t, m, o))
+	bad.Confirm = strings.Repeat("0", 64)
+	for _, r := range []agent.Request{bad, {ID: uuid.NewString(), Operation: "migrate", Domain: stageSource, ExpectedRevision: 1, BackupConfirmed: true, MigrationID: "no-db", Commands: [][]string{{"migrate"}}}} {
+		a.call("submit", "", &r)
+		a.wait(r.ID, agent.Failed)
+		ev, e := m.JobJournal(r.ID)
+		must(t, e)
+		if len(ev.Jobs)+len(ev.Backups) != 0 || a.call("status", "", nil).Status.Paused {
+			t.Fatal(ev)
+		}
+	}
+	a.success(agent.Request{Operation: "backup"})
+}
+
+func TestAgentCommittedSwitch(t *testing.T) {
+	for _, op := range []string{"deploy", "rollback", "promote"} {
+		t.Run(op, func(t *testing.T) {
+			m, d, o := processFixture(t)
+			must(t, m.SetProcess(t.Context(), stageSource, worker()))
+			r := queuedPromotion(previewPromotion(t, m, o))
+			if op == "rollback" {
+				_, e := m.Promote(t.Context(), previewPromotion(t, m, o), io.Discard)
+				must(t, e)
+				r = agent.Request{ID: uuid.NewString(), Operation: op, Domain: stageSource, ExpectedRevision: 2}
+			} else if op == "deploy" {
+				r = agent.Request{ID: uuid.NewString(), Operation: op, Domain: stageSource, ExpectedRevision: 1, Image: stageRepo + "@sha256:" + strings.Repeat("c", 64), Mode: "local"}
+			}
+			d.failStart = true
+			a, stop := labAgent(t, m)
+			a.call("submit", "", &r)
+			j := a.wait(r.ID, agent.Switched)
+			stop()
+			live, e := m.recorded(stageSource)
+			must(t, e)
+			if live.Revision != r.ExpectedRevision+1 || !strings.Contains(j.Result, fmt.Sprintf("revision %d", live.Revision)) || m.Recover(j).State != agent.Switched {
+				t.Fatal(j, live.Revision)
+			}
+			d.failStart = false
+			must(t, m.Reconcile(t.Context()))
+			if d.owners["worker"] != live.Active.ID {
+				t.Fatal("worker not recovered")
+			}
+		})
+	}
+}
