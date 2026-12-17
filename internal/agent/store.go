@@ -1,0 +1,173 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package agent
+
+import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"net/url"
+	"os"
+	"syscall"
+	"time"
+
+	"github.com/keelstead/keelstead/internal/vault"
+	_ "modernc.org/sqlite"
+)
+
+const schema = `CREATE TABLE IF NOT EXISTS control (
+ singleton INTEGER PRIMARY KEY CHECK(singleton=1),paused INTEGER NOT NULL
+) STRICT;
+INSERT OR IGNORE INTO control VALUES(1,0);
+CREATE TABLE IF NOT EXISTS requests(
+ id TEXT PRIMARY KEY, operation TEXT NOT NULL, actor TEXT NOT NULL, domain TEXT NOT NULL, version TEXT NOT NULL,
+ revision INTEGER NOT NULL, binding TEXT NOT NULL, priority INTEGER NOT NULL,
+ state TEXT NOT NULL, step TEXT NOT NULL, submitted TEXT NOT NULL,
+ started TEXT NOT NULL DEFAULT '', finished TEXT NOT NULL DEFAULT '', result TEXT NOT NULL DEFAULT '',
+ fingerprint BLOB NOT NULL, payload BLOB
+) STRICT;
+CREATE INDEX IF NOT EXISTS pending ON requests(state,priority DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS single_executor ON requests((1)) WHERE state IN ('waiting','running');`
+
+type store struct {
+	db  *sql.DB
+	key []byte
+}
+
+func open(path string, key []byte) (*store, error) {
+	if len(key) != 32 {
+		return nil, errors.New("invalid queue key")
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+	if err == nil {
+		if err = f.Close(); err != nil {
+			return nil, err
+		}
+	} else if !os.IsExist(err) {
+		return nil, err
+	}
+	info, err := os.Lstat(path)
+	if err != nil || info.Mode() != 0600 || int(info.Sys().(*syscall.Stat_t).Uid) != os.Geteuid() || info.Sys().(*syscall.Stat_t).Nlink != 1 {
+		return nil, errors.New("unsafe queue file")
+	}
+	// No WAL retaining old payloads. Terminal transitions clear payloads and
+	// retain only a keyed duplicate check and bounded, non-sensitive metadata.
+	u := url.URL{Scheme: "file", Path: path, RawQuery: "mode=rw&_pragma=secure_delete(ON)&_pragma=journal_mode(DELETE)&_pragma=synchronous(FULL)&_pragma=busy_timeout(3000)"}
+	db, err := sql.Open("sqlite", u.String())
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	if _, err = db.Exec(schema); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return &store{db, key}, nil
+}
+
+func now() string { return time.Now().UTC().Format(time.RFC3339Nano) }
+func (s *store) mac(prefix string, data []byte) []byte {
+	h := hmac.New(sha256.New, s.key)
+	h.Write([]byte("keelstead/queue/v1/" + prefix + "\x00"))
+	h.Write(data)
+	return h.Sum(nil)
+}
+func (s *store) lookup(id string) (j Job, err error) {
+	var binding string
+	err = s.db.QueryRow(`SELECT id,operation,actor,domain,version,revision,binding,priority,state,step,submitted,started,finished,result FROM requests WHERE id=?`, id).Scan(&j.ID, &j.Operation, &j.Actor, &j.Domain, &j.Version, &j.ExpectedRevision, &binding, &j.Priority, &j.State, &j.Step, &j.Submitted, &j.Started, &j.Finished, &j.Result)
+	if err == nil {
+		err = json.Unmarshal([]byte(binding), &j.Binding)
+	}
+	return
+}
+
+func (s *store) matching(id string, data []byte) (bool, error) {
+	var prev []byte
+	err := s.db.QueryRow("SELECT fingerprint FROM requests WHERE id=?", id).Scan(&prev)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !hmac.Equal(prev, s.mac("input", data)) {
+		return false, errors.New("request ID already used for other inputs")
+	}
+	return true, nil
+}
+
+func scope(id, version, binding string) vault.Scope {
+	return vault.Scope{Site: id, Environment: version, Name: "queue/" + binding}
+}
+
+func (s *store) insert(r Request, b Binding, data []byte) error {
+	binding, err := json.Marshal(b)
+	if err != nil {
+		return err
+	}
+	sealed, err := vault.Seal(s.mac("encryption", nil), scope(r.ID, Version, string(binding)), data)
+	if err != nil {
+		return err
+	}
+	blob, err := json.Marshal(sealed)
+	if err != nil {
+		return err
+	}
+	priority := 0
+	if r.Operation == "rollback" {
+		priority = 1
+	}
+	_, err = s.db.Exec(`INSERT INTO requests(id,operation,actor,domain,version,revision,binding,priority,state,step,submitted,fingerprint,payload)
+ VALUES(?,?,'local-root',?,?,?,?,?,'queued','dispatch',?,?,?)`, r.ID, r.Operation, r.Domain, Version, r.ExpectedRevision, string(binding), priority, now(), s.mac("input", data), blob)
+	return err
+}
+
+func (s *store) load(j Job) (Request, error) {
+	var data []byte
+	var rec vault.Record
+	var r Request
+	if err := s.db.QueryRow("SELECT payload FROM requests WHERE id=?", j.ID).Scan(&data); err != nil {
+		return r, err
+	}
+	if err := json.Unmarshal(data, &rec); err != nil {
+		return r, err
+	}
+	binding, _ := json.Marshal(j.Binding)
+	raw, err := vault.Open(s.mac("encryption", nil), scope(j.ID, j.Version, string(binding)), rec)
+	if err != nil {
+		return r, err
+	}
+	defer clear(raw)
+	if Decode(raw, &r) != nil || r.Validate() != nil || r.ID != j.ID || r.Operation != j.Operation || r.Domain != j.Domain || r.ExpectedRevision != j.ExpectedRevision {
+		return r, errors.New("request metadata mismatch")
+	}
+	return r, nil
+}
+
+func (s *store) next() (Job, error) {
+	var id string
+	err := s.db.QueryRow("SELECT id FROM requests WHERE state='queued' ORDER BY priority DESC,rowid LIMIT 1").Scan(&id)
+	if err != nil {
+		return Job{}, err
+	}
+	return s.lookup(id)
+}
+
+func (s *store) finish(id string, res Result) error {
+	switch res.State {
+	case Success, Cancelled, Failed, Review:
+	default:
+		return errors.New("invalid queue outcome")
+	}
+	r, err := s.db.Exec("UPDATE requests SET state=?,step='done',result=?,finished=?,payload=NULL WHERE id=? AND finished='' ", res.State, res.Info, now(), id)
+	if err != nil {
+		return err
+	}
+	if n, err := r.RowsAffected(); err != nil || n != 1 {
+		return errors.New("job already finished")
+	}
+	return nil
+}

@@ -1,0 +1,312 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package agent
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"sync"
+	"time"
+
+	"github.com/keelstead/keelstead/internal/backup"
+)
+
+type Queue struct {
+	mu               sync.Mutex
+	store            *store
+	host             Backend
+	active           *Job
+	cancel           context.CancelFunc
+	paused, stopping bool
+	wake             chan struct{}
+}
+
+// The caller holds the singleton agent lock until Close.
+func Open(path string, key []byte, host Backend) (*Queue, error) {
+	s, err := open(path, key)
+	if err != nil {
+		return nil, err
+	}
+	q := &Queue{store: s, host: host, wake: make(chan struct{}, 1)}
+	if err = q.recover(); err != nil {
+		s.db.Close()
+		return nil, err
+	}
+	return q, nil
+}
+func (q *Queue) Close() error { return q.store.db.Close() }
+
+func (q *Queue) recover() error {
+	s := q.store
+	if err := s.db.QueryRow("SELECT paused FROM control").Scan(&q.paused); err != nil {
+		return err
+	}
+	// A waiter has never passed the running commit below. Running jobs are
+	// never replayed, even if the inventory transaction never began.
+	if _, err := s.db.Exec("UPDATE requests SET state='queued',step='dispatch' WHERE state='waiting'"); err != nil {
+		return err
+	}
+	var id string
+	err := s.db.QueryRow("SELECT id FROM requests WHERE state='running'").Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	job, err := s.lookup(id)
+	if err != nil {
+		return err
+	}
+	return q.finish(id, q.host.Recover(job))
+}
+
+// Persist the hold before clearing an uncertain payload. A crash between
+// these two writes leaves dispatch paused while startup checks the journal.
+func (q *Queue) finish(id string, res Result) error {
+	if res.State == Review {
+		if _, err := q.store.db.Exec("UPDATE control SET paused=1"); err != nil {
+			return err
+		}
+		q.paused = true
+	}
+	return q.store.finish(id, res)
+}
+
+func (q *Queue) notify() {
+	select {
+	case q.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (q *Queue) Submit(r Request) (Job, error) {
+	if err := r.Validate(); err != nil {
+		return Job{}, err
+	}
+	data, err := json.Marshal(r)
+	if err != nil {
+		return Job{}, err
+	}
+	defer clear(data)
+	if len(data) > MaxInput {
+		return Job{}, errors.New("request too large")
+	}
+	// Resolve IDs outside the scheduler mutex. Never block stop, cancellation
+	// or the running job's commit behind a read of the inventory.
+	found, err := q.store.matching(r.ID, data)
+	if err != nil {
+		return Job{}, err
+	}
+	if found {
+		return q.store.lookup(r.ID)
+	}
+	binding, err := q.host.Bind(r)
+	if err != nil {
+		return Job{}, err
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.stopping {
+		return Job{}, errors.New("agent stopping")
+	}
+	if ok, e := q.store.matching(r.ID, data); e != nil {
+		return Job{}, e
+	} else if ok {
+		return q.store.lookup(r.ID)
+	}
+	if err = q.store.insert(r, binding, data); err != nil {
+		return Job{}, err
+	}
+	if r.Operation == "rollback" && q.active != nil && (q.active.State == "waiting" && q.active.Priority == 0 || q.active.Operation == "backup") {
+		q.cancel()
+	}
+	q.notify()
+	return q.store.lookup(r.ID)
+}
+
+func (q *Queue) Cancel(id string) (Job, error) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	j, err := q.store.lookup(id)
+	if err != nil {
+		return Job{}, err
+	}
+	if j.Finished != "" {
+		return j, nil
+	}
+	if j.State == "running" {
+		if j.Operation != "backup" || q.active == nil || q.active.ID != id {
+			return j, errors.New("cannot cancel a running change")
+		}
+		q.cancel()
+		j.Step = "cancellation requested"
+		return j, nil
+	}
+	if err = q.store.finish(id, Result{Cancelled, "cancelled before execution"}); err != nil {
+		return j, err
+	}
+	if q.active != nil && q.active.ID == id {
+		q.cancel()
+	}
+	return q.store.lookup(id)
+}
+
+type Status struct {
+	Paused, Stopping bool
+	Active           *Job
+	Queued           int
+}
+
+func (q *Queue) status() (Status, error) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	s := Status{Paused: q.paused, Stopping: q.stopping}
+	if q.active != nil {
+		j := *q.active
+		s.Active = &j
+	}
+	err := q.store.db.QueryRow("SELECT count(*) FROM requests WHERE state='queued'").Scan(&s.Queued)
+	return s, err
+}
+func (q *Queue) pause(paused bool) error {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.stopping {
+		return errors.New("agent stopping")
+	}
+	if _, err := q.store.db.Exec("UPDATE control SET paused=?", paused); err != nil {
+		return err
+	}
+	q.paused = paused
+	if paused && q.active != nil && q.active.State == "waiting" {
+		q.cancel()
+	}
+	q.notify()
+	return nil
+}
+func (q *Queue) stop() {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.stopping = true
+	if q.active != nil && q.active.State == "waiting" {
+		q.cancel()
+	}
+	q.notify()
+}
+
+// Only the dispatcher calls runOne. The mutex serializes admission with
+// pause, priority and cancellation, and is released for all host operations.
+func (q *Queue) runOne() (bool, error) {
+	q.mu.Lock()
+	if q.stopping || q.paused {
+		q.mu.Unlock()
+		return false, nil
+	}
+	s := q.store
+	j, err := s.next()
+	if err != nil {
+		q.mu.Unlock()
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		return false, err
+	}
+	req, err := s.load(j)
+	if err != nil || j.Version != Version {
+		err = q.finish(j.ID, Result{Review, "version or sealed request mismatch"})
+		q.mu.Unlock()
+		return true, err
+	}
+	if _, err = s.db.Exec("UPDATE requests SET state='waiting',step='host writer' WHERE id=?", j.ID); err != nil {
+		q.mu.Unlock()
+		return false, err
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	j.State, j.Step = "waiting", "host writer"
+	q.active, q.cancel = &j, cancel
+	q.mu.Unlock()
+	var startErr error
+	result := q.host.Execute(ctx, j, req, func() bool {
+		q.mu.Lock()
+		defer q.mu.Unlock()
+		if ctx.Err() != nil || q.stopping || q.paused || j.State != "waiting" {
+			return false
+		}
+		j.Started = now()
+		_, startErr = s.db.Exec("UPDATE requests SET state='running',step=?,started=? WHERE id=?", j.Operation, j.Started, j.ID)
+		if startErr != nil {
+			return false
+		}
+		j.State, j.Step = "running", j.Operation
+		return true
+	})
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.active, q.cancel = nil, nil
+	if startErr != nil {
+		return false, startErr
+	}
+	if j.State == "waiting" && (ctx.Err() != nil || result.State == "waiting") {
+		_, err = s.db.Exec("UPDATE requests SET state='queued',step='dispatch' WHERE id=? AND state='waiting'", j.ID)
+		return true, err
+	}
+	return true, q.finish(j.ID, result)
+}
+
+func (q *Queue) run(ctx context.Context) error {
+	for ctx.Err() == nil {
+		did, err := q.runOne()
+		if err != nil {
+			return err
+		}
+		if !did {
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-q.wake:
+			case <-time.After(time.Minute):
+			}
+		}
+	}
+	return nil
+}
+
+func (q *Queue) history() ([]Job, error) {
+	rows, err := q.store.db.Query("SELECT id FROM requests ORDER BY rowid DESC LIMIT 50")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err = rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+	list := make([]Job, 0, len(ids))
+	for _, id := range ids {
+		j, e := q.store.lookup(id)
+		if e != nil {
+			return nil, e
+		}
+		list = append(list, j)
+	}
+	return list, nil
+}
+
+func (q *Queue) lookup(id string) (Job, error) {
+	if !backup.ValidID(id) {
+		return Job{}, errors.New("invalid request ID")
+	}
+	return q.store.lookup(id)
+}

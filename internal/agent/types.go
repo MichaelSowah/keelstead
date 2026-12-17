@@ -1,0 +1,135 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// Package agent runs explicitly queued, local administrator operations.
+package agent
+
+import (
+	"bytes"
+	"context"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"strings"
+
+	"github.com/keelstead/keelstead/internal/backup"
+	"github.com/keelstead/keelstead/internal/site"
+)
+
+const Version = "v0.3.1-dev"
+const Socket = "/run/keelstead/agent.sock"
+const MaxInput = 1 << 20
+
+// No generic command runner, restore keys, settings, paths or caller-provided actor.
+type Request struct {
+	ID               string
+	Operation        string
+	Domain           string
+	ExpectedRevision int64
+	Image            string
+	Mode             string
+	MigrationID      string
+	BackupConfirmed  bool
+	Stage            string
+	StageRevision    int64
+	Baseline         string
+	Confirm          string
+	Schema           string
+	Upstream         string
+	Commands         [][]string
+}
+
+func Decode(data []byte, value any) error {
+	d := json.NewDecoder(bytes.NewReader(data))
+	d.DisallowUnknownFields()
+	if d.Decode(value) != nil || d.Decode(new(any)) != io.EOF {
+		return errors.New("invalid request JSON")
+	}
+	return nil
+}
+
+func (r Request) Validate() error {
+	bad := errors.New("invalid queue operation or parameters")
+	if !backup.ValidID(r.ID) || r.ExpectedRevision < 0 {
+		return bad
+	}
+	if r.Domain != "" {
+		d, e := site.Domain(r.Domain)
+		if e != nil || d != r.Domain {
+			return bad
+		}
+	} else if r.Operation != "backup" || r.ExpectedRevision != 0 {
+		return bad
+	}
+	if r.Operation != "deploy" && r.Mode != "" || r.Operation != "migrate" && (r.MigrationID != "" || r.BackupConfirmed) ||
+		r.Operation != "deploy" && r.Operation != "migrate" && r.Image != "" ||
+		r.Operation != "promote" && (r.Stage != "" || r.StageRevision != 0 || r.Baseline != "" || r.Confirm != "" || r.Schema != "" || r.Upstream != "") ||
+		r.Operation != "promote" && r.Operation != "migrate" && r.Commands != nil {
+		return bad
+	}
+	for _, cmd := range r.Commands {
+		if len(cmd) == 0 || cmd[0] == "" {
+			return bad
+		}
+		for _, arg := range cmd {
+			if strings.ContainsRune(arg, 0) {
+				return bad
+			}
+		}
+	}
+	switch r.Operation {
+	case "backup":
+	case "rollback":
+		if r.ExpectedRevision < 2 {
+			return bad
+		}
+	case "deploy":
+		if site.Image(r.Image) != nil || r.Mode != "local" && r.Mode != "public" {
+			return bad
+		}
+	case "migrate":
+		if len(r.Commands) != 1 || !r.BackupConfirmed || r.MigrationID == "" || r.Image != "" && site.Image(r.Image) != nil {
+			return bad
+		}
+	case "promote":
+		stage, e := site.Domain(r.Stage)
+		b, err := hex.DecodeString(r.Confirm)
+		if e != nil || stage != r.Stage || stage == r.Domain || r.StageRevision < 1 || !backup.ValidID(r.Baseline) || err != nil || len(b) != 32 || r.ExpectedRevision < 1 ||
+			r.Schema != "" && r.Schema != "unchanged" && r.Schema != "expand" || (r.Schema == "expand") != (len(r.Commands) > 0) {
+			return bad
+		}
+	default:
+		return bad
+	}
+	return nil
+}
+
+// Binding is resolved by the host, never supplied by the socket caller.
+type Binding struct {
+	Server, Environment, StageID string
+	Inventory                    string
+	Config                       int64
+}
+type Job struct {
+	ID, Operation, Actor, Domain, Version string
+	ExpectedRevision                      int64
+	Binding
+	Priority                                          int
+	State, Step, Submitted, Started, Finished, Result string
+}
+type Result struct{ State, Info string }
+
+const (
+	Success   = "succeeded"
+	Failed    = "failed"
+	Review    = "review"
+	Cancelled = "cancelled"
+)
+
+type Backend interface {
+	Bind(Request) (Binding, error)
+	// Call start under the host writer lock, before committing any intent.
+	Execute(context.Context, Job, Request, func() bool) Result
+	Recover(Job) Result
+}
