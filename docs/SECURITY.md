@@ -86,6 +86,12 @@ The [optional probe](INSTALLATION.md#optional-management-probe) has a [dedicated
 
 The [original Linux checks](milestones/v0.3.4-step-a.md) and [dev.2 recovery checks](milestones/v0.3.4-step-a-recheck.md) cover startup restrictions, saturation and port clashes. The API unit hides other users' processes, restricts system calls to the native system service set, protects the clock and hostname, disallows realtime scheduling and hides `/srv/keelstead-public`. Management hostnames are reserved across ports, including on restore. The loopback listener rejects a different HTTP host with 421. Keep the Caddy signing root out of the workstation's system trust store. The browser probe uses a dedicated profile. Omit the local policy and service runtime files from restore media.
 
+### Operator backup authority
+
+The [single-environment backup](milestones/v0.3.4-step-d.md) requires the exact origin, a live session and its CSRF proof. The agent derives the operator and resolves the UUID. It generates the internal request ID and binds the operator, target and revision to the fingerprint. An API key cannot address a CLI job. The caller cannot choose a destination, command or retention policy. A captured session can still request backups within the host limits. Reset, revoke or disable cancels unstarted API work and leaves started captures to finish. Restore and acknowledgement stay local.
+
+Two detail reads at most can inspect Docker at once. They have a two-second inspection deadline. A paused worker contributes zero to the running count. The dashboard must stop polling on inactivity or when hidden because reads extend the idle window.
+
 ### Shared login limits
 
 The login delay and the 256 outstanding challenges are shared by everyone who can reach loopback port 9443. A local shell user can delay or temporarily block browser login by exhausting the challenge pool or triggering the delay. Local CLI control remains independent. A backwards clock adjustment caps the remaining delay at 30 seconds.

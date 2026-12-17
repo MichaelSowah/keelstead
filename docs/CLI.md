@@ -6,7 +6,7 @@
 
 ## Management probe
 
-The [Step C setup guide](INSTALLATION.md#optional-management-probe) covers the optional service, certificate and SSH tunnel. The agent and CLI still work without it.
+The [Step D setup guide](INSTALLATION.md#optional-management-probe) covers the optional service, certificate and SSH tunnel. The agent and CLI still work without it.
 
 | Local root command | Effect |
 |---|---|
@@ -18,13 +18,13 @@ The [Step C setup guide](INSTALLATION.md#optional-management-probe) covers the o
 | `keelstead api disable` | Stop the API socket and service before waiting for the writer, then remove the management route. Repeat after interruption. For a port clash, [recover Caddy first](INSTALLATION.md#optional-management-probe), then reconcile customer work. |
 | `keelstead doctor` | Warn about a clash, unfinished toggle, unavailable probe or missing optional components. A management warning alone exits 3. |
 
-A successful change normally reloads Caddy once. Repeating the same setting requires no reload. An interrupted toggle returns to off on the next inventory write. `GET /api/v1/` returns `{"status":"inert"}`. The [session API](milestones/v0.3.4-step-b.md#session-contract) supports login and logout without a dashboard. [Environment and job reads](milestones/v0.3.4-step-c.md) require an operator session. CLI job IDs remain private.
+A successful change normally reloads Caddy once. Repeating the same setting requires no reload. An interrupted toggle returns to off on the next inventory write. `GET /api/v1/` returns `{"status":"inert"}`. The [session API](milestones/v0.3.4-step-b.md#session-contract) supports login and logout without a dashboard. [Environment and job reads](milestones/v0.3.4-step-c.md) require an operator session. CLI job IDs remain private. The [backup API](milestones/v0.3.4-step-d.md) queues one environment at its expected revision. Root revocation, reset and disable cancel unstarted API backups. Logout leaves them queued.
 
 Use 15 or more characters, up to 1,024 UTF-8 bytes. Use an interactive root terminal for create and reset. Keep the password out of flags, environment variables and shell history. First start the matching agent once to upgrade the queue. Leave `keelstead-password.socket` running for offline reset. To recover from a suspected compromise, disable management, revoke sessions, reset the password, inspect queued work, and export audit history before replacing the service and restoring access.
 
 ## Local job controls
 
-The [job guide](JOBS.md) covers the optional `v0.3.4-dev.4` agent, request JSON and upgrade order. The first dispatched job can upgrade the inventory to schema 24. Existing commands remain synchronous.
+The [job guide](JOBS.md) covers the optional `v0.3.4-dev.5` agent, request JSON and upgrade order. The first dispatched job can upgrade the inventory to schema 24. Existing commands remain synchronous.
 
 | Command | Use |
 |---|---|
@@ -39,7 +39,7 @@ The [job guide](JOBS.md) covers the optional `v0.3.4-dev.4` agent, request JSON 
 
 ## Prepare a staging copy
 
-**Development only, v0.3.4-dev.4.** Use a disposable host. The first successful preparation advances the whole inventory to schema 17. The first allocation writes schema 18. Promotion requires schema 19, managed workers require schema 20 and application schedulers require schema 21. Preserve a [compatible recovery set](BACKUP-RECOVERY.md#choose-the-operation) first. The v0.1.6 CLI cannot open schemas 17–24.
+**Development only, v0.3.4-dev.5.** Use a disposable host. The first successful preparation advances the whole inventory to schema 17. The first allocation writes schema 18. Promotion requires schema 19, managed workers require schema 20 and application schedulers require schema 21. Preserve a [compatible recovery set](BACKUP-RECOVERY.md#choose-the-operation) first. The v0.1.6 CLI cannot open schemas 17–24.
 
 Start with an active production site and an unused `.test` target domain. Read the active revision with `site status`. This example assumes revision 3.
 
@@ -390,7 +390,7 @@ See the [static file limits](DEPLOYMENT.md#static-website) and [upstream policy]
 
 ## Routing and rollback
 
-In `v0.3.4-dev.4` direct `site rollback` waits without a fixed admission deadline and prints the blocker when it changes. This includes [live work on another site](JOBS.md#which-control-to-use). An abandoned operation still requires reconciliation. Ctrl-C, a hangup or a detected output disconnect withdraws a waiting command.
+In `v0.3.4-dev.5` direct `site rollback` waits without a fixed admission deadline and prints the blocker when it changes. This includes [live work on another site](JOBS.md#which-control-to-use). An abandoned operation still requires reconciliation. Ctrl-C, a hangup or a detected output disconnect withdraws a waiting command.
 
 If you press Ctrl-C during a drain, workers may still be stopping and the scheduler may already be off. Check `keelstead site status DOMAIN` and run `keelstead site reconcile` to finish pending drains and resume processes on the committed release. Check worker and scheduler status before retrying.
 
