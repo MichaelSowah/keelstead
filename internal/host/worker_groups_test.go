@@ -24,6 +24,7 @@ type replicaDocker struct {
 	live           map[string]string
 	identities     map[string]site.Process
 	stuck          map[string]bool
+	drains         []string
 	exited         map[string]bool
 	starts, forced []string
 	fail           string
@@ -114,6 +115,7 @@ func (r *replicaDocker) DrainProcess(ctx context.Context, _ site.Site, p site.Pr
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.drains = append(r.drains, k)
 	if r.stuck[k] {
 		return context.DeadlineExceeded
 	}
@@ -444,5 +446,39 @@ func TestGroupForceAfterExit(t *testing.T) {
 				t.Fatal(d.forced)
 			}
 		})
+	}
+}
+
+func TestGroupLowerTargetWithStuckSurplus(t *testing.T) {
+	ctx := t.Context()
+	m, d := replicaFixture(t)
+	must(t, m.SetProcess(ctx, stageSource, groupRequest("mail", 4)))
+	before := replicas(t, m)
+	d.stuck["mail/4"] = true
+	if err := m.ScaleWorkers(ctx, stageSource, "mail", 3); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal(err)
+	}
+	d.over = true
+	must(t, m.ScaleWorkers(ctx, stageSource, "mail", 1))
+	after := replicas(t, m)
+	if len(after) != 2 || !after[0].Enabled || after[0].ContainerID != before[0].ContainerID || after[0].Replicas != 1 || after[1].Slot != 4 || after[1].Enabled || !after[1].Draining || after[1].ContainerID != before[3].ContainerID {
+		t.Fatal(after)
+	}
+	slices.Sort(d.drains)
+	if !slices.Equal(d.drains, []string{"mail/2", "mail/3", "mail/4"}) || len(d.live) != 2 {
+		t.Fatal("repeated or missed drain", d.drains)
+	}
+	if err := m.ScaleWorkers(ctx, stageSource, "mail", 2); err == nil || !strings.Contains(err.Error(), "slot 4") || !strings.Contains(err.Error(), "--force") {
+		t.Fatal(err)
+	}
+	if len(d.starts) != 4 || replicas(t, m)[0].Replicas != 1 {
+		t.Fatal("grew with a pending drain")
+	}
+	delete(d.stuck, "mail/4")
+	must(t, m.ScaleWorkers(ctx, stageSource, "mail", 1))
+	d.over = false
+	must(t, m.ScaleWorkers(ctx, stageSource, "mail", 2))
+	if len(d.live) != 2 || d.live["mail/1"] != before[0].ContainerID || d.live["mail/2"] == "" {
+		t.Fatal(d.live)
 	}
 }

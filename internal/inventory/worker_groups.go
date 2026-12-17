@@ -153,7 +153,7 @@ func (s *Store) ResizeWorker(item site.Site, p site.Process, n int) error {
 		err = change(tx, "UPDATE worker_groups SET enabled=0 WHERE id=? AND environment_id=? AND generation=?", p.GroupID, item.ID, p.Generation)
 	} else {
 		err = change(tx, `UPDATE worker_groups SET replicas=? WHERE id=? AND environment_id=? AND generation=? AND enabled=1 AND replicas=?
- AND NOT EXISTS(SELECT 1 FROM worker_replicas WHERE group_id=? AND draining=1)`, n, p.GroupID, item.ID, p.Generation, p.Replicas, p.GroupID)
+ AND (? < replicas OR NOT EXISTS(SELECT 1 FROM worker_replicas WHERE group_id=? AND draining=1))`, n, p.GroupID, item.ID, p.Generation, p.Replicas, n, p.GroupID)
 	}
 	if err != nil {
 		return err
@@ -161,7 +161,7 @@ func (s *Store) ResizeWorker(item site.Site, p site.Process, n int) error {
 	if n > p.Replicas {
 		err = addSlots(tx, p.GroupID, p.Replicas+1, n)
 	} else {
-		_, err = tx.Exec("UPDATE worker_replicas SET draining=1 WHERE group_id=? AND slot>?", p.GroupID, n)
+		_, err = tx.Exec("UPDATE worker_replicas SET draining=1 WHERE group_id=? AND slot>? AND draining=0", p.GroupID, n)
 	}
 	if err != nil {
 		return err

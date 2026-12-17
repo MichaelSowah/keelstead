@@ -113,6 +113,9 @@ func (m SiteManager) changeGroup(ctx context.Context, db *inventory.Store, s sit
 	if req.Group == "" {
 		req.Group = "default"
 	}
+	// Only a new reduction skips old drains. Retrying the same target
+	// still checks whether previously stuck containers have finished.
+	var priorDrains map[int]bool
 	idx := slices.IndexFunc(ps, func(p site.Process) bool { return p.Group == req.Group })
 	switch {
 	case idx < 0:
@@ -148,7 +151,19 @@ func (m SiteManager) changeGroup(ctx context.Context, db *inventory.Store, s sit
 				return errors.New("disable and drain the previous command first")
 			}
 		} else if req.Replicas != p.Replicas {
-			if req.Replicas > p.Replicas {
+			if req.Replicas < p.Replicas {
+				priorDrains = make(map[int]bool)
+				for _, slot := range ps {
+					if slot.GroupID == p.GroupID && slot.Draining {
+						priorDrains[slot.Slot] = true
+					}
+				}
+			} else {
+				for _, slot := range ps {
+					if slot.GroupID == p.GroupID && slot.Draining {
+						return fmt.Errorf("worker %s slot %d is still draining; wait or use --force", p.Group, slot.Slot)
+					}
+				}
 				if s.Stopped {
 					return errors.New("start the site before scaling up")
 				}
@@ -161,12 +176,12 @@ func (m SiteManager) changeGroup(ctx context.Context, db *inventory.Store, s sit
 			}
 		}
 	}
-	return m.syncGroup(ctx, db, s, req.Group)
+	return m.syncGroup(ctx, db, s, req.Group, priorDrains)
 }
 
 // Only touch the requested group. All surplus slots already carry durable
 // drain intent. Start their waits together, then retire successes individually.
-func (m SiteManager) syncGroup(ctx context.Context, db *inventory.Store, s site.Site, group string) error {
+func (m SiteManager) syncGroup(ctx context.Context, db *inventory.Store, s site.Site, group string, priorDrains map[int]bool) error {
 	ps, err := db.Processes(s)
 	if err != nil {
 		return err
@@ -188,7 +203,7 @@ func (m SiteManager) syncGroup(ctx context.Context, db *inventory.Store, s site.
 	pending := 0
 	for i := len(ps) - 1; i >= 0; i-- {
 		p := ps[i]
-		if p.Group != group || p.Enabled {
+		if p.Group != group || p.Enabled || priorDrains[p.Slot] {
 			continue
 		}
 		pending++
@@ -208,7 +223,7 @@ func (m SiteManager) syncGroup(ctx context.Context, db *inventory.Store, s site.
 			failures = append(failures, fmt.Errorf("worker %s slot %d drain incomplete: %w", group, r.p.Slot, r.err))
 		}
 	}
-	if pending != 0 || s.Stopped {
+	if pending != 0 || len(priorDrains) != 0 || s.Stopped {
 		return errors.Join(failures...)
 	}
 	// Serialize creates so every start rechecks available memory after the
