@@ -156,11 +156,11 @@ func TestBusyUploadPromotion(t *testing.T) {
 
 // Real PostgreSQL capture and socket dispatch, with Docker commands and
 // Caddy simulated by the same adapters as the host promotion tests.
-func TestQueuedMigrationPromotion(t *testing.T) {
+func queuedMigrationFixture(t *testing.T) (SiteManager, agent.Request) {
 	requireBackupLab(t)
 	m, _ := backupFixture(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) }))
-	defer srv.Close()
+	t.Cleanup(srv.Close)
 	d := &stageDocker{testDocker: &testDocker{port: uint16(srv.Listener.Addr().(*net.TCPAddr).Port)}}
 	m.services = func() []Check { return nil }
 	m.connect = func() (candidateEngine, error) { return d, nil }
@@ -193,7 +193,7 @@ func TestQueuedMigrationPromotion(t *testing.T) {
 		return e
 	}))
 	setup(stageTarget, stageRepo+"@sha256:"+strings.Repeat("b", 64))
-	a, _ := labAgent(t, m)
+	a, stop := labAgent(t, m)
 	commands := [][]string{{"migrate", "first-private-command"}, {"migrate", "second-private-command"}}
 	for i, cmd := range commands {
 		j := a.success(agent.Request{Operation: "migrate", Domain: stageTarget, ExpectedRevision: 1, MigrationID: fmt.Sprintf("change%d", i), BackupConfirmed: true, Commands: [][]string{cmd}})
@@ -204,7 +204,17 @@ func TestQueuedMigrationPromotion(t *testing.T) {
 		}
 	}
 	o := previewPromotion(t, m, PromotionRequest{Production: stageSource, Stage: stageTarget, Baseline: base.ID, StageRevision: 1})
-	j := a.success(agent.Request{Operation: "promote", Domain: stageSource, ExpectedRevision: 1, Stage: stageTarget, StageRevision: 1, Baseline: base.ID, Confirm: o.Confirm, Schema: "expand", Commands: commands})
+	stop()
+	r := queuedPromotion(o)
+	r.Schema = "expand"
+	r.Commands = commands
+	return m, r
+}
+
+func TestQueuedMigrationPromotion(t *testing.T) {
+	m, r := queuedMigrationFixture(t)
+	a, _ := labAgent(t, m)
+	j := a.success(r)
 	evidence, e := m.JobJournal(j.ID)
 	must(t, e)
 	if len(evidence.Jobs) != 4 || len(evidence.Backups) != 1 || evidence.Backups[0].RequestID != j.ID {
