@@ -2,7 +2,7 @@
 
 [CLI](CLI.md) · [Installation](INSTALLATION.md) · [v0.3.1 acceptance](milestones/v0.3.md#v031-queue-and-local-agent)
 
-**Development build · v0.3.3-dev.4.** One local root operator can queue work on an initialized Ubuntu test host. The agent has no network listener. Sites keep serving when it stops. Direct CLI commands, timers and restricted SSH deployments share the host writer lock with the agent.
+**Development build · v0.3.3-dev.5.** One local root operator can queue work on an initialized Ubuntu test host. The agent has no network listener. Sites keep serving when it stops. Direct CLI commands, timers and restricted SSH deployments share the host writer lock with the agent.
 
 ## Waiting for the host writer
 
@@ -107,7 +107,7 @@ An operator pause persists across restarts. It accepts ordinary submissions whil
 
 An eligible rollback goes ahead of ordinary work and waiting exclusive operations. The queue allows rollback during a review hold. An operator pause or dispatch block still prevents a new queued rollback. Direct rollback works with the agent stopped. Check the previous distinct release, current revision and site state before submitting.
 
-In `v0.3.3-dev.4`, if another site's migration, promotion after intent or route switch still owns the writer, direct rollback waits and the agent accepts an eligible queued rollback. The rollback checks the current revision and unfinished operations again before switching. If the owner dies or leaves cleanup unfinished, inspect the journal and run `keelstead site reconcile` before retrying. A rollback refused at that point leaves a running backup alone.
+In `v0.3.3-dev.5`, if another site's migration, promotion after intent or route switch still owns the writer, direct rollback waits and the agent accepts an eligible queued rollback. The rollback checks the current revision and unfinished operations again before switching. If the owner dies or leaves cleanup unfinished, inspect the journal and run `keelstead site reconcile` before retrying. A rollback refused at that point leaves a running backup alone.
 
 On `v0.3.2-dev.6` the same live work can produce an incorrect interruption warning. Check the active job and let it finish before retrying. Use reconciliation if an unfinished entry remains after the writer exits.
 
@@ -121,7 +121,7 @@ Once `site.promote.intent` appears in the journal, rollback waits for the promot
 
 **Recovery since `v0.3.2-dev.2`.** The agent records `switched` with the committed revision or `review` when the outcome is uncertain. These states describe the request. A related migration may still be running. Check the linked steps in `keelstead job journal ID`, available offline. If a busy writer prevented the agent from updating the journal on restart, `keelstead site reconcile` records the recovered outcome under the writer lock. Repeat reconciliation after a running command exits.
 
-`job ack` checks the inventory identity and refuses to release a hold with unfinished steps or an uncertain migration awaiting [review](CLI.md#reconcile-migration-history). Acknowledgement releases the queue hold and preserves the historical result. `doctor` skips intentionally stopped sites. On a running site it reports outstanding drains, missing or restarting processes, conflicting container IDs and workers without inventory records. Check `site scheduler DOMAIN --status` for the worker slots preventing scheduler startup.
+`job ack` checks the inventory identity and refuses to release a hold with unfinished steps or an uncertain migration awaiting [review](CLI.md#reconcile-migration-history). Acknowledgement releases the queue hold and preserves the historical result. `doctor` skips intentionally stopped sites. On a running site it reports outstanding drains, missing or restarting processes, conflicting container IDs and workers without inventory records. For a missing or exited scheduler, `site scheduler DOMAIN --status` names worker slots blocking startup. Worker failures leave a running scheduler on the committed release in place.
 
 A process can be running between crashes. For a process with at least two Docker restarts and less than two minutes of current uptime, `doctor` checks for two exits in the last two minutes. A container created within that window already has enough evidence in its restart count. For older containers it checks recent Docker events by container ID. Docker history can be incomplete. If the query fails or returns no matching exits, the warning says history is unavailable. After two minutes of continuous uptime the restart warning clears. This check never restarts a worker or changes scheduler ownership.
 

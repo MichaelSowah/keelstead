@@ -6,7 +6,7 @@
 
 ## Local job controls
 
-The [job guide](JOBS.md) covers the optional `v0.3.3-dev.4` agent, request JSON and upgrade order. The first dispatched job can upgrade the inventory to schema 24. Existing commands remain synchronous.
+The [job guide](JOBS.md) covers the optional `v0.3.3-dev.5` agent, request JSON and upgrade order. The first dispatched job can upgrade the inventory to schema 24. Existing commands remain synchronous.
 
 | Command | Use |
 |---|---|
@@ -21,7 +21,7 @@ The [job guide](JOBS.md) covers the optional `v0.3.3-dev.4` agent, request JSON 
 
 ## Prepare a staging copy
 
-**Development only, v0.3.3-dev.4.** Use a disposable host. The first successful preparation advances the whole inventory to schema 17. The first allocation writes schema 18. Promotion requires schema 19, managed workers require schema 20 and application schedulers require schema 21. Preserve a [compatible recovery set](BACKUP-RECOVERY.md#choose-the-operation) first. The v0.1.6 CLI cannot open schemas 17–24.
+**Development only, v0.3.3-dev.5.** Use a disposable host. The first successful preparation advances the whole inventory to schema 17. The first allocation writes schema 18. Promotion requires schema 19, managed workers require schema 20 and application schedulers require schema 21. Preserve a [compatible recovery set](BACKUP-RECOVERY.md#choose-the-operation) first. The v0.1.6 CLI cannot open schemas 17–24.
 
 Start with an active production site and an unused `.test` target domain. Read the active revision with `site status`. This example assumes revision 3.
 
@@ -249,7 +249,7 @@ Use a foreground scheduler that handles timing itself. Disable any external cron
 
 Ownership covers one Keelstead host and one production site. A handoff can leave a brief gap. Keep scheduled jobs idempotent and decide how the application should handle missed ticks. The [backup timer](BACKUP-RECOVERY.md#scheduled-backups) runs independently.
 
-Repeat an identical enable or disable command to retry it. Scheduler enable first recovers an enabled worker. If the worker cannot start, the scheduler stays paused. A scheduler-only site can start independently. Site stop drains both roles and keeps their commands for site start. Deletion drains them before retiring the site. Rollback uses the current commands with the restored release. To replace the commands or change their timeouts, disable the relevant roles first.
+Repeat an identical enable or disable command to retry it. A missing or exited scheduler starts only after all required workers are running. This includes startup after a release switch. If a worker fails later, reconciliation reports the failure and leaves the running scheduler on the committed release alone. Explicit drains and disables still take effect. A scheduler-only site can start independently. Site stop drains both roles and keeps their commands for site start. Deletion drains them before retiring the site. Rollback uses the current commands with the restored release. To replace the commands or change their timeouts, disable the relevant roles first.
 
 ```bash
 keelstead site scheduler orders.example.com --disable
@@ -346,7 +346,11 @@ See the [static file limits](DEPLOYMENT.md#static-website) and [upstream policy]
 
 ## Routing and rollback
 
-In `v0.3.3-dev.4` direct `site rollback` waits without a fixed admission deadline and prints the blocker when it changes. This includes [live work on another site](JOBS.md#which-control-to-use). An abandoned operation still requires reconciliation. Ctrl-C, a hangup or a detected output disconnect withdraws a waiting command. If the connection drops during a switch, inspect site status and the journal before trying again. Another rollback can bring the unwanted release back. A [queued rollback](JOBS.md#waiting-for-the-host-writer) survives client disconnects. Either entry point can interrupt a promotion during its safety backup. After the first production intent commits, rollback waits and rechecks the revision.
+In `v0.3.3-dev.5` direct `site rollback` waits without a fixed admission deadline and prints the blocker when it changes. This includes [live work on another site](JOBS.md#which-control-to-use). An abandoned operation still requires reconciliation. Ctrl-C, a hangup or a detected output disconnect withdraws a waiting command.
+
+If you press Ctrl-C during a drain, workers may still be stopping and the scheduler may already be off. Check `keelstead site status DOMAIN` and run `keelstead site reconcile` to finish pending drains and resume processes on the committed release. Check worker and scheduler status before retrying.
+
+If the connection drops during a switch, inspect site status and the journal before trying again. Another rollback can bring the unwanted release back. A [queued rollback](JOBS.md#waiting-for-the-host-writer) survives client disconnects. Either entry point can interrupt a promotion during its safety backup. After the first production intent commits, rollback waits and rechecks the revision.
 
 Read the current revision and candidate ID with `site status`. First activation expects revision zero. For a replacement, supply the current `--expected-revision=N` to both `deploy --private` and `activate`. Stale requests fail before switching. The first activation fixes the site's visibility.
 
