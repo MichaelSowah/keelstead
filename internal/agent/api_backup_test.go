@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -356,4 +357,71 @@ func TestBrowserBackupSchemaUpgrade(t *testing.T) {
 	assertCount(t, db, 1, "control WHERE paused=1")
 	assertCount(t, db, 1, "operator WHERE enabled=0")
 	assertCount(t, db, 0, "api_backups")
+}
+
+func (h *submissionHost) Bind(Request) (Binding, error) { return h.binding, nil }
+
+func TestBrowserBackupReviewHoldsDeployment(t *testing.T) {
+	l, h, r := backupLab(t)
+	q := l.queue
+	id := l.check(r, "accepted").Submission.JobID
+	h.execute = func(_ context.Context, j Job, _ Request, begin func() bool) Result {
+		if !begin() {
+			t.Fatal("start")
+		}
+		if j.ID == id {
+			return Result{Review, "inspect"}
+		}
+		return Result{Success, "ok"}
+	}
+	deploy := request("deploy")
+	deploy.Mode = "local"
+	deploy.Image = "registry.test/app@sha256:" + strings.Repeat("a", 64)
+	later := submit(t, q, deploy)
+	run(t, q)
+	state(t, q, id, Review)
+	did, err := q.runOne()
+	must(t, err)
+	if did {
+		t.Fatal("dispatched before review")
+	}
+	status := req("job")
+	status.Session = r.Session
+	status.Target = id
+	v := l.check(status, "job").Job
+	if !v.BlocksLaterChanges || v.HoldID != id || v.WaitCode != "review_hold" {
+		t.Fatal(v)
+	}
+	_, err = q.acknowledge(id, false)
+	must(t, err)
+	if l.check(status, "job").Job.BlocksLaterChanges {
+		t.Fatal("hold not released")
+	}
+	run(t, q)
+	state(t, q, later.ID, Success)
+}
+
+// A waiter can miss the cancellation notification. The SQL transition
+// must still reject it under the host writer before any capture starts.
+func TestBrowserBackupGenerationGate(t *testing.T) {
+	l, _, r := backupLab(t)
+	id := l.check(r, "accepted").Submission.JobID
+	db := l.s.db
+	_, err := db.Exec("UPDATE requests SET state='waiting' WHERE id=?", id)
+	must(t, err)
+	j, err := l.s.lookup(id)
+	must(t, err)
+	var path string
+	must(t, db.QueryRow("SELECT file FROM pragma_database_list WHERE name='main'").Scan(&path))
+	other, err := OpenAdmin(path)
+	must(t, err)
+	defer other.Close()
+	must(t, other.Control(t.Context(), "operator.revoke"))
+	ok, err := l.s.startJob(j)
+	must(t, err)
+	if ok {
+		t.Fatal("stale start resurrected cancelled work")
+	}
+	state(t, l.queue, id, Cancelled)
+	assertCount(t, db, 0, "audit WHERE job=? AND outcome='running'", id)
 }
