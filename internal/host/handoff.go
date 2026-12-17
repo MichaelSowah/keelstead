@@ -216,6 +216,16 @@ func (m SiteManager) startWanted(ctx context.Context, db *inventory.Store, d can
 			return &handoffError{[]string{"scheduler"}, e}
 		}
 	}
+	// After a switch, explain the scheduling gap to the direct caller.
+	// Worker repair can also fail while a healthy scheduler is running.
+	if blocked != nil && pass.releaseWeb != nil && scheduler.Enabled && !scheduler.Draining {
+		probe, cancel := context.WithTimeout(ctx, 5*time.Second)
+		state, e := ops.InspectProcess(probe, s, scheduler)
+		cancel()
+		if e == nil && schedulerAwaitingStart(scheduler, state) {
+			blocked = fmt.Errorf("scheduler was not started, scheduled tasks are off: %w", blocked)
+		}
+	}
 	if len(pending) > 0 {
 		return &handoffError{pending, blocked}
 	}

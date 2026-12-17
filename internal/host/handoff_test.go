@@ -271,7 +271,7 @@ func TestHandoffSchedulerFailure(t *testing.T) {
 func TestHandoffPreservesRunningScheduler(t *testing.T) {
 	check := func(t *testing.T, m SiteManager, d *replicaDocker, id string, err error, worker string) {
 		t.Helper()
-		if err == nil || !strings.Contains(err.Error(), worker) || strings.Contains(err.Error(), "scheduler waiting") {
+		if err == nil || !strings.Contains(err.Error(), worker) || strings.Contains(err.Error(), "scheduler") {
 			t.Errorf("expected a worker failure, got %v", err)
 		}
 		status, e := m.ProcessStatus(t.Context(), stageSource, "scheduler")
@@ -474,7 +474,7 @@ func TestHandoffRechecksBeforeScheduler(t *testing.T) {
 	m, r, o := handoffFixture(t, 2)
 	m.connect = func() (candidateEngine, error) { return shortLivedWorker{r}, nil }
 	_, err := m.Promote(t.Context(), previewPromotion(t, m, o), io.Discard)
-	if err == nil || !strings.Contains(err.Error(), "imports slot 1 missing") || r.live["/0"] != "" || len(r.live) != 3 {
+	if err == nil || !strings.Contains(err.Error(), "imports slot 1 missing") || !strings.Contains(err.Error(), "scheduler was not started") || r.live["/0"] != "" || len(r.live) != 3 {
 		t.Fatal(err, r.live)
 	}
 }
