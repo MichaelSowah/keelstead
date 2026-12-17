@@ -39,12 +39,14 @@ func (d *Docker) checkMemory(ctx context.Context, s site.Site) error {
 	return capacity(string(b), active, s.MemoryLimit())
 }
 
+var ErrInsufficientMemory = errors.New("insufficient host memory")
+
 // MemAvailable already accounts for the live application's resident pages.
 // Also require room in physical RAM for both limits and host overhead.
 func capacity(info string, active, next int64) error {
 	total, avail := memoryMiB(info)
 	if total < active+next+reserve || avail < next+reserve {
-		return errors.New("insufficient host memory for overlapping containers and 256 MiB reserve")
+		return fmt.Errorf("%w for overlapping containers and 256 MiB reserve", ErrInsufficientMemory)
 	}
 	return nil
 }
@@ -65,16 +67,21 @@ func memoryMiB(info string) (int64, int64) {
 }
 
 // Recheck available RAM immediately before start, including retries of
-// containers created earlier. Process starts share the host writer and
-// complete their startup probe before the next admission.
-func checkAvailable(s site.Site) error {
+// containers created earlier. Also reserve starts still in their probe window.
+func checkAvailable(s site.Site) error { return checkAvailableWithPending(s, 0) }
+
+func checkAvailableWithPending(s site.Site, pending int64) error {
 	data, err := os.ReadFile("/proc/meminfo")
 	if err != nil {
 		return err
 	}
 	_, available := memoryMiB(string(data))
-	if available < s.MemoryLimit()+reserve {
-		return errors.New("insufficient available memory to start container and retain 256 MiB reserve")
+	return availableForStart(available, s.MemoryLimit(), pending)
+}
+
+func availableForStart(available, limit, pending int64) error {
+	if available < limit+pending+reserve {
+		return fmt.Errorf("%w to start container and retain 256 MiB reserve", ErrInsufficientMemory)
 	}
 	return nil
 }

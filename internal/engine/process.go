@@ -269,7 +269,62 @@ func (d *Docker) removeStoppedProcess(ctx context.Context, s site.Site, p site.P
 	return nil
 }
 
+// WorkerStarts belongs to one writer pass. Creates are serial so peer
+// identities remain authoritative. Overlap only the observation windows,
+// reserving each unobserved start's full limit until its window elapses.
+type WorkerStarts struct {
+	until   time.Time
+	pending int64
+}
+
+func (b *WorkerStarts) Record(limitMiB int64) {
+	b.pending += limitMiB
+	b.until = time.Now().Add(time.Second)
+}
+
+func (b *WorkerStarts) Wait(ctx context.Context) error {
+	if wait := time.Until(b.until); wait > 0 {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(wait):
+		}
+	}
+	b.pending = 0
+	return nil
+}
+
+func (b *WorkerStarts) admit(ctx context.Context, s site.Site) error {
+	if b == nil || b.pending == 0 {
+		return checkAvailable(s)
+	}
+	if time.Now().Before(b.until) {
+		err := checkAvailableWithPending(s, b.pending)
+		if !errors.Is(err, ErrInsufficientMemory) {
+			return err
+		}
+	}
+	// Tight hosts can still start one at a time.
+	if err := b.Wait(ctx); err != nil {
+		return err
+	}
+	return checkAvailable(s)
+}
+
 func (d *Docker) StartProcess(ctx context.Context, s site.Site, p site.Process, env site.Environment) error {
+	return d.startProcess(ctx, s, p, env, nil)
+}
+
+// The caller binds each running worker immediately, then waits once
+// and re-inspects every bound ID before resuming the scheduler.
+func (d *Docker) StartWorker(ctx context.Context, s site.Site, p site.Process, env site.Environment, b *WorkerStarts) error {
+	if p.Role != "worker" || p.GroupID == "" || b == nil {
+		return errors.New("expected a grouped worker")
+	}
+	return d.startProcess(ctx, s, p, env, b)
+}
+
+func (d *Docker) startProcess(ctx context.Context, s site.Site, p site.Process, env site.Environment, b *WorkerStarts) error {
 	if s.Stopped || !p.Enabled || p.Draining || s.Allows(s.Active.Image) != nil {
 		return errors.New("inactive production process")
 	}
@@ -297,17 +352,21 @@ func (d *Docker) StartProcess(ctx context.Context, s site.Site, p site.Process, 
 	if err != nil || id != r.ID || state != "stopped" {
 		return errors.New("cannot verify new process")
 	}
-	if err := checkAvailable(s); err != nil {
+	if err := b.admit(ctx, s); err != nil {
 		return err
 	}
 
 	if _, err = d.api.ContainerStart(ctx, id, client.ContainerStartOptions{}); err != nil {
 		return errors.New("cannot start production process")
 	}
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-time.After(time.Second):
+	if b != nil {
+		b.Record(s.MemoryLimit())
+	} else {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Second):
+		}
 	}
 	id, state, err = d.process(ctx, s, p)
 	if err != nil || id != r.ID || state != "running" {
