@@ -6,7 +6,7 @@
 
 ## Local job controls
 
-The [job guide](JOBS.md) covers the optional `v0.3.3-dev.7` agent, request JSON and upgrade order. The first dispatched job can upgrade the inventory to schema 24. Existing commands remain synchronous.
+The [job guide](JOBS.md) covers the optional `v0.3.3-dev.8` agent, request JSON and upgrade order. The first dispatched job can upgrade the inventory to schema 24. Existing commands remain synchronous.
 
 | Command | Use |
 |---|---|
@@ -21,7 +21,7 @@ The [job guide](JOBS.md) covers the optional `v0.3.3-dev.7` agent, request JSON 
 
 ## Prepare a staging copy
 
-**Development only, v0.3.3-dev.7.** Use a disposable host. The first successful preparation advances the whole inventory to schema 17. The first allocation writes schema 18. Promotion requires schema 19, managed workers require schema 20 and application schedulers require schema 21. Preserve a [compatible recovery set](BACKUP-RECOVERY.md#choose-the-operation) first. The v0.1.6 CLI cannot open schemas 17–24.
+**Development only, v0.3.3-dev.8.** Use a disposable host. The first successful preparation advances the whole inventory to schema 17. The first allocation writes schema 18. Promotion requires schema 19, managed workers require schema 20 and application schedulers require schema 21. Preserve a [compatible recovery set](BACKUP-RECOVERY.md#choose-the-operation) first. The v0.1.6 CLI cannot open schemas 17–24.
 
 Start with an active production site and an unused `.test` target domain. Read the active revision with `site status`. This example assumes revision 3.
 
@@ -235,7 +235,7 @@ keelstead site scheduler orders.example.com --status
 keelstead site status orders.example.com
 ```
 
-Omitting `--group` selects `default`. The original `--status` keeps its single-worker output. An explicit `--group=NAME --status` reports a missing group and exits 1. Once a group is absent, `--disable` reports its absence and exits 0 so retries are safe. Use `--group=default --status` to see every slot in that group. The scheduler has no group, replica, resume or force flags.
+Omitting `--group` selects `default`. The original `--status` keeps its single-worker output. An explicit `--group=NAME --status` reports a missing group and exits 1. For a named group, `--disable` prints `Worker group mail disabled.` when it removes `mail` and `No worker group named mail` when the name was already absent. Both exit 0 so retries are safe. An incomplete drain returns an error. Use `--group=default --status` to see every slot in that group. The scheduler has no group, replica, resume or force flags.
 
 For separate application queues, choose group names of 1–32 lowercase ASCII letters, digits or hyphens, starting and ending with a letter or digit. On an upgraded host, use
 
@@ -361,7 +361,7 @@ See the [static file limits](DEPLOYMENT.md#static-website) and [upstream policy]
 
 ## Routing and rollback
 
-In `v0.3.3-dev.7` direct `site rollback` waits without a fixed admission deadline and prints the blocker when it changes. This includes [live work on another site](JOBS.md#which-control-to-use). An abandoned operation still requires reconciliation. Ctrl-C, a hangup or a detected output disconnect withdraws a waiting command.
+In `v0.3.3-dev.8` direct `site rollback` waits without a fixed admission deadline and prints the blocker when it changes. This includes [live work on another site](JOBS.md#which-control-to-use). An abandoned operation still requires reconciliation. Ctrl-C, a hangup or a detected output disconnect withdraws a waiting command.
 
 If you press Ctrl-C during a drain, workers may still be stopping and the scheduler may already be off. Check `keelstead site status DOMAIN` and run `keelstead site reconcile` to finish pending drains and resume processes on the committed release. Check worker and scheduler status before retrying.
 
