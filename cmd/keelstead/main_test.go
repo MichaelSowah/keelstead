@@ -65,6 +65,11 @@ func TestInstallerUsage(t *testing.T) {
 
 func TestPendingDoesNotHideFailure(t *testing.T) {
 	var b bytes.Buffer
+	var warn bytes.Buffer
+	if report(&warn, []host.Check{{Err: host.ErrProcessWarning}}) != 3 || !strings.Contains(warn.String(), "WARN") {
+		t.Fatal(warn.String())
+	}
+
 	pending := host.Check{Name: "Recovery", Err: host.ErrPending}
 	failed := host.Check{Name: "Docker", Err: io.ErrUnexpectedEOF}
 	for _, checks := range [][]host.Check{{pending, failed}, {failed, pending}} {

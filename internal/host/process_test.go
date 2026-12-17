@@ -71,6 +71,34 @@ func worker() site.Process {
 	return site.Process{Role: "worker", Args: []string{"/probe", "worker"}, Enabled: true, GraceSeconds: 30}
 }
 
+type restartingWorker struct{ *processDocker }
+
+func (d restartingWorker) InspectProcess(ctx context.Context, s site.Site, p site.Process) (string, error) {
+	if p.Role == "worker" {
+		return "restarting", nil
+	}
+	return d.processDocker.InspectProcess(ctx, s, p)
+}
+
+func TestDoctorProcessHealth(t *testing.T) {
+	m, d, _ := processFixture(t)
+	must(t, m.SetProcess(t.Context(), stageSource, worker()))
+	must(t, m.SetProcess(t.Context(), stageSource, schedulerProcess()))
+	must(t, m.processHealth().Err)
+	original := m.connect
+	m.connect = func() (candidateEngine, error) { return restartingWorker{d}, nil }
+	check := m.processHealth()
+	if !errors.Is(check.Err, ErrProcessWarning) || !strings.Contains(check.Err.Error(), stageSource+" worker restarting") || strings.Contains(check.Err.Error(), "scheduler") {
+		t.Fatal(check)
+	}
+	m.connect = original
+	must(t, m.processHealth().Err)
+	delete(d.owners, "worker")
+	if err := m.processHealth().Err; !errors.Is(err, ErrProcessWarning) || !strings.Contains(err.Error(), stageSource+" worker missing") {
+		t.Fatal(err)
+	}
+}
+
 func TestWorkerHandoff(t *testing.T) {
 	m, d, o := processFixture(t)
 	ctx := t.Context()

@@ -60,9 +60,74 @@ func Doctor() []Check {
 		checks = append(checks, Check{"Inventory, configuration and key", production.inspect()})
 	}
 	if len(checks) == 3 && checks[2].Err == nil {
-		checks = append(checks, Sites().backupHealth(time.Now()))
+		checks = append(checks, Sites().backupHealth(time.Now()), Sites().processHealth())
 	}
 	return append(checks, Services()...)
+}
+
+var ErrProcessWarning = errors.New("background process needs attention")
+
+// Observe enabled production processes without changing their desired state.
+// Bound the entire Docker inspection pass, including hosts with many sites.
+func (m SiteManager) processHealth() Check {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	var issues []string
+	err := m.withInventory(false, func(db *inventory.Store, h inventory.Server) error {
+		items, err := db.Sites()
+		if err != nil {
+			return err
+		}
+		var ops processEngine
+		for _, s := range items {
+			if s.ServerID != h.ID {
+				return errors.New("foreign process environment")
+			}
+			if s.Stopped || !s.CanRunProcesses() {
+				continue
+			}
+			ps, err := db.Processes(s)
+			if err != nil {
+				return err
+			}
+			for _, p := range ps {
+				if !p.Enabled || p.Draining {
+					continue
+				}
+				if ops == nil {
+					d, err := m.connect()
+					if err != nil {
+						return err
+					}
+					defer d.Close()
+					var ok bool
+					ops, ok = d.(processEngine)
+					if !ok {
+						return errors.New("process inspection unavailable")
+					}
+				}
+				state, err := ops.InspectProcess(ctx, s, p)
+				if err != nil {
+					state = "inspection failed"
+				}
+				if state != "running" {
+					issues = append(issues, s.Domain+" "+p.Role+" "+state)
+				}
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		issues = append(issues, err.Error())
+	}
+	check := Check{Name: "Production workers and schedulers"}
+	if len(issues) > 0 {
+		check.Err = fmt.Errorf("%w: %s", ErrProcessWarning, strings.Join(issues, ", "))
+	}
+	return check
 }
 
 func (l layout) inspect() error {

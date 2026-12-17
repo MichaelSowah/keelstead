@@ -268,7 +268,7 @@ func report(out io.Writer, checks []host.Check) int {
 	code := 0
 	for _, c := range checks {
 		switch {
-		case errors.Is(c.Err, host.ErrPending), errors.Is(c.Err, host.ErrBackupWarning):
+		case errors.Is(c.Err, host.ErrPending), errors.Is(c.Err, host.ErrBackupWarning), errors.Is(c.Err, host.ErrProcessWarning):
 			fmt.Fprintln(out, "WARN ", c.Err)
 			if code == 0 {
 				code = 3
