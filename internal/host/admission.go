@@ -210,6 +210,16 @@ func (a *admission) attempt(dir, data string, c caller) (string, error) {
 			return "emergency rollback", nil
 		}
 	}
+	// A promotion holds the writer even during an unrelated standalone
+	// copy. Let it release the writer first so the copy can finish cleanup.
+	if c == emergency {
+		for _, t := range tickets {
+			if t.active && t.scope.Safety {
+				a.blockedCopy = filepath.Join(dir, t.name)
+				return "promotion safety backup", nil
+			}
+		}
+	}
 	if copy != nil && copy.blocks(c, a.scope) {
 		if c == emergency {
 			a.blockedCopy = filepath.Join(dir, copy.name)

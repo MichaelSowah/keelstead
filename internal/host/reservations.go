@@ -36,6 +36,7 @@ type ticketScope struct {
 	Domains []string
 	IDs     []string
 	Request string
+	Safety  bool
 }
 
 func readScope(path string, s *ticketScope) error {

@@ -107,7 +107,11 @@ func TestAgentPromotionDeploymentAndBackup(t *testing.T) {
 	for _, item := range []agent.Job{j, rb, deploy} {
 		var n int
 		must(t, db.QueryRow("SELECT count(*) FROM jobs WHERE request_id=? AND finished_at IS NOT NULL", item.ID).Scan(&n))
-		if n != 2 {
+		want := 2
+		if item.Operation == "promote" {
+			want++
+		}
+		if n != want {
 			t.Fatalf("%s has %d linked jobs", item.Operation, n)
 		}
 		if res := m.Recover(item); res.State != agent.Success {
@@ -307,7 +311,7 @@ func TestAgentSwitchCannotBeCancelled(t *testing.T) {
 	}
 	ev, e := m.JobJournal(r.ID)
 	must(t, e)
-	if len(ev.Jobs) != 2 || ev.Jobs[1].Step != "switching" {
+	if len(ev.Jobs) != 3 || ev.Jobs[0].Operation != "site.promote.intent" || ev.Jobs[2].Step != "switching" {
 		t.Fatal(ev)
 	}
 	b := agent.Request{ID: uuid.NewString(), Operation: "backup", Domain: o.Production, ExpectedRevision: 1}

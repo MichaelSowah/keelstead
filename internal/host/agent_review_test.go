@@ -176,7 +176,7 @@ func TestAgentRecreatedQueue(t *testing.T) {
 	}
 	ev, e := m.JobJournal(j.ID)
 	must(t, e)
-	if len(ev.Backups) != 1 || len(ev.Jobs) != 2 {
+	if len(ev.Backups) != 1 || len(ev.Jobs) != 3 || ev.Jobs[0].Operation != "site.promote.intent" {
 		t.Fatal(ev)
 	}
 }

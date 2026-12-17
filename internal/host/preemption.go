@@ -24,7 +24,7 @@ type captureKey struct{}
 var errYield = errors.New("backup stopped for emergency rollback")
 
 // The signal is scoped to a single writer ticket. It cannot reach a later
-// capture, a promotion backup, or a process that reused an old PID.
+// capture, a protected promotion, or a process that reused an old PID.
 func requestYield(ctx context.Context, path string) error {
 	check, ok := ctx.Value(preflightKey{}).(func() error)
 	if !ok {
@@ -49,7 +49,9 @@ func requestYield(ctx context.Context, path string) error {
 		return err
 	}
 	domains, _ := ctx.Value(targetKey{}).([]string)
-	if !scope.overlap(ticketScope{Domains: domains}) {
+	// The final decision may have committed during preflight. An active
+	// writer may only be signalled inside its explicit safety window.
+	if !scope.Safety && (filepath.Ext(path) != ".copy" || !scope.overlap(ticketScope{Domains: domains})) {
 		return nil
 	}
 	f, err := os.OpenFile(path, os.O_WRONLY|unix.O_NOFOLLOW, 0)
@@ -71,8 +73,7 @@ func (m SiteManager) rollbackWait(ctx context.Context, r agent.Request, bound *a
 	})
 }
 
-// The agent already owns the writer when it dispatches a queued backup.
-// Pass its active ticket through the nested inventory call.
+// Pass the outer writer ticket to the nested backup or promotion call.
 type captureOwner struct {
 	file    *os.File
 	guard   *admission
@@ -91,6 +92,10 @@ func watchCapture(parent context.Context) (context.Context, func()) {
 		tick := time.NewTicker(budgets(ctx).poll)
 		defer tick.Stop()
 		for {
+			if agent.PromotionInterrupted(parent) {
+				cancel(errYield)
+				return
+			}
 			var flag [1]byte
 			_, err := owner.file.ReadAt(flag[:], 0)
 			if err != nil && err != io.EOF {

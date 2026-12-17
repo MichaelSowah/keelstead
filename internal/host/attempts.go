@@ -51,6 +51,8 @@ func (m SiteManager) trackRequest(request, kind, scope string, run func() (Recei
 	return m.trackAttempt(Attempt{RequestID: request, ID: uuid.NewString(), Kind: kind, Scope: scope}, run)
 }
 
+var errAttemptHistory = errors.New("could not finalize backup history")
+
 func (m SiteManager) trackAttempt(a Attempt, run func() (Receipt, error)) (r Receipt, err error) {
 	if err = m.supported(); err != nil {
 		return
@@ -90,7 +92,7 @@ func (m SiteManager) trackAttempt(a Attempt, run func() (Receipt, error)) (r Rec
 	}
 	data, _ = json.Marshal(a)
 	if e := publishWith(path, func(tmp string) error { return os.WriteFile(tmp, data, 0600) }, os.Rename); e != nil {
-		err = errors.Join(err, e)
+		err = errors.Join(err, errAttemptHistory, e)
 	}
 	return
 }

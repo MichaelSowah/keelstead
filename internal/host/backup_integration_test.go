@@ -222,10 +222,10 @@ func TestQueuedMigrationPromotion(t *testing.T) {
 	j := a.success(r)
 	evidence, e := m.JobJournal(j.ID)
 	must(t, e)
-	if len(evidence.Jobs) != 4 || len(evidence.Backups) != 1 || evidence.Backups[0].RequestID != j.ID {
+	if len(evidence.Jobs) != 5 || len(evidence.Backups) != 1 || evidence.Backups[0].RequestID != j.ID {
 		t.Fatal(evidence)
 	}
-	for i, op := range []string{"site.migrate", "site.migrate", "site.private", "site.promote"} {
+	for i, op := range []string{"site.promote.intent", "site.migrate", "site.migrate", "site.private", "site.promote"} {
 		if evidence.Jobs[i].Operation != op || evidence.Jobs[i].Finished == "" {
 			t.Fatal(evidence)
 		}

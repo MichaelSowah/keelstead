@@ -183,6 +183,8 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 	if r.Operation == "backup" {
 		ctx = standalone(ctx, agentCopy)
 		ctx.Value(captureKey{}).(*captureOwner).request = j.ID
+	} else if r.Operation == "promote" {
+		ctx = withPromotionOwner(ctx)
 	} else if r.Operation == "rollback" {
 		ctx = m.rollbackWait(ctx, r, &j.Binding)
 	}
@@ -217,6 +219,12 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 		}
 		ctx = context.WithValue(ctx, writerKey{}, queuedWriter{db, h})
 		outcome := m.dispatch(ctx, db, r)
+		// Cancellation is already terminal in the journal under the decision gate.
+		if r.Operation == "promote" && outcome.State == agent.Cancelled {
+			result = outcome
+			return nil
+		}
+
 		if err = db.FinishRequest(outcome.State, outcome.Info); err != nil {
 			if rev, e := db.RequestRevision(r.ID); e == nil && rev > 0 {
 				result = switched(rev)
@@ -279,6 +287,9 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 		return agent.Result{State: agent.Failed, Info: "unsupported operation"}
 	}
 	if err != nil {
+		if errors.Is(err, errPromotionCancelled) {
+			return agent.Result{State: agent.Cancelled, Info: errPromotionCancelled.Error()}
+		}
 		// Never return application output, command lines or service errors.
 		result := agent.Result{State: agent.Failed, Info: "inspect site status and backup history"}
 		if r.Operation != "backup" {

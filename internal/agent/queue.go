@@ -21,6 +21,7 @@ type Queue struct {
 	host              Backend
 	active, capture   *Job
 	cancelCapture     context.CancelFunc
+	promotion         *promotionSignal
 	priority, parked  RollbackTicket
 	parkedID          string
 	cancel            context.CancelFunc
@@ -174,17 +175,28 @@ func (q *Queue) Submit(r Request) (Job, error) {
 		}
 		return q.store.lookup(r.ID)
 	}
-	q.mu.Lock()
-	err = q.rollbackAllowed(r)
-	q.mu.Unlock()
-	if err != nil {
-		return Job{}, err
+	// Validate outside the queue mutex. If a promotion acquired the
+	// writer during preflight, the rollback must qualify on that inventory
+	// before it can signal the newly running promotion.
+	var binding Binding
+	for {
+		q.mu.Lock()
+		err = q.rollbackAllowed(r)
+		active := q.promotion
+		q.mu.Unlock()
+		if err != nil {
+			return Job{}, err
+		}
+		binding, err = q.host.Bind(r)
+		if err != nil {
+			return Job{}, err
+		}
+		q.mu.Lock()
+		if r.Operation != "rollback" || q.promotion == nil || q.promotion == active {
+			break
+		}
+		q.mu.Unlock()
 	}
-	binding, err := q.host.Bind(r)
-	if err != nil {
-		return Job{}, err
-	}
-	q.mu.Lock()
 	defer q.mu.Unlock()
 	if q.stopping {
 		return Job{}, errors.New("agent stopping")
@@ -210,6 +222,9 @@ func (q *Queue) Submit(r Request) (Job, error) {
 			q.releasePriority()
 		}
 		return Job{}, err
+	}
+	if r.Operation == "rollback" && q.promotion != nil {
+		q.promotion.request()
 	}
 	if r.Operation == "rollback" && q.active != nil && q.active.State == "waiting" && q.active.Priority == 0 {
 		q.cancel()
@@ -438,6 +453,11 @@ func (q *Queue) runOne() (bool, error) {
 		return true
 	})
 	j.State, j.Step = "waiting", "host writer"
+	var promotion *promotionSignal
+	if j.Operation == "promote" {
+		promotion = &promotionSignal{}
+		ctx = context.WithValue(ctx, promotionKey{}, promotion)
+	}
 	isCapture := j.Operation == "backup"
 	if isCapture {
 		q.capture, q.cancelCapture = &j, cancel
@@ -448,7 +468,7 @@ func (q *Queue) runOne() (bool, error) {
 	ctx = WithProgress(ctx, func(reason string) {
 		q.mu.Lock()
 		defer q.mu.Unlock()
-		if j.State == "waiting" || (isCapture && reason != "") {
+		if j.State == "waiting" || ((isCapture || promotion != nil) && reason != "") {
 			j.Step = reason
 		}
 	})
@@ -466,6 +486,9 @@ func (q *Queue) runOne() (bool, error) {
 			return false
 		}
 		j.State, j.Step = "running", j.Operation
+		if promotion != nil {
+			q.promotion = promotion
+		}
 		q.notify()
 		return true
 	})
@@ -474,7 +497,7 @@ func (q *Queue) runOne() (bool, error) {
 	if isCapture {
 		q.capture, q.cancelCapture = nil, nil
 	} else {
-		q.active, q.cancel = nil, nil
+		q.active, q.cancel, q.promotion = nil, nil, nil
 	}
 	q.notify()
 	if startErr != nil {

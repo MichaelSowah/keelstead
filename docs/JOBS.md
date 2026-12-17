@@ -2,13 +2,15 @@
 
 [CLI](CLI.md) · [Installation](INSTALLATION.md) · [v0.3.1 acceptance](milestones/v0.3.md#v031-queue-and-local-agent)
 
-**Development build · v0.3.2-dev.4.** One local root operator can queue work on an initialized Ubuntu test host. The agent has no network listener. Sites keep serving when it stops. Direct CLI commands, timers and restricted SSH deployments share the host writer lock with the agent.
+**Development build · v0.3.2-dev.5.** One local root operator can queue work on an initialized Ubuntu test host. The agent has no network listener. Sites keep serving when it stops. Direct CLI commands, timers and restricted SSH deployments share the host writer lock with the agent.
 
 ## Waiting for the host writer
 
 The CLI, restricted CI, systemd timers and active agent requests share host-local tickets. The oldest eligible ordinary ticket goes first. A waiting agent job retains its ticket until dispatch or withdrawal. Check `keelstead agent status` for the current blocker. Pausing or stopping the agent withdraws its waiter. A disconnected queue client leaves its accepted job intact.
 
-Ordinary CLI changes wait five seconds. Restricted CI waits up to ten minutes, shortened by an earlier caller deadline. A timeout before admission leaves no hidden deployment. Standalone backups acquire their slot before the writer. Once the inventory snapshot and reservations are ready, the copy releases the writer. Each site becomes available for changes once its files have been captured. An older change to a reserved site can wait while a later eligible change proceeds. Host restore, site import, masked seed, initialization and recovery wait for the entire copy. Reconcile can still repair unreserved sites.
+Ordinary CLI changes wait five seconds. Restricted CI waits up to ten minutes, shortened by an earlier caller deadline. A timeout before admission leaves no hidden deployment. Standalone backups acquire their slot before the writer. Once the inventory snapshot and reservations are ready, the copy releases the writer. Each site becomes available for changes once its files have been captured. A later ordinary change can pass a reservation-blocked change only if they share no site. A promotion covers both staging and production. Host restore, site import, masked seed, initialization and recovery wait for the entire copy. Reconcile can still repair unreserved sites.
+
+Within the queue, a pending site backup precedes later changes to that site, even while waiting for the backup slot. A pending host backup covers every site. After the snapshot, individual reservations decide which sites can change. Emergency rollbacks retain priority. A timer waiting for the slot does not reserve sites.
 
 The agent runs at most one change and one standalone backup concurrently. `keelstead agent status` shows a single job under `Active`. When both executors are occupied, `Active` shows the change and `Backup` shows the capture. Pausing or stopping withdraws waiters and lets running jobs finish. Use matching builds throughout the host, including timers and restricted SSH commands. Older binaries cannot see the reservations.
 
@@ -80,7 +82,7 @@ An operator pause persists across restarts. It accepts ordinary submissions whil
 | Job state | Operator action |
 |---|---|
 | `queued` or `waiting` | The operation has not started. `waiting` means the agent needs the host writer. Use `keelstead job cancel "$id"` to withdraw the request. |
-| `running` | Read the journal for detailed steps. Only standalone queued backups accept cancellation. Wait for the final result. A published archive may already exist. |
+| `running` | Read the journal for detailed steps. Only standalone queued backups accept `job cancel`. Wait for the final result. A published archive may already exist. |
 | `succeeded`, `failed` or `cancelled` | Check the recorded result and site state. Inspect `keelstead backup history` for partial captures and fallback archives. |
 | `incompatible` | Unstarted work from an older build is set aside together. Inspect `Incompatible` and `OldestIncompatible` in agent status. Cancel old entries before deliberately submitting equivalent new requests under new UUIDs. |
 | `review` | Inspect the journal and real effects. Uncertainty creates a hold tied to this request. |
@@ -94,9 +96,13 @@ An operator pause persists across restarts. It accepts ordinary submissions whil
 
 An eligible rollback goes ahead of ordinary work and waiting exclusive operations. The queue allows rollback during a review hold. An operator pause or dispatch block still prevents a new queued rollback. Direct rollback works with the agent stopped. Check the previous distinct release, current revision and site state before submitting.
 
-An eligible direct or queued rollback can ask a running standalone backup to stop, including a timer or a backup started in another process. Keelstead checks eligibility before requesting cancellation and rechecks the target under the writer. The rollback waits for safe cleanup or completion. Conditions can change before the switch. Migrations, promotions including their safety backups, traffic switches and restores stay protected.
+An eligible direct or queued rollback can ask a running standalone backup to stop, including a timer or a backup started in another process. Keelstead checks eligibility before requesting cancellation and rechecks the target under the writer. The rollback waits for safe cleanup or completion. Conditions can change before the switch. Migrations, traffic switches and restores stay protected.
 
-A rollback leaves a copy of an unrelated or already released site running. Only an interrupted [nightly backup](BACKUP-RECOVERY.md#scheduled-backups) can retry automatically after yielding. Inspect `keelstead backup history` before resubmitting other captures. The promotion safety backup stays under the writer through [step C](milestones/v0.3.md#backup-scheduling-and-capture).
+A rollback leaves a copy of an unrelated or already released site running. Only an interrupted [nightly backup](BACKUP-RECOVERY.md#scheduled-backups) can retry automatically after yielding. Inspect `keelstead backup history` before resubmitting other captures.
+
+A promotion holds the writer even when it backs up a different site. An eligible rollback can interrupt that safety backup. If the promotion reports `cancelled, no production changes`, the rollback still has to pass its own checks. Any verified backup remains available. Review a fresh promotion plan before resubmitting.
+
+Once `site.promote.intent` appears in the journal, rollback waits for the promotion to finish and checks the revision again. This entry identifies the first planned action. It does not establish that a migration ran or traffic switched. After a crash, inspect the remaining steps and the actual site before acknowledging a review hold.
 
 **Recovery since `v0.3.2-dev.2`.** The agent records `switched` with the committed revision or `review` when the outcome is uncertain. These states describe the request. A related migration may still be running. Check the linked steps in `keelstead job journal ID`, available offline. If a busy writer prevented the agent from updating the journal on restart, `keelstead site reconcile` records the recovered outcome under the writer lock. Repeat reconciliation after a running command exits.
 

@@ -24,11 +24,16 @@ import (
 // queued migration drill.
 func TestBackupPreemptionLab(t *testing.T) {
 	requireBackupLab(t)
-	for _, kind := range []string{"manual", "nightly", "retry-cap", "queued", "same-agent", "three-timers", "unrelated"} {
+	for _, kind := range []string{"manual", "nightly", "retry-cap", "queued", "same-agent", "three-timers", "unrelated", "promotion", "direct-promotion"} {
 		t.Run(kind, func(t *testing.T) {
 			m, p := queuedMigrationFixture(t)
 			a, stop := labAgent(t, m)
-			a.success(p)
+			promotion := strings.HasSuffix(kind, "promotion")
+			if promotion {
+				setupRescue(t, m)
+			} else {
+				a.success(p)
+			}
 			stop()
 			s, err := m.recorded(stageSource)
 			must(t, err)
@@ -69,6 +74,38 @@ func TestBackupPreemptionLab(t *testing.T) {
 					time.Sleep(10 * time.Millisecond)
 				}
 			}
+			if promotion {
+				a, stop = labAgent(t, m)
+				a.call("submit", "", &p)
+				waitForDump()
+				if kind == "promotion" {
+					a.success(agent.Request{Operation: "rollback", Domain: rescue, ExpectedRevision: 2})
+				} else {
+					must(t, m.Rollback(ctx, rescue, 2))
+				}
+				j := a.wait(p.ID, agent.Cancelled)
+				ev, e := m.JobJournal(p.ID)
+				must(t, e)
+				if j.Result != errPromotionCancelled.Error() || ev.State != agent.Cancelled || len(ev.Jobs) != 0 || len(ev.Backups) != 1 || ev.Backups[0].State != "cancelled" {
+					t.Fatal(j, ev)
+				}
+				live, e := m.recorded(stageSource)
+				must(t, e)
+				if live != s {
+					t.Fatal("changed production")
+				}
+				rows, e := probeSQL(ctx, s, "SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND application_name LIKE 'keelstead-dump-%'")
+				must(t, e)
+				if rows != "0" {
+					t.Fatal("leaked dump", rows)
+				}
+				stop()
+				a, _ = labAgent(t, m)
+				a.call("submit", "", &p)
+				a.wait(p.ID, agent.Cancelled)
+				return
+			}
+
 			if kind == "three-timers" {
 				// Keep the first real dump blocked past the scaled writer
 				// budget. The other timers are waiting only for the slot.

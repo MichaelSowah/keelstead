@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/site"
@@ -105,6 +106,15 @@ func runCrashAgent(t *testing.T, root string) {
 	loadTestRoutes(t, m)
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
+	if id := os.Getenv("KS_RESCUE_ID"); id != "" {
+		b := &boundaryBackend{SiteManager: m, phase: d.phase, id: id}
+		b.q, e = agent.Open(filepath.Join(l.data, "queue.db"), read(t, l.key()), b)
+		must(t, e)
+		defer b.q.Close()
+		must(t, b.q.Serve(ctx, filepath.Join(root, "test.sock")))
+		t.Fatal("missed decision boundary")
+	}
+
 	must(t, m.ServeAgent(ctx))
 	t.Fatal("missed crash boundary")
 }
@@ -154,15 +164,15 @@ func TestQueuedMigrationCrash(t *testing.T) {
 			}
 			ev, e := m.JobJournal(r.ID)
 			must(t, e)
-			if len(ev.Backups) != 1 || ev.Backups[0].State != "complete" || len(ev.Jobs) != tc.steps || ev.State != "started" {
+			if len(ev.Backups) != 1 || ev.Backups[0].State != "complete" || len(ev.Jobs) != tc.steps+1 || ev.State != "started" || ev.Jobs[0].Operation != "site.promote.intent" || ev.Jobs[0].Step != "migration" || ev.Jobs[0].ID != ev.Backups[0].Archive {
 				b, _ := json.Marshal(ev)
 				t.Fatal(string(b))
 			}
 			for i := 0; i < tc.count; i++ {
-				if tc.phase == "migration-running" && ev.Jobs[i].Finished == "" && ev.Jobs[i].Step == "running" {
+				if tc.phase == "migration-running" && ev.Jobs[i+1].Finished == "" && ev.Jobs[i+1].Step == "running" {
 					continue
 				}
-				if ev.Jobs[i].Step != "exit-0" {
+				if ev.Jobs[i+1].Step != "exit-0" {
 					t.Fatal(ev)
 				}
 			}
@@ -177,7 +187,7 @@ func TestQueuedMigrationCrash(t *testing.T) {
 			recovered := a.wait(r.ID, want)
 			ev, e = m.JobJournal(r.ID)
 			must(t, e)
-			if ev.State != want || ev.Result != recovered.Result || len(ev.Jobs) != tc.steps {
+			if ev.State != want || ev.Result != recovered.Result || len(ev.Jobs) != tc.steps+1 {
 				t.Fatal("journal disagrees with recovery", ev, recovered)
 			}
 			if len(a.call("status", "", nil).Status.Holds) != 1 {
@@ -207,7 +217,7 @@ func TestQueuedMigrationCrash(t *testing.T) {
 			stop()
 			ev, e = m.JobJournal(r.ID)
 			must(t, e)
-			if ev.State != want || ev.Result != recovered.Result || len(ev.Jobs) != tc.steps {
+			if ev.State != want || ev.Result != recovered.Result || len(ev.Jobs) != tc.steps+1 {
 				t.Fatal("offline journal lost recovered result", ev)
 			}
 			after, e := m.recorded(stageSource)
@@ -227,5 +237,106 @@ func TestQueuedMigrationCrash(t *testing.T) {
 			}
 			t.Logf("verified %s with %s database writes and revision %d", want, rows, revision)
 		})
+	}
+}
+
+// Submit on the real queue at a deterministic progress boundary. Kill
+// before the executor can copy its inventory outcome into queue.db.
+type boundaryBackend struct {
+	SiteManager
+	q         *agent.Queue
+	phase, id string
+}
+
+func (b *boundaryBackend) Execute(ctx context.Context, j agent.Job, r agent.Request, start func() bool) agent.Result {
+	hit := false
+	ctx = agent.WithProgress(ctx, func(step string) {
+		if step != b.phase {
+			return
+		}
+		hit = true
+		if _, err := b.q.Submit(agent.Request{ID: b.id, Operation: "rollback", Domain: rescue, ExpectedRevision: 2}); err != nil {
+			panic(err)
+		}
+		if step == "promotion intent committed" {
+			syscall.Kill(os.Getpid(), syscall.SIGKILL)
+		}
+	})
+	result := b.SiteManager.Execute(ctx, j, r, start)
+	if hit && result.State == agent.Cancelled {
+		syscall.Kill(os.Getpid(), syscall.SIGKILL)
+	}
+	panic("missed decision boundary")
+}
+
+func TestSafetyDecisionCrash(t *testing.T) {
+	requireBackupLab(t)
+	if root := os.Getenv("KS_CRASH_ROOT"); root != "" {
+		runCrashAgent(t, root)
+		return
+	}
+	for _, step := range []string{"migration", "candidate"} {
+		for _, phase := range []string{"promotion backup verified", "promotion intent committed"} {
+			t.Run(step+"/"+phase, func(t *testing.T) {
+				var m SiteManager
+				var r agent.Request
+				if step == "migration" {
+					m, r = queuedMigrationFixture(t)
+				} else {
+					manager, _, o := promotionFixture(t, "docker", "")
+					m = manager
+					r = queuedPromotion(previewPromotion(t, m, o))
+				}
+				setupRescue(t, m)
+				before, e := m.recorded(stageSource)
+				must(t, e)
+				q, e := agent.Open(filepath.Join(m.host.data, "queue.db"), read(t, m.host.key()), m)
+				must(t, e)
+				_, e = q.Submit(r)
+				must(t, e)
+				must(t, q.Close())
+				id := uuid.NewString()
+				ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+				defer cancel()
+				cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestSafetyDecisionCrash$")
+				cmd.Env = append(os.Environ(), "KS_CRASH_ROOT="+filepath.Dir(m.host.data), "KS_RESCUE_ID="+id, "KS_PHASE="+phase)
+				out, e := cmd.CombinedOutput()
+				if e == nil || ctx.Err() != nil || cmd.ProcessState == nil || cmd.ProcessState.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
+					t.Fatalf("missed decision crash: %v %s", e, out)
+				}
+				ev, e := m.JobJournal(r.ID)
+				must(t, e)
+				if len(ev.Backups) != 1 || ev.Backups[0].State != "complete" {
+					t.Fatal(ev)
+				}
+				_, e = m.VerifyBackup(ev.Backups[0].Archive)
+				must(t, e)
+				want := agent.Cancelled
+				if phase == "promotion intent committed" {
+					want = agent.Review
+					if ev.State != "started" || len(ev.Jobs) != 1 || ev.Jobs[0].Operation != "site.promote.intent" || ev.Jobs[0].Step != step {
+						t.Fatal(ev)
+					}
+				} else if ev.State != agent.Cancelled || len(ev.Jobs) != 0 {
+					t.Fatal(ev)
+				}
+				a, _ := labAgent(t, m)
+				a.wait(r.ID, want)
+				a.wait(id, agent.Success)
+				if got := a.call("submit", "", &r).Job.State; got != want {
+					t.Fatal("replay", got)
+				}
+				after, e := m.recorded(stageSource)
+				must(t, e)
+				if before != after {
+					t.Fatal("unexpected production effect")
+				}
+				ev, e = m.JobJournal(r.ID)
+				must(t, e)
+				if ev.State != want || len(ev.Backups) != 1 {
+					t.Fatal(ev)
+				}
+			})
+		}
 	}
 }

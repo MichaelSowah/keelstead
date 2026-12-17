@@ -13,6 +13,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/site"
 )
@@ -39,6 +40,9 @@ func (m SiteManager) Promote(ctx context.Context, o PromotionRequest, out io.Wri
 	o.Stage, err = site.Domain(o.Stage)
 	if err != nil {
 		return
+	}
+	if o.Confirm != "" {
+		ctx = withPromotionOwner(ctx)
 	}
 	err = m.updateSite(targets(ctx, o.Stage), o.Production, false, func(db *inventory.Store, prod site.Site) error {
 		stage, e := db.Site(o.Stage)
@@ -202,11 +206,13 @@ func (m SiteManager) applyPromotion(ctx context.Context, db *inventory.Store, p 
 	if err != nil {
 		return err
 	}
-	receipt, err := m.backupLocked(ctx, db, h, prod.Domain, o.Version)
+	receipt, err := m.safetyBackup(ctx, db, h, p, o.Version, out)
 	if err != nil {
-		return fmt.Errorf("production backup: %w", err)
+		return err
 	}
-	fmt.Fprintln(out, "Production backup:", receipt.ID)
+	if err := agent.Waiting(ctx, "promotion intent committed"); err != nil {
+		return err
+	}
 	for i, change := range p.Migrations.Pending {
 		opt := RunOptions{Migration: true, BackupConfirmed: true, MigrationID: change.Name, Image: stage.Active.Image, Args: o.Commands[i]}
 		code, e := m.runLocked(ctx, db, prod, opt, io.Discard)

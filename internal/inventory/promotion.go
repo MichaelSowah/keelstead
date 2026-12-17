@@ -82,3 +82,22 @@ func (s *Store) IsPromotion(candidate string) (bool, error) {
 	err = s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM promotions WHERE candidate_id=?)", candidate).Scan(&found)
 	return found, err
 }
+
+// PromotionIntent records the point of no return before any migration,
+// static copy or candidate work. The receipt ID identifies this decision.
+// It is a completed marker, not another pending operation to reconcile.
+func (s *Store) PromotionIntent(target, receipt, step string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec(`INSERT INTO jobs(id,operation,target,step,finished_at)
+ VALUES(?,'site.promote.intent',?,?,CURRENT_TIMESTAMP)`, receipt, target, step); err != nil {
+		return err
+	}
+	if err = s.linkJob(tx, receipt); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
