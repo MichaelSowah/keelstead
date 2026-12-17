@@ -281,7 +281,7 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 			err = m.Activate(ctx, r.Domain, c.ID, r.Mode, r.ExpectedRevision)
 		}
 	case "rollback":
-		err = m.Rollback(ctx, r.Domain, r.ExpectedRevision)
+		err = m.Rollback(WithCapacityWarning(ctx, func(w string) { info += ". Warning: " + w }), r.Domain, r.ExpectedRevision)
 	case "migrate":
 		var code int
 		code, err = m.Run(ctx, r.Domain, RunOptions{Image: r.Image, Migration: true, MigrationID: r.MigrationID, BackupConfirmed: r.BackupConfirmed, Args: r.Commands[0]}, io.Discard)

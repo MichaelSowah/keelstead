@@ -22,11 +22,7 @@ import (
 )
 
 func processName(s site.Site, p site.Process) string {
-	name := "keelstead-" + s.ID + "-" + p.Role
-	if p.GroupID != "" && !p.Legacy {
-		name += "-" + p.GroupID + "-" + strconv.Itoa(p.Slot)
-	}
-	return name
+	return p.ContainerName(s)
 }
 
 func processOptions(s site.Site, p site.Process, env site.Environment, bridge string) client.ContainerCreateOptions {
@@ -82,11 +78,21 @@ func processState(s site.Site, p site.Process, c container.InspectResponse) (str
 
 // Docker serializes creates under the stable name. Check the role label
 // too, including stopped containers which could be restarted after a rename.
-func processSlot(items []container.Summary, s site.Site, role, expected string) error {
+func processSlot(items []container.Summary, s site.Site, p site.Process, expected string) error {
+	role := p.Role
 	found := false
 	for _, c := range items {
 		if c.Labels["dev.keelstead.site"] != s.ID || c.Labels["dev.keelstead.role"] != role {
 			continue
+		}
+		if c.ID != "" && c.ID != expected && role == "worker" && len(c.Names) == 1 {
+			name := strings.TrimPrefix(c.Names[0], "/")
+			peer, ok := p.Peers[name]
+			// A legacy name can remain in the snapshot while this slot
+			// moves to its new name. It must never count as a sibling.
+			if ok && (peer.GroupID != p.GroupID || peer.Slot != p.Slot) && matchesPeer(c, s, peer) {
+				continue
+			}
 		}
 		if c.ID == "" || c.ID != expected || found {
 			return fmt.Errorf("conflicting %s container %q; inspect ownership before retrying", role, c.ID)
@@ -99,17 +105,30 @@ func processSlot(items []container.Summary, s site.Site, role, expected string) 
 	return nil
 }
 
-func (d *Docker) checkProcessSlot(ctx context.Context, s site.Site, role, id string) error {
+func matchesPeer(c container.Summary, s site.Site, peer site.WorkerIdentity) bool {
+	s.Candidate = s.Active
+	if !owned(s, c.Labels) || peer.ContainerID != "" && c.ID != peer.ContainerID || c.Labels["dev.keelstead.generation"] != peer.Generation {
+		return false
+	}
+	group, slot := c.Labels["dev.keelstead.group"], c.Labels["dev.keelstead.slot"]
+	if peer.Legacy {
+		return group == "" && slot == ""
+	}
+	return group == peer.GroupID && slot == strconv.Itoa(peer.Slot)
+}
+
+func (d *Docker) checkProcessSlot(ctx context.Context, s site.Site, p site.Process, id string) error {
+	role := p.Role
 	filters := make(client.Filters).Add("label", "dev.keelstead.role="+role).Add("label", "dev.keelstead.site="+s.ID)
 	list, err := d.api.ContainerList(ctx, client.ContainerListOptions{All: true, Filters: filters})
 	if err != nil {
 		return fmt.Errorf("cannot verify %s ownership", role)
 	}
-	return processSlot(list.Items, s, role, id)
+	return processSlot(list.Items, s, p, id)
 }
 
 func (d *Docker) CheckNoWorker(ctx context.Context, s site.Site) error {
-	return d.checkProcessSlot(ctx, s, "worker", "")
+	return d.checkProcessSlot(ctx, s, site.Process{Role: "worker"}, "")
 }
 
 func (d *Docker) RunningWorker(ctx context.Context, s site.Site, p site.Process) (string, error) {
@@ -143,7 +162,7 @@ func (d *Docker) inspectProcess(ctx context.Context, s site.Site, p site.Process
 	if err != nil && !missing {
 		return "", "", errors.New("cannot inspect production process")
 	}
-	if err = d.checkProcessSlot(ctx, s, p.Role, r.Container.ID); err != nil {
+	if err = d.checkProcessSlot(ctx, s, p, r.Container.ID); err != nil {
 		return "", "", err
 	}
 	if missing {
@@ -258,6 +277,10 @@ func (d *Docker) StartProcess(ctx context.Context, s site.Site, p site.Process, 
 	if err != nil || id != r.ID || state != "stopped" {
 		return errors.New("cannot verify new process")
 	}
+	if err := checkAvailable(s); err != nil {
+		return err
+	}
+
 	if _, err = d.api.ContainerStart(ctx, id, client.ContainerStartOptions{}); err != nil {
 		return errors.New("cannot start production process")
 	}

@@ -44,6 +44,9 @@ type ProcessStatus struct {
 // SetProcess persists the desired state before touching Docker. A repeat
 // with identical arguments repairs an interrupted enable or disable.
 func (m SiteManager) SetProcess(ctx context.Context, domain string, req site.Process) error {
+	if req.Group != "" && (req.Role != "worker" || !site.ValidGroup(req.Group)) || req.Replicas != 0 && (!req.Enabled || req.Role != "worker" || req.Replicas < 1 || req.Replicas > site.MaxReplicas) {
+		return errors.New("invalid worker group or replica count")
+	}
 	if !req.ValidRole() || req.Enabled && req.Validate() != nil || !req.Enabled && len(req.Args) != 0 {
 		return errors.New("invalid production process request")
 	}
@@ -55,6 +58,19 @@ func (m SiteManager) SetProcess(ctx context.Context, domain string, req site.Pro
 		if err != nil {
 			return err
 		}
+		if req.Role == "worker" {
+			ready, e := db.WorkerGroupsReady()
+			if e != nil {
+				return e
+			}
+			if ready {
+				return m.changeGroup(ctx, db, s, ps, req, false)
+			}
+			if req.Group != "" || req.Replicas != 0 {
+				return errUpgradeWorkers
+			}
+		}
+
 		idx := slices.IndexFunc(ps, func(p site.Process) bool { return p.Role == req.Role })
 		if idx < 0 {
 			if !req.Enabled {
@@ -63,6 +79,10 @@ func (m SiteManager) SetProcess(ctx context.Context, domain string, req site.Pro
 			if err = m.requireServices(); err != nil {
 				return err
 			}
+			if err = m.admitProcesses(ctx, db, s, 1); err != nil {
+				return err
+			}
+
 			if err = db.EnableProcess(s, req); err != nil {
 				return err
 			}
@@ -105,7 +125,7 @@ func (m SiteManager) ProcessStatus(ctx context.Context, domain, role string) (st
 		}
 		status.State = "disabled"
 		for _, p := range ps {
-			if p.Role != role {
+			if p.Role != role || role == "worker" && p.Group != "" && p.Group != "default" {
 				continue
 			}
 			d, e := m.connect()
@@ -317,6 +337,13 @@ type emergencyWorker interface {
 }
 
 func (m SiteManager) ForceWorker(ctx context.Context, domain, confirm string) (token string, err error) {
+	return m.ForceWorkerGroup(ctx, domain, "default", confirm)
+}
+
+func (m SiteManager) ForceWorkerGroup(ctx context.Context, domain, group, confirm string) (token string, err error) {
+	if !site.ValidGroup(group) {
+		return "", errors.New("invalid worker group")
+	}
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	err = m.updateSite(ctx, domain, false, func(db *inventory.Store, s site.Site) error {
@@ -327,11 +354,15 @@ func (m SiteManager) ForceWorker(ctx context.Context, domain, confirm string) (t
 		if e != nil {
 			return e
 		}
-		i := slices.IndexFunc(ps, func(p site.Process) bool { return p.Role == "worker" && p.Draining })
-		if i < 0 {
+		var stuck []site.Process
+		for _, p := range ps {
+			if p.Role == "worker" && p.Draining && (p.Group == group || group == "default" && p.Group == "") {
+				stuck = append(stuck, p)
+			}
+		}
+		if len(stuck) == 0 {
 			return errors.New("try a graceful worker drain first")
 		}
-		p := ps[i]
 		d, e := m.connect()
 		if e != nil {
 			return e
@@ -341,21 +372,37 @@ func (m SiteManager) ForceWorker(ctx context.Context, domain, confirm string) (t
 		if !ok {
 			return errors.New("worker removal unavailable")
 		}
-		id, e := ops.WorkerID(ctx, s, p)
-		if e != nil {
-			return e
+		// Processes orders slots numerically. Verify the entire immutable
+		// set before removing any member, then recheck each ID in Docker.
+		hash := sha256.New()
+		fmt.Fprintf(hash, "force-worker-v2/%s/%s/%s/%d/%s", s.ServerID, s.ID, s.Active.ID, s.Revision, group)
+		ids := make([]string, len(stuck))
+		for i, p := range stuck {
+			ids[i], e = ops.WorkerID(ctx, s, p)
+			if e != nil {
+				return e
+			}
+			if ids[i] == "" || p.ContainerID != "" && ids[i] != p.ContainerID {
+				return errors.New("worker binding changed")
+			}
+			fmt.Fprintf(hash, "/%s/%s/%d/%s/%t", p.GroupID, p.Generation, p.Slot, ids[i], p.Enabled)
 		}
-		token = fmt.Sprintf("%x", sha256.Sum256(fmt.Appendf(nil, "force-worker-v1/%s/%s/%s/%s/%s/%t", s.ServerID, s.ID, s.Active.ID, p.Generation, id, p.Enabled)))
+		token = fmt.Sprintf("%x", hash.Sum(nil))
 		if confirm == "" {
 			return nil
 		}
 		if confirm != token {
-			return errors.New("worker changed; repeat --check")
+			return errors.New("worker set changed; repeat --check")
 		}
-		if e = ops.ForceWorker(ctx, s, p, id); e != nil {
-			return e
+		for i, p := range stuck {
+			if e = ops.ForceWorker(ctx, s, p, ids[i]); e != nil {
+				return e
+			}
+			if e = db.SetProcessState(s, p, p.Enabled, false); e != nil {
+				return e
+			}
 		}
-		return db.SetProcessState(s, p, p.Enabled, false)
+		return nil
 	})
 	return
 }

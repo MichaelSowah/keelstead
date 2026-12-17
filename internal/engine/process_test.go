@@ -69,12 +69,59 @@ func TestMigratedWorkerIdentity(t *testing.T) {
 	}
 	items := []container.Summary{{ID: "renamed", Labels: labels}}
 	for _, expected := range []string{"", "original"} {
-		if processSlot(items, s, "worker", expected) == nil {
+		if processSlot(items, s, site.Process{Role: "worker"}, expected) == nil {
 			t.Fatal("missed renamed or extra worker")
 		}
 	}
 	labels["dev.keelstead.slot"] = "2"
 	if _, err := processState(s, p, c); err == nil {
 		t.Fatal("accepted wrong slot")
+	}
+}
+
+func TestWorkerPeerOwnership(t *testing.T) {
+	s := site.Site{ID: "site", ServerID: "host", Active: site.Candidate{ID: "live"}}
+	p := site.Process{Role: "worker", GroupID: "group", Slot: 1, Generation: "gen"}
+	peer := p
+	peer.Slot = 2
+	name := peer.ContainerName(s)
+	p.Peers = map[string]site.WorkerIdentity{name: {GroupID: "group", Slot: 2, Generation: "gen", ContainerID: "two"}}
+	s.Candidate = s.Active
+	l := labels(s)
+	l["dev.keelstead.role"] = "worker"
+	l["dev.keelstead.group"] = "group"
+	l["dev.keelstead.slot"] = "2"
+	l["dev.keelstead.generation"] = "gen"
+	items := []container.Summary{{ID: "two", Names: []string{"/" + name}, Labels: l}}
+	if err := processSlot(items, s, p, ""); err != nil {
+		t.Fatal(err)
+	}
+	for k, v := range l {
+		if k == "dev.keelstead.site" || k == "dev.keelstead.role" {
+			continue
+		}
+		l[k] = "wrong"
+		if processSlot(items, s, p, "") == nil {
+			t.Fatal(k)
+		}
+		l[k] = v
+	}
+	items[0].ID = "replacement"
+	if processSlot(items, s, p, "") == nil {
+		t.Fatal("unverified sibling")
+	}
+}
+
+func TestWorkerLegacySlotIsNotItsOwnPeer(t *testing.T) {
+	s := site.Site{ID: "prod", ServerID: "host", Active: site.Candidate{ID: "active"}}
+	s.Candidate = s.Active
+	p := site.Process{Role: "worker", GroupID: "group", Slot: 1, Generation: "old"}
+	p.Peers = map[string]site.WorkerIdentity{"keelstead-prod-worker": {GroupID: "group", Slot: 1, Generation: "old", Legacy: true}}
+	l := labels(s)
+	l["dev.keelstead.role"] = "worker"
+	l["dev.keelstead.generation"] = "old"
+	items := []container.Summary{{ID: "old-id", Names: []string{"/keelstead-prod-worker"}, Labels: l}}
+	if processSlot(items, s, p, "") == nil {
+		t.Fatal("accepted two names for one slot")
 	}
 }

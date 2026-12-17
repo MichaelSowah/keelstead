@@ -42,6 +42,16 @@ func (d *Docker) checkMemory(ctx context.Context, s site.Site) error {
 // MemAvailable already accounts for the live application's resident pages.
 // Also require room in physical RAM for both limits and host overhead.
 func capacity(info string, active, next int64) error {
+	total, avail := memoryMiB(info)
+	if total < active+next+reserve || avail < next+reserve {
+		return errors.New("insufficient host memory for overlapping containers and 256 MiB reserve")
+	}
+	return nil
+}
+
+const reserve int64 = 256
+
+func memoryMiB(info string) (int64, int64) {
 	var total, avail int64
 	for line := range strings.Lines(info) {
 		if strings.HasPrefix(line, "MemTotal:") {
@@ -51,9 +61,67 @@ func capacity(info string, active, next int64) error {
 			fmt.Sscanf(line, "MemAvailable: %d kB", &avail)
 		}
 	}
-	const reserve = 256
-	if total/1024 < active+next+reserve || avail/1024 < next+reserve {
-		return errors.New("insufficient host memory for overlapping containers and 256 MiB reserve")
+	return total / 1024, avail / 1024
+}
+
+// Recheck available RAM immediately before start, including retries of
+// containers created earlier. Process starts share the host writer and
+// complete their startup probe before the next admission.
+func checkAvailable(s site.Site) error {
+	data, err := os.ReadFile("/proc/meminfo")
+	if err != nil {
+		return err
+	}
+	_, available := memoryMiB(string(data))
+	if available < s.MemoryLimit()+reserve {
+		return errors.New("insufficient available memory to start container and retain 256 MiB reserve")
+	}
+	return nil
+}
+
+// CheckCapacity is for increases in desired background capacity. Existing
+// deployments and repairs continue using the per-start checks above.
+func (d *Docker) CheckCapacity(ctx context.Context, server string, desired map[string]int64, extra int64) error {
+	list, err := d.api.ContainerList(ctx, client.ContainerListOptions{Filters: make(client.Filters).Add("label", "dev.keelstead.server="+server)})
+	if err != nil {
+		return errors.New("cannot list managed memory limits")
+	}
+	actual := make(map[string]int64, len(list.Items))
+	for _, c := range list.Items {
+		r, e := d.api.ContainerInspect(ctx, c.ID, client.ContainerInspectOptions{})
+		if errdefs.IsNotFound(e) {
+			continue
+		}
+		if e != nil || r.Container.HostConfig == nil || r.Container.Name == "" || r.Container.HostConfig.Memory <= 0 {
+			return errors.New("cannot verify managed memory limits")
+		}
+		actual[strings.TrimPrefix(r.Container.Name, "/")] = (r.Container.HostConfig.Memory-1)/(1<<20) + 1
+	}
+	b, err := os.ReadFile("/proc/meminfo")
+	if err != nil {
+		return err
+	}
+	return checkCapacity(string(b), desired, actual, extra)
+}
+
+var ErrOvercommit = errors.New("managed container limits exceed host memory")
+
+func checkCapacity(info string, desired, actual map[string]int64, extra int64) error {
+	total, avail := memoryMiB(info)
+	required := reserve + extra
+	for name, limit := range desired {
+		required += max(limit, actual[name])
+	}
+	for name, limit := range actual {
+		if _, ok := desired[name]; !ok {
+			required += limit
+		}
+	}
+	if required > total {
+		return fmt.Errorf("%w: need %d MiB including reserve, have %d MiB", ErrOvercommit, required, total)
+	}
+	if avail < extra+reserve {
+		return errors.New("insufficient available memory for additional processes and 256 MiB reserve")
 	}
 	return nil
 }

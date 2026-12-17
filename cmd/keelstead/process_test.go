@@ -12,7 +12,7 @@ import (
 )
 
 func TestInvalidWorker(t *testing.T) {
-	for _, args := range []string{"", "--upgrade", "--group=mail --status", "--enable --replicas=2 -- task", "--enable", "--enable private-input", "--disable -- private-input", "--enable --drain-timeout=0 -- private-input", "--enable --drain-timeout=61 -- private-input", "--status --disable", "--status -- private-input"} {
+	for _, args := range []string{"", "--upgrade", "--group=mail --status", "--scale=2", "--group=mail --disable", "--group=mail --force --check", "--enable --replicas=2 -- task", "--enable", "--enable private-input", "--disable -- private-input", "--enable --drain-timeout=0 -- private-input", "--enable --drain-timeout=61 -- private-input", "--status --disable", "--status -- private-input"} {
 		var errs bytes.Buffer
 		if got := processCommand("worker", strings.Fields("app.test "+args), io.Discard, &errs, host.SiteManager{}); got != 2 || strings.Contains(errs.String(), "private-input") {
 			t.Fatal(args)

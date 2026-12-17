@@ -31,6 +31,25 @@ func processCommand(role string, args []string, out, errs io.Writer, m host.Site
 	if len(args) < 2 {
 		return invalid()
 	}
+	// Group mutations stay unavailable until deployment and recovery
+	// handle every slot. Inspection is read-only on all supported schemas.
+	if role == "worker" && len(args) == 2 && args[1] == "--list" {
+		groups, err := m.WorkerGroups(context.Background(), args[0])
+		if err != nil {
+			return operationError(errs, err)
+		}
+		if len(groups) == 0 {
+			fmt.Fprintln(out, "No worker groups.")
+		}
+		for _, g := range groups {
+			fmt.Fprintf(out, "%s desired=%d running=%d draining=%d\n", g.Name, g.Desired, g.Running, g.Draining)
+			for _, slot := range g.Slots {
+				fmt.Fprintf(out, "  slot=%d state=%s draining=%t deployment=%s container=%s\n", slot.Number, slot.State, slot.Draining, slot.Deployment, slot.Container)
+			}
+		}
+		return 0
+	}
+
 	if role == "worker" && len(args) == 3 && args[1] == "--force" {
 		confirm, ok := strings.CutPrefix(args[2], "--confirm=")
 		if args[2] == "--check" {

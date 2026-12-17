@@ -204,6 +204,10 @@ func (d *Docker) Start(ctx context.Context, s site.Site) error {
 			return err
 		}
 	}
+	if err := checkAvailable(s); err != nil {
+		return err
+	}
+
 	_, err := d.api.ContainerStart(ctx, s.Candidate.ContainerID, client.ContainerStartOptions{})
 	if err != nil {
 		return errors.New("cannot start candidate")

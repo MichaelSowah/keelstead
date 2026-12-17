@@ -5,6 +5,7 @@ package site
 
 import (
 	"errors"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -20,10 +21,42 @@ type Process struct {
 	GroupID           string `json:",omitempty"`
 	Group             string `json:",omitempty"`
 	Slot              int    `json:",omitempty"`
+	Replicas          int    `json:",omitempty"`
+	// Siblings are populated from one inventory read. Never accept an
+	// unrelated Docker container just because it names a different slot.
+	Peers map[string]WorkerIdentity `json:"-"`
 	// Physical observations do not change promotion inputs.
 	Legacy       bool   `json:"-"`
 	ContainerID  string `json:"-"`
 	DeploymentID string `json:"-"`
+}
+
+const MaxReplicas = 32
+
+type WorkerIdentity struct {
+	GroupID, Generation, ContainerID string
+	Slot                             int
+	Legacy                           bool
+}
+
+func (p Process) ContainerName(s Site) string {
+	name := "keelstead-" + s.ID + "-" + p.Role
+	if p.GroupID != "" && !p.Legacy {
+		name += "-" + p.GroupID + "-" + strconv.Itoa(p.Slot)
+	}
+	return name
+}
+
+func ValidGroup(name string) bool {
+	if len(name) < 1 || len(name) > 32 || name[0] == '-' || name[len(name)-1] == '-' {
+		return false
+	}
+	for _, c := range name {
+		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') {
+			return false
+		}
+	}
+	return true
 }
 
 func (p Process) ValidRole() bool {

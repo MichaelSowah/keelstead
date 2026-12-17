@@ -22,6 +22,10 @@ type processDocker struct {
 	failStart, failDrain bool
 }
 
+func (d *processDocker) CheckCapacity(context.Context, string, map[string]int64, int64) error {
+	return nil
+}
+
 func (d *processDocker) CheckNoWorker(_ context.Context, _ site.Site) error {
 	if d.owners["worker"] != "" {
 		return errors.New("unrecorded worker")

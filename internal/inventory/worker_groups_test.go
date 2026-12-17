@@ -104,7 +104,8 @@ func TestWorkerInventoryUpgrade(t *testing.T) {
 			}
 			for i, p := range original {
 				if p.Role == "worker" {
-					p.GroupID, p.Group, p.Slot, p.Legacy = p.Generation, "default", 1, true
+					p.GroupID, p.Group, p.Slot, p.Legacy, p.Replicas = p.Generation, "default", 1, true, 1
+					p.Peers = got[i].Peers
 				}
 				if !reflect.DeepEqual(p, got[i]) {
 					t.Fatal(p, got[i])

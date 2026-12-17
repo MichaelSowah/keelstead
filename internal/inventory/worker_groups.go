@@ -107,8 +107,7 @@ func upgradeWorkerTables(tx *sql.Tx, v int) error {
 	return err
 }
 
-// Until group operations are enabled, the single-worker CLI only writes
-// default slot 1. The scheduler has no group, slot or replica count.
+// The scheduler has no group, slot or replica count.
 func insertProcess(tx *sql.Tx, item site.Site, p site.Process, argv string) error {
 	const active = ` FROM environments e JOIN site_policies p ON p.site_id=e.id
  WHERE e.id=? AND e.name='production' AND e.retired=0 AND p.active_revision=? AND p.stopped=0`
@@ -116,12 +115,58 @@ func insertProcess(tx *sql.Tx, item site.Site, p site.Process, argv string) erro
 		return change(tx, `INSERT INTO schedulers(environment_id,generation,argv,grace_seconds,enabled,draining)
  SELECT e.id,?,?,?,1,0`+active, uuid.NewString(), argv, p.GraceSeconds, item.ID, item.Revision)
 	}
+	if p.Group == "" {
+		p.Group = "default"
+	}
+	if p.Replicas == 0 {
+		p.Replicas = 1
+	}
 	id := uuid.NewString()
 	if err := change(tx, `INSERT INTO worker_groups(id,environment_id,name,generation,argv,grace_seconds,enabled,replicas)
- SELECT ?,e.id,'default',?,?,?,1,1`+active, id, uuid.NewString(), argv, p.GraceSeconds, item.ID, item.Revision); err != nil {
+ SELECT ?,e.id,?,?,?,?,1,?`+active, id, p.Group, uuid.NewString(), argv, p.GraceSeconds, p.Replicas, item.ID, item.Revision); err != nil {
 		return err
 	}
-	return change(tx, "INSERT INTO worker_replicas(group_id,slot,draining) VALUES(?,1,0)", id)
+	return addSlots(tx, id, 1, p.Replicas)
+}
+
+func addSlots(tx *sql.Tx, id string, first, last int) error {
+	for slot := first; slot <= last; slot++ {
+		if err := change(tx, "INSERT INTO worker_replicas(group_id,slot,draining) VALUES(?,?,0)", id, slot); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ResizeWorker commits every affected slot before signalling Docker.
+// Zero disables the group. Its final draining slot owns the group row.
+func (s *Store) ResizeWorker(item site.Site, p site.Process, n int) error {
+	if p.Role != "worker" || p.GroupID == "" || n < 0 || n > site.MaxReplicas {
+		return errors.New("invalid worker target")
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if n == 0 {
+		err = change(tx, "UPDATE worker_groups SET enabled=0 WHERE id=? AND environment_id=? AND generation=?", p.GroupID, item.ID, p.Generation)
+	} else {
+		err = change(tx, `UPDATE worker_groups SET replicas=? WHERE id=? AND environment_id=? AND generation=? AND enabled=1 AND replicas=?
+ AND NOT EXISTS(SELECT 1 FROM worker_replicas WHERE group_id=? AND draining=1)`, n, p.GroupID, item.ID, p.Generation, p.Replicas, p.GroupID)
+	}
+	if err != nil {
+		return err
+	}
+	if n > p.Replicas {
+		err = addSlots(tx, p.GroupID, p.Replicas+1, n)
+	} else {
+		_, err = tx.Exec("UPDATE worker_replicas SET draining=1 WHERE group_id=? AND slot>?", p.GroupID, n)
+	}
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func updateProcess(tx *sql.Tx, item site.Site, p site.Process, enabled, draining bool) error {
@@ -131,17 +176,23 @@ func updateProcess(tx *sql.Tx, item site.Site, p site.Process, enabled, draining
 		}
 		return change(tx, "UPDATE schedulers SET enabled=?,draining=? WHERE environment_id=? AND generation=?", enabled, draining, item.ID, p.Generation)
 	}
+	// Slot retirement must never cascade to other containers. A group
+	// disable and a scale-down both keep the pending slots in inventory.
+	const owner = ` AND EXISTS(SELECT 1 FROM worker_groups g WHERE g.id=worker_replicas.group_id AND g.environment_id=? AND g.generation=?)`
+	args := []any{p.GroupID, p.Slot, item.ID, p.Generation}
 	if !enabled && !draining {
-		return change(tx, "DELETE FROM worker_groups WHERE id=? AND environment_id=? AND generation=?", p.GroupID, item.ID, p.Generation)
-	}
-	if err := change(tx, "UPDATE worker_groups SET enabled=? WHERE id=? AND environment_id=? AND generation=?", enabled, p.GroupID, item.ID, p.Generation); err != nil {
+		if err := change(tx, `DELETE FROM worker_replicas WHERE group_id=? AND slot=? AND draining=1
+ AND EXISTS(SELECT 1 FROM worker_groups g WHERE g.id=worker_replicas.group_id AND (g.enabled=0 OR worker_replicas.slot>g.replicas))`+owner, args...); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`DELETE FROM worker_groups WHERE id=? AND enabled=0 AND NOT EXISTS(SELECT 1 FROM worker_replicas WHERE group_id=?)`, p.GroupID, p.GroupID)
 		return err
 	}
 	if draining {
-		return change(tx, "UPDATE worker_replicas SET draining=1 WHERE group_id=? AND slot=?", p.GroupID, p.Slot)
+		return change(tx, "UPDATE worker_replicas SET draining=1 WHERE group_id=? AND slot=?"+owner, args...)
 	}
 	return change(tx, `UPDATE worker_replicas SET draining=0,legacy=0,container_id=NULL,deployment_id=NULL
- WHERE group_id=? AND slot=?`, p.GroupID, p.Slot)
+ WHERE group_id=? AND slot=?`+owner, args...)
 }
 
 // Remember only an inspected running container. Physical observations

@@ -69,6 +69,10 @@ func (d *Docker) Command(ctx context.Context, s site.Site, env site.Environment,
 	if err = verifyCommand(s, c); err != nil {
 		return -1, err
 	}
+	if err := checkAvailable(s); err != nil {
+		return -1, err
+	}
+
 	if _, err = d.api.ContainerStart(ctx, result.ID, client.ContainerStartOptions{}); err != nil {
 		return -1, errors.New("cannot start one-off command")
 	}

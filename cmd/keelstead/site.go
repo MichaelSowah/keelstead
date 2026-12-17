@@ -356,6 +356,7 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 			if *revision < 2 {
 				return invalid()
 			}
+			ctx = host.WithCapacityWarning(ctx, func(w string) { fmt.Fprintln(errs, "Warning:", w) })
 			err = manager.Rollback(host.WithWaitReporter(ctx, rollbackReporter(errs)), domain, *revision)
 		} else {
 			if local == public || uuid.Validate(id) != nil {

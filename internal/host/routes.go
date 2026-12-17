@@ -141,7 +141,11 @@ func (m SiteManager) switchSite(ctx context.Context, domain, id, mode string, ex
 		if err = checkReady(ctx, docker, s); err != nil {
 			return err
 		}
-		return m.publish(ctx, db, s, mode, op, docker)
+		err = m.publish(ctx, db, s, mode, op, docker)
+		if op == "site.rollback" && err == nil {
+			warnRollbackCapacity(ctx, db, docker, s)
+		}
+		return err
 	})
 }
 

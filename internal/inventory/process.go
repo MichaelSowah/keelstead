@@ -53,28 +53,36 @@ func (s *Store) Processes(item site.Site) ([]site.Process, error) {
 		return nil, err
 	}
 	fields := "role,generation,argv,grace_seconds,enabled,draining"
+	order := "role"
 	if v >= workerGroupVersion {
 		fields += ",group_id,group_name,slot,legacy,container_id,deployment_id,replicas"
+		order += ",group_name,slot"
 	}
-	rows, err := s.db.Query("SELECT "+fields+" FROM processes WHERE environment_id=? ORDER BY role", item.ID)
+	rows, err := s.db.Query("SELECT "+fields+" FROM processes WHERE environment_id=? ORDER BY "+order, item.ID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var list []site.Process
+	peers := make(map[string]site.WorkerIdentity)
 	for rows.Next() {
 		var p site.Process
 		var args string
 		dest := []any{&p.Role, &p.Generation, &args, &p.GraceSeconds, &p.Enabled, &p.Draining}
-		var count int
 		if v >= workerGroupVersion {
-			dest = append(dest, &p.GroupID, &p.Group, &p.Slot, &p.Legacy, &p.ContainerID, &p.DeploymentID, &count)
+			dest = append(dest, &p.GroupID, &p.Group, &p.Slot, &p.Legacy, &p.ContainerID, &p.DeploymentID, &p.Replicas)
 		}
 		if err = rows.Scan(dest...); err != nil {
 			return nil, err
 		}
-		if v >= workerGroupVersion && p.Role == "worker" && (count != 1 || p.Group != "default" || p.Slot != 1 || uuid.Validate(p.GroupID) != nil) {
-			return nil, errors.New("unsupported worker group or missing replica")
+		if v >= workerGroupVersion && p.Role == "worker" {
+			if !site.ValidGroup(p.Group) || p.Slot < 1 || uuid.Validate(p.GroupID) != nil || p.Legacy && p.Group != "default" {
+				return nil, errors.New("invalid worker group or missing replica")
+			}
+			// Surplus slots remain bound until their drain completes.
+			p.Enabled = p.Enabled && p.Slot <= p.Replicas
+			p.Peers = peers
+			peers[p.ContainerName(item)] = site.WorkerIdentity{GroupID: p.GroupID, Generation: p.Generation, ContainerID: p.ContainerID, Slot: p.Slot, Legacy: p.Legacy}
 		}
 
 		if p.Role == "scheduler" && v < schedulerVersion || !item.CanRunProcesses() || uuid.Validate(p.Generation) != nil || json.Unmarshal([]byte(args), &p.Args) != nil || p.Validate() != nil {
@@ -94,6 +102,11 @@ func (s *Store) EnableProcess(item site.Site, p site.Process) error {
 	v, err := s.schemaVersion()
 	if err != nil {
 		return err
+	}
+	if p.Group != "" || p.Replicas != 0 {
+		if v < workerGroupVersion || p.Role != "worker" || p.Group != "" && !site.ValidGroup(p.Group) || p.Replicas < 0 || p.Replicas > site.MaxReplicas {
+			return errors.New("invalid or unsupported worker group")
+		}
 	}
 	tx, err := s.db.Begin()
 	if err != nil {
