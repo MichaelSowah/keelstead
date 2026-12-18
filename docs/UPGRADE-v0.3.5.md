@@ -1,6 +1,6 @@
 # Verify v0.3.5 dashboard packages
 
-**Local review only.** This checks files without installing the candidate. The [v0.3.4 upgrade guide](UPGRADE-v0.3.4.md) is specific to dev.9 → rc.1. Its original 17 blocks and single-line reader remain unchanged. Use this reader for **both** package formats when preparing v0.3.5. No v0.3.5 VPS installation is authorized.
+**Local review only.** This checks files without installing the candidate. The [v0.3.4 upgrade guide](UPGRADE-v0.3.4.md) is specific to dev.9 → rc.1. Its original 17 blocks and single-line reader remain unchanged. Use this reader for **both** package formats when preparing v0.3.5. The [rc.1 rehearsal plan](milestones/v0.3.5-rehearsal.md) awaits approval. The commands below cover published or lab-tested package formats through dev.3. No v0.3.5 VPS installation is authorized.
 
 ## Build from a clean source revision
 

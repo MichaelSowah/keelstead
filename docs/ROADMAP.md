@@ -1,6 +1,6 @@
 # Keelstead roadmap
 
-**Development status · 18 December 2026 · v0.1, v0.2, v0.2.1, v0.2.2, v0.3.1, v0.3.2, v0.3.3 and v0.3.4 closed · [v0.3.5 Step C under review](milestones/v0.3.5-step-c.md)**
+**Development status · 18 December 2026 · v0.1, v0.2, v0.2.1, v0.2.2, v0.3.1, v0.3.2, v0.3.3 and v0.3.4 closed · [v0.3.5 rehearsal planned](milestones/v0.3.5-rehearsal.md)**
 
 | Recent checkpoint | Status | Evidence or remaining work |
 |---|---|---|
@@ -94,7 +94,7 @@ The operator confirmed the [v0.3.5 starting baseline](milestones/v0.3.5.md#vps-s
 | [v0.3.2](milestones/v0.3.md#v032-backup-concurrency) · Closed | Concurrent backups, site reservations and emergency rollback priority. Deployments remain serialized. | [41 successful live rollbacks](milestones/v0.3.md#final-acceptance-on-17-december-2026), interrupted promotion recovery and backup isolation. |
 | [v0.3.3](milestones/v0.3.3.md#final-acceptance) · Closed | Named worker groups, a separate scheduler and a test-only Node.js schema migration. | Seven workers and one scheduler passed deployment, rollback, promotion and 16 interruption tests on the VPS. |
 | [v0.3.4](milestones/v0.3.4.md) · Closed | SSH tunnel to Caddy, Unix-only API, agent-enforced login and audit, status reads and single-site backups. | [Release checks](milestones/v0.3.4-step-e.md#release-checks) and the [live upgrade and rollback](milestones/v0.3.4-step-e.md#live-vps-rehearsal) passed. Both sites stayed online. |
-| [v0.3.5](milestones/v0.3.5.md) · Step C review | Dashboard for login, site inspection and single-environment backups through the v0.3.4 API. | [Login and reads](milestones/v0.3.5-step-b.md) passed independent review. Review [backup confirmation and recovery](milestones/v0.3.5-step-c.md) before the upgrade and rollback rehearsal. |
+| [v0.3.5](milestones/v0.3.5.md) · Rehearsal planned | Dashboard for login, site inspection and single-environment backups through the v0.3.4 API. | Steps A–C passed independent review, including [backup confirmation and recovery](milestones/v0.3.5-step-c.md#independent-acceptance). Review the [rc.1 build and rehearsal plan](milestones/v0.3.5-rehearsal.md) before proceeding. |
 | [v0.3.6](milestones/v0.3.md#v036-nodejs-hosting) | Node.js hosting preset and CI template. | Stage, promote and roll back a server-rendered application. Serve the dashboard without a Node.js runtime. |
 | [v0.3.7](milestones/v0.3.7.md) | CLI-only permanent removal of retired environments with no surviving dependencies. | Reject linked sites, preserve a replacement site and pass separate migration, recovery and VPS reviews. |
 | [v0.3.8](milestones/v0.3.md#v038-dashboard-actions-and-api-contracts) | Reviewed API contracts and screens for Add Application, rollback, job history, logs, charts, promotion baselines and restore status. | Exercise all six types. Verify scoped reads, audited actions and fresh confirmation after a switch. |
