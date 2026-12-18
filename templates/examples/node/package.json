@@ -1,0 +1,13 @@
+{
+  "name": "keelstead-node-example",
+  "version": "1.0.0",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "engines": { "node": "24.x || 26.x", "npm": "11.21.3" },
+  "packageManager": "npm@11.21.3",
+  "scripts": {
+    "test": "node test.mjs",
+    "build": "node build.mjs"
+  }
+}
