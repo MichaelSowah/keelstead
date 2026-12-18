@@ -5,11 +5,13 @@ package host
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/keelstead/keelstead/internal/agent"
@@ -58,7 +60,7 @@ func TestPurgeUpgrade(t *testing.T) {
 }
 
 func TestPurgeUpgradeRefusals(t *testing.T) {
-	for _, name := range []string{"cancel", "stale", "pending", "during prompt", "archive", "site"} {
+	for _, name := range []string{"cancel", "stale", "pending", "during prompt", "archive", "site", "expired", "future"} {
 		t.Run(name, func(t *testing.T) {
 			ctx := t.Context()
 			m, _, key := nodeHost(t)
@@ -77,6 +79,14 @@ func TestPurgeUpgradeRefusals(t *testing.T) {
 			}
 			r, _, _ := openBackup(t, m, key, scope)
 			switch name {
+			case "expired", "future":
+				r.Completed = time.Now().Add(-25 * time.Hour)
+				if name == "future" {
+					r.Completed = time.Now().Add(time.Hour)
+				}
+				b, e := json.Marshal(r)
+				must(t, e)
+				must(t, os.WriteFile(filepath.Join(m.host.backups(), r.ID, "receipt.json"), b, 0600))
 			case "pending":
 				queue()
 			case "stale":

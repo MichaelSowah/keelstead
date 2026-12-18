@@ -7,13 +7,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/keelstead/keelstead/internal/agent"
 	"os"
 	"path/filepath"
 	"time"
 
 	"golang.org/x/sys/unix"
 
+	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/inventory"
 )
@@ -88,16 +88,21 @@ func (m SiteManager) UpgradeInventoryTo(ctx context.Context, target int, id stri
 		}
 		return v, e
 	}
-	checkQueue := func() error {
+	var queuePresent bool
+	checkQueue := func(fn func() error) error {
 		if target != inventory.PurgeSchemaVersion {
-			return nil
+			return fn()
 		}
 		path := filepath.Join(m.host.data, "queue.db")
 		// A CLI-only installation may never have started the agent.
 		if _, err := os.Lstat(path); os.IsNotExist(err) {
-			return nil
+			if queuePresent {
+				return errors.New("queue disappeared during confirmation")
+			}
+			return fn()
 		}
-		return agent.CheckUpgradeQueue(ctx, path)
+		queuePresent = true
+		return agent.WithIdleQueue(ctx, path, fn)
 	}
 	fresh := func(r Receipt) error {
 		if target == inventory.PurgeSchemaVersion {
@@ -129,7 +134,7 @@ func (m SiteManager) UpgradeInventoryTo(ctx context.Context, target int, id stri
 		if err = m.host.checkUpgradeIdle(ctx, db); err != nil {
 			return err
 		}
-		if err = checkQueue(); err != nil {
+		if err = checkQueue(func() error { return nil }); err != nil {
 			return err
 		}
 		server = h.ID
@@ -232,10 +237,18 @@ func (m SiteManager) UpgradeInventoryTo(ctx context.Context, target int, id stri
 			if err = fresh(r); err != nil {
 				return err
 			}
-			if err = checkQueue(); err != nil {
-				return err
+			committed := false
+			err = checkQueue(func() error {
+				if e := db.UpgradePurgeSchema(ctx, id); e != nil {
+					return e
+				}
+				committed = true
+				return nil
+			})
+			if err != nil && committed {
+				return fmt.Errorf("schema 27 committed, verify agent queue before resuming: %w", err)
 			}
-			return db.UpgradePurgeSchema(ctx, id)
+			return err
 		}
 		return db.UpgradeNodeSchema(ctx)
 	})

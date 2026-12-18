@@ -6,6 +6,7 @@ package agent
 import (
 	"context"
 	"errors"
+
 	"github.com/keelstead/keelstead/internal/inspect"
 )
 
@@ -18,7 +19,9 @@ func InspectRetirement(ctx context.Context, path, id string) (history int, block
 	return
 }
 
-func CheckUpgradeQueue(ctx context.Context, path string) error {
+// WithIdleQueue holds the read transaction through the short inventory
+// transaction. A concurrent submit or resume cannot commit in the gap.
+func WithIdleQueue(ctx context.Context, path string, fn func() error) error {
 	return inspect.Snapshot(ctx, path, func(q inspect.Reader, v int) error {
 		var count int
 		var pending []string
@@ -35,7 +38,7 @@ func CheckUpgradeQueue(ctx context.Context, path string) error {
 		if !paused {
 			return errors.New("pause agent dispatch before the schema 27 upgrade")
 		}
-		return nil
+		return fn()
 	})
 }
 
