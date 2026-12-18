@@ -10,9 +10,11 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/google/uuid"
@@ -253,4 +255,50 @@ func TestInventoryUpgradeConcurrent(t *testing.T) {
 	if changed {
 		t.Fatal("upgraded twice")
 	}
+}
+
+// A large table rebuild can spill uncommitted pages to disk. SQLite needs
+// a writable connection to replay the rollback journal on the next open.
+func TestInventoryUpgradeAfterSpill(t *testing.T) {
+	if path := os.Getenv("KS_SPILL_FIXTURE"); path != "" {
+		db, err := sql.Open("sqlite", path)
+		must(t, err)
+		_, err = db.Exec(`PRAGMA cache_size=4;
+BEGIN;
+PRAGMA user_version=26;
+CREATE TABLE sites_next AS SELECT * FROM sites;
+DROP TABLE sites;
+ALTER TABLE sites_next RENAME TO sites;
+CREATE TABLE spill(id INTEGER PRIMARY KEY, data BLOB);
+WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<80)
+INSERT INTO spill SELECT i,zeroblob(8192) FROM n;`)
+		must(t, err)
+		t.Fatal(syscall.Kill(os.Getpid(), syscall.SIGKILL))
+	}
+	m, key := backupFixture(t)
+	must(t, m.UpgradeWorkers(t.Context()))
+	r, _, _ := openBackup(t, m, key, "")
+	path := m.host.database()
+	cmd := exec.Command(os.Args[0], "-test.run=^TestInventoryUpgradeAfterSpill$")
+	cmd.Env = append(os.Environ(), "KS_SPILL_FIXTURE="+path)
+	out, err := cmd.CombinedOutput()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
+		t.Fatalf("expected SIGKILL, got %v %s", err, out)
+	}
+	if _, err = os.Stat(path + "-journal"); err != nil {
+		t.Fatal(err)
+	}
+	declined := errors.New("declined")
+	changed, err := m.UpgradeInventory(t.Context(), r.ID, nil, func(Receipt) error { return declined })
+	if changed || !errors.Is(err, declined) {
+		t.Fatal("recovery bypassed confirmation", err)
+	}
+	checkInventoryVersion(t, m, 25)
+	changed, err = m.UpgradeInventory(t.Context(), r.ID, nil, acceptUpgrade)
+	must(t, err)
+	if !changed {
+		t.Fatal("lost pre-commit state")
+	}
+	checkInventoryVersion(t, m, 26)
 }

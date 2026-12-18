@@ -72,7 +72,13 @@ func (m SiteManager) UpgradeInventory(ctx context.Context, id string, askID func
 	var server, identity string
 	var original upgradeFile
 	var current bool
-	err := m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) error {
+	ctx = WithWaitReporter(asCaller(ctx, exclusive), func(reason string) error {
+		if reason == "admission" {
+			return nil
+		}
+		return fmt.Errorf("inventory upgrade refused: %s", reason)
+	})
+	preflight := func(db *inventory.Store, h inventory.Server) error {
 		v, err := db.NodeUpgradeState()
 		if err != nil {
 			return err
@@ -91,7 +97,16 @@ func (m SiteManager) UpgradeInventory(ctx context.Context, id string, askID func
 		}
 		original, err = upgradeIdentity(m.host.database())
 		return err
-	})
+	}
+	err := m.inventoryContext(ctx, false, preflight)
+	if inventory.NeedsRollback(err) {
+		// A killed rebuild may have spilled pages to disk. Let SQLite undo it
+		// under exclusive admission, then start ordinary preflight from scratch.
+		if err = m.inventoryContext(ctx, true, func(*inventory.Store, inventory.Server) error { return nil }); err != nil {
+			return false, err
+		}
+		err = m.inventoryContext(ctx, false, preflight)
+	}
 	if err != nil || current {
 		return false, err
 	}
@@ -126,12 +141,6 @@ func (m SiteManager) UpgradeInventory(ctx context.Context, id string, askID func
 		return false, err
 	}
 
-	ctx = WithWaitReporter(asCaller(ctx, exclusive), func(reason string) error {
-		if reason == "admission" {
-			return nil
-		}
-		return fmt.Errorf("inventory upgrade refused: %s", reason)
-	})
 	err = m.inventoryContext(ctx, true, func(db *inventory.Store, h inventory.Server) error {
 		v, err := db.NodeUpgradeState()
 		if err != nil {

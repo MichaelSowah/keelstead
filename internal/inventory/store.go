@@ -8,11 +8,12 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	_ "modernc.org/sqlite"
 	"net/url"
 	"runtime"
 
 	"github.com/google/uuid"
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 
 	"github.com/keelstead/keelstead/internal/vault"
 )
@@ -58,6 +59,13 @@ func (s *Store) commitOperation(tx *sql.Tx, id string) error {
 type Server struct {
 	ID, OS, Architecture, Job, Step, Recipient, RecoveryDir string
 	Pending                                                 []byte
+}
+
+// NeedsRollback identifies a hot rollback journal left by an interrupted
+// transaction. Only an admitted writer may reopen the inventory for recovery.
+func NeedsRollback(err error) bool {
+	var dbErr *sqlite.Error
+	return errors.As(err, &dbErr) && dbErr.Code() == sqlite3.SQLITE_READONLY_ROLLBACK
 }
 
 func Open(path string, readOnly bool) (*Store, error) {
