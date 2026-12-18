@@ -112,3 +112,21 @@ func TestNodeRuntime(t *testing.T) {
 		})
 	}
 }
+
+func TestNodeIsolatedNetworks(t *testing.T) {
+	for _, recovery := range []bool{false, true} {
+		s := site.Site{Spec: site.Spec{Type: "node", Port: 8080}, Recovery: recovery, EnvironmentName: "staging", Candidate: site.Candidate{ID: "7cd0d875-d5e3-49a2-8046-43b72f4f7c92"}}
+		if recovery {
+			s.EnvironmentName = "production"
+		}
+		bridge, err := bridgeName(s)
+		web := createOptions(s, "net", "32222")
+		if err != nil || !strings.HasPrefix(bridge, "ks-app-s") || web.Config.Labels["dev.keelstead.environment"] != "staging" || len(web.HostConfig.DNS) != 1 || web.HostConfig.DNS[0] != loopback {
+			t.Fatal("missing isolated bridge or DNS policy", bridge, err)
+		}
+		command := commandOptions(s, site.Environment{Postgres: true}, []string{"node", "migrate.js"})
+		if command.HostConfig.NetworkMode != "none" || len(command.HostConfig.PortBindings) != 0 {
+			t.Fatal("networked one-off")
+		}
+	}
+}
