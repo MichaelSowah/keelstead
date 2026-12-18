@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/keelstead/keelstead/internal/management"
+	"github.com/keelstead/keelstead/internal/site"
 	"mime"
 	"net"
 	"net/http"
@@ -51,6 +52,29 @@ func (h demoHost) ManagementEnvironment(_ context.Context, id string) (managemen
 	}
 	return management.Environment{}, nil
 }
+func (h demoHost) ManagementBackup(ctx context.Context, id string, revision int64) (string, Binding, error) {
+	e, err := h.ManagementEnvironment(ctx, id)
+	b := h.binding
+	b.Environment = id
+	if err != nil || e.ID != id {
+		return "", b, site.ErrMissing
+	}
+	if e.Revision != revision {
+		return "", b, ErrRevision
+	}
+	return e.Domain, b, nil
+}
+func (h demoHost) ManagementTarget(ctx context.Context, server, inventory, id, domain string) error {
+	if domain == "one.test" {
+		return h.readHost.ManagementTarget(ctx, server, inventory, id, domain)
+	}
+	e, err := h.ManagementEnvironment(ctx, id)
+	if err != nil || server != h.binding.Server || inventory != h.binding.Inventory || e.ID != id || e.Domain != domain {
+		return site.ErrMissing
+	}
+	return nil
+}
+
 func TestLocalDashboard(t *testing.T) {
 	l, h, _ := readLab(t)
 	l.authority = func() string { return "ks-388c207f-cc9b-4f8b-8ed4-b724185e6612.localhost:9443" }
@@ -75,5 +99,15 @@ func TestLocalDashboard(t *testing.T) {
 	}))
 	sock, err := net.Listen("unix", "/run/keelstead-http/api.sock")
 	must(t, err)
-	must(t, http.Serve(sock, management.LabHandler(func(r *management.Request) management.Response { return l.handle(context.Background(), *r) }, dashboard{files: files})))
+	must(t, http.Serve(sock, management.LabHandler(func(r *management.Request) management.Response {
+		result := l.handle(context.Background(), *r)
+		// Real acceptance, replay and authorized job reads. Simulate the executor
+		// finishing after the first status read, without running an archive.
+		if result.Job != nil && result.Job.State == "queued" {
+			if err := l.s.finish(result.Job.ID, Result{State: Success}); err != nil {
+				t.Error(err)
+			}
+		}
+		return result
+	}, dashboard{files: files})))
 }

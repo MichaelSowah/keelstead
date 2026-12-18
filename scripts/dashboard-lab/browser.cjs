@@ -37,8 +37,8 @@ async function run(engine) {
     }
     if (screen === 'login') assert.equal(data.names.length,2)
     if (screen === 'sites') assert.equal(data.names.length,3+25*3)
-    if (screen === 'overview') assert.equal(data.names.length,6)
-    if (screen === 'account') assert.equal(data.names.length,7)
+    if (screen === 'overview') assert.equal(data.names.length,7)
+    if (screen === 'account') assert.equal(data.names.length,8)
     report.routes.push(screen)
     report.icons.push(...data.names)
   }
@@ -96,6 +96,7 @@ async function run(engine) {
     const simulate = async (url,status,body,headers={})=>{
       await p.route(url, r=>r.fulfill({status,json:body,headers}),{times:1})
     }
+    await require('./backups.cjs')({p,name,base,site,click,wait,report,check,simulate})
     for (const state of ['stopped','registered','unknown']) {
       await simulate('**/api/v1'+site,200,{id:site.split('/').pop(),domain:'sample.test',type:'go',state,revision:2,workers:[],lastBackupAt:null,schedulerState:'disabled'})
       await p.goto(base+site)
@@ -182,7 +183,7 @@ async function run(engine) {
     assert.deepEqual(report.errors,[])
     assert.deepEqual(report.external,[])
     assert.deepEqual(report.violations,[])
-    assert(report.writes.every(path=>['/api/v1/login','/api/v1/logout'].includes(path)))
+    assert(report.writes.every(path=>['/api/v1/login','/api/v1/logout'].includes(path) || /^\/api\/v1\/environments\/[a-f0-9-]{36}\/backups$/.test(path)))
     console.log(name,report.routes.join(' '),'passed')
   } catch(e) {
     console.log((await p.locator('body').innerText()).slice(0,280), report.errors.slice(0,3), report.violations.slice(0,2))

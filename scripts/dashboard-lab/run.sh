@@ -9,7 +9,7 @@ mkdir -p "$out"
 base=$(mktemp -d)
 base=$(cd "$base" && pwd -P)
 trap 'rm -rf "$base"' EXIT
-cp "$lab"/{browser.cjs,start.sh,server.txt} "$base/"
+cp "$lab"/{browser.cjs,backups.cjs,start.sh,server.txt} "$base/"
 test -f cmd/keelstead-api/dist/manifest.json
 
 # The overlay exists only in this test binary. Use the actual HTTP handlers,
