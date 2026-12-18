@@ -141,6 +141,7 @@ Use this template per milestone. See the [v0.3.4 release checklist](milestones/v
 
 ## Public release checks
 
+- [ ] **Deferred access check.** Real 12-hour absolute session expiry on a live host. Required before the dashboard is ever reachable without the SSH tunnel. This condition applies only to that access change. No roadmap milestone depends on it. See the [v0.3.5 lab evidence](milestones/v0.3.5-rehearsal.md#absolute-expiry-evidence).
 - [ ] Verify control of the [publishing locations](CONVENTIONS.md#source-and-images) and test each public domain and contact address before advertising it.
 - [ ] Ship a signed download bootstrap only after release verification is available. Read prompts directly from the terminal.
 - [ ] Test uninstall and explicit data retention before public beta. Keep platform upgrades in v0.5.

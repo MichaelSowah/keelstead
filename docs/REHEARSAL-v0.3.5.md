@@ -2,7 +2,9 @@
 
 **Pending publication and live approvals.** The [plan](milestones/v0.3.5-rehearsal.md) defines the scope. This is a round trip from v0.3.4-rc.1 to v0.3.5-rc.1 and back. Use only on the two owner-operated test sites. Keep both ks034 recovery directories. Never restore the dev.9 queue.
 
-The **reviewer session** coordinates the live steps and runs Mac blocks 2, 16 and 19. The **operator** runs Mac block 4 with the private identity path, block 9 on both days with the recovery passphrase, and block 20 in their own overnight browser. The author session stays off the VPS. Ask the operator at each gate, including before the first read. Run one numbered block at a time. Use root Bash for Host blocks and the reviewed checkout for Mac blocks. The operator enters private paths and passwords directly. Keep all output with site identifiers and audit data private. Use separate SSH and provider console access for recovery.
+Allow **one afternoon, about 3 to 4 hours**, from baseline checks through rollback. Keep the external monitor running through the final checks.
+
+The **reviewer session** coordinates the live steps and runs Mac blocks 2 and 16. The **operator** runs Mac block 4 with the private identity path and block 9 twice with the recovery passphrase, once for each recovery set. The operator also performs the manual browser checks in one dedicated Firefox profile. The author session stays off the VPS. Ask the operator at each gate, including before the first read. Run one numbered block at a time. Use root Bash for Host blocks and the reviewed checkout for Mac blocks. The operator enters private paths and passwords directly. Keep all output with site identifiers and audit data private. Use separate SSH and provider console access for recovery.
 
 **Stop at the first error or unexpected result.** Check the [recovery instructions](#recovery-and-stop-rules) before proceeding. A block can partially complete. Do not paste all blocks at once.
 
@@ -35,7 +37,7 @@ EOF
 
 Expect amd64 on the VPS, standard units under `/etc/systemd/system` with no overrides, healthy sites, clean doctor, dispatch running and no 9443 listener. Compare the [prior baseline](milestones/v0.3.5.md#vps-starting-state). Investigate any drift. Confirm room for two full backups and two encrypted recovery sets on both machines.
 
-## Gate B · Day 1 monitoring and staging
+## Gate B · Monitoring and staging
 
 Get approval to start external checks and stage files on this host. Start monitoring in its own Mac terminal and leave it running through rollback. Copy each active domain and its exact state from block 1 into a space-separated list. For example, set `export KS_DOMAINS='public.example.com=public-active staging.test=local-active'` with the actual values. Without the variable, enter the same list at the prompt.
 
@@ -74,7 +76,7 @@ done
 EOF
 ```
 
-Check that each public domain returns 200 and that the log contains no local-only domains before continuing. Record UTC boundaries of each phase. Keep the Mac on power and awake overnight. Stop this loop with Ctrl-C only after final verification.
+Check that each public domain returns 200 and that the log contains no local-only domains before continuing. Record UTC boundaries of each phase. Keep the Mac awake for the session. Stop this loop with Ctrl-C only after final verification.
 
 ### 3. Host · Reserve private staging
 
@@ -420,7 +422,7 @@ done
 EOF
 ```
 
-Enter `old` on Day 1 or `rc` on Day 2. Compare the checksum list to the console. Expect all OK, a verified manifest for the matching ID and all requested members. Inspect the private listing for units, settings and database sidecars. Keep both encrypted sets and keys separate. Use the matching verified package for software rollback.
+Enter `old` after block 8 and `rc` when repeating this block after block 22. Compare the checksum list to the console. Expect all OK, a verified manifest for the matching ID and all requested members. Inspect the private listing for units, settings and database sidecars. Keep both encrypted sets and keys separate. Use the matching verified package for software rollback.
 
 ## Gate D · Install the candidate
 
@@ -553,7 +555,7 @@ ssh -N -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 \
 EOF
 ```
 
-Expect the exact fingerprint from block 15. On mismatch close the tunnel. Keep this terminal open. Follow the [profile-only trust instructions](INSTALLATION.md#reach-the-probe-from-a-workstation). Never trust the CA system-wide. Use the exact printed Dashboard origin. The operator signs in manually. Confirm the two sites, refresh a deep link and return to the selected Overview.
+Expect the exact fingerprint from block 15. On mismatch close the tunnel. Keep this terminal open. Use one dedicated Firefox profile for Gates G and H. Follow the [profile-only trust instructions](INSTALLATION.md#reach-the-probe-from-a-workstation). Never trust the CA system-wide. Use the exact printed Dashboard origin. The operator signs in manually. Confirm the two sites, refresh a deep link and return to the selected Overview.
 
 ### 17. Host · Capture a quiet comparison window
 
@@ -619,96 +621,19 @@ EOF
 
 Expect the exact dashboard job, domain, revision and one matching successful site archive. Inspect the refreshed timestamp. The archive UUID differs from the job UUID. Sign out and check protected data clears.
 
-## Gate H · Two real session deadlines
+## Gate H · Manual 30-minute idle expiry
 
-Get approval for two fresh browser profiles and the overnight window. **Before running block 19, get explicit approval to download Playwright’s Firefox build (about 100 MB)** along with Playwright Core and any supporting browser files. The operator enters each password personally. No saved passwords, browser sync, traces, network exports or shared profiles. Keep cookies, proofs and all other session data inside each profile.
+Get approval for the idle test. Keep dispatch, the SSH tunnel and the independent public HTTPS monitor running. Use the same dedicated Firefox profile as Gate G. Keep passwords, cookies and proofs in that profile. Disable password saving and sync. Record only UTC times and HTTP status. Do not export network logs.
 
-**Day 1, idle first.** In a new dedicated Firefox profile trust only the verified CA from block 16. Sign in by hand and leave Sites visible for 30 minutes. No extra tab or session checks. At the displayed server deadline the page should lock. The operator checks that a refresh requires login and a protected read such as `/api/v1/environments` returns 401 in that profile. Record UTC times and status only. Close the profile.
+1. After signing out in Gate G, sign in again by hand. Open **Sites** with no pending job or other dashboard tabs. In the **Operator** menu record **Session expires** in UTC. Use the server deadline because last-seen writes can be coalesced.
+2. Leave Sites visible and untouched for 30 real minutes. Do not refresh, poll or check the session. At the displayed deadline the protected view must clear.
+3. Before refreshing or signing in again, use Firefox’s Network Monitor to check the status of a manual GET to `/api/v1/environments` on the same dashboard origin in that profile. Require **401**. Return to the dashboard and refresh. Require a fresh login prompt. Close Firefox.
 
-**Schedule the active test so the operator is awake at the 12-hour mark.** For example, sign in at 20:00 local time on Day 1 and check expiry at 08:00 on Day 2. Allow time for the manual idle test first. Keep the Mac plugged in with the lid open overnight, even when using `caffeinate`.
+A screen lock alone cannot prove server expiry. A broken tunnel, sleep, restart, revocation or intervening activity invalidates the timing. Stop and record the result. Follow the [recovery rules](#recovery-and-stop-rules) on failure.
 
-**Active test.** Prepare the following isolated runner on the Mac before starting the clock. Use Node 24.16.0, npm 11.17.0 and the same pinned Playwright Core archive as the lab. Run in a local terminal with debug logging and tracing off.
+**Blocks 19 and 20 removed.** The [lab evidence](milestones/v0.3.5-rehearsal.md#absolute-expiry-evidence) covers the 12-hour cap for v0.3.5. Continue directly to Gate I and block 21 after the idle check. Retain the original numbering for rollback.
 
-### 19. Mac · Prepare the dedicated headed browser
-
-```bash
-bash -euo pipefail <<'EOF'
-umask 077
-cd "$HOME/ks035-review"
-mkdir active
-cd active
-npm pack playwright-core@1.66.0 --ignore-scripts --silent
-test "$(openssl dgst -sha512 -binary playwright-core-1.66.0.tgz | openssl base64 -A)" = 'VjAtmvoI0E5oNYeas7l4sVNybr2Q0fW67YLQGdXQgYvG4YV2DivtSDRaKnVuJuRYhqE6lBs/Mbq7B0FELupSjA=='
-tar xzf playwright-core-1.66.0.tgz
-node package/cli.js install firefox
-cat >active.cjs <<'JS'
-const {firefox}=require('./package')
-const {setTimeout:sleep}=require('node:timers/promises')
-const fs=require('node:fs')
-async function monitor(){
-  const ctx=await firefox.launchPersistentContext('night-profile',{
-    headless:false, acceptDownloads:false, firefoxUserPrefs:{
-      'signon.rememberSignons':false, 'browser.sessionstore.resume_from_crash':false
-    }
-  })
-  const page=ctx.pages()[0]
-  page.setDefaultTimeout(15000)
-  let start=0
-  const approved=/^https:\/\/ks-[0-9a-f-]{36}\.localhost:9443$/
-  const stamp=r=>fs.appendFileSync('times',new Date().toISOString()+' '+r.status()+'\n')
-  const belongs=(r,path)=>approved.test(new URL(r.url()).origin)&&new URL(r.url()).pathname===path
-  console.log('Import the approved CA in this window only. Open Dashboard and sign in manually.')
-  const login=await page.waitForResponse(r=>belongs(r,'/api/v1/login')&&r.status()===200,{timeout:0})
-  start=Date.now()
-  stamp(login)
-  const origin=new URL(login.url()).origin
-  await page.locator('a.domain').first().waitFor()
-  for(let n=1;n<=71;n++){
-    const due=start+n*600000
-    await sleep(Math.max(0,due-Date.now()))
-    if(Date.now()-due>60000||new URL(page.url()).origin!==origin||ctx.pages().length!==1) throw Error()
-    const list=n%2===0
-    const target=list?page.locator('a.nav'):page.locator('a.domain').first()
-    const [response]=await Promise.all([
-      page.waitForResponse(r=>{
-        const u=new URL(r.url())
-        return u.origin===origin&&(list?u.pathname==='/api/v1/environments':
-          /^\/api\/v1\/environments\/[0-9a-f-]{36}$/.test(u.pathname))
-      }),
-      target.click()
-    ])
-    stamp(response)
-    if(response.status()!==200) throw Error()
-  }
-  await sleep(Math.max(0,start+43200000-Date.now()))
-  console.log('Check expiry manually. Keep the window open for the operator.')
-}
-monitor().catch(()=>{console.error('Measurement interrupted. Stop and review. Do not retry automatically.')})
-JS
-node --check active.cjs
-EOF
-```
-
-Expect the pinned Firefox installation and no syntax errors. No profile from the idle test is reused.
-
-### 20. Mac · Operator runs the overnight browser in the foreground
-
-```bash
-bash -euo pipefail <<'EOF'
-cd "$HOME/ks035-review/active"
-test ! -e night-profile && test ! -e times || exit 1
-unset DEBUG PWDEBUG NODE_DEBUG
-caffeinate -i node active.cjs
-EOF
-```
-
-Keep this terminal and the dedicated window open. Use the same tab to trust the verified CA, open the exact Dashboard URL and sign in by hand. Return to Sites, close any settings tabs and leave the window alone. No automatic sign-in. The runner clicks only a site link and Sites alternately every ten minutes. A successful HTTP status from a protected read, rather than a session challenge, proves continuing access.
-
-**Overnight.** Keep block 2 and the tunnel running. No unattended remediation. An outage on these owner-only sites fails the test and is handled at the next operator check. Do not enable this overnight exception for customer workloads.
-
-**Day 2.** Expect 72 timestamp/status lines in the private `times` file, one login and 71 successful reads through 11 h 50 min. Inspect for gaps and non-200 results. At the 12-hour deadline confirm the protected page clears despite recent use. The operator checks a protected read for 401 and a fresh login prompt manually. Close Firefox. A dropped tunnel, sleep, missed read or new login invalidates this measurement. Log only times and status. Do not extend an approved overnight window automatically.
-
-## Gate I · Day 2 return to v0.3.4-rc.1
+## Gate I · Same-day return to v0.3.4-rc.1
 
 Get rollback approval, freeze producers again, settle all work and compare jobs before pausing. If the server is unhealthy follow the recovery rules immediately.
 
@@ -794,7 +719,7 @@ Expect no replay, healthy sites and original timer states. Resume approved CI an
 
 ## Recovery and stop rules
 
-- On an unexpected listener, customer failure, mismatched identity, damaged data or lost or duplicated work, stop the rehearsal. Preserve logs privately. The overnight exception only changes the time of operator response. Never try another backup to resolve uncertainty.
+- On an unexpected listener, customer failure, mismatched identity, damaged data or lost or duplicated work, stop the rehearsal. Preserve logs privately. Never try another backup to resolve uncertainty.
 - If the original software is intact and a freeze fails, resolve outstanding work and check timer state. Before resuming, restart the original password socket and agent if stopped, verify health and use the saved active timer list. If block 14 was interrupted, check `dormant` and restore its original enablement without starting those timers.
 - On a partial swap, do not start a mixed set. Preserve both databases and stop producers. With management already closed, all work settled, agent and management units stopped and both packages verified, use `swap_set 4` from the saved checks to reinstall the original set. If management may be enabled, first complete the matching candidate installation and use its CLI to disable it. Never start v0.3.4 under the new overlay.
 - If identities, schema checks or state integrity fail, leave dispatch paused. Escalate for data recovery before restoring any archive. Never import an old queue to fix a program failure. A failed session or backup test leaves acceptance open even after successful software rollback.
