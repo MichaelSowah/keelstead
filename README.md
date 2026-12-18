@@ -8,6 +8,8 @@ Use Keelstead v0.2 to rehearse a PHP upgrade. Clone a site into private staging,
 
 For upgrades from dev.9, follow the [tested runbook](docs/UPGRADE-v0.3.4.md) and drain the queue before the [schema 4 upgrade](docs/JOBS.md#upgrade-order). A [human operator walkthrough](docs/OPERATOR-CHECKLIST.md) is required before inviting the first real users. No stable public release is available.
 
+The [v0.3.6 development build](docs/milestones/v0.3.6.md) adds [Node.js 24 and 26](docs/DEPLOYMENT.md#nodejs-http-service) after an explicit [inventory upgrade](docs/CLI.md#inventory-schema-26). Node.js runs inside each application image. This build is for lab review. The current release remains v0.3.5.
+
 The `v0.3.4-rc.1` CLI supports private previews for all five application types. [PHP, Go and Docker](docs/CLI.md#preview-a-container-site) use the production image digest with separate settings, blocked outbound traffic and empty databases and uploads by default. For data-dependent migration tests, operators can [seed a fresh stage with masked PostgreSQL data](docs/CLI.md#seed-staging-with-masked-postgresql-data). [Static sites](docs/CLI.md#preview-a-static-site) get an independent copy. [Reverse proxies](docs/CLI.md#preview-a-reverse-proxy) require a dedicated test upstream. Review [integration isolation](docs/SECURITY.md#application-integration-isolation) before testing real applications.
 
 The local build can deploy a site while a [standalone backup](docs/BACKUP-RECOVERY.md#concurrent-captures) copies another site. An eligible [emergency rollback](docs/JOBS.md#which-control-to-use) can stop a promotion during its safety backup. The CLI creates [encrypted site and host backups](docs/BACKUP-RECOVERY.md#encrypted-backups) with [daily scheduling](docs/BACKUP-RECOVERY.md#scheduled-backups) and optional [verified off-site transfer](docs/BACKUP-RECOVERY.md#off-site-storage). Operators can [reconcile migration history](docs/CLI.md#reconcile-migration-history) across production and staging. [Production promotion](docs/CLI.md#promote-a-tested-release) rechecks the tested revision, backs up production and switches web traffic while preserving live data. PHP, Go and Docker sites support [graceful worker handoff and a single production scheduler](docs/CLI.md#production-processes). A [whole-host restore](docs/BACKUP-RECOVERY.md#fresh-server-drill) rebuilds sites on a separate, private server with fresh credentials for managed databases and background processes suspended.
@@ -117,6 +119,7 @@ Use [Static Website](docs/DEPLOYMENT.md#static-website) to publish a build direc
 | PHP | `php` | A prebuilt FrankenPHP image with verified PHP version, extensions, port and readiness path |
 | Go | `go` | A Go HTTP service compiled in CI and packaged in a container, with a configurable port and health check |
 | Static Website | `static` | HTML, CSS, JavaScript and assets served directly by Caddy from a versioned directory |
+| Node.js (v0.3.6 development) | `node` | A digest-pinned HTTP service or server-rendered app on schema 26 |
 | Docker Image | `docker` | A prebuilt HTTP service image with a configured port and health check |
 | Reverse Proxy | `proxy` | A Caddy route to an existing upstream service |
 
@@ -124,13 +127,13 @@ Choose **Static Website** for plain HTML or an exported React, Vue, Nuxt or Flut
 
 ## Deploy from CI
 
-The [application templates](templates/ci) test Go or PHP 8.4 and 8.5, build a Linux image, check HTTP readiness and record the published digest. A separate deployment job uses an SSH grant bound to one site. Operators can inspect accepted requests with `keelstead ci history DOMAIN`. See the [setup guide](docs/CI-CD.md) and [independent operator walkthrough](docs/OPERATOR-CHECKLIST.md).
+The [application templates](templates/ci) test Node.js 24 or 26, Go, or PHP 8.4 and 8.5, build a Linux image, check HTTP readiness and record the published digest. A separate deployment job uses an SSH grant bound to one site. Operators can inspect accepted requests with `keelstead ci history DOMAIN`. See the [setup guide](docs/CI-CD.md) and [independent operator walkthrough](docs/OPERATOR-CHECKLIST.md).
 
 ## Deployment milestones
 
 The [first VPS demonstration](docs/milestones/v0.1.2.md#evidence-so-far) verified HTTPS, failed deployment handling, replacement and rollback with pinned NGINX images. The [v0.1.3](docs/milestones/v0.1.3.md) and [v0.1.4](docs/milestones/v0.1.4.md) exercises covered PHP, Go, PostgreSQL, static sites and proxy rollback. The [v0.1.6 test record](docs/milestones/v0.1.6.md) covers failed route recovery, interrupted migrations, uploads, memory limits, bridge isolation and HTTP redirects.
 
-Start with the [CLI reference](docs/CLI.md), [CI/CD workflow](docs/CI-CD.md) and [v0.1 checklist](docs/milestones/v0.1.md). The [roadmap](docs/ROADMAP.md) covers later presets for Node.js, Python, PHP-FPM and Docker Compose.
+Start with the [CLI reference](docs/CLI.md), [CI/CD workflow](docs/CI-CD.md) and [v0.1 checklist](docs/milestones/v0.1.md). The [roadmap](docs/ROADMAP.md) covers later presets for Python, PHP-FPM and Docker Compose.
 
 ## Documentation
 

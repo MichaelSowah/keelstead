@@ -33,11 +33,11 @@ Accept a plain HTML directory or the output of a CI build, such as `dist/` or `b
 
 Ordinary sites return 404 for missing files. For client-side routing, offer an explicit [single-page app fallback](https://caddyserver.com/docs/caddyfile/patterns#single-page-apps-spas) to the index for navigation paths. Serve real files first. Missing assets and API paths must never receive the HTML fallback. Use a running service for server-side rendering.
 
-## Planned Node.js hosting
+## Node.js hosting
 
-The [v0.3.6 proposal](milestones/v0.3.md#v036-nodejs-hosting) adds a preset for hosted HTTP services, including server-rendered web applications. Build and test the service in CI. Package Node.js and its runtime dependencies in the pinned application image. Apply the same readiness, isolation, promotion and rollback checks as other container sites.
+The [v0.3.6 development CLI](milestones/v0.3.md#v036-nodejs-hosting) adds a preset for hosted HTTP services, including server-rendered web applications. Build and test the service in CI. Package Node.js and its runtime dependencies in the pinned application image. Apply the same readiness, isolation, promotion and rollback checks as other container sites.
 
-**Step B lab contract.** Use [the CI template](CI-CD.md#nodejs-image-lab) for Node.js 26 by default or 24 explicitly. Specify a port from 1 through 65535 and a valid health path returning 200. Bind the application to `0.0.0.0` inside the container. Keelstead publishes only to host loopback. The existing container limits, non-root UID 65532, read-only filesystem and temporary storage apply. `--spa` is reserved for static sites.
+**Requires [inventory schema 26](CLI.md#inventory-schema-26).** Register the application with `--type=node`. Use [the CI template](CI-CD.md#nodejs-image-lab) for Node.js 26 by default or 24 explicitly. Specify a port from 1 through 65535 and a valid health path returning 200. Bind the application to `0.0.0.0` inside the container. Keelstead publishes only to host loopback. The existing container limits, non-root UID 65532, read-only filesystem and temporary storage apply. `--spa` is reserved for static sites.
 
 After approval, digest verification and HTTP readiness, the engine inspects the candidate identity and runs `/usr/local/bin/node --version` inside it as UID 65532. Runtime inspection has a 20-second deadline and a bounded output stream. A missing executable, nonzero exit, timeout or version outside the stable `v24.x.y` and `v26.x.y` lines fails the candidate. A successful probe records the full version, for example `Node.js v26.15.1`. Direct launch and init wrappers are supported. The probe reports image metadata and cannot establish which process serves HTTP. Keep deployment approval tied to the repository and digest.
 

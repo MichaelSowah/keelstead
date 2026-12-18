@@ -16,7 +16,7 @@ Show the active release and its staging baseline together. If a production hotfi
 
 ## Application type
 
-The first choice in Add Application is the type. The v0.3.5 dashboard lists and inspects the five existing types. [Node.js hosting](RUNTIME-MANAGEMENT.md#planned-nodejs-hosting) adds a sixth CLI type in v0.3.6. [Add Application](milestones/v0.3.md#v038-dashboard-actions-and-api-contracts) brings all six to the dashboard in v0.3.8. Each form starts with a domain, then asks only for settings that apply to that type.
+The first choice in Add Application is the type. The v0.3.5 dashboard lists and inspects the five existing types. [Node.js hosting](RUNTIME-MANAGEMENT.md#nodejs-hosting) adds a sixth CLI type in v0.3.6. [Add Application](milestones/v0.3.md#v038-dashboard-actions-and-api-contracts) brings all six to the dashboard in v0.3.8. Each form starts with a domain, then asks only for settings that apply to that type.
 
 | Type | Inputs | Result |
 |---|---|---|
@@ -25,7 +25,7 @@ The first choice in Add Application is the type. The v0.3.5 dashboard lists and 
 | Static Website (`static`) | Publish directory or built bundle, index file and optional single-page app fallback | Caddy serves verified files. Hide database, runtime, worker and port controls. |
 | Docker Image (`docker`) | Image reference, port, health path, environment settings and optional storage | Run an existing HTTP image without a language-specific build. |
 | Reverse Proxy (`proxy`) | Approved upstream URL and health path | Manage a domain and route to a service the operator runs elsewhere. |
-| Node.js (`node`, planned) | Pinned service image, HTTP port, readiness path and runtime settings | Run a server-rendered application or HTTP service with its own Node.js runtime. |
+| Node.js (`node`, v0.3.6 development) | Pinned service image, HTTP port, readiness path and runtime settings | Run a server-rendered application or HTTP service with its own Node.js runtime. |
 
 In v0.1, choose PHP versions, extensions, Go toolchains and package paths in the [CI templates](CI-CD.md). The [site CLI](CLI.md) consumes finished images. Repository-triggered builds remain a separate proposal. Treat a static frontend and an API as independently versioned sites. Server-side rendering requires a running service.
 

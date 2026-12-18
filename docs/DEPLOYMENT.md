@@ -17,7 +17,7 @@ On a host with a current Caddyfile, routine releases keep Caddy running with the
 | Operation | Caddy reloads |
 |---|---|
 | Preview a promotion | None, including on a recognized older configuration |
-| Deploy, roll back or promote PHP, Go, Docker, static or reverse proxy on an existing hostname | None on the current configuration |
+| Deploy, roll back or promote PHP, Go, Node.js, Docker, static or reverse proxy on an existing hostname | None on the current configuration |
 | Add or remove a routed hostname, or switch a private recovery site to its public hostname | One per successful operation |
 | [Upgrade an older managed Caddyfile](INSTALLATION.md#upgrading-managed-routes) | At most one, shared with the first route change |
 | Recover an interrupted or failed switch | Recovery can reload once to reassert the committed routes |
@@ -95,6 +95,23 @@ Run the HTTP server as the container entrypoint or forward SIGTERM to it. Docker
 
 The Go CI template resolves the source revision, compiler and main package before publishing. Verify the image platform and service contract on the host. Failed tests stop publication. Failed readiness prevents activation.
 
+### Node.js HTTP service
+
+The v0.3.6 development CLI requires [inventory 26](CLI.md#inventory-schema-26). Build the service with the [CI template](CI-CD.md#nodejs-image-lab). Select `node26` (default) or `node24` in CI. The site type is always `node`. For a local rehearsal use a private `.test` hostname and set `NODE_IMAGE` to the approved image reference including its SHA-256 digest.
+
+```bash
+set -eo pipefail
+: "${NODE_IMAGE:?set a digest-pinned image reference}"
+keelstead site create render.test --type=node --port=8080 --health=/health
+keelstead site authorize render.test --repository="${NODE_IMAGE%@*}"
+candidate=$(keelstead site deploy render.test --image="$NODE_IMAGE" --private --expected-revision=0 | awk '/^Candidate:/ {print $2}')
+test -n "$candidate"
+keelstead site activate render.test --candidate="$candidate" --local --expected-revision=0
+keelstead site status render.test
+```
+
+Add `--database=postgresql` at creation if needed. If provisioning fails after registration, retry with `keelstead database create render.test app`. Use [staging](CLI.md#preview-a-container-site) to try a second runtime. Verify its exact version, health and data isolation before promoting. Rollback restores the previous code and runtime while retaining newer database rows and uploads. Use backward-compatible migrations.
+
 ### Static Website
 
 Run on the server from a directory containing a finished `dist/` build. The example uses local HTTPS. Omit `--spa` for a conventional multi-page site.
@@ -152,7 +169,7 @@ For a different destination, authorize it separately and repeat deployment and a
 
 ## v0.2 promotion workflow
 
-The development CLI supports [private PHP, Go and Docker previews](CLI.md#preview-a-container-site) and [private static previews](CLI.md#preview-a-static-site). Allocate on a `.test` hostname and launch the approved baseline digest. Build the next image in CI and test it on the existing staging hostname. Staging uses separate settings, starts with empty resources by default and blocks [outbound requests](SECURITY.md#staging-visibility). For a migration rehearsal with production records, use [masked PostgreSQL seeding](CLI.md#seed-staging-with-masked-postgresql-data) in place of ordinary allocation. Keep test dependencies inside the application. For [proxy previews](CLI.md#preview-a-reverse-proxy), approve a separate test service instead of launching an image.
+The development CLI supports [private PHP, Go, Node.js and Docker previews](CLI.md#preview-a-container-site) and [private static previews](CLI.md#preview-a-static-site). Allocate on a `.test` hostname and launch the approved baseline digest. Build the next image in CI and test it on the existing staging hostname. Staging uses separate settings, starts with empty resources by default and blocks [outbound requests](SECURITY.md#staging-visibility). For a migration rehearsal with production records, use [masked PostgreSQL seeding](CLI.md#seed-staging-with-masked-postgresql-data) in place of ordinary allocation. Keep test dependencies inside the application. For [proxy previews](CLI.md#preview-a-reverse-proxy), approve a separate test service instead of launching an image.
 
 [Promote a tested release](CLI.md#promote-a-tested-release) with `site promote STAGE PRODUCTION`. Review the candidate using `--check` and repeat with the returned `--confirm` token. The token detects changes to the reviewed deployment. It is neither a credential nor a substitute for application tests. The reviewed plan includes the [production worker and scheduler](CLI.md#production-processes) configuration. Changing either requires another preview.
 

@@ -74,7 +74,7 @@ Operator browser → SSH tunnel → loopback Caddy → HTTP Unix socket → keel
 Local CLI ──────────────────────────────────────→ root-only agent.sock → keelstead-agent
 ```
 
-The [delivery design](milestones/v0.3.5.md#delivery-and-isolation) embeds the verified static build in `keelstead-api`. Keep this listener separate from customer routes. Serve the application shell only for known dashboard navigation paths. Missing assets return 404 and API errors keep their status and JSON response. Deliver no secrets in the bundle. [Node.js hosting](RUNTIME-MANAGEMENT.md#planned-nodejs-hosting) is independent of the dashboard.
+The [delivery design](milestones/v0.3.5.md#delivery-and-isolation) embeds the verified static build in `keelstead-api`. Keep this listener separate from customer routes. Serve the application shell only for known dashboard navigation paths. Missing assets return 404 and API errors keep their status and JSON response. Deliver no secrets in the bundle. [Node.js hosting](RUNTIME-MANAGEMENT.md#nodejs-hosting) is independent of the dashboard.
 
 ### Concurrent backups
 
