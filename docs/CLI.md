@@ -238,6 +238,27 @@ A successful switch creates a new production revision. [Rollback](#routing-and-r
 
 After a whole-host restore, suspended definitions stay inactive through public cutover. Review the [saved commands and counts](BACKUP-RECOVERY.md#resume-suspended-workers) with `keelstead site worker DOMAIN --suspended`. Resume chosen groups after cutover and enable the scheduler separately.
 
+## Inventory schema 26
+
+**v0.3.6-dev.1, isolated lab only.** This opt-in upgrade prepares the site type constraint for Node.js. The runtime and site creation commands remain disabled at Step A. The five existing types work on schema 25.
+
+1. Use matching CLI and agent builds. Finish active work and resolve any interrupted operations. If the inventory is older than 25, complete the [worker upgrade](#worker-inventory-upgrade) first.
+2. Save the pre-upgrade programs, settings, inventory, queue and matching application data. Take a fresh [full backup](BACKUP-RECOVERY.md#encrypted-backups). Enter its UUID once in the example below. The command checks the local encrypted archive against the receipt. For a separate check of the decrypted manifest, use the [off-host procedure](BACKUP-RECOVERY.md#check-a-downloaded-archive).
+3. Review the displayed server ID, backup ID and UTC completion time. Older programs including v0.3.5 cannot open 26, even after all Node.js sites are retired. Downgrading requires a coordinated restore of the pre-upgrade set. Account for subsequent writes and jobs first.
+
+```sh
+keelstead backup create &&
+printf 'Full backup UUID > ' &&
+read -r ID &&
+keelstead inventory upgrade --to=26 --backup="$ID"
+```
+
+Without `--backup` the command asks for the UUID. Confirmation always uses the controlling terminal. Type `yes` or `y` to proceed. An empty answer, EOF or a missing terminal cancels the upgrade. The CLI refuses `--yes`. Repeating the command on a valid schema 26 returns success without opening the terminal or needing the old archive.
+
+The backup must be a readable, complete local host archive for this server. Site archives, partial fallback copies and checksum failures are refused. The command displays the recovery point for operator review and applies no automatic age cutoff. Verification and confirmation leave the writer free. If a capture, another writer or changed inventory or backup prevents admission, inspect the new state and retry with a suitable recovery point.
+
+If interrupted, repeat the command. SQLite can recover an uncommitted rebuild under exclusive admission. A completed upgrade reports `Inventory already at schema 26.` Never lower the schema number manually.
+
 ## Production processes
 
 The [management queue](JOBS.md) tracks operator requests. The workers below run inside hosted applications. Named groups, explicit counts, scaling, suspended listings and resume require the [worker inventory upgrade](#worker-inventory-upgrade). The existing single-worker commands and `--list` also work on older inventories. Use `keelstead site worker DOMAIN --list` to inspect desired, running and draining counts, slot numbers, health, deployments and recorded container IDs. A draining worker can still be running. A blank container ID means the inventory has no binding yet. If inspection fails, the slot shows `state=unknown` and an error alongside its recorded binding. The running count includes only confirmed running slots.
