@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import BackupDialog from './BackupDialog.vue'
 import mark from './mark.svg'
 import { useConsole } from './console'
@@ -10,6 +11,7 @@ const source = import.meta.env.VITE_SOURCE
 const { backup, confirmBackup, session, canLogin, password, expires, login, logout, menu, refresh, notice, busy,
   page, site, job, cursors, cooldown, now, paused } = useConsole()
 const { intent, issue, blocked, wait, sending, refreshed } = backup
+const unconfirmed = computed(() => !!intent.value && !intent.value.jobId && !blocked.value)
 </script>
 
 <template>
@@ -85,10 +87,11 @@ const { intent, issue, blocked, wait, sending, refreshed } = backup
           </div>
           <div v-if="sending" role="status" class="backup-note">Submitting backup request…</div>
           <div v-else-if="issue || intent || wait" class="backup-note flexline">
-            <div :role="issue || wait ? 'alert' : 'status'">
+            <div :role="issue || wait || unconfirmed ? 'alert' : 'status'">
               <span v-if="issue">{{ issue }}</span>
               <span v-if="wait"> Try again in {{ wait }}s.</span>
               <p v-if="intent && !blocked">{{ intent.jobId ? 'Backup in progress or awaiting review' : 'Unconfirmed backup' }} · r{{ intent.revision }}</p>
+              <p v-if="unconfirmed">We couldn’t confirm whether the server received this request. Retrying the same request won’t start a second backup.</p>
             </div>
             <UButton v-if="blocked" color="neutral" variant="outline" @click="backup.discard(site.id)">I checked history</UButton>
             <RouterLink v-else-if="intent?.jobId" :to="'/jobs/' + intent.jobId">View job</RouterLink>
