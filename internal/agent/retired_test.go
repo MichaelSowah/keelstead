@@ -52,3 +52,31 @@ func TestRetirementQueueReadOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestRetirementQueueClassification(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "queue.db")
+	q, err := open(path, make([]byte, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer q.db.Close()
+	if _, err = q.db.Exec(`INSERT INTO api_backups VALUES('operator',X'00','job',1,'server','inventory','target','site',2,X'00',0,'running')`); err != nil {
+		t.Fatal(err)
+	}
+	if n, b, e := InspectRetirement(t.Context(), path, "target"); e != nil || n != 1 || len(b) != 1 {
+		t.Fatal(n, b, e)
+	}
+	if _, err = q.db.Exec("CREATE TABLE queue_extra(job TEXT REFERENCES requests(id))"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = InspectRetirement(t.Context(), path, "target"); err == nil {
+		t.Fatal("ignored unclassified queue relationship")
+	}
+}

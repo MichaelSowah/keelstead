@@ -8,13 +8,14 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"golang.org/x/sys/unix"
 	"io"
-	_ "modernc.org/sqlite"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"golang.org/x/sys/unix"
+	_ "modernc.org/sqlite"
 )
 
 // Reader deliberately omits Exec, Commit, schema setup and recovery methods.
@@ -26,7 +27,7 @@ type Reader interface {
 // Both production files use rollback journals. A read-only SQLite handle
 // alone can still create WAL sidecars. Reject WAL headers and recovery files
 // before SQLite opens the database in its private, root-owned directory.
-func checkFile(path string) error {
+func checkFile(path string, identity *unix.Stat_t) error {
 	dir, err := Open(filepath.Dir(path))
 	if err != nil {
 		return err
@@ -50,6 +51,7 @@ func checkFile(path string) error {
 	if unix.Fstat(int(file.Fd()), &st) != nil || int(st.Uid) != os.Geteuid() || st.Mode&07777 != 0600 {
 		return errors.New("unsafe database file")
 	}
+	*identity = st
 	var header [20]byte
 	if _, err = io.ReadFull(file, header[:]); err != nil || string(header[:16]) != "SQLite format 3\x00" || header[18] != 1 || header[19] != 1 {
 		return errors.New("expected existing rollback-journal SQLite database")
@@ -58,7 +60,8 @@ func checkFile(path string) error {
 }
 
 func Snapshot(ctx context.Context, path string, read func(Reader, int) error) error {
-	if err := checkFile(path); err != nil {
+	var before, after unix.Stat_t
+	if err := checkFile(path, &before); err != nil {
 		return fmt.Errorf("%s: %w", filepath.Base(path), err)
 	}
 	u := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro&_pragma=query_only(ON)&_pragma=temp_store(MEMORY)&_pragma=trusted_schema(OFF)&_pragma=busy_timeout(1500)"}
@@ -83,7 +86,17 @@ func Snapshot(ctx context.Context, path string, read func(Reader, int) error) er
 	if err = read(tx, version); err != nil {
 		return err
 	}
-	return tx.Rollback()
+	if err = tx.Rollback(); err != nil {
+		return err
+	}
+	// A replacement with the same schema is still a different inventory.
+	if err = checkFile(path, &after); err != nil {
+		return err
+	}
+	if before.Dev != after.Dev || before.Ino != after.Ino {
+		return errors.New("database replaced during inspection")
+	}
+	return nil
 }
 
 // Relationships includes every declared edge, even a new child of an

@@ -19,15 +19,11 @@ type RetiredDatabase struct {
 }
 
 func retiredRules(data string, d site.Database) bool {
-	block := rules(d)
-	rest, ok := strings.CutPrefix("\n"+data, "\n"+block)
+	before, after, ok := strings.Cut("\n"+data, "\n"+rules(d))
 	if !ok {
-		before, after, found := strings.Cut(data, "\n"+block)
-		if !found {
-			return false
-		}
-		rest = before + "\n" + after
+		return false
 	}
+	rest := before + "\n" + after
 	return !strings.Contains(rest, d.ID) && !strings.Contains(strings.ToLower(rest), d.Physical())
 }
 

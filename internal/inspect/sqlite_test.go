@@ -79,6 +79,20 @@ func TestSnapshotReadOnly(t *testing.T) {
 		}
 		os.Remove(p + ext)
 	}
+	if e = Snapshot(t.Context(), p, func(Reader, int) error {
+		if err := os.Rename(p, p+".original"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, b, 0600); err != nil {
+			t.Fatal(err)
+		}
+		return nil
+	}); e == nil {
+		t.Fatal("accepted replacement database")
+	}
+	if e = os.Rename(p+".original", p); e != nil {
+		t.Fatal(e)
+	}
 	b[18] = 2
 	b[19] = 2
 	if e = os.WriteFile(p, b, 0600); e != nil {

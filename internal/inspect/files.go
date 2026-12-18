@@ -68,7 +68,9 @@ func child(parent *os.File, name string, sameFS bool) (*os.File, error) {
 		return nil, err
 	}
 	f := os.NewFile(uintptr(n), filepath.Join(parent.Name(), name))
-	if unix.Fstat(n, &actual) != nil || st.Dev != actual.Dev || st.Ino != actual.Ino || st.Mode != actual.Mode || st.Nlink != actual.Nlink || st.Uid != actual.Uid {
+	// Directory link counts change as unrelated siblings appear under
+	// shared ancestors. Regular files must still have exactly one link.
+	if unix.Fstat(n, &actual) != nil || st.Dev != actual.Dev || st.Ino != actual.Ino || st.Mode != actual.Mode || actual.Nlink == 0 || (typ == unix.S_IFREG && actual.Nlink != 1) || st.Uid != actual.Uid {
 		f.Close()
 		return nil, errors.New("file changed during inspection")
 	}
