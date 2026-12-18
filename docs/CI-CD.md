@@ -6,7 +6,7 @@ A repository builds and tests a service, a publisher pushes the tested image, an
 
 ## Planned dashboard build
 
-Keelstead's own [Vue 3 + Nuxt UI + Vite dashboard](ARCHITECTURE.md#dashboard-delivery) uses a separate [release build machine](UPGRADE-v0.3.5.md). Run `npm ci --ignore-scripts` from the pinned lockfile, type-check and test, then verify the reproducible Vite assets before embedding them in the tagged API build. Match the manifest hash in the API version output and `REVISION`. Verify deep links and API routing through Caddy. Keep credentials out of the static assets. The application templates below remain for hosted sites. The proposed Node.js hosting template comes in v0.3.6.
+Keelstead's own [Vue 3 + Nuxt UI + Vite dashboard](ARCHITECTURE.md#dashboard-delivery) uses a separate [release build machine](UPGRADE-v0.3.5.md). Run `npm ci --ignore-scripts` from the pinned lockfile, type-check and test, then verify the reproducible Vite assets before embedding them in the tagged API build. Match the manifest hash in the API version output and `REVISION`. Verify deep links and API routing through Caddy. Keep credentials out of the static assets. The application templates below remain for hosted sites. The [Node.js application template](#nodejs-image-lab) is available for local testing in v0.3.6 Step B.
 
 ## Choose a template
 
@@ -14,6 +14,7 @@ Copy [templates/ci](../templates/ci) to `.keelstead/ci` in the application repos
 
 | Input | Meaning |
 |---|---|
+| `node26` (default) or `node24` | Test and package a server-rendered app with the [Node.js template](../templates/ci/node.Dockerfile). Lab builds only until site creation is enabled. |
 | `go` | Build the module under `APP_DIR` with the [Go template](../templates/ci/go.Dockerfile). The default main package is `./cmd/api`. |
 | `php84` or `php85` | Use the matching pinned [FrankenPHP parent](../templates/ci/build.sh), install `pdo_pgsql` and build from `composer.lock` with the [PHP template](../templates/ci/php.Dockerfile). |
 | `revision` | Supply the current deployment revision. Use `0` only on a fresh site. A stale revision stops the deployment. |
@@ -63,6 +64,30 @@ jq '{image,revision,platform,compiler,php,extensions,parent}' "$METADATA"
 The build script runs the image as UID 65532. It applies `umask 022` inside a private temporary directory for image inputs and restores the caller’s mask before writing the receipt. If testing the pinned v0.1.6 checkout, use a separate build shell with `umask 022`. Its original templates inherit the recovery shell’s `077` mask, which can leave the application unreadable inside the image. Keep the recovery shell private.
 
 For PHP set `RUNTIME=php84` or `php85` and `APP_DIR=templates/examples/php`. Use separate image tags and metadata files. Authenticate only the publisher with a registry-scoped credential. The publisher requires a successful build receipt and an immutable digest. The optional Podman adapter supports local test builds with `ENGINE=podman`. Set `CA_BUNDLE` to a trusted PEM bundle when the runner lacks `/etc/ssl/certs/ca-certificates.crt`.
+
+### Node.js image lab
+
+In v0.3.6 Step B, run the build and the [local container check](../scripts/acceptance/node.py) only. Leave publication, deployment and live servers out of this lab. An operator cannot create or import a Node.js site yet. Existing Go and PHP workflows should keep setting their explicit runtime.
+
+The [builder](../templates/ci/build.sh) selects a Linux platform digest for each Bookworm slim parent. The pins are Node.js 26.15.1 or 24.24.0 with npm 11.21.3. Use a runner that can build and execute the selected architecture. The example below uses Bash, Git, jq, OpenSSL, curl, Python 3 and Docker. Set `ENGINE=podman` for the Podman adapter. Use the architecture of your local runner.
+
+```bash
+set -eu
+export ENGINE=docker ARCH=amd64 APP_DIR=templates/examples/node
+for RUNTIME in node26 node24; do
+  export RUNTIME TAG="localhost/keelstead-example:$RUNTIME-$ARCH"
+  export METADATA="build-$RUNTIME-$ARCH.json"
+  bash templates/ci/build.sh
+  python3 scripts/acceptance/node.py --engine "$ENGINE" --arch "$ARCH" \
+    "$TAG" "$(jq -er .node "$METADATA")"
+done
+```
+
+The [example](../templates/examples/node/) listens on port 8080. The check opens only a loopback port, verifies the rendered HTML and `/health`, waits for HTTP 100 Continue on a form submission, sends SIGTERM, completes the request and requires a clean exit. It repeats with the container engine's init helper.
+
+For your own application, commit `package.json` and `package-lock.json` at the app root. Provide explicit `test` and `build` scripts. The build must produce `dist/server.mjs` and all other runtime assets inside `dist/`. This template assumes one npm project and dependencies that work without install hooks. The root dependency manifests drive separate full and production-only installs with `npm ci --ignore-scripts`. Only the requested test and build scripts run. The final application directory contains the built output and the clean production dependency tree.
+
+Build only from trusted commits. The builder archives the committed tree and excludes local modules, previous output and workflow files. Keep credentials out of Git, lockfile URLs, build arguments and build jobs. The receipt records the source commit and tree, platform, pinned parent digest, lockfile SHA-256, Node.js and npm versions and local image ID. The separate [publisher](../templates/ci/publish.sh) checks that ID and adds the immutable registry reference after publication. The local image ID cannot substitute for the registry digest.
 
 ### Local Podman builds
 
