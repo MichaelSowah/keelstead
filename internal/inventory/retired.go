@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -22,12 +23,13 @@ type RetiredSite struct {
 
 type RetirementPreview struct {
 	RetiredSite
-	Schema           int
-	Database         site.Database
-	Static           map[string]string // manifest digest -> index digest
-	Blockers         []string
-	Payload, History []string
-	Candidates       []string
+	Schema               int
+	Database             site.Database
+	Static               map[string]string // manifest digest -> index digest
+	Blockers             []string
+	Payload, History     []string
+	Candidates, Releases []string
+	ReplacementRouted    bool
 }
 
 func canonicalID(s string) bool {
@@ -110,6 +112,11 @@ func PreviewRetired(ctx context.Context, path, id string) (p RetirementPreview, 
 		}
 		p.RetiredSite = rows[0]
 		p.Schema = v
+		if p.Replacement != "" {
+			if e = r.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM site_policies WHERE site_id=? AND active_revision>0)", p.Replacement).Scan(&p.ReplacementRouted); e != nil {
+				return e
+			}
+		}
 		if v < stagingVersion {
 			return errors.New("inventory lacks explicit retirement flags; preview requires schema 18 or later")
 		}
@@ -159,6 +166,10 @@ func (p *RetirementPreview) dependencies(ctx context.Context, r inspect.Reader) 
  UNION SELECT coalesce(e.id,b.production_id) FROM candidates mine JOIN clone_baselines b ON b.release_id=mine.release_id
  LEFT JOIN environments e ON e.baseline_id=b.job_id
  WHERE mine.site_id=?1 AND coalesce(e.id,b.production_id)<>?1`},
+		{18, "candidate job mismatch", `SELECT c.job_id FROM candidates c JOIN jobs j ON c.job_id=j.id WHERE c.site_id<>j.target AND ?1 IN (c.site_id,j.target)`},
+		{18, "pending candidate", `SELECT x.latest_job FROM site_policies x JOIN jobs j ON x.latest_job=j.id
+ LEFT JOIN candidates c ON c.job_id=x.latest_job WHERE x.site_id=?1 AND (c.site_id IS NULL OR j.step NOT IN ('failed','discarded'))`},
+		{18, "candidate policy binding", `SELECT x.site_id FROM site_policies x JOIN candidates c ON c.job_id=x.latest_job WHERE c.site_id<>x.site_id AND ?1 IN (c.site_id,x.site_id)`},
 		{18, "route binding", `SELECT x.site_id FROM route_changes x JOIN candidates c ON x.candidate_id=c.job_id
  WHERE c.site_id<>x.site_id AND ?1 IN (c.site_id,x.site_id)`},
 		{18, "migration binding", `SELECT m.environment_id FROM migrations m JOIN databases d ON d.id=m.database_id
@@ -215,7 +226,7 @@ func (p *RetirementPreview) resources(ctx context.Context, r inspect.Reader) err
 	} else if err != nil || d.Validate() != nil || d.State != "complete" {
 		return errors.New("unsettled managed database")
 	}
-	rows, err := r.QueryContext(ctx, `SELECT c.job_id,coalesce(a.digest,''),coalesce(a.index_hash,'') FROM candidates c
+	rows, err := r.QueryContext(ctx, `SELECT c.job_id,coalesce(c.release_id,''),coalesce(a.digest,''),coalesce(a.index_hash,'') FROM candidates c
  LEFT JOIN route_artifacts a ON a.job_id=c.job_id WHERE c.site_id=? ORDER BY c.job_id`, p.ID)
 	if err != nil {
 		return err
@@ -223,14 +234,22 @@ func (p *RetirementPreview) resources(ctx context.Context, r inspect.Reader) err
 	defer rows.Close()
 	p.Static = make(map[string]string)
 	for rows.Next() {
-		var job, digest, index string
-		if err = rows.Scan(&job, &digest, &index); err != nil {
+		var job, release, digest, index string
+		if err = rows.Scan(&job, &release, &digest, &index); err != nil {
 			return err
 		}
 		if !canonicalID(job) {
 			return errors.New("invalid deployment identity")
 		}
 		p.Candidates = append(p.Candidates, job)
+		if release != "" {
+			if !canonicalID(release) {
+				return errors.New("invalid release identity")
+			}
+			if !slices.Contains(p.Releases, release) {
+				p.Releases = append(p.Releases, release)
+			}
+		}
 		if p.Type == "static" {
 			if !sha.MatchString(digest) || !sha.MatchString(index) || p.Static[digest] != "" && p.Static[digest] != index {
 				return errors.New("invalid static binding")

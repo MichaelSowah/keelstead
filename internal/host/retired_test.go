@@ -98,6 +98,11 @@ func TestRetirementPreview(t *testing.T) {
 	if p.Bytes <= 9 || p.Replacement != rep.ID || !strings.Contains(strings.Join(p.History, " "), receipt.ID) {
 		t.Fatal(p)
 	}
+	markers := r.etc + "/caddy/keelstead/" + s.Domain
+	must(t, os.MkdirAll(markers, 0755))
+	must(t, os.WriteFile(markers+"/1.live", nil, 0600))
+	unchangedPreview(t, m, r, s.ID, "route marker")
+	must(t, os.Remove(markers+"/1.live"))
 	before := managedSnapshot(t, m.host)
 	cancelled, cancel := context.WithCancel(ctx)
 	cancel()

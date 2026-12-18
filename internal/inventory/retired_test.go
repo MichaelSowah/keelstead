@@ -139,3 +139,29 @@ func TestRetirementSharedHistory(t *testing.T) {
 	exec("INSERT INTO promotions VALUES(?,?,?,?,?,?,?,?)", b, a, old.ID, 1, a, "backup", "proof", "unchanged")
 	check("promotion")
 }
+
+func TestRetirementUnownedAndPending(t *testing.T) {
+	s, path, old := retiredFixture(t, 26)
+	id := uuid.NewString()
+	exec := func(q string, args ...any) { t.Helper(); _, err := s.db.Exec(q, args...); workerCheck(t, err) }
+	exec("INSERT INTO jobs(id,operation,target,step,finished_at) VALUES(?,'site.private',?,'discarded',CURRENT_TIMESTAMP)", id, old.ID)
+	exec("INSERT INTO candidates(job_id,site_id,expected_revision,image) VALUES(?,?,0,'x')", id, old.ID)
+	exec("INSERT INTO site_policies(site_id,repository,latest_job) VALUES(?,'repo',?) ON CONFLICT(site_id) DO UPDATE SET latest_job=excluded.latest_job", old.ID, id)
+	check := func(want string) {
+		t.Helper()
+		p, err := PreviewRetired(t.Context(), path, old.ID)
+		workerCheck(t, err)
+		if want == "" && len(p.Blockers) > 0 || !strings.Contains(strings.Join(p.Blockers, " "), want) {
+			t.Fatal(want, p.Blockers)
+		}
+	}
+	check("")
+	exec("UPDATE jobs SET step='ready' WHERE id=?", id)
+	check("pending candidate")
+	exec("UPDATE jobs SET step='failed' WHERE id=?", id)
+	check("")
+	exec("UPDATE schedulers SET draining=1 WHERE environment_id=?", old.ID)
+	check("pending process drain")
+	exec("INSERT INTO secrets VALUES(?,'staging','test',1,X'00',X'00')", old.ID)
+	check("unexpected secret scope")
+}

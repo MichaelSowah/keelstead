@@ -133,9 +133,10 @@ func (p *PurgePreview) routes(etc string) error {
 	if bytes.Contains(b, []byte(p.ID)) {
 		return errors.New("retired UUID still in Caddyfile")
 	}
-	if p.Replacement != "" {
+	// Only a deployed replacement can own the hostname and its marker.
+	if p.ReplacementRouted {
 		return nil
-	} // A replacement owns the hostname and its marker.
+	}
 	for field := range strings.FieldsSeq(string(b)) {
 		if field == p.Domain || field == p.Domain+":8443" || field == "http://"+p.Domain || field == "https://"+p.Domain {
 			return errors.New("hostname still routed")
@@ -148,7 +149,7 @@ func (p *PurgePreview) routes(etc string) error {
 }
 
 func stoppedUnit(ctx context.Context, path string, present bool) error {
-	cmd := helper.Command(ctx, "/usr/bin/systemctl", "show", "--no-pager", "--property=ActiveState,LoadState,FragmentPath,DropInPaths", filepath.Base(path))
+	cmd := helper.Command(ctx, "/usr/bin/systemctl", "show", "--all", "--no-pager", "--property=ActiveState,LoadState,FragmentPath,DropInPaths", filepath.Base(path))
 	data, err := cmd.Output()
 	if err != nil {
 		return errors.New("cannot query systemd")

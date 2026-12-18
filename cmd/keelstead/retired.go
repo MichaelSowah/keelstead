@@ -63,6 +63,9 @@ func retiredCommand(args []string, out, errs io.Writer, reader retirementReader)
 	for _, job := range p.Candidates {
 		fmt.Fprintln(out, "Deployment:", job)
 	}
+	for _, release := range p.Releases {
+		fmt.Fprintln(out, "Referenced release:", release)
+	}
 	for _, resource := range p.Resources {
 		fmt.Fprintln(out, "Resource:", resource)
 	}
