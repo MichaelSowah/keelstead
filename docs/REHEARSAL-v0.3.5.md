@@ -350,6 +350,8 @@ Obtain permission to freeze automated and direct writers and pause jobs. Hold CI
 
 ### 7. Host · Record timers, then freeze
 
+Use the same timer filter here and in block 24. During the 18 December 2026 rehearsal, systemd 255 returned exit status 1 when the unit-file pattern matched no backup timers. Both blocks ran with the correction below. Listing all timers first lets an empty match produce an empty file while `pipefail` still catches a failed listing.
+
 ```bash
 bash -euo pipefail <<'EOF'
 source /root/ks035/checks
@@ -360,8 +362,8 @@ snapshot before 4
 sha256sum /etc/caddy/Caddyfile >"$W/customer.sha256"
 test ! -e "$W/timers"
 timers >"$W/timers"
-systemctl list-unit-files --no-legend --no-pager 'keelstead-backup-*.timer' |
-  awk '$2=="enabled"{print $1}' | sort >"$W/enabled"
+systemctl list-unit-files --type=timer --no-legend --no-pager |
+  awk '$1 ~ /^keelstead-backup-.*\.timer$/ && $2=="enabled"{print $1}' | sort >"$W/enabled"
 comm -23 "$W/enabled" "$W/timers" >"$W/dormant"
 while read -r t; do systemctl stop "$t"; done <"$W/timers"
 frozen
@@ -708,8 +710,8 @@ cmp "$W/rollback.jobs" "$W/final.jobs"
 cmp "$W/current.sites" "$W/final.sites"
 sha256sum -c "$W/customer.sha256"
 keelstead doctor
-systemctl list-unit-files --no-legend --no-pager 'keelstead-backup-*.timer' |
-  awk '$2=="enabled"{print $1}' | sort >"$W/final.enabled"
+systemctl list-unit-files --type=timer --no-legend --no-pager |
+  awk '$1 ~ /^keelstead-backup-.*\.timer$/ && $2=="enabled"{print $1}' | sort >"$W/final.enabled"
 cmp "$W/enabled" "$W/final.enabled"
 date -u
 EOF
