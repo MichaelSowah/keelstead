@@ -3,6 +3,8 @@
   "private": true,
   "type": "module",
   "dependencies": {
+    "@iconify-json/lucide": "1.2.167",
+    "@iconify/vue": "5.0.6",
     "@nuxt/ui": "4.13.3",
     "@vitejs/plugin-vue": "6.1.1",
     "pinia": "3.0.4",
