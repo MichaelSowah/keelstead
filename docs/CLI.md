@@ -557,7 +557,7 @@ Use `not-applied` only when the change is absent. A reviewed attempt keeps its o
 
 ## Inspect retired environments
 
-**v0.3.7-dev.1 · local root CLI only.** List archived identities, then copy the exact lowercase environment UUID from the first column. Check both IDs if the original domain is in use again.
+**v0.3.7-dev.2 · local root CLI only.** List archived identities, then copy the exact lowercase environment UUID from the first column. Check both IDs if the original domain is in use again.
 
 ```bash
 keelstead site retired
@@ -566,11 +566,26 @@ keelstead site purge "$ENVIRONMENT_UUID" --check
 
 A bare `keelstead site purge UUID` produces the same read-only preview. It accepts no domain, wildcard, confirmation, waiver or resume option. It prints referenced inventory rows, deployments, release IDs, managed paths, logical sizes, database and role identities, retained history, local receipts and blockers. An exit status of 0 means the inspection completed without detected blockers. Status 1 means blocked or unavailable, and 2 means invalid arguments. No result authorizes removal.
 
-Use inventory 18–26 and queue 4 for the preview. A missing queue, unsafe path, unknown dependency or unavailable service prevents a complete result. Settle other activity and investigate any reported conflict separately. Listing reads only the inventory and also works on older inventories. The figures estimate logical data size. They exclude unknown resources, SQLite page reuse, images and retained copies. Receipts cannot prove that an archive contains the target. See the [recovery design](milestones/v0.3.7-recovery.md).
+Use inventory 18–27 and queue 4 for the preview. A missing queue, unsafe path, unknown dependency or unavailable service prevents a complete result. Settle other activity and investigate any reported conflict separately. Listing reads only the inventory and also works on older inventories. The figures estimate logical data size. They exclude unknown resources, SQLite page reuse, images and retained copies. Receipts cannot prove that an archive contains the target. See the [recovery design](milestones/v0.3.7-recovery.md).
 
 The [preview](milestones/v0.3.7.md#step-d--read-only-preview) leaves the site retired. Only retired **leaf environments** can qualify for later [permanent removal](BACKUP-RECOVERY.md#planned-retired-data-removal). No other environment, including another retired one, may depend on the target's history or share its release ID.
 
 At the [last test VPS count](milestones/v0.3.7.md#vps-lineage-count), 17 of 54 retired environments passed the dependency check. Ownership, activity and backup checks can narrow that list further. **Removal will not reclaim Docker image space.** Existing backups also keep their own retention schedules.
+
+## Inventory 27 and the retirement audit
+
+**Development build, disposable lab only.** The read-only preview works on schema 26. Leave existing hosts there until the separate upgrade review. Inventory 27 adds historical evidence for retired environments. No command permanently removes them.
+
+Start from a settled schema 26 inventory. Stop producers and timers, let jobs settle, resolve holds, then pause agent dispatch. Take a fresh full host backup, verify its ciphertext locally and its decrypted contents off-host, and save a matched rollback set using the [recovery procedure](milestones/v0.3.7-recovery.md#e1-migration-and-downgrade). Set `ID` to the full archive UUID.
+
+```bash
+keelstead inventory upgrade --to=27 --backup="$ID"
+keelstead audit export --purge
+```
+
+Read the host, backup ID and date at the terminal before confirming. No unattended approval exists. The CLI rejects a backup from another host, a site backup, a changed inventory, future completion times and backups older than 24 hours. A repeat on a validated 27 requires no prompt. The queue stays on schema 4. If a queue exists it must be idle and paused. A CLI-only installation with no queue does not create one.
+
+The export writes structured inventory events as JSON lines to standard output. Protect them as operator evidence. The existing `audit export` continues to read the management audit. Verify the new inventory, job history, unchanged routes and a new full backup before resuming only the producers that were previously active. **v0.3.6 cannot open schema 27.** Prefer forward repair. A downgrade requires offline restoration of the approved matching pre-upgrade set.
 
 ## Backups
 

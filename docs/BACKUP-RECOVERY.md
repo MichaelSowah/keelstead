@@ -81,6 +81,14 @@ If whole-host capture fails while the caller is still active and helper cleanup 
 
 Preview local retention with `keelstead backup prune --keep=7 --check`. Review every listed archive before repeating with `--confirm="$TOKEN"` in place of `--check`. Keep at least two sets per host or environment UUID. Confirmation rechecks the plan and verifies ciphertext before removing complete pairs of local archive and receipt files. Off-site objects, recovery keys and attempt history are separate. Retention is operator-triggered.
 
+## Schema 27 retirement coverage
+
+The [E1 development build](CLI.md#inventory-27-and-the-retirement-audit) reads through schema 27. Node.js still requires at least 26. A schema 27 **full host backup** includes a frozen `host/coverage-v1.json` inside the encrypted archive. A decrypted `keelstead backup verify ID --stdin` checks the record against the manifest and captured members, then prints its SHA-256 and the status and fingerprint of each retired UUID. Older archives, fallback copies and single-site captures supply no such proof.
+
+`captured` describes a historical snapshot only. Verify the local encrypted archive separately. The host records authenticated fingerprints after publication. A failed evidence transaction leaves the archive available for ordinary verification and recovery without partial proof rows. Restoring a host changes its identity, so old evidence stays historical. A schema 27 inventory digest describes the original snapshot even when publishing proofs subsequently changed the inventory.
+
+`incomplete` means a target lacks evidence for a future removal decision. Examples include a discarded static bundle outside committed history, edited schedule files and retired PostgreSQL databases. A validated database dump proves what was saved. This build cannot establish that no writes occurred afterwards. It therefore withholds the local proof for such targets. Never interpret a successful backup or a preview as permission to remove data. See the [coverage format and limits](milestones/v0.3.7-recovery.md#e1-coverage-format).
+
 ## Planned retired data removal
 
 [Site deletion](CLI.md#delete-a-site) currently archives the environment. The [v0.3.7 plan](milestones/v0.3.7.md#leaf-only-scope) limits permanent removal to retired leaves with no surviving dependencies. Linked history and shared release IDs block removal. Never rewrite history during backup, import or restore to make a target eligible. Permanent removal is unavailable in v0.3.6.
