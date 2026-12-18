@@ -5,6 +5,7 @@
 package inventory
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
 
+	"github.com/keelstead/keelstead/internal/inspect"
 	"github.com/keelstead/keelstead/internal/vault"
 )
 
@@ -83,8 +85,11 @@ func Open(path string, readOnly bool) (*Store, error) {
 	// A new, empty file is version zero until Create. Refuse a newer
 	// inventory before returning a handle, even for read-only operations.
 	v, err := s.readVersion()
-	if err == nil && v == NodeSchemaVersion {
+	if err == nil && v >= NodeSchemaVersion {
 		err = checkNodeLayout(db, v)
+		if err == nil && v == PurgeSchemaVersion {
+			err = checkPurgeLayout(context.Background(), inspect.Queries(db), v)
+		}
 	}
 	if err != nil {
 		db.Close()
@@ -128,8 +133,8 @@ func (s *Store) readVersion() (int, error) {
 	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return 0, err
 	}
-	if version > NodeSchemaVersion {
-		return 0, fmt.Errorf("unsupported inventory schema %d (this build supports up to %d)", version, NodeSchemaVersion)
+	if version > PurgeSchemaVersion {
+		return 0, fmt.Errorf("unsupported inventory schema %d (this build supports up to %d)", version, PurgeSchemaVersion)
 	}
 	return version, nil
 }

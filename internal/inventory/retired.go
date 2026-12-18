@@ -183,6 +183,7 @@ func (p *RetirementPreview) dependencies(ctx context.Context, r inspect.Reader) 
 		{25, "worker binding", `SELECT g.environment_id FROM worker_replicas x JOIN worker_groups g ON g.id=x.group_id
  LEFT JOIN candidates c ON c.job_id=x.deployment_id
  WHERE (g.environment_id=?1 AND (x.container_id IS NOT NULL OR x.deployment_id IS NOT NULL)) OR (c.site_id=?1 AND g.environment_id<>?1)`},
+		{27, "pending purge record", outstandingPurge},
 		{18, "unfinished inventory job", `SELECT id FROM jobs WHERE finished_at IS NULL`},
 		{23, "unfinished request", `SELECT id FROM request_journal WHERE state='started'`},
 		{18, "unexpected secret scope", `SELECT site FROM secrets WHERE site=?1 AND environment<>(SELECT name FROM environments WHERE id=?1)`},

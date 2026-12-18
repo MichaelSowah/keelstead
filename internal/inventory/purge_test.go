@@ -1,0 +1,197 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package inventory
+
+import (
+	"bytes"
+	"database/sql"
+	"os"
+	"os/exec"
+	"reflect"
+	"strings"
+	"syscall"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/keelstead/keelstead/internal/inspect"
+	"github.com/keelstead/keelstead/internal/site"
+)
+
+func TestPurgeMigration(t *testing.T) {
+	s, path, old := retiredFixture(t, 26)
+	_, err := s.Register(old.ServerID, site.Spec{Type: "node", Domain: "node.test", Health: "/", Port: 8080})
+	workerCheck(t, err)
+	before := inventoryRows(t, s.db)
+	archive := uuid.NewString()
+	workerCheck(t, s.UpgradePurgeSchema(t.Context(), archive))
+	checkNodeVersion(t, s.db, 27)
+	after := inventoryRows(t, s.db)
+	for name, rows := range before.tables {
+		if !reflect.DeepEqual(rows, after.tables[name]) {
+			t.Fatal(name)
+		}
+	}
+	for key, ddl := range before.objects {
+		if after.objects[key] != ddl {
+			t.Fatal(key)
+		}
+	}
+	if len(after.tables) != len(before.tables)+5 || len(after.tables["purge_audit"]) != 1 {
+		t.Fatal("missing migration or audit")
+	}
+	workerCheck(t, s.UpgradePurgeSchema(t.Context(), ""))
+	if !reflect.DeepEqual(after, inventoryRows(t, s.db)) {
+		t.Fatal("repeat changed inventory")
+	}
+	workerCheck(t, s.Close())
+	db, err := Open(path, true)
+	workerCheck(t, err)
+	defer db.Close()
+	_, err = retirementSchema(t.Context(), inspect.Queries(db.db), 27)
+	workerCheck(t, err)
+	if _, err = PreviewRetired(t.Context(), path, old.ID); err != nil {
+		t.Fatal(err)
+	}
+	var b bytes.Buffer
+	workerCheck(t, ExportPurgeAudit(t.Context(), path, &b))
+	if !strings.Contains(b.String(), archive) || !strings.Contains(b.String(), "schema27") {
+		t.Fatal(b.String())
+	}
+}
+
+func TestPurgeMigrationFailure(t *testing.T) {
+	for _, mode := range []string{"wrong layout", "foreign keys", "audit", "newer", "old", "unfinished"} {
+		t.Run(mode, func(t *testing.T) {
+			s, _, _ := retiredFixture(t, 26)
+			q := map[string]string{"wrong layout": "ALTER TABLE worker_groups ADD COLUMN experimental TEXT", "foreign keys": "PRAGMA foreign_keys=OFF", "newer": "PRAGMA user_version=28", "old": "PRAGMA user_version=25", "unfinished": "UPDATE jobs SET finished_at=NULL"}[mode]
+			if q != "" {
+				_, err := s.db.Exec(q)
+				workerCheck(t, err)
+			}
+			before := inventoryRows(t, s.db)
+			err := s.upgradePurge(t.Context(), uuid.NewString(), func(tx *sql.Tx, phase string) error {
+				if mode == "audit" && phase == "schema" {
+					_, err := tx.Exec("CREATE TEMP TRIGGER audit_failure BEFORE INSERT ON purge_audit BEGIN SELECT RAISE(ABORT,'audit unavailable'); END")
+					return err
+				}
+				return nil
+			})
+			if mode == "audit" && (err == nil || !strings.Contains(err.Error(), "audit unavailable")) {
+				t.Fatal(err)
+			}
+			if err == nil || !reflect.DeepEqual(before, inventoryRows(t, s.db)) {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestPurgeMigrationCrash(t *testing.T) {
+	if path := os.Getenv("KS_TEST_PURGE_MIGRATION"); path != "" {
+		db, err := Open(path, false)
+		workerCheck(t, err)
+		workerCheck(t, db.upgradePurge(t.Context(), uuid.NewString(), func(tx *sql.Tx, phase string) error {
+			if phase == os.Getenv("KS_TEST_PURGE_PHASE") {
+				return syscall.Kill(os.Getpid(), syscall.SIGKILL)
+			}
+			return nil
+		}))
+		t.Fatal("missed kill")
+	}
+	for _, point := range []string{"schema", "before commit", "after commit"} {
+		t.Run(point, func(t *testing.T) {
+			s, path, _ := retiredFixture(t, 26)
+			before := inventoryRows(t, s.db)
+			workerCheck(t, s.Close())
+			cmd := exec.Command(os.Args[0], "-test.run=^TestPurgeMigrationCrash$")
+			cmd.Env = append(os.Environ(), "KS_TEST_PURGE_MIGRATION="+path, "KS_TEST_PURGE_PHASE="+point)
+			out, err := cmd.CombinedOutput()
+			if err == nil || cmd.ProcessState.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
+				t.Fatal(err, string(out))
+			}
+			db, err := Open(path, false)
+			workerCheck(t, err)
+			defer db.Close()
+			if point == "after commit" {
+				checkNodeVersion(t, db.db, 27)
+				if len(inventoryRows(t, db.db).tables["purge_audit"]) != 1 {
+					t.Fatal("missing upgrade audit")
+				}
+			} else {
+				checkNodeVersion(t, db.db, 26)
+				if !reflect.DeepEqual(before, inventoryRows(t, db.db)) {
+					t.Fatal("incomplete rollback")
+				}
+			}
+		})
+	}
+}
+
+func TestPurgeRecords(t *testing.T) {
+	s, path, old := retiredFixture(t, 26)
+	workerCheck(t, s.UpgradePurgeSchema(t.Context(), uuid.NewString()))
+	p, err := PreviewRetired(t.Context(), path, old.ID)
+	workerCheck(t, err)
+	id := uuid.NewString()
+	digest := strings.Repeat("e", 64)
+	resources := []resourceRecord{{"uploads", digest}, {"inventory", digest}}
+	begin := func(tx *sql.Tx) (purgeRecord, error) {
+		return recordIntent(tx, id, old.ID, p.Job, digest, "", true, resources)
+	}
+	tx, err := s.db.Begin()
+	workerCheck(t, err)
+	_, err = tx.Exec("CREATE TEMP TRIGGER audit_failure BEFORE INSERT ON purge_audit BEGIN SELECT RAISE(ABORT,'no audit'); END")
+	workerCheck(t, err)
+	if _, err = begin(tx); err == nil || !strings.Contains(err.Error(), "no audit") {
+		t.Fatal(err)
+	}
+	workerCheck(t, tx.Rollback())
+	workerCheck(t, s.BackupReady(""))
+	tx, err = s.db.Begin()
+	workerCheck(t, err)
+	r, err := begin(tx)
+	workerCheck(t, err)
+	if r.progress(tx, 1, "started") == nil || r.progress(tx, 0, "verified") == nil || r.completion(tx) == nil {
+		t.Fatal("invalid transition")
+	}
+	for i := range resources {
+		for _, step := range []string{"started", "verified"} {
+			workerCheck(t, r.progress(tx, i, step))
+			if r.progress(tx, i, step) == nil {
+				t.Fatal("accepted replay")
+			}
+		}
+	}
+	if r.completion(tx) == nil {
+		t.Fatal("target still present")
+	}
+	workerCheck(t, tx.Commit())
+	if s.BackupReady("") == nil || s.BackupReady(old.ID) == nil || s.CheckSnapshot() == nil {
+		t.Fatal("pending work ignored")
+	}
+	workerCheck(t, s.BackupReady(uuid.NewString()))
+	p, err = PreviewRetired(t.Context(), path, old.ID)
+	workerCheck(t, err)
+	if !strings.Contains(strings.Join(p.Blockers, " "), id) {
+		t.Fatal(p.Blockers)
+	}
+	var log bytes.Buffer
+	workerCheck(t, ExportPurgeAudit(t.Context(), path, &log))
+	if strings.Count(log.String(), "\n") != 6 || strings.Contains(log.String(), digest) {
+		t.Fatal(log.String())
+	}
+	// Fixture-only history for an absent identity. No site is modified.
+	tx, err = s.db.Begin()
+	workerCheck(t, err)
+	r.id, r.environment = uuid.NewString(), uuid.NewString()
+	_, err = tx.Exec("INSERT INTO purge_intents VALUES(?,?,?,?,?,?,NULL,1)", r.id, r.server, r.lineage, r.environment, uuid.NewString(), strings.Repeat("b", 64))
+	workerCheck(t, err)
+	_, err = tx.Exec("INSERT INTO purge_resources VALUES(?,0,'inventory',?,'verified')", r.id, digest)
+	workerCheck(t, err)
+	workerCheck(t, r.completion(tx))
+	if r.completion(tx) == nil {
+		t.Fatal("duplicate completion")
+	}
+	workerCheck(t, tx.Commit())
+}

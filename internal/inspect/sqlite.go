@@ -159,6 +159,9 @@ func Relationships(ctx context.Context, r Reader, policies map[string]Rule) ([]s
 	defer rows.Close()
 	found := map[string][]string{}
 	var names []string
+	var last string
+	var key int64
+	var sources, destinations []string
 	for rows.Next() {
 		var name string
 		var id, seq sql.NullInt64
@@ -171,12 +174,19 @@ func Relationships(ctx context.Context, r Reader, policies map[string]Rule) ([]s
 			names = append(names, name)
 		}
 		if id.Valid {
-			edge := from.String + "=" + parent.String + "." + to.String
+			if seq.Int64 == 0 {
+				last, key = name, id.Int64
+				sources, destinations = nil, nil
+			} else if last != name || key != id.Int64 || int(seq.Int64) != len(sources) {
+				return nil, fmt.Errorf("inconsistent composite key on %s", name)
+			} else {
+				found[name] = found[name][:len(found[name])-1]
+			}
+			sources = append(sources, from.String)
+			destinations = append(destinations, to.String)
+			edge := strings.Join(sources, "+") + "=" + parent.String + "." + strings.Join(destinations, "+")
 			if action.String != "NO ACTION" {
 				edge += ":" + action.String
-			}
-			if seq.Int64 != 0 {
-				return nil, fmt.Errorf("unclassified composite dependency %s.%s", name, edge)
 			}
 			found[name] = append(found[name], edge)
 		}

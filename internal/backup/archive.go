@@ -267,7 +267,7 @@ func Verify(src io.Reader, id string) (Manifest, error) {
 			if m.Format != 1 || !ValidID(m.ID) || !ValidID(m.ServerID) || m.ID != id || m.Schema < 1 || m.KeyVersion < 1 || m.Started.IsZero() || m.Completed.Before(m.Started) || !slices.Equal(entries, m.Entries) {
 				return m, errors.New("backup identity, format or member mismatch")
 			}
-			if m.Schema > inventory.NodeSchemaVersion {
+			if m.Schema > inventory.PurgeSchemaVersion {
 				return m, fmt.Errorf("unsupported backup inventory schema %d", m.Schema)
 			}
 			if m.Scope == "host" {

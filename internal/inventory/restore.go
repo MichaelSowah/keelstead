@@ -52,6 +52,9 @@ func (s *Store) CheckManagementNames() error {
 }
 
 func (s *Store) CheckSnapshot() error {
+	if err := s.checkPurgeIdle(""); err != nil {
+		return err
+	}
 	var quick string
 	if err := s.db.QueryRow("PRAGMA quick_check").Scan(&quick); err != nil || quick != "ok" {
 		return errors.New("invalid inventory snapshot")
