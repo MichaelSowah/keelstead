@@ -1,0 +1,104 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package backup
+
+import (
+	"archive/tar"
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path"
+	"strings"
+)
+
+// Unpack reads a verified private snapshot twice. Only regular files and
+// directories can enter the new scratch directory. Apply no archive modes,
+// ownership, links or saved host configuration to the running installation.
+func Unpack(ctx context.Context, src io.Reader, id, dir string) (Manifest, string, error) {
+	return unpack(ctx, src, id, dir, false)
+}
+
+func UnpackSite(ctx context.Context, src io.Reader, id, dir string) (Manifest, string, error) {
+	return unpack(ctx, src, id, dir, true)
+}
+
+func unpack(ctx context.Context, src io.Reader, id, dir string, one bool) (Manifest, string, error) {
+	var empty Manifest
+	f, err := os.CreateTemp(dir, ".verified-*")
+	if err != nil {
+		return empty, "", err
+	}
+	defer f.Close()
+	if err = os.Remove(f.Name()); err != nil {
+		return empty, "", err
+	}
+	sum := sha256.New()
+	m, err := Verify(io.TeeReader(src, io.MultiWriter(f, sum)), id)
+	if err != nil {
+		return empty, "", err
+	}
+	if one {
+		if !ValidID(m.Scope) || len(m.Environments) != 1 {
+			return empty, "", errors.New("expected one site backup")
+		}
+		for _, e := range m.Entries {
+			if !strings.HasPrefix(e.Name, "sites/"+m.Scope+"/") {
+				return empty, "", errors.New("unexpected sibling or host payload")
+			}
+		}
+	} else if m.Scope != "host" {
+		return empty, "", errors.New("fresh-server restore requires a whole-host backup")
+	}
+	if _, err = f.Seek(0, 0); err != nil {
+		return empty, "", err
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return empty, "", err
+	}
+	defer root.Close()
+	tr := tar.NewReader(f)
+	for _, entry := range m.Entries {
+		if err = ctx.Err(); err != nil {
+			return empty, "", err
+		}
+		h, e := tr.Next()
+		if e != nil || h.Name != entry.Name || h.Size != entry.Size || entry.Mode < 0 || entry.Mode > 0777 {
+			return empty, "", errors.New("unexpected archive metadata")
+		}
+		name := entry.Name
+		switch name {
+		case "host/inventory.db", "host/keelstead.yaml", "host/Caddyfile", "host/targets.json", "host/pg_hba.conf":
+			if entry.Directory {
+				return empty, "", errors.New("invalid host member")
+			}
+		default:
+			parts := strings.SplitN(name, "/", 4)
+			if len(parts) < 3 || parts[0] != "sites" || !ValidID(parts[1]) || (parts[2] != "uploads" && parts[2] != "static" && (len(parts) != 3 || entry.Directory || parts[2] != "records.json" && parts[2] != "postgres.dump")) {
+				return empty, "", errors.New("unexpected restore member")
+			}
+		}
+		if err = root.MkdirAll(path.Dir(name), 0700); err != nil {
+			return empty, "", err
+		}
+		if entry.Directory {
+			if err = root.Mkdir(name, 0700); err != nil {
+				return empty, "", err
+			}
+			continue
+		}
+		out, e := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		if e != nil {
+			return empty, "", e
+		}
+		_, e = io.CopyN(out, tr, h.Size)
+		if err = errors.Join(e, out.Close()); err != nil {
+			return empty, "", err
+		}
+	}
+	return m, fmt.Sprintf("%x", sum.Sum(nil)), nil
+}

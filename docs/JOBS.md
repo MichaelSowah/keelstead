@@ -1,0 +1,160 @@
+# Local jobs and recovery
+
+[CLI](CLI.md) · [Installation](INSTALLATION.md) · [v0.3.1 acceptance](milestones/v0.3.md#v031-queue-and-local-agent)
+
+**Development build · v0.3.4-rc.1.** One local root operator can queue work on an initialized Ubuntu test host. The agent has no network listener. Sites keep serving when it stops. Direct CLI commands, timers and restricted SSH deployments share the host writer lock with the agent. [Worker groups and the application scheduler](CLI.md#production-processes) are managed through the direct CLI. The agent never queues group changes or resumes suspended definitions.
+
+## Waiting for the host writer
+
+The CLI, restricted CI, systemd timers and active agent requests share host-local tickets. The oldest eligible ordinary ticket goes first. A waiting agent job retains its ticket until dispatch or withdrawal. Check `keelstead agent status` for the current blocker. Pausing or stopping the agent withdraws its waiter. A disconnected queue client leaves its accepted job intact.
+
+Ordinary CLI changes wait five seconds. Restricted CI waits up to ten minutes, shortened by an earlier caller deadline. A timeout before admission leaves no hidden deployment. Standalone backups acquire their slot before the writer. Once the inventory snapshot and reservations are ready, the copy releases the writer. Each site becomes available for changes once its files have been captured. A later ordinary change can pass a reservation-blocked change only if they share no site. A promotion covers both staging and production. Host restore, site import, masked seed, initialization and recovery wait for the entire copy. Reconcile can still repair unreserved sites.
+
+Within the queue, a pending site backup precedes later changes to that site, even while waiting for the backup slot. A pending host backup covers every site. After the snapshot, individual reservations decide which sites can change. Emergency rollbacks retain priority. A timer waiting for the slot does not reserve sites.
+
+The agent runs at most one change and one standalone backup concurrently. `keelstead agent status` shows a single job under `Active`. When both executors are occupied, `Active` shows the change and `Backup` shows the capture. Once an executor takes a request, follow its `WaitReason` there until it starts. Pausing or stopping withdraws waiters and lets running jobs finish. Use matching builds throughout the host, including timers and restricted SSH commands. Older binaries cannot see the reservations.
+
+### Find out why a job is queued
+
+Read `Status.Waits` in `keelstead agent status`. Each queued request has an `ID` and a `WaitReason`. Run `keelstead job status ID` for the same reason under `Job.WaitReason`. Follow an earlier job ID to see what holds it up. A reserved site is named by domain, including the staging domain when a promotion needs both environments. The agent recalculates reasons as work proceeds. A request ready for its next turn shows `ready for dispatch`.
+
+For example, a review hold on site A prevents a full backup from starting. A deployment to site B submitted after that backup must wait its turn too. `Paused` can be false and `BlockReason` empty because the queue is respecting request order. The deployment points to the backup ID. The backup names the hold ID and gives two options.
+
+1. **Keep the backup.** Inspect `keelstead job journal HOLD_ID` and [resolve the hold](#which-control-to-use). Once the work is settled, run `keelstead job ack HOLD_ID`. The backup can start when all its holds clear. Site B can deploy once the backup releases it.
+2. **Skip this backup.** Run `keelstead job cancel BACKUP_ID`. Site B can proceed if it has no other blocker. Site A still needs review. Submit a new backup when ready.
+
+The queued backup does not take the host writer while waiting for review. Direct commands and eligible emergency rollbacks can still run.
+
+The [optional API probe](INSTALLATION.md#optional-management-probe) uses a different socket, peer check and protocol. The [Step C job view](milestones/v0.3.4-step-c.md) is restricted to a single backup requested by the authenticated account for a current environment. CLI jobs stay private. [Step D](milestones/v0.3.4-step-d.md) allows one unfinished API backup per environment and two on the host, with a 15-minute interval between new acceptances per environment. A retry uses the same key, UUID and revision. Acceptance starts the interval even if a job later fails stale or is cancelled before starting. This bounds queue churn as well as captures. Refusals before acceptance consume no interval. Show `retryAfterSeconds` from a cooldown response, or the outstanding job limit when there is no estimate. Logout and expiry preserve accepted work. Root revoke, reset and disable cancel work that has not started. The root CLI socket and job runner remain independent.
+
+From `v0.3.4-rc.1`, `keelstead backup history` reports `storage`, `stale_target`, `cancelled` or `other` for unsuccessful capture attempts. Older entries can lack a reason. A refusal before capture creates no attempt. A failed browser backup can report `resultCode: storage` while its full job record is retained. The compact retry record preserves the failed state only. Check `keelstead doctor` locally for storage paths and required free bytes. The browser receives no path or error text.
+
+## Enable the agent
+
+The agent is optional. Complete [installation and recovery confirmation](INSTALLATION.md) first. **Before the first queued operation**, verify a [full backup](BACKUP-RECOVERY.md#encrypted-backups), retain the matching binaries and save the configuration and application data. The first request that starts an inventory transaction can advance the whole host to schema 24, including a backup request. The v0.2.2 CLI reads through schema 22 and the initial v0.3.1 development build reads through schema 23. A binary downgrade alone cannot reverse the change. Neither agent startup nor dispatch applies the [schema 25 worker migration](CLI.md#worker-inventory-upgrade).
+
+Build both programs from the same checkout. Choose `amd64` or `arm64` to match the server. Transfer the two binaries and the [service unit](../packaging/systemd/keelstead-agent.service) to a private directory on the host.
+
+```bash
+mkdir -p bin/linux
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o bin/linux/ ./cmd/keelstead ./cmd/keelstead-agent
+```
+
+On a test host with no running agent, as root in that directory, verify the versions and install the pair. For a running agent follow the [upgrade order](#upgrade-order) first.
+
+```bash
+./keelstead version
+./keelstead-agent version
+install -m 0755 keelstead keelstead-agent /usr/local/bin/
+install -m 0644 keelstead-agent.service /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now keelstead-agent.service
+keelstead agent status
+```
+
+## Submit and inspect
+
+Save a fresh lowercase UUID before submitting. Send one JSON object on standard input, at most 1 MiB. A successful submission acknowledges receipt. Check the job's final state separately.
+
+```bash
+id=$(cat /proc/sys/kernel/random/uuid)
+echo "$id"
+printf '{"ID":"%s","Operation":"backup"}\n' "$id" | keelstead job submit
+keelstead job status "$id"
+keelstead job list
+```
+
+For a successful backup, use the `Result` archive UUID with `keelstead backup verify`. The request UUID, backup attempt and archive have different identities. A lost connection does not cancel a request. Look it up by ID. Resubmitting the same UUID and inputs returns the existing entry. If the queue was recreated, a matching terminal inventory record can recover the result. The agent rejects conflicting input, unverified legacy records and unfinished inventory requests. An entry that never started may exist only in the queue. Protect the queue separately and never submit replacements blindly. The list shows the latest 50 submissions.
+
+All site requests require `Domain` and the current `ExpectedRevision` from `keelstead site status DOMAIN`. Zero denotes a site with no deployment. Use the canonical lowercase domain. The agent checks the site, settings revision and inventory identity again under the writer lock.
+
+| Operation | Additional fields and checks |
+|---|---|
+| `backup` | Omit the site fields for a local full-host backup. Include both for a single environment. |
+| `deploy` | `Image` is an authorized digest-pinned container image. Set `Mode` to `local` or `public`. The job launches and activates the candidate. Existing visibility must match. |
+| `discard` | Set `CandidateID` to the pending private candidate UUID shown by `site status`. Check the active revision and reconcile unfinished switches first. A stale or active ID is refused. |
+| `rollback` | Every queued rollback has emergency priority. Use a current revision of at least 2 and review the previous release first. |
+| `migrate` | Supply `MigrationID`, `BackupConfirmed` set to true after verifying a backup, and `Commands` containing one argument array. Optional `Image` selects an approved digest. The managed database and [migration rules](CLI.md#one-off-application-commands) apply. |
+| `promote` | Use the production domain and revision. Supply `Stage`, `StageRevision`, `Baseline` and `Confirm` from a fresh [promotion check](CLI.md#promote-a-tested-release). Containers require `Schema` set to `unchanged` or `expand`. For `expand` include the exact pending `Commands` in order. Omit schema and commands for static and proxy sites. Include the reviewed production `Upstream` for a proxy. |
+
+For example, a migration command has the shape `[["php","artisan","migrate","--force"]]`. Use a trusted producer to stream the complete request. Keep credentials out of arguments, shell history and CI logs. Application processes and Docker may expose arguments during execution.
+
+**Direct CLI only.** Use the existing commands for settings and secrets, recovery material, restore and its input keys, forced worker removal, retirement, reconciliation, previews and any operation outside this table. Permanent deletion is planned as a local command. The queue accepts no raw host commands. Do not expose the socket to applications, CI keys or the future API.
+
+## Stop, cancel and recover
+
+```bash
+keelstead agent pause
+keelstead agent status
+keelstead job status "$id"
+keelstead job journal "$id"
+```
+
+An operator pause persists across restarts. It accepts ordinary submissions while a running change finishes. A new rollback is refused with the direct CLI command. Check the current revision and pending operations before using it. `Active` becomes null when idle. `Queued` counts requests waiting outside both executors. `systemctl stop keelstead-agent` closes admission and waits for running work. The unit uses [mixed signal delivery](https://man7.org/linux/man-pages/man5/systemd.kill.5.html) and [an unlimited stop timeout](https://man7.org/linux/man-pages/man5/systemd.service.5.html). The process ignores `SIGHUP`. Each PostgreSQL dump, validation, restore and staging mask gets up to six hours within the caller’s remaining budget. Administrative queries have two minutes, Caddy validation and reload have 45 seconds each, and the IP route helper has ten seconds.
+
+**Before a reboot**, pause dispatch and check the active request. Shutdown waits for it to drain, which can take longer than six hours across several databases. For a genuinely stalled standalone backup, request `keelstead job cancel ID` and check the result. If the socket is already closed during shutdown, use the [database helper recovery procedure](BACKUP-RECOVERY.md#stopping-a-stalled-database-helper). Avoid killing the agent or interrupting a promotion to speed up a reboot.
+
+| Job state | Operator action |
+|---|---|
+| `queued` or `waiting` | The operation has not started. Check `WaitReason`. A `waiting` job has an executor and is waiting for host admission, which may include the backup slot. Use `keelstead job cancel "$id"` to withdraw the request. |
+| `running` | Read the journal for detailed steps. Only standalone queued backups accept `job cancel`. Wait for the final result. A published archive may already exist. |
+| `succeeded`, `failed` or `cancelled` | Check the recorded result and site state. Inspect `keelstead backup history` for partial captures and fallback archives. |
+| `incompatible` | Unstarted work from an older build is set aside together. Inspect `Incompatible` and `OldestIncompatible` in agent status. Cancel old entries before deliberately submitting equivalent new requests under new UUIDs. |
+| `review` | Inspect the journal and real effects. Uncertainty creates a hold tied to this request. |
+| `switched` | Traffic committed. Read the committed revision in `Result`. When the final worker check identifies missing or unhealthy slots, the result also names them. Check worker and scheduler health, cleanup and `site reconcile`. A second rollback could send traffic back to the release you just left. |
+
+### Which control to use
+
+- `Paused` means an operator stopped dispatch. Use `keelstead agent resume` when ready.
+- `BlockedID` and `BlockReason` identify a pre-start host or inventory failure. Requests remain queued. Repair the problem, run `keelstead doctor` and resume. A persistent fault blocks again.
+- `Holds` lists outstanding review and switched requests. A site hold covers its environment, any linked staging environment and overlapping full backups. Unrelated queued changes can proceed unless they depend on an earlier job, such as a [full backup waiting on that hold](#find-out-why-a-job-is-queued). A host-wide hold covers all ordinary jobs. Inspect and resolve the issue, then use `keelstead job ack ID` for that specific request. This releases waiting work immediately if other controls permit. Resume alone leaves holds intact. Acknowledgement neither reruns the request nor repairs the site.
+
+An eligible rollback goes ahead of ordinary work and waiting exclusive operations. The queue allows rollback during a review hold. An operator pause or dispatch block still prevents a new queued rollback. Direct rollback works with the agent stopped. Check the previous distinct release, current revision and site state before submitting.
+
+In `v0.3.4-rc.1`, if another site's migration, promotion after intent or route switch still owns the writer, direct rollback waits and the agent accepts an eligible queued rollback. The rollback checks the current revision and unfinished operations again before switching. If the owner dies or leaves cleanup unfinished, inspect the journal and run `keelstead site reconcile` before retrying. A rollback refused at that point leaves a running backup alone.
+
+On `v0.3.2-dev.6` the same live work can produce an incorrect interruption warning. Check the active job and let it finish before retrying. Use reconciliation if an unfinished entry remains after the writer exits.
+
+An eligible direct or queued rollback can ask a running standalone backup to stop, including a timer or a backup started in another process. Keelstead checks eligibility before requesting cancellation and rechecks the target under the writer. The rollback waits for safe cleanup or completion. Conditions can change before the switch. Migrations, traffic switches and restores stay protected.
+
+A rollback leaves a copy of an unrelated or already released site running. Only an interrupted [nightly backup](BACKUP-RECOVERY.md#scheduled-backups) can retry automatically after yielding. Inspect `keelstead backup history` before resubmitting other captures.
+
+A promotion holds the writer even when it backs up a different site. An eligible rollback can interrupt that safety backup. If the promotion reports `cancelled, no production changes`, the rollback still has to pass its own checks. Any verified backup remains available. Review a fresh promotion plan before resubmitting.
+
+Once `site.promote.intent` appears in the journal, rollback waits for the promotion to finish and checks the revision again. This entry identifies the first planned action. It does not establish that a migration ran or traffic switched. After a crash, inspect the remaining steps and the actual site before acknowledging a review hold.
+
+**Recovery since `v0.3.2-dev.2`.** The agent records `switched` with the committed revision or `review` when the outcome is uncertain. These states describe the request. A related migration may still be running. Check the linked steps in `keelstead job journal ID`, available offline. If a busy writer prevented the agent from updating the journal on restart, `keelstead site reconcile` records the recovered outcome under the writer lock. Repeat reconciliation after a running command exits.
+
+`job ack` checks the inventory identity and refuses to release a hold with unfinished steps or an uncertain migration awaiting [review](CLI.md#reconcile-migration-history). Acknowledgement releases the queue hold and preserves the historical result. `doctor` skips intentionally stopped sites. On a running site it reports outstanding drains, missing or restarting processes, conflicting container IDs and workers without inventory records. For a missing or exited scheduler, `site scheduler DOMAIN --status` names worker slots blocking startup. Worker failures leave a running scheduler on the committed release in place.
+
+A process can be running between crashes. For a process with at least two Docker restarts and less than two minutes of current uptime, `doctor` checks for two exits in the last two minutes. A container created within that window already has enough evidence in its restart count. For older containers it checks recent Docker events by container ID. Docker history can be incomplete. If the query fails or returns no matching exits, the warning says history is unavailable. After two minutes of continuous uptime the restart warning clears. This check never restarts a worker or changes scheduler ownership.
+
+**Recovery caution for `v0.3.1-dev.3`.** The [live drill](milestones/v0.3.1-review.md#live-vps-drill) showed that `job ack` can release a hold while a migration is still running. Wait for every linked operation to finish and [reconcile the migration](CLI.md#reconcile-migration-history) before acknowledging. The request journal can still show `started` after recovery. Compare the queue result, site revision and database effects before acting. Check `keelstead site worker DOMAIN --status` after a switch because `doctor` can report OK while a worker repeatedly restarts.
+
+After an unexpected exit, only unstarted waiters return to the queue. A running request with a committed journal outcome recovers that outcome. If only the route committed, check `switched`. Other uncertain requests enter review even if the inventory has no committed entry. There is no automatic replay.
+
+1. Use `keelstead job journal "$id"` even when the agent is down. An absent journal entry alone cannot prove a queued request was cancelled. Check the queue after restart.
+2. Inspect site status, routes, migration history and affected database records, or verify backup receipts as appropriate. Use `keelstead site reconcile` for interrupted site operations. Investigate any open candidate or ambiguous migration separately.
+3. Resolve the original request before issuing a replacement. Use direct CLI recovery under the same host lock when needed. Review waiting jobs and cancel stale ones. Acknowledge each resolved hold with `keelstead job ack "$id"`. Resume separately after an operator pause or host block.
+
+## Holds after restore
+
+After a **single-site restore**, use the ordinary `keelstead job ack ID` after verifying the original effects and settling the linked operations. An imported site gets its own identity. Queued jobs keep their original targets and still undergo revision checks.
+
+A **whole-host restore** requires an empty, freshly initialized target and excludes the source queue. In rare cases the target agent may have stopped after marking a full backup running but before writing any inventory intent. Its local review hold can outlive the restore. Keep dispatch paused, inspect `keelstead agent status`, `keelstead job status ID` and `keelstead backup history`, and confirm that the old backup was requested on the empty target. Then run `keelstead job ack ID --after-host-restore` with that single request ID.
+
+This option requires the same target server, its original initialization UUID, a subsequent host restore and no matching request in the restored inventory. It cannot release a site hold or skip a migration check. Review remaining holds, cancel stale waiters and resume separately. Never copy the source queue, delete the queue file or edit the journal to clear a hold.
+
+## Upgrade order
+
+For a downgrade from schema 25, [stop and remove all labelled worker and scheduler containers](BACKUP-RECOVERY.md#downgrading-from-schema-25) before starting the older binaries.
+
+For dev.9 hosts, use the [candidate upgrade and rollback runbook](UPGRADE-v0.3.4.md). The local `queue.db` has its own schema version, currently 4. Startup upgrades earlier queues in place. Drain schema 2 or 3 first. A queued, waiting or running request on either version prevents upgrade. Schema 4 adds durable API backup attribution and cancellation on account generation changes. Schema 3 adds the operator, session digests, audit events and minute counters. The migration commits all four tables together. Version 2 permits one backup and one change. An older agent cannot open the upgraded file. Save the drained queue and its matching binaries before upgrading. If startup reports a newer queue schema, keep the queue intact and install a compatible agent and CLI. Do not clear the version marker or recreate the file. Inventory schema 25 and socket protocol 1 are separate compatibility checks.
+
+1. Disable management with the matching CLI if installed. On Step B or later export the audit to private storage. Stop new submissions and coordinate CI, scheduled backups and direct operators. Drain the queue or cancel waiting requests. Resolve reviews first.
+2. Run `keelstead agent pause` and check `keelstead agent status` for `Paused` true, `Active` null and `Queued` and `Incompatible` zero, no outstanding holds and no host block. Stop the unit and wait for it to exit.
+3. Verify a compatible full backup. Keep a separate private, encrypted local rollback copy of the stopped, drained `queue.db` alongside the matching inventory, configuration and binaries. Host restore excludes the queue. Never copy pending requests onto a replacement host.
+4. Replace both binaries and the unit together. If the optional management probe is installed, disable it first and update its matching binary and units using the [probe guide](INSTALLATION.md#optional-management-probe). Reload systemd, start the service and compare `keelstead version`, `keelstead-agent version` and `keelstead agent status`. The two programs must agree on the socket protocol. Protocol 1 allows status, list, inspection, pause and cancellation across builds. Submission, acknowledgement and resume require matching builds. Use the previous matching pair to drain a pre-protocol installation.
+5. Inspect job history and host health. Resume dispatch explicitly and restore the normal submission schedule.
+
+**Rollback before new work.** Disable the API, export audit, drain and pause the queue, then stop the agent, API and password units. Restore the complete matching schema 2 or 3 set saved in step 3, including prior units, Caddy configuration, application inventory, settings and binaries. Keep the password units when returning to dev.4. When returning to v0.3.3-dev.9 remove the password units and the optional management units and their dedicated runtime paths. Confirm ownership and dependencies before removing a dedicated account. Reload systemd and verify pause state, history, site health and agent version before resuming. Never replay an older queue against newer work. If anything changed since the snapshot, reconcile that state first.

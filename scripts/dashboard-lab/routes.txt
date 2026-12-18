@@ -1,0 +1,20 @@
+package routing
+
+import (
+	"os"
+	"strings"
+	"testing"
+)
+
+func TestLabConfig(t *testing.T) {
+	base, err := Render(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := string(Management{ID: apiID}.render(base).File)
+	// Keep Host and the TLS name intact. SSH owns the browser-facing port.
+	config = strings.ReplaceAll(config, ":9443 {", ":10443 {")
+	if err := os.WriteFile(os.Getenv("OUTPUT"), []byte(config), 0600); err != nil {
+		t.Fatal(err)
+	}
+}

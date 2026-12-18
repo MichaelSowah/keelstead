@@ -1,0 +1,12 @@
+// Values selected at runtime must also enter the offline Vite bundle.
+export const siteIcons = {
+  php: 'i-lucide-layers', go: 'i-lucide-code-xml', docker: 'i-lucide-box',
+  static: 'i-lucide-file-code', proxy: 'i-lucide-network'
+}
+export const stateIcons = {
+  active: 'i-lucide-circle-check', stopped: 'i-lucide-circle-stop',
+  unknown: 'i-lucide-circle-question-mark', attention: 'i-lucide-triangle-exclamation-point',
+  waiting: 'i-lucide-clock', running: 'i-lucide-loader-circle',
+  failed: 'i-lucide-circle-x', cancelled: 'i-lucide-ban'
+}
+export const bundledIcons = [...Object.values(siteIcons), ...Object.values(stateIcons)]

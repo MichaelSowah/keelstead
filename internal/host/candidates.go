@@ -1,0 +1,345 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package host
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"runtime"
+	"time"
+
+	"github.com/keelstead/keelstead/internal/inventory"
+	"github.com/keelstead/keelstead/internal/site"
+)
+
+type candidateEngine interface {
+	CheckNewBridges(context.Context, int) error
+	CheckBridge(context.Context, site.Site, []site.Process, int) error
+	CommandExit(context.Context, site.Site) (int, error)
+	Command(context.Context, site.Site, site.Environment, []string, io.Writer) (int, error)
+	Runtime(context.Context, site.Site) (string, error)
+	Pull(context.Context, string) (string, error)
+	Create(context.Context, site.Site, site.Environment) (string, error)
+	Start(context.Context, site.Site) error
+	Binding(context.Context, site.Site) (uint16, error)
+	Remove(context.Context, site.Site) error
+	Inspect(context.Context, site.Site) (site.Runtime, error)
+	Stop(context.Context, site.Site) error
+	Logs(context.Context, site.Site, int, bool, io.Writer, []string) error
+	Close() error
+}
+
+type unfinishedOperation struct {
+	id, kind string
+}
+
+func (e *unfinishedOperation) Error() string {
+	return "unfinished " + e.kind + "; run keelstead site reconcile"
+}
+
+func requireSettled(db *inventory.Store) error {
+	if p, err := db.PendingCommand(); err != nil {
+		return err
+	} else if p.ID != "" {
+		return &unfinishedOperation{p.ID, "one-off command"}
+	}
+	if p, err := db.PendingPower(); err != nil {
+		return err
+	} else if p.ID != "" {
+		return &unfinishedOperation{p.ID, "start or stop"}
+	}
+	if p, err := db.PendingRoute(); err != nil {
+		return err
+	} else if p.ID != "" {
+		return &unfinishedOperation{p.ID, "route change"}
+	}
+	return nil
+}
+
+func (m SiteManager) writeSite(domain string, fn func(*inventory.Store, site.Site) error) error {
+	return m.updateSite(context.Background(), domain, false, fn)
+}
+func (m SiteManager) updateSite(ctx context.Context, domain string, retiring bool, fn func(*inventory.Store, site.Site) error) error {
+	domain, err := site.Domain(domain)
+	if err != nil {
+		return err
+	}
+	return m.inventoryContext(targets(ctx, domain), true, func(db *inventory.Store, h inventory.Server) error {
+		if err := requireSettled(db); err != nil {
+			return err
+		}
+		item, err := db.Site(domain)
+		if err != nil {
+			return err
+		}
+		if item.ServerID != h.ID {
+			return errors.New("site belongs to another server")
+		}
+		if p, e := db.PendingRetirement(); e != nil {
+			return e
+		} else if p.ID != "" && (!retiring || p.SiteID != item.ID) {
+			return fmt.Errorf("interrupted retirement; preview and confirm site delete %s again", p.Domain)
+		}
+		return fn(db, item)
+	})
+}
+
+func (m SiteManager) Authorize(domain, repo string) error {
+	return m.writeSite(domain, func(db *inventory.Store, s site.Site) error {
+		if s.Direct() {
+			return errContainerOnly
+		}
+		if s.EnvironmentName == "staging" && s.Repository == "" {
+			if !stageRuntime(s.Type) {
+				return errors.New("unsupported staging runtime")
+			}
+			prod, err := db.StagingSource(s)
+			if err != nil {
+				return err
+			}
+			if repo != prod.Repository {
+				return errors.New("authorize the source repository explicitly on staging")
+			}
+		}
+		return db.Authorize(s, repo)
+	})
+}
+
+func (m SiteManager) Launch(ctx context.Context, domain, image string, expected int64) (site.Candidate, error) {
+	var result site.Candidate
+	err := m.updateSite(ctx, domain, false, func(db *inventory.Store, s site.Site) error {
+		var e error
+		result, e = m.launchPrivate(ctx, db, s, image, expected)
+		return e
+	})
+	return result, err
+}
+
+func (m SiteManager) requireServices() error {
+	for _, check := range m.services() {
+		if check.Err != nil {
+			return fmt.Errorf("%s: %w", check.Name, check.Err)
+		}
+	}
+	return nil
+}
+
+func (m SiteManager) launchPrivate(ctx context.Context, db *inventory.Store, s site.Site, image string, expected int64) (site.Candidate, error) {
+	if s.Direct() {
+		return site.Candidate{}, errContainerOnly
+	}
+	if err := s.Allows(image); err != nil {
+		return site.Candidate{}, err
+	}
+	if expected != s.Revision {
+		return site.Candidate{}, errors.New("active revision changed")
+	}
+	c := s.Candidate
+	if c.Open() && (c.Step != "ready" || c.Image != image) {
+		return site.Candidate{}, errors.New("a private candidate already exists; inspect site status and discard it before replacing")
+	}
+	if err := m.requireServices(); err != nil {
+		return site.Candidate{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return site.Candidate{}, err
+	}
+	docker, err := m.connect()
+	if err != nil {
+		return site.Candidate{}, err
+	}
+	defer docker.Close()
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	if c.Step == "ready" {
+		if err = checkCandidateBridge(ctx, db, docker, s); err != nil {
+			return site.Candidate{}, err
+		}
+		if err = checkReady(ctx, docker, s); err != nil {
+			return site.Candidate{}, err
+		}
+		return c, nil
+	}
+	if err = checkNewRelease(ctx, db, docker, s); err != nil {
+		return site.Candidate{}, err
+	}
+	s.Candidate, err = db.BeginCandidate(s, image, expected)
+	if err != nil {
+		return site.Candidate{}, err
+	}
+	return m.launch(ctx, db, docker, s)
+}
+
+func checkReady(ctx context.Context, docker candidateEngine, s site.Site) error {
+	port, err := docker.Binding(ctx, s)
+	if err != nil || port != s.Candidate.Port {
+		return errors.New("candidate binding changed")
+	}
+	if err = s.WaitReady(ctx, port); err != nil {
+		return err
+	}
+	if current, err := docker.Binding(ctx, s); err != nil || current != port {
+		return errors.New("candidate changed during readiness check")
+	}
+	return nil
+}
+
+func (m SiteManager) launch(ctx context.Context, db *inventory.Store, docker candidateEngine, s site.Site) (site.Candidate, error) {
+	c := &s.Candidate
+	failed := func(reason string, cause error) (site.Candidate, error) {
+		c.Failure = reason
+		cleanupErr := removeCandidate(db, docker, s, "failed")
+		return site.Candidate{}, errors.Join(fmt.Errorf("%s: %w", reason, cause), cleanupErr)
+	}
+	id, err := docker.Pull(ctx, c.Image)
+	if err != nil {
+		return failed("image verification failed", err)
+	}
+	if err = db.AdvanceCandidate(c, "creating", "linux/"+runtime.GOARCH, id); err != nil {
+		return failed("release recording failed", err)
+	}
+	env, err := m.environment(db, s, c.Config)
+	if err != nil {
+		return failed("configuration failed", err)
+	}
+	c.ContainerID, err = docker.Create(ctx, s, env)
+	if err != nil {
+		return failed("creation failed", err)
+	}
+	if err = db.AdvanceCandidate(c, "starting", "", ""); err != nil {
+		return failed("container recording failed", err)
+	}
+	// A long image pull may outlive the initial policy check.
+	if s.Isolated() {
+		if err = m.requireServices(); err != nil {
+			return failed("staging prerequisites changed", err)
+		}
+	}
+	if err = docker.Start(ctx, s); err != nil {
+		return failed("start failed", err)
+	}
+	c.Port, err = docker.Binding(ctx, s)
+	if err != nil {
+		return failed("binding verification failed", err)
+	}
+	if err = db.AdvanceCandidate(c, "probing", "", ""); err != nil {
+		return failed("port recording failed", err)
+	}
+	if err = checkReady(ctx, docker, s); err != nil {
+		return failed("readiness failed", err)
+	}
+	if s.Type != "docker" {
+		c.Runtime, err = docker.Runtime(ctx, s)
+		if err != nil {
+			return failed("runtime check failed", err)
+		}
+	}
+	if err = db.AdvanceCandidate(c, "ready", "", ""); err != nil {
+		return failed("readiness recording failed", err)
+	}
+	return *c, nil
+}
+
+func removeCandidate(db *inventory.Store, docker candidateEngine, s site.Site, final string) error {
+	// Use a fresh deadline for compensation even after a canceled pull or probe.
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	c := &s.Candidate
+	if c.Step != "removing" {
+		if err := db.AdvanceCandidate(c, "removing", "", ""); err != nil {
+			return err
+		}
+	}
+	if err := docker.Remove(ctx, s); err != nil {
+		return fmt.Errorf("cleanup incomplete, retry site discard: %w", err)
+	}
+	return db.AdvanceCandidate(c, final, "", "")
+}
+
+func (m SiteManager) Discard(domain, id string) error {
+	return m.discard(context.Background(), domain, id)
+}
+func (m SiteManager) discard(ctx context.Context, domain, id string) error {
+	return m.updateSite(ctx, domain, false, func(db *inventory.Store, s site.Site) error {
+		if !s.Candidate.Open() || s.Candidate.ID != id {
+			return errors.New("no matching private candidate")
+		}
+		if s.Direct() {
+			return db.DiscardArtifact(s)
+		}
+		docker, err := m.connect()
+		if err != nil {
+			return err
+		}
+		defer docker.Close()
+		cutover, e := db.IsCutover(id)
+		if e != nil {
+			return e
+		}
+		if cutover {
+			s.Recovery = false
+		}
+		return removeCandidate(db, docker, s, "discarded")
+	})
+}
+
+// With the writer lock held and no route change pending, any incomplete
+// launch is abandoned. Only ordinary ready candidates are operator checkpoints.
+func (m SiteManager) reconcileCandidates(db *inventory.Store, h inventory.Server, busy ticketScope) error {
+	items, err := db.Sites()
+	if err != nil {
+		return err
+	}
+	var docker candidateEngine
+	for _, s := range items {
+		if busy.has(s.Domain) {
+			continue
+		}
+		c := &s.Candidate
+		if !c.Open() {
+			continue
+		}
+		cutover, e := db.IsCutover(c.ID)
+		if e != nil {
+			return e
+		}
+		if cutover {
+			s.Recovery = false
+		}
+		if c.Step == "ready" && !cutover {
+			isPromotion, err := db.IsPromotion(c.ID)
+			if err != nil {
+				return err
+			}
+			if !isPromotion {
+				continue
+			}
+		}
+		if s.ServerID != h.ID || c.ID == s.Active.ID || (c.ContainerID != "" && c.ContainerID == s.Active.ContainerID) {
+			return errors.New("invalid cleanup target")
+		}
+		if s.Direct() {
+			if err := db.DiscardArtifact(s); err != nil {
+				return err
+			}
+			continue
+		}
+		if docker == nil {
+			docker, err = m.connect()
+			if err != nil {
+				return err
+			}
+			defer docker.Close()
+		}
+		if c.Failure == "" {
+			c.Failure = "interrupted deployment"
+		}
+		if err = removeCandidate(db, docker, s, "failed"); err != nil {
+			return err
+		}
+	}
+	return nil
+}

@@ -1,0 +1,166 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package inventory
+
+import (
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"github.com/google/uuid"
+	"github.com/keelstead/keelstead/internal/site"
+	"github.com/keelstead/keelstead/internal/vault"
+	"slices"
+	"strings"
+)
+
+// Import only typed environment data. Never execute SQL or restore host
+// tables from a site archive. Fresh identities get new secret scopes.
+type siteRecords struct {
+	Secrets []struct {
+		Site, Environment, Name string
+		Version                 int `json:"key_version"`
+		Nonce, Ciphertext       []byte
+	}
+	Settings []struct {
+		Site            string `json:"site_id"`
+		Name            string
+		Revision        int64
+		Secret, Removed int
+	}
+	Jobs []struct {
+		ID, Target, Step string
+		Review           *string `json:"review"`
+	} `json:"migration_jobs"`
+	Migrations []struct {
+		ID          string `json:"job_id"`
+		Database    string `json:"database_id"`
+		Environment string `json:"environment_id"`
+		Name, Image string
+		Fingerprint []byte
+	}
+}
+
+// The caller owns an unpublished inventory. Credentials for managed
+// PostgreSQL are always generated separately on the destination.
+func (s *Store) ImportRecords(item, source site.Site, raw, oldKey, newKey []byte) error {
+	var records siteRecords
+	if err := json.Unmarshal(raw, &records); err != nil {
+		return err
+	}
+	values := map[string]string{}
+	for _, v := range records.Secrets {
+		if v.Site != source.ID || v.Environment != source.EnvironmentName {
+			return errors.New("foreign secret scope")
+		}
+		b, e := vault.Open(oldKey, vault.Scope{Site: v.Site, Environment: v.Environment, Name: v.Name}, vault.Record{Version: v.Version, Nonce: v.Nonce, Ciphertext: v.Ciphertext})
+		if e != nil {
+			return errors.New("cannot recover settings using the supplied source key")
+		}
+		if strings.HasPrefix(v.Name, "env/") {
+			values[v.Name] = string(b)
+		}
+		clear(b)
+	}
+	active := source.Config
+	if source.Revision > 0 {
+		active = source.Active.Config
+	}
+	batch := map[string]site.Setting{}
+	for _, v := range records.Settings {
+		if v.Site != source.ID || v.Revision < 1 || v.Revision > source.Config {
+			return errors.New("foreign setting revision")
+		}
+		if v.Revision > active {
+			continue
+		}
+		if v.Removed == 1 {
+			delete(batch, v.Name)
+			continue
+		}
+		value, ok := values[scope(source, v.Name, v.Revision).Name]
+		if !ok {
+			return errors.New("missing setting value")
+		}
+		batch[v.Name] = site.Setting{Value: value, Secret: v.Secret == 1}
+	}
+	if len(batch) > 0 {
+		rev, e := s.ChangeSettings(item, newKey, batch)
+		if e != nil {
+			return e
+		}
+		item.Config = rev
+	}
+	details := map[string]Migration{}
+	for _, m := range records.Migrations {
+		if m.Environment != source.ID || m.Database != source.Database.ID || m.Database == "" {
+			return errors.New("foreign migration")
+		}
+		details[m.ID] = Migration{Name: m.Name, Image: m.Image, command: hex.EncodeToString(m.Fingerprint)}
+	}
+	var history []Migration
+	for _, j := range records.Jobs {
+		if j.Target != source.ID {
+			return errors.New("foreign migration job")
+		}
+		m, ok := details[j.ID]
+		if !ok {
+			if j.Review == nil || *j.Review != "historical" {
+				return errors.New("unresolved legacy migration history")
+			}
+			continue
+		}
+		delete(details, j.ID)
+		m.Step = j.Step
+		if j.Review != nil {
+			m.Review = *j.Review
+		}
+		history = append(history, m)
+	}
+	if len(details) > 0 {
+		return errors.New("missing migration job")
+	}
+	return s.importHistory(item, history)
+}
+
+func (s *Store) CopyHistory(source, target site.Site) error {
+	history, err := s.Migrations(source.ID)
+	if err != nil {
+		return err
+	}
+	slices.Reverse(history)
+	return s.importHistory(target, history)
+}
+
+func (s *Store) importHistory(item site.Site, history []Migration) error {
+	if len(history) == 0 {
+		return nil
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, m := range history {
+		if m.Name == "legacy" && m.command == "" && m.Review == "historical" {
+			continue
+		}
+		fp, e := hex.DecodeString(m.command)
+		if e != nil || len(fp) != 32 || !migrationName.MatchString(m.Name) || item.Database.ID == "" || (!m.applied() && m.Review != "not-applied") {
+			return errors.New("review migration history before copying data")
+		}
+		job := uuid.NewString()
+		if err = change(tx, "INSERT INTO jobs(id,operation,target,step,finished_at) VALUES(?,'site.migrate',?,?,CURRENT_TIMESTAMP)", job, item.ID, m.Step); err != nil {
+			return err
+		}
+		if err = change(tx, "INSERT INTO migrations(job_id,environment_id,database_id,name,image,config,fingerprint) VALUES(?,?,?,?,?,?,?)", job, item.ID, item.Database.ID, m.Name, m.Image, item.Config, fp); err != nil {
+			return err
+		}
+		if m.Review != "" {
+			if err = change(tx, "INSERT INTO jobs(id,operation,target,step,finished_at) VALUES(?,'site.migration.review',?,?,CURRENT_TIMESTAMP)", uuid.NewString(), job, m.Review); err != nil {
+				return err
+			}
+		}
+	}
+	return tx.Commit()
+}

@@ -1,0 +1,188 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package host
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"runtime"
+
+	"github.com/keelstead/keelstead/internal/engine"
+	"github.com/keelstead/keelstead/internal/inventory"
+	"github.com/keelstead/keelstead/internal/routing"
+	"github.com/keelstead/keelstead/internal/site"
+)
+
+// SiteManager keeps the host checks common to every caller of the site API.
+type SiteManager struct {
+	host      layout
+	services  func() []Check
+	supported func() error
+	connect   func() (candidateEngine, error)
+	router    router
+}
+
+func Sites() SiteManager {
+	return SiteManager{production, Services, Supported, func() (candidateEngine, error) { return engine.Local() }, routing.System()}
+}
+
+func (m SiteManager) withInventory(write bool, fn func(*inventory.Store, inventory.Server) error) error {
+	return m.inventoryContext(context.Background(), write, fn)
+}
+func (m SiteManager) inventoryContext(ctx context.Context, write bool, fn func(*inventory.Store, inventory.Server) error) error {
+	if w, ok := ctx.Value(writerKey{}).(queuedWriter); ok && write {
+		return fn(w.db, w.server)
+	}
+	if err := m.supported(); err != nil {
+		return err
+	}
+	l := m.host
+	if err := l.directories(false); err != nil {
+		return err
+	}
+	var guard *admission
+	if write {
+		epoch, err := l.restoreEpoch()
+		if err != nil {
+			return err
+		}
+		guard, err = waitLock(ctx, l.data)
+		if err != nil {
+			return err
+		}
+		defer guard.Close()
+		current, err := l.restoreEpoch()
+		if err != nil {
+			return err
+		}
+		if epoch != current {
+			return errors.New("host restored during admission, inspect the new inventory")
+		}
+		if owner, ok := ctx.Value(captureKey{}).(*captureOwner); ok {
+			owner.file, owner.guard = guard.owner, guard
+		}
+	}
+	if err := l.checkRestore(); err != nil {
+		return err
+	}
+	if err := private(l.database(), false); err != nil {
+		return err
+	}
+	s, err := inventory.Open(l.database(), !write)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	if guard != nil {
+		s.TrackOperations(guard.claimOperation)
+	}
+	h, err := s.Server()
+	if err != nil {
+		return err
+	}
+	if err = l.verify(s, h); err != nil {
+		return err
+	}
+	if h.Step == "awaiting_confirmation" {
+		return ErrPending
+	}
+	if h.Step != "complete" || len(h.Pending) != 0 {
+		return errors.New("host initialization incomplete")
+	}
+	if write && l == production && ctx.Value(callerKey{}) != apiDisable {
+		if err := recoverAPI(ctx, s, h); err != nil {
+			return err
+		}
+	}
+	return fn(s, h)
+}
+
+func (m SiteManager) Create(spec site.Spec) (item site.Site, err error) {
+	if err = site.CheckCustomerDomain(spec.Domain); err != nil {
+		return
+	}
+	if err = spec.Validate(); err != nil {
+		return
+	}
+	err = m.withInventory(true, func(s *inventory.Store, h inventory.Server) error {
+		if p, e := s.PendingRetirement(); e != nil {
+			return e
+		} else if p.ID != "" {
+			return fmt.Errorf("finish retiring %s first", p.Domain)
+		}
+		var e error
+		item, e = s.Register(h.ID, spec)
+		return e
+	})
+	return
+}
+
+func (m SiteManager) List() (items []site.Site, err error) {
+	err = m.withInventory(false, func(s *inventory.Store, h inventory.Server) error {
+		var e error
+		items, e = s.Sites()
+		if e != nil {
+			return e
+		}
+		for _, item := range items {
+			if item.ServerID != h.ID {
+				return errors.New("site belongs to another server")
+			}
+		}
+		return nil
+	})
+	if err == nil {
+		m.observe(items)
+	}
+	return
+}
+
+func (m SiteManager) recorded(domain string) (item site.Site, err error) {
+	domain, err = site.Domain(domain)
+	if err != nil {
+		return
+	}
+	err = m.withInventory(false, func(s *inventory.Store, h inventory.Server) error {
+		var e error
+		item, e = s.Site(domain)
+		if e != nil {
+			return e
+		}
+		if item.ServerID != h.ID {
+			return errors.New("site belongs to another server")
+		}
+		return nil
+	})
+	return
+}
+
+// Preview never pulls an image, binds a port or changes the inventory.
+func (m SiteManager) Preview(domain, image string) (site.Plan, error) {
+	if err := site.Image(image); err != nil {
+		return site.Plan{}, err
+	}
+	item, err := m.recorded(domain)
+	if err != nil {
+		return site.Plan{}, err
+	}
+	if item.Direct() {
+		return site.Plan{}, errContainerOnly
+	}
+	if item.Repository != "" {
+		if err = item.Allows(image); err != nil {
+			return site.Plan{}, err
+		}
+	}
+	for _, check := range m.services() {
+		if check.Err != nil {
+			return site.Plan{}, fmt.Errorf("%s: %w", check.Name, check.Err)
+		}
+	}
+	return site.Plan{Site: item, Image: image, Platform: "linux/" + runtime.GOARCH}, nil
+}
+
+func (m SiteManager) SetMemory(domain string, n int64) error {
+	return m.writeSite(domain, func(db *inventory.Store, s site.Site) error { return db.SetMemory(s, n) })
+}

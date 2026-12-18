@@ -1,0 +1,274 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package host
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"time"
+
+	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/inventory"
+	"github.com/keelstead/keelstead/internal/site"
+)
+
+type PromotionRequest struct {
+	Stage, Production, Baseline, Upstream string
+	StageRevision                         int64
+	Confirm, Schema, Version              string
+	Commands                              [][]string
+}
+
+type PromotionPlan struct {
+	Production, Stage site.Site
+	Target            site.Candidate
+	Migrations        inventory.MigrationPlan
+	Processes         []site.Process
+	Confirmation      string
+}
+
+// Promote previews when Confirm is empty. Each invocation independently
+// reloads the two environments after acquiring the host writer. No lock gap
+// separates the final check, backup, migrations and verified traffic switch.
+func (m SiteManager) Promote(ctx context.Context, o PromotionRequest, out io.Writer) (plan PromotionPlan, err error) {
+	o.Stage, err = site.Domain(o.Stage)
+	if err != nil {
+		return
+	}
+	if o.Confirm != "" {
+		ctx = withPromotionOwner(ctx)
+	}
+	err = m.updateSite(targets(ctx, o.Stage), o.Production, false, func(db *inventory.Store, prod site.Site) error {
+		stage, e := db.Site(o.Stage)
+		if e != nil {
+			return e
+		}
+		if stage.BaselineID == "" || stage.BaselineID != o.Baseline || stage.Revision <= 0 || stage.Revision != o.StageRevision || stage.Stopped || stage.Mode != "local" || stage.Config != stage.Active.Config {
+			return errors.New("expected the reviewed active staging revision, settings and baseline")
+		}
+		source, e := db.StagingSource(stage)
+		if e != nil {
+			return e
+		}
+		expected := prod.Spec
+		expected.Domain = stage.Domain
+		if source.ID != prod.ID || stage.Spec != expected || stage.Uploads != prod.Uploads || stage.Candidate.Open() || prod.Candidate.Open() {
+			return errors.New("production binding, resources or pending candidate changed; inspect both environments")
+		}
+		plan.Production, plan.Stage = prod, stage
+		plan.Processes, e = db.Processes(prod)
+		if e != nil {
+			return e
+		}
+		for _, p := range plan.Processes {
+			if !p.Enabled || p.Draining {
+				return errors.New("unfinished process change; run site reconcile")
+			}
+		}
+		plan.Migrations, e = db.ReconcileMigrations(prod, stage)
+		if e != nil {
+			return e
+		}
+		if e = plan.selectRelease(db, o.Upstream); e != nil {
+			return e
+		}
+		data, e := json.Marshal(plan)
+		if e != nil {
+			return e
+		}
+		plan.Confirmation = fmt.Sprintf("%x", sha256.Sum256(data))
+		if o.Confirm != "" {
+			if o.Confirm != plan.Confirmation {
+				return errors.New("promotion plan changed; review a fresh check")
+			}
+			if e = plan.validateCommands(m.host, o); e != nil {
+				return e
+			}
+		} else if o.Schema != "" || len(o.Commands) > 0 {
+			return errors.New("preview does not accept executable changes")
+		}
+		var docker candidateEngine
+		if !prod.Direct() {
+			if e = m.requireServices(); e != nil {
+				return e
+			}
+			docker, e = m.connect()
+			if e != nil {
+				return e
+			}
+			defer docker.Close()
+			if e = checkNewRelease(ctx, db, docker, prod); e != nil {
+				return e
+			}
+		}
+		if e = m.checkPair(ctx, db, plan, docker); e != nil {
+			return e
+		}
+		if o.Confirm == "" {
+			return nil
+		}
+		return m.applyPromotion(ctx, db, plan, o, docker, out)
+	})
+	return
+}
+
+func (p *PromotionPlan) selectRelease(db *inventory.Store, upstream string) error {
+	prod, st := p.Production, p.Stage
+	if prod.Type != "proxy" && upstream != "" {
+		return errors.New("only proxy promotion accepts an upstream")
+	}
+	switch prod.Type {
+	case "proxy":
+		if upstream == "" {
+			return errors.New("specify an approved production upstream")
+		}
+		origin, err := db.Approved(prod, upstream)
+		if err != nil {
+			return err
+		}
+		if origin.URL == st.Active.Origin.URL || origin.Address == st.Active.Origin.Address {
+			return errors.New("cannot promote a test upstream")
+		}
+		p.Target = site.Candidate{Origin: origin, Digest: origin.Digest(prod.Health)}
+	case "static":
+		p.Target = site.Candidate{Digest: st.Active.Digest, IndexHash: st.Active.IndexHash}
+	default:
+		if !stageRuntime(prod.Type) || prod.Repository != st.Repository || prod.Allows(st.Active.Image) != nil {
+			return errors.New("unapproved staged release")
+		}
+		p.Target = site.Candidate{Image: st.Active.Image, ReleaseID: st.Active.ReleaseID, Runtime: st.Active.Runtime}
+	}
+	if prod.Direct() && p.Target.Digest == prod.Active.Digest || !prod.Direct() && p.Target.Image == prod.Active.Image {
+		return errors.New("production already serves this release")
+	}
+	return nil
+}
+
+func (p PromotionPlan) validateCommands(l layout, o PromotionRequest) error {
+	if p.Production.Direct() {
+		if o.Schema != "" || len(o.Commands) != 0 {
+			return errors.New("direct routes do not accept migrations")
+		}
+		return nil
+	}
+	if len(p.Migrations.Pending) == 0 {
+		if o.Schema != "unchanged" || len(o.Commands) != 0 {
+			return errors.New("no pending migrations; confirm --schema=unchanged without commands")
+		}
+		return nil
+	}
+	if o.Schema != "expand" {
+		return errors.New("pending migrations require --schema=expand and compatibility with the current release")
+	}
+	key, err := os.ReadFile(l.key())
+	if err != nil {
+		return err
+	}
+	return p.Migrations.MatchCommands(key, o.Commands)
+}
+
+// Check both the persisted Caddy targets and live responses. The production
+// release has to remain available for rollback after an additive migration.
+func (m SiteManager) checkPair(ctx context.Context, db *inventory.Store, p PromotionPlan, d candidateEngine) error {
+	routes, _, err := renderChange(db, p.Production)
+	if err != nil {
+		return err
+	}
+	for _, s := range []site.Site{p.Stage, p.Production} {
+		if err = m.router.Check(ctx, routes, s); err != nil {
+			return fmt.Errorf("check %s route: %w", s.Domain, err)
+		}
+		if s.Direct() {
+			err = m.checkArtifact(ctx, db, s, s.Active)
+		} else {
+			s.Candidate = s.Active
+			err = checkReady(ctx, d, s)
+		}
+		if err != nil {
+			return fmt.Errorf("check %s release: %w", s.Domain, err)
+		}
+		if err = m.router.Verify(ctx, s); err != nil {
+			return fmt.Errorf("check %s HTTPS: %w", s.Domain, err)
+		}
+	}
+	if p.Production.Type == "proxy" {
+		return m.checkArtifact(ctx, db, p.Production, p.Target)
+	}
+	return ctx.Err()
+}
+
+func (m SiteManager) applyPromotion(ctx context.Context, db *inventory.Store, p PromotionPlan, o PromotionRequest, d candidateEngine, out io.Writer) error {
+	prod, stage := p.Production, p.Stage
+	h, err := db.Server()
+	if err != nil {
+		return err
+	}
+	receipt, err := m.safetyBackup(ctx, db, h, p, o.Version, out)
+	if err != nil {
+		return err
+	}
+	if err := agent.Waiting(ctx, "promotion intent committed"); err != nil {
+		return err
+	}
+	for i, change := range p.Migrations.Pending {
+		opt := RunOptions{Migration: true, BackupConfirmed: true, MigrationID: change.Name, Image: stage.Active.Image, Args: o.Commands[i]}
+		code, e := m.runLocked(ctx, db, prod, opt, io.Discard)
+		if e != nil {
+			return fmt.Errorf("migration %s: %w", change.Name, e)
+		}
+		if code != 0 {
+			return fmt.Errorf("migration %s exited with status %d; inspect application state", change.Name, code)
+		}
+		fmt.Fprintln(out, "Applied migration:", change.Name)
+	}
+	if len(p.Migrations.Pending) > 0 {
+		current, e := db.ReconcileMigrations(prod, stage)
+		if e != nil {
+			return e
+		}
+		if len(current.Pending) != 0 {
+			return errors.New("migration history incomplete")
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 7*time.Minute)
+	defer cancel()
+	if prod.Type == "static" {
+		if err = m.copySnapshot(ctx, db, stage, prod); err != nil {
+			return err
+		}
+	}
+	binding := inventory.Promotion{Stage: stage, BackupID: receipt.ID, Confirmation: p.Confirmation, Schema: o.Schema}
+	prod.Candidate, err = db.BeginPromotion(prod, p.Target, binding)
+	if err != nil {
+		return err
+	}
+	if !prod.Direct() {
+		prod.Candidate, err = m.launch(ctx, db, d, prod)
+		if err != nil {
+			return err
+		}
+		if prod.Candidate.ReleaseID != stage.Active.ReleaseID || prod.Candidate.Runtime != stage.Active.Runtime {
+			return errors.Join(errors.New("production runtime differs from the staged release"), removeCandidate(db, d, prod, "failed"))
+		}
+	}
+	if err = m.checkPair(ctx, db, p, d); err == nil {
+		if prod.Direct() {
+			err = m.checkArtifact(ctx, db, prod, prod.Candidate)
+		} else {
+			err = checkReady(ctx, d, prod)
+		}
+	}
+	if err == nil {
+		err = m.publish(ctx, db, prod, prod.Mode, "site.promote", d)
+	}
+	if err != nil {
+		return fmt.Errorf("inspect site status and run site reconcile before retrying promotion: %w", err)
+	}
+	return nil
+}

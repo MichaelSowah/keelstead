@@ -2,7 +2,29 @@
 
 [Roadmap](ROADMAP.md) · [Naming conventions](CONVENTIONS.md) · [Security](SECURITY.md)
 
-Keelstead is in planning. The project licenses are set. The public contribution process is still being prepared. No separate contributor license agreement has been adopted.
+Keelstead is in early development. The public contribution process is still being prepared. No separate contributor license agreement has been adopted.
+
+## Local checks
+
+Run `go test ./...`, `go vet ./...` and `go test -race ./...` from the repository root. The tests use temporary directories and generated identities. They need no root privileges, installed host services or production keys. Test the installed CLI separately on a disposable Ubuntu machine using the [installation guide](INSTALLATION.md). Use the [installer acceptance matrix](milestones/v0.1.1a.md#acceptance-evidence) for changes to packages, journaling or recovery.
+
+For [v0.1.6](milestones/v0.1.6.md), cover inventory versions 1–16 using disposable state. Test runtime mismatches, failed settings activation, database isolation, interrupted commands and reuse of retired domains. Use synthetic secrets. Exercise complete static rollback after removing the source, SPA asset 404s, unhealthy proxy targets and route recovery. The isolated Caddy test includes SPA regression checks. Exercise a failed first write, identical retry, conflicting domain, service failure and pending recovery. Run the loopback readiness tests with `go test ./internal/site`.
+
+The opt-in `TestIsolatedCaddy` test requires the Caddy executable, `ss` and a disposable network namespace with only loopback enabled. Run the compiled routing test binary as an unprivileged user inside that namespace with `KEELSTEAD_TEST_CADDY=1`. It uses a temporary Caddy home and opens fresh HTTPS connections to a neighboring site during 11 container switches. It also exercises a failed reload, restoration and conversion from an older managed Caddyfile.
+
+The same test runs 30 switches each for static snapshots, two HTTPS origins sharing a socket and alternating HTTP and HTTPS origins. Concurrent requests to the changing and neighboring sites must succeed on the first attempt with the expected content and revision. Any reload during these switches fails the test. A local TLS fixture checks the upstream Host and server name. A name absent from the certificate must produce HTTP 502.
+
+The [step C restore drill](milestones/v0.3.md#review-fixes-and-local-checks-for-c) needs a disposable PostgreSQL 16 container with root access, only loopback networking and an empty cluster. Before starting PostgreSQL, put a copy of the cluster’s `pg_hba.conf` at `/etc/postgresql/16/main/pg_hba.conf` owned by the postgres user. Start the cluster with `-c hba_file=/etc/postgresql/16/main/pg_hba.conf` and TCP disabled. Run the host test binary with `KEELSTEAD_TEST_BACKUP_LAB=1` and `-test.run '^Test(Snapshot|BackupPreemptionLab)' -test.v`. Check that `TestSnapshotPostgresRestore` ran. The test removes the two databases it created before restoring the archive into a fresh inventory. Discard the container after the run.
+
+The [busy upload tests](../internal/host/backup_integration_test.go) require a disposable Linux container with only loopback networking, an empty PostgreSQL 16 cluster on its default Unix socket and no host data mounted. Compile the host tests for the container architecture and run the binary as root inside the container with `KEELSTEAD_TEST_BACKUP_LAB=1` and `-test.run '^TestBusy' -test.v`. The tests create temporary databases, restore a row and its matching file from site and host archives, and exercise promotion with simulated Docker and routing while real files arrive. Discard the container and its data after the run.
+
+Lint the template with `actionlint templates/ci/deploy.yml`. Run the [example builds](CI-CD.md#run-the-templates-outside-github) from committed sources. Confirm a failed build prevents publication. Exercise the restricted deployment path with a dedicated key, including a lost reply, a wrong repository and reuse of a retired domain.
+
+The optional Linux AMD64 integration test runs on a disposable Ubuntu 24.04 Docker host as root. It uses a temporary inventory and a real pinned image. Both failure tests deliberately probe a missing path. The replacement test uses real Docker containers and a simulated router to keep the fixture private. Run it separately from the default suite.
+
+```bash
+KEELSTEAD_TEST_DOCKER=1 go test -count=1 -run '^TestDocker(Private|Replacement)Failure$' -v ./internal/host
+```
 
 ## Licensing contributions
 

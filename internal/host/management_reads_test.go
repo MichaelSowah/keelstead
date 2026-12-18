@@ -1,0 +1,216 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package host
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/backup"
+	"github.com/keelstead/keelstead/internal/inventory"
+	"github.com/keelstead/keelstead/internal/site"
+)
+
+func TestManagementReusedDomain(t *testing.T) {
+	ctx := t.Context()
+	l, o, _ := sandbox(t)
+	_, err := l.initialize(o, testMount)
+	must(t, err)
+	m := SiteManager{host: l, supported: func() error { return nil }, services: func() []Check { return nil }}
+	spec := site.Spec{Domain: "reuse.test", Type: "static", Health: "/"}
+	s, err := m.Create(spec)
+	must(t, err)
+	var inv string
+	must(t, m.withInventory(false, func(db *inventory.Store, _ inventory.Server) error {
+		var e error
+		inv, e = db.InventoryID()
+		return e
+	}))
+	target := func() error { return m.ManagementTarget(ctx, s.ServerID, inv, s.ID, s.Domain) }
+	must(t, target())
+	if !errors.Is(m.ManagementTarget(ctx, s.ServerID, uuid.NewString(), s.ID, s.Domain), site.ErrMissing) {
+		t.Fatal("inventory mismatch")
+	}
+	for i, scope := range []string{s.ID, "host", uuid.NewString()} {
+		r := Receipt{ID: uuid.NewString(), Scope: scope, ServerID: s.ServerID, Completed: time.Unix(100+int64(i), 0)}
+		dir := filepath.Join(l.backups(), r.ID)
+		must(t, os.MkdirAll(dir, 0700))
+		raw, err := json.Marshal(r)
+		must(t, err)
+		must(t, os.WriteFile(filepath.Join(dir, "receipt.json"), raw, 0600))
+	}
+	env, err := m.ManagementEnvironment(ctx, s.ID)
+	must(t, err)
+	if env.LastBackupAt == nil || *env.LastBackupAt != "1970-01-01T00:01:40Z" || env.State != "registered" || env.Workers == nil || env.SchedulerState != "disabled" {
+		t.Fatal(env)
+	}
+	must(t, m.Delete(ctx, s.Domain, Confirmation(s)))
+	replacement, err := m.Create(spec)
+	must(t, err)
+	if s.ID == replacement.ID || !errors.Is(target(), site.ErrMissing) {
+		t.Fatal("retired identity accepted")
+	}
+	if _, err = m.ManagementEnvironment(ctx, s.ID); !errors.Is(err, site.ErrMissing) {
+		t.Fatal(err)
+	}
+	env, err = m.ManagementEnvironment(ctx, replacement.ID)
+	must(t, err)
+	if env.LastBackupAt != nil {
+		t.Fatal("inherited old backup")
+	}
+	list, err := m.ManagementList(ctx, "", 26)
+	must(t, err)
+	if len(list) != 1 || list[0] != env.Summary {
+		t.Fatal(list)
+	}
+	list, err = m.ManagementList(ctx, replacement.ID, 26)
+	must(t, err)
+	if len(list) != 0 {
+		t.Fatal(list)
+	}
+}
+
+func TestManagementWorkerProjection(t *testing.T) {
+	ctx := t.Context()
+	m, d := replicaFixture(t)
+	must(t, m.SetProcess(ctx, stageSource, groupRequest("imports", 2)))
+	must(t, m.SetProcess(ctx, stageSource, schedulerProcess()))
+	d.restarting = "imports/1"
+	list, err := m.ManagementList(ctx, "", 26)
+	must(t, err)
+	for _, s := range list {
+		if s.Domain != stageSource {
+			continue
+		}
+		env, err := m.ManagementEnvironment(ctx, s.ID)
+		must(t, err)
+		if env.Summary != s || len(env.Workers) != 1 || env.Workers[0].Group != "imports" || env.Workers[0].Desired != 2 || env.Workers[0].Running != 1 || env.SchedulerState != "running" {
+			t.Fatal(env)
+		}
+		return
+	}
+	t.Fatal("missing production")
+}
+
+type stalledInspection struct {
+	*replicaDocker
+	entered chan struct{}
+}
+
+func (d stalledInspection) InspectProcessHealth(ctx context.Context, s site.Site, p site.Process) (string, error) {
+	d.entered <- struct{}{}
+	<-ctx.Done()
+	return "", ctx.Err()
+}
+func TestManagementInspectionBound(t *testing.T) {
+	m, d := replicaFixture(t)
+	ctx := t.Context()
+	must(t, m.SetProcess(ctx, stageSource, groupRequest("imports", 1)))
+	list, err := m.ManagementList(ctx, "", 26)
+	must(t, err)
+	var id string
+	for _, s := range list {
+		if s.Domain == stageSource {
+			id = s.ID
+		}
+	}
+	stalled := stalledInspection{d, make(chan struct{}, 3)}
+	m.connect = func() (candidateEngine, error) { return stalled, nil }
+	result := make(chan error, 2)
+	for range 2 {
+		go func() { _, e := m.ManagementEnvironment(ctx, id); result <- e }()
+		select {
+		case <-stalled.entered:
+		case err := <-result:
+			t.Fatal(err)
+		case <-time.After(3 * time.Second):
+			t.Fatal("inspection never started")
+		}
+	}
+	start := time.Now()
+	if _, err = m.ManagementEnvironment(ctx, id); err == nil || time.Since(start) > time.Second {
+		t.Fatal("excess detail not rejected immediately")
+	}
+	_, err = m.ManagementList(ctx, "", 26)
+	must(t, err)
+	for range 2 {
+		if !errors.Is(<-result, context.DeadlineExceeded) {
+			t.Fatal("inspection not bounded")
+		}
+	}
+}
+
+func TestManagementUnreadableReceipt(t *testing.T) {
+	m, _ := replicaFixture(t)
+	list, err := m.ManagementList(t.Context(), "", 26)
+	must(t, err)
+	id := uuid.NewString()
+	dir := filepath.Join(m.host.backups(), id)
+	must(t, os.MkdirAll(dir, 0700))
+	path := filepath.Join(dir, "receipt.json")
+	must(t, os.WriteFile(path, []byte("{"), 0600))
+	for _, mode := range []os.FileMode{0600, 0644} {
+		must(t, os.Chmod(path, mode))
+		for _, s := range list {
+			_, err = m.ManagementEnvironment(t.Context(), s.ID)
+			must(t, err)
+		}
+		if e := m.backupHealth(time.Now()).Err; !errors.Is(e, ErrBackupWarning) || !strings.Contains(e.Error(), id) {
+			t.Fatal(e)
+		}
+	}
+}
+
+func TestManagementBackupBinding(t *testing.T) {
+	for _, change := range []string{"retire", "replace", "settings", "revision"} {
+		t.Run(change, func(t *testing.T) {
+			ctx := t.Context()
+			m, _ := backupFixture(t)
+			s, err := m.Create(site.Spec{Domain: "bound.test", Type: "docker", Port: 8080, Health: "/"})
+			must(t, err)
+			if _, _, err = m.ManagementBackup(ctx, "", 0); !errors.Is(err, site.ErrMissing) {
+				t.Fatal(err)
+			}
+			if _, _, err = m.ManagementBackup(ctx, s.ID, 1); !errors.Is(err, agent.ErrRevision) {
+				t.Fatal(err)
+			}
+			if _, _, err = m.ManagementBackup(lowSpace(ctx), s.ID, 0); !errors.Is(err, backup.ErrSpace) {
+				t.Fatal(err)
+			}
+			domain, b, err := m.ManagementBackup(ctx, s.ID, 0)
+			must(t, err)
+			r := agent.Request{ID: uuid.NewString(), Domain: domain, Operation: "backup"}
+			switch change {
+			case "retire", "replace":
+				must(t, m.Delete(ctx, s.Domain, Confirmation(s)))
+				if change == "replace" {
+					_, err = m.Create(s.Spec)
+					must(t, err)
+				}
+			case "settings":
+				_, err = m.ChangeSettings(s.Domain, map[string]site.Setting{"VALUE": {Value: "changed"}})
+				must(t, err)
+			case "revision":
+				r.ExpectedRevision = 1
+			}
+			result := m.Execute(ctx, agent.Job{ID: r.ID, Actor: uuid.NewString(), Binding: b}, r, func() bool { t.Fatal("stale request reached running"); return false })
+			if result.State != agent.Failed {
+				t.Fatal(result)
+			}
+			attempts, err := m.BackupHistory()
+			must(t, err)
+			if len(attempts) != 0 {
+				t.Fatal("unexpected capture")
+			}
+		})
+	}
+}

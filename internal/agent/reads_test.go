@@ -1,0 +1,199 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/keelstead/keelstead/internal/management"
+	"github.com/keelstead/keelstead/internal/site"
+)
+
+type readHost struct {
+	*fake
+	binding Binding
+	after   string
+	during  func()
+	wrong   bool
+	failure error
+}
+
+func (f *readHost) ManagementList(_ context.Context, after string, limit int) ([]management.Summary, error) {
+	f.after = after
+	if after != "" {
+		return nil, nil
+	}
+	rows := make([]management.Summary, limit)
+	for i := range rows {
+		rows[i].ID = uuid.NewString()
+	}
+	return rows, f.failure
+}
+func (f *readHost) ManagementEnvironment(_ context.Context, id string) (management.Environment, error) {
+	if f.during != nil {
+		f.during()
+	}
+	if f.wrong {
+		id = uuid.NewString()
+	}
+	return management.Environment{Summary: management.Summary{ID: id}}, f.failure
+}
+func (f *readHost) ManagementTarget(_ context.Context, server, inventory, id, domain string) error {
+	if f.binding.Server != server || f.binding.Inventory != inventory || f.binding.Environment != id || domain != "one.test" {
+		return site.ErrMissing
+	}
+	return f.failure
+}
+func readLab(t *testing.T) (*authLab, *readHost, management.Request) {
+	l := newAuth(t)
+	h := &readHost{fake: &fake{}, binding: Binding{Server: uuid.NewString(), Inventory: uuid.NewString(), Environment: uuid.NewString()}}
+	l.queue.host = h
+	r := req("environments")
+	r.Session = l.check(l.credentials(), "login_ok").Token
+	r.Origin = ""
+	return l, h, r
+}
+
+func TestManagementReadSessions(t *testing.T) {
+	for _, action := range []string{"environments", "environment", "job"} {
+		t.Run(action, func(t *testing.T) {
+			l, _, r := readLab(t)
+			r.Action = action
+			if action != "environments" {
+				r.Target = uuid.NewString()
+			}
+			bad := r
+			bad.Session = ""
+			l.check(bad, "session")
+			bad = r
+			bad.Origin = "https://other.test"
+			l.check(bad, "origin")
+			l.at = l.at.Add(idleLife)
+			l.check(r, "session")
+		})
+	}
+	l, h, r := readLab(t)
+	r.Action = "environment"
+	r.Target = h.binding.Environment
+	l.check(r, "environment")
+	h.wrong = true
+	l.check(r, "not_found")
+	h.wrong = false
+	h.failure = errors.New("private failure")
+	l.check(r, "unavailable")
+	h.failure = nil
+	h.during = func() { must(t, l.admin.Control(t.Context(), "operator.revoke")) }
+	if l.check(r, "session").Environment != nil {
+		t.Fatal("stale response")
+	}
+}
+func TestManagementReadCursor(t *testing.T) {
+	l, h, r := readLab(t)
+	p := l.check(r, "environments").Page
+	if len(p.Items) != 25 || len(p.NextCursor) != 80 {
+		t.Fatal(p)
+	}
+	r.Cursor = p.NextCursor
+	last := l.check(r, "environments").Page
+	if h.after != p.Items[24].ID || last.Items == nil || len(last.Items) != 0 || last.NextCursor != "" {
+		t.Fatal(last)
+	}
+	r.Cursor = uuid.NewString() + r.Cursor[36:]
+	l.check(r, "invalid")
+	r.Cursor = ""
+	r.Target = h.binding.Environment
+	l.check(r, "invalid")
+	r.Action = "environment"
+	r.Target = "one.test"
+	l.check(r, "invalid")
+}
+
+func TestManagementJobOwnershipAndCodes(t *testing.T) {
+	l, h, r := readLab(t)
+	q := l.queue
+	r.Action = "job"
+	r.Target = uuid.NewString()
+	l.check(r, "not_found")
+	cli := submit(t, q, request("backup"))
+	r.Target = cli.ID
+	l.check(r, "not_found")
+	// Seed an otherwise identical
+	// operator-owned row directly to exercise the authorized projection.
+	var actor string
+	must(t, l.s.db.QueryRow("SELECT id FROM operator").Scan(&actor))
+	set := func(id, owner, state string, b Binding) {
+		t.Helper()
+		binding, err := json.Marshal(b)
+		must(t, err)
+		_, err = l.s.db.Exec("UPDATE requests SET actor=?,state=?,binding=?,step='secret text',result='secret text' WHERE id=?", owner, state, string(binding), id)
+		must(t, err)
+	}
+	set(cli.ID, cli.Actor, Review, h.binding)
+	l.check(r, "not_found")
+	job := submit(t, q, request("backup"))
+	r.Target = job.ID
+	set(job.ID, uuid.NewString(), Success, h.binding)
+	l.check(r, "not_found")
+	for i := range 3 {
+		b := h.binding
+		switch i {
+		case 0:
+			b.Environment = uuid.NewString()
+		case 1:
+			b.Server = uuid.NewString()
+		case 2:
+			b.Inventory = uuid.NewString()
+		}
+		set(job.ID, actor, Success, b)
+		l.check(r, "not_found")
+	}
+	set(job.ID, actor, "queued", h.binding)
+	check := func(wait, result, hold string, blocks bool) {
+		t.Helper()
+		v := l.check(r, "job").Job
+		raw, _ := json.Marshal(v)
+		if v.ID != job.ID || v.EnvironmentID != h.binding.Environment || v.Revision != 3 || v.WaitCode != wait || v.ResultCode != result || v.HoldID != hold || v.BlocksLaterChanges != blocks || strings.Contains(string(raw), "secret") {
+			t.Fatalf("unexpected projection %s", raw)
+		}
+	}
+	check("review_hold", "pending", "", true)
+	set(cli.ID, actor, Review, h.binding)
+	check("review_hold", "pending", cli.ID, true)
+	set(cli.ID, cli.Actor, "queued", h.binding)
+	check("older_job", "pending", "", true)
+	set(cli.ID, cli.Actor, "running", h.binding)
+	check("backup_slot", "pending", "", true)
+	set(cli.ID, cli.Actor, Success, h.binding)
+	q.paused = true
+	check("paused", "pending", "", true)
+	q.paused = false
+	q.reason = "secret text"
+	check("dispatch_blocked", "pending", "", true)
+	q.reason = ""
+	check("none", "pending", "", true)
+	set(job.ID, actor, "waiting", h.binding)
+	q.capture = &job
+	q.captureWait = "writer"
+	q.mu.Lock()
+	time.AfterFunc(15*time.Millisecond, q.mu.Unlock)
+	check("writer", "pending", "", true)
+	q.capture = nil
+	set(job.ID, actor, Review, h.binding)
+	check("review_hold", "review_required", job.ID, true)
+	for state, result := range map[string]string{Success: "completed", Failed: "failed", Cancelled: "cancelled", "running": "pending"} {
+		set(job.ID, actor, state, h.binding)
+		check("none", result, "", false)
+	}
+	set(job.ID, actor, "secret text", h.binding)
+	check("unknown", "unknown", "", true)
+	_, err := l.s.db.Exec("UPDATE requests SET operation='deploy' WHERE id=?", job.ID)
+	must(t, err)
+	l.check(r, "not_found")
+}

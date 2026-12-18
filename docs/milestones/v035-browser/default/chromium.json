@@ -1,0 +1,48 @@
+{
+  "engine": "chromium",
+  "destinations": [
+    "https://127.0.0.1:9443/",
+    "https://127.0.0.1:9443/assets/index-BZA0OKpv.js",
+    "https://127.0.0.1:9443/assets/index-CilGWsAQ.css",
+    "https://127.0.0.1:9443/assets/Toast-nlV5kGBL.js"
+  ],
+  "console": [
+    "error Applying inline style violates the following Content Security Policy directive 'style-src 'self''. Either the 'unsafe-inline' keyword, a hash ('sha256-47NzARAs29Exbqi4lRl4SkEOVTsvCj20QEkpp/8wlPw='), or a nonce ('nonce-...') is required to enable inline execution. The action has been blocked.",
+    "error Applying inline style violates the following Content Security Policy directive 'style-src 'self''. Either the 'unsafe-inline' keyword, a hash ('sha256-47NzARAs29Exbqi4lRl4SkEOVTsvCj20QEkpp/8wlPw='), or a nonce ('nonce-...') is required to enable inline execution. The action has been blocked."
+  ],
+  "violations": [
+    [
+      "style-src-elem",
+      "inline",
+      "https://127.0.0.1:9443/assets/index-BZA0OKpv.js",
+      15
+    ],
+    [
+      "style-src-elem",
+      "inline",
+      "https://127.0.0.1:9443/assets/index-BZA0OKpv.js",
+      1
+    ]
+  ],
+  "errors": [],
+  "version": "160.0.8195.19",
+  "headers": {
+    "cache-control": "no-store",
+    "connection": "keep-alive",
+    "content-security-policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'none'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self'; worker-src 'none'",
+    "content-type": "text/html",
+    "date": "Thu, 17 Dec 2026 23:44:30 GMT",
+    "keep-alive": "timeout=5",
+    "permissions-policy": "camera=(), microphone=(), geolocation=()",
+    "referrer-policy": "no-referrer",
+    "transfer-encoding": "chunked",
+    "x-content-type-options": "nosniff",
+    "x-frame-options": "DENY"
+  },
+  "color": "rgba(0, 0, 0, 0)",
+  "styles": [
+    "nuxt-ui-colors"
+  ],
+  "focus": "modal",
+  "error": "AssertionError [ERR_ASSERTION]: The expression evaluated to a falsy value:\n\n  assert(!['rgba(0, 0, 0, 0)','transparent'].includes(report.color))\n"
+}

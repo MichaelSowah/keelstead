@@ -2,11 +2,115 @@
 
 Keelstead is a free, open-source, self-hosted platform for deploying, managing and upgrading web applications on your own servers. The goal is commercial-grade reliability from the first deployment through recovery on a replacement server.
 
-The defining workflow is a safe PHP upgrade. Clone a site into private staging, test a newer PHP version, promote the exact image that passed and roll back the code while keeping new orders and uploads. Go services, static websites, prebuilt HTTP images and reverse proxies share the same release history and routing controls.
+Use Keelstead v0.2 to rehearse a PHP upgrade. Clone a site into private staging, test a newer PHP version, promote the exact image that passed and roll back the code while keeping new orders and uploads. Go services, static websites, prebuilt HTTP images and reverse proxies share the same release history and routing controls.
 
-**Project status** · Planning. The project domain is `keelstead.dev`. No software has been released. Examples use the proposed `keelstead` command.
+**Project status** · [v0.1 is closed](docs/milestones/v0.1.md). The [independent AI walkthrough](docs/milestones/v0.1.6.md#independent-ai-walkthrough) was accepted on 16 December 2026. [v0.2 closed](docs/milestones/v0.2.md#final-acceptance) after a PHP source hotfix through CI, interrupted promotion, Go request draining and private recovery on a fresh inventory. [v0.2.1 closed](docs/milestones/v0.2.1.md#vps-upgrade-and-public-cutover) after a verified VPS upgrade and two public HTTPS recovery drills. [v0.2.2 closed](docs/milestones/v0.2.2.md#vps-acceptance) after 62 live switches with zero Caddy reloads and verified restores from backups taken during uploads. [Routine releases on existing routes](docs/DEPLOYMENT.md#switching-traffic) now avoid reloads for all five site types. [v0.3.1 closed](docs/milestones/v0.3.1-review.md) after 31 live agent interruptions and clean Linux AMD64 and ARM64 scans. [v0.3.2 closed](docs/milestones/v0.3.md#final-acceptance-on-17-december-2026) after a single-site restore and 41 successful rollbacks while other sites were busy. [v0.3.3 closed](docs/milestones/v0.3.3.md#final-acceptance) after the seven-worker VPS drill. The [release checklist](docs/milestones/v0.3.3.md#release-checklist) records clean Linux scans on later source. The [v0.3.4 Step A fixes](docs/milestones/v0.3.4-step-a-recheck.md) passed independent recheck. [Operator login and session controls](docs/milestones/v0.3.4-step-b.md) passed independent review. [Step C](docs/milestones/v0.3.4-step-c.md) passed independent review for authenticated environment and job reads. [Step D](docs/milestones/v0.3.4-step-d.md) passed independent review for single-environment backups. [v0.3.4 closed](docs/milestones/v0.3.4-step-e.md#live-vps-rehearsal) after both Linux scans and a live upgrade and rollback with both sites online. The dashboard shell passed review. [Step B](docs/milestones/v0.3.5-step-b.md) passed independent review. [Step C](docs/milestones/v0.3.5-step-c.md) passed independent review. The [v0.3.5-rc.1 lab results](docs/milestones/v0.3.5-rc.1.md) and [reviewer runbook](docs/REHEARSAL-v0.3.5.md) passed independent review. The [live rehearsal and rollback](docs/milestones/v0.3.5-rehearsal.md) passed. The [v0.3.5 final build](docs/milestones/v0.3.5.md#release-notes) awaits independent verification before tagging. [Permanent removal](docs/milestones/v0.3.7.md) has its own release.
 
-## Application types planned for v0.1
+For upgrades from dev.9, follow the [tested runbook](docs/UPGRADE-v0.3.4.md) and drain the queue before the [schema 4 upgrade](docs/JOBS.md#upgrade-order). A [human operator walkthrough](docs/OPERATOR-CHECKLIST.md) is required before inviting the first real users. No stable public release is available.
+
+The `v0.3.4-rc.1` CLI supports private previews for all five application types. [PHP, Go and Docker](docs/CLI.md#preview-a-container-site) use the production image digest with separate settings, blocked outbound traffic and empty databases and uploads by default. For data-dependent migration tests, operators can [seed a fresh stage with masked PostgreSQL data](docs/CLI.md#seed-staging-with-masked-postgresql-data). [Static sites](docs/CLI.md#preview-a-static-site) get an independent copy. [Reverse proxies](docs/CLI.md#preview-a-reverse-proxy) require a dedicated test upstream. Review [integration isolation](docs/SECURITY.md#application-integration-isolation) before testing real applications.
+
+The local build can deploy a site while a [standalone backup](docs/BACKUP-RECOVERY.md#concurrent-captures) copies another site. An eligible [emergency rollback](docs/JOBS.md#which-control-to-use) can stop a promotion during its safety backup. The CLI creates [encrypted site and host backups](docs/BACKUP-RECOVERY.md#encrypted-backups) with [daily scheduling](docs/BACKUP-RECOVERY.md#scheduled-backups) and optional [verified off-site transfer](docs/BACKUP-RECOVERY.md#off-site-storage). Operators can [reconcile migration history](docs/CLI.md#reconcile-migration-history) across production and staging. [Production promotion](docs/CLI.md#promote-a-tested-release) rechecks the tested revision, backs up production and switches web traffic while preserving live data. PHP, Go and Docker sites support [graceful worker handoff and a single production scheduler](docs/CLI.md#production-processes). A [whole-host restore](docs/BACKUP-RECOVERY.md#fresh-server-drill) rebuilds sites on a separate, private server with fresh credentials for managed databases and background processes suspended.
+
+When a host capture fails, check [backup history](docs/BACKUP-RECOVERY.md#attempts-and-local-retention) for skipped sites and individual archives. [Restore one site](docs/BACKUP-RECOVERY.md#restore-a-site-without-overwriting-production) under a private name to check a pre-migration backup. [Public cutover](docs/BACKUP-RECOVERY.md#public-cutover) requires separate confirmation.
+
+## Local jobs
+
+The optional [local agent](docs/JOBS.md) queues backups, digest-pinned container deployments, emergency rollbacks, candidate discards, migrations and promotions. Use `keelstead job submit` with JSON on stdin. Keep the request UUID to check the result after disconnecting. An uncertain outcome holds affected work for review. If traffic switched before a worker failed, inspect the committed revision before acting. Direct CLI recovery remains available.
+
+**Before enabling jobs**, save a compatible host backup. The first queued operation can advance the inventory to schema 24. Follow the [upgrade order](docs/JOBS.md#upgrade-order) when replacing the CLI and agent.
+
+## Operator dashboard preview
+
+The [v0.3.5 dashboard package](docs/milestones/v0.3.5.md#release-notes) serves **Vue 3 + Nuxt UI + Vite** with local icons and compiled theme CSS. Caddy forwards `/` and `/api/v1/` to the same Go service. Default Go builds return a 503 placeholder. Through the SSH tunnel, operators can sign in, page through Sites, inspect Overview, confirm a backup for one environment, follow the job and sign out. If the response is lost, retry from the same tab to recover the original job. The dashboard needs no full Nuxt application, server-side rendering or Node.js process on the VPS.
+
+The [v0.3.3 development build](docs/milestones/v0.3.3.md) supports named worker groups after the [explicit inventory upgrade](docs/CLI.md#worker-inventory-upgrade). [Scale groups](docs/CLI.md#production-processes) from 1 to 32 replicas each, subject to memory and the release network's total capacity. New bridges fit up to 59 workers alongside web and scheduler. Older bridges keep their size until redeployment. The scheduler waits for all desired workers before starting. A later worker failure leaves a healthy scheduler running. After public cutover, [resume selected groups](docs/BACKUP-RECOVERY.md#resume-suspended-workers) explicitly. The [Node.js schema rehearsal](docs/milestones/v0.3.3.md#step-e-review) remains test-only. The CLI and agent support five site types and inventory schemas 1–25.
+
+## Build the CLI
+
+With Go 1.26.12 or newer, run these commands from the repository root on macOS or Linux.
+
+```bash
+go test ./...
+go build -o bin/keelstead ./cmd/keelstead
+./bin/keelstead version
+```
+
+## Try the installer
+
+Follow the [installation guide](docs/INSTALLATION.md) to prepare an age recipient and copy the CLI to a fresh Ubuntu 24.04 LTS test server. Preview the changes before applying them.
+
+```bash
+sudo keelstead install --dry-run
+sudo keelstead install
+```
+
+The installer sets up Docker Engine, Caddy and PostgreSQL 16, initializes the inventory and runs diagnostics. By default, download the encrypted recovery export from your workstation and confirm its checksum. Exit code `3` means that step is pending. Independent mounted storage is also supported.
+
+The [v0.1.1a test results](docs/milestones/v0.1.1a.md#acceptance-evidence) cover interruptions, recovery, reboot and the first VPS installation.
+
+## Launch a private Docker site
+
+Use a disposable Ubuntu AMD64 host with `v0.1.6` or `v0.3.4-rc.1` and confirmed recovery. The example uses the tested Linux AMD64 digest of [NGINX Unprivileged](https://github.com/nginx/docker-nginx-unprivileged). Before upgrading an existing host, [save compatible state](docs/BACKUP-RECOVERY.md#choose-the-operation). Ordinary deployments can advance the inventory to schema 16. Preparing a clone advances it to 17 and allocating staging advances it to 18. Promotion needs schema 19, workers need schema 20 and application schedulers need schema 21. Whole-host and single-site recovery write schema 22. Schemas 17–22 require a development build that supports them. Before deploying with the development CLI on a v0.1.6 host, [upgrade the bridge policy](docs/INSTALLATION.md#upgrading-a-v016-test-host).
+
+```bash
+keelstead doctor
+SITE=hello.keelstead.test
+IMAGE='docker.io/nginx/nginx-unprivileged@sha256:71d2ce6de87c7c4ead9f956db54d6002bf9eb4c60041ad49e4dc7c6fc659a2bc'
+keelstead site create "$SITE" --type=docker --port=8080 --health=/
+keelstead site authorize "$SITE" --repository=docker.io/nginx/nginx-unprivileged
+keelstead site deploy "$SITE" --image="$IMAGE" --dry-run
+keelstead site deploy "$SITE" --image="$IMAGE" --private
+keelstead site list
+keelstead site status "$SITE"
+```
+
+The preview makes no changes. The private launch pulls the pinned image through the Docker Go SDK, verifies the repository digest and platform, starts a restricted container and waits for HTTP 200. Use the reported loopback URL on the host. Caddy stays unchanged. See [private candidates](docs/CLI.md#private-candidates) for retries and cleanup.
+
+## Activate local HTTPS
+
+Continue from the fresh candidate above on the server. The `.test` route uses Caddy's local CA and listens on loopback. The example verifies the certificate for this request without installing it into the system trust store.
+
+```bash
+CANDIDATE=$(keelstead site status "$SITE" | awk '/^Candidate:/ {print $2}')
+keelstead site activate "$SITE" --candidate="$CANDIDATE" --local --expected-revision=0
+keelstead site status "$SITE"
+curl --noproxy '*' --fail --include --resolve "$SITE:8443:127.0.0.1" \
+  --cacert /var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt \
+  "https://$SITE:8443/"
+```
+
+Look for HTTP 200 and `X-Keelstead-Revision: 1` on a new site. Use the current revision for both the next private deployment and activation. See [routing and rollback](docs/CLI.md#routing-and-rollback) for public hostnames and recovery.
+
+## Activate public HTTPS
+
+Use a separate hostname you own. Point its DNS directly at the server and allow inbound TCP 443 for the TLS challenge and HTTPS traffic. Repeat the [private launch](#launch-a-private-docker-site) with `SITE` set to that hostname instead of the local `.test` name. Check the candidate before exposing it to the internet.
+
+```bash
+CANDIDATE=$(keelstead site status "$SITE" | awk '/^Candidate:/ {print $2}')
+keelstead site activate "$SITE" --candidate="$CANDIDATE" --public --expected-revision=0
+keelstead site status "$SITE"
+```
+
+From another machine, run `curl -fsSi https://your-hostname.example/` with your hostname. Expect HTTP 200 and `X-Keelstead-Revision: 1`. Public hostnames also return HTTP 308 on port 80 when inbound HTTP is allowed. Local test hostnames stay private.
+
+## Operate a deployed site
+
+```bash
+keelstead site list
+keelstead site status "$SITE"
+keelstead site logs "$SITE" --tail=20
+```
+
+Use `site restart` for a rolling replacement. It starts a new container at the same digest and advances the revision. Use `site stop` to return HTTP 503 and stop the container. Use `site start` to bring it back at the same revision. See [lifecycle commands](docs/CLI.md#operate-a-site) for revision guards and recovery.
+
+## Run PHP and Go
+
+Choose the runtime in the image you build. Keelstead checks the running candidate before activation. Follow the [deployment examples](docs/DEPLOYMENT.md#php-with-frankenphp) or try the [local Go exercise](docs/milestones/v0.1.3.md#try-a-go-service). A site can have one [managed PostgreSQL database](docs/CLI.md#database-commands). Use `site env` for encrypted settings, `site run` for one-off commands and `site delete` to preview retirement.
+
+## Application types
+
+Use [Static Website](docs/DEPLOYMENT.md#static-website) to publish a build directory and [Reverse Proxy](docs/DEPLOYMENT.md#reverse-proxy) for an existing HTTP service. Caddy serves both directly. Each release goes through explicit activation and HTTPS verification.
 
 | Application type | CLI value | What Keelstead deploys |
 |---|---|---|
@@ -18,18 +122,13 @@ The defining workflow is a safe PHP upgrade. Clone a site into private staging, 
 
 Choose **Static Website** for plain HTML or an exported React, Vue, Nuxt or Flutter Web build. It needs no app container, listening port or database. Choose **Go** for a Go API, even when the frontend is a separate static site. The two can deploy and roll back independently.
 
-## First deployment
+## Deploy from CI
 
-In v0.1, CI builds PHP and Go applications and pushes the images to a registry. The host accepts a finished image by digest. The first demonstration uses a simple HTTP container. Set `HELLO_IMAGE` to the complete digest-pinned reference from CI.
+The [application templates](templates/ci) test Go or PHP 8.4 and 8.5, build a Linux image, check HTTP readiness and record the published digest. A separate deployment job uses an SSH grant bound to one site. Operators can inspect accepted requests with `keelstead ci history DOMAIN`. See the [setup guide](docs/CI-CD.md) and [independent operator walkthrough](docs/OPERATOR-CHECKLIST.md).
 
-```bash
-keelstead init
-keelstead site create hello.example.com --type=docker --port=8080 --health=/health
-keelstead site deploy hello.example.com --image="$HELLO_IMAGE"
-keelstead site status hello.example.com
-```
+## Deployment milestones
 
-The demonstration passes when the service responds over HTTPS and a deliberately unhealthy second release leaves the first online. Private staging and promotion follow in v0.2.
+The [first VPS demonstration](docs/milestones/v0.1.2.md#evidence-so-far) verified HTTPS, failed deployment handling, replacement and rollback with pinned NGINX images. The [v0.1.3](docs/milestones/v0.1.3.md) and [v0.1.4](docs/milestones/v0.1.4.md) exercises covered PHP, Go, PostgreSQL, static sites and proxy rollback. The [v0.1.6 test record](docs/milestones/v0.1.6.md) covers failed route recovery, interrupted migrations, uploads, memory limits, bridge isolation and HTTP redirects.
 
 Start with the [CLI reference](docs/CLI.md), [CI/CD workflow](docs/CI-CD.md) and [v0.1 checklist](docs/milestones/v0.1.md). The [roadmap](docs/ROADMAP.md) covers later presets for Node.js, Python, PHP-FPM and Docker Compose.
 
@@ -37,6 +136,8 @@ Start with the [CLI reference](docs/CLI.md), [CI/CD workflow](docs/CI-CD.md) and
 
 | Question | Document |
 |---|---|
+| How do I install Keelstead and confirm recovery? | [Installation](docs/INSTALLATION.md) |
+| What can I test in the current build? | [v0.1.6 recovery tests](docs/milestones/v0.1.6.md) and [CI exercises](docs/milestones/v0.1.5.md) |
 | How do I configure a site, run a command or retire it? | [CLI](docs/CLI.md) |
 | How does a build reach the server? | [CI/CD](docs/CI-CD.md) |
 | Who would use it and why switch? | [Product](docs/PRODUCT.md) |

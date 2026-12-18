@@ -1,0 +1,97 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package host
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/keelstead/keelstead/internal/inventory"
+	"github.com/keelstead/keelstead/internal/postgres"
+	"github.com/keelstead/keelstead/internal/site"
+)
+
+// Bind confirmation to the reviewed instance, releases and settings.
+func Confirmation(s site.Site) string {
+	return fmt.Sprintf("%s.%d.%d.%s.%t", s.ID, s.Revision, s.Config, s.Candidate.ID, s.Stopped)
+}
+
+func (m SiteManager) Delete(ctx context.Context, domain, confirmation string) error {
+	return m.updateSite(ctx, domain, true, func(db *inventory.Store, s site.Site) error {
+		if Confirmation(s) != confirmation {
+			return errors.New("site changed or confirmation incorrect; preview deletion again")
+		}
+		if s.Database.State == "provisioning" {
+			return errors.New("finish provisioning before retiring this site")
+		}
+		ctx, cancel := context.WithTimeout(ctx, 4*time.Minute)
+		defer cancel()
+		p, err := db.PendingRetirement()
+		if err != nil {
+			return err
+		}
+		recovering := p.ID != ""
+		// A long-running job must not leave a host-wide retirement pending.
+		if !recovering {
+			if err = db.CheckRetirement(s); err != nil {
+				return err
+			}
+		}
+		if err = m.syncProcesses(ctx, db, s, true, ""); err != nil {
+			if !recovering && !s.Stopped {
+				return errors.Join(err, m.resumeProcesses(db, s, true))
+			}
+			return err
+		}
+		if !recovering {
+			p, err = db.BeginRetirement(s)
+			if err != nil {
+				return err
+			}
+		}
+		if s.Revision > 0 {
+			next := s
+			next.Revision = 0
+			before, after, err := renderChange(db, next)
+			if err != nil {
+				return err
+			}
+			if err = m.router.Install(ctx, before, after, recovering); err != nil {
+				return err
+			}
+		}
+		if s.Direct() && s.Candidate.Open() {
+			if err = db.DiscardArtifact(s); err != nil {
+				return err
+			}
+		}
+		if !s.Direct() && (s.Candidate.Open() || s.Revision > 0) {
+			d, err := m.connect()
+			if err != nil {
+				return err
+			}
+			defer d.Close()
+			if s.Candidate.Open() {
+				if err = removeCandidate(db, d, s, "discarded"); err != nil {
+					return err
+				}
+			}
+			if s.Revision > 0 {
+				s.Candidate = s.Active
+				s.Candidate.Step = "draining"
+				if err = d.Remove(ctx, s); err != nil {
+					return err
+				}
+			}
+		}
+		if s.Database.ID != "" {
+			if err = postgres.Disable(ctx, s.Database); err != nil {
+				return err
+			}
+		}
+		return db.Archive(p)
+	})
+}

@@ -1,0 +1,186 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package host
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/keelstead/keelstead/internal/inventory"
+	"github.com/keelstead/keelstead/internal/site"
+)
+
+type RunOptions struct {
+	MigrationID                string
+	HistoryReviewed            bool
+	Image                      string
+	Migration, BackupConfirmed bool
+	Args                       []string
+}
+
+func (m SiteManager) Run(ctx context.Context, domain string, o RunOptions, out io.Writer) (int, error) {
+	code := -1
+	if len(o.Args) == 0 || o.Args[0] == "" || o.Migration != o.BackupConfirmed || o.Migration != (o.MigrationID != "") || o.HistoryReviewed && !o.Migration {
+		return code, errors.New("supply a command, --migration-id and confirmed backup for migrations")
+	}
+	err := m.updateSite(ctx, domain, false, func(db *inventory.Store, s site.Site) error {
+		var e error
+		code, e = m.runLocked(ctx, db, s, o, out)
+		return e
+	})
+	return code, err
+}
+
+// runLocked shares one-off journaling with promotion without releasing the writer.
+func (m SiteManager) runLocked(ctx context.Context, db *inventory.Store, s site.Site, o RunOptions, out io.Writer) (int, error) {
+	code := -1
+	if s.Direct() {
+		return code, errContainerOnly
+	}
+	image, revision := s.Active.Image, s.Active.Config
+	if o.Image != "" {
+		image, revision = o.Image, s.Config
+	}
+	if image == "" {
+		return code, errors.New("no active deployment; supply an approved --image digest")
+	}
+	if err := s.Allows(image); err != nil {
+		return code, err
+	}
+	if o.Migration && (s.Database.State != "complete" || revision < s.Database.Config) {
+		return code, errors.New("migration requires a managed database in the selected configuration")
+	}
+	env, err := m.commandEnvironment(db, s, revision, o.Migration)
+	if err != nil {
+		return code, err
+	}
+	d, err := m.connect()
+	if err != nil {
+		return code, err
+	}
+	defer d.Close()
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
+	defer cancel()
+	imageID, err := d.Pull(ctx, image)
+	if err != nil {
+		return code, err
+	}
+	// Pull has verified the pinned repository digest and platform. The
+	// one-off must match this pull, independent of the active Docker store.
+	if err = ctx.Err(); err != nil {
+		return code, err
+	}
+	var id string
+	if o.Migration {
+		key, e := os.ReadFile(m.host.key())
+		if e != nil {
+			return code, e
+		}
+		id, err = db.BeginMigration(s, o.MigrationID, image, revision, key, o.Args, o.HistoryReviewed)
+		if errors.Is(err, inventory.ErrApplied) {
+			code = 0
+			fmt.Fprintln(out, "Migration already applied in job", id)
+			return code, nil
+		}
+	} else {
+		id, err = db.BeginCommand(s, false)
+	}
+	if err != nil {
+		return code, err
+	}
+	s.Candidate = site.Candidate{ID: id, Image: image, ImageID: imageID}
+	code, err = d.Command(ctx, s, env, o.Args, out)
+	var cleanupErr error
+	code, cleanupErr = finishCommand(db, d, s, code)
+	return code, errors.Join(err, cleanupErr)
+}
+
+func finishCommand(db *inventory.Store, d candidateEngine, s site.Site, code int) (int, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	id := s.Candidate.ID
+	s.Candidate.Step = "command"
+	if code < 0 {
+		var err error
+		code, err = d.CommandExit(ctx, s)
+		if err != nil {
+			return -1, fmt.Errorf("job %s remains pending: %w", id, err)
+		}
+	}
+	if code >= 0 {
+		if err := db.RecordExit(id, code); err != nil {
+			return code, err
+		}
+	}
+	if err := d.Remove(ctx, s); err != nil {
+		return code, fmt.Errorf("one-off cleanup incomplete; run site reconcile: %w", err)
+	}
+	if err := db.FinishCommand(id, code); err != nil {
+		return code, err
+	}
+	if code < 0 {
+		return code, fmt.Errorf("job %s outcome uncertain; inspect application state before retrying", id)
+	}
+	return code, nil
+}
+
+func resumeCommand(db *inventory.Store, d candidateEngine, s site.Site, p inventory.CommandJob) error {
+	code := -1
+	if p.Step != "running" {
+		n, err := strconv.Atoi(strings.TrimPrefix(p.Step, "exit-"))
+		if err != nil || n < 0 || n > 255 || p.Step != fmt.Sprintf("exit-%d", n) {
+			return errors.New("unexpected command journal state")
+		}
+		code = n
+	}
+	code, err := finishCommand(db, d, s, code)
+	if err == nil && code != 0 {
+		return fmt.Errorf("job %s exited with status %d", p.ID, code)
+	}
+	return err
+}
+
+func (m SiteManager) Migrations(domain string) (history []inventory.Migration, err error) {
+	s, err := m.recorded(domain)
+	if err != nil {
+		return nil, err
+	}
+	err = m.withInventory(false, func(db *inventory.Store, _ inventory.Server) error {
+		var e error
+		history, e = db.Migrations(s.ID)
+		return e
+	})
+	return
+}
+
+func (m SiteManager) ReviewMigration(domain, job, outcome string) error {
+	return m.writeSite(domain, func(db *inventory.Store, s site.Site) error {
+		return db.ReviewMigration(s, job, outcome)
+	})
+}
+
+func (m SiteManager) CompareMigrations(stage, production string) (plan inventory.MigrationPlan, err error) {
+	production, err = site.Domain(production)
+	if err != nil {
+		return
+	}
+	err = m.writeSite(stage, func(db *inventory.Store, st site.Site) error {
+		prod, e := db.StagingSource(st)
+		if e != nil {
+			return e
+		}
+		if prod.Domain != production || st.Revision == 0 || st.Stopped || st.Active.Config != st.Config {
+			return errors.New("expected the active staging deployment for this production baseline")
+		}
+		plan, e = db.ReconcileMigrations(prod, st)
+		return e
+	})
+	return
+}

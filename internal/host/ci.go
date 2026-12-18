@@ -1,0 +1,131 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package host
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/keelstead/keelstead/internal/inventory"
+	"github.com/keelstead/keelstead/internal/routing"
+	"github.com/keelstead/keelstead/internal/site"
+)
+
+// Grant is fixed by the server's authorized_keys entry. CI supplies only
+// the expected revision and the image, never a site, visibility or command.
+type Grant struct{ Domain, SiteID, Mode, Actor string }
+
+type CIResult struct {
+	Revision  int64  `json:"revision"`
+	Image     string `json:"image"`
+	Job       string `json:"job"`
+	State     string `json:"state"`
+	Candidate string `json:"candidate,omitempty"`
+}
+
+func (g Grant) check(s site.Site) error {
+	if s.Direct() || s.ID != g.SiteID || s.Domain != g.Domain || g.Actor == "" || s.Repository == "" || routing.CheckMode(s.Domain, g.Mode) != nil || (s.Mode != "" && s.Mode != g.Mode) {
+		return errors.New("grant does not match a registered container site and its visibility")
+	}
+	return nil
+}
+
+func (m SiteManager) BindCI(domain, mode, actor string) (Grant, error) {
+	s, err := m.recorded(domain)
+	if err != nil {
+		return Grant{}, err
+	}
+	g := Grant{domain, s.ID, mode, actor}
+	return g, g.check(s)
+}
+
+// Read back only the committed identity and candidate job after a dropped
+// connection. Never return site settings, logs, credentials or backend ports.
+func (m SiteManager) CIStatus(g Grant) (CIResult, error) {
+	s, err := m.recorded(g.Domain)
+	if err != nil {
+		return CIResult{}, err
+	}
+	if err = g.check(s); err != nil {
+		return CIResult{}, err
+	}
+	result := CIResult{Revision: s.Revision, Image: s.Active.Image, Job: s.Active.ID, State: s.State()}
+	if s.Candidate.Open() {
+		result.Candidate = s.Candidate.ID
+	}
+	return result, nil
+}
+
+func (m SiteManager) CIHistory(domain string) (history []inventory.CIEntry, err error) {
+	item, err := m.recorded(domain)
+	if err != nil {
+		return nil, err
+	}
+	if item.Direct() {
+		return nil, errContainerOnly
+	}
+	err = m.withInventory(false, func(db *inventory.Store, h inventory.Server) error {
+		var e error
+		history, e = db.CIHistory(item.ID)
+		return e
+	})
+	return
+}
+
+func (m SiteManager) DeployCI(ctx context.Context, g Grant, image string, expected int64) (result CIResult, err error) {
+	err = m.updateSite(asCaller(ctx, ciWriter), g.Domain, false, func(db *inventory.Store, s site.Site) error {
+		if e := g.check(s); e != nil {
+			return e
+		}
+		if e := s.Allows(image); e != nil {
+			return e
+		}
+		if s.Revision != expected || s.Stopped || s.Candidate.Open() {
+			return errors.New("revision changed, site stopped or candidate pending; inspect status before retrying")
+		}
+		for _, check := range m.services() {
+			if check.Err != nil {
+				return fmt.Errorf("%s unavailable", check.Name)
+			}
+		}
+		if e := ctx.Err(); e != nil {
+			return e
+		}
+		docker, e := m.connect()
+		if e != nil {
+			return e
+		}
+		defer docker.Close()
+		ctx, cancel := context.WithTimeout(ctx, 7*time.Minute)
+		defer cancel()
+		if e = checkNewRelease(ctx, db, docker, s); e != nil {
+			return e
+		}
+		// Service probes may have taken time since writer handoff.
+		if report, ok := ctx.Value(reportKey{}).(func(string) error); ok {
+			if err := report(""); err != nil {
+				return err
+			}
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		s.Candidate, e = db.BeginCI(s, image, g.Actor, g.Mode)
+		if e != nil {
+			return e
+		}
+		s.Candidate, e = m.launch(ctx, db, docker, s)
+		if e != nil {
+			return e
+		}
+		if e = m.publish(ctx, db, s, g.Mode, "site.activate", docker); e != nil {
+			return e
+		}
+		result = CIResult{Revision: expected + 1, Image: image, Job: s.Candidate.ID, State: g.Mode + "-active"}
+		return nil
+	})
+	return
+}

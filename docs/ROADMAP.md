@@ -1,21 +1,39 @@
 # Keelstead roadmap
 
-**Consolidated roadmap · 16 December 2026 · Planning**
+**Development status · 18 December 2026 · v0.1, v0.2, v0.2.1, v0.2.2, v0.3.1, v0.3.2, v0.3.3 and v0.3.4 closed · [v0.3.5 final build awaiting verification](milestones/v0.3.5.md#release-notes)**
+
+| Recent checkpoint | Status | Evidence or remaining work |
+|---|---|---|
+| [v0.1.3 · Application operations](milestones/v0.1.3.md) | Implemented | PHP 8.4 → 8.5 → 8.4 with PostgreSQL data preserved, Go deployment and site retirement |
+| [v0.1.4 · Static and proxy routes](milestones/v0.1.4.md) | Implemented | Independent rollback of static files and proxy origins, SPA asset 404s and HTTPS forwarding |
+| [v0.1.5 · CI and recovery](milestones/v0.1.5.md) | Complete | Go and PHP deployments over SSH, 720 successful requests and seven HTTPS routes restored after reboot |
+| [v0.1.6 · Recovery and application data](milestones/v0.1.6.md) | Complete | Upgraded schema 11 to 16 on the VPS. Verified failed repair, interrupted migration, 32 live container sites, uploads and all five types after a clean VM reboot. The external redirect and [independent AI walkthrough](milestones/v0.1.6.md#independent-ai-walkthrough) passed with documented setup adjustments. The AI walkthrough was accepted for v0.1. |
+
+The [v0.2 CLI](milestones/v0.2.md) records and rechecks production baselines for all five types. PHP, Go and Docker support [private container previews](CLI.md#preview-a-container-site) with isolated PostgreSQL, uploads and outbound restrictions. Static previews use independent files. [Proxy previews](CLI.md#preview-a-reverse-proxy) use a separately approved test service. [Integration controls](CLI.md#staging-integration-controls) disable delivery adapters, queues and schedules for cooperating applications. Preview pages get same-origin browser restrictions. [Encrypted backup manifests](BACKUP-RECOVERY.md#encrypted-backups) cover individual environments and the host, with daily UTC scheduling and [verified off-site transfer](BACKUP-RECOVERY.md#off-site-storage). [Migration reconciliation](CLI.md#reconcile-migration-history) checks both histories and preserves operator decisions. [Production promotion](CLI.md#promote-a-tested-release) covers web traffic for all five types. [Worker draining and scheduler ownership](CLI.md#production-processes) follow the committed production deployment. [Retained key checks](SECURITY.md#recovery-drill) cover v1 and v2. [Fresh-host recovery](BACKUP-RECOVERY.md#fresh-server-drill) supports private verification of a whole-host backup.
+
+[v0.2.1](milestones/v0.2.1.md) adds per-site fallback, backup history, age checks, local retention, private single-site imports, confirmed public cutover and an optional masked PostgreSQL copy. The [VPS acceptance run](milestones/v0.2.1.md#vps-upgrade-and-public-cutover) verified the backup, upgrade and two cutovers on public DNS with a trusted certificate. It records two transient connection resets on a neighboring site during the first run. See the [pre-API decisions](milestones/v0.2.1.md#decisions-before-the-api) on emergency worker removal, shared locking and worker groups.
+
+[v0.2.2](milestones/v0.2.2.md#vps-acceptance) passed live acceptance with 1,789 successful HTTPS requests during 62 switches. It switches existing routes for all five site types without reloading Caddy and allows [new uploads during capture](BACKUP-RECOVERY.md#backing-up-a-busy-site). [Hostname changes](DEPLOYMENT.md#switching-traffic) and the first conversion of older managed routes can still interrupt opening or idle connections across the host.
+
+[Final acceptance](milestones/v0.2.md#final-acceptance) covered a source hotfix delivered through CI, interrupted clone, migration and route changes, HTTP requests across Go switches and a 12-environment restore. For the v0.3 dashboard, show the preview baseline beside the current production revision, the environment blocking a restore, and the desired and running worker and scheduler states. Require separate actions for public cutover and resuming background work.
+
+This roadmap tracks work on `dev`. Complete the [milestone release checks](#milestone-release-checks) at each checkpoint. The [public release checks](#public-release-checks) also apply before distribution.
 
 **Make PHP upgrades safe to test and reverse.** A team should be able to clone production privately, test PHP 8.5 against a PHP 8.4 site, promote the exact image that passed and keep every order received since cloning. A production hotfix must block a stale promotion.
 
 Keelstead is a free, self-hosted platform for modern web applications. Its release criteria target commercial-grade reliability. Go and PHP are first-class runtimes from v0.1. Developers can publish a static frontend and deploy its API independently. Existing sites must stay available without a central service, dashboard or management agent.
 
-The first engineering proof is smaller. Deploy one prebuilt HTTP image with automatic HTTPS, attempt an unhealthy replacement and verify that the previous release keeps serving. The full PHP upgrade and recovery drill follows in v0.2.
+**Before inviting real users**, have a human operator complete the [existing walkthrough](OPERATOR-CHECKLIST.md) on the build intended for them. Record their result and address any blocking setup problems. This applies to the first private pilot as well as public access.
 
-This is the current version of the [original commercial platform roadmap](archive/commercial-hosting-platform-roadmap.md). It supersedes the archived scopes and estimates. The linked guides carry the detailed design. No milestone has passed yet.
+This is the current version of the [original commercial platform roadmap](archive/commercial-hosting-platform-roadmap.md). It supersedes the archived scopes and estimates. The [installation guide](INSTALLATION.md) covers the current development build. No public milestone has shipped yet.
 
 ## Product commitments and decisions
 
 - **Quality and price.** Aim for commercial-grade reliability and a free self-hosted release. No billing, mandatory hosted account or license activation is planned for v1.0. Long-term pricing remains open.
 - **Licensing.** Release the core, API, CLI, agent and dashboard under [AGPL-3.0-only](../LICENSE). Publish original documentation under [CC BY 4.0](../LICENSE-DOCS). Reserve the Keelstead name, logo and official artwork under the [branding policy](../TRADEMARKS.md).
 - **Scope.** Start with trusted operators on one Ubuntu 24.04 LTS server. Ship a dashboard, CLI, API, team permissions, diagnostics and recovery before the first stable release. Preserve identifiers and data ownership for multi-server management in v1.x.
-- **Stack.** Use Go for Keelstead and support hosted Go applications as a first-class runtime from v0.1. Install SQLite, Caddy, PostgreSQL and Docker Engine on Linux. Run Go, PHP and generic HTTP images in containers. Caddy serves static files and proxies approved upstreams directly.
+- **Stack.** Use Go for Keelstead and support hosted Go applications as a first-class runtime from v0.1. Embed SQLite and install native Caddy, PostgreSQL 16 and Docker Engine on Ubuntu. Run Go, PHP and generic HTTP images in containers. Caddy serves static files and proxies approved upstreams directly.
+- **Dashboard.** Build a [Vue 3 + Nuxt UI + Vite single-page application](ARCHITECTURE.md#dashboard-delivery) on the build machine and serve embedded assets through Caddy and `keelstead-api`. Keep API operations in Go. The dashboard requires no Node.js service on the host.
 - **Releases.** CI builds PHP and Go images. The host accepts finished images by digest through the [CLI](CLI.md). A deployment-only CI job can invoke that operation over SSH. Keep site settings and secrets outside artifacts. Static bundles and proxy policies have their own versioned references. See the [CI/CD contract](CI-CD.md).
 - **Recovery.** Preserve Keelstead state, release artifacts and any site data as distinct recovery assets. Reverting an application, static directory or route preserves live records. Database recovery is a separate, explicit operation.
 
@@ -39,11 +57,13 @@ Five types use three deployment mechanisms. PHP, Go and Docker Image share one c
 
 | Internal milestone | Outcome |
 |---|---|
-| v0.1.1 | Repeatable initialization, diagnostics, SQLite inventory, encrypted secrets and independent key recovery |
-| v0.1.2 | Shared container engine, generic HTTP image, Caddy, automatic HTTPS, readiness checks and rollback |
-| v0.1.3 | PHP and Go presets, PostgreSQL, environment management, one-off commands and safe site retirement |
-| v0.1.4 | Static file publication, optional single-page routing and reverse proxies |
-| v0.1.5 | Reusable PHP and Go CI templates, restricted SSH handoff, failure tests and operator documentation |
+| v0.1.1 · Implemented | Repeatable initialization, diagnostics, SQLite inventory, encrypted secrets and mounted key recovery |
+| [v0.1.1a · Implemented](milestones/v0.1.1a.md) | Fresh-server installation, conflict checks, dry run, unattended mode, resumable phases, workstation recovery download and confirmation |
+| [v0.1.2 · Implemented](milestones/v0.1.2.md) | Shared container engine, generic HTTP image, Caddy, automatic HTTPS, live health, logs, lifecycle commands and rollback |
+| [v0.1.3 · Implemented](milestones/v0.1.3.md) | PHP and Go presets, PostgreSQL, environment management, one-off commands and safe site retirement |
+| [v0.1.4 · Implemented](milestones/v0.1.4.md) | Static file publication, optional single-page routing and reverse proxies |
+| [v0.1.5 · Complete](milestones/v0.1.5.md) | Reusable [CI templates](../templates/ci), restricted SSH handoff, failure tests, capacity sampler and [operator guide](OPERATOR-CHECKLIST.md) |
+| [v0.1.6 · Complete](milestones/v0.1.6.md) | Recover routes despite an unhealthy backend, protect running commands, record migration history, introduce environments and persist uploads with configurable container memory |
 
 These are work checkpoints within one release. The [v0.1 checklist](milestones/v0.1.md) defines the evidence for each.
 
@@ -51,16 +71,35 @@ These are work checkpoints within one release. The [v0.1 checklist](milestones/v
 
 | Milestone | Deliverable | Evidence required to advance |
 |---|---|---|
-| [v0.1 · Deployment engine](milestones/v0.1.md) | CLI, five application types, Go and PHP CI templates, secret storage, optional site databases, HTTPS and release tracking | Deploy all five types, reject failed candidates, verify independent rollback and reboot without losing routes. |
-| [v0.2 · Staging and recovery](milestones/v0.2.md) | Private clones, migration handling, worker handoff, promotion, backups and restore | Complete PHP upgrade and Go promotion drills, restore static files and routes, and handle a hotfix conflict and an interrupted job. |
-| v0.3 · Operator dashboard and Node.js | Nuxt UI, versioned Go API, restricted host agent, job history, logs, charts and Node.js presets. Evaluate repository-triggered CI here. | Demonstrate all CLI types through Add Application, deploy a server-rendered app and restart management services without interrupting sites. |
-| v0.4 · Team operations and Python | Site roles, two-factor authentication, audit history, alerts, runtime catalog, worker controls and Python preset | Demonstrate site boundaries, trace deployments, detect a failed backup and qualify a Python service. |
+| [v0.1 · Deployment engine · Closed](milestones/v0.1.md) | Installer, CLI, five application types, Go and PHP CI templates, secret storage, optional site databases, HTTPS and release tracking | Deploy all five types, reject failed candidates, verify rollback and reboot, pass the [v0.1.6 recovery and data tests](milestones/v0.1.6.md) and accept the [independent AI walkthrough](milestones/v0.1.6.md#independent-ai-walkthrough). |
+| [v0.2 · Staging and recovery · Closed](milestones/v0.2.md) | Private clones, migration handling, worker handoff, promotion, backups and restore | Complete PHP upgrade and Go promotion drills, restore static files and routes, and handle a hotfix conflict and an interrupted job. |
+| [v0.2.1 · Backup and recovery · Closed](milestones/v0.2.1.md) | Isolate backup failures, recover one site, return recovered sites to service and rehearse migrations against masked data. | Prove partial capture and retention, recover pre-migration data, verify masking and exercise a public cutover over HTTPS. |
+| [v0.2.2 · Traffic switching and busy uploads](milestones/v0.2.2.md#vps-acceptance) · Closed | Switch existing routes by atomic rename and retry changing files individually. | Zero reloads during static, HTTPS proxy and Docker switches. Recovered PostgreSQL data and matching uploads from both site and host backups. |
+| [v0.3 · Operator dashboard and Node.js](#proposed-v03-checkpoints) · In development | Local job queue and agent, backup concurrency, worker groups, authenticated Go API, Vue dashboard and a separate Node.js preset. | Demonstrate all CLI types through Add Application, deploy a server-rendered app and restart management services without interrupting sites. |
+| v0.4 · Team operations and Python | Site roles, two-factor authentication, team audit history, alerts, runtime catalog, team worker controls and Python preset | Demonstrate site boundaries, trace deployments, detect a failed backup and qualify a Python service. |
 | v0.5 · Updates and PHP-FPM | Signed releases, Keelstead upgrades, automated rebuilds, affected-site reports and PHP-FPM support | Recover an interrupted Keelstead upgrade and stage a patch for an existing application on each PHP engine. |
 | v0.6 · Docker Compose | Multi-service deployments, service dependencies, storage and recovery rules | Verify coordinated upgrades and restore a multi-service application. Publish the tested compatibility matrix. |
 | v1.0 · Stable public release | Independent single-server installs, documented upgrades, support diagnostics, migration by restore | A second operator installs, upgrades and restores the platform on supported hardware using only the published guides. |
 | v1.x · Fleet operations | Server enrollment, capacity views, coordinated upgrades, site transfers and optional central management | Disconnect the controller, operate a host locally and reconcile state without replaying old jobs. |
 
 Future candidates include Rust, Java and .NET build presets, MySQL or MariaDB, Redis, file management, branch previews and provider integrations. A compatible prebuilt HTTP image can use the Docker Image type before a dedicated preset exists.
+
+## Proposed v0.3 checkpoints
+
+The operator confirmed the [v0.3.5 starting baseline](milestones/v0.3.5.md#vps-starting-state) on 17 December 2026. The VPS runs `v0.3.4-rc.1` with inventory schema 25, queue schema 4 and management disabled. Both sites stayed online during the upgrade. The [v0.3.3 release checklist](milestones/v0.3.3.md#release-checklist) records both Linux scans on the later Step A source. The [operator drill](milestones/v0.3.md#operator-drill-on-17-december-2026) verified single-site restore. The [targeted retest](milestones/v0.3.md#final-acceptance-on-17-december-2026) confirmed that rollbacks wait for live operations and require reconciliation after an interrupted change.
+
+| Step | Work | Evidence to advance |
+|---|---|---|
+| [v0.3.1](milestones/v0.3.md#v031-queue-and-local-agent) | Durable SQLite request queue and minimal local Go agent. Keep the host writer lock. | Recover after interruption without duplicate execution. Keep emergency CLI access. |
+| [v0.3.2](milestones/v0.3.md#v032-backup-concurrency) · Closed | Concurrent backups, site reservations and emergency rollback priority. Deployments remain serialized. | [41 successful live rollbacks](milestones/v0.3.md#final-acceptance-on-17-december-2026), interrupted promotion recovery and backup isolation. |
+| [v0.3.3](milestones/v0.3.3.md#final-acceptance) · Closed | Named worker groups, a separate scheduler and a test-only Node.js schema migration. | Seven workers and one scheduler passed deployment, rollback, promotion and 16 interruption tests on the VPS. |
+| [v0.3.4](milestones/v0.3.4.md) · Closed | SSH tunnel to Caddy, Unix-only API, agent-enforced login and audit, status reads and single-site backups. | [Release checks](milestones/v0.3.4-step-e.md#release-checks) and the [live upgrade and rollback](milestones/v0.3.4-step-e.md#live-vps-rehearsal) passed. Both sites stayed online. |
+| [v0.3.5](milestones/v0.3.5.md) · Final build in review | Dashboard for login, site inspection and single-environment backups through the v0.3.4 API. | Steps A–C passed independent review, including [backup confirmation and recovery](milestones/v0.3.5-step-c.md#independent-acceptance). The [lab checks](milestones/v0.3.5-rc.1.md) and [live rehearsal and rollback](milestones/v0.3.5-rehearsal.md) passed. Verify the final rebuild before tagging. |
+| [v0.3.6](milestones/v0.3.md#v036-nodejs-hosting) | Node.js hosting preset and CI template. | Stage, promote and roll back a server-rendered application. Serve the dashboard without a Node.js runtime. |
+| [v0.3.7](milestones/v0.3.7.md) | CLI-only permanent removal of retired environments with no surviving dependencies. | Reject linked sites, preserve a replacement site and pass separate migration, recovery and VPS reviews. |
+| [v0.3.8](milestones/v0.3.md#v038-dashboard-actions-and-api-contracts) | Reviewed API contracts and screens for Add Application, rollback, job history, logs, charts, promotion baselines and restore status. | Exercise all six types. Verify scoped reads, audited actions and fresh confirmation after a switch. |
+
+The proposal keeps two-factor authentication in v0.4. Require it and review access controls before exposing management endpoints publicly. Evaluate repository-triggered CI separately from the dashboard build.
 
 ## What promotion must guarantee
 
@@ -74,26 +113,38 @@ The [deployment guide](DEPLOYMENT.md) defines failure behavior. [Runtime managem
 
 ## Effort through v0.2
 
-Allow **11–19 full-time weeks through v0.2** as a provisional estimate. It assumes one experienced developer, one Linux distribution, a shared container engine and external CI. It includes implementing the templates and core CLI. It excludes the dashboard, builds initiated by Keelstead and public release.
+The original estimate of **12–21 full-time weeks through v0.2** predates the v0.1.6 checkpoint. It assumes one experienced developer, one Linux distribution, a shared container engine and external CI. It includes implementing the templates and core CLI. It excludes the dashboard, builds initiated by Keelstead and public release.
 
 | Work | Working days |
 |---|---:|
 | Go CLI, SQLite, server initialization and Docker integration | 10–16 |
-| Caddy, HTTPS and PostgreSQL provisioning | 6–10 |
+| Automated installation, recovery download and installer failure tests | 5–8 |
+| Caddy routing, HTTPS and site database provisioning | 6–10 |
 | Deployment, staging, promotion and rollback | 10–16 |
 | Backups, restore and failure tests | 10–18 |
 | Additional base images, CI template and secret recovery work | 4–7 |
 | Additional migration, concurrency, worker and scheduler tests | 5–8 |
 | Go build, image verification, readiness and recovery tests | 5–10 |
 | Static publication, generic image and proxy handling, cross-type tests | 5–10 |
-| **Total through v0.2** | **55–95 working days (11–19 weeks)** |
+| **Total through v0.2** | **60–103 working days (about 12–21 weeks)** |
 
-Re-estimate after v0.1.2 and again after the restore drill. Measure time spent on readiness, configuration changes, lifecycle commands and recovery, along with peak resource use and unresolved failure cases. No public launch date has been set.
+**Estimate after v0.1.5 implementation.** The previous plan allocated 23–40 working days to v0.2 for staging, promotion, recovery and workload tests. The v0.2 recovery measurements use synthetic data. Before inviting users, allow time for a human walkthrough and measure recovery with representative application data. No public launch date has been set.
+
+## Milestone release checks
+
+Use this template per milestone. See the [v0.3.4 release checklist](milestones/v0.3.4-step-e.md#release-checks) for the latest results.
+
+- [ ] Record the exact source commit and Go version. Verify the CLI and agent build metadata for Linux AMD64 and ARM64 using `go version -m`.
+- [ ] Record dated `govulncheck` results for both Linux architectures on the final source revision. Distinguish reachable findings from those in code the programs do not call. Review outstanding advisories, document the disposition of each and repeat the checks after changes.
+- [ ] For releases with a dashboard, verify the [Go-only and tagged builds](milestones/v0.3.5.md#build-and-release), record the full npm dependency check and match the embedded manifest digest to both packages.
+- [ ] Record test, race, vet and applicable acceptance results in the milestone report. Track installed services and hosted application images separately from Keelstead's own binaries.
 
 ## Public release checks
 
+- [ ] **Deferred access check.** Real 12-hour absolute session expiry on a live host. Required before the dashboard is ever reachable without the SSH tunnel. This condition applies only to that access change. No roadmap milestone depends on it. See the [v0.3.5 lab evidence](milestones/v0.3.5-rehearsal.md#absolute-expiry-evidence).
 - [ ] Verify control of the [publishing locations](CONVENTIONS.md#source-and-images) and test each public domain and contact address before advertising it.
-
+- [ ] Ship a signed download bootstrap only after release verification is available. Read prompts directly from the terminal.
+- [ ] Test uninstall and explicit data retention before public beta. Keep platform upgrades in v0.5.
 - [ ] Publish supported application types, OS, build toolchains, runtime and database combinations with measured resource requirements.
 - [ ] Verify signed installation packages and updates. Demonstrate rollback of Keelstead and its state after an interrupted upgrade.
 - [ ] Prove access limits, secret recovery, audit redaction and a private reporting process using the [security guide](SECURITY.md).

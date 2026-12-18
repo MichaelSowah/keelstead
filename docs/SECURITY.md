@@ -2,7 +2,65 @@
 
 [Roadmap](ROADMAP.md) · [Architecture](ARCHITECTURE.md) · [Recovery](BACKUP-RECOVERY.md)
 
-This document describes the proposed controls and tests. The first deployment assumes one trusted server owner. An unrelated tenant hosting service would require a separate review.
+The first deployment assumes one trusted server owner. An unrelated tenant hosting service would require a separate review.
+
+**Current scope.** The [v0.1.6 build](milestones/v0.1.6.md) checks host ownership, inventory, key proof and recovery completion for site commands. Container preview requires a digest-pinned reference. Static preview reads the build directory. Proxy preview checks site-specific approval. No preview publishes a route.
+
+The [restricted deployment entry](CI-CD.md#prepare-the-host) uses an OpenSSH forced command with `restrict`. Protect the host binary, system SSH configuration and authorized keys as root-owned files. Use one dedicated key per site. CI requests use a strict grammar and never pass through a shell interpreter in Keelstead. Hostname, site UUID, visibility and key fingerprint come from the installed entry. The deployed image still receives application privileges and settings. Revoke access by removing the complete key entry. Test revocation and rotate secrets if a publisher or deployment key is compromised.
+
+Treat every static build file as public. Keep private data outside the build directory. Keelstead copies regular files into a release directory, rejects links and keeps the manifest outside Caddy's document root. Retained releases remain on disk after retirement.
+
+Approve only a dedicated application origin. The [proxy policy](DEPLOYMENT.md#reverse-proxy) pins a destination per site. A local port may be reused after its service stops. Retire or replace the proxy before reassigning that port. Never authorize an administrative endpoint.
+
+The current operator has root access. SQLite stores encrypted setting values and database credentials. Docker receives plaintext at runtime and privileged users can read container metadata. CLI output filtering covers known secret values on a best-effort basis. Keep secrets out of logs, command arguments and images.
+
+Only containers using a managed database receive a read-only mount of `/var/run/postgresql`. Keelstead prepends [PostgreSQL 16 authentication rules](https://www.postgresql.org/docs/16/auth-pg-hba-conf.html) for the generated roles. They require SCRAM over the socket for the assigned database and reject other databases and TCP. The migration role owns the database. [Default privileges](https://www.postgresql.org/docs/16/sql-alterdefaultprivileges.html) let the application use tables and sequences created by that role in `public`. Retirement disables both logins and ends their sessions.
+
+## Private container settings
+
+The root operator approves one repository for a site. Launch requires the approved repository, a pinned SHA-256 digest and the host Linux architecture. The adapter checks Docker's reported repository digest and image ID. Choose a trusted publisher and review the digest independently. Image signatures and private registry credentials are outside this build.
+
+Each candidate uses a dedicated bridge and one [loopback-only port mapping](https://docs.docker.com/engine/network/port-publishing/). Local processes can reach the endpoint. Production bridges permit ordinary outbound traffic. Keelstead assigns each new release a `/26` from `10.246.0.0/16`. The pool has at most 1,024 such networks. Docker networks, including existing `/29` releases, and host IPv4 routes exclude any overlapping block. During a switch the old and new releases need separate networks. Keelstead refuses a launch if no block is available.
+
+A `/26` has 61 container addresses after reserving the network, broadcast and gateway. Web and scheduler leave [59 worker addresses](CLI.md#production-processes) across all groups. Existing `/29` bridges have five container addresses and keep their original size until release replacement. Keelstead checks the actual bridge before increasing demand and counts other attached endpoints, including unfinished drains. A separate Docker client can still consume an address between inspection and startup. Keelstead reports Docker address exhaustion explicitly.
+
+The [bridge policy](INSTALLATION.md#upgrading-a-v015-test-host) drops new connections from `ks-app-*` interfaces to the host, including SSH. It blocks forwarding to `169.254.0.0/16` and `fd00:ec2::254`. Review additional provider-specific destinations separately. One-offs run with networking disabled. Legacy containers need a rolling replacement to adopt the new bridge policy. A private launch leaves routing unchanged. The explicit `--local` activation binds to loopback and uses the Caddy CA. Only use `--public` for an approved internet-facing hostname. Keelstead sets UID and GID 65532, drops all capabilities, enables no-new-privileges, uses a read-only root filesystem with 32 MiB of temporary storage at `/tmp` and rejects image-declared volumes. Defaults are 256 MiB of memory, half a CPU and 128 processes. Only the optional [uploads directory](CLI.md#persistent-uploads-and-memory) persists application file writes across releases. The restart policy is `unless-stopped`. The adapter checks ownership labels before cleanup. The remaining access and isolation controls describe the target design.
+
+Keep `/etc/caddy/keelstead/` and its site directories root-owned. They select the live backend. The CLI checks the recorded image, ownership labels and port mapping before lifecycle operations. Log filtering is best effort. Prevent applications from writing credentials to stdout or stderr.
+
+### Staging visibility
+
+The development CLI requires a `.test` name and local HTTPS for every preview. Processes with access to host loopback can reach them. Staging receives no inherited settings, credentials, deployment grants or upstream approvals. A new repository grant must match the source. Keep credentials out of images and static bundles. [Proxy previews](CLI.md#preview-a-reverse-proxy) require an explicit test upstream with a dedicated URL and pinned address. Different endpoints can still lead to the same application behind a load balancer. Verify the backend and its data, integration settings and access controls independently. Container network controls do not apply to an external service.
+
+[Optional database seeding](CLI.md#seed-staging-with-masked-postgresql-data) copies production data before masking. Review all retained columns, including embedded data and identifiers, before granting access to a preview. A rule for every column cannot guarantee anonymity. An interrupted copy can leave a sensitive dump or unpublished database. Restrict access and remove those remnants after verifying their identity.
+
+Staging bridges use `ks-app-s*`. The host policy drops forwarded IPv4 and IPv6 traffic from those interfaces and denies new connections to the host. Caddy can still receive responses to loopback requests. The resolver uses container loopback to prevent forwarding external queries through Docker. Keelstead checks the live rules and managed files, and verifies the candidate bridge and resolver before start and at readiness. The host still pulls approved images. One-off containers run without networking. PostgreSQL uses its Unix socket and environment-specific roles.
+
+Keep the managed service enabled and the rules loaded throughout the lifetime of the previews. A privileged operator can change live firewall rules outside Keelstead. Checks at deployment and in `doctor` cannot enforce continuous protection against host changes. The outbound policy does not govern code running in a visitor’s browser, secrets baked into images or application jobs writing to local storage. Use synthetic fixtures, test keys and disabled delivery and scheduling settings.
+
+### Application integration isolation
+
+[Staging controls](CLI.md#staging-integration-controls) select disabled adapters for mail, payments, webhooks, queues and scheduling. Keelstead checks new settings before writing a revision, checks stored settings when assembling the process environment, then verifies Docker’s effective settings before startup. Missing or duplicate managed controls fail the launch. This also covers one-offs and commands using migration credentials.
+
+The following keys must be absent or empty in staging. Matching is case insensitive.
+
+- Mail settings include `MAIL_URL`, `MAIL_HOST`, `SMTP_URL` and `SMTP_HOST`.
+- Payment settings include `STRIPE_SECRET`, `STRIPE_SECRET_KEY` and `PAYPAL_CLIENT_SECRET`.
+- Callback and queue settings include `WEBHOOK_URL`, `WEBHOOK_SECRET`, `QUEUE_URL`, `REDIS_URL` and `SQS_QUEUE`.
+
+These checks cover known settings. They cannot identify arbitrary credentials or suppress arbitrary code inside an image. Keep the outbound block enabled and use test-only data and credentials. Wire custom schedulers and workers to the managed controls and verify that they skip execution. Build applications without precompiled live configuration.
+
+[Production process commands](CLI.md#production-processes) run with the application identity, network policy, uploads and runtime credentials. Command arguments are visible in the inventory and Docker metadata. Pass secrets through managed settings. Keep scheduling out of the web entrypoint and disable external copies. Keelstead can enforce ownership only for scheduler containers it manages on this host.
+
+For all five preview types Caddy appends a Content Security Policy to existing policies. Browser connections, scripts, frames and form submissions are restricted to the preview origin. The policy permits inline scripts and styles, plus data and blob images. External assets may need local substitutes. Caddy sets `Cache-Control: no-store` and `Referrer-Policy: no-referrer`. Top-level navigation and clients that ignore browser policies remain outside these restrictions.
+
+Staging probes and proxied requests include `X-Keelstead-Environment: staging` and `X-Keelstead-Integrations: disabled`. These are advisory hints. Never authorize access based on them. Configure a separate test service for proxies. Keelstead cannot change another server’s credentials, network or scheduler.
+
+### Calls to sites on the same server
+
+When a hostname resolves directly to this host, a managed application container cannot open an HTTPS connection to it. This includes callbacks to its own public URL and requests to a neighboring API on the same VPS. A browser reaching the site successfully does not prove the application can make the same request. One-off commands also lack network access.
+
+Keep the host restriction for v0.2 staging. Use in-process test doubles for callbacks and API dependencies. A blanket exception for port 443 would let staging call production services on this host. Treat any future exceptions as an explicit per-environment design decision.
 
 ## Access and isolation
 
@@ -16,9 +74,78 @@ This document describes the proposed controls and tests. The first deployment as
 - On each managed application database, revoke the default public connection grant and explicitly allow only approved roles. Match the [PostgreSQL privileges](https://www.postgresql.org/docs/current/ddl-priv.html) with [local authentication rules](https://www.postgresql.org/docs/current/auth-pg-hba-conf.html). Test both directions between production and staging. Reserve schema changes for a migration identity.
 - Before team access, enforce site-scoped permissions in the API and agent, require strong authentication and log the actor, target, time, outcome and revision for each change. Redact secrets from logs, errors and support bundles.
 
+## Local job agent
+
+The optional [local job agent](JOBS.md) runs as root. Filesystem access to its `0600` Unix socket inside a private `0700` directory is the local trust boundary. The agent sets the root CLI actor to `local-root`. Keep the socket private. Remote operators and applications have no direct access.
+
+The queue encrypts the typed payload with XChaCha20-Poly1305 under a key derived from the host key. Associated data binds the request ID, version and inventory target. A separate keyed fingerprint detects conflicting ID reuse. The agent stores it in the local queue and in the schema 24 inventory. The journal contains no queued command arguments. Terminal transitions clear the payload, including on cancellation or review. SQLite uses [secure deletion](https://www.sqlite.org/pragma.html#pragma_secure_delete) and a delete-mode journal. This cannot erase earlier disk snapshots. Protect offline copies separately. Status exposes operational metadata and coarse results. Never submit secret settings, recovery keys or restore keys.
+
+## Step A isolation
+
+The [optional probe](INSTALLATION.md#optional-management-probe) has a [dedicated systemd service](../packaging/systemd/keelstead-api.service). Caddy alone serves the loopback management route. It passes requests over a [systemd socket](../packaging/systemd/keelstead-api.socket) to a service with a private network namespace and only Unix sockets. The agent uses a separate restricted socket and checks the API peer identity. The agent enforces [session controls](milestones/v0.3.4-step-b.md#session-contract) and [read permissions](milestones/v0.3.4-step-c.md). An authenticated operator can see all current environments. Job reads require that operator’s own single-environment backup and matching host, inventory and active environment identities. Missing targets and unauthorized targets both return HTTP 404. No operation accepts a domain as its read identifier. The API can see a password submitted through it and active browser credentials. Keep access limited to an SSH tunnel. Use [local recovery](CLI.md#management-probe) if compromise is suspected. A missing API identity or invalid runtime directory keeps this channel unavailable without disabling local CLI jobs.
+
+The [original Linux checks](milestones/v0.3.4-step-a.md) and [dev.2 recovery checks](milestones/v0.3.4-step-a-recheck.md) cover startup restrictions, saturation and port clashes. The API unit hides other users' processes, restricts system calls to the native system service set, protects the clock and hostname, disallows realtime scheduling and hides `/srv/keelstead-public`. Management hostnames are reserved across ports, including on restore. The loopback listener rejects a different HTTP host with 421. Keep the Caddy signing root out of the workstation's system trust store. The browser probe uses a dedicated profile. Omit the local policy and service runtime files from restore media.
+
+### Operator backup authority
+
+The [single-environment backup](milestones/v0.3.4-step-d.md) requires the exact origin, a live session and its CSRF proof. The agent derives the operator and resolves the UUID. It generates the internal request ID and binds the operator, target and revision to the fingerprint. An API key cannot address a CLI job. The caller cannot choose a destination, command or retention policy. A captured session can still request backups within the host limits. Reset, revoke or disable cancels unstarted API work and leaves started captures to finish. Restore and acknowledgement stay local.
+
+Two detail reads at most can inspect Docker at once. They have a two-second inspection deadline. A paused worker contributes zero to the running count. The dashboard must stop polling on inactivity or when hidden because reads extend the idle window.
+
+### Shared login limits
+
+The login delay and the 256 outstanding challenges are shared by everyone who can reach loopback port 9443. A local shell user can delay or temporarily block browser login by exhausting the challenge pool or triggering the delay. Local CLI control remains independent. A backwards clock adjustment caps the remaining delay at 30 seconds.
+
+The agent buffers anonymous and denial counters by minute and reason, flushing once per second and on clean shutdown. A crash can lose the last second of counts, or more during storage failure. Failed password checks still update the delay and its counter atomically. Account changes, session events, API controls and backup transitions remain transactional. The agent and API units disable core dumps.
+
+## Planned management access
+
+The [v0.3.4 access plan](milestones/v0.3.4.md) starts with one trusted operator. In v0.3.4, grant the API service only the operations it needs. Run `keelstead-api` under a dedicated unprivileged identity without Docker group membership, sudo, inventory access or host encryption keys.
+
+- Only Caddy binds the management HTTPS listener, on loopback and disabled by default. Give the API no IP networking. Pass it the Caddy-facing Unix listener and permit a distinct agent socket with a dedicated protocol. Keep Caddy admin, PostgreSQL and root management sockets out of reach. Use an SSH tunnel for remote access and require application login even through the tunnel. Keep both dashboard and API off public site routes. Prevent hosted proxy destinations from targeting management listeners. Require two-factor login and an access review before any public exposure. Two-factor login is planned for v0.4.
+- Enforce login, sessions and target permissions in the agent. Require [authorization for each request](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html) and each target. Rotate sessions on login, expire and revoke them, protect state changes against CSRF, rate-limit login attempts and test logout. A static bundle or a hidden button grants no authority.
+- Check the local peer and restrict agent requests to named operations. Resolve resource IDs on the host. Recheck grants, revisions and confirmations at execution time. Reject arbitrary host commands, paths and Docker options. Keep emergency CLI capabilities separate from browser permissions.
+- A compromised API can misuse a session or capture a login password and reuse it until reset. The agent defines the maximum allowed actions. Disable management access, revoke sessions and reset from a trusted CLI. Follow the [incident and audit plan](milestones/v0.3.4.md#b--login-sessions-and-audit-from-the-first-event) before restoring access.
+- Record the actor, operation, target, request ID, time, revision and result, including denied actions. Redact secrets and session data. Export the audit separately because host backups exclude `queue.db`. Review each step and the combined system before building the dashboard. Throughout v0.3, keep restore, permanent deletion, recovery keys and forced worker removal exclusive to the local CLI. Omit these operations from the API and its agent capabilities.
+
 ## v0.1 secret storage and recovery
 
-Use a root-only, versioned key file outside Keelstead state and application directories. During `keelstead init`, require an operator-controlled recovery destination separate from the server and its backups. Export a protected recovery copy once per key version. Never print a key to standard output, CI logs or installation transcripts. If unattended initialization lacks a protected destination, stop with an actionable error. Repeated initialization must preserve the original key.
+### Preparing recovery
+
+Before [initialization](CLI.md#host-setup), generate a dedicated [age identity](https://age-encryption.org/) on a separate trusted machine. Keep that identity in an independent recovery store. Supply only its public recipient to Keelstead. The build accepts a single native age public key.
+
+By default, the operator pulls an encrypted export over SSH. [Download and verify the file](INSTALLATION.md#4-download-and-confirm-recovery) on the workstation. Verify decryption before confirmation and store the private identity separately. A checksum verifies file equality only.
+
+For mounted recovery, use an existing, root-owned `0700` directory on separately mounted off-server storage outside the backup set. The mount must support private files, atomic rename without replacement and directory sync. Keelstead rejects common local filesystems, volatile memory mounts and symlinks. It cannot establish physical independence or retention. Confirm both before use.
+
+### What initialization writes
+
+Fresh development installations store a 32-byte key in `/etc/keelstead/key-v2` with mode `0600`. Existing v1 installations continue using `key-v1`. There is no automatic rotation. Exclude this key from backups. The inventory holds one pending age-encrypted copy. The CLI never displays the plaintext key.
+
+- **Workstation download.** `recovery export` streams the same ciphertext on each retry and refuses terminal output. Confirmation compares the supplied SHA-256 digest and clears the pending record in a transaction. Until then, `doctor` warns and the host is unready for deployment.
+- **Mounted destination.** The CLI writes `keelstead-<server-id>-vN.age` for the active key version with mode `0600`. A retry compares existing bytes and refuses to overwrite a different file. A successful check clears the pending record.
+
+Subsequent runs verify the local key against an encrypted server ID. If the key is lost, `init` refuses to generate a replacement.
+
+### Off-site backup access
+
+Keep [storage credentials](BACKUP-RECOVERY.md#off-site-storage) outside archives, application settings, service arguments and source control. Use a separate collection per host with read and create permissions. Enforce retention and prevent overwrite and deletion at the destination. Keep the age identity, protected key export and an independent record of archive IDs and checksums outside that collection. A writer with the public age recipient can produce new encrypted files. Matching a receipt from the same storage account alone cannot establish who created an archive.
+
+### Recovery drill
+
+Keep the matching age identity on the operator machine. Place a verified, consistent SQLite snapshot in a private directory on an isolated machine, owned by the verifying user with mode `0600`. Use the key version from the manifest. For a retained v1 export, run on the operator machine
+
+```bash
+set -o pipefail
+age -d -i recovery.identity key-v1.age |
+    ssh "$TARGET" 'keelstead recovery verify --inventory=/root/inventory.db --key-version=1'
+```
+
+This read-only check takes exactly 32 bytes on stdin and authenticates the server proof and every encrypted record, including old settings. Compare the reported count against a known fixture. A zero count proves only the server binding. Repeat with the matching export and version 2 for a new installation. No installed target key is needed or replaced. Retain every export separately for as long as its backups are needed.
+
+[Whole-host restore](BACKUP-RECOVERY.md#fresh-server-drill) requires a separately initialized destination. Only import a trusted backup. Recovery decrypts source records, generates new managed database passwords and seals the records under the replacement host’s own key. The operator retains the original export separately. Keep recovery isolated even after the HTTPS checks pass. The database, settings, uploads and private archive contain sensitive data. The application may still use integrations unknown to Keelstead. Treat both machines as containing production data.
+
+### Material and recovery policy
 
 | Material | Where it belongs | Recovery rule |
 |---|---|---|

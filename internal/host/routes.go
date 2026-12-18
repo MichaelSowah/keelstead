@@ -1,0 +1,412 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package host
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/inventory"
+	"github.com/keelstead/keelstead/internal/routing"
+	"github.com/keelstead/keelstead/internal/site"
+)
+
+type router interface {
+	Restore(context.Context, routing.Config, routing.Config, site.Site) error
+	Check(context.Context, routing.Config, site.Site) error
+	Confirm(context.Context, routing.Config, site.Site) error
+	Install(context.Context, routing.Config, routing.Config, bool) error
+	Verify(context.Context, site.Site) error
+}
+
+// Activate promotes exactly the named, already checked candidate. Keep the
+// write lock across rendering, reload, the TLS probe and the revision commit.
+func (m SiteManager) Activate(ctx context.Context, domain, id, mode string, expected int64) error {
+	return m.switchSite(ctx, domain, id, mode, expected, "site.activate")
+}
+
+// A restart can record the same release again. Resolve the first distinct
+// release using the same rules at queue admission and execution.
+func previousRelease(db *inventory.Store, s site.Site) (site.Candidate, error) {
+	for rev := s.Revision - 1; rev > 0; rev-- {
+		prior, _, err := db.Deployment(s, rev)
+		if err != nil {
+			return prior, err
+		}
+		if s.Direct() {
+			if prior.Digest == s.Active.Digest {
+				continue
+			}
+		} else {
+			if prior.Image == s.Active.Image {
+				continue
+			}
+			if prior.Config != s.Active.Config {
+				return prior, errors.New("rollback references a different configuration; deploy the earlier digest explicitly after reviewing settings")
+			}
+		}
+		return prior, nil
+	}
+	return site.Candidate{}, errors.New("no earlier distinct release")
+}
+
+func (m SiteManager) Rollback(ctx context.Context, domain string, expected int64) error {
+	domain, err := site.Domain(domain)
+	if err != nil {
+		return err
+	}
+	if expected < 2 {
+		return errors.New("rollback requires two successful revisions")
+	}
+	r := agent.Request{Domain: domain, Operation: "rollback", ExpectedRevision: expected}
+	if _, queued := ctx.Value(writerKey{}).(queuedWriter); !queued {
+		if _, err := m.Bind(r); err != nil {
+			return err
+		}
+	}
+	ctx = m.rollbackWait(ctx, r, nil)
+	return m.switchSite(ctx, domain, "", "", expected, "site.rollback")
+}
+
+func (m SiteManager) switchSite(ctx context.Context, domain, id, mode string, expected int64, op string) error {
+	return m.updateSite(ctx, domain, false, func(db *inventory.Store, s site.Site) error {
+		if s.Direct() && op == "site.restart" {
+			return errContainerOnly
+		}
+		if op == "site.restart" && expected == 0 {
+			expected = s.Revision
+		}
+		if s.Revision != expected {
+			return errors.New("active revision changed")
+		}
+		if s.Stopped {
+			return errors.New("site is stopped; run site start first")
+		}
+		if op == "site.restart" {
+			if s.Revision == 0 || s.Candidate.Open() {
+				return errors.New("restart requires an active deployment and no open candidate")
+			}
+			mode = s.Mode
+		} else if op == "site.rollback" {
+			if s.Revision < 2 || s.Candidate.Open() {
+				return errors.New("rollback requires two successful revisions and no open candidate")
+			}
+			mode = s.Mode
+		} else if s.Candidate.ID != id || s.Candidate.Step != "ready" {
+			return errors.New("expected the current ready candidate ID")
+		}
+		if err := routing.CheckMode(s.Domain, mode); err != nil {
+			return err
+		}
+		if s.Revision > 0 && mode != s.Mode {
+			return errors.New("cannot change route visibility during activation")
+		}
+		if s.Direct() {
+			return m.switchDirect(ctx, db, s, mode, op)
+		}
+		if err := m.requireServices(); err != nil {
+			return err
+		}
+		docker, err := m.connect()
+		if err != nil {
+			return err
+		}
+		defer docker.Close()
+		ctx, cancel := context.WithTimeout(ctx, 7*time.Minute)
+		defer cancel()
+		if op == "site.restart" || op == "site.rollback" {
+			image := s.Active.Image
+			if op == "site.rollback" {
+				prior, e := previousRelease(db, s)
+				if e != nil {
+					return e
+				}
+				image = prior.Image
+				s.Config = s.Active.Config
+
+			}
+			if err := checkNewRelease(ctx, db, docker, s); err != nil {
+				return err
+			}
+			s.Candidate, err = db.BeginCandidate(s, image, expected)
+			if err != nil {
+				return err
+			}
+			s.Candidate, err = m.launch(ctx, db, docker, s)
+			if err != nil {
+				return err
+			}
+		}
+		if err = checkReady(ctx, docker, s); err != nil {
+			return err
+		}
+		err = m.publish(ctx, db, s, mode, op, docker)
+		if op == "site.rollback" && err == nil {
+			warnRollbackCapacity(ctx, db, docker, s)
+		}
+		return err
+	})
+}
+
+func (m SiteManager) publish(ctx context.Context, db *inventory.Store, s site.Site, mode, op string, docker candidateEngine) error {
+	if !s.Direct() {
+		release := s
+		if op == "site.cutover" {
+			release.Recovery = false
+		}
+		if err := checkCandidateBridge(ctx, db, docker, release); err != nil {
+			return err
+		}
+	}
+	before, after, next, err := configs(db, s, mode)
+	if err != nil {
+		return err
+	}
+	p, err := db.BeginRoute(s, mode, op)
+	if err != nil {
+		return err
+	}
+	if err = m.syncProcesses(ctx, db, s, true, ""); err != nil {
+		return errors.Join(err, m.abortSwitch(db, p, s, true))
+	}
+	if err = m.router.Install(ctx, before, after, false); err == nil {
+		err = m.verify(ctx, next)
+	} else if errors.Is(err, routing.ErrUntouched) {
+		return errors.Join(err, m.abortSwitch(db, p, s, false))
+	}
+	if err == nil && !s.Direct() {
+		probe := s
+		if op == "site.cutover" {
+			probe = next
+		}
+		err = checkReady(ctx, docker, probe)
+	}
+	if err != nil {
+		return errors.Join(err, m.restore(db, p, s, before, after))
+	}
+	// A commit error can be ambiguous. Consult SQLite again on reconcile
+	// rather than routing away from an already committed revision.
+	if err = db.CommitRoute(p); err != nil {
+		return fmt.Errorf("commit outcome uncertain; run keelstead site reconcile: %w", err)
+	}
+	if s.Direct() {
+		return db.FinishRoute(p.ID, true)
+	}
+	return m.finishSwitch(ctx, db, docker, p, next, s.Active)
+}
+
+func configs(db *inventory.Store, s site.Site, mode string) (routing.Config, routing.Config, site.Site, error) {
+	next := s
+	if s.Recovery && mode == "public" {
+		var e error
+		next, e = db.CutoverTarget(s)
+		if e != nil {
+			return routing.Config{}, routing.Config{}, site.Site{}, e
+		}
+	}
+	next.Revision++
+	next.Mode = mode
+	next.Active = s.Candidate
+	before, after, err := renderChange(db, next)
+	return before, after, next, err
+}
+
+func renderChange(db *inventory.Store, next site.Site) (routing.Config, routing.Config, error) {
+	items, err := db.Sites()
+	if err != nil {
+		return routing.Config{}, routing.Config{}, err
+	}
+	before, err := routing.Render(items)
+	if err != nil {
+		return routing.Config{}, routing.Config{}, err
+	}
+	for i, item := range items {
+		if item.ServerID != next.ServerID {
+			return routing.Config{}, routing.Config{}, errors.New("foreign site in route set")
+		}
+		if item.ID == next.ID {
+			items[i] = next
+		}
+	}
+	after, err := routing.Render(items)
+	return before, after, err
+}
+
+func (m SiteManager) verify(ctx context.Context, s site.Site) error {
+	timeout := 12 * time.Second
+	if s.Mode == "public" {
+		timeout = 90 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	for {
+		err := m.router.Verify(ctx, s)
+		if err == nil {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("HTTPS verification failed: %w", err)
+		case <-time.After(350 * time.Millisecond):
+		}
+	}
+}
+
+func (m SiteManager) restore(db *inventory.Store, p inventory.Change, s site.Site, before, after routing.Config) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	err := m.router.Restore(ctx, after, before, s)
+	if err != nil {
+		return fmt.Errorf("route recovery incomplete; run keelstead site reconcile: %w", err)
+	}
+	return m.abortSwitch(db, p, s, false)
+}
+
+func (m SiteManager) abortSwitch(db *inventory.Store, p inventory.Change, s site.Site, partial bool) error {
+	if err := db.FinishRoute(p.ID, false); err != nil {
+		return err
+	}
+	return m.resumeProcesses(db, s, partial)
+}
+
+// A failed process start must not roll traffic back across a commit or
+// leave the host-wide route journal blocking repairs on unrelated sites.
+func (m SiteManager) finishSwitch(ctx context.Context, db *inventory.Store, d candidateEngine, p inventory.Change, s site.Site, previous site.Candidate) error {
+	// Keep the journal pending through cleanup and any memory retry.
+	release := sync.OnceValue(func() error { return removePrevious(d, s, previous) })
+	pass := processPass{}
+	if previous.ID != "" {
+		pass.releaseWeb = release
+	}
+	err := m.runProcesses(ctx, db, s, pass)
+	if err != nil {
+		err = fmt.Errorf("route committed, switched to revision %d with background work pending: %w", s.Revision, err)
+	}
+	if cleanup := release(); cleanup != nil {
+		return errors.Join(err, cleanup)
+	}
+	return errors.Join(err, db.FinishRoute(p.ID, true))
+}
+
+func removePrevious(docker candidateEngine, s site.Site, previous site.Candidate) error {
+	if previous.ID != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
+		defer cancel()
+		previous.Step = "draining"
+		s.Candidate = previous
+		if err := docker.Remove(ctx, s); err != nil {
+			return fmt.Errorf("route committed, cleanup pending; run keelstead site reconcile: %w", err)
+		}
+	}
+	return nil
+}
+
+// Reconcile always restores the last SQLite commit, including when a process
+// died between writing the Caddyfile and recording the reload outcome.
+func (m SiteManager) Reconcile(ctx context.Context) error {
+	return m.inventoryContext(ctx, true, func(db *inventory.Store, h inventory.Server) (err error) {
+		busy, err := m.host.reservations(ctx)
+		if err != nil {
+			return err
+		}
+		defer func() { err = errors.Join(err, reconcileRequests(db, busy.Request)) }()
+		if p, e := db.PendingRetirement(); e != nil {
+			return e
+		} else if p.ID != "" {
+			return fmt.Errorf("interrupted retirement; preview and confirm site delete %s again", p.Domain)
+		}
+		if p, err := db.PendingCommand(); err != nil {
+			return err
+		} else if p.ID != "" {
+			if busy.has(p.Domain) {
+				return errors.New("repair target reserved for capture")
+			}
+			s, err := db.Site(p.Domain)
+			if err != nil {
+				return err
+			}
+			if s.ServerID != h.ID || p.ID == s.Active.ID || p.ID == s.Candidate.ID {
+				return errors.New("invalid interrupted job")
+			}
+			d, err := m.connect()
+			if err != nil {
+				return err
+			}
+			defer d.Close()
+			s.Candidate = site.Candidate{ID: p.ID}
+			return resumeCommand(db, d, s, p)
+		}
+		if power, err := db.PendingPower(); err != nil {
+			return err
+		} else if power.ID != "" {
+			if busy.has(power.Domain) {
+				return errors.New("repair target reserved for capture")
+			}
+			s, err := db.Site(power.Domain)
+			if err != nil {
+				return err
+			}
+			if s.ServerID != h.ID || s.Revision == 0 {
+				return errors.New("invalid lifecycle job")
+			}
+			return m.applyPower(ctx, db, s, power, true)
+		}
+		p, err := db.PendingRoute()
+		if err != nil {
+			return err
+		}
+		if p.ID == "" {
+			return errors.Join(m.reconcileCandidates(db, h, busy), m.reconcileProcesses(ctx, db, h, busy), m.host.cleanCaptures())
+		}
+		if busy.has(p.Domain) {
+			return errors.New("route reserved for capture")
+		}
+		s, err := db.Site(p.Domain)
+		if err != nil {
+			return err
+		}
+		if s.ServerID != h.ID {
+			return errors.New("foreign route change")
+		}
+		if p.Step == "switching" && s.Candidate.ID == p.CandidateID && s.Revision+1 == p.Revision {
+			before, after, _, err := configs(db, s, p.Mode)
+			if err != nil {
+				return err
+			}
+			return m.restore(db, p, s, before, after)
+		}
+		if p.Step != "draining" || s.Active.ID != p.CandidateID || s.Revision != p.Revision {
+			return errors.New("inconsistent route journal")
+		}
+		committed, _, err := renderChange(db, s)
+		if err != nil {
+			return err
+		}
+		verifyCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
+		defer cancel()
+		if err = m.router.Confirm(verifyCtx, committed, s); err != nil {
+			return err
+		}
+		if s.Direct() {
+			return db.FinishRoute(p.ID, true)
+		}
+		docker, err := m.connect()
+		if err != nil {
+			return err
+		}
+		defer docker.Close()
+		var previous site.Candidate
+		if p.Revision > 1 {
+			previous, _, err = db.Deployment(s, p.Revision-1)
+			if err != nil {
+				return err
+			}
+		}
+		return m.finishSwitch(ctx, db, docker, p, s, previous)
+	})
+}

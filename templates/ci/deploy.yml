@@ -1,0 +1,112 @@
+# Copy into .github/workflows/ in the application repository.
+name: Deploy to Keelstead
+on:
+  workflow_dispatch:
+    inputs:
+      runtime:
+        type: choice
+        options: [go, php84, php85]
+        required: true
+      revision:
+        description: Current server revision (zero for first deployment)
+        type: string
+        required: true
+
+permissions: {}
+concurrency:
+  group: keelstead-production
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ vars.IMAGE_REPOSITORY }}:ci-${{ github.run_id }}-${{ github.run_attempt }}
+  APP_DIR: ${{ vars.APP_DIR || '.' }}
+
+jobs:
+  build:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        if: inputs.runtime == 'go'
+        with:
+          go-version-file: ${{ env.APP_DIR }}/go.mod
+          cache: false
+      - name: Test and smoke-check the packaged service
+        env:
+          RUNTIME: ${{ inputs.runtime }}
+          GO_MAIN: ${{ vars.GO_MAIN || './cmd/api' }}
+          HEALTH: ${{ vars.HEALTH || '/health' }}
+          PORT: ${{ vars.PORT || '8080' }}
+        run: |
+          bash .keelstead/ci/build.sh
+          docker save -o service.tar "$TAG"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: tested-${{ github.run_attempt }}
+          path: |
+            service.tar
+            build.json
+          retention-days: 1
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.push.outputs.image }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: tested-${{ github.run_attempt }}
+      - id: push
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$TAG" == ghcr.io/* ]]
+          docker load -i service.tar
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          bash .keelstead/ci/publish.sh
+          echo "image=$(jq -er .image build.json)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: release-${{ github.run_attempt }}
+          path: build.json
+
+  deploy:
+    needs: publish
+    runs-on: ubuntu-24.04
+    environment: production
+    permissions: {}
+    steps:
+      - name: Request the approved digest and verify the receipt
+        env:
+          IMAGE: ${{ needs.publish.outputs.image }}
+          REVISION: ${{ inputs.revision }}
+          HOST: ${{ vars.DEPLOY_HOST }}
+          KEY: ${{ secrets.DEPLOY_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          [[ $HOST =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ && $REVISION =~ ^(0|[1-9][0-9]{0,14})$ ]]
+          [[ $IMAGE =~ ^ghcr\.io/[a-z0-9_./-]+@sha256:[a-f0-9]{64}$ ]]
+          umask 077
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          printf '%s\n' "$KEY" > "$tmp/key"
+          printf '%s\n' "$KNOWN_HOSTS" > "$tmp/hosts"
+          unset KEY KNOWN_HOSTS
+          ssh -nT -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$tmp/hosts" -i "$tmp/key" "root@$HOST" "deploy $REVISION $IMAGE" \
+            | tee "$tmp/receipt"
+          jq -e --arg img "$IMAGE" --argjson old "$REVISION" \
+            '.image==$img and .revision==($old+1) and (.job|length>0)' "$tmp/receipt"

@@ -1,0 +1,30 @@
+{
+  "engine": "chromium",
+  "destinations": [
+    "https://127.0.0.1:9443/",
+    "https://127.0.0.1:9443/assets/index-B6j0fyrE.js",
+    "https://127.0.0.1:9443/assets/index-T0qMw2eb.css",
+    "https://127.0.0.1:9443/assets/Toast-C7IHX6lX.js"
+  ],
+  "console": [],
+  "violations": [],
+  "errors": [],
+  "version": "160.0.8195.19",
+  "headers": {
+    "cache-control": "no-store",
+    "connection": "keep-alive",
+    "content-security-policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'none'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self'; worker-src 'none'",
+    "content-type": "text/html",
+    "date": "Thu, 17 Dec 2026 23:44:40 GMT",
+    "keep-alive": "timeout=5",
+    "permissions-policy": "camera=(), microphone=(), geolocation=()",
+    "referrer-policy": "no-referrer",
+    "transfer-encoding": "chunked",
+    "x-content-type-options": "nosniff",
+    "x-frame-options": "DENY"
+  },
+  "color": "oklch(0.511 0.096 186.391)",
+  "styles": [],
+  "focus": "modal",
+  "pass": true
+}

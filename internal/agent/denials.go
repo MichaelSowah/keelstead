@@ -1,0 +1,100 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package agent
+
+import (
+	"context"
+	"database/sql"
+	"sync"
+	"time"
+)
+
+// Password failures are recorded with the throttle update. Other refusals
+// never need the SQLite writer on the request path.
+type bucket struct {
+	minute int64
+	reason string
+}
+type denialBuffer struct {
+	mu      sync.Mutex
+	counts  map[bucket]int64
+	done    chan struct{}
+	stopped chan error
+}
+
+func denialReason(reason string) string {
+	switch reason {
+	case "origin", "csrf", "session", "login", "throttled", "invalid", "unavailable", "anonymous", "busy", "not_found", "backup_limit", "conflict", "stale_revision", "insufficient_storage":
+		return reason
+	default:
+		return "invalid"
+	}
+}
+func (b *denialBuffer) merge(k bucket, n int64) {
+	if b.counts == nil {
+		b.counts = make(map[bucket]int64)
+	}
+	if len(b.counts) < 1440*14 || b.counts[k] != 0 {
+		b.counts[k] += n
+	}
+}
+func (b *denialBuffer) add(reason string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.merge(bucket{time.Now().Unix() / 60, denialReason(reason)}, 1)
+}
+func (b *denialBuffer) flush(db *sql.DB) error {
+	b.mu.Lock()
+	counts := b.counts
+	b.counts = nil
+	b.mu.Unlock()
+	if len(counts) == 0 {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	tx, err := db.BeginTx(ctx, nil)
+	if err == nil {
+		defer tx.Rollback()
+		for k, n := range counts {
+			_, err = tx.ExecContext(ctx, `INSERT INTO denials VALUES(?,?,?) ON CONFLICT(minute,reason) DO UPDATE SET total=total+excluded.total`, k.minute, k.reason, n)
+			if err != nil {
+				break
+			}
+		}
+		if err == nil {
+			err = tx.Commit()
+		}
+	}
+	if err != nil {
+		b.mu.Lock()
+		cutoff := time.Now().Unix()/60 - 1440
+		for k, n := range counts {
+			if k.minute > cutoff {
+				b.merge(k, n)
+			}
+		}
+		b.mu.Unlock()
+	}
+	return err
+}
+
+func (b *denialBuffer) start(db *sql.DB) {
+	b.done = make(chan struct{})
+	b.stopped = make(chan error, 1)
+	go func() {
+		tick := time.NewTicker(time.Second)
+		defer tick.Stop()
+		for {
+			select {
+			case <-tick.C:
+				_ = b.flush(db)
+			case <-b.done:
+				b.stopped <- b.flush(db)
+				return
+			}
+		}
+	}()
+}
+func (b *denialBuffer) stop() error { close(b.done); return <-b.stopped }

@@ -1,0 +1,269 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package inventory
+
+import (
+	"crypto/rand"
+	"database/sql"
+	"encoding/hex"
+	"errors"
+	"strings"
+
+	"github.com/google/uuid"
+	"github.com/keelstead/keelstead/internal/site"
+	"github.com/keelstead/keelstead/internal/vault"
+)
+
+const restoreVersion = 22
+const restoreSchema = `CREATE TABLE restored_sites(
+ site_id TEXT PRIMARY KEY REFERENCES sites(id), original_domain TEXT NOT NULL,
+ source_server TEXT NOT NULL, backup_id TEXT NOT NULL
+) STRICT;
+CREATE TABLE suspended_processes AS SELECT * FROM processes WHERE 0;
+PRAGMA user_version=22;`
+
+// Check current names and names retained for future public cutover. A
+// retired site's history cannot acquire a route and remains recoverable.
+func (s *Store) CheckManagementNames() error {
+	v, err := s.schemaVersion()
+	if err != nil || v < 2 {
+		return err
+	}
+	query := `SELECT domain FROM sites WHERE domain NOT LIKE '@%'`
+	if v >= restoreVersion {
+		query += ` UNION ALL SELECT r.original_domain FROM restored_sites r JOIN sites s ON s.id=r.site_id WHERE s.domain NOT LIKE '@%'`
+	}
+	rows, err := s.db.Query(query)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name string
+		if err = rows.Scan(&name); err != nil {
+			return err
+		}
+		if err = site.CheckCustomerDomain(name); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
+}
+
+func (s *Store) CheckSnapshot() error {
+	var quick string
+	if err := s.db.QueryRow("PRAGMA quick_check").Scan(&quick); err != nil || quick != "ok" {
+		return errors.New("invalid inventory snapshot")
+	}
+	var n int
+	if err := s.db.QueryRow("SELECT count(*) FROM pragma_foreign_key_check").Scan(&n); err != nil || n != 0 {
+		return errors.New("invalid inventory references")
+	}
+	if err := s.db.QueryRow("SELECT count(*) FROM jobs WHERE finished_at IS NULL").Scan(&n); err != nil || n != 0 {
+		return errors.New("incomplete jobs in snapshot")
+	}
+	return nil
+}
+
+// Rebind runs only on an unpublished copy. Keep application and release IDs,
+// replace server trust and DB credentials, and suspend every process.
+// Old migrations retain their name reservations and opaque fingerprints.
+func (s *Store) Rebind(target Server, version int, oldKey, newKey []byte, backupID string) error {
+	if err := s.CheckManagementNames(); err != nil {
+		return err
+	}
+	src, err := s.Server()
+	if err != nil {
+		return err
+	}
+	if target.ID == src.ID || target.Step != "complete" || src.Step != "complete" || target.Architecture != src.Architecture || target.OS != src.OS {
+		return errors.New("expected a different initialized host on the source platform")
+	}
+	v, err := s.schemaVersion()
+	if err != nil {
+		return err
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err = upgradeRecovery(tx, v); err != nil {
+		return err
+	}
+	if err = rekey(tx, src.ID, target.ID, version, oldKey, newKey); err != nil {
+		return err
+	}
+	if _, err = tx.Exec("PRAGMA defer_foreign_keys=ON"); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(`INSERT INTO jobs(id,operation,target,step,finished_at) VALUES(?,'init',?,'complete',CURRENT_TIMESTAMP)`, target.Job, target.ID); err != nil {
+		return err
+	}
+	if err = change(tx, `UPDATE server SET id=?,init_job=?,recipient=?,recovery_dir=? WHERE id=? AND pending_export IS NULL`, target.ID, target.Job, target.Recipient, target.RecoveryDir, src.ID); err != nil {
+		return err
+	}
+	if _, err = tx.Exec("UPDATE sites SET server_id=? WHERE server_id=?", target.ID, src.ID); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(`INSERT OR IGNORE INTO restored_sites SELECT id,domain,?,? FROM sites`, src.ID, backupID); err != nil {
+		return err
+	}
+	if err = suspendProcesses(tx, v); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(`UPDATE sites SET domain=id||'.restore.test' WHERE domain NOT LIKE '@%' AND domain NOT LIKE '%.test';
+ UPDATE route_changes SET mode='local' WHERE committed=1 AND revision=(SELECT active_revision FROM site_policies WHERE site_id=route_changes.site_id);`); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(`INSERT INTO jobs(id,operation,target,step,finished_at) VALUES(?,'host.restore',?,'complete',CURRENT_TIMESTAMP)`, uuid.NewString(), backupID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func rekey(tx *sql.Tx, source, target string, version int, oldKey, newKey []byte) error {
+	rows, err := tx.Query("SELECT site,environment,name,key_version,nonce,ciphertext FROM secrets")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	records := map[vault.Scope]vault.Record{}
+	for rows.Next() {
+		var sc vault.Scope
+		var r vault.Record
+		if err = rows.Scan(&sc.Site, &sc.Environment, &sc.Name, &r.Version, &r.Nonce, &r.Ciphertext); err != nil {
+			return err
+		}
+		b, e := vault.Open(oldKey, sc, r)
+		if e != nil {
+			return errors.New("cannot authenticate retained record")
+		}
+		if sc.Site == "@host" {
+			if sc != Proof(source) || string(b) != source {
+				return errors.New("unexpected host proof")
+			}
+			sc = Proof(target)
+			b = []byte(target)
+		} else if strings.HasPrefix(sc.Name, "postgres/") {
+			clear(b)
+			raw := make([]byte, 32)
+			rand.Read(raw)
+			b = []byte(hex.EncodeToString(raw))
+			clear(raw)
+		}
+		r, e = vault.SealVersion(newKey, sc, b, version)
+		clear(b)
+		if e != nil {
+			return e
+		}
+		records[sc] = r
+	}
+	if err = rows.Err(); err != nil {
+		return err
+	}
+	if _, err = tx.Exec("DELETE FROM secrets"); err != nil {
+		return err
+	}
+	for sc, r := range records {
+		if err = put(tx, sc, r); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Store) RestoreBinding(item site.Site, c site.Candidate) error {
+	if !item.Recovery || item.Active.ID != c.ID || item.Active.Image != c.Image || c.ImageID == "" || c.ContainerID == "" || c.Port == 0 {
+		return errors.New("invalid recovery binding")
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err = change(tx, "UPDATE candidates SET container_id=?,port=? WHERE job_id=? AND site_id=?", c.ContainerID, c.Port, c.ID, item.ID); err != nil {
+		return err
+	}
+	if err = change(tx, "UPDATE local_images SET image_id=? WHERE job_id=?", c.ImageID, c.ID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *Store) CutoverTarget(item site.Site) (site.Site, error) {
+	if !item.Recovery || item.EnvironmentName != "production" || item.Mode != "local" || item.Revision == 0 || !item.Direct() && !item.Stopped {
+		return site.Site{}, errors.New("expected a recovered production site; stop the web container first")
+	}
+	var original string
+	err := s.db.QueryRow(`SELECT original_domain FROM restored_sites WHERE site_id=? AND NOT EXISTS(SELECT 1 FROM sites WHERE domain=original_domain)`, item.ID).Scan(&original)
+	if err != nil {
+		return site.Site{}, errors.New("original production hostname unavailable")
+	}
+	item.Stopped = false
+	item.Recovery = false
+	if err := site.CheckCustomerDomain(original); err != nil {
+		return site.Site{}, err
+	}
+	item.Domain = original
+	item.Mode = "public"
+	return item, item.Spec.Validate()
+}
+func (s *Store) BeginCutover(item site.Site) (site.Candidate, error) {
+	if _, err := s.CutoverTarget(item); err != nil {
+		return site.Candidate{}, err
+	}
+	return s.beginCandidate(item, item.Active.Image, item.Revision, "", "public", nil)
+}
+func (s *Store) IsCutover(id string) (bool, error) {
+	var found bool
+	err := s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM jobs WHERE id=? AND operation='site.cutover.prepare')", id).Scan(&found)
+	return found, err
+}
+
+func upgradeRecovery(tx *sql.Tx, v int) error {
+	var err error
+	if err = upgrade(tx, v); err != nil {
+		return err
+	}
+	for _, step := range []struct {
+		version int
+		schema  string
+	}{{cloneVersion, cloneSchema}, {stagingVersion, stagingSchema}, {promotionVersion, promotionSchema}, {processVersion, processSchema}, {schedulerVersion, schedulerSchema}, {restoreVersion, restoreSchema}} {
+		if v < step.version {
+			if _, err = tx.Exec(step.schema); err != nil {
+				return err
+			}
+		}
+	}
+
+	return nil
+}
+
+func (s *Store) MarkRecovered(item site.Site, source site.Site, backupID string) error {
+	for _, name := range []string{item.Domain, source.Domain} {
+		if err := site.CheckCustomerDomain(name); err != nil {
+			return err
+		}
+	}
+	v, err := s.schemaVersion()
+	if err != nil {
+		return err
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err = upgradeRecovery(tx, v); err != nil {
+		return err
+	}
+	if err = change(tx, "INSERT INTO restored_sites(site_id,original_domain,source_server,backup_id) VALUES(?,?,?,?)", item.ID, source.Domain, source.ServerID, backupID); err != nil {
+		return err
+	}
+	if err = change(tx, "INSERT INTO jobs(id,operation,target,step,finished_at) VALUES(?,'site.restore',?,'complete',CURRENT_TIMESTAMP)", uuid.NewString(), item.ID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}

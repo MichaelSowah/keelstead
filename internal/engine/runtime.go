@@ -1,0 +1,152 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package engine
+
+import (
+	"archive/tar"
+	"bytes"
+	"context"
+	"debug/buildinfo"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"path"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/moby/moby/api/pkg/stdcopy"
+	"github.com/moby/moby/client"
+
+	"github.com/keelstead/keelstead/internal/site"
+)
+
+var errRuntime = errors.New("could not verify application runtime")
+var goVersion = regexp.MustCompile(`^go[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:rc[0-9]+)?$`)
+var frankenVersion = regexp.MustCompile(`^FrankenPHP (v[0-9]+\.[0-9]+\.[0-9]+) PHP (8\.[45]\.[0-9]+)\b`)
+var extension = regexp.MustCompile(`^[A-Za-z0-9_ -]{1,64}$`)
+
+func (d *Docker) Runtime(ctx context.Context, s site.Site) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	r, err := d.api.ContainerInspect(ctx, s.Candidate.ContainerID, client.ContainerInspectOptions{})
+	if err != nil {
+		return "", errRuntime
+	}
+	if _, err = runtimeState(s, r.Container); err != nil {
+		return "", err
+	}
+	switch s.Type {
+	case "go":
+		executable := r.Container.Path
+		if !path.IsAbs(executable) {
+			return "", errors.New("Go image needs an absolute executable entrypoint")
+		}
+		src, err := d.api.CopyFromContainer(ctx, r.Container.ID, client.CopyFromContainerOptions{SourcePath: executable})
+		if err != nil {
+			return "", errRuntime
+		}
+		defer src.Content.Close()
+		tr := tar.NewReader(src.Content)
+		h, err := tr.Next()
+		if err != nil || h.Typeflag != tar.TypeReg || h.Size > 128<<20 {
+			return "", errRuntime
+		}
+		data := make([]byte, h.Size)
+		if _, err = io.ReadFull(tr, data); err != nil {
+			return "", errRuntime
+		}
+		bi, err := buildinfo.Read(bytes.NewReader(data))
+		if err != nil || !goVersion.MatchString(bi.GoVersion) {
+			return "", errors.New("Go build information missing from entrypoint")
+		}
+		for _, v := range bi.Settings {
+			if v.Key == "GOOS" && v.Value != target.OS || v.Key == "GOARCH" && v.Value != target.Architecture {
+				return "", errRuntime
+			}
+		}
+		return bi.GoVersion, nil
+	case "php":
+		info, err := d.probe(ctx, r.Container.ID, "frankenphp", "version")
+		if err != nil {
+			return "", err
+		}
+		const script = `echo json_encode([PHP_VERSION,get_loaded_extensions()]);`
+		cli, err := d.probe(ctx, r.Container.ID, "php", "-r", script)
+		if err != nil {
+			return "", err
+		}
+		web, err := d.probe(ctx, r.Container.ID, "frankenphp", "php-cli", "-r", script)
+		if err != nil {
+			return "", err
+		}
+		return phpRuntime(info, cli, web, s.Database.ID != "" && s.Candidate.Config >= s.Database.Config)
+	}
+	return "", errRuntime
+}
+
+func phpRuntime(info, cli, web []byte, postgres bool) (string, error) {
+	match := frankenVersion.FindSubmatch(info)
+	if match == nil {
+		return "", errors.New("require FrankenPHP with PHP 8.4 or 8.5")
+	}
+	var common []string
+	for i, data := range [][]byte{cli, web} {
+		var version string
+		var ext []string
+		fields := []any{&version, &ext}
+		if json.Unmarshal(data, &fields) != nil || version != string(match[2]) || len(ext) == 0 {
+			return "", errRuntime
+		}
+		for _, e := range ext {
+			if !extension.MatchString(e) {
+				return "", errRuntime
+			}
+		}
+		if i == 0 {
+			common = ext
+		} else {
+			common = slices.DeleteFunc(common, func(e string) bool { return !slices.Contains(ext, e) })
+		}
+	}
+	for _, required := range []string{"Core", "json"} {
+		if !slices.Contains(common, required) {
+			return "", errors.New("missing required PHP extension")
+		}
+	}
+	if postgres && !slices.Contains(common, "pdo_pgsql") {
+		return "", errors.New("managed PostgreSQL requires pdo_pgsql")
+	}
+	slices.Sort(common)
+	return fmt.Sprintf("FrankenPHP %s PHP %s extensions %s", match[1], match[2], strings.Join(common, ",")), nil
+}
+
+// Only fixed, read-only metadata probes run in a web container.
+func (d *Docker) probe(ctx context.Context, id string, args ...string) ([]byte, error) {
+	job, err := d.api.ExecCreate(ctx, id, client.ExecCreateOptions{Cmd: args, AttachStdout: true, User: "65532:65532"})
+	if err != nil {
+		return nil, errRuntime
+	}
+	res, err := d.api.ExecAttach(ctx, job.ID, client.ExecAttachOptions{})
+	if err != nil {
+		return nil, errRuntime
+	}
+	defer res.Close()
+	deadline, _ := ctx.Deadline()
+	if res.Conn.SetReadDeadline(deadline) != nil {
+		return nil, errRuntime
+	}
+	var buf bytes.Buffer
+	_, err = stdcopy.StdCopy(&buf, io.Discard, io.LimitReader(res.Reader, 32768))
+	if err != nil {
+		return nil, errRuntime
+	}
+	status, err := d.api.ExecInspect(ctx, job.ID, client.ExecInspectOptions{})
+	if err != nil || status.Running || status.ExitCode != 0 {
+		return nil, errRuntime
+	}
+	return bytes.TrimSpace(buf.Bytes()), nil
+}

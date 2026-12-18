@@ -1,0 +1,7 @@
+{
+  "name": "keelstead/ci-example",
+  "description": "Smoke test for the Keelstead FrankenPHP template",
+  "license": "AGPL-3.0-only",
+  "require": {"php": ">=8.4 <8.6", "ext-pdo_pgsql": "*"},
+  "scripts": {"test": "@php test.php"}
+}

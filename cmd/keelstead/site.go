@@ -1,0 +1,527 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"strconv"
+	"syscall"
+	"text/tabwriter"
+	"time"
+
+	"github.com/google/uuid"
+	"golang.org/x/sys/unix"
+
+	"github.com/keelstead/keelstead/internal/host"
+	"github.com/keelstead/keelstead/internal/site"
+)
+
+type siteManager interface {
+	LaunchStaging(context.Context, string, string, string) (site.Candidate, error)
+	AllocateStaging(context.Context, string, string, string) (site.Site, error)
+	CloneBaseline(string, string, int64, string) (site.CloneBaseline, error)
+	AuthorizeOrigin(context.Context, string, string, bool) (site.Origin, error)
+	Prepare(context.Context, string, string, string, int64, bool) (site.Candidate, error)
+	Database(context.Context, string, string, bool) (site.Database, error)
+	Create(site.Spec) (site.Site, error)
+	List() ([]site.Site, error)
+	Status(string) (site.Site, error)
+	Preview(string, string) (site.Plan, error)
+	Authorize(string, string) error
+	Launch(context.Context, string, string, int64) (site.Candidate, error)
+	Discard(string, string) error
+	Activate(context.Context, string, string, string, int64) error
+	Rollback(context.Context, string, int64) error
+	Reconcile(context.Context) error
+	Lifecycle(context.Context, string, string, int64) error
+	Logs(context.Context, string, int, bool, io.Writer) error
+}
+
+// SSH may close its output pipe without delivering SIGHUP. Poll for a
+// disconnect while queued without consuming stdin or printing every poll.
+func checkOutput(out io.Writer) error {
+	if f, ok := out.(*os.File); ok {
+		fds := []unix.PollFd{{Fd: int32(f.Fd()), Events: unix.POLLOUT}}
+		if _, err := unix.Poll(fds, 0); err != nil && !errors.Is(err, unix.EINTR) {
+			return err
+		}
+		if fds[0].Revents&(unix.POLLHUP|unix.POLLERR|unix.POLLNVAL) != 0 {
+			return context.Canceled
+		}
+	}
+	return nil
+}
+
+func rollbackReporter(out io.Writer) func(string) error { return waitReporter(out, "Rollback") }
+func waitReporter(out io.Writer, operation string) func(string) error {
+	var last string
+	return func(reason string) error {
+		if err := checkOutput(out); err != nil {
+			return err
+		}
+		if reason == "" || last == reason {
+			return nil
+		}
+		last = reason
+		_, err := fmt.Fprintf(out, "%s waiting for %s. Press Ctrl-C to withdraw.\n", operation, reason)
+		return err
+	}
+}
+
+func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
+	invalid := func() int {
+		fmt.Fprintln(errs, usage)
+		return 2
+	}
+	failed := func(err error) int {
+		fmt.Fprintln(errs, "Site:", err)
+		if errors.Is(err, host.ErrPending) {
+			return 3
+		}
+		return 1
+	}
+	if len(args) == 0 || args[0] == "--help" || args[0] == "help" || args[0] == "-h" ||
+		(len(args) == 2 && (args[1] == "--help" || args[1] == "-h")) {
+		fmt.Fprintln(out, usage)
+		return 0
+	}
+	if args[0] == "reconcile" {
+		if len(args) != 1 {
+			return invalid()
+		}
+		if err := manager.Reconcile(context.Background()); err != nil {
+			return failed(err)
+		}
+		fmt.Fprintln(out, "No pending route changes.")
+		return 0
+	}
+	if args[0] == "list" {
+		if len(args) != 1 {
+			return invalid()
+		}
+		items, err := manager.List()
+		if err != nil {
+			return failed(err)
+		}
+		tw := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(tw, "DOMAIN\tTYPE\tPORT\tHEALTH PATH\tREVISION\tSTATE\tCONTAINER\tREADINESS")
+		for _, s := range items {
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d\t%s\t%s\t%s\n", s.Domain, s.Type, portLabel(s), s.Health, s.Revision, s.State(), value(s.Live.State), value(s.Live.Health))
+		}
+		if err := tw.Flush(); err != nil {
+			return failed(err)
+		}
+		return 0
+	}
+	if len(args) < 2 {
+		return invalid()
+	}
+	domain, err := site.Domain(args[1])
+	if err != nil {
+		fmt.Fprintln(errs, err)
+		return 2
+	}
+	flags := flag.NewFlagSet("site", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	has := func(name string) bool {
+		found := false
+		flags.Visit(func(f *flag.Flag) {
+			if f.Name == name {
+				found = true
+			}
+		})
+		return found
+	}
+	switch args[0] {
+	case "clone":
+		if len(args) < 4 {
+			return invalid()
+		}
+		target, e := site.Domain(args[2])
+		if e != nil || domain == target {
+			return invalid()
+		}
+		prepare := flags.Bool("prepare", false, "save a source baseline")
+		expected := flags.Int64("expected-revision", 0, "production revision")
+		launch := flags.String("launch", "", "launch the approved baseline image privately")
+		allocate := flags.String("allocate", "", "bind a staging environment to a saved baseline")
+		check := flags.String("check", "", "check a saved baseline")
+		if flags.Parse(args[3:]) != nil || flags.NArg() != 0 {
+			return invalid()
+		}
+		if has("launch") {
+			if flags.NFlag() != 1 || uuid.Validate(*launch) != nil {
+				return invalid()
+			}
+			c, err := manager.LaunchStaging(context.Background(), domain, target, *launch)
+			if err != nil {
+				return failed(err)
+			}
+			fmt.Fprintf(out, "Staging: %s\nBaseline: %s\nCandidate: %s\nImage: %s\n", target, *launch, c.ID, c.Image)
+			return 0
+		}
+		if has("allocate") {
+			if flags.NFlag() != 1 || uuid.Validate(*allocate) != nil {
+				return invalid()
+			}
+			stage, err := manager.AllocateStaging(context.Background(), domain, target, *allocate)
+			if err != nil {
+				return failed(err)
+			}
+			fmt.Fprintf(out, "Staging: %s (%s)\nBaseline: %s\nRevision: %d\n", stage.Domain, stage.ID, stage.BaselineID, stage.Revision)
+			if stage.Candidate.Open() {
+				fmt.Fprintln(out, "Candidate:", stage.Candidate.ID)
+			}
+			if stage.Type == "proxy" {
+				fmt.Fprintln(out, "Use site authorize --test-upstream with a dedicated test service before deployment.")
+			} else if !stage.Direct() {
+				fmt.Fprintf(out, "Database: %s\nUploads: %t\nOutbound policy: blocked\n", value(stage.Database.Name), stage.Uploads)
+				if stage.Repository == "" {
+					fmt.Fprintln(out, "Set staging settings and authorize the source repository before launch.")
+				}
+			}
+			return 0
+		}
+		switch {
+		case *prepare && *expected > 0 && !has("check"):
+		case !has("prepare") && !has("expected-revision") && uuid.Validate(*check) == nil:
+		default:
+			return invalid()
+		}
+		b, err := manager.CloneBaseline(domain, target, *expected, *check)
+		if err != nil {
+			return failed(err)
+		}
+		fmt.Fprintf(out, "Baseline: %s\nSource: %s (%s)\nTarget: %s\nRevision: %d\nDeployment: %s\nRelease: %s\nDigest: sha256:%s\nConfiguration: %d\n", b.ID, domain, b.SourceID, b.Target, b.Revision, b.DeploymentID, b.ReleaseID, b.Digest, b.Config)
+		if *prepare {
+			fmt.Fprintln(out, "Source recorded. No staging site, route or data copy created.")
+		} else {
+			fmt.Fprintln(out, "Production matches the recorded source.")
+		}
+	case "logs":
+		tail := flags.Int("tail", 100, "number of lines")
+		follow := flags.Bool("follow", false, "stream new entries")
+		if err := flags.Parse(args[2:]); err != nil || flags.NArg() != 0 || *tail < 0 || *tail > site.MaxTail {
+			return invalid()
+		}
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer cancel()
+		if err := manager.Logs(ctx, domain, *tail, *follow, out); err != nil && ctx.Err() == nil {
+			return failed(err)
+		}
+	case "start", "stop", "restart":
+		revision := flags.Int64("expected-revision", 0, "guard against a stale deployment")
+		if err := flags.Parse(args[2:]); err != nil || flags.NArg() != 0 || *revision < 0 || (flags.NFlag() > 0 && *revision == 0) {
+			return invalid()
+		}
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer cancel()
+		if err := manager.Lifecycle(ctx, domain, args[0], *revision); err != nil {
+			return failed(err)
+		}
+		fmt.Fprintf(out, "%s: %s complete.\n", domain, args[0])
+	case "create":
+		database := flags.String("database", "", "managed database")
+		spec := site.Spec{Domain: domain}
+		flags.BoolVar(&spec.SPA, "spa", false, "enable static SPA fallback")
+		flags.StringVar(&spec.Type, "type", "", "application type")
+		port := flags.String("port", "", "internal HTTP port")
+		flags.StringVar(&spec.Health, "health", "", "HTTP readiness path")
+		if err := flags.Parse(args[2:]); err != nil || flags.NArg() != 0 {
+			return invalid()
+		}
+		if has("spa") && spec.Type != "static" {
+			return invalid()
+		}
+		if spec.Direct() {
+			if has("database") || has("port") || (spec.Type == "static" && has("health")) {
+				return invalid()
+			}
+			if !has("health") {
+				spec.Health = "/"
+			}
+		} else {
+			n, err := strconv.ParseUint(*port, 10, 16)
+			if err != nil {
+				fmt.Fprintln(errs, "--port must be between 1 and 65535")
+				return 2
+			}
+			spec.Port = int(n)
+		}
+		if err = spec.Validate(); err != nil {
+			fmt.Fprintln(errs, err)
+			return 2
+		}
+		if *database != "" && *database != "postgresql" {
+			return invalid()
+		}
+		item, err := manager.Create(spec)
+		if err != nil {
+			return failed(err)
+		}
+		fmt.Fprintf(out, "Registered %s (%s).\n", item.Domain, item.ID)
+		if *database == "postgresql" {
+			d, err := manager.Database(context.Background(), domain, "app", true)
+			if err != nil {
+				return failed(err)
+			}
+			fmt.Fprintln(out, "Database:", d.Name, d.State)
+		}
+	case "status":
+		if len(args) != 2 {
+			return invalid()
+		}
+		item, err := manager.Status(domain)
+		if err != nil {
+			return failed(err)
+		}
+		fmt.Fprintf(out, "Site: %s\nID: %s\nType: %s\nPort: %s\nHealth: %s\nCreated (UTC): %s\nState: %s\nRevision: %d\n",
+			item.Domain, item.ID, item.Type, portLabel(item), item.Health, item.CreatedAt, item.State(), item.Revision)
+		fmt.Fprintln(out, "Application:", item.ApplicationID, "Environment:", item.EnvironmentName)
+		if item.Recovery {
+			fmt.Fprintln(out, "Recovery copy: private HTTPS, isolated integrations and suspended processes")
+		}
+		if item.BaselineID != "" {
+			fmt.Fprintln(out, "Baseline:", item.BaselineID)
+			if !item.Direct() {
+				fmt.Fprintln(out, "Outbound policy: blocked")
+				fmt.Fprintln(out, "Staging policy: email, payments, webhooks, queues and scheduler disabled")
+			} else if item.Type == "proxy" {
+				fmt.Fprintln(out, "External test upstream: verify application isolation separately")
+			}
+		}
+		if item.Direct() {
+			if item.Type == "static" {
+				fmt.Fprintln(out, "SPA fallback:", item.SPA)
+			}
+			fmt.Fprintln(out, "Readiness:", value(item.Live.Health))
+		} else {
+			fmt.Fprintln(out, "Memory for new containers (MiB):", item.MemoryLimit())
+			fmt.Fprintln(out, "Persistent uploads for new containers:", item.Uploads)
+			fmt.Fprintf(out, "Configuration: active %d, latest %d\n", item.Active.Config, item.Config)
+		}
+		if item.Database.ID != "" {
+			fmt.Fprintln(out, "Database:", item.Database.Name, item.Database.State)
+		}
+		if item.Live.State != "" {
+			fmt.Fprintf(out, "Container state: %s\nReadiness: %s\n", item.Live.State, value(item.Live.Health))
+			if !item.Live.StartedAt.IsZero() {
+				fmt.Fprintln(out, "Uptime:", max(time.Duration(0), time.Since(item.Live.StartedAt).Truncate(time.Second)))
+			}
+		}
+		if item.Revision == 0 {
+			fmt.Fprintln(out, "Active deployment: none")
+		} else {
+			suffix := ""
+			if item.Mode == "local" {
+				suffix = ":8443"
+			}
+			fmt.Fprintf(out, "Active deployment: %s\nActive release: %s\nURL: https://%s%s\n", item.Active.ID, item.Active.ReleaseID, item.Domain, suffix)
+			if !item.Direct() {
+				fmt.Fprintf(out, "Active image: %s\nActive backend: http://127.0.0.1:%d\n", item.Active.Image, item.Active.Port)
+			} else if item.Type == "proxy" {
+				fmt.Fprintln(out, "Active upstream:", item.Active.Origin.URL, item.Active.Origin.Address)
+			}
+		}
+		if item.Active.Runtime != "" {
+			fmt.Fprintln(out, "Runtime:", item.Active.Runtime)
+		}
+		if item.Repository != "" {
+			fmt.Fprintln(out, "Approved repository:", item.Repository)
+		}
+		if item.Candidate.ID != "" {
+			showCandidate(out, item.Candidate)
+		}
+	case "activate", "rollback":
+		revision := flags.Int64("expected-revision", 0, "current active revision")
+		var id string
+		var local, public bool
+		if args[0] == "activate" {
+			flags.StringVar(&id, "candidate", "", "ready candidate ID")
+			flags.BoolVar(&local, "local", false, "loopback TLS for .test")
+			flags.BoolVar(&public, "public", false, "public HTTPS")
+		}
+		if err := flags.Parse(args[2:]); err != nil || flags.NArg() != 0 || *revision < 0 {
+			return invalid()
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+		defer stop()
+		if args[0] == "rollback" {
+			if *revision < 2 {
+				return invalid()
+			}
+			ctx = host.WithCapacityWarning(ctx, func(w string) { fmt.Fprintln(errs, "Warning:", w) })
+			err = manager.Rollback(host.WithWaitReporter(ctx, rollbackReporter(errs)), domain, *revision)
+		} else {
+			if local == public || uuid.Validate(id) != nil {
+				return invalid()
+			}
+			mode := "local"
+			if public {
+				mode = "public"
+			}
+			err = manager.Activate(ctx, domain, id, mode, *revision)
+		}
+		if err != nil {
+			return failed(err)
+		}
+		fmt.Fprintf(out, "Verified HTTPS for %s at revision %d.\n", domain, *revision+1)
+	case "authorize":
+		origin := flags.String("upstream", "", "approved production upstream")
+		testOrigin := flags.String("test-upstream", "", "dedicated staging upstream")
+		repo := flags.String("repository", "", "allowed repository")
+		if err := flags.Parse(args[2:]); err != nil || flags.NArg() != 0 || flags.NFlag() != 1 {
+			return invalid()
+		}
+		if has("upstream") || has("test-upstream") {
+			test := has("test-upstream")
+			if test {
+				origin = testOrigin
+			}
+			if _, err = site.OriginURL(*origin); err != nil {
+				return invalid()
+			}
+			o, e := manager.AuthorizeOrigin(context.Background(), domain, *origin, test)
+			if e != nil {
+				return failed(e)
+			}
+			if test {
+				fmt.Fprintln(out, "Approved test upstream:", o.URL, o.Address)
+			} else {
+				fmt.Fprintln(out, "Approved upstream:", o.URL, o.Address)
+			}
+			return 0
+		}
+		if site.Repository(*repo) != nil {
+			return invalid()
+		}
+		if err := manager.Authorize(domain, *repo); err != nil {
+			return failed(err)
+		}
+		fmt.Fprintf(out, "Authorized %s for %s.\n", *repo, domain)
+	case "discard":
+		id := flags.String("candidate", "", "candidate ID from site status")
+		if err := flags.Parse(args[2:]); err != nil || flags.NArg() != 0 || uuid.Validate(*id) != nil {
+			return invalid()
+		}
+		if err := manager.Discard(domain, *id); err != nil {
+			return failed(err)
+		}
+		fmt.Fprintln(out, "Discarded private candidate", *id)
+	case "deploy":
+		dir := flags.String("dir", "", "static build directory")
+		origin := flags.String("upstream", "", "upstream URL")
+		image := flags.String("image", "", "digest-pinned image")
+		dry := flags.Bool("dry-run", false, "preview deployment")
+		private := flags.Bool("private", false, "start a private candidate")
+		expected := flags.Int64("expected-revision", 0, "expected active revision")
+		if err := flags.Parse(args[2:]); err != nil || flags.NArg() != 0 {
+			return invalid()
+		}
+		if *dry == *private || *expected < 0 || (*dry && *expected != 0) {
+			fmt.Fprintln(errs, "Choose --dry-run or --private. Use site activate after a private launch.")
+			return 2
+		}
+		if has("dir") || has("upstream") {
+			if has("image") || has("dir") == has("upstream") {
+				return invalid()
+			}
+			kind, input := "static", *dir
+			if has("upstream") {
+				if _, e := site.OriginURL(*origin); e != nil {
+					return invalid()
+				}
+				kind, input = "proxy", *origin
+			}
+			if input == "" {
+				return invalid()
+			}
+			ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+			defer cancel()
+			c, e := manager.Prepare(ctx, domain, kind, input, *expected, *dry)
+			if e != nil {
+				return failed(e)
+			}
+			if *dry {
+				fmt.Fprintln(out, "Preview digest:", c.Digest)
+				fmt.Fprintln(out, "Dry run only. No changes or upstream requests made.")
+			} else {
+				showCandidate(out, c)
+				fmt.Fprintln(out, "Ready for activation. Routing unchanged.")
+			}
+			return 0
+		}
+		if err = site.Image(*image); err != nil {
+			fmt.Fprintln(errs, err)
+			return 2
+		}
+		if *private {
+			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			c, err := manager.Launch(ctx, domain, *image, *expected)
+			if err != nil {
+				return failed(err)
+			}
+			showCandidate(out, c)
+			fmt.Fprintln(out, "Private readiness passed. No public route created.")
+			return 0
+		}
+		plan, err := manager.Preview(domain, *image)
+		if err != nil {
+			return failed(err)
+		}
+		fmt.Fprintf(out, "Site: %s\nImage: %s\nTarget: %s\nBackend: 127.0.0.1 (port unallocated) -> %d/tcp\nReadiness: GET %s (HTTP 200)\nDry run only. Image contents unverified. No changes made.\n",
+			plan.Site.Domain, plan.Image, plan.Platform, plan.Site.Port, plan.Site.Health)
+	default:
+		return invalid()
+	}
+	return 0
+}
+
+func portLabel(s site.Site) string {
+	if s.Direct() {
+		return "-"
+	}
+	return strconv.Itoa(s.Port)
+}
+
+func value(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
+}
+
+func showCandidate(out io.Writer, c site.Candidate) {
+	fmt.Fprintf(out, "Candidate: %s\nLast recorded step: %s\n", c.ID, c.Step)
+	if c.Digest != "" {
+		fmt.Fprintln(out, "Release:", c.Digest)
+		if c.Origin.URL != "" {
+			fmt.Fprintln(out, "Candidate upstream:", c.Origin.URL, c.Origin.Address)
+		}
+		return
+	}
+	fmt.Fprintln(out, "Image:", c.Image)
+	if c.Runtime != "" {
+		fmt.Fprintln(out, "Candidate runtime:", c.Runtime)
+	}
+	if c.ReleaseID != "" {
+		fmt.Fprintln(out, "Release:", c.ReleaseID)
+	}
+	if c.ContainerID != "" {
+		fmt.Fprintln(out, "Container:", c.ContainerID)
+	}
+	if c.Step == "ready" {
+		fmt.Fprintf(out, "Private backend: http://127.0.0.1:%d\n", c.Port)
+	}
+	if c.Failure != "" {
+		fmt.Fprintln(out, "Failure:", c.Failure)
+	}
+}

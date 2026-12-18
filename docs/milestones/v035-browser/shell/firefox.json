@@ -1,0 +1,31 @@
+{
+  "engine": "firefox",
+  "destinations": [
+    "https://ks-388c207f-cc9b-4f8b-8ed4-b724185e6612.localhost:9443/",
+    "https://ks-388c207f-cc9b-4f8b-8ed4-b724185e6612.localhost:9443/assets/index-B6Mr6oLS.js",
+    "https://ks-388c207f-cc9b-4f8b-8ed4-b724185e6612.localhost:9443/assets/index-CvUtgj1a.css",
+    "https://ks-388c207f-cc9b-4f8b-8ed4-b724185e6612.localhost:9443/assets/mark-Di5eemEs.svg",
+    "https://ks-388c207f-cc9b-4f8b-8ed4-b724185e6612.localhost:9443/assets/mark-Di5eemEs.svg"
+  ],
+  "console": [],
+  "violations": [],
+  "errors": [],
+  "version": "162.0",
+  "headers": {
+    "alt-svc": "h3=\":9443\"; ma=2592000",
+    "cache-control": "no-store",
+    "content-security-policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'none'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self'; worker-src 'none'",
+    "content-type": "text/html; charset=utf-8",
+    "date": "Thu, 17 Dec 2026 23:53:52 GMT",
+    "permissions-policy": "camera=(), microphone=(), geolocation=()",
+    "referrer-policy": "no-referrer",
+    "via": "1.1 Caddy",
+    "x-content-type-options": "nosniff",
+    "x-frame-options": "DENY",
+    "content-length": "478",
+    "x-firefox-spdy": "h2"
+  },
+  "link": "https://github.com/MichaelSowah/keelstead/tree/95bed5a147b8b99c593cd9f64c2576dddd13433a",
+  "color": "oklch(0.488 0.243 264.376)",
+  "pass": true
+}

@@ -18,7 +18,7 @@ Use `example.com` and its subdomains for hosted sites in examples. Keep the proj
 
 ## Source and images
 
-These are the intended publishing locations. Verify project control of the GitHub organization and registry before publishing packages or directing users to them.
+The Go module path is in use. The GitHub organization, public repository and registry below are intended publishing locations. Verify project control before publishing packages or directing users to them.
 
 | Purpose | Name |
 |---|---|
@@ -28,7 +28,7 @@ These are the intended publishing locations. Verify project control of the GitHu
 | Container registry namespace | `ghcr.io/keelstead` |
 | FrankenPHP runtime images | `ghcr.io/keelstead/frankenphp` |
 
-Hosted Go applications keep their own module paths. A PHP build can use a Keelstead runtime image as its base. Publish the finished application to the operator’s chosen registry and [deploy it by digest](CI-CD.md#handoff-from-ci-to-the-host).
+Hosted Go applications keep their own module paths. A PHP build can use a Keelstead runtime image as its base. Publish the finished application to the operator’s chosen registry and [deploy it by digest](CI-CD.md#ssh-protocol-and-recovery).
 
 ## Commands and services
 
@@ -36,25 +36,40 @@ Hosted Go applications keep their own module paths. A PHP build can use a Keelst
 |---|---|---|
 | CLI | `keelstead` | v0.1 |
 | CLI binary | `/usr/local/bin/keelstead` | v0.1 |
-| API service | `keelstead-api` | v0.3, systemd unit `keelstead-api.service` |
-| Server agent | `keelstead-agent` | v0.3, host executable |
-| Agent service | `keelstead-agent` | v0.3, systemd unit `keelstead-agent.service` |
+| API service | `keelstead-api` | v0.3.4 Step A, systemd unit `keelstead-api.service` |
+| Server agent | `keelstead-agent` | Optional v0.3.1 host executable |
+| Agent service | `keelstead-agent` | Optional v0.3.1 systemd unit `keelstead-agent.service` |
+| Operator dashboard | Vue dashboard | Proposed v0.3.5, static assets built with Vue 3 + Nuxt UI + Vite |
 
 The [CLI](CLI.md) runs locally in v0.1 and v0.2. Neither release requires an API or agent. See [process boundaries](ARCHITECTURE.md#process-boundaries) for how the services work together from v0.3.
 
 ## Host paths
 
-These are the planned Linux installation defaults.
+The installer, CLI and optional [local agent](JOBS.md) use these paths on Ubuntu.
 
 | Purpose | Path | Contents |
 |---|---|---|
 | Configuration directory | `/etc/keelstead/` | Host configuration |
-| Configuration file | `/etc/keelstead/keelstead.yaml` | Host settings |
+| Configuration file | `/etc/keelstead/keelstead.yaml` | Generated server ID and key version |
+| Off-site destination | `/etc/keelstead/offsite.json` | Optional root-only connection settings, excluded from backups |
+| Local backup sets | `/var/lib/keelstead/backups/ID/` | Encrypted archive and private receipt |
+| Host encryption key | `/etc/keelstead/key-v2` (existing v1 hosts keep `key-v1`) | Root-only binary key, kept out of inventory and site backups |
+| Installation journal | `/var/lib/keelstead-installer/install.json` | Root-only phase and public recovery settings before SQLite is available |
 | Application data | `/var/lib/keelstead/` | Persistent Keelstead state |
 | SQLite database | `/var/lib/keelstead/keelstead.db` | Inventory, deployment revisions and job history |
+| Agent queue | `/var/lib/keelstead/queue.db` | Local requests and status, excluded from host restores |
+| Agent socket | `/run/keelstead/agent.sock` | Root-only Unix socket |
+| Management policy | `/etc/keelstead/api.state` | Local toggle state, excluded from host restore |
+| Management origin | `https://ks-<server-uuid>.localhost:9443` | Opt-in Caddy listener on loopback |
+| Password helper socket | `/run/keelstead-password.sock` | Root only, activates `keelstead-password@.service` |
+| Management HTTP socket | `/run/keelstead-http/api.sock` | v0.3.4 Step A, Caddy to API |
+| Restricted agent socket | `/run/keelstead-control/api.sock` | v0.3.4 Step A, API to agent |
 | Logs | `/var/log/keelstead/` | Keelstead log files |
 | Runtime directory | `/run/keelstead/` | Temporary files and local service sockets |
-| Sites directory | `/srv/keelstead/sites/` | Site files, static releases and persistent uploads, separated by site and environment ID |
+| Sites directory | `/srv/keelstead/sites/` | Private site data and future persistent uploads |
+| Active route | `/etc/caddy/keelstead/DOMAIN/` | `PORT-REVISION.live` for containers or `DIGEST-REVISION.live` for static and proxy sites |
+| Proxy bindings | `/etc/caddy/keelstead/.pins/SITE_ID/DIGEST/` | Immutable scheme, dial address and Host for an approved release |
+| Static releases | `/srv/keelstead-public/SITE_ID/DIGEST/` | `manifest.json` and the Caddy document root `public/` |
 
 Keep [encryption keys](SECURITY.md#v01-secret-storage-and-recovery) separate from the database and site files. The [recovery guide](BACKUP-RECOVERY.md#capture-a-recoverable-set) defines what to back up.
 

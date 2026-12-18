@@ -1,3 +1,12 @@
 .DS_Store
 .session/
 docs/archive/roadmap-review.txt
+
+/bin/
+/keelstead
+/web/node_modules/
+/web/dist/
+/web/src/theme.css
+/web/auto-imports.d.ts
+/web/components.d.ts
+/cmd/keelstead-api/dist/

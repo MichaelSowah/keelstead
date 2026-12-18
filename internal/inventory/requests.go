@@ -1,0 +1,255 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package inventory
+
+import (
+	"database/sql"
+	"errors"
+
+	"github.com/google/uuid"
+)
+
+const requestVersion = 24
+
+// Only evidence belongs in the inventory. Restoring it never creates work.
+// Keep the request distinct from unfinished jobs (which block host backups).
+const requestSchema = `CREATE TABLE request_journal (
+ id TEXT PRIMARY KEY, operation TEXT NOT NULL, target TEXT NOT NULL,
+ state TEXT NOT NULL DEFAULT 'started', result TEXT NOT NULL DEFAULT '',
+ started_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, finished_at TEXT
+) STRICT;
+ALTER TABLE jobs ADD COLUMN request_id TEXT REFERENCES request_journal(id);
+CREATE INDEX jobs_by_request ON jobs(request_id) WHERE request_id IS NOT NULL;
+PRAGMA user_version=23;`
+
+func upgradeRequests(tx *sql.Tx, v int) error {
+	var err error
+	if v < 23 {
+		if v == 1 {
+			if _, err = tx.Exec(siteSchema); err != nil {
+				return err
+			}
+			v = 2
+		}
+		if err = upgradeRecovery(tx, v); err != nil {
+			return err
+		}
+		if _, err = tx.Exec(requestSchema); err != nil {
+			return err
+		}
+	}
+	if v < requestVersion {
+		if _, err = tx.Exec("ALTER TABLE request_journal ADD COLUMN fingerprint BLOB; PRAGMA user_version=24;"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// BeginRequest binds this short-lived writer to exactly one queue dispatch.
+// A duplicate must fail even if the queue was rolled back independently.
+func (s *Store) BeginRequest(id, operation, target string, fingerprint [32]byte) error {
+	if s.request != "" || uuid.Validate(id) != nil || target == "" || operation == "" {
+		return errors.New("invalid request binding")
+	}
+	v, err := s.schemaVersion()
+	if err != nil {
+		return err
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err = upgradeRequests(tx, v); err != nil {
+		return err
+	}
+	if err = change(tx, "INSERT INTO request_journal(id,operation,target,fingerprint) VALUES(?,?,?,?)", id, operation, target, fingerprint[:]); err != nil {
+		return err
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	s.request = id
+	return nil
+}
+
+func (s *Store) RequestID() string { return s.request }
+
+// Link inside the transaction creating the job, before its first commit.
+// The same statements still work for direct callers on older inventories.
+func (s *Store) linkJob(tx *sql.Tx, job string) error {
+	if s.request == "" {
+		return nil
+	}
+	return change(tx, "UPDATE jobs SET request_id=? WHERE id=? AND request_id IS NULL", s.request, job)
+}
+
+func (s *Store) FinishRequest(state, result string) error {
+	if s.request == "" {
+		return errors.New("no request bound")
+	}
+	return s.finishRequest(s.request, state, result)
+}
+
+// InterruptedRequests is only for exclusive recovery. Queued work owns
+// the host writer from BeginRequest until its final journal commit.
+func (s *Store) InterruptedRequests() ([]string, error) {
+	v, err := s.schemaVersion()
+	if err != nil || v < 23 {
+		return nil, err
+	}
+	rows, err := s.db.Query("SELECT id FROM request_journal WHERE state='started' AND id<>?", s.request)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+func (s *Store) FinishInterrupted(id, state, result string) error {
+	if id == s.request || (state != "review" && state != "switched") {
+		return errors.New("invalid recovery outcome")
+	}
+	return s.finishRequest(id, state, result)
+}
+
+func (s *Store) finishRequest(id, state, result string) error {
+	res, err := s.db.Exec("UPDATE request_journal SET state=?,result=?,finished_at=CURRENT_TIMESTAMP WHERE id=? AND state='started'", state, result, id)
+	if err != nil {
+		return err
+	}
+	if n, e := res.RowsAffected(); e != nil || n != 1 {
+		return errors.New("request journal changed")
+	}
+	return nil
+}
+
+func (s *Store) RequestOutcome(id string) (state, result string, err error) {
+	v, err := s.schemaVersion()
+	if err != nil || v < 23 {
+		return
+	}
+	err = s.db.QueryRow("SELECT state,result FROM request_journal WHERE id=?", id).Scan(&state, &result)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
+	return
+}
+
+// JournalEntry exposes only generated operation metadata, never arguments.
+type JournalEntry struct{ ID, Operation, Step, Started, Finished string }
+
+func (s *Store) RequestJobs(id string) ([]JournalEntry, error) {
+	state, _, err := s.RequestOutcome(id)
+	if err != nil {
+		return nil, err
+	}
+	if state == "" {
+		return nil, errors.New("no committed inventory request")
+	}
+	rows, err := s.db.Query("SELECT id,operation,step,started_at,COALESCE(finished_at,'') FROM jobs WHERE request_id=? ORDER BY rowid", id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var entries []JournalEntry
+	for rows.Next() {
+		var j JournalEntry
+		if err = rows.Scan(&j.ID, &j.Operation, &j.Step, &j.Started, &j.Finished); err != nil {
+			return nil, err
+		}
+		entries = append(entries, j)
+	}
+	return entries, rows.Err()
+}
+
+// A crash before BeginRequest has no linked steps, even on a pre-23 host.
+func (s *Store) CheckRequestSettled(id string) error {
+	v, err := s.schemaVersion()
+	if err != nil || v < 23 {
+		return err
+	}
+	var open bool
+	err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM jobs j WHERE j.request_id=? AND
+ (j.finished_at IS NULL OR (j.operation='site.migrate' AND j.step='uncertain'
+ AND NOT EXISTS (SELECT 1 FROM jobs r WHERE r.target=j.id AND r.operation='site.migration.review' AND r.finished_at IS NOT NULL))))`, id).Scan(&open)
+	if err != nil {
+		return err
+	}
+	if open {
+		return errors.New("request has unsettled steps, inspect job journal, reconcile the site and review any uncertain migration before acknowledgement")
+	}
+	return nil
+}
+
+func (s *Store) RequestRevision(id string) (int64, error) {
+	var rev int64
+	err := s.db.QueryRow(`SELECT COALESCE(MAX(r.revision),0) FROM route_changes r
+ JOIN jobs j ON j.id=r.job_id WHERE j.request_id=? AND r.committed=1`, id).Scan(&rev)
+	return rev, err
+}
+
+// Single-site imports extend the existing host. Only a fresh initialization
+// or a whole-host restore starts a new inventory identity.
+func (s *Store) InventoryID() (string, error) {
+	var id string
+	err := s.db.QueryRow(`SELECT id FROM jobs WHERE operation IN ('init','host.restore') ORDER BY rowid DESC LIMIT 1`).Scan(&id)
+	if err == nil {
+		err = uuid.Validate(id)
+	}
+	return id, err
+}
+
+// Older agents bound jobs to the last site import. Accept that UUID only
+// when the import belongs to the current host inventory's journal.
+func (s *Store) MatchesInventory(bound string) (bool, error) {
+	current, err := s.InventoryID()
+	if err != nil || bound == current {
+		return err == nil, err
+	}
+	var legacy bool
+	err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM jobs WHERE id=? AND operation='site.restore'
+ AND rowid > (SELECT rowid FROM jobs WHERE id=?))`, bound, current).Scan(&legacy)
+	return legacy, err
+}
+
+type PriorRequest struct {
+	Target, State, Result, Started, Finished string
+	Fingerprint                              []byte
+}
+
+func (s *Store) PriorRequest(id string) (p PriorRequest, err error) {
+	v, err := s.schemaVersion()
+	if err != nil || v < 23 {
+		return p, err
+	}
+	digest := "fingerprint"
+	if v == 23 {
+		digest = "NULL"
+	}
+	err = s.db.QueryRow(`SELECT target,state,result,started_at,COALESCE(finished_at,''),`+digest+` FROM request_journal WHERE id=?`, id).Scan(&p.Target, &p.State, &p.Result, &p.Started, &p.Finished, &p.Fingerprint)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
+	return
+}
+
+// Keep the original candidate's request ID. Commit a separate receipt in
+// the same transaction that records the discard.
+func (s *Store) recordDiscard(tx *sql.Tx, candidate string) error {
+	if s.request == "" {
+		return nil
+	}
+	return change(tx, `INSERT INTO jobs(id,operation,target,step,finished_at,request_id)
+ VALUES(?,'site.discard',?,'discarded',CURRENT_TIMESTAMP,?)`, uuid.NewString(), candidate, s.request)
+}

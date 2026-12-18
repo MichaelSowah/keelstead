@@ -1,0 +1,557 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package host
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/keelstead/keelstead/internal/backup"
+	"github.com/keelstead/keelstead/internal/inventory"
+	"github.com/keelstead/keelstead/internal/postgres"
+	"github.com/keelstead/keelstead/internal/routing"
+	"github.com/keelstead/keelstead/internal/site"
+	"github.com/keelstead/keelstead/internal/static"
+)
+
+type RestorePlan struct {
+	Source, Target, Confirmation string
+	RecoveryPoint                time.Time
+	Sites                        []site.Site
+	Retired                      int
+}
+
+// Invalidate synchronous waiters on host replacement only. Agent jobs
+// additionally check their durable inventory binding after admission.
+func (l layout) restoreEpoch() (string, error) {
+	b, err := os.ReadFile(filepath.Join(l.data, "restore.epoch"))
+	if os.IsNotExist(err) {
+		return "", nil
+	}
+	return string(b), err
+}
+
+func (l layout) restoreMarker() string { return filepath.Join(l.data, "restore.pending") }
+func (l layout) checkRestore() error {
+	if _, err := os.Lstat(l.restoreMarker()); !errors.Is(err, os.ErrNotExist) {
+		return errors.New("incomplete fresh-host restore; keep this target isolated and repeat on a clean installation")
+	}
+	return nil
+}
+
+// Restore uses a private, unpublished inventory copy. Both preview and
+// confirmation independently check the complete archive under the host lock.
+func (m SiteManager) Restore(ctx context.Context, id, path, confirm string, in io.Reader) (plan RestorePlan, err error) {
+	if !backup.ValidID(id) || !filepath.IsAbs(path) {
+		return plan, errors.New("expected backup UUID and absolute path to verified plaintext archive")
+	}
+	if err = private(path, false); err != nil {
+		return
+	}
+	oldKey, err := io.ReadAll(io.LimitReader(in, 33))
+	defer clear(oldKey)
+	if err != nil || len(oldKey) != 32 {
+		return plan, errors.New("expected recovered source key on stdin")
+	}
+	l := m.host
+	err = m.inventoryContext(asCaller(ctx, exclusive), true, func(live *inventory.Store, target inventory.Server) error {
+		v, e := live.BackupSchema()
+		if e != nil || v != 1 {
+			return errors.New("restore requires a newly initialized empty target")
+		}
+		if e = m.requireServices(); e != nil {
+			return e
+		}
+		tmp, e := os.MkdirTemp(l.data, ".restore-")
+		if e != nil {
+			return e
+		}
+		defer os.RemoveAll(tmp)
+		tmp, e = filepath.EvalSymlinks(tmp)
+		if e != nil {
+			return e
+		}
+		src, e := os.Open(path)
+		if e != nil {
+			return e
+		}
+		defer src.Close()
+		manifest, digest, e := backup.Unpack(ctx, src, id, tmp)
+		if e != nil {
+			return e
+		}
+		if len(manifest.Environments) == 0 {
+			return errors.New("empty recovery set")
+		}
+		snapshot := filepath.Join(tmp, "host", "inventory.db")
+		db, e := inventory.Open(snapshot, false)
+		if e != nil {
+			return e
+		}
+		defer db.Close()
+		if e = checkSource(db, manifest, oldKey); e != nil {
+			return e
+		}
+		// Check source intent before Rebind suspends its active definitions.
+		bridges := 0
+		for _, env := range manifest.Environments {
+			s := env.Site
+			if env.Retired || s.Direct() || s.Revision == 0 {
+				continue
+			}
+			if e = checkReleaseSize(db, s); e != nil {
+				return fmt.Errorf("%s: %w", s.Domain, e)
+			}
+			bridges++
+		}
+		if bridges > 0 {
+			if e = m.checkBridgePool(ctx, bridges); e != nil {
+				return e
+			}
+		}
+		newKey, e := os.ReadFile(l.key())
+		if e != nil {
+			return e
+		}
+		defer clear(newKey)
+		version, e := live.KeyVersion()
+		if e != nil {
+			return e
+		}
+		if e = db.Rebind(target, version, oldKey, newKey, id); e != nil {
+			return e
+		}
+		if _, e = db.VerifyKey(newKey, version); e != nil {
+			return e
+		}
+		if e = l.verify(db, target); e != nil {
+			return e
+		}
+		active, e := db.Sites()
+		if e != nil {
+			return e
+		}
+		retired, e := db.Retired()
+		if e != nil {
+			return e
+		}
+		all := append(slices.Clone(active), retired...)
+		plan = RestorePlan{Source: manifest.ServerID, Target: target.ID, RecoveryPoint: manifest.Started, Sites: active, Retired: len(retired),
+			Confirmation: fmt.Sprintf("%x", sha256.Sum256([]byte("restore-v1/"+target.ID+"/"+digest)))}
+		if confirm != "" && confirm != plan.Confirmation {
+			return errors.New("restore input or destination changed; review a new check")
+		}
+		// Validate archived artifacts, uploads and database assignments before
+		// provisioning anything. No saved Caddyfile or HBA rules are installed.
+		if _, e = routing.Render(active); e != nil {
+			return e
+		}
+		byID := make(map[string]backup.Environment)
+		for _, env := range manifest.Environments {
+			byID[env.Site.ID] = env
+		}
+		for i, s := range all {
+			if !s.Recovery || s.ServerID != target.ID {
+				return errors.New("unbound recovery site")
+			}
+			if e = m.checkPayload(ctx, db, tmp, s, byID[s.ID], i < len(active)); e != nil {
+				return fmt.Errorf("%s: %w", s.Domain, e)
+			}
+		}
+		if confirm == "" {
+			return nil
+		}
+		return m.installRestore(ctx, db, snapshot, tmp, manifest, byID, all, len(active), newKey, plan.Confirmation)
+	})
+	return
+}
+
+func checkSource(db *inventory.Store, b backup.Manifest, key []byte) error {
+	h, err := db.Server()
+	if err != nil || h.ID != b.ServerID || h.OS != b.OS || h.Architecture != b.Architecture || h.Recipient != b.Recipient {
+		return errors.New("backup host metadata mismatch")
+	}
+	v, err := db.BackupSchema()
+	if err != nil || v != b.Schema || v < 2 {
+		return errors.New("backup schema mismatch")
+	}
+	if err = db.CheckSnapshot(); err != nil {
+		return err
+	}
+	if _, err = db.VerifyKey(key, b.KeyVersion); err != nil {
+		return err
+	}
+	active, err := db.Sites()
+	if err != nil {
+		return err
+	}
+	retired, err := db.Retired()
+	if err != nil {
+		return err
+	}
+	if len(b.Environments) != len(active)+len(retired) {
+		return errors.New("incomplete environment inventory")
+	}
+	for i, s := range append(active, retired...) {
+		env := b.Environments[i]
+		if env.Site != s || env.Retired != (i >= len(active)) || s.Candidate.Open() || s.ServerID != h.ID || !backup.ValidID(s.ApplicationID) {
+			return errors.New("environment identity mismatch")
+		}
+		for _, rev := range env.Revisions {
+			c, mode, e := db.Deployment(s, rev.Number)
+			if e != nil || c != rev.Release || mode != rev.Mode {
+				return errors.New("release history mismatch")
+			}
+		}
+	}
+	return nil
+}
+
+func sitePayload(tmp string, s site.Site) string { return filepath.Join(tmp, "sites", s.ID) }
+
+func (m SiteManager) checkPayload(ctx context.Context, db *inventory.Store, tmp string, s site.Site, env backup.Environment, live bool) error {
+	root := sitePayload(tmp, s)
+	if env.Site.ID != s.ID {
+		return errors.New("unexpected environment order")
+	}
+	if s.Uploads {
+		if err := private(filepath.Join(root, "uploads"), true); err != nil {
+			return err
+		}
+		if _, err := os.Lstat(filepath.Join(m.host.sites, s.ApplicationID, s.ID)); !os.IsNotExist(err) {
+			return errors.New("upload destination occupied")
+		}
+	}
+	if d := s.Database; d.ID != "" {
+		if env.PostgreSQLMajor != 16 || env.Database != d.Physical() || env.AppRole != d.Role(false) || env.MigrationRole != d.Role(true) {
+			return errors.New("database identity mismatch")
+		}
+		if err := postgres.CheckRestore(ctx, d, filepath.Join(root, "postgres.dump")); err != nil {
+			return err
+		}
+	}
+	if !s.Direct() {
+		if s.Revision > 0 {
+			if _, err := m.environmentForRestore(db, s); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if s.Type == "proxy" {
+		if live && s.Revision > 0 {
+			o, err := db.RecoveryOrigin(s)
+			if err != nil {
+				return err
+			}
+			if o != s.Active.Origin || !strings.HasPrefix(o.URL, "http://127.0.0.1:") {
+				return errors.New("private restore requires the approved loopback test origin")
+			}
+			return o.Probe(ctx, s)
+		}
+		return nil
+	}
+	return m.restoreStatic(ctx, tmp, s, env, true)
+}
+
+func (m SiteManager) restoreStatic(ctx context.Context, tmp string, s site.Site, env backup.Environment, preview bool) error {
+	seen := map[string]bool{}
+	for _, r := range env.Revisions {
+		c := r.Release
+		if seen[c.Digest] {
+			continue
+		}
+		seen[c.Digest] = true
+		src := filepath.Join(sitePayload(tmp, s), "static", c.Digest, "public")
+		manifest, err := static.Publish(ctx, m.host.publicRoot(), s.ID, src, preview)
+		if err != nil {
+			return err
+		}
+		if manifest.Digest() != c.Digest || manifest.Index() != c.IndexHash {
+			return errors.New("static recovery digest mismatch")
+		}
+	}
+	return nil
+}
+
+// Check settings and database secrets before creating the upload directory.
+func (m SiteManager) environmentForRestore(db *inventory.Store, s site.Site) (site.Environment, error) {
+	s.Uploads = false
+	return m.environment(db, s, s.Active.Config)
+}
+
+func (l layout) restoreUploads(tmp string, s site.Site, entries []backup.Entry) error {
+	return l.importUploads(tmp, s, s.ID, entries)
+}
+func (l layout) importUploads(tmp string, s site.Site, source string, entries []backup.Entry) error {
+	// The new leaf has no running writers yet. Never honor arbitrary archive
+	// owners or special permission bits. Apply directory modes last.
+	root, err := l.uploadDir(s, true, 65532)
+	if err != nil {
+		return err
+	}
+	src := filepath.Join(tmp, "sites", source, "uploads")
+	if err = os.CopyFS(root, os.DirFS(src)); err != nil {
+		return err
+	}
+	prefix := "sites/" + source + "/uploads/"
+	for _, e := range slices.Backward(entries) {
+		rel, ok := strings.CutPrefix(e.Name, prefix)
+		if !ok {
+			continue
+		}
+		dest := filepath.Join(root, rel)
+		if err = os.Chown(dest, 65532, 65532); err != nil {
+			return err
+		}
+		if err = os.Chmod(dest, os.FileMode(e.Mode)&0777); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Pin images before provisioning. Rebuild Docker bindings locally and render
+// routes from the replacement inventory. Nothing reuses a source port or ID
+// to operate on an existing container.
+func (m SiteManager) installRestore(ctx context.Context, db *inventory.Store, snapshot, tmp string, b backup.Manifest, byID map[string]backup.Environment, all []site.Site, n int, key []byte, token string) (result error) {
+	l := m.host
+	images := map[string]string{}
+	var d candidateEngine
+	for _, s := range all[:n] {
+		if s.Direct() || s.Revision == 0 {
+			continue
+		}
+		if d == nil {
+			var err error
+			d, err = m.connect()
+			if err != nil {
+				return err
+			}
+			defer d.Close()
+		}
+		for _, rev := range byID[s.ID].Revisions {
+			image := rev.Release.Image
+			if images[image] != "" {
+				continue
+			}
+			id, err := d.Pull(ctx, image)
+			if err != nil {
+				return fmt.Errorf("retrieve retained image for %s: %w", s.Domain, err)
+			}
+			images[image] = id
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	before, err := routing.Render(nil)
+	if err != nil {
+		return err
+	}
+	if err = writeNew(l.restoreMarker(), []byte(token)); err != nil {
+		return err
+	}
+	var launched []site.Site
+	var undoRoutes func(context.Context) error
+	published := false
+	defer func() {
+		if published || result == nil {
+			return
+		}
+		cleanup, stop := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer stop()
+		if undoRoutes != nil {
+			result = errors.Join(result, undoRoutes(cleanup))
+		}
+		for _, s := range launched {
+			result = errors.Join(result, d.Remove(cleanup, s))
+		}
+		result = fmt.Errorf("restore incomplete; keep this disposable target isolated and repeat on a clean host: %w", result)
+	}()
+	for _, s := range all {
+		env := byID[s.ID]
+		if s.Uploads {
+			if err = l.restoreUploads(tmp, s, b.Entries); err != nil {
+				return err
+			}
+		}
+		if s.Type == "static" {
+			if err = m.restoreStatic(ctx, tmp, s, env, false); err != nil {
+				return err
+			}
+		}
+		if s.Database.ID != "" {
+			app, e := db.Password(key, s, false)
+			if e != nil {
+				return e
+			}
+			ddl, e := db.Password(key, s, true)
+			if e != nil {
+				return e
+			}
+			if e = postgres.Restore(ctx, s.Database, filepath.Join(sitePayload(tmp, s), "postgres.dump"), app, ddl, env.Retired); e != nil {
+				return fmt.Errorf("recover database for %s: %w", s.Domain, e)
+			}
+		}
+	}
+	for _, s := range all[:n] {
+		if s.Revision == 0 || s.Direct() {
+			continue
+		}
+		s.Candidate = s.Active
+		s.Candidate.ContainerID = ""
+		s.Candidate.Port = 0
+		s.Candidate.ImageID = images[s.Active.Image]
+		// There is no live web process on the new host yet.
+		s.Active.ContainerID = ""
+		env, e := m.environment(db, s, s.Candidate.Config)
+		if e != nil {
+			return e
+		}
+		if e = m.requireServices(); e != nil {
+			return e
+		}
+		s.Candidate.ContainerID, e = d.Create(ctx, s, env)
+		if s.Candidate.ContainerID != "" {
+			launched = append(launched, s)
+		}
+		if e != nil {
+			return e
+		}
+		if !s.Stopped {
+			if e = d.Start(ctx, s); e != nil {
+				return e
+			}
+		}
+		if s.Candidate.Port, e = d.Binding(ctx, s); e != nil {
+			return e
+		}
+		if !s.Stopped {
+			if e = checkReady(ctx, d, s); e != nil {
+				return e
+			}
+			if e = checkRecoveryRuntime(ctx, d, s); e != nil {
+				return e
+			}
+		}
+		if e = db.RestoreBinding(s, s.Candidate); e != nil {
+			return e
+		}
+	}
+	sites, err := db.Sites()
+	if err != nil {
+		return err
+	}
+	after, err := routing.Render(sites)
+	if err != nil {
+		return err
+	}
+	if err = db.CheckSnapshot(); err != nil {
+		return err
+	}
+	if err = db.Close(); err != nil {
+		return err
+	}
+	undoRoutes, err = m.restoreRoutes(ctx, before, after)
+	if err != nil {
+		return err
+	}
+	for _, s := range sites {
+		if s.Revision > 0 {
+			if err = m.verify(ctx, s); err != nil {
+				return fmt.Errorf("recovery route %s: %w", s.Domain, err)
+			}
+		}
+	}
+	if err = ctx.Err(); err != nil {
+		return err
+	}
+	// SQLite completed all commits in the private workspace. The writer
+	// lock spans the atomic replacement of the empty target inventory.
+	if err = os.Rename(snapshot, l.database()); err != nil {
+		return err
+	}
+	published = true
+	dir, err := os.Open(l.data)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	if err = dir.Sync(); err != nil {
+		return err
+	}
+	if err = publish(filepath.Join(l.data, "restore.epoch"), func(path string) error { return os.WriteFile(path, []byte(token), 0600) }); err != nil {
+		return err
+	}
+	if err = os.Remove(l.restoreMarker()); err != nil {
+		return err
+	}
+	return dir.Sync()
+}
+
+// Defer runtime probes for stopped copies until an operator starts them.
+func checkRecoveryRuntime(ctx context.Context, d candidateEngine, s site.Site) error {
+	if !s.Recovery || s.Type == "docker" {
+		return nil
+	}
+	runtime, err := d.Runtime(ctx, s)
+	if err != nil || runtime != s.Active.Runtime {
+		return errors.New("recovered runtime differs from tested release")
+	}
+	return nil
+}
+
+// Prepare one verified backend marker per switch while Caddy still serves
+// only its bootstrap response. Reload once with every private route ready.
+// Undo removes the routes before removing the markers in reverse order.
+func (m SiteManager) restoreRoutes(ctx context.Context, bootstrap, final routing.Config) (func(context.Context) error, error) {
+	current := bootstrap
+	var prepared []string
+	loaded := false
+	undo := func(ctx context.Context) error {
+		if loaded {
+			if err := m.router.Install(ctx, final, current, true); err != nil {
+				return err
+			}
+		}
+		var result error
+		for _, domain := range slices.Backward(prepared) {
+			prior := current
+			prior.Targets = maps.Clone(current.Targets)
+			delete(prior.Targets, domain)
+			result = errors.Join(result, m.router.Install(ctx, current, prior, true))
+			current = prior
+		}
+		return result
+	}
+	for _, domain := range slices.Sorted(maps.Keys(final.Targets)) {
+		if err := ctx.Err(); err != nil {
+			return undo, err
+		}
+		next := current
+		next.Targets = maps.Clone(current.Targets)
+		next.Targets[domain] = final.Targets[domain]
+		err := m.router.Install(ctx, current, next, false)
+		if !errors.Is(err, routing.ErrUntouched) {
+			prepared = append(prepared, domain)
+			current = next
+		}
+		if err != nil {
+			return undo, err
+		}
+	}
+	err := m.router.Install(ctx, current, final, false)
+	loaded = !errors.Is(err, routing.ErrUntouched)
+	return undo, err
+}

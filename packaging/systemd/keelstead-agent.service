@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[Unit]
+Description=Keelstead local job agent
+After=docker.service caddy.service postgresql.service
+ConditionPathExists=/var/lib/keelstead/keelstead.db
+
+[Service]
+Type=exec
+ExecStart=/usr/local/bin/keelstead-agent
+User=root
+UMask=0077
+LimitCORE=0
+# Let the agent drain. Do not signal running dump or helper processes.
+KillMode=mixed
+TimeoutStopSec=infinity
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target

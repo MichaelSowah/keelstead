@@ -4,7 +4,7 @@
 
 ## Select the application type first
 
-PHP and Go have dedicated build templates in external CI. The host receives a finished image for each, just as it does for Docker Image. All three share a container engine, an explicit internal HTTP port and a readiness path. The type determines additional validation. Static Website and Reverse Proxy have no per-site language runtime.
+The [v0.1.6 build](milestones/v0.1.6.md) accepts all five types. Containers use an internal HTTP port, a readiness path and an approved image pinned by digest. Caddy serves [static releases](DEPLOYMENT.md#static-website) and forwards requests to [approved origins](DEPLOYMENT.md#reverse-proxy) without a per-site container. Use the [CI templates](CI-CD.md#choose-a-template) for Go and FrankenPHP.
 
 | v0.1 type | Operator input | Release identity |
 |---|---|---|
@@ -15,6 +15,8 @@ PHP and Go have dedicated build templates in external CI. The host receives a fi
 | Reverse Proxy (`proxy`) | Authorized upstream URL, health path and routing policy | Routing policy digest and environment-specific upstream revision |
 
 ## Go services
+
+Use an absolute executable path as the container entrypoint. Keelstead reads Go build information from that regular file (up to 128 MiB), checks the reported OS and architecture when present, and records the compiler version. A shell wrapper fails the Go check.
 
 The first three steps belong to the Go CI template. The host performs the final step.
 
@@ -31,9 +33,15 @@ Accept a plain HTML directory or the output of a CI build, such as `dist/` or `b
 
 Ordinary sites return 404 for missing files. For client-side routing, offer an explicit [single-page app fallback](https://caddyserver.com/docs/caddyfile/patterns#single-page-apps-spas) to the index for navigation paths. Serve real files first. Missing assets and API paths must never receive the HTML fallback. Use a running service for server-side rendering.
 
+## Planned Node.js hosting
+
+The [v0.3.6 proposal](milestones/v0.3.md#v036-nodejs-hosting) adds a preset for hosted HTTP services, including server-rendered web applications. Build and test the service in CI. Package Node.js and its runtime dependencies in the pinned application image. Apply the same readiness, isolation, promotion and rollback checks as other container sites.
+
+A static export still uses Static Website. Keelstead's own [Vue 3 + Nuxt UI + Vite dashboard](ARCHITECTURE.md#dashboard-delivery) uses Node.js only during development and builds. Serving it requires no Node.js installation on the host.
+
 ## PHP and FrankenPHP
 
-Select PHP 8.4 or 8.5 and the extension set in the PHP CI template. In v0.1 the server verifies the resulting image and records its runtime. It rejects version overrides on deployment. To upgrade, publish a replacement image and deploy it by digest. In v0.2, test that replacement in private staging first.
+Package PHP 8.4 or 8.5 and the required extensions in your image. Keelstead compares `frankenphp version` with both `php -r` and `frankenphp php-cli -r`. Both probes must report the same PHP version, `Core` and `json`. Managed PostgreSQL requires `pdo_pgsql` in both. The [tested image settings](milestones/v0.1.3.md#php-fixture) cover the non-root runtime and temporary files. In v0.1 the server verifies the resulting image and records its runtime. It rejects version overrides on deployment. To upgrade, publish a replacement image and deploy it by digest. In v0.2, test that replacement in private staging first.
 
 Configure the image and the site with matching values for `--port` and `--health`. The PHP application should serve the readiness path without authentication redirects or writes. For example, use port 8080 and `/health` when the image implements that contract.
 
@@ -54,7 +62,28 @@ The first catalog should display compatible versions, installed images, dependen
 3. Rebuild source-managed applications in CI. For external images, request a replacement from the publisher and show which sites remain affected.
 4. For static sites, rebuild and verify the published bundle when frontend dependencies change. For proxies, revalidate the approved upstream. Stage replacements and report each active release and any outstanding updates.
 
+## Container memory
+
+The [memory command](CLI.md#persistent-uploads-and-memory) sets equal Docker memory and memory-plus-swap limits for new containers. The PHP template sets two FrankenPHP threads and a 64 MiB PHP request limit in its final image. At the default 256 MiB, this leaves 128 MiB for runtime overhead and temporary data if both requests reach their limits. Review custom images separately. Changing a container limit does not rewrite its PHP configuration.
+
+Before creating a container, Keelstead requires enough available memory for the new limit plus a 256 MiB host reserve. Total physical memory must also fit the active and new limits plus the reserve. This check uses a point-in-time reading. Measure neighboring workloads and PostgreSQL under load.
+
+The [Step B memory check](milestones/v0.3.3.md#step-b-review) budgets each replica separately, plus the single scheduler. At 256 MiB each, six workers and one scheduler have combined limits of 1,792 MiB (1.75 GiB). Add the web process, deployment overlap, other workloads and host reserve when increasing desired capacity. Deployments, promotions, rollbacks, starts and reconciliation retain per-site checks and available-memory checks. Host-wide overcommit is a warning during emergency rollback. Configured limits differ from measured usage.
+
+Worker creation stays serial while the one-second startup checks overlap. Before each Docker start, Keelstead reserves the full limits of workers still in that observation window. If the next worker only fits without those reservations, it waits for the window to finish and reads `MemAvailable` again. Scheduler startup waits for the final worker checks. A memory refusal during scale-up leaves an existing scheduler running.
+
+After a route commit, a memory refusal can trigger early cleanup of the previous web container. Keelstead retries that start once after confirmed removal. Cleanup runs once per pass. A failed removal leaves the route journal open for reconciliation. A persistent memory shortage leaves traffic on the committed revision and reports the affected processes.
+
+Before enabling a worker or scheduler, Keelstead counts the limits of desired containers across the host, including missing workers. For a matching Docker name, it takes the larger of the live and configured limits. Live one-offs and draining containers continue to count until they exit. A growth request must fit both total memory and currently available memory for the additional containers plus the reserve. The host writer serializes these changes. A rollback can complete with a capacity warning in CLI output or the queued result. The warning check runs after a successful switch and is best effort.
+
 ## Capacity test
+
+Use the [Linux sampler](../scripts/acceptance/capacity.py) on a disposable host with Python 3 and curl. Omit hostnames for idle samples. Named sites receive repeated read-only GET requests at `/` through loopback HTTPS with the Caddy CA. Supply only local test fixtures. The sampler reports successful requests, errors, p95 latency, average CPU use, peak used memory excluding available memory, process RSS totals and device I/O. Shared pages can appear in several RSS values, so do not sum them to estimate host memory.
+
+```bash
+python3 scripts/acceptance/capacity.py --seconds 10
+python3 scripts/acceptance/capacity.py --seconds 30 api.keelstead.test php84.keelstead.test php85.keelstead.test
+```
 
 Measure the intended VPS with neighboring PHP and Go services and a static site. Record the idle host, Docker Engine and Keelstead baseline. Then measure production plus staging and peak overlap with a worker and a backup running. Include Go service memory during drain and disk usage for retained static bundles.
 

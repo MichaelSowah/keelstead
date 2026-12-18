@@ -2,7 +2,150 @@
 
 [Roadmap](ROADMAP.md) · [Security](SECURITY.md) · [Deployment](DEPLOYMENT.md)
 
+## Capture space and receipt checks
+
+The [Step D API](milestones/v0.3.4-step-d.md) checks space at admission. All local captures, including timers, fallback and promotion safety backups, check space again before copying. Reserve the larger of 1 GiB and 5% on each filesystem. Inventory and output estimates sharing a device count together. During capture the available space already reflects allocated scratch data. Keelstead checks each dump, upload scratch and encrypted archive write against the remaining reserve. This cannot guarantee room against unrelated concurrent writers.
+
+Low or unknown capacity fails the attempt. Check `keelstead doctor` for the affected path and free bytes required when known. [Backup history](JOBS.md) reports a fixed failure reason for new unsuccessful attempts. Free space or expand storage, check `keelstead backup history` and retry. Keelstead never prunes automatically. Promotion stops before production changes. Rollback, reconciliation, worker changes and deploys without a backup bypass this guard.
+
+A detail page reports the newest readable local receipt for that environment. If `keelstead doctor` flags a receipt by ID, timestamps can be incomplete. Investigate the named receipt and verify the retained backups before relying on them. Pruning remains strict about unreadable records.
+
+## Encrypted backups
+
+On a development host with [confirmed recovery](INSTALLATION.md#4-download-and-confirm-recovery), choose a single active environment by domain or the whole host. Resolve interrupted operations, finish provisioning and activate or discard outstanding candidates first. New uploads can continue under the [append-only conditions](#persistent-uploads). Pause application and external writers if you need an exact recovery point across the database and files. These commands leave traffic running.
+
+```bash
+keelstead site backup orders.example.com
+keelstead backup create
+keelstead backup verify "$ID"
+```
+
+Use the UUID printed as `Backup` for `ID`. Each capture writes `archive.tar.age` and `receipt.json` under `/var/lib/keelstead/backups/ID/`. The private receipt records IDs, completion time, size and the ciphertext SHA-256. Save it independently to detect replacement. The server verifies encrypted bytes before publishing the directory. An interrupted capture may leave a private `.capture-*` directory containing scratch data. Treat it as incomplete and sensitive. Budget space for the full archive, a SQLite snapshot, the largest database dump and a temporary copy of the largest upload. There is no automatic pruning.
+
+The encrypted tar ends in `manifest.json` format 1. It records timing, CLI, platform, schema and key versions, environment identities, committed revisions, image references, runtime metadata, static digests, proxy pins, database roles and member hashes, numeric ownership and permissions. The capture includes scoped settings and encrypted records, migration history, approved origins, deployed static bundles, enabled uploads and assigned PostgreSQL 16 custom dumps. Keelstead reads the dumps back through `pg_restore` without executing SQL. For each site Keelstead finishes the database dump before scanning its uploads. It checks each copied file separately and rejects links and special files. `DatabaseSnapshot` records the PostgreSQL statement time when Keelstead exports the snapshot for each dump. Databases are captured at different times. Application writes can continue during a reservation.
+
+A host set also includes retired environments, a checked SQLite snapshot, Keelstead YAML, rendered Caddy configuration and targets, and the host PostgreSQL access file. A site set excludes sibling environments and shared host files. Keep the matching key export separately. Preserve registry images, external upstream data, operator-managed configuration and any custom cluster roles separately. Each database has its own snapshot time. This is not continuous point-in-time recovery.
+
+### Concurrent captures
+
+In `v0.3.4-rc.1` one standalone backup can run alongside an unrelated deployment. Keelstead briefly locks the host to copy the inventory and shared configuration. A site backup reserves only its site. A host backup reserves every environment, including retained data for retired sites. Keelstead releases each site as it finishes copying its data. A later deploy, settings change or rollback on that site leaves the archive unchanged. A rollback that still needs a reserved site can stop the capture. Publication waits for the writer again.
+
+Use the same build for the CLI, agent, timers and CI. Older writers do not enforce these reservations. Promotion keeps its safety backup and changes together under the writer. An [eligible rollback](JOBS.md#which-control-to-use) can stop that backup before production work starts. A verified archive survives cancellation. Check both backup history and the promotion result. Host restore, site import, staging seed, initialization and recovery require all standalone copies to finish.
+
+### Check a downloaded archive
+
+On the operator computer compare the downloaded ciphertext SHA-256 against the independently saved receipt. Use the same off-host age identity as for recovery. Run the development CLI locally with the expected backup UUID.
+
+```bash
+set -o pipefail
+age -d -i recovery.identity archive.tar.age | keelstead backup verify "$ID" --stdin
+```
+
+This reads the complete decrypted stream without extraction and checks the ID, format, ordered members, hashes and required payloads. A passing check does not prove that the application will restore. Only the fresh-server drill establishes that.
+
+## Database time limits
+
+Each PostgreSQL dump, dump validation, restore and staging mask gets the lesser of six hours and the caller’s remaining time. Validation gets its own limit after export. Restore has the same ceiling as export. The mask’s SQL statement ceiling is also six hours. Short administrative queries retain a two-minute limit. Connection and initial dump lock waits have separate, shorter safeguards.
+
+Manual and scheduled CLI backups share six hours across the whole run. For example, after five hours of export, the CLI has at most one hour for validation and all remaining work. A direct restore can spend up to six hours validating the dump and up to six hours loading it. A helper timeout reports the operation and effective limit. An unreadable dump is a separate error. Check the receipt and retry on a clean, isolated target before concluding that the source archive is damaged.
+
+### Stopping a stalled database helper
+
+1. Check `keelstead agent status`, `keelstead job journal ID` and `keelstead backup history`. Check disk space and I/O and inspect PostgreSQL lock waits before declaring a helper stuck. A long restore may still be progressing.
+2. For a standalone queued backup, use `keelstead job cancel ID`. For a direct foreground backup, use Ctrl-C. For a scheduled backup, identify the exact active backup service with `systemctl list-units 'keelstead-backup-*.service'` and stop only that unit. Stopping the agent drains its active request.
+3. If cancellation is unavailable, identify the exact database helper under the expected Keelstead process using `ps -eo pid,ppid,pgid,etime,comm --forest`. In PostgreSQL, check `pg_stat_activity` for the matching database, role, application and start time. For a confirmed stalled query, use [PostgreSQL query cancellation](https://www.postgresql.org/docs/16/functions-admin.html#FUNCTIONS-ADMIN-SIGNAL) with `SELECT pg_cancel_backend(PID)` in an administrative session. Use the PostgreSQL backend PID here. A validation-only `pg_restore` reads a file and has no database session.
+4. If the client itself is still stuck, reconfirm its operating-system PID and parent, then send `kill -TERM CLIENT_PID` to that individual `pg_dump`, `pg_restore` or masking `psql` process. Check that the client and its session have exited. Never signal the whole process group, the PostgreSQL server or an unrelated application migration.
+5. Inspect the journal and backup attempts again. A failed capture can leave fallback archives. The restore uses [one transaction](https://www.postgresql.org/docs/16/app-pgrestore.html) for the dump contents. Provisioning can still leave a private database and roles. Keep an interrupted recovery host isolated, and check for unpublished staging or import resources before retrying. Verify site state before acknowledging any review hold or resuming dispatch.
+
+The six-hour scheduled run budget starts before admission. A timer waits for the standalone backup slot until the remaining budget reaches five seconds. Once it has the slot it can wait up to 30 minutes for the writer, still bounded by the same deadline. This leaves the final five seconds for cleanup if admission times out. Copying, verification and off-site transfer share the remaining time. A delayed run can still run out of time during capture.
+
+An eligible rollback can stop a standalone capture at a safe point. Keelstead cleans up unfinished work and retains published archives. It tags each PostgreSQL dump with a unique session name so cancellation can also stop a server session still waiting for a table lock. If cleanup cannot be confirmed, inspect PostgreSQL and backup history before trying again.
+
+A scheduled capture stopped for rollback can retry **once** after the rollback clears, within the original six hours. The retry takes a fresh ticket and records a new attempt. `keelstead backup history` shows `attempt=` on both entries and `retry-of=` on the second. If the remaining budget expires before the retry, inspect the timer log. A second cancellation ends that run. Manual and queued backups require a new request. This policy excludes promotion backups and off-site transfer failures.
+
+## Attempts and local retention
+
+`keelstead backup history` lists captures, scheduled runs, promotion backups, per-site fallback attempts and off-site transfers, newest first. A durable `unfinished` record also covers an interrupted command. Check whether it is still running before retrying. `doctor` reports the latest local whole-host backup age, or `never`, and warns on incomplete latest attempts or an age over 36 hours. Age uses receipt timestamps and file sizes. Run `backup verify` for the full checksum.
+
+Starting in `v0.3.2-dev.3`, a subsequent capture or `keelstead site reconcile` with no pending route, power or command work reclaims abandoned `.capture-*` directories. Cleanup runs under the host writer lock and skips locked directories, links, nested directories and unfamiliar files. It preserves published backups and the original attempt history. Avoid deleting scratch directories by hand while a capture may be running.
+
+If whole-host capture fails while the caller is still active and helper cleanup is confirmed, Keelstead tries independent encrypted backups of active environments that remain reserved, using the same snapshot and backup slot. Released sites are reported as skipped because their original files may have changed. Never treat the resulting site archives as a full recovery set. It reports individual IDs and skipped environments and exits nonzero, even when every fallback succeeds. Retired environments are only in complete host sets. With `--offsite` each successful fallback is also sent. Resolve the failed job or pause changing writers and repeat the whole-host capture. Literal backslashes in Unix filenames are preserved.
+
+Preview local retention with `keelstead backup prune --keep=7 --check`. Review every listed archive before repeating with `--confirm="$TOKEN"` in place of `--check`. Keep at least two sets per host or environment UUID. Confirmation rechecks the plan and verifies ciphertext before removing complete pairs of local archive and receipt files. Off-site objects, recovery keys and attempt history are separate. Retention is operator-triggered.
+
+## Planned retired data removal
+
+[Site deletion](CLI.md#delete-a-site) currently archives the environment. The [v0.3.7 proposal](milestones/v0.3.7.md#leaf-only-scope) limits permanent removal to retired environments with no surviving dependencies. Refuse linked history and shared release IDs. Never rewrite history during backup, import or restore to make a target eligible. It is unavailable in `v0.3.4-rc.1`.
+
+Preview the exact retired environment UUID, managed database and roles, encrypted settings, uploads and exclusively owned releases. Show dependencies and retained copies. Refuse an active identity, an unresolved reference or a conflicting backup, restore or promotion. Bind confirmation to the reviewed identity and resource list. Recheck both under lock and record progress. After interruption, require review and fresh confirmation.
+
+Preserve shared artifacts, external upstreams, the replacement site at a reused domain and a minimal audit record. Future host backups must omit purged payloads and remain restorable. Previous local and off-site backups can still contain the removed data. Apply their separate retention policies and warn operators before restoring an earlier copy.
+
+## Scheduled backups
+
+Install the development binary at `/usr/local/bin/keelstead`. Choose a quiet daily window in UTC. The first example covers the host. The second covers only one environment.
+
+```bash
+keelstead backup schedule --daily=02:00
+keelstead backup schedule orders.example.com --daily=03:30
+systemctl list-timers 'keelstead-backup-*'
+journalctl -u "keelstead-backup-$SCHEDULE_ID.service"
+keelstead backup unschedule "$SCHEDULE_ID"
+```
+
+Use the printed schedule UUID for `SCHEDULE_ID`. Each host or environment gets one persistent systemd timer. Repeat the command to update the time. A missed run can start when the timer becomes active again. Check the journal for a new backup ID and checksum. Check disk space and alert on failed or overdue runs externally. Timers queue behind other scheduled captures. Each service has a six-hour limit including queue time. Ordinary changes can still make capture fail, so check the result after a busy deployment window.
+
+Unscheduling disables the timer and keeps its unit files, any running capture and all prior backups. Retiring a site leaves the timer bound to the retired UUID. Disable it explicitly. A new site at the same domain needs its own schedule. Recreate schedules deliberately after a restore.
+
+## Off-site storage
+
+Use a dedicated HTTPS collection outside the server's failure domain. Provision the collection first. The receiver must support authenticated GET, 404 for a missing object, atomic conditional PUT with `If-None-Match: *` and immediate read-back. Use the final URL with a trusted TLS certificate. Redirects, query strings, embedded credentials and HTTP are rejected. This interface can use compatible WebDAV storage. It does not implement S3 request signing.
+
+Create `/etc/keelstead/offsite.json` as root with mode `0600` using a protected editor or configuration manager. Replace the placeholders before use. For HTTP Basic authentication add a `username` field and supply an application password as `token`. Otherwise Keelstead uses a bearer token. Keep an independent way to retrieve the objects after losing the server.
+
+```json
+{
+  "url": "https://storage.example.com/keelstead",
+  "token": "REPLACE_WITH_SCOPED_TOKEN"
+}
+```
+
+```bash
+keelstead backup push "$ID"
+keelstead backup create --offsite
+keelstead site backup orders.example.com --offsite
+keelstead backup schedule orders.example.com --daily=03:30 --offsite
+```
+
+`push` copies an existing backup. The other commands request transfer after each successful capture. Rescheduling without `--offsite` returns that timer to local-only operation. Keep `--offsite` last. The service reads the current configuration on every transfer, so replacing the destination changes all opted-in jobs.
+
+The CLI checks the local ciphertext, writes `ID.tar.age` and reads it back to compare its size and SHA-256. Only then does it publish and verify `ID.json`. This unencrypted receipt contains UUIDs, scope, time, size and checksum. The manifest and application data stay encrypted. Allow bandwidth for a full read-back. Only count a pair with a matching receipt as complete.
+
+On failure the command exits unsuccessfully and keeps the local set. Inspect the service journal and retry `keelstead backup push "$ID"`. An identical remote object is reused. A conflicting object stops the transfer. Investigate storage errors before creating a new set. A later scheduled run creates a new ID and does not retry earlier failures. Retrieving an archive uses your storage provider's tools. Compare it against an independently retained checksum and [verify it off-host](#check-a-downloaded-archive).
+
+## Persistent uploads
+
+For each enabled environment, `site status` lists the application and environment IDs as `Application` and `ID`. Back up `/srv/keelstead/sites/APPLICATION_ID/ID/uploads/` separately from image layers. Production uses its original UUID in both positions. Include retired directories where retention requires them.
+
+### Backing up a busy site
+
+Starting with `v0.2.2-dev`, manual, scheduled and pre-promotion backups tolerate new uploads. For append-only storage, publish a complete file under a unique permanent name before committing its database reference. Keep those files in place through capture. Keelstead dumps PostgreSQL first and lists each upload directory once. A later upload may be included without its newer database row, or may first appear in the next backup.
+
+Keelstead copies each file into an unlinked temporary file in the private backup directory. It rechecks the name, file identity, size, ownership, permissions and timestamps before writing that version to the encrypted archive. It reopens a changed file up to twice more. A listed file that stays missing or unstable fails that site's capture. [Host fallback](#attempts-and-local-retention) can still save other sites. A failed pre-promotion capture stops promotion before migrations.
+
+If the application overwrites or deletes referenced files, or requires an exact match between records and files, pause all writers including one-offs. The CLI cannot take an atomic snapshot across PostgreSQL and the filesystem.
+
+### Checking a restore
+
+Preserve numeric ownership, modes and file hashes in protected off-host storage. Test restoration on a separate machine. Restore the same IDs and directory hierarchy before launching the application. Parent directories are root-owned with mode `0700`. The uploads directory uses UID 65532 and mode `0700`. Verify hashes, a read and a new write. An enabled directory that goes missing causes launch to fail. The development CLI captures enabled uploads with their environment.
+
 ## Choose the operation
+
+**Local queue.** Host archives include the inventory journal and exclude `queue.db`. A restored journal is evidence only. Before replacing inventory, drain the [agent](JOBS.md#upgrade-order), pause dispatch and stop the service. Review outstanding work before restarting. A single-site import preserves existing bindings. A whole-host restore invalidates old bindings. See [holds after restore](JOBS.md#holds-after-restore). Never import a queue from the source host.
+
+**Inventory compatibility.** v0.3.4-rc.1 reads schemas 1–25. It refuses an inventory at schema 26 and rejects any backup listing a `node` site before extraction. Use a compatible backup and binary pair. Never lower `user_version` manually. v0.3.2-dev.7 reads through 24. The explicit [worker upgrade](CLI.md#worker-inventory-upgrade) writes 25. A whole-host restore of schema 25 preserves earlier suspended definitions, suspends the restored workers and scheduler, and clears replica bindings. The first dispatched job can write schema 24. v0.2.2-dev reads schemas 1–22. The first successful `site clone --prepare` writes schema 17 and `--allocate` writes schema 18. Creating a promotion candidate requires at least schema 19, even if the switch fails. Workers require schema 20 and application schedulers require schema 21. Both whole-host and single-site restore require at least schema 22 on the destination. Scoped records include commands and desired state. Stop the old host from scheduling and consuming jobs before starting processes on a replacement. Recheck the new owner against the restored deployment. Keep the matching development binary. Include both the production and staging IDs, baseline history and separate static snapshots in a host recovery set. To go back to v0.1.6, recover a compatible inventory and matching host state. Replacing the binary alone leaves the older CLI unable to read the database. v0.1.6 reads versions 1–16 and can advance the inventory to 16. v0.1.5 can advance the inventory to schema 11. v0.1.4 supports up to schema 10. Review restricted deployment grants separately after a restore, including the target site IDs and pinned host key. v0.1.3 supports up to schema 9. Preserve `/srv/keelstead-public/` including manifests and prior release directories. Verify pinned proxy destinations on a replacement server. v0.1.2 supports up to schema 5. Preserve PostgreSQL data, roles, privileges and `/etc/postgresql/16/main/pg_hba.conf` alongside the encrypted database settings. Keep a consistent inventory with matching CLI, Caddy startup file, `/etc/caddy/keelstead/` target directories and host configuration plus an independently recoverable key. A pre-activation inventory cannot describe later routes or resource ownership. Before any downgrade, account for the active containers and routing changes. Do not restore a stale Caddyfile without checking that the expected backend still owns each port.
+
+**Current limits.** The recovery export protects the host key. Back up application databases separately and check that the backup can be restored before a migration. The development CLI creates backups. [Verify retained keys](SECURITY.md#recovery-drill) before restoration. Retiring a site retains its database and disables both login roles.
 
 | Situation | Action | Data effect |
 |---|---|---|
@@ -14,7 +157,26 @@
 | A site is deleted | Retire routing and running processes under the [CLI retention rules](CLI.md#delete-a-site) | Keep stored data and inactive encrypted settings tied to the original site ID |
 | A Keelstead upgrade fails | Restore the previous Keelstead binary and compatible state | Leave live site databases untouched and reconcile actual deployments |
 
+### Downgrading from schema 25
+
+**Remove the newer worker and scheduler containers before starting v0.3.2-dev.7.** The older build only checks the old worker name. A schema 24 inventory alone can leave a second consumer running.
+
+1. Stop new requests, deployments and timers. Drain the queue and stop the agent using the [upgrade procedure](JOBS.md#upgrade-order). Keep the old binaries stopped. Save current state and verify the matching pre-upgrade recovery set.
+2. With the newer CLI, drain schedulers first and workers second. Let in-flight jobs finish. Resolve any stuck drains before continuing. Inspect both running and stopped containers on the host.
+
+```bash
+docker ps -a --no-trunc --filter label=dev.keelstead.role=scheduler
+docker ps -a --no-trunc --filter label=dev.keelstead.role=worker
+```
+
+3. Verify ownership and stop and remove every container with either role label, including renamed containers and stopped leftovers. Do not remove web or database containers. Repeat both checks and confirm zero matching rows. If ownership is unclear, pause the downgrade.
+4. Restore the matching inventory, application state, configuration and drained queue. Check that routing still matches the recovered releases. Only then start the matching older CLI and agent. Verify workers and the single scheduler owner before resuming dispatch and timers.
+
 ## Capture a recoverable set
+
+Complete [key recovery setup](INSTALLATION.md#4-download-and-confirm-recovery) before relying on backups. The encrypted key export alone contains no site files or database records. Keep the age identity outside both the backup and the export location. Exclude all `/etc/keelstead/key-v*` files from the capture itself, including recursive configuration archives. Check the archive member list before transfer. Keep the [encrypted key export](SECURITY.md#recovery-drill) separately and verify it opens off-host.
+
+Treat Docker inspection output, PostgreSQL role dumps and Caddy state as sensitive. Encrypt off-host copies, check every payload checksum after decryption and restore the database dumps on an isolated cluster before upgrading. Verify saved image archives against the recorded digests and platform. Never infer a successful restore from archive checksums alone.
 
 Assign a backup ID and record the site, source revision, timestamps, component versions, checksums, storage location, key references and verification status. Define the maximum acceptable data loss and time to restore for the pilot before the drill. Retention and schedule follow those targets.
 
@@ -37,12 +199,94 @@ Store encrypted backups off the VPS. Verify the manifest and readability after t
 4. Verify HTTPS for every restored site. For containers, start the pinned image and check readiness, representative requests and any restored data. For static sites, check file hashes, asset URLs, deep links and missing paths. For proxies, validate a test destination before enabling public traffic. Confirm no live integrations ran during the drill.
 5. Record recovery duration and verify the restored release identity and, where applicable, newest transaction. Compare with the agreed targets. Coordinate traffic and any scheduler ownership separately. Keep the old environment intact until verification is complete.
 
-Proposed commands for a disposable recovery destination follow.
+### Run the private restore
+
+Use a trusted whole-host set from a settled inventory. Only use a clean, [initialized Ubuntu server](INSTALLATION.md) of the same architecture with its own confirmed key export, working network policy and no sites. Reserve space for the decrypted tar, a private copy during verification, extracted data, all retained images, uploads and restored databases. Recreate any approved proxy test service on its original loopback port first. Keep the registry reachable through reboot and all verification commands. If the lab uses SSH port forwarding, reconnect it after reboot before running one-off data probes. A non-loopback active origin stops this drill. External services and their data remain the upstream operator’s responsibility.
+
+On the operator computer, verify the ciphertext against the independently retained receipt and [check the archive](#check-a-downloaded-archive). Use a trusted SSH connection to the replacement as root. Set `TARGET` and `ID` to the new host and the backup UUID. Use the original operator identity, host key export and archive below. Keep the source host offline during verification.
 
 ```bash
-keelstead site backup api.example.com
-keelstead site restore restored.example.com --backup=backup_20261216_001
-keelstead site status restored.example.com
+set -euo pipefail
+age -d -i recovery.identity archive.tar.age |
+    ssh "$TARGET" 'umask 077 && set -C && cat > /root/host.tar'
+age -d -i recovery.identity export.age |
+    ssh "$TARGET" "keelstead backup restore '$ID' --archive=/root/host.tar --check"
 ```
 
-Repeat with missing recovery material, an unavailable image, a damaged static bundle, an unavailable upstream and an interrupted transfer. Each case should leave the source untouched, mark the target incomplete and describe what is needed to resume.
+Review both server IDs, recovery time, environment count, local names, revisions and storage. Preview validates the inventory, key, dumps, static files and active proxy responses. It writes only private scratch files and does not pull images. Copy the printed confirmation into `TOKEN`. Confirmation binds the exact tar and replacement identity.
+
+```bash
+set -euo pipefail
+age -d -i recovery.identity export.age |
+    ssh "$TARGET" "keelstead backup restore '$ID' --archive=/root/host.tar --confirm='$TOKEN'"
+ssh "$TARGET" 'keelstead doctor && keelstead site list'
+```
+
+The replacement pulls the retained digests for active sites and recreates managed PostgreSQL roles with fresh passwords. It restores custom dumps using the migration role, disables retired logins, restores uploads under UID 65532 and verifies local HTTPS. Stopped sites stay unstarted with a disabled route. Their runtime and readiness checks run on explicit `site start`. Public names become `SITE_UUID.restore.test`. Existing `.test` names stay local. The host keeps its own key, recipient and network settings. Backup timers and deployment access on the source machine are not installed.
+
+Treat the replacement as sensitive. It contains real data and settings. Recovery uses [staging integration controls](CLI.md#staging-integration-controls) at runtime. Keep the machine isolated and confirm each application respects those controls. Workers and schedulers remain suspended. Previous migration IDs remain reserved. A fingerprint made with the original host key cannot authenticate a newly submitted command under the replacement key. Never replay a migration solely because its fingerprint differs.
+
+After checking records and new writes, remove the private plaintext tar from the target. Retain the encrypted set and both hosts’ separate recovery material. This command does not perform public cutover, resume background work or merge a site into an existing installation. If a preflight fails, correct the dependency and rerun the check. After provisioning starts, an interrupted restore can leave private files, databases or containers. Keep the host isolated and discard that disposable target before retrying. Never remove the pending marker to bypass recovery checks.
+
+## Public cutover
+
+Public cutover changes hostnames and [reloads Caddy once](DEPLOYMENT.md#switching-traffic). Opening or idle connections to any site on that host can reset during the reload. Keelstead generates route markers and proxy bindings from the restored inventory. Leave those files under its control. Keep the old production server offline. Check the private recovery site, original domain ownership, DNS, TLS reachability, settings, third-party delivery and database contents. Stop the recovered web container with `keelstead site stop PRIVATE_DOMAIN`. Static and reverse proxy sites do not require a stop. Resolve pending settings and candidates first.
+
+```bash
+keelstead backup cutover "$PRIVATE_DOMAIN" --check
+# Review the hostname and revision before copying the confirmation to TOKEN.
+keelstead backup cutover "$PRIVATE_DOMAIN" --confirm="$TOKEN"
+```
+
+Only a recovered production site with its original public name available is eligible. Confirmation starts a fresh container with production settings and network access. Integrations may run during startup, before HTTPS verification. Caddy must verify the public route before the hostname and recovery flag commit together. A failed switch restores the private route. After interruption inspect both names and use `site reconcile` until the route and candidate are settled. Re-enable workers and schedules separately after verifying writes. Staging remains private.
+
+## Resume suspended workers
+
+Whole-host restore keeps application processes off through public cutover. On an older inventory, follow the [worker upgrade instructions](CLI.md#worker-inventory-upgrade) first. Inspect the saved commands on the private site before approving cutover.
+
+```bash
+keelstead site worker "$PRIVATE_DOMAIN" --suspended
+```
+
+The list shows the argument array, timeout and generation, plus each worker group's name and count. Review arguments as data. Never evaluate this output as shell code.
+
+| State | Operator action |
+|---|---|
+| `suspended` | Eligible for `--resume` by name once the site is public and running. |
+| `inactive` | A disabled or superseded command stays off. |
+| `name-in-use` | Check the active group's status. Resume refuses to replace it. |
+| `manual-enable` | Review the scheduler command and enable it separately after worker recovery. |
+
+Before resuming, stop the old host from consuming jobs or scheduling tasks. Complete [public cutover](#public-cutover), verify writes and check for another scheduler. Use the public name and resume only the groups you reviewed. For example, if the backup contained a mail group and the Laravel scheduler below, run
+
+```bash
+keelstead site worker orders.example.com --suspended
+keelstead site worker orders.example.com --group=mail --resume
+keelstead site worker orders.example.com --group=mail --status
+# Repeat for any other selected groups before enabling the scheduler.
+keelstead site scheduler orders.example.com --enable --drain-timeout=30 -- php artisan schedule:work
+keelstead site scheduler orders.example.com --status
+```
+
+The default group accepts `--resume` without a group name. A capacity refusal keeps the saved command. A successful admission creates a fresh group and consumes its saved definition together. If the command disconnects or only some replicas start, check `--list` and `--suspended`. Run `keelstead site reconcile` for an active group. Retry resume only if the definition is still suspended and no group is active.
+
+A second whole-host restore preserves earlier suspended commands. A newer saved generation with the same name supersedes the older one, even when the newer group was being disabled. An unfinished scale-down restores the lower count. Single-site imports and staging copies inherit no worker or scheduler definitions.
+
+## Restore a site without overwriting production
+
+Use a trusted site archive, including a pre-migration backup or a fallback capture, and a new `.test` name. Verify the ciphertext against the independently held receipt and decrypt to a private 0600 file on the destination as in the [fresh-server drill](#fresh-server-drill). The destination may already host other sites. Save its inventory and application data first because confirmation can advance the whole inventory to schema 22. Keep the source key on the operator computer.
+
+```bash
+set -euo pipefail
+age -d -i recovery.identity export.age |
+    ssh "$TARGET" "keelstead backup restore '$ID' --archive=/root/site.tar --to=recovered.test --check"
+# Inspect the source, private destination and release before setting TOKEN.
+age -d -i recovery.identity export.age |
+    ssh "$TARGET" "keelstead backup restore '$ID' --archive=/root/site.tar --to=recovered.test --confirm='$TOKEN'"
+```
+
+The importer creates a new site ID, new PostgreSQL identities, independent uploads and a new private route. It imports the backed-up active release and settings, re-encrypts settings locally and preserves migration name reservations. Deployment history, pending settings, prior worker commands, timers and CI grants do not transfer. A stopped or undeployed source stays unstarted. Deploy the reviewed image explicitly when ready. Private proxies require an available loopback origin. Already recovered sites require whole-host recovery.
+
+Check HTTPS, application records, upload contents and the migration list. A deployment failure after the data import leaves the new private site registered. Inspect its status before retrying. A failure before registration may leave unreferenced storage or a database. Keep the source and a current backup until verification is complete. Remove the plaintext tar after verification.
+
+This is a point-in-time copy. Reconcile subsequent writes before retiring a production hostname. [Cutover](#public-cutover) refuses a hostname still owned by another site. An import never retires the current site automatically.

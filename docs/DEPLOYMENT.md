@@ -4,6 +4,40 @@
 
 A release identifies the immutable artifact. A deployment records where, when and with what environment configuration the release ran. The same artifact can pass through staging and production without carrying staging values with it.
 
+## Current development build
+
+The [v0.1.6 CLI](CLI.md#static-and-proxy-candidates) serves static files and proxies approved origins through Caddy. The container engine registers PHP, Go and Docker Image sites and previews a digest-pinned deployment with `--dry-run`. A private container deployment requires a separate repository approval. Under the inventory writer lock, `--private` rechecks host readiness and the current active revision. It journals intent, pulls the digest, verifies the image and starts a container on a dedicated bridge. It checks Docker's actual image ID, labels and loopback mapping before and after the HTTP probe. The deployment has a five-minute deadline. Activation is a separate [explicit operation](CLI.md#routing-and-rollback).
+
+The private readiness probe accepts an allocated loopback port and the registered HTTP path. It sends the site's Host header, expects HTTP 200, ignores proxy environment settings and refuses redirects. Each attempt has two seconds, with a 250 ms pause between attempts and a 30 second overall limit. A shorter caller deadline takes precedence. A failed initial launch triggers a separate 30-second cleanup attempt. A failed recheck of an existing ready candidate leaves that instance in place for inspection.
+
+## Switching traffic
+
+On a host with a current Caddyfile, routine releases keep Caddy running with the same configuration. A reload can drop **opening or idle connections to any site on the host**. Schedule the operations that need one for quieter periods, especially if the host receives webhooks or API requests.
+
+| Operation | Caddy reloads |
+|---|---|
+| Preview a promotion | None, including on a recognized older configuration |
+| Deploy, roll back or promote PHP, Go, Docker, static or reverse proxy on an existing hostname | None on the current configuration |
+| Add or remove a routed hostname, or switch a private recovery site to its public hostname | One per successful operation |
+| [Upgrade an older managed Caddyfile](INSTALLATION.md#upgrading-managed-routes) | At most one, shared with the first route change |
+| Recover an interrupted or failed switch | Recovery can reload once to reassert the committed routes |
+
+Keelstead checks the current target under the host writer lock and atomically renames one file in `/etc/caddy/keelstead/DOMAIN/`. Caddy selects the target and `X-Keelstead-Revision` together for each request. An empty directory returns HTTP 503.
+
+- **Containers** use `PORT-REVISION.live` to select a loopback port.
+- **Static sites** use `DIGEST-REVISION.live` to select the release's `public/` directory. SPA navigation stays within that release.
+- **Reverse proxies** use `DIGEST-REVISION.live` to select a site-specific binding under `/etc/caddy/keelstead/.pins/`. Keelstead checks the approved URL and pinned address. Caddy dials that address and sends the approved Host header. HTTPS verifies the approved hostname and sends it as the TLS server name. Upstream HTTPS connection reuse is disabled so two names on the same IP cannot share a TLS session. Keelstead retains previous bindings for in-flight requests and rollback. A rollback requires current approval.
+
+Keep these directories under Keelstead's control. When the listener configuration changes, the CLI checks the startup file, saves it at `/var/lib/keelstead/Caddyfile.previous`, validates the new configuration as the Caddy user, prepares the targets, atomically replaces the file and reloads Caddy.
+
+Before committing the revision in SQLite, Keelstead checks the certificate chain, hostname, HTTP 200 and response revision. Container deployments also check the Docker binding. Static sites verify the served index hash. When replacing a container, the old instance receives a graceful stop request with a 15-second deadline before removal.
+
+After an interrupted switch, check for [running one-off commands](CLI.md#one-off-application-commands) before using `keelstead site reconcile`. [Recovery](milestones/v0.1.6.md) verifies the generated file and committed target independently of backend health. An unhealthy application still needs repair. An unverified target leaves the journal open.
+
+The candidate port is written into Docker's saved configuration. Port conflicts during startup abort the candidate. A local activation uses the Caddy CA and loopback port 8443 for a `.test` name. Public activation uses the hostname and port 443. Caddy also listens for the registered public hostname on port 80 and returns a 308 redirect with the original path and query. The first route change after upgrading a public host can require a reload. DNS, public issuance and external reachability need separate verification. Public and local visibility cannot be interchanged during replacement.
+
+Rollback creates a new revision for the preceding distinct release. It pulls the prior container image, verifies the retained static snapshot or checks that the proxy destination remains approved and healthy. The previous revision history stays intact.
+
 ## Build once
 
 For container deployments, use CI to compile a Go executable or package a PHP app with its locked dependencies, runtime and extensions. Resolve a supplied Docker image by digest. For static sites, capture the built files and their manifest. For a reverse proxy, version the approved route and validate the destination. Never rebuild a tested release during promotion.
@@ -22,9 +56,9 @@ runtime: frankenphp
 
 Inject environment settings at startup. Generate [Laravel's configuration cache](https://laravel.com/docs/13.x/configuration) only after loading the target environment. [Vite replaces build-time variables](https://vite.dev/guide/env-and-mode). Use relative URLs or a public runtime configuration file for environment-dependent browser values. Never put credentials in public configuration.
 
-## Proposed v0.1 CLI
+## Deploying with the CLI
 
-Run `keelstead init` once on the host. Each image variable below stands for a complete registry reference pinned by digest from the [CI/CD workflow](CI-CD.md). An operator or a deployment-only CI job can request activation. The host accepts finished images only for PHP, Go and Docker Image. A directory deployment uses files already present on the server.
+Complete [installation and recovery](INSTALLATION.md) first. Set the image variables to registry references pinned by digest from your build. The container examples assume a new site, public DNS pointing at the server and an operator who intends to publish it. The static and proxy examples use loopback HTTPS. Inspect each candidate before running `activate`. For private testing, use a `.test` name and [local activation](../README.md#activate-local-https). The [restricted CI handoff](CI-CD.md#ssh-protocol-and-recovery) combines container preparation and activation under one inventory lock.
 
 ### Common container behavior
 
@@ -37,63 +71,106 @@ Changes to site settings stay pending until the next deployment or restart. For 
 ```bash
 keelstead site create orders.example.com --type=php --port=8080 --health=/health --database=postgresql
 keelstead site env set orders.example.com APP_ENV=production
-keelstead site deploy orders.example.com --image="$ORDERS_IMAGE"
+keelstead site authorize orders.example.com --repository="${ORDERS_IMAGE%@*}"
+keelstead site deploy orders.example.com --image="$ORDERS_IMAGE" --private
+keelstead site status orders.example.com
+CANDIDATE=$(keelstead site status orders.example.com | awk '/^Candidate:/ {print $2}')
+keelstead site activate orders.example.com --candidate="$CANDIDATE" --public --expected-revision=0
 ```
 
-The PHP template builds the selected PHP version in CI. The example assumes a FrankenPHP image configured for HTTP on port 8080 with an application readiness handler at `/health`. These are example settings. Use the values the image actually serves.
+Build the selected PHP version into the image. Configure the app to read [PostgreSQL settings](CLI.md#database-commands). If readiness needs tables, run an approved [migration](CLI.md#one-off-application-commands) before private deployment. The example assumes a FrankenPHP image configured for HTTP on port 8080 with an application readiness handler at `/health`. These are example settings. Use the values the image actually serves.
 
 ### Go HTTP service
 
 ```bash
 keelstead site create api.example.com --type=go --port=8080 --health=/health --database=postgresql
-keelstead site deploy api.example.com --image="$API_IMAGE"
+keelstead site authorize api.example.com --repository="${API_IMAGE%@*}"
+keelstead site deploy api.example.com --image="$API_IMAGE" --private
+keelstead site status api.example.com
+CANDIDATE=$(keelstead site status api.example.com | awk '/^Candidate:/ {print $2}')
+keelstead site activate api.example.com --candidate="$CANDIDATE" --public --expected-revision=0
 ```
+
+Run the HTTP server as the container entrypoint or forward SIGTERM to it. Docker allows 15 seconds for web shutdown. The [example API](../templates/examples/go/cmd/api/main.go) stops accepting requests and waits up to 10 seconds for active handlers before exiting. Set a bounded drain time within the stop window. A route switch alone cannot finish a request if the old application exits immediately.
 
 The Go CI template resolves the source revision, compiler and main package before publishing. Verify the image platform and service contract on the host. Failed tests stop publication. Failed readiness prevents activation.
 
 ### Static Website
 
+Run on the server from a directory containing a finished `dist/` build. The example uses local HTTPS. Omit `--spa` for a conventional multi-page site.
+
 ```bash
-keelstead site create www.example.com --type=static
-keelstead site deploy www.example.com --dir=./dist
-keelstead site create app.example.com --type=static --spa
-keelstead site deploy app.example.com --dir=./build/web
+SITE=app.keelstead.test
+keelstead site create "$SITE" --type=static --spa
+keelstead site deploy "$SITE" --dir=./dist --dry-run
+keelstead site deploy "$SITE" --dir=./dist --private
+keelstead site status "$SITE"
+CANDIDATE=$(keelstead site status "$SITE" | awk '/^Candidate:/ {print $2}')
+keelstead site activate "$SITE" --candidate="$CANDIDATE" --local --expected-revision=0
 ```
 
-Prepare each release in a fresh directory. Check its manifest, index and representative assets before changing the Caddy root. Never overwrite live files in place. After switching, verify the public paths. On failure, switch back to the prior directory. No application image, port or database is required.
+Supply a nonempty `index.html` and public files only. Keelstead accepts up to 1 GiB, 50,000 entries and 64 directory levels. It rejects links, special files, dotfiles and common private files. Empty directories are omitted. Review build contents for secrets before deployment. Keelstead hashes every file and verifies the copied tree against the original manifest. Replacing the source directory cannot change the live release.
 
-### Docker Image and Reverse Proxy
+SPA mode sends missing extensionless GET and HEAD routes to `index.html`. Paths containing a period and files under `/assets/`, `/static/`, `/_next/` and `/_nuxt/` skip fallback. Test a deep link and a missing asset before sharing the site.
+
+For replacement, pass the current `--expected-revision=N` to both private deployment and activation. [Rollback](CLI.md#routing-and-rollback) verifies the retained files before switching.
+
+### Docker Image
 
 ```bash
 keelstead site create service.example.com --type=docker --port=8080 --health=/ready
-keelstead site deploy service.example.com --image="$SERVICE_IMAGE"
-keelstead site create proxy.example.com --type=proxy
-keelstead site deploy proxy.example.com --upstream=https://origin.example.com
+keelstead site authorize service.example.com --repository="${SERVICE_IMAGE%@*}"
+keelstead site deploy service.example.com --image="$SERVICE_IMAGE" --private
+keelstead site status service.example.com
+CANDIDATE=$(keelstead site status service.example.com | awk '/^Candidate:/ {print $2}')
+keelstead site activate service.example.com --candidate="$CANDIDATE" --public --expected-revision=0
 ```
 
-The Docker Image path uses a prebuilt HTTP container. The proxy path manages the route only. Restoring a route cannot revert the service running at its destination.
+### Reverse Proxy
 
-## Proposed v0.2 promotion workflow
-
-Continue with the PHP 8.4 site created above. Build a PHP 8.5 image in CI and supply its digest as `ORDERS_PHP85_IMAGE`. Staging uses a separate configuration. Promotion reuses the tested digest with production settings.
+Use an existing application with a read-only readiness endpoint. Here a local app listens on port 18141. Replace that example with a service you control.
 
 ```bash
-keelstead site clone orders.example.com staging.example.com
-keelstead site deploy staging.example.com --image="$ORDERS_PHP85_IMAGE"
-keelstead site status staging.example.com
-keelstead site logs staging.example.com
-keelstead site promote staging.example.com --to=orders.example.com
+SITE=proxy.keelstead.test
+ORIGIN=http://127.0.0.1:18141
+keelstead site create "$SITE" --type=proxy --health=/ready
+keelstead site authorize "$SITE" --upstream="$ORIGIN"
+keelstead site deploy "$SITE" --upstream="$ORIGIN" --private
+keelstead site status "$SITE"
+CANDIDATE=$(keelstead site status "$SITE" | awk '/^Candidate:/ {print $2}')
+keelstead site activate "$SITE" --candidate="$CANDIDATE" --local --expected-revision=0
 ```
+
+Approve an exact origin without credentials, a trailing slash, path, query or fragment. Keelstead accepts the following forms.
+
+- `http://127.0.0.1:PORT` for a dedicated local application on ports 10000–19999. Keep administrative services outside this range and never approve them.
+- `https://origin.example.com` for a lowercase DNS name on port 443. Approval requires public IPv4 resolution. Review the printed address. The health check and Caddy dial that address with the original hostname for Host and TLS verification.
+
+For staging, `site authorize --test-upstream` checks the saved source and reserves a distinct URL and pinned address. The check includes approvals and previous route pins of all non-retired environments. Production cannot claim a reserved staging endpoint either. Use a separate test service with its own address if several HTTPS hostnames share one public IP. A managed site hostname cannot be a staging upstream.
+
+For a different destination, authorize it separately and repeat deployment and activation with the current revision. DNS changes require fresh approval and deployment. A previous address that no longer matches the approval cannot be rolled back automatically. A failed health check leaves the active route intact. Rolling back or retiring the proxy leaves its upstream service running.
+
+## v0.2 promotion workflow
+
+The development CLI supports [private PHP, Go and Docker previews](CLI.md#preview-a-container-site) and [private static previews](CLI.md#preview-a-static-site). Allocate on a `.test` hostname and launch the approved baseline digest. Build the next image in CI and test it on the existing staging hostname. Staging uses separate settings, starts with empty resources by default and blocks [outbound requests](SECURITY.md#staging-visibility). For a migration rehearsal with production records, use [masked PostgreSQL seeding](CLI.md#seed-staging-with-masked-postgresql-data) in place of ordinary allocation. Keep test dependencies inside the application. For [proxy previews](CLI.md#preview-a-reverse-proxy), approve a separate test service instead of launching an image.
+
+[Promote a tested release](CLI.md#promote-a-tested-release) with `site promote STAGE PRODUCTION`. Review the candidate using `--check` and repeat with the returned `--confirm` token. The token detects changes to the reviewed deployment. It is neither a credential nor a substitute for application tests. The reviewed plan includes the [production worker and scheduler](CLI.md#production-processes) configuration. Changing either requires another preview.
 
 Apply these steps to each application type. Skip database, migration, worker and scheduler steps when the site has none. For a proxy, require a separate approved test upstream before activating staging. Promote a tested routing policy with the production target explicitly validated for that environment.
 
 1. **Clone.** Capture the source deployment revision, artifact digest and configuration revision. Provision a restricted route and isolate all assigned resources. Use fixtures or sanitized data. Disable live callbacks, payments, email and scheduled work. Verify isolation before admitting testers.
 2. **Test.** Exercise the relevant checks, such as a Go API request, PHP migration, static asset and deep link, container probe or proxy response. Record the exact digest and result. A different candidate invalidates that result.
 3. **Check production.** Acquire the production operation lock and compare the live deployment and configuration revisions with the recorded baseline. Hold the lock through activation. If a hotfix or configuration change landed, stop before backups or migrations. Preserve staging, reconcile the changes and retest against a fresh baseline.
-4. **Protect data.** Confirm a usable recovery point. For a schema change, verify migration history, take a pre-migration backup, run any outstanding approved migration once and record its outcome. Do not repeat a completed one-off migration. Old web and worker processes must tolerate the expanded schema. Defer column removal and incompatible changes until the rollback window closes. Plan separate maintenance for incompatible changes.
+4. **Protect data.** Verify that you have a usable off-host recovery point and coordinate writers for a [consistent capture](BACKUP-RECOVERY.md#encrypted-backups). After confirmation Keelstead takes an additional encrypted local production backup and checks its ciphertext. It prints the backup ID. The writer lock excludes other Keelstead changes, but cannot pause application writes. Keelstead runs outstanding approved commands against production with the migration role and the staged image. It records each result separately and rechecks the journal. Defer destructive changes until the rollback window closes.
 5. **Check readiness.** Verify the candidate with production settings, using an HTTP probe, file manifest and path checks, or approved upstream check as appropriate. Keep candidate schedules disabled. A failed candidate leaves the previous route intact.
-6. **Switch ownership.** For sites with background work, stop the old scheduler and confirm it released ownership. Drain outgoing workers with a deadline. Switch the Caddy backend, document root or proxy route. Start any compatible workers and grant a single scheduler lease where required. If takeover fails, restore the prior route and process ownership when compatible. Record missed work for reconciliation.
+6. **Switch traffic.** Keelstead checks both routes again, drains the scheduler and then all worker groups, changes the production Caddy target and verifies HTTPS. After the revision commits, Keelstead starts the workers on that release and drains the old web container. A missing scheduler waits until all required workers are running. If draining times out, the existing route stays in place. If process startup fails after commit, the new web revision stays live. Check process status and run `keelstead site reconcile` before retrying.
 7. **Verify.** Check the public route and active revision. Where applicable, verify workers, scheduler and a production record created after cloning. Commit the resulting deployment revision and retain the previous release and configuration for rollback.
+
+### Recover an interrupted promotion
+
+Inspect `site status` and `site migrations` for both environments. Run `keelstead site reconcile` to resolve an interrupted one-off, switch or drain. A live one-off must finish first. A recovered switch may leave a private promotion candidate. Run reconciliation again to retire that candidate. Ordinary activation of a promotion candidate is refused.
+
+If a compatible migration succeeded before a later step failed, it remains applied. Resolve uncertain results against the application's own ledger. Preview again and supply only the remaining commands. Reconcile a committed switch with pending cleanup before taking further action. A successful promotion makes the old staging baseline stale.
 
 ## Failure rules
 

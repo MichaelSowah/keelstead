@@ -1,0 +1,153 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package inventory
+
+import (
+	"context"
+	"errors"
+	"strings"
+
+	"github.com/keelstead/keelstead/internal/site"
+)
+
+// The caller holds the inventory writer lock throughout capture.
+func (s *Store) BackupSchema() (int, error) { return s.schemaVersion() }
+
+func (s *Store) Snapshot(ctx context.Context, path string) error {
+	if _, err := s.db.ExecContext(ctx, "VACUUM INTO ?", path); err != nil {
+		return err
+	}
+	copy, err := Open(path, true)
+	if err != nil {
+		return err
+	}
+	defer copy.Close()
+	var result string
+	if err = copy.db.QueryRowContext(ctx, "PRAGMA quick_check").Scan(&result); err != nil {
+		return err
+	}
+	if result != "ok" {
+		return errors.New("inventory snapshot failed quick_check")
+	}
+	_, err = copy.Server()
+	return err
+}
+
+// Retired sites keep storage and deployment history under their original ID.
+// Recover the display name without looking up a possibly reused domain.
+func (s *Store) Retired() ([]site.Site, error) {
+	v, err := s.schemaVersion()
+	if err != nil || v < 9 {
+		return nil, err
+	}
+	q := strings.Replace(selectSites(v), "s.domain", "a.domain", 1)
+	rows, err := s.db.Query(q + " JOIN archived_sites a ON a.site_id=s.id ORDER BY s.id")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []site.Site
+	for rows.Next() {
+		item, err := scanSite(rows)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+	for i := range items {
+		if err = s.loadActive(&items[i]); err != nil {
+			return nil, err
+		}
+	}
+	return items, nil
+}
+
+// Export only rows owned by this environment. Blobs remain opaque, including
+// the encrypted values and migration fingerprints. No host proof or key export.
+func (s *Store) BackupRecords(ctx context.Context, item site.Site) (map[string][]map[string]any, error) {
+	v, err := s.schemaVersion()
+	if err != nil {
+		return nil, err
+	}
+	// Keep the legacy payload byte-compatible. For grouped inventories
+	// the manifest hash of records.json tracks configuration, not slots.
+	processes := "SELECT environment_id,role,generation,argv,grace_seconds,enabled FROM processes WHERE environment_id=? ORDER BY role"
+	if v >= workerGroupVersion {
+		processes = "SELECT " + definitionColumns + " FROM (" + processDefinitions + ") WHERE environment_id=? ORDER BY role,group_name"
+	}
+	out := make(map[string][]map[string]any)
+	for _, t := range []struct {
+		version     int
+		name, query string
+	}{
+		{1, "secrets", "SELECT * FROM secrets WHERE site=? ORDER BY name"},
+		{3, "releases", "SELECT DISTINCT r.* FROM releases r JOIN candidates c ON c.release_id=r.id WHERE c.site_id=? ORDER BY r.id"},
+		{7, "settings", "SELECT * FROM settings WHERE site_id=? ORDER BY revision,name"},
+		{10, "origins", "SELECT * FROM origins WHERE site_id=? ORDER BY url"},
+		{1, "migration_jobs", "SELECT j.*,r.id AS review_id,r.step AS review,r.finished_at AS reviewed_at FROM jobs j LEFT JOIN jobs r ON r.operation='site.migration.review' AND r.target=j.id WHERE j.target=? AND j.operation='site.migrate' ORDER BY j.rowid"},
+		{15, "migrations", "SELECT m.*,j.step,j.started_at,j.finished_at FROM migrations m JOIN jobs j ON j.id=m.job_id WHERE environment_id=? ORDER BY job_id"},
+		{processVersion, "processes", processes},
+		{workerGroupVersion, "suspended_processes", "SELECT " + definitionColumns + " FROM suspended_processes WHERE environment_id=? ORDER BY role,group_name,generation"},
+		{19, "promotions", "SELECT p.* FROM promotions p JOIN candidates c ON c.job_id=p.candidate_id WHERE c.site_id=? ORDER BY p.rowid"},
+		{18, "baseline", "SELECT b.* FROM clone_baselines b JOIN environments e ON e.baseline_id=b.job_id WHERE e.id=?"},
+	} {
+		if v < t.version {
+			continue
+		}
+		rows, err := s.db.QueryContext(ctx, t.query, item.ID)
+		if err != nil {
+			return nil, err
+		}
+		cols, err := rows.Columns()
+		if err != nil {
+			rows.Close()
+			return nil, err
+		}
+		for rows.Next() {
+			vals := make([]any, len(cols))
+			dest := make([]any, len(cols))
+			for i := range vals {
+				dest[i] = &vals[i]
+			}
+			if err = rows.Scan(dest...); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			row := make(map[string]any, len(cols))
+			for i, k := range cols {
+				row[k] = vals[i]
+			}
+			out[t.name] = append(out[t.name], row)
+		}
+		if err = rows.Err(); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// Scheduled jobs never follow a domain from a retired site to its replacement.
+func (s *Store) ScheduledDomain(id string) (string, error) {
+	var domain string
+	if err := s.db.QueryRow("SELECT domain FROM sites WHERE id=? AND domain NOT LIKE '@%'", id).Scan(&domain); err != nil {
+		return "", errors.New("scheduled environment missing or retired")
+	}
+	return site.Domain(domain)
+}
+
+// An unrelated open job cannot invalidate a scoped export. Whole-host
+// restores require a snapshot without any unfinished inventory work.
+func (s *Store) BackupReady(id string) error {
+	var busy bool
+	if err := s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM jobs WHERE finished_at IS NULL AND (?='' OR target=?))", id, id).Scan(&busy); err != nil {
+		return err
+	}
+	if busy {
+		return errors.New("unfinished inventory work; inspect pending jobs")
+	}
+	return nil
+}

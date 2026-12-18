@@ -1,0 +1,26 @@
+{
+  "name": "keelstead-dashboard",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@iconify-json/lucide": "1.2.167",
+    "@iconify/vue": "5.0.6",
+    "@nuxt/ui": "4.13.3",
+    "@vitejs/plugin-vue": "6.1.1",
+    "pinia": "3.0.4",
+    "tailwindcss": "4.3.5",
+    "typescript": "6.0.3",
+    "vite": "8.4.1",
+    "vue": "3.5.47",
+    "vue-router": "4.6.5",
+    "vue-tsc": "3.3.14"
+  },
+  "packageManager": "npm@11.17.0",
+  "engines": {
+    "node": "24.16.0"
+  },
+  "scripts": {
+    "test": "node --experimental-transform-types --test test/*.test.mjs",
+    "build": "node --experimental-transform-types --test test/*.test.mjs && node theme.mjs && vite build && vue-tsc --noEmit"
+  }
+}
