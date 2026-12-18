@@ -85,6 +85,7 @@ tbody tr:last-child td { border: 0; }
 .symbol.hero, .login .symbol { width: 46px; height: 46px; border-radius: 12px; }
 .symbol svg.iconify { font-size: 19px; }
 .symbol[data-type=go] { color: #1562a8; background: #e0f1ff; }
+.symbol[data-type=node] { color: #354c86; background: #e8edfb; }
 .symbol[data-type=docker] { color: #1b61b7; background: #e1efff; }
 .symbol[data-type=static] { color: #394966; background: #eff0fa; }
 .symbol[data-type=proxy] { color: #6c48cb; background: #f0eaff; }

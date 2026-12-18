@@ -1,6 +1,6 @@
 // Values selected at runtime must also enter the offline Vite bundle.
 export const siteIcons = {
-  php: 'i-lucide-layers', go: 'i-lucide-code-xml', docker: 'i-lucide-box',
+  php: 'i-lucide-layers', go: 'i-lucide-code-xml', node: 'i-lucide-hexagon', docker: 'i-lucide-box',
   static: 'i-lucide-file-code', proxy: 'i-lucide-network'
 }
 export const stateIcons = {

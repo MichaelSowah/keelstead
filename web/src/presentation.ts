@@ -1,6 +1,6 @@
 import { siteIcons, stateIcons } from './icons.ts'
 
-export const types = { go: 'Go', php: 'PHP', docker: 'Docker', static: 'Static', proxy: 'Reverse proxy' }
+export const types = { go: 'Go', node: 'Node.js', php: 'PHP', docker: 'Docker', static: 'Static', proxy: 'Reverse proxy' }
 export const typeName = (type: string) => Object.hasOwn(types, type) ? types[type as keyof typeof types] : 'Unknown'
 export const typeIcon = (type: string) => Object.hasOwn(siteIcons, type) ? siteIcons[type as keyof typeof siteIcons] : stateIcons.unknown
 
