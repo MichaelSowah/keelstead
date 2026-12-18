@@ -79,7 +79,7 @@ func (m SiteManager) Cutover(ctx context.Context, domain, confirm string) (plan 
 		} else {
 			next.Candidate, e = db.BeginCutover(s)
 			if e == nil {
-				s.Candidate, e = m.launch(ctx, db, d, next)
+				s.Candidate, e = m.launch(ctx, db, d, next, s.Active.Runtime)
 			}
 		}
 		if e != nil {

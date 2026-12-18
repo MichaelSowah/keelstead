@@ -128,7 +128,7 @@ func (s *Store) clone(prod site.Site, target string, expected int64, checkID str
 			return b, site.ErrConflict
 		}
 		if allocate && bound == "" {
-			if err = bindStaging(tx, prod, b); err != nil {
+			if err = bindStaging(tx, v, prod, b); err != nil {
 				return b, err
 			}
 			return b, tx.Commit()

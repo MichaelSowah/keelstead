@@ -120,24 +120,24 @@ func (m SiteManager) switchSite(ctx context.Context, domain, id, mode string, ex
 		ctx, cancel := context.WithTimeout(ctx, 7*time.Minute)
 		defer cancel()
 		if op == "site.restart" || op == "site.rollback" {
-			image := s.Active.Image
+			target := s.Active
 			if op == "site.rollback" {
 				prior, e := previousRelease(db, s)
 				if e != nil {
 					return e
 				}
-				image = prior.Image
+				target = prior
 				s.Config = s.Active.Config
 
 			}
 			if err := checkNewRelease(ctx, db, docker, s); err != nil {
 				return err
 			}
-			s.Candidate, err = db.BeginCandidate(s, image, expected)
+			s.Candidate, err = db.BeginCandidate(s, target.Image, expected)
 			if err != nil {
 				return err
 			}
-			s.Candidate, err = m.launch(ctx, db, docker, s)
+			s.Candidate, err = m.launch(ctx, db, docker, s, target.Runtime)
 			if err != nil {
 				return err
 			}
@@ -400,6 +400,13 @@ func (m SiteManager) Reconcile(ctx context.Context) error {
 			return err
 		}
 		defer docker.Close()
+		if s.Type == "node" {
+			probe := s
+			probe.Candidate = s.Active
+			if err = checkReady(verifyCtx, docker, probe); err != nil {
+				return err
+			}
+		}
 		var previous site.Candidate
 		if p.Revision > 1 {
 			previous, _, err = db.Deployment(s, p.Revision-1)

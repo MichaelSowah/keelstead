@@ -25,7 +25,6 @@ import (
 )
 
 var errRuntime = errors.New("could not verify application runtime")
-var nodeVersion = regexp.MustCompile(`^v(24|26)\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$`)
 var goVersion = regexp.MustCompile(`^go[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:rc[0-9]+)?$`)
 var frankenVersion = regexp.MustCompile(`^FrankenPHP (v[0-9]+\.[0-9]+\.[0-9]+) PHP (8\.[45]\.[0-9]+)\b`)
 var extension = regexp.MustCompile(`^[A-Za-z0-9_ -]{1,64}$`)
@@ -47,10 +46,11 @@ func (d *Docker) Runtime(ctx context.Context, s site.Site) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("Node.js probe /usr/local/bin/node --version failed: %w", err)
 		}
-		if !nodeVersion.Match(version) {
+		runtime := "Node.js " + string(version)
+		if !site.ValidNodeRuntime(runtime) {
 			return "", errors.New("require a stable Node.js 24 or 26 version")
 		}
-		return "Node.js " + string(version), nil
+		return runtime, nil
 	case "go":
 		executable := r.Container.Path
 		if !path.IsAbs(executable) {

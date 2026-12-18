@@ -14,6 +14,8 @@ import (
 
 const NodeSchemaVersion = 26
 
+var ErrNodeSchema = errors.New("Node.js requires inventory schema 26; run keelstead inventory upgrade --to=26 first")
+
 // Keep the original column
 // order, collation, defaults and rowids, including holes left by old rows.
 const nodeColumns = `(

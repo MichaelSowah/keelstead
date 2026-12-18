@@ -168,7 +168,7 @@ func (s *Store) RegisterStaging(prod site.Site, domain string) (site.Site, error
 }
 func (s *Store) register(serverID string, spec site.Spec, parent string) (site.Site, error) {
 	var empty site.Site
-	if err := spec.Validate(); err != nil {
+	if err := spec.ValidateRuntime(); err != nil {
 		return empty, err
 	}
 	version, err := s.schemaVersion()
@@ -188,6 +188,9 @@ func (s *Store) register(serverID string, spec site.Spec, parent string) (site.S
 }
 
 func registerTx(tx *sql.Tx, version int, serverID string, spec site.Spec, parent string) (site.Site, error) {
+	if spec.Type == "node" && version < NodeSchemaVersion {
+		return site.Site{}, ErrNodeSchema
+	}
 	if err := site.CheckCustomerDomain(spec.Domain); err != nil {
 		return site.Site{}, err
 	}

@@ -71,7 +71,7 @@ func targetBinding(tx *sql.Tx, version int, source, target string) (string, erro
 	return bound, nil
 }
 
-func bindStaging(tx *sql.Tx, prod site.Site, b site.CloneBaseline) error {
+func bindStaging(tx *sql.Tx, version int, prod site.Site, b site.CloneBaseline) error {
 	var occupied bool
 	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM environments WHERE application_id=? AND name='staging' AND retired=0)`, prod.ID).Scan(&occupied); err != nil {
 		return err
@@ -81,10 +81,10 @@ func bindStaging(tx *sql.Tx, prod site.Site, b site.CloneBaseline) error {
 	}
 	spec := prod.Spec
 	spec.Domain = b.Target
-	if err := spec.Validate(); err != nil {
+	if err := spec.ValidateRuntime(); err != nil {
 		return err
 	}
-	stage, err := registerTx(tx, stagingVersion, prod.ServerID, spec, prod.ID)
+	stage, err := registerTx(tx, version, prod.ServerID, spec, prod.ID)
 	if err != nil {
 		return err
 	}

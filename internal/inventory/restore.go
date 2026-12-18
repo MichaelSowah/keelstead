@@ -208,7 +208,7 @@ func (s *Store) CutoverTarget(item site.Site) (site.Site, error) {
 	}
 	item.Domain = original
 	item.Mode = "public"
-	return item, item.Spec.Validate()
+	return item, item.Spec.ValidateRuntime()
 }
 func (s *Store) BeginCutover(item site.Site) (site.Candidate, error) {
 	if _, err := s.CutoverTarget(item); err != nil {
