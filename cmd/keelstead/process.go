@@ -40,7 +40,7 @@ func processCommand(role string, args []string, out, errs io.Writer, m processCo
 		if err := m.UpgradeWorkers(context.Background()); err != nil {
 			return operationError(errs, err)
 		}
-		fmt.Fprintln(out, "Worker inventory ready (schema 25). Running processes unchanged.")
+		fmt.Fprintln(out, "Worker inventory ready. Running processes unchanged.")
 		return 0
 	}
 
