@@ -21,7 +21,7 @@ import (
 // an exact match to a fixed code, never the result text.
 const BackupStorageFailure = "backup storage unavailable, check disk space and backup history"
 
-const Version = "v0.3.7-dev.1"
+const Version = "v0.3.7-dev.2"
 const Protocol = 1
 const Socket = "/run/keelstead/agent.sock"
 const MaxInput = 1 << 20
