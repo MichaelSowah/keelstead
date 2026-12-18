@@ -28,7 +28,7 @@ const usage = `Keelstead — single-server host management
 
   keelstead api enable|disable
   keelstead operator create|reset|revoke
-  keelstead audit export
+  keelstead audit export [--purge]
   keelstead agent status|pause|resume
   keelstead job submit < request.json
   keelstead job list
@@ -118,6 +118,12 @@ func run(args []string, out, errs io.Writer) int {
 	case "inventory":
 		return inventoryCommand(args[1:], out, errs, host.Sites(), inventoryTTY)
 	case "operator", "audit":
+		if len(args) == 3 && args[0] == "audit" && args[1] == "export" && args[2] == "--purge" {
+			if err := host.Sites().ExportPurgeAudit(context.Background(), out); err != nil {
+				return operationError(errs, err)
+			}
+			return 0
+		}
 		return operatorCommand(args, os.Stdin, out, errs)
 	case "api":
 		if len(args) != 2 || args[1] != "enable" && args[1] != "disable" {

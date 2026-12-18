@@ -27,7 +27,7 @@ func checkInventoryVersion(t *testing.T, m SiteManager, want int) {
 	defer db.Close()
 	var got int
 	must(t, db.QueryRow("PRAGMA user_version").Scan(&got))
-	if got != want || got > 26 {
+	if got != want || got > 27 {
 		t.Fatalf("got inventory schema %d, expected %d", got, want)
 	}
 }

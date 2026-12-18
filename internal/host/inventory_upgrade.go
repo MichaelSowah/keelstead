@@ -7,8 +7,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/keelstead/keelstead/internal/agent"
 	"os"
 	"path/filepath"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -69,6 +71,43 @@ func (l layout) checkUpgradeIdle(ctx context.Context, db *inventory.Store) error
 // UpgradeInventory upgrades schema 25 only. Both callbacks run without
 // admission or an open inventory. A repeat on 26 needs neither callback.
 func (m SiteManager) UpgradeInventory(ctx context.Context, id string, askID func() (string, error), confirm func(Receipt) error) (bool, error) {
+	return m.UpgradeInventoryTo(ctx, inventory.NodeSchemaVersion, id, askID, confirm)
+}
+
+func (m SiteManager) UpgradeInventoryTo(ctx context.Context, target int, id string, askID func() (string, error), confirm func(Receipt) error) (bool, error) {
+	if target != inventory.NodeSchemaVersion && target != inventory.PurgeSchemaVersion {
+		return false, errors.New("unsupported inventory upgrade")
+	}
+	state := func(db *inventory.Store) (int, error) {
+		if target == inventory.PurgeSchemaVersion {
+			return db.PurgeUpgradeState(ctx)
+		}
+		v, e := db.NodeUpgradeState()
+		if e == nil && v > target {
+			return 0, errors.New("inventory downgrade requires offline recovery")
+		}
+		return v, e
+	}
+	checkQueue := func() error {
+		if target != inventory.PurgeSchemaVersion {
+			return nil
+		}
+		path := filepath.Join(m.host.data, "queue.db")
+		// A CLI-only installation may never have started the agent.
+		if _, err := os.Lstat(path); os.IsNotExist(err) {
+			return nil
+		}
+		return agent.CheckUpgradeQueue(ctx, path)
+	}
+	fresh := func(r Receipt) error {
+		if target == inventory.PurgeSchemaVersion {
+			age := time.Since(r.Completed)
+			if age < 0 || age > 24*time.Hour {
+				return errors.New("schema 27 requires a verified full backup from the last 24 hours")
+			}
+		}
+		return nil
+	}
 	var server, identity string
 	var original upgradeFile
 	var current bool
@@ -79,15 +118,18 @@ func (m SiteManager) UpgradeInventory(ctx context.Context, id string, askID func
 		return fmt.Errorf("inventory upgrade refused: %s", reason)
 	})
 	preflight := func(db *inventory.Store, h inventory.Server) error {
-		v, err := db.NodeUpgradeState()
+		v, err := state(db)
 		if err != nil {
 			return err
 		}
-		if v == inventory.NodeSchemaVersion {
+		if v == target {
 			current = true
 			return nil
 		}
 		if err = m.host.checkUpgradeIdle(ctx, db); err != nil {
+			return err
+		}
+		if err = checkQueue(); err != nil {
 			return err
 		}
 		server = h.ID
@@ -126,6 +168,9 @@ func (m SiteManager) UpgradeInventory(ctx context.Context, id string, askID func
 	if r.Scope != "host" || r.ServerID != server || r.Completed.IsZero() {
 		return false, errors.New("upgrade requires a complete host backup from this server")
 	}
+	if err = fresh(r); err != nil {
+		return false, err
+	}
 	path := filepath.Join(m.host.backups(), id, backup.Archive)
 	archive, err := upgradeIdentity(path)
 	if err != nil {
@@ -147,7 +192,7 @@ func (m SiteManager) UpgradeInventory(ctx context.Context, id string, askID func
 	}
 
 	err = m.inventoryContext(ctx, true, func(db *inventory.Store, h inventory.Server) error {
-		v, err := db.NodeUpgradeState()
+		v, err := state(db)
 		if err != nil {
 			return err
 		}
@@ -158,7 +203,7 @@ func (m SiteManager) UpgradeInventory(ctx context.Context, id string, askID func
 		if h.ID != server || inv != identity {
 			return errors.New("host inventory replaced during confirmation")
 		}
-		if v == inventory.NodeSchemaVersion {
+		if v == target {
 			current = true
 			return nil
 		}
@@ -182,6 +227,15 @@ func (m SiteManager) UpgradeInventory(ctx context.Context, id string, askID func
 		}
 		if receipt != r || file != archive {
 			return errors.New("verified backup changed during confirmation")
+		}
+		if target == inventory.PurgeSchemaVersion {
+			if err = fresh(r); err != nil {
+				return err
+			}
+			if err = checkQueue(); err != nil {
+				return err
+			}
+			return db.UpgradePurgeSchema(ctx, id)
 		}
 		return db.UpgradeNodeSchema(ctx)
 	})

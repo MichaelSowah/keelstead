@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -18,10 +19,10 @@ import (
 	"github.com/keelstead/keelstead/internal/host"
 )
 
-const inventoryUsage = "keelstead inventory upgrade --to=26 [--backup=UUID]"
+const inventoryUsage = "keelstead inventory upgrade --to=26|27 [--backup=UUID]"
 
 type inventoryUpgrader interface {
-	UpgradeInventory(context.Context, string, func() (string, error), func(host.Receipt) error) (bool, error)
+	UpgradeInventoryTo(context.Context, int, string, func() (string, error), func(host.Receipt) error) (bool, error)
 }
 
 func inventoryTTY() (io.ReadWriteCloser, error) {
@@ -34,8 +35,8 @@ func inventoryCommand(args []string, out, errs io.Writer, m inventoryUpgrader, o
 	var target, id string
 	// Never silently replace an earlier backup ID or target.
 	flags.Func("to", "target schema", func(v string) error {
-		if target != "" || v != "26" {
-			return errors.New("expected --to=26")
+		if target != "" || (v != "26" && v != "27") {
+			return errors.New("expected --to=26 or --to=27")
 		}
 		target = v
 		return nil
@@ -78,10 +79,11 @@ func inventoryCommand(args []string, out, errs io.Writer, m inventoryUpgrader, o
 		}
 		return strings.TrimSpace(line), nil
 	}
-	changed, err := m.UpgradeInventory(context.Background(), id, func() (string, error) {
+	to, _ := strconv.Atoi(target)
+	changed, err := m.UpgradeInventoryTo(context.Background(), to, id, func() (string, error) {
 		return prompt("Full host backup UUID: ")
 	}, func(r host.Receipt) error {
-		text := fmt.Sprintf("Server %s\nVerified full backup %s from %s\nUpgrade inventory from schema 25 to 26?\nOlder binaries cannot read schema 26. Downgrade requires restoring the pre-upgrade backup and matching rollback set.\nContinue? [y/N] ", r.ServerID, r.ID, r.Completed.UTC().Format(time.RFC3339))
+		text := fmt.Sprintf("Server %s\nVerified full backup %s from %s\nUpgrade inventory from schema %d to %d?\nOlder binaries cannot read schema %d. Downgrade requires restoring the pre-upgrade backup and matching rollback set.\nContinue? [y/N] ", r.ServerID, r.ID, r.Completed.UTC().Format(time.RFC3339), to-1, to, to)
 		reply, e := prompt(text)
 		if e != nil {
 			return e
@@ -95,9 +97,9 @@ func inventoryCommand(args []string, out, errs io.Writer, m inventoryUpgrader, o
 		return operationError(errs, err)
 	}
 	if changed {
-		fmt.Fprintln(out, "Inventory upgraded from schema 25 to 26.")
+		fmt.Fprintf(out, "Inventory upgraded from schema %d to %d.\n", to-1, to)
 	} else {
-		fmt.Fprintln(out, "Inventory already at schema 26.")
+		fmt.Fprintf(out, "Inventory already at schema %d.\n", to)
 	}
 	return 0
 }

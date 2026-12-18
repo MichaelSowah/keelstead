@@ -26,7 +26,7 @@ func (upgradeTerminal) Close() error { return nil }
 
 type upgradeStub struct{ current bool }
 
-func (m upgradeStub) UpgradeInventory(_ context.Context, id string, ask func() (string, error), confirm func(host.Receipt) error) (bool, error) {
+func (m upgradeStub) UpgradeInventoryTo(_ context.Context, _ int, id string, ask func() (string, error), confirm func(host.Receipt) error) (bool, error) {
 	if m.current {
 		return false, nil
 	}
@@ -102,10 +102,19 @@ func TestInventoryUpgradeCLI(t *testing.T) {
 }
 
 func TestInventoryUpgradeUsage(t *testing.T) {
-	for _, suffix := range []string{"", "upgrade", "upgrade --to=25", "upgrade --to=27", "upgrade --to=26 --yes", "upgrade --to=26 --backup=", "upgrade --to=26 --backup=bad", "upgrade --to=26 --to=26", "upgrade --to=26 extra", "upgrade --to=26 --backup=" + upgradeID + " --backup=" + upgradeID} {
+	for _, suffix := range []string{"", "upgrade", "upgrade --to=25", "upgrade --to=28", "upgrade --to=26 --yes", "upgrade --to=26 --backup=", "upgrade --to=26 --backup=bad", "upgrade --to=26 --to=26", "upgrade --to=26 extra", "upgrade --to=26 --backup=" + upgradeID + " --backup=" + upgradeID} {
 		var buf bytes.Buffer
 		if run(append([]string{"inventory"}, strings.Fields(suffix)...), &buf, &buf) != 2 || !strings.Contains(buf.String(), inventoryUsage) {
 			t.Fatal(suffix, buf.String())
 		}
+	}
+}
+
+func TestPurgeUpgradePrompt(t *testing.T) {
+	var tty, out bytes.Buffer
+	open := func() (io.ReadWriteCloser, error) { return upgradeTerminal{strings.NewReader("yes\n"), &tty}, nil }
+	code := inventoryCommand([]string{"upgrade", "--to=27", "--backup=" + upgradeID}, &out, &out, upgradeStub{}, open)
+	if code != 0 || !strings.Contains(tty.String(), "26 to 27") || !strings.Contains(out.String(), "26 to 27") {
+		t.Fatal(tty.String(), out.String())
 	}
 }

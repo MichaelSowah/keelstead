@@ -13,41 +13,66 @@ import (
 // dispatch anything. Pending host-wide work blocks an exclusive operation.
 func InspectRetirement(ctx context.Context, path, id string) (history int, blockers []string, err error) {
 	err = inspect.Snapshot(ctx, path, func(q inspect.Reader, v int) error {
-		if v != queueSchemaVersion {
-			return errors.New("preview requires current queue schema")
-		}
-		rules := map[string]inspect.Rule{}
-		for _, table := range []string{"control", "requests", "acknowledgements", "operator", "sessions", "audit", "denials", "api_backups", "dispatch_block"} {
-			rules[table] = inspect.Rule{Disposition: "keep"}
-		}
-		tables, e := inspect.Relationships(ctx, q, rules)
-		if e != nil {
-			return e
-		}
-		if len(tables) != len(rules) {
-			return errors.New("incomplete queue schema")
-		}
-		// Preserve terminal results and idempotency, even after a domain is reused.
-		if e = q.QueryRowContext(ctx, `SELECT count(*) FROM (
- SELECT id FROM requests WHERE json_extract(binding,'$.Environment')=?1 OR json_extract(binding,'$.StageID')=?1
- UNION SELECT job FROM api_backups WHERE environment=?1)`, id).Scan(&history); e != nil {
-			return e
-		}
-		rows, e := q.QueryContext(ctx, `SELECT id FROM requests WHERE state IN ('queued','waiting','running','incompatible')
- UNION SELECT id FROM review_holds UNION SELECT request_id FROM dispatch_block
- UNION SELECT job FROM api_backups WHERE state IN ('queued','waiting','running','incompatible') ORDER BY 1`)
-		if e != nil {
-			return e
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var job string
-			if e = rows.Scan(&job); e != nil {
-				return e
-			}
-			blockers = append(blockers, "unsettled queue request "+job)
-		}
-		return rows.Err()
+		return retirementQueue(ctx, q, v, id, &history, &blockers)
 	})
 	return
+}
+
+func CheckUpgradeQueue(ctx context.Context, path string) error {
+	return inspect.Snapshot(ctx, path, func(q inspect.Reader, v int) error {
+		var count int
+		var pending []string
+		if err := retirementQueue(ctx, q, v, "", &count, &pending); err != nil {
+			return err
+		}
+		if len(pending) > 0 {
+			return errors.New("inventory upgrade refused: " + pending[0])
+		}
+		var paused bool
+		if err := q.QueryRowContext(ctx, "SELECT paused FROM control WHERE singleton=1").Scan(&paused); err != nil {
+			return err
+		}
+		if !paused {
+			return errors.New("pause agent dispatch before the schema 27 upgrade")
+		}
+		return nil
+	})
+}
+
+func retirementQueue(ctx context.Context, q inspect.Reader, v int, id string, history *int, blockers *[]string) error {
+	if v != queueSchemaVersion {
+		return errors.New("preview requires current queue schema")
+	}
+	rules := map[string]inspect.Rule{}
+	for _, table := range []string{"control", "requests", "acknowledgements", "operator", "sessions", "audit", "denials", "api_backups", "dispatch_block"} {
+		rules[table] = inspect.Rule{Disposition: "keep"}
+	}
+	tables, e := inspect.Relationships(ctx, q, rules)
+	if e != nil {
+		return e
+	}
+	if len(tables) != len(rules) {
+		return errors.New("incomplete queue schema")
+	}
+	// Preserve terminal results and idempotency, even after a domain is reused.
+	if e = q.QueryRowContext(ctx, `SELECT count(*) FROM (
+ SELECT id FROM requests WHERE json_extract(binding,'$.Environment')=?1 OR json_extract(binding,'$.StageID')=?1
+ UNION SELECT job FROM api_backups WHERE environment=?1)`, id).Scan(history); e != nil {
+		return e
+	}
+	rows, e := q.QueryContext(ctx, `SELECT id FROM requests WHERE state IN ('queued','waiting','running','incompatible')
+ UNION SELECT id FROM review_holds UNION SELECT request_id FROM dispatch_block
+ UNION SELECT job FROM api_backups WHERE state IN ('queued','waiting','running','incompatible') ORDER BY 1`)
+	if e != nil {
+		return e
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var job string
+		if e = rows.Scan(&job); e != nil {
+			return e
+		}
+		*blockers = append(*blockers, "unsettled queue request "+job)
+	}
+	return rows.Err()
 }

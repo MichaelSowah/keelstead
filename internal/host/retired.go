@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -247,4 +248,11 @@ func (p *PurgePreview) receipts(path string) error {
 		}
 	}
 	return nil
+}
+
+func (m SiteManager) ExportPurgeAudit(ctx context.Context, w io.Writer) error {
+	if err := m.supported(); err != nil {
+		return err
+	}
+	return inventory.ExportPurgeAudit(ctx, m.host.database(), w)
 }
