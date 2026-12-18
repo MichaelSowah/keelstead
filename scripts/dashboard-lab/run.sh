@@ -1,0 +1,34 @@
+#!/bin/bash
+# SPDX-License-Identifier: AGPL-3.0-only
+# Run from a clean checkout after scripts/dashboard.py on an ARM64 lab machine.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+lab=$PWD/scripts/dashboard-lab
+out=$PWD/bin/dashboard-lab
+mkdir -p "$out"
+base=$(mktemp -d)
+base=$(cd "$base" && pwd -P)
+trap 'rm -rf "$base"' EXIT
+cp "$lab"/{browser.cjs,start.sh,server.txt} "$base/"
+test -f cmd/keelstead-api/dist/manifest.json
+
+# The overlay exists only in this test binary. Use the actual HTTP handlers,
+# authorization and SQLite queue, with a deterministic host inspection fixture.
+sed 's/package main/package agent/' cmd/keelstead-api/pages.go > "$base/pages.txt"
+cp internal/management/session.go "$base/session.txt"
+echo 'func LabHandler(f func(*Request)Response,p http.Handler) http.Handler { return managementHTTP(sessionHTTP(f),p) }' >> "$base/session.txt"
+cat > "$base/overlay.json" <<END
+{"Replace":{"$PWD/internal/management/session.go":"$base/session.txt","$PWD/internal/agent/lab_pages_test.go":"$base/pages.txt","$PWD/internal/agent/browser_test.go":"$base/server.txt","$PWD/internal/routing/dashboard_lab_test.go":"$lab/routes.txt"}}
+END
+GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go test -c -overlay="$base/overlay.json" -o "$base/fixture" ./internal/agent
+OUTPUT="$base/Caddyfile" go test -overlay="$base/overlay.json" -run '^TestLabConfig$' ./internal/routing
+
+(
+  cd "$base"
+  npm pack playwright-core@1.66.0 --ignore-scripts --silent
+  test "$(openssl dgst -sha512 -binary playwright-core-1.66.0.tgz | openssl base64 -A)" = 'VjAtmvoI0E5oNYeas7l4sVNybr2Q0fW67YLQGdXQgYvG4YV2DivtSDRaKnVuJuRYhqE6lBs/Mbq7B0FELupSjA=='
+  tar xzf playwright-core-1.66.0.tgz
+)
+podman build -t localhost/keelstead-dashboard-lab "$lab"
+podman run --rm --network=none --shm-size=512m -v "$base:/lab:ro" -v "$out:/results" \
+  -v "$PWD/cmd/keelstead-api/dist:/web:ro" localhost/keelstead-dashboard-lab bash /lab/start.sh

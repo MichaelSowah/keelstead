@@ -1,0 +1,4 @@
+FROM docker.io/library/caddy@sha256:9ee998103a2bc0d4392bbe9738b4069da1562d6920b3cd8088cfd098a8270120 AS proxy
+FROM mcr.microsoft.com/playwright:v1.66.0-noble
+RUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends openssh-server libnss3-tools && rm -f /etc/ssh/ssh_host_* && mkdir -p /run/sshd
+COPY --from=proxy /usr/bin/caddy /usr/bin/caddy

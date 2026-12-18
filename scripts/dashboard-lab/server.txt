@@ -1,0 +1,79 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"github.com/keelstead/keelstead/internal/management"
+	"mime"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+type demoHost struct{ *readHost }
+
+func sample(i int) management.Summary {
+	return management.Summary{ID: fmt.Sprintf("11111111-1111-4111-8111-%012d", i), Domain: []string{"northline.app", "api.northline.app", "foundry.studio", "dispatch.io", "proxy.foundry.studio"}[i%5], Type: []string{"php", "go", "static", "docker", "proxy"}[i%5], Revision: int64(36 - i)}
+}
+func (h demoHost) ManagementList(_ context.Context, after string, limit int) (out []management.Summary, err error) {
+	if after != "" {
+		return []management.Summary{sample(25)}, nil
+	}
+	for i := 0; i < limit; i++ {
+		v := sample(i)
+		if i >= 5 {
+			v.Domain = fmt.Sprintf("site-%d.example.test", i)
+		}
+		out = append(out, v)
+	}
+	return
+}
+func (h demoHost) ManagementEnvironment(_ context.Context, id string) (management.Environment, error) {
+	d := time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)
+	for i := 0; i < 26; i++ {
+		v := sample(i)
+		if v.ID == id {
+			if i >= 5 && i < 25 {
+				v.Domain = fmt.Sprintf("site-%d.example.test", i)
+			}
+			e := management.Environment{Summary: v, State: "public-active", SchedulerState: "running", LastBackupAt: &d, Workers: []management.Worker{{Group: "default", Desired: 1, Running: 1}, {Group: "imports", Desired: 2, Running: 1}}}
+			if i == 2 {
+				e.LastBackupAt = nil
+				e.Workers = []management.Worker{}
+				e.SchedulerState = "disabled"
+			}
+			return e, nil
+		}
+	}
+	return management.Environment{}, nil
+}
+func TestLocalDashboard(t *testing.T) {
+	l, h, _ := readLab(t)
+	l.authority = func() string { return "ks-388c207f-cc9b-4f8b-8ed4-b724185e6612.localhost:9443" }
+	l.now = time.Now
+	h.binding.Environment = sample(0).ID
+	l.queue.host = demoHost{h}
+	var actor string
+	must(t, l.s.db.QueryRow("SELECT id FROM operator").Scan(&actor))
+	job := submit(t, l.queue, request("backup"))
+	binding, _ := json.Marshal(h.binding)
+	_, err := l.s.db.Exec("UPDATE requests SET actor=?,state=?,binding=? WHERE id=?", actor, Success, string(binding), job.ID)
+	must(t, err)
+	must(t, os.WriteFile("/tmp/job", []byte(job.ID), 0600))
+	files := map[string]asset{}
+	must(t, filepath.Walk("/web", func(p string, info os.FileInfo, err error) error {
+		if err != nil || info.IsDir() {
+			return err
+		}
+		b, err := os.ReadFile(p)
+		files[p[4:]] = asset{data: b, media: mime.TypeByExtension(filepath.Ext(p))}
+		return err
+	}))
+	sock, err := net.Listen("unix", "/run/keelstead-http/api.sock")
+	must(t, err)
+	must(t, http.Serve(sock, management.LabHandler(func(r *management.Request) management.Response { return l.handle(context.Background(), *r) }, dashboard{files: files})))
+}
