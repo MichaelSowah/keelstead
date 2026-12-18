@@ -59,7 +59,7 @@ func scanSite(row interface{ Scan(...any) error }) (site.Site, error) {
 	if err != nil {
 		return s, err
 	}
-	if uuid.Validate(s.ID) != nil || uuid.Validate(s.ServerID) != nil || s.Spec.Validate() != nil {
+	if uuid.Validate(s.ID) != nil || uuid.Validate(s.ServerID) != nil || s.Spec.ValidateRuntime() != nil {
 		return site.Site{}, errors.New("invalid site record")
 	}
 	if (s.Repository != "" && site.Repository(s.Repository) != nil) || (c.ID != "" && (uuid.Validate(c.ID) != nil || !s.Direct() && s.Allows(c.Image) != nil)) {

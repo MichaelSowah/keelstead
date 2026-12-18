@@ -152,7 +152,17 @@ func isASCII(s string) bool {
 
 func (s Spec) Direct() bool { return s.Type == "static" || s.Type == "proxy" }
 
+// Validate gates new registrations and backup recovery until the Node.js
+// lifecycle and archive checks have passed review.
 func (s Spec) Validate() error {
+	if s.Type == "node" {
+		return errors.New("Node.js site registration and recovery are not enabled in this build")
+	}
+	return s.ValidateRuntime()
+}
+
+// ValidateRuntime checks the shape of an existing site's deployment.
+func (s Spec) ValidateRuntime() error {
 	if name, err := Domain(s.Domain); err != nil || name != s.Domain {
 		return errors.New("expected a normalized site domain")
 	}
@@ -165,7 +175,7 @@ func (s Spec) Validate() error {
 		}
 		return validateHealth(s.Health)
 	}
-	if s.Type != "docker" && s.Type != "go" && s.Type != "php" {
+	if s.Type != "docker" && s.Type != "go" && s.Type != "php" && s.Type != "node" {
 		return errors.New("choose --type=php, go, docker, static or proxy")
 	}
 	if s.Port < 1 || s.Port > 65535 {
