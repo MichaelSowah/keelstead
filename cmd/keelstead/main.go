@@ -88,6 +88,8 @@ const usage = `Keelstead — single-server host management
   keelstead site migrations DOMAIN --review=JOB --outcome=applied|not-applied|historical --history-reviewed
   keelstead site run DOMAIN [--image=IMAGE] [--migration --migration-id=NAME --backup-confirmed [--history-reviewed]] -- COMMAND [ARG...]
   keelstead site delete DOMAIN [--confirm=TOKEN]
+  keelstead site retired
+  keelstead site purge UUID [--check]  (read-only)
   keelstead site list
   keelstead site status DOMAIN
   keelstead site logs DOMAIN [--tail=100] [--follow]
@@ -151,6 +153,9 @@ func run(args []string, out, errs io.Writer) int {
 	case "backup":
 		return backupCommand(args[1:], os.Stdin, out, errs, host.Sites())
 	case "site":
+		if len(args) > 1 && (args[1] == "retired" || args[1] == "purge") {
+			return retiredCommand(args[1:], out, errs, host.Sites())
+		}
 		if len(args) > 1 && args[1] == "seed" {
 			return seedCommand(args[2:], out, errs, host.Sites())
 		}
