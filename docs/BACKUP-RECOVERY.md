@@ -83,7 +83,7 @@ Preview local retention with `keelstead backup prune --keep=7 --check`. Review e
 
 ## Planned retired data removal
 
-[Site deletion](CLI.md#delete-a-site) currently archives the environment. The [v0.3.7 proposal](milestones/v0.3.7.md#leaf-only-scope) limits permanent removal to retired environments with no surviving dependencies. Refuse linked history and shared release IDs. Never rewrite history during backup, import or restore to make a target eligible. It is unavailable in `v0.3.4-rc.1`.
+[Site deletion](CLI.md#delete-a-site) currently archives the environment. The [v0.3.7 plan](milestones/v0.3.7.md#leaf-only-scope) limits permanent removal to retired environments with no surviving dependencies. Refuse linked history and shared release IDs. Never rewrite history during backup, import or restore to make a target eligible. Permanent removal is unavailable in v0.3.6.
 
 Preview the exact retired environment UUID, managed database and roles, encrypted settings, uploads and exclusively owned releases. Show dependencies and retained copies. Refuse an active identity, an unresolved reference or a conflicting backup, restore or promotion. Bind confirmation to the reviewed identity and resource list. Recheck both under lock and record progress. After interruption, require review and fresh confirmation.
 
@@ -151,7 +151,7 @@ Preserve numeric ownership, modes and file hashes in protected off-host storage.
 
 **Local queue.** Host archives include the inventory journal and exclude `queue.db`. A restored journal is evidence only. Before replacing inventory, drain the [agent](JOBS.md#upgrade-order), pause dispatch and stop the service. Review outstanding work before restarting. A single-site import preserves existing bindings. A whole-host restore invalidates old bindings. See [holds after restore](JOBS.md#holds-after-restore). Never import a queue from the source host.
 
-**Node.js recovery in v0.3.6-dev.5.** A verified whole-host archive at schema 26 restores to an empty, freshly initialized host and retains 26. A single-site Node.js import requires [schema 26](CLI.md#inventory-schema-26) on the target before preview and confirmation. Verify the approved digest and exact runtime again on recovery. Restored sites stay private and host process definitions stay suspended until explicit cutover and resume.
+**Node.js recovery in v0.3.6.** A verified whole-host archive at schema 26 restores to an empty, freshly initialized host and retains 26. A single-site Node.js import requires [schema 26](CLI.md#inventory-schema-26) on the target before preview and confirmation. Verify the approved digest and exact runtime again on recovery. Restored sites stay private and host process definitions stay suspended until explicit cutover and resume.
 
 In archive format 1, `sites/<id>/node.json` records a fixed projection of the site ID, specification and ordered deployment history. Verification checks the member digest against that projection and rejects unsupported versions or missing records. Format 1 preserves its original field order and encoding even as application structs change. Keep the [original test fixture](../internal/backup/testdata/node-v1/node.json) with the verifier. Older programs including v0.3.5 cannot open inventory 26. Restore the matching pre-upgrade set to downgrade.
 

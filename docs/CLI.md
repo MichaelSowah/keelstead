@@ -240,7 +240,7 @@ After a whole-host restore, suspended definitions stay inactive through public c
 
 ## Inventory schema 26
 
-**v0.3.6-dev.5, isolated lab only.** Run this opt-in upgrade before [registering a Node.js service](DEPLOYMENT.md#nodejs-http-service) or importing one site. Neither operation changes the schema. The five existing types work on schema 25.
+**Introduced in v0.3.6.** Run this opt-in upgrade before [registering a Node.js service](DEPLOYMENT.md#nodejs-http-service) or importing one site. Neither operation changes the schema. The five existing types work on schema 25.
 
 1. Use matching CLI and agent builds. Finish active work and resolve any interrupted operations. If the inventory is older than 25, complete the [worker upgrade](#worker-inventory-upgrade) first.
 2. Save the pre-upgrade programs, settings, inventory, queue and matching application data. Take a fresh [full backup](BACKUP-RECOVERY.md#encrypted-backups). Enter its UUID once in the example below. The command checks the local encrypted archive against the receipt. For a separate check of the decrypted manifest, use the [off-host procedure](BACKUP-RECOVERY.md#check-a-downloaded-archive).
