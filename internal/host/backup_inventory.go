@@ -27,10 +27,12 @@ func checkBackupInventory(ctx context.Context, db *inventory.Store, r Receipt) e
 	return nil
 }
 
-// A queued backup has exactly one expected inventory write after capture:
+// Through schema 26 a queued backup has one inventory write after capture:
 // FinishRequest changes its own journal entry from started to succeeded.
 // Check for intervening writes under the writer before that commit.
 // Only then can its post-commit digest represent the recovery point.
+// Schema 27 may also publish historical coverage. Leave that snapshot
+// digest unchanged. Coverage authentication excludes this receipt field.
 func (m SiteManager) pendingBackupReceipt(ctx context.Context, db *inventory.Store, id string) *Receipt {
 	r, err := m.readReceipt(id)
 	if err != nil || r.Scope != "host" || checkBackupInventory(ctx, db, r) != nil {

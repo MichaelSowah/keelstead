@@ -27,9 +27,10 @@ import (
 
 type PurgePreview struct {
 	inventory.RetirementPreview
-	Resources  []string
-	Bytes      int64
-	Incomplete bool
+	Resources      []string
+	Bytes          int64
+	Incomplete     bool
+	timer, service string
 }
 
 func (p *PurgePreview) addSize(name string, n int64) {
@@ -191,7 +192,11 @@ func (p *PurgePreview) schedule(ctx context.Context, r retirementReaders) error 
 			match := bytes.Equal(data, serviceFile(p.Server, p.ID, true)) || bytes.Equal(data, serviceFile(p.Server, p.ID, false))
 			if ext == ".timer" {
 				daily := clockTimeInUnit.Find(data)
+				p.timer = string(data)
 				match = clockTime.Match(daily) && bytes.Equal(data, timerFile(string(daily)))
+			}
+			if ext == ".service" {
+				p.service = string(data)
 			}
 			if !match {
 				return fmt.Errorf("edited unit %s", path)

@@ -49,6 +49,7 @@ type Environment struct {
 }
 
 type Manifest struct {
+	Coverage                                                  *CoverageV1 `json:"-"`
 	Format, Schema, KeyVersion                                int
 	ID, ServerID, Scope, Version, OS, Architecture, Recipient string
 	Started, Completed                                        time.Time
@@ -234,6 +235,7 @@ func Verify(src io.Reader, id string) (Manifest, error) {
 	tr := tar.NewReader(src)
 	var entries []Entry
 	seen := map[string]bool{}
+	var coverage []byte
 	nodeRecords := map[string]string{}
 	for {
 		h, err := tr.Next()
@@ -307,7 +309,21 @@ func Verify(src io.Reader, id string) (Manifest, error) {
 			if len(nodeRecords) != 0 {
 				return m, errors.New("unexpected Node.js inventory record")
 			}
+			if err = m.checkCoverage(coverage); err != nil {
+				return m, err
+			}
 			return m, nil
+		}
+		if h.Name == coverageMember {
+			if h.Size <= 0 || h.Size > maxManifest || h.Typeflag != tar.TypeReg {
+				return m, errors.New("invalid coverage member")
+			}
+			coverage, err = io.ReadAll(tr)
+			if err != nil {
+				return m, err
+			}
+			entries = append(entries, Entry{h.Name, false, h.Uid, h.Gid, int(h.Mode), h.Size, fmt.Sprintf("%x", sha256.Sum256(coverage))})
+			continue
 		}
 		hash := sha256.New()
 		n, err := io.Copy(hash, tr)

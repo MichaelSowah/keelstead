@@ -18,6 +18,14 @@ type RetiredDatabase struct {
 	Bytes              int64
 }
 
+// RetiredBlock returns only the exact managed rules present in the captured HBA.
+func RetiredBlock(raw []byte, d site.Database) string {
+	if d.Validate() != nil || !retiredRules(string(raw), d) {
+		return ""
+	}
+	return rules(d)
+}
+
 func retiredRules(data string, d site.Database) bool {
 	before, after, ok := strings.Cut("\n"+data, "\n"+rules(d))
 	if !ok {

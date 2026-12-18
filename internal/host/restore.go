@@ -191,6 +191,9 @@ func checkSource(db *inventory.Store, b backup.Manifest, key []byte) error {
 	if err = db.CheckSnapshot(); err != nil {
 		return err
 	}
+	if err = checkCoverageSource(db, b); err != nil {
+		return err
+	}
 	if _, err = db.VerifyKey(key, b.KeyVersion); err != nil {
 		return err
 	}

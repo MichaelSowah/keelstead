@@ -72,7 +72,7 @@ func unpack(ctx context.Context, src io.Reader, id, dir string, one bool) (Manif
 		}
 		name := entry.Name
 		switch name {
-		case "host/inventory.db", "host/keelstead.yaml", "host/Caddyfile", "host/targets.json", "host/pg_hba.conf":
+		case coverageMember, "host/inventory.db", "host/keelstead.yaml", "host/Caddyfile", "host/targets.json", "host/pg_hba.conf":
 			if entry.Directory {
 				return empty, "", errors.New("invalid host member")
 			}

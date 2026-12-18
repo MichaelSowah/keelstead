@@ -132,6 +132,16 @@ func backupCommand(args []string, in io.Reader, out, errs io.Writer, m host.Site
 				return operationError(errs, err)
 			}
 			fmt.Fprintf(out, "Verified manifest %s (%d environments, %d members)\n", manifest.ID, len(manifest.Environments), len(manifest.Entries))
+			if c := manifest.Coverage; c != nil {
+				fmt.Fprintf(out, "Retirement coverage v1 SHA256: %s\n", c.Digest())
+				for _, target := range c.Targets {
+					state := "captured"
+					if target.Incomplete {
+						state = "incomplete"
+					}
+					fmt.Fprintf(out, "  %s %s %s\n", target.Environment, state, target.Fingerprint())
+				}
+			}
 			return 0
 		}
 		if len(args) == 2 {
