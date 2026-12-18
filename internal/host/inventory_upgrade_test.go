@@ -1,0 +1,256 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package host
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/backup"
+	"github.com/keelstead/keelstead/internal/inventory"
+	"github.com/keelstead/keelstead/internal/site"
+)
+
+func acceptUpgrade(Receipt) error { return nil }
+
+func TestInventoryUpgrade(t *testing.T) {
+	ctx := t.Context()
+	m, d, key, src := workerSource(t)
+	if _, err := m.UpgradeInventory(ctx, "", nil, nil); err == nil || !strings.Contains(err.Error(), "site worker --upgrade") {
+		t.Fatal(err)
+	}
+	must(t, m.UpgradeWorkers(ctx))
+	must(t, m.SetProcess(ctx, workerDomain, groupRequest("mail", 3)))
+	must(t, m.SetProcess(ctx, workerDomain, schedulerProcess()))
+	a, stop := labAgent(t, m)
+	job := a.success(agent.Request{Operation: "backup", Domain: workerDomain, ExpectedRevision: src.Revision})
+	r, _, _ := openBackup(t, m, key, "")
+	before := workerRecords(t, m, workerDomain)
+	starts := len(d.starts)
+	ask, confirm := 0, 0
+	changed, err := m.UpgradeInventory(ctx, "", func() (string, error) { ask++; return r.ID, nil }, func(got Receipt) error {
+		confirm++
+		if got.ID != r.ID || got.ServerID != src.ServerID || got.Scope != "host" {
+			t.Fatal(got)
+		}
+		// A slow operator must not monopolize the writer.
+		g, e := waitLock(scaledWait(ctx), m.host.data)
+		if e != nil {
+			return e
+		}
+		return g.Close()
+	})
+	must(t, err)
+	if !changed || ask != 1 || confirm != 1 {
+		t.Fatal(changed, ask, confirm)
+	}
+	checkInventoryVersion(t, m, 26)
+	data := read(t, m.host.database())
+	changed, err = m.UpgradeInventory(ctx, "", nil, nil)
+	must(t, err)
+	if changed || !bytes.Equal(data, read(t, m.host.database())) {
+		t.Fatal("repeat changed inventory")
+	}
+	must(t, m.UpgradeWorkers(ctx))
+	if !reflect.DeepEqual(before, workerRecords(t, m, workerDomain)) || starts != len(d.starts) {
+		t.Fatal("processes changed")
+	}
+	if got := a.wait(job.ID, agent.Success); got.ID != job.ID {
+		t.Fatal(got)
+	}
+	a.success(agent.Request{Operation: "backup"})
+	stop()
+	checkInventoryVersion(t, m, 26)
+	if _, err = m.Create(site.Spec{Type: "node", Domain: "new.test", Port: 8080, Health: "/"}); err == nil {
+		t.Fatal("enabled Node registration early")
+	}
+	// Snapshot and verify a new host backup through the real inventory reader.
+	_, manifest, _ := openBackup(t, m, key, "")
+	if manifest.Schema != 26 {
+		t.Fatal(manifest.Schema)
+	}
+}
+
+func TestInventoryUpgradeEmpty(t *testing.T) {
+	m, key := backupFixture(t)
+	must(t, m.UpgradeWorkers(t.Context()))
+	r, _, _ := openBackup(t, m, key, "")
+	changed, err := m.UpgradeInventory(t.Context(), r.ID, nil, acceptUpgrade)
+	must(t, err)
+	if !changed {
+		t.Fatal("skipped upgrade")
+	}
+	checkInventoryVersion(t, m, 26)
+}
+
+func TestInventoryUpgradeRefusals(t *testing.T) {
+	for _, name := range []string{"missing ID", "invalid ID", "unknown ID", "site backup", "foreign backup", "bad checksum", "missing archive", "cancel", "no confirmation", "changed receipt", "changed archive", "changed inventory", "journal", "request", "writer", "capture", "racing capture", "racing writer"} {
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			m, key := backupFixture(t)
+			_, err := m.Create(site.Spec{Domain: workerDomain, Type: "docker", Port: 80, Health: "/"})
+			must(t, err)
+			must(t, m.UpgradeWorkers(ctx))
+			domain := ""
+			if name == "site backup" {
+				domain = workerDomain
+			}
+			r, _, _ := openBackup(t, m, key, domain)
+			path := filepath.Join(m.host.backups(), r.ID)
+			archive := filepath.Join(path, backup.Archive)
+			changeReceipt := func() {
+				r.ServerID = uuid.NewString()
+				b, e := json.Marshal(r)
+				must(t, e)
+				must(t, os.WriteFile(filepath.Join(path, "receipt.json"), b, 0600))
+			}
+			hold := func() {
+				a, e := waitLock(asCaller(ctx, agentWriter), m.host.data)
+				must(t, e)
+				t.Cleanup(func() { a.Close() })
+			}
+			var finish func() (Receipt, error)
+			defer func() {
+				if finish != nil {
+					_, e := finish()
+					must(t, e)
+				}
+			}()
+			pause := func() { finish = slowCapture(t, m, "", workerDomain) }
+			prompted := false
+			confirm := func(Receipt) error {
+				prompted = true
+				switch name {
+				case "cancel":
+					return errors.New("cancelled")
+				case "changed receipt":
+					changeReceipt()
+				case "changed archive":
+					data := read(t, archive)
+					data[0] ^= 1
+					must(t, os.WriteFile(archive, data, 0600))
+				case "changed inventory":
+					must(t, m.withInventory(true, func(db *inventory.Store, _ inventory.Server) error {
+						return db.BeginRequest(uuid.NewString(), "backup", "host", [32]byte{})
+					}))
+				case "racing capture":
+					pause()
+				case "racing writer":
+					hold()
+				default:
+					t.Fatal("unexpected prompt")
+				}
+				return nil
+			}
+			switch name {
+			case "missing ID":
+				r.ID = ""
+			case "invalid ID":
+				r.ID = "../bad"
+			case "unknown ID":
+				r.ID = uuid.NewString()
+			case "foreign backup":
+				changeReceipt()
+			case "missing archive":
+				must(t, os.Remove(archive))
+			case "bad checksum":
+				must(t, os.WriteFile(archive, []byte("damaged"), 0600))
+			case "no confirmation":
+				confirm = nil
+			case "journal", "request":
+				db, e := sql.Open("sqlite", m.host.database())
+				must(t, e)
+				q := "INSERT INTO jobs(id,operation,target,step) VALUES('x','site.activate','x','draining')"
+				if name == "request" {
+					q = "INSERT INTO request_journal(id,operation,target) VALUES('x','backup','host')"
+				}
+				_, e = db.Exec(q)
+				must(t, e)
+				must(t, db.Close())
+			case "writer":
+				hold()
+			case "capture":
+				pause()
+			}
+			before := read(t, m.host.database())
+			changed, err := m.UpgradeInventory(ctx, r.ID, nil, confirm)
+			if changed || err == nil {
+				t.Fatal("accepted invalid upgrade")
+			}
+			if (name == "cancel" || strings.HasPrefix(name, "changed") || strings.HasPrefix(name, "racing")) != prompted {
+				t.Fatal("wrong prompt behavior", err)
+			}
+			checkInventoryVersion(t, m, 25)
+			if name != "changed inventory" && !bytes.Equal(before, read(t, m.host.database())) {
+				t.Fatal("changed inventory")
+			}
+		})
+	}
+}
+
+func TestInventoryUpgradeConcurrent(t *testing.T) {
+	m, key := backupFixture(t)
+	must(t, m.UpgradeWorkers(t.Context()))
+	r, _, _ := openBackup(t, m, key, "")
+	type result struct {
+		changed bool
+		err     error
+	}
+	ready := make(chan struct{}, 2)
+	release := make(chan struct{})
+	done := make(chan result, 2)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	for range 2 {
+		go func() {
+			changed, err := m.UpgradeInventory(ctx, r.ID, nil, func(Receipt) error {
+				ready <- struct{}{}
+				select {
+				case <-release:
+					return nil
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			})
+			done <- result{changed, err}
+		}()
+	}
+	for range 2 {
+		select {
+		case <-ready:
+		case res := <-done:
+			t.Fatal(res.err)
+		}
+	}
+	close(release)
+	writes := 0
+	for range 2 {
+		res := <-done
+		if res.err != nil && !strings.Contains(res.err.Error(), "inventory upgrade refused") {
+			t.Fatal(res.err)
+		}
+		if res.changed {
+			writes++
+		}
+	}
+	if writes != 1 {
+		t.Fatal("upgrades", writes)
+	}
+	checkInventoryVersion(t, m, 26)
+	changed, err := m.UpgradeInventory(ctx, "", nil, nil)
+	must(t, err)
+	if changed {
+		t.Fatal("upgraded twice")
+	}
+}
