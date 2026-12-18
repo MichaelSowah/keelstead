@@ -27,6 +27,9 @@ func showRetired(out io.Writer, s inventory.RetiredSite) {
 	if s.Replacement != "" {
 		fmt.Fprintf(out, "  domain reused by %s (preserved)", s.Replacement)
 	}
+	if s.Pending != "" {
+		fmt.Fprintf(out, "  pending purge=%s", s.Pending)
+	}
 	fmt.Fprintln(out)
 }
 
@@ -34,6 +37,11 @@ func retiredCommand(args []string, out, errs io.Writer, reader retirementReader)
 	list := len(args) == 1 && args[0] == "retired"
 	preview := (len(args) == 2 || len(args) == 3 && args[2] == "--check") && args[0] == "purge" && backup.ValidID(args[1])
 	if !list && !preview {
+		if m, ok := reader.(purgeCLI); ok && len(args) >= 3 && args[0] == "purge" && backup.ValidID(args[1]) {
+			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+			defer stop()
+			return purgeCommand(ctx, args, out, errs, m, inventoryTTY)
+		}
 		fmt.Fprintln(errs, "Read-only commands: keelstead site retired | keelstead site purge UUID [--check]")
 		return 2
 	}
@@ -45,7 +53,7 @@ func retiredCommand(args []string, out, errs io.Writer, reader retirementReader)
 			fmt.Fprintln(errs, "Cannot list retired environments:", err)
 			return 1
 		}
-		fmt.Fprintf(out, "Retired environments (%d). Removal is unavailable.\n", len(rows))
+		fmt.Fprintf(out, "Retired environments (%d).\n", len(rows))
 		for _, s := range rows {
 			showRetired(out, s)
 		}
@@ -77,7 +85,11 @@ func retiredCommand(args []string, out, errs io.Writer, reader retirementReader)
 		fmt.Fprintln(out, "Retain:", item)
 	}
 	fmt.Fprintln(out, "Keep Docker images and volumes, Caddy configuration, history, backups and off-site copies.")
-	fmt.Fprintln(out, "Recovery coverage unproven. Future removal requires a recent verified full backup covering this retirement or an explicit waiver.")
+	if p.Database.ID != "" {
+		fmt.Fprintln(out, host.DatabaseWaiver)
+	} else {
+		fmt.Fprintln(out, "Recovery coverage unproven. Removal requires inventory 27 and a fresh check with --backup=UUID or --waive-backup.")
+	}
 	for _, reason := range p.Blockers {
 		fmt.Fprintln(out, "Blocked:", reason)
 	}
