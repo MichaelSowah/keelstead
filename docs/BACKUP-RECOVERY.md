@@ -85,7 +85,7 @@ Preview local retention with `keelstead backup prune --keep=7 --check`. Review e
 
 [Site deletion](CLI.md#delete-a-site) currently archives the environment. The [v0.3.7 plan](milestones/v0.3.7.md#leaf-only-scope) limits permanent removal to retired leaves with no surviving dependencies. Linked history and shared release IDs block removal. Never rewrite history during backup, import or restore to make a target eligible. Permanent removal is unavailable in v0.3.6.
 
-The [17 December VPS count](milestones/v0.3.7.md#vps-lineage-count) found 17 candidates among 54 retired environments before checking ownership, live work or backup coverage. The read-only preview must recompute eligibility. Exclude Docker images, layers and existing archives from space estimates because removal leaves them intact.
+The [17 December VPS count](milestones/v0.3.7.md#vps-lineage-count) found 17 candidates among 54 retired environments before checking ownership, live work or backup coverage. The [read-only preview](CLI.md#inspect-retired-environments) recomputes dependencies and lists retained local receipts. The [coverage and upgrade design](milestones/v0.3.7-recovery.md) specifies the proof required before a future removal. Exclude Docker images, layers and existing archives from space estimates because removal leaves them intact.
 
 Preview the exact retired environment UUID, managed database and roles, encrypted settings, uploads and exclusively owned releases. Show dependencies and retained copies. Refuse an active identity, an unresolved reference or a conflicting backup, restore or promotion. Bind confirmation to the reviewed identity and resource list. Recheck both under lock and record progress. After interruption, require review and fresh confirmation.
 

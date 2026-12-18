@@ -555,7 +555,20 @@ Use `not-applied` only when the change is absent. A reviewed attempt keeps its o
 | Static manifests and release directories | Retain under the archived ID |
 | External proxy destination | Leave untouched |
 
-The current CLI only retires sites. The planned [v0.3.7 preview](milestones/v0.3.7.md#step-d--read-only-preview) is read-only. Only retired **leaf environments** can qualify for later [permanent removal](BACKUP-RECOVERY.md#planned-retired-data-removal). No other environment, including another retired one, may depend on the target's history or share its release ID.
+## Inspect retired environments
+
+**v0.3.7-dev.1 · local root CLI only.** List archived identities, then copy the exact lowercase environment UUID from the first column. Check both IDs if the original domain is in use again.
+
+```bash
+keelstead site retired
+keelstead site purge "$ENVIRONMENT_UUID" --check
+```
+
+A bare `keelstead site purge UUID` produces the same read-only preview. It accepts no domain, wildcard, confirmation, waiver or resume option. It prints referenced inventory rows, deployments, release IDs, managed paths, logical sizes, database and role identities, retained history, local receipts and blockers. An exit status of 0 means the inspection completed without detected blockers. Status 1 means blocked or unavailable, and 2 means invalid arguments. No result authorizes removal.
+
+Use inventory 18–26 and queue 4 for the preview. A missing queue, unsafe path, unknown dependency or unavailable service prevents a complete result. Settle other activity and investigate any reported conflict separately. Listing reads only the inventory and also works on older inventories. The figures estimate logical data size. They exclude unknown resources, SQLite page reuse, images and retained copies. Receipts cannot prove that an archive contains the target. See the [recovery design](milestones/v0.3.7-recovery.md).
+
+The [preview](milestones/v0.3.7.md#step-d--read-only-preview) leaves the site retired. Only retired **leaf environments** can qualify for later [permanent removal](BACKUP-RECOVERY.md#planned-retired-data-removal). No other environment, including another retired one, may depend on the target's history or share its release ID.
 
 At the [last test VPS count](milestones/v0.3.7.md#vps-lineage-count), 17 of 54 retired environments passed the dependency check. Ownership, activity and backup checks can narrow that list further. **Removal will not reclaim Docker image space.** Existing backups also keep their own retention schedules.
 
