@@ -4,11 +4,15 @@
 package host
 
 import (
+	"crypto/sha256"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"filippo.io/age"
 	"github.com/keelstead/keelstead/internal/backup"
@@ -489,5 +493,55 @@ func TestPurgeEntryLimits(t *testing.T) {
 	must(t, os.Chmod(path, 0444))
 	if _, err := x.check(t.Context(), s.ID, "waive"); !errors.Is(err, errStaticLimit) {
 		t.Fatal(err)
+	}
+}
+
+func TestPurgeConfirmationBudget(t *testing.T) {
+	x, _ := purgeLab(t)
+	l := x.manager.host
+	c := purgeChoice{operation: "a5226a53-cf94-454c-a870-acdab1691f4b", archive: "waive"}
+	for _, elapsed := range []time.Duration{8 * time.Minute, 11 * time.Minute} {
+		var p purgePlan
+		err := p.signPreview(l, c, elapsed, time.Minute)
+		if err == nil || !strings.Contains(err.Error(), "no purge confirmation issued") || p.Token != "" || p.Expires != 0 {
+			t.Fatal("unusable token", p.Token, p.Expires, err)
+		}
+	}
+	var p purgePlan
+	must(t, p.signPreview(l, c, 8*time.Minute-time.Second, time.Minute))
+	got, err := parsePurgeToken(p.Token)
+	must(t, err)
+	if got.expires != p.Expires || p.Expires <= time.Now().Unix() {
+		t.Fatal(p.Expires)
+	}
+	// Redemption keeps the original deadline, without another time estimate.
+	var again purgePlan
+	must(t, again.signPreview(l, got, 9*time.Minute, time.Minute))
+	if again.Token != p.Token {
+		t.Fatal("redemption changed token")
+	}
+	got.expires = time.Now().Unix() - 1
+	if err = again.signPreview(l, got, time.Second, time.Second); err == nil {
+		t.Fatal("renewed expired token")
+	}
+}
+
+func TestPurgeUploadHash(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "upload")
+	buf := make([]byte, 32<<10)
+	for _, size := range []int{50_000, 7, 0} {
+		data := strings.Repeat("x", size)
+		must(t, os.WriteFile(path, []byte(data), 0600))
+		f, err := os.Open(path)
+		must(t, err)
+		got, err := retiredHash(t.Context(), f, int64(size), buf)
+		must(t, err)
+		if got != fmt.Sprintf("%x", sha256.Sum256([]byte(data))) {
+			t.Fatal("incorrect digest for size", size)
+		}
+		if _, err = retiredHash(t.Context(), f, 1, buf); !errors.Is(err, io.ErrUnexpectedEOF) {
+			t.Fatal("accepted short file", err)
+		}
+		must(t, f.Close())
 	}
 }

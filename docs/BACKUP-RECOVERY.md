@@ -91,7 +91,7 @@ The [v0.3.7 development build](CLI.md#inventory-27-and-the-retirement-audit) rea
 
 ## Planned retired data removal
 
-**E2 is under independent review in the lab.** Follow the [operator procedure](CLI.md#permanently-remove-a-retired-environment). Database-backed targets require a separately confirmed waiver because the current proof cannot exclude later writes. Leave them retired on the test VPS.
+**E2 passed independent review. Release acceptance is pending.** Follow the [operator procedure](CLI.md#permanently-remove-a-retired-environment). Database-backed targets require a separately confirmed waiver because the current proof cannot exclude later writes. Leave them retired on the test VPS.
 
 An interrupted operation pins its selected local archive against pruning. Full captures stay incomplete while the journal is open. Check `doctor` and `site purge UUID --status`. Follow the [interruption procedure](CLI.md#interrupted-removal). Only an untouched plan can be abandoned with `site purge UUID --abandon`. Abandonment releases the archive pin and restores full capture eligibility while keeping the environment retired. After any step starts, resolve blockers and explicitly reconfirm the same operation. Unaffected site backups remain available, including the existing fallback path. After completion take a new full backup and verify its contents. A private restore of an older set can bring back retired data. Restored proof records belong to their original host and cannot authorize a new removal.
 

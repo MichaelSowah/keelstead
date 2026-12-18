@@ -10,7 +10,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"golang.org/x/sys/unix"
 	"os"
 	"path/filepath"
 	"slices"
@@ -26,6 +25,7 @@ import (
 	"github.com/keelstead/keelstead/internal/inspect"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/site"
+	"golang.org/x/sys/unix"
 )
 
 type purgeRunner struct {
@@ -58,6 +58,10 @@ type purgePlan struct {
 	archiveFile upgradeFile
 	files       purgeDigests
 }
+
+const purgeLifetime = 10 * time.Minute
+const purgePromptReserve = time.Minute
+
 type purgeChoice struct {
 	operation, archive string
 	expires            int64
@@ -101,6 +105,7 @@ func (x purgeRunner) check(ctx context.Context, id, archive string) (PurgeCheck,
 	return plan.PurgeCheck, err
 }
 func (x purgeRunner) preview(ctx context.Context, id string, c purgeChoice) (plan purgePlan, err error) {
+	start := time.Now()
 	m := x.manager
 	if err = m.supported(); err != nil {
 		return
@@ -135,7 +140,9 @@ func (x purgeRunner) preview(ctx context.Context, id string, c purgeChoice) (pla
 	if err = files.scanRoots(ctx, m.host, target.Application, state); err != nil {
 		return plan, err
 	}
-	// Validate header and sidecars before even opening a read-only store.
+	// Confirmation repeats this plan under the writer after the prompt.
+	// Measure it separately from payload and archive hashing.
+	planStart := time.Now()
 	err = inspect.Snapshot(ctx, m.host.database(), func(_ inspect.Reader, v int) error {
 		if v != inventory.PurgeSchemaVersion {
 			return errors.New("requires keelstead inventory upgrade --to=27")
@@ -146,6 +153,7 @@ func (x purgeRunner) preview(ctx context.Context, id string, c purgeChoice) (pla
 			return e
 		})
 	})
+	planDuration := time.Since(planStart)
 	// Hash large archives after releasing the snapshot. A long-lived
 	// SQLite read transaction would block unrelated writers.
 	if err == nil && !plan.State.Waived {
@@ -164,12 +172,21 @@ func (x purgeRunner) preview(ctx context.Context, id string, c purgeChoice) (pla
 	if err != nil {
 		return plan, err
 	}
-	// Start the ten-minute window only once all preview I/O is complete.
-	if c.expires == 0 {
-		c.expires = time.Now().Add(10 * time.Minute).Unix()
-	}
-	err = plan.sign(m.host, c)
+	err = plan.signPreview(m.host, c, time.Since(start), planDuration)
 	return plan, err
+}
+
+// Budget a fresh preview (including both hash passes), another identity
+// check under admission and time to type and wait. Never extend an issued
+// deadline, even if the host slows down after --check.
+func (p *purgePlan) signPreview(l layout, c purgeChoice, elapsed, planDuration time.Duration) error {
+	if c.expires == 0 {
+		if elapsed+planDuration+purgePromptReserve >= purgeLifetime {
+			return fmt.Errorf("no purge confirmation issued: check (%s) and estimated identity recheck (%s) leave one minute or less in the ten-minute window. Retry when storage is less busy", elapsed.Round(time.Second), planDuration.Round(time.Second))
+		}
+		c.expires = time.Now().Add(purgeLifetime).Unix()
+	}
+	return p.sign(l, c)
 }
 
 func (x purgeRunner) guards(ctx context.Context, p *PurgePreview, op string) error {
@@ -362,7 +379,7 @@ func (out *purgePlan) sign(l layout, c purgeChoice) error {
 	defer clear(key)
 	out.Expires = c.expires
 	now := time.Now().Unix()
-	if c.expires <= now || c.expires > now+600 {
+	if c.expires <= now || c.expires > now+int64(purgeLifetime/time.Second) {
 		return errors.New("confirmation expired, repeat --check")
 	}
 	out.planHash = digestOf([]any{"keelstead-purge-v1", out.State, out.Preview.RetiredSite, out.Preview.ReplacementRouted, out.Remaining, out.Ciphertext, out.Coverage, out.Fingerprint, c.expires})

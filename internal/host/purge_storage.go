@@ -298,10 +298,14 @@ func (d purgeDigests) lookup(f *os.File, stamp purgeStamp) (string, error) {
 	return known.content, nil
 }
 
-func retiredHash(ctx context.Context, f *os.File, size int64) (string, error) {
+func retiredHash(ctx context.Context, f *os.File, size int64, buf []byte) (string, error) {
 	h := sha256.New()
-	if _, err := io.CopyN(h, archiveReader{ctx, f}, size); err != nil {
+	n, err := io.CopyBuffer(h, io.LimitReader(archiveReader{ctx, f}, size), buf)
+	if err != nil {
 		return "", err
+	}
+	if n != size {
+		return "", io.ErrUnexpectedEOF
 	}
 	return fmt.Sprintf("%x", h.Sum(nil)), nil
 }
@@ -313,6 +317,7 @@ type purgeFiles struct {
 	collect      bool
 	seen         int
 	staticBytes  int64
+	hashBuffer   []byte
 }
 
 func (z *purgeFiles) scanRoots(ctx context.Context, l layout, app string, state inventory.PurgeState) error {
@@ -392,7 +397,11 @@ func (z *purgeFiles) walk(ctx context.Context, t purgeTree, f *os.File, rel stri
 			}
 			z.staticBytes += id.Size
 		}
-		if content, err = retiredHash(ctx, f, id.Size); err != nil {
+		// The walk is serial. Reuse a single buffer across all files.
+		if z.hashBuffer == nil {
+			z.hashBuffer = make([]byte, 32<<10)
+		}
+		if content, err = retiredHash(ctx, f, id.Size, z.hashBuffer); err != nil {
 			return err
 		}
 	}

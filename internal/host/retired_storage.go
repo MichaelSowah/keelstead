@@ -233,7 +233,7 @@ func retiredNames(dir *os.File, remaining *int) ([]string, error) {
 
 func (d purgeDigests) staticHash(ctx context.Context, f *os.File, size int64) (string, error) {
 	if d == nil {
-		return retiredHash(ctx, f, size)
+		return retiredHash(ctx, f, size, nil)
 	}
 	stamp, err := entryStamp(f)
 	if err != nil {

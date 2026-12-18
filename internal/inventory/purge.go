@@ -476,7 +476,7 @@ func (s *Store) AbandonPurge(ctx context.Context, p PurgeState, cleanup func() e
 	if count == 0 || count != p.Count || untouched != count {
 		return errors.New("cannot abandon after any step has started")
 	}
-	if err = allowAbandon(ctx, tx); err != nil {
+	if err = checkPurgeLayout(ctx, inspect.Queries(tx), PurgeSchemaVersion); err != nil {
 		return err
 	}
 	if err = p.record().event(tx, "abandoned", "recorded", nil); err != nil {

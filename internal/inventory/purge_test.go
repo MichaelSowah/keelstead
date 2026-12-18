@@ -60,6 +60,30 @@ func TestPurgeMigration(t *testing.T) {
 	}
 }
 
+func TestPurgeRefusesExperimentalLayout(t *testing.T) {
+	s, path, _ := retiredFixture(t, 26)
+	// The discarded lab layout lacked the abandoned phase.
+	_, err := s.db.Exec(strings.Replace(purgeSchema, ",'abandoned'", "", 1))
+	workerCheck(t, err)
+	workerCheck(t, s.Close())
+	before, err := os.ReadFile(path)
+	workerCheck(t, err)
+	for _, readOnly := range []bool{true, false} {
+		db, err := Open(path, readOnly)
+		if db != nil {
+			db.Close()
+		}
+		if err == nil || !strings.Contains(err.Error(), "unrecognized inventory schema 27 layout") {
+			t.Fatalf("readOnly=%t: %v", readOnly, err)
+		}
+	}
+	after, err := os.ReadFile(path)
+	workerCheck(t, err)
+	if !bytes.Equal(before, after) {
+		t.Fatal("opening a discarded layout changed it")
+	}
+}
+
 func TestPurgeMigrationFailure(t *testing.T) {
 	for _, mode := range []string{"wrong layout", "foreign keys", "audit", "newer", "old", "unfinished"} {
 		t.Run(mode, func(t *testing.T) {
@@ -236,9 +260,7 @@ func TestPurgeAuditFailureRollsBackPayload(t *testing.T) {
 func TestPurgePreflightAndAbandon(t *testing.T) {
 	ctx := t.Context()
 	s, path, old := retiredFixture(t, 26)
-	// Exercise compatibility with the exact original dev.3 audit CHECK.
-	_, err := s.db.Exec(strings.Replace(purgeSchema, ",'abandoned'", "", 1))
-	workerCheck(t, err)
+	workerCheck(t, s.UpgradePurgeSchema(ctx, uuid.NewString()))
 	p, err := s.PurgeStatus(ctx, old.ID)
 	workerCheck(t, err)
 	digest, err := s.PurgeDigest(ctx, old.ID)
@@ -270,6 +292,9 @@ func TestPurgePreflightAndAbandon(t *testing.T) {
 	}
 	ok := func() error { return nil }
 	workerCheck(t, s.AbandonPurge(ctx, p, ok))
+	if !reflect.DeepEqual(prior.objects, inventoryRows(t, s.db).objects) {
+		t.Fatal("abandonment changed the schema")
+	}
 	var events bytes.Buffer
 	workerCheck(t, ExportPurgeAudit(ctx, path, &events))
 	if !strings.Contains(events.String(), `"Phase":"intent"`) || !strings.Contains(events.String(), `"Phase":"abandoned"`) {

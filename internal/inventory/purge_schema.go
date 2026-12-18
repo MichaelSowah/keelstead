@@ -52,24 +52,21 @@ CREATE TABLE purge_completions(
  environment_id TEXT NOT NULL, finished TEXT NOT NULL, resource_count INTEGER NOT NULL CHECK(resource_count>0),
  UNIQUE(inventory_id,environment_id)
 ) STRICT;
-` + purgeAuditSchema + `
-PRAGMA user_version=27;`
-
-const purgeAuditSchema = `CREATE TABLE purge_audit(
+CREATE TABLE purge_audit(
  sequence INTEGER PRIMARY KEY, at_utc TEXT NOT NULL, actor_uid INTEGER NOT NULL CHECK(actor_uid>=0),
  server_id TEXT NOT NULL, inventory_id TEXT NOT NULL, operation_id TEXT NOT NULL,
  environment_id TEXT, phase TEXT NOT NULL CHECK(phase IN ('upgrade','intent','started','verified','blocked','completed','abandoned')),
  ordinal INTEGER, archive_id TEXT, waived INTEGER NOT NULL CHECK(waived IN (0,1)),
  reason TEXT NOT NULL CHECK(reason IN ('schema27','recorded','identity','storage','external','complete')),
  CHECK((phase='upgrade')=(environment_id IS NULL))
-) STRICT;`
+) STRICT;
+PRAGMA user_version=27;`
 
 // Fingerprints of the released schema and its additive successor. Include
 // indexes, view bodies, trigger SQL, constraints and exact column order.
 // Do not accept a database merely because user_version was set by hand.
 const schema26Hash = "420b08d4f64bef2c2843fc3814437350f0d0cf856dd30fa3d0db9364e81c20bc"
 const schema27Hash = "64a73d42fbd5cd527525fbb98b17dcd63295ba1a3f5f88b8fc037eef314c8e4e"
-const original27Hash = "5c3f06bb7ef235c4e9b791ff9fd7b3ab1736e7f7b5d169fd4d65033f6d009650"
 
 func checkPurgeLayout(ctx context.Context, q inspect.Reader, v int) error {
 	want := schema26Hash
@@ -97,7 +94,7 @@ func checkPurgeLayout(ctx context.Context, q inspect.Reader, v int) error {
 	if err = rows.Err(); err != nil {
 		return err
 	}
-	if got := fmt.Sprintf("%x", h.Sum(nil)); got != want && !(v == PurgeSchemaVersion && got == original27Hash) {
+	if got := fmt.Sprintf("%x", h.Sum(nil)); got != want {
 		return fmt.Errorf("unrecognized inventory schema %d layout (%s)", v, got)
 	}
 	return nil
@@ -194,25 +191,4 @@ func validatePurgeSchema(ctx context.Context, q inspect.Reader) error {
 		return errors.New("schema 27 integrity check failed")
 	}
 	return nil
-}
-
-// Only explicit abandonment can widen the original dev.3 audit CHECK.
-// Both layouts have exact fingerprints. Copy sequence numbers verbatim
-// in the same transaction as the new event, never on open or preview.
-func allowAbandon(ctx context.Context, tx *sql.Tx) error {
-	q := inspect.Queries(tx)
-	if err := checkPurgeLayout(ctx, q, PurgeSchemaVersion); err != nil {
-		return err
-	}
-	var supported bool
-	if err := tx.QueryRowContext(ctx, "SELECT instr(sql,'abandoned')>0 FROM sqlite_schema WHERE name='purge_audit'").Scan(&supported); err != nil || supported {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `ALTER TABLE purge_audit RENAME TO prior_purge_audit;
-`+purgeAuditSchema+`
-INSERT INTO purge_audit SELECT * FROM prior_purge_audit;
-DROP TABLE prior_purge_audit;`); err != nil {
-		return err
-	}
-	return checkPurgeLayout(ctx, q, PurgeSchemaVersion)
 }
