@@ -32,6 +32,7 @@ test('only active jobs poll and all runtime glyphs exist locally', () => {
   for (const s of ['running','queued','waiting']) assert(pending(s))
   for (const s of ['failed','succeeded','cancelled','review','unknown','switched','incompatible']) assert(!pending(s))
   assert.equal(statusKind('unknown'), 'unknown')
+  assert.equal(typeName('node'), 'Node.js')
   assert.equal(typeName('unknown'), 'Unknown')
   for (const s of bundledIcons) assert(Object.hasOwn(icons.icons,s.replace('i-lucide-', '')),s)
 })

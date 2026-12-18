@@ -27,7 +27,7 @@ func checkInventoryVersion(t *testing.T, m SiteManager, want int) {
 	defer db.Close()
 	var got int
 	must(t, db.QueryRow("PRAGMA user_version").Scan(&got))
-	if got != want || got > 25 {
+	if got != want || got > 26 {
 		t.Fatalf("got inventory schema %d, expected %d", got, want)
 	}
 }
@@ -70,7 +70,7 @@ func TestProductionSchemaCeiling(t *testing.T) {
 
 // Keep the inventory and member checksums intact. Only change the declared
 // application type in the last tar member, after a successful verification.
-func nodeManifest(t *testing.T, data []byte) []byte {
+func editManifest(t *testing.T, data []byte, edit func(*backup.Manifest)) []byte {
 	t.Helper()
 	var out bytes.Buffer
 	w := tar.NewWriter(&out)
@@ -83,7 +83,7 @@ func nodeManifest(t *testing.T, data []byte) []byte {
 		if h.Name == "manifest.json" {
 			var manifest backup.Manifest
 			must(t, json.Unmarshal(body, &manifest))
-			manifest.Environments[0].Site.Type = "node"
+			edit(&manifest)
 			body, err = json.Marshal(manifest)
 			must(t, err)
 			h.Size = int64(len(body))
@@ -99,15 +99,17 @@ func nodeManifest(t *testing.T, data []byte) []byte {
 	return out.Bytes()
 }
 
-func TestNodeRefusedByCreateAndRecovery(t *testing.T) {
+func TestNodeRefusedBelowSchema26(t *testing.T) {
 	m, _, key, _ := workerSource(t)
 	must(t, m.UpgradeWorkers(t.Context()))
-	if _, err := m.Create(site.Spec{Type: "node", Domain: "app.test", Port: 8080, Health: "/"}); err == nil {
-		t.Fatal("registered Node.js")
+	before := read(t, m.host.database())
+	if _, err := m.Create(site.Spec{Type: "node", Domain: "app.test", Port: 8080, Health: "/"}); err == nil ||
+		!strings.Contains(err.Error(), "keelstead inventory upgrade --to=26") || !bytes.Equal(before, read(t, m.host.database())) {
+		t.Fatal("expected actionable refusal without inventory changes", err)
 	}
 	for _, scope := range []string{"", workerDomain} {
 		r, _, plain := openBackup(t, m, key, scope)
-		data := nodeManifest(t, plain)
+		data := editManifest(t, plain, func(m *backup.Manifest) { m.Environments[0].Site.Type = "node" })
 		dst, _, _ := workerHost(t)
 		path := filepath.Join(t.TempDir(), "edited.tar")
 		must(t, os.WriteFile(path, data, 0600))

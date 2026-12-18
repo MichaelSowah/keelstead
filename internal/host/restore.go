@@ -106,6 +106,9 @@ func (m SiteManager) Restore(ctx context.Context, id, path, confirm string, in i
 		bridges := 0
 		for _, env := range manifest.Environments {
 			s := env.Site
+			if e = s.Spec.Validate(); e != nil {
+				return e
+			}
 			if env.Retired || s.Direct() || s.Revision == 0 {
 				continue
 			}
@@ -502,7 +505,8 @@ func (m SiteManager) installRestore(ctx context.Context, db *inventory.Store, sn
 
 // Defer runtime probes for stopped copies until an operator starts them.
 func checkRecoveryRuntime(ctx context.Context, d candidateEngine, s site.Site) error {
-	if !s.Recovery || s.Type == "docker" {
+	// checkReady already verifies Node.js on every recorded release.
+	if !s.Recovery || s.Type == "docker" || s.Type == "node" {
 		return nil
 	}
 	runtime, err := d.Runtime(ctx, s)

@@ -40,6 +40,17 @@ func (d *Docker) Runtime(ctx context.Context, s site.Site) (string, error) {
 		return "", err
 	}
 	switch s.Type {
+	case "node":
+		// Entrypoints may be init processes. Probe only the agreed executable.
+		version, err := d.probe(ctx, r.Container.ID, "/usr/local/bin/node", "--version")
+		if err != nil {
+			return "", fmt.Errorf("Node.js probe /usr/local/bin/node --version failed: %w", err)
+		}
+		runtime := "Node.js " + string(version)
+		if !site.ValidNodeRuntime(runtime) {
+			return "", errors.New("require a stable Node.js 24 or 26 version")
+		}
+		return runtime, nil
 	case "go":
 		executable := r.Container.Path
 		if !path.IsAbs(executable) {
@@ -135,13 +146,16 @@ func (d *Docker) probe(ctx context.Context, id string, args ...string) ([]byte, 
 		return nil, errRuntime
 	}
 	defer res.Close()
+	stop := context.AfterFunc(ctx, func() { res.Conn.Close() })
+	defer stop()
 	deadline, _ := ctx.Deadline()
 	if res.Conn.SetReadDeadline(deadline) != nil {
 		return nil, errRuntime
 	}
 	var buf bytes.Buffer
-	_, err = stdcopy.StdCopy(&buf, io.Discard, io.LimitReader(res.Reader, 32768))
-	if err != nil {
+	stream := &io.LimitedReader{R: res.Reader, N: 32768}
+	_, err = stdcopy.StdCopy(&buf, io.Discard, stream)
+	if err != nil || stream.N == 0 {
 		return nil, errRuntime
 	}
 	status, err := d.api.ExecInspect(ctx, job.ID, client.ExecInspectOptions{})

@@ -78,5 +78,5 @@ func (p Process) Validate() error {
 }
 
 func (s Site) CanRunProcesses() bool {
-	return !s.Recovery && s.EnvironmentName == "production" && s.ApplicationID == s.ID && s.ID != "" && s.Active.ID != "" && s.Revision > 0 && (s.Type == "php" || s.Type == "go" || s.Type == "docker")
+	return !s.Recovery && s.EnvironmentName == "production" && s.ApplicationID == s.ID && s.ID != "" && s.Active.ID != "" && s.Revision > 0 && s.Container()
 }

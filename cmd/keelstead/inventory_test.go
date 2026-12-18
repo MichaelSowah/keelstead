@@ -1,0 +1,111 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/keelstead/keelstead/internal/host"
+)
+
+const upgradeID = "77f9fe86-2f3a-4286-a444-1d98aa8dd122"
+
+type upgradeTerminal struct {
+	io.Reader
+	io.Writer
+}
+
+func (upgradeTerminal) Close() error { return nil }
+
+type upgradeStub struct{ current bool }
+
+func (m upgradeStub) UpgradeInventory(_ context.Context, id string, ask func() (string, error), confirm func(host.Receipt) error) (bool, error) {
+	if m.current {
+		return false, nil
+	}
+	if id == "" {
+		var err error
+		id, err = ask()
+		if err != nil {
+			return false, err
+		}
+	}
+	if id != upgradeID {
+		return false, errors.New("wrong backup")
+	}
+	err := confirm(host.Receipt{ID: id, ServerID: "host-A", Completed: time.Unix(1, 0)})
+	return err == nil, err
+}
+
+func TestInventoryUpgradeCLI(t *testing.T) {
+	for _, tc := range []struct {
+		name, input             string
+		flag, current, detached bool
+		exit                    int
+	}{
+		{"flag", "yes\n", true, false, false, 0},
+		{"prompt", upgradeID + "\nY\n", false, false, false, 0},
+		{"blank", "\n", true, false, false, 1},
+		{"decline", upgradeID + "\nno\n", false, false, false, 1},
+		{"EOF", "yes", true, false, false, 1},
+		{"no terminal", "", true, false, true, 1},
+		{"already upgraded", "", false, true, true, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var tty, out, errs bytes.Buffer
+			opened := 0
+			open := func() (io.ReadWriteCloser, error) {
+				opened++
+				if tc.detached {
+					return nil, errors.New("no terminal")
+				}
+				return upgradeTerminal{strings.NewReader(tc.input), &tty}, nil
+			}
+			args := []string{"upgrade", "--to=26"}
+			if tc.flag {
+				args = append(args, "--backup="+upgradeID)
+			}
+			got := inventoryCommand(args, &out, &errs, upgradeStub{tc.current}, open)
+			if got != tc.exit || (got == 0) != (out.Len() > 0) || (got != 0) != (errs.Len() > 0) {
+				t.Fatal(got, out.String(), errs.String())
+			}
+			if tc.current {
+				if opened != 0 || !strings.Contains(out.String(), "already") {
+					t.Fatal(opened, out.String())
+				}
+				return
+			}
+			if opened != 1 {
+				t.Fatal(opened)
+			}
+			if tc.detached {
+				return
+			}
+			msg := tty.String()
+			if strings.Contains(msg, "backup UUID") == tc.flag || strings.Count(msg, "Continue?") != 1 {
+				t.Fatal(msg)
+			}
+			for _, want := range []string{"host-A", upgradeID, "1970-01-01T00:00:01Z", "25 to 26", "Downgrade"} {
+				if !strings.Contains(msg, want) {
+					t.Fatal(msg)
+				}
+			}
+		})
+	}
+}
+
+func TestInventoryUpgradeUsage(t *testing.T) {
+	for _, suffix := range []string{"", "upgrade", "upgrade --to=25", "upgrade --to=27", "upgrade --to=26 --yes", "upgrade --to=26 --backup=", "upgrade --to=26 --backup=bad", "upgrade --to=26 --to=26", "upgrade --to=26 extra", "upgrade --to=26 --backup=" + upgradeID + " --backup=" + upgradeID} {
+		var buf bytes.Buffer
+		if run(append([]string{"inventory"}, strings.Fields(suffix)...), &buf, &buf) != 2 || !strings.Contains(buf.String(), inventoryUsage) {
+			t.Fatal(suffix, buf.String())
+		}
+	}
+}

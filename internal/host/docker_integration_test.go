@@ -102,7 +102,7 @@ func TestDockerReplacementFailure(t *testing.T) {
 			return err
 		}
 		s.Health = "/keelstead-intentionally-missing"
-		_, err = m.launch(ctx, db, d, s)
+		_, err = m.launch(ctx, db, d, s, "")
 		return err
 	})
 	if err == nil {

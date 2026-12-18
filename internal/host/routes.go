@@ -120,24 +120,24 @@ func (m SiteManager) switchSite(ctx context.Context, domain, id, mode string, ex
 		ctx, cancel := context.WithTimeout(ctx, 7*time.Minute)
 		defer cancel()
 		if op == "site.restart" || op == "site.rollback" {
-			image := s.Active.Image
+			target := s.Active
 			if op == "site.rollback" {
 				prior, e := previousRelease(db, s)
 				if e != nil {
 					return e
 				}
-				image = prior.Image
+				target = prior
 				s.Config = s.Active.Config
 
 			}
 			if err := checkNewRelease(ctx, db, docker, s); err != nil {
 				return err
 			}
-			s.Candidate, err = db.BeginCandidate(s, image, expected)
+			s.Candidate, err = db.BeginCandidate(s, target.Image, expected)
 			if err != nil {
 				return err
 			}
-			s.Candidate, err = m.launch(ctx, db, docker, s)
+			s.Candidate, err = m.launch(ctx, db, docker, s, target.Runtime)
 			if err != nil {
 				return err
 			}
@@ -283,7 +283,19 @@ func (m SiteManager) finishSwitch(ctx context.Context, db *inventory.Store, d ca
 	if previous.ID != "" {
 		pass.releaseWeb = release
 	}
-	err := m.runProcesses(ctx, db, s, pass)
+	// On recovery a failed runtime check must prevent new process starts
+	// without leaving a committed switch blocking every other site.
+	var err error
+	if p.Step == "draining" && s.Type == "node" {
+		probe := s
+		probe.Candidate = s.Active
+		check, cancel := context.WithTimeout(ctx, 45*time.Second)
+		err = checkReady(check, d, probe)
+		cancel()
+	}
+	if err == nil {
+		err = m.runProcesses(ctx, db, s, pass)
+	}
 	if err != nil {
 		err = fmt.Errorf("route committed, switched to revision %d with background work pending: %w", s.Revision, err)
 	}

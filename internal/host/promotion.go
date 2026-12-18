@@ -139,7 +139,7 @@ func (p *PromotionPlan) selectRelease(db *inventory.Store, upstream string) erro
 	case "static":
 		p.Target = site.Candidate{Digest: st.Active.Digest, IndexHash: st.Active.IndexHash}
 	default:
-		if !stageRuntime(prod.Type) || prod.Repository != st.Repository || prod.Allows(st.Active.Image) != nil {
+		if !prod.Container() || prod.Repository != st.Repository || prod.Allows(st.Active.Image) != nil {
 			return errors.New("unapproved staged release")
 		}
 		p.Target = site.Candidate{Image: st.Active.Image, ReleaseID: st.Active.ReleaseID, Runtime: st.Active.Runtime}
@@ -249,7 +249,7 @@ func (m SiteManager) applyPromotion(ctx context.Context, db *inventory.Store, p 
 		return err
 	}
 	if !prod.Direct() {
-		prod.Candidate, err = m.launch(ctx, db, d, prod)
+		prod.Candidate, err = m.launch(ctx, db, d, prod, stage.Active.Runtime)
 		if err != nil {
 			return err
 		}

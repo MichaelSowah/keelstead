@@ -188,6 +188,9 @@ func (s *Store) register(serverID string, spec site.Spec, parent string) (site.S
 }
 
 func registerTx(tx *sql.Tx, version int, serverID string, spec site.Spec, parent string) (site.Site, error) {
+	if spec.Type == "node" && version < NodeSchemaVersion {
+		return site.Site{}, ErrNodeSchema
+	}
 	if err := site.CheckCustomerDomain(spec.Domain); err != nil {
 		return site.Site{}, err
 	}

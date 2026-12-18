@@ -44,6 +44,7 @@ const usage = `Keelstead — single-server host management
   keelstead recovery export > recovery.age
   keelstead recovery confirm --sha256 CHECKSUM
   keelstead doctor
+  ` + inventoryUsage + `
   keelstead site backup DOMAIN [--offsite]
   keelstead backup cutover PRIVATE_DOMAIN (--check | --confirm=TOKEN)
   keelstead backup history
@@ -60,7 +61,7 @@ const usage = `Keelstead — single-server host management
   keelstead database create DOMAIN NAME
   keelstead database list
   keelstead database status DOMAIN NAME
-  keelstead site create DOMAIN --type=php|go|docker --port=8080 --health=/health [--database=postgresql]
+  keelstead site create DOMAIN --type=php|go|node|docker --port=8080 --health=/health [--database=postgresql]
   keelstead site create DOMAIN --type=static [--spa]
   keelstead site create DOMAIN --type=proxy [--health=/]
   keelstead site authorize DOMAIN (--upstream=URL | --test-upstream=URL)
@@ -112,6 +113,8 @@ func run(args []string, out, errs io.Writer) int {
 		return 0
 	}
 	switch args[0] {
+	case "inventory":
+		return inventoryCommand(args[1:], out, errs, host.Sites(), inventoryTTY)
 	case "operator", "audit":
 		return operatorCommand(args, os.Stdin, out, errs)
 	case "api":

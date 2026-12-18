@@ -152,6 +152,16 @@ func isASCII(s string) bool {
 
 func (s Spec) Direct() bool { return s.Type == "static" || s.Type == "proxy" }
 
+func (s Spec) Container() bool {
+	return s.Type == "php" || s.Type == "go" || s.Type == "docker" || s.Type == "node"
+}
+
+var nodeVersion = regexp.MustCompile(`^Node[.]js v(24|26)\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$`)
+
+// Use the same exact release syntax for probes and persisted deployments.
+func ValidNodeRuntime(runtime string) bool { return nodeVersion.MatchString(runtime) }
+
+// Validate checks the application type and its HTTP configuration.
 func (s Spec) Validate() error {
 	if name, err := Domain(s.Domain); err != nil || name != s.Domain {
 		return errors.New("expected a normalized site domain")
@@ -165,8 +175,8 @@ func (s Spec) Validate() error {
 		}
 		return validateHealth(s.Health)
 	}
-	if s.Type != "docker" && s.Type != "go" && s.Type != "php" {
-		return errors.New("choose --type=php, go, docker, static or proxy")
+	if !s.Container() {
+		return errors.New("choose --type=php, go, node, docker, static or proxy")
 	}
 	if s.Port < 1 || s.Port > 65535 {
 		return errors.New("--port must be between 1 and 65535")

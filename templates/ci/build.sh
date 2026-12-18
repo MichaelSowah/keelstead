@@ -8,7 +8,7 @@ arch=${ARCH:-amd64}
 app=${APP_DIR:-.}
 port=${PORT:-8080}
 health=${HEALTH:-/health}
-runtime=${RUNTIME:?choose go, php84 or php85}
+runtime=${RUNTIME:-node26}
 tag=${TAG:?set a unique build tag}
 [[ $arch == amd64 || $arch == arm64 ]]
 [[ $port =~ ^[1-9][0-9]{0,4}$ && $port -le 65535 && $health =~ ^/[A-Za-z0-9._~/-]*$ ]]
@@ -29,6 +29,16 @@ mkdir "$tmp/app" "$tmp/image"
 tree=$rev
 if [[ $app != . ]]; then tree="$rev:${app%/}"; fi
 git archive "$tree" | tar -xf - -C "$tmp/app"
+if [[ -z ${RUNTIME:-} && ! -f $tmp/app/package.json ]]; then
+  echo "Set RUNTIME=go, php84 or php85, or commit package.json and package-lock.json for Node.js" >&2
+  exit 1
+fi
+if [[ $runtime == node26 || $runtime == node24 ]]; then
+  # Never let local modules, lifecycle configuration or old output replace
+  # the locked install and tested build. Do this before checking symlinks.
+  find "$tmp/app" -type d -name node_modules -prune -exec rm -rf {} +
+  rm -rf "$tmp/app/dist" "$tmp/app/.github" "$tmp/app/.keelstead"
+fi
 if [[ -n $(find "$tmp/app" -type l -print -quit) ]]; then
   echo "Build inputs must not contain symbolic links" >&2
   exit 1
@@ -40,6 +50,30 @@ if find "$tmp/app" \( -name '.env*' ! -name '.env.example' -o -name '*.key' -o -
 fi
 build=(build --platform "linux/$arch" --label "org.opencontainers.image.revision=$rev" --label "dev.keelstead.runtime=$runtime" -t "$tag")
 case "$runtime" in
+  node26|node24)
+    [[ -s $tmp/app/package.json && -s $tmp/app/package-lock.json && ! -e $tmp/app/npm-shrinkwrap.json ]] || {
+      echo "Node.js requires package.json and package-lock.json without a shrinkwrap override" >&2
+      exit 1
+    }
+    case "$runtime/$arch" in
+      node24/arm64) node=24.24.0; pin=e373d4d34685f44f7e8882ac378dc02e897f0592653dfd0ae70f7a3a6eaf5ef6 ;;
+      node26/arm64) node=26.15.1; pin=5f31ee025dbef94de4657c692a7e386bd71ddf544d4de636a8500d9449655fdd ;;
+      node24/amd64) node=24.24.0; pin=987aaf3d2df4ec9686fff519d7a4f88b30843b1eed8576c14a045db49fcced96 ;;
+      node26/amd64) node=26.15.1; pin=e8b483b9045d45bb0d95136eadc43a0f95624b822ca3715df55ad0dfaf300707 ;;
+    esac
+    npm=11.21.3
+    base="docker.io/library/node@sha256:$pin"
+    lock=$(openssl dgst -sha256 -r "$tmp/app/package-lock.json" | awk '{print $1}')
+    [[ $lock =~ ^[0-9a-f]{64}$ ]]
+    source_tree=$(git rev-parse "$rev^{tree}")
+    if [[ $app != . ]]; then source_tree=$(git rev-parse "$tree"); fi
+    "$engine" "${build[@]}" --build-arg "NODE_BASE=$base" --build-arg "NODE_VERSION=$node" \
+      --build-arg "NPM_VERSION=$npm" --label "org.opencontainers.image.base.digest=sha256:$pin" \
+      -f "$here/node.Dockerfile" "$tmp"
+    jq -n --arg runtime "$runtime" --arg node "$node" --arg npm "$npm" --arg parent "$base" \
+      --arg lock "sha256:$lock" --arg source "$source_tree" \
+      '{runtime:$runtime,node:$node,npm:$npm,parent:$parent,lockfile:$lock,sourceTree:$source}' > "$tmp/meta"
+    ;;
   go)
     main=${GO_MAIN:-./cmd/api}
     [[ $main == . || $main == ./* ]]
@@ -81,7 +115,12 @@ for attempt in {1..30}; do
   if [[ $attempt == 30 ]]; then echo "Readiness failed" >&2; exit 1; fi
   sleep 1
 done
-if [[ $runtime == php* ]]; then
+if [[ $runtime == node* ]]; then
+  [[ $("$engine" exec "$cid" /usr/local/bin/node --version) == "v$node" ]] || {
+    echo "Node.js version mismatch" >&2
+    exit 1
+  }
+elif [[ $runtime == php* ]]; then
   probe='echo json_encode(["version"=>PHP_VERSION,"extensions"=>get_loaded_extensions()]);'
   cli=$("$engine" exec "$cid" php -r "$probe")
   web=$("$engine" exec "$cid" frankenphp php-cli -r "$probe")

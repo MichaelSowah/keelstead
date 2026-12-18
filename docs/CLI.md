@@ -6,7 +6,7 @@
 
 ## Management probe
 
-The [management setup guide](INSTALLATION.md#optional-management-probe) covers the optional service, certificate and SSH tunnel. The agent and CLI still work without it.
+The [management setup guide](INSTALLATION.md#optional-management-probe) covers the optional service, certificate and SSH tunnel. The agent and CLI still work without it. The dashboard has one built-in operator. Sign in with the operator password only. There is no username field. Keep dashboard access behind the SSH tunnel.
 
 | Local root command | Effect |
 |---|---|
@@ -67,7 +67,7 @@ keelstead site status stage.example.test
 
 Allocation rechecks the source and target under the writer lock. One staging environment per application gets a new UUID and the saved baseline. Check `Application`, `Environment` and `Baseline` in status. Repeating the command while production still matches preserves the environment, settings, existing candidate and active route. If resource setup fails, fix the reported problem and retry with the same ID. Allocation never activates a route.
 
-With `--allocate` on PHP, Go and Docker, a managed production database triggers creation of an empty staging database with separate application and migration roles. Enabled uploads get a fresh directory mounted at `/uploads`. Keelstead copies no production rows, uploaded files, environment settings, secrets or deployment grants. Memory starts at 256 MiB. Static staging creates a private snapshot candidate. Reverse proxy allocation copies the health path and leaves the upstream unassigned.
+With `--allocate` on PHP, Go, Node.js and Docker, a managed production database triggers creation of an empty staging database with separate application and migration roles. Enabled uploads get a fresh directory mounted at `/uploads`. Keelstead copies no production rows, uploaded files, environment settings, secrets or deployment grants. Memory starts at 256 MiB. Static staging creates a private snapshot candidate. Reverse proxy allocation copies the health path and leaves the upstream unassigned.
 
 ### Seed staging with masked PostgreSQL data
 
@@ -130,7 +130,7 @@ A [rollback](DEPLOYMENT.md) on the staging domain changes its code and keeps its
 
 ### Staging integration controls
 
-Run `keelstead site env list STAGE.test` to see the managed settings. These values apply automatically to staging PHP, Go and Docker web processes, one-off commands and migrations. They also apply to replacements, rollbacks and CI releases. Production receives none of these automatic overrides. Check the [isolation limits](SECURITY.md#application-integration-isolation) before testing an application.
+Run `keelstead site env list STAGE.test` to see the managed settings. These values apply automatically to staging PHP, Go, Node.js and Docker web processes, one-off commands and migrations. They also apply to replacements, rollbacks and CI releases. Production receives none of these automatic overrides. Check the [isolation limits](SECURITY.md#application-integration-isolation) before testing an application.
 
 | Function | Managed staging values | Application behavior |
 |---|---|---|
@@ -204,7 +204,7 @@ keelstead site promote stage.example.test orders.example.com \
 
 Review the image digest or file digest, production identity and settings revision, and all pending or retained migrations. The check probes both sites without creating a candidate or a backup. It returns a `Confirmation` token for those exact inputs. Copy it to `TOKEN` after completing application tests. A new deployment, candidate, migration decision or settings change requires another check. For a stale production baseline, [refresh the preview](#refresh-a-preview) and retest the reconciled release.
 
-For PHP, Go or Docker with no outstanding migration, explicitly confirm that this switch needs no schema change.
+For PHP, Go, Node.js or Docker with no outstanding migration, explicitly confirm that this switch needs no schema change.
 
 ```bash
 keelstead site promote stage.example.test orders.example.com \
@@ -238,11 +238,34 @@ A successful switch creates a new production revision. [Rollback](#routing-and-r
 
 After a whole-host restore, suspended definitions stay inactive through public cutover. Review the [saved commands and counts](BACKUP-RECOVERY.md#resume-suspended-workers) with `keelstead site worker DOMAIN --suspended`. Resume chosen groups after cutover and enable the scheduler separately.
 
+## Inventory schema 26
+
+**v0.3.6-dev.5, isolated lab only.** Run this opt-in upgrade before [registering a Node.js service](DEPLOYMENT.md#nodejs-http-service) or importing one site. Neither operation changes the schema. The five existing types work on schema 25.
+
+1. Use matching CLI and agent builds. Finish active work and resolve any interrupted operations. If the inventory is older than 25, complete the [worker upgrade](#worker-inventory-upgrade) first.
+2. Save the pre-upgrade programs, settings, inventory, queue and matching application data. Take a fresh [full backup](BACKUP-RECOVERY.md#encrypted-backups). Enter its UUID once in the example below. The command checks the local encrypted archive against the receipt. For a separate check of the decrypted manifest, use the [off-host procedure](BACKUP-RECOVERY.md#check-a-downloaded-archive).
+3. Review the displayed server ID, backup ID and UTC completion time. Older programs including v0.3.5 cannot open 26, even after all Node.js sites are retired. Downgrading requires a coordinated restore of the pre-upgrade set. Account for subsequent writes and jobs first.
+
+```sh
+keelstead backup create &&
+printf 'Full backup UUID > ' &&
+read -r ID &&
+keelstead inventory upgrade --to=26 --backup="$ID"
+```
+
+Without `--backup` the command asks for the UUID. Confirmation always uses the controlling terminal. Type `yes` or `y` to proceed. An empty answer, EOF or a missing terminal cancels the upgrade. The CLI refuses `--yes`. Repeating the command on a valid schema 26 returns success without opening the terminal or needing the old archive.
+
+The backup must be a complete local host archive from this server with a matching [inventory digest](BACKUP-RECOVERY.md#inventory-freshness-for-schema-26). The CLI refuses site archives, partial fallback copies, damaged ciphertext and older receipts without that digest. The archive can still be valid for restore after the inventory moves on.
+
+If a site, setting or job changes the inventory after the snapshot, even while the backup is copying, take a new full backup and use its new ID. The CLI checks the digest before asking for confirmation and again under the exclusive writer. Archive verification and the prompt leave the writer free. The completion time remains visible so you can judge the recovery point for uploads and application databases.
+
+If interrupted, repeat the command. SQLite can recover an uncommitted rebuild under exclusive admission. A completed upgrade reports `Inventory already at schema 26.` Never lower the schema number manually.
+
 ## Production processes
 
 The [management queue](JOBS.md) tracks operator requests. The workers below run inside hosted applications. Named groups, explicit counts, scaling, suspended listings and resume require the [worker inventory upgrade](#worker-inventory-upgrade). The existing single-worker commands and `--list` also work on older inventories. Use `keelstead site worker DOMAIN --list` to inspect desired, running and draining counts, slot numbers, health, deployments and recorded container IDs. A draining worker can still be running. A blank container ID means the inventory has no binding yet. If inspection fails, the slot shows `state=unknown` and an error alongside its recorded binding. The running count includes only confirmed running slots.
 
-On an active production PHP, Go or Docker site, enable one or more worker groups, a single application scheduler or both. Use an executable present in every release you plan to deploy or roll back to. For example, on a Laravel site with the PHP CLI installed, run
+On an active production PHP, Go, Node.js or Docker site, enable one or more worker groups, a single application scheduler or both. Use an executable present in every release you plan to deploy or roll back to. For example, on a Laravel site with the PHP CLI installed, run
 
 ```bash
 keelstead site worker orders.example.com --enable --drain-timeout=30 -- php artisan queue:work
@@ -342,7 +365,7 @@ keelstead site deploy hello.example.com --image="$HELLO_IMAGE" --dry-run
 
 | Current command | Result |
 |---|---|
-| `site create DOMAIN --type=TYPE --port=PORT --health=PATH [--database=postgresql]` | Save the site and creation job. Repeating the same request returns the original ID. Changing settings for a registered domain fails. Choose `docker`, `php` or `go`. For other types see [static and proxy candidates](#static-and-proxy-candidates). |
+| `site create DOMAIN --type=TYPE --port=PORT --health=PATH [--database=postgresql]` | Save the site and creation job. Repeating the same request returns the original ID. Changing settings for a registered domain fails. Choose `docker`, `php`, `go` or `node` (schema 26). For other types see [static and proxy candidates](#static-and-proxy-candidates). |
 | `site list` | Show domain, type, port, health path, revision, recorded state, observed container state and HTTP readiness. |
 | `site status DOMAIN` | Show the active deployment ID, release ID, image, backend, live state, uptime, readiness and latest candidate details or failure. |
 | `site deploy DOMAIN --image=IMAGE --dry-run` | Check the reference syntax, host state and services. Print the target platform and planned loopback binding. No image pull, candidate, port reservation, route or deployment job is created. |
@@ -365,7 +388,7 @@ Successful launches print a loopback URL reachable on the server. The current ro
 
 ## Restricted CI deployment
 
-The operator registers a PHP, Go or Docker Image site and authorizes its repository before granting access. Run `keelstead ci key DOMAIN --local < deploy.pub` or select `--public` for a public site. The command prints one restricted authorized_keys entry from a plain Ed25519 public key. It leaves SSH configuration untouched. Follow the [host setup instructions](CI-CD.md#prepare-the-host).
+The operator registers a PHP, Go, Node.js or Docker Image site and authorizes its repository before granting access. Run `keelstead ci key DOMAIN --local < deploy.pub` or select `--public` for a public site. The command prints one restricted authorized_keys entry from a plain Ed25519 public key. It leaves SSH configuration untouched. Follow the [host setup instructions](CI-CD.md#prepare-the-host).
 
 The key can request `status` or `deploy REVISION IMAGE` over SSH. Deployment includes the private launch and HTTPS activation. The key fixes the target site and visibility. A mismatched image repository, open candidate, stopped site or stale revision blocks the request. After a disconnect, check [committed state](CI-CD.md#ssh-protocol-and-recovery) before retrying.
 
@@ -421,7 +444,7 @@ keelstead site status orders.example.com
 keelstead site restart orders.example.com
 ```
 
-Resolve any open candidate first. These policies apply to newly created PHP, Go and Docker Image containers, including one-offs. Restarting a stopped container with `site start` reuses its existing settings. The default memory limit is 256 MiB. Set 128–65536 MiB, with a minimum of 256 MiB for PHP. Capacity checks can refuse a launch even when the configured number is valid.
+Resolve any open candidate first. These policies apply to newly created PHP, Go, Node.js and Docker Image containers, including one-offs. Restarting a stopped container with `site start` reuses its existing settings. The default memory limit is 256 MiB. Set 128–65536 MiB, with a minimum of 256 MiB for PHP. Capacity checks can refuse a launch even when the configured number is valid.
 
 Uploads are opt-in. Configure the application to write to `/uploads` and [back up the directory](BACKUP-RECOVERY.md#persistent-uploads). Keelstead retains it through retirement. The mount is shared by active and candidate containers in one environment. Use read-only readiness checks. A failed candidate's writes survive, as do uploads made after a release. Rollback changes code only.
 
@@ -454,11 +477,12 @@ Deployment or rolling restart applies the database settings. The app receives `P
 
 ## Site creation and deployment
 
-For PHP, Go and Docker Image, register the domain, authorize a repository, deploy privately and then activate the specific candidate. See the [examples](DEPLOYMENT.md#common-container-behavior). Static sites and proxies use [their own deployment inputs](#static-and-proxy-candidates) with the same activation command.
+For PHP, Go, Node.js and Docker Image, register the domain, authorize a repository, deploy privately and then activate the specific candidate. See the [examples](DEPLOYMENT.md#common-container-behavior). Static sites and proxies use [their own deployment inputs](#static-and-proxy-candidates) with the same activation command.
 
 | Type | Creation options | Deployment input |
 |---|---|---|
 | `php` | Explicit `--port` and `--health` for FrankenPHP, optional `--database=postgresql` | `--image` with a verified PHP image reference |
+| `node` | [Schema 26](#inventory-schema-26), explicit `--port` and `--health`, optional `--database=postgresql` | `--image` with Node.js 24 or 26 and a pinned digest |
 | `go` | Explicit `--port` and `--health`, optional `--database=postgresql` | `--image` with the compiled Go service |
 | `docker` | Explicit `--port` and `--health`, optional `--database=postgresql` | `--image` with a prebuilt HTTP service |
 | `static` | Optional `--spa` for client-side routing | `--dir` pointing to the built files on the server |

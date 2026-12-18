@@ -134,7 +134,19 @@ func (m SiteManager) RestoreSite(ctx context.Context, id, path, domain, confirm 
 		if e = site.CheckCustomerDomain(src.Domain); e != nil {
 			return e
 		}
-		if b.OS != h.OS || b.Architecture != h.Architecture || src.Spec.Validate() != nil || src.Candidate.Open() || env.Retired || src.Recovery {
+		if src.Type == "node" {
+			v, e := live.BackupSchema()
+			if e != nil {
+				return e
+			}
+			if v < inventory.NodeSchemaVersion {
+				return inventory.ErrNodeSchema
+			}
+		}
+		if e = src.Spec.Validate(); e != nil {
+			return e
+		}
+		if b.OS != h.OS || b.Architecture != h.Architecture || src.Candidate.Open() || env.Retired || src.Recovery {
 			return errors.New("incompatible source site or platform")
 		}
 		if src.Revision > 0 && env.Revisions[len(env.Revisions)-1].Release != src.Active {
@@ -252,6 +264,9 @@ func (m SiteManager) RestoreSite(ctx context.Context, id, path, domain, confirm 
 		if confirm == "" {
 			return nil
 		}
+		if e = ctx.Err(); e != nil {
+			return e
+		}
 		if src.Uploads {
 			if e = l.importUploads(tmp, s, src.ID, b.Entries); e != nil {
 				return e
@@ -288,7 +303,7 @@ func (m SiteManager) RestoreSite(ctx context.Context, id, path, domain, confirm 
 			defer docker.Close()
 			s.Candidate, e = current.BeginCandidate(s, src.Active.Image, 0)
 			if e == nil {
-				s.Candidate, e = m.launch(ctx, current, docker, s)
+				s.Candidate, e = m.launch(ctx, current, docker, s, src.Active.Runtime)
 			}
 		}
 		if e != nil {

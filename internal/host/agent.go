@@ -234,11 +234,19 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 			return nil
 		}
 
+		var fresh *Receipt
+		if r.Operation == "backup" && r.Domain == "" && outcome.State == agent.Success {
+			fresh = m.pendingBackupReceipt(ctx, db, outcome.Info)
+		}
 		if err = db.FinishRequest(outcome.State, outcome.Info); err != nil {
 			if rev, e := db.RequestRevision(r.ID); e == nil && rev > 0 {
 				result = switched(rev)
 			}
 			return err
+		}
+		if fresh != nil {
+			// A missing freshness proof only disqualifies the backup for upgrade.
+			_ = m.finishBackupReceipt(ctx, db, *fresh)
 		}
 		result = outcome
 		return nil

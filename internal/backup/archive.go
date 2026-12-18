@@ -25,6 +25,7 @@ import (
 	"github.com/google/uuid"
 	"golang.org/x/sys/unix"
 
+	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/site"
 )
 
@@ -233,6 +234,7 @@ func Verify(src io.Reader, id string) (Manifest, error) {
 	tr := tar.NewReader(src)
 	var entries []Entry
 	seen := map[string]bool{}
+	nodeRecords := map[string]string{}
 	for {
 		h, err := tr.Next()
 		if err != nil {
@@ -265,6 +267,9 @@ func Verify(src io.Reader, id string) (Manifest, error) {
 			if m.Format != 1 || !ValidID(m.ID) || !ValidID(m.ServerID) || m.ID != id || m.Schema < 1 || m.KeyVersion < 1 || m.Started.IsZero() || m.Completed.Before(m.Started) || !slices.Equal(entries, m.Entries) {
 				return m, errors.New("backup identity, format or member mismatch")
 			}
+			if m.Schema > inventory.NodeSchemaVersion {
+				return m, fmt.Errorf("unsupported backup inventory schema %d", m.Schema)
+			}
 			if m.Scope == "host" {
 				if !seen["host/inventory.db"] || !seen["host/keelstead.yaml"] {
 					return m, errors.New("incomplete host set")
@@ -274,6 +279,9 @@ func Verify(src io.Reader, id string) (Manifest, error) {
 			}
 			for _, env := range m.Environments {
 				s := env.Site
+				if s.Type == "node" && m.Schema < inventory.NodeSchemaVersion {
+					return m, fmt.Errorf("invalid backup site specification: %w", inventory.ErrNodeSchema)
+				}
 				if err := s.Spec.Validate(); err != nil {
 					return m, fmt.Errorf("invalid backup site specification: %w", err)
 				}
@@ -281,11 +289,23 @@ func Verify(src io.Reader, id string) (Manifest, error) {
 				if !ValidID(s.ID) || s.ServerID != m.ServerID || !seen[prefix+"records.json"] || int64(len(env.Revisions)) != s.Revision || s.Uploads && !seen[prefix+"uploads"] || s.Database.ID != "" && !seen[prefix+"postgres.dump"] {
 					return m, errors.New("incomplete site set")
 				}
+				if s.Type == "node" {
+					if err := env.checkNode(nodeRecords[prefix+"node.json"]); err != nil {
+						return m, err
+					}
+					delete(nodeRecords, prefix+"node.json")
+				}
 				for i, r := range env.Revisions {
+					if s.Type != "node" && strings.HasPrefix(r.Release.Runtime, "Node.js ") {
+						return m, errors.New("backup runtime and site type disagree")
+					}
 					if int64(i+1) != r.Number || s.Type == "static" && !seen[prefix+"static/"+r.Release.Digest+"/manifest.json"] {
 						return m, errors.New("incomplete release history")
 					}
 				}
+			}
+			if len(nodeRecords) != 0 {
+				return m, errors.New("unexpected Node.js inventory record")
 			}
 			return m, nil
 		}
@@ -294,6 +314,10 @@ func Verify(src io.Reader, id string) (Manifest, error) {
 		if err != nil {
 			return m, err
 		}
-		entries = append(entries, Entry{h.Name, h.Typeflag == tar.TypeDir, h.Uid, h.Gid, int(h.Mode), n, fmt.Sprintf("%x", hash.Sum(nil))})
+		digest := fmt.Sprintf("%x", hash.Sum(nil))
+		if strings.HasSuffix(h.Name, "/node.json") && strings.Count(h.Name, "/") == 2 && strings.HasPrefix(h.Name, "sites/") {
+			nodeRecords[h.Name] = digest
+		}
+		entries = append(entries, Entry{h.Name, h.Typeflag == tar.TypeDir, h.Uid, h.Gid, int(h.Mode), n, digest})
 	}
 }

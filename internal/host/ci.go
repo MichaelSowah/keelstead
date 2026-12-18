@@ -117,7 +117,7 @@ func (m SiteManager) DeployCI(ctx context.Context, g Grant, image string, expect
 		if e != nil {
 			return e
 		}
-		s.Candidate, e = m.launch(ctx, db, docker, s)
+		s.Candidate, e = m.launch(ctx, db, docker, s, "")
 		if e != nil {
 			return e
 		}

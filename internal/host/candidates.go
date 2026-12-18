@@ -93,7 +93,7 @@ func (m SiteManager) Authorize(domain, repo string) error {
 			return errContainerOnly
 		}
 		if s.EnvironmentName == "staging" && s.Repository == "" {
-			if !stageRuntime(s.Type) {
+			if !s.Container() {
 				return errors.New("unsupported staging runtime")
 			}
 			prod, err := db.StagingSource(s)
@@ -112,7 +112,7 @@ func (m SiteManager) Launch(ctx context.Context, domain, image string, expected 
 	var result site.Candidate
 	err := m.updateSite(ctx, domain, false, func(db *inventory.Store, s site.Site) error {
 		var e error
-		result, e = m.launchPrivate(ctx, db, s, image, expected)
+		result, e = m.launchPrivate(ctx, db, s, image, expected, "")
 		return e
 	})
 	return result, err
@@ -127,7 +127,7 @@ func (m SiteManager) requireServices() error {
 	return nil
 }
 
-func (m SiteManager) launchPrivate(ctx context.Context, db *inventory.Store, s site.Site, image string, expected int64) (site.Candidate, error) {
+func (m SiteManager) launchPrivate(ctx context.Context, db *inventory.Store, s site.Site, image string, expected int64, tested string) (site.Candidate, error) {
 	if s.Direct() {
 		return site.Candidate{}, errContainerOnly
 	}
@@ -155,6 +155,9 @@ func (m SiteManager) launchPrivate(ctx context.Context, db *inventory.Store, s s
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 	if c.Step == "ready" {
+		if s.Type == "node" && tested != "" && c.Runtime != tested {
+			return site.Candidate{}, errors.New("candidate runtime differs from the tested release")
+		}
 		if err = checkCandidateBridge(ctx, db, docker, s); err != nil {
 			return site.Candidate{}, err
 		}
@@ -170,7 +173,7 @@ func (m SiteManager) launchPrivate(ctx context.Context, db *inventory.Store, s s
 	if err != nil {
 		return site.Candidate{}, err
 	}
-	return m.launch(ctx, db, docker, s)
+	return m.launch(ctx, db, docker, s, tested)
 }
 
 func checkReady(ctx context.Context, docker candidateEngine, s site.Site) error {
@@ -184,10 +187,21 @@ func checkReady(ctx context.Context, docker candidateEngine, s site.Site) error 
 	if current, err := docker.Binding(ctx, s); err != nil || current != port {
 		return errors.New("candidate changed during readiness check")
 	}
+	// A fresh probe is recorded by launch. Recheck persisted candidates
+	// and active releases before relying on an earlier probe.
+	if s.Type == "node" && s.Candidate.Step != "probing" {
+		runtime, err := docker.Runtime(ctx, s)
+		if err != nil {
+			return fmt.Errorf("Node.js runtime check failed: %w", err)
+		}
+		if runtime != s.Candidate.Runtime || !site.ValidNodeRuntime(runtime) {
+			return errors.New("Node.js runtime differs from the tested release")
+		}
+	}
 	return nil
 }
 
-func (m SiteManager) launch(ctx context.Context, db *inventory.Store, docker candidateEngine, s site.Site) (site.Candidate, error) {
+func (m SiteManager) launch(ctx context.Context, db *inventory.Store, docker candidateEngine, s site.Site, tested string) (site.Candidate, error) {
 	c := &s.Candidate
 	failed := func(reason string, cause error) (site.Candidate, error) {
 		c.Failure = reason
@@ -235,6 +249,9 @@ func (m SiteManager) launch(ctx context.Context, db *inventory.Store, docker can
 		c.Runtime, err = docker.Runtime(ctx, s)
 		if err != nil {
 			return failed("runtime check failed", err)
+		}
+		if s.Type == "node" && (!site.ValidNodeRuntime(c.Runtime) || tested != "" && c.Runtime != tested) {
+			return failed("runtime check failed", errors.New("Node.js runtime invalid or different from the tested release"))
 		}
 	}
 	if err = db.AdvanceCandidate(c, "ready", "", ""); err != nil {

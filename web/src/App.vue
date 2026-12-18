@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { RouterLink } from 'vue-router'
 import BackupDialog from './BackupDialog.vue'
 import mark from './mark.svg'
 import { useConsole } from './console'
@@ -16,23 +17,27 @@ const unconfirmed = computed(() => !!intent.value && !intent.value.jobId && !blo
 
 <template>
   <UApp :toaster="null">
-    <header>
-      <div class="frame bar">
-        <div class="brand"><img :src="mark" alt="" width="32" height="32">Keelstead</div>
-        <template v-if="session">
-          <RouterLink class="nav" to="/environments"><UIcon name="i-lucide-layers" />Sites</RouterLink>
-          <UPopover v-model:open="menu" :content="{ align: 'end' }">
-            <button class="account" aria-label="Account"><UIcon name="i-lucide-user-round" /><span>Operator</span><UIcon name="i-lucide-chevron-down" /></button>
-            <template #content>
-              <div class="profile">
-                <strong>Session expires</strong>
-                <time :datetime="expires">{{ utc(expires) }}</time>
-                <UButton variant="ghost" icon="i-lucide-log-out" @click="logout">Sign out</UButton>
-              </div>
-            </template>
-          </UPopover>
-        </template>
-      </div>
+    <header class="bar">
+      <component :is="session ? RouterLink : 'div'" class="brand" :to="session ? '/environments' : undefined">
+        <img :src="mark" alt="Keelstead" width="32" height="32"><span aria-hidden="true">Keelstead</span>
+      </component>
+      <template v-if="session">
+        <RouterLink class="nav" to="/environments"><UIcon name="i-lucide-layers" />Sites</RouterLink>
+        <UPopover v-model:open="menu" :content="{ align: 'end', sideOffset: 10 }" :ui="{ content: 'rounded-xl' }">
+          <button class="account" aria-label="Account">
+            <UAvatar class="avatar" text="OP" color="primary" aria-hidden="true" />
+            <span class="operator">Operator</span>
+            <UIcon name="i-lucide-chevron-down" />
+          </button>
+          <template #content>
+            <div class="profile">
+              <strong>Operator</strong>
+              <time :datetime="expires">Session expires at {{ utc(expires) }}</time>
+              <UButton variant="ghost" icon="i-lucide-log-out" @click="logout">Sign out</UButton>
+            </div>
+          </template>
+        </UPopover>
+      </template>
     </header>
     <main class="frame" tabindex="-1" :class="{ entry: !session }">
       <section v-if="!session" class="card login">

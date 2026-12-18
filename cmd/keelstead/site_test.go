@@ -25,11 +25,12 @@ func (s *testSites) Prepare(_ context.Context, domain, kind, input string, _ int
 }
 
 type testSites struct {
-	item site.Site
+	item        site.Site
+	databaseErr error
 }
 
 func (s *testSites) Database(context.Context, string, string, bool) (site.Database, error) {
-	return site.Database{Name: "app", State: "complete"}, nil
+	return site.Database{Name: "app", State: "complete"}, s.databaseErr
 }
 func (s *testSites) Lifecycle(ctx context.Context, domain, action string, expected int64) error {
 	if domain != s.item.Domain || expected != s.item.Revision {
@@ -131,6 +132,7 @@ func TestSiteCommands(t *testing.T) {
 		{"restart app.example --expected-revision=1", 0, "restart complete"},
 		{"rollback app.example --expected-revision=2", 0, "revision 3"},
 		{"reconcile", 0, "No pending"},
+		{"create app.example --type=node --port=8080 --health=/health --database=postgresql", 0, "Database: app complete"},
 		{"create a.test --type=static --spa", 0, "Registered"},
 		{"deploy a.test --dir=dist --dry-run", 0, "Preview digest"},
 		{"create b.test --type=proxy", 0, "Registered"},
@@ -153,7 +155,7 @@ func TestInvalidSitesRejectedBeforeHostAccess(t *testing.T) {
 		"status", "status invalid", "restart app.example --expected-revision=0", "start app.example bad", "logs app.example --tail=-1", "logs app.example --tail=10001", "logs app.example --bad", "status app.example extra", "list --image=private-input",
 		"create app.example --port=8080 --health=/", "create app.example --type=docker --health=/",
 		"create app.example --type=docker --port=8080", "create app.example --type=other --port=8080 --health=/",
-		"create app.example --type=node --port=8080 --health=/",
+		"create app.example --type=node --port=8080", "create app.example --type=node --port=8080 --health=/ --spa",
 		"create app.example --type=docker --port=0x50 --health=/",
 		"create app.example --type=docker --port=80 --health=//private-input",
 		"deploy app.example --dry-run --image=private-input", "deploy app.example --repo=private-input",
@@ -166,5 +168,14 @@ func TestInvalidSitesRejectedBeforeHostAccess(t *testing.T) {
 		if code := siteCommand(strings.Fields(args), &output, &output, nil); code != 2 || strings.Contains(output.String(), "private-input") {
 			t.Errorf("%s: %d %s", args, code, output.String())
 		}
+	}
+}
+
+func TestNodeDatabaseRetryHint(t *testing.T) {
+	m := &testSites{databaseErr: io.ErrClosedPipe}
+	var output bytes.Buffer
+	code := siteCommand(strings.Fields("create app.example --type=node --port=8080 --health=/health --database=postgresql"), &output, &output, m)
+	if code != 1 || m.item.Type != "node" || !strings.Contains(output.String(), "Registered app.example") || !strings.Contains(output.String(), "keelstead database create app.example app") {
+		t.Fatalf("%d: %s", code, output.String())
 	}
 }

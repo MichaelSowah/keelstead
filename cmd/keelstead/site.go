@@ -270,6 +270,7 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 		if *database == "postgresql" {
 			d, err := manager.Database(context.Background(), domain, "app", true)
 			if err != nil {
+				fmt.Fprintf(errs, "Site %s is registered. Retry database setup with keelstead database create %s app.\n", domain, domain)
 				return failed(err)
 			}
 			fmt.Fprintln(out, "Database:", d.Name, d.State)

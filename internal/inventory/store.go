@@ -8,11 +8,12 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	_ "modernc.org/sqlite"
 	"net/url"
 	"runtime"
 
 	"github.com/google/uuid"
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 
 	"github.com/keelstead/keelstead/internal/vault"
 )
@@ -60,6 +61,13 @@ type Server struct {
 	Pending                                                 []byte
 }
 
+// NeedsRollback identifies a hot rollback journal left by an interrupted
+// transaction. Only an admitted writer may reopen the inventory for recovery.
+func NeedsRollback(err error) bool {
+	var dbErr *sqlite.Error
+	return errors.As(err, &dbErr) && dbErr.Code() == sqlite3.SQLITE_READONLY_ROLLBACK
+}
+
 func Open(path string, readOnly bool) (*Store, error) {
 	mode := "rw"
 	if readOnly {
@@ -74,7 +82,11 @@ func Open(path string, readOnly bool) (*Store, error) {
 	s := &Store{db: db}
 	// A new, empty file is version zero until Create. Refuse a newer
 	// inventory before returning a handle, even for read-only operations.
-	if _, err = s.readVersion(); err != nil {
+	v, err := s.readVersion()
+	if err == nil && v == NodeSchemaVersion {
+		err = checkNodeLayout(db, v)
+	}
+	if err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -116,8 +128,8 @@ func (s *Store) readVersion() (int, error) {
 	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return 0, err
 	}
-	if version > workerGroupVersion {
-		return 0, fmt.Errorf("unsupported inventory schema %d (this build supports up to %d)", version, workerGroupVersion)
+	if version > NodeSchemaVersion {
+		return 0, fmt.Errorf("unsupported inventory schema %d (this build supports up to %d)", version, NodeSchemaVersion)
 	}
 	return version, nil
 }
