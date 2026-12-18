@@ -26,6 +26,14 @@ The encrypted tar ends in `manifest.json` format 1. It records timing, CLI, plat
 
 A host set also includes retired environments, a checked SQLite snapshot, Keelstead YAML, rendered Caddy configuration and targets, and the host PostgreSQL access file. A site set excludes sibling environments and shared host files. Keep the matching key export separately. Preserve registry images, external upstream data, operator-managed configuration and any custom cluster roles separately. Each database has its own snapshot time. This is not continuous point-in-time recovery.
 
+### Inventory freshness for schema 26
+
+Starting with `v0.3.6-dev.2`, full host receipts include `InventorySHA256` for the [schema upgrade](CLI.md#inventory-schema-26). Keelstead hashes the occupied SQLite inventory pages under the same writer that takes the snapshot, before releasing sites for other work. It checks this digest against the live inventory again before migration. File modification times and archive age cannot establish that the backup includes the latest changes.
+
+A queued full backup writes its own completion to the inventory. The agent checks that the snapshot digest still matches immediately before that write. Only on a match does it update the local receipt with the resulting digest under the same writer. Wait for the job to finish before saving the receipt. An interruption can leave a verifiable archive whose receipt no longer qualifies for the upgrade. Take another full backup in that case. Older archives retain their existing verification and restore behavior.
+
+The digest covers Keelstead inventory records, including the request journal. The separate queue database, PostgreSQL application rows and upload contents can change independently. Keep the matching rollback set, and pause external writers if you need a consistent recovery point across those resources.
+
 ### Concurrent captures
 
 In `v0.3.4-rc.1` one standalone backup can run alongside an unrelated deployment. Keelstead briefly locks the host to copy the inventory and shared configuration. A site backup reserves only its site. A host backup reserves every environment, including retained data for retired sites. Keelstead releases each site as it finishes copying its data. A later deploy, settings change or rollback on that site leaves the archive unchanged. A rollback that still needs a reserved site can stop the capture. Publication waits for the writer again.

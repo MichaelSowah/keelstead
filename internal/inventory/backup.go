@@ -5,13 +5,54 @@ package inventory
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"strings"
 
 	"github.com/keelstead/keelstead/internal/site"
 )
 
-// The caller holds the inventory writer lock throughout capture.
+// InventoryDigest streams the occupied pages in a single SQLite read
+// snapshot. Include page 1 (schema and commit counter) and overflow pages.
+// Free pages are intentionally excluded: SQLite can reuse them and leave
+// different unused bytes behind after rolling back a killed transaction.
+// dbstat walks in name/path order and sqlite_dbpage reads through the pager.
+// Both virtual tables are built into the pinned SQLite driver.
+func (s *Store) InventoryDigest(ctx context.Context) (string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT p.pgno,p.data FROM dbstat('main') AS s
+ CROSS JOIN sqlite_dbpage('main') AS p ON p.pgno=s.pageno
+ ORDER BY s.name,s.path`)
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	h := sha256.New()
+	var header bool
+	var number [8]byte
+	for rows.Next() {
+		var pg uint64
+		var data []byte
+		if err = rows.Scan(&pg, &data); err != nil {
+			return "", err
+		}
+		if pg == 1 {
+			header = true
+		}
+		binary.BigEndian.PutUint64(number[:], pg)
+		h.Write(number[:])
+		h.Write(data)
+	}
+	if err = rows.Err(); err != nil {
+		return "", err
+	}
+	if !header {
+		return "", errors.New("missing inventory header")
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
 func (s *Store) BackupSchema() (int, error) { return s.schemaVersion() }
 
 func (s *Store) Snapshot(ctx context.Context, path string) error {

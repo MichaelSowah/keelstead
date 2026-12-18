@@ -19,6 +19,7 @@ type snapshotKey struct{}
 type snapshot struct {
 	guard                *admission
 	data, path, identity string
+	inventorySHA256      string
 	settings, hba        []byte
 	request              string
 	pins                 []*os.File
@@ -107,6 +108,15 @@ func (m SiteManager) snapshotBackup(ctx context.Context, live *inventory.Store, 
 	defer guard.Close()
 	defer os.RemoveAll(tmp)
 	p := &snapshot{guard: owner.guard, data: l.data, path: filepath.Join(tmp, "inventory.db"), request: live.RequestID()}
+	// The live file and VACUUM INTO snapshot have different page layouts.
+	// Bind the receipt to the source while the same writer still owns both
+	// reads. Changes during the copy must not enter this capture digest.
+	if domain == "" {
+		p.inventorySHA256, err = live.InventoryDigest(ctx)
+		if err != nil {
+			return
+		}
+	}
 	if err = live.Snapshot(ctx, p.path); err != nil {
 		return
 	}

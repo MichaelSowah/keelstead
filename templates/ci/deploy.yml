@@ -5,7 +5,8 @@ on:
     inputs:
       runtime:
         type: choice
-        options: [go, php84, php85]
+        options: [node26, node24, go, php84, php85]
+        default: node26
         required: true
       revision:
         description: Current server revision (zero for first deployment)
