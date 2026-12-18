@@ -6,7 +6,7 @@
 
 ## Management probe
 
-The [management setup guide](INSTALLATION.md#optional-management-probe) covers the optional service, certificate and SSH tunnel. The agent and CLI still work without it.
+The [management setup guide](INSTALLATION.md#optional-management-probe) covers the optional service, certificate and SSH tunnel. The agent and CLI still work without it. The dashboard has one built-in operator. Sign in with the operator password only. There is no username field. Keep dashboard access behind the SSH tunnel.
 
 | Local root command | Effect |
 |---|---|
