@@ -1,0 +1,148 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package inspect
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"golang.org/x/sys/unix"
+	"io"
+	_ "modernc.org/sqlite"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// Reader deliberately omits Exec, Commit, schema setup and recovery methods.
+type Reader interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+// Both production files use rollback journals. A read-only SQLite handle
+// alone can still create WAL sidecars. Reject WAL headers and recovery files
+// before SQLite opens the database in its private, root-owned directory.
+func checkFile(path string) error {
+	dir, err := Open(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	var st unix.Stat_t
+	if unix.Fstat(int(dir.Fd()), &st) != nil || int(st.Uid) != os.Geteuid() || st.Mode&07777 != 0700 {
+		return errors.New("unsafe database directory")
+	}
+	name := filepath.Base(path)
+	for _, ext := range []string{"-journal", "-wal", "-shm"} {
+		if err := unix.Fstatat(int(dir.Fd()), name+ext, &st, unix.AT_SYMLINK_NOFOLLOW); !errors.Is(err, unix.ENOENT) {
+			return errors.New("database sidecar present; retry after work settles")
+		}
+	}
+	file, err := Child(dir, name)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	if unix.Fstat(int(file.Fd()), &st) != nil || int(st.Uid) != os.Geteuid() || st.Mode&07777 != 0600 {
+		return errors.New("unsafe database file")
+	}
+	var header [20]byte
+	if _, err = io.ReadFull(file, header[:]); err != nil || string(header[:16]) != "SQLite format 3\x00" || header[18] != 1 || header[19] != 1 {
+		return errors.New("expected existing rollback-journal SQLite database")
+	}
+	return nil
+}
+
+func Snapshot(ctx context.Context, path string, read func(Reader, int) error) error {
+	if err := checkFile(path); err != nil {
+		return fmt.Errorf("%s: %w", filepath.Base(path), err)
+	}
+	u := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro&_pragma=query_only(ON)&_pragma=temp_store(MEMORY)&_pragma=trusted_schema(OFF)&_pragma=busy_timeout(1500)"}
+	db, err := sql.Open("sqlite", u.String())
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var ro, version int
+	if err = tx.QueryRowContext(ctx, "PRAGMA query_only").Scan(&ro); err != nil || ro != 1 {
+		return errors.New("SQLite read-only guard unavailable")
+	}
+	if err = tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+		return err
+	}
+	if err = read(tx, version); err != nil {
+		return err
+	}
+	return tx.Rollback()
+}
+
+// Relationships includes every declared edge, even a new child of an
+// indirect dependency. Unreviewed tables without FKs also fail closed.
+func Relationships(ctx context.Context, r Reader, policies map[string]Rule) ([]string, error) {
+	rows, err := r.QueryContext(ctx, `SELECT s.name,f.id,f.seq,f."from",f."table",f."to",f.on_delete
+ FROM sqlite_schema s LEFT JOIN pragma_foreign_key_list(s.name) f ON true
+ WHERE s.type='table' AND s.name NOT GLOB 'sqlite_*' ORDER BY s.name,f.id,f.seq`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	found := map[string][]string{}
+	var names []string
+	for rows.Next() {
+		var name string
+		var id, seq sql.NullInt64
+		var from, to, parent, action sql.NullString
+		if err = rows.Scan(&name, &id, &seq, &from, &parent, &to, &action); err != nil {
+			return nil, err
+		}
+		if _, ok := found[name]; !ok {
+			found[name] = nil
+			names = append(names, name)
+		}
+		if id.Valid {
+			edge := from.String + "=" + parent.String + "." + to.String
+			if action.String != "NO ACTION" {
+				edge += ":" + action.String
+			}
+			if seq.Int64 != 0 {
+				return nil, fmt.Errorf("unclassified composite dependency %s.%s", name, edge)
+			}
+			found[name] = append(found[name], edge)
+		}
+	}
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+	for _, name := range names {
+		rule, ok := policies[name]
+		if !ok || (rule.Disposition != "delete" && rule.Disposition != "keep" && rule.Disposition != "block") {
+			return nil, fmt.Errorf("unclassified dependency table %s", name)
+		}
+		want := map[string]bool{}
+		for edge := range strings.FieldsSeq(rule.Edges) {
+			want[edge] = true
+		}
+		for _, edge := range found[name] {
+			if !want[edge] {
+				return nil, fmt.Errorf("unclassified dependency %s.%s", name, edge)
+			}
+			delete(want, edge)
+		}
+		if len(want) > 0 {
+			return nil, fmt.Errorf("missing dependency on %s", name)
+		}
+	}
+	return names, nil
+}
+
+type Rule struct{ Disposition, Edges string }

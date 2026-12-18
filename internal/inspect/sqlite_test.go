@@ -1,0 +1,94 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package inspect
+
+import (
+	"bytes"
+	"database/sql"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestSnapshotReadOnly(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(dir, "db")
+	before := func() []byte {
+		b, e := os.ReadFile(p)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return b
+	}
+	noop := func(Reader, int) error { return nil }
+	if Snapshot(t.Context(), p, noop) == nil {
+		t.Fatal("created missing database")
+	}
+	db, e := sql.Open("sqlite", p)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = db.Exec("CREATE TABLE t(v); PRAGMA user_version=1"); e != nil {
+		t.Fatal(e)
+	}
+	db.Close()
+	if e = os.Chmod(p, 0600); e != nil {
+		t.Fatal(e)
+	}
+	b := before()
+	e = Snapshot(t.Context(), p, func(r Reader, v int) error {
+		if v != 1 {
+			t.Fatal(v)
+		}
+		tx := r.(*sql.Tx)
+		for _, q := range []string{"INSERT INTO t VALUES(1)", "CREATE TEMP TABLE surprise(v)"} {
+			if _, e = tx.Exec(q); e == nil {
+				t.Fatal(q)
+			}
+		}
+		if _, e = tx.Exec("PRAGMA query_only=OFF"); e != nil {
+			t.Fatal(e)
+		}
+		if _, e = tx.Exec("INSERT INTO t VALUES(2)"); e == nil {
+			t.Fatal("not mode=ro")
+		}
+		return nil
+	})
+	if e != nil {
+		t.Fatal(e)
+	}
+	if !bytes.Equal(b, before()) {
+		t.Fatal("database changed")
+	}
+	for _, ext := range []string{"-journal", "-wal", "-shm"} {
+		if e = os.WriteFile(p+ext, []byte("preserve"), 0600); e != nil {
+			t.Fatal(e)
+		}
+		if Snapshot(t.Context(), p, noop) == nil {
+			t.Fatal(ext)
+		}
+		if x, _ := os.ReadFile(p + ext); string(x) != "preserve" {
+			t.Fatal("changed sidecar")
+		}
+		os.Remove(p + ext)
+	}
+	b[18] = 2
+	b[19] = 2
+	if e = os.WriteFile(p, b, 0600); e != nil {
+		t.Fatal(e)
+	}
+	if Snapshot(t.Context(), p, noop) == nil {
+		t.Fatal("WAL")
+	}
+	files, e := os.ReadDir(dir)
+	if e != nil || len(files) != 1 {
+		t.Fatal(files, e)
+	}
+}

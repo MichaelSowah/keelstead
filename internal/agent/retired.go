@@ -1,0 +1,53 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package agent
+
+import (
+	"context"
+	"errors"
+	"github.com/keelstead/keelstead/internal/inspect"
+)
+
+// InspectRetirement never calls open/prepareQueue or asks the agent to
+// dispatch anything. Pending host-wide work blocks an exclusive operation.
+func InspectRetirement(ctx context.Context, path, id string) (history int, blockers []string, err error) {
+	err = inspect.Snapshot(ctx, path, func(q inspect.Reader, v int) error {
+		if v != queueSchemaVersion {
+			return errors.New("preview requires current queue schema")
+		}
+		rules := map[string]inspect.Rule{}
+		for _, table := range []string{"control", "requests", "acknowledgements", "operator", "sessions", "audit", "denials", "api_backups", "dispatch_block"} {
+			rules[table] = inspect.Rule{Disposition: "keep"}
+		}
+		tables, e := inspect.Relationships(ctx, q, rules)
+		if e != nil {
+			return e
+		}
+		if len(tables) != len(rules) {
+			return errors.New("incomplete queue schema")
+		}
+		// Preserve terminal results and idempotency, even after a domain is reused.
+		if e = q.QueryRowContext(ctx, `SELECT count(*) FROM (
+ SELECT id FROM requests WHERE json_extract(binding,'$.Environment')=?1 OR json_extract(binding,'$.StageID')=?1
+ UNION SELECT job FROM api_backups WHERE environment=?1)`, id).Scan(&history); e != nil {
+			return e
+		}
+		rows, e := q.QueryContext(ctx, `SELECT id FROM requests WHERE state IN ('queued','waiting','running','incompatible')
+ UNION SELECT id FROM review_holds UNION SELECT request_id FROM dispatch_block
+ UNION SELECT job FROM api_backups WHERE state IN ('queued','waiting','running','incompatible') ORDER BY 1`)
+		if e != nil {
+			return e
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var job string
+			if e = rows.Scan(&job); e != nil {
+				return e
+			}
+			blockers = append(blockers, "unsettled queue request "+job)
+		}
+		return rows.Err()
+	})
+	return
+}
