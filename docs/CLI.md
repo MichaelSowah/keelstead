@@ -555,7 +555,9 @@ Use `not-applied` only when the change is absent. A reviewed attempt keeps its o
 | Static manifests and release directories | Retain under the archived ID |
 | External proxy destination | Leave untouched |
 
-The current CLI only retires sites. [Permanent removal of retired data](BACKUP-RECOVERY.md#planned-retired-data-removal) is planned for [v0.3.7](milestones/v0.3.7.md) as a local root operation for eligible retired environments.
+The current CLI only retires sites. The planned [v0.3.7 preview](milestones/v0.3.7.md#step-d--read-only-preview) is read-only. Only retired **leaf environments** can qualify for later [permanent removal](BACKUP-RECOVERY.md#planned-retired-data-removal). No other environment, including another retired one, may depend on the target's history or share its release ID.
+
+At the [last test VPS count](milestones/v0.3.7.md#vps-lineage-count), 17 of 54 retired environments passed the dependency check. Ownership, activity and backup checks can narrow that list further. **Removal will not reclaim Docker image space.** Existing backups also keep their own retention schedules.
 
 ## Backups
 
