@@ -124,3 +124,16 @@ footer { justify-content: space-between; padding-block: 20px; border-top: 1px so
 
 .shortfall td { background: #fff6e7; color: #87420c; }
 .shortfall small { margin: 0; color: inherit; font-weight: 580; }
+
+.backup-action { margin-left: auto; }
+.backup-dialog { max-width: min(94vw, 32rem); border-radius: 15px; }
+.backup-dialog dl { padding: 0; }
+.backup-dialog [data-slot=body] p { margin-top: 12px; color: var(--muted); font-size: 13px; }
+.backup-dialog [data-slot=header] { padding-bottom: 18px; }
+.backup-dialog [data-slot=title] { border: 0; padding: 0; overflow-wrap: anywhere; font-size: 20px; }
+.backup-dialog [data-slot=description] { line-height: 1.6; color: var(--nav); }
+.backup-dialog [data-slot=footer] { justify-content: flex-end; }
+.backup-shade { background: rgb(12 25 52 / 46%); backdrop-filter: blur(3px); }
+.backup-note { background: var(--blue-soft); color: var(--nav); margin-bottom: 18px; padding: 14px 16px; border-radius: 10px; }
+.backup-note:has([role=alert]), .backup-note[role=alert] { background: #fff6e7; color: #87420c; }
+.backup-note > div { flex: 1 1 16rem; }

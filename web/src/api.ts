@@ -22,7 +22,7 @@ export interface Job {
   holdId?: string
 }
 
-export const validID = (id: string) => /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id)
+export const validID = (id: string) => typeof id === 'string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id)
   && id !== '00000000-0000-0000-0000-000000000000'
 
 export function delaySeconds(body: unknown, header: string | null, now = Date.now()) {
@@ -52,8 +52,11 @@ export class Failure {
   }
 }
 
-// Only authentication can write. Keep request bodies and server diagnostics out of errors.
-export async function request<T>(path: string, signal: AbortSignal, auth?: { proof: string; password?: string }): Promise<T> {
+type Mutation = { proof: string; password?: string; backup?: never }
+  | { proof: string; backup: { key: string; revision: number }; password?: never }
+
+// Keep request bodies and server diagnostics out of errors.
+export async function request<T>(path: string, signal: AbortSignal, auth?: Mutation): Promise<T> {
   // Firefox otherwise redacts Origin on POST under the document's no-referrer
   // policy. Send only the origin to this same-origin, non-redirecting endpoint.
   const response = await fetch('/api/v1/' + path, {
@@ -61,11 +64,12 @@ export async function request<T>(path: string, signal: AbortSignal, auth?: { pro
     signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
     ...(auth ? { referrerPolicy: 'origin' as const } : {}),
     method: auth ? 'POST' : 'GET',
-    headers: auth ? { 'X-CSRF-Token': auth.proof, ...(auth.password !== undefined ? { 'Content-Type': 'application/json' } : {}) } : {},
-    body: auth?.password !== undefined ? JSON.stringify({ password: auth.password }) : undefined
+    headers: auth ? { 'X-CSRF-Token': auth.proof, ...(auth.backup ? { 'Idempotency-Key': auth.backup.key } : {}),
+      ...(auth.password !== undefined || auth.backup ? { 'Content-Type': 'application/json' } : {}) } : {},
+    body: auth?.backup ? JSON.stringify({ revision: auth.backup.revision }) : auth?.password !== undefined ? JSON.stringify({ password: auth.password }) : undefined
   })
   if (path === 'logout' && response.status === 204) return undefined as T
   const data = response.headers.get('Content-Type')?.startsWith('application/json') ? await response.json().catch(() => null) : null
-  if (!response.ok || !data) throw new Failure(response.status, data?.code, delaySeconds(data?.retryAfterSeconds, response.headers.get('Retry-After')))
+  if (!response.ok || !data || (auth?.backup && ![200, 202].includes(response.status))) throw new Failure(response.status, data?.code, delaySeconds(data?.retryAfterSeconds, response.headers.get('Retry-After')))
   return data
 }

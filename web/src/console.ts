@@ -3,10 +3,14 @@ import { useRoute, useRouter } from 'vue-router'
 import { Failure, request, validID, type Session, type Page, type Job, type Environment } from './api'
 import { pending } from './presentation'
 
+import { environment, useBackup } from './useBackup'
+import type { Intent } from './backups'
+
 export function useConsole() {
   const router = useRouter()
   const route = useRoute()
   const now = ref(Date.now())
+  const backup = useBackup(now)
   const session = ref(false)
   const expires = ref('')
   const page = shallowRef<Page>()
@@ -36,11 +40,13 @@ export function useConsole() {
     busy.value = false
   }
   function clearData() {
+    backup.reset()
     menu.value = paused.value = false
     site.value = job.value = page.value = undefined
     cursors.value = ['']
   }
-  function lock(message: string) {
+  function lock(message: string, end = true) {
+    if (end) backup.endSession()
     cancel()
     clearData()
     proof = expires.value = password.value = ''
@@ -65,7 +71,7 @@ export function useConsole() {
     } catch (err) {
       if (controller.signal.aborted) return
       const status = fail(err)
-      if (status === 401 || status === 403) lock(notice.value)
+      if (status === 401 || status === 403) lock(notice.value, status === 401)
     } finally {
       if (flight === controller) {
         busy.value = false
@@ -79,7 +85,10 @@ export function useConsole() {
     expires.value = data.expiresAt
     session.value = authenticated
     canLogin.value = !authenticated
-    if (!authenticated) clearData()
+    if (!authenticated) {
+      backup.endSession()
+      clearData()
+    }
   }
   async function check(signal: AbortSignal) {
     const data = await request<Session>('session', signal)
@@ -120,17 +129,47 @@ export function useConsole() {
     } else if (!validID(id)) {
       throw new Failure(404)
     } else if (route.name === 'site') {
-      const result = await request<Environment>('environments/' + id, signal)
+      const result = await environment(id, signal)
+      await backup.recover(id, signal)
       signal.throwIfAborted()
-      if (result.id !== id || !Array.isArray(result.workers)) throw new Failure()
       site.value = result
     } else if (route.name === 'job') {
       const result = await request<Job>('jobs/' + id, signal)
       signal.throwIfAborted()
       if (result.id !== id || !validID(result.environmentId)) throw new Failure()
       job.value = result
+      await backup.observe(result, signal)
+      signal.throwIfAborted()
       schedule()
     }
+  }
+  function confirmBackup(id: string, revision: number, retry?: Intent) {
+    const displayed = site.value
+    if (!session.value || !displayed || busy.value || cooldown.value || route.params.id !== id ||
+        id !== displayed.id || retry !== backup.intent.value || revision !== (retry?.revision ?? displayed.revision)) return
+    void run(async signal => {
+      if (!await check(signal)) return
+      signal.throwIfAborted()
+      try {
+        const jobId = await backup.send(id, revision, retry, proof, signal)
+        signal.throwIfAborted()
+        if (jobId) await router.push('/jobs/' + jobId)
+      } catch (err) {
+        signal.throwIfAborted()
+        if (!(err instanceof Failure)) throw err
+        if (err.status === 403) {
+          if (await check(signal)) backup.issue.value = 'Request denied. Session checked. Review before retrying.'
+          return
+        }
+        if (err.status === 404) site.value = undefined
+        if (err.status !== 409 || err.code !== 'stale_revision') throw err
+        site.value = undefined
+        const updated = await environment(id, signal)
+        site.value = updated
+        backup.issue.value = 'Revision r' + revision + ' was refused. Current revision is r' +
+          updated.revision + '. Review the change and confirm a new backup.'
+      }
+    })
   }
   function refresh(history = cursors.value) {
     if (cooldown.value) return
@@ -213,9 +252,9 @@ export function useConsole() {
     }
     if (session.value && now.value >= Date.parse(expires.value)) lock('Your session expired. Check the session to sign in again.')
   }
-  const hide = () => lock('')
+  const hide = () => lock('', false)
   function show(event: PageTransitionEvent) {
-    if (event.persisted) { lock(''); void refresh() }
+    if (event.persisted) { lock('', false); void refresh() }
   }
   watch(() => route.path, () => {
     cancel()
@@ -246,6 +285,6 @@ export function useConsole() {
     document.removeEventListener('keydown', activity)
     document.removeEventListener('pointerdown', activity)
   })
-  return { session, canLogin, password, expires, login, logout, menu, refresh, notice, busy,
+  return { backup, confirmBackup, session, canLogin, password, expires, login, logout, menu, refresh, notice, busy,
     page, site, job, cursors, cooldown, now, paused }
 }

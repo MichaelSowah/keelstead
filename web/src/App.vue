@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import BackupDialog from './BackupDialog.vue'
 import mark from './mark.svg'
 import { useConsole } from './console'
 import { age, human, jobResult, statusLabel, pending, statusKind, typeIcon, typeName, utc, waitReasons } from './presentation'
@@ -6,8 +7,9 @@ import { stateIcons } from './icons'
 
 const revision = import.meta.env.VITE_REVISION
 const source = import.meta.env.VITE_SOURCE
-const { session, canLogin, password, expires, login, logout, menu, refresh, notice, busy,
+const { backup, confirmBackup, session, canLogin, password, expires, login, logout, menu, refresh, notice, busy,
   page, site, job, cursors, cooldown, now, paused } = useConsole()
+const { intent, issue, blocked, wait, sending, refreshed } = backup
 </script>
 
 <template>
@@ -77,6 +79,20 @@ const { session, canLogin, password, expires, login, logout, menu, refresh, noti
             <span class="symbol hero" :data-type="site.type"><UIcon :name="typeIcon(site.type)" /></span>
             <div><h1>{{ site.domain }}</h1><p>{{ typeName(site.type) }} · Live revision r{{ site.revision }}</p></div>
             <span class="status" :title="site.state" :data-state="statusKind(site.state)"><UIcon :name="stateIcons[statusKind(site.state)]" />{{ statusLabel(site.state) }}</span>
+            <div class="backup-action" v-if="!blocked && !intent">
+              <BackupDialog :site="site" :disabled="busy || !!cooldown || !!wait || !!notice" @confirm="confirmBackup" />
+            </div>
+          </div>
+          <div v-if="sending" role="status" class="backup-note">Submitting backup request…</div>
+          <div v-else-if="issue || intent || wait" class="backup-note flexline">
+            <div :role="issue || wait ? 'alert' : 'status'">
+              <span v-if="issue">{{ issue }}</span>
+              <span v-if="wait"> Try again in {{ wait }}s.</span>
+              <p v-if="intent && !blocked">{{ intent.jobId ? 'Backup in progress or awaiting review' : 'Unconfirmed backup' }} · r{{ intent.revision }}</p>
+            </div>
+            <UButton v-if="blocked" color="neutral" variant="outline" @click="backup.discard(site.id)">I checked history</UButton>
+            <RouterLink v-else-if="intent?.jobId" :to="'/jobs/' + intent.jobId">View job</RouterLink>
+            <BackupDialog v-else-if="intent" :site="site" :retry="intent" :disabled="busy || !!cooldown || !!wait || !!notice" @confirm="confirmBackup" />
           </div>
           <div class="tabs"><span aria-current="page">Overview</span></div>
           <div class="columns">
@@ -109,6 +125,7 @@ const { session, canLogin, password, expires, login, logout, menu, refresh, noti
             <span class="symbol"><UIcon name="i-lucide-archive" /></span><h1>Backup job</h1>
             <span role="status" aria-atomic="true" class="status" :title="job.state" :data-state="statusKind(job.state)"><UIcon :name="stateIcons[statusKind(job.state)]" />{{ statusLabel(job.state) }}</span>
           </div>
+          <p class="backup-note" v-if="issue" role="alert">{{ issue }}</p>
           <section class="card job">
             <h2>Job details</h2>
             <dl>
@@ -116,6 +133,11 @@ const { session, canLogin, password, expires, login, logout, menu, refresh, noti
               <div><dt>Environment</dt><dd class="identifier"><RouterLink :to="'/environments/' + job.environmentId">{{ job.environmentId }}</RouterLink></dd></div>
               <div><dt>Requested revision</dt><dd>r{{ job.revision }}</dd></div>
               <div><dt>Result</dt><dd>{{ jobResult(job.state, job.resultCode) }}</dd></div>
+              <div v-if="job.state === 'succeeded'"><dt>Last site backup</dt>
+                <dd>{{ refreshed?.lastBackupAt ? utc(refreshed.lastBackupAt) : refreshed ? 'No retained site backup' : 'Checking site details…' }}
+                  <small>Archive verification is separate.</small>
+                </dd>
+              </div>
               <div><dt>Wait reason</dt><dd>{{ Object.hasOwn(waitReasons, job.waitCode) ? waitReasons[job.waitCode] : 'Unknown' }}
                 <small v-if="job.holdId">Review hold {{ job.holdId }}</small></dd></div>
               <div><dt>Delays later changes</dt><dd>{{ job.blocksLaterChanges ? 'Yes' : 'No' }}</dd></div>
