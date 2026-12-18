@@ -557,24 +557,24 @@ Use `not-applied` only when the change is absent. A reviewed attempt keeps its o
 
 ## Inspect retired environments
 
-**v0.3.7-dev.2 · local root CLI only.** List archived identities, then copy the exact lowercase environment UUID from the first column. Check both IDs if the original domain is in use again.
+**v0.3.7-dev.3 · local root CLI only.** List archived identities, then copy the exact lowercase environment UUID from the first column. Check both IDs if the original domain is in use again.
 
 ```bash
 keelstead site retired
 keelstead site purge "$ENVIRONMENT_UUID" --check
 ```
 
-A bare `keelstead site purge UUID` produces the same read-only preview. It accepts no domain, wildcard, confirmation, waiver or resume option. It prints referenced inventory rows, deployments, release IDs, managed paths, logical sizes, database and role identities, retained history, local receipts and blockers. An exit status of 0 means the inspection completed without detected blockers. Status 1 means blocked or unavailable, and 2 means invalid arguments. No result authorizes removal.
+A bare `keelstead site purge UUID` produces the same read-only preview. A plain preview accepts only one exact UUID and never issues a confirmation. It prints referenced inventory rows, deployments, release IDs, managed paths, logical sizes, database and role identities, retained history, local receipts and blockers. An exit status of 0 means the inspection completed without detected blockers. Status 1 means blocked or unavailable, and 2 means invalid arguments. No result authorizes removal.
 
 Use inventory 18–27 and queue 4 for the preview. A missing queue, unsafe path, unknown dependency or unavailable service prevents a complete result. Settle other activity and investigate any reported conflict separately. Listing reads only the inventory and also works on older inventories. The figures estimate logical data size. They exclude unknown resources, SQLite page reuse, images and retained copies. Receipts cannot prove that an archive contains the target. See the [recovery design](milestones/v0.3.7-recovery.md).
 
-The [preview](milestones/v0.3.7.md#step-d--read-only-preview) leaves the site retired. Only retired **leaf environments** can qualify for later [permanent removal](BACKUP-RECOVERY.md#planned-retired-data-removal). No other environment, including another retired one, may depend on the target's history or share its release ID.
+The [preview](milestones/v0.3.7.md#step-d--read-only-preview) leaves the site retired. Only retired **leaf environments** can qualify for [permanent removal](BACKUP-RECOVERY.md#planned-retired-data-removal). No other environment, including another retired one, may depend on the target's history or share its release ID.
 
 At the [last test VPS count](milestones/v0.3.7.md#vps-lineage-count), 17 of 54 retired environments passed the dependency check. Ownership, activity and backup checks can narrow that list further. **Removal will not reclaim Docker image space.** Existing backups also keep their own retention schedules.
 
 ## Inventory 27 and the retirement audit
 
-**Development build, disposable lab only.** The read-only preview works on schema 26. Leave existing hosts there until the separate upgrade review. Inventory 27 adds historical evidence for retired environments. No command permanently removes them.
+**Development build, disposable lab only.** The read-only preview works on schema 26. Leave existing hosts there until the separate upgrade review. Inventory 27 adds historical evidence, a journal and completion records for retired environments.
 
 Start from a settled schema 26 inventory. Stop producers and timers, let jobs settle, resolve holds, then pause agent dispatch. Take a fresh full host backup, verify its ciphertext locally and its decrypted contents off-host, and save a matched rollback set using the [recovery procedure](milestones/v0.3.7-recovery.md#e1-migration-and-downgrade). Set `ID` to the full archive UUID.
 
@@ -586,6 +586,35 @@ keelstead audit export --purge
 Read the host, backup ID and date at the terminal before confirming. No unattended approval exists. The CLI rejects a backup from another host, a site backup, a changed inventory, future completion times and backups older than 24 hours. A repeat on a validated 27 requires no prompt. The queue stays on schema 4. If a queue exists it must be idle and paused. A CLI-only installation with no queue does not create one.
 
 The export writes structured inventory events as JSON lines to standard output. Protect them as operator evidence. The existing `audit export` continues to read the management audit. Verify the new inventory, job history, unchanged routes and a new full backup before resuming only the producers that were previously active. **v0.3.6 cannot open schema 27.** Prefer forward repair. A downgrade requires offline restoration of the approved matching pre-upgrade set.
+
+## Permanently remove a retired environment
+
+**Development build on a disposable lab host only.** The released v0.3.6 CLI only retires sites. Permanent removal needs inventory 27, queue 4, local root and a controlling terminal. Keep all other administrators and automation away from the target, including direct changes to PostgreSQL, systemd, Docker or the filesystem. Settle pending jobs and review holds. Stop any active target backup timer. Do not remove its unit files by hand.
+
+1. Run the [plain preview](#inspect-retired-environments). Match the archived domain, application, environment UUID and any replacement. Resolve every blocker. A domain may now belong to a different site.
+2. Take a **new full host backup** after retirement. [Verify both copies](BACKUP-RECOVERY.md#encrypted-backups), including the decrypted manifest on your workstation. Keep the recovery identity off the host. Check the retirement coverage digest, exact UUID, captured status and fingerprint. A site or fallback backup is insufficient.
+3. Set `ID` to that archive UUID. The initial check requires a complete local archive from this inventory, at most 24 hours old. Review the remaining resources and compare both fingerprints and the encrypted file SHA-256 with the off-host copy.
+
+```bash
+keelstead site purge "$ENVIRONMENT_UUID" --check --backup="$ID"
+```
+
+4. If you intend permanent removal, run the printed `--confirm=TOKEN` command within ten minutes. Type the archived domain exactly and enter the full SHA-256 of the verified off-host ciphertext. This is your attestation of off-host verification. Keep the token private. Changed plans require a fresh preview.
+5. Check the completion ID with `keelstead site purge "$ENVIRONMENT_UUID" --status`, export the audit and verify a new full backup. Existing archives can still contain removed data. Expect no Docker image cleanup or secure media erasure.
+
+**Waiving recovery can permanently lose data.** Retired PostgreSQL environments have no coverage proof in this release, even if their dumps verify. Leave them retired unless the operator deliberately accepts that loss. The separate `--check --waive-backup` choice requires the domain and then the exact phrase `PURGE WITHOUT BACKUP`. All ownership, dependency, capacity and service checks still apply. Never use this option for the VPS trial.
+
+### Interrupted removal
+
+```bash
+keelstead site retired
+keelstead site purge "$ENVIRONMENT_UUID" --status
+keelstead audit export --purge
+```
+
+Stop and investigate any unexpected resource or identity. Keep the holding folders intact. If SQLite reports an interrupted write, let the normal inventory writer recover the journal before repeating the read-only inspection. Never delete a sidecar by hand. Reconciliation and service startup do not resume removal.
+
+Use the status command's new check for the **same UUID and operation**. Review the remaining steps, then confirm again at the terminal. A pinned archive is checked again even after 24 hours. Loss of that archive requires an explicit waiver or recovery of the verified copy. Once recovery is waived, every resume needs a fresh waiver. A completed operation reports its original result. There is no automatic undo.
 
 ## Backups
 

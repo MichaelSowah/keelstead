@@ -4,7 +4,7 @@ Keelstead is a free, open-source, self-hosted platform for deploying, managing a
 
 Use Keelstead to rehearse a PHP upgrade. Clone a site into private staging, test a newer PHP version, promote the exact image that passed and roll back the code while keeping new orders and uploads. Go and Node.js services, static websites, prebuilt HTTP images and reverse proxies share the same release history and routing controls.
 
-**[v0.3.6 released and tagged](docs/milestones/v0.3.6.md#release-notes) · 18 December 2026.** An independent rebuild matched both Linux packages and the dashboard manifest. [v0.3.7 is open on `dev`](docs/milestones/v0.3.7.md). The first step is a read-only preview of permanent removal for retired environments with no surviving dependencies.
+**[v0.3.6 released and tagged](docs/milestones/v0.3.6.md#release-notes) · 18 December 2026.** An independent rebuild matched both Linux packages and the dashboard manifest. [v0.3.7 is open on `dev`](docs/milestones/v0.3.7.md). The [local CLI](docs/CLI.md#inspect-retired-environments) can preview permanent removal of retired environments. Guarded execution and explicit resume are under review in the disposable lab.
 
 v0.3.6 adds [Node.js 24 and 26](docs/DEPLOYMENT.md#nodejs-http-service) as a sixth application type. Node.js runs inside each application image. Creating or importing a Node.js site requires an explicit [inventory upgrade to schema 26](docs/CLI.md#inventory-schema-26) after a fresh, verified full backup.
 
