@@ -76,11 +76,8 @@ func TestPinnedImage(t *testing.T) {
 
 func TestNodeRuntimeSpec(t *testing.T) {
 	s := Spec{"app.example", "node", 8080, "/health", false}
-	if err := s.ValidateRuntime(); err != nil {
+	if err := s.Validate(); err != nil {
 		t.Fatal(err)
-	}
-	if s.Validate() == nil {
-		t.Fatal("registration enabled before the lifecycle review")
 	}
 	for _, change := range []func(*Spec){
 		func(p *Spec) { p.SPA = true },
@@ -91,7 +88,7 @@ func TestNodeRuntimeSpec(t *testing.T) {
 	} {
 		bad := s
 		change(&bad)
-		if bad.ValidateRuntime() == nil {
+		if bad.Validate() == nil {
 			t.Fatalf("invalid runtime spec accepted: %+v", bad)
 		}
 	}

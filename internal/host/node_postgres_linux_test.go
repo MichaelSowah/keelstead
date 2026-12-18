@@ -112,7 +112,7 @@ func TestNodePostgresUpgrade(t *testing.T) {
 	dst, _, identity := nodeHost(t)
 	upgradeForNode(t, dst, identity)
 	run := func(token string) (ImportPlan, error) {
-		return dst.restoreSite(ctx, receipt.ID, path, "copy.test", token, bytes.NewReader(read(t, m.host.key())), site.Spec.ValidateRuntime)
+		return dst.RestoreSite(ctx, receipt.ID, path, "copy.test", token, bytes.NewReader(read(t, m.host.key())))
 	}
 	p, err := run("")
 	must(t, err)
@@ -150,7 +150,7 @@ func TestNodePostgresUpgrade(t *testing.T) {
 	}
 	restored, engine, _ := nodeHost(t)
 	restore := func(token string) (RestorePlan, error) {
-		return restored.restoreHost(ctx, full.ID, path, token, bytes.NewReader(read(t, m.host.key())), site.Spec.ValidateRuntime)
+		return restored.Restore(ctx, full.ID, path, token, bytes.NewReader(read(t, m.host.key())))
 	}
 	plan, err := restore("")
 	must(t, err)

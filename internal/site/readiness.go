@@ -24,7 +24,7 @@ func (s Site) CheckHTTP(ctx context.Context, port uint16) error {
 }
 
 func (s Site) probe(ctx context.Context, backendPort uint16, retry bool) error {
-	if err := s.ValidateRuntime(); err != nil {
+	if err := s.Validate(); err != nil {
 		return err
 	}
 	if backendPort == 0 {

@@ -128,7 +128,7 @@ func createOptions(s site.Site, networkID, hostPort string) client.ContainerCrea
 }
 
 func (d *Docker) Create(ctx context.Context, s site.Site, env site.Environment) (string, error) {
-	if err := s.Spec.ValidateRuntime(); err != nil {
+	if err := s.Spec.Validate(); err != nil {
 		return "", err
 	}
 	if err := s.Allows(s.Candidate.Image); err != nil {

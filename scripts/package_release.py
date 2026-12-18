@@ -16,7 +16,7 @@ import tempfile
 sys.dont_write_bytecode = True
 from dashboard import ROOT, digest, revision, verify
 
-VERSION = "v0.3.6-dev.4"
+VERSION = "v0.3.6-dev.5"
 RC = "4d8cbcf2058aa31f676af57045b17510a2e89215"
 RC_HASH = {
     "amd64": "d039fc9aa40e111c2c2934b4544b302ffc6e6bb5ccd804990ba748e513dedae0",

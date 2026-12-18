@@ -88,11 +88,7 @@ type ImportPlan struct {
 	Revision                            int64
 }
 
-func (m SiteManager) RestoreSite(ctx context.Context, id, path, domain, confirm string, in io.Reader) (ImportPlan, error) {
-	return m.restoreSite(ctx, id, path, domain, confirm, in, site.Spec.Validate)
-}
-
-func (m SiteManager) restoreSite(ctx context.Context, id, path, domain, confirm string, in io.Reader, admit func(site.Spec) error) (plan ImportPlan, err error) {
+func (m SiteManager) RestoreSite(ctx context.Context, id, path, domain, confirm string, in io.Reader) (plan ImportPlan, err error) {
 	if err = site.CheckCustomerDomain(domain); err != nil {
 		return
 	}
@@ -147,7 +143,7 @@ func (m SiteManager) restoreSite(ctx context.Context, id, path, domain, confirm 
 				return inventory.ErrNodeSchema
 			}
 		}
-		if e = admit(src.Spec); e != nil {
+		if e = src.Spec.Validate(); e != nil {
 			return e
 		}
 		if b.OS != h.OS || b.Architecture != h.Architecture || src.Candidate.Open() || env.Retired || src.Recovery {

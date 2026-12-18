@@ -61,7 +61,7 @@ const usage = `Keelstead — single-server host management
   keelstead database create DOMAIN NAME
   keelstead database list
   keelstead database status DOMAIN NAME
-  keelstead site create DOMAIN --type=php|go|docker --port=8080 --health=/health [--database=postgresql]
+  keelstead site create DOMAIN --type=php|go|node|docker --port=8080 --health=/health [--database=postgresql]
   keelstead site create DOMAIN --type=static [--spa]
   keelstead site create DOMAIN --type=proxy [--health=/]
   keelstead site authorize DOMAIN (--upstream=URL | --test-upstream=URL)

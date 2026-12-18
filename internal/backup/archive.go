@@ -282,7 +282,7 @@ func Verify(src io.Reader, id string) (Manifest, error) {
 				if s.Type == "node" && m.Schema < inventory.NodeSchemaVersion {
 					return m, fmt.Errorf("invalid backup site specification: %w", inventory.ErrNodeSchema)
 				}
-				if err := s.Spec.ValidateRuntime(); err != nil {
+				if err := s.Spec.Validate(); err != nil {
 					return m, fmt.Errorf("invalid backup site specification: %w", err)
 				}
 				prefix := "sites/" + s.ID + "/"

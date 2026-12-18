@@ -92,11 +92,9 @@ func TestNodeHostRecovery(t *testing.T) {
 	src, id, path, key := nodeArchive(t, "")
 	for _, changed := range []bool{true, false} {
 		m, d, targetKey := nodeHost(t)
-		if _, err := m.Restore(ctx, id, path, "", bytes.NewReader(key)); err == nil || !strings.Contains(err.Error(), "not enabled") {
-			t.Fatal("public restore gate", err)
-		}
+
 		restore := func(token string) (RestorePlan, error) {
-			return m.restoreHost(ctx, id, path, token, bytes.NewReader(key), site.Spec.ValidateRuntime)
+			return m.Restore(ctx, id, path, token, bytes.NewReader(key))
 		}
 		plan, e := restore("")
 		must(t, e)
@@ -160,7 +158,7 @@ func TestNodeImport(t *testing.T) {
 	m, d, k := nodeHost(t)
 	must(t, m.UpgradeWorkers(ctx))
 	run := func(ctx context.Context, token string) (ImportPlan, error) {
-		return m.restoreSite(ctx, id, path, "copy.test", token, bytes.NewReader(key), site.Spec.ValidateRuntime)
+		return m.RestoreSite(ctx, id, path, "copy.test", token, bytes.NewReader(key))
 	}
 	before := read(t, m.host.database())
 	for _, token := range []string{"", "confirmation"} {
@@ -172,9 +170,7 @@ func TestNodeImport(t *testing.T) {
 		t.Fatal("schema 25 changed")
 	}
 	upgradeForNode(t, m, k)
-	if _, e := m.RestoreSite(ctx, id, path, "copy.test", "", bytes.NewReader(key)); e == nil || !strings.Contains(e.Error(), "not enabled") {
-		t.Fatal("public import gate", e)
-	}
+
 	before = read(t, m.host.database())
 	p, e := run(ctx, "")
 	must(t, e)
@@ -213,7 +209,7 @@ func TestNodeImportRuntimeMismatch(t *testing.T) {
 	dst, d, k := nodeHost(t)
 	upgradeForNode(t, dst, k)
 	run := func(token string) (ImportPlan, error) {
-		return dst.restoreSite(ctx, id, path, "copy.test", token, bytes.NewReader(key), site.Spec.ValidateRuntime)
+		return dst.RestoreSite(ctx, id, path, "copy.test", token, bytes.NewReader(key))
 	}
 	plan, err := run("")
 	must(t, err)

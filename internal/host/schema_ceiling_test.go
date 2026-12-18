@@ -99,11 +99,13 @@ func editManifest(t *testing.T, data []byte, edit func(*backup.Manifest)) []byte
 	return out.Bytes()
 }
 
-func TestNodeRefusedByCreateAndRecovery(t *testing.T) {
+func TestNodeRefusedBelowSchema26(t *testing.T) {
 	m, _, key, _ := workerSource(t)
 	must(t, m.UpgradeWorkers(t.Context()))
-	if _, err := m.Create(site.Spec{Type: "node", Domain: "app.test", Port: 8080, Health: "/"}); err == nil {
-		t.Fatal("registered Node.js")
+	before := read(t, m.host.database())
+	if _, err := m.Create(site.Spec{Type: "node", Domain: "app.test", Port: 8080, Health: "/"}); err == nil ||
+		!strings.Contains(err.Error(), "keelstead inventory upgrade --to=26") || !bytes.Equal(before, read(t, m.host.database())) {
+		t.Fatal("expected actionable refusal without inventory changes", err)
 	}
 	for _, scope := range []string{"", workerDomain} {
 		r, _, plain := openBackup(t, m, key, scope)

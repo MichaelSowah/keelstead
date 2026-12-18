@@ -81,7 +81,7 @@ func bindStaging(tx *sql.Tx, version int, prod site.Site, b site.CloneBaseline) 
 	}
 	spec := prod.Spec
 	spec.Domain = b.Target
-	if err := spec.ValidateRuntime(); err != nil {
+	if err := spec.Validate(); err != nil {
 		return err
 	}
 	stage, err := registerTx(tx, version, prod.ServerID, spec, prod.ID)

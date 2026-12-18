@@ -13,7 +13,6 @@ import (
 
 	"filippo.io/age"
 	"github.com/keelstead/keelstead/internal/agent"
-	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/site"
 )
 
@@ -75,15 +74,12 @@ func upgradeForNode(t *testing.T, m SiteManager, key age.Identity) {
 	must(t, err)
 }
 
-// Exercise the storage layer directly until Step D opens site create.
 func registerNode(t *testing.T, m SiteManager, domain string) {
 	t.Helper()
-	must(t, m.withInventory(true, func(db *inventory.Store, h inventory.Server) error {
-		_, err := db.Register(h.ID, site.Spec{Domain: domain, Type: "node", Health: "/", Port: 8080})
-		return err
-	}))
+	_, err := m.Create(site.Spec{Domain: domain, Type: "node", Health: "/", Port: 8080})
+	must(t, err)
 	must(t, m.Authorize(domain, stageRepo))
-	_, err := m.ChangeSettings(domain, map[string]site.Setting{"LIVE_ONLY": {Secret: true, Value: "private-value"}})
+	_, err = m.ChangeSettings(domain, map[string]site.Setting{"LIVE_ONLY": {Secret: true, Value: "private-value"}})
 	must(t, err)
 }
 

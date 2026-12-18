@@ -74,8 +74,17 @@ func TestInventoryUpgrade(t *testing.T) {
 	a.success(agent.Request{Operation: "backup"})
 	stop()
 	checkInventoryVersion(t, m, 26)
-	if _, err = m.Create(site.Spec{Type: "node", Domain: "new.test", Port: 8080, Health: "/"}); err == nil {
-		t.Fatal("enabled Node registration early")
+	spec := site.Spec{Type: "node", Domain: "new.test", Port: 8080, Health: "/"}
+	first, err := m.Create(spec)
+	must(t, err)
+	again, err := m.Create(spec)
+	must(t, err)
+	if first.ID == "" || again.ID != first.ID || again.Spec != spec {
+		t.Fatal("Node.js registration was not idempotent")
+	}
+	spec.Port++
+	if _, err = m.Create(spec); !errors.Is(err, site.ErrConflict) {
+		t.Fatal("conflicting Node.js registration accepted", err)
 	}
 	// Snapshot and verify a new host backup through the real inventory reader.
 	_, manifest, _ := openBackup(t, m, key, "")

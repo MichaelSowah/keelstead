@@ -59,7 +59,7 @@ func scanSite(row interface{ Scan(...any) error }) (site.Site, error) {
 	if err != nil {
 		return s, err
 	}
-	if uuid.Validate(s.ID) != nil || uuid.Validate(s.ServerID) != nil || s.Spec.ValidateRuntime() != nil {
+	if uuid.Validate(s.ID) != nil || uuid.Validate(s.ServerID) != nil || s.Spec.Validate() != nil {
 		return site.Site{}, errors.New("invalid site record")
 	}
 	if (s.Repository != "" && site.Repository(s.Repository) != nil) || (c.ID != "" && (uuid.Validate(c.ID) != nil || !s.Direct() && s.Allows(c.Image) != nil)) {
@@ -168,7 +168,7 @@ func (s *Store) RegisterStaging(prod site.Site, domain string) (site.Site, error
 }
 func (s *Store) register(serverID string, spec site.Spec, parent string) (site.Site, error) {
 	var empty site.Site
-	if err := spec.ValidateRuntime(); err != nil {
+	if err := spec.Validate(); err != nil {
 		return empty, err
 	}
 	version, err := s.schemaVersion()

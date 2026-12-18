@@ -161,17 +161,8 @@ var nodeVersion = regexp.MustCompile(`^Node[.]js v(24|26)\.(0|[1-9][0-9]{0,8})\.
 // Use the same exact release syntax for probes and persisted deployments.
 func ValidNodeRuntime(runtime string) bool { return nodeVersion.MatchString(runtime) }
 
-// Validate gates new registrations and backup recovery until the Node.js
-// lifecycle and archive checks have passed review.
+// Validate checks the application type and its HTTP configuration.
 func (s Spec) Validate() error {
-	if s.Type == "node" {
-		return errors.New("Node.js site registration and recovery are not enabled in this build")
-	}
-	return s.ValidateRuntime()
-}
-
-// ValidateRuntime checks the shape of an existing site's deployment.
-func (s Spec) ValidateRuntime() error {
 	if name, err := Domain(s.Domain); err != nil || name != s.Domain {
 		return errors.New("expected a normalized site domain")
 	}
@@ -185,7 +176,7 @@ func (s Spec) ValidateRuntime() error {
 		return validateHealth(s.Health)
 	}
 	if !s.Container() {
-		return errors.New("choose --type=php, go, docker, static or proxy")
+		return errors.New("choose --type=php, go, node, docker, static or proxy")
 	}
 	if s.Port < 1 || s.Port > 65535 {
 		return errors.New("--port must be between 1 and 65535")
