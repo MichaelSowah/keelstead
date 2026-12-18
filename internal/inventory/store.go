@@ -74,7 +74,11 @@ func Open(path string, readOnly bool) (*Store, error) {
 	s := &Store{db: db}
 	// A new, empty file is version zero until Create. Refuse a newer
 	// inventory before returning a handle, even for read-only operations.
-	if _, err = s.readVersion(); err != nil {
+	v, err := s.readVersion()
+	if err == nil && v == NodeSchemaVersion {
+		err = checkNodeLayout(db, v)
+	}
+	if err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -116,8 +120,8 @@ func (s *Store) readVersion() (int, error) {
 	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return 0, err
 	}
-	if version > workerGroupVersion {
-		return 0, fmt.Errorf("unsupported inventory schema %d (this build supports up to %d)", version, workerGroupVersion)
+	if version > NodeSchemaVersion {
+		return 0, fmt.Errorf("unsupported inventory schema %d (this build supports up to %d)", version, NodeSchemaVersion)
 	}
 	return version, nil
 }

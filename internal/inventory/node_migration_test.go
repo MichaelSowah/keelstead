@@ -22,6 +22,8 @@ import (
 func nodeFixture(t *testing.T, version int) (*Store, string) {
 	t.Helper()
 	s, prod := workerInventory(t, min(version, 24))
+	_, err := s.db.Exec("UPDATE jobs SET step='complete',finished_at=CURRENT_TIMESTAMP WHERE operation='init'")
+	workerCheck(t, err)
 	if version >= 22 {
 		for _, kind := range []string{"php", "go", "static", "proxy"} {
 			spec := site.Spec{Type: kind, Domain: kind + ".test", Health: "/"}
@@ -150,7 +152,20 @@ func TestNodeSchema(t *testing.T) {
 			// exact SQL everywhere else, including every child reference.
 			want.objects[table] = strings.Replace(want.objects[table], "CREATE TABLE sites (", `CREATE TABLE "sites" (`, 1)
 			want.objects[table] = strings.Replace(want.objects[table], "'static','proxy'))", "'static','proxy','node'))", 1)
-			workerCheck(t, prepareNodeSchema(t.Context(), s.db, nil))
+			if v < 25 {
+				before := inventoryRows(t, s.db)
+				if err := s.UpgradeNodeSchema(t.Context()); err == nil {
+					t.Fatal("silently upgraded worker tables")
+				}
+				checkNodeVersion(t, s.db, v)
+				if !reflect.DeepEqual(before, inventoryRows(t, s.db)) {
+					t.Fatal("changed old schema")
+				}
+				workerCheck(t, s.UpgradeWorkers())
+			}
+			workerCheck(t, s.UpgradeNodeSchema(t.Context()))
+			workerCheck(t, s.UpgradeWorkers())
+			workerCheck(t, s.UpgradeNodeSchema(t.Context()))
 			checkNodeVersion(t, s.db, 26)
 			got := inventoryRows(t, s.db)
 			if !reflect.DeepEqual(want.tables, got.tables) {
@@ -182,8 +197,11 @@ func TestNodeSchema(t *testing.T) {
 			_, err = s.db.Exec(add, "node")
 			workerCheck(t, err)
 			workerCheck(t, s.Close())
-			if db, err := Open(path, false); db != nil || err == nil || !strings.Contains(err.Error(), "schema 26") {
-				t.Fatal("production opened 26", err)
+			for _, ro := range []bool{true, false} {
+				db, err := Open(path, ro)
+				workerCheck(t, err)
+				checkNodeVersion(t, db.db, 26)
+				workerCheck(t, db.Close())
 			}
 		})
 	}
@@ -234,15 +252,20 @@ func TestNodeSchemaCrash(t *testing.T) {
 	if path := os.Getenv("KEELSTEAD_TEST_NODE_DB"); path != "" {
 		s, err := Open(path, false)
 		workerCheck(t, err)
-		t.Fatal(prepareNodeSchema(t.Context(), s.db, func() error { return syscall.Kill(os.Getpid(), syscall.SIGKILL) }))
+		kill := func() error { return syscall.Kill(os.Getpid(), syscall.SIGKILL) }
+		if os.Getenv("KEELSTEAD_TEST_KILL") == "before" {
+			t.Fatal(prepareNodeSchema(t.Context(), s.db, kill))
+		}
+		workerCheck(t, s.UpgradeNodeSchema(t.Context()))
+		t.Fatal(kill())
 	}
-	for _, v := range []int{1, 22, 24, 25} {
-		t.Run(fmt.Sprint(v), func(t *testing.T) {
-			s, path := nodeFixture(t, v)
+	for _, point := range []string{"before", "after"} {
+		t.Run(point, func(t *testing.T) {
+			s, path := nodeFixture(t, 25)
 			before := inventoryRows(t, s.db)
 			workerCheck(t, s.Close())
 			cmd := exec.Command(os.Args[0], "-test.run=^TestNodeSchemaCrash$")
-			cmd.Env = append(os.Environ(), "KEELSTEAD_TEST_NODE_DB="+path)
+			cmd.Env = append(os.Environ(), "KEELSTEAD_TEST_NODE_DB="+path, "KEELSTEAD_TEST_KILL="+point)
 			out, err := cmd.CombinedOutput()
 			var exit *exec.ExitError
 			if !errors.As(err, &exit) || exit.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
@@ -251,10 +274,43 @@ func TestNodeSchemaCrash(t *testing.T) {
 			reopened, err := Open(path, false)
 			workerCheck(t, err)
 			defer reopened.Close()
-			checkNodeVersion(t, reopened.db, v)
-			if !reflect.DeepEqual(before, inventoryRows(t, reopened.db)) {
+			want := 25
+			if point == "after" {
+				want = 26
+			}
+			checkNodeVersion(t, reopened.db, want)
+			if !reflect.DeepEqual(before.tables, inventoryRows(t, reopened.db).tables) {
 				t.Fatal("data changed after SIGKILL")
 			}
+			workerCheck(t, reopened.UpgradeNodeSchema(t.Context()))
+			checkNodeVersion(t, reopened.db, 26)
 		})
+	}
+}
+
+func TestNodeSchemaRejectsWrongLayout(t *testing.T) {
+	for _, sql := range []string{"PRAGMA user_version=26", "DROP VIEW processes", "ALTER TABLE sites ADD COLUMN extra TEXT"} {
+		s, path := nodeFixture(t, 25)
+		_, err := s.db.Exec(sql)
+		workerCheck(t, err)
+		before := inventoryRows(t, s.db)
+		if _, err = s.NodeUpgradeState(); err == nil {
+			t.Fatal("accepted", sql)
+		}
+		if err = s.UpgradeNodeSchema(t.Context()); err == nil {
+			t.Fatal("upgraded", sql)
+		}
+		if !reflect.DeepEqual(before, inventoryRows(t, s.db)) {
+			t.Fatal("changed incompatible inventory")
+		}
+		if sql == "PRAGMA user_version=26" {
+			workerCheck(t, s.Close())
+			for _, ro := range []bool{true, false} {
+				if db, e := Open(path, ro); e == nil {
+					db.Close()
+					t.Fatal("accepted relabelled database")
+				}
+			}
+		}
 	}
 }

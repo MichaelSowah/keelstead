@@ -186,7 +186,7 @@ func TestWorkerSchemaConstraints(t *testing.T) {
 			t.Fatal(q)
 		}
 	}
-	if _, err := s.db.Exec("PRAGMA user_version=26"); err != nil {
+	if _, err := s.db.Exec("PRAGMA user_version=27"); err != nil {
 		t.Fatal(err)
 	}
 	if s.UpgradeWorkers() == nil {
