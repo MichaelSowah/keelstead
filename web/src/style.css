@@ -21,22 +21,37 @@ body {
 }
 #app { min-height: 100svh; display: flex; flex-direction: column; }
 .frame { width: min(calc(100% - 64px), 1144px); margin-inline: auto; }
-header { background: var(--paper); border-bottom: 1px solid var(--line); }
 .bar, .brand, .nav, .account, .back, .title, .domain, .revision, .pages, .flexline, footer {
   display: flex;
   align-items: center;
   gap: 10px;
 }
-.bar { height: 68px; gap: 38px; color: var(--nav); }
-.brand { font-size: 21px; font-weight: 680; letter-spacing: -.045em; }
-.nav { height: 100%; border-bottom: 2px solid; font-weight: 600; }
-.account { margin-left: auto; font-weight: 540; }
-.account svg:first-child { width: 32px; height: 32px; padding: 7px; background: var(--blue-soft); color: var(--blue); border-radius: 50%; }
-.profile { background: white; padding: 18px; width: 236px; border-radius: 10px; }
-.profile button { margin-top: 12px; width: 100%; }
+.bar {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  height: 69px;
+  padding-inline: 34px;
+  gap: 34px;
+  background: var(--paper);
+  border-bottom: 1px solid var(--line);
+  color: var(--nav);
+  font-size: 13px;
+}
+html { scroll-padding-top: 75px; }
+.brand { margin-right: 22px; color: inherit; font-size: 21px; font-weight: 720; letter-spacing: -.055em; }
+.nav { height: 100%; gap: 8px; padding: 2px 2px 0; border-bottom: 2px solid; font-size: 14px; font-weight: 550; }
+.account { margin-left: auto; padding: 5px 8px; font-weight: 545; border-radius: 7px; }
+.account:is(:hover, [aria-expanded=true]) { background: var(--wash); color: var(--blue); }
+.account .avatar { width: 34px; height: 34px; background: #e1e8ff; }
+.avatar [data-slot=fallback] { color: #3451a5; font-size: 12px; font-weight: 670; }
+.account svg.iconify { font-size: 15px; }
+.profile { padding: 16px 12px 8px; width: 248px; }
+.profile strong, .profile time { padding-inline: 8px; }
+.profile button { margin-top: 13px; width: 100%; }
 svg.iconify { font-size: 17px; flex: none; }
 button:not(:disabled) { cursor: pointer; }
-a, .account:hover { color: var(--blue); }
+a, a.brand:hover { color: var(--blue); }
 :where(button, input, a):focus-visible { outline: 3px solid #608af9; outline-offset: 3px; }
 main { padding-block: 38px 60px; flex: 1; outline: none; }
 .entry { display: grid; place-items: center; }
@@ -95,17 +110,29 @@ dd { font-weight: 510; }
 .identifier { font: 13px/1.5 ui-monospace, monospace; }
 time, small { margin-top: 4px; display: block; font-size: 12px; font-weight: 430; color: var(--muted); }
 footer { justify-content: space-between; padding-block: 20px; border-top: 1px solid var(--line); }
+@media (max-width: 1120px) {
+  .bar { padding-inline: 23px; }
+}
 @media (max-width: 950px) {
   .columns { grid-template-columns: 1fr; }
+}
+@media (max-width: 900px) {
+  .bar { gap: 22px; }
+  .brand { margin-right: 3px; }
+}
+@media (max-width: 740px) {
+  .bar { height: 59px; padding-inline: 16px; gap: 19px; }
+  .brand { margin-right: 0; }
+  a.brand span, .operator { display: none; }
+  .nav { font-size: 13.5px; gap: 5px; }
+  .account { min-height: 44px; padding: 0; gap: 3px; }
+}
+@media (max-width: 370px) {
+  .bar { padding-inline: 11px; gap: 10px; }
 }
 @media (max-width: 680px) {
   .frame { width: calc(100% - 32px); }
   main { padding-block: 26px; }
-  .bar { height: 60px; gap: 18px; }
-  .brand { font-size: 18px; gap: 7px; }
-  .brand img { width: 27px; }
-  .account span { display: none; }
-  .account, .nav { gap: 5px; }
   h1 { font-size: 22px; }
   th, td { padding: 12px; }
   .login { padding: 24px; }
