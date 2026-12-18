@@ -65,7 +65,11 @@ func (m SiteManager) Prune(keep int, confirm string) (p Retention, err error) {
 	if keep < 2 {
 		return p, errors.New("retain at least two backups per scope")
 	}
-	err = m.withInventory(true, func(_ *inventory.Store, h inventory.Server) error {
+	err = m.withInventory(true, func(db *inventory.Store, h inventory.Server) error {
+		_, pin, e := db.PendingPurge()
+		if e != nil {
+			return e
+		}
 		sets, e := m.localReceipts(h.ID)
 		if e != nil {
 			return e
@@ -73,7 +77,7 @@ func (m SiteManager) Prune(keep int, confirm string) (p Retention, err error) {
 		count := map[string]int{}
 		for _, r := range sets {
 			count[r.Scope]++
-			if count[r.Scope] <= keep {
+			if count[r.Scope] <= keep || r.ID == pin {
 				continue
 			}
 			files, e := os.ReadDir(filepath.Join(m.host.backups(), r.ID))
@@ -92,7 +96,7 @@ func (m SiteManager) Prune(keep int, confirm string) (p Retention, err error) {
 			return nil
 		}
 		b, _ := json.Marshal(sets)
-		p.Confirmation = fmt.Sprintf("%x", sha256.Sum256(fmt.Appendf(nil, "prune-v1/%s/%d/%s", h.ID, keep, b)))
+		p.Confirmation = fmt.Sprintf("%x", sha256.Sum256(fmt.Appendf(nil, "prune-v2/%s/%d/%s/%s", h.ID, keep, pin, b)))
 		if confirm == "" {
 			return nil
 		}

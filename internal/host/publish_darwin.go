@@ -15,3 +15,7 @@ func persistent(string) error { return errors.New("recovery mounts require Linux
 func renameNew(from, to string) error {
 	return unix.RenamexNp(from, to, unix.RENAME_EXCL)
 }
+
+func renameAtNew(a int, from string, b int, to string) error {
+	return unix.RenameatxNp(a, from, b, to, unix.RENAME_EXCL)
+}

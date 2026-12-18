@@ -38,7 +38,14 @@ func (m SiteManager) UnscheduleBackup(id string, out io.Writer) error {
 	if !backup.ValidID(id) {
 		return errors.New("invalid schedule ID")
 	}
-	return m.withInventory(true, func(_ *inventory.Store, _ inventory.Server) error {
+	return m.withInventory(true, func(db *inventory.Store, _ inventory.Server) error {
+		target, _, e := db.PendingPurge()
+		if e != nil {
+			return e
+		}
+		if id == target {
+			return errors.New("schedule reserved by interrupted purge")
+		}
 		return systemTimers(out).disable(id)
 	})
 }
