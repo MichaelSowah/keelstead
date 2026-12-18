@@ -14,7 +14,7 @@ The [management setup guide](INSTALLATION.md#optional-management-probe) covers t
 | `keelstead operator reset` | Replace the password and revoke all sessions, even with the agent stopped. |
 | `keelstead operator revoke` | Revoke all sessions and retain the current password. |
 | `keelstead audit export` | Write redacted JSON Lines to stdout. Store the export privately off-host. |
-| `keelstead api enable` | Check the account, directories, agent and port before enabling the loopback listener. Print the exact probe URL and CA fingerprint after an end-to-end check. v0.3.5-dev.1 also prints the separate dashboard URL. |
+| `keelstead api enable` | Check the account, directories, agent and port before enabling the loopback listener. Print the exact probe URL and CA fingerprint after an end-to-end check. Dashboard builds from v0.3.5-dev.1 onward also print the separate dashboard URL. |
 | `keelstead api disable` | Stop the API socket and service before waiting for the writer, then remove the management route. Repeat after interruption. For a port clash, [recover Caddy first](INSTALLATION.md#optional-management-probe), then reconcile customer work. |
 | `keelstead doctor` | Warn about a clash, unfinished toggle, unavailable probe or missing optional components. A management warning alone exits 3. |
 

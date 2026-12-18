@@ -1,10 +1,10 @@
-# Step A · Verify v0.3.5 dashboard packages
+# Verify v0.3.5 dashboard packages
 
 **Local review only.** This checks files without installing the candidate. The [v0.3.4 upgrade guide](UPGRADE-v0.3.4.md) is specific to dev.9 → rc.1. Its original 17 blocks and single-line reader remain unchanged. Use this reader for **both** package formats when preparing v0.3.5. No v0.3.5 VPS installation is authorized.
 
 ## Build from a clean source revision
 
-Use the exact [reviewed Step A source](milestones/v0.3.5-step-a.md), a clean checkout, Go 1.26.12 and Python 3.9 or later. Default Go builds need no Node, package manager, container engine or generated assets. Verify `keelstead-api version` ends in `dashboard=unbuilt`. The development stub returns HTTP 503 on dashboard navigation.
+Use the exact [Step B source](milestones/v0.3.5-step-b.md) at `3d78d1a` for dev.2 or the [Step A source](milestones/v0.3.5-step-a.md) at `95bed5a` for dev.1, a clean checkout, Go 1.26.12 and Python 3.9 or later. Default Go builds need no Node, package manager, container engine or generated assets. Verify `keelstead-api version` ends in `dashboard=unbuilt`. The development stub returns HTTP 503 on dashboard navigation.
 
 ```bash
 set -euo pipefail
@@ -33,7 +33,7 @@ Rebuild after changing the source revision. Keep different builds in separate ch
 
 ## Read both package formats
 
-Use the exact trusted archive hash and commit from the review. Verify on the build machine before transferring, unpacking or executing anything. The [reader](../scripts/package_release.py) checks the outer checksum, exact file set, every internal checksum, source, clean build and Linux architecture. rc.1 requires a single commit line and its known archive hash. dev.1 requires a commit line and `dashboard-sha256=<64 lowercase hex digits>` on line two. The hash covers the exact bytes of `dashboard.json`. That manifest must match the commit and be present in the tagged API binary. Reject missing, additional or malformed lines and unbuilt packages.
+Use the exact trusted archive hash and commit from the review. Verify on the build machine before transferring, unpacking or executing anything. The [reader](../scripts/package_release.py) checks the outer checksum, exact file set, every internal checksum, source, clean build and Linux architecture. rc.1 requires a single commit line and its known archive hash. Each dashboard package requires a commit line and `dashboard-sha256=<64 lowercase hex digits>` on line two. The hash covers the exact bytes of `dashboard.json`. That manifest must match the commit and be present in the tagged API binary. Reject missing, additional or malformed lines and unbuilt packages.
 
 ```bash
 set -euo pipefail
@@ -46,6 +46,9 @@ verify_package amd64 v0.3.4-rc.1 "$rc" d039fc9aa40e111c2c2934b4544b302ffc6e6bb5c
 verify_package arm64 v0.3.4-rc.1 "$rc" 73e03c51f350e9c1c45eb948f4ade38030162736811deea8bfb1353838af96a2
 verify_package amd64 v0.3.5-dev.1 "$dev" 1928a19f4a3386ad68b86f647feb2ec252d0a2265218d43d1b1e3c1d9602e062
 verify_package arm64 v0.3.5-dev.1 "$dev" 9df3cb71f1c4e653d5e1c203af8841450936bbf1b4d65426c4abe07d28e983ce
+reads=3d78d1a72a51ba1294a8bc08f10f889fbd58dda4
+verify_package amd64 v0.3.5-dev.2 "$reads" 6afb4b080b5d8500f3270727aac3c04f2776da91ce4ee6f3bf15ccc6f2f7eca1
+verify_package arm64 v0.3.5-dev.2 "$reads" 6c07e35f4657f25b95b53461cc28dc701fc92ad5c3c894d6d5b89d156d2a76e8
 ```
 
 ## Confirm on matching Linux in a disposable lab
@@ -67,6 +70,13 @@ case "$(head -n 1 REVISION)" in
     hash=$(sha256sum dashboard.json | cut -d' ' -f1)
     test "$hash" = 7747ef61d34f54db6efa25dc3826583d5e8ba10e97b3ecbe2287cdb5edb6ebcc
     printf '%s\ndashboard-sha256=%s\n' 95bed5a147b8b99c593cd9f64c2576dddd13433a "$hash" | cmp - REVISION
+    test "$(./keelstead-api version)" = "keelstead-api $version dashboard-sha256=$hash"
+    ;;
+  3d78d1a72a51ba1294a8bc08f10f889fbd58dda4)
+    version=v0.3.5-dev.2
+    hash=$(sha256sum dashboard.json | cut -d' ' -f1)
+    test "$hash" = 886587e2f0bcfffcc81a2b7de41b0e053f14098b69599527279e658dc9960eb9
+    printf '%s\ndashboard-sha256=%s\n' 3d78d1a72a51ba1294a8bc08f10f889fbd58dda4 "$hash" | cmp - REVISION
     test "$(./keelstead-api version)" = "keelstead-api $version dashboard-sha256=$hash"
     ;;
   *) exit 1 ;;
