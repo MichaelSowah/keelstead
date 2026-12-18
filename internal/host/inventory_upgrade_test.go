@@ -97,7 +97,7 @@ func TestInventoryUpgradeEmpty(t *testing.T) {
 }
 
 func TestInventoryUpgradeRefusals(t *testing.T) {
-	for _, name := range []string{"missing ID", "invalid ID", "unknown ID", "site backup", "foreign backup", "bad checksum", "missing archive", "cancel", "no confirmation", "changed receipt", "changed archive", "changed inventory", "journal", "request", "writer", "capture", "racing capture", "racing writer"} {
+	for _, name := range []string{"stale backup", "job after backup", "legacy receipt", "missing ID", "invalid ID", "unknown ID", "site backup", "foreign backup", "bad checksum", "missing archive", "cancel", "no confirmation", "changed receipt", "changed archive", "changed inventory", "journal", "request", "writer", "capture", "racing capture", "racing writer"} {
 		t.Run(name, func(t *testing.T) {
 			ctx := t.Context()
 			m, key := backupFixture(t)
@@ -156,6 +156,23 @@ func TestInventoryUpgradeRefusals(t *testing.T) {
 				return nil
 			}
 			switch name {
+			case "legacy receipt":
+				r.InventorySHA256 = ""
+				b, e := json.Marshal(r)
+				must(t, e)
+				must(t, os.WriteFile(filepath.Join(path, "receipt.json"), b, 0600))
+				_, e = m.VerifyBackup(r.ID)
+				must(t, e)
+			case "stale backup":
+				stamp, e := os.Stat(m.host.database())
+				must(t, e)
+				_, err = m.Create(site.Spec{Domain: "new.test", Type: "static", Health: "/"})
+				must(t, err)
+				must(t, os.Chtimes(m.host.database(), stamp.ModTime(), stamp.ModTime()))
+			case "job after backup":
+				a, stop := labAgent(t, m)
+				a.success(agent.Request{Operation: "backup", Domain: workerDomain})
+				stop()
 			case "missing ID":
 				r.ID = ""
 			case "invalid ID":
@@ -189,6 +206,9 @@ func TestInventoryUpgradeRefusals(t *testing.T) {
 			changed, err := m.UpgradeInventory(ctx, r.ID, nil, confirm)
 			if changed || err == nil {
 				t.Fatal("accepted invalid upgrade")
+			}
+			if (name == "stale backup" || name == "job after backup" || name == "legacy receipt" || name == "changed inventory") && (!strings.Contains(err.Error(), r.ID) || !strings.Contains(err.Error(), "new full backup")) {
+				t.Fatal(err)
 			}
 			if (name == "cancel" || strings.HasPrefix(name, "changed") || strings.HasPrefix(name, "racing")) != prompted {
 				t.Fatal("wrong prompt behavior", err)
@@ -301,4 +321,82 @@ INSERT INTO spill SELECT i,zeroblob(8192) FROM n;`)
 		t.Fatal("lost pre-commit state")
 	}
 	checkInventoryVersion(t, m, 26)
+}
+
+func TestInventoryUpgradeQueuedBackup(t *testing.T) {
+	m, key := backupFixture(t)
+	must(t, m.UpgradeWorkers(t.Context()))
+	a, stop := labAgent(t, m)
+	j := a.success(agent.Request{Operation: "backup"})
+	stop()
+	r, err := m.VerifyBackup(j.Result)
+	must(t, err)
+	// The queued host backup's own terminal journal update is allowed.
+	if r.InventorySHA256 == "" {
+		t.Fatal("missing queued inventory digest")
+	}
+	if _, err = backup.Verify(bytes.NewReader(plaintext(t, m, key, r)), r.ID); err != nil {
+		t.Fatal(err)
+	}
+	changed, err := m.UpgradeInventory(t.Context(), r.ID, nil, acceptUpgrade)
+	must(t, err)
+	if !changed {
+		t.Fatal("refused current queued backup")
+	}
+	checkInventoryVersion(t, m, 26)
+}
+
+func TestInventoryUpgradeChangeDuringCapture(t *testing.T) {
+	for _, mode := range []string{"scheduled", "queued"} {
+		t.Run(mode, func(t *testing.T) {
+			m, key := backupFixture(t)
+			first, err := m.Create(site.Spec{Domain: "a.test", Type: "docker", Port: 80, Health: "/"})
+			must(t, err)
+			_, err = m.Create(site.Spec{Domain: "z.test", Type: "static", Health: "/"})
+			must(t, err)
+			must(t, m.UpgradeWorkers(t.Context()))
+			// Once the first site is released it can change even though the
+			// backup won't publish until the second site's files have been read.
+			edited := false
+			ctx := agent.WithProgress(t.Context(), func(step string) {
+				if step == "copying z.test" && !edited {
+					_, e := m.ChangeSettings(first.Domain, map[string]site.Setting{"X": {Value: "after"}})
+					must(t, e)
+					edited = true
+				}
+			})
+			var r Receipt
+			if mode == "scheduled" {
+				r, err = m.ScheduledBackup(ctx, first.ServerID, "host", "test")
+				must(t, err)
+			} else {
+				req := agent.Request{Operation: "backup", ID: uuid.NewString()}
+				binding, e := m.Bind(req)
+				must(t, e)
+				outcome := m.Execute(ctx, agent.Job{Binding: binding, ID: req.ID}, req, func() bool { return true })
+				if outcome.State != agent.Success {
+					t.Fatal(outcome)
+				}
+				r, err = m.VerifyBackup(outcome.Info)
+				must(t, err)
+			}
+			if !edited {
+				t.Fatal("did not exercise overlapping writes")
+			}
+			if _, err = backup.Verify(bytes.NewReader(plaintext(t, m, key, r)), r.ID); err != nil {
+				t.Fatal(err)
+			}
+			changed, err := m.UpgradeInventory(t.Context(), r.ID, nil, acceptUpgrade)
+			if changed || err == nil || !strings.Contains(err.Error(), "new full backup") {
+				t.Fatal("accepted stale backup", err)
+			}
+			checkInventoryVersion(t, m, 25)
+			fresh, _, _ := openBackup(t, m, key, "")
+			changed, err = m.UpgradeInventory(t.Context(), fresh.ID, nil, acceptUpgrade)
+			must(t, err)
+			if !changed {
+				t.Fatal("fresh backup didn't allow retry")
+			}
+		})
+	}
 }

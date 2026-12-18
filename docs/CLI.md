@@ -240,7 +240,7 @@ After a whole-host restore, suspended definitions stay inactive through public c
 
 ## Inventory schema 26
 
-**v0.3.6-dev.1, isolated lab only.** This opt-in upgrade prepares the site type constraint for Node.js. The runtime and site creation commands remain disabled at Step A. The five existing types work on schema 25.
+**v0.3.6-dev.2, isolated lab only.** This opt-in upgrade prepares the site type constraint for Node.js. The runtime and site creation commands remain disabled at Step A. The five existing types work on schema 25.
 
 1. Use matching CLI and agent builds. Finish active work and resolve any interrupted operations. If the inventory is older than 25, complete the [worker upgrade](#worker-inventory-upgrade) first.
 2. Save the pre-upgrade programs, settings, inventory, queue and matching application data. Take a fresh [full backup](BACKUP-RECOVERY.md#encrypted-backups). Enter its UUID once in the example below. The command checks the local encrypted archive against the receipt. For a separate check of the decrypted manifest, use the [off-host procedure](BACKUP-RECOVERY.md#check-a-downloaded-archive).
@@ -255,7 +255,9 @@ keelstead inventory upgrade --to=26 --backup="$ID"
 
 Without `--backup` the command asks for the UUID. Confirmation always uses the controlling terminal. Type `yes` or `y` to proceed. An empty answer, EOF or a missing terminal cancels the upgrade. The CLI refuses `--yes`. Repeating the command on a valid schema 26 returns success without opening the terminal or needing the old archive.
 
-The backup must be a readable, complete local host archive for this server. Site archives, partial fallback copies and checksum failures are refused. The command displays the recovery point for operator review and applies no automatic age cutoff. Verification and confirmation leave the writer free. If a capture, another writer or changed inventory or backup prevents admission, inspect the new state and retry with a suitable recovery point.
+The backup must be a complete local host archive from this server with a matching [inventory digest](BACKUP-RECOVERY.md#inventory-freshness-for-schema-26). The CLI refuses site archives, partial fallback copies, damaged ciphertext and older receipts without that digest. The archive can still be valid for restore after the inventory moves on.
+
+If a site, setting or job changes the inventory after the snapshot, even while the backup is copying, take a new full backup and use its new ID. The CLI checks the digest before asking for confirmation and again under the exclusive writer. Archive verification and the prompt leave the writer free. The completion time remains visible so you can judge the recovery point for uploads and application databases.
 
 If interrupted, repeat the command. SQLite can recover an uncommitted rebuild under exclusive admission. A completed upgrade reports `Inventory already at schema 26.` Never lower the schema number manually.
 

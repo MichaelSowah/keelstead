@@ -30,6 +30,7 @@ type Receipt struct {
 	ID, ServerID, Scope, SHA256 string
 	Size                        int64
 	Completed                   time.Time
+	InventorySHA256             string `json:",omitempty"`
 }
 
 func (l layout) backups() string { return filepath.Join(l.data, "backups") }
@@ -336,7 +337,10 @@ func (l layout) capture(ctx context.Context, m *backup.Manifest, fn func(string,
 	if err != nil {
 		return r, err
 	}
-	r = Receipt{m.ID, m.ServerID, m.Scope, fmt.Sprintf("%x", hash.Sum(nil)), info.Size(), m.Completed}
+	r = Receipt{ID: m.ID, ServerID: m.ServerID, Scope: m.Scope, SHA256: fmt.Sprintf("%x", hash.Sum(nil)), Size: info.Size(), Completed: m.Completed}
+	if m.Scope == "host" && p != nil {
+		r.InventorySHA256 = p.inventorySHA256
+	}
 	if err = checkArchive(ctx, path, r); err != nil {
 		return Receipt{}, err
 	}

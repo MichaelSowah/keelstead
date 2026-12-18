@@ -134,6 +134,11 @@ func (m SiteManager) UpgradeInventory(ctx context.Context, id string, askID func
 	if err = checkArchive(ctx, path, r); err != nil {
 		return false, err
 	}
+	if err = m.inventoryContext(ctx, false, func(db *inventory.Store, _ inventory.Server) error {
+		return checkBackupInventory(ctx, db, r)
+	}); err != nil {
+		return false, err
+	}
 	if confirm == nil {
 		return false, errors.New("interactive confirmation required")
 	}
@@ -159,6 +164,9 @@ func (m SiteManager) UpgradeInventory(ctx context.Context, id string, askID func
 		}
 		now, err := upgradeIdentity(m.host.database())
 		if err != nil {
+			return err
+		}
+		if err = checkBackupInventory(ctx, db, r); err != nil {
 			return err
 		}
 		if now != original {
