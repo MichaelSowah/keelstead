@@ -88,7 +88,11 @@ type ImportPlan struct {
 	Revision                            int64
 }
 
-func (m SiteManager) RestoreSite(ctx context.Context, id, path, domain, confirm string, in io.Reader) (plan ImportPlan, err error) {
+func (m SiteManager) RestoreSite(ctx context.Context, id, path, domain, confirm string, in io.Reader) (ImportPlan, error) {
+	return m.restoreSite(ctx, id, path, domain, confirm, in, site.Spec.Validate)
+}
+
+func (m SiteManager) restoreSite(ctx context.Context, id, path, domain, confirm string, in io.Reader, admit func(site.Spec) error) (plan ImportPlan, err error) {
 	if err = site.CheckCustomerDomain(domain); err != nil {
 		return
 	}
@@ -134,7 +138,19 @@ func (m SiteManager) RestoreSite(ctx context.Context, id, path, domain, confirm 
 		if e = site.CheckCustomerDomain(src.Domain); e != nil {
 			return e
 		}
-		if b.OS != h.OS || b.Architecture != h.Architecture || src.Spec.Validate() != nil || src.Candidate.Open() || env.Retired || src.Recovery {
+		if src.Type == "node" {
+			v, e := live.BackupSchema()
+			if e != nil {
+				return e
+			}
+			if v < inventory.NodeSchemaVersion {
+				return inventory.ErrNodeSchema
+			}
+		}
+		if e = admit(src.Spec); e != nil {
+			return e
+		}
+		if b.OS != h.OS || b.Architecture != h.Architecture || src.Candidate.Open() || env.Retired || src.Recovery {
 			return errors.New("incompatible source site or platform")
 		}
 		if src.Revision > 0 && env.Revisions[len(env.Revisions)-1].Release != src.Active {
@@ -251,6 +267,9 @@ func (m SiteManager) RestoreSite(ctx context.Context, id, path, domain, confirm 
 		}
 		if confirm == "" {
 			return nil
+		}
+		if e = ctx.Err(); e != nil {
+			return e
 		}
 		if src.Uploads {
 			if e = l.importUploads(tmp, s, src.ID, b.Entries); e != nil {

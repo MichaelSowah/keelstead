@@ -24,7 +24,26 @@ var nextNodeImage = stageRepo + "@sha256:" + strings.Repeat("b", 64)
 
 type nodeDocker struct {
 	*replicaDocker
-	changed string
+	changed   string
+	stoppedID string
+}
+
+// The stopped recovery container and its fresh cutover candidate coexist.
+func (d *nodeDocker) Stop(ctx context.Context, s site.Site) error {
+	d.stoppedID = s.Candidate.ID
+	return d.testDocker.Stop(ctx, s)
+}
+func (d *nodeDocker) Inspect(ctx context.Context, s site.Site) (site.Runtime, error) {
+	if s.Candidate.ID != "" && s.Candidate.ID == d.stoppedID {
+		return site.Runtime{State: "stopped"}, nil
+	}
+	return d.testDocker.Inspect(ctx, s)
+}
+func (d *nodeDocker) Start(ctx context.Context, s site.Site) error {
+	if d.stoppedID == s.Candidate.ID {
+		d.stoppedID = ""
+	}
+	return d.testDocker.Start(ctx, s)
 }
 
 func (d *nodeDocker) Runtime(_ context.Context, s site.Site) (string, error) {
@@ -91,6 +110,11 @@ func nodeStage(t *testing.T, m SiteManager, d *nodeDocker) PromotionRequest {
 	must(t, m.Authorize(stageTarget, stageRepo))
 	_, err = m.ChangeSettings(stageTarget, map[string]site.Setting{"STAGE_ONLY": {Value: "isolated"}})
 	must(t, err)
+	d.changed = sourceImage
+	if _, err = m.LaunchStaging(ctx, stageSource, stageTarget, b.ID); err == nil || !strings.Contains(err.Error(), "runtime") {
+		t.Fatal("different clone runtime", err)
+	}
+	d.changed = ""
 	first, err := m.LaunchStaging(ctx, stageSource, stageTarget, b.ID)
 	must(t, err)
 	if first.ReleaseID != b.ReleaseID || first.Runtime != node24 || d.last.EnvironmentName != "staging" || d.last.VerifyIntegrations(d.env.Values) != nil || slices.Contains(d.env.Values, "LIVE_ONLY=private-value") {

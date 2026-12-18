@@ -254,6 +254,11 @@ func (l layout) siteFiles(ctx context.Context, tmp string, w *backup.Writer, db 
 		}
 		saved[c.Digest] = true
 	}
+	if s.Type == "node" {
+		if err := w.NodeRecord(*env); err != nil {
+			return err
+		}
+	}
 	dump := func() error {
 		d := s.Database
 		if d.ID == "" {

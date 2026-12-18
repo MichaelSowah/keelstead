@@ -51,7 +51,11 @@ func (l layout) checkRestore() error {
 
 // Restore uses a private, unpublished inventory copy. Both preview and
 // confirmation independently check the complete archive under the host lock.
-func (m SiteManager) Restore(ctx context.Context, id, path, confirm string, in io.Reader) (plan RestorePlan, err error) {
+func (m SiteManager) Restore(ctx context.Context, id, path, confirm string, in io.Reader) (RestorePlan, error) {
+	return m.restoreHost(ctx, id, path, confirm, in, site.Spec.Validate)
+}
+
+func (m SiteManager) restoreHost(ctx context.Context, id, path, confirm string, in io.Reader, admit func(site.Spec) error) (plan RestorePlan, err error) {
 	if !backup.ValidID(id) || !filepath.IsAbs(path) {
 		return plan, errors.New("expected backup UUID and absolute path to verified plaintext archive")
 	}
@@ -106,6 +110,9 @@ func (m SiteManager) Restore(ctx context.Context, id, path, confirm string, in i
 		bridges := 0
 		for _, env := range manifest.Environments {
 			s := env.Site
+			if e = admit(s.Spec); e != nil {
+				return e
+			}
 			if env.Retired || s.Direct() || s.Revision == 0 {
 				continue
 			}
