@@ -11,6 +11,9 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+
+	"github.com/keelstead/keelstead/internal/inventory"
+	"modernc.org/sqlite"
 )
 
 func crashPurger(m SiteManager) purgeRunner {
@@ -75,6 +78,23 @@ func crashChild(t *testing.T, uid int) {
 		l := layout{root + "/etc", root + "/state", root + "/log", root + "/run", root + "/srv/sites"}
 		x := crashPurger(SiteManager{host: l, supported: func() error { return nil }})
 		x.readers.uploadUID = uid
+		if v[3] == "sqlite:commit" {
+			// This hook exists only in the disposable child. Force dirty
+			// pages out before SQLite enters the intent commit hook.
+			sqlite.RegisterConnectionHook(func(c sqlite.ExecQuerierContext, dsn string) error {
+				if !strings.Contains(dsn, l.database()+"?mode=rw") {
+					return nil
+				}
+				if _, err := c.ExecContext(ctx, "PRAGMA cache_size=2", nil); err != nil {
+					return err
+				}
+				c.(sqlite.HookRegisterer).RegisterCommitHook(func() int32 {
+					_ = syscall.Kill(os.Getpid(), syscall.SIGKILL)
+					return 1
+				})
+				return nil
+			})
+		}
 		x.checkpoint = func(s string) error {
 			if strings.HasPrefix(s, strings.Split(v[3], ":")[0]) && strings.Contains(s, strings.Split(v[3], ":")[1]) {
 				return syscall.Kill(os.Getpid(), syscall.SIGKILL)
@@ -93,4 +113,49 @@ func killAt(t *testing.T, x purgeRunner, id string, p PurgeCheck, at string) {
 	if e == nil || cmd.ProcessState == nil || cmd.ProcessState.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
 		t.Fatalf("%s: %v %s", at, e, b)
 	}
+}
+
+// Even after SIGKILL inside SQLite, read-only commands must not perform
+// recovery, advance the purge or trust partially written inventory pages.
+func TestPurgeHotJournal(t *testing.T) {
+	crashChild(t, os.Geteuid())
+	ctx := t.Context()
+	x, _ := purgeLab(t)
+	m := x.manager
+	s := retiredStatic(t, x)
+	p, err := x.check(ctx, s.ID, "waive")
+	must(t, err)
+	killAt(t, x, s.ID, p, "sqlite:commit")
+	path := m.host.database()
+	journal := string(read(t, path+"-journal"))
+	if db, e := inventory.Open(path, true); !inventory.NeedsRollback(e) {
+		if db != nil {
+			db.Close()
+		}
+		t.Fatal("expected hot rollback journal", e)
+	}
+	if _, err = m.PurgeStatus(ctx, s.ID); err == nil || !strings.Contains(err.Error(), "sidecar") {
+		t.Fatal("status trusted dirty inventory", err)
+	}
+	if _, err = x.check(ctx, s.ID, "waive"); err == nil || !strings.Contains(err.Error(), "sidecar") {
+		t.Fatal("check trusted dirty inventory", err)
+	}
+	if _, err = m.PreviewPurge(ctx, s.ID); err == nil || !strings.Contains(err.Error(), "sidecar") {
+		t.Fatal("plain preview trusted dirty inventory", err)
+	}
+	if string(read(t, path+"-journal")) != journal {
+		t.Fatal("inspection modified hot journal")
+	}
+	changed, err := m.UpgradeInventoryTo(ctx, inventory.PurgeSchemaVersion, "", nil, nil)
+	must(t, err)
+	if changed {
+		t.Fatal("unexpected schema change during recovery")
+	}
+	status, err := m.PurgeStatus(ctx, s.ID)
+	must(t, err)
+	if status.ID != "" {
+		t.Fatal(status)
+	}
+	_, err = x.check(ctx, s.ID, "waive")
+	must(t, err)
 }

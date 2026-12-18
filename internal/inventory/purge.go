@@ -213,6 +213,17 @@ func (s *Store) StartPurge(ctx context.Context, p *PurgeState, plan string) erro
 	if err = p.validate(ctx, tx); err != nil {
 		return err
 	}
+	// Exercise the actual deletion order with FKs enabled before admitting
+	// any external work. A failure rolls back the entire transaction.
+	if _, err = tx.ExecContext(ctx, "SAVEPOINT payload_check"); err != nil {
+		return err
+	}
+	if err = retirePayload(ctx, tx, p.Target); err != nil {
+		return fmt.Errorf("purge inventory preflight: %w", err)
+	}
+	if _, err = tx.ExecContext(ctx, "ROLLBACK TO payload_check; RELEASE payload_check"); err != nil {
+		return err
+	}
 	if p.Sequence == 0 {
 		if !p.Waived {
 			var database bool
@@ -241,6 +252,16 @@ func (s *Store) StartPurge(ctx context.Context, p *PurgeState, plan string) erro
 	return p.commit(tx)
 }
 
+// CheckBlockers allows only the reservation of the current resume.
+func (p PurgeState) CheckBlockers(blockers []string) error {
+	for _, b := range blockers {
+		if p.Sequence == 0 || b != "pending purge record "+p.ID {
+			return errors.New(b)
+		}
+	}
+	return nil
+}
+
 func (p PurgeState) validate(ctx context.Context, tx *sql.Tx) error {
 	q := inspect.Queries(tx)
 	host, err := recordHost(tx)
@@ -261,10 +282,8 @@ func (p PurgeState) validate(ctx context.Context, tx *sql.Tx) error {
 	if err = x.dependencies(ctx, q); err != nil {
 		return err
 	}
-	for _, b := range x.Blockers {
-		if b != "pending purge record "+p.ID {
-			return errors.New(b)
-		}
+	if err = p.CheckBlockers(x.Blockers); err != nil {
+		return err
 	}
 	digest, err := payloadDigest(ctx, q, p.Target)
 	if err != nil {
@@ -390,15 +409,33 @@ func retirePayload(ctx context.Context, tx *sql.Tx, id string) error {
 					return err
 				}
 			}
-		case "clone_baselines":
-			if _, err := tx.Exec("DELETE FROM clone_baselines WHERE production_id=? OR job_id=?", id, baseline); err != nil {
+		case "environments":
+			// A prepared, unbound baseline references its production
+			// environment. A stage itself references its own baseline.
+			if _, err := tx.Exec("DELETE FROM clone_baselines WHERE production_id=?", id); err != nil {
 				return err
+			}
+			if err := change(tx, "DELETE FROM environments WHERE id=?", id); err != nil {
+				return err
+			}
+		case "clone_baselines":
+			if baseline != "" {
+				if err := change(tx, "DELETE FROM clone_baselines WHERE job_id=?", baseline); err != nil {
+					return err
+				}
 			}
 		default:
 			if _, err := tx.Exec("DELETE FROM "+name+" WHERE "+rules[name].selection, id); err != nil {
 				return err
 			}
 		}
+	}
+	var broken bool
+	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM pragma_foreign_key_check)").Scan(&broken); err != nil {
+		return err
+	}
+	if broken {
+		return errors.New("purge inventory foreign_key_check failed")
 	}
 	return nil
 }
@@ -419,4 +456,42 @@ func availableForCandidate(tx *sql.Tx, id, image string) error {
 		return errors.New("release reserved by pending removal")
 	}
 	return nil
+}
+
+// AbandonPurge deliberately does not require the original payload to
+// match. A mismatch before the first start is exactly when this is useful.
+func (s *Store) AbandonPurge(ctx context.Context, p PurgeState, cleanup func() error) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err = p.current(tx); err != nil {
+		return err
+	}
+	var count, untouched int
+	if err = tx.QueryRowContext(ctx, "SELECT count(*),count(*) FILTER (WHERE state='planned') FROM purge_resources WHERE operation_id=?", p.ID).Scan(&count, &untouched); err != nil {
+		return err
+	}
+	if count == 0 || count != p.Count || untouched != count {
+		return errors.New("cannot abandon after any step has started")
+	}
+	if err = allowAbandon(ctx, tx); err != nil {
+		return err
+	}
+	if err = p.record().event(tx, "abandoned", "recorded", nil); err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, "DELETE FROM purge_resources WHERE operation_id=?", p.ID); err != nil {
+		return err
+	}
+	if err = change(tx, "DELETE FROM purge_intents WHERE id=?", p.ID); err != nil {
+		return err
+	}
+	// Removing only empty operation directories is safe to repeat if
+	// SQLite rolls back. No payload or shared parent is ever removed.
+	if err = cleanup(); err != nil {
+		return err
+	}
+	return tx.Commit()
 }

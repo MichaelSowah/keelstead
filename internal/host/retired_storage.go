@@ -5,7 +5,6 @@ package host
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -114,6 +113,10 @@ func (p *PurgePreview) inspectUploads(ctx context.Context, path string, uid int)
 }
 
 func (p *PurgePreview) inspectStatic(ctx context.Context, path string) error {
+	return p.inspectStaticFiles(ctx, path, nil)
+}
+
+func (p *PurgePreview) inspectStaticFiles(ctx context.Context, path string, files purgeDigests) error {
 	root, err := inspect.Open(path)
 	if errors.Is(err, os.ErrNotExist) && len(p.Static) == 0 {
 		return nil
@@ -147,7 +150,7 @@ func (p *PurgePreview) inspectStatic(ctx context.Context, path string) error {
 		return err
 	}
 	for _, digest := range digests {
-		size, e := inspectBundle(ctx, dir, digest, p.Static[digest])
+		size, e := inspectBundle(ctx, dir, digest, p.Static[digest], files)
 		if e != nil {
 			return fmt.Errorf("%s: %w", digest, e)
 		}
@@ -156,7 +159,7 @@ func (p *PurgePreview) inspectStatic(ctx context.Context, path string) error {
 	return nil
 }
 
-func inspectBundle(ctx context.Context, parent *os.File, digest, index string) (int64, error) {
+func inspectBundle(ctx context.Context, parent *os.File, digest, index string, files purgeDigests) (int64, error) {
 	dir, err := inspect.Child(parent, digest)
 	if err != nil {
 		return 0, err
@@ -176,8 +179,15 @@ func inspectBundle(ctx context.Context, parent *os.File, digest, index string) (
 	if err = ownedObject(manifest, os.Geteuid(), 0600); err != nil {
 		return 0, err
 	}
-	raw, err := inspect.ReadFile(manifest, 32<<20)
-	if err != nil || fmt.Sprintf("%x", sha256.Sum256(raw)) != digest {
+	info, err := manifest.Stat()
+	if err != nil {
+		return 0, err
+	}
+	if info.Size() > 32<<20 {
+		return 0, errManifestLimit
+	}
+	sum, err := files.staticHash(ctx, manifest, info.Size())
+	if err != nil || sum != digest {
 		return 0, errors.New("manifest mismatch")
 	}
 	public, err := inspect.Child(dir, "public")
@@ -188,40 +198,73 @@ func inspectBundle(ctx context.Context, parent *os.File, digest, index string) (
 	if err = ownedObject(public, os.Geteuid(), os.ModeDir|0755); err != nil {
 		return 0, err
 	}
-	tree := retiredTree{uid: os.Geteuid(), bundle: true}
+	tree := retiredTree{uid: os.Geteuid(), bundle: true, files: files}
 	if err = tree.walk(ctx, public, "", 0); err != nil {
 		return 0, err
 	}
 	if tree.manifest.Digest() != digest || tree.manifest.Index() != index {
 		return 0, errors.New("static content mismatch")
 	}
-	return tree.manifest.Bytes + int64(len(raw)), nil
+	return tree.manifest.Bytes + info.Size(), nil
+}
+
+const retiredEntryLimit = 100_000
+const retiredDepthLimit = 64
+
+var (
+	errRetiredDepth   = errors.New("tree exceeds 64 directory levels")
+	errRetiredEntries = errors.New("tree exceeds 100,000 entries")
+	errStaticLimit    = errors.New("static tree exceeds 1 GiB")
+	errManifestLimit  = errors.New("static manifest exceeds 32 MiB")
+)
+
+func retiredNames(dir *os.File, remaining *int) ([]string, error) {
+	names, err := dir.Readdirnames(*remaining + 1)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return nil, err
+	}
+	if len(names) > *remaining {
+		return nil, errRetiredEntries
+	}
+	*remaining -= len(names)
+	slices.Sort(names)
+	return names, nil
+}
+
+func (d purgeDigests) staticHash(ctx context.Context, f *os.File, size int64) (string, error) {
+	if d == nil {
+		return retiredHash(ctx, f, size)
+	}
+	stamp, err := entryStamp(f)
+	if err != nil {
+		return "", err
+	}
+	return d.lookup(f, stamp)
 }
 
 type retiredTree struct {
-	uid      int
-	bundle   bool
-	entries  int
-	manifest static.Manifest
+	files     purgeDigests
+	uid       int
+	bundle    bool
+	remaining int
+	manifest  static.Manifest
 }
 
 func (t *retiredTree) walk(ctx context.Context, dir *os.File, rel string, depth int) error {
-	if depth > 64 {
-		return errors.New("excessive directory depth")
+	if depth == 0 {
+		t.remaining = retiredEntryLimit
+	}
+	if depth > retiredDepthLimit {
+		return errRetiredDepth
 	}
 	before, err := dir.Stat()
 	if err != nil {
 		return err
 	}
-	names, err := dir.Readdirnames(100001 - t.entries)
-	if err != nil && !errors.Is(err, io.EOF) {
+	names, err := retiredNames(dir, &t.remaining)
+	if err != nil {
 		return err
 	}
-	t.entries += len(names)
-	if t.entries > 100000 {
-		return errors.New("too many files to verify")
-	}
-	slices.Sort(names)
 	for _, name := range names {
 		if err = ctx.Err(); err != nil {
 			return err
@@ -264,13 +307,16 @@ func (t *retiredTree) entry(ctx context.Context, f *os.File, rel string, depth i
 	if !t.bundle {
 		return nil
 	}
-	if info.Mode() != 0444 || t.manifest.Bytes > 1<<30 {
-		return errors.New("unexpected static file mode or size")
+	if info.Mode() != 0444 {
+		return errors.New("unexpected static file mode")
 	}
-	h := sha256.New()
-	if _, err = io.CopyN(h, f, info.Size()); err != nil {
+	if t.manifest.Bytes > 1<<30 {
+		return errStaticLimit
+	}
+	sum, err := t.files.staticHash(ctx, f, info.Size())
+	if err != nil {
 		return err
 	}
-	t.manifest.Files = append(t.manifest.Files, static.Entry{Path: rel, Bytes: info.Size(), SHA256: fmt.Sprintf("%x", h.Sum(nil))})
+	t.manifest.Files = append(t.manifest.Files, static.Entry{Path: rel, Bytes: info.Size(), SHA256: sum})
 	return nil
 }

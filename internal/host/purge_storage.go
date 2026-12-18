@@ -55,18 +55,32 @@ type resourceID struct {
 }
 
 func identify(f *os.File) (resourceID, error) {
+	stamp, err := entryStamp(f)
+	id := stamp.ID
+	if id.dir() {
+		id.Size, id.Modified, id.Changed = 0, unix.Timespec{}, unix.Timespec{}
+	}
+	return id, err
+}
+
+// Directory timestamps and link counts are stable between the content
+// pass and admission, but change during isolation and child removal.
+type purgeStamp struct {
+	ID    resourceID
+	Links uint64
+}
+
+func entryStamp(f *os.File) (purgeStamp, error) {
 	var s unix.Stat_t
 	if err := unix.Fstat(descriptor(f), &s); err != nil {
-		return resourceID{}, err
+		return purgeStamp{}, err
 	}
 	id := resourceID{Dev: uint64(s.Dev), Ino: s.Ino, Mode: uint32(s.Mode), UID: s.Uid, GID: s.Gid}
-	if s.Mode&unix.S_IFMT != unix.S_IFDIR {
-		if s.Mode&unix.S_IFMT != unix.S_IFREG || s.Nlink != 1 {
-			return id, errPurgeChanged
-		}
-		id.Size, id.Modified, id.Changed = s.Size, s.Mtim, s.Ctim
+	if !id.dir() && (s.Mode&unix.S_IFMT != unix.S_IFREG || s.Nlink != 1) {
+		return purgeStamp{}, errPurgeChanged
 	}
-	return id, nil
+	id.Size, id.Modified, id.Changed = s.Size, s.Mtim, s.Ctim
+	return purgeStamp{id, uint64(s.Nlink)}, nil
 }
 func (i resourceID) dir() bool { return i.Mode&unix.S_IFMT == unix.S_IFDIR }
 
@@ -267,51 +281,127 @@ func (t purgeTree) unlink(rel string, ancestors []resourceID, want resourceID) e
 	return errPurgeChanged
 }
 
+type purgeDigest struct {
+	stamp   purgeStamp
+	content string
+}
+
+type purgeDigests map[string]purgeDigest
+
+// A missing entry is a mismatch. Never fall back to reading payload bytes
+// when an admission-time lookup fails.
+func (d purgeDigests) lookup(f *os.File, stamp purgeStamp) (string, error) {
+	known, ok := d[f.Name()]
+	if !ok || known.stamp != stamp {
+		return "", errPurgeChanged
+	}
+	return known.content, nil
+}
+
+func retiredHash(ctx context.Context, f *os.File, size int64) (string, error) {
+	h := sha256.New()
+	if _, err := io.CopyN(h, archiveReader{ctx, f}, size); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%x", h.Sum(nil)), nil
+}
+
 type purgeFiles struct {
 	moves, files []purgeAction
 	entries      []backup.Entry
+	digests      purgeDigests
+	collect      bool
+	seen         int
+	staticBytes  int64
 }
 
-func (z *purgeFiles) walk(ctx context.Context, t purgeTree, f *os.File, rel string, ancestors []resourceID) error {
+func (z *purgeFiles) scanRoots(ctx context.Context, l layout, app string, state inventory.PurgeState) error {
+	for _, tree := range []purgeTree{
+		{base: l.sites, app: app, id: state.Target, op: state.ID, kind: "uploads"},
+		{base: l.publicRoot(), id: state.Target, op: state.ID, kind: "static"},
+	} {
+		if err := z.scan(ctx, tree, state); err != nil {
+			return err
+		}
+	}
+	if !z.collect && z.seen != len(z.digests) {
+		return errPurgeChanged
+	}
+	return nil
+}
+
+func (z *purgeFiles) walk(ctx context.Context, t purgeTree, f *os.File, rel string, ancestors []resourceID, remaining *int) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	id, err := identify(f)
+	stamp, err := entryStamp(f)
 	if err != nil {
 		return err
 	}
-	if !utf8.ValidString(rel) || len(ancestors) > 68 || len(z.entries) > 250000 {
-		return errPurgeChanged
+	id := stamp.ID
+	if !utf8.ValidString(rel) {
+		return errors.New("invalid UTF-8 in removal path")
 	}
 	var content string
+	if !z.collect {
+		if content, err = z.digests.lookup(f, stamp); err != nil {
+			return err
+		}
+		z.seen++
+	}
 	if id.dir() {
-		names, e := f.Readdirnames(-1)
+		id.Size, id.Modified, id.Changed = 0, unix.Timespec{}, unix.Timespec{}
+		// Each uploads directory and each static release's public tree
+		// has its own budget, excluding the enclosing managed directories.
+		offset := 1
+		if t.kind == "static" {
+			offset = 2
+		}
+		if len(ancestors) == offset {
+			z.staticBytes = 0
+			budget := retiredEntryLimit
+			remaining = &budget
+		}
+		if len(ancestors)-offset > retiredDepthLimit {
+			return errRetiredDepth
+		}
+		names, e := retiredNames(f, remaining)
 		if e != nil {
 			return e
 		}
-		slices.Sort(names)
 		parents := append(slices.Clip(ancestors), id)
 		for _, name := range names {
 			child, e := inspect.Child(f, name)
 			if e != nil {
 				return e
 			}
-			e = z.walk(ctx, t, child, filepath.Join(rel, name), parents)
+			e = z.walk(ctx, t, child, filepath.Join(rel, name), parents, remaining)
 			child.Close()
 			if e != nil {
 				return e
 			}
 		}
 		content = fmt.Sprintf("%x", sha256.Sum256(nil))
-	} else {
-		h := sha256.New()
-		if _, err = io.CopyN(h, archiveReader{ctx, f}, id.Size); err != nil {
+	} else if z.collect {
+		if t.kind == "static" && filepath.Base(rel) == "manifest.json" && len(ancestors) == 2 && id.Size > 32<<20 {
+			return errManifestLimit
+		}
+		if t.kind == "static" && len(ancestors) > 2 {
+			if id.Size > (1<<30)-z.staticBytes {
+				return errStaticLimit
+			}
+			z.staticBytes += id.Size
+		}
+		if content, err = retiredHash(ctx, f, id.Size); err != nil {
 			return err
 		}
-		content = fmt.Sprintf("%x", h.Sum(nil))
 	}
-	if after, e := identify(f); e != nil || after != id {
+	if after, e := entryStamp(f); e != nil || after != stamp {
 		return errPurgeChanged
+	}
+	if z.collect {
+		z.digests[f.Name()] = purgeDigest{stamp, content}
+		return nil
 	}
 	if rel != "" {
 		path := rel
@@ -417,14 +507,15 @@ func (z *purgeFiles) scan(ctx context.Context, t purgeTree, state inventory.Purg
 		if t.tree, err = identify(tree); err != nil {
 			return err
 		}
-		if source != nil {
+		if source != nil && !z.collect {
 			z.moves = append(z.moves, action(t.kind, "isolate directory", []any{t.root, t.parent, t.tree, t.id, t.op}, t.move))
 		}
-		if err = z.walk(ctx, t, tree, "", nil); err != nil {
+		budget := retiredEntryLimit
+		if err = z.walk(ctx, t, tree, "", nil, &budget); err != nil {
 			return err
 		}
 	}
-	if op != nil || source != nil {
+	if !z.collect && (op != nil || source != nil) {
 		cleanup := t.cleanupAction()
 		if resume && !stillDue(state, cleanup.step) {
 			if source != nil {
@@ -438,4 +529,32 @@ func (z *purgeFiles) scan(ctx context.Context, t purgeTree, state inventory.Purg
 		z.files = append(z.files, cleanup)
 	}
 	return nil
+}
+
+func abandonHolding(base, target, op string, mode os.FileMode) error {
+	root, err := inspect.Open(base)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	if err = ownedObject(root, os.Geteuid(), os.ModeDir|mode); err != nil {
+		return err
+	}
+	id, err := identify(root)
+	if err != nil {
+		return err
+	}
+	t := purgeTree{base: base, root: id, id: target, op: op}
+	identity, err := t.holdingIdentity("")
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	_, err = t.holdingIdentity(identity)
+	return err
 }

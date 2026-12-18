@@ -56,6 +56,7 @@ type purgePlan struct {
 	actions     []purgeAction
 	planHash    string
 	archiveFile upgradeFile
+	files       purgeDigests
 }
 type purgeChoice struct {
 	operation, archive string
@@ -96,7 +97,7 @@ func (x purgeRunner) check(ctx context.Context, id, archive string) (PurgeCheck,
 	if op == "" {
 		op = uuid.NewString()
 	}
-	plan, err := x.preview(ctx, id, purgeChoice{op, archive, time.Now().Add(10 * time.Minute).Unix()})
+	plan, err := x.preview(ctx, id, purgeChoice{operation: op, archive: archive})
 	return plan.PurgeCheck, err
 }
 func (x purgeRunner) preview(ctx context.Context, id string, c purgeChoice) (plan purgePlan, err error) {
@@ -104,8 +105,35 @@ func (x purgeRunner) preview(ctx context.Context, id string, c purgeChoice) (pla
 	if err = m.supported(); err != nil {
 		return
 	}
+	if c.archive != "waive" && !backup.ValidID(c.archive) {
+		return plan, errors.New("select one full backup UUID or explicitly waive recovery")
+	}
 	if err = purgeAdmission(m.host.data, 0); err != nil {
 		return plan, errors.New("host admission busy or stale, settle work first")
+	}
+	// Hash the payload without a SQLite snapshot or coordinator ticket.
+	// The plan below reopens every entry and only accepts matching identities.
+	state, err := m.PurgeStatus(ctx, id)
+	if err != nil {
+		return plan, err
+	}
+	if !backup.ValidID(c.operation) || state.ID != "" && state.ID != c.operation {
+		return plan, errPurgeChanged
+	}
+	if c.expires != 0 && c.expires <= time.Now().Unix() {
+		return plan, errors.New("confirmation expired, repeat --check")
+	}
+	state.ID = c.operation
+	target, err := inventory.PreviewRetired(ctx, m.host.database(), id)
+	if err != nil {
+		return plan, err
+	}
+	if err = state.CheckBlockers(target.Blockers); err != nil {
+		return plan, err
+	}
+	files := purgeFiles{collect: true, digests: make(purgeDigests)}
+	if err = files.scanRoots(ctx, m.host, target.Application, state); err != nil {
+		return plan, err
 	}
 	// Validate header and sidecars before even opening a read-only store.
 	err = inspect.Snapshot(ctx, m.host.database(), func(_ inspect.Reader, v int) error {
@@ -114,7 +142,7 @@ func (x purgeRunner) preview(ctx context.Context, id string, c purgeChoice) (pla
 		}
 		return m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) error {
 			var e error
-			plan, e = x.plan(ctx, db, id, c, nil)
+			plan, e = x.plan(ctx, db, id, c, nil, files.digests)
 			return e
 		})
 	})
@@ -132,11 +160,16 @@ func (x purgeRunner) preview(ctx context.Context, id string, c purgeChoice) (pla
 		if got, e := upgradeIdentity(file); e != nil || got != plan.archiveFile {
 			return plan, errPurgeChanged
 		}
-		if time.Now().Unix() >= c.expires {
-			return plan, errors.New("confirmation expired, repeat --check")
-		}
 	}
-	return
+	if err != nil {
+		return plan, err
+	}
+	// Start the ten-minute window only once all preview I/O is complete.
+	if c.expires == 0 {
+		c.expires = time.Now().Add(10 * time.Minute).Unix()
+	}
+	err = plan.sign(m.host, c)
+	return plan, err
 }
 
 func (x purgeRunner) guards(ctx context.Context, p *PurgePreview, op string) error {
@@ -160,14 +193,14 @@ func (x purgeRunner) guards(ctx context.Context, p *PurgePreview, op string) err
 	return nil
 }
 
-func (x purgeRunner) resources(ctx context.Context, p *PurgePreview, state inventory.PurgeState, db *inventory.Store) ([]purgeAction, []backup.Entry, error) {
+func (x purgeRunner) resources(ctx context.Context, p *PurgePreview, state inventory.PurgeState, db *inventory.Store, files purgeDigests, admitted bool) ([]purgeAction, []backup.Entry, error) {
 	l := x.manager.host
-	first := state.Sequence == 0
+	first := state.Sequence == 0 && !admitted
 	if first {
 		if err := p.inspectUploads(ctx, l.sites, x.readers.uploadUID); err != nil {
 			return nil, nil, err
 		}
-		if err := p.inspectStatic(ctx, l.publicRoot()); err != nil {
+		if err := p.inspectStaticFiles(ctx, l.publicRoot(), files); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -175,14 +208,9 @@ func (x purgeRunner) resources(ctx context.Context, p *PurgePreview, state inven
 	if err != nil {
 		return nil, nil, err
 	}
-	var z purgeFiles
-	for _, tree := range []purgeTree{
-		{base: l.sites, app: p.Application, id: p.ID, op: state.ID, kind: "uploads"},
-		{base: l.publicRoot(), id: p.ID, op: state.ID, kind: "static"},
-	} {
-		if err = z.scan(ctx, tree, state); err != nil {
-			return nil, nil, err
-		}
+	z := purgeFiles{digests: files}
+	if err = z.scanRoots(ctx, l, p.Application, state); err != nil {
+		return nil, nil, err
 	}
 	actions = append(actions, z.moves...)
 	pg, err := databaseActions(ctx, p, state)
@@ -218,7 +246,7 @@ func alignActions(state inventory.PurgeState, actions []purgeAction) ([]purgeAct
 	return actions, nil
 }
 
-func (x purgeRunner) plan(ctx context.Context, db *inventory.Store, id string, c purgeChoice, checked *upgradeFile) (out purgePlan, err error) {
+func (x purgeRunner) plan(ctx context.Context, db *inventory.Store, id string, c purgeChoice, checked *upgradeFile, files purgeDigests) (out purgePlan, err error) {
 	l := x.manager.host
 	if !backup.ValidID(id) || !backup.ValidID(c.operation) || c.archive != "waive" && !backup.ValidID(c.archive) {
 		return out, errors.New("select one full backup UUID or explicitly waive recovery")
@@ -250,10 +278,8 @@ func (x purgeRunner) plan(ctx context.Context, db *inventory.Store, id string, c
 	if p.Job != state.Retirement || p.Server != state.Server {
 		return out, errPurgeChanged
 	}
-	for _, b := range p.Blockers {
-		if !resume || b != "pending purge record "+state.ID {
-			return out, errors.New(b)
-		}
+	if err = state.CheckBlockers(p.Blockers); err != nil {
+		return out, err
 	}
 	p.Blockers = nil
 	out.Preview.RetirementPreview = p
@@ -268,7 +294,10 @@ func (x purgeRunner) plan(ctx context.Context, db *inventory.Store, id string, c
 	if err = x.guards(ctx, &out.Preview, state.ID); err != nil {
 		return out, err
 	}
-	actions, entries, err := x.resources(ctx, &out.Preview, state, db)
+	if checked == nil {
+		out.files = files
+	}
+	actions, entries, err := x.resources(ctx, &out.Preview, state, db, files, checked != nil)
 	if err != nil {
 		return out, err
 	}
@@ -312,32 +341,38 @@ func (x purgeRunner) plan(ctx context.Context, db *inventory.Store, id string, c
 		}
 	}
 	out.State = state
-	key, err := inspect.Read(l.key(), 32)
-	if err != nil {
-		return out, err
-	}
-	defer clear(key)
-	if len(key) != 32 {
-		return out, errors.New("invalid host key")
-	}
 	if !state.Waived {
+		key, err := inspect.Read(l.key(), 32)
+		if err != nil || len(key) != 32 {
+			return out, errors.New("invalid host key")
+		}
+		defer clear(key)
 		if err = out.recovery(ctx, x.manager, db, key, entries, checked); err != nil {
 			return out, err
 		}
 	}
+	return out, nil
+}
+
+func (out *purgePlan) sign(l layout, c purgeChoice) error {
+	key, err := inspect.Read(l.key(), 32)
+	if err != nil || len(key) != 32 {
+		return errors.New("invalid host key")
+	}
+	defer clear(key)
 	out.Expires = c.expires
 	now := time.Now().Unix()
 	if c.expires <= now || c.expires > now+600 {
-		return out, errors.New("confirmation expired, repeat --check")
+		return errors.New("confirmation expired, repeat --check")
 	}
-	out.planHash = digestOf([]any{"keelstead-purge-v1", state, p.RetiredSite, p.ReplacementRouted, out.Remaining, out.Ciphertext, out.Coverage, out.Fingerprint, c.expires})
+	out.planHash = digestOf([]any{"keelstead-purge-v1", out.State, out.Preview.RetiredSite, out.Preview.ReplacementRouted, out.Remaining, out.Ciphertext, out.Coverage, out.Fingerprint, c.expires})
 	mac := hmac.New(sha256.New, key)
 	mac.Write([]byte("keelstead/purge/confirmation/v1"))
 	sign := hmac.New(sha256.New, mac.Sum(nil))
 	body := fmt.Sprintf("%s.%s.%d", c.operation, c.archive, c.expires)
 	sign.Write([]byte(body + "." + out.planHash))
 	out.Token = body + "." + hex.EncodeToString(sign.Sum(nil))
-	return out, nil
+	return nil
 }
 
 func (p *purgePlan) recovery(ctx context.Context, m SiteManager, db *inventory.Store, key []byte, entries []backup.Entry, checked *upgradeFile) error {

@@ -599,8 +599,10 @@ The export writes structured inventory events as JSON lines to standard output. 
 keelstead site purge "$ENVIRONMENT_UUID" --check --backup="$ID"
 ```
 
+The ten-minute window starts after the preview finishes hashing the payload and archive. Confirmation repeats those checks before taking the writer lock. Under the lock, Keelstead checks the file identities and rehearses inventory deletion in a rolled-back savepoint. Any mismatch or expiry requires another preview. The limits are 100,000 entries and 64 directory levels per uploads directory or static release’s public tree. Static manifests are limited to 32 MiB and each public tree to 1 GiB.
+
 4. If you intend permanent removal, run the printed `--confirm=TOKEN` command within ten minutes. Type the archived domain exactly and enter the full SHA-256 of the verified off-host ciphertext. This is your attestation of off-host verification. Keep the token private. Changed plans require a fresh preview.
-5. Check the completion ID with `keelstead site purge "$ENVIRONMENT_UUID" --status`, export the audit and verify a new full backup. Existing archives can still contain removed data. Expect no Docker image cleanup or secure media erasure.
+5. Check the completion ID with `keelstead site purge "$ENVIRONMENT_UUID" --status`, export the audit and verify a new full backup. Existing archives can still contain removed data. Keelstead removes the target and its private holding directory. Empty shared parents such as `sites/<application-uuid>/` and `.purge/` can remain by design. Expect no Docker image cleanup or secure media erasure.
 
 **Waiving recovery can permanently lose data.** Retired PostgreSQL environments have no coverage proof in this release, even if their dumps verify. Leave them retired unless the operator deliberately accepts that loss. The separate `--check --waive-backup` choice requires the domain and then the exact phrase `PURGE WITHOUT BACKUP`. All ownership, dependency, capacity and service checks still apply. Never use this option for the VPS trial.
 
@@ -612,9 +614,19 @@ keelstead site purge "$ENVIRONMENT_UUID" --status
 keelstead audit export --purge
 ```
 
-Stop and investigate any unexpected resource or identity. Keep the holding folders intact. If SQLite reports an interrupted write, let the normal inventory writer recover the journal before repeating the read-only inspection. Never delete a sidecar by hand. Reconciliation and service startup do not resume removal.
+Stop and investigate any unexpected resource or identity. Keep the holding folders intact. Reconciliation and service startup never resume removal.
 
-Use the status command's new check for the **same UUID and operation**. Review the remaining steps, then confirm again at the terminal. A pinned archive is checked again even after 24 hours. Loss of that archive requires an explicit waiver or recovery of the verified copy. Once recovery is waived, every resume needs a fresh waiver. A completed operation reports its original result. There is no automatic undo.
+**If inspection reports an inventory sidecar**, let active writers finish. After an interrupted commit on a known schema 27 host, run `keelstead inventory upgrade --to=27` with the matching binary. The existing writer lets SQLite recover a hot inventory journal under exclusive admission. Expect “Inventory already at schema 27.” Stop if prompted for an upgrade or if the sidecar persists. Never delete sidecars by hand. Repeat status and preview after recovery.
+
+**If no resource has started or been verified**, local root can cancel the recorded intent even when the original plan no longer matches. Check the operation UUID in status, then run the abandonment command.
+
+```bash
+keelstead site purge "$ENVIRONMENT_UUID" --abandon
+```
+
+Type that exact **operation UUID** at the controlling terminal. The command removes only empty private operation folders and refuses unexpected contents. It records `abandoned`, clears the work list, releases the reservation and unpins the archive. Verify the audit, retired status and a fresh full backup. A later removal requires a new operation and confirmation.
+
+**Once any resource has started**, even if its effect is uncertain, abandonment is refused. Preserve the journal, holding contents, audit and backup. Resolve the reported blocker without changing target identities. Use the status command's new check for the **same UUID and operation**. Review the remaining steps, then confirm again at the terminal. A pinned archive is checked again even after 24 hours. Loss of that archive requires an explicit waiver or recovery of the verified copy. Once recovery is waived, every resume needs a fresh waiver. If the remaining identities cannot be verified, stop and reconcile against a verified private restore with the maintainer. Never edit progress rows, force deletion or overwrite surviving sites. Full captures remain blocked until the operation settles. A completed operation reports its original result. There is no automatic undo.
 
 ## Backups
 

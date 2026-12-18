@@ -232,3 +232,63 @@ func TestPurgeAuditFailureRollsBackPayload(t *testing.T) {
 	}
 	workerCheck(t, s.CheckSnapshot())
 }
+
+func TestPurgePreflightAndAbandon(t *testing.T) {
+	ctx := t.Context()
+	s, path, old := retiredFixture(t, 26)
+	// Exercise compatibility with the exact original dev.3 audit CHECK.
+	_, err := s.db.Exec(strings.Replace(purgeSchema, ",'abandoned'", "", 1))
+	workerCheck(t, err)
+	p, err := s.PurgeStatus(ctx, old.ID)
+	workerCheck(t, err)
+	digest, err := s.PurgeDigest(ctx, old.ID)
+	workerCheck(t, err)
+	p.ID, p.Waived = uuid.NewString(), true
+	p.Steps = []PurgeStep{{"uploads", strings.Repeat("c", 64)}, {"inventory", digest}}
+	p.Count = len(p.Steps)
+	plan := strings.Repeat("b", 64)
+	_, err = s.db.Exec("CREATE TEMP TRIGGER fail_delete BEFORE DELETE ON sites BEGIN SELECT RAISE(ABORT,'test delete failed'); END")
+	workerCheck(t, err)
+	if err = s.StartPurge(ctx, &p, plan); err == nil || !strings.Contains(err.Error(), "test delete failed") {
+		t.Fatal(err)
+	}
+	if id, _, e := s.PendingPurge(); e != nil || id != "" {
+		t.Fatal(id, e)
+	}
+	_, err = s.db.Exec("DROP TRIGGER fail_delete")
+	workerCheck(t, err)
+	workerCheck(t, s.StartPurge(ctx, &p, plan))
+	if got, e := s.PurgeDigest(ctx, old.ID); e != nil || got != digest {
+		t.Fatal("preflight changed payload", e)
+	}
+	prior := inventoryRows(t, s.db)
+	if err = s.AbandonPurge(ctx, p, func() error { return os.ErrPermission }); err == nil {
+		t.Fatal("ignored failed cleanup")
+	}
+	if !reflect.DeepEqual(prior, inventoryRows(t, s.db)) {
+		t.Fatal("failed abandonment committed")
+	}
+	ok := func() error { return nil }
+	workerCheck(t, s.AbandonPurge(ctx, p, ok))
+	var events bytes.Buffer
+	workerCheck(t, ExportPurgeAudit(ctx, path, &events))
+	if !strings.Contains(events.String(), `"Phase":"intent"`) || !strings.Contains(events.String(), `"Phase":"abandoned"`) {
+		t.Fatal(events.String())
+	}
+	p.Sequence = 0
+	if err = s.StartPurge(ctx, &p, plan); err == nil {
+		t.Fatal("replayed abandoned approval")
+	}
+	p.ID = uuid.NewString()
+	workerCheck(t, s.StartPurge(ctx, &p, plan))
+	for _, phase := range []string{"started", "verified"} {
+		workerCheck(t, s.PurgeProgress(ctx, &p, phase))
+		// Even with the current audit sequence and stale caller flags,
+		// the SQL resource state controls eligibility.
+		stale := p
+		stale.Started, stale.Next = false, 0
+		if err = s.AbandonPurge(ctx, stale, ok); err == nil {
+			t.Fatal("abandoned after", phase)
+		}
+	}
+}

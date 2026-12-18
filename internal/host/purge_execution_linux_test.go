@@ -5,7 +5,6 @@ package host
 
 import (
 	"errors"
-	"golang.org/x/sys/unix"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +12,7 @@ import (
 
 	"github.com/keelstead/keelstead/internal/postgres"
 	"github.com/keelstead/keelstead/internal/site"
+	"golang.org/x/sys/unix"
 )
 
 func TestPurgeDatabaseExecution(t *testing.T) {
@@ -38,11 +38,25 @@ func TestPurgeDatabaseExecution(t *testing.T) {
 	if _, err = x.check(ctx, s.ID, r.ID); err == nil || !strings.Contains(err.Error(), "waive") {
 		t.Fatal("accepted proof for database", err)
 	}
+	other, err := m.Create(site.Spec{Type: "docker", Domain: "neighbor.test", Health: "/", Port: 8080})
+	must(t, err)
 	for _, at := range []string{"before:isolate", "after:isolate", "before:drop retired database", "after:drop retired database", "before:drop disabled role", "after:drop disabled role", "before:remove exact managed HBA", "after:remove exact managed HBA", "after:verify PostgreSQL reload", "after:remove held entry"} {
 		p, e := x.check(ctx, s.ID, "waive")
 		must(t, e)
 		t.Log(at)
 		killAt(t, x, s.ID, p, at)
+		if at == "after:drop retired database" {
+			// Provisioning a neighbor replaces pg_hba.conf by rename.
+			original := read(t, postgres.HBAPath)
+			_, err = m.Database(ctx, other.Domain, "neighbor", true)
+			must(t, err)
+			updated := string(read(t, postgres.HBAPath))
+			prefix, ok := strings.CutSuffix(updated, string(original))
+			if !ok || prefix == "" {
+				t.Fatal("expected a new managed HBA block")
+			}
+			before = append([]byte(prefix), before...)
+		}
 		if _, e = x.confirm(ctx, s.ID, p.Token, nilSafe(t)); e == nil {
 			t.Fatal("replayed confirmation")
 		}

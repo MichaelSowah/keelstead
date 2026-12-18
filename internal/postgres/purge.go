@@ -15,7 +15,6 @@ import (
 
 	"github.com/keelstead/keelstead/internal/inspect"
 	"github.com/keelstead/keelstead/internal/site"
-	"golang.org/x/sys/unix"
 )
 
 // A valid partial state is a strict suffix of database, both roles, HBA.
@@ -34,11 +33,9 @@ func InspectRemoval(ctx context.Context, d site.Database) (out RetiredObjects, e
 		return out, err
 	}
 	if retiredRules(string(raw), d) {
-		var st unix.Stat_t
-		if err = unix.Lstat(hba, &st); err != nil {
-			return
-		}
-		out.Block = fmt.Sprintf("%d/%d/%x", st.Dev, st.Ino, sha256.Sum256([]byte(rules(d))))
+		// Other sites legitimately replace the shared file by rename.
+		// retiredRules requires exactly one intact, exclusive block.
+		out.Block = fmt.Sprintf("%x", sha256.Sum256([]byte(rules(d))))
 	} else if strings.Contains(strings.ToLower(string(raw)), d.Physical()) || strings.Contains(string(raw), d.ID) {
 		return out, errors.New("unrecognized retired HBA block")
 	}

@@ -18,6 +18,7 @@ import (
 )
 
 type purgeCLI interface {
+	AbandonPurge(context.Context, string, func(inventory.PurgeState) error) error
 	CheckPurge(context.Context, string, string) (host.PurgeCheck, error)
 	ConfirmPurge(context.Context, string, string, host.PurgeApproval) (inventory.PurgeState, error)
 	PurgeStatus(context.Context, string) (inventory.PurgeState, error)
@@ -49,6 +50,9 @@ func showPurgeStatus(w io.Writer, s inventory.PurgeState) {
 		}
 		if s.Started {
 			fmt.Fprintln(w, "Check the interrupted step:", s.Steps[s.Next].Kind)
+		}
+		if !s.Started && s.Next == 0 {
+			fmt.Fprintf(w, "No steps started. To release the reservation and backup pin, run keelstead site purge %s --abandon\n", s.Target)
 		}
 		fmt.Fprintln(w, "Resolve blockers. No automatic resume. Review the remaining work again with")
 		option := "--waive-backup"
@@ -100,6 +104,26 @@ func purgePrompt(p host.PurgeCheck, open func() (io.ReadWriteCloser, error)) err
 func purgeCommand(ctx context.Context, args []string, out, errs io.Writer, m purgeCLI, open func() (io.ReadWriteCloser, error)) int {
 	id := args[1]
 	switch {
+	case len(args) == 3 && args[2] == "--abandon":
+		err := m.AbandonPurge(ctx, id, func(p inventory.PurgeState) error {
+			tty, err := open()
+			if err != nil {
+				return errors.New("abandonment requires an interactive terminal")
+			}
+			defer tty.Close()
+			if _, err = fmt.Fprintf(tty, "Keep retired environment %s and release the reservation and backup pin.\nType the exact operation UUID %s to abandon: ", p.Target, p.ID); err != nil {
+				return err
+			}
+			line, err := bufio.NewReader(tty).ReadString('\n')
+			if err != nil || line != p.ID+"\n" {
+				return errors.New("operation UUID did not match, purge remains pending")
+			}
+			return nil
+		})
+		if err != nil {
+			return operationError(errs, err)
+		}
+		fmt.Fprintln(out, "Abandoned purge. Environment remains retired:", id)
 	case len(args) == 3 && args[2] == "--status":
 		s, e := m.PurgeStatus(ctx, id)
 		if e != nil {
@@ -154,7 +178,7 @@ func purgeCommand(ctx context.Context, args []string, out, errs io.Writer, m pur
 		fmt.Fprintln(out, "This read-only check changes nothing. To remove permanently before", time.Unix(p.Expires, 0).UTC().Format(time.RFC3339))
 		fmt.Fprintf(out, "keelstead site purge %s --confirm=%s\n", id, p.Token)
 	default:
-		fmt.Fprintln(errs, "Use --status, --check with one recovery decision, or --confirm=TOKEN.")
+		fmt.Fprintln(errs, "Use --status, --abandon, --check with one recovery decision, or --confirm=TOKEN.")
 		return 2
 	}
 	return 0

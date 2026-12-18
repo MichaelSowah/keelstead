@@ -4,11 +4,14 @@
 package main
 
 import (
+	"context"
 	"errors"
-	"github.com/keelstead/keelstead/internal/host"
 	"io"
 	"strings"
 	"testing"
+
+	"github.com/keelstead/keelstead/internal/host"
+	"github.com/keelstead/keelstead/internal/inventory"
 )
 
 type purgeTTY struct {
@@ -37,5 +40,31 @@ func TestPurgePrompt(t *testing.T) {
 	}
 	if purgePrompt(p, func() (io.ReadWriteCloser, error) { return nil, errors.New("no tty") }) == nil {
 		t.Fatal("unattended")
+	}
+}
+
+type abandonCLI struct {
+	purgeCLI
+	op string
+}
+
+func (m abandonCLI) AbandonPurge(_ context.Context, id string, approve func(inventory.PurgeState) error) error {
+	return approve(inventory.PurgeState{ID: m.op, Target: id})
+}
+
+func TestPurgeAbandonPrompt(t *testing.T) {
+	const target = "9e298a8b-b602-40c8-9341-917156dd981b"
+	const op = "d1792784-a025-4cbd-8966-b4601b684cc3"
+	for _, line := range []string{"", "yes\n", target + "\n", op, op + "\n"} {
+		var out strings.Builder
+		code := purgeCommand(t.Context(), []string{"purge", target, "--abandon"}, &out, io.Discard, abandonCLI{op: op}, func() (io.ReadWriteCloser, error) {
+			if line == "" {
+				return nil, errors.New("no terminal")
+			}
+			return purgeTTY{strings.NewReader(line), &out}, nil
+		})
+		if (code == 0) != (line == op+"\n") || line != "" && (!strings.Contains(out.String(), op) || !strings.Contains(out.String(), target)) {
+			t.Fatal(line, code, out.String())
+		}
 	}
 }

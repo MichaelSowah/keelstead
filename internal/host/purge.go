@@ -58,12 +58,18 @@ func (x purgeRunner) confirm(ctx context.Context, id, token string, approve Purg
 	if err = approve(before.PurgeCheck); err != nil {
 		return zero, err
 	}
+	// Only the digests and the archive identity are needed for revalidation.
+	// Release the preview's per-entry actions before rebuilding the plan.
+	before.actions, before.State.Steps = nil, nil
 	ctx = context.WithValue(asCaller(ctx, exclusive), purgeLockKey{}, true)
 	var plan purgePlan
 	err = x.manager.inventoryContext(ctx, true, func(db *inventory.Store, _ inventory.Server) error {
 		var e error
-		plan, e = x.plan(ctx, db, id, c, &before.archiveFile)
+		plan, e = x.plan(ctx, db, id, c, &before.archiveFile, before.files)
 		if e != nil {
+			return e
+		}
+		if e = plan.sign(x.manager.host, c); e != nil {
 			return e
 		}
 		if !hmac.Equal([]byte(token), []byte(plan.Token)) {
@@ -109,10 +115,8 @@ func (x purgeRunner) batch(ctx context.Context, db *inventory.Store, p *purgePla
 	if retired.RetiredSite != p.Preview.RetiredSite || retired.ReplacementRouted != p.Preview.ReplacementRouted {
 		return errPurgeChanged
 	}
-	for _, b := range retired.Blockers {
-		if b != "pending purge record "+s.ID {
-			return errors.New(b)
-		}
+	if err = s.CheckBlockers(retired.Blockers); err != nil {
+		return err
 	}
 	if err = x.guards(ctx, &p.Preview, s.ID); err != nil {
 		return err
@@ -138,7 +142,7 @@ func (x purgeRunner) batch(ctx context.Context, db *inventory.Store, p *purgePla
 			break
 		}
 		if a.step.Kind == "inventory" {
-			left, _, e := x.resources(ctx, &p.Preview, *s, db)
+			left, _, e := x.resources(ctx, &p.Preview, *s, db, nil, true)
 			if e != nil {
 				return e
 			}
@@ -207,4 +211,28 @@ func (p *purgePlan) verify(ctx context.Context, db *inventory.Store, a purgeActi
 		}
 	}
 	return db.PurgeProgress(ctx, &p.State, "verified")
+}
+
+// AbandonPurge confirms the exact pending operation outside admission.
+// The sequence and durable resource states are checked again under the writer.
+func (m SiteManager) AbandonPurge(ctx context.Context, id string, approve func(inventory.PurgeState) error) error {
+	p, err := m.PurgeStatus(ctx, id)
+	if err != nil {
+		return err
+	}
+	if p.ID == "" || p.Finished != "" || p.Next != 0 || p.Started || approve == nil {
+		return errors.New("only a pending purge with no started or verified steps can be abandoned")
+	}
+	if err = approve(p); err != nil {
+		return err
+	}
+	ctx = context.WithValue(asCaller(ctx, exclusive), purgeLockKey{}, true)
+	return m.inventoryContext(ctx, true, func(db *inventory.Store, _ inventory.Server) error {
+		return db.AbandonPurge(ctx, p, func() error {
+			if err := abandonHolding(m.host.sites, p.Target, p.ID, 0700); err != nil {
+				return err
+			}
+			return abandonHolding(m.host.publicRoot(), p.Target, p.ID, 0755)
+		})
+	})
 }

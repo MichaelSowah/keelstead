@@ -89,7 +89,7 @@ const usage = `Keelstead — single-server host management
   keelstead site run DOMAIN [--image=IMAGE] [--migration --migration-id=NAME --backup-confirmed [--history-reviewed]] -- COMMAND [ARG...]
   keelstead site delete DOMAIN [--confirm=TOKEN]
   keelstead site retired
-  keelstead site purge UUID [--check [--backup=UUID | --waive-backup] | --status | --confirm=TOKEN]
+  keelstead site purge UUID [--check [--backup=UUID | --waive-backup] | --status | --abandon | --confirm=TOKEN]
   keelstead site list
   keelstead site status DOMAIN
   keelstead site logs DOMAIN [--tail=100] [--follow]

@@ -60,9 +60,10 @@ func recordIntent(tx *sql.Tx, id, environment, retirement, plan, archive string,
  SELECT ?,?,?,?,?,?,nullif(?,''),? WHERE EXISTS(
  SELECT 1 FROM archived_sites a JOIN sites s ON s.id=a.site_id JOIN environments e ON e.id=s.id
  WHERE a.site_id=? AND a.job_id=? AND s.domain='@'||s.id AND e.retired=1)
+ AND NOT EXISTS(SELECT 1 FROM purge_audit WHERE operation_id=?)
  AND NOT EXISTS(SELECT 1 FROM purge_completions WHERE environment_id=? OR operation_id=?)
  AND (? OR EXISTS(SELECT 1 FROM purge_coverage WHERE archive_id=? AND server_id=? AND inventory_id=? AND environment_id=? AND retirement_job=?))`,
-		id, r.server, r.lineage, environment, retirement, plan, archive, waived, environment, retirement, environment, id, waived, archive, r.server, r.lineage, environment, retirement)
+		id, r.server, r.lineage, environment, retirement, plan, archive, waived, environment, retirement, id, environment, id, waived, archive, r.server, r.lineage, environment, retirement)
 	if err != nil {
 		return r, err
 	}
