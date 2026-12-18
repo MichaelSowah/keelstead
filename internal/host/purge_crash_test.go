@@ -21,8 +21,26 @@ func crashPurger(m SiteManager) purgeRunner {
 	return purgeRunner{manager: m, readers: retirementReaders{etc, os.Geteuid(), func(context.Context, string, []string, []string) ([]string, error) { return nil, nil }, func(context.Context, string, bool) error { return nil }}, reload: func(context.Context) error { return nil }}
 }
 
-// Reuse the same interrupted journal across independent processes. Never
-// call an automatic repair command to clear stale coordinator state.
+// A killed writer may leave an inventory rollback journal. Follow the
+// operator procedure once, without advancing or repairing the purge.
+func purgeStatusAfterKill(t *testing.T, m SiteManager, id string) inventory.PurgeState {
+	t.Helper()
+	ctx := t.Context()
+	status, err := m.PurgeStatus(ctx, id)
+	if err != nil && strings.Contains(err.Error(), "keelstead.db: database sidecar present") {
+		t.Log("recovering interrupted inventory write with inventory upgrade --to=27")
+		changed, e := m.UpgradeInventoryTo(ctx, inventory.PurgeSchemaVersion, "", nil, nil)
+		must(t, e)
+		if changed {
+			t.Fatal("unexpected schema change during recovery")
+		}
+		status, err = m.PurgeStatus(ctx, id)
+	}
+	must(t, err)
+	return status
+}
+
+// Reuse the same interrupted journal across independent processes.
 func TestPurgeKilled(t *testing.T) {
 	ctx := t.Context()
 	crashChild(t, os.Geteuid())
@@ -41,7 +59,22 @@ func TestPurgeKilled(t *testing.T) {
 		t.Fatal("accepted old plan")
 	}
 	var op string
-	for _, at := range []string{"intent:", "before:unlink stopped", "after:unlink stopped", "after:remove timer", "after:remove service", "after:reload managed", "before:isolate", "after:isolate", "before:remove held entry", "after:remove held entry", "after:remove empty holding", "before:finalize inventory", "verified:finalize inventory"} {
+	// Four schedule actions precede isolation and the held entries.
+	// Cleanup and inventory commit are always the last two steps.
+	for _, point := range []struct {
+		at   string
+		next int // negative ordinals count from the end
+	}{
+		{"intent:", 0},
+		{"before:unlink stopped", 0}, {"after:unlink stopped", 0},
+		{"after:remove timer", 1}, {"after:remove service", 2},
+		{"after:reload managed", 3},
+		{"before:isolate", 4}, {"after:isolate", 4},
+		{"before:remove held entry", 5}, {"after:remove held entry", 5},
+		{"after:remove empty holding", -2},
+		{"before:finalize inventory", -1}, {"verified:finalize inventory", -1},
+	} {
+		at := point.at
 		t.Log(at)
 		p, err = x.check(ctx, s.ID, "waive")
 		must(t, err)
@@ -51,10 +84,17 @@ func TestPurgeKilled(t *testing.T) {
 			t.Fatal("operation changed")
 		}
 		killAt(t, x, s.ID, p, at)
-		st, e := x.manager.PurgeStatus(ctx, s.ID)
-		must(t, e)
-		if st.ID != op || (st.Finished != "") != strings.HasPrefix(at, "verified:") {
+		st := purgeStatusAfterKill(t, x.manager, s.ID)
+		done := strings.HasPrefix(at, "verified:")
+		if st.ID != op || st.Count != p.State.Count || (st.Finished != "") != done {
 			t.Fatal(st)
+		}
+		next := point.next
+		if next < 0 {
+			next += p.State.Count
+		}
+		if !done && (st.Next != next || st.Started != (at != "intent:") || st.Steps[next] != p.State.Steps[next]) {
+			t.Fatalf("%s: expected checkpoint %d, got %d (started=%t)", at, next, st.Next, st.Started)
 		}
 		if _, err = x.confirm(ctx, s.ID, p.Token, nilSafe(t)); err == nil && st.Finished == "" {
 			t.Fatal("accepted consumed token")
@@ -97,7 +137,12 @@ func crashChild(t *testing.T, uid int) {
 		}
 		x.checkpoint = func(s string) error {
 			if strings.HasPrefix(s, strings.Split(v[3], ":")[0]) && strings.Contains(s, strings.Split(v[3], ":")[1]) {
-				return syscall.Kill(os.Getpid(), syscall.SIGKILL)
+				// Signal delivery can lag the syscall on macOS. Never let
+				// the child start another write after the chosen checkpoint.
+				if err := syscall.Kill(os.Getpid(), syscall.SIGKILL); err != nil {
+					return err
+				}
+				select {}
 			}
 			return nil
 		}
@@ -146,13 +191,7 @@ func TestPurgeHotJournal(t *testing.T) {
 	if string(read(t, path+"-journal")) != journal {
 		t.Fatal("inspection modified hot journal")
 	}
-	changed, err := m.UpgradeInventoryTo(ctx, inventory.PurgeSchemaVersion, "", nil, nil)
-	must(t, err)
-	if changed {
-		t.Fatal("unexpected schema change during recovery")
-	}
-	status, err := m.PurgeStatus(ctx, s.ID)
-	must(t, err)
+	status := purgeStatusAfterKill(t, m, s.ID)
 	if status.ID != "" {
 		t.Fatal(status)
 	}
