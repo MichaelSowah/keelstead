@@ -121,3 +121,6 @@ footer { justify-content: space-between; padding-block: 20px; border-top: 1px so
   dl div { grid-template-columns: 1fr; gap: 3px; }
   .pages { justify-content: center; padding-inline: 8px; flex-wrap: wrap; }
 }
+
+.shortfall td { background: #fff6e7; color: #87420c; }
+.shortfall small { margin: 0; color: inherit; font-weight: 580; }

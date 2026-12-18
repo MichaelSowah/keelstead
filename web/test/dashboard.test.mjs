@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { delaySeconds, Failure, validID } from '../src/api.ts'
-import { age, utc, pending, statusKind, typeName } from '../src/presentation.ts'
+import { age, utc, jobResult, statusLabel, pending, statusKind, typeName } from '../src/presentation.ts'
 import { bundledIcons } from '../src/icons.ts'
 import { icons } from '@iconify-json/lucide'
 
@@ -34,4 +34,14 @@ test('only active jobs poll and all runtime glyphs exist locally', () => {
   assert.equal(statusKind('unknown'), 'unknown')
   assert.equal(typeName('unknown'), 'Unknown')
   for (const s of bundledIcons) assert(Object.hasOwn(icons.icons,s.replace('i-lucide-', '')),s)
+})
+
+test('operator labels distinguish pending jobs and unknown outcomes', () => {
+  for (const state of ['queued','waiting','running']) {
+    for (const result of ['', 'pending', 'unknown']) assert.equal(jobResult(state, result), 'Not finished yet')
+  }
+  assert.equal(jobResult('unknown', ''), 'Unknown')
+  assert.equal(statusLabel('public-active'), 'Live')
+  assert.equal(statusLabel('local-active'), 'Private')
+  assert.equal(statusLabel('stopped'), 'Stopped')
 })

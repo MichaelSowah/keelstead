@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import mark from './mark.svg'
 import { useConsole } from './console'
-import { age, human, pending, statusKind, typeIcon, typeName, utc, waitReasons } from './presentation'
+import { age, human, jobResult, statusLabel, pending, statusKind, typeIcon, typeName, utc, waitReasons } from './presentation'
 import { stateIcons } from './icons'
 
 const revision = import.meta.env.VITE_REVISION
@@ -76,7 +76,7 @@ const { session, canLogin, password, expires, login, logout, menu, refresh, noti
           <div class="title">
             <span class="symbol hero" :data-type="site.type"><UIcon :name="typeIcon(site.type)" /></span>
             <div><h1>{{ site.domain }}</h1><p>{{ typeName(site.type) }} · Live revision r{{ site.revision }}</p></div>
-            <span class="status" :data-state="statusKind(site.state)"><UIcon :name="stateIcons[statusKind(site.state)]" />{{ human(site.state) }}</span>
+            <span class="status" :title="site.state" :data-state="statusKind(site.state)"><UIcon :name="stateIcons[statusKind(site.state)]" />{{ statusLabel(site.state) }}</span>
           </div>
           <div class="tabs"><span aria-current="page">Overview</span></div>
           <div class="columns">
@@ -94,8 +94,10 @@ const { session, canLogin, password, expires, login, logout, menu, refresh, noti
               <h2>Worker groups</h2>
               <table v-if="site.workers.length" aria-label="Worker groups">
                 <thead><tr><th>Group</th><th>Desired</th><th>Running</th></tr></thead>
-                <tbody><tr v-for="group in site.workers" :key="group.group">
-                  <td>{{ group.group }}</td><td>{{ group.desired }}</td><td>{{ group.running }}</td>
+                <tbody><tr v-for="group in site.workers" :key="group.group" :class="{ shortfall: group.running < group.desired }">
+                  <td>{{ group.group }}</td><td>{{ group.desired }}</td><td>{{ group.running }}
+                    <small v-if="group.running < group.desired">{{ group.desired - group.running }} below target</small>
+                  </td>
                 </tr></tbody>
               </table>
               <p v-else class="empty">No worker groups configured.</p>
@@ -105,7 +107,7 @@ const { session, canLogin, password, expires, login, logout, menu, refresh, noti
         <template v-else-if="job">
           <div class="title">
             <span class="symbol"><UIcon name="i-lucide-archive" /></span><h1>Backup job</h1>
-            <span role="status" aria-atomic="true" class="status" :data-state="statusKind(job.state)"><UIcon :name="stateIcons[statusKind(job.state)]" />{{ human(job.state) }}</span>
+            <span role="status" aria-atomic="true" class="status" :title="job.state" :data-state="statusKind(job.state)"><UIcon :name="stateIcons[statusKind(job.state)]" />{{ statusLabel(job.state) }}</span>
           </div>
           <section class="card job">
             <h2>Job details</h2>
@@ -113,7 +115,7 @@ const { session, canLogin, password, expires, login, logout, menu, refresh, noti
               <div><dt>Job ID</dt><dd class="identifier">{{ job.id }}</dd></div>
               <div><dt>Environment</dt><dd class="identifier"><RouterLink :to="'/environments/' + job.environmentId">{{ job.environmentId }}</RouterLink></dd></div>
               <div><dt>Requested revision</dt><dd>r{{ job.revision }}</dd></div>
-              <div><dt>Result</dt><dd>{{ job.resultCode === 'storage' ? 'Storage failure after acceptance. Run keelstead doctor and keelstead backup history.' : human(job.resultCode) }}</dd></div>
+              <div><dt>Result</dt><dd>{{ jobResult(job.state, job.resultCode) }}</dd></div>
               <div><dt>Wait reason</dt><dd>{{ Object.hasOwn(waitReasons, job.waitCode) ? waitReasons[job.waitCode] : 'Unknown' }}
                 <small v-if="job.holdId">Review hold {{ job.holdId }}</small></dd></div>
               <div><dt>Delays later changes</dt><dd>{{ job.blocksLaterChanges ? 'Yes' : 'No' }}</dd></div>

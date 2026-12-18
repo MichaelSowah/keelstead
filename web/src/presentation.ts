@@ -19,6 +19,19 @@ export function statusKind(state: string): keyof typeof stateIcons {
 }
 export const pending = (state: string) => ['queued', 'waiting', 'running'].includes(state)
 export const human = (s: string) => s ? s[0].toUpperCase() + s.slice(1).replace(/[-_]/g, ' ') : 'Unknown'
+const labels: Record<string, string> = {
+  'public-active': 'Live', 'local-active': 'Private', registered: 'Awaiting deployment',
+  'private-ready': 'Ready for activation', 'private-pulling': 'Downloading image',
+  'private-creating': 'Creating container', 'private-starting': 'Starting container',
+  'private-probing': 'Checking health', 'private-removing': 'Removing candidate',
+  review: 'Needs review', switched: 'Follow-up needed', incompatible: 'Version mismatch'
+}
+export const statusLabel = (s: string) => Object.hasOwn(labels, s) ? labels[s] : human(s)
+export function jobResult(state: string, result: string) {
+  if (result === 'storage') return 'Storage failure after acceptance. Run keelstead doctor and keelstead backup history.'
+  if (pending(state) && (!result || result === 'pending' || result === 'unknown')) return 'Not finished yet'
+  return human(result)
+}
 export function utc(value: string) {
   const t = Date.parse(value)
   return Number.isFinite(t) ? new Date(t).toISOString().slice(0, 19).replace('T', ' ') + ' UTC' : 'Unknown'
