@@ -1,11 +1,13 @@
 # v0.3.6 VPS upgrade runbook
 
-**Pending review · One session · 60–90 minutes.** Upgrade the test VPS from `v0.3.4-rc.1` through the tagged `v0.3.5` to the tagged `v0.3.6`. Finish on v0.3.6 with inventory 26 and queue 4. This is a one-way upgrade. No planned rollback, reboot, dashboard activation, operator change, site change or Node.js deployment. Leave Docker, PostgreSQL and Caddy running.
+**Awaiting Gate A approval · One session · 60–90 minutes.** Upgrade the test VPS from `v0.3.4-rc.1` through the tagged `v0.3.5` to the tagged `v0.3.6`. Finish on v0.3.6 with inventory 26 and queue 4. This is a one-way upgrade. No planned rollback, reboot, dashboard activation, operator change, site change or Node.js deployment. Leave Docker, PostgreSQL and Caddy running.
 
 The [public guide](UPGRADE-v0.3.6.md) covers the second hop. Follow this runbook on the designated host. It does not grant access. **Get explicit operator approval at each gate, including the first read.** Stop at the first error, unexpected output or unexplained traffic failure. See [recovery and stop rules](#recovery-and-stop-rules). Do not paste several blocks together.
 
-- **Reviewer** runs the live blocks and the Mac monitor, records UTC times and checks output with the operator. Only the reviewer session coordinates VPS access. Hand the terminal to the operator for the confirmation. The author session stays off the VPS.
-- **Operator** runs Mac blocks 9 and 13 with the recovery identity and passphrase, and types `yes` in block 15. No secrets in chat, environment variables or logs. Use an interactive root Bash session with a controlling terminal on the host, plus independent provider console access. On the Mac use the reviewed repository root, the approved SSH alias `keelstead-vps`, encrypted storage, Go 1.26.12, Python 3.9+, Git, age and the reviewed release archives. Have the operator confirm the alias before use.
+**Keep the shared Mac checkout unchanged from Gate A until the reviewer accepts block 18.** Leave `dev` checked out. No edits, commits, checkouts or version bumps. Blocks 4, 9 and 13 use `go run` from this checkout and require `keelstead v0.3.6`. Defer v0.3.7 implementation until the VPS upgrade is recorded.
+
+- **Reviewer** coordinates VPS access, runs every Host block except 15, runs the Mac monitor and package checks, and records UTC times. The reviewer waits during block 15 and reviews its output with the operator before starting block 16. The author session stays off the VPS.
+- **Operator** runs Mac blocks 9 and 13 with the recovery identity and passphrase. The operator personally runs Host block 15 in their own interactive SSH terminal and types `yes` after checking the prompt. No secrets in chat, environment variables or logs. Keep independent provider console access available. On the Mac use the reviewed repository root, the approved SSH alias `keelstead-vps`, encrypted storage, Go 1.26.12, Python 3.9+, Git, age and the reviewed release archives. Have the operator confirm the alias before use.
 - Use **only** new private evidence directories `/root/ks036` and `~/ks036-review`. Never read, overwrite or delete the ks034 or ks035 recovery sets. Keep evidence private, including job IDs, site snapshots and audit output. Report only redacted results. Keep all evidence after this session.
 
 | Gate | Budget | Required evidence before proceeding |
@@ -616,9 +618,11 @@ EOF
 
 Require unchanged service invocations, jobs and inventory hash, idle dispatch and healthy sites. If anything wrote to the inventory, stop. Identify the writer from job history, backup attempts, timers and journals. Report the cause or mark it unknown. Do not silently refresh the hash or substitute another backup.
 
-### 15. Host · Operator confirms the one-way change
+### 15. Host · Operator runs and confirms the one-way change
 
-Review the two off-host results and get explicit approval for the recorded `pre26` UUID. Use a real interactive root terminal. The reviewer launches the command and hands the prompt to the operator. **Only the operator types `yes`** after comparing server ID, UUID, UTC completion time and downgrade warning. No piped confirmation. If anything differs, decline and stop.
+Review both off-host results and obtain explicit approval for the recorded `pre26` UUID. The reviewer's tools have no controlling terminal. The CLI reads confirmation directly from `/dev/tty`.
+
+**Operator only.** Open your own Mac Terminal and run `ssh -t root@keelstead-vps` using the approved alias. Confirm you are at the intended host's root shell, then paste the entire block below. Compare the server ID, backup UUID, UTC completion time and downgrade warning with the verified recovery point. Type `yes` yourself only if everything matches. Otherwise decline and stop. Never pipe the answer.
 
 ```bash
 bash -euo pipefail <<'EOF'
@@ -635,7 +639,7 @@ stamp schema-26
 EOF
 ```
 
-The successful commit is the recovery boundary, even if the connection drops before the message appears. Stop if the result is uncertain.
+Review the output privately with the reviewer before block 16. The successful commit is the recovery boundary, even if the connection drops before the message appears. Stop if the result is uncertain.
 
 ### 16. Host · Verify idempotence and the old reader's refusal
 
