@@ -29,6 +29,10 @@ mkdir "$tmp/app" "$tmp/image"
 tree=$rev
 if [[ $app != . ]]; then tree="$rev:${app%/}"; fi
 git archive "$tree" | tar -xf - -C "$tmp/app"
+if [[ -z ${RUNTIME:-} && ! -f $tmp/app/package.json ]]; then
+  echo "Set RUNTIME=go, php84 or php85, or commit package.json and package-lock.json for Node.js" >&2
+  exit 1
+fi
 if [[ $runtime == node26 || $runtime == node24 ]]; then
   # Never let local modules, lifecycle configuration or old output replace
   # the locked install and tested build. Do this before checking symlinks.
