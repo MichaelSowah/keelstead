@@ -28,12 +28,10 @@ func purgeStatusAfterKill(t *testing.T, m SiteManager, id string) inventory.Purg
 	ctx := t.Context()
 	status, err := m.PurgeStatus(ctx, id)
 	if err != nil && strings.Contains(err.Error(), "keelstead.db: database sidecar present") {
-		t.Log("recovering interrupted inventory write with inventory upgrade --to=27")
-		changed, e := m.UpgradeInventoryTo(ctx, inventory.PurgeSchemaVersion, "", nil, nil)
-		must(t, e)
-		if changed {
-			t.Fatal("unexpected schema change during recovery")
-		}
+		t.Log("recovering interrupted write with inventory recover")
+		var report strings.Builder
+		must(t, m.RecoverInventory(ctx, &report))
+		t.Log(report.String())
 		status, err = m.PurgeStatus(ctx, id)
 	}
 	must(t, err)

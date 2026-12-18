@@ -10,6 +10,15 @@ import (
 	"github.com/keelstead/keelstead/internal/inspect"
 )
 
+// CheckRecoveryLayout pins the queue schema without opening or migrating the agent.
+func CheckRecoveryLayout(version int, hash string) error {
+	const schema4Hash = "baf9d7e016869359f04603e99b1ec0309c3c0d8a75727a7f8a0c7fc9fc481f7b"
+	if version != queueSchemaVersion || hash != schema4Hash {
+		return errors.New("unrecognized queue layout")
+	}
+	return nil
+}
+
 // InspectRetirement never calls open/prepareQueue or asks the agent to
 // dispatch anything. Pending host-wide work blocks an exclusive operation.
 func InspectRetirement(ctx context.Context, path, id string) (history int, blockers []string, err error) {

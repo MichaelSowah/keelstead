@@ -5,6 +5,7 @@ package inspect
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -217,3 +218,25 @@ func Relationships(ctx context.Context, r Reader, policies map[string]Rule) ([]s
 }
 
 type Rule struct{ Disposition, Edges string }
+
+// LayoutHash includes DDL, indexes, views and triggers in canonical order.
+func LayoutHash(ctx context.Context, q Reader) (string, error) {
+	rows, err := q.QueryContext(ctx, `SELECT type,name,tbl_name,coalesce(sql,'') FROM sqlite_schema
+ WHERE name NOT GLOB 'sqlite_stat*' ORDER BY type,name`)
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	h := sha256.New()
+	for rows.Next() {
+		var typ, name, table, ddl string
+		if err = rows.Scan(&typ, &name, &table, &ddl); err != nil {
+			return "", err
+		}
+		fmt.Fprintf(h, "%s\x00%s\x00%s\x00%s\x00", typ, name, table, ddl)
+	}
+	if err = rows.Err(); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%x", h.Sum(nil)), nil
+}

@@ -31,6 +31,28 @@ func Sites() SiteManager {
 func (m SiteManager) withInventory(write bool, fn func(*inventory.Store, inventory.Server) error) error {
 	return m.inventoryContext(context.Background(), write, fn)
 }
+
+func (l layout) admitWriter(ctx context.Context) (*admission, error) {
+	epoch, err := l.restoreEpoch()
+	if err != nil {
+		return nil, err
+	}
+	guard, err := waitLock(ctx, l.data)
+	if err != nil {
+		return nil, err
+	}
+
+	current, err := l.restoreEpoch()
+	if err != nil || epoch != current {
+		guard.Close()
+		if err != nil {
+			return nil, err
+		}
+		return nil, errors.New("host restored during admission, inspect the new inventory")
+	}
+	return guard, nil
+}
+
 func (m SiteManager) inventoryContext(ctx context.Context, write bool, fn func(*inventory.Store, inventory.Server) error) error {
 	if w, ok := ctx.Value(writerKey{}).(queuedWriter); ok && write {
 		return fn(w.db, w.server)
@@ -44,22 +66,12 @@ func (m SiteManager) inventoryContext(ctx context.Context, write bool, fn func(*
 	}
 	var guard *admission
 	if write {
-		epoch, err := l.restoreEpoch()
-		if err != nil {
-			return err
-		}
-		guard, err = waitLock(ctx, l.data)
+		var err error
+		guard, err = l.admitWriter(ctx)
 		if err != nil {
 			return err
 		}
 		defer guard.Close()
-		current, err := l.restoreEpoch()
-		if err != nil {
-			return err
-		}
-		if epoch != current {
-			return errors.New("host restored during admission, inspect the new inventory")
-		}
 		if owner, ok := ctx.Value(captureKey{}).(*captureOwner); ok {
 			owner.file, owner.guard = guard.owner, guard
 		}

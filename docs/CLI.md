@@ -587,6 +587,22 @@ Read the host, backup ID and date at the terminal before confirming. No unattend
 
 The export writes structured inventory events as JSON lines to standard output. Protect them as operator evidence. The existing `audit export` continues to read the management audit. Verify the new inventory, job history, unchanged routes and a new full backup before resuming only the producers that were previously active. **v0.3.6 cannot open schema 27.** Prefer forward repair. A downgrade requires offline restoration of the approved matching pre-upgrade set.
 
+### Recover an interrupted SQLite write
+
+Read-only inspection refuses rollback journals, WAL and shared-memory files. Let active writers settle before diagnosing a crash. Freeze submissions and timers, preserve the evidence and use the matching reviewed v0.3.7 CLI as local root on the affected host. An already-current `inventory upgrade` can leave an inactive journal in place.
+
+```bash
+keelstead inventory recover
+```
+
+The command takes exclusive host admission and SQLite writer reservations. It accepts the known inventory layouts 26 and 27 and queue layout 4. A CLI-only installation can have no queue. On a managed host investigate a missing queue. Never initialize a replacement to get past recovery.
+
+- SQLite rolls back a hot journal as it opens the committed state. For an empty or zero-prefixed journal the command writes the existing `user_version` back unchanged in one transaction. SQLite removes its own journal. A clean database needs no write.
+- The command checks the committed schema version, layout, integrity and foreign keys and compares the exact purge intent, resource and audit rows with the state after cleanup. It requires no remaining sidecars. It reports each database separately. The two files commit independently, so a failure can follow successful recovery of one database.
+- Stop on refusal, an unexpected schema, a missing expected database or an incomplete report. Preserve the files and investigate failed checks, active writers or an interrupted restore before another attempt. Never unlink a sidecar, change journal mode, edit a version number or make an unrelated write to clear a journal.
+
+Recovery neither migrates the schema nor resumes jobs or removals. Recheck host identity, both schemas and the original operation before deciding what to do next. If a migration was interrupted, first establish whether the committed inventory is still 26 or already 27. Never downgrade on an unknown outcome.
+
 ## Permanently remove a retired environment
 
 **Development build on a disposable lab host only.** The released v0.3.6 CLI only retires sites. Permanent removal needs inventory 27, queue 4, local root and a controlling terminal. Keep all other administrators and automation away from the target, including direct changes to PostgreSQL, systemd, Docker or the filesystem. Settle pending jobs and review holds. Stop any active target backup timer. Do not remove its unit files by hand.
@@ -618,7 +634,7 @@ keelstead audit export --purge
 
 Stop and investigate any unexpected resource or identity. Keep the holding folders intact. Reconciliation and service startup never resume removal.
 
-**If inspection reports an inventory sidecar**, let active writers finish. After an interrupted commit on a known schema 27 host, run `keelstead inventory upgrade --to=27` with the matching binary. The existing writer lets SQLite recover a hot inventory journal under exclusive admission. Expect “Inventory already at schema 27.” Stop if prompted for an upgrade or if the sidecar persists. Never delete sidecars by hand. Repeat status and preview after recovery.
+**If inspection reports an inventory or queue sidecar**, freeze changes and let writers finish. Follow [SQLite recovery](#recover-an-interrupted-sqlite-write) with `keelstead inventory recover`. After success, repeat status, audit export and the backup-bound check. Verify the same operation, archive, checkpoint and remaining work against the saved evidence. Stop on a mismatch, a persistent sidecar or any unexpected change. Recovery alone never approves or continues removal.
 
 **If no resource has started or been verified**, local root can cancel the recorded intent even when the original plan no longer matches. Check the operation UUID in status, then run the abandonment command.
 

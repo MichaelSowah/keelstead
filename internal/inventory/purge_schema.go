@@ -5,7 +5,6 @@ package inventory
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -69,6 +68,15 @@ const schema26Hash = "420b08d4f64bef2c2843fc3814437350f0d0cf856dd30fa3d0db9364e8
 const schema27Hash = "64a73d42fbd5cd527525fbb98b17dcd63295ba1a3f5f88b8fc037eef314c8e4e"
 
 func checkPurgeLayout(ctx context.Context, q inspect.Reader, v int) error {
+	got, err := inspect.LayoutHash(ctx, q)
+	if err != nil {
+		return err
+	}
+	return CheckRecoveryLayout(v, got)
+}
+
+// CheckRecoveryLayout accepts only the two reviewed upgrade-boundary layouts.
+func CheckRecoveryLayout(v int, got string) error {
 	want := schema26Hash
 	switch v {
 	case NodeSchemaVersion:
@@ -77,24 +85,7 @@ func checkPurgeLayout(ctx context.Context, q inspect.Reader, v int) error {
 	default:
 		return fmt.Errorf("expected schema 26 before upgrading to 27, found %d", v)
 	}
-	rows, err := q.QueryContext(ctx, `SELECT type,name,tbl_name,coalesce(sql,'') FROM sqlite_schema
- WHERE name NOT GLOB 'sqlite_stat*' ORDER BY type,name`)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	h := sha256.New()
-	for rows.Next() {
-		var typ, name, table, ddl string
-		if err = rows.Scan(&typ, &name, &table, &ddl); err != nil {
-			return err
-		}
-		fmt.Fprintf(h, "%s\x00%s\x00%s\x00%s\x00", typ, name, table, ddl)
-	}
-	if err = rows.Err(); err != nil {
-		return err
-	}
-	if got := fmt.Sprintf("%x", h.Sum(nil)); got != want {
+	if got != want {
 		return fmt.Errorf("unrecognized inventory schema %d layout (%s)", v, got)
 	}
 	return nil
