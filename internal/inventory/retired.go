@@ -168,9 +168,10 @@ func (p *RetirementPreview) dependencies(ctx context.Context, r inspect.Reader) 
  LEFT JOIN environments e ON e.baseline_id=b.job_id
  WHERE prod.site_id<>?1 AND ?1 IN (p.stage_id,stage.site_id,e.id,b.production_id)
  OR (prod.site_id=?1 AND (b.production_id<>?1 OR p.stage_id<>stage.site_id))`},
+		{20, "pending process drain", `SELECT environment_id FROM processes WHERE environment_id=?1 AND draining=1`},
 		{25, "worker binding", `SELECT g.environment_id FROM worker_replicas x JOIN worker_groups g ON g.id=x.group_id
  LEFT JOIN candidates c ON c.job_id=x.deployment_id
- WHERE (g.environment_id=?1 AND (x.container_id IS NOT NULL OR x.draining=1)) OR (c.site_id=?1 AND g.environment_id<>?1)`},
+ WHERE (g.environment_id=?1 AND (x.container_id IS NOT NULL OR x.deployment_id IS NOT NULL)) OR (c.site_id=?1 AND g.environment_id<>?1)`},
 		{18, "unfinished inventory job", `SELECT id FROM jobs WHERE finished_at IS NULL`},
 		{23, "unfinished request", `SELECT id FROM request_journal WHERE state='started'`},
 		{18, "unexpected secret scope", `SELECT site FROM secrets WHERE site=?1 AND environment<>(SELECT name FROM environments WHERE id=?1)`},
@@ -205,7 +206,7 @@ func (p *RetirementPreview) dependencies(ctx context.Context, r inspect.Reader) 
 
 func (p *RetirementPreview) resources(ctx context.Context, r inspect.Reader) error {
 	d := &p.Database
-	err := r.QueryRowContext(ctx, `SELECT d.id,d.name,j.step FROM databases d JOIN jobs j ON j.id=d.id WHERE d.site_id=? AND j.target=d.site_id`, p.ID).Scan(&d.ID, &d.Name, &d.State)
+	err := r.QueryRowContext(ctx, `SELECT d.id,d.name,j.step FROM databases d JOIN jobs j ON j.id=d.id WHERE d.site_id=? AND j.target=d.site_id AND j.operation='database.create' AND j.finished_at IS NOT NULL`, p.ID).Scan(&d.ID, &d.Name, &d.State)
 	if errors.Is(err, sql.ErrNoRows) {
 		var exists bool
 		if err = r.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM databases WHERE site_id=?)", p.ID).Scan(&exists); err != nil || exists {
