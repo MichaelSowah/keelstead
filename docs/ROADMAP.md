@@ -86,7 +86,7 @@ Future candidates include Rust, Java and .NET build presets, MySQL or MariaDB, R
 
 ## Proposed v0.3 checkpoints
 
-The operator confirmed the [v0.3.5 starting baseline](milestones/v0.3.5.md#vps-starting-state) on 17 December 2026. The VPS runs `v0.3.4-rc.1` with inventory schema 25, queue schema 4 and management disabled. Both sites stayed online during the upgrade. The [v0.3.3 release checklist](milestones/v0.3.3.md#release-checklist) records both Linux scans on the later Step A source. The [operator drill](milestones/v0.3.md#operator-drill-on-17-december-2026) verified single-site restore. The [targeted retest](milestones/v0.3.md#final-acceptance-on-17-december-2026) confirmed that rollbacks wait for live operations and require reconciliation after an interrupted change.
+The operator confirmed the [v0.3.5 starting baseline](milestones/v0.3.5.md#vps-starting-state) on 17 December 2026. The [18 December VPS upgrade](milestones/v0.3.6.md#vps-upgrade-complete) moved the host from `v0.3.4-rc.1` through v0.3.5 to v0.3.6 with inventory 26, queue 4 and management disabled. All 406 public HTTPS checks returned 200. The [v0.3.3 release checklist](milestones/v0.3.3.md#release-checklist) records both Linux scans on the later Step A source. The [operator drill](milestones/v0.3.md#operator-drill-on-17-december-2026) verified single-site restore. The [targeted retest](milestones/v0.3.md#final-acceptance-on-17-december-2026) confirmed that rollbacks wait for live operations and require reconciliation after an interrupted change.
 
 | Step | Work | Evidence to advance |
 |---|---|---|

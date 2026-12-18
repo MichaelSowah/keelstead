@@ -1,6 +1,6 @@
 # v0.3.6 VPS upgrade runbook
 
-**Awaiting Gate A approval · One session · 60–90 minutes.** Upgrade the test VPS from `v0.3.4-rc.1` through the tagged `v0.3.5` to the tagged `v0.3.6`. Finish on v0.3.6 with inventory 26 and queue 4. This is a one-way upgrade. No planned rollback, reboot, dashboard activation, operator change, site change or Node.js deployment. Leave Docker, PostgreSQL and Caddy running.
+**[Completed on 18 December 2026](milestones/v0.3.6.md#vps-upgrade-complete) · Original plan for one 60–90 minute session.** Upgrade the test VPS from `v0.3.4-rc.1` through the tagged `v0.3.5` to the tagged `v0.3.6`. Finish on v0.3.6 with inventory 26 and queue 4. This is a one-way upgrade. No planned rollback, reboot, dashboard activation, operator change, site change or Node.js deployment. Leave Docker, PostgreSQL and Caddy running.
 
 The [public guide](UPGRADE-v0.3.6.md) covers the second hop. Follow this runbook on the designated host. It does not grant access. **Get explicit operator approval at each gate, including the first read.** Stop at the first error, unexpected output or unexplained traffic failure. See [recovery and stop rules](#recovery-and-stop-rules). Do not paste several blocks together.
 
