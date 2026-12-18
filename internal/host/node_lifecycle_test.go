@@ -192,6 +192,7 @@ func TestNodeInterruptedSwitch(t *testing.T) {
 	upgradeForNode(t, m, key)
 	registerNode(t, m, stageSource)
 	startNode(t, m, stageSource, "local")
+	registerNode(t, m, "unrelated.test")
 	next, err := m.Launch(ctx, stageSource, nextNodeImage, 1)
 	must(t, err)
 	activate := func(ctx context.Context) error { return m.Activate(ctx, stageSource, next.ID, "local", 1) }
@@ -219,6 +220,9 @@ func TestNodeInterruptedSwitch(t *testing.T) {
 	if err = m.Reconcile(ctx); err == nil || !strings.Contains(err.Error(), "runtime") {
 		t.Fatal(err)
 	}
+	// The release needs attention, but no host-wide lock should remain.
+	_, err = m.ChangeSettings("unrelated.test", map[string]site.Setting{"CHECK": {Value: "ok"}})
+	must(t, err)
 	d.changed = ""
 	must(t, m.Reconcile(ctx))
 	checkNodeWorkers(t, m, d, 2, node26)

@@ -283,7 +283,19 @@ func (m SiteManager) finishSwitch(ctx context.Context, db *inventory.Store, d ca
 	if previous.ID != "" {
 		pass.releaseWeb = release
 	}
-	err := m.runProcesses(ctx, db, s, pass)
+	// On recovery a failed runtime check must prevent new process starts
+	// without leaving a committed switch blocking every other site.
+	var err error
+	if p.Step == "draining" && s.Type == "node" {
+		probe := s
+		probe.Candidate = s.Active
+		check, cancel := context.WithTimeout(ctx, 45*time.Second)
+		err = checkReady(check, d, probe)
+		cancel()
+	}
+	if err == nil {
+		err = m.runProcesses(ctx, db, s, pass)
+	}
 	if err != nil {
 		err = fmt.Errorf("route committed, switched to revision %d with background work pending: %w", s.Revision, err)
 	}
@@ -400,13 +412,6 @@ func (m SiteManager) Reconcile(ctx context.Context) error {
 			return err
 		}
 		defer docker.Close()
-		if s.Type == "node" {
-			probe := s
-			probe.Candidate = s.Active
-			if err = checkReady(verifyCtx, docker, probe); err != nil {
-				return err
-			}
-		}
 		var previous site.Candidate
 		if p.Revision > 1 {
 			previous, _, err = db.Deployment(s, p.Revision-1)
