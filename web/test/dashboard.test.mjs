@@ -1,0 +1,37 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { delaySeconds, Failure, validID } from '../src/api.ts'
+import { age, utc, pending, statusKind, typeName } from '../src/presentation.ts'
+import { bundledIcons } from '../src/icons.ts'
+import { icons } from '@iconify-json/lucide'
+
+test('use the longer retry interval, including an HTTP date', () => {
+  assert.equal(delaySeconds(4, '1'), 4)
+  assert.equal(delaySeconds(1, '5'), 5)
+  assert.equal(delaySeconds(undefined, 'Thu, 01 Jan 1970 00:00:10 GMT', 500), 10)
+  assert.equal(delaySeconds(undefined, null), 0)
+  assert.match(new Failure(429, 'backup_limit').message, /outstanding/)
+  assert.match(new Failure(429, 'throttled').message, /sign-in/)
+  assert.match(new Failure(507).message, /No backup was accepted/)
+})
+
+test('navigation accepts canonical nonempty UUIDs only', () => {
+  const id = '11111111-1111-4111-8111-11111111111a'
+  assert(validID(id))
+  for (const invalid of [id.toUpperCase(), '../'+id, id+'?x', '00000000-0000-0000-0000-000000000000']) assert(!validID(invalid))
+})
+
+test('distinguish missing receipts, invalid times and exact UTC', () => {
+  const value = '2026-12-18T01:00:00Z'
+  assert.equal(utc(value), '2026-12-18 01:00:00 UTC')
+  assert.equal(age(value, Date.parse(value)+3600000), '1 hour ago')
+  assert.notEqual(age(null, 0), age('invalid', 0))
+})
+
+test('only active jobs poll and all runtime glyphs exist locally', () => {
+  for (const s of ['running','queued','waiting']) assert(pending(s))
+  for (const s of ['failed','succeeded','cancelled','review','unknown','switched','incompatible']) assert(!pending(s))
+  assert.equal(statusKind('unknown'), 'unknown')
+  assert.equal(typeName('unknown'), 'Unknown')
+  for (const s of bundledIcons) assert(Object.hasOwn(icons.icons,s.replace('i-lucide-', '')),s)
+})

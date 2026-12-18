@@ -20,6 +20,7 @@
     "node": "24.16.0"
   },
   "scripts": {
-    "build": "node theme.mjs && vite build && vue-tsc --noEmit"
+    "test": "node --experimental-transform-types --test test/*.test.mjs",
+    "build": "node --experimental-transform-types --test test/*.test.mjs && node theme.mjs && vite build && vue-tsc --noEmit"
   }
 }

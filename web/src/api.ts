@@ -1,0 +1,71 @@
+export interface Session {
+  authenticated: boolean
+  csrfToken: string
+  expiresAt: string
+}
+export interface Summary { id: string; domain: string; type: string; revision: number }
+export interface Page { items: Summary[]; nextCursor: string }
+export interface Environment extends Summary {
+  state: string
+  lastBackupAt: string | null
+  schedulerState: string
+  workers: { group: string; running: number; desired: number }[]
+}
+export interface Job {
+  id: string
+  environmentId: string
+  revision: number
+  state: string
+  resultCode: string
+  waitCode: string
+  blocksLaterChanges: boolean
+  holdId?: string
+}
+
+export const validID = (id: string) => /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id)
+  && id !== '00000000-0000-0000-0000-000000000000'
+
+export function delaySeconds(body: unknown, header: string | null, now = Date.now()) {
+  const date = header && !/^\d+$/.test(header) ? Date.parse(header) : NaN
+  const delay = Number.isFinite(date) ? Math.ceil((date - now) / 1000) : Number(header)
+  return Math.max(0, Number.isSafeInteger(body) ? Number(body) : 0, Number.isSafeInteger(delay) ? delay : 0)
+}
+
+export class Failure {
+  constructor(readonly status = 0, readonly code = '', readonly delay = 0) {}
+  get message() {
+    switch (this.status) {
+      case 400: return 'Invalid request. Check the address or reload this page.'
+      case 401: return this.code === 'login' ? 'Sign-in failed. Check your password.' : 'Your session ended. Sign in again.'
+      case 403: return 'Request denied. Check the session and try again.'
+      case 404: return 'This item is unavailable or you do not have access.'
+      case 409: return this.code === 'stale_revision' ? 'The site revision changed. Refresh the site overview.' : 'This request conflicts with an earlier one. Check the original job.'
+      case 421: return 'Wrong management address. Check the hostname and SSH tunnel.'
+      case 429:
+        if (this.code === 'throttled') return 'Too many sign-in attempts. Please wait before trying again.'
+        if (this.code === 'backup_limit') return 'Backup limit reached. Check outstanding jobs with keelstead agent status.'
+        return 'The service is busy. Try again later.'
+      case 507: return 'Insufficient storage. No backup was accepted. Run keelstead doctor and keelstead backup history on the server.'
+      case 502: case 503: return 'The management service is unavailable. Check the API and agent on the server.'
+      default: return 'Connection interrupted. Check the SSH tunnel and try again.'
+    }
+  }
+}
+
+// Only authentication can write. Keep request bodies and server diagnostics out of errors.
+export async function request<T>(path: string, signal: AbortSignal, auth?: { proof: string; password?: string }): Promise<T> {
+  // Firefox otherwise redacts Origin on POST under the document's no-referrer
+  // policy. Send only the origin to this same-origin, non-redirecting endpoint.
+  const response = await fetch('/api/v1/' + path, {
+    mode: 'same-origin', credentials: 'same-origin', redirect: 'error', cache: 'no-store',
+    signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+    ...(auth ? { referrerPolicy: 'origin' as const } : {}),
+    method: auth ? 'POST' : 'GET',
+    headers: auth ? { 'X-CSRF-Token': auth.proof, ...(auth.password !== undefined ? { 'Content-Type': 'application/json' } : {}) } : {},
+    body: auth?.password !== undefined ? JSON.stringify({ password: auth.password }) : undefined
+  })
+  if (path === 'logout' && response.status === 204) return undefined as T
+  const data = response.headers.get('Content-Type')?.startsWith('application/json') ? await response.json().catch(() => null) : null
+  if (!response.ok || !data) throw new Failure(response.status, data?.code, delaySeconds(data?.retryAfterSeconds, response.headers.get('Retry-After')))
+  return data
+}

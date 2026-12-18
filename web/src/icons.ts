@@ -5,7 +5,7 @@ export const siteIcons = {
 }
 export const stateIcons = {
   active: 'i-lucide-circle-check', stopped: 'i-lucide-circle-stop',
-  unknown: 'i-lucide-circle-help', attention: 'i-lucide-triangle-alert',
+  unknown: 'i-lucide-circle-question-mark', attention: 'i-lucide-triangle-exclamation-point',
   waiting: 'i-lucide-clock', running: 'i-lucide-loader-circle',
   failed: 'i-lucide-circle-x', cancelled: 'i-lucide-ban'
 }

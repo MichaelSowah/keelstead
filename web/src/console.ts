@@ -1,0 +1,251 @@
+import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { Failure, request, validID, type Session, type Page, type Job, type Environment } from './api'
+import { pending } from './presentation'
+
+export function useConsole() {
+  const router = useRouter()
+  const route = useRoute()
+  const now = ref(Date.now())
+  const session = ref(false)
+  const expires = ref('')
+  const page = shallowRef<Page>()
+  const site = shallowRef<Environment>()
+  const job = shallowRef<Job>()
+  const busy = ref(false)
+  const notice = ref('')
+  const paused = ref(false)
+  const canLogin = ref(false)
+  const menu = ref(false)
+  const password = ref('')
+  const retryAt = ref(0)
+  const cooldown = computed(() => Math.max(0, Math.ceil((retryAt.value - now.value) / 1000)))
+  const cursors = ref([''])
+  let proof = ''
+  let flight: AbortController | undefined
+  let interval: number
+  let timer: number
+  let backoff = 2000
+  let lastActivity = Date.now()
+  const channel = new BroadcastChannel('keelstead-operator')
+
+  function cancel() {
+    clearTimeout(timer)
+    flight?.abort()
+    flight = undefined
+    busy.value = false
+  }
+  function clearData() {
+    menu.value = paused.value = false
+    site.value = job.value = page.value = undefined
+    cursors.value = ['']
+  }
+  function lock(message: string) {
+    cancel()
+    clearData()
+    proof = expires.value = password.value = ''
+    session.value = canLogin.value = false
+    notice.value = message
+  }
+  function fail(err: unknown) {
+    const failure = err instanceof Failure ? err : new Failure()
+    notice.value = failure.message
+    if (failure.delay) retryAt.value = Math.max(retryAt.value, Date.now() + failure.delay * 1000)
+    return failure.status
+  }
+  // A late response cannot populate another route, a revoked tab or a restored page.
+  async function run(operation: (signal: AbortSignal) => Promise<void>) {
+    cancel()
+    const controller = new AbortController()
+    flight = controller
+    busy.value = true
+    notice.value = ''
+    try {
+      await operation(controller.signal)
+    } catch (err) {
+      if (controller.signal.aborted) return
+      const status = fail(err)
+      if (status === 401 || status === 403) lock(notice.value)
+    } finally {
+      if (flight === controller) {
+        busy.value = false
+        flight = undefined
+      }
+    }
+  }
+  function accept(data: Session, authenticated: boolean) {
+    if (!data.csrfToken || !(Date.parse(data.expiresAt) > Date.now())) throw new Failure()
+    proof = data.csrfToken
+    expires.value = data.expiresAt
+    session.value = authenticated
+    canLogin.value = !authenticated
+    if (!authenticated) clearData()
+  }
+  async function check(signal: AbortSignal) {
+    const data = await request<Session>('session', signal)
+    signal.throwIfAborted()
+    const lost = session.value && !data.authenticated
+    accept(data, data.authenticated === true)
+    if (lost) notice.value = 'Your session ended. Sign in again.'
+    return session.value
+  }
+  function schedule() {
+    if (!job.value || !pending(job.value.state)) return
+    if (paused.value || document.hidden || Date.now() - lastActivity >= 60000) {
+      paused.value = true
+      return
+    }
+    timer = window.setTimeout(() => {
+      if (paused.value || document.hidden || Date.now() - lastActivity >= 60000) {
+        paused.value = true
+        return
+      }
+      backoff = Math.min(15000, backoff * 2)
+      void run(signal => read(signal, cursors.value))
+    }, backoff)
+  }
+  async function read(signal: AbortSignal, history: string[]) {
+    if (route.path === '/' || route.path === '/login') {
+      await router.replace('/environments')
+      return
+    }
+    const id = String(route.params.id || '')
+    if (route.name === 'sites') {
+      const cursor = history.at(-1)
+      const result = await request<Page>('environments' + (cursor ? '?cursor=' + encodeURIComponent(cursor) : ''), signal)
+      signal.throwIfAborted()
+      if (!Array.isArray(result.items) || result.items.some(item => !validID(item.id))) throw new Failure()
+      page.value = result
+      cursors.value = history
+    } else if (!validID(id)) {
+      throw new Failure(404)
+    } else if (route.name === 'site') {
+      const result = await request<Environment>('environments/' + id, signal)
+      signal.throwIfAborted()
+      if (result.id !== id || !Array.isArray(result.workers)) throw new Failure()
+      site.value = result
+    } else if (route.name === 'job') {
+      const result = await request<Job>('jobs/' + id, signal)
+      signal.throwIfAborted()
+      if (result.id !== id || !validID(result.environmentId)) throw new Failure()
+      job.value = result
+      schedule()
+    }
+  }
+  function refresh(history = cursors.value) {
+    if (cooldown.value) return
+    paused.value = false
+    lastActivity = Date.now()
+    backoff = 2000
+    return run(async signal => {
+      if (await check(signal)) await read(signal, history)
+    })
+  }
+  function login() {
+    if (busy.value || cooldown.value || !canLogin.value || !password.value) return
+    const auth = { proof, password: password.value }
+    password.value = proof = ''
+    canLogin.value = false
+    void run(async signal => {
+      let data: Session
+      try {
+        if (Date.now() >= Date.parse(expires.value)) {
+          if (await check(signal)) return await read(signal, [''])
+          auth.proof = proof
+          proof = ''
+          canLogin.value = false
+        }
+        data = await request<Session>('login', signal, auth)
+      } catch (err) {
+        signal.throwIfAborted()
+        fail(err)
+        // Challenges are single-use. A lost response requires explicit reconnection.
+        if (err instanceof Failure && [400, 401, 403, 429].includes(err.status)) {
+          if (await check(signal)) await read(signal, [''])
+        }
+        return
+      }
+      signal.throwIfAborted()
+      accept(data, true)
+      lastActivity = Date.now()
+      await read(signal, [''])
+    })
+  }
+  function logout() {
+    const auth = { proof }
+    lock('')
+    channel.postMessage('lock')
+    void run(async signal => {
+      try {
+        await request<void>('logout', signal, auth)
+      } catch {
+        if (signal.aborted) return
+        notice.value = 'Sign-out unconfirmed. This view is locked. Reconnect to check the session and sign out again.'
+        channel.postMessage('uncertain')
+        return
+      }
+      if (signal.aborted) return
+      channel.postMessage('logout')
+      if (route.path === '/login') await check(signal)
+      else await router.replace('/login')
+    })
+  }
+  function activity(event: Event) {
+    if (!event.isTrusted || document.hidden || !session.value) return
+    if (event.target instanceof Element && event.target.closest('button,a')) return
+    if (paused.value && !busy.value && !notice.value && !menu.value && pending(job.value?.state || '')) {
+      void refresh()
+    }
+    lastActivity = Date.now()
+  }
+  function visibility() {
+    tick()
+    if (document.hidden && pending(job.value?.state || '')) {
+      clearTimeout(timer)
+      paused.value = true
+    }
+  }
+  function tick() {
+    now.value = Date.now()
+    if (pending(job.value?.state || '') && now.value - lastActivity >= 60000) {
+      clearTimeout(timer)
+      paused.value = true
+    }
+    if (session.value && now.value >= Date.parse(expires.value)) lock('Your session expired. Check the session to sign in again.')
+  }
+  const hide = () => lock('')
+  function show(event: PageTransitionEvent) {
+    if (event.persisted) { lock(''); void refresh() }
+  }
+  watch(() => route.path, () => {
+    cancel()
+    clearData()
+    password.value = ''
+    if (!cooldown.value) void refresh()
+    else notice.value = 'Please wait before requesting another page.'
+    window.scrollTo(0, 0)
+    document.querySelector('main')?.focus()
+  }, { immediate: true })
+  onMounted(() => {
+    channel.onmessage = e => lock(e.data === 'logout' ? 'Signed out in another tab.' :
+      e.data === 'lock' ? 'Signing out in another tab.' : 'Sign-out unconfirmed. Check your session.')
+    interval = window.setInterval(tick, 1000)
+    window.addEventListener('pagehide', hide)
+    window.addEventListener('pageshow', show)
+    document.addEventListener('visibilitychange', visibility)
+    document.addEventListener('keydown', activity)
+    document.addEventListener('pointerdown', activity)
+  })
+  onUnmounted(() => {
+    cancel()
+    channel.close()
+    clearInterval(interval)
+    window.removeEventListener('pagehide', hide)
+    window.removeEventListener('pageshow', show)
+    document.removeEventListener('visibilitychange', visibility)
+    document.removeEventListener('keydown', activity)
+    document.removeEventListener('pointerdown', activity)
+  })
+  return { session, canLogin, password, expires, login, logout, menu, refresh, notice, busy,
+    page, site, job, cursors, cooldown, now, paused }
+}
