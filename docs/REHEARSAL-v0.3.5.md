@@ -2,7 +2,7 @@
 
 **Pending publication and live approvals.** The [plan](milestones/v0.3.5-rehearsal.md) defines the scope. This is a round trip from v0.3.4-rc.1 to v0.3.5-rc.1 and back. Use only on the two owner-operated test sites. Keep both ks034 recovery directories. Never restore the dev.9 queue.
 
-Only the **reviewer session** executes live steps. The author session stays off the VPS. Ask the operator at each gate, including before the first read. Run one numbered block at a time. Use root Bash for Host blocks and the reviewed checkout for Mac blocks. The operator enters private paths and passwords directly. Keep all output with site identifiers and audit data private. Use separate SSH and provider console access for recovery.
+The **reviewer session** coordinates the live steps and runs Mac blocks 2, 16 and 19. The **operator** runs Mac block 4 with the private identity path, block 9 on both days with the recovery passphrase, and block 20 in their own overnight browser. The author session stays off the VPS. Ask the operator at each gate, including before the first read. Run one numbered block at a time. Use root Bash for Host blocks and the reviewed checkout for Mac blocks. The operator enters private paths and passwords directly. Keep all output with site identifiers and audit data private. Use separate SSH and provider console access for recovery.
 
 **Stop at the first error or unexpected result.** Check the [recovery instructions](#recovery-and-stop-rules) before proceeding. A block can partially complete. Do not paste all blocks at once.
 
@@ -37,19 +37,35 @@ Expect amd64 on the VPS, standard units under `/etc/systemd/system` with no over
 
 ## Gate B · Day 1 monitoring and staging
 
-Get approval to start external checks and stage files on this host. Start monitoring in its own Mac terminal and leave it running through rollback. Use the two domains from block 1. The lab uses its own local HTTPS checks.
+Get approval to start external checks and stage files on this host. Start monitoring in its own Mac terminal and leave it running through rollback. Copy each active domain and its exact state from block 1 into a space-separated list. For example, set `export KS_DOMAINS='public.example.com=public-active staging.test=local-active'` with the actual values. Without the variable, enter the same list at the prompt.
 
-### 2. Mac · Track HTTPS independently
+Only `public-active` sites receive external requests. The monitor lists `local-active` sites as host-only. The host snapshots check those sites on loopback port 8443. If there are no public sites, stop and review monitoring coverage before proceeding.
+
+### 2. Mac · Reviewer monitors public HTTPS
 
 ```bash
 bash -euo pipefail <<'EOF'
 umask 077
-read -rp 'First public domain: ' a </dev/tty
-read -rp 'Second public domain: ' b </dev/tty
+domains=${KS_DOMAINS:-}
+if [[ -z "$domains" ]]; then
+  read -r -p 'Active sites (domain=state, space-separated): ' domains </dev/tty
+fi
+read -r -a sites <<<"$domains"
+public=()
+for site in "${sites[@]}"; do
+  host=${site%=*}
+  [[ "$host" =~ ^[A-Za-z0-9.-]+$ ]] || { echo 'Invalid domain' >&2; exit 1; }
+  case "$site" in
+    *=public-active) public+=("$host") ;;
+    *=local-active) echo "$host checked on host only (8443)" ;;
+    *) echo "Expected domain=public-active or domain=local-active" >&2; exit 1 ;;
+  esac
+done
+(( ${#public[@]} > 0 )) || { echo 'No public-active sites' >&2; exit 1; }
 log=$(mktemp "$HOME/ks035-https.XXXXXX")
 echo "$log"
 while :; do
-  for host in "$a" "$b"; do
+  for host in "${public[@]}"; do
     code=$(curl --noproxy '*' -s --max-time 5 -o /dev/null -w '%{http_code}' "https://$host/") || code=error
     printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$host" "$code" >>"$log"
   done
@@ -58,7 +74,7 @@ done
 EOF
 ```
 
-Check both domains return 200 before continuing. Record UTC boundaries of each phase. Keep the Mac on power and awake overnight. Stop this loop with Ctrl-C only after final verification.
+Check that each public domain returns 200 and that the log contains no local-only domains before continuing. Record UTC boundaries of each phase. Keep the Mac on power and awake overnight. Stop this loop with Ctrl-C only after final verification.
 
 ### 3. Host · Reserve private staging
 
@@ -372,7 +388,7 @@ EOF
 
 Expect a verified host capture, then four checksums. The agent is stopped. Sites should continue serving. Do not replace any programs until block 9 passes.
 
-### 9. Mac · Verify the off-host copies for either direction
+### 9. Mac · Operator verifies the off-host copies for either direction
 
 ```bash
 bash -euo pipefail <<'EOF'
@@ -516,17 +532,23 @@ Expect six active units, changed boot ID, original timer states, same jobs and b
 
 ## Gate G · Tunnel and one real backup
 
-Obtain approval for operator access, the selected domain and one site backup. Use the same approved alias as in block 4. The examples assume the VPS and standard root SSH alias. Do not forward any public interface.
+Obtain approval for operator access, the selected domain and one site backup. Set `export KS_HOST=keelstead-vps` if that is the SSH alias approved and saved in block 4. Otherwise supply the approved alias. Without the variable, the prompt defaults to the saved alias. The reviewer needs a known host key and working noninteractive SSH access. Do not forward any public interface.
 
-### 16. Mac · Verify the profile CA and hold open the tunnel
+### 16. Mac · Reviewer verifies the profile CA and holds open the tunnel
 
 ```bash
 bash -euo pipefail <<'EOF'
 M="$HOME/ks035-review"
-host=$(cat "$M/host")
-scp "root@$host:/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt" "$M/review.crt"
+approved=$(cat "$M/host")
+host=${KS_HOST:-}
+if [[ -z "$host" ]]; then
+  read -r -p "Approved SSH alias [$approved]: " host </dev/tty
+  host=${host:-$approved}
+fi
+[[ -n "$host" && "$host" == "$approved" ]] || { echo 'SSH alias differs from block 4' >&2; exit 1; }
+scp -o BatchMode=yes "root@$host:/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt" "$M/review.crt"
 openssl x509 -in "$M/review.crt" -outform DER | shasum -a 256
-ssh -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 \
+ssh -N -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 \
   -L 127.0.0.1:9443:127.0.0.1:9443 "root@$host"
 EOF
 ```
@@ -599,9 +621,11 @@ Expect the exact dashboard job, domain, revision and one matching successful sit
 
 ## Gate H · Two real session deadlines
 
-Get approval for two fresh browser profiles and the overnight window. The operator enters each password personally. No saved passwords, browser sync, traces, network exports or shared profiles. Keep cookies, proofs and all other session data inside each profile.
+Get approval for two fresh browser profiles and the overnight window. **Before running block 19, get explicit approval to download Playwright’s Firefox build (about 100 MB)** along with Playwright Core and any supporting browser files. The operator enters each password personally. No saved passwords, browser sync, traces, network exports or shared profiles. Keep cookies, proofs and all other session data inside each profile.
 
 **Day 1, idle first.** In a new dedicated Firefox profile trust only the verified CA from block 16. Sign in by hand and leave Sites visible for 30 minutes. No extra tab or session checks. At the displayed server deadline the page should lock. The operator checks that a refresh requires login and a protected read such as `/api/v1/environments` returns 401 in that profile. Record UTC times and status only. Close the profile.
+
+**Schedule the active test so the operator is awake at the 12-hour mark.** For example, sign in at 20:00 local time on Day 1 and check expiry at 08:00 on Day 2. Allow time for the manual idle test first. Keep the Mac plugged in with the lid open overnight, even when using `caffeinate`.
 
 **Active test.** Prepare the following isolated runner on the Mac before starting the clock. Use Node 24.16.0, npm 11.17.0 and the same pinned Playwright Core archive as the lab. Run in a local terminal with debug logging and tracing off.
 
@@ -667,7 +691,7 @@ EOF
 
 Expect the pinned Firefox installation and no syntax errors. No profile from the idle test is reused.
 
-### 20. Mac · Run overnight in the foreground
+### 20. Mac · Operator runs the overnight browser in the foreground
 
 ```bash
 bash -euo pipefail <<'EOF'
