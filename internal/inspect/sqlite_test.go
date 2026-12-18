@@ -47,7 +47,22 @@ func TestSnapshotReadOnly(t *testing.T) {
 		if v != 1 {
 			t.Fatal(v)
 		}
-		tx := r.(*sql.Tx)
+		for _, q := range []string{"PRAGMA query_only=OFF", "PRAGMA journal_mode(WAL)", "SELECT 1; PRAGMA query_only=0", "WITH data AS (SELECT 1) DELETE FROM t RETURNING v", "ATTACH ':memory:' AS other", "CREATE TEMP TABLE temp1(x)"} {
+			if _, err := r.QueryContext(t.Context(), q); err == nil {
+				t.Fatal(q)
+			}
+			if err := r.QueryRowContext(t.Context(), q).Scan(new(int)); err != (refusal{}) {
+				t.Fatal(q, err)
+			}
+		}
+		for _, q := range []string{"PRAGMA query_only", "WITH data AS (SELECT 1) SELECT * FROM data"} {
+			var n int
+			if err := r.QueryRowContext(t.Context(), q).Scan(&n); err != nil || n != 1 {
+				t.Fatal(q, n, err)
+			}
+		}
+		// Independent file-level check using private test access.
+		tx := r.source.(*sql.Tx)
 		for _, q := range []string{"INSERT INTO t VALUES(1)", "CREATE TEMP TABLE surprise(v)"} {
 			if _, e = tx.Exec(q); e == nil {
 				t.Fatal(q)

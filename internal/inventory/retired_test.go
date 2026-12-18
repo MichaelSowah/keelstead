@@ -6,6 +6,7 @@ package inventory
 import (
 	"fmt"
 	"github.com/google/uuid"
+	"github.com/keelstead/keelstead/internal/inspect"
 	"github.com/keelstead/keelstead/internal/site"
 	"os"
 	"path/filepath"
@@ -35,7 +36,7 @@ func TestRetirementSchemaCoverage(t *testing.T) {
 			workerCheck(t, err)
 		}
 		checkNodeVersion(t, s.db, v)
-		tables, err := retirementSchema(t.Context(), s.db, v)
+		tables, err := retirementSchema(t.Context(), inspect.Queries(s.db), v)
 		if err != nil {
 			t.Fatalf("schema %d: %v", v, err)
 		}
@@ -50,14 +51,14 @@ func TestRetirementSchemaCoverage(t *testing.T) {
 			defer tx.Rollback()
 			_, err = tx.Exec("CREATE TABLE surprise(x TEXT REFERENCES " + ref + ")")
 			workerCheck(t, err)
-			if _, err = retirementSchema(t.Context(), tx, 26); err == nil || !strings.Contains(err.Error(), "surprise") {
+			if _, err = retirementSchema(t.Context(), inspect.Queries(tx), 26); err == nil || !strings.Contains(err.Error(), "surprise") {
 				t.Fatal(err)
 			}
 		})
 	}
 	_, err := s.db.Exec("ALTER TABLE secrets ADD COLUMN new_link TEXT REFERENCES sites(id)")
 	workerCheck(t, err)
-	if _, err = retirementSchema(t.Context(), s.db, 26); err == nil || !strings.Contains(err.Error(), "new_link") {
+	if _, err = retirementSchema(t.Context(), inspect.Queries(s.db), 26); err == nil || !strings.Contains(err.Error(), "new_link") {
 		t.Fatal(err)
 	}
 }

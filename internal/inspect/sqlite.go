@@ -12,16 +12,64 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"golang.org/x/sys/unix"
 	_ "modernc.org/sqlite"
 )
 
-// Reader deliberately omits Exec, Commit, schema setup and recovery methods.
-type Reader interface {
+type querySource interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+// Reader hides the transaction itself. These checks limit maintenance
+// queries to one statement. SQLite mode=ro and query_only remain enforced.
+type Reader struct{ source querySource }
+
+func Queries(source querySource) Reader { return Reader{source} }
+
+type row interface{ Scan(...any) error }
+type refusal struct{}
+
+func (refusal) Error() string       { return "expected a single read-only inspection query" }
+func (r refusal) Scan(...any) error { return r }
+
+var writes = regexp.MustCompile(`(?i)\b(INSERT|UPDATE|DELETE|REPLACE)\b`)
+
+func permitted(query string) bool {
+	if strings.ContainsAny(query, ";\x00") {
+		return false
+	}
+	words := strings.Fields(query)
+	if len(words) < 2 {
+		return false
+	}
+	switch strings.ToUpper(words[0]) {
+	case "SELECT":
+		return true
+	case "WITH":
+		return !writes.MatchString(query)
+	case "PRAGMA":
+		switch strings.ToLower(strings.Join(words[1:], " ")) {
+		case "query_only", "user_version", "foreign_keys", "journal_mode", "integrity_check", "foreign_key_check":
+			return true
+		}
+	}
+	return false
+}
+func (r Reader) QueryContext(ctx context.Context, q string, args ...any) (*sql.Rows, error) {
+	if !permitted(q) {
+		return nil, refusal{}
+	}
+	return r.source.QueryContext(ctx, q, args...)
+}
+func (r Reader) QueryRowContext(ctx context.Context, q string, args ...any) row {
+	if !permitted(q) {
+		return refusal{}
+	}
+	return r.source.QueryRowContext(ctx, q, args...)
 }
 
 // Both production files use rollback journals. A read-only SQLite handle
@@ -83,7 +131,7 @@ func Snapshot(ctx context.Context, path string, read func(Reader, int) error) er
 	if err = tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
-	if err = read(tx, version); err != nil {
+	if err = read(Queries(tx), version); err != nil {
 		return err
 	}
 	if err = tx.Rollback(); err != nil {
