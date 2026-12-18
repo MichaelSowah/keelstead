@@ -22,6 +22,14 @@ func InspectRetirement(ctx context.Context, path, id string) (history int, block
 // WithIdleQueue holds the read transaction through the short inventory
 // transaction. A concurrent submit or resume cannot commit in the gap.
 func WithIdleQueue(ctx context.Context, path string, fn func() error) error {
+	return withQueue(ctx, path, true, fn)
+}
+
+func WithSettledQueue(ctx context.Context, path string, fn func() error) error {
+	return withQueue(ctx, path, false, fn)
+}
+
+func withQueue(ctx context.Context, path string, requirePause bool, fn func() error) error {
 	return inspect.Snapshot(ctx, path, func(q inspect.Reader, v int) error {
 		var count int
 		var pending []string
@@ -29,13 +37,13 @@ func WithIdleQueue(ctx context.Context, path string, fn func() error) error {
 			return err
 		}
 		if len(pending) > 0 {
-			return errors.New("inventory upgrade refused: " + pending[0])
+			return errors.New("unsettled queue: " + pending[0])
 		}
 		var paused bool
 		if err := q.QueryRowContext(ctx, "SELECT paused FROM control WHERE singleton=1").Scan(&paused); err != nil {
 			return err
 		}
-		if !paused {
+		if requirePause && !paused {
 			return errors.New("pause agent dispatch before the schema 27 upgrade")
 		}
 		return fn()

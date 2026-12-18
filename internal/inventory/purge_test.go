@@ -195,3 +195,40 @@ func TestPurgeRecords(t *testing.T) {
 	}
 	workerCheck(t, tx.Commit())
 }
+
+func TestPurgeAuditFailureRollsBackPayload(t *testing.T) {
+	ctx := t.Context()
+	s, path, old := retiredFixture(t, 26)
+	workerCheck(t, s.UpgradePurgeSchema(ctx, uuid.NewString()))
+	p, e := s.PurgeStatus(ctx, old.ID)
+	workerCheck(t, e)
+	hash, e := s.PurgeDigest(ctx, old.ID)
+	workerCheck(t, e)
+	p.Waived = true
+	p.ID = uuid.NewString()
+	p.Steps = []PurgeStep{{"inventory", hash}}
+	p.Count = 1
+	workerCheck(t, s.StartPurge(ctx, &p, strings.Repeat("f", 64)))
+	workerCheck(t, s.PurgeProgress(ctx, &p, "started"))
+	_, e = s.db.Exec("CREATE TEMP TRIGGER audit_failure BEFORE INSERT ON purge_audit WHEN NEW.phase='completed' BEGIN SELECT RAISE(ABORT,'audit full'); END")
+	workerCheck(t, e)
+	if e = s.PurgeProgress(ctx, &p, "verified"); e == nil || !strings.Contains(e.Error(), "audit full") {
+		t.Fatal(e)
+	}
+	got, e := s.PurgeDigest(ctx, old.ID)
+	workerCheck(t, e)
+	st, e := s.PurgeStatus(ctx, old.ID)
+	workerCheck(t, e)
+	if got != hash || !st.Started || st.Sequence != p.Sequence || st.Finished != "" {
+		t.Fatal("committed despite missing audit")
+	}
+	_, e = s.db.Exec("DROP TRIGGER audit_failure")
+	workerCheck(t, e)
+	workerCheck(t, s.PurgeProgress(ctx, &p, "verified"))
+	rows, e := ListRetired(ctx, path)
+	workerCheck(t, e)
+	if len(rows) != 0 {
+		t.Fatal(rows)
+	}
+	workerCheck(t, s.CheckSnapshot())
+}

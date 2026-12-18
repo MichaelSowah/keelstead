@@ -17,6 +17,7 @@ import (
 )
 
 type RetiredSite struct {
+	Pending                                                                 string
 	ID, Application, Domain, Kind, Archived, Replacement, Job, Server, Type string
 	Uploads                                                                 bool
 }
@@ -89,6 +90,13 @@ func ListRetired(ctx context.Context, path string) (result []RetiredSite, err er
 		}
 		var e error
 		result, e = retiredRows(ctx, r, v, "")
+		if e == nil && v == PurgeSchemaVersion {
+			for i, s := range result {
+				if e = r.QueryRowContext(ctx, "SELECT coalesce(("+outstandingPurge+" AND i.environment_id=?),'')", s.ID).Scan(&result[i].Pending); e != nil {
+					return e
+				}
+			}
+		}
 		return e
 	})
 	return

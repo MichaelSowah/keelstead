@@ -94,12 +94,7 @@ func (c *CoverageV1) project(m *Manifest, entries []Entry) error {
 		t.Application, t.Domain, t.Kind, t.Type, t.Uploads = s.ApplicationID, s.Domain, s.EnvironmentName, s.Type, s.Uploads
 		prefix := "sites/" + s.ID + "/"
 		members := bySite[s.ID]
-		slices.SortFunc(members, func(a, b Entry) int { return strings.Compare(a.Name, b.Name) })
-		projection := make([][]any, 0, len(members))
-		for _, f := range members {
-			projection = append(projection, []any{strings.TrimPrefix(f.Name, prefix), f.Directory, f.UID, f.GID, f.Mode, f.Size, f.SHA256})
-		}
-		t.Members = coverageHash(projection)
+		t.Members = memberDigest(prefix, members)
 		if index[prefix+"records.json"].Size == 0 || s.Uploads != index[prefix+"uploads"].Directory {
 			return bad
 		}
@@ -175,5 +170,39 @@ func (m *Manifest) checkCoverage(data []byte) error {
 		return errors.New("retirement coverage differs from backup manifest")
 	}
 	m.Coverage = &c
+	return nil
+}
+
+func memberDigest(prefix string, members []Entry) string {
+	slices.SortFunc(members, func(a, b Entry) int { return strings.Compare(a.Name, b.Name) })
+	projection := make([][]any, 0, len(members))
+	for _, f := range members {
+		projection = append(projection, []any{strings.TrimPrefix(f.Name, prefix), f.Directory, f.UID, f.GID, f.Mode, f.Size, f.SHA256})
+	}
+	return coverageHash(projection)
+}
+
+// Reproduce the exact v1 records and node member hashes without staging
+// files, encrypting a new archive or modifying the preview target.
+func (t *TargetV1) CompareMembers(env Environment, records any, entries []Entry) error {
+	s := env.Site
+	prefix := "sites/" + s.ID + "/"
+	appendJSON := func(name string, data []byte) {
+		entries = append(entries, Entry{Name: prefix + name, Mode: 0600, Size: int64(len(data)), SHA256: fmt.Sprintf("%x", sha256.Sum256(data))})
+	}
+	raw, err := json.Marshal(records)
+	if err != nil {
+		return err
+	}
+	appendJSON("records.json", raw)
+	if s.Type == "node" {
+		b, e := env.nodeRecord()
+		if e != nil {
+			return e
+		}
+		appendJSON("node.json", b)
+	}
+	t.Application, t.Domain, t.Kind, t.Type, t.Uploads = s.ApplicationID, s.Domain, s.EnvironmentName, s.Type, s.Uploads
+	t.Members = memberDigest(prefix, entries)
 	return nil
 }

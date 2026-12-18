@@ -16,8 +16,7 @@ import (
 	"github.com/keelstead/keelstead/internal/inspect"
 )
 
-// Record helpers are transaction-scoped. E1 has no production caller
-// for an intent, resource transition or completion.
+// Record helpers are transaction-scoped. Progress and audit commit together.
 type purgeRecord struct {
 	id, server, lineage, environment, archive string
 	waived                                    bool
@@ -86,9 +85,9 @@ func (r purgeRecord) progress(tx *sql.Tx, ordinal int, phase string) error {
 		return errors.New("unknown progress phase")
 	}
 	if err := change(tx, `UPDATE purge_resources SET state=? WHERE operation_id=? AND ordinal=? AND state=?
- AND NOT EXISTS(SELECT 1 FROM purge_resources WHERE operation_id=? AND ordinal<? AND state<>'verified')
+ AND (?=0 OR EXISTS(SELECT 1 FROM purge_resources WHERE operation_id=? AND ordinal=?-1 AND state='verified'))
  AND EXISTS(SELECT 1 FROM purge_intents WHERE id=? AND inventory_id=(SELECT id FROM jobs WHERE operation IN ('init','host.restore') ORDER BY rowid DESC LIMIT 1)
- AND server_id=(SELECT id FROM server) AND environment_id=?)`, phase, r.id, ordinal, prior, r.id, ordinal, r.id, r.environment); err != nil {
+ AND server_id=(SELECT id FROM server) AND environment_id=?)`, phase, r.id, ordinal, prior, ordinal, r.id, ordinal, r.id, r.environment); err != nil {
 		return err
 	}
 	return r.event(tx, phase, "recorded", &ordinal)

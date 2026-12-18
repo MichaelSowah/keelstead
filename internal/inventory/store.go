@@ -73,7 +73,7 @@ func NeedsRollback(err error) bool {
 func Open(path string, readOnly bool) (*Store, error) {
 	mode := "rw"
 	if readOnly {
-		mode = "ro"
+		mode = "ro&_pragma=query_only(1)"
 	}
 	uri := url.URL{Scheme: "file", Path: path, RawQuery: "mode=" + mode + "&_pragma=foreign_keys(1)&_pragma=busy_timeout(3000)"}
 	db, err := sql.Open("sqlite", uri.String())
