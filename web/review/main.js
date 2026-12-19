@@ -4,11 +4,12 @@ import { addIcon } from '@iconify/vue'
 import { init } from 'virtual:nuxt-ui-icons'
 import App from './App.vue'
 import Routing from '../dashboard/Routing.vue'
-import model, { Icon, Mark } from './model.js'
+import { createModel, Icon, Mark } from '../dashboard/model.js'
+import source from './source.js'
 
 init(addIcon)
 createApp(App)
-  .provide('dashboardModel', model)
+  .provide('dashboardModel', () => createModel(source))
   .component('Routing', Routing)
   .component('Icon', Icon)
   .component('Mark', Mark)
