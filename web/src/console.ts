@@ -1,6 +1,6 @@
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Failure, request, validID, validBackupList, validDatabase, validSettings, validStaging, validServer, validServices, validHistory, validDomain, validRelease, validSiteItem, validSiteRelease, validSummary, type Session, type Page, type Job, type JobPage, type JobView, type Environment, type Release, type SiteRelease, type Domain, type Database, type BackupList, type SiteSettings, type Staging, type ServerFacts, type MetricHistory, type HistoryRange, type ServiceList } from './api'
+import { Failure, request, validID, validBackupList, validDatabase, validSettings, validStaging, validServer, validServices, validServerBackups, validDiskUsage, validHistory, validDomain, validRelease, validSiteItem, validSiteRelease, validSummary, type Session, type Page, type Job, type JobPage, type JobView, type Environment, type Release, type SiteRelease, type Domain, type Database, type BackupList, type SiteSettings, type Staging, type ServerFacts, type MetricHistory, type HistoryRange, type ServiceList, type ServerBackups, type DiskUsage } from './api'
 import { pending } from './presentation'
 
 import { environment, useBackup } from './useBackup'
@@ -69,6 +69,22 @@ export async function readServices(signal: AbortSignal) {
   return result
 }
 
+// Whole-server recovery points and schedule, off-site state, retired sites.
+export async function readServerBackups(signal: AbortSignal) {
+  const result = await request<ServerBackups>('server/backups', signal)
+  signal.throwIfAborted()
+  if (!validServerBackups(result)) throw new Failure()
+  return result
+}
+
+// The data disk by category. Measuring can take a few seconds.
+export async function readStorage(signal: AbortSignal) {
+  const result = await request<DiskUsage>('server/storage', signal)
+  signal.throwIfAborted()
+  if (!validDiskUsage(result)) throw new Failure()
+  return result
+}
+
 // One chart range of the server's minute-by-minute history.
 export async function readHistory(range: HistoryRange, signal: AbortSignal) {
   const result = await request<MetricHistory>('server/history?range=' + range, signal)
@@ -122,6 +138,8 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
   const server = shallowRef<ServerFacts>()
   const metricHistory = shallowRef<MetricHistory>()
   const services = shallowRef<ServiceList>()
+  const serverBackups = shallowRef<ServerBackups>()
+  const storage = shallowRef<DiskUsage>()
   const range = ref<HistoryRange>('6h')
   const job = shallowRef<Job>()
   const jobs = shallowRef<JobPage>()
@@ -257,8 +275,8 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
       jobs.value = result
     } else if (route.name === 'server') {
       // The overview's facts, the sites behind Needs attention, and Services.
-      const [facts, result, chart, running] = await Promise.all([readServer(signal), listSites(undefined, signal),
-        readHistory(range.value, signal), readServices(signal)])
+      const [facts, result, chart, running, kept] = await Promise.all([readServer(signal), listSites(undefined, signal),
+        readHistory(range.value, signal), readServices(signal), readServerBackups(signal)])
       for (let n = 1; options.allSites && result.nextCursor && n < sitePages; n++) {
         const next = await listSites(result.nextCursor, signal)
         result.items.push(...next.items)
@@ -268,6 +286,9 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
       server.value = facts
       metricHistory.value = chart
       services.value = running
+      serverBackups.value = kept
+      // Disk usage arrives on its own so a slow measurement never holds the page.
+      void readStorage(signal).then((usage) => { storage.value = usage }, () => {})
       page.value = result
     } else if (!validID(id)) {
       throw new Failure(404)
@@ -473,5 +494,5 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
     document.removeEventListener('pointerdown', activity)
   })
   return { backup, confirmBackup, lookupFailure, session, canLogin, password, expires, login, logout, menu, refresh, notice, busy,
-    page, site, releases, recent, domains, databases, backupList, settings, staging, server, metricHistory, services, range, chooseRange, job, jobs, view, chooseView, pageJobs, jobCursors, cursors, cooldown, now, paused }
+    page, site, releases, recent, domains, databases, backupList, settings, staging, server, metricHistory, services, serverBackups, storage, range, chooseRange, job, jobs, view, chooseView, pageJobs, jobCursors, cursors, cooldown, now, paused }
 }

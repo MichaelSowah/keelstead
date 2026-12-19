@@ -80,6 +80,24 @@ export const validBackupList = (l: BackupList) => Array.isArray(l.items) && l.it
   l.items.every(validRecoveryPoint) && (l.schedule === null || typeof l.schedule === 'object' &&
   /^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(l.schedule.daily) && typeof l.schedule.offsite === 'boolean' &&
   typeof l.schedule.active === 'boolean')
+// Whole-server backups, the off-site state and retired sites.
+export interface RetiredSite { id: string; domain: string; type: string; environment: 'production' | 'staging'; retiredAt: string; purgePending: boolean }
+export interface ServerBackups extends BackupList { offsite: 'configured' | 'missing' | 'invalid'; retired: RetiredSite[] }
+export const validServerBackups = (x: ServerBackups) => !!x && validBackupList(x) &&
+  ['configured', 'missing', 'invalid'].includes(x.offsite) && Array.isArray(x.retired) && x.retired.length <= 1000 &&
+  x.retired.every((r) => !!r && validID(r.id) && typeof r.domain === 'string' && /^[a-z0-9.-]{1,253}$/.test(r.domain) &&
+    typeof r.type === 'string' && /^[a-z]{1,16}$/.test(r.type) && ['production', 'staging'].includes(r.environment) &&
+    typeof r.retiredAt === 'string' && (r.retiredAt === '' || !Number.isNaN(Date.parse(r.retiredAt))) &&
+    typeof r.purgePending === 'boolean')
+// The data disk by category; null where a category was not measured in time.
+export type DiskName = 'images' | 'backups' | 'static' | 'uploads' | 'postgresql' | 'other'
+export interface DiskUsage { usedBytes: number; totalBytes: number; categories: { name: DiskName; sizeBytes: number | null }[] }
+const diskNames: DiskName[] = ['images', 'backups', 'static', 'uploads', 'postgresql', 'other']
+export const validDiskUsage = (x: DiskUsage) => !!x && Number.isSafeInteger(x.totalBytes) && x.totalBytes > 0 &&
+  Number.isSafeInteger(x.usedBytes) && x.usedBytes >= 0 && x.usedBytes <= x.totalBytes &&
+  Array.isArray(x.categories) && x.categories.length === diskNames.length &&
+  x.categories.every((c, i) => !!c && c.name === diskNames[i] &&
+    (c.sizeBytes === null || Number.isSafeInteger(c.sizeBytes) && c.sizeBytes >= 0))
 // Settings Keelstead stores for a site: names of application settings only.
 export interface Variable { name: string; secret: boolean }
 export interface SiteSettings {

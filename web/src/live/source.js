@@ -121,6 +121,29 @@ function settingsInto(site, x) {
   const value = x.pending ? 'Hidden · not live yet' : 'Hidden'
   site.vars = x.variables.map((v) => ({ Name: v.name, Value: value, Type: v.secret ? 'Secret' : 'Setting' }))
 }
+// Storage & backups: whole-server recovery points share the site mapping.
+// The off-site address and token stay on the server.
+const fullServer = { name: 'Full server' }
+const offsiteStatus = { configured: 'Configured', missing: 'Not configured', invalid: 'Invalid' }
+const lineageOf = (r) => (r.purgePending ? 'Purge pending' : r.environment === 'staging' ? 'Staging copy' : 'Production')
+const diskLabels = {
+  images: 'Release images',
+  backups: 'Backups',
+  static: 'Static files',
+  uploads: 'Uploads',
+  postgresql: 'PostgreSQL',
+  other: 'Other'
+}
+function diskFrom(x) {
+  if (!x) return []
+  const share = (n) => (x.usedBytes ? ((100 * n) / x.usedBytes).toFixed(1) + '%' : '—')
+  return x.categories.map((c) => [
+    diskLabels[c.name],
+    c.sizeBytes === null ? 'Not measured' : sizeLabel(c.sizeBytes),
+    c.sizeBytes === null ? '—' : share(c.sizeBytes)
+  ])
+}
+
 // System services and runtimes from the services read. Controls stay
 // dimmed: restarts arrive in v0.4.5 and runtimes come with each site's image.
 const serviceLabels = {
@@ -340,6 +363,10 @@ const s = reactive({
   roles: [],
   schedules: [],
   destinations: [],
+  retired: [],
+  disk: [],
+  diskNote: 'Measured when the page opened. Shared image layers count once. Other is the rest of the used disk.',
+  destinations: [],
   snapshots: [],
   captures: [],
   partners: [],
@@ -494,6 +521,22 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, dismis
 
   watch(c.server, (facts) => Object.assign(s, serverFrom(facts || null)))
   watch(c.services, (list) => Object.assign(s, servicesFrom(list || null)))
+  watch(c.serverBackups, (x) => {
+    if (!x) return
+    s.backups = [...s.backups.filter((b) => b.site), ...x.items.map((b) => recoveryFrom(b, fullServer))]
+    s.schedules = [...s.schedules.filter((v) => v.Scope !== fullServer.name), ...(x.schedule ? [scheduleFrom(x.schedule, fullServer)] : [])]
+    s.destinations = [{ Name: 'Off-site collection', Provider: 'HTTPS', Region: '—', Status: offsiteStatus[x.offsite] }]
+    s.retired = x.retired.map((r) => ({
+      id: r.id,
+      name: r.domain,
+      kind: types[typeIndex[r.type]]?.[0] ?? r.type,
+      rev: 0,
+      lineage: lineageOf(r),
+      command: 'keelstead site purge ' + r.id,
+      reason: 'A read-only preview: it lists what a purge would remove and any blockers. It never removes anything.'
+    }))
+  })
+  watch(c.storage, (usage) => (s.disk = diskFrom(usage || null)))
   // The model's ranges match the API's: a pick loads that range.
   watch(
     () => s.range,
@@ -519,8 +562,9 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, dismis
     if (c.domains.value) site.domains = c.domains.value.map(domainFrom)
     site.db = (c.databases.value || []).map(databaseFrom)
     const kept = c.backupList.value
-    s.backups = (kept?.items || []).map((b) => recoveryFrom(b, site))
-    s.schedules = kept?.schedule ? [scheduleFrom(kept.schedule, site)] : []
+    // Whole-server entries stay: the server read owns them.
+    s.backups = [...(kept?.items || []).map((b) => recoveryFrom(b, site)), ...s.backups.filter((b) => !b.site)]
+    s.schedules = [...(kept?.schedule ? [scheduleFrom(kept.schedule, site)] : []), ...s.schedules.filter((x) => x.Scope === fullServer.name)]
     if (c.settings.value) settingsInto(site, c.settings.value)
     stagingInto(site, c.staging.value)
     delete site.workerHealth
@@ -540,7 +584,14 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, dismis
   // the same request ID on retry, and the live revision checked on the server.
   let asking = ''
   function backup(a) {
-    if (!a || a.all) return note('Not connected yet')
+    if (!a)
+      return cli(
+        'Back up server',
+        s.serverCard?.name || 'This server',
+        'keelstead backup create',
+        'Creates one encrypted whole-server recovery point. Add --offsite to also send it to the off-site collection.'
+      )
+    if (a.all) return note('Not connected yet')
     asking = a.id
     // Changing tab closes open dialogs: ask once the Backups tab is showing.
     if (s.sid !== a.id || s.page !== 'Backups') void go('Backups', a).then(ask)
@@ -757,6 +808,24 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, dismis
     logout: () => c.logout(),
     switchAuth() {},
     backup,
+    // Schedules and the off-site destination are set on the server.
+    scheduleBackup(a, x) {
+      const scope = a ? ' ' + a.name : ''
+      cli(
+        x ? 'Edit backup schedule' : 'New backup schedule',
+        a ? a.name : s.serverCard?.name || 'This server',
+        'keelstead backup schedule' + scope + ' --daily=' + (x ? x.Time.slice(0, 5) : '03:30') + (x?.Destination === 'Local' ? '' : ' --offsite'),
+        'Use HH:MM in UTC. Leave out --offsite for local-only backups. Running it again replaces the schedule.'
+      )
+    },
+    setupDestination() {
+      cli(
+        'Off-site destination',
+        'Off-site collection',
+        'sudoedit /etc/keelstead/offsite.json\nkeelstead backup push "$BACKUP_ID"',
+        'Use an HTTPS collection outside this server, as set out in the backup and recovery guide. Keep the file root-owned with mode 0600. Push one backup to test it.'
+      )
+    },
     resolveError,
     taskDetails,
     start: sync,
@@ -838,8 +907,13 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, dismis
 // "Not connected yet" rather than sample or empty content.
 const connected = {
   site: ['Overview', 'Staging', 'Deployments', 'Domains & SSL', 'Database', 'Workers & Cron', 'Backups', 'Settings'],
-  server: { Overview: ['Summary'], Services: ['System services', 'Runtimes'], Activity: ['Jobs', 'Deployments'] },
-  panels: ['System services', 'Runtimes', 'Release history', 'Deployments', 'Domains', 'Databases', 'Database users', 'Worker groups', 'Scheduler', 'Recovery points', 'Schedules', 'Restore', 'Runtime', 'Environment']
+  server: {
+    Overview: ['Summary'],
+    Services: ['System services', 'Runtimes'],
+    'Storage & backups': ['Disk usage', 'Server recovery points', 'Schedules', 'Destinations', 'Restore', 'Retired sites'],
+    Activity: ['Jobs', 'Deployments']
+  },
+  panels: ['System services', 'Runtimes', 'Disk usage', 'Server recovery points', 'Destinations', 'Retired sites', 'Release history', 'Deployments', 'Domains', 'Databases', 'Database users', 'Worker groups', 'Scheduler', 'Recovery points', 'Schedules', 'Restore', 'Runtime', 'Environment']
 }
 
 export default { s, host, actions: liveActions, connected }

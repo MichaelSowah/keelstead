@@ -106,6 +106,18 @@ func (f *readHost) ManagementHistory(_ context.Context, rangeCode string) (manag
 	}
 	return management.MetricHistory{Range: rangeCode, Points: []*management.MetricPoint{}}, f.failure
 }
+func (f *readHost) ManagementServerBackups(context.Context) (management.ServerBackups, error) {
+	if f.during != nil {
+		f.during()
+	}
+	return management.ServerBackups{Items: []management.RecoveryPoint{}, Offsite: "missing", Retired: []management.RetiredSite{}}, f.failure
+}
+func (f *readHost) ManagementStorage(context.Context) (management.DiskUsage, error) {
+	if f.during != nil {
+		f.during()
+	}
+	return management.DiskUsage{Categories: []management.DiskCategory{}}, f.failure
+}
 func (f *readHost) ManagementServices(context.Context) (management.ServiceList, error) {
 	if f.during != nil {
 		f.during()
@@ -129,11 +141,11 @@ func readLab(t *testing.T) (*authLab, *readHost, management.Request) {
 }
 
 func TestManagementReadSessions(t *testing.T) {
-	for _, action := range []string{"environments", "environment", "releases", "recent_releases", "domains", "databases", "backups", "settings", "staging", "server", "services", "job"} {
+	for _, action := range []string{"environments", "environment", "releases", "recent_releases", "domains", "databases", "backups", "settings", "staging", "server", "services", "server_backups", "storage", "job"} {
 		t.Run(action, func(t *testing.T) {
 			l, _, r := readLab(t)
 			r.Action = action
-			if action != "environments" && action != "recent_releases" && action != "server" && action != "services" {
+			if action != "environments" && action != "recent_releases" && action != "server" && action != "services" && action != "server_backups" && action != "storage" {
 				r.Target = uuid.NewString()
 			}
 			bad := r

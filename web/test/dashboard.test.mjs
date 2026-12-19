@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { delaySeconds, Failure, validID, validBackupList, validDatabase, validSettings, validStaging, validServer, validServices, validHistory, validDomain, validWorker, validRelease, validSiteRelease } from '../src/api.ts'
+import { delaySeconds, Failure, validID, validBackupList, validDatabase, validSettings, validStaging, validServer, validServices, validServerBackups, validDiskUsage, validHistory, validDomain, validWorker, validRelease, validSiteRelease } from '../src/api.ts'
 import { age, utc, jobResult, statusLabel, pending, statusKind, typeName } from '../src/presentation.ts'
 import { bundledIcons } from '../src/icons.ts'
 import { icons } from '@iconify-json/lucide'
@@ -174,4 +174,24 @@ test('accept services only as the six known services and fixed runtime codes', (
     { runtimes: [{ runtime: 'go', version: '1.26', sites: 0, template: false }] }
   ]
   for (const b of bad) assert.equal(validServices({ ...x, ...b }), false, JSON.stringify(b).slice(0, 80))
+})
+
+test('accept server backups and disk usage only with fixed codes', () => {
+  const id = '7b0c9a64-4c51-4f5e-9d4a-2f1f3a5b6c7d'
+  const x = {
+    items: [{ id, completedAt: '2026-12-19T02:15:04Z', sizeBytes: 4096, offsite: false, check: 'passed' }],
+    schedule: { daily: '02:15', offsite: false, active: true },
+    offsite: 'missing',
+    retired: [{ id, domain: 'old.test', type: 'static', environment: 'production', retiredAt: '2026-12-18T09:00:00Z', purgePending: false }]
+  }
+  assert.equal(validServerBackups(x), true)
+  for (const bad of [{ offsite: 'https://store.example' }, { retired: [{ ...x.retired[0], environment: 'qa' }] },
+    { retired: [{ ...x.retired[0], domain: 'Old Site' }] }, { items: [{ ...x.items[0], check: 'ok' }] }])
+    assert.equal(validServerBackups({ ...x, ...bad }), false, JSON.stringify(bad).slice(0, 80))
+  const names = ['images', 'backups', 'static', 'uploads', 'postgresql', 'other']
+  const disk = { usedBytes: 8192, totalBytes: 16384, categories: names.map((name, i) => ({ name, sizeBytes: i === 5 ? null : 1024 })) }
+  assert.equal(validDiskUsage(disk), true)
+  assert.equal(validDiskUsage({ ...disk, usedBytes: 20000 }), false)
+  assert.equal(validDiskUsage({ ...disk, categories: disk.categories.slice(1) }), false)
+  assert.equal(validDiskUsage({ ...disk, categories: [{ name: 'system', sizeBytes: 1 }, ...disk.categories.slice(1)] }), false)
 })

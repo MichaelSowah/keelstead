@@ -179,6 +179,41 @@ type MetricPoint struct {
 	Load1         *float64 `json:"load1"`
 }
 
+// ServerBackups are the whole-server recovery points and daily schedule,
+// whether an off-site destination is configured, and the retired sites.
+// Offsite is "configured", "missing" or "invalid"; its address and token
+// never leave the agent.
+type ServerBackups struct {
+	Items    []RecoveryPoint `json:"items"`
+	Schedule *BackupSchedule `json:"schedule"`
+	Offsite  string          `json:"offsite"`
+	Retired  []RetiredSite   `json:"retired"`
+}
+
+// RetiredSite is a retired environment kept for review. Environment is
+// production or staging; PurgePending is true while a purge is unfinished.
+type RetiredSite struct {
+	ID           string `json:"id"`
+	Domain       string `json:"domain"`
+	Type         string `json:"type"`
+	Environment  string `json:"environment"`
+	RetiredAt    string `json:"retiredAt"`
+	PurgePending bool   `json:"purgePending"`
+}
+
+// DiskUsage splits the data disk into fixed categories: images, backups,
+// static, uploads, postgresql and other. SizeBytes is null when a category
+// could not be measured in time; other is then null too.
+type DiskUsage struct {
+	UsedBytes  int64          `json:"usedBytes"`
+	TotalBytes int64          `json:"totalBytes"`
+	Categories []DiskCategory `json:"categories"`
+}
+type DiskCategory struct {
+	Name      string `json:"name"`
+	SizeBytes *int64 `json:"sizeBytes"`
+}
+
 // ServiceList is the services Keelstead installs and the runtimes its sites
 // use. Name is caddy, postgresql, docker, agent, api or network. State is
 // running, stopped, failed or unknown; for network, active or missing.
@@ -317,6 +352,14 @@ func parseRead(r *http.Request, req *Request) {
 	}
 	if r.URL.Path == "/api/v1/server/services" {
 		req.Action = "services"
+		return
+	}
+	if r.URL.Path == "/api/v1/server/backups" {
+		req.Action = "server_backups"
+		return
+	}
+	if r.URL.Path == "/api/v1/server/storage" {
+		req.Action = "storage"
 		return
 	}
 	if rest, ok := strings.CutPrefix(r.URL.Path, list+"/"); ok {

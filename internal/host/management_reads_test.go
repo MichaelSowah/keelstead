@@ -769,3 +769,110 @@ func must2[T any](v T, err error) T {
 	}
 	return v
 }
+
+func TestManagementServerBackups(t *testing.T) {
+	ctx := t.Context()
+	m, _ := previewLab(t)
+	defer func(before string) { scheduleDir = before }(scheduleDir)
+	scheduleDir = t.TempDir()
+	list, err := m.ManagementServerBackups(ctx)
+	must(t, err)
+	if list.Items == nil || len(list.Items) != 0 || list.Schedule != nil || list.Offsite != "missing" || list.Retired == nil || len(list.Retired) != 0 {
+		t.Fatalf("%+v", list)
+	}
+	// Retire a published static site, then take a whole-server backup.
+	s, err := m.Create(site.Spec{Domain: "asset.test", Type: "static", Health: "/"})
+	must(t, err)
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	must(t, err)
+	must(t, os.WriteFile(dir+"/index.html", []byte("kept"), 0600))
+	c, err := m.Prepare(ctx, s.Domain, "static", dir, 0, false)
+	must(t, err)
+	must(t, m.Activate(ctx, s.Domain, c.ID, "local", 0))
+	s, err = m.recorded(s.Domain)
+	must(t, err)
+	must(t, m.Delete(ctx, s.Domain, Confirmation(s)))
+	live, err := m.Create(site.Spec{Domain: "live.test", Type: "static", Health: "/"})
+	must(t, err)
+	receipt, err := m.Backup(ctx, "", "test")
+	must(t, err)
+	// The site's own backup is not a server recovery point.
+	if _, err = m.Backup(ctx, live.Domain, "test"); err != nil {
+		t.Fatal(err)
+	}
+	timers := scheduler{dir: scheduleDir, ctl: func(...string) error { return nil }}
+	must(t, timers.install(s.ServerID, s.ServerID, "host", "02:15"))
+	must(t, os.WriteFile(filepath.Join(m.host.config, "offsite.json"), []byte("{"), 0600))
+	list, err = m.ManagementServerBackups(ctx)
+	must(t, err)
+	if len(list.Items) != 1 || list.Items[0].ID != receipt.ID || list.Items[0].Check != "unchecked" || list.Items[0].SizeBytes != receipt.Size {
+		t.Fatalf("%+v", list.Items)
+	}
+	if list.Schedule == nil || list.Schedule.Daily != "02:15" || list.Schedule.Offsite || list.Offsite != "invalid" {
+		t.Fatalf("%+v %s", list.Schedule, list.Offsite)
+	}
+	if len(list.Retired) != 1 {
+		t.Fatal(list.Retired)
+	}
+	r := list.Retired[0]
+	if r.ID != s.ID || r.Domain != "asset.test" || r.Type != "static" || r.Environment != "production" || r.PurgePending {
+		t.Fatalf("%+v", r)
+	}
+	if at, e := time.Parse(time.RFC3339, r.RetiredAt); e != nil || time.Since(at) > time.Hour {
+		t.Fatal(r.RetiredAt)
+	}
+	// A site timer is not the server's schedule.
+	must(t, os.Remove(filepath.Join(scheduleDir, "keelstead-backup-"+s.ServerID+".timer")))
+	must(t, timers.install(live.ID, s.ServerID, live.ID, "04:00"))
+	if list, err = m.ManagementServerBackups(ctx); err != nil || list.Schedule != nil {
+		t.Fatal(list.Schedule, err)
+	}
+	if retiredAt("2026-12-19 10:11:12") != "2026-12-19T10:11:12Z" || retiredAt("yesterday") != "" {
+		t.Fatal("retired time")
+	}
+}
+
+func TestManagementStorage(t *testing.T) {
+	l, o, _ := sandbox(t)
+	_, err := l.initialize(o, testMount)
+	must(t, err)
+	m := SiteManager{host: l, supported: func() error { return nil }}
+	defer func(s, p string, i func(context.Context) (int64, error), b time.Duration) {
+		staticRoot, postgresData, imageBytes, measureBudget = s, p, i, b
+	}(staticRoot, postgresData, imageBytes, measureBudget)
+	root := t.TempDir()
+	staticRoot, postgresData = filepath.Join(root, "public"), filepath.Join(root, "postgresql")
+	imageBytes = func(context.Context) (int64, error) { return 5 << 30, nil }
+	write := func(dir string, n int) {
+		must(t, os.MkdirAll(dir, 0700))
+		must(t, os.WriteFile(filepath.Join(dir, uuid.NewString()), make([]byte, n), 0600))
+	}
+	write(filepath.Join(staticRoot, "a", "b"), 64<<10)
+	write(postgresData, 128<<10)
+	write(filepath.Join(l.sites, "x", "uploads"), 32<<10)
+	must(t, os.Symlink("/etc", filepath.Join(staticRoot, "link")))
+	got, err := m.ManagementStorage(t.Context())
+	must(t, err)
+	if got.TotalBytes <= 0 || got.UsedBytes <= 0 || got.UsedBytes > got.TotalBytes || len(got.Categories) != 6 {
+		t.Fatalf("%+v", got)
+	}
+	size := map[string]int64{}
+	for i, c := range got.Categories {
+		if c.Name != []string{"images", "backups", "static", "uploads", "postgresql", "other"}[i] || c.SizeBytes == nil {
+			t.Fatalf("%+v", got.Categories)
+		}
+		size[c.Name] = *c.SizeBytes
+	}
+	// Allocated sizes: at least the bytes written, never the link's target.
+	if size["images"] != 5<<30 || size["static"] < 64<<10 || size["static"] > 1<<20 || size["postgresql"] < 128<<10 || size["uploads"] < 32<<10 {
+		t.Fatal(size)
+	}
+	// A category not measured in time is null, and so is other.
+	measureBudget = 50 * time.Millisecond
+	imageBytes = func(ctx context.Context) (int64, error) { <-ctx.Done(); return 0, ctx.Err() }
+	got, err = m.ManagementStorage(t.Context())
+	must(t, err)
+	if got.Categories[0].SizeBytes != nil || got.Categories[5].SizeBytes != nil || got.Categories[2].SizeBytes == nil {
+		t.Fatalf("%+v", got.Categories)
+	}
+}

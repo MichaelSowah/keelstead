@@ -190,6 +190,31 @@ func (h demoHost) ManagementHistory(_ context.Context, rangeCode string) (manage
 	return out, nil
 }
 
+// The lab host's whole-server backups, off-site state and retired sites.
+func (h demoHost) ManagementServerBackups(context.Context) (management.ServerBackups, error) {
+	return management.ServerBackups{
+		Items: []management.RecoveryPoint{
+			{ID: "5f0e2a0c-7d1e-4c2b-9a51-0d3c8e7b6a40", CompletedAt: "2026-12-19T02:15:09Z", SizeBytes: 3 << 30, Offsite: true, Check: "passed"},
+			{ID: "8c4b1d2e-3f5a-4b6c-8d7e-9f0a1b2c3d4e", CompletedAt: "2026-12-18T02:15:07Z", SizeBytes: 2900 << 20, Check: "unchecked"},
+		},
+		Schedule: &management.BackupSchedule{Daily: "02:15", Offsite: true, Active: true},
+		Offsite:  "configured",
+		Retired: []management.RetiredSite{
+			{ID: "1d2e3f40-5a6b-4c7d-8e9f-0a1b2c3d4e5f", Domain: "old.example.test", Type: "static", Environment: "production", RetiredAt: "2026-12-10T09:00:00Z"},
+			{ID: "2e3f4051-6b7c-4d8e-9f0a-1b2c3d4e5f60", Domain: "stage.old.test", Type: "php", Environment: "staging", RetiredAt: "2026-12-11T09:00:00Z", PurgePending: true},
+		},
+	}, nil
+}
+
+// The lab host's disk: fixed sizes; uploads not measured in time.
+func (h demoHost) ManagementStorage(context.Context) (management.DiskUsage, error) {
+	gib := func(n float64) *int64 { b := int64(n * (1 << 30)); return &b }
+	return management.DiskUsage{UsedBytes: *gib(48.6), TotalBytes: *gib(160), Categories: []management.DiskCategory{
+		{Name: "images", SizeBytes: gib(19.2)}, {Name: "backups", SizeBytes: gib(13.8)}, {Name: "static", SizeBytes: gib(0.4)},
+		{Name: "uploads"}, {Name: "postgresql", SizeBytes: gib(8.1)}, {Name: "other"},
+	}}, nil
+}
+
 // The lab host's services: fixed readings and the sites' runtimes.
 func (h demoHost) ManagementServices(context.Context) (management.ServiceList, error) {
 	mb := func(n int64) *int64 { n <<= 20; return &n }

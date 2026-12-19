@@ -41,14 +41,23 @@ func (m SiteManager) ManagementBackups(ctx context.Context, id string) (out mana
 	if err != nil {
 		return
 	}
-	out.Items = []management.RecoveryPoint{}
+	if out.Items, err = m.listRecoveryPoints(ctx, server, id); err != nil {
+		return
+	}
+	out.Schedule = readSchedule(scheduleDir, server, id, id)
+	return out, nil
+}
+
+// listRecoveryPoints lists a scope's completed local backups, newest first.
+func (m SiteManager) listRecoveryPoints(ctx context.Context, server, scope string) (items []management.RecoveryPoint, err error) {
+	items = []management.RecoveryPoint{}
 	root := m.host.backups()
 	if e := private(root, true); e != nil && !os.IsNotExist(e) {
-		return out, e
+		return items, e
 	} else if e == nil {
 		entries, e := os.ReadDir(root)
 		if e != nil {
-			return out, e
+			return items, e
 		}
 		var sets []Receipt
 		for _, entry := range entries {
@@ -58,7 +67,7 @@ func (m SiteManager) ManagementBackups(ctx context.Context, id string) (out mana
 			if !backup.ValidID(entry.Name()) {
 				continue
 			}
-			if r, e := m.readReceipt(entry.Name()); e == nil && r.ServerID == server && r.Scope == id && !r.Completed.IsZero() {
+			if r, e := m.readReceipt(entry.Name()); e == nil && r.ServerID == server && r.Scope == scope && !r.Completed.IsZero() {
 				sets = append(sets, r)
 			}
 		}
@@ -73,21 +82,20 @@ func (m SiteManager) ManagementBackups(ctx context.Context, id string) (out mana
 		}
 		offsite, checks, e := m.backupResults()
 		if e != nil {
-			return out, e
+			return items, e
 		}
 		for _, r := range sets {
 			check := checks[r.ID]
 			if check == "" {
 				check = "unchecked"
 			}
-			out.Items = append(out.Items, management.RecoveryPoint{
+			items = append(items, management.RecoveryPoint{
 				ID: r.ID, CompletedAt: r.Completed.UTC().Format(time.RFC3339), SizeBytes: r.Size,
 				Offsite: offsite[r.ID], Check: check,
 			})
 		}
 	}
-	out.Schedule = readSchedule(scheduleDir, server, id)
-	return out, nil
+	return items, nil
 }
 
 // backupResults reads confirmed off-site copies and the latest finished
@@ -114,7 +122,7 @@ func (m SiteManager) backupResults() (offsite map[string]bool, checks map[string
 // readSchedule recognises only exact Keelstead renderings of a site's timer
 // and service. It reads files and never calls systemctl. Active means the
 // timer is enabled; unscheduling disables it and keeps the files.
-func readSchedule(dir, server, id string) *management.BackupSchedule {
+func readSchedule(dir, server, id, scope string) *management.BackupSchedule {
 	unit := func(name string) []byte {
 		path := filepath.Join(dir, name)
 		info, err := os.Lstat(path)
@@ -135,9 +143,9 @@ func readSchedule(dir, server, id string) *management.BackupSchedule {
 	}
 	s := &management.BackupSchedule{Daily: string(daily)}
 	switch service := unit(name + ".service"); {
-	case bytes.Equal(service, serviceFile(server, id, true)):
+	case bytes.Equal(service, serviceFile(server, scope, true)):
 		s.Offsite = true
-	case bytes.Equal(service, serviceFile(server, id, false)):
+	case bytes.Equal(service, serviceFile(server, scope, false)):
 	default:
 		return nil
 	}

@@ -397,6 +397,17 @@ export function createModel(source) {
       )
     }
     if (p === 'Backups') {
+      // A source that cannot edit destinations here gives its own setup steps.
+      if (t === 'Destinations' && 'setupDestination' in provided)
+        return table(
+          'Name|Provider|Region|Status',
+          s.destinations.map((d) =>
+            row([d.Name, d.Provider, d.Region, pill(d.Status)], act('Edit', () => x.setupDestination(d)))
+          ),
+          s.destinations.some((d) => d.Status !== 'Not configured')
+            ? null
+            : act('Add destination', () => x.setupDestination(), 'plus')
+        )
       if (t === 'Destinations')
         return collection(
           'destination',
@@ -520,13 +531,15 @@ export function createModel(source) {
     if (p === 'Storage' && t === 'Disk usage')
       return table(
         'Category|Size|Share',
-        [
-          ['Release images', '19.2 GB', '39.5%'],
-          ['Backups', '13.8 GB', '28.4%'],
-          ['PostgreSQL', '8.1 GB', '16.7%'],
-          ['Uploads', '5.4 GB', '11.1%'],
-          ['System', '2.1 GB', '4.3%']
-        ].map(([n, size, share]) =>
+        (
+          s.disk ?? [
+            ['Release images', '19.2 GB', '39.5%'],
+            ['Backups', '13.8 GB', '28.4%'],
+            ['PostgreSQL', '8.1 GB', '16.7%'],
+            ['Uploads', '5.4 GB', '11.1%'],
+            ['System', '2.1 GB', '4.3%']
+          ]
+        ).map(([n, size, share]) =>
           row(
             [n, size, share],
             act('Inspect', () =>
@@ -536,29 +549,29 @@ export function createModel(source) {
                   ['Stored', size],
                   ['Share of usage', share]
                 ],
-                'Sample accounting includes retained data. Shared images and current releases are protected.'
+                s.diskNote ?? 'Sample accounting includes retained data. Shared images and current releases are protected.'
               )
             )
           )
         ),
-        act('Disk limits', () => edit('Capacity', s.quotas, Object.keys(s.quotas)), 'settings-2')
+        act('Disk limits', () => edit('Capacity', s.quotas, Object.keys(s.quotas)), 'settings-2', 'edit'),
+        'Measuring disk usage…'
       )
     if (p === 'Storage' || (p === 'Applications' && t === 'Retired'))
       return table(
         'Retired site|Type|Revision|Lineage',
-        s.sites
-          .filter((x) => x.retired)
-          .map((x) =>
+        (s.retired ?? s.sites.filter((x) => x.retired)).map((x) =>
             row(
-              [x.name, x.kind, 'r' + x.rev, pill(x.stage ? 'Linked' : 'Pending check')],
+              [x.name, x.kind, x.rev ? 'r' + x.rev : '—', pill(x.lineage ?? (x.stage ? 'Linked' : 'Pending check'))],
               act('Purge review', () =>
                 cli(
                   'Retired site review',
                   x.name,
-                  'keelstead site retired',
-                  x.stage
-                    ? 'Blocked by staging lineage.'
-                    : 'Future CLI preview only. Check dependencies, archive coverage, immutable identity and typed confirmation before any removal.'
+                  x.command ?? 'keelstead site retired',
+                  x.reason ??
+                    (x.stage
+                      ? 'Blocked by staging lineage.'
+                      : 'Future CLI preview only. Check dependencies, archive coverage, immutable identity and typed confirmation before any removal.')
                 )
               )
             )
