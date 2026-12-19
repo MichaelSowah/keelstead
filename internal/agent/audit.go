@@ -8,7 +8,11 @@ import (
 	"database/sql"
 	"encoding/json"
 	"io"
+	"regexp"
 	"time"
+
+	"github.com/keelstead/keelstead/internal/backup"
+	"github.com/keelstead/keelstead/internal/management"
 )
 
 // The two backup triggers participate in the request's own SQLite statement.
@@ -128,4 +132,60 @@ func (a *Admin) Export(ctx context.Context, out io.Writer) error {
 		}
 	}
 	return nil
+}
+
+// The newest events the audit read returns.
+const auditPage = 100
+
+var auditOutcome = regexp.MustCompile(`^[a-z_]{1,32}$`)
+
+// auditEvents reads the newest recorded events and refused requests for the
+// dashboard. Only codes, times, revisions and IDs leave: the operator's ID
+// becomes "operator", the local CLI "server". Unknown events are left out;
+// an unexpected outcome becomes "other".
+func (s *store) auditEvents(ctx context.Context, limit int) ([]management.AuditEvent, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT * FROM (
+  SELECT at,seq,actor,event,target,revision,request,outcome,0 FROM audit WHERE at>unixepoch()-7776000
+  UNION ALL
+  SELECT minute*60,rowid,'anonymous','denial','',0,'',reason,total FROM denials WHERE minute>unixepoch()/60-1440
+ ) ORDER BY 1 DESC,2 DESC LIMIT ?`, limit*2)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []management.AuditEvent{}
+	for rows.Next() {
+		var e management.AuditEvent
+		var at, seq int64
+		var actor string
+		if err = rows.Scan(&at, &seq, &actor, &e.Event, &e.Target, &e.Revision, &e.Job, &e.Outcome, &e.Count); err != nil {
+			return nil, err
+		}
+		if !management.AuditEvents[e.Event] || len(out) == limit {
+			continue
+		}
+		switch {
+		case actor == "local-root":
+			e.Actor = "server"
+		case actor == "anonymous":
+			e.Actor = "anonymous"
+		case backup.ValidID(actor):
+			e.Actor = "operator"
+		default:
+			continue
+		}
+		if !backup.ValidID(e.Target) {
+			e.Target = ""
+		}
+		if !backup.ValidID(e.Job) {
+			e.Job = ""
+		}
+		if !auditOutcome.MatchString(e.Outcome) {
+			e.Outcome = "other"
+		}
+		e.Revision = max(e.Revision, 0)
+		e.Time = time.Unix(at, 0).UTC().Format(time.RFC3339)
+		out = append(out, e)
+	}
+	return out, rows.Err()
 }

@@ -64,7 +64,7 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 	list := r.Action == "environments" || r.Action == "jobs"
 	// Server-wide reads take neither a target nor a cursor.
 	history := r.Action == "server_history"
-	bare := r.Action == "recent_releases" || r.Action == "server" || r.Action == "services" || r.Action == "server_backups" || r.Action == "storage" || history
+	bare := r.Action == "recent_releases" || r.Action == "server" || r.Action == "services" || r.Action == "server_backups" || r.Action == "storage" || r.Action == "audit" || history
 	if len(r.Password) != 0 || !list && r.Cursor != "" || (list || bare) && r.Target != "" ||
 		(r.Action == "jobs" || history) != (r.View != "") || r.Action == "jobs" && !management.JobViews[r.View] ||
 		history && management.HistoryRanges[r.View] == 0 {
@@ -142,6 +142,10 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 		var h management.MetricHistory
 		h, err = reader.ManagementHistory(ctx, r.View)
 		res.History = &h
+	case "audit":
+		var list management.AuditList
+		list.Items, err = a.queue.store.auditEvents(ctx, auditPage)
+		res.Audit = &list
 	case "server_backups":
 		var list management.ServerBackups
 		list, err = reader.ManagementServerBackups(ctx)

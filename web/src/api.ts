@@ -80,6 +80,20 @@ export const validBackupList = (l: BackupList) => Array.isArray(l.items) && l.it
   l.items.every(validRecoveryPoint) && (l.schedule === null || typeof l.schedule === 'object' &&
   /^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(l.schedule.daily) && typeof l.schedule.offsite === 'boolean' &&
   typeof l.schedule.active === 'boolean')
+// The newest audit events: fixed codes, times and IDs only.
+export interface AuditEvent {
+  time: string; event: string; actor: 'operator' | 'server' | 'anonymous'; target: string
+  revision: number; job: string; outcome: string; count: number
+}
+export interface AuditList { items: AuditEvent[] }
+export const auditEvents = ['session.login', 'session.logout', 'backup.accepted', 'backup.transition', 'operator.create',
+  'operator.reset', 'operator.revoke', 'sessions.revoke', 'api.enable', 'api.disable', 'denial']
+export const validAudit = (x: AuditList) => !!x && Array.isArray(x.items) && x.items.length <= 100 &&
+  x.items.every((e) => !!e && typeof e.time === 'string' && !Number.isNaN(Date.parse(e.time)) &&
+    auditEvents.includes(e.event) && ['operator', 'server', 'anonymous'].includes(e.actor) &&
+    (e.target === '' || validID(e.target)) && (e.job === '' || validID(e.job)) &&
+    Number.isSafeInteger(e.revision) && e.revision >= 0 && typeof e.outcome === 'string' && /^[a-z_]{1,32}$/.test(e.outcome) &&
+    Number.isSafeInteger(e.count) && e.count >= 0)
 // Whole-server backups, the off-site state and retired sites.
 export interface RetiredSite { id: string; domain: string; type: string; environment: 'production' | 'staging'; retiredAt: string; purgePending: boolean }
 export interface ServerBackups extends BackupList { offsite: 'configured' | 'missing' | 'invalid'; retired: RetiredSite[] }

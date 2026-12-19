@@ -141,11 +141,11 @@ func readLab(t *testing.T) (*authLab, *readHost, management.Request) {
 }
 
 func TestManagementReadSessions(t *testing.T) {
-	for _, action := range []string{"environments", "environment", "releases", "recent_releases", "domains", "databases", "backups", "settings", "staging", "server", "services", "server_backups", "storage", "job"} {
+	for _, action := range []string{"environments", "environment", "releases", "recent_releases", "domains", "databases", "backups", "settings", "staging", "server", "services", "server_backups", "storage", "audit", "job"} {
 		t.Run(action, func(t *testing.T) {
 			l, _, r := readLab(t)
 			r.Action = action
-			if action != "environments" && action != "recent_releases" && action != "server" && action != "services" && action != "server_backups" && action != "storage" {
+			if action != "environments" && action != "recent_releases" && action != "server" && action != "services" && action != "server_backups" && action != "storage" && action != "audit" {
 				r.Target = uuid.NewString()
 			}
 			bad := r
@@ -364,4 +364,71 @@ func TestManagementJobVisibilityAndCodes(t *testing.T) {
 	if v = l.check(r, "job").Job; v.Operation != "other" || v.Scope != "server" || v.SiteActive || v.Domain != "" {
 		t.Fatalf("host job %+v", v)
 	}
+}
+
+func TestManagementAuditRead(t *testing.T) {
+	l, _, r := readLab(t)
+	ctx := t.Context()
+	db := l.queue.store.db
+	// Setup recorded operator.create and api.enable; the lab signed in once.
+	env, job := uuid.NewString(), uuid.NewString()
+	_, err := db.ExecContext(ctx, `INSERT INTO audit(at,actor,event,target,revision,request,job,outcome) VALUES
+ (unixepoch()-60,(SELECT id FROM operator),'backup.transition',?,7,?,?,'succeeded'),
+ (unixepoch()-50,(SELECT id FROM operator),'backup.transition','../x',-3,'not-an-id','','Done!'),
+ (unixepoch()-40,'local-root','future.event','',0,'','','success'),
+ (unixepoch()-30,'someone','session.login','',0,'','','success'),
+ (unixepoch()-7776100,'local-root','operator.reset','',0,'','','success')`, env, job, job)
+	must(t, err)
+	r.Action = "audit"
+	// Refusals are counted in memory and written per minute.
+	_, err = db.ExecContext(ctx, "INSERT INTO denials(minute,reason,total) VALUES(unixepoch()/60,'origin',3),(unixepoch()/60-1500,'session',9)")
+	must(t, err)
+	got := l.check(r, "audit").Audit
+	if got == nil || len(got.Items) < 5 {
+		t.Fatalf("%+v", got)
+	}
+	events := map[string]management.AuditEvent{}
+	for i, e := range got.Items {
+		if i > 0 && e.Time > got.Items[i-1].Time || !management.AuditEvents[e.Event] {
+			t.Fatalf("%+v", got.Items)
+		}
+		if _, seen := events[e.Event]; !seen {
+			events[e.Event] = e
+		}
+		if strings.Contains(e.Actor+e.Target+e.Job, "someone") || e.Actor != "operator" && e.Actor != "server" && e.Actor != "anonymous" {
+			t.Fatalf("%+v", e)
+		}
+	}
+	if e := events["denial"]; e.Actor != "anonymous" || e.Outcome != "origin" || e.Count != 3 {
+		t.Fatalf("%+v", e)
+	}
+	if e := events["session.login"]; e.Actor != "operator" || e.Outcome != "success" {
+		t.Fatalf("%+v", e)
+	}
+	if e := events["api.enable"]; e.Actor != "server" {
+		t.Fatalf("%+v", e)
+	}
+	if _, ok := events["future.event"]; ok {
+		t.Fatal("unknown event returned")
+	}
+	if _, ok := events["operator.reset"]; ok {
+		t.Fatal("event older than 90 days returned")
+	}
+	var good, cleaned bool
+	for _, e := range got.Items {
+		if e.Event == "denial" && e.Outcome == "session" {
+			t.Fatal("refusals older than a day returned")
+		}
+		good = good || e.Event == "backup.transition" && e.Target == env && e.Job == job && e.Revision == 7 && e.Outcome == "succeeded"
+		cleaned = cleaned || e.Event == "backup.transition" && e.Target == "" && e.Job == "" && e.Revision == 0 && e.Outcome == "other"
+	}
+	if !good || !cleaned {
+		t.Fatalf("%+v", got.Items)
+	}
+	bad := r
+	bad.Target = uuid.NewString()
+	l.check(bad, "invalid")
+	bad = r
+	bad.View = "all"
+	l.check(bad, "invalid")
 }

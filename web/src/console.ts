@@ -1,6 +1,6 @@
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Failure, request, validID, validBackupList, validDatabase, validSettings, validStaging, validServer, validServices, validServerBackups, validDiskUsage, validHistory, validDomain, validRelease, validSiteItem, validSiteRelease, validSummary, type Session, type Page, type Job, type JobPage, type JobView, type Environment, type Release, type SiteRelease, type Domain, type Database, type BackupList, type SiteSettings, type Staging, type ServerFacts, type MetricHistory, type HistoryRange, type ServiceList, type ServerBackups, type DiskUsage } from './api'
+import { Failure, request, validID, validBackupList, validDatabase, validSettings, validStaging, validServer, validServices, validServerBackups, validDiskUsage, validAudit, validHistory, validDomain, validRelease, validSiteItem, validSiteRelease, validSummary, type Session, type Page, type Job, type JobPage, type JobView, type Environment, type Release, type SiteRelease, type Domain, type Database, type BackupList, type SiteSettings, type Staging, type ServerFacts, type MetricHistory, type HistoryRange, type ServiceList, type ServerBackups, type DiskUsage, type AuditList } from './api'
 import { pending } from './presentation'
 
 import { environment, useBackup } from './useBackup'
@@ -85,6 +85,14 @@ export async function readStorage(signal: AbortSignal) {
   return result
 }
 
+// The newest audit events, newest first.
+export async function readAudit(signal: AbortSignal) {
+  const result = await request<AuditList>('server/audit', signal)
+  signal.throwIfAborted()
+  if (!validAudit(result)) throw new Failure()
+  return result
+}
+
 // One chart range of the server's minute-by-minute history.
 export async function readHistory(range: HistoryRange, signal: AbortSignal) {
   const result = await request<MetricHistory>('server/history?range=' + range, signal)
@@ -140,6 +148,7 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
   const services = shallowRef<ServiceList>()
   const serverBackups = shallowRef<ServerBackups>()
   const storage = shallowRef<DiskUsage>()
+  const audit = shallowRef<AuditList>()
   const range = ref<HistoryRange>('6h')
   const job = shallowRef<Job>()
   const jobs = shallowRef<JobPage>()
@@ -269,9 +278,13 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
       page.value = result
       cursors.value = history
     } else if (route.name === 'activity') {
-      const [result, history] = await Promise.all([listJobs(view.value, jobCursors.value.at(-1), signal), listRecentReleases(signal)])
+      // The audit trail names sites by domain: the first page of sites.
+      const [result, history, events, names] = await Promise.all([listJobs(view.value, jobCursors.value.at(-1), signal),
+        listRecentReleases(signal), readAudit(signal), listSites(undefined, signal)])
       signal.throwIfAborted()
       recent.value = history
+      audit.value = events
+      page.value = names
       jobs.value = result
     } else if (route.name === 'server') {
       // The overview's facts, the sites behind Needs attention, and Services.
@@ -494,5 +507,5 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
     document.removeEventListener('pointerdown', activity)
   })
   return { backup, confirmBackup, lookupFailure, session, canLogin, password, expires, login, logout, menu, refresh, notice, busy,
-    page, site, releases, recent, domains, databases, backupList, settings, staging, server, metricHistory, services, serverBackups, storage, range, chooseRange, job, jobs, view, chooseView, pageJobs, jobCursors, cursors, cooldown, now, paused }
+    page, site, releases, recent, domains, databases, backupList, settings, staging, server, metricHistory, services, serverBackups, storage, audit, range, chooseRange, job, jobs, view, chooseView, pageJobs, jobCursors, cursors, cooldown, now, paused }
 }

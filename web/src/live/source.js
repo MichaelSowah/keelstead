@@ -121,6 +121,53 @@ function settingsInto(site, x) {
   const value = x.pending ? 'Hidden · not live yet' : 'Hidden'
   site.vars = x.variables.map((v) => ({ Name: v.name, Value: value, Type: v.secret ? 'Secret' : 'Setting' }))
 }
+// Audit trail: fixed codes become words; the operator's ID never arrives.
+const auditActions = {
+  'session.login': 'Signed in',
+  'session.logout': 'Signed out',
+  'backup.accepted': 'Backup requested',
+  'operator.create': 'Operator created',
+  'operator.reset': 'Password reset',
+  'operator.revoke': 'Sessions revoked',
+  'sessions.revoke': 'Sessions revoked',
+  'api.enable': 'Management API turned on',
+  'api.disable': 'Management API turned off'
+}
+const refusals = {
+  login: 'Wrong password',
+  throttled: 'Too many attempts',
+  session: 'Session expired',
+  anonymous: 'Not signed in',
+  origin: 'Wrong origin',
+  csrf: 'Missing request token',
+  invalid: 'Invalid request',
+  not_found: 'Not found'
+}
+const auditActors = { operator: 'Operator', server: 'Server CLI', anonymous: 'Not signed in' }
+const auditTime = (t) => {
+  const d = new Date(t)
+  return d.getUTCDate() + ' ' + d.toLocaleString('en-GB', { month: 'short', timeZone: 'UTC' }) + ' ' + d.toISOString().slice(11, 16)
+}
+function auditFrom(e, domains) {
+  const action =
+    e.event === 'denial'
+      ? 'Request refused · ' + (refusals[e.outcome] || human(e.outcome)) + (e.count > 1 ? ' (' + e.count + '×)' : '')
+      : e.event === 'backup.transition'
+        ? 'Backup ' + jobLabel(e.outcome).toLowerCase()
+        : auditActions[e.event]
+  const target = e.target ? domains[e.target] || 'Site ' + e.target.slice(0, 8) : '—'
+  const facts = [
+    ['Event', action],
+    ['Target', target],
+    ['Actor', auditActors[e.actor]],
+    ['Time (UTC)', e.time.slice(0, 16).replace('T', ' ')],
+    ['Outcome', human(e.outcome)]
+  ]
+  if (e.revision) facts.push(['Revision', 'r' + e.revision])
+  if (e.job) facts.push(['Job ID', e.job])
+  return { action, target, actor: auditActors[e.actor], time: auditTime(e.time), facts }
+}
+
 // Storage & backups: whole-server recovery points share the site mapping.
 // The off-site address and token stay on the server.
 const fullServer = { name: 'Full server' }
@@ -550,6 +597,11 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, dismis
     }))
   })
   watch(c.storage, (usage) => (s.disk = diskFrom(usage || null)))
+  watch([c.audit, c.page], ([list, page]) => {
+    if (!list) return
+    const domains = Object.fromEntries((page?.items || []).map((x) => [x.id, x.domain]))
+    s.activity = list.items.map((e) => auditFrom(e, domains))
+  })
   // The model's ranges match the API's: a pick loads that range.
   watch(
     () => s.range,
@@ -831,6 +883,14 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, dismis
         'Use HH:MM in UTC. Leave out --offsite for local-only backups. Running it again replaces the schedule.'
       )
     },
+    exportAudit() {
+      cli(
+        'Export audit log',
+        s.serverCard?.name || 'This server',
+        'keelstead audit export > audit.jsonl',
+        'Writes the full 90-day log as redacted JSON Lines. Keep the file private and off this server.'
+      )
+    },
     manageOperator() {
       cli(
         'Operator account',
@@ -934,9 +994,9 @@ const connected = {
     Security: ['Panel access'],
     Users: ['Users & roles'],
     'Storage & backups': ['Disk usage', 'Server recovery points', 'Schedules', 'Destinations', 'Restore', 'Retired sites'],
-    Activity: ['Jobs', 'Deployments']
+    Activity: ['Jobs', 'Audit trail', 'Deployments']
   },
-  panels: ['System services', 'Runtimes', 'Disk usage', 'Server recovery points', 'Destinations', 'Retired sites', 'Panel access', 'Users & roles', 'Release history', 'Deployments', 'Domains', 'Databases', 'Database users', 'Worker groups', 'Scheduler', 'Recovery points', 'Schedules', 'Restore', 'Runtime', 'Environment']
+  panels: ['System services', 'Runtimes', 'Disk usage', 'Server recovery points', 'Destinations', 'Retired sites', 'Panel access', 'Users & roles', 'Audit trail', 'Release history', 'Deployments', 'Domains', 'Databases', 'Database users', 'Worker groups', 'Scheduler', 'Recovery points', 'Schedules', 'Restore', 'Runtime', 'Environment']
 }
 
 export default { s, host, actions: liveActions, connected }

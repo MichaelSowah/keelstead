@@ -179,6 +179,32 @@ type MetricPoint struct {
 	Load1         *float64 `json:"load1"`
 }
 
+// AuditList is the newest audit events, newest first: recorded events from
+// the last 90 days and refused requests from the last 24 hours, counted per
+// minute and reason. Event is one of AuditEvents. Actor is operator, server
+// (the local CLI) or anonymous. Target is an environment ID or "". Job is a
+// request ID or "". Outcome is a lowercase code. Count is set for denials.
+type AuditList struct {
+	Items []AuditEvent `json:"items"`
+}
+type AuditEvent struct {
+	Time     string `json:"time"`
+	Event    string `json:"event"`
+	Actor    string `json:"actor"`
+	Target   string `json:"target"`
+	Revision int64  `json:"revision"`
+	Job      string `json:"job"`
+	Outcome  string `json:"outcome"`
+	Count    int    `json:"count"`
+}
+
+// AuditEvents are the event codes the audit read returns.
+var AuditEvents = map[string]bool{
+	"session.login": true, "session.logout": true, "backup.accepted": true, "backup.transition": true,
+	"operator.create": true, "operator.reset": true, "operator.revoke": true, "sessions.revoke": true,
+	"api.enable": true, "api.disable": true, "denial": true,
+}
+
 // ServerBackups are the whole-server recovery points and daily schedule,
 // whether an off-site destination is configured, and the retired sites.
 // Offsite is "configured", "missing" or "invalid"; its address and token
@@ -360,6 +386,10 @@ func parseRead(r *http.Request, req *Request) {
 	}
 	if r.URL.Path == "/api/v1/server/storage" {
 		req.Action = "storage"
+		return
+	}
+	if r.URL.Path == "/api/v1/server/audit" {
+		req.Action = "audit"
 		return
 	}
 	if rest, ok := strings.CutPrefix(r.URL.Path, list+"/"); ok {

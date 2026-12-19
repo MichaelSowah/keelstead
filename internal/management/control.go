@@ -136,6 +136,7 @@ type Response struct {
 	Services                    *ServiceList    `json:",omitempty"`
 	ServerBackups               *ServerBackups  `json:",omitempty"`
 	Storage                     *DiskUsage      `json:",omitempty"`
+	Audit                       *AuditList      `json:",omitempty"`
 	Job                         *JobStatus      `json:",omitempty"`
 	Code                        string
 	ID, Token, Challenge, Proof string `json:",omitempty"`

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { delaySeconds, Failure, validID, validBackupList, validDatabase, validSettings, validStaging, validServer, validServices, validServerBackups, validDiskUsage, validHistory, validDomain, validWorker, validRelease, validSiteRelease } from '../src/api.ts'
+import { delaySeconds, Failure, validID, validBackupList, validDatabase, validSettings, validStaging, validServer, validServices, validServerBackups, validDiskUsage, validAudit, validHistory, validDomain, validWorker, validRelease, validSiteRelease } from '../src/api.ts'
 import { age, utc, jobResult, statusLabel, pending, statusKind, typeName } from '../src/presentation.ts'
 import { bundledIcons } from '../src/icons.ts'
 import { icons } from '@iconify-json/lucide'
@@ -194,4 +194,13 @@ test('accept server backups and disk usage only with fixed codes', () => {
   assert.equal(validDiskUsage({ ...disk, usedBytes: 20000 }), false)
   assert.equal(validDiskUsage({ ...disk, categories: disk.categories.slice(1) }), false)
   assert.equal(validDiskUsage({ ...disk, categories: [{ name: 'system', sizeBytes: 1 }, ...disk.categories.slice(1)] }), false)
+})
+
+test('accept audit events only as fixed codes and IDs', () => {
+  const id = '7b0c9a64-4c51-4f5e-9d4a-2f1f3a5b6c7d'
+  const e = { time: '2026-12-19T14:02:00Z', event: 'backup.transition', actor: 'operator', target: id, revision: 7, job: id, outcome: 'succeeded', count: 0 }
+  assert.equal(validAudit({ items: [e, { ...e, event: 'denial', actor: 'anonymous', target: '', job: '', outcome: 'origin', count: 3 }] }), true)
+  for (const bad of [{ actor: id }, { event: 'shell.run' }, { outcome: 'Done!' }, { target: 'northline.app' }, { revision: -1 }, { time: 'now' }])
+    assert.equal(validAudit({ items: [{ ...e, ...bad }] }), false, JSON.stringify(bad))
+  assert.equal(validAudit({ items: Array(101).fill(e) }), false)
 })

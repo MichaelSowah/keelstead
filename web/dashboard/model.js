@@ -652,21 +652,25 @@ export function createModel(source) {
         'Action|Target|Actor|Time (UTC)',
         s.activity.map((x) =>
           row(
-            [x.action, x.target, x.actor, clock(x.age)],
+            [x.action, x.target, x.actor, x.time ?? clock(x.age)],
             act('Details', () =>
               info(
                 'Activity details',
-                Object.entries(x)
-                  .slice(0, 2)
-                  .concat([
-                    ['Actor', x.actor],
-                    ['Time (UTC)', clock(x.age)]
-                  ])
+                x.facts ??
+                  Object.entries(x)
+                    .slice(0, 2)
+                    .concat([
+                      ['Actor', x.actor],
+                      ['Time (UTC)', clock(x.age)]
+                    ])
               )
             )
           )
         ),
-        act('Export sample', () => download('activity.json', JSON.stringify(s.activity, null, 2)), 'download')
+        // A source that keeps the log elsewhere gives its own export.
+        'exportAudit' in provided
+          ? act('Export', () => x.exportAudit(), 'download')
+          : act('Export sample', () => download('activity.json', JSON.stringify(s.activity, null, 2)), 'download')
       )
     if (p === 'Integrations') {
       if (t === 'CI access')
