@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/keelstead/keelstead/internal/inspect"
 	"github.com/keelstead/keelstead/internal/site"
+	"github.com/keelstead/keelstead/internal/testutil"
 	"os"
 	"path/filepath"
 	"strings"
@@ -86,6 +87,7 @@ func retiredFixture(t *testing.T, version int) (*Store, string, site.Site) {
 }
 
 func TestRetirementProcessShapes(t *testing.T) {
+	testutil.RequireInspector(t)
 	for _, v := range []int{18, 20, 22, 24, 25, 26} {
 		t.Run(fmt.Sprint(v), func(t *testing.T) {
 			s, path, old := retiredFixture(t, v)
@@ -112,6 +114,7 @@ func TestRetirementProcessShapes(t *testing.T) {
 }
 
 func TestRetirementSharedHistory(t *testing.T) {
+	testutil.RequireInspector(t)
 	s, path, old := retiredFixture(t, 26)
 	next, err := s.Register(old.ServerID, old.Spec)
 	workerCheck(t, err)
@@ -142,6 +145,7 @@ func TestRetirementSharedHistory(t *testing.T) {
 }
 
 func TestRetirementUnownedAndPending(t *testing.T) {
+	testutil.RequireInspector(t)
 	s, path, old := retiredFixture(t, 26)
 	id := uuid.NewString()
 	exec := func(q string, args ...any) { t.Helper(); _, err := s.db.Exec(q, args...); workerCheck(t, err) }

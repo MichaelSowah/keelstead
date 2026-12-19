@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/keelstead/keelstead/internal/inspect"
 	"github.com/keelstead/keelstead/internal/site"
+	"github.com/keelstead/keelstead/internal/testutil"
 )
 
 func TestPurgeMigration(t *testing.T) {
@@ -50,14 +51,17 @@ func TestPurgeMigration(t *testing.T) {
 	defer db.Close()
 	_, err = retirementSchema(t.Context(), inspect.Queries(db.db), 27)
 	workerCheck(t, err)
-	if _, err = PreviewRetired(t.Context(), path, old.ID); err != nil {
-		t.Fatal(err)
-	}
-	var b bytes.Buffer
-	workerCheck(t, ExportPurgeAudit(t.Context(), path, &b))
-	if !strings.Contains(b.String(), archive) || !strings.Contains(b.String(), "schema27") {
-		t.Fatal(b.String())
-	}
+	t.Run("preview and audit", func(t *testing.T) {
+		testutil.RequireInspector(t)
+		if _, err := PreviewRetired(t.Context(), path, old.ID); err != nil {
+			t.Fatal(err)
+		}
+		var b bytes.Buffer
+		workerCheck(t, ExportPurgeAudit(t.Context(), path, &b))
+		if !strings.Contains(b.String(), archive) || !strings.Contains(b.String(), "schema27") {
+			t.Fatal(b.String())
+		}
+	})
 }
 
 func TestPurgeRefusesExperimentalLayout(t *testing.T) {
@@ -153,6 +157,7 @@ func TestPurgeMigrationCrash(t *testing.T) {
 }
 
 func TestPurgeRecords(t *testing.T) {
+	testutil.RequireInspector(t)
 	s, path, old := retiredFixture(t, 26)
 	workerCheck(t, s.UpgradePurgeSchema(t.Context(), uuid.NewString()))
 	p, err := PreviewRetired(t.Context(), path, old.ID)
@@ -249,11 +254,14 @@ func TestPurgeAuditFailureRollsBackPayload(t *testing.T) {
 	_, e = s.db.Exec("DROP TRIGGER audit_failure")
 	workerCheck(t, e)
 	workerCheck(t, s.PurgeProgress(ctx, &p, "verified"))
-	rows, e := ListRetired(ctx, path)
-	workerCheck(t, e)
-	if len(rows) != 0 {
-		t.Fatal(rows)
-	}
+	t.Run("retired list", func(t *testing.T) {
+		testutil.RequireInspector(t)
+		rows, e := ListRetired(ctx, path)
+		workerCheck(t, e)
+		if len(rows) != 0 {
+			t.Fatal(rows)
+		}
+	})
 	workerCheck(t, s.CheckSnapshot())
 }
 
@@ -295,11 +303,14 @@ func TestPurgePreflightAndAbandon(t *testing.T) {
 	if !reflect.DeepEqual(prior.objects, inventoryRows(t, s.db).objects) {
 		t.Fatal("abandonment changed the schema")
 	}
-	var events bytes.Buffer
-	workerCheck(t, ExportPurgeAudit(ctx, path, &events))
-	if !strings.Contains(events.String(), `"Phase":"intent"`) || !strings.Contains(events.String(), `"Phase":"abandoned"`) {
-		t.Fatal(events.String())
-	}
+	t.Run("audit export", func(t *testing.T) {
+		testutil.RequireInspector(t)
+		var events bytes.Buffer
+		workerCheck(t, ExportPurgeAudit(ctx, path, &events))
+		if !strings.Contains(events.String(), `"Phase":"intent"`) || !strings.Contains(events.String(), `"Phase":"abandoned"`) {
+			t.Fatal(events.String())
+		}
+	})
 	p.Sequence = 0
 	if err = s.StartPurge(ctx, &p, plan); err == nil {
 		t.Fatal("replayed abandoned approval")

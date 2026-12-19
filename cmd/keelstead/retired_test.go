@@ -36,6 +36,24 @@ func (f *previewFixture) PreviewPurge(_ context.Context, id string) (host.PurgeP
 	return p, nil
 }
 
+func TestInspectorCommandsRequireRoot(t *testing.T) {
+	const id = "ef78408d-0596-4820-95cd-4653092ed8bc"
+	for _, args := range [][]string{
+		{"site", "retired"},
+		{"site", "purge", id, "--check"},
+		{"site", "purge", id, "--status"},
+		{"site", "purge", id, "--confirm=invalid"},
+		{"site", "purge", id, "--abandon"},
+		{"inventory", "recover"},
+	} {
+		var out, errs bytes.Buffer
+		want := "keelstead " + strings.Join(args[:2], " ") + " must run as root\n"
+		if code := runAs(1000, args, &out, &errs); code != 1 || out.Len() != 0 || errs.String() != want {
+			t.Errorf("%v: code %d, stdout %q, stderr %q", args, code, out.String(), errs.String())
+		}
+	}
+}
+
 func TestRetirementCommands(t *testing.T) {
 	id := "ef78408d-0596-4820-95cd-4653092ed8bc"
 	f := &previewFixture{site: inventory.RetiredSite{ID: id, Domain: "retired.test", Replacement: "cdfeaaa8-e53a-4592-80b1-2a3d13f820db"}}

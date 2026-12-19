@@ -9,9 +9,12 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/keelstead/keelstead/internal/testutil"
 )
 
 func TestSnapshotReadOnly(t *testing.T) {
+	testutil.RequireInspector(t)
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

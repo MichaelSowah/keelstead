@@ -18,10 +18,12 @@ import (
 	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/site"
+	"github.com/keelstead/keelstead/internal/testutil"
 )
 
 func purgeLab(t *testing.T) (purgeRunner, age.Identity) {
 	t.Helper()
+	testutil.RequireInspector(t)
 	m, key := backupFixture(t)
 	var err error
 	for _, path := range []*string{&m.host.data, &m.host.config, &m.host.sites} {

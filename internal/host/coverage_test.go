@@ -15,6 +15,7 @@ import (
 	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/site"
+	"github.com/keelstead/keelstead/internal/testutil"
 )
 
 func TestPurgeCoverageAndRecovery(t *testing.T) {
@@ -202,6 +203,7 @@ func TestPurgeStaticCoverage(t *testing.T) {
 }
 
 func TestPurgeQueuedCoverage(t *testing.T) {
+	testutil.RequireInspector(t)
 	ctx := t.Context()
 	m, key := backupFixture(t)
 	var err error

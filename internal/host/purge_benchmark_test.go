@@ -12,11 +12,13 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/keelstead/keelstead/internal/inventory"
+	"github.com/keelstead/keelstead/internal/testutil"
 )
 
 // Opt in explicitly: setup writes 5 GB of real files in the temporary
 // directory. Only the same descriptor walk and hash pass as --check is timed.
 func BenchmarkPurgeUploadHash(b *testing.B) {
+	testutil.RequireInspector(b)
 	if os.Getenv("KEELSTEAD_BENCH_PURGE_UPLOADS") != "1" {
 		b.Skip("set KEELSTEAD_BENCH_PURGE_UPLOADS=1 with at least 6 GB free")
 	}

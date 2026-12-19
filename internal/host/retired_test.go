@@ -17,10 +17,12 @@ import (
 	"testing"
 
 	"github.com/keelstead/keelstead/internal/site"
+	"github.com/keelstead/keelstead/internal/testutil"
 )
 
 func previewLab(t *testing.T) (SiteManager, retirementReaders) {
 	t.Helper()
+	testutil.RequireInspector(t)
 	m, _ := backupFixture(t)
 	var err error
 	m.host.data, err = filepath.EvalSymlinks(m.host.data)

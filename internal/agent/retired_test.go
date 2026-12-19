@@ -8,9 +8,12 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/keelstead/keelstead/internal/testutil"
 )
 
 func TestRetirementQueueReadOnly(t *testing.T) {
+	testutil.RequireInspector(t)
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -54,6 +57,7 @@ func TestRetirementQueueReadOnly(t *testing.T) {
 }
 
 func TestRetirementQueueClassification(t *testing.T) {
+	testutil.RequireInspector(t)
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

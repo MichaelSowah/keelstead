@@ -16,9 +16,11 @@ import (
 	"github.com/google/uuid"
 	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/site"
+	"github.com/keelstead/keelstead/internal/testutil"
 )
 
 func TestPurgeUpgrade(t *testing.T) {
+	testutil.RequireInspector(t)
 	ctx := t.Context()
 	m, _, key := nodeHost(t)
 	var err error
@@ -60,6 +62,7 @@ func TestPurgeUpgrade(t *testing.T) {
 }
 
 func TestPurgeUpgradeRefusals(t *testing.T) {
+	testutil.RequireInspector(t)
 	for _, name := range []string{"cancel", "stale", "pending", "during prompt", "archive", "site", "expired", "future"} {
 		t.Run(name, func(t *testing.T) {
 			ctx := t.Context()
