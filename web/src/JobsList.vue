@@ -22,7 +22,7 @@ const held = (state: string) => ['review', 'switched', 'incompatible'].includes(
       <tbody><tr v-for="item in jobs.items" :key="item.id">
         <td data-label="Operation"><span><strong>{{ jobName(item) }}</strong>
           <small>#{{ item.id.slice(0, 8) }} · {{ sourceName(item.source) }}<template v-if="item.revision"> · r{{ item.revision }}</template></small></span></td>
-        <td data-label="Target" :class="{ faint: !item.siteActive }">{{ jobTarget(item) }}</td>
+        <td data-label="Target"><span :class="{ faint: !item.siteActive }">{{ jobTarget(item) }}</span></td>
         <td data-label="Requested"><time v-if="item.submittedAt" :datetime="item.submittedAt" :title="utc(item.submittedAt)">{{ age(item.submittedAt, now) }}</time><span v-else>Unknown</span></td>
         <td data-label="Status"><span class="status" :data-state="statusKind(item.state)">{{ statusLabel(item.state) }}<small v-if="item.acknowledged">Acknowledged</small></span></td>
         <td><RouterLink class="link" :to="'/jobs/' + item.id" :aria-label="(held(item.state) && !item.acknowledged ? 'Review ' : 'Details for ') + jobName(item) + ' ' + item.id.slice(0, 8)">

@@ -280,7 +280,7 @@ footer { justify-content: space-between; padding-block: 20px; border-top: 1px so
 .jobs :is(th, td) { padding-inline: 19px; }
 .jobs td strong { display: block; color: var(--ink); font-weight: 590; }
 .jobs td small { display: block; color: var(--muted); font-size: 12.5px; margin-top: 2px; }
-.jobs td.faint { color: var(--muted); font-style: italic; }
+.jobs .faint { color: var(--muted); font-style: italic; }
 .jobs td:last-child { text-align: right; width: 1%; white-space: nowrap; }
 .jobs .link { font-weight: 560; }
 .jobs .status small { display: inline; margin: 0 0 0 4px; }
@@ -306,6 +306,6 @@ footer { justify-content: space-between; padding-block: 20px; border-top: 1px so
   .jobs tbody tr + tr { border-top: 1px solid var(--line); }
   .jobs td { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; border: 0; padding: 5px 0; font-size: 13.5px; text-align: right; width: auto; }
   .jobs td::before { content: attr(data-label); color: var(--muted); text-align: left; flex: none; }
-  .jobs td:last-child { justify-content: flex-end; padding-top: 10px; }
+  .jobs td:last-child { justify-content: flex-end; padding-top: 10px; width: auto; }
   .jobs td:last-child::before { content: none; }
 }
