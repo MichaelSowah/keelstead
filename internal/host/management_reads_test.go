@@ -530,3 +530,46 @@ func TestManagementStaging(t *testing.T) {
 		t.Fatal(got, err)
 	}
 }
+
+func TestManagementServer(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	write := func(name, body string) { must(t, os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600)) }
+	write("meminfo", "MemTotal:        8000000 kB\nMemFree:          100000 kB\nMemAvailable:    5000000 kB\n")
+	write("loadavg", "0.82 0.70 0.55 1/300 4242\n")
+	write("stat", "cpu  100 0 100 700 100 0 0 0 0 0\ncpu0 1 2 3 4\n")
+	write("os-release", "NAME=\"Ubuntu\"\nVERSION_ID=\"24.04\"\nID=ubuntu\nVERSION_CODENAME=noble\n")
+	oldProc, oldRelease, oldName, oldWait := procDir, osRelease, hostName, cpuWait
+	t.Cleanup(func() { procDir, osRelease, hostName, cpuWait = oldProc, oldRelease, oldName, oldWait })
+	procDir, osRelease = dir, filepath.Join(dir, "os-release")
+	hostName = func() (string, error) { return "vps-1.example.net", nil }
+	// 150 busy of 200 more jiffies between the samples.
+	cpuWait = func(context.Context) error { write("stat", "cpu  200 0 150 740 110 0 0 0 0 0\n"); return nil }
+	m := SiteManager{host: layout{data: dir}}
+	got, err := m.ManagementServer(ctx)
+	must(t, err)
+	if got.Hostname != "vps-1.example.net" || got.System != "ubuntu-24.04" || got.CPUs < 1 || got.CPUPercent == nil || *got.CPUPercent != 75 ||
+		got.Memory == nil || *got.Memory != (management.Usage{UsedBytes: 3000000 << 10, TotalBytes: 8000000 << 10}) ||
+		got.Load1 == nil || *got.Load1 != 0.82 || got.Disk == nil || got.Disk.TotalBytes <= 0 || got.Disk.UsedBytes > got.Disk.TotalBytes {
+		t.Fatalf("%+v", got)
+	}
+	// Unreadable or odd inputs give empty readings, never a failure.
+	write("meminfo", "MemTotal: 10 kB\nMemAvailable: 20 kB\n")
+	write("loadavg", "busy\n")
+	write("stat", "intr 1 2\n")
+	write("os-release", "ID=debian\nVERSION_ID=\"12\"\n")
+	hostName = func() (string, error) { return "Bad Host!", nil }
+	m.host.data = filepath.Join(dir, "missing")
+	got, err = m.ManagementServer(ctx)
+	must(t, err)
+	if got.Hostname != "" || got.System != "other" || got.CPUPercent != nil || got.Memory != nil || got.Disk != nil || got.Load1 != nil {
+		t.Fatalf("%+v", got)
+	}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	write("stat", "cpu  1 0 1 1 1\n")
+	cpuWait = oldWait
+	if _, err = m.ManagementServer(cancelled); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+}

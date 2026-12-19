@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { delaySeconds, Failure, validID, validBackupList, validDatabase, validSettings, validStaging, validDomain, validWorker, validRelease, validSiteRelease } from '../src/api.ts'
+import { delaySeconds, Failure, validID, validBackupList, validDatabase, validSettings, validStaging, validServer, validDomain, validWorker, validRelease, validSiteRelease } from '../src/api.ts'
 import { age, utc, jobResult, statusLabel, pending, statusKind, typeName } from '../src/presentation.ts'
 import { bundledIcons } from '../src/icons.ts'
 import { icons } from '@iconify-json/lucide'
@@ -133,4 +133,15 @@ test('accept a staging copy only in its fixed shape', () => {
     { environment: 'production', copy: null, production: prod }, { environment: 'production', copy: { ...copy, database: 'masked' }, production: null },
     { environment: 'production', copy: { ...copy, clonedFrom: -1 }, production: null }, { environment: 'production', copy: { ...copy, id: 'x' }, production: null }])
     assert.equal(validStaging(bad), false, JSON.stringify(bad))
+})
+
+test('accept server facts only as codes and numbers', () => {
+  const x = { hostname: 'vps-1.example.net', system: 'ubuntu-24.04', cpus: 4, cpuPercent: 23.8,
+    memory: { usedBytes: 3, totalBytes: 8 }, disk: null, load1: 0.82 }
+  assert.equal(validServer(x), true)
+  assert.equal(validServer({ ...x, hostname: '', cpuPercent: null, memory: null, load1: null }), true)
+  for (const bad of [{ hostname: 'Bad Host' }, { hostname: '10.0.0.1 ' }, { system: 'debian-12' }, { cpus: 0 }, { cpus: 1.5 },
+    { cpuPercent: 101 }, { cpuPercent: -1 }, { load1: Infinity }, { memory: { usedBytes: 9, totalBytes: 8 } },
+    { disk: { usedBytes: 0, totalBytes: 0 } }])
+    assert.equal(validServer({ ...x, ...bad }), false, JSON.stringify(bad))
 })

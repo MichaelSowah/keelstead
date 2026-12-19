@@ -170,8 +170,31 @@ export function createModel(source) {
     return a.stopped ? 'Stopped' : health(a) ? 'Attention' : 'Running'
   }
   const ranges = ['1h', '6h', '24h', '7d']
+  // A source may supply the server's own facts and metric cards. Without
+  // history (s.history === false) charts hide and the ranges stay dimmed.
+  const serverCard = computed(
+    () =>
+      s.serverCard ?? {
+        name: s.settings.Hostname,
+        status: 'Online',
+        facts: [
+          ['System', 'Ubuntu 24.04 LTS'],
+          ['Address', '192.0.2.10'],
+          ['Region', s.settings['Server region']],
+          ['Hardware', '4 vCPUs · 8 GB RAM']
+        ]
+      }
+  )
+  const metricRows = computed(() => s.metricRows ?? metrics)
+  const history = computed(() => s.history !== false)
+  const rangeAttrs = computed(() =>
+    history.value ? {} : { 'aria-disabled': 'true', title: 'History arrives in v0.4.5' }
+  )
+  function pickRange(i) {
+    if (history.value) s.range = i
+  }
   function showMetric(i) {
-    open({ title: metrics[i][0], kind: 'metric', index: i })
+    open({ title: metricRows.value[i][0], kind: 'metric', index: i })
   }
 
   function validDomain(d) {
@@ -1163,7 +1186,11 @@ export function createModel(source) {
     curr,
     stages,
     tabs,
-    metrics,
+    metrics: metricRows,
+    serverCard,
+    history,
+    rangeAttrs,
+    pickRange,
     ranges,
     metricData,
     metricVal,

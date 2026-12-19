@@ -32,6 +32,7 @@ type managementReader interface {
 	ManagementBackups(context.Context, string) (management.BackupList, error)
 	ManagementSettings(context.Context, string) (management.SiteSettings, error)
 	ManagementStaging(context.Context, string) (management.Staging, error)
+	ManagementServer(context.Context) (management.ServerFacts, error)
 	ManagementTarget(context.Context, string, string, string, string) error
 }
 
@@ -57,8 +58,8 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 		return res, errors.New("inventory unavailable")
 	}
 	list := r.Action == "environments" || r.Action == "jobs"
-	// The server-wide release history takes neither a target nor a cursor.
-	bare := r.Action == "recent_releases"
+	// Server-wide reads take neither a target nor a cursor.
+	bare := r.Action == "recent_releases" || r.Action == "server"
 	if len(r.Password) != 0 || !list && r.Cursor != "" || (list || bare) && r.Target != "" ||
 		(r.Action == "jobs") != (r.View != "") || r.Action == "jobs" && !management.JobViews[r.View] {
 		return a.deny(ctx, "invalid"), nil
@@ -131,6 +132,10 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 			list.Items = []management.Domain{}
 		}
 		res.Domains = &list
+	case "server":
+		var facts management.ServerFacts
+		facts, err = reader.ManagementServer(ctx)
+		res.Server = &facts
 	case "recent_releases":
 		var list management.RecentReleases
 		list.Items, err = reader.ManagementRecentReleases(ctx, pageSize)

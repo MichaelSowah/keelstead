@@ -383,13 +383,15 @@ export default { setup: useDashboard }
                   color="neutral"
                   v-for="(r, i) in ranges"
                   :class="{ picked: s.range === i }"
-                  @click="s.range = i"
+                  v-bind="rangeAttrs"
+                  @click="pickRange(i)"
                 >
                   {{ r }}
                 </UButton>
               </div>
             </div>
-            <svg viewBox="0 0 240 52" preserveAspectRatio="none" class="chart">
+            <p v-if="!history">History arrives in v0.4.5. This is the reading taken when the page opened.</p>
+            <svg v-if="history" viewBox="0 0 240 52" preserveAspectRatio="none" class="chart">
               <path
                 :d="metricData(modal.index, true)"
                 fill="none"
@@ -398,7 +400,7 @@ export default { setup: useDashboard }
                 vector-effect="non-scaling-stroke"
               />
             </svg>
-            <div class="between">
+            <div v-if="history" class="between">
               <small>{{ ranges[s.range] }} ago</small>
               <small>Now</small>
             </div>

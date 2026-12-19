@@ -23,18 +23,11 @@ export default { components: { SectionTabs, NotConnected }, setup: useDashboard 
       <div class="card pad bottom serverFacts">
         <div class="row">
           <span class="servericon"><Icon name="server" /></span>
-          <h2>{{ s.settings.Hostname }}</h2>
-          <span class="badge">Online</span>
+          <h2>{{ serverCard.name }}</h2>
+          <span class="badge">{{ serverCard.status }}</span>
         </div>
         <div class="facts">
-          <div
-            v-for="[k, v] in [
-              ['System', 'Ubuntu 24.04 LTS'],
-              ['Address', '192.0.2.10'],
-              ['Region', s.settings['Server region']],
-              ['Hardware', '4 vCPUs · 8 GB RAM']
-            ]"
-          >
+          <div v-for="[k, v] in serverCard.facts">
             <small>{{ k }}</small>
             <strong>{{ v }}</strong>
           </div>
@@ -61,7 +54,7 @@ export default { components: { SectionTabs, NotConnected }, setup: useDashboard 
             <small v-if="i === 1 || i === 2">/ {{ sub }}</small>
             <small v-else>{{ sub }}</small>
           </div>
-          <svg viewBox="0 0 240 52" preserveAspectRatio="none">
+          <svg v-if="history" viewBox="0 0 240 52" preserveAspectRatio="none">
             <defs>
               <linearGradient :id="'grad' + i" x1="0" x2="0" y1="0" y2="1">
                 <stop stop-color="currentColor" stop-opacity=".23" />
@@ -82,7 +75,7 @@ export default { components: { SectionTabs, NotConnected }, setup: useDashboard 
       <div class="between timing">
         <span class="row">
           <Icon name="history" :size="14" />
-          {{ s.updated ? 'Updating…' : 'Updated just now' }}
+          {{ s.updated ? 'Updating…' : history ? 'Updated just now' : 'Read when the page opened' }}
         </span>
         <div class="ranges">
           <UButton
@@ -90,7 +83,8 @@ export default { components: { SectionTabs, NotConnected }, setup: useDashboard 
             color="neutral"
             v-for="(r, i) in ranges"
             :class="{ picked: s.range === i }"
-            @click="s.range = i"
+            v-bind="rangeAttrs"
+            @click="pickRange(i)"
           >
             {{ r }}
           </UButton>

@@ -97,6 +97,25 @@ export const validSettings = (x: SiteSettings) => Number.isSafeInteger(x.port) &
   Number.isSafeInteger(x.memoryMiB) && x.memoryMiB >= 0 && typeof x.uploads === 'boolean' &&
   typeof x.spa === 'boolean' && typeof x.pending === 'boolean' && Array.isArray(x.variables) && x.variables.length <= 500 &&
   x.variables.every((v) => typeof v.name === 'string' && settingName.test(v.name) && typeof v.secret === 'boolean')
+// The host's facts and current readings; null when not taken.
+export interface Usage { usedBytes: number; totalBytes: number }
+export interface ServerFacts {
+  hostname: string
+  system: 'ubuntu-24.04' | 'other'
+  cpus: number
+  cpuPercent: number | null
+  memory: Usage | null
+  disk: Usage | null
+  load1: number | null
+}
+const validUsage = (u: Usage | null) => u === null || !!u && Number.isSafeInteger(u.usedBytes) &&
+  Number.isSafeInteger(u.totalBytes) && u.usedBytes >= 0 && u.totalBytes > 0 && u.usedBytes <= u.totalBytes
+const reading = (n: number | null, max: number) => n === null || typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= max
+export const validServer = (x: ServerFacts) => !!x && typeof x.hostname === 'string' &&
+  (x.hostname === '' || x.hostname.length <= 253 &&
+    /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/.test(x.hostname)) &&
+  ['ubuntu-24.04', 'other'].includes(x.system) && Number.isSafeInteger(x.cpus) && x.cpus >= 1 && x.cpus <= 4096 &&
+  reading(x.cpuPercent, 100) && reading(x.load1, 1e6) && validUsage(x.memory) && validUsage(x.disk)
 // A site's private staging copy, or for a copy its production source.
 export interface StageCopy extends Summary {
   clonedFrom: number

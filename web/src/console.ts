@@ -1,6 +1,6 @@
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Failure, request, validID, validBackupList, validDatabase, validSettings, validStaging, validDomain, validRelease, validSiteItem, validSiteRelease, validSummary, type Session, type Page, type Job, type JobPage, type JobView, type Environment, type Release, type SiteRelease, type Domain, type Database, type BackupList, type SiteSettings, type Staging } from './api'
+import { Failure, request, validID, validBackupList, validDatabase, validSettings, validStaging, validServer, validDomain, validRelease, validSiteItem, validSiteRelease, validSummary, type Session, type Page, type Job, type JobPage, type JobView, type Environment, type Release, type SiteRelease, type Domain, type Database, type BackupList, type SiteSettings, type Staging, type ServerFacts } from './api'
 import { pending } from './presentation'
 
 import { environment, useBackup } from './useBackup'
@@ -53,6 +53,14 @@ export async function readSettings(id: string, signal: AbortSignal) {
   return result
 }
 
+// The host's facts and readings, taken for this request.
+export async function readServer(signal: AbortSignal) {
+  const result = await request<ServerFacts>('server', signal)
+  signal.throwIfAborted()
+  if (!validServer(result)) throw new Failure()
+  return result
+}
+
 // A site's staging copy, or for a staging copy its production source.
 export async function readStaging(id: string, signal: AbortSignal) {
   const result = await request<Staging>('environments/' + id + '/staging', signal)
@@ -95,6 +103,7 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
   const backupList = shallowRef<BackupList>()
   const settings = shallowRef<SiteSettings>()
   const staging = shallowRef<Staging>()
+  const server = shallowRef<ServerFacts>()
   const job = shallowRef<Job>()
   const jobs = shallowRef<JobPage>()
   const view = ref<JobView>('all')
@@ -228,7 +237,16 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
       recent.value = history
       jobs.value = result
     } else if (route.name === 'server') {
-      // Server pages without an API yet.
+      // The overview's facts, and the sites behind Needs attention.
+      const [facts, result] = await Promise.all([readServer(signal), listSites(undefined, signal)])
+      for (let n = 1; options.allSites && result.nextCursor && n < sitePages; n++) {
+        const next = await listSites(result.nextCursor, signal)
+        result.items.push(...next.items)
+        result.nextCursor = next.nextCursor
+      }
+      signal.throwIfAborted()
+      server.value = facts
+      page.value = result
     } else if (!validID(id)) {
       throw new Failure(404)
     } else if (route.name === 'site') {
@@ -428,5 +446,5 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
     document.removeEventListener('pointerdown', activity)
   })
   return { backup, confirmBackup, lookupFailure, session, canLogin, password, expires, login, logout, menu, refresh, notice, busy,
-    page, site, releases, recent, domains, databases, backupList, settings, staging, job, jobs, view, chooseView, pageJobs, jobCursors, cursors, cooldown, now, paused }
+    page, site, releases, recent, domains, databases, backupList, settings, staging, server, job, jobs, view, chooseView, pageJobs, jobCursors, cursors, cooldown, now, paused }
 }

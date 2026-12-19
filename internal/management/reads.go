@@ -145,6 +145,27 @@ type Variable struct {
 	Secret bool   `json:"secret"`
 }
 
+// ServerFacts are the host's fixed facts and readings taken for this
+// request. System is "ubuntu-24.04" or "other". Hostname is a lowercase
+// RFC 1123 name, or "" when the host's name is not one. A reading that
+// could not be taken is null; Keelstead keeps no history.
+type ServerFacts struct {
+	Hostname   string   `json:"hostname"`
+	System     string   `json:"system"`
+	CPUs       int      `json:"cpus"`
+	CPUPercent *float64 `json:"cpuPercent"`
+	Memory     *Usage   `json:"memory"`
+	Disk       *Usage   `json:"disk"`
+	Load1      *float64 `json:"load1"`
+}
+
+// Usage is used and total bytes. Disk is the filesystem holding Keelstead's
+// data.
+type Usage struct {
+	UsedBytes  int64 `json:"usedBytes"`
+	TotalBytes int64 `json:"totalBytes"`
+}
+
 // StageCopy is a production site's private staging copy. ClonedFrom is the
 // production revision it was copied from, 0 if unknown. ProductionChanged
 // means production has moved on since. Database is "separate" or "none".
@@ -237,6 +258,10 @@ func parseRead(r *http.Request, req *Request) {
 	}
 	if r.URL.Path == "/api/v1/releases" {
 		req.Action = "recent_releases"
+		return
+	}
+	if r.URL.Path == "/api/v1/server" {
+		req.Action = "server"
 		return
 	}
 	if rest, ok := strings.CutPrefix(r.URL.Path, list+"/"); ok {

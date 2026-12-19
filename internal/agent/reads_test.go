@@ -94,6 +94,12 @@ func (f *readHost) ManagementStaging(_ context.Context, id string) (management.S
 	}
 	return management.Staging{Environment: "production"}, f.failure
 }
+func (f *readHost) ManagementServer(context.Context) (management.ServerFacts, error) {
+	if f.during != nil {
+		f.during()
+	}
+	return management.ServerFacts{System: "other"}, f.failure
+}
 func (f *readHost) ManagementTarget(_ context.Context, server, inventory, id, domain string) error {
 	if f.binding.Server != server || f.binding.Inventory != inventory || f.binding.Environment != id || domain != "one.test" {
 		return site.ErrMissing
@@ -111,11 +117,11 @@ func readLab(t *testing.T) (*authLab, *readHost, management.Request) {
 }
 
 func TestManagementReadSessions(t *testing.T) {
-	for _, action := range []string{"environments", "environment", "releases", "recent_releases", "domains", "databases", "backups", "settings", "staging", "job"} {
+	for _, action := range []string{"environments", "environment", "releases", "recent_releases", "domains", "databases", "backups", "settings", "staging", "server", "job"} {
 		t.Run(action, func(t *testing.T) {
 			l, _, r := readLab(t)
 			r.Action = action
-			if action != "environments" && action != "recent_releases" {
+			if action != "environments" && action != "recent_releases" && action != "server" {
 				r.Target = uuid.NewString()
 			}
 			bad := r

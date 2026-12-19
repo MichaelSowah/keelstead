@@ -121,6 +121,38 @@ function settingsInto(site, x) {
   const value = x.pending ? 'Hidden · not live yet' : 'Hidden'
   site.vars = x.variables.map((v) => ({ Name: v.name, Value: value, Type: v.secret ? 'Secret' : 'Setting' }))
 }
+// The server card and metric cards from the host's facts. Address and region
+// are not recorded; a reading that was not taken shows a dash.
+function serverFrom(x) {
+  const gib = (n) => (n / 2 ** 30).toFixed(n < 10 * 2 ** 30 ? 2 : 1)
+  const size = (u) => (u ? Math.round(u.totalBytes / 2 ** 30) + ' GB' : '—')
+  const cpus = x ? x.cpus + (x.cpus === 1 ? ' vCPU' : ' vCPUs') : '—'
+  return {
+    serverCard: {
+      name: x ? x.hostname || 'This server' : 'This server',
+      status: x ? 'Online' : 'Reading…',
+      facts: [
+        ['System', x ? (x.system === 'ubuntu-24.04' ? 'Ubuntu 24.04 LTS' : 'Unsupported system') : '—'],
+        ['Address', 'Not recorded'],
+        ['Region', 'Not recorded'],
+        ['Hardware', x ? cpus + ' · ' + size(x.memory) + ' RAM' : '—']
+      ]
+    },
+    metricRows: [
+      ['CPU usage', 'cpu', '', '%', cpus],
+      ['Memory', 'memory-stick', '', 'GB', size(x?.memory)],
+      ['Disk usage', 'hard-drive', '', 'GB', size(x?.disk)],
+      ['Load average', 'activity', '', '', '1 minute']
+    ],
+    metricValues: [
+      x?.cpuPercent == null ? '—' : x.cpuPercent.toFixed(1),
+      x?.memory ? gib(x.memory.usedBytes) : '—',
+      x?.disk ? gib(x.disk.usedBytes) : '—',
+      x?.load1 == null ? '—' : x.load1.toFixed(2)
+    ]
+  }
+}
+
 // Staging: the copy's facts; checks and promotion run in the CLI, so the
 // card never claims a copy is ready to promote.
 function stagingInto(site, x) {
@@ -248,6 +280,9 @@ const s = reactive({
   tokens: [],
   alertsConfig: [],
   account: false,
+  // No metric history yet: charts hide until v0.4.5.
+  history: false,
+  ...serverFrom(null),
   area: 'sites',
   scenario: '',
   error: null,
@@ -386,6 +421,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, dismis
   jobControls.choose = (view) => c.chooseView(view)
   jobControls.page = (n) => c.pageJobs(n)
 
+  watch(c.server, (facts) => Object.assign(s, serverFrom(facts || null)))
   watch(c.page, (page) => {
     if (page) s.sites = page.items.map(siteFrom)
   })
@@ -610,7 +646,9 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, dismis
     dismiss()
     nextTick(centerActiveTab)
   }
-  watch(() => route.fullPath, sync, { immediate: true })
+  // The first sync waits for start: the model's dimmed-button check is not
+  // ready while the source's actions are being created.
+  watch(() => route.fullPath, sync)
   watch(tabs, () => s.area === 'site' && sync())
 
   function go(page = 'Sites', a = null, tab = '') {
@@ -639,6 +677,10 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, dismis
     backup,
     resolveError,
     taskDetails,
+    start: sync,
+    // Current readings only: history arrives in v0.4.5.
+    metricVal: (i) => s.metricValues[i],
+    metricData: () => '',
     // Staging runs from the CLI: these show the exact commands.
     clone(a) {
       if (!a.stage)
@@ -713,7 +755,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, dismis
 // "Not connected yet" rather than sample or empty content.
 const connected = {
   site: ['Overview', 'Staging', 'Deployments', 'Domains & SSL', 'Database', 'Workers & Cron', 'Backups', 'Settings'],
-  server: { Activity: ['Jobs', 'Deployments'] },
+  server: { Overview: ['Summary'], Activity: ['Jobs', 'Deployments'] },
   panels: ['Release history', 'Deployments', 'Domains', 'Databases', 'Database users', 'Worker groups', 'Scheduler', 'Recovery points', 'Schedules', 'Restore', 'Runtime', 'Environment']
 }
 
