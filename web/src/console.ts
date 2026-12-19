@@ -295,7 +295,10 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
   }
   function activity(event: Event) {
     if (!event.isTrusted || document.hidden || !session.value) return
-    if (event.target instanceof Element && event.target.closest('button,a')) return
+    // Pressing a button or link runs its own action. Other keys, such as Tab
+    // inside a dialog, still count as activity.
+    const presses = !(event instanceof KeyboardEvent) || event.key === 'Enter' || event.key === ' '
+    if (presses && event.target instanceof Element && event.target.closest('button,a')) return
     if (paused.value && !busy.value && !notice.value && !menu.value && pending(job.value?.state || '')) {
       void refresh()
     }

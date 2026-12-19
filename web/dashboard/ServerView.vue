@@ -1,7 +1,8 @@
 <script>
 import { useDashboard } from './context.js'
 import SectionTabs from './SectionTabs.vue'
-export default { components: { SectionTabs }, setup: useDashboard }
+import NotConnected from './NotConnected.vue'
+export default { components: { SectionTabs, NotConnected }, setup: useDashboard }
 </script>
 <template>
   <template v-if="s.area === 'server'">
@@ -16,6 +17,8 @@ export default { components: { SectionTabs }, setup: useDashboard }
       :current="s.tab"
       @change="selectServerTab"
     />
+    <NotConnected v-if="!ready" />
+    <template v-else>
     <template v-if="s.page === 'Overview' && s.tab === 'Summary'">
       <div class="card pad bottom serverFacts">
         <div class="row">
@@ -113,6 +116,7 @@ export default { components: { SectionTabs }, setup: useDashboard }
           <Icon name="arrow-right" />
         </UButton>
       </div>
+    </template>
     </template>
   </template>
 </template>

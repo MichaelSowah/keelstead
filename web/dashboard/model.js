@@ -980,8 +980,22 @@ export function createModel(source) {
     if (s.page === 'Overview') names.unshift('Summary')
     return names
   })
+  // A source may list the pages, server tabs and panels it connects; the rest show
+  // "Not connected yet". The review source lists nothing: it simulates them all.
+  const plan = source.connected
+  const ready = computed(() => {
+    if (!plan || s.login) return true
+    if (s.area === 'site') return plan.site.includes(s.page)
+    if (s.area === 'server') return (plan.server[s.page] || []).includes(s.tab)
+    return true
+  })
   const shownPanels = computed(() =>
-    s.area === 'server' ? panels.value.filter((panel) => panel.title === s.tab && panel.p !== 'Jobs') : panels.value
+    (!ready.value
+      ? []
+      : s.area === 'server'
+        ? panels.value.filter((panel) => panel.title === s.tab && panel.p !== 'Jobs')
+        : panels.value
+    ).map((panel) => ({ ...panel, off: !!plan && !plan.panels.includes(panel.title) }))
   )
   function selectServerTab(title) {
     if (title !== s.tab) go(s.page, null, title === serverTabs.value[0] ? '' : title)
@@ -1050,18 +1064,22 @@ export function createModel(source) {
       onSelect,
       ...props
     })
+    // A menu item for an action the source does not provide is disabled.
+    const missing = (name) => !(name in provided)
     const access = [
       item(
         'Open site',
         'external-link',
-        () => info('Open site', [['Address', 'https://' + a.name]], 'Sample domains stay inside this review.'),
+        provided.openSite
+          ? () => provided.openSite(a)
+          : () => info('Open site', [['Address', 'https://' + a.name]], 'Sample domains stay inside this review.'),
         { disabled: a.stopped }
       ),
       item('Copy domain', 'copy', () => copyDomain(a))
     ]
     const pending = a.capture && !a.capture.done
     const changes = [
-      item('Deploy', 'rocket', () => deploy(a)),
+      item('Deploy', 'rocket', () => deploy(a), { disabled: missing('deploy') }),
       pending || s.error?.site === a.id
         ? item(pending ? 'View backup progress' : 'Review backup', 'history', () => go('Backups', a))
         : item('Create backup', 'cloud-upload', () => backup(a))
@@ -1073,8 +1091,8 @@ export function createModel(source) {
       item('Settings', 'settings', () => go('Settings', a))
     ]
     const power = a.stopped
-      ? item('Start site', 'play', () => stopSite(a))
-      : item('Stop site', 'square', () => stopSite(a), { color: 'error', class: 'stopAction' })
+      ? item('Start site', 'play', () => stopSite(a), { disabled: missing('stopSite') })
+      : item('Stop site', 'square', () => stopSite(a), { color: 'error', class: 'stopAction', disabled: missing('stopSite') })
     return [access, changes, pages, [power]]
   }
   watch(
@@ -1102,6 +1120,9 @@ export function createModel(source) {
   const provided = source.actions(ctx)
   const x = new Proxy(provided, { get: (t, k) => (k in t ? t[k] : notConnected) })
   const { accountEdit, activate, advance, backup, capture, changeStage, clone, cooldown, create, dbUser, deploy, directory, drafts, dropStage, edit, editDomains, editList, editWorker, expiry, fileActions, fileAdd, fileSet, fm, go, job, leaveAuth, login, logout, logs, makeBackup, manualSnapshot, metricData, metricVal, newDB, pause, problems, promote, purge, readAdminSetup, record, remove, resolveError, retire, rollback, rootPath, route, runCapture, runChecks, scheduleBackup, serverReload, service, setType, setupKey, simulate, startBackup, stopSite, switchAuth, syncAdminSetup, taskDetails, testStage, tick, uuid } = x
+  // Buttons for actions the source does not provide: Nuxt UI dims aria-disabled
+  // buttons, the title says why, and a click still reports it.
+  const off = (name) => (name in provided ? {} : { 'aria-disabled': 'true', title: 'Not connected yet' })
   provided.start?.()
   return {
     ...workspace({
@@ -1124,6 +1145,8 @@ export function createModel(source) {
     serverTabs,
     selectServerTab,
     shownPanels,
+    ready,
+    off,
     editing,
     hasChanges,
     inlineAt,

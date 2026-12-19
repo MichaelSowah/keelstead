@@ -6,11 +6,11 @@ export default { components: { DashboardPanel, RecordTable }, setup: useDashboar
 </script>
 <template>
   <DashboardPanel
-    v-for="({ recs, title, p, t }, i) in shownPanels"
+    v-for="({ recs, title, p, t, off }, i) in shownPanels"
     :key="s.area + s.sid + s.page + title"
     :id="sl(title)"
     :title="title"
-    :count="recs.rows?.length"
+    :count="off ? null : recs.rows?.length"
     :show-header="!recs.config"
     :collapsible="!!curr"
     :initial="i === 0 && !['Backups', 'Files & SSH'].includes(s.page)"
@@ -19,7 +19,7 @@ export default { components: { DashboardPanel, RecordTable }, setup: useDashboar
       <UButton
         variant="link"
         color="neutral"
-        v-if="recs.add && !editing"
+        v-if="recs.add && !editing && !off"
         class="btn smallbtn"
         @click.stop.prevent="recs.add.fn()"
       >
@@ -27,6 +27,8 @@ export default { components: { DashboardPanel, RecordTable }, setup: useDashboar
         {{ recs.add.name }}
       </UButton>
     </template>
+    <p v-if="off" class="empty">Not connected yet</p>
+    <template v-else>
     <div class="banner" v-if="p === 'Workers' && t === 'Worker groups' && health(curr)">
       A worker is missing. The active scheduler can keep running.
       <UButton variant="link" color="neutral" class="link" @click="runChecks(curr)">Reconcile workers</UButton>
@@ -227,5 +229,6 @@ export default { components: { DashboardPanel, RecordTable }, setup: useDashboar
         </div>
       </form>
     </RecordTable>
+    </template>
   </DashboardPanel>
 </template>

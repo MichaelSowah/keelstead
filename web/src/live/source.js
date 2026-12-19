@@ -167,7 +167,13 @@ function liveActions({ s, active, tabs, serverNav, serverTabs, dismiss, note, ju
       s.loading = c.busy.value && !c.page.value
       s.authFailure = s.login ? c.notice.value : ''
       if (!s.login && c.notice.value) note(c.notice.value)
-      if (s.login) s.sites = []
+      // Signed out: no dialog or record stays on screen behind the sign-in form.
+      if (s.login) {
+        dismiss()
+        s.sites = []
+        s.jobPage = null
+        s.error = null
+      }
     },
     { immediate: true }
   )
@@ -228,9 +234,14 @@ function liveActions({ s, active, tabs, serverNav, serverTabs, dismiss, note, ju
       facts: jobFacts(job)
     })
   })
+  // Idle or hidden pages stop refreshing: say so in the open dialog.
+  watch(c.paused, () => {
+    const job = c.job.value
+    if (job && modal.value?.jobId === job.id) modal.value.text = jobText(job)
+  })
   // Closing job details returns to the jobs list.
   watch(modal, (now, before) => {
-    if (before?.jobId && !now && route.name === 'job') void router.replace('/server/activity')
+    if (before?.jobId && !now && route.name === 'job' && !s.login) void router.replace('/server/activity')
   })
   function taskDetails(job) {
     void router.push('/jobs/' + job.id)
@@ -254,6 +265,8 @@ function liveActions({ s, active, tabs, serverNav, serverTabs, dismiss, note, ju
     else s.sites[at] = site
     ask()
   })
+  // The detail arrives a moment before loading ends: ask once it has.
+  watch(c.busy, (busy) => busy || ask())
   function statusLabelOf(state) {
     return state === 'disabled' ? 'Disabled' : human(state)
   }
@@ -271,9 +284,10 @@ function liveActions({ s, active, tabs, serverNav, serverTabs, dismiss, note, ju
   function ask() {
     const d = c.site.value
     const a = d && shown(d.id)
-    if (!asking || !a || asking !== d.id || s.sid !== d.id) return
+    // While the site's details load, the request waits for them.
+    if (!asking || !a || asking !== d.id || s.sid !== d.id || c.busy.value) return
     asking = ''
-    if ((a.capture && !a.capture.done) || s.error || c.backup.intent.value || c.busy.value) return
+    if ((a.capture && !a.capture.done) || s.error || c.backup.intent.value) return
     confirm(
       'Back up ' + d.domain + '?',
       'This backup can delay later changes to this site. It runs in the background, even if you sign out.',
@@ -305,12 +319,19 @@ function liveActions({ s, active, tabs, serverNav, serverTabs, dismiss, note, ju
     followed = id
     const a = shown(id)
     if (a) a.capture = { id: jobId, revision, state: 'Waiting', done: false }
+    // Tab storage refused the job: the card keeps its ID on screen instead.
+    let kept = false
     void (async () => {
       for (let delay = 2000; !flight.signal.aborted; delay = Math.min(15000, delay * 1.5)) {
         try {
           const job = await request('jobs/' + jobId, flight.signal)
           if (job.id !== jobId || job.environmentId !== id || !validSummary(job)) throw new Failure()
           const done = finished(job)
+          await c.backup.observe(job, flight.signal)
+          if (c.backup.issue.value.startsWith('Job accepted.')) {
+            kept = true
+            c.backup.issue.value = ''
+          }
           const site = shown(id)
           if (site)
             site.capture = {
@@ -318,10 +339,14 @@ function liveActions({ s, active, tabs, serverNav, serverTabs, dismiss, note, ju
               revision: job.revision,
               state: jobLabel(job.state),
               done,
-              summary: done && job.state !== 'succeeded' ? jobResult(job.state, job.resultCode) : ''
+              summary:
+                done && job.state !== 'succeeded'
+                  ? jobResult(job.state, job.resultCode)
+                  : kept
+                    ? 'Job accepted. Keep this job ID: this tab could not save it.'
+                    : ''
             }
           if (done) {
-            await c.backup.observe(job, flight.signal)
             if (job.state === 'succeeded' && s.sid === id) void c.refresh()
             return
           }
@@ -413,6 +438,8 @@ function liveActions({ s, active, tabs, serverNav, serverTabs, dismiss, note, ju
       )
     }
     c.backup.issue.value = ''
+    // Ask about the new revision without waiting for the card to clear.
+    s.error = null
     if (e.key === '409') backup(shown(d.id))
   }
 
@@ -449,7 +476,11 @@ function liveActions({ s, active, tabs, serverNav, serverTabs, dismiss, note, ju
     if (page === 'Activity') return router.push({ path: '/server/activity', hash: tab ? '#' + sl(tab) : '' })
     return router.push({ path: '/server', hash: '#' + sl(page) + (tab ? '/' + sl(tab) : '') })
   }
-  function login({ password }) {
+  async function login({ password }) {
+    // After a lost or expired session, check it first: that fetches a fresh
+    // sign-in token, or restores the page if this browser is still signed in.
+    if (!c.canLogin.value && !c.busy.value) await c.refresh()
+    if (c.session.value) return
     c.password.value = password || ''
     c.login()
   }
@@ -461,8 +492,14 @@ function liveActions({ s, active, tabs, serverNav, serverTabs, dismiss, note, ju
     backup,
     resolveError,
     taskDetails,
+    // The site itself, outside the console, without the console's address.
+    openSite: (a) => window.open('https://' + a.name, '_blank', 'noopener,noreferrer'),
     uuid: (id) => id
   }
 }
 
-export default { s, host, actions: liveActions }
+// What the management API connects today. Every other page, tab and panel shows
+// "Not connected yet" rather than sample or empty content.
+const connected = { site: ['Overview', 'Backups'], server: { Activity: ['Jobs'] }, panels: [] }
+
+export default { s, host, actions: liveActions, connected }

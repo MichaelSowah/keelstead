@@ -14,8 +14,10 @@ import ServerView from './ServerView.vue'
 import SettingsPanels from './SettingsPanels.vue'
 import DashboardDialogs from './DashboardDialogs.vue'
 import AuthPage from './AuthPage.vue'
+import NotConnected from './NotConnected.vue'
 export default {
   components: {
+    NotConnected,
     DashboardHeader,
     ServerRail,
     SitesView,
@@ -66,6 +68,8 @@ export default {
           <SitesView />
           <template v-if="curr">
             <SiteHeader />
+            <NotConnected v-if="!ready" />
+            <template v-else>
             <DomainSettings />
             <SiteOverview />
             <BackupStatus />
@@ -83,6 +87,7 @@ export default {
               @domains="go('Domains & SSL', curr)"
               @logs="go('Logs', curr)"
             />
+            </template>
           </template>
           <div :class="{ serverArea: s.area === 'server' }">
             <div class="content">

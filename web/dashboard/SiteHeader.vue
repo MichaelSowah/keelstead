@@ -29,7 +29,7 @@ export default { components: { SectionTabs }, setup: useDashboard }
       </div>
     </div>
     <div class="row">
-      <UButton variant="link" color="neutral" class="btn" v-if="s.page === 'Overview'" @click="deploy(curr)">
+      <UButton variant="link" color="neutral" class="btn" v-if="s.page === 'Overview'" v-bind="off('deploy')" @click="deploy(curr)">
         <Icon name="rocket" />
         Deploy
       </UButton>

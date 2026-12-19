@@ -4,7 +4,7 @@
 import JobsList from '../JobsList.vue'
 import { useDashboard } from '../../dashboard/context.js'
 import { jobControls } from './source.js'
-const { s, pause, taskDetails } = useDashboard()
+const { s, pause, taskDetails, off } = useDashboard()
 </script>
 <template>
   <div class="activity-jobs">
@@ -21,7 +21,7 @@ const { s, pause, taskDetails } = useDashboard()
       @details="taskDetails"
     >
       <template #tools>
-        <UButton class="btn" variant="outline" @click="pause">Pause queue</UButton>
+        <UButton class="btn" variant="outline" v-bind="off('pause')" @click="pause">Pause queue</UButton>
       </template>
     </JobsList>
     <p v-else-if="s.jobBusy" role="status">Loading jobs…</p>

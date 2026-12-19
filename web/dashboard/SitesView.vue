@@ -10,7 +10,7 @@ export default { components: { SitesToolbar }, setup: useDashboard }
         <h1>Sites</h1>
         <span class="count">{{ active.length }}</span>
       </div>
-      <UButton variant="link" color="neutral" class="primary" @click="create">
+      <UButton variant="link" color="neutral" class="primary" v-bind="off('create')" @click="create">
         <Icon name="plus" :size="16" />
         Add site
       </UButton>

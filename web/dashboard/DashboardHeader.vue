@@ -70,6 +70,7 @@ export default { components: { WorkspaceNav, KeelsteadLogo }, setup: useDashboar
                   variant="link"
                   color="neutral"
                   class="option"
+                  v-bind="off('accountEdit')"
                   @click="
                     () => {
                       s.account = false
@@ -122,6 +123,7 @@ export default { components: { WorkspaceNav, KeelsteadLogo }, setup: useDashboar
                   variant="link"
                   color="neutral"
                   class="option"
+                  v-bind="off('accountEdit')"
                   @click="
                     () => {
                       s.account = false

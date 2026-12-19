@@ -8,7 +8,7 @@ import Routing from '../../dashboard/Routing.vue'
 import { createModel, Icon, Mark } from '../../dashboard/model.js'
 import source from './source.js'
 
-// Routes match the page paths the API serves (cmd/keelstead-api/pages.go). Site
+// The installed console. Routes match the page paths the API serves (cmd/keelstead-api/pages.go). Site
 // tabs and server pages without their own path use the URL fragment.
 init(addIcon)
 const page = { render: () => null }
