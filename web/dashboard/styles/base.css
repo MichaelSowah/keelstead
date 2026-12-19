@@ -946,6 +946,10 @@ code {
     monospace;
   display: block;
 }
+/* Keep each command on its own line. */
+code {
+  white-space: pre-wrap;
+}
 .logs > div {
   display: grid;
   grid-template-columns: 95px 115px 65px auto;

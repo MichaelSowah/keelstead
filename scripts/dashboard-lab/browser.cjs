@@ -581,6 +581,17 @@ async function run(engine) {
     assert.match(access, /Panel domain (Address used to access this control panel\. )?ks-388c207f-cc9b-4f8b-8ed4-b724185e6612\.localhost Basic authentication Not used Tunnel only Enabled Two-factor login Not available yet Session timeout (Time before an inactive session expires\. )?30 minutes idle · 12 hours at most/)
     assert.equal(await p.locator('main').getByRole('button', { name: 'Edit' }).getAttribute('aria-disabled'), 'true')
     await check('server-access')
+    // Users: the one built-in operator; reset and revoke run on the server.
+    await p.locator('aside').getByRole('button', { name: 'Users', exact: true }).click()
+    await p.locator('.records').getByText('Operator', { exact: true }).waitFor()
+    assert.deepEqual((await p.locator('.records tbody tr').allInnerTexts()).map(squash), ['Operator Not used UTC Administrator All sites Active Edit Remove'])
+    assert.equal(await p.getByRole('button', { name: 'Add user' }).getAttribute('aria-disabled'), 'true')
+    assert.equal(await p.locator('.records').getByRole('button', { name: 'Remove' }).getAttribute('aria-disabled'), 'true')
+    await p.locator('.records').getByRole('button', { name: 'Edit' }).click()
+    assert.match(await details(), /keelstead operator reset\s+keelstead operator revoke/)
+    await check('server-users')
+    await p.keyboard.press('Escape')
+    await dialog().waitFor({ state: 'detached' })
 
     await p.goto(base+job)
     await details()

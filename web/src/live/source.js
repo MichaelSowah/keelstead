@@ -360,7 +360,8 @@ const s = reactive({
   services: [],
   engines: [],
   firewall: [],
-  roles: [],
+  // The dashboard has one built-in operator: password sign-in, no email.
+  roles: [{ Name: 'Operator', Email: 'Not used', Zone: 'UTC', Role: 'Administrator', Sites: 'All sites', Status: 'Active' }],
   schedules: [],
   destinations: [],
   retired: [],
@@ -830,6 +831,14 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, dismis
         'Use HH:MM in UTC. Leave out --offsite for local-only backups. Running it again replaces the schedule.'
       )
     },
+    manageOperator() {
+      cli(
+        'Operator account',
+        'Operator',
+        'keelstead operator reset\nkeelstead operator revoke',
+        'reset replaces the password and signs out every session. revoke signs out every session and keeps the password.'
+      )
+    },
     setupDestination() {
       cli(
         'Off-site destination',
@@ -923,10 +932,11 @@ const connected = {
     Overview: ['Summary'],
     Services: ['System services', 'Runtimes'],
     Security: ['Panel access'],
+    Users: ['Users & roles'],
     'Storage & backups': ['Disk usage', 'Server recovery points', 'Schedules', 'Destinations', 'Restore', 'Retired sites'],
     Activity: ['Jobs', 'Deployments']
   },
-  panels: ['System services', 'Runtimes', 'Disk usage', 'Server recovery points', 'Destinations', 'Retired sites', 'Panel access', 'Release history', 'Deployments', 'Domains', 'Databases', 'Database users', 'Worker groups', 'Scheduler', 'Recovery points', 'Schedules', 'Restore', 'Runtime', 'Environment']
+  panels: ['System services', 'Runtimes', 'Disk usage', 'Server recovery points', 'Destinations', 'Retired sites', 'Panel access', 'Users & roles', 'Release history', 'Deployments', 'Domains', 'Databases', 'Database users', 'Worker groups', 'Scheduler', 'Recovery points', 'Schedules', 'Restore', 'Runtime', 'Environment']
 }
 
 export default { s, host, actions: liveActions, connected }

@@ -619,6 +619,20 @@ export function createModel(source) {
         ],
         'Private SSH tunnel only. Two-factor login is a future control. No public listener is opened.'
       )
+    // A source with one built-in account gives its own Edit; adding and
+    // removing users stay off until it provides them.
+    if (p === 'Users & roles' && 'manageOperator' in provided)
+      return table(
+        'Name|Email|Zone|Role|Sites|Status',
+        s.roles.map((u) =>
+          row(
+            [u.Name, u.Email, u.Zone, u.Role, u.Sites, pill(u.Status)],
+            act('Edit', () => x.manageOperator(u)),
+            del('user', s.roles, u)
+          )
+        ),
+        act('Add user', () => x.addUser(), 'plus', 'addUser')
+      )
     if (p === 'Users & roles')
       return collection(
         'user',
