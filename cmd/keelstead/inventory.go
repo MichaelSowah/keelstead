@@ -19,7 +19,8 @@ import (
 	"github.com/keelstead/keelstead/internal/host"
 )
 
-const inventoryUsage = "keelstead inventory upgrade --to=26|27 [--backup=UUID]\n  keelstead inventory recover"
+const recoverUsage = "keelstead inventory recover"
+const inventoryUsage = "keelstead inventory upgrade --to=26|27 [--backup=UUID]\n  " + recoverUsage
 
 type inventoryUpgrader interface {
 	RecoverInventory(context.Context, io.Writer) error
@@ -31,7 +32,11 @@ func inventoryTTY() (io.ReadWriteCloser, error) {
 }
 
 func inventoryCommand(args []string, out, errs io.Writer, m inventoryUpgrader, openTTY func() (io.ReadWriteCloser, error)) int {
-	if len(args) == 1 && args[0] == "recover" {
+	if len(args) > 0 && args[0] == "recover" {
+		if len(args) != 1 {
+			fmt.Fprintln(errs, "usage:", recoverUsage)
+			return 2
+		}
 		if err := m.RecoverInventory(context.Background(), out); err != nil {
 			return operationError(errs, err)
 		}

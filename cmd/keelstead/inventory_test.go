@@ -119,8 +119,17 @@ func TestInventoryUpgradeCLI(t *testing.T) {
 	}
 }
 
+func TestInventoryRecoverUsage(t *testing.T) {
+	for _, extra := range []string{"--to=27", "extra", "--help", "--"} {
+		var out, errs bytes.Buffer
+		if code := inventoryCommand([]string{"recover", extra}, &out, &errs, nil, nil); code != 2 || out.Len() != 0 || errs.String() != "usage: keelstead inventory recover\n" {
+			t.Fatalf("%s: code %d, output %q, error %q", extra, code, out.String(), errs.String())
+		}
+	}
+}
+
 func TestInventoryUpgradeUsage(t *testing.T) {
-	for _, suffix := range []string{"", "recover --to=27", "recover extra", "upgrade", "upgrade --to=25", "upgrade --to=28", "upgrade --to=26 --yes", "upgrade --to=26 --backup=", "upgrade --to=26 --backup=bad", "upgrade --to=26 --to=26", "upgrade --to=26 extra", "upgrade --to=26 --backup=" + upgradeID + " --backup=" + upgradeID} {
+	for _, suffix := range []string{"", "upgrade", "upgrade --to=25", "upgrade --to=28", "upgrade --to=26 --yes", "upgrade --to=26 --backup=", "upgrade --to=26 --backup=bad", "upgrade --to=26 --to=26", "upgrade --to=26 extra", "upgrade --to=26 --backup=" + upgradeID + " --backup=" + upgradeID} {
 		var buf bytes.Buffer
 		if run(append([]string{"inventory"}, strings.Fields(suffix)...), &buf, &buf) != 2 || !strings.Contains(buf.String(), inventoryUsage) {
 			t.Fatal(suffix, buf.String())

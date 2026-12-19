@@ -16,6 +16,9 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+
+	"github.com/keelstead/keelstead/internal/inspect"
+	"github.com/keelstead/keelstead/internal/inventory"
 )
 
 // Kill a real SQLite writer after creating a journal. With cache spilling
@@ -123,7 +126,7 @@ func TestInventoryRecoveryGuard(t *testing.T) {
 	if !bytes.Equal(before, read(t, path)) || !bytes.Equal(queue, read(t, q)) {
 		t.Fatal("clean recovery wrote to database")
 	}
-	for _, suffix := range []string{"-wal", "-shm", "-unexpected", "-journal", "link", "hardlink", "unsafe", "layout", "version", "foreign-key", "header", "restore"} {
+	for _, suffix := range []string{"-wal", "-shm", "-unexpected", "-journal", "link", "hardlink", "unsafe", "layout", "version", "inventory-version", "foreign-key", "header", "restore"} {
 		t.Run(suffix, func(t *testing.T) {
 			x, _ := purgeLab(t)
 			m := x.manager
@@ -143,10 +146,13 @@ func TestInventoryRecoveryGuard(t *testing.T) {
 				must(t, os.WriteFile(q, b, 0600))
 			case "restore":
 				must(t, os.WriteFile(m.host.restoreMarker(), nil, 0600))
-			case "layout", "version", "foreign-key":
+			case "layout", "version", "inventory-version", "foreign-key":
 				target, change := q, "CREATE TABLE unexpected(x)"
 				if suffix == "version" {
 					change = "PRAGMA user_version=3"
+				}
+				if suffix == "inventory-version" {
+					target, change = path, "PRAGMA user_version=28"
 				}
 				if suffix == "foreign-key" {
 					target = path
@@ -165,6 +171,8 @@ func TestInventoryRecoveryGuard(t *testing.T) {
 			before := read(t, path)
 			if err := m.RecoverInventory(t.Context(), io.Discard); err == nil {
 				t.Fatal("accepted invalid state")
+			} else if suffix == "inventory-version" && !strings.Contains(err.Error(), "unsupported inventory schema 28 for recovery") {
+				t.Fatal(err)
 			}
 			if !bytes.Equal(before, read(t, path)) || !bytes.Equal(journal, read(t, path+"-journal")) {
 				t.Fatal("modified inventory on refusal")
@@ -195,4 +203,31 @@ func TestInventoryRecoveryBusyQueue(t *testing.T) {
 	}
 	must(t, tx.Rollback())
 	must(t, m.RecoverInventory(t.Context(), io.Discard))
+}
+
+func TestInventoryRecoveryEvidence(t *testing.T) {
+	ctx := t.Context()
+	x, key := purgeLab(t)
+	s := retiredStatic(t, x)
+	a, _, _ := openBackup(t, x.manager, key, "")
+	p, err := x.check(ctx, s.ID, a.ID)
+	must(t, err)
+	_, err = x.confirm(ctx, s.ID, p.Token, approvePurge)
+	must(t, err)
+	r := recoveryFile{path: x.manager.host.database(), check: inventory.CheckRecoveryLayout}
+	for _, stmt := range []string{"UPDATE purge_completions SET resource_count=resource_count+1", "UPDATE purge_coverage SET archive_size=archive_size+1"} {
+		release, err := r.reserve(ctx)
+		must(t, err)
+		q := inspect.Queries(r.tx)
+		before, err := r.recoveryState(ctx, q, inventory.PurgeSchemaVersion)
+		must(t, err)
+		_, err = r.tx.ExecContext(ctx, stmt)
+		must(t, err)
+		after, err := r.recoveryState(ctx, q, inventory.PurgeSchemaVersion)
+		release()
+		must(t, err)
+		if before.records == after.records {
+			t.Fatalf("digest missed %s", stmt)
+		}
+	}
 }

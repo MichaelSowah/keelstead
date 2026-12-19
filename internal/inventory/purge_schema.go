@@ -72,18 +72,24 @@ func checkPurgeLayout(ctx context.Context, q inspect.Reader, v int) error {
 	if err != nil {
 		return err
 	}
-	return CheckRecoveryLayout(v, got)
+	if v != NodeSchemaVersion && v != PurgeSchemaVersion {
+		return fmt.Errorf("expected schema 26 before upgrading to 27, found %d", v)
+	}
+	return checkLayoutHash(v, got)
 }
 
 // CheckRecoveryLayout accepts only the two reviewed upgrade-boundary layouts.
 func CheckRecoveryLayout(v int, got string) error {
+	if v != NodeSchemaVersion && v != PurgeSchemaVersion {
+		return fmt.Errorf("unsupported inventory schema %d for recovery", v)
+	}
+	return checkLayoutHash(v, got)
+}
+
+func checkLayoutHash(v int, got string) error {
 	want := schema26Hash
-	switch v {
-	case NodeSchemaVersion:
-	case PurgeSchemaVersion:
+	if v == PurgeSchemaVersion {
 		want = schema27Hash
-	default:
-		return fmt.Errorf("expected schema 26 before upgrading to 27, found %d", v)
 	}
 	if got != want {
 		return fmt.Errorf("unrecognized inventory schema %d layout (%s)", v, got)
