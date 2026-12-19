@@ -43,6 +43,37 @@ type Environment struct {
 	Workers        []Worker `json:"workers"`
 }
 
+// Release is one published revision of a site. Action is "deploy",
+// "rollback", "promote", "cutover", "restart" or "other"; Visibility is
+// "public" or "local"; Source is "ci" or "operator". Image references and
+// actor IDs never leave the agent.
+type Release struct {
+	Revision    int64  `json:"revision"`
+	PublishedAt string `json:"publishedAt"`
+	Action      string `json:"action"`
+	Visibility  string `json:"visibility"`
+	Source      string `json:"source"`
+	Live        bool   `json:"live"`
+}
+
+// ReleaseList holds the newest published revisions, newest first.
+type ReleaseList struct {
+	Items []Release `json:"items"`
+}
+
+// SiteRelease is a release in the server-wide history, with its site.
+type SiteRelease struct {
+	EnvironmentID string `json:"environmentId"`
+	Domain        string `json:"domain"`
+	Type          string `json:"type"`
+	Release
+}
+
+// RecentReleases holds the newest published revisions of all active sites.
+type RecentReleases struct {
+	Items []SiteRelease `json:"items"`
+}
+
 // JobSummary carries only fixed codes, identifiers and times. Queue free
 // text, payloads, commands, images and actor IDs never leave the agent.
 type JobSummary struct {
@@ -100,6 +131,16 @@ func parseRead(r *http.Request, req *Request) {
 	}
 	if r.URL.RawQuery != "" {
 		return
+	}
+	if r.URL.Path == "/api/v1/releases" {
+		req.Action = "recent_releases"
+		return
+	}
+	if rest, ok := strings.CutPrefix(r.URL.Path, list+"/"); ok {
+		if id, ok := strings.CutSuffix(rest, "/releases"); ok && len(id) == 36 && !strings.Contains(id, "/") {
+			req.Action, req.Target = "releases", id
+			return
+		}
 	}
 	for prefix, action := range map[string]string{list + "/": "environment", "/api/v1/jobs/": "job"} {
 		if id, ok := strings.CutPrefix(r.URL.Path, prefix); ok && len(id) == 36 && !strings.Contains(id, "/") {

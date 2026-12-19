@@ -49,6 +49,18 @@ func TestManagementReusedDomain(t *testing.T) {
 		must(t, err)
 		must(t, os.WriteFile(filepath.Join(dir, "receipt.json"), raw, 0600))
 	}
+	// A site that was never deployed has no releases; other sites cannot be read.
+	releases, err := m.ManagementReleases(ctx, s.ID, 25)
+	must(t, err)
+	if releases == nil || len(releases) != 0 {
+		t.Fatal(releases)
+	}
+	if _, err = m.ManagementReleases(ctx, uuid.NewString(), 25); !errors.Is(err, site.ErrMissing) {
+		t.Fatal(err)
+	}
+	if recent, err := m.ManagementRecentReleases(ctx, 25); err != nil || recent == nil || len(recent) != 0 {
+		t.Fatal(recent, err)
+	}
 	env, err := m.ManagementEnvironment(ctx, s.ID)
 	must(t, err)
 	if env.LastBackupAt == nil || *env.LastBackupAt != "1970-01-01T00:01:40Z" || env.State != "registered" || env.Workers == nil || env.SchedulerState != "disabled" {
@@ -67,6 +79,9 @@ func TestManagementReusedDomain(t *testing.T) {
 	}
 	if _, err = m.ManagementEnvironment(ctx, s.ID); !errors.Is(err, site.ErrMissing) {
 		t.Fatal(err)
+	}
+	if _, err = m.ManagementReleases(ctx, s.ID, 25); !errors.Is(err, site.ErrMissing) {
+		t.Fatal("retired site releases")
 	}
 	env, err = m.ManagementEnvironment(ctx, replacement.ID)
 	must(t, err)
@@ -263,5 +278,24 @@ func TestManagementActiveBatch(t *testing.T) {
 	must(t, m.Delete(ctx, s.Domain, Confirmation(s)))
 	if got, err = m.ManagementActive(ctx, []management.Target{good}); err != nil || got[0] {
 		t.Fatal("retired environment reported active")
+	}
+}
+
+func TestReleaseCodes(t *testing.T) {
+	at := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		in   inventory.Release
+		want management.Release
+	}{
+		{inventory.Release{Revision: 3, Operation: "site.rollback", Mode: "public", CI: false, Published: at},
+			management.Release{Revision: 3, PublishedAt: "2026-12-19T10:00:00Z", Action: "rollback", Visibility: "public", Source: "operator", Live: true}},
+		{inventory.Release{Revision: 2, Operation: "site.activate", Mode: "local", CI: true, Published: at},
+			management.Release{Revision: 2, PublishedAt: "2026-12-19T10:00:00Z", Action: "deploy", Visibility: "local", Source: "ci"}},
+		{inventory.Release{Revision: 1, Operation: "site.unexpected", Mode: "other", Published: at},
+			management.Release{Revision: 1, PublishedAt: "2026-12-19T10:00:00Z", Action: "other", Visibility: "local", Source: "operator"}},
+	} {
+		if got := release(tc.in, 3); got != tc.want {
+			t.Fatal(got)
+		}
 	}
 }

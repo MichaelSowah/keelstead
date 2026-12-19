@@ -4,6 +4,7 @@
 package inventory
 
 import (
+	"context"
 	"github.com/keelstead/keelstead/internal/vault"
 	"os"
 	"strings"
@@ -174,6 +175,21 @@ func TestEnvironmentUpgradeAndIsolation(t *testing.T) {
 	must(e)
 	if len(entries) != 2 || entries[0].Actor != "fixture-key" {
 		t.Fatal("CI history lost")
+	}
+	releases, e := db.Releases(context.Background(), got.ID, 25)
+	must(e)
+	if len(releases) != 2 || releases[0].Revision != 2 || releases[1].Revision != 1 {
+		t.Fatal(releases)
+	}
+	for _, r := range releases {
+		if r.SiteID != got.ID || r.Operation != "site.activate" || r.Mode != "local" || !r.CI || r.Published.IsZero() {
+			t.Fatal(r)
+		}
+	}
+	recent, e := db.RecentReleases(context.Background(), 1)
+	must(e)
+	if len(recent) != 1 || recent[0] != releases[0] {
+		t.Fatal(recent)
 	}
 	var archiveID string
 	must(db.db.QueryRow("SELECT site_id FROM archived_sites WHERE domain=?", archived.Domain).Scan(&archiveID))

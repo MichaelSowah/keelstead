@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { delaySeconds, Failure, validID } from '../src/api.ts'
+import { delaySeconds, Failure, validID, validRelease, validSiteRelease } from '../src/api.ts'
 import { age, utc, jobResult, statusLabel, pending, statusKind, typeName } from '../src/presentation.ts'
 import { bundledIcons } from '../src/icons.ts'
 import { icons } from '@iconify-json/lucide'
@@ -64,4 +64,15 @@ test('job history rows disclose a site only while it is active', async () => {
   assert.equal(jobName({ operation: 'toString', scope: 'site' }), 'Other job')
   assert.equal(sourceName('terminal'), 'Terminal')
   assert.equal(sourceName('other'), 'Unknown')
+})
+
+test('releases carry only fixed codes', () => {
+  const r = { revision: 3, publishedAt: '2026-12-19T10:00:00Z', action: 'rollback', visibility: 'public', source: 'ci', live: true }
+  assert.equal(validRelease(r), true)
+  for (const bad of [{ revision: 0 }, { revision: 1.5 }, { publishedAt: 'soon' }, { action: 'push' }, { visibility: 'private' }, { source: 'actor-1' }, { live: 'yes' }])
+    assert.equal(validRelease({ ...r, ...bad }), false, JSON.stringify(bad))
+  const site = { ...r, environmentId: '11111111-1111-4111-8111-111111111111', domain: 'one.test', type: 'php' }
+  assert.equal(validSiteRelease(site), true)
+  assert.equal(validSiteRelease({ ...site, environmentId: 'one.test' }), false)
+  assert.equal(validSiteRelease({ ...site, action: 'push' }), false)
 })

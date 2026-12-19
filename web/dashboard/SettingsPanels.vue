@@ -21,6 +21,7 @@ export default { components: { DashboardPanel, RecordTable }, setup: useDashboar
         color="neutral"
         v-if="recs.add && !editing && !off"
         class="btn smallbtn"
+        v-bind="recs.add.attrs"
         @click.stop.prevent="recs.add.fn()"
       >
         <Icon v-if="recs.add.icon" :name="recs.add.icon" :size="15" />

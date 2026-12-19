@@ -190,6 +190,7 @@ module.exports = async function backups({p,name,base,site,click,wait,report,chec
     id:replacement,domain:suffix?'api.northline.app':'northline.app',revision,type:'php',
     state:'public-active',workers:[],schedulerState:'running',lastBackupAt:null
   })
+  await simulate(base+'/api/v1/environments/'+replacement+'/releases',200,{items:[]})
   await p.goto(base+'/environments/'+replacement+'#backups')
   await button('Back up').waitFor()
   assert.equal(await button('Retry same request').count(),0)

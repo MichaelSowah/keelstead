@@ -18,6 +18,27 @@ export interface Environment extends Summary {
   schedulerState: string
   workers: { group: string; running: number; desired: number }[]
 }
+// One published revision of a site, newest first. No image or actor.
+export interface Release {
+  revision: number
+  publishedAt: string
+  action: 'deploy' | 'rollback' | 'promote' | 'cutover' | 'restart' | 'other'
+  visibility: 'public' | 'local'
+  source: 'ci' | 'operator'
+  live: boolean
+}
+export const validRelease = (r: Release) => Number.isSafeInteger(r.revision) && r.revision > 0 &&
+  typeof r.publishedAt === 'string' && !Number.isNaN(Date.parse(r.publishedAt)) &&
+  ['deploy', 'rollback', 'promote', 'cutover', 'restart', 'other'].includes(r.action) &&
+  ['public', 'local'].includes(r.visibility) && ['ci', 'operator'].includes(r.source) && typeof r.live === 'boolean'
+// A release in the server-wide history, with its site.
+export interface SiteRelease extends Release {
+  environmentId: string
+  domain: string
+  type: string
+}
+export const validSiteRelease = (r: SiteRelease) =>
+  validID(r.environmentId) && typeof r.domain === 'string' && typeof r.type === 'string' && validRelease(r)
 // A queue job. environmentId and domain are empty unless siteActive.
 export interface JobSummary {
   id: string

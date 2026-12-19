@@ -1,6 +1,6 @@
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Failure, request, validID, validSiteItem, validSummary, type Session, type Page, type Job, type JobPage, type JobView, type Environment } from './api'
+import { Failure, request, validID, validRelease, validSiteItem, validSiteRelease, validSummary, type Session, type Page, type Job, type JobPage, type JobView, type Environment, type Release, type SiteRelease } from './api'
 import { pending } from './presentation'
 
 import { environment, useBackup } from './useBackup'
@@ -11,6 +11,22 @@ export async function listSites(cursor: string | undefined, signal: AbortSignal)
   signal.throwIfAborted()
   if (!Array.isArray(result.items) || !result.items.every(validSiteItem) || typeof result.nextCursor !== 'string') throw new Failure()
   return result
+}
+
+// The newest published revisions of one site, newest first.
+export async function listReleases(id: string, signal: AbortSignal) {
+  const result = await request<{ items: Release[] }>('environments/' + id + '/releases', signal)
+  signal.throwIfAborted()
+  if (!Array.isArray(result.items) || result.items.length > 25 || !result.items.every(validRelease)) throw new Failure()
+  return result.items
+}
+
+// The newest published revisions of all active sites, newest first.
+export async function listRecentReleases(signal: AbortSignal) {
+  const result = await request<{ items: SiteRelease[] }>('releases', signal)
+  signal.throwIfAborted()
+  if (!Array.isArray(result.items) || result.items.length > 25 || !result.items.every(validSiteRelease)) throw new Failure()
+  return result.items
 }
 
 export async function listJobs(view: JobView, cursor: string | undefined, signal: AbortSignal) {
@@ -32,6 +48,8 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
   const expires = ref('')
   const page = shallowRef<Page>()
   const site = shallowRef<Environment>()
+  const releases = shallowRef<Release[]>()
+  const recent = shallowRef<SiteRelease[]>()
   const job = shallowRef<Job>()
   const jobs = shallowRef<JobPage>()
   const view = ref<JobView>('all')
@@ -63,7 +81,7 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
   function clearData() {
     backup.reset()
     menu.value = paused.value = false
-    site.value = job.value = page.value = jobs.value = undefined
+    site.value = releases.value = recent.value = job.value = page.value = jobs.value = undefined
     cursors.value = ['']
     jobCursors.value = ['']
   }
@@ -160,17 +178,19 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
       page.value = result
       cursors.value = history
     } else if (route.name === 'activity') {
-      const result = await listJobs(view.value, jobCursors.value.at(-1), signal)
+      const [result, history] = await Promise.all([listJobs(view.value, jobCursors.value.at(-1), signal), listRecentReleases(signal)])
       signal.throwIfAborted()
+      recent.value = history
       jobs.value = result
     } else if (route.name === 'server') {
       // Server pages without an API yet.
     } else if (!validID(id)) {
       throw new Failure(404)
     } else if (route.name === 'site') {
-      const result = await environment(id, signal)
+      const [result, history] = await Promise.all([environment(id, signal), listReleases(id, signal)])
       await backup.recover(id, signal)
       signal.throwIfAborted()
+      releases.value = history
       site.value = result
     } else if (route.name === 'job') {
       const result = await request<Job>('jobs/' + id, signal)
@@ -205,7 +225,9 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
         if (err.status === 404) site.value = undefined
         if (err.status !== 409 || err.code !== 'stale_revision') throw err
         site.value = undefined
-        const updated = await environment(id, signal)
+        // A new revision was published: its release history changed too.
+        const [updated, history] = await Promise.all([environment(id, signal), listReleases(id, signal)])
+        releases.value = history
         site.value = updated
         backup.issue.value = 'Revision r' + revision + ' was refused. Current revision is r' +
           updated.revision + '. Review the change and confirm a new backup.'
@@ -354,5 +376,5 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
     document.removeEventListener('pointerdown', activity)
   })
   return { backup, confirmBackup, lookupFailure, session, canLogin, password, expires, login, logout, menu, refresh, notice, busy,
-    page, site, job, jobs, view, chooseView, pageJobs, jobCursors, cursors, cooldown, now, paused }
+    page, site, releases, recent, job, jobs, view, chooseView, pageJobs, jobCursors, cursors, cooldown, now, paused }
 }

@@ -25,6 +25,8 @@ const pageSize = 25
 type managementReader interface {
 	ManagementList(context.Context, string, int) ([]management.SiteItem, error)
 	ManagementEnvironment(context.Context, string) (management.Environment, error)
+	ManagementReleases(context.Context, string, int) ([]management.Release, error)
+	ManagementRecentReleases(context.Context, int) ([]management.SiteRelease, error)
 	ManagementTarget(context.Context, string, string, string, string) error
 }
 
@@ -50,11 +52,13 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 		return res, errors.New("inventory unavailable")
 	}
 	list := r.Action == "environments" || r.Action == "jobs"
-	if len(r.Password) != 0 || !list && r.Cursor != "" || list && r.Target != "" ||
+	// The server-wide release history takes neither a target nor a cursor.
+	bare := r.Action == "recent_releases"
+	if len(r.Password) != 0 || !list && r.Cursor != "" || (list || bare) && r.Target != "" ||
 		(r.Action == "jobs") != (r.View != "") || r.Action == "jobs" && !management.JobViews[r.View] {
 		return a.deny(ctx, "invalid"), nil
 	}
-	if !list && !backup.ValidID(r.Target) {
+	if !list && !bare && !backup.ValidID(r.Target) {
 		return a.deny(ctx, "invalid"), nil
 	}
 	switch r.Action {
@@ -83,6 +87,20 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 			err = site.ErrMissing
 		}
 		res.Environment = &env
+	case "releases":
+		var list management.ReleaseList
+		list.Items, err = reader.ManagementReleases(ctx, r.Target, pageSize)
+		if list.Items == nil {
+			list.Items = []management.Release{}
+		}
+		res.Releases = &list
+	case "recent_releases":
+		var list management.RecentReleases
+		list.Items, err = reader.ManagementRecentReleases(ctx, pageSize)
+		if list.Items == nil {
+			list.Items = []management.SiteRelease{}
+		}
+		res.Recent = &list
 	case "jobs":
 		before := int64(math.MaxInt64)
 		if r.Cursor != "" {

@@ -52,6 +52,7 @@ const columns = computed(() =>
           variant="link"
           color="neutral"
           class="link"
+          v-bind="action.attrs"
           @click="$emit('action', action, row.index)"
         >
           {{ action.name }}

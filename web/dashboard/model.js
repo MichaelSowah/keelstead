@@ -189,7 +189,8 @@ export function createModel(source) {
     setTimeout(() => URL.revokeObjectURL(a.href), 1000)
   }
 
-  const act = (name, fn, icon = '') => ({ name, fn, icon })
+  // `need` names the source action behind the button: off when not provided.
+  const act = (name, fn, icon = '', need = '') => ({ name, fn, icon, attrs: need ? off(need) : {} })
   const pill = (label) => ({ pill: label })
   const label = (name, sub, site) => ({ name, sub, site })
   const table = (headers, rows, add = null, empty = 'No entries yet.') => ({
@@ -261,21 +262,22 @@ export function createModel(source) {
     if (p === 'Deployments')
       return table(
         'Release|Application|Deployed|Status',
-        ls
+        // A source may supply the server-wide history apart from the sites list.
+        (!a && s.releaseSites ? s.releaseSites : ls)
           .flatMap((site) => site.releases.map((r, i) => ({ r, i, site })))
           .sort((x, y) => x.r.age - y.r.age)
-          .map(({ r, i, site }) =>
+          .map(({ r, i, site, live = r.live ?? !i }) =>
             row(
               [
-                label(r.title, 'r' + r.rev + ' · ' + site.kind + ' ' + r.version),
+                label(r.title, ('r' + r.rev + ' · ' + site.kind + ' ' + r.version).trim()),
                 site.name,
                 when(r.age),
-                pill(i ? 'Previous' : 'Live')
+                pill(live ? 'Live' : 'Previous')
               ],
               act('Details', () =>
                 info(
                   'Release r' + r.rev,
-                  [
+                  r.facts || [
                     ['Site', site.name],
                     [
                       'Artifact',
@@ -289,15 +291,15 @@ export function createModel(source) {
                     ['Actor', r.by],
                     ['Revision', r.rev],
                     ['Version', r.version],
-                    ['State', i ? 'Previous' : 'Live']
+                    ['State', live ? 'Live' : 'Previous']
                   ],
-                  r.title
+                  r.note ?? r.title
                 )
               ),
-              i ? act('Roll back', () => rollback(site, r)) : act('Deploy', () => deploy(site))
+              live ? act('Deploy', () => deploy(site), '', 'deploy') : act('Roll back', () => rollback(site, r), '', 'rollback')
             )
           ),
-        a ? act('Deploy release', () => deploy(a), 'rocket') : null
+        a ? act('Deploy release', () => deploy(a), 'rocket', 'deploy') : null
       )
     if (p === 'Databases') {
       if (t === 'Servers')

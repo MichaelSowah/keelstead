@@ -12,6 +12,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -69,6 +71,35 @@ func (h demoHost) ManagementEnvironment(_ context.Context, id string) (managemen
 		}
 	}
 	return management.Environment{}, nil
+}
+// Three published revisions per site: a CI deploy, a rollback and the live deploy.
+func (h demoHost) ManagementReleases(_ context.Context, id string, limit int) ([]management.Release, error) {
+	for i := 0; i < 26; i++ {
+		if v := sample(i); v.ID == id {
+			out := []management.Release{}
+			for n, action := range []string{"deploy", "rollback", "deploy"} {
+				if r := v.Revision - int64(n); r > 0 && len(out) < limit {
+					at := time.Now().Add(-time.Duration(n*26+2) * time.Hour).UTC().Format(time.RFC3339)
+					out = append(out, management.Release{Revision: r, PublishedAt: at, Action: action, Visibility: "public", Source: map[bool]string{true: "ci", false: "operator"}[n == 2], Live: n == 0})
+				}
+			}
+			return out, nil
+		}
+	}
+	return nil, site.ErrMissing
+}
+// The server-wide history: every sample site's releases, newest first.
+func (h demoHost) ManagementRecentReleases(ctx context.Context, limit int) ([]management.SiteRelease, error) {
+	var out []management.SiteRelease
+	for i := 0; i < 6; i++ {
+		v := sample(i)
+		list, _ := h.ManagementReleases(ctx, v.ID, limit)
+		for _, r := range list {
+			out = append(out, management.SiteRelease{EnvironmentID: v.ID, Domain: v.Domain, Type: v.Type, Release: r})
+		}
+	}
+	slices.SortStableFunc(out, func(a, b management.SiteRelease) int { return strings.Compare(b.PublishedAt, a.PublishedAt) })
+	return out[:min(limit, len(out))], nil
 }
 func (h demoHost) ManagementBackup(ctx context.Context, id string, revision int64) (string, Binding, error) {
 	e, err := h.ManagementEnvironment(ctx, id)

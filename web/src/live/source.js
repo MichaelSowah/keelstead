@@ -22,6 +22,29 @@ const stateLabel = (state) =>
         : state.startsWith('private-')
           ? 'Updating'
           : 'Unknown'
+// Published revisions in the approved release table. Image and actor stay on
+// the server: the details say where to see them.
+const actionNames = { deploy: 'Deploy', rollback: 'Rollback', promote: 'Promotion from staging', cutover: 'Cutover', restart: 'Restart', other: 'Other change' }
+function releaseFrom(r, domain) {
+  const title = actionNames[r.action] + (r.source === 'ci' ? ' (CI)' : '')
+  return {
+    rev: r.revision,
+    version: '',
+    title,
+    age: minutesSince(r.publishedAt),
+    live: r.live,
+    facts: [
+      ['Site', domain],
+      ['Revision', 'r' + r.revision],
+      ['Published by', actionNames[r.action]],
+      ['Source', r.source === 'ci' ? 'CI' : 'Operator'],
+      ['Visibility', r.visibility === 'public' ? 'Public' : 'Private'],
+      ['Published', utc(r.publishedAt)],
+      ['Live now', r.live ? 'Yes' : 'No']
+    ],
+    note: 'The image and who sent it stay on the server. Run keelstead ci history ' + domain + ' there to see them.'
+  }
+}
 const minutesSince = (stamp) => (stamp ? Math.max(0, Math.floor((Date.now() - Date.parse(stamp)) / 60000)) : null)
 
 // The approved screens read the review's site shape. Every field the API does not
@@ -75,6 +98,7 @@ const s = reactive({
   authFailure: '',
   authBusy: false,
   jobPage: null,
+  releaseSites: null,
   jobView: 'all',
   jobNumber: 1,
   jobBusy: false,
@@ -171,6 +195,7 @@ function liveActions({ s, active, tabs, serverNav, serverTabs, dismiss, note, ju
       if (s.login) {
         dismiss()
         s.sites = []
+        s.releaseSites = null
         s.jobPage = null
         s.error = null
       }
@@ -191,6 +216,18 @@ function liveActions({ s, active, tabs, serverNav, serverTabs, dismiss, note, ju
     { immediate: true }
   )
   watch(c.now, (v) => (s.now = v))
+  // Activity → Deployments: the server-wide history, grouped by site for the
+  // approved release table.
+  watch(c.recent, (items) => {
+    if (!items) return (s.releaseSites = null)
+    const owners = new Map()
+    for (const r of items) {
+      if (!owners.has(r.environmentId))
+        owners.set(r.environmentId, { ...siteFrom({ id: r.environmentId, domain: r.domain, type: r.type, revision: 0, state: '', workers: 'none', lastBackupAt: null }), releases: [] })
+      owners.get(r.environmentId).releases.push(releaseFrom(r, r.domain))
+    }
+    s.releaseSites = [...owners.values()]
+  })
   // Job details are the approved dialog over /jobs/:id. The console reads the
   // job there and keeps it current while it runs.
   function jobFacts(job) {
@@ -258,6 +295,7 @@ function liveActions({ s, active, tabs, serverNav, serverTabs, dismiss, note, ju
     const site = siteFrom({ ...detail, workers: 'none' })
     site.workers = detail.workers.map((w) => ({ Group: w.group, Replicas: w.desired, Running: w.running }))
     site.schedulerLabel = statusLabelOf(detail.schedulerState)
+    site.releases = (c.releases.value || []).map((r) => releaseFrom(r, detail.domain))
     delete site.workerHealth
     const at = s.sites.findIndex((a) => a.id === detail.id)
     site.capture = s.sites[at]?.capture
@@ -500,6 +538,6 @@ function liveActions({ s, active, tabs, serverNav, serverTabs, dismiss, note, ju
 
 // What the management API connects today. Every other page, tab and panel shows
 // "Not connected yet" rather than sample or empty content.
-const connected = { site: ['Overview', 'Backups'], server: { Activity: ['Jobs'] }, panels: [] }
+const connected = { site: ['Overview', 'Deployments', 'Backups'], server: { Activity: ['Jobs', 'Deployments'] }, panels: ['Release history', 'Deployments'] }
 
 export default { s, host, actions: liveActions, connected }

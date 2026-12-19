@@ -120,11 +120,13 @@ type Submission struct {
 	State string `json:"state"`
 }
 type Response struct {
-	Submission                  *Submission  `json:",omitempty"`
-	Page                        *Page        `json:",omitempty"`
-	Jobs                        *JobPage     `json:",omitempty"`
-	Environment                 *Environment `json:",omitempty"`
-	Job                         *JobStatus   `json:",omitempty"`
+	Submission                  *Submission     `json:",omitempty"`
+	Page                        *Page           `json:",omitempty"`
+	Jobs                        *JobPage        `json:",omitempty"`
+	Environment                 *Environment    `json:",omitempty"`
+	Releases                    *ReleaseList    `json:",omitempty"`
+	Recent                      *RecentReleases `json:",omitempty"`
+	Job                         *JobStatus      `json:",omitempty"`
 	Code                        string
 	ID, Token, Challenge, Proof string `json:",omitempty"`
 	Expiry                      int64  `json:",omitempty"`

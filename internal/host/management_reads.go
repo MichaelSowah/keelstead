@@ -226,6 +226,94 @@ func (m SiteManager) ManagementEnvironment(ctx context.Context, id string) (out 
 	return out, err
 }
 
+// ManagementReleases lists the newest published revisions of an active site.
+func (m SiteManager) ManagementReleases(ctx context.Context, id string, limit int) (out []management.Release, err error) {
+	var s site.Site
+	var rows []inventory.Release
+	err = m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) error {
+		var e error
+		if s, e = db.ActiveEnvironment(ctx, id); e != nil {
+			return e
+		}
+		if s.ServerID != h.ID {
+			return site.ErrMissing
+		}
+		rows, e = db.Releases(ctx, s.ID, limit)
+		return e
+	})
+	if err != nil {
+		return nil, err
+	}
+	out = []management.Release{}
+	for _, r := range rows {
+		out = append(out, release(r, s.Revision))
+	}
+	return out, nil
+}
+
+// ManagementRecentReleases lists the newest published revisions of all
+// active sites, newest first.
+func (m SiteManager) ManagementRecentReleases(ctx context.Context, limit int) (out []management.SiteRelease, err error) {
+	var rows []inventory.Release
+	sites := map[string]site.Site{}
+	err = m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) error {
+		var e error
+		if rows, e = db.RecentReleases(ctx, limit); e != nil {
+			return e
+		}
+		for _, r := range rows {
+			if _, ok := sites[r.SiteID]; ok {
+				continue
+			}
+			s, e := db.ActiveEnvironment(ctx, r.SiteID)
+			if e != nil {
+				return e
+			}
+			if s.ServerID != h.ID {
+				return errors.New("foreign inventory row")
+			}
+			sites[r.SiteID] = s
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	out = []management.SiteRelease{}
+	for _, r := range rows {
+		s := sites[r.SiteID]
+		out = append(out, management.SiteRelease{EnvironmentID: s.ID, Domain: s.Domain, Type: s.Type, Release: release(r, s.Revision)})
+	}
+	return out, nil
+}
+
+// release maps an inventory record to the fixed codes of the public contract.
+func release(r inventory.Release, live int64) management.Release {
+	v := management.Release{
+		Revision:    r.Revision,
+		PublishedAt: r.Published.UTC().Format(time.RFC3339),
+		Action:      releaseActions[r.Operation],
+		Visibility:  "local",
+		Source:      "operator",
+		Live:        r.Revision == live,
+	}
+	if v.Action == "" {
+		v.Action = "other"
+	}
+	if r.Mode == "public" {
+		v.Visibility = "public"
+	}
+	if r.CI {
+		v.Source = "ci"
+	}
+	return v
+}
+
+var releaseActions = map[string]string{
+	"site.activate": "deploy", "site.rollback": "rollback", "site.promote": "promote",
+	"site.cutover": "cutover", "site.restart": "restart",
+}
+
 func siteState(s site.Site) string {
 	switch state := s.State(); state {
 	case "registered", "stopped", "local-active", "public-active", "private-pulling", "private-creating", "private-starting", "private-probing", "private-removing", "private-ready":

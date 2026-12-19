@@ -46,6 +46,24 @@ func (f *readHost) ManagementEnvironment(_ context.Context, id string) (manageme
 	}
 	return management.Environment{Summary: management.Summary{ID: id}}, f.failure
 }
+func (f *readHost) ManagementReleases(_ context.Context, id string, limit int) ([]management.Release, error) {
+	if f.during != nil {
+		f.during()
+	}
+	if limit != pageSize {
+		return nil, errors.New("unbounded release history")
+	}
+	return []management.Release{{Revision: 2, Action: "deploy", Live: true}, {Revision: 1, Action: "deploy"}}, f.failure
+}
+func (f *readHost) ManagementRecentReleases(_ context.Context, limit int) ([]management.SiteRelease, error) {
+	if f.during != nil {
+		f.during()
+	}
+	if limit != pageSize {
+		return nil, errors.New("unbounded release history")
+	}
+	return []management.SiteRelease{{EnvironmentID: f.binding.Environment, Domain: "one.test", Release: management.Release{Revision: 1, Action: "deploy", Live: true}}}, f.failure
+}
 func (f *readHost) ManagementTarget(_ context.Context, server, inventory, id, domain string) error {
 	if f.binding.Server != server || f.binding.Inventory != inventory || f.binding.Environment != id || domain != "one.test" {
 		return site.ErrMissing
@@ -63,11 +81,11 @@ func readLab(t *testing.T) (*authLab, *readHost, management.Request) {
 }
 
 func TestManagementReadSessions(t *testing.T) {
-	for _, action := range []string{"environments", "environment", "job"} {
+	for _, action := range []string{"environments", "environment", "releases", "recent_releases", "job"} {
 		t.Run(action, func(t *testing.T) {
 			l, _, r := readLab(t)
 			r.Action = action
-			if action != "environments" {
+			if action != "environments" && action != "recent_releases" {
 				r.Target = uuid.NewString()
 			}
 			bad := r
@@ -92,6 +110,30 @@ func TestManagementReadSessions(t *testing.T) {
 	h.failure = nil
 	h.during = func() { must(t, l.admin.Control(t.Context(), "operator.revoke")) }
 	if l.check(r, "session").Environment != nil {
+		t.Fatal("stale response")
+	}
+}
+func TestManagementRecentReleases(t *testing.T) {
+	l, h, r := readLab(t)
+	r.Action = "recent_releases"
+	got := l.check(r, "recent_releases").Recent
+	if got == nil || len(got.Items) != 1 || got.Items[0].EnvironmentID != h.binding.Environment || !got.Items[0].Live {
+		t.Fatal(got)
+	}
+	for _, bad := range []func(*management.Request){
+		func(q *management.Request) { q.Target = h.binding.Environment },
+		func(q *management.Request) { q.Cursor = strings.Repeat("x", 80) },
+		func(q *management.Request) { q.View = "all" },
+	} {
+		q := r
+		bad(&q)
+		l.check(q, "invalid")
+	}
+	h.failure = errors.New("private failure")
+	l.check(r, "unavailable")
+	h.failure = nil
+	h.during = func() { must(t, l.admin.Control(t.Context(), "operator.revoke")) }
+	if l.check(r, "session").Recent != nil {
 		t.Fatal("stale response")
 	}
 }
