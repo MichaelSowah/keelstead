@@ -3,9 +3,9 @@ import { ref } from 'vue'
 import type { Environment } from './api'
 import type { Intent } from './backups'
 
-const props = defineProps<{ site: Environment; retry?: Intent; disabled: boolean }>()
+const props = defineProps<{ site: Environment; retry?: Intent; disabled: boolean; initiallyOpen?: boolean }>()
 const emit = defineEmits<{ confirm: [id: string, revision: number, retry?: Intent] }>()
-const open = ref(false)
+const open = ref(!!props.initiallyOpen)
 function confirm() {
   if (!open.value || props.disabled) return
   open.value = false

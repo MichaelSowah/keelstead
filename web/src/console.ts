@@ -6,6 +6,13 @@ import { pending } from './presentation'
 import { environment, useBackup } from './useBackup'
 import type { Intent } from './backups'
 
+export async function listSites(cursor: string | undefined, signal: AbortSignal) {
+  const result = await request<Page>('environments' + (cursor ? '?cursor=' + encodeURIComponent(cursor) : ''), signal)
+  signal.throwIfAborted()
+  if (!Array.isArray(result.items) || result.items.some(item => !validID(item.id))) throw new Failure()
+  return result
+}
+
 export function useConsole() {
   const router = useRouter()
   const route = useRoute()
@@ -58,6 +65,14 @@ export function useConsole() {
     notice.value = failure.message
     if (failure.delay) retryAt.value = Math.max(retryAt.value, Date.now() + failure.delay * 1000)
     return failure.status
+  }
+  // Lookups in the site switcher or a popover must not cancel a job poll or a backup.
+  function lookupFailure(error: unknown) {
+    if (error instanceof Failure && (error.status === 401 || error.status === 403)) {
+      lock(error.message, error.status === 401)
+    } else if (error instanceof Failure && error.delay) {
+      fail(error)
+    }
   }
   // A late response cannot populate another route, a revoked tab or a restored page.
   async function run(operation: (signal: AbortSignal) => Promise<void>) {
@@ -120,10 +135,8 @@ export function useConsole() {
     }
     const id = String(route.params.id || '')
     if (route.name === 'sites') {
-      const cursor = history.at(-1)
-      const result = await request<Page>('environments' + (cursor ? '?cursor=' + encodeURIComponent(cursor) : ''), signal)
+      const result = await listSites(history.at(-1), signal)
       signal.throwIfAborted()
-      if (!Array.isArray(result.items) || result.items.some(item => !validID(item.id))) throw new Failure()
       page.value = result
       cursors.value = history
     } else if (!validID(id)) {
@@ -285,6 +298,6 @@ export function useConsole() {
     document.removeEventListener('keydown', activity)
     document.removeEventListener('pointerdown', activity)
   })
-  return { backup, confirmBackup, session, canLogin, password, expires, login, logout, menu, refresh, notice, busy,
+  return { backup, confirmBackup, lookupFailure, session, canLogin, password, expires, login, logout, menu, refresh, notice, busy,
     page, site, job, cursors, cooldown, now, paused }
 }
