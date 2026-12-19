@@ -26,7 +26,7 @@ func TestExactPublicContracts(t *testing.T) {
 		{"GET", "session", "session", "authenticated", `{"authenticated":true,"csrfToken":"example","expiresAt":"1970-01-01T00:01:40Z"}`},
 		{"POST", "login", "login", "login_ok", `{"csrfToken":"example","expiresAt":"1970-01-01T00:01:40Z"}`},
 		{"POST", "logout", "logout", "logout_ok", ""},
-		{"GET", "environments", "environments", "environments", `{"items":[` + summary + `],"nextCursor":""}`},
+		{"GET", "environments", "environments", "environments", `{"items":[` + strings.TrimSuffix(summary, "}") + `,"state":"stopped","lastBackupAt":null,"workers":"below-target"}],"nextCursor":""}`},
 		{"GET", "environments/" + id, "environment", "environment", `{"id":"` + id + `","domain":"one.test","type":"static","revision":3,"state":"local-active","schedulerState":"disabled","lastBackupAt":null,"workers":[]}`},
 		{"GET", "jobs/" + job, "job", "job", strings.TrimSuffix(jobItem, "}") + `,"waitCode":"paused","blocksLaterChanges":true}`},
 		{"GET", "jobs", "jobs", "jobs", `{"items":[` + jobItem + `],"nextCursor":""}`},
@@ -48,7 +48,7 @@ func TestExactPublicContracts(t *testing.T) {
 						t.Fatal(q.Action)
 					}
 					res := Response{Code: test.code, ID: requestID, Token: "private", Proof: "example", Expiry: 100,
-						Page: &Page{Items: []Summary{s}}, Environment: &Environment{Summary: s, State: "local-active", SchedulerState: "disabled", Workers: []Worker{}},
+						Page: &Page{Items: []SiteItem{{Summary: s, State: "stopped", Workers: "below-target"}}}, Environment: &Environment{Summary: s, State: "local-active", SchedulerState: "disabled", Workers: []Worker{}},
 						Jobs: &JobPage{Items: []JobSummary{item}},
 						Job:  &JobStatus{JobSummary: item, WaitCode: "paused", BlocksLaterChanges: true}}
 					if test.code == "throttled" {

@@ -1,6 +1,6 @@
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Failure, request, validID, validSummary, type Session, type Page, type Job, type JobPage, type JobView, type Environment } from './api'
+import { Failure, request, validID, validSiteItem, validSummary, type Session, type Page, type Job, type JobPage, type JobView, type Environment } from './api'
 import { pending } from './presentation'
 
 import { environment, useBackup } from './useBackup'
@@ -9,7 +9,7 @@ import type { Intent } from './backups'
 export async function listSites(cursor: string | undefined, signal: AbortSignal) {
   const result = await request<Page>('environments' + (cursor ? '?cursor=' + encodeURIComponent(cursor) : ''), signal)
   signal.throwIfAborted()
-  if (!Array.isArray(result.items) || result.items.some(item => !validID(item.id))) throw new Failure()
+  if (!Array.isArray(result.items) || !result.items.every(validSiteItem) || typeof result.nextCursor !== 'string') throw new Failure()
   return result
 }
 

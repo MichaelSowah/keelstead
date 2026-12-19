@@ -23,7 +23,7 @@ const pageSize = 25
 
 // No mutation, raw inventory, CLI job or arbitrary database interface.
 type managementReader interface {
-	ManagementList(context.Context, string, int) ([]management.Summary, error)
+	ManagementList(context.Context, string, int) ([]management.SiteItem, error)
 	ManagementEnvironment(context.Context, string) (management.Environment, error)
 	ManagementTarget(context.Context, string, string, string, string) error
 }
@@ -73,7 +73,7 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 			page.NextCursor = a.cursor(actor, page.Items[pageSize-1].ID)
 		}
 		if page.Items == nil {
-			page.Items = []management.Summary{}
+			page.Items = []management.SiteItem{}
 		}
 		res.Page = &page
 	case "environment":

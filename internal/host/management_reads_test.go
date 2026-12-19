@@ -54,6 +54,11 @@ func TestManagementReusedDomain(t *testing.T) {
 	if env.LastBackupAt == nil || *env.LastBackupAt != "1970-01-01T00:01:40Z" || env.State != "registered" || env.Workers == nil || env.SchedulerState != "disabled" {
 		t.Fatal(env)
 	}
+	list, err := m.ManagementList(ctx, "", 26)
+	must(t, err)
+	if len(list) != 1 || list[0].LastBackupAt == nil || *list[0].LastBackupAt != *env.LastBackupAt || list[0].State != "registered" || list[0].Workers != "none" {
+		t.Fatal(list)
+	}
 	must(t, m.Delete(ctx, s.Domain, Confirmation(s)))
 	replacement, err := m.Create(spec)
 	must(t, err)
@@ -68,9 +73,9 @@ func TestManagementReusedDomain(t *testing.T) {
 	if env.LastBackupAt != nil {
 		t.Fatal("inherited old backup")
 	}
-	list, err := m.ManagementList(ctx, "", 26)
+	list, err = m.ManagementList(ctx, "", 26)
 	must(t, err)
-	if len(list) != 1 || list[0] != env.Summary {
+	if len(list) != 1 || list[0].Summary != env.Summary || list[0].State != env.State || list[0].LastBackupAt != nil {
 		t.Fatal(list)
 	}
 	list, err = m.ManagementList(ctx, replacement.ID, 26)
@@ -94,7 +99,7 @@ func TestManagementWorkerProjection(t *testing.T) {
 		}
 		env, err := m.ManagementEnvironment(ctx, s.ID)
 		must(t, err)
-		if env.Summary != s || len(env.Workers) != 1 || env.Workers[0].Group != "imports" || env.Workers[0].Desired != 2 || env.Workers[0].Running != 1 || env.SchedulerState != "running" {
+		if env.Summary != s.Summary || s.Workers != "below-target" || len(env.Workers) != 1 || env.Workers[0].Group != "imports" || env.Workers[0].Desired != 2 || env.Workers[0].Running != 1 || env.SchedulerState != "running" {
 			t.Fatal(env)
 		}
 		return
@@ -141,8 +146,18 @@ func TestManagementInspectionBound(t *testing.T) {
 	if _, err = m.ManagementEnvironment(ctx, id); err == nil || time.Since(start) > time.Second {
 		t.Fatal("excess detail not rejected immediately")
 	}
-	_, err = m.ManagementList(ctx, "", 26)
+	// The list never waits for a busy engine: worker health is unknown.
+	start = time.Now()
+	list, err = m.ManagementList(ctx, "", 26)
 	must(t, err)
+	if time.Since(start) > time.Second {
+		t.Fatal("list waited for inspection")
+	}
+	for _, s := range list {
+		if s.ID == id && s.Workers != "unknown" {
+			t.Fatal(s)
+		}
+	}
 	for range 2 {
 		if !errors.Is(<-result, context.DeadlineExceeded) {
 			t.Fatal("inspection not bounded")

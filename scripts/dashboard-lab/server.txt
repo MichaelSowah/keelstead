@@ -21,16 +21,30 @@ type demoHost struct{ *readHost }
 func sample(i int) management.Summary {
 	return management.Summary{ID: fmt.Sprintf("11111111-1111-4111-8111-%012d", i), Domain: []string{"northline.app", "api.northline.app", "foundry.studio", "dispatch.io", "proxy.foundry.studio", "render.example.test"}[i%6], Type: []string{"php", "go", "static", "docker", "proxy", "node"}[i%6], Revision: int64(36 - i)}
 }
-func (h demoHost) ManagementList(_ context.Context, after string, limit int) (out []management.Summary, err error) {
+// Fixed list facts: a stopped site, one never backed up, one short of workers.
+func item(v management.Summary, i int) management.SiteItem {
+	d := time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)
+	out := management.SiteItem{Summary: v, State: "public-active", LastBackupAt: &d, Workers: "healthy"}
+	switch i {
+	case 3:
+		out.State = "stopped"
+	case 4:
+		out.LastBackupAt = nil
+	case 5:
+		out.Workers = "below-target"
+	}
+	return out
+}
+func (h demoHost) ManagementList(_ context.Context, after string, limit int) (out []management.SiteItem, err error) {
 	if after != "" {
-		return []management.Summary{sample(25)}, nil
+		return []management.SiteItem{item(sample(25), 25)}, nil
 	}
 	for i := 0; i < limit; i++ {
 		v := sample(i)
 		if i >= 6 {
 			v.Domain = fmt.Sprintf("site-%d.example.test", i)
 		}
-		out = append(out, v)
+		out = append(out, item(v, i))
 	}
 	return
 }

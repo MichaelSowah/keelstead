@@ -16,9 +16,19 @@ type Summary struct {
 	Type     string `json:"type"`
 	Revision int64  `json:"revision"`
 }
+
+// SiteItem is one row of the site list. Workers is "none", "healthy",
+// "below-target" or "unknown" when the container engine could not be
+// inspected in time; the list never waits for a busy engine.
+type SiteItem struct {
+	Summary
+	State        string  `json:"state"`
+	LastBackupAt *string `json:"lastBackupAt"`
+	Workers      string  `json:"workers"`
+}
 type Page struct {
-	Items      []Summary `json:"items"`
-	NextCursor string    `json:"nextCursor"`
+	Items      []SiteItem `json:"items"`
+	NextCursor string     `json:"nextCursor"`
 }
 type Worker struct {
 	Group   string `json:"group"`

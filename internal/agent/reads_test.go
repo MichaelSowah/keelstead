@@ -26,12 +26,12 @@ type readHost struct {
 	batches int
 }
 
-func (f *readHost) ManagementList(_ context.Context, after string, limit int) ([]management.Summary, error) {
+func (f *readHost) ManagementList(_ context.Context, after string, limit int) ([]management.SiteItem, error) {
 	f.after = after
 	if after != "" {
 		return nil, nil
 	}
-	rows := make([]management.Summary, limit)
+	rows := make([]management.SiteItem, limit)
 	for i := range rows {
 		rows[i].ID = uuid.NewString()
 	}

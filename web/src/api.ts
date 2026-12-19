@@ -4,7 +4,14 @@ export interface Session {
   expiresAt: string
 }
 export interface Summary { id: string; domain: string; type: string; revision: number }
-export interface Page { items: Summary[]; nextCursor: string }
+export type WorkerHealth = 'none' | 'healthy' | 'below-target' | 'unknown'
+// One row of GET /environments. See docs/milestones/v0.3.8-site-list.md.
+export interface SiteItem extends Summary { state: string; lastBackupAt: string | null; workers: WorkerHealth }
+export interface Page { items: SiteItem[]; nextCursor: string }
+const workerHealth = ['none', 'healthy', 'below-target', 'unknown']
+export const validSiteItem = (item: SiteItem) => validID(item.id) && typeof item.domain === 'string' &&
+  typeof item.state === 'string' && (item.lastBackupAt === null || typeof item.lastBackupAt === 'string') &&
+  workerHealth.includes(item.workers)
 export interface Environment extends Summary {
   state: string
   lastBackupAt: string | null

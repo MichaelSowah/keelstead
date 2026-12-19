@@ -20,22 +20,99 @@ func summary(s site.Site) management.Summary {
 	return management.Summary{ID: s.ID, Domain: s.Domain, Type: s.Type, Revision: s.Revision}
 }
 
-func (m SiteManager) ManagementList(ctx context.Context, after string, limit int) (items []management.Summary, err error) {
+func (m SiteManager) ManagementList(ctx context.Context, after string, limit int) (items []management.SiteItem, err error) {
+	var rows []site.Site
+	procs := map[string][]site.Process{}
 	err = m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) error {
-		rows, e := db.ManagementPage(ctx, after, limit)
+		page, e := db.ManagementPage(ctx, after, limit)
 		if e != nil {
 			return e
 		}
-		items = make([]management.Summary, 0, len(rows))
-		for _, s := range rows {
+		for _, s := range page {
 			if s.ServerID != h.ID {
 				return errors.New("foreign inventory row")
 			}
-			items = append(items, summary(s))
+			// Load the active release as the detail read does: state and
+			// process records depend on it.
+			if s, e = db.ActiveEnvironment(ctx, s.ID); e != nil {
+				return e
+			}
+			if procs[s.ID], e = db.Processes(s); e != nil {
+				return e
+			}
+			rows = append(rows, s)
 		}
 		return nil
 	})
-	return
+	if err != nil {
+		return nil, err
+	}
+	backups, err := m.environmentBackups(ctx)
+	if err != nil {
+		return nil, err
+	}
+	health := m.workerHealth(ctx, rows, procs)
+	items = make([]management.SiteItem, 0, len(rows))
+	for _, s := range rows {
+		item := management.SiteItem{Summary: summary(s), State: siteState(s), Workers: health[s.ID]}
+		if at, ok := backups[[2]string{s.ServerID, s.ID}]; ok {
+			stamp := at.UTC().Format(time.RFC3339)
+			item.LastBackupAt = &stamp
+		}
+		items = append(items, item)
+	}
+	return items, nil
+}
+
+// workerHealth summarizes worker groups for a page of sites. It shares the
+// detail reads' inspection slots and budget, and reports "unknown" rather
+// than waiting or failing the list when the engine is busy or slow.
+func (m SiteManager) workerHealth(ctx context.Context, rows []site.Site, procs map[string][]site.Process) map[string]string {
+	out := map[string]string{}
+	var pending []site.Site
+	for _, s := range rows {
+		out[s.ID] = "none"
+		for _, p := range procs[s.ID] {
+			if p.Role == "worker" {
+				out[s.ID] = "unknown"
+				pending = append(pending, s)
+				break
+			}
+		}
+	}
+	if len(pending) == 0 {
+		return out
+	}
+	select {
+	case inspectionSlots <- struct{}{}:
+		defer func() { <-inspectionSlots }()
+	default:
+		return out
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	d, err := m.connect()
+	if err != nil {
+		return out
+	}
+	defer d.Close()
+	ops, ok := d.(processEngine)
+	if !ok {
+		return out
+	}
+	for _, s := range pending {
+		workers, _, err := projectProcesses(ctx, ops, s, procs[s.ID])
+		if err != nil {
+			continue
+		}
+		out[s.ID] = "healthy"
+		for _, w := range workers {
+			if w.Running < w.Desired {
+				out[s.ID] = "below-target"
+			}
+		}
+	}
+	return out
 }
 
 // Recheck both journal identity and environment UUID. A later deployment
@@ -116,11 +193,7 @@ func (m SiteManager) ManagementEnvironment(ctx context.Context, id string) (out 
 		return out, err
 	}
 	out.Summary = summary(s)
-	out.State = "unknown"
-	switch state := s.State(); state {
-	case "registered", "stopped", "local-active", "public-active", "private-pulling", "private-creating", "private-starting", "private-probing", "private-removing", "private-ready":
-		out.State = state
-	}
+	out.State = siteState(s)
 	out.SchedulerState = "disabled"
 	out.Workers = []management.Worker{}
 	if len(ps) > 0 {
@@ -141,56 +214,79 @@ func (m SiteManager) ManagementEnvironment(ctx context.Context, id string) (out 
 		if !ok {
 			return out, errors.New("inspection unavailable")
 		}
-		for _, p := range ps {
-			if e = ctx.Err(); e != nil {
-				return out, e
-			}
-			state, e := ops.InspectProcessHealth(ctx, s, p)
-			if e != nil {
-				return out, e
-			}
-			if p.Role == "scheduler" {
-				switch state {
-				case "running", "stopped", "missing", "restarting", "paused":
-					out.SchedulerState = state
-				case "repeated restarts within two minutes":
-					out.SchedulerState = "restarting"
-				default:
-					out.SchedulerState = "unknown"
-				}
-				if p.Draining {
-					out.SchedulerState = "draining"
-				}
-				continue
-			}
-			if p.Role != "worker" {
-				continue
-			}
-			if p.Group == "" {
-				p.Group, p.Replicas = "default", 1
-			}
-			if len(out.Workers) == 0 || out.Workers[len(out.Workers)-1].Group != p.Group {
-				out.Workers = append(out.Workers, management.Worker{Group: p.Group})
-			}
-			g := &out.Workers[len(out.Workers)-1]
-			if p.Enabled {
-				g.Desired = p.Replicas
-			}
-			if state == "running" {
-				g.Running++
-			}
+		if out.Workers, out.SchedulerState, e = projectProcesses(ctx, ops, s, ps); e != nil {
+			return out, e
 		}
 	}
-	out.LastBackupAt, err = m.lastEnvironmentBackup(ctx, s)
+	backups, err := m.environmentBackups(ctx)
+	if at, ok := backups[[2]string{s.ServerID, s.ID}]; ok && err == nil {
+		stamp := at.UTC().Format(time.RFC3339)
+		out.LastBackupAt = &stamp
+	}
 	return out, err
+}
+
+func siteState(s site.Site) string {
+	switch state := s.State(); state {
+	case "registered", "stopped", "local-active", "public-active", "private-pulling", "private-creating", "private-starting", "private-probing", "private-removing", "private-ready":
+		return state
+	}
+	return "unknown"
+}
+
+// projectProcesses reads worker groups and the scheduler state of one site.
+func projectProcesses(ctx context.Context, ops processEngine, s site.Site, ps []site.Process) (workers []management.Worker, scheduler string, e error) {
+	workers, scheduler = []management.Worker{}, "disabled"
+	for _, p := range ps {
+		if e = ctx.Err(); e != nil {
+			return nil, "", e
+		}
+		state, e := ops.InspectProcessHealth(ctx, s, p)
+		if e != nil {
+			return nil, "", e
+		}
+		if p.Role == "scheduler" {
+			switch state {
+			case "running", "stopped", "missing", "restarting", "paused":
+				scheduler = state
+			case "repeated restarts within two minutes":
+				scheduler = "restarting"
+			default:
+				scheduler = "unknown"
+			}
+			if p.Draining {
+				scheduler = "draining"
+			}
+			continue
+		}
+		if p.Role != "worker" {
+			continue
+		}
+		if p.Group == "" {
+			p.Group, p.Replicas = "default", 1
+		}
+		if len(workers) == 0 || workers[len(workers)-1].Group != p.Group {
+			workers = append(workers, management.Worker{Group: p.Group})
+		}
+		g := &workers[len(workers)-1]
+		if p.Enabled {
+			g.Desired = p.Replicas
+		}
+		if state == "running" {
+			g.Running++
+		}
+	}
+	return workers, scheduler, nil
 }
 
 // Only a retained, completed single-environment receipt proves coverage
 // without decrypting a host archive. Attempt scopes can be reused domains.
-func (m SiteManager) lastEnvironmentBackup(ctx context.Context, s site.Site) (*string, error) {
+// environmentBackups maps server and environment to the newest such receipt.
+func (m SiteManager) environmentBackups(ctx context.Context) (map[[2]string]time.Time, error) {
+	latest := map[[2]string]time.Time{}
 	root := m.host.backups()
 	if err := private(root, true); os.IsNotExist(err) {
-		return nil, nil
+		return latest, nil
 	} else if err != nil {
 		return nil, err
 	}
@@ -198,7 +294,6 @@ func (m SiteManager) lastEnvironmentBackup(ctx context.Context, s site.Site) (*s
 	if err != nil {
 		return nil, err
 	}
-	var latest time.Time
 	for _, entry := range entries {
 		if err = ctx.Err(); err != nil {
 			return nil, err
@@ -212,15 +307,12 @@ func (m SiteManager) lastEnvironmentBackup(ctx context.Context, s site.Site) (*s
 		if e != nil {
 			continue
 		}
-		if r.ServerID == s.ServerID && r.Scope == s.ID && r.Completed.After(latest) {
-			latest = r.Completed
+		key := [2]string{r.ServerID, r.Scope}
+		if r.Completed.After(latest[key]) {
+			latest[key] = r.Completed
 		}
 	}
-	if latest.IsZero() {
-		return nil, nil
-	}
-	stamp := latest.UTC().Format(time.RFC3339)
-	return &stamp, nil
+	return latest, nil
 }
 
 // Resolve only a current environment. Execute repeats the binding check
