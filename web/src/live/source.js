@@ -373,7 +373,19 @@ const s = reactive({
   activity: [],
   dbServers: [],
   // The dashboard shows every time in UTC.
-  settings: { Hostname: host, 'Display name': 'Operator', 'Time zone': 'UTC' },
+  // Panel access is fixed by how Keelstead runs: loopback only, reached
+  // through an SSH tunnel, password sign-in, 30-minute idle and 12-hour
+  // session limits (internal/agent/auth.go).
+  settings: {
+    Hostname: host,
+    'Display name': 'Operator',
+    'Time zone': 'UTC',
+    'Panel domain': location.hostname,
+    'Basic authentication': 'Not used',
+    'Tunnel only': 'Enabled',
+    'Two-factor login': 'Not available yet',
+    'Session timeout': '30 minutes idle · 12 hours at most'
+  },
   quotas: {},
   tokens: [],
   alertsConfig: [],
@@ -910,10 +922,11 @@ const connected = {
   server: {
     Overview: ['Summary'],
     Services: ['System services', 'Runtimes'],
+    Security: ['Panel access'],
     'Storage & backups': ['Disk usage', 'Server recovery points', 'Schedules', 'Destinations', 'Restore', 'Retired sites'],
     Activity: ['Jobs', 'Deployments']
   },
-  panels: ['System services', 'Runtimes', 'Disk usage', 'Server recovery points', 'Destinations', 'Retired sites', 'Release history', 'Deployments', 'Domains', 'Databases', 'Database users', 'Worker groups', 'Scheduler', 'Recovery points', 'Schedules', 'Restore', 'Runtime', 'Environment']
+  panels: ['System services', 'Runtimes', 'Disk usage', 'Server recovery points', 'Destinations', 'Retired sites', 'Panel access', 'Release history', 'Deployments', 'Domains', 'Databases', 'Database users', 'Worker groups', 'Scheduler', 'Recovery points', 'Schedules', 'Restore', 'Runtime', 'Environment']
 }
 
 export default { s, host, actions: liveActions, connected }

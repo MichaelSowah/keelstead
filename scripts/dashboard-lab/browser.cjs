@@ -572,6 +572,15 @@ async function run(engine) {
     assert.match(retiredRows[1], /^stage\.old\.test \S.* — Purge pending Purge review$/)
     assert.match(await cliOf('Purge review', 'old.example.test'), /keelstead site purge 1d2e3f40-5a6b-4c7d-8e9f-0a1b2c3d4e5f/)
     await check('server-retired')
+    // Security: the firewall waits for v0.4.5; panel access is read-only.
+    await p.locator('aside').getByRole('button', { name: 'Security', exact: true }).click()
+    await wait('text=Not connected yet')
+    await click('Panel access', 'tab')
+    await p.locator('main').getByText('Tunnel only', { exact: true }).waitFor()
+    const access = squash(await p.locator('main').innerText())
+    assert.match(access, /Panel domain (Address used to access this control panel\. )?ks-388c207f-cc9b-4f8b-8ed4-b724185e6612\.localhost Basic authentication Not used Tunnel only Enabled Two-factor login Not available yet Session timeout (Time before an inactive session expires\. )?30 minutes idle · 12 hours at most/)
+    assert.equal(await p.locator('main').getByRole('button', { name: 'Edit' }).getAttribute('aria-disabled'), 'true')
+    await check('server-access')
 
     await p.goto(base+job)
     await details()
