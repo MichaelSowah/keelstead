@@ -6,7 +6,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useConsole } from '../console'
 import { Failure, request, validSummary } from '../api'
 import { finished } from '../backups'
-import { human, jobResult } from '../presentation'
+import { human, jobName, jobResult, jobTarget, sourceName, statusLabel, utc, waitReasons } from '../presentation'
 import { types } from '../../dashboard/data.js'
 import { sl } from '../../dashboard/model.js'
 
@@ -74,6 +74,11 @@ const s = reactive({
   live: true,
   authFailure: '',
   authBusy: false,
+  jobPage: null,
+  jobView: 'all',
+  jobNumber: 1,
+  jobBusy: false,
+  now: Date.now(),
   loading: false,
   canCreateAdmin: false,
   adminCreated: true,
@@ -136,6 +141,9 @@ const sleep = (ms, signal) =>
     signal.addEventListener('abort', () => (clearTimeout(timer), done()), { once: true })
   })
 
+// The live jobs view reaches the console's job views and pages here.
+export const jobControls = {}
+
 const aliases = {
   Applications: 'Sites',
   Jobs: 'Activity',
@@ -145,7 +153,7 @@ const aliases = {
   Databases: 'Database'
 }
 
-function liveActions({ s, active, tabs, serverNav, serverTabs, dismiss, note, jump, centerActiveTab, confirm }) {
+function liveActions({ s, active, tabs, serverNav, serverTabs, dismiss, note, jump, centerActiveTab, confirm, modal }) {
   const router = useRouter()
   const route = useRoute()
   const c = useConsole({ allSites: true, accepted: (id, jobId, revision) => follow(id, jobId, revision) })
@@ -164,6 +172,72 @@ function liveActions({ s, active, tabs, serverNav, serverTabs, dismiss, note, ju
     { immediate: true }
   )
   watch(c.expires, (v) => (s.expiry = v ? new Date(v).toISOString().slice(11, 16) + ' UTC' : ''))
+  // Job history: the console reads a page on the Activity route.
+  watch(
+    () => [c.jobs.value, c.view.value, c.jobCursors.value, c.busy.value, c.cooldown.value],
+    () => {
+      if (c.jobs.value) s.jobPage = c.jobs.value
+      else if (route.name !== 'activity') s.jobPage = null
+      s.jobView = c.view.value
+      s.jobNumber = c.jobCursors.value.length
+      s.jobBusy = c.busy.value || c.cooldown.value > 0
+    },
+    { immediate: true }
+  )
+  watch(c.now, (v) => (s.now = v))
+  // Job details are the approved dialog over /jobs/:id. The console reads the
+  // job there and keeps it current while it runs.
+  function jobFacts(job) {
+    return [
+      ['Job ID', job.id],
+      ['Site', jobTarget(job)],
+      ['Source', sourceName(job.source)],
+      ...(job.scope === 'site' && job.revision > 0 ? [['Requested revision', 'r' + job.revision]] : []),
+      ['Result', jobResult(job.state, job.resultCode) + (job.acknowledged ? ' · Review acknowledged' : '')],
+      ['Submitted', job.submittedAt ? utc(job.submittedAt) : 'Unknown'],
+      ...(job.startedAt ? [['Started', utc(job.startedAt)]] : []),
+      ...(job.finishedAt ? [['Finished', utc(job.finishedAt)]] : []),
+      [
+        'Wait reason',
+        (Object.hasOwn(waitReasons, job.waitCode) ? waitReasons[job.waitCode] : 'Unknown') +
+          (job.holdId ? ' · Review hold ' + job.holdId : '')
+      ],
+      ['Delays later changes', job.blocksLaterChanges ? 'Yes' : 'No']
+    ]
+  }
+  function jobText(job) {
+    if (['queued', 'waiting', 'running'].includes(job.state))
+      return c.paused.value ? 'Updates paused. Open the job again to refresh it.' : 'Updating automatically.'
+    if (['review', 'switched', 'incompatible'].includes(job.state))
+      return 'Operator review required. Check keelstead agent status on the server.'
+    // The title and Result already say how a finished job ended.
+    return ''
+  }
+  watch(c.job, (job) => {
+    if (!job || route.name !== 'job') return
+    const shown = modal.value?.jobId === job.id ? modal.value : null
+    if (shown) {
+      // Update in place so focus stays in the open dialog.
+      shown.title = jobName(job) + ' · ' + statusLabel(job.state)
+      shown.facts = jobFacts(job)
+      shown.text = jobText(job)
+      return
+    }
+    confirm(jobName(job) + ' · ' + statusLabel(job.state), jobText(job), 'Done', () => {}, {
+      jobId: job.id,
+      facts: jobFacts(job)
+    })
+  })
+  // Closing job details returns to the jobs list.
+  watch(modal, (now, before) => {
+    if (before?.jobId && !now && route.name === 'job') void router.replace('/server/activity')
+  })
+  function taskDetails(job) {
+    void router.push('/jobs/' + job.id)
+  }
+  jobControls.choose = (view) => c.chooseView(view)
+  jobControls.page = (n) => c.pageJobs(n)
+
   watch(c.page, (page) => {
     if (page) s.sites = page.items.map(siteFrom)
   })
@@ -386,6 +460,7 @@ function liveActions({ s, active, tabs, serverNav, serverTabs, dismiss, note, ju
     switchAuth() {},
     backup,
     resolveError,
+    taskDetails,
     uuid: (id) => id
   }
 }

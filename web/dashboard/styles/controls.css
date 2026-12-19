@@ -522,3 +522,13 @@
   background: var(--paper);
 }
 .activity-jobs .ks-select svg {width:16px;height:16px;color:var(--sub)}
+/* The padding above replaces the room Nuxt UI keeps for its absolute icons:
+   lay the icons out in the row instead, as the Sites filters do. */
+.activity-jobs .ks-select [data-slot='leading'],
+.activity-jobs .ks-select [data-slot='trailing'] {
+  position: static;
+  display: flex;
+  align-items: center;
+  flex: none;
+  padding: 0;
+}
