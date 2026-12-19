@@ -15,6 +15,8 @@ export function resolvedPath(a, folder, revision = a.rev) {
 export function destination(a, changes = {}, revision = a.rev) {
   const settings = { ...a.settings, ...changes }
   if (a.type === 4) return settings.Upstream
+  // Live sites do not report their directory or port yet.
+  if (settings['Root directory'] === undefined) return ''
   const path = resolvedPath(a, settings['Root directory'], revision)
   return serviceSite(a) ? path + ' · Port ' + settings['HTTP port'] : path
 }

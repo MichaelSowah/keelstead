@@ -11,10 +11,10 @@ export default { setup: useDashboard }
         <b v-if="Number(s.error.key)">{{ s.error.key }}</b>
       </div>
       <p>{{ s.error.copy[1] }}</p>
-      <p v-if="s.error.key === '409'">Requested r{{ curr.rev - 1 }} · Current r{{ curr.rev }}</p>
+      <p v-if="s.error.key === '409'">Requested r{{ s.error.requested ?? curr.rev - 1 }} · Current r{{ curr.rev }}</p>
       <p v-if="['offline', 'retry'].includes(s.error.key)">Request {{ s.error.request }}</p>
       <strong v-if="s.error.key === '429'">
-        Available in {{ Math.floor(s.remaining / 60) }}:{{ String(s.remaining).padStart(2, '0') }}
+        Available in {{ Math.floor(s.remaining / 60) }}:{{ String(s.remaining % 60).padStart(2, '0') }}
       </strong>
       <UButton variant="link" color="neutral" v-else class="btn gap" @click="resolveError">
         {{ s.error.copy[2] }}
@@ -32,11 +32,12 @@ export default { setup: useDashboard }
       </div>
       <p>
         {{
-          curr.capture.done
+          curr.capture.summary ||
+          (curr.capture.done
             ? 'Capture succeeded. Verification is separate.'
             : curr.capture.state === 'Waiting'
               ? 'Waiting for the backup slot. This request may delay later changes.'
-              : 'Copying application data. Changes to this site may wait until the copy finishes.'
+              : 'Copying application data. Changes to this site may wait until the copy finishes.')
         }}
       </p>
       <dl>

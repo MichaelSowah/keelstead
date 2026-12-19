@@ -23,7 +23,7 @@ export async function listJobs(view: JobView, cursor: string | undefined, signal
 // The approved Sites screen has no pager: it loads up to this many pages.
 const sitePages = 40
 
-export function useConsole(options: { allSites?: boolean } = {}) {
+export function useConsole(options: { allSites?: boolean; accepted?: (id: string, jobId: string, revision: number) => void } = {}) {
   const router = useRouter()
   const route = useRoute()
   const now = ref(Date.now())
@@ -193,7 +193,8 @@ export function useConsole(options: { allSites?: boolean } = {}) {
       try {
         const jobId = await backup.send(id, revision, retry, proof, signal)
         signal.throwIfAborted()
-        if (jobId) await router.push('/jobs/' + jobId)
+        if (jobId && options.accepted) options.accepted(id, jobId, revision)
+        else if (jobId) await router.push('/jobs/' + jobId)
       } catch (err) {
         signal.throwIfAborted()
         if (!(err instanceof Failure)) throw err

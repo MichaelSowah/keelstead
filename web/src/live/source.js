@@ -4,6 +4,9 @@
 import { reactive, watch, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useConsole } from '../console'
+import { Failure, request, validSummary } from '../api'
+import { finished } from '../backups'
+import { human, jobResult } from '../presentation'
 import { types } from '../../dashboard/data.js'
 import { sl } from '../../dashboard/model.js'
 
@@ -60,6 +63,7 @@ function siteFrom(x) {
     workers: [],
     workerHealth: x.workers,
     scheduler: false,
+    schedulerLabel: 'Unknown',
     releases: [],
     repo: {},
     logs: []
@@ -109,7 +113,8 @@ const s = reactive({
   partners: [],
   activity: [],
   dbServers: [],
-  settings: { Hostname: host, 'Display name': 'Operator' },
+  // The dashboard shows every time in UTC.
+  settings: { Hostname: host, 'Display name': 'Operator', 'Time zone': 'UTC' },
   quotas: {},
   tokens: [],
   alertsConfig: [],
@@ -121,6 +126,16 @@ const s = reactive({
   expiry: ''
 })
 
+// The approved progress card styles Waiting, Running and Succeeded.
+const jobLabel = (state) =>
+  ({ queued: 'Waiting', waiting: 'Waiting', running: 'Running', succeeded: 'Succeeded', review: 'Needs review' })[state] ||
+  human(state)
+const sleep = (ms, signal) =>
+  new Promise((done) => {
+    const timer = setTimeout(done, ms)
+    signal.addEventListener('abort', () => (clearTimeout(timer), done()), { once: true })
+  })
+
 const aliases = {
   Applications: 'Sites',
   Jobs: 'Activity',
@@ -130,10 +145,11 @@ const aliases = {
   Databases: 'Database'
 }
 
-function liveActions({ s, active, tabs, serverNav, serverTabs, dismiss, note, jump, centerActiveTab }) {
+function liveActions({ s, active, tabs, serverNav, serverTabs, dismiss, note, jump, centerActiveTab, confirm }) {
   const router = useRouter()
   const route = useRoute()
-  const c = useConsole({ allSites: true })
+  const c = useConsole({ allSites: true, accepted: (id, jobId, revision) => follow(id, jobId, revision) })
+  const shown = (id) => s.sites.find((a) => a.id === id)
 
   watch(
     () => [c.session.value, c.busy.value, c.cooldown.value, c.notice.value, c.page.value],
@@ -156,11 +172,175 @@ function liveActions({ s, active, tabs, serverNav, serverTabs, dismiss, note, ju
     if (!detail) return
     const site = siteFrom({ ...detail, workers: 'none' })
     site.workers = detail.workers.map((w) => ({ Group: w.group, Replicas: w.desired, Running: w.running }))
+    site.schedulerLabel = statusLabelOf(detail.schedulerState)
     delete site.workerHealth
     const at = s.sites.findIndex((a) => a.id === detail.id)
+    site.capture = s.sites[at]?.capture
     if (at < 0) s.sites.push(site)
     else s.sites[at] = site
+    ask()
   })
+  function statusLabelOf(state) {
+    return state === 'disabled' ? 'Disabled' : human(state)
+  }
+
+  // Backups use the console's flow: one saved request per site in this tab,
+  // the same request ID on retry, and the live revision checked on the server.
+  let asking = ''
+  function backup(a) {
+    if (!a || a.all) return note('Not connected yet')
+    asking = a.id
+    // Changing tab closes open dialogs: ask once the Backups tab is showing.
+    if (s.sid !== a.id || s.page !== 'Backups') void go('Backups', a).then(ask)
+    else ask()
+  }
+  function ask() {
+    const d = c.site.value
+    const a = d && shown(d.id)
+    if (!asking || !a || asking !== d.id || s.sid !== d.id) return
+    asking = ''
+    if ((a.capture && !a.capture.done) || s.error || c.backup.intent.value || c.busy.value) return
+    confirm(
+      'Back up ' + d.domain + '?',
+      'This backup can delay later changes to this site. It runs in the background, even if you sign out.',
+      'Start backup',
+      () => c.confirmBackup(d.id, d.revision),
+      {
+        facts: [
+          ['Domain', d.domain],
+          ['Environment ID', d.id],
+          ['Live revision', 'r' + d.revision],
+          ['Scope', 'This site only']
+        ]
+      }
+    )
+  }
+  // Follow an accepted job on its site's Backups tab until it finishes.
+  let following, followed
+  function unfollow() {
+    following?.abort()
+    const a = shown(followed)
+    // A recovered request resumes the card when the site is opened again.
+    if (a?.capture && !a.capture.done) a.capture = null
+    following = followed = undefined
+  }
+  function follow(id, jobId, revision) {
+    unfollow()
+    const flight = new AbortController()
+    following = flight
+    followed = id
+    const a = shown(id)
+    if (a) a.capture = { id: jobId, revision, state: 'Waiting', done: false }
+    void (async () => {
+      for (let delay = 2000; !flight.signal.aborted; delay = Math.min(15000, delay * 1.5)) {
+        try {
+          const job = await request('jobs/' + jobId, flight.signal)
+          if (job.id !== jobId || job.environmentId !== id || !validSummary(job)) throw new Failure()
+          const done = finished(job)
+          const site = shown(id)
+          if (site)
+            site.capture = {
+              id: jobId,
+              revision: job.revision,
+              state: jobLabel(job.state),
+              done,
+              summary: done && job.state !== 'succeeded' ? jobResult(job.state, job.resultCode) : ''
+            }
+          if (done) {
+            await c.backup.observe(job, flight.signal)
+            if (job.state === 'succeeded' && s.sid === id) void c.refresh()
+            return
+          }
+        } catch (err) {
+          if (flight.signal.aborted) return
+          c.lookupFailure(err)
+          if (err instanceof Failure && [401, 403, 404].includes(err.status)) return
+        }
+        await sleep(delay, flight.signal)
+      }
+    })()
+  }
+  watch(
+    () => s.sid,
+    (id) => {
+      if (followed && id !== followed) unfollow()
+    }
+  )
+  // A saved request recovered for this site: a job still running, or a
+  // request whose acceptance is unknown.
+  watch(c.backup.intent, (intent) => {
+    if (intent?.jobId && intent.environmentId === s.sid) follow(intent.environmentId, intent.jobId, intent.revision)
+  })
+  const problems = {
+    blocked: ['Backup paused', 'I checked history'],
+    retry: ['Backup not confirmed', 'Retry same request'],
+    409: ['Live revision changed', 'Review new revision'],
+    429: ['Backup cooldown', ''],
+    issue: ['Backup not started', 'Dismiss']
+  }
+  watch(
+    () => [c.backup.issue.value, c.backup.blocked.value, c.backup.intent.value, c.backup.wait.value, c.site.value, s.sid],
+    () => {
+      const b = c.backup
+      const id = c.site.value?.id
+      const unconfirmed = b.intent.value && !b.intent.value.jobId
+      const key =
+        id !== s.sid
+          ? ''
+          : b.blocked.value
+            ? 'blocked'
+            : unconfirmed
+              ? 'retry'
+              : b.wait.value
+                ? '429'
+                : b.issue.value.startsWith('Revision r')
+                  ? '409'
+                  : b.issue.value
+                    ? 'issue'
+                    : ''
+      s.remaining = b.wait.value
+      if (!key) return (s.error = null)
+      const text =
+        key === 'retry'
+          ? 'We couldn’t confirm whether the server received this request. Retrying the same request won’t start a second backup.'
+          : key === '429'
+            ? 'This site was backed up recently. Wait before starting another backup.'
+            : b.issue.value
+      s.error = {
+        key,
+        site: id,
+        copy: [problems[key][0], text, problems[key][1]],
+        request: b.intent.value?.key,
+        requested: Number(b.issue.value.match(/^Revision r(\d+)/)?.[1] ?? NaN) || undefined
+      }
+    },
+    { immediate: true }
+  )
+  function resolveError() {
+    const e = s.error
+    const d = c.site.value
+    if (!e || !d) return
+    if (e.key === 'blocked') return c.backup.discard(d.id)
+    if (e.key === 'retry') {
+      const intent = c.backup.intent.value
+      return confirm(
+        'Retry this backup request?',
+        'Keelstead will reuse the original request ID. If accepted earlier, the same job will open.',
+        'Retry request',
+        () => c.confirmBackup(d.id, intent.revision, intent),
+        {
+          facts: [
+            ['Domain', d.domain],
+            ['Environment ID', d.id],
+            ['Requested revision', 'r' + intent.revision],
+            ['Scope', 'This site only']
+          ]
+        }
+      )
+    }
+    c.backup.issue.value = ''
+    if (e.key === '409') backup(shown(d.id))
+  }
 
   function sync() {
     const hash = decodeURIComponent(route.hash.slice(1))
@@ -188,18 +368,26 @@ function liveActions({ s, active, tabs, serverNav, serverTabs, dismiss, note, ju
   function go(page = 'Sites', a = null, tab = '') {
     page = aliases[page] || (page === 'Backups' && !a ? 'Storage & backups' : page)
     if (a)
-      void router
+      return router
         .push({ name: 'site', params: { id: a.id }, hash: page === 'Overview' ? '' : '#' + sl(page) })
         .then(() => tab && nextTick(() => jump(tab)))
-    else if (page === 'Sites') void router.push('/environments')
-    else if (page === 'Activity') void router.push({ path: '/server/activity', hash: tab ? '#' + sl(tab) : '' })
-    else void router.push({ path: '/server', hash: '#' + sl(page) + (tab ? '/' + sl(tab) : '') })
+    if (page === 'Sites') return router.push('/environments')
+    if (page === 'Activity') return router.push({ path: '/server/activity', hash: tab ? '#' + sl(tab) : '' })
+    return router.push({ path: '/server', hash: '#' + sl(page) + (tab ? '/' + sl(tab) : '') })
   }
   function login({ password }) {
     c.password.value = password || ''
     c.login()
   }
-  return { go, login, logout: () => c.logout(), switchAuth() {} }
+  return {
+    go,
+    login,
+    logout: () => c.logout(),
+    switchAuth() {},
+    backup,
+    resolveError,
+    uuid: (id) => id
+  }
 }
 
 export default { s, host, actions: liveActions }

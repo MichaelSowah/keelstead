@@ -106,7 +106,8 @@ button:active:not(:disabled) {
 .between,
 .end,
 header,
-footer {
+footer,
+.option {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -803,6 +804,22 @@ dd {
 .stat h2 {
   margin-top: 12px;
   font-size: 21px;
+}
+/* Menu and dialog options, as in the Refined preview. */
+.option {
+  justify-content: flex-start;
+  gap: 12px;
+  width: 100%;
+  padding: 11px 8px;
+  text-align: left;
+  font-size: 13.5px;
+}
+h2 + .option {
+  margin-top: 13px;
+}
+.dialog .option {
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
 }
 .option .icon {
   color: var(--sub);

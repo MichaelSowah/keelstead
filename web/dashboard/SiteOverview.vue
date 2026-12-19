@@ -16,13 +16,15 @@ export default { setup: useDashboard }
             <dt>Application</dt>
             <dd>{{ curr.kind }} {{ curr.php ? '· ' + curr.runtime + ' ' + curr.version : '' }}</dd>
           </div>
-          <div>
+          <div v-if="destination(curr)">
             <dt>{{ directory.label }}</dt>
             <dd class="siteDestination">{{ destination(curr) }}</dd>
           </div>
           <div>
             <dt>Scheduler</dt>
-            <dd>{{ curr.scheduler ? 'Running' : curr.container ? 'Disabled' : 'Not applicable' }}</dd>
+            <dd>
+              {{ curr.schedulerLabel || (curr.scheduler ? 'Running' : curr.container ? 'Disabled' : 'Not applicable') }}
+            </dd>
           </div>
           <div>
             <dt>Last backup</dt>

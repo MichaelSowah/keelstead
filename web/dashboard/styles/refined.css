@@ -285,6 +285,12 @@ body {
   overflow-wrap: anywhere;
   line-height: 1.65;
 }
+.userMenu .option {
+  padding: 9px 10px;
+  font-size: 13px;
+  font-weight: 460;
+  justify-content: flex-start;
+}
 .userMenu .option small {
   margin: 0 0 0 auto;
 }
