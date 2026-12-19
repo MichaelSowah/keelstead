@@ -32,6 +32,7 @@ func TestExactPublicContracts(t *testing.T) {
 		{"GET", "environments/" + id + "/domains", "domains", "domains", `{"items":[{"domain":"one.test","status":"none","issuer":"","expiresAt":null}]}`},
 		{"GET", "environments/" + id + "/databases", "databases", "databases", `{"items":[{"name":"app","engine":"postgresql-16","status":"incomplete","sizeBytes":null}]}`},
 		{"GET", "environments/" + id + "/backups", "backups", "backups", `{"items":[{"id":"` + id + `","completedAt":"2026-12-19T03:30:00Z","sizeBytes":4096,"offsite":true,"check":"passed"}],"schedule":{"daily":"03:30","offsite":true,"active":true}}`},
+		{"GET", "environments/" + id + "/settings", "settings", "settings", `{"port":8080,"healthPath":"/up","memoryMiB":256,"uploads":true,"spa":false,"variables":[{"name":"APP_KEY","secret":true}],"pending":false}`},
 		{"GET", "releases", "recent_releases", "recent_releases", `{"items":[{"environmentId":"` + id + `","domain":"one.test","type":"static","revision":3,"publishedAt":"2026-12-19T10:00:00Z","action":"deploy","visibility":"local","source":"operator","live":true}]}`},
 		{"GET", "jobs/" + job, "job", "job", strings.TrimSuffix(jobItem, "}") + `,"waitCode":"paused","blocksLaterChanges":true}`},
 		{"GET", "jobs", "jobs", "jobs", `{"items":[` + jobItem + `],"nextCursor":""}`},
@@ -49,11 +50,12 @@ func TestExactPublicContracts(t *testing.T) {
 				r.Header.Set("Content-Type", "application/json")
 				w := httptest.NewRecorder()
 				sessionHTTP(func(q *Request) Response {
-					if q.Action != tc.action || q.Action == "job" && q.Target != job || q.Action == "environment" && q.Target != id || q.Action == "releases" && q.Target != id || q.Action == "domains" && q.Target != id || q.Action == "databases" && q.Target != id || q.Action == "backups" && q.Target != id {
+					if q.Action != tc.action || q.Action == "job" && q.Target != job || q.Action == "environment" && q.Target != id || q.Action == "releases" && q.Target != id || q.Action == "domains" && q.Target != id || q.Action == "databases" && q.Target != id || q.Action == "backups" && q.Target != id || q.Action == "settings" && q.Target != id {
 						t.Fatal(q.Action)
 					}
 					res := Response{Code: test.code, ID: requestID, Token: "private", Proof: "example", Expiry: 100,
 						Page: &Page{Items: []SiteItem{{Summary: s, State: "stopped", Workers: "below-target"}}}, Environment: &Environment{Summary: s, State: "local-active", SchedulerState: "disabled", Workers: []Worker{{Group: "imports", Desired: 2, Running: 1, DrainSeconds: 30}}},
+						Settings:  &SiteSettings{Port: 8080, HealthPath: "/up", MemoryMiB: 256, Uploads: true, Variables: []Variable{{Name: "APP_KEY", Secret: true}}},
 						Backups:   &BackupList{Items: []RecoveryPoint{{ID: id, CompletedAt: "2026-12-19T03:30:00Z", SizeBytes: 4096, Offsite: true, Check: "passed"}}, Schedule: &BackupSchedule{Daily: "03:30", Offsite: true, Active: true}},
 						Databases: &DatabaseList{Items: []Database{{Name: "app", Engine: "postgresql-16", Status: "incomplete"}}},
 						Domains:   &DomainList{Items: []Domain{{Domain: "one.test", Status: "none"}}},
@@ -90,7 +92,7 @@ func TestExactPublicContracts(t *testing.T) {
 
 func TestReadQueryAndPath(t *testing.T) {
 	cursor := strings.Repeat("x", 80)
-	for _, path := range []string{"environments?cursor=" + cursor + "&cursor=" + cursor, "environments?limit=1", "environments?cursor=", "environments?", "environments/one.test", "environments/" + strings.Repeat("a", 36) + "/releases?all=true", "environments/" + strings.Repeat("a", 36) + "/releases/", "environments//releases", "environments/" + strings.Repeat("a", 35) + "/releases", "jobs/" + strings.Repeat("a", 36) + "/releases", "releases?", "releases?cursor=" + cursor, "environments/" + strings.Repeat("a", 36) + "/domains?all=true", "environments/" + strings.Repeat("a", 36) + "/domains/x", "environments//domains", "environments/" + strings.Repeat("a", 36) + "/databases?x", "environments//databases", "environments/" + strings.Repeat("a", 36) + "/backups?x", "environments//backups", "releases/", "releases/" + strings.Repeat("a", 36), "jobs/" + strings.Repeat("b", 36) + "?debug=true", "%65nvironments",
+	for _, path := range []string{"environments?cursor=" + cursor + "&cursor=" + cursor, "environments?limit=1", "environments?cursor=", "environments?", "environments/one.test", "environments/" + strings.Repeat("a", 36) + "/releases?all=true", "environments/" + strings.Repeat("a", 36) + "/releases/", "environments//releases", "environments/" + strings.Repeat("a", 35) + "/releases", "jobs/" + strings.Repeat("a", 36) + "/releases", "releases?", "releases?cursor=" + cursor, "environments/" + strings.Repeat("a", 36) + "/domains?all=true", "environments/" + strings.Repeat("a", 36) + "/domains/x", "environments//domains", "environments/" + strings.Repeat("a", 36) + "/databases?x", "environments//databases", "environments/" + strings.Repeat("a", 36) + "/backups?x", "environments//backups", "environments/" + strings.Repeat("a", 36) + "/settings?x", "environments//settings", "releases/", "releases/" + strings.Repeat("a", 36), "jobs/" + strings.Repeat("b", 36) + "?debug=true", "%65nvironments",
 		"jobs?", "jobs?view=", "jobs?view=other", "jobs?view=all&view=all", "jobs?cursor=" + cursor[1:], "jobs?cursor=" + cursor + "&cursor=" + cursor,
 		"jobs?limit=5", "jobs?view=all&", "jobs?view=al%6C", "jobs?view=all;cursor=" + cursor, "jobs/", "jobs?cursor"} {
 		r := httptest.NewRequest("GET", "/api/v1/"+path, nil)

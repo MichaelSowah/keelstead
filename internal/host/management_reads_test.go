@@ -448,3 +448,38 @@ func TestManagementBackups(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestManagementSettings(t *testing.T) {
+	ctx := t.Context()
+	l, o, _ := sandbox(t)
+	_, err := l.initialize(o, testMount)
+	must(t, err)
+	m := SiteManager{host: l, supported: func() error { return nil }, services: func() []Check { return nil }}
+	app, err := m.Create(site.Spec{Domain: "settings.test", Type: "docker", Port: 8080, Health: "/up"})
+	must(t, err)
+	got, err := m.ManagementSettings(ctx, app.ID)
+	must(t, err)
+	if got.Port != 8080 || got.HealthPath != "/up" || got.MemoryMiB != 256 || got.Uploads || got.SPA || got.Variables == nil || len(got.Variables) != 0 || got.Pending {
+		t.Fatal(got)
+	}
+	_, err = m.ChangeSettings(app.Domain, map[string]site.Setting{"APP_ENV": {Value: "production"}, "APP_KEY": {Value: "do-not-send", Secret: true}})
+	must(t, err)
+	got, err = m.ManagementSettings(ctx, app.ID)
+	must(t, err)
+	if !slices.Equal(got.Variables, []management.Variable{{Name: "APP_ENV"}, {Name: "APP_KEY", Secret: true}}) || !got.Pending {
+		t.Fatal(got)
+	}
+	if raw, _ := json.Marshal(got); strings.Contains(string(raw), "production") || strings.Contains(string(raw), "do-not-send") {
+		t.Fatal("setting value sent", string(raw))
+	}
+	static, err := m.Create(site.Spec{Domain: "spa.test", Type: "static", Health: "/", SPA: true})
+	must(t, err)
+	got, err = m.ManagementSettings(ctx, static.ID)
+	must(t, err)
+	if got.Port != 0 || got.MemoryMiB != 0 || got.HealthPath != "" || !got.SPA || len(got.Variables) != 0 {
+		t.Fatal(got)
+	}
+	if _, err = m.ManagementSettings(ctx, uuid.NewString()); !errors.Is(err, site.ErrMissing) {
+		t.Fatal(err)
+	}
+}

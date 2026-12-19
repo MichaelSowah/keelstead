@@ -216,7 +216,8 @@ export function createModel(source) {
       return [k, obj[k] ?? '—']
     }),
     tip,
-    edit: () => edit(title, obj, fields, undefined, tip)
+    edit: () => edit(title, obj, fields, undefined, tip),
+    attrs: off('edit')
   })
   function collection(title, items, fields, defaults, sub = '') {
     const keys = fields.map((f) => (typeof f === 'string' ? f : f[0]))
@@ -226,11 +227,11 @@ export function createModel(source) {
       items.map((i) =>
         row(
           keys.map((k) => (['Status', 'Action'].includes(k) ? pill(i[k]) : i[k])),
-          act('Edit', () => action(i)),
+          act('Edit', () => action(i), '', 'editList'),
           del(title, items, i)
         )
       ),
-      add('Add ' + title, () => action()),
+      act('Add ' + title, () => action(), 'plus', 'editList'),
       sub || 'No ' + title + ' entries yet.'
     )
   }
@@ -699,7 +700,8 @@ export function createModel(source) {
     }
     if (!a) return null
     if (p === 'Settings') {
-      const fields = [
+      // A source may list only the settings it stores.
+      const fields = a.runtimeFields ?? [
         ...(a.php
           ? [
               ['Engine', ['FrankenPHP', 'PHP-FPM']],
@@ -739,6 +741,7 @@ export function createModel(source) {
           'Save candidate',
           'Production stays unchanged until a tested release is promoted.'
         )
+      spec.attrs = off('record')
       return spec
     }
     if (p === 'Environment')

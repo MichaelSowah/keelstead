@@ -99,6 +99,7 @@ export default { components: { DashboardPanel, RecordTable }, setup: useDashboar
           color="neutral"
           v-if="editing?.key !== title"
           class="btn"
+          v-bind="recs.attrs"
           @click="inlineAt(title, recs.edit)"
         >
           <Icon name="pencil" />
@@ -168,10 +169,10 @@ export default { components: { DashboardPanel, RecordTable }, setup: useDashboar
           Purge cache
         </UButton>
         <div class="row wrap" v-if="p === 'Settings' && curr">
-          <UButton variant="link" color="neutral" class="btn" @click="stopSite(curr)">
+          <UButton variant="link" color="neutral" class="btn" v-bind="off('stopSite')" @click="stopSite(curr)">
             {{ curr.stopped ? 'Start site' : 'Stop site' }}
           </UButton>
-          <UButton variant="link" color="neutral" class="btn red" @click="retire(curr)">Retire site</UButton>
+          <UButton variant="link" color="neutral" class="btn red" v-bind="off('retire')" @click="retire(curr)">Retire site</UButton>
         </div>
       </template>
     </div>

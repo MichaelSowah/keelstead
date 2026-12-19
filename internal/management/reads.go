@@ -122,6 +122,27 @@ type BackupList struct {
 	Schedule *BackupSchedule `json:"schedule"`
 }
 
+// SiteSettings are the settings Keelstead stores for a site. Port and
+// MemoryMiB are 0 and Variables empty for static and proxy sites; SPA only
+// applies to static sites. Variables carry names and the secret flag from
+// the latest settings revision; values, images and proxy addresses never
+// leave the agent. Pending means that revision is not live yet.
+type SiteSettings struct {
+	Port       int        `json:"port"`
+	HealthPath string     `json:"healthPath"`
+	MemoryMiB  int64      `json:"memoryMiB"`
+	Uploads    bool       `json:"uploads"`
+	SPA        bool       `json:"spa"`
+	Variables  []Variable `json:"variables"`
+	Pending    bool       `json:"pending"`
+}
+
+// Variable is an application setting's name and whether it is secret.
+type Variable struct {
+	Name   string `json:"name"`
+	Secret bool   `json:"secret"`
+}
+
 // SiteRelease is a release in the server-wide history, with its site.
 type SiteRelease struct {
 	EnvironmentID string `json:"environmentId"`
@@ -198,7 +219,7 @@ func parseRead(r *http.Request, req *Request) {
 		return
 	}
 	if rest, ok := strings.CutPrefix(r.URL.Path, list+"/"); ok {
-		for suffix, action := range map[string]string{"/releases": "releases", "/domains": "domains", "/databases": "databases", "/backups": "backups"} {
+		for suffix, action := range map[string]string{"/releases": "releases", "/domains": "domains", "/databases": "databases", "/backups": "backups", "/settings": "settings"} {
 			if id, ok := strings.CutSuffix(rest, suffix); ok && len(id) == 36 && !strings.Contains(id, "/") {
 				req.Action, req.Target = action, id
 				return

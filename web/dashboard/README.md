@@ -28,12 +28,12 @@ One design, one stylesheet, one component library, two data sources.
 - `src/live/` supplies data and actions from the management API.
 
 `src/live/source.js` lists what it connects: today the Sites list, site Overview and Backups, the Deployments
-release history, the Domains panel, the Database tab, worker groups and the scheduler, the Backups panels, and
-Activity jobs (with job details) and deployments. Every other page, server tab and panel shows **Not connected
-yet** instead of its content, so the console never shows sample data. A button whose action the source does not
-provide is dimmed, labelled **Not connected yet**, and reports the same when clicked. The review source lists
-nothing, so it shows every screen. Sign in keeps the approved Email field; the API checks only the password
-until accounts arrive in v0.4.
+release history, the Domains panel, the Database tab, worker groups and the scheduler, the Backups panels,
+Settings (Domain settings, Runtime and Environment), and Activity jobs (with job details) and deployments. Every
+other page, server tab and panel shows **Not connected yet** instead of its content, so the console never shows
+sample data. A button whose action the source does not provide is dimmed, labelled **Not connected yet**, and
+reports the same when clicked. The review source lists nothing, so it shows every screen. Sign in keeps the
+approved Email field; the API checks only the password until accounts arrive in v0.4.
 
 To connect a feature, add its API contract, authorization, errors and progress handling, supply the fields its
 view consumes in `src/live/source.js`, and add it to that list. Keep the SSH tunnel and CLI-only operations in place.

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { delaySeconds, Failure, validID, validBackupList, validDatabase, validDomain, validWorker, validRelease, validSiteRelease } from '../src/api.ts'
+import { delaySeconds, Failure, validID, validBackupList, validDatabase, validSettings, validDomain, validWorker, validRelease, validSiteRelease } from '../src/api.ts'
 import { age, utc, jobResult, statusLabel, pending, statusKind, typeName } from '../src/presentation.ts'
 import { bundledIcons } from '../src/icons.ts'
 import { icons } from '@iconify-json/lucide'
@@ -110,4 +110,13 @@ test('backup lists carry no checksums and only fixed check codes', () => {
   for (const bad of [{ daily: '3:30' }, { daily: '24:00' }, { active: 1 }])
     assert.equal(validBackupList({ items: [], schedule: { ...s, ...bad } }), false, JSON.stringify(bad))
   assert.equal(validBackupList({ items: Array(51).fill(b), schedule: null }), false)
+})
+
+test('settings carry names of application settings, never values', () => {
+  const x = { port: 8080, healthPath: '/up', memoryMiB: 256, uploads: true, spa: false, variables: [{ name: 'APP_KEY', secret: true }], pending: false }
+  assert.equal(validSettings(x), true)
+  assert.equal(validSettings({ ...x, port: 0, healthPath: '', memoryMiB: 0, variables: [] }), true)
+  for (const bad of [{ port: 70000 }, { healthPath: 'up' }, { healthPath: '/a b' }, { memoryMiB: -1 }, { pending: 1 },
+    { variables: [{ name: 'APP KEY', secret: false }] }, { variables: [{ name: 'APP_KEY', secret: true, value: 'x' }].map(({ value, ...v }) => ({ ...v, secret: 'yes' })) }])
+    assert.equal(validSettings({ ...x, ...bad }), false, JSON.stringify(bad))
 })

@@ -82,6 +82,12 @@ func (f *readHost) ManagementBackups(_ context.Context, id string) (management.B
 	}
 	return management.BackupList{}, f.failure
 }
+func (f *readHost) ManagementSettings(_ context.Context, id string) (management.SiteSettings, error) {
+	if f.during != nil {
+		f.during()
+	}
+	return management.SiteSettings{}, f.failure
+}
 func (f *readHost) ManagementTarget(_ context.Context, server, inventory, id, domain string) error {
 	if f.binding.Server != server || f.binding.Inventory != inventory || f.binding.Environment != id || domain != "one.test" {
 		return site.ErrMissing
@@ -99,7 +105,7 @@ func readLab(t *testing.T) (*authLab, *readHost, management.Request) {
 }
 
 func TestManagementReadSessions(t *testing.T) {
-	for _, action := range []string{"environments", "environment", "releases", "recent_releases", "domains", "databases", "backups", "job"} {
+	for _, action := range []string{"environments", "environment", "releases", "recent_releases", "domains", "databases", "backups", "settings", "job"} {
 		t.Run(action, func(t *testing.T) {
 			l, _, r := readLab(t)
 			r.Action = action

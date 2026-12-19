@@ -163,6 +163,25 @@ func (h demoHost) ManagementBackups(_ context.Context, id string) (management.Ba
 	}
 	return management.BackupList{}, site.ErrMissing
 }
+// Stored settings: names of application settings only, never values.
+func (h demoHost) ManagementSettings(_ context.Context, id string) (management.SiteSettings, error) {
+	for i := 0; i < 26; i++ {
+		if v := sample(i); v.ID == id {
+			out := management.SiteSettings{Variables: []management.Variable{}}
+			switch v.Type {
+			case "static":
+				out.SPA = true
+			case "proxy":
+				out.HealthPath = "/health"
+			default:
+				out.Port, out.HealthPath, out.MemoryMiB, out.Uploads = 8080, "/health", 512, v.Type == "php"
+				out.Variables = []management.Variable{{Name: "APP_ENV"}, {Name: "APP_KEY", Secret: true}}
+			}
+			return out, nil
+		}
+	}
+	return management.SiteSettings{}, site.ErrMissing
+}
 func (h demoHost) ManagementBackup(ctx context.Context, id string, revision int64) (string, Binding, error) {
 	e, err := h.ManagementEnvironment(ctx, id)
 	b := h.binding

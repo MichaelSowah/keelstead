@@ -75,6 +75,23 @@ export const validBackupList = (l: BackupList) => Array.isArray(l.items) && l.it
   l.items.every(validRecoveryPoint) && (l.schedule === null || typeof l.schedule === 'object' &&
   /^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(l.schedule.daily) && typeof l.schedule.offsite === 'boolean' &&
   typeof l.schedule.active === 'boolean')
+// Settings Keelstead stores for a site: names of application settings only.
+export interface Variable { name: string; secret: boolean }
+export interface SiteSettings {
+  port: number
+  healthPath: string
+  memoryMiB: number
+  uploads: boolean
+  spa: boolean
+  variables: Variable[]
+  pending: boolean
+}
+const settingName = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/
+export const validSettings = (x: SiteSettings) => Number.isSafeInteger(x.port) && x.port >= 0 && x.port <= 65535 &&
+  typeof x.healthPath === 'string' && (x.healthPath === '' || /^\/[A-Za-z0-9._~/-]{0,254}$/.test(x.healthPath)) &&
+  Number.isSafeInteger(x.memoryMiB) && x.memoryMiB >= 0 && typeof x.uploads === 'boolean' &&
+  typeof x.spa === 'boolean' && typeof x.pending === 'boolean' && Array.isArray(x.variables) && x.variables.length <= 500 &&
+  x.variables.every((v) => typeof v.name === 'string' && settingName.test(v.name) && typeof v.secret === 'boolean')
 // A release in the server-wide history, with its site.
 export interface SiteRelease extends Release {
   environmentId: string

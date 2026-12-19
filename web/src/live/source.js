@@ -9,6 +9,7 @@ import { finished } from '../backups'
 import { human, jobName, jobResult, jobTarget, sourceName, statusLabel, utc, waitReasons } from '../presentation'
 import { types } from '../../dashboard/data.js'
 import { calendarDay, sl } from '../../dashboard/model.js'
+import { serviceSite, targetLabel } from '../../dashboard/serving.js'
 
 const host = location.hostname
 const typeIndex = { php: 0, go: 1, static: 2, docker: 3, proxy: 4, node: 5 }
@@ -100,6 +101,26 @@ const scheduleFrom = (x, site) => ({
   Destination: x.offsite ? 'Local + off-site' : 'Local',
   Retention: 'Manual'
 })
+// Settings: only what Keelstead stores. Values of application settings,
+// images and proxy addresses stay on the server.
+function settingsInto(site, x) {
+  const onOff = (v) => (v ? 'Enabled' : 'Disabled')
+  site.settings = {
+    'HTTP port': x.port ? String(x.port) : '',
+    'Health path': x.healthPath,
+    'Container memory': x.memoryMiB ? x.memoryMiB + ' MiB' : '',
+    Uploads: onOff(x.uploads),
+    'SPA fallback': onOff(x.spa)
+  }
+  site.runtimeFields =
+    site.type === 2
+      ? ['SPA fallback']
+      : site.type === 4
+        ? ['Health path']
+        : [...(site.php ? ['HTTP port'] : []), 'Health path', 'Container memory', 'Uploads']
+  const value = x.pending ? 'Hidden · not live yet' : 'Hidden'
+  site.vars = x.variables.map((v) => ({ Name: v.name, Value: value, Type: v.secret ? 'Secret' : 'Setting' }))
+}
 const minutesSince = (stamp) => (stamp ? Math.max(0, Math.floor((Date.now() - Date.parse(stamp)) / 60000)) : null)
 
 // The approved screens read the review's site shape. Every field the API does not
@@ -232,7 +253,7 @@ const aliases = {
   Databases: 'Database'
 }
 
-function liveActions({ s, active, tabs, serverNav, serverTabs, dismiss, note, jump, centerActiveTab, confirm, modal }) {
+function liveActions({ s, curr, active, tabs, serverNav, serverTabs, dismiss, note, jump, centerActiveTab, confirm, modal }) {
   const router = useRouter()
   const route = useRoute()
   const c = useConsole({ allSites: true, accepted: (id, jobId, revision) => follow(id, jobId, revision) })
@@ -358,6 +379,7 @@ function liveActions({ s, active, tabs, serverNav, serverTabs, dismiss, note, ju
     const kept = c.backupList.value
     s.backups = (kept?.items || []).map((b) => recoveryFrom(b, site))
     s.schedules = kept?.schedule ? [scheduleFrom(kept.schedule, site)] : []
+    if (c.settings.value) settingsInto(site, c.settings.value)
     delete site.workerHealth
     const at = s.sites.findIndex((a) => a.id === detail.id)
     site.capture = s.sites[at]?.capture
@@ -592,6 +614,44 @@ function liveActions({ s, active, tabs, serverNav, serverTabs, dismiss, note, ju
     backup,
     resolveError,
     taskDetails,
+    // Domain settings, read-only until root folders arrive in v0.3.9.
+    directory: reactive({
+      locked: true,
+      proxy: false,
+      changed: false,
+      pending: false,
+      error: '',
+      portError: '',
+      resolved: '',
+      attrs: { 'aria-disabled': 'true', title: 'Not connected yet' },
+      get service() {
+        return serviceSite(curr.value)
+      },
+      // Live sites leave php unset (no version to show); PHP is type 0.
+      get label() {
+        return curr.value.type === 0 ? 'Root directory' : targetLabel(curr.value)
+      },
+      get draft() {
+        return 'Root folder settings arrive in v0.3.9'
+      },
+      set draft(_) {},
+      get port() {
+        return curr.value.settings['HTTP port'] || ''
+      },
+      set port(_) {},
+      get hint() {
+        const a = curr.value
+        return a.type === 2
+          ? 'Visitors see the folder chosen at deploy (--dir).'
+          : a.type === 4
+            ? 'The origin is kept on the server.'
+            : 'The image sets the folder the application uses.'
+      },
+      reset() {},
+      browse: () => note('Not connected yet'),
+      finish() {},
+      save: () => note('Not connected yet')
+    }),
     // The site itself, outside the console, without the console's address.
     openSite: (a) => window.open('https://' + a.name, '_blank', 'noopener,noreferrer'),
     uuid: (id) => id
@@ -601,9 +661,9 @@ function liveActions({ s, active, tabs, serverNav, serverTabs, dismiss, note, ju
 // What the management API connects today. Every other page, tab and panel shows
 // "Not connected yet" rather than sample or empty content.
 const connected = {
-  site: ['Overview', 'Deployments', 'Domains & SSL', 'Database', 'Workers & Cron', 'Backups'],
+  site: ['Overview', 'Deployments', 'Domains & SSL', 'Database', 'Workers & Cron', 'Backups', 'Settings'],
   server: { Activity: ['Jobs', 'Deployments'] },
-  panels: ['Release history', 'Deployments', 'Domains', 'Databases', 'Database users', 'Worker groups', 'Scheduler', 'Recovery points', 'Schedules', 'Restore']
+  panels: ['Release history', 'Deployments', 'Domains', 'Databases', 'Database users', 'Worker groups', 'Scheduler', 'Recovery points', 'Schedules', 'Restore', 'Runtime', 'Environment']
 }
 
 export default { s, host, actions: liveActions, connected }
