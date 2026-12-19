@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue'
+import type { CommandPaletteGroup, InputProps } from '@nuxt/ui'
 import { useRouter } from 'vue-router'
 import type { Environment, Page } from './api'
 import { listSites } from './console'
 import { typeName } from './presentation'
+import CursorPager from './CursorPager.vue'
 
 const props = defineProps<{
   kind: 'Search Keelstead' | 'Switch site' | 'Quick guide'
@@ -15,13 +17,11 @@ const props = defineProps<{
 const emit = defineEmits<{ close: []; failure: [error: unknown] }>()
 const router = useRouter()
 const query = ref('')
-const index = ref(0)
 const page = shallowRef(props.page)
 const history = ref(props.page ? props.cursors : [''])
 const loading = ref(false)
 const failed = ref(false)
 const controller = new AbortController()
-const search = ref<HTMLInputElement>()
 const matches = computed(() => {
   const entries = (page.value?.items ?? []).map(item => ({
     name: item.domain, detail: typeName(item.type), path: '/environments/' + item.id
@@ -34,8 +34,14 @@ const matches = computed(() => {
         { name: 'Backups', detail: props.site.domain, path: path + '#backups' })
     }
   }
-  return entries.filter(entry => (entry.name + ' ' + entry.detail).toLowerCase().includes(query.value.trim().toLowerCase()))
+  return entries
 })
+const groups = computed<CommandPaletteGroup[]>(() => [{
+  id: 'destinations',
+  items: matches.value.map(entry => ({ label: entry.name, suffix: entry.detail, onSelect: () => choose(entry.path) }))
+}])
+// The palette's input takes any input attribute; its type lists only the Nuxt UI props.
+const input = { 'aria-label': 'Search destinations' } as unknown as InputProps
 async function load(stack: string[]) {
   if (loading.value || props.cooldown) return
   loading.value = true
@@ -52,56 +58,40 @@ async function load(stack: string[]) {
     loading.value = false
   }
 }
-function move(step: number) {
-  const count = matches.value.length
-  if (!count) return
-  index.value = (index.value + step + count) % count
-  document.getElementById('result-' + index.value)?.scrollIntoView({ block: 'nearest' })
+function go(n: number) {
+  const next = page.value?.nextCursor
+  if (n <= history.value.length) void load(history.value.slice(0, n))
+  else if (next) void load([...history.value, next])
 }
-function choose(i: number) {
-  const entry = matches.value[i]
-  if (entry) {
-    emit('close')
-    void router.push(entry.path)
-  }
+function choose(path: string) {
+  emit('close')
+  void router.push(path)
 }
-watch(matches, () => { index.value = 0 })
 onMounted(() => {
-  if (props.kind === 'Quick guide') return
-  void nextTick(() => search.value?.focus())
-  if (!page.value) void load(history.value)
+  if (props.kind !== 'Quick guide' && !page.value) void load(history.value)
 })
 onUnmounted(() => controller.abort())
 </script>
 
 <template>
-  <UModal :open="true" :title="kind" :transition="false" :close="false" :ui="{ overlay: 'backup-shade', content: 'workspace-dialog' }"
+  <UModal :open="true" :title="kind" :transition="false" :ui="{ overlay: 'backup-shade', content: 'workspace-dialog' }"
     @update:open="value => { if (!value) emit('close') }">
     <template #body>
-      <button class="more close" aria-label="Close" @click="emit('close')"><UIcon name="i-lucide-x" /></button>
       <div v-if="kind === 'Quick guide'" class="guide">
         <strong>Find a site</strong><p>Press ⌘ K or Ctrl K to search by domain or application. Search and filters apply to one page at a time.</p>
         <strong>Check site health</strong><p>Open a site to check its live revision, worker counts and scheduler.</p>
         <strong>Back up a site</strong><p>Choose Back up, review the domain and revision, then confirm. Keep the job link to check progress later.</p>
       </div>
       <template v-else>
-        <label class="find"><UIcon name="i-lucide-search" />
-          <input ref="search" v-model="query" type="search" role="combobox" aria-label="Search destinations" aria-expanded="true"
-            aria-controls="destinations" :aria-activedescendant="matches.length ? 'result-' + index : undefined"
-            placeholder="Search this page…" @keydown.down.prevent="move(1)" @keydown.up.prevent="move(-1)" @keydown.enter.prevent="choose(index)">
-        </label>
-        <div id="destinations" class="destinations" role="listbox" aria-label="Destinations">
-          <button v-for="(entry, i) in matches" :key="entry.name + entry.path" :id="'result-' + i" role="option"
-            tabindex="-1" :aria-selected="i === index" @click="choose(i)">{{ entry.name }}<span>{{ entry.detail }}</span></button>
-        </div>
-        <p v-if="loading" role="status">Loading sites…</p>
-        <p v-else-if="failed || cooldown" role="alert">Unable to load sites. <button :disabled="!!cooldown" @click="load(history)">Try again</button></p>
-        <p v-else-if="!matches.length" role="status">No matches on this page.</p>
-        <div class="pages" v-if="page && (page.nextCursor || history.length > 1)">
-          <UButton variant="outline" :disabled="loading || !!cooldown || history.length < 2" @click="load(history.slice(0,-1))">Previous</UButton>
-          <span>Page {{ history.length }}</span>
-          <UButton variant="outline" :disabled="loading || !!cooldown || !page.nextCursor" @click="load([...history, page.nextCursor])">Next</UButton>
-        </div>
+        <UCommandPalette v-model:search-term="query" class="palette" :groups="groups" :loading="loading" :input="input"
+          placeholder="Search this page…" :fuse="{ resultLimit: 40 }" :ui="{ input: 'find' }">
+          <template #empty><p role="status">{{ loading ? 'Loading sites…' : 'No matches on this page.' }}</p></template>
+        </UCommandPalette>
+        <UAlert v-if="!loading && (failed || cooldown)" class="alert" color="error" variant="subtle" role="alert" title="Unable to load sites.">
+          <template #actions><UButton variant="outline" color="neutral" :disabled="!!cooldown" @click="load(history)">Try again</UButton></template>
+        </UAlert>
+        <CursorPager v-if="page && (page.nextCursor || history.length > 1)" :number="history.length" :more="!!page.nextCursor"
+          :disabled="loading || !!cooldown" @go="go" />
       </template>
     </template>
   </UModal>

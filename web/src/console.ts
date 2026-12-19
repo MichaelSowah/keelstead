@@ -41,6 +41,8 @@ export function useConsole() {
   const retryAt = ref(0)
   const cooldown = computed(() => Math.max(0, Math.ceil((retryAt.value - now.value) / 1000)))
   const cursors = ref([''])
+  // Cursors of the job pages visited, newest last, as for sites.
+  const jobCursors = ref([''])
   let proof = ''
   let flight: AbortController | undefined
   let interval: number
@@ -60,6 +62,7 @@ export function useConsole() {
     menu.value = paused.value = false
     site.value = job.value = page.value = jobs.value = undefined
     cursors.value = ['']
+    jobCursors.value = ['']
   }
   function lock(message: string, end = true) {
     if (end) backup.endSession()
@@ -149,7 +152,7 @@ export function useConsole() {
       page.value = result
       cursors.value = history
     } else if (route.name === 'activity') {
-      const result = await listJobs(view.value, undefined, signal)
+      const result = await listJobs(view.value, jobCursors.value.at(-1), signal)
       signal.throwIfAborted()
       jobs.value = result
     } else if (!validID(id)) {
@@ -211,19 +214,23 @@ export function useConsole() {
   function chooseView(choice: JobView) {
     if (cooldown.value || busy.value || choice === view.value) return
     view.value = choice
+    jobCursors.value = ['']
     void refresh()
   }
-  // Older rows only. Jobs that arrive meanwhile appear after Check again.
-  function moreJobs() {
+  // Page n of the jobs visited so far, or the next one. Jobs that arrive
+  // meanwhile appear on page 1.
+  function pageJobs(n: number) {
     const current = jobs.value
-    if (!current?.nextCursor || busy.value || cooldown.value) return
+    const history = n <= jobCursors.value.length ? jobCursors.value.slice(0, n)
+      : n === jobCursors.value.length + 1 && current?.nextCursor ? [...jobCursors.value, current.nextCursor] : undefined
+    if (!history || busy.value || cooldown.value) return
     const chosen = view.value
     void run(async signal => {
-      const next = await listJobs(chosen, current.nextCursor, signal)
+      const result = await listJobs(chosen, history.at(-1), signal)
       signal.throwIfAborted()
       if (jobs.value !== current || view.value !== chosen) return
-      const seen = new Set(current.items.map(item => item.id))
-      jobs.value = { items: [...current.items, ...next.items.filter(item => !seen.has(item.id))], nextCursor: next.nextCursor }
+      jobs.value = result
+      jobCursors.value = history
     })
   }
   function login() {
@@ -333,5 +340,5 @@ export function useConsole() {
     document.removeEventListener('pointerdown', activity)
   })
   return { backup, confirmBackup, lookupFailure, session, canLogin, password, expires, login, logout, menu, refresh, notice, busy,
-    page, site, job, jobs, view, chooseView, moreJobs, cursors, cooldown, now, paused }
+    page, site, job, jobs, view, chooseView, pageJobs, jobCursors, cursors, cooldown, now, paused }
 }
