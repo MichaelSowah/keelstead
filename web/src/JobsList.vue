@@ -10,12 +10,18 @@ const empty = { all: 'No jobs yet.', active: 'No jobs are queued or running.', r
 </script>
 
 <template>
-  <div class="title"><h1>Jobs</h1><span class="count">{{ jobs.items.length }} shown</span></div>
-  <p class="lead">Every queued job on this server, from the dashboard or the terminal. Read only: review and acknowledge holds with <code>keelstead agent status</code>.</p>
-  <nav class="tabs" aria-label="Job filters">
-    <button v-for="choice in jobViews" :key="choice" :aria-pressed="view === choice" :class="{ chosen: view === choice }"
-      :disabled="disabled" @click="emit('view', choice)">{{ viewNames[choice] }}</button>
+  <div class="title"><h1>Server</h1></div>
+  <nav class="tabs" aria-label="Server sections">
+    <RouterLink to="/server/activity" aria-current="page" class="chosen">Activity</RouterLink>
   </nav>
+  <div class="heading">
+    <h2>Jobs</h2><span class="count">{{ jobs.items.length }} shown</span>
+    <div class="segmented" role="group" aria-label="Job filters">
+      <button v-for="choice in jobViews" :key="choice" :aria-pressed="view === choice" :disabled="disabled"
+        @click="emit('view', choice)">{{ viewNames[choice] }}</button>
+    </div>
+  </div>
+  <p class="lead">Every queued job on this server, from the dashboard or the terminal. Read only: review and acknowledge holds with <code>keelstead agent status</code>.</p>
   <div v-if="jobs.items.length" class="card">
     <table class="jobs" aria-label="Jobs">
       <thead><tr><th>Job</th><th>Site</th><th>Source</th><th>Status</th><th>Submitted</th></tr></thead>

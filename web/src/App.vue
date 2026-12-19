@@ -25,7 +25,7 @@ const reveal = ref(false)
 const requested = ref('')
 const backups = computed(() => route.hash === '#backups')
 // Single sites and jobs belong to their list's section.
-const section = computed(() => route.path.startsWith('/jobs') ? 'jobs' : 'sites')
+const section = computed(() => /^\/(server|jobs)\//.test(route.path) ? 'server' : 'sites')
 
 function review(item: Summary) {
   requested.value = item.id
@@ -55,8 +55,8 @@ onUnmounted(() => document.removeEventListener('keydown', shortcut))
       </RouterLink>
       <RouterLink class="nav" to="/environments" :class="{ current: section === 'sites' }" :aria-current="section === 'sites' ? 'page' : undefined">
         <UIcon name="i-lucide-layers" />Sites</RouterLink>
-      <RouterLink class="nav" to="/jobs" :class="{ current: section === 'jobs' }" :aria-current="section === 'jobs' ? 'page' : undefined">
-        <UIcon name="i-lucide-list-checks" />Jobs</RouterLink>
+      <RouterLink class="nav" to="/server/activity" :class="{ current: section === 'server' }" :aria-current="section === 'server' ? 'page' : undefined">
+        <UIcon name="i-lucide-server" />Server</RouterLink>
       <button class="command" aria-label="Search Keelstead" @click="workspace = 'Search Keelstead'">
         <UIcon name="i-lucide-search" /><span>Search…</span><kbd>⌘ K</kbd>
       </button>
@@ -111,8 +111,8 @@ onUnmounted(() => document.removeEventListener('keydown', shortcut))
         </section>
       </div>
       <template v-else>
-        <div class="crumbs" v-if="$route.name !== 'sites' && $route.name !== 'jobs'">
-          <RouterLink v-if="$route.name === 'job'" to="/jobs" class="back"><UIcon name="i-lucide-arrow-left" />Jobs</RouterLink>
+        <div class="crumbs" v-if="$route.name !== 'sites' && $route.name !== 'activity'">
+          <RouterLink v-if="$route.name === 'job'" to="/server/activity" class="back"><UIcon name="i-lucide-arrow-left" />Server activity</RouterLink>
           <RouterLink v-else to="/environments" class="back"><UIcon name="i-lucide-arrow-left" />Sites</RouterLink>
           <button v-if="site" class="back" @click="workspace = 'Switch site'">Switch site<UIcon name="i-lucide-chevrons-up-down" /></button>
         </div>

@@ -456,7 +456,7 @@ The tables reproduce each feature name from the [audit](v0.3.8-audit.md#inventor
 | Role, Sites | v0.4 |  |
 | Status, Active / Invited / Disabled | v0.4 |  |
 | Remove user | v0.4 |  |
-| Activity, Jobs | v0.3.8 | Operator jobs only. |
+| Activity, Jobs | v0.3.8 | All queue jobs, labelled Dashboard or Terminal, under the [job history contract](v0.3.8-job-history.md). |
 | Job history cursor (gap) | v0.3.8 |  |
 | Details / Done | v0.3.8 |  |
 | Review | v0.3.8 | Read blocked-job details. No acknowledgement. |

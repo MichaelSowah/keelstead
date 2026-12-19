@@ -254,10 +254,11 @@ footer { justify-content: space-between; padding-block: 20px; border-top: 1px so
 .dark .shortfall td, .dark .status[data-state=attention], .dark .backup-note:has([role=alert]), .dark .backup-note[role=alert] { background: #392a19; color: #ffc27a; }
 .dark .alert, .dark .status[data-state=failed] { background: #391d26; color: #ff9cac; }
 .nav:not(.current) { border-color: transparent; color: var(--muted); }
-.lead { color: var(--muted); font-size: 13.5px; margin: -6px 0 18px; }
-.tabs button { color: var(--muted); margin-right: 24px; padding: 12px 0; border-bottom: 2px solid transparent; font-weight: 520; }
-.tabs button:is(.chosen,:hover:not(:disabled)) { color: var(--blue); }
-.tabs button.chosen { border-color: var(--blue); font-weight: 600; }
+.heading { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 10px; }
+.heading h2 { font-size: 17px; font-weight: 620; color: var(--ink); }
+.heading .segmented { margin-left: auto; }
+.heading .segmented button { padding-inline: 11px; flex: none; }
+.lead { color: var(--muted); font-size: 13.5px; margin: 0 0 18px; }
 .jobs .domain small, .jobs td small { color: var(--muted); font-weight: 500; }
 .jobs td.faint { color: var(--muted); font-style: italic; }
 .jobs { width: 100%; }
@@ -273,4 +274,6 @@ footer { justify-content: space-between; padding-block: 20px; border-top: 1px so
   .jobs tbody tr + tr { border-top: 1px solid var(--line); }
   .jobs td { border: 0; padding: 0; font-size: 13px; }
   .jobs td:nth-child(4) { grid-area: 1/2/2/3; }
+  .heading .segmented { margin-left: 0; width: 100%; }
+  .heading .segmented button { flex: 1; padding-inline: 4px; }
 }

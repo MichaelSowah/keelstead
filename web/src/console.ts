@@ -148,7 +148,7 @@ export function useConsole() {
       signal.throwIfAborted()
       page.value = result
       cursors.value = history
-    } else if (route.name === 'jobs') {
+    } else if (route.name === 'activity') {
       const result = await listJobs(view.value, undefined, signal)
       signal.throwIfAborted()
       jobs.value = result

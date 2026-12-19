@@ -15,7 +15,9 @@ const router = createRouter({
     { path: '/login', name: 'login', component: App },
     { path: '/environments', name: 'sites', component: App },
     { path: '/environments/:id', name: 'site', component: App },
-    { path: '/jobs', name: 'jobs', component: App },
+    // Server sections. Overview and Storage & backups join as they ship.
+    { path: '/server', redirect: '/server/activity' },
+    { path: '/server/activity', name: 'activity', component: App },
     { path: '/jobs/:id', name: 'job', component: App }
   ]
 })
