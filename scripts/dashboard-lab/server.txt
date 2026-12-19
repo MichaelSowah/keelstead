@@ -190,6 +190,25 @@ func (h demoHost) ManagementHistory(_ context.Context, rangeCode string) (manage
 	return out, nil
 }
 
+// The lab host's services: fixed readings and the sites' runtimes.
+func (h demoHost) ManagementServices(context.Context) (management.ServiceList, error) {
+	mb := func(n int64) *int64 { n <<= 20; return &n }
+	return management.ServiceList{
+		Services: []management.Service{
+			{Name: "caddy", Version: "2.10.2", MemoryBytes: mb(96), State: "running"},
+			{Name: "postgresql", Version: "16.11", MemoryBytes: mb(622), State: "running"},
+			{Name: "docker", Version: "29.1.3", MemoryBytes: mb(282), State: "running"},
+			{Name: "agent", Version: "0.3.7", MemoryBytes: mb(41), State: "running"},
+			{Name: "api", Version: "0.3.7", State: "failed"},
+			{Name: "network", State: "active"},
+		},
+		Runtimes: []management.RuntimeUse{
+			{Runtime: "php", Version: "8.5", Template: true}, {Runtime: "php", Version: "8.4", Sites: 2, Template: true},
+			{Runtime: "go", Version: "1.26", Sites: 1}, {Runtime: "node", Version: "26", Template: true}, {Runtime: "node", Version: "24", Template: true},
+		},
+	}, nil
+}
+
 // The lab host's facts: fixed readings, no history.
 func (h demoHost) ManagementServer(context.Context) (management.ServerFacts, error) {
 	cpu, load := 23.8, 0.82

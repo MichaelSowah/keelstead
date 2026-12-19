@@ -121,6 +121,42 @@ function settingsInto(site, x) {
   const value = x.pending ? 'Hidden · not live yet' : 'Hidden'
   site.vars = x.variables.map((v) => ({ Name: v.name, Value: value, Type: v.secret ? 'Secret' : 'Setting' }))
 }
+// System services and runtimes from the services read. Controls stay
+// dimmed: restarts arrive in v0.4.5 and runtimes come with each site's image.
+const serviceLabels = {
+  caddy: ['Caddy', 'Web server'],
+  postgresql: ['PostgreSQL', 'Database'],
+  docker: ['Docker Engine', 'Containers'],
+  agent: ['Keelstead agent', 'Job processing'],
+  api: ['Keelstead API', 'Management'],
+  network: ['Network isolation', 'Container firewall']
+}
+const runtimeNames = { php: 'PHP', go: 'Go', node: 'Node.js' }
+function megabytes(n) {
+  if (n === null) return '—'
+  return n < 2 ** 30 ? Math.max(1, Math.round(n / 2 ** 20)) + ' MB' : (n / 2 ** 30).toFixed(2) + ' GB'
+}
+function servicesFrom(x) {
+  if (!x) return { services: [], engines: [] }
+  const states = { running: 'Running', stopped: 'Stopped', failed: 'Failed', unknown: 'Unknown', active: 'Active', missing: 'Not applied' }
+  return {
+    services: x.services.map((v) => ({
+      name: serviceLabels[v.name][0],
+      desc: serviceLabels[v.name][1],
+      version: v.version || '—',
+      mem: megabytes(v.memoryBytes),
+      on: v.state === 'running' || v.state === 'active',
+      state: states[v.state]
+    })),
+    engines: x.runtimes.map((r) => ({
+      Name: runtimeNames[r.runtime],
+      Version: r.version,
+      Available: r.sites > 0,
+      state: r.sites ? 'In use by ' + r.sites + (r.sites === 1 ? ' site' : ' sites') : 'Template ready'
+    }))
+  }
+}
+
 // The server card and metric cards from the host's facts. Address and region
 // are not recorded; a reading that was not taken shows a dash.
 function serverFrom(x) {
@@ -457,6 +493,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, dismis
   jobControls.page = (n) => c.pageJobs(n)
 
   watch(c.server, (facts) => Object.assign(s, serverFrom(facts || null)))
+  watch(c.services, (list) => Object.assign(s, servicesFrom(list || null)))
   // The model's ranges match the API's: a pick loads that range.
   watch(
     () => s.range,
@@ -801,8 +838,8 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, dismis
 // "Not connected yet" rather than sample or empty content.
 const connected = {
   site: ['Overview', 'Staging', 'Deployments', 'Domains & SSL', 'Database', 'Workers & Cron', 'Backups', 'Settings'],
-  server: { Overview: ['Summary'], Activity: ['Jobs', 'Deployments'] },
-  panels: ['Release history', 'Deployments', 'Domains', 'Databases', 'Database users', 'Worker groups', 'Scheduler', 'Recovery points', 'Schedules', 'Restore', 'Runtime', 'Environment']
+  server: { Overview: ['Summary'], Services: ['System services', 'Runtimes'], Activity: ['Jobs', 'Deployments'] },
+  panels: ['System services', 'Runtimes', 'Release history', 'Deployments', 'Domains', 'Databases', 'Database users', 'Worker groups', 'Scheduler', 'Recovery points', 'Schedules', 'Restore', 'Runtime', 'Environment']
 }
 
 export default { s, host, actions: liveActions, connected }

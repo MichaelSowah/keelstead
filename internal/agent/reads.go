@@ -34,6 +34,7 @@ type managementReader interface {
 	ManagementStaging(context.Context, string) (management.Staging, error)
 	ManagementServer(context.Context) (management.ServerFacts, error)
 	ManagementHistory(context.Context, string) (management.MetricHistory, error)
+	ManagementServices(context.Context) (management.ServiceList, error)
 	ManagementTarget(context.Context, string, string, string, string) error
 }
 
@@ -61,7 +62,7 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 	list := r.Action == "environments" || r.Action == "jobs"
 	// Server-wide reads take neither a target nor a cursor.
 	history := r.Action == "server_history"
-	bare := r.Action == "recent_releases" || r.Action == "server" || history
+	bare := r.Action == "recent_releases" || r.Action == "server" || r.Action == "services" || history
 	if len(r.Password) != 0 || !list && r.Cursor != "" || (list || bare) && r.Target != "" ||
 		(r.Action == "jobs" || history) != (r.View != "") || r.Action == "jobs" && !management.JobViews[r.View] ||
 		history && management.HistoryRanges[r.View] == 0 {
@@ -139,6 +140,10 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 		var h management.MetricHistory
 		h, err = reader.ManagementHistory(ctx, r.View)
 		res.History = &h
+	case "services":
+		var list management.ServiceList
+		list, err = reader.ManagementServices(ctx)
+		res.Services = &list
 	case "server":
 		var facts management.ServerFacts
 		facts, err = reader.ManagementServer(ctx)

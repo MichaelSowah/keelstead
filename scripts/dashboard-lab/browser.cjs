@@ -499,6 +499,27 @@ async function run(engine) {
     await dialog().waitFor({state:'detached'})
     await click('Alerts','tab')
     await wait('text=Not connected yet')
+    // Services: the services Keelstead installs and the sites' runtimes.
+    // Restarts and runtime choices stay dimmed.
+    await p.goto(base+'/server#services')
+    await p.locator('.records').getByText('Caddy').waitFor()
+    const services = (await p.locator('.records tbody tr').allInnerTexts()).map(squash)
+    assert.equal(services.length,6)
+    assert.match(services[0],/^Caddy Web server 2\.10\.2 96 MB Running\b/)
+    assert.match(services[1],/^PostgreSQL Database 16\.11 622 MB Running\b/)
+    assert.match(services[4],/^Keelstead API Management 0\.3\.7 — Failed\b/)
+    assert.match(services[5],/^Network isolation Container firewall — — Active\b/)
+    assert.doesNotMatch(services.join(' '),/Redis|Varnish/)
+    assert.equal(await p.locator('.records [aria-disabled=true]').count(),11)
+    assert.equal(await p.getByRole('button',{name:'Reboot server'}).getAttribute('aria-disabled'),null)
+    await check('server-services')
+    await click('Runtimes','tab')
+    await p.locator('.records').getByText('Template ready').first().waitFor()
+    const runtimes = (await p.locator('.records tbody tr').allInnerTexts()).map(squash)
+    assert.deepEqual(runtimes.map(r=>r.replace(/ (Use version|Install)$/,'')),['PHP 8.5 FrankenPHP image Template ready','PHP 8.4 FrankenPHP image In use by 2 sites',
+      'Go 1.26 Build template In use by 1 site','Node.js 26 Build template Template ready','Node.js 24 Build template Template ready'])
+    assert.equal(await p.locator('.records [aria-disabled=true]').count(),5)
+    await check('server-runtimes')
 
     await p.goto(base+job)
     await details()

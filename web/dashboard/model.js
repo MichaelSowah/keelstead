@@ -476,9 +476,9 @@ export function createModel(source) {
         'Service|Version|Memory|State',
         s.services.map((v) =>
           row(
-            [label(v.name, v.desc), v.version, v.on ? v.mem : '—', pill(v.on ? 'Running' : 'Stopped')],
-            v.on && act('Restart', () => service(v, 'Restart')),
-            act(v.on ? 'Stop' : 'Start', () => service(v, v.on ? 'Stop' : 'Start'))
+            [label(v.name, v.desc), v.version, v.on ? v.mem : '—', pill(v.state ?? (v.on ? 'Running' : 'Stopped'))],
+            v.on && act('Restart', () => service(v, 'Restart'), '', 'service'),
+            act(v.on ? 'Stop' : 'Start', () => service(v, v.on ? 'Stop' : 'Start'), '', 'service')
           )
         ),
         act(
@@ -496,7 +496,7 @@ export function createModel(source) {
               v.Name,
               v.Version,
               v.Name === 'PHP' ? 'FrankenPHP image' : 'Build template',
-              pill(v.Available ? 'Installed' : 'Available')
+              pill(v.state ?? (v.Available ? 'Installed' : 'Available'))
             ],
             act(v.Available ? 'Use version' : 'Install', () => {
               if (!v.Available)
@@ -513,7 +513,7 @@ export function createModel(source) {
               setType(types.findIndex((k) => k[0] === v.Name))
               modal.value.values.version = v.Version
               advance()
-            })
+            }, '', 'create')
           )
         )
       )

@@ -116,6 +116,21 @@ export const validServer = (x: ServerFacts) => !!x && typeof x.hostname === 'str
     /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/.test(x.hostname)) &&
   ['ubuntu-24.04', 'other'].includes(x.system) && Number.isSafeInteger(x.cpus) && x.cpus >= 1 && x.cpus <= 4096 &&
   reading(x.cpuPercent, 100) && reading(x.load1, 1e6) && validUsage(x.memory) && validUsage(x.disk)
+// The services Keelstead installs and the runtimes its sites use.
+export type ServiceName = 'caddy' | 'postgresql' | 'docker' | 'agent' | 'api' | 'network'
+export interface Service { name: ServiceName; version: string; memoryBytes: number | null; state: string }
+export interface RuntimeUse { runtime: 'php' | 'go' | 'node'; version: string; sites: number; template: boolean }
+export interface ServiceList { services: Service[]; runtimes: RuntimeUse[] }
+const serviceNames: ServiceName[] = ['caddy', 'postgresql', 'docker', 'agent', 'api', 'network']
+const shownVersion = /^[0-9]+(\.[0-9]+){0,2}(-[0-9A-Za-z.]{1,20})?$/
+export const validServices = (x: ServiceList) => !!x && Array.isArray(x.services) && Array.isArray(x.runtimes) &&
+  x.services.length === serviceNames.length && x.services.every((v, i) => !!v && v.name === serviceNames[i] &&
+    (v.version === '' || typeof v.version === 'string' && shownVersion.test(v.version)) &&
+    (v.memoryBytes === null || Number.isSafeInteger(v.memoryBytes) && v.memoryBytes >= 0) &&
+    (v.name === 'network' ? ['active', 'missing'] : ['running', 'stopped', 'failed', 'unknown']).includes(v.state)) &&
+  x.runtimes.length <= 64 && x.runtimes.every((r) => !!r && ['php', 'go', 'node'].includes(r.runtime) &&
+    typeof r.version === 'string' && shownVersion.test(r.version) && Number.isSafeInteger(r.sites) && r.sites >= 0 &&
+    typeof r.template === 'boolean' && (r.sites > 0 || r.template))
 // One chart range: 60 points, oldest first; null where nothing was recorded.
 export type HistoryRange = '1h' | '6h' | '24h' | '7d'
 export const historyRanges: HistoryRange[] = ['1h', '6h', '24h', '7d']

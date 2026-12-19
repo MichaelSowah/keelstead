@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { delaySeconds, Failure, validID, validBackupList, validDatabase, validSettings, validStaging, validServer, validHistory, validDomain, validWorker, validRelease, validSiteRelease } from '../src/api.ts'
+import { delaySeconds, Failure, validID, validBackupList, validDatabase, validSettings, validStaging, validServer, validServices, validHistory, validDomain, validWorker, validRelease, validSiteRelease } from '../src/api.ts'
 import { age, utc, jobResult, statusLabel, pending, statusKind, typeName } from '../src/presentation.ts'
 import { bundledIcons } from '../src/icons.ts'
 import { icons } from '@iconify-json/lucide'
@@ -154,4 +154,24 @@ test('accept a chart range only as 60 points of numbers', () => {
   for (const bad of [{ stepSeconds: 60 }, { end: 'soon' }, { points: x.points.slice(1) }, { points: [...x.points.slice(1), { ...point, cpuPercent: 120 }] },
     { points: [...x.points.slice(1), { ...point, load1: -1 }] }, { points: [...x.points.slice(1), 'up'] }])
     assert.equal(validHistory({ ...x, ...bad }, '6h'), false, JSON.stringify(bad).slice(0, 80))
+})
+
+test('accept services only as the six known services and fixed runtime codes', () => {
+  const svc = (name, state, memoryBytes = null, version = '') => ({ name, version, memoryBytes, state })
+  const x = {
+    services: [svc('caddy', 'running', 100663296, '2.10.2'), svc('postgresql', 'failed', null, '16.11'), svc('docker', 'running', null, '29.1.3'),
+      svc('agent', 'running', 42991616, '0.3.8'), svc('api', 'stopped', null, '0.3.8'), svc('network', 'active')],
+    runtimes: [{ runtime: 'php', version: '8.4', sites: 2, template: true }, { runtime: 'go', version: '1.26', sites: 1, template: false }]
+  }
+  assert.equal(validServices(x), true)
+  const bad = [
+    { services: x.services.slice(1) },
+    { services: [svc('redis', 'running'), ...x.services.slice(1)] },
+    { services: [...x.services.slice(0, 5), svc('network', 'running')] },
+    { services: [svc('caddy', 'running', null, 'v2 (beta)'), ...x.services.slice(1)] },
+    { services: [svc('caddy', 'running', -1), ...x.services.slice(1)] },
+    { runtimes: [{ runtime: 'python', version: '3.14', sites: 0, template: true }] },
+    { runtimes: [{ runtime: 'go', version: '1.26', sites: 0, template: false }] }
+  ]
+  for (const b of bad) assert.equal(validServices({ ...x, ...b }), false, JSON.stringify(b).slice(0, 80))
 })

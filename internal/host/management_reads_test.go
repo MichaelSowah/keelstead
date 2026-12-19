@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -679,4 +680,92 @@ func TestRecordHistory(t *testing.T) {
 	if first.CPU != noReading16 || first.Memory != 2500 || first.Load != 150 || second.CPU != 5000 || second.Disk == noReading16 {
 		t.Fatalf("%+v %+v", first, second)
 	}
+}
+
+func TestManagementServices(t *testing.T) {
+	ctx := t.Context()
+	// A PHP 8.4 production site; its staging copy has no live release yet.
+	m, _, _ := stagingFixture(t, "php", "FrankenPHP v1.9.0 PHP 8.4.12 extensions Core,json,pdo_pgsql")
+	oldRun, oldNetwork := runCommand, networkCheck
+	t.Cleanup(func() { runCommand, networkCheck = oldRun, oldNetwork })
+	var ran [][]string
+	var mu sync.Mutex
+	runCommand = func(_ context.Context, path string, args ...string) ([]byte, error) {
+		mu.Lock()
+		ran = append(ran, append([]string{path}, args...))
+		mu.Unlock()
+		switch path {
+		case "/usr/bin/caddy":
+			return []byte("v2.10.2 h1:abc=\n"), nil
+		case "/usr/lib/postgresql/16/bin/postgres":
+			return []byte("postgres (PostgreSQL) 16.11 (Ubuntu 16.11-0ubuntu0.24.04.1)\n"), nil
+		case "/usr/bin/docker":
+			return []byte("29.1.3\n"), nil
+		case "/usr/local/bin/keelstead-api":
+			return []byte("keelstead-api v0.3.8 dashboard-sha256=abc\n"), nil
+		case "/usr/bin/systemctl":
+			return []byte("Id=caddy.service\nActiveState=active\nMemoryCurrent=100663296\n\n" +
+				"Id=postgresql@16-main.service\nActiveState=failed\nMemoryCurrent=[not set]\n\n" +
+				"Id=docker.service\nActiveState=active\nMemoryCurrent=18446744073709551615\n\n" +
+				"Id=keelstead-agent.service\nActiveState=active\nMemoryCurrent=42991616\n\n" +
+				"Id=keelstead-api.service\nActiveState=inactive\nMemoryCurrent=1000\n\n" +
+				"Id=keelstead-network.service\nActiveState=active\n"), nil
+		}
+		return nil, errors.New("unexpected command")
+	}
+	networkCheck = func() error { return nil }
+	got, err := m.ManagementServices(ctx)
+	must(t, err)
+	mem := func(n int64) *int64 { return &n }
+	want := []management.Service{
+		{Name: "caddy", Version: "2.10.2", MemoryBytes: mem(100663296), State: "running"},
+		{Name: "postgresql", Version: "16.11", State: "failed"},
+		{Name: "docker", Version: "29.1.3", State: "running"},
+		{Name: "agent", Version: strings.TrimPrefix(agent.Version, "v"), MemoryBytes: mem(42991616), State: "running"},
+		{Name: "api", Version: "0.3.8", State: "stopped"},
+		{Name: "network", State: "active"},
+	}
+	if raw, _ := json.Marshal(got.Services); string(raw) != string(must2(json.Marshal(want))) {
+		t.Fatal(string(raw))
+	}
+	if len(ran) != 5 || !slices.ContainsFunc(ran, func(c []string) bool {
+		return c[0] == "/usr/bin/systemctl" && slices.Contains(c, "postgresql@16-main.service")
+	}) {
+		t.Fatal(ran)
+	}
+	runtimes := []management.RuntimeUse{
+		{Runtime: "php", Version: "8.5", Template: true}, {Runtime: "php", Version: "8.4", Sites: 1, Template: true},
+		{Runtime: "node", Version: "26", Template: true}, {Runtime: "node", Version: "24", Template: true},
+	}
+	if !slices.Equal(got.Runtimes, runtimes) {
+		t.Fatal(got.Runtimes)
+	}
+	// Unreadable output gives empty versions and unknown states, never values.
+	runCommand = func(context.Context, string, ...string) ([]byte, error) {
+		return []byte("Id=caddy.service\nActiveState=reloading\n"), nil
+	}
+	networkCheck = func() error { return errors.New("rules changed") }
+	got, err = m.ManagementServices(ctx)
+	must(t, err)
+	for _, s := range got.Services {
+		if s.Name != "agent" && s.Version != "" || s.MemoryBytes != nil || s.Name != "network" && s.State != "unknown" || s.Name == "network" && s.State != "missing" {
+			t.Fatalf("%+v", s)
+		}
+	}
+	for runtime, want := range map[string][2]string{"go1.26.0": {"go", "1.26"}, "Node.js v24.11.0": {"node", "24"}, "FrankenPHP v1.9.0 PHP 8.5.0 extensions Core": {"php", "8.5"}} {
+		kind := want[0]
+		if got, ok := runtimeKey(kind, runtime); !ok || got != want {
+			t.Fatal(runtime, got)
+		}
+	}
+	if _, ok := runtimeKey("php", "PHP 8.4"); ok || compareVersions("1.10", "1.9") <= 0 {
+		t.Fatal("bad parse")
+	}
+}
+
+func must2[T any](v T, err error) T {
+	if err != nil {
+		panic(err)
+	}
+	return v
 }

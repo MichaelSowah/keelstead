@@ -179,6 +179,31 @@ type MetricPoint struct {
 	Load1         *float64 `json:"load1"`
 }
 
+// ServiceList is the services Keelstead installs and the runtimes its sites
+// use. Name is caddy, postgresql, docker, agent, api or network. State is
+// running, stopped, failed or unknown; for network, active or missing.
+// Version is digits and dots, or "" when it could not be read.
+type ServiceList struct {
+	Services []Service    `json:"services"`
+	Runtimes []RuntimeUse `json:"runtimes"`
+}
+type Service struct {
+	Name        string `json:"name"`
+	Version     string `json:"version"`
+	MemoryBytes *int64 `json:"memoryBytes"`
+	State       string `json:"state"`
+}
+
+// RuntimeUse is a runtime major.minor version from the sites' last checked
+// releases, or a version a CI template supports (Sites 0, Template true).
+// Runtime is php, go or node.
+type RuntimeUse struct {
+	Runtime  string `json:"runtime"`
+	Version  string `json:"version"`
+	Sites    int    `json:"sites"`
+	Template bool   `json:"template"`
+}
+
 // Usage is used and total bytes. Disk is the filesystem holding Keelstead's
 // data.
 type Usage struct {
@@ -288,6 +313,10 @@ func parseRead(r *http.Request, req *Request) {
 	}
 	if r.URL.Path == "/api/v1/server" {
 		req.Action = "server"
+		return
+	}
+	if r.URL.Path == "/api/v1/server/services" {
+		req.Action = "services"
 		return
 	}
 	if rest, ok := strings.CutPrefix(r.URL.Path, list+"/"); ok {

@@ -133,6 +133,7 @@ type Response struct {
 	Staging                     *Staging        `json:",omitempty"`
 	Server                      *ServerFacts    `json:",omitempty"`
 	History                     *MetricHistory  `json:",omitempty"`
+	Services                    *ServiceList    `json:",omitempty"`
 	Job                         *JobStatus      `json:",omitempty"`
 	Code                        string
 	ID, Token, Challenge, Proof string `json:",omitempty"`
