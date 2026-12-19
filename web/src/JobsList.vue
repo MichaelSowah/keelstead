@@ -10,6 +10,7 @@ const empty = { all: 'No jobs yet.', active: 'No jobs are queued or running.', r
 const held = (state: string) => ['review', 'switched', 'incompatible'].includes(state)
 // Search covers loaded rows only, like the Sites page.
 const search = ref('')
+const viewItems = jobViews.map(value => ({ label: viewNames[value], value }))
 watch(() => props.view, () => { search.value = '' })
 const shown = computed(() => {
   const term = search.value.trim().toLowerCase()
@@ -24,11 +25,9 @@ const shown = computed(() => {
     <label class="find"><UIcon name="i-lucide-search" />
       <input type="search" v-model="search" placeholder="Search loaded jobs…" aria-label="Search loaded jobs">
     </label>
-    <label class="pick"><UIcon name="i-lucide-list-filter" />
-      <select aria-label="Filter jobs by status" :value="view" :disabled="disabled"
-        @change="emit('view', ($event.target as HTMLSelectElement).value as JobView)">
-        <option v-for="choice in jobViews" :key="choice" :value="choice">{{ viewNames[choice] }}</option>
-      </select><UIcon name="i-lucide-chevron-down" /></label>
+    <USelect :model-value="view" :items="viewItems" aria-label="Filter jobs by status" class="ks-select" variant="none" :disabled="disabled"
+      icon="i-lucide-list-filter" trailing-icon="i-lucide-chevron-down" selected-icon="i-lucide-check"
+      :content="{ align: 'start', sideOffset: 4 }" :ui="{ content: 'ks-choices' }" @update:model-value="(v: JobView) => emit('view', v)" />
   </div>
   <section class="card">
     <div class="panel-head"><h2>Jobs</h2><span class="count">{{ shown.length }}</span></div>

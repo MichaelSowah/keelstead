@@ -12,6 +12,11 @@ const search = ref('')
 const type = ref('')
 const sort = ref('')
 const types = computed(() => [...new Set(props.page.items.map(item => item.type))].sort())
+// Nuxt UI selects need non-empty values: 'all' and 'default' stand for no choice.
+const typeItems = computed(() => [{ label: 'All types', value: 'all' }, ...types.value.map(key => ({ label: typeName(key), value: key }))])
+const typeChoice = computed({ get: () => type.value || 'all', set: (v: string) => { type.value = v === 'all' ? '' : v } })
+const sortItems = [{ label: 'Sort by', value: 'default' }, { label: 'Domain', value: 'domain' }]
+const sortChoice = computed({ get: () => sort.value || 'default', set: (v: string) => { sort.value = v === 'default' ? '' : v } })
 const filtered = computed(() => {
   const term = search.value.trim().toLowerCase()
   const items = props.page.items.filter(item => (!type.value || item.type === type.value)
@@ -62,13 +67,12 @@ async function copy(item: Summary) {
     <label class="find"><UIcon name="i-lucide-search" />
       <input type="search" v-model="search" placeholder="Search this page…" aria-label="Search sites on this page">
     </label>
-    <select v-model="type" aria-label="Site type">
-      <option value="">All types</option>
-      <option v-for="key in types" :key="key" :value="key">{{ typeName(key) }}</option>
-    </select>
-    <select v-model="sort" aria-label="Sort sites">
-      <option value="">Sort by</option><option value="domain">Domain</option>
-    </select>
+    <USelect v-model="typeChoice" :items="typeItems" aria-label="Site type" class="ks-select" variant="none"
+      icon="i-lucide-list-filter" trailing-icon="i-lucide-chevron-down" selected-icon="i-lucide-check"
+      :content="{ align: 'start', sideOffset: 4 }" :ui="{ content: 'ks-choices' }" />
+    <USelect v-model="sortChoice" :items="sortItems" aria-label="Sort sites" class="ks-select" variant="none"
+      icon="i-lucide-arrow-down-up" trailing-icon="i-lucide-chevron-down" selected-icon="i-lucide-check"
+      :content="{ align: 'start', sideOffset: 4 }" :ui="{ content: 'ks-choices' }" />
     <div class="segmented" role="group" aria-label="Site layout">
       <button v-for="view in (['List','Grid'] as const)" :key="view" :aria-label="view + ' view'"
         :title="view + ' view'" :aria-pressed="view === layout" @click="layout = view">

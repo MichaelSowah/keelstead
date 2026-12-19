@@ -11,4 +11,6 @@ export const stateIcons = {
 }
 export const jobIcons = { backup: 'i-lucide-archive', other: 'i-lucide-list-checks' }
 export const sectionIcons = { activity: 'i-lucide-activity' }
-export const bundledIcons = [...Object.values(siteIcons), ...Object.values(stateIcons), ...Object.values(jobIcons), ...Object.values(sectionIcons)]
+// Icons passed as props to Nuxt UI selects.
+export const controlIcons = ['i-lucide-list-filter', 'i-lucide-arrow-down-up', 'i-lucide-chevron-down', 'i-lucide-check']
+export const bundledIcons = [...Object.values(siteIcons), ...Object.values(stateIcons), ...Object.values(jobIcons), ...Object.values(sectionIcons), ...controlIcons]
