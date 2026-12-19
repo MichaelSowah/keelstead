@@ -61,6 +61,15 @@ func TestManagementReusedDomain(t *testing.T) {
 	if recent, err := m.ManagementRecentReleases(ctx, 25); err != nil || recent == nil || len(recent) != 0 {
 		t.Fatal(recent, err)
 	}
+	// Never published: no certificate to check.
+	domains, err := m.ManagementDomains(ctx, s.ID)
+	must(t, err)
+	if len(domains) != 1 || domains[0] != (management.Domain{Domain: s.Domain, Status: "none"}) {
+		t.Fatal(domains)
+	}
+	if _, err = m.ManagementDomains(ctx, uuid.NewString()); !errors.Is(err, site.ErrMissing) {
+		t.Fatal(err)
+	}
 	env, err := m.ManagementEnvironment(ctx, s.ID)
 	must(t, err)
 	if env.LastBackupAt == nil || *env.LastBackupAt != "1970-01-01T00:01:40Z" || env.State != "registered" || env.Workers == nil || env.SchedulerState != "disabled" {

@@ -13,6 +13,7 @@ import (
 	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
+	"github.com/keelstead/keelstead/internal/routing"
 	"github.com/keelstead/keelstead/internal/site"
 )
 
@@ -249,6 +250,55 @@ func (m SiteManager) ManagementReleases(ctx context.Context, id string, limit in
 		out = append(out, release(r, s.Revision))
 	}
 	return out, nil
+}
+
+// certificateReader is implemented by the system router. Test routers leave
+// certificates unknown.
+type certificateReader interface {
+	Certificate(context.Context, site.Site) routing.Certificate
+}
+
+// Keep certificate checks few and short: local Caddy may be reloading.
+var certificateSlots = make(chan struct{}, 2)
+
+// ManagementDomains lists a site's addresses with the certificate local Caddy
+// presents for each. A check that cannot finish in time reports "unknown".
+func (m SiteManager) ManagementDomains(ctx context.Context, id string) ([]management.Domain, error) {
+	var s site.Site
+	err := m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) error {
+		var e error
+		if s, e = db.ActiveEnvironment(ctx, id); e != nil {
+			return e
+		}
+		if s.ServerID != h.ID {
+			return site.ErrMissing
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	d := management.Domain{Domain: s.Domain, Status: "unknown"}
+	reader, ok := m.router.(certificateReader)
+	switch {
+	case s.Revision == 0:
+		d.Status = "none"
+	case ok:
+		select {
+		case certificateSlots <- struct{}{}:
+			defer func() { <-certificateSlots }()
+			ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+			defer cancel()
+			c := reader.Certificate(ctx, s)
+			d.Status, d.Issuer = c.Status, c.Issuer
+			if !c.NotAfter.IsZero() {
+				stamp := c.NotAfter.UTC().Format(time.RFC3339)
+				d.ExpiresAt = &stamp
+			}
+		default:
+		}
+	}
+	return []management.Domain{d}, nil
 }
 
 // ManagementRecentReleases lists the newest published revisions of all

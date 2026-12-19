@@ -153,12 +153,6 @@ export default { setup: useDashboard }
                 required
               />
             </label>
-            <p v-if="modal.title === 'Install certificate' && f.Certificate === 'Manual'">
-              Simulated certificate, private key and chain selected. No sensitive material is required.
-            </p>
-            <p v-if="modal.title === 'Install certificate' && f.Certificate === 'Automatic'">
-              Issue a Let's Encrypt certificate after domain validation.
-            </p>
             <p v-if="f.Type === 'Secret'">Use a fictional value. The saved preview shows a mask.</p>
             <label v-if="f.Schedule === 'Custom'">
               Cron expression

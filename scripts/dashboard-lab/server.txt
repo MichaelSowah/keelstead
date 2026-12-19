@@ -101,6 +101,25 @@ func (h demoHost) ManagementRecentReleases(ctx context.Context, limit int) ([]ma
 	slices.SortStableFunc(out, func(a, b management.SiteRelease) int { return strings.Compare(b.PublishedAt, a.PublishedAt) })
 	return out[:min(limit, len(out))], nil
 }
+// One domain per site with a fixed certificate state: dispatch.io's renewal
+// is failing and the node site was never published.
+func (h demoHost) ManagementDomains(_ context.Context, id string) ([]management.Domain, error) {
+	for i := 0; i < 26; i++ {
+		if v := sample(i); v.ID == id {
+			at := time.Date(2027, 11, 11, 9, 30, 0, 0, time.UTC).Format(time.RFC3339)
+			d := management.Domain{Domain: v.Domain, Status: "issued", Issuer: "letsencrypt", ExpiresAt: &at}
+			switch v.Type {
+			case "docker":
+				soon := time.Now().Add(5 * 24 * time.Hour).UTC().Format(time.RFC3339)
+				d.Status, d.ExpiresAt = "expiring", &soon
+			case "node":
+				d = management.Domain{Domain: v.Domain, Status: "none"}
+			}
+			return []management.Domain{d}, nil
+		}
+	}
+	return nil, site.ErrMissing
+}
 func (h demoHost) ManagementBackup(ctx context.Context, id string, revision int64) (string, Binding, error) {
 	e, err := h.ManagementEnvironment(ctx, id)
 	b := h.binding

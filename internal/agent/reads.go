@@ -27,6 +27,7 @@ type managementReader interface {
 	ManagementEnvironment(context.Context, string) (management.Environment, error)
 	ManagementReleases(context.Context, string, int) ([]management.Release, error)
 	ManagementRecentReleases(context.Context, int) ([]management.SiteRelease, error)
+	ManagementDomains(context.Context, string) ([]management.Domain, error)
 	ManagementTarget(context.Context, string, string, string, string) error
 }
 
@@ -94,6 +95,13 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 			list.Items = []management.Release{}
 		}
 		res.Releases = &list
+	case "domains":
+		var list management.DomainList
+		list.Items, err = reader.ManagementDomains(ctx, r.Target)
+		if list.Items == nil {
+			list.Items = []management.Domain{}
+		}
+		res.Domains = &list
 	case "recent_releases":
 		var list management.RecentReleases
 		list.Items, err = reader.ManagementRecentReleases(ctx, pageSize)

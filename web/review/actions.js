@@ -2,7 +2,7 @@
 import { reactive, ref, computed, nextTick, h, watch } from 'vue'
 import { serviceSite, targetLabel, resolvedPath, destination, upstreamError } from '../dashboard/serving.js'
 import { types, versions, metrics, marks, presets, schedule, statuses, about, privateOps, badges } from '../dashboard/data.js'
-import { Icon, editorFields, clock, when, snapshot, enabled, yes, sl, stamp } from '../dashboard/model.js'
+import { Icon, editorFields, calendarDay, clock, when, snapshot, enabled, yes, sl, stamp } from '../dashboard/model.js'
 import { site, makeStage, newID } from './fixture.js'
 
 export function reviewActions(ctx) {
@@ -781,8 +781,8 @@ export function reviewActions(ctx) {
     editList(
       'domain',
       a.domains,
-      ['Domain', ['Certificate', ['Automatic', 'Manual']]],
-      { Certificate: 'Automatic', Status: 'Issued', Expiry: '90 days' },
+      ['Domain'],
+      { Issuer: "Let's Encrypt", Expires: calendarDay(Date.now() + 90 * 86400000), Status: 'Issued' },
       d
     )
     modal.value.validate = (v) =>

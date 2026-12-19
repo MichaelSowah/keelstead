@@ -64,6 +64,12 @@ func (f *readHost) ManagementRecentReleases(_ context.Context, limit int) ([]man
 	}
 	return []management.SiteRelease{{EnvironmentID: f.binding.Environment, Domain: "one.test", Release: management.Release{Revision: 1, Action: "deploy", Live: true}}}, f.failure
 }
+func (f *readHost) ManagementDomains(_ context.Context, id string) ([]management.Domain, error) {
+	if f.during != nil {
+		f.during()
+	}
+	return []management.Domain{{Domain: "one.test", Status: "issued", Issuer: "local"}}, f.failure
+}
 func (f *readHost) ManagementTarget(_ context.Context, server, inventory, id, domain string) error {
 	if f.binding.Server != server || f.binding.Inventory != inventory || f.binding.Environment != id || domain != "one.test" {
 		return site.ErrMissing
@@ -81,7 +87,7 @@ func readLab(t *testing.T) (*authLab, *readHost, management.Request) {
 }
 
 func TestManagementReadSessions(t *testing.T) {
-	for _, action := range []string{"environments", "environment", "releases", "recent_releases", "job"} {
+	for _, action := range []string{"environments", "environment", "releases", "recent_releases", "domains", "job"} {
 		t.Run(action, func(t *testing.T) {
 			l, _, r := readLab(t)
 			r.Action = action
@@ -134,6 +140,27 @@ func TestManagementRecentReleases(t *testing.T) {
 	h.failure = nil
 	h.during = func() { must(t, l.admin.Control(t.Context(), "operator.revoke")) }
 	if l.check(r, "session").Recent != nil {
+		t.Fatal("stale response")
+	}
+}
+func TestManagementDomains(t *testing.T) {
+	l, h, r := readLab(t)
+	r.Action = "domains"
+	r.Target = h.binding.Environment
+	got := l.check(r, "domains").Domains
+	if got == nil || len(got.Items) != 1 || got.Items[0].Status != "issued" {
+		t.Fatal(got)
+	}
+	for _, bad := range []string{"", "one.test"} {
+		q := r
+		q.Target = bad
+		l.check(q, "invalid")
+	}
+	q := r
+	q.Cursor = strings.Repeat("x", 80)
+	l.check(q, "invalid")
+	h.during = func() { must(t, l.admin.Control(t.Context(), "operator.revoke")) }
+	if l.check(r, "session").Domains != nil {
 		t.Fatal("stale response")
 	}
 }

@@ -48,6 +48,9 @@ const snapshot = (x) => JSON.parse(JSON.stringify(x))
 const enabled = ['Enabled', 'Disabled'],
   yes = ['Yes', 'No']
 const sl = (x) => x.toLowerCase().replaceAll(' & ', '-').replaceAll(' ', '-')
+// A UTC calendar day such as "Nov 11, 2027".
+const calendarDay = (at) =>
+  new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
 const stamp = (m) =>
   m === null
     ? 'Never'
@@ -55,7 +58,7 @@ const stamp = (m) =>
       ? 'Unknown'
       : new Date(Date.now() - m * 60000).toISOString().replace('T', ' ').slice(0, 16) + ' UTC'
 
-export { Icon, Mark, Lucide, editorFields, clock, when, snapshot, enabled, yes, sl, stamp }
+export { Icon, Mark, Lucide, editorFields, calendarDay, clock, when, snapshot, enabled, yes, sl, stamp }
 
 // One dashboard UI over two data sources. A source supplies the state `s`, the
 // host name and its actions. The review source simulates every action with
@@ -796,55 +799,13 @@ export function createModel(source) {
         Home: '/uploads',
         Protocol: 'SFTP'
       })
+    // One read-only panel: certificates are issued and renewed automatically.
     if (p === 'Domains & SSL')
-      return t === 'Domains'
-        ? table(
-            'Domain|Type|Certificate',
-            a.domains.map((d) =>
-              row(
-                [d.Domain, d.Domain === a.name ? 'Primary' : 'Alias', d.Certificate],
-                act('Certificate', () => tab('Certificates')),
-                d.Domain !== a.name && act('Edit', () => editDomains(a, d)),
-                d.Domain !== a.name && del('domain', a.domains, d)
-              )
-            ),
-            add('Add domain', () => editDomains(a))
-          )
-        : table(
-            'Domain|Issuer|Expiry|Status',
-            a.domains.map((d) =>
-              row(
-                [d.Domain, d.Certificate === 'Automatic' ? "Let's Encrypt" : 'Manual', d.Expiry, pill(d.Status)],
-                act('Renew', () => {
-                  d.Expiry = '90 days'
-                  record('Certificate renewed', d.Domain)
-                })
-              )
-            ),
-            act(
-              'Install certificate',
-              () =>
-                form(
-                  'Install certificate',
-                  [
-                    ['Domain', ['All domains', ...a.domains.map((d) => d.Domain)]],
-                    ['Certificate', ['Automatic', 'Manual']]
-                  ],
-                  { Domain: a.name, Certificate: 'Automatic' },
-                  (v) => {
-                    a.domains
-                      .filter((d) => v.Domain === 'All domains' || v.Domain === d.Domain)
-                      .forEach((d) =>
-                        Object.assign(d, { Certificate: v.Certificate, Expiry: '90 days', Status: 'Issued' })
-                      )
-                    record('Certificate installed')
-                  },
-                  'Simulate install',
-                  'No certificates or private keys are read by this demo.'
-                ),
-              'lock'
-            )
-          )
+      return table(
+        'Domain|Issuer|Expires|Status',
+        a.domains.map((d) => row([d.Domain, d.Issuer, d.Expires, pill(d.Status)])),
+        act('Add domain', () => editDomains(a), 'plus', 'editDomains')
+      )
     if (p === 'Files')
       return table(
         'Name|Type|Size|Mode|Owner|Modified',
@@ -913,8 +874,7 @@ export function createModel(source) {
             ['Migrations', 'Deployments', 'Migrations']
           ],
           'Domains & SSL': [
-            ['Domains', 'Domains & SSL', 'Domains'],
-            ['Certificates', 'Domains & SSL', 'Certificates']
+            ['Domains', 'Domains & SSL', 'Domains']
           ],
           Database: [
             ['Databases', 'Databases', 'Databases'],

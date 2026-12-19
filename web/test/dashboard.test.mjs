@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { delaySeconds, Failure, validID, validRelease, validSiteRelease } from '../src/api.ts'
+import { delaySeconds, Failure, validID, validDomain, validRelease, validSiteRelease } from '../src/api.ts'
 import { age, utc, jobResult, statusLabel, pending, statusKind, typeName } from '../src/presentation.ts'
 import { bundledIcons } from '../src/icons.ts'
 import { icons } from '@iconify-json/lucide'
@@ -75,4 +75,12 @@ test('releases carry only fixed codes', () => {
   assert.equal(validSiteRelease(site), true)
   assert.equal(validSiteRelease({ ...site, environmentId: 'one.test' }), false)
   assert.equal(validSiteRelease({ ...site, action: 'push' }), false)
+})
+
+test('domains carry only fixed certificate codes', () => {
+  const d = { domain: 'one.test', status: 'issued', issuer: 'letsencrypt', expiresAt: '2027-11-11T09:30:00Z' }
+  assert.equal(validDomain(d), true)
+  assert.equal(validDomain({ ...d, status: 'none', issuer: '', expiresAt: null }), true)
+  for (const bad of [{ domain: '' }, { status: 'valid' }, { issuer: "Let's Encrypt" }, { expiresAt: 'soon' }, { expiresAt: 0 }])
+    assert.equal(validDomain({ ...d, ...bad }), false, JSON.stringify(bad))
 })

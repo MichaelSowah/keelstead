@@ -61,6 +61,21 @@ type ReleaseList struct {
 	Items []Release `json:"items"`
 }
 
+// Domain is one address of a site and the certificate local Caddy presents
+// for it. Status is "issued", "expiring", "invalid", "none" (never published)
+// or "unknown"; Issuer is "letsencrypt", "zerossl", "local", "other" or empty.
+type Domain struct {
+	Domain    string  `json:"domain"`
+	Status    string  `json:"status"`
+	Issuer    string  `json:"issuer"`
+	ExpiresAt *string `json:"expiresAt"`
+}
+
+// DomainList holds a site's addresses, its own domain first.
+type DomainList struct {
+	Items []Domain `json:"items"`
+}
+
 // SiteRelease is a release in the server-wide history, with its site.
 type SiteRelease struct {
 	EnvironmentID string `json:"environmentId"`
@@ -137,9 +152,11 @@ func parseRead(r *http.Request, req *Request) {
 		return
 	}
 	if rest, ok := strings.CutPrefix(r.URL.Path, list+"/"); ok {
-		if id, ok := strings.CutSuffix(rest, "/releases"); ok && len(id) == 36 && !strings.Contains(id, "/") {
-			req.Action, req.Target = "releases", id
-			return
+		for suffix, action := range map[string]string{"/releases": "releases", "/domains": "domains"} {
+			if id, ok := strings.CutSuffix(rest, suffix); ok && len(id) == 36 && !strings.Contains(id, "/") {
+				req.Action, req.Target = action, id
+				return
+			}
 		}
 	}
 	for prefix, action := range map[string]string{list + "/": "environment", "/api/v1/jobs/": "job"} {

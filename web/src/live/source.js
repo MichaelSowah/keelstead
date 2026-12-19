@@ -8,7 +8,7 @@ import { Failure, request, validSummary } from '../api'
 import { finished } from '../backups'
 import { human, jobName, jobResult, jobTarget, sourceName, statusLabel, utc, waitReasons } from '../presentation'
 import { types } from '../../dashboard/data.js'
-import { sl } from '../../dashboard/model.js'
+import { calendarDay, sl } from '../../dashboard/model.js'
 
 const host = location.hostname
 const typeIndex = { php: 0, go: 1, static: 2, docker: 3, proxy: 4, node: 5 }
@@ -45,6 +45,15 @@ function releaseFrom(r, domain) {
     note: 'The image and who sent it stay on the server. Run keelstead ci history ' + domain + ' there to see them.'
   }
 }
+// The Domains panel: one row per address with its certificate.
+const issuerNames = { letsencrypt: "Let's Encrypt", zerossl: 'ZeroSSL', local: 'Keelstead local', other: 'Other', '': '—' }
+const certificateNames = { issued: 'Issued', expiring: 'Expiring soon', invalid: 'Invalid', none: 'Not issued', unknown: 'Unknown' }
+const domainFrom = (d) => ({
+  Domain: d.domain,
+  Issuer: issuerNames[d.issuer],
+  Expires: d.expiresAt ? calendarDay(d.expiresAt) : '—',
+  Status: certificateNames[d.status]
+})
 const minutesSince = (stamp) => (stamp ? Math.max(0, Math.floor((Date.now() - Date.parse(stamp)) / 60000)) : null)
 
 // The approved screens read the review's site shape. Every field the API does not
@@ -296,6 +305,7 @@ function liveActions({ s, active, tabs, serverNav, serverTabs, dismiss, note, ju
     site.workers = detail.workers.map((w) => ({ Group: w.group, Replicas: w.desired, Running: w.running }))
     site.schedulerLabel = statusLabelOf(detail.schedulerState)
     site.releases = (c.releases.value || []).map((r) => releaseFrom(r, detail.domain))
+    if (c.domains.value) site.domains = c.domains.value.map(domainFrom)
     delete site.workerHealth
     const at = s.sites.findIndex((a) => a.id === detail.id)
     site.capture = s.sites[at]?.capture
@@ -538,6 +548,10 @@ function liveActions({ s, active, tabs, serverNav, serverTabs, dismiss, note, ju
 
 // What the management API connects today. Every other page, tab and panel shows
 // "Not connected yet" rather than sample or empty content.
-const connected = { site: ['Overview', 'Deployments', 'Backups'], server: { Activity: ['Jobs', 'Deployments'] }, panels: ['Release history', 'Deployments'] }
+const connected = {
+  site: ['Overview', 'Deployments', 'Domains & SSL', 'Backups'],
+  server: { Activity: ['Jobs', 'Deployments'] },
+  panels: ['Release history', 'Deployments', 'Domains']
+}
 
 export default { s, host, actions: liveActions, connected }

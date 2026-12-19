@@ -31,6 +31,17 @@ export const validRelease = (r: Release) => Number.isSafeInteger(r.revision) && 
   typeof r.publishedAt === 'string' && !Number.isNaN(Date.parse(r.publishedAt)) &&
   ['deploy', 'rollback', 'promote', 'cutover', 'restart', 'other'].includes(r.action) &&
   ['public', 'local'].includes(r.visibility) && ['ci', 'operator'].includes(r.source) && typeof r.live === 'boolean'
+// A site address and the certificate local Caddy presents for it.
+export interface Domain {
+  domain: string
+  status: 'issued' | 'expiring' | 'invalid' | 'none' | 'unknown'
+  issuer: '' | 'letsencrypt' | 'zerossl' | 'local' | 'other'
+  expiresAt: string | null
+}
+export const validDomain = (d: Domain) => typeof d.domain === 'string' && d.domain.length > 0 &&
+  ['issued', 'expiring', 'invalid', 'none', 'unknown'].includes(d.status) &&
+  ['', 'letsencrypt', 'zerossl', 'local', 'other'].includes(d.issuer) &&
+  (d.expiresAt === null || typeof d.expiresAt === 'string' && !Number.isNaN(Date.parse(d.expiresAt)))
 // A release in the server-wide history, with its site.
 export interface SiteRelease extends Release {
   environmentId: string

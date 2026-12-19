@@ -183,6 +183,8 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			_ = enc.Encode(res.Releases)
 		case "recent_releases":
 			_ = enc.Encode(res.Recent)
+		case "domains":
+			_ = enc.Encode(res.Domains)
 		case "job":
 			_ = enc.Encode(res.Job)
 		case "jobs":

@@ -1,6 +1,9 @@
 // In-memory operator session. This module is excluded from the installed dashboard.
 import { reactive } from 'vue'
 import { types, rows, servers, versions } from '../dashboard/data.js'
+import { calendarDay } from '../dashboard/model.js'
+
+const certificate = (days) => ({ Issuer: "Let's Encrypt", Expires: calendarDay(Date.now() + days * 86400000), Status: 'Issued' })
 const host = 'prod-01'
 let seq = 100
 const newID = () => ++seq
@@ -52,7 +55,7 @@ function site(name, type, rev, age, count, title, hue = type % 8) {
       'Build preset': type === 7 ? 'WordPress' : 'Generic PHP',
       Source: 'ghcr.io/demo/' + base
     },
-    domains: [{ Domain: name, Certificate: 'Automatic', Status: 'Issued', Expiry: '74 days' }],
+    domains: [{ Domain: name, ...certificate(74) }],
     db: count
       ? [
           {
@@ -133,12 +136,7 @@ function site(name, type, rev, age, count, title, hue = type % 8) {
   }
 }
 const sites = rows.map((r, i) => site(...r, i))
-sites[0].domains.push({
-  Domain: 'www.' + sites[0].name,
-  Certificate: 'Automatic',
-  Status: 'Issued',
-  Expiry: '74 days'
-})
+sites[0].domains.push({ Domain: 'www.' + sites[0].name, ...certificate(74) })
 sites[0].domains.push({ ...sites[0].domains[1], Domain: 'www1.' + sites[0].name })
 sites[0].age = 32
 sites[0].workers.push({ Group: 'imports', Replicas: '2', Running: 2, Command: './bin/import', Timeout: '60' })
