@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/google/uuid"
 	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/site"
 	"mime"
@@ -78,6 +79,14 @@ func (h demoHost) ManagementTarget(ctx context.Context, server, inventory, id, d
 	return nil
 }
 
+func (h demoHost) ManagementActive(ctx context.Context, targets []management.Target) ([]bool, error) {
+	out := make([]bool, len(targets))
+	for i, t := range targets {
+		out[i] = h.ManagementTarget(ctx, t.Server, t.Inventory, t.Environment, t.Domain) == nil
+	}
+	return out, nil
+}
+
 func TestLocalDashboard(t *testing.T) {
 	l, h, _ := readLab(t)
 	l.authority = func() string { return "ks-388c207f-cc9b-4f8b-8ed4-b724185e6612.localhost:9443" }
@@ -90,6 +99,13 @@ func TestLocalDashboard(t *testing.T) {
 	binding, _ := json.Marshal(h.binding)
 	_, err := l.s.db.Exec("UPDATE requests SET actor=?,state=?,binding=? WHERE id=?", actor, Success, string(binding), job.ID)
 	must(t, err)
+	// History rows for a terminal job on a removed site and a whole-server job.
+	for _, row := range [][3]string{{"deploy", "gone.example.test", Failed}, {"backup", "", Success}} {
+		_, err = l.s.db.Exec(`INSERT INTO requests(id,operation,actor,domain,version,revision,binding,priority,state,step,submitted,started,finished,result,fingerprint,payload)
+ VALUES(?,?,'local-root',?,'v0',0,?,0,?,'','2026-12-18T09:00:00Z','2026-12-18T09:00:01Z','2026-12-18T09:02:00Z','',x'00',x'00')`,
+			uuid.NewString(), row[0], row[1], string(binding), row[2])
+		must(t, err)
+	}
 	must(t, os.WriteFile("/tmp/job", []byte(job.ID), 0600))
 	files := map[string]asset{}
 	must(t, filepath.Walk("/web", func(p string, info os.FileInfo, err error) error {

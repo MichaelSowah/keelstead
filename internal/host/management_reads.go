@@ -60,6 +60,40 @@ func (m SiteManager) ManagementTarget(ctx context.Context, server, inventoryID, 
 	})
 }
 
+// ManagementActive checks a page of job bindings in one inventory read. A
+// binding is active only on the current server and inventory, with the
+// environment still active under the same domain.
+func (m SiteManager) ManagementActive(ctx context.Context, targets []management.Target) ([]bool, error) {
+	out := make([]bool, len(targets))
+	if len(targets) == 0 {
+		return out, nil
+	}
+	err := m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) error {
+		current, err := db.InventoryID()
+		if err != nil {
+			return err
+		}
+		for i, t := range targets {
+			if t.Server != h.ID || t.Inventory != current {
+				continue
+			}
+			s, err := db.ActiveEnvironment(ctx, t.Environment)
+			if errors.Is(err, site.ErrMissing) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			out[i] = s.ServerID == t.Server && s.Domain == t.Domain
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // Leave control connections available even while Docker is unresponsive.
 var inspectionSlots = make(chan struct{}, 2)
 

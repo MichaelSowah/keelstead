@@ -181,6 +181,8 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			_ = enc.Encode(res.Environment)
 		case "job":
 			_ = enc.Encode(res.Job)
+		case "jobs":
+			_ = enc.Encode(res.Jobs)
 		case "challenge", "authenticated":
 			if res.Code == "challenge" {
 				setCookie(w, challengeCookie, res.Challenge)

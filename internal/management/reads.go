@@ -32,22 +32,51 @@ type Environment struct {
 	LastBackupAt   *string  `json:"lastBackupAt"`
 	Workers        []Worker `json:"workers"`
 }
+
+// JobSummary carries only fixed codes, identifiers and times. Queue free
+// text, payloads, commands, images and actor IDs never leave the agent.
+type JobSummary struct {
+	ID            string `json:"id"`
+	Operation     string `json:"operation"`
+	Scope         string `json:"scope"`
+	EnvironmentID string `json:"environmentId"`
+	Domain        string `json:"domain"`
+	SiteActive    bool   `json:"siteActive"`
+	Revision      int64  `json:"revision"`
+	Source        string `json:"source"`
+	State         string `json:"state"`
+	ResultCode    string `json:"resultCode"`
+	Acknowledged  bool   `json:"acknowledged"`
+	SubmittedAt   string `json:"submittedAt"`
+	StartedAt     string `json:"startedAt"`
+	FinishedAt    string `json:"finishedAt"`
+}
+type JobPage struct {
+	Items      []JobSummary `json:"items"`
+	NextCursor string       `json:"nextCursor"`
+}
 type JobStatus struct {
-	ID                 string `json:"id"`
-	EnvironmentID      string `json:"environmentId"`
-	Revision           int64  `json:"revision"`
-	State              string `json:"state"`
-	ResultCode         string `json:"resultCode"`
+	JobSummary
 	WaitCode           string `json:"waitCode"`
 	BlocksLaterChanges bool   `json:"blocksLaterChanges"`
 	HoldID             string `json:"holdId,omitempty"`
 }
+
+// Target names the inventory binding of a queued site job.
+type Target struct{ Server, Inventory, Environment, Domain string }
+
+// JobViews are the only job history filters.
+var JobViews = map[string]bool{"all": true, "active": true, "review": true, "finished": true}
 
 func parseRead(r *http.Request, req *Request) {
 	if r.Method != "GET" || r.ContentLength != 0 || r.URL.RawPath != "" || r.URL.ForceQuery {
 		return
 	}
 	const list = "/api/v1/environments"
+	if r.URL.Path == "/api/v1/jobs" {
+		parseJobs(r.URL.RawQuery, req)
+		return
+	}
 	if r.URL.Path == list {
 		if raw := r.URL.RawQuery; raw != "" {
 			cursor, ok := strings.CutPrefix(raw, "cursor=")
@@ -68,4 +97,35 @@ func parseRead(r *http.Request, req *Request) {
 			return
 		}
 	}
+}
+
+// Accept only view=V and cursor=C, each at most once, in either order,
+// without percent-encoding. Anything else leaves the request invalid.
+func parseJobs(raw string, req *Request) {
+	view, cursor := "all", ""
+	if raw != "" {
+		seen := map[string]bool{}
+		for _, part := range strings.Split(raw, "&") {
+			key, value, ok := strings.Cut(part, "=")
+			if !ok || seen[key] || strings.ContainsAny(value, "&;=%+") {
+				return
+			}
+			seen[key] = true
+			switch key {
+			case "view":
+				if !JobViews[value] {
+					return
+				}
+				view = value
+			case "cursor":
+				if len(value) != 80 {
+					return
+				}
+				cursor = value
+			default:
+				return
+			}
+		}
+	}
+	req.Action, req.View, req.Cursor = "jobs", view, cursor
 }

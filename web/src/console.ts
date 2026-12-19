@@ -1,6 +1,6 @@
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Failure, request, validID, type Session, type Page, type Job, type Environment } from './api'
+import { Failure, request, validID, validSummary, type Session, type Page, type Job, type JobPage, type JobView, type Environment } from './api'
 import { pending } from './presentation'
 
 import { environment, useBackup } from './useBackup'
@@ -10,6 +10,13 @@ export async function listSites(cursor: string | undefined, signal: AbortSignal)
   const result = await request<Page>('environments' + (cursor ? '?cursor=' + encodeURIComponent(cursor) : ''), signal)
   signal.throwIfAborted()
   if (!Array.isArray(result.items) || result.items.some(item => !validID(item.id))) throw new Failure()
+  return result
+}
+
+export async function listJobs(view: JobView, cursor: string | undefined, signal: AbortSignal) {
+  const result = await request<JobPage>('jobs?view=' + view + (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''), signal)
+  signal.throwIfAborted()
+  if (!Array.isArray(result.items) || !result.items.every(validSummary) || typeof result.nextCursor !== 'string') throw new Failure()
   return result
 }
 
@@ -23,6 +30,8 @@ export function useConsole() {
   const page = shallowRef<Page>()
   const site = shallowRef<Environment>()
   const job = shallowRef<Job>()
+  const jobs = shallowRef<JobPage>()
+  const view = ref<JobView>('all')
   const busy = ref(false)
   const notice = ref('')
   const paused = ref(false)
@@ -49,7 +58,7 @@ export function useConsole() {
   function clearData() {
     backup.reset()
     menu.value = paused.value = false
-    site.value = job.value = page.value = undefined
+    site.value = job.value = page.value = jobs.value = undefined
     cursors.value = ['']
   }
   function lock(message: string, end = true) {
@@ -139,6 +148,10 @@ export function useConsole() {
       signal.throwIfAborted()
       page.value = result
       cursors.value = history
+    } else if (route.name === 'jobs') {
+      const result = await listJobs(view.value, undefined, signal)
+      signal.throwIfAborted()
+      jobs.value = result
     } else if (!validID(id)) {
       throw new Failure(404)
     } else if (route.name === 'site') {
@@ -149,9 +162,10 @@ export function useConsole() {
     } else if (route.name === 'job') {
       const result = await request<Job>('jobs/' + id, signal)
       signal.throwIfAborted()
-      if (result.id !== id || !validID(result.environmentId)) throw new Failure()
+      if (result.id !== id || !validSummary(result)) throw new Failure()
       job.value = result
-      await backup.observe(result, signal)
+      // Only a dashboard backup of a current site can match a saved request.
+      if (result.operation === 'backup' && result.siteActive) await backup.observe(result, signal)
       signal.throwIfAborted()
       schedule()
     }
@@ -191,6 +205,25 @@ export function useConsole() {
     backoff = 2000
     return run(async signal => {
       if (await check(signal)) await read(signal, history)
+    })
+  }
+  function chooseView(choice: JobView) {
+    if (cooldown.value || busy.value) return
+    view.value = choice
+    jobs.value = undefined
+    void refresh()
+  }
+  // Older rows only. Jobs that arrive meanwhile appear after Check again.
+  function moreJobs() {
+    const current = jobs.value
+    if (!current?.nextCursor || busy.value || cooldown.value) return
+    const chosen = view.value
+    void run(async signal => {
+      const next = await listJobs(chosen, current.nextCursor, signal)
+      signal.throwIfAborted()
+      if (jobs.value !== current || view.value !== chosen) return
+      const seen = new Set(current.items.map(item => item.id))
+      jobs.value = { items: [...current.items, ...next.items.filter(item => !seen.has(item.id))], nextCursor: next.nextCursor }
     })
   }
   function login() {
@@ -272,6 +305,7 @@ export function useConsole() {
   watch(() => route.path, () => {
     cancel()
     clearData()
+    view.value = 'all'
     password.value = ''
     if (!cooldown.value) void refresh()
     else notice.value = 'Please wait before requesting another page.'
@@ -299,5 +333,5 @@ export function useConsole() {
     document.removeEventListener('pointerdown', activity)
   })
   return { backup, confirmBackup, lookupFailure, session, canLogin, password, expires, login, logout, menu, refresh, notice, busy,
-    page, site, job, cursors, cooldown, now, paused }
+    page, site, job, jobs, view, chooseView, moreJobs, cursors, cooldown, now, paused }
 }

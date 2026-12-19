@@ -44,6 +44,14 @@ export function age(value: string | null, now: number) {
   const [number, unit] = minutes < 60 ? [minutes, 'minute'] : minutes < 1440 ? [Math.floor(minutes / 60), 'hour'] : [Math.floor(minutes / 1440), 'day']
   return number + ' ' + unit + (number === 1 ? '' : 's') + ' ago'
 }
+const operations: Record<string, string> = {
+  backup: 'Backup', deploy: 'Deploy', rollback: 'Rollback', promote: 'Promotion', migrate: 'Migration', discard: 'Discard'
+}
+export const operationName = (op: string) => Object.hasOwn(operations, op) ? operations[op] : 'Other job'
+export const sourceName = (source: string) => source === 'terminal' ? 'Terminal' : source === 'dashboard' ? 'Dashboard' : 'Unknown'
+export const jobTarget = (job: { scope: string; siteActive: boolean; domain: string }) =>
+  job.siteActive ? job.domain : job.scope === 'server' ? 'Whole server' : 'Retired or removed site'
+export const viewNames = { all: 'All', active: 'Active', review: 'Needs review', finished: 'Finished' }
 export const waitReasons: Record<string, string> = {
   none: 'None', paused: 'The queue is paused.', dispatch_blocked: 'Dispatch is blocked. Check keelstead agent status.',
   older_job: 'An earlier job must finish.', writer: 'Another change is in progress.',

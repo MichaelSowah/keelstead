@@ -2,19 +2,20 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import SitesList from './SitesList.vue'
+import JobsList from './JobsList.vue'
 import WorkspaceDialog from './WorkspaceDialog.vue'
 import { mode, modes } from './display'
 import type { Summary } from './api'
 import BackupDialog from './BackupDialog.vue'
 import mark from './mark.svg'
 import { useConsole } from './console'
-import { age, human, jobResult, statusLabel, pending, statusKind, typeIcon, typeName, utc, waitReasons } from './presentation'
-import { stateIcons } from './icons'
+import { age, human, jobResult, jobTarget, operationName, sourceName, statusLabel, pending, statusKind, typeIcon, typeName, utc, waitReasons } from './presentation'
+import { jobIcons, stateIcons } from './icons'
 
 const revision = import.meta.env.VITE_REVISION
 const source = import.meta.env.VITE_SOURCE
 const { backup, confirmBackup, session, canLogin, password, expires, login, logout, menu, refresh, notice, busy,
-  page, site, lookupFailure, job, cursors, cooldown, now, paused } = useConsole()
+  page, site, lookupFailure, job, jobs, view, chooseView, moreJobs, cursors, cooldown, now, paused } = useConsole()
 const { intent, issue, blocked, wait, sending, refreshed } = backup
 const unconfirmed = computed(() => !!intent.value && !intent.value.jobId && !blocked.value)
 const route = useRoute()
@@ -51,6 +52,7 @@ onUnmounted(() => document.removeEventListener('keydown', shortcut))
         <img :src="mark" alt="Keelstead" width="28" height="28"><span aria-hidden="true">Keelstead</span>
       </RouterLink>
       <RouterLink class="nav" to="/environments"><UIcon name="i-lucide-layers" />Sites</RouterLink>
+      <RouterLink class="nav" to="/jobs"><UIcon name="i-lucide-list-checks" />Jobs</RouterLink>
       <button class="command" aria-label="Search Keelstead" @click="workspace = 'Search Keelstead'">
         <UIcon name="i-lucide-search" /><span>Search…</span><kbd>⌘ K</kbd>
       </button>
@@ -105,8 +107,9 @@ onUnmounted(() => document.removeEventListener('keydown', shortcut))
         </section>
       </div>
       <template v-else>
-        <div class="crumbs" v-if="$route.name !== 'sites'">
-          <RouterLink to="/environments" class="back"><UIcon name="i-lucide-arrow-left" />Sites</RouterLink>
+        <div class="crumbs" v-if="$route.name !== 'sites' && $route.name !== 'jobs'">
+          <RouterLink v-if="$route.name === 'job'" to="/jobs" class="back"><UIcon name="i-lucide-arrow-left" />Jobs</RouterLink>
+          <RouterLink v-else to="/environments" class="back"><UIcon name="i-lucide-arrow-left" />Sites</RouterLink>
           <button v-if="site" class="back" @click="workspace = 'Switch site'">Switch site<UIcon name="i-lucide-chevrons-up-down" /></button>
         </div>
         <div v-if="notice" class="alert flexline" role="alert">
@@ -116,6 +119,7 @@ onUnmounted(() => document.removeEventListener('keydown', shortcut))
         <SitesList v-if="page" :page="page" :number="cursors.length" :disabled="busy || !!cooldown"
           @failure="lookupFailure" @backup="review" @previous="refresh(cursors.slice(0,-1))"
           @next="refresh([...cursors, page.nextCursor])" />
+        <JobsList v-else-if="jobs" :jobs="jobs" :view="view" :disabled="busy || !!cooldown" @view="chooseView" @more="moreJobs" />
         <template v-else-if="site">
           <div class="title">
             <span class="symbol hero" :data-type="site.type"><UIcon :name="typeIcon(site.type)" /></span>
@@ -182,7 +186,8 @@ onUnmounted(() => document.removeEventListener('keydown', shortcut))
         </template>
         <template v-else-if="job">
           <div class="title">
-            <span class="symbol"><UIcon name="i-lucide-archive" /></span><h1>Backup job</h1>
+            <span class="symbol"><UIcon :name="job.operation === 'backup' ? jobIcons.backup : jobIcons.other" /></span>
+            <h1>{{ operationName(job.operation) }} job</h1>
             <span role="status" aria-atomic="true" class="status" :title="job.state" :data-state="statusKind(job.state)"><UIcon :name="stateIcons[statusKind(job.state)]" />{{ statusLabel(job.state) }}</span>
           </div>
           <p class="backup-note" v-if="issue" role="alert">{{ issue }}</p>
@@ -190,10 +195,16 @@ onUnmounted(() => document.removeEventListener('keydown', shortcut))
             <h2>Job details</h2>
             <dl>
               <div><dt>Job ID</dt><dd class="identifier">{{ job.id }}</dd></div>
-              <div><dt>Environment</dt><dd class="identifier"><RouterLink :to="'/environments/' + job.environmentId">{{ job.environmentId }}</RouterLink></dd></div>
-              <div><dt>Requested revision</dt><dd>r{{ job.revision }}</dd></div>
-              <div><dt>Result</dt><dd>{{ jobResult(job.state, job.resultCode) }}</dd></div>
-              <div v-if="job.state === 'succeeded'"><dt>Last site backup</dt>
+              <div><dt>Site</dt><dd>
+                <RouterLink v-if="job.siteActive" :to="'/environments/' + job.environmentId">{{ job.domain }}</RouterLink>
+                <span v-else>{{ jobTarget(job) }}</span></dd></div>
+              <div><dt>Source</dt><dd>{{ sourceName(job.source) }}</dd></div>
+              <div v-if="job.scope === 'site'"><dt>Requested revision</dt><dd>r{{ job.revision }}</dd></div>
+              <div><dt>Result</dt><dd>{{ jobResult(job.state, job.resultCode) }}<small v-if="job.acknowledged">Review acknowledged</small></dd></div>
+              <div><dt>Submitted</dt><dd>{{ job.submittedAt ? utc(job.submittedAt) : 'Unknown' }}</dd></div>
+              <div v-if="job.startedAt"><dt>Started</dt><dd>{{ utc(job.startedAt) }}</dd></div>
+              <div v-if="job.finishedAt"><dt>Finished</dt><dd>{{ utc(job.finishedAt) }}</dd></div>
+              <div v-if="job.state === 'succeeded' && job.operation === 'backup' && job.siteActive"><dt>Last site backup</dt>
                 <dd>{{ refreshed?.lastBackupAt ? utc(refreshed.lastBackupAt) : refreshed ? 'No retained site backup' : 'Checking site details…' }}
                   <small>Archive verification is separate.</small>
                 </dd>

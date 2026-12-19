@@ -176,6 +176,48 @@ async function run(engine) {
     await wait('.job')
     await check('job')
     assert.match(await p.locator('main').innerText(), /Completed/)
+    const navJobs = () => p.locator('header.bar').getByRole('link',{name:'Jobs',exact:true}).click()
+    await navJobs()
+    await wait('.jobs')
+    await check('jobs')
+    const rows = await p.locator('.jobs').innerText()
+    for (const text of [/Terminal/, /Dashboard/, /Whole server/, /Retired or removed site/, /one\.test/, /Deploy/]) assert.match(rows,text)
+    // Both browsers share one server, so later runs also see earlier backups.
+    await click('Needs review')
+    await wait('text=No jobs need review.')
+    await click('Finished')
+    await wait('.jobs')
+    assert.match(await p.locator('.jobs').innerText(),/Whole server/)
+    const moreURL = u => u.pathname === '/api/v1/jobs' && u.searchParams.has('cursor')
+    const firstURL = u => u.pathname === '/api/v1/jobs' && !u.searchParams.has('cursor')
+    const row = (n,extra={}) => ({id:'11111111-1111-4111-8111-2222222222'+n, operation:'migrate', scope:'site', environmentId:'', domain:'',
+      siteActive:false, revision:4, source:'terminal', state:'succeeded', resultCode:'completed', acknowledged:false,
+      submittedAt:'2026-12-18T10:00:00Z', startedAt:'', finishedAt:'', ...extra})
+    await p.route(firstURL, r=>r.fulfill({json:{items:[row('01')],nextCursor:'11111111-1111-4111-8111-222222222201.'+'a'.repeat(43)}}),{times:1})
+    await p.route(moreURL, r=>r.fulfill({json:{items:[row('02',{state:'review',resultCode:'review_required',acknowledged:true}),row('01')],nextCursor:''}}),{times:1})
+    await click('All')
+    await wait('text=Load more')
+    await click('Load more')
+    await wait('text=Acknowledged')
+    assert.equal(await p.locator('.jobs tbody tr').count(),2)
+    assert.equal(await p.getByText('Load more').count(),0)
+    await p.route(firstURL, r=>r.fulfill({json:{items:[row('03',{environmentId:'11111111-1111-4111-8111-000000000000'})],nextCursor:''}}),{times:1})
+    await click('Finished')
+    await wait('[role=alert]')
+    assert.equal(await p.locator('.jobs').count(),0)
+    await p.setViewportSize({width:390,height:844})
+    await click('Try again')
+    await wait('.jobs')
+    await check('phone-jobs')
+    await p.setViewportSize({width:1366,height:886})
+    await p.locator('.jobs a',{hasText:'Deploy'}).click()
+    await wait('.job')
+    assert.match(await p.locator('.job').innerText(),/Retired or removed site[\s\S]*Terminal/)
+    await check('job-history')
+    await p.locator('.back',{hasText:'Jobs'}).click()
+    await wait('.jobs')
+    await p.goto(base+job)
+    await wait('.job')
     const path = '**/api/v1'+job
     let attempts=0
     const simulate = async (url,status,body,headers={})=>{
@@ -201,7 +243,8 @@ async function run(engine) {
     assert(await p.getByText('Try again',{exact:true}).isDisabled())
     await click('Try again')
     await wait('.job')
-    const example={id:job.split('/').pop(),environmentId:site.split('/').pop(),revision:3,waitCode:'none',blocksLaterChanges:false}
+    const example={id:job.split('/').pop(),operation:'backup',scope:'site',environmentId:site.split('/').pop(),domain:'northline.app',siteActive:true,
+      revision:3,source:'dashboard',acknowledged:false,submittedAt:'2026-12-18T10:00:00Z',startedAt:'',finishedAt:'',waitCode:'none',blocksLaterChanges:false}
     for(const state of ['failed','review','unknown','cancelled','running','waiting','queued']){
       await simulate(path,200,{...example,state,resultCode:state==='failed'?'storage':'pending',waitCode:state==='review'?'review_hold':'none'})
       await p.goto(base+job)

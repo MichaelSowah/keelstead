@@ -16,7 +16,10 @@ func TestExactPublicContracts(t *testing.T) {
 		requestID = "33333333-3333-4333-8333-333333333333"
 		base      = "/api/v1/"
 		summary   = `{"id":"` + id + `","domain":"one.test","type":"static","revision":3}`
+		jobItem   = `{"id":"` + job + `","operation":"backup","scope":"site","environmentId":"` + id + `","domain":"one.test","siteActive":true,"revision":3,"source":"terminal","state":"queued","resultCode":"pending","acknowledged":false,"submittedAt":"2026-12-19T10:00:00Z","startedAt":"","finishedAt":""}`
 	)
+	item := JobSummary{ID: job, Operation: "backup", Scope: "site", EnvironmentID: id, Domain: "one.test", SiteActive: true, Revision: 3,
+		Source: "terminal", State: "queued", ResultCode: "pending", SubmittedAt: "2026-12-19T10:00:00Z"}
 	s := Summary{ID: id, Domain: "one.test", Type: "static", Revision: 3}
 	for _, tc := range []struct{ method, path, action, code, want string }{
 		{"GET", "session", "session", "challenge", `{"authenticated":false,"csrfToken":"example","expiresAt":"1970-01-01T00:01:40Z"}`},
@@ -25,7 +28,8 @@ func TestExactPublicContracts(t *testing.T) {
 		{"POST", "logout", "logout", "logout_ok", ""},
 		{"GET", "environments", "environments", "environments", `{"items":[` + summary + `],"nextCursor":""}`},
 		{"GET", "environments/" + id, "environment", "environment", `{"id":"` + id + `","domain":"one.test","type":"static","revision":3,"state":"local-active","schedulerState":"disabled","lastBackupAt":null,"workers":[]}`},
-		{"GET", "jobs/" + job, "job", "job", `{"id":"` + job + `","environmentId":"` + id + `","revision":3,"state":"queued","resultCode":"pending","waitCode":"paused","blocksLaterChanges":true}`},
+		{"GET", "jobs/" + job, "job", "job", strings.TrimSuffix(jobItem, "}") + `,"waitCode":"paused","blocksLaterChanges":true}`},
+		{"GET", "jobs", "jobs", "jobs", `{"items":[` + jobItem + `],"nextCursor":""}`},
 	} {
 		t.Run(tc.code, func(t *testing.T) {
 			for _, test := range []struct {
@@ -45,7 +49,8 @@ func TestExactPublicContracts(t *testing.T) {
 					}
 					res := Response{Code: test.code, ID: requestID, Token: "private", Proof: "example", Expiry: 100,
 						Page: &Page{Items: []Summary{s}}, Environment: &Environment{Summary: s, State: "local-active", SchedulerState: "disabled", Workers: []Worker{}},
-						Job: &JobStatus{ID: job, EnvironmentID: id, Revision: 3, State: "queued", ResultCode: "pending", WaitCode: "paused", BlocksLaterChanges: true}}
+						Jobs: &JobPage{Items: []JobSummary{item}},
+						Job:  &JobStatus{JobSummary: item, WaitCode: "paused", BlocksLaterChanges: true}}
 					if test.code == "throttled" {
 						res.Retry = 2
 					}
@@ -75,7 +80,9 @@ func TestExactPublicContracts(t *testing.T) {
 
 func TestReadQueryAndPath(t *testing.T) {
 	cursor := strings.Repeat("x", 80)
-	for _, path := range []string{"environments?cursor=" + cursor + "&cursor=" + cursor, "environments?limit=1", "environments?cursor=", "environments?", "environments/one.test", "environments/" + strings.Repeat("a", 36) + "/backups", "jobs/" + strings.Repeat("b", 36) + "?debug=true", "jobs", "%65nvironments"} {
+	for _, path := range []string{"environments?cursor=" + cursor + "&cursor=" + cursor, "environments?limit=1", "environments?cursor=", "environments?", "environments/one.test", "environments/" + strings.Repeat("a", 36) + "/backups", "jobs/" + strings.Repeat("b", 36) + "?debug=true", "%65nvironments",
+		"jobs?", "jobs?view=", "jobs?view=other", "jobs?view=all&view=all", "jobs?cursor=" + cursor[1:], "jobs?cursor=" + cursor + "&cursor=" + cursor,
+		"jobs?limit=5", "jobs?view=all&", "jobs?view=al%6C", "jobs?view=all;cursor=" + cursor, "jobs/", "jobs?cursor"} {
 		r := httptest.NewRequest("GET", "/api/v1/"+path, nil)
 		sessionHTTP(func(q *Request) Response {
 			if q.Action != "invalid" {
@@ -86,7 +93,17 @@ func TestReadQueryAndPath(t *testing.T) {
 	}
 	var q Request
 	parseRead(httptest.NewRequest("GET", "/api/v1/environments?cursor="+cursor, nil), &q)
-	if q.Cursor != cursor || q.Action != "environments" {
+	if q.Cursor != cursor || q.Action != "environments" || q.View != "" {
 		t.Fatal("cursor")
+	}
+	for path, want := range map[string][2]string{
+		"jobs": {"all", ""}, "jobs?view=review": {"review", ""}, "jobs?cursor=" + cursor: {"all", cursor},
+		"jobs?view=finished&cursor=" + cursor: {"finished", cursor}, "jobs?cursor=" + cursor + "&view=active": {"active", cursor},
+	} {
+		q = Request{}
+		parseRead(httptest.NewRequest("GET", "/api/v1/"+path, nil), &q)
+		if q.Action != "jobs" || q.View != want[0] || q.Cursor != want[1] || q.Target != "" {
+			t.Error(path, q)
+		}
 	}
 }

@@ -17,6 +17,7 @@ import (
 	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/inventory"
+	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/site"
 )
 
@@ -212,5 +213,40 @@ func TestManagementBackupBinding(t *testing.T) {
 				t.Fatal("unexpected capture")
 			}
 		})
+	}
+}
+
+func TestManagementActiveBatch(t *testing.T) {
+	ctx := t.Context()
+	l, o, _ := sandbox(t)
+	_, err := l.initialize(o, testMount)
+	must(t, err)
+	m := SiteManager{host: l, supported: func() error { return nil }, services: func() []Check { return nil }}
+	spec := site.Spec{Domain: "batch.test", Type: "static", Health: "/"}
+	s, err := m.Create(spec)
+	must(t, err)
+	var inv string
+	must(t, m.withInventory(false, func(db *inventory.Store, _ inventory.Server) error {
+		var e error
+		inv, e = db.InventoryID()
+		return e
+	}))
+	good := management.Target{Server: s.ServerID, Inventory: inv, Environment: s.ID, Domain: s.Domain}
+	wrongDomain, wrongServer, wrongInventory, missing := good, good, good, good
+	wrongDomain.Domain = "other.test"
+	wrongServer.Server = uuid.NewString()
+	wrongInventory.Inventory = uuid.NewString()
+	missing.Environment = uuid.NewString()
+	got, err := m.ManagementActive(ctx, []management.Target{good, wrongDomain, wrongServer, wrongInventory, missing})
+	must(t, err)
+	if len(got) != 5 || !got[0] || got[1] || got[2] || got[3] || got[4] {
+		t.Fatal(got)
+	}
+	if got, err = m.ManagementActive(ctx, nil); err != nil || len(got) != 0 {
+		t.Fatal(got, err)
+	}
+	must(t, m.Delete(ctx, s.Domain, Confirmation(s)))
+	if got, err = m.ManagementActive(ctx, []management.Target{good}); err != nil || got[0] {
+		t.Fatal("retired environment reported active")
 	}
 }

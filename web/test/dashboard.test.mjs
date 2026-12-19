@@ -46,3 +46,20 @@ test('operator labels distinguish pending jobs and unknown outcomes', () => {
   assert.equal(statusLabel('local-active'), 'Private')
   assert.equal(statusLabel('stopped'), 'Stopped')
 })
+
+test('job history rows disclose a site only while it is active', async () => {
+  const { validSummary } = await import('../src/api.ts')
+  const { jobTarget, operationName, sourceName } = await import('../src/presentation.ts')
+  const id = '11111111-1111-4111-8111-11111111111a'
+  const base = { id, operation: 'backup', scope: 'site', environmentId: id, domain: 'one.test', siteActive: true }
+  assert(validSummary(base))
+  assert(validSummary({ ...base, environmentId: '', domain: '', siteActive: false }))
+  for (const bad of [{ ...base, environmentId: '' }, { ...base, domain: '' }, { ...base, siteActive: false }, { ...base, id: 'x' }]) assert(!validSummary(bad))
+  assert.equal(jobTarget({ scope: 'server', siteActive: false, domain: '' }), 'Whole server')
+  assert.equal(jobTarget({ scope: 'site', siteActive: false, domain: '' }), 'Retired or removed site')
+  assert.equal(jobTarget(base), 'one.test')
+  assert.equal(operationName('promote'), 'Promotion')
+  assert.equal(operationName('toString'), 'Other job')
+  assert.equal(sourceName('terminal'), 'Terminal')
+  assert.equal(sourceName('other'), 'Unknown')
+})

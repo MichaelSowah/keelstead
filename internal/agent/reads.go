@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"math"
 	"strings"
 	"time"
 
@@ -48,10 +49,12 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 	if !ok {
 		return res, errors.New("inventory unavailable")
 	}
-	if len(r.Password) != 0 || r.Action != "environments" && r.Cursor != "" || r.Action == "environments" && r.Target != "" {
+	list := r.Action == "environments" || r.Action == "jobs"
+	if len(r.Password) != 0 || !list && r.Cursor != "" || list && r.Target != "" ||
+		(r.Action == "jobs") != (r.View != "") || r.Action == "jobs" && !management.JobViews[r.View] {
 		return a.deny(ctx, "invalid"), nil
 	}
-	if r.Action != "environments" && !backup.ValidID(r.Target) {
+	if !list && !backup.ValidID(r.Target) {
 		return a.deny(ctx, "invalid"), nil
 	}
 	switch r.Action {
@@ -80,8 +83,26 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 			err = site.ErrMissing
 		}
 		res.Environment = &env
+	case "jobs":
+		before := int64(math.MaxInt64)
+		if r.Cursor != "" {
+			after, _, _ := strings.Cut(r.Cursor, ".")
+			if !backup.ValidID(after) || !hmac.Equal([]byte(r.Cursor), []byte(a.jobCursor(d, r.View, after))) {
+				return a.deny(ctx, "invalid"), nil
+			}
+			err = a.queue.store.db.QueryRowContext(ctx, "SELECT rowid FROM requests WHERE id=?", after).Scan(&before)
+			if errors.Is(err, sql.ErrNoRows) {
+				return a.deny(ctx, "invalid"), nil
+			}
+			if err != nil {
+				return res, err
+			}
+		}
+		scan, cancel := context.WithTimeout(ctx, historyBudget)
+		res.Jobs, err = a.queue.jobHistory(scan, reader, r.View, before, func(id string) string { return a.jobCursor(d, r.View, id) })
+		cancel()
 	case "job":
-		res.Job, err = a.queue.managementJob(ctx, reader, actor, r.Target)
+		res.Job, err = a.queue.managementJob(ctx, reader, r.Target)
 	}
 	if errors.Is(err, site.ErrMissing) {
 		return a.deny(ctx, "not_found"), nil
@@ -134,36 +155,37 @@ func (q *Queue) lockForRead(ctx context.Context) bool {
 	return true
 }
 
-func (q *Queue) managementJob(ctx context.Context, reader managementReader, actor, id string) (*management.JobStatus, error) {
-	var domain, state string
-	var storage bool
-	var b Binding
-	out := management.JobStatus{ID: id, WaitCode: "none"}
-	err := q.store.db.QueryRowContext(ctx, `SELECT domain,state,result=?,revision,
- json_extract(binding,'$.Server'),json_extract(binding,'$.Inventory'),json_extract(binding,'$.Environment')
- FROM requests WHERE id=? AND actor=? AND operation='backup'
- UNION ALL SELECT domain,state,0,revision,server,inventory,environment FROM api_backups WHERE job=? AND actor=? LIMIT 1`, BackupStorageFailure, id, actor, id, actor).Scan(&domain, &state, &storage, &out.Revision, &b.Server, &b.Inventory, &b.Environment)
+// managementJob reads any queue job for the main administrator. A dashboard
+// backup whose queue row is gone falls back to its own attribution record.
+func (q *Queue) managementJob(ctx context.Context, reader managementReader, id string) (*management.JobStatus, error) {
+	var h historyRow
+	err := q.store.db.QueryRowContext(ctx, historySelect+` WHERE r.id=?`, BackupStorageFailure, id).Scan(h.dest()...)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = q.store.db.QueryRowContext(ctx, `SELECT 0,job,'backup',actor,domain,revision,state,'','','',0,0,
+ server,inventory,environment FROM api_backups WHERE job=?`, id).Scan(h.dest()...)
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, site.ErrMissing
 	}
 	if err != nil {
 		return nil, err
 	}
-	if !backup.ValidID(b.Server) || !backup.ValidID(b.Inventory) || !backup.ValidID(b.Environment) || domain == "" {
-		return nil, site.ErrMissing
+	active := false
+	if t, ok := h.target(); ok {
+		err = reader.ManagementTarget(ctx, t.Server, t.Inventory, t.Environment, t.Domain)
+		active = err == nil
+		if err != nil && !errors.Is(err, site.ErrMissing) {
+			return nil, err
+		}
 	}
-	if err = reader.ManagementTarget(ctx, b.Server, b.Inventory, b.Environment, domain); err != nil {
-		return nil, err
-	}
-	out.EnvironmentID = b.Environment
-	out.State, out.ResultCode = resultCodes(state)
-	if state == Failed && storage {
-		out.ResultCode = "storage"
-	}
+	b := Binding{Server: h.server, Inventory: h.inventory, Environment: h.environment}
+	out := management.JobStatus{JobSummary: h.summary(active), WaitCode: "none"}
+	state := h.state
+	err = nil
 	switch state {
 	case "queued":
 		out.BlocksLaterChanges = true
-		err = q.queuedRead(ctx, actor, b, &out)
+		err = q.queuedRead(ctx, b, &out)
 	case "waiting":
 		out.BlocksLaterChanges = true
 		if !q.lockForRead(ctx) {
@@ -195,7 +217,7 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, acto
 	return &out, err
 }
 
-func (q *Queue) queuedRead(ctx context.Context, actor string, b Binding, out *management.JobStatus) error {
+func (q *Queue) queuedRead(ctx context.Context, b Binding, out *management.JobStatus) error {
 	reserved := q.reservations()
 	busy, err := json.Marshal(reserved)
 	if err != nil {
@@ -203,11 +225,12 @@ func (q *Queue) queuedRead(ctx context.Context, actor string, b Binding, out *ma
 	}
 	var hold string
 	var own, earlier, siteBusy, executor bool
+	// The main administrator may see any hold on the same binding.
 	err = q.store.db.QueryRowContext(ctx, dispatchSQL+`SELECT coalesce(hold,''),
- EXISTS(SELECT 1 FROM requests h WHERE h.id=c.hold AND h.actor=? AND h.operation='backup'
+ EXISTS(SELECT 1 FROM requests h WHERE h.id=c.hold
  AND json_extract(h.binding,'$.Server')=? AND json_extract(h.binding,'$.Inventory')=?
  AND json_extract(h.binding,'$.Environment')=? AND h.domain=(SELECT domain FROM requests WHERE id=c.id)),
- earlier IS NOT NULL,reserved IS NOT NULL,executor IS NOT NULL FROM candidates c WHERE id=?`, string(busy), actor, b.Server, b.Inventory, b.Environment, out.ID).Scan(&hold, &own, &earlier, &siteBusy, &executor)
+ earlier IS NOT NULL,reserved IS NOT NULL,executor IS NOT NULL FROM candidates c WHERE id=?`, string(busy), b.Server, b.Inventory, b.Environment, out.ID).Scan(&hold, &own, &earlier, &siteBusy, &executor)
 	if errors.Is(err, sql.ErrNoRows) {
 		out.WaitCode = "unknown"
 		return nil

@@ -11,12 +11,29 @@ export interface Environment extends Summary {
   schedulerState: string
   workers: { group: string; running: number; desired: number }[]
 }
-export interface Job {
+// A queue job. environmentId and domain are empty unless siteActive.
+export interface JobSummary {
   id: string
+  operation: string
+  scope: string
   environmentId: string
+  domain: string
+  siteActive: boolean
   revision: number
+  source: string
   state: string
   resultCode: string
+  acknowledged: boolean
+  submittedAt: string
+  startedAt: string
+  finishedAt: string
+}
+export interface JobPage { items: JobSummary[]; nextCursor: string }
+export const jobViews = ['all', 'active', 'review', 'finished'] as const
+export type JobView = typeof jobViews[number]
+export const validSummary = (job: JobSummary) => validID(job.id) &&
+  (job.siteActive ? validID(job.environmentId) && typeof job.domain === 'string' && !!job.domain : job.environmentId === '' && job.domain === '')
+export interface Job extends JobSummary {
   waitCode: string
   blocksLaterChanges: boolean
   holdId?: string

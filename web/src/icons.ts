@@ -9,4 +9,5 @@ export const stateIcons = {
   waiting: 'i-lucide-clock', running: 'i-lucide-loader-circle',
   failed: 'i-lucide-circle-x', cancelled: 'i-lucide-ban'
 }
-export const bundledIcons = [...Object.values(siteIcons), ...Object.values(stateIcons)]
+export const jobIcons = { backup: 'i-lucide-archive', other: 'i-lucide-list-checks' }
+export const bundledIcons = [...Object.values(siteIcons), ...Object.values(stateIcons), ...Object.values(jobIcons)]

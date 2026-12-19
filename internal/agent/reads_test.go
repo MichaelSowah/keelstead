@@ -23,6 +23,7 @@ type readHost struct {
 	during  func()
 	wrong   bool
 	failure error
+	batches int
 }
 
 func (f *readHost) ManagementList(_ context.Context, after string, limit int) ([]management.Summary, error) {
@@ -115,17 +116,12 @@ func TestManagementReadCursor(t *testing.T) {
 	l.check(r, "invalid")
 }
 
-func TestManagementJobOwnershipAndCodes(t *testing.T) {
+func TestManagementJobVisibilityAndCodes(t *testing.T) {
 	l, h, r := readLab(t)
 	q := l.queue
 	r.Action = "job"
 	r.Target = uuid.NewString()
 	l.check(r, "not_found")
-	cli := submit(t, q, request("backup"))
-	r.Target = cli.ID
-	l.check(r, "not_found")
-	// Seed an otherwise identical
-	// operator-owned row directly to exercise the authorized projection.
 	var actor string
 	must(t, l.s.db.QueryRow("SELECT id FROM operator").Scan(&actor))
 	set := func(id, owner, state string, b Binding) {
@@ -135,12 +131,24 @@ func TestManagementJobOwnershipAndCodes(t *testing.T) {
 		_, err = l.s.db.Exec("UPDATE requests SET actor=?,state=?,binding=?,step='secret text',result='secret text' WHERE id=?", owner, state, string(binding), id)
 		must(t, err)
 	}
+	// Option B: the main administrator sees terminal jobs, redacted.
+	cli := submit(t, q, request("backup"))
+	r.Target = cli.ID
+	v := l.check(r, "job").Job
+	if v.Source != "terminal" || v.SiteActive || v.EnvironmentID != "" || v.Domain != "" || v.Scope != "site" || v.Operation != "backup" || v.SubmittedAt == "" {
+		t.Fatalf("terminal job before binding %+v", v)
+	}
 	set(cli.ID, cli.Actor, Review, h.binding)
-	l.check(r, "not_found")
+	v = l.check(r, "job").Job
+	if v.Source != "terminal" || !v.SiteActive || v.EnvironmentID != h.binding.Environment || v.Domain != "one.test" || v.HoldID != cli.ID || v.ResultCode != "review_required" {
+		t.Fatalf("terminal review job %+v", v)
+	}
 	job := submit(t, q, request("backup"))
 	r.Target = job.ID
 	set(job.ID, uuid.NewString(), Success, h.binding)
-	l.check(r, "not_found")
+	if v = l.check(r, "job").Job; v.Source != "dashboard" || !v.SiteActive {
+		t.Fatalf("other operator %+v", v)
+	}
 	for i := range 3 {
 		b := h.binding
 		switch i {
@@ -152,8 +160,14 @@ func TestManagementJobOwnershipAndCodes(t *testing.T) {
 			b.Inventory = uuid.NewString()
 		}
 		set(job.ID, actor, Success, b)
-		l.check(r, "not_found")
+		if v = l.check(r, "job").Job; v.SiteActive || v.EnvironmentID != "" || v.Domain != "" || v.ResultCode != "completed" {
+			t.Fatalf("inactive binding %d %+v", i, v)
+		}
 	}
+	h.failure = errors.New("private failure")
+	set(job.ID, actor, Success, h.binding)
+	l.check(r, "unavailable")
+	h.failure = nil
 	set(job.ID, actor, "queued", h.binding)
 	check := func(wait, result, hold string, blocks bool) {
 		t.Helper()
@@ -163,7 +177,7 @@ func TestManagementJobOwnershipAndCodes(t *testing.T) {
 			t.Fatalf("unexpected projection %s", raw)
 		}
 	}
-	check("review_hold", "pending", "", true)
+	check("review_hold", "pending", cli.ID, true)
 	set(cli.ID, actor, Review, h.binding)
 	check("review_hold", "pending", cli.ID, true)
 	set(cli.ID, cli.Actor, "queued", h.binding)
@@ -195,5 +209,12 @@ func TestManagementJobOwnershipAndCodes(t *testing.T) {
 	check("unknown", "unknown", "", true)
 	_, err := l.s.db.Exec("UPDATE requests SET operation='deploy' WHERE id=?", job.ID)
 	must(t, err)
-	l.check(r, "not_found")
+	if v = l.check(r, "job").Job; v.Operation != "deploy" {
+		t.Fatalf("operation %+v", v)
+	}
+	_, err = l.s.db.Exec("UPDATE requests SET operation='secret text',domain='' WHERE id=?", job.ID)
+	must(t, err)
+	if v = l.check(r, "job").Job; v.Operation != "other" || v.Scope != "server" || v.SiteActive || v.Domain != "" {
+		t.Fatalf("host job %+v", v)
+	}
 }

@@ -15,6 +15,7 @@ const router = createRouter({
     { path: '/login', name: 'login', component: App },
     { path: '/environments', name: 'sites', component: App },
     { path: '/environments/:id', name: 'site', component: App },
+    { path: '/jobs', name: 'jobs', component: App },
     { path: '/jobs/:id', name: 'job', component: App }
   ]
 })
