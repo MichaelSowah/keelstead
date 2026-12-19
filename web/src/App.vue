@@ -9,7 +9,7 @@ import type { Summary } from './api'
 import BackupDialog from './BackupDialog.vue'
 import mark from './mark.svg'
 import { useConsole } from './console'
-import { age, human, jobResult, jobTarget, operationName, sourceName, statusLabel, pending, statusKind, typeIcon, typeName, utc, waitReasons } from './presentation'
+import { age, human, jobResult, jobTarget, jobName, serverSections, sourceName, statusLabel, pending, statusKind, typeIcon, typeName, utc, waitReasons } from './presentation'
 import { jobIcons, stateIcons } from './icons'
 
 const revision = import.meta.env.VITE_REVISION
@@ -57,6 +57,14 @@ onUnmounted(() => document.removeEventListener('keydown', shortcut))
         <UIcon name="i-lucide-layers" />Sites</RouterLink>
       <RouterLink class="nav" to="/server/activity" :class="{ current: section === 'server' }" :aria-current="section === 'server' ? 'page' : undefined">
         <UIcon name="i-lucide-server" />Server</RouterLink>
+      <UPopover :content="{ align: 'start', sideOffset: 8 }">
+        <button class="sections" aria-label="Server sections"><UIcon name="i-lucide-chevron-down" /></button>
+        <template #content>
+          <div class="actions">
+            <RouterLink v-for="entry in serverSections" :key="entry.path" :to="entry.path"><UIcon :name="entry.icon" />{{ entry.name }}</RouterLink>
+          </div>
+        </template>
+      </UPopover>
       <button class="command" aria-label="Search Keelstead" @click="workspace = 'Search Keelstead'">
         <UIcon name="i-lucide-search" /><span>Search…</span><kbd>⌘ K</kbd>
       </button>
@@ -87,7 +95,14 @@ onUnmounted(() => document.removeEventListener('keydown', shortcut))
     </header>
     <WorkspaceDialog v-if="session && workspace" :kind="workspace" :site="site" :page="page" :cursors="cursors"
       :cooldown="cooldown" @close="workspace = undefined" @failure="lookupFailure" />
-    <main class="frame" tabindex="-1" :class="{ entry: !session }">
+    <aside v-if="session && section === 'server'" class="rail" aria-label="Server navigation">
+      <template v-for="(entry, i) in serverSections" :key="entry.path">
+        <h4 v-if="!i || serverSections[i - 1].group !== entry.group">{{ entry.group }}</h4>
+        <RouterLink class="item" :to="entry.path" :aria-current="$route.path === entry.path || $route.name === 'job' && entry.name === 'Activity' ? 'page' : undefined">
+          <UIcon :name="entry.icon" />{{ entry.name }}</RouterLink>
+      </template>
+    </aside>
+    <main class="frame" tabindex="-1" :class="{ entry: !session, railed: session && section === 'server' }">
       <div v-if="!session" class="auth">
         <div class="brand"><img :src="mark" alt="" width="33" height="33">Keelstead</div>
         <section class="card login">
@@ -123,7 +138,7 @@ onUnmounted(() => document.removeEventListener('keydown', shortcut))
         <SitesList v-if="page" :page="page" :number="cursors.length" :disabled="busy || !!cooldown"
           @failure="lookupFailure" @backup="review" @previous="refresh(cursors.slice(0,-1))"
           @next="refresh([...cursors, page.nextCursor])" />
-        <JobsList v-else-if="jobs" :jobs="jobs" :view="view" :disabled="busy || !!cooldown" @view="chooseView" @more="moreJobs" />
+        <JobsList v-else-if="jobs" :jobs="jobs" :view="view" :now="now" :disabled="busy || !!cooldown" @view="chooseView" @more="moreJobs" />
         <template v-else-if="site">
           <div class="title">
             <span class="symbol hero" :data-type="site.type"><UIcon :name="typeIcon(site.type)" /></span>
@@ -191,7 +206,7 @@ onUnmounted(() => document.removeEventListener('keydown', shortcut))
         <template v-else-if="job">
           <div class="title">
             <span class="symbol"><UIcon :name="job.operation === 'backup' ? jobIcons.backup : jobIcons.other" /></span>
-            <h1>{{ operationName(job.operation) }} job</h1>
+            <h1>{{ jobName(job) }}</h1>
             <span role="status" aria-atomic="true" class="status" :title="job.state" :data-state="statusKind(job.state)"><UIcon :name="stateIcons[statusKind(job.state)]" />{{ statusLabel(job.state) }}</span>
           </div>
           <p class="backup-note" v-if="issue" role="alert">{{ issue }}</p>
@@ -226,7 +241,7 @@ onUnmounted(() => document.removeEventListener('keydown', shortcut))
         <p v-else-if="busy" role="status">Loading…</p>
       </template>
     </main>
-    <footer class="frame"><span>Keelstead</span>
+    <footer class="frame" :class="{ railed: session && section === 'server' }"><span>Keelstead</span>
       <a v-if="revision && source" :href="source" rel="noreferrer">Source · {{ revision.slice(0, 12) }}</a>
     </footer>
   </UApp>

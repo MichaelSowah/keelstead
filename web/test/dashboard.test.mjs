@@ -49,7 +49,7 @@ test('operator labels distinguish pending jobs and unknown outcomes', () => {
 
 test('job history rows disclose a site only while it is active', async () => {
   const { validSummary } = await import('../src/api.ts')
-  const { jobTarget, operationName, sourceName } = await import('../src/presentation.ts')
+  const { jobTarget, jobName, sourceName } = await import('../src/presentation.ts')
   const id = '11111111-1111-4111-8111-11111111111a'
   const base = { id, operation: 'backup', scope: 'site', environmentId: id, domain: 'one.test', siteActive: true }
   assert(validSummary(base))
@@ -58,8 +58,10 @@ test('job history rows disclose a site only while it is active', async () => {
   assert.equal(jobTarget({ scope: 'server', siteActive: false, domain: '' }), 'Whole server')
   assert.equal(jobTarget({ scope: 'site', siteActive: false, domain: '' }), 'Retired or removed site')
   assert.equal(jobTarget(base), 'one.test')
-  assert.equal(operationName('promote'), 'Promotion')
-  assert.equal(operationName('toString'), 'Other job')
+  assert.equal(jobName({ operation: 'promote', scope: 'site' }), 'Promote release')
+  assert.equal(jobName({ operation: 'backup', scope: 'server' }), 'Full backup')
+  assert.equal(jobName({ operation: 'backup', scope: 'site' }), 'Capture backup')
+  assert.equal(jobName({ operation: 'toString', scope: 'site' }), 'Other job')
   assert.equal(sourceName('terminal'), 'Terminal')
   assert.equal(sourceName('other'), 'Unknown')
 })
