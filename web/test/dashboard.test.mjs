@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { delaySeconds, Failure, validID, validBackupList, validDatabase, validSettings, validDomain, validWorker, validRelease, validSiteRelease } from '../src/api.ts'
+import { delaySeconds, Failure, validID, validBackupList, validDatabase, validSettings, validStaging, validDomain, validWorker, validRelease, validSiteRelease } from '../src/api.ts'
 import { age, utc, jobResult, statusLabel, pending, statusKind, typeName } from '../src/presentation.ts'
 import { bundledIcons } from '../src/icons.ts'
 import { icons } from '@iconify-json/lucide'
@@ -119,4 +119,18 @@ test('settings carry names of application settings, never values', () => {
   for (const bad of [{ port: 70000 }, { healthPath: 'up' }, { healthPath: '/a b' }, { memoryMiB: -1 }, { pending: 1 },
     { variables: [{ name: 'APP KEY', secret: false }] }, { variables: [{ name: 'APP_KEY', secret: true, value: 'x' }].map(({ value, ...v }) => ({ ...v, secret: 'yes' })) }])
     assert.equal(validSettings({ ...x, ...bad }), false, JSON.stringify(bad))
+})
+
+test('accept a staging copy only in its fixed shape', () => {
+  const id = '11111111-1111-4111-8111-000000000006'
+  const copy = { id, domain: 'stage.northline.test', type: 'php', revision: 2, clonedFrom: 36, productionChanged: false, database: 'separate', uploads: true }
+  const prod = { id, domain: 'northline.app', type: 'php', revision: 36 }
+  assert.equal(validStaging({ environment: 'production', copy, production: null }), true)
+  assert.equal(validStaging({ environment: 'production', copy: null, production: null }), true)
+  assert.equal(validStaging({ environment: 'staging', copy: null, production: prod }), true)
+  assert.equal(validStaging({ environment: 'staging', copy: null, production: null }), true)
+  for (const bad of [{ environment: 'preview', copy: null, production: null }, { environment: 'staging', copy, production: prod },
+    { environment: 'production', copy: null, production: prod }, { environment: 'production', copy: { ...copy, database: 'masked' }, production: null },
+    { environment: 'production', copy: { ...copy, clonedFrom: -1 }, production: null }, { environment: 'production', copy: { ...copy, id: 'x' }, production: null }])
+    assert.equal(validStaging(bad), false, JSON.stringify(bad))
 })

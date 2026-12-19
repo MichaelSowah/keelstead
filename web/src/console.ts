@@ -1,6 +1,6 @@
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Failure, request, validID, validBackupList, validDatabase, validSettings, validDomain, validRelease, validSiteItem, validSiteRelease, validSummary, type Session, type Page, type Job, type JobPage, type JobView, type Environment, type Release, type SiteRelease, type Domain, type Database, type BackupList, type SiteSettings } from './api'
+import { Failure, request, validID, validBackupList, validDatabase, validSettings, validStaging, validDomain, validRelease, validSiteItem, validSiteRelease, validSummary, type Session, type Page, type Job, type JobPage, type JobView, type Environment, type Release, type SiteRelease, type Domain, type Database, type BackupList, type SiteSettings, type Staging } from './api'
 import { pending } from './presentation'
 
 import { environment, useBackup } from './useBackup'
@@ -53,6 +53,14 @@ export async function readSettings(id: string, signal: AbortSignal) {
   return result
 }
 
+// A site's staging copy, or for a staging copy its production source.
+export async function readStaging(id: string, signal: AbortSignal) {
+  const result = await request<Staging>('environments/' + id + '/staging', signal)
+  signal.throwIfAborted()
+  if (!validStaging(result)) throw new Failure()
+  return result
+}
+
 // The newest published revisions of all active sites, newest first.
 export async function listRecentReleases(signal: AbortSignal) {
   const result = await request<{ items: SiteRelease[] }>('releases', signal)
@@ -86,6 +94,7 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
   const databases = shallowRef<Database[]>()
   const backupList = shallowRef<BackupList>()
   const settings = shallowRef<SiteSettings>()
+  const staging = shallowRef<Staging>()
   const job = shallowRef<Job>()
   const jobs = shallowRef<JobPage>()
   const view = ref<JobView>('all')
@@ -117,7 +126,7 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
   function clearData() {
     backup.reset()
     menu.value = paused.value = false
-    site.value = releases.value = recent.value = domains.value = databases.value = backupList.value = settings.value = job.value = page.value = jobs.value = undefined
+    site.value = releases.value = recent.value = domains.value = databases.value = backupList.value = settings.value = staging.value = job.value = page.value = jobs.value = undefined
     cursors.value = ['']
     jobCursors.value = ['']
   }
@@ -223,9 +232,9 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
     } else if (!validID(id)) {
       throw new Failure(404)
     } else if (route.name === 'site') {
-      const [result, history, names, data, kept, stored] = await Promise.all([
+      const [result, history, names, data, kept, stored, copy] = await Promise.all([
         environment(id, signal), listReleases(id, signal), listDomains(id, signal), listDatabases(id, signal),
-        listBackups(id, signal), readSettings(id, signal)])
+        listBackups(id, signal), readSettings(id, signal), readStaging(id, signal)])
       await backup.recover(id, signal)
       signal.throwIfAborted()
       releases.value = history
@@ -233,6 +242,7 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
       databases.value = data
       backupList.value = kept
       settings.value = stored
+      staging.value = copy
       site.value = result
     } else if (route.name === 'job') {
       const result = await request<Job>('jobs/' + id, signal)
@@ -418,5 +428,5 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
     document.removeEventListener('pointerdown', activity)
   })
   return { backup, confirmBackup, lookupFailure, session, canLogin, password, expires, login, logout, menu, refresh, notice, busy,
-    page, site, releases, recent, domains, databases, backupList, settings, job, jobs, view, chooseView, pageJobs, jobCursors, cursors, cooldown, now, paused }
+    page, site, releases, recent, domains, databases, backupList, settings, staging, job, jobs, view, chooseView, pageJobs, jobCursors, cursors, cooldown, now, paused }
 }

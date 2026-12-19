@@ -483,3 +483,50 @@ func TestManagementSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestManagementStaging(t *testing.T) {
+	ctx := t.Context()
+	m, _, b := stagingFixture(t, "docker", "")
+	list, err := m.ManagementList(ctx, "", 26)
+	must(t, err)
+	ids := map[string]management.SiteItem{}
+	for _, s := range list {
+		ids[s.Domain] = s
+	}
+	prod, stage := ids[stageSource], ids[stageTarget]
+	if prod.Environment != "production" || stage.Environment != "staging" {
+		t.Fatal(list)
+	}
+	got, err := m.ManagementStaging(ctx, prod.ID)
+	must(t, err)
+	want := management.StageCopy{Summary: stage.Summary, ClonedFrom: b.Revision, Database: "none"}
+	if got.Environment != "production" || got.Production != nil || got.Copy == nil || *got.Copy != want {
+		t.Fatal(got, got.Copy)
+	}
+	got, err = m.ManagementStaging(ctx, stage.ID)
+	must(t, err)
+	if got.Environment != "staging" || got.Copy != nil || got.Production == nil || *got.Production != prod.Summary {
+		t.Fatal(got)
+	}
+	// A production deployment after the copy was made.
+	c, err := m.Launch(ctx, stageSource, sourceImage, 1)
+	must(t, err)
+	must(t, m.Activate(ctx, stageSource, c.ID, "local", 1))
+	got, err = m.ManagementStaging(ctx, prod.ID)
+	must(t, err)
+	if got.Copy == nil || !got.Copy.ProductionChanged || got.Copy.ClonedFrom != b.Revision {
+		t.Fatal(got.Copy)
+	}
+	if raw, _ := json.Marshal(got); strings.Contains(string(raw), b.ID) || strings.Contains(string(raw), b.Digest) {
+		t.Fatal("baseline identity sent", string(raw))
+	}
+	if _, err = m.ManagementStaging(ctx, uuid.NewString()); !errors.Is(err, site.ErrMissing) {
+		t.Fatal(err)
+	}
+	// A site without a staging copy.
+	solo, err := m.Create(site.Spec{Domain: "solo.test", Type: "static", Health: "/"})
+	must(t, err)
+	if got, err = m.ManagementStaging(ctx, solo.ID); err != nil || got.Environment != "production" || got.Copy != nil || got.Production != nil {
+		t.Fatal(got, err)
+	}
+}

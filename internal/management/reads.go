@@ -22,6 +22,8 @@ type Summary struct {
 // inspected in time; the list never waits for a busy engine.
 type SiteItem struct {
 	Summary
+	// Environment is "production" or "staging".
+	Environment  string  `json:"environment"`
 	State        string  `json:"state"`
 	LastBackupAt *string `json:"lastBackupAt"`
 	Workers      string  `json:"workers"`
@@ -143,6 +145,25 @@ type Variable struct {
 	Secret bool   `json:"secret"`
 }
 
+// StageCopy is a production site's private staging copy. ClonedFrom is the
+// production revision it was copied from, 0 if unknown. ProductionChanged
+// means production has moved on since. Database is "separate" or "none".
+type StageCopy struct {
+	Summary
+	ClonedFrom        int64  `json:"clonedFrom"`
+	ProductionChanged bool   `json:"productionChanged"`
+	Database          string `json:"database"`
+	Uploads           bool   `json:"uploads"`
+}
+
+// Staging describes a site's place in its application. A production site
+// has Copy or null; a staging copy has Production, its source.
+type Staging struct {
+	Environment string     `json:"environment"`
+	Copy        *StageCopy `json:"copy"`
+	Production  *Summary   `json:"production"`
+}
+
 // SiteRelease is a release in the server-wide history, with its site.
 type SiteRelease struct {
 	EnvironmentID string `json:"environmentId"`
@@ -219,7 +240,7 @@ func parseRead(r *http.Request, req *Request) {
 		return
 	}
 	if rest, ok := strings.CutPrefix(r.URL.Path, list+"/"); ok {
-		for suffix, action := range map[string]string{"/releases": "releases", "/domains": "domains", "/databases": "databases", "/backups": "backups", "/settings": "settings"} {
+		for suffix, action := range map[string]string{"/releases": "releases", "/domains": "domains", "/databases": "databases", "/backups": "backups", "/settings": "settings", "/staging": "staging"} {
 			if id, ok := strings.CutSuffix(rest, suffix); ok && len(id) == 36 && !strings.Contains(id, "/") {
 				req.Action, req.Target = action, id
 				return

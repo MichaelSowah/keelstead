@@ -6,12 +6,17 @@ export interface Session {
 export interface Summary { id: string; domain: string; type: string; revision: number }
 export type WorkerHealth = 'none' | 'healthy' | 'below-target' | 'unknown'
 // One row of GET /environments. See docs/milestones/v0.3.8-site-list.md.
-export interface SiteItem extends Summary { state: string; lastBackupAt: string | null; workers: WorkerHealth }
+export interface SiteItem extends Summary {
+  environment: 'production' | 'staging'
+  state: string
+  lastBackupAt: string | null
+  workers: WorkerHealth
+}
 export interface Page { items: SiteItem[]; nextCursor: string }
 const workerHealth = ['none', 'healthy', 'below-target', 'unknown']
 export const validSiteItem = (item: SiteItem) => validID(item.id) && typeof item.domain === 'string' &&
   typeof item.state === 'string' && (item.lastBackupAt === null || typeof item.lastBackupAt === 'string') &&
-  workerHealth.includes(item.workers)
+  workerHealth.includes(item.workers) && ['production', 'staging'].includes(item.environment)
 export interface Environment extends Summary {
   state: string
   lastBackupAt: string | null
@@ -92,6 +97,25 @@ export const validSettings = (x: SiteSettings) => Number.isSafeInteger(x.port) &
   Number.isSafeInteger(x.memoryMiB) && x.memoryMiB >= 0 && typeof x.uploads === 'boolean' &&
   typeof x.spa === 'boolean' && typeof x.pending === 'boolean' && Array.isArray(x.variables) && x.variables.length <= 500 &&
   x.variables.every((v) => typeof v.name === 'string' && settingName.test(v.name) && typeof v.secret === 'boolean')
+// A site's private staging copy, or for a copy its production source.
+export interface StageCopy extends Summary {
+  clonedFrom: number
+  productionChanged: boolean
+  database: 'separate' | 'none'
+  uploads: boolean
+}
+export interface Staging {
+  environment: 'production' | 'staging'
+  copy: StageCopy | null
+  production: Summary | null
+}
+const validSiteSummary = (x: Summary) => !!x && validID(x.id) && typeof x.domain === 'string' && !!x.domain &&
+  typeof x.type === 'string' && Number.isSafeInteger(x.revision) && x.revision >= 0
+export const validStaging = (x: Staging) => !!x && (x.environment === 'production'
+  ? x.production === null && (x.copy === null || validSiteSummary(x.copy) && Number.isSafeInteger(x.copy.clonedFrom) &&
+    x.copy.clonedFrom >= 0 && typeof x.copy.productionChanged === 'boolean' &&
+    ['separate', 'none'].includes(x.copy.database) && typeof x.copy.uploads === 'boolean')
+  : x.environment === 'staging' && x.copy === null && (x.production === null || validSiteSummary(x.production)))
 // A release in the server-wide history, with its site.
 export interface SiteRelease extends Release {
   environmentId: string

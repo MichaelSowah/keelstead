@@ -121,6 +121,29 @@ function settingsInto(site, x) {
   const value = x.pending ? 'Hidden · not live yet' : 'Hidden'
   site.vars = x.variables.map((v) => ({ Name: v.name, Value: value, Type: v.secret ? 'Secret' : 'Setting' }))
 }
+// Staging: the copy's facts; checks and promotion run in the CLI, so the
+// card never claims a copy is ready to promote.
+function stagingInto(site, x) {
+  site.stage = undefined
+  site.stagingOf = undefined
+  if (x?.production) site.stagingOf = { id: x.production.id, name: x.production.domain }
+  const c = x?.copy
+  if (!c) return
+  site.stage = {
+    id: c.id,
+    name: c.domain,
+    revision: c.revision,
+    version: '',
+    baseline: c.clonedFrom,
+    checks: false,
+    testing: false,
+    mask: c.database === 'separate' ? 'Separate' : 'None',
+    uploads: c.uploads ? 'Fresh folder' : 'None',
+    egress: 'Blocked',
+    expires: 'None',
+    migration: 'Compare in the CLI'
+  }
+}
 const minutesSince = (stamp) => (stamp ? Math.max(0, Math.floor((Date.now() - Date.parse(stamp)) / 60000)) : null)
 
 // The approved screens read the review's site shape. Every field the API does not
@@ -147,7 +170,8 @@ function siteFrom(x) {
     stage: null,
     stopped: x.state === 'stopped',
     retired: false,
-    env: 'Production',
+    env: x.environment === 'staging' ? 'Staging' : 'Production',
+    staging: x.environment === 'staging',
     settings: {},
     domains: [{ Domain: x.domain }],
     db: [],
@@ -253,7 +277,7 @@ const aliases = {
   Databases: 'Database'
 }
 
-function liveActions({ s, curr, active, tabs, serverNav, serverTabs, dismiss, note, jump, centerActiveTab, confirm, modal }) {
+function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, dismiss, note, jump, centerActiveTab, confirm, modal }) {
   const router = useRouter()
   const route = useRoute()
   const c = useConsole({ allSites: true, accepted: (id, jobId, revision) => follow(id, jobId, revision) })
@@ -380,6 +404,7 @@ function liveActions({ s, curr, active, tabs, serverNav, serverTabs, dismiss, no
     s.backups = (kept?.items || []).map((b) => recoveryFrom(b, site))
     s.schedules = kept?.schedule ? [scheduleFrom(kept.schedule, site)] : []
     if (c.settings.value) settingsInto(site, c.settings.value)
+    stagingInto(site, c.staging.value)
     delete site.workerHealth
     const at = s.sites.findIndex((a) => a.id === detail.id)
     site.capture = s.sites[at]?.capture
@@ -614,6 +639,32 @@ function liveActions({ s, curr, active, tabs, serverNav, serverTabs, dismiss, no
     backup,
     resolveError,
     taskDetails,
+    // Staging runs from the CLI: these show the exact commands.
+    clone(a) {
+      if (!a.stage)
+        return cli(
+          'Clone to staging',
+          a.name,
+          'keelstead site clone ' + a.name + ' STAGE.test --prepare --expected-revision=' + a.rev,
+          'Use an unused .test domain for STAGE. Then check and allocate with the printed baseline ID.'
+        )
+      cli(
+        'Refresh staging',
+        a.stage.name,
+        'keelstead site delete ' + a.stage.name + '\nkeelstead site clone ' + a.name + ' ' + a.stage.name +
+          ' --prepare --expected-revision=' + a.rev,
+        'Keep any staging work you need first. Deleting the copy keeps its history and retained files.'
+      )
+    },
+    testStage(a) {
+      const base = 'keelstead site promote ' + a.stage.name + ' ' + a.name + ' --baseline="$BASELINE_ID" --stage-revision=' + a.stage.revision
+      cli(
+        'Run promotion checks',
+        a.stage.name,
+        'keelstead site migrations ' + a.stage.name + ' --compare=' + a.name + '\n' + base + ' --check',
+        'The check returns a confirmation token for these exact inputs. Promote with ' + base.replace('keelstead ', '') + ' --confirm="$TOKEN" --schema=unchanged when no migration is pending.'
+      )
+    },
     // Domain settings, read-only until root folders arrive in v0.3.9.
     directory: reactive({
       locked: true,
@@ -661,7 +712,7 @@ function liveActions({ s, curr, active, tabs, serverNav, serverTabs, dismiss, no
 // What the management API connects today. Every other page, tab and panel shows
 // "Not connected yet" rather than sample or empty content.
 const connected = {
-  site: ['Overview', 'Deployments', 'Domains & SSL', 'Database', 'Workers & Cron', 'Backups', 'Settings'],
+  site: ['Overview', 'Staging', 'Deployments', 'Domains & SSL', 'Database', 'Workers & Cron', 'Backups', 'Settings'],
   server: { Activity: ['Jobs', 'Deployments'] },
   panels: ['Release history', 'Deployments', 'Domains', 'Databases', 'Database users', 'Worker groups', 'Scheduler', 'Recovery points', 'Schedules', 'Restore', 'Runtime', 'Environment']
 }

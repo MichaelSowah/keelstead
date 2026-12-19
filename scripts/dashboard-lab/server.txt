@@ -26,7 +26,10 @@ func sample(i int) management.Summary {
 // Fixed list facts: a stopped site, one never backed up, one short of workers.
 func item(v management.Summary, i int) management.SiteItem {
 	d := time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)
-	out := management.SiteItem{Summary: v, State: "public-active", LastBackupAt: &d, Workers: "healthy"}
+	out := management.SiteItem{Summary: v, Environment: "production", State: "public-active", LastBackupAt: &d, Workers: "healthy"}
+	if i == 6 {
+		out.Environment = "staging"
+	}
 	switch i {
 	case 3:
 		out.State = "stopped"
@@ -46,6 +49,9 @@ func (h demoHost) ManagementList(_ context.Context, after string, limit int) (ou
 		if i >= 6 {
 			v.Domain = fmt.Sprintf("site-%d.example.test", i)
 		}
+		if i == 6 {
+			v.Domain, v.Revision = stageDomain, 2
+		}
 		out = append(out, item(v, i))
 	}
 	return
@@ -57,6 +63,9 @@ func (h demoHost) ManagementEnvironment(_ context.Context, id string) (managemen
 		if v.ID == id {
 			if i >= 6 && i < 25 {
 				v.Domain = fmt.Sprintf("site-%d.example.test", i)
+			}
+			if i == 6 {
+				v.Domain, v.Revision = stageDomain, 2
 			}
 			e := management.Environment{Summary: v, State: "public-active", SchedulerState: "running", LastBackupAt: &d, Workers: []management.Worker{{Group: "default", Desired: 1, Running: 1, DrainSeconds: 30}, {Group: "imports", Desired: 2, Running: 1, DrainSeconds: 120}}}
 			if v.Type == "node" {
@@ -163,6 +172,27 @@ func (h demoHost) ManagementBackups(_ context.Context, id string) (management.Ba
 	}
 	return management.BackupList{}, site.ErrMissing
 }
+// Site 6 is the private staging copy of northline.app, cloned from its
+// live revision.
+const stageDomain = "stage.northline.test"
+
+func (h demoHost) ManagementStaging(_ context.Context, id string) (management.Staging, error) {
+	prod, stage := sample(0), sample(6)
+	stage.Domain, stage.Revision = stageDomain, 2
+	switch id {
+	case prod.ID:
+		return management.Staging{Environment: "production", Copy: &management.StageCopy{Summary: stage, ClonedFrom: prod.Revision, Database: "separate", Uploads: true}}, nil
+	case stage.ID:
+		return management.Staging{Environment: "staging", Production: &prod}, nil
+	}
+	for i := 0; i < 26; i++ {
+		if sample(i).ID == id {
+			return management.Staging{Environment: "production"}, nil
+		}
+	}
+	return management.Staging{}, site.ErrMissing
+}
+
 // Stored settings: names of application settings only, never values.
 func (h demoHost) ManagementSettings(_ context.Context, id string) (management.SiteSettings, error) {
 	for i := 0; i < 26; i++ {

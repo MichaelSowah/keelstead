@@ -73,9 +73,9 @@ export default { setup: useDashboard }
       </div>
       <div class="between wrap gap">
         <div class="row wrap">
-          <UButton variant="link" color="neutral" class="btn" @click="changeStage(a)">Edit release</UButton>
+          <UButton variant="link" color="neutral" class="btn" v-bind="off('changeStage')" @click="changeStage(a)">Edit release</UButton>
           <UButton variant="link" color="neutral" class="btn" @click="clone(a)">Refresh copy</UButton>
-          <UButton variant="link" color="neutral" class="ic" title="Remove staging" @click="dropStage(a)">
+          <UButton variant="link" color="neutral" class="ic" title="Remove staging" aria-label="Remove staging" v-bind="off('dropStage')" @click="dropStage(a)">
             <Icon name="trash-2" />
           </UButton>
         </div>
@@ -98,7 +98,15 @@ export default { setup: useDashboard }
         </div>
       </div>
     </div>
-    <div class="card empty" v-if="curr ? !curr.stage : !stages.length">
+    <div class="card empty" v-if="curr?.stagingOf">
+      <h2>Staging copy</h2>
+      <p>This is the private staging copy of {{ curr.stagingOf.name }}.</p>
+      <UButton variant="link" color="neutral" class="primary gap" @click="go('Staging', curr.stagingOf)">
+        <Icon name="globe" />
+        Open {{ curr.stagingOf.name }}
+      </UButton>
+    </div>
+    <div class="card empty" v-else-if="curr ? !curr.stage : !stages.length">
       <h2>Test a release privately</h2>
       <p>Create a staging copy with isolated storage and credentials.</p>
       <UButton variant="link" color="neutral" class="primary gap" @click="clone(curr)">

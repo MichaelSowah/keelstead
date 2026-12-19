@@ -130,6 +130,7 @@ type Response struct {
 	Databases                   *DatabaseList   `json:",omitempty"`
 	Backups                     *BackupList     `json:",omitempty"`
 	Settings                    *SiteSettings   `json:",omitempty"`
+	Staging                     *Staging        `json:",omitempty"`
 	Job                         *JobStatus      `json:",omitempty"`
 	Code                        string
 	ID, Token, Challenge, Proof string `json:",omitempty"`

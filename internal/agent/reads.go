@@ -31,6 +31,7 @@ type managementReader interface {
 	ManagementDatabases(context.Context, string) ([]management.Database, error)
 	ManagementBackups(context.Context, string) (management.BackupList, error)
 	ManagementSettings(context.Context, string) (management.SiteSettings, error)
+	ManagementStaging(context.Context, string) (management.Staging, error)
 	ManagementTarget(context.Context, string, string, string, string) error
 }
 
@@ -98,6 +99,10 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 			list.Items = []management.Release{}
 		}
 		res.Releases = &list
+	case "staging":
+		var staging management.Staging
+		staging, err = reader.ManagementStaging(ctx, r.Target)
+		res.Staging = &staging
 	case "settings":
 		var settings management.SiteSettings
 		settings, err = reader.ManagementSettings(ctx, r.Target)

@@ -84,6 +84,7 @@ export default { components: { SitesToolbar }, setup: useDashboard }
             <span class="sType">
               <small v-if="prefs.grid">Runtime</small>
               {{ a.kind }}{{ a.php ? ' ' + a.version : '' }}
+              <span v-if="a.staging" class="badge neutral">Staging</span>
             </span>
             <span class="sRev">
               <small v-if="prefs.grid">Live revision</small>

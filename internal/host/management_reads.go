@@ -56,7 +56,7 @@ func (m SiteManager) ManagementList(ctx context.Context, after string, limit int
 	health := m.workerHealth(ctx, rows, procs)
 	items = make([]management.SiteItem, 0, len(rows))
 	for _, s := range rows {
-		item := management.SiteItem{Summary: summary(s), State: siteState(s), Workers: health[s.ID]}
+		item := management.SiteItem{Summary: summary(s), Environment: environmentOf(s), State: siteState(s), Workers: health[s.ID]}
 		if at, ok := backups[[2]string{s.ServerID, s.ID}]; ok {
 			stamp := at.UTC().Format(time.RFC3339)
 			item.LastBackupAt = &stamp

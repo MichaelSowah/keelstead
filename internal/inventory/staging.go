@@ -4,6 +4,7 @@
 package inventory
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"strings"
@@ -134,4 +135,31 @@ func (s *Store) StagingSource(stage site.Site) (site.Site, error) {
 		return site.Site{}, errors.New("staging resources incomplete; retry clone allocation")
 	}
 	return prod, nil
+}
+
+// StagingCopy returns a production environment's active staging copy and
+// the production revision it was cloned from. It only reads: a stale
+// baseline is reported by the caller, never refused here.
+func (s *Store) StagingCopy(ctx context.Context, prod site.Site) (stage site.Site, from int64, ok bool, err error) {
+	v, err := s.schemaVersion()
+	if err != nil || v < stagingVersion || prod.EnvironmentName != "production" {
+		return stage, 0, false, err
+	}
+	var id string
+	err = s.db.QueryRowContext(ctx, `SELECT e.id FROM environments e JOIN sites s ON s.id=e.id
+ WHERE e.application_id=? AND e.name='staging' AND e.id<>? AND s.domain NOT LIKE '@%' ORDER BY s.domain LIMIT 1`, prod.ID, prod.ID).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return stage, 0, false, nil
+	} else if err != nil {
+		return stage, 0, false, err
+	}
+	if stage, err = s.ActiveEnvironment(ctx, id); err != nil {
+		return stage, 0, false, err
+	}
+	if stage.BaselineID != "" {
+		if err = s.db.QueryRowContext(ctx, "SELECT revision FROM clone_baselines WHERE job_id=? AND production_id=?", stage.BaselineID, prod.ID).Scan(&from); errors.Is(err, sql.ErrNoRows) {
+			err = nil
+		}
+	}
+	return stage, from, err == nil, err
 }
