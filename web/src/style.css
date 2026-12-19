@@ -2,7 +2,16 @@
 @import "@nuxt/ui";
 @import "./theme.css";
 
+/* Inter, as in the Refined preview. OFL 1.1: see fonts/OFL.txt. */
+@font-face {
+  font-family: Inter;
+  src: url('./fonts/inter-latin-wght-normal.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+}
+
 :root {
+  --font-sans: Inter, system-ui, sans-serif;
   --ink: #171f32;
   --nav: #41506a;
   --muted: #5f6d85;
@@ -33,7 +42,7 @@
 body {
   background: #111214;
   color: var(--ink);
-  font: 14px/1.5 system-ui, sans-serif;
+  font: 14px/1.5 Inter, system-ui, sans-serif;
   letter-spacing: -.012em;
 }
 html:not(.dark) body {
@@ -269,11 +278,6 @@ footer { justify-content: space-between; padding-block: 20px; border-top: 1px so
 .sections { display: none; }
 .server-lead { margin-bottom: 25px; }
 .server-lead p { margin: 6px 0 0; color: var(--muted); font-size: 14px; }
-.filter-tabs { display: flex; gap: 24px; margin-bottom: 20px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
-.filter-tabs button { flex: none; font-size: 13px; font-weight: 490; color: var(--muted); border-bottom: 2px solid transparent; padding: 10px 0 12px; white-space: nowrap; }
-.filter-tabs button:is(:hover:not(:disabled),[aria-pressed=true]) { color: var(--ink); }
-.filter-tabs button[aria-pressed=true] { border-color: var(--ink); font-weight: 580; }
-.filter-tabs button:focus-visible { outline-offset: -3px; }
 .panel-head { display: flex; align-items: center; gap: 10px; padding: 15px 19px; min-height: 61px; }
 .panel-head h2 { padding: 0; border: 0; font-size: 15px; }
 .jobs th { text-transform: uppercase; letter-spacing: .05em; font-size: 11.5px; }
@@ -297,8 +301,7 @@ footer { justify-content: space-between; padding-block: 20px; border-top: 1px so
   .sections { display: inline-flex; margin-left: -6px; height: 34px; align-items: center; color: var(--blue); }
   .server-lead { margin-bottom: 18px; }
   .server-lead p { font-size: 13px; }
-  .filter-tabs { gap: 17px; }
-}
+  }
 @media (max-width: 680px) {
   .jobs thead { display: none; }
   .jobs, .jobs tbody, .jobs tr { display: block; }

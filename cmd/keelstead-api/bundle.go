@@ -35,7 +35,7 @@ func loadDashboard() (dashboard, error) {
 	return verifyBundle(root, revision)
 }
 
-var assetName = regexp.MustCompile(`^assets/[a-zA-Z0-9_-]+-[a-zA-Z0-9_-]{8}\.(css|js|svg)$`)
+var assetName = regexp.MustCompile(`^assets/[a-zA-Z0-9_-]+-[a-zA-Z0-9_-]{8}\.(css|js|svg|woff2)$`)
 var commit = regexp.MustCompile(`^[a-f0-9]{40}$`)
 
 func verifyBundle(root fs.FS, revision string) (dashboard, error) {
@@ -53,7 +53,7 @@ func verifyBundle(root fs.FS, revision string) (dashboard, error) {
 	if json.Unmarshal(raw, &m) != nil || !commit.MatchString(m.Revision) || revision != "" && m.Revision != revision {
 		return dashboard{}, fmt.Errorf("invalid or stale dashboard manifest")
 	}
-	media := map[string]string{".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml"}
+	media := map[string]string{".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".woff2": "font/woff2"}
 	files := make(map[string]asset)
 	err = fs.WalkDir(root, ".", func(name string, e fs.DirEntry, err error) error {
 		if err != nil {

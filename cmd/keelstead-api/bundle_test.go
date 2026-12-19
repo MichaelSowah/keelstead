@@ -17,6 +17,22 @@ func TestRejectAlteredBundle(t *testing.T) {
 	if _, err := verifyBundle(root, strings.Repeat("0", 40)); err == nil {
 		t.Fatal("stale revision")
 	}
+	d, err := verifyBundle(root, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fonts := 0
+	for name, f := range d.files {
+		if strings.HasSuffix(name, ".woff2") {
+			fonts++
+			if f.media != "font/woff2" {
+				t.Fatal(name, f.media)
+			}
+		}
+	}
+	if fonts != 1 {
+		t.Fatal("expected the bundled Inter font")
+	}
 	for _, fault := range []string{"missing", "modified", "extra", "manifest"} {
 		files := fstest.MapFS{}
 		err := fs.WalkDir(root, ".", func(p string, d fs.DirEntry, e error) error {

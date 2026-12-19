@@ -29,8 +29,6 @@ export interface JobSummary {
   finishedAt: string
 }
 export interface JobPage { items: JobSummary[]; nextCursor: string }
-export const jobViews = ['all', 'active', 'review', 'finished'] as const
-export type JobView = typeof jobViews[number]
 export const validSummary = (job: JobSummary) => validID(job.id) &&
   (job.siteActive ? validID(job.environmentId) && typeof job.domain === 'string' && !!job.domain : job.environmentId === '' && job.domain === '')
 export interface Job extends JobSummary {
