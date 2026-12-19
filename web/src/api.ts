@@ -80,6 +80,11 @@ export const validBackupList = (l: BackupList) => Array.isArray(l.items) && l.it
   l.items.every(validRecoveryPoint) && (l.schedule === null || typeof l.schedule === 'object' &&
   /^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(l.schedule.daily) && typeof l.schedule.offsite === 'boolean' &&
   typeof l.schedule.active === 'boolean')
+// The running release and the recovery state.
+export interface ServerSettings { version: string; inventorySchema: number; queueSchema: number; recovery: 'confirmed' | 'mounted' }
+export const validServerSettings = (x: ServerSettings) => !!x && typeof x.version === 'string' &&
+  /^v\d+\.\d+\.\d+(-[0-9a-z.]{1,32})?$/.test(x.version) && Number.isSafeInteger(x.inventorySchema) && x.inventorySchema > 0 &&
+  Number.isSafeInteger(x.queueSchema) && x.queueSchema > 0 && ['confirmed', 'mounted'].includes(x.recovery)
 // The newest audit events: fixed codes, times and IDs only.
 export interface AuditEvent {
   time: string; event: string; actor: 'operator' | 'server' | 'anonymous'; target: string

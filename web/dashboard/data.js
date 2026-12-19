@@ -128,7 +128,10 @@ export const statuses = [
   'Enabled',
   'Issued',
   'Completed',
-  'Private'
+  'Private',
+  // The live off-host recovery states.
+  'Download confirmed',
+  'On mounted storage'
 ]
 export const about = {
   Applications: 'Manage production sites and their private environments.',

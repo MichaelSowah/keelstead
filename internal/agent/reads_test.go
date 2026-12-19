@@ -94,6 +94,9 @@ func (f *readHost) ManagementStaging(_ context.Context, id string) (management.S
 	}
 	return management.Staging{Environment: "production"}, f.failure
 }
+func (f *readHost) ManagementServerSettings(context.Context) (management.ServerSettings, error) {
+	return management.ServerSettings{InventorySchema: 27, Recovery: "confirmed"}, f.failure
+}
 func (f *readHost) ManagementServer(context.Context) (management.ServerFacts, error) {
 	if f.during != nil {
 		f.during()
@@ -141,11 +144,11 @@ func readLab(t *testing.T) (*authLab, *readHost, management.Request) {
 }
 
 func TestManagementReadSessions(t *testing.T) {
-	for _, action := range []string{"environments", "environment", "releases", "recent_releases", "domains", "databases", "backups", "settings", "staging", "server", "services", "server_backups", "storage", "audit", "job"} {
+	for _, action := range []string{"environments", "environment", "releases", "recent_releases", "domains", "databases", "backups", "settings", "staging", "server", "services", "server_backups", "storage", "audit", "server_settings", "job"} {
 		t.Run(action, func(t *testing.T) {
 			l, _, r := readLab(t)
 			r.Action = action
-			if action != "environments" && action != "recent_releases" && action != "server" && action != "services" && action != "server_backups" && action != "storage" && action != "audit" {
+			if action != "environments" && action != "recent_releases" && action != "server" && action != "services" && action != "server_backups" && action != "storage" && action != "audit" && action != "server_settings" {
 				r.Target = uuid.NewString()
 			}
 			bad := r
@@ -424,6 +427,21 @@ func TestManagementAuditRead(t *testing.T) {
 	}
 	if !good || !cleaned {
 		t.Fatalf("%+v", got.Items)
+	}
+	bad := r
+	bad.Target = uuid.NewString()
+	l.check(bad, "invalid")
+	bad = r
+	bad.View = "all"
+	l.check(bad, "invalid")
+}
+
+func TestManagementServerSettingsRead(t *testing.T) {
+	l, _, r := readLab(t)
+	r.Action = "server_settings"
+	got := l.check(r, "server_settings").ServerSettings
+	if got == nil || got.Version != Version || got.QueueSchema != queueSchemaVersion || got.InventorySchema != 27 || got.Recovery != "confirmed" {
+		t.Fatalf("%+v", got)
 	}
 	bad := r
 	bad.Target = uuid.NewString()

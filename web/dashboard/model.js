@@ -721,28 +721,34 @@ export function createModel(source) {
       if (t === 'Recovery')
         return table('Item|State', [
           row(
-            ['Off-host key', pill('Verified')],
+            ['Off-host key', pill(s.recovery?.state ?? 'Verified')],
             act('Recovery guide', () =>
-              cli('Recovery materials', host, 'keelstead recovery --help', 'Keep recovery keys off the managed host.')
+              cli(
+                'Recovery materials',
+                host,
+                s.recovery?.command ?? 'keelstead recovery --help',
+                'Keep recovery keys off the managed host.'
+              )
             )
           ),
           row(
-            ['Full backup', when(s.backups.find((x) => !x.site).age)],
+            ['Full backup', when(s.backups.find((x) => !x.site)?.age ?? null)],
             act('Restore plan', () => go('Storage & backups', null, 'Restore'))
           )
         ])
       if (t === 'Updates')
         return table('Component|Version|Channel', [
           row(
-            ['Keelstead', 'v0.3.5-dev.1', 'Preview'],
+            ['Keelstead', s.release?.version ?? 'v0.3.5-dev.1', s.release?.channel ?? 'Preview'],
             act('Upgrade plan', () =>
               info(
                 'Upgrade path',
                 [
-                  ['Inventory', '25'],
-                  ['Queue', '4']
+                  ['Inventory', s.release?.inventory ?? '25'],
+                  ['Queue', s.release?.queue ?? '4']
                 ],
-                'Verify both recovery sets, pause dispatch and check the package digest before an upgrade.'
+                s.release?.note ??
+                  'Verify both recovery sets, pause dispatch and check the package digest before an upgrade.'
               )
             )
           )

@@ -1,6 +1,6 @@
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Failure, request, validID, validBackupList, validDatabase, validSettings, validStaging, validServer, validServices, validServerBackups, validDiskUsage, validAudit, validHistory, validDomain, validRelease, validSiteItem, validSiteRelease, validSummary, type Session, type Page, type Job, type JobPage, type JobView, type Environment, type Release, type SiteRelease, type Domain, type Database, type BackupList, type SiteSettings, type Staging, type ServerFacts, type MetricHistory, type HistoryRange, type ServiceList, type ServerBackups, type DiskUsage, type AuditList } from './api'
+import { Failure, request, validID, validBackupList, validDatabase, validSettings, validStaging, validServer, validServices, validServerBackups, validDiskUsage, validAudit, validServerSettings, validHistory, validDomain, validRelease, validSiteItem, validSiteRelease, validSummary, type Session, type Page, type Job, type JobPage, type JobView, type Environment, type Release, type SiteRelease, type Domain, type Database, type BackupList, type SiteSettings, type Staging, type ServerFacts, type MetricHistory, type HistoryRange, type ServiceList, type ServerBackups, type DiskUsage, type AuditList, type ServerSettings } from './api'
 import { pending } from './presentation'
 
 import { environment, useBackup } from './useBackup'
@@ -85,6 +85,14 @@ export async function readStorage(signal: AbortSignal) {
   return result
 }
 
+// The running release and the recovery state.
+export async function readServerSettings(signal: AbortSignal) {
+  const result = await request<ServerSettings>('server/settings', signal)
+  signal.throwIfAborted()
+  if (!validServerSettings(result)) throw new Failure()
+  return result
+}
+
 // The newest audit events, newest first.
 export async function readAudit(signal: AbortSignal) {
   const result = await request<AuditList>('server/audit', signal)
@@ -149,6 +157,7 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
   const serverBackups = shallowRef<ServerBackups>()
   const storage = shallowRef<DiskUsage>()
   const audit = shallowRef<AuditList>()
+  const serverSettings = shallowRef<ServerSettings>()
   const range = ref<HistoryRange>('6h')
   const job = shallowRef<Job>()
   const jobs = shallowRef<JobPage>()
@@ -288,8 +297,8 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
       jobs.value = result
     } else if (route.name === 'server') {
       // The overview's facts, the sites behind Needs attention, and Services.
-      const [facts, result, chart, running, kept] = await Promise.all([readServer(signal), listSites(undefined, signal),
-        readHistory(range.value, signal), readServices(signal), readServerBackups(signal)])
+      const [facts, result, chart, running, kept, release] = await Promise.all([readServer(signal), listSites(undefined, signal),
+        readHistory(range.value, signal), readServices(signal), readServerBackups(signal), readServerSettings(signal)])
       for (let n = 1; options.allSites && result.nextCursor && n < sitePages; n++) {
         const next = await listSites(result.nextCursor, signal)
         result.items.push(...next.items)
@@ -300,6 +309,7 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
       metricHistory.value = chart
       services.value = running
       serverBackups.value = kept
+      serverSettings.value = release
       // Disk usage arrives on its own so a slow measurement never holds the page.
       void readStorage(signal).then((usage) => { storage.value = usage }, () => {})
       page.value = result
@@ -507,5 +517,5 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
     document.removeEventListener('pointerdown', activity)
   })
   return { backup, confirmBackup, lookupFailure, session, canLogin, password, expires, login, logout, menu, refresh, notice, busy,
-    page, site, releases, recent, domains, databases, backupList, settings, staging, server, metricHistory, services, serverBackups, storage, audit, range, chooseRange, job, jobs, view, chooseView, pageJobs, jobCursors, cursors, cooldown, now, paused }
+    page, site, releases, recent, domains, databases, backupList, settings, staging, server, metricHistory, services, serverBackups, storage, audit, serverSettings, range, chooseRange, job, jobs, view, chooseView, pageJobs, jobCursors, cursors, cooldown, now, paused }
 }

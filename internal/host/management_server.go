@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
 	"golang.org/x/sys/unix"
 )
@@ -52,6 +53,20 @@ func (m SiteManager) ManagementServer(ctx context.Context) (out management.Serve
 	out.Disk = diskUsage(m.host.data)
 	out.Load1 = loadAverage()
 	out.CPUPercent, err = cpuPercent(ctx)
+	return out, err
+}
+
+// ManagementServerSettings reads the inventory schema and whether the
+// off-host recovery export went to a confirmed download or mounted storage.
+func (m SiteManager) ManagementServerSettings(ctx context.Context) (out management.ServerSettings, err error) {
+	err = m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) error {
+		out.Recovery = "confirmed"
+		if h.RecoveryDir != "" {
+			out.Recovery = "mounted"
+		}
+		out.InventorySchema, err = db.BackupSchema()
+		return err
+	})
 	return out, err
 }
 

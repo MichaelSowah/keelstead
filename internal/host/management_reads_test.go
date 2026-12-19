@@ -4,9 +4,13 @@
 package host
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -874,5 +878,37 @@ func TestManagementStorage(t *testing.T) {
 	must(t, err)
 	if got.Categories[0].SizeBytes != nil || got.Categories[5].SizeBytes != nil || got.Categories[2].SizeBytes == nil {
 		t.Fatalf("%+v", got.Categories)
+	}
+}
+
+func TestManagementServerSettings(t *testing.T) {
+	read := func(l layout) management.ServerSettings {
+		t.Helper()
+		got, err := SiteManager{host: l, supported: func() error { return nil }}.ManagementServerSettings(t.Context())
+		must(t, err)
+		return got
+	}
+	// An export written to mounted storage.
+	l, o, _ := sandbox(t)
+	_, err := l.initialize(o, testMount)
+	must(t, err)
+	if got := read(l); got.Recovery != "mounted" || got.InventorySchema < 1 || got.InventorySchema > inventory.PurgeSchemaVersion || got.Version != "" || got.QueueSchema != 0 {
+		t.Fatalf("%+v", got)
+	}
+	// A downloaded export, refused until its checksum is confirmed.
+	l, o, _ = sandbox(t)
+	o.RecoveryDir = ""
+	_, err = l.initialize(o, testMount)
+	must(t, err)
+	if _, err = (SiteManager{host: l, supported: func() error { return nil }}).ManagementServerSettings(t.Context()); !errors.Is(err, ErrPending) {
+		t.Fatal("read before confirmation", err)
+	}
+	var file bytes.Buffer
+	_, err = l.recovery("export", "", &file)
+	must(t, err)
+	_, err = l.recovery("confirm", fmt.Sprintf("%x", sha256.Sum256(file.Bytes())), io.Discard)
+	must(t, err)
+	if got := read(l); got.Recovery != "confirmed" {
+		t.Fatalf("%+v", got)
 	}
 }

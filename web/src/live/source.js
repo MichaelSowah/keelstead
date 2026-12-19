@@ -419,13 +419,15 @@ const s = reactive({
   captures: [],
   partners: [],
   activity: [],
-  dbServers: [],
+  // Sites reach the local PostgreSQL 16 over a mounted Unix socket.
+  dbServers: [{ Name: 'Local PostgreSQL', Engine: 'PostgreSQL 16', Host: 'Local socket', Port: '5432', TLS: 'Local' }],
   // The dashboard shows every time in UTC.
   // Panel access is fixed by how Keelstead runs: loopback only, reached
   // through an SSH tunnel, password sign-in, 30-minute idle and 12-hour
   // session limits (internal/agent/auth.go).
   settings: {
-    Hostname: host,
+    Hostname: 'Reading…',
+    'Server region': 'Not recorded',
     'Display name': 'Operator',
     'Time zone': 'UTC',
     'Panel domain': location.hostname,
@@ -579,7 +581,24 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, dismis
   jobControls.choose = (view) => c.chooseView(view)
   jobControls.page = (n) => c.pageJobs(n)
 
-  watch(c.server, (facts) => Object.assign(s, serverFrom(facts || null)))
+  watch(c.server, (facts) => {
+    Object.assign(s, serverFrom(facts || null))
+    if (facts) s.settings.Hostname = facts.hostname || 'Not a valid hostname'
+  })
+  watch(c.serverSettings, (x) => {
+    if (!x) return
+    s.recovery = {
+      state: x.recovery === 'mounted' ? 'On mounted storage' : 'Download confirmed',
+      command: 'keelstead recovery status\nkeelstead recovery verify --help'
+    }
+    s.release = {
+      version: x.version,
+      channel: x.version.includes('-') ? 'Preview' : 'Stable',
+      inventory: String(x.inventorySchema),
+      queue: String(x.queueSchema),
+      note: 'Upgrade on the server with a verified full backup. Dashboard upgrades arrive in v0.5.'
+    }
+  })
   watch(c.services, (list) => Object.assign(s, servicesFrom(list || null)))
   watch(c.serverBackups, (x) => {
     if (!x) return
@@ -993,10 +1012,11 @@ const connected = {
     Services: ['System services', 'Runtimes'],
     Security: ['Panel access'],
     Users: ['Users & roles'],
+    Settings: ['General', 'Recovery', 'Updates', 'Database servers'],
     'Storage & backups': ['Disk usage', 'Server recovery points', 'Schedules', 'Destinations', 'Restore', 'Retired sites'],
     Activity: ['Jobs', 'Audit trail', 'Deployments']
   },
-  panels: ['System services', 'Runtimes', 'Disk usage', 'Server recovery points', 'Destinations', 'Retired sites', 'Panel access', 'Users & roles', 'Audit trail', 'Release history', 'Deployments', 'Domains', 'Databases', 'Database users', 'Worker groups', 'Scheduler', 'Recovery points', 'Schedules', 'Restore', 'Runtime', 'Environment']
+  panels: ['System services', 'Runtimes', 'Disk usage', 'Server recovery points', 'Destinations', 'Retired sites', 'Panel access', 'Users & roles', 'Audit trail', 'General', 'Recovery', 'Updates', 'Database servers', 'Release history', 'Deployments', 'Domains', 'Databases', 'Database users', 'Worker groups', 'Scheduler', 'Recovery points', 'Schedules', 'Restore', 'Runtime', 'Environment']
 }
 
 export default { s, host, actions: liveActions, connected }

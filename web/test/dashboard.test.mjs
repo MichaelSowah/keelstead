@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { delaySeconds, Failure, validID, validBackupList, validDatabase, validSettings, validStaging, validServer, validServices, validServerBackups, validDiskUsage, validAudit, validHistory, validDomain, validWorker, validRelease, validSiteRelease } from '../src/api.ts'
+import { delaySeconds, Failure, validID, validBackupList, validDatabase, validSettings, validStaging, validServer, validServices, validServerBackups, validDiskUsage, validAudit, validServerSettings, validHistory, validDomain, validWorker, validRelease, validSiteRelease } from '../src/api.ts'
 import { age, utc, jobResult, statusLabel, pending, statusKind, typeName } from '../src/presentation.ts'
 import { bundledIcons } from '../src/icons.ts'
 import { icons } from '@iconify-json/lucide'
@@ -203,4 +203,12 @@ test('accept audit events only as fixed codes and IDs', () => {
   for (const bad of [{ actor: id }, { event: 'shell.run' }, { outcome: 'Done!' }, { target: 'northline.app' }, { revision: -1 }, { time: 'now' }])
     assert.equal(validAudit({ items: [{ ...e, ...bad }] }), false, JSON.stringify(bad))
   assert.equal(validAudit({ items: Array(101).fill(e) }), false)
+})
+
+test('accept server settings only as a version, schema numbers and a recovery code', () => {
+  const x = { version: 'v0.3.7', inventorySchema: 27, queueSchema: 4, recovery: 'confirmed' }
+  assert.equal(validServerSettings(x), true)
+  assert.equal(validServerSettings({ ...x, version: 'v0.3.8-dev.1', recovery: 'mounted' }), true)
+  for (const bad of [{ version: '0.3.7' }, { version: 'v0.3.7 <b>' }, { inventorySchema: 0 }, { queueSchema: 1.5 }, { recovery: 'pending' }])
+    assert.equal(validServerSettings({ ...x, ...bad }), false, JSON.stringify(bad))
 })

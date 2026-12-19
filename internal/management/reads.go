@@ -179,6 +179,18 @@ type MetricPoint struct {
 	Load1         *float64 `json:"load1"`
 }
 
+// ServerSettings are the running release and recovery state. Version is the
+// agent's build version. The schemas are the inventory and queue database
+// versions. Recovery is "confirmed" when the off-host recovery export was
+// downloaded and its checksum confirmed, or "mounted" when it was written to
+// mounted storage; a pending download blocks every read.
+type ServerSettings struct {
+	Version         string `json:"version"`
+	InventorySchema int    `json:"inventorySchema"`
+	QueueSchema     int    `json:"queueSchema"`
+	Recovery        string `json:"recovery"`
+}
+
 // AuditList is the newest audit events, newest first: recorded events from
 // the last 90 days and refused requests from the last 24 hours, counted per
 // minute and reason. Event is one of AuditEvents. Actor is operator, server
@@ -386,6 +398,10 @@ func parseRead(r *http.Request, req *Request) {
 	}
 	if r.URL.Path == "/api/v1/server/storage" {
 		req.Action = "storage"
+		return
+	}
+	if r.URL.Path == "/api/v1/server/settings" {
+		req.Action = "server_settings"
 		return
 	}
 	if r.URL.Path == "/api/v1/server/audit" {
