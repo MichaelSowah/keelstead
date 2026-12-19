@@ -16,8 +16,13 @@ export interface Environment extends Summary {
   state: string
   lastBackupAt: string | null
   schedulerState: string
-  workers: { group: string; running: number; desired: number }[]
+  workers: Worker[]
 }
+// A worker group. Its command stays on the server.
+export interface Worker { group: string; running: number; desired: number; drainSeconds: number }
+const count = (n: number) => Number.isSafeInteger(n) && n >= 0
+export const validWorker = (w: Worker) => typeof w.group === 'string' && /^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$/.test(w.group) &&
+  count(w.running) && count(w.desired) && count(w.drainSeconds)
 // One published revision of a site, newest first. No image or actor.
 export interface Release {
   revision: number

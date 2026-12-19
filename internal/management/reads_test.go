@@ -27,7 +27,7 @@ func TestExactPublicContracts(t *testing.T) {
 		{"POST", "login", "login", "login_ok", `{"csrfToken":"example","expiresAt":"1970-01-01T00:01:40Z"}`},
 		{"POST", "logout", "logout", "logout_ok", ""},
 		{"GET", "environments", "environments", "environments", `{"items":[` + strings.TrimSuffix(summary, "}") + `,"state":"stopped","lastBackupAt":null,"workers":"below-target"}],"nextCursor":""}`},
-		{"GET", "environments/" + id, "environment", "environment", `{"id":"` + id + `","domain":"one.test","type":"static","revision":3,"state":"local-active","schedulerState":"disabled","lastBackupAt":null,"workers":[]}`},
+		{"GET", "environments/" + id, "environment", "environment", `{"id":"` + id + `","domain":"one.test","type":"static","revision":3,"state":"local-active","schedulerState":"disabled","lastBackupAt":null,"workers":[{"group":"imports","desired":2,"running":1,"drainSeconds":30}]}`},
 		{"GET", "environments/" + id + "/releases", "releases", "releases", `{"items":[{"revision":3,"publishedAt":"2026-12-19T10:00:00Z","action":"rollback","visibility":"public","source":"ci","live":true}]}`},
 		{"GET", "environments/" + id + "/domains", "domains", "domains", `{"items":[{"domain":"one.test","status":"none","issuer":"","expiresAt":null}]}`},
 		{"GET", "environments/" + id + "/databases", "databases", "databases", `{"items":[{"name":"app","engine":"postgresql-16","status":"incomplete","sizeBytes":null}]}`},
@@ -52,7 +52,7 @@ func TestExactPublicContracts(t *testing.T) {
 						t.Fatal(q.Action)
 					}
 					res := Response{Code: test.code, ID: requestID, Token: "private", Proof: "example", Expiry: 100,
-						Page: &Page{Items: []SiteItem{{Summary: s, State: "stopped", Workers: "below-target"}}}, Environment: &Environment{Summary: s, State: "local-active", SchedulerState: "disabled", Workers: []Worker{}},
+						Page: &Page{Items: []SiteItem{{Summary: s, State: "stopped", Workers: "below-target"}}}, Environment: &Environment{Summary: s, State: "local-active", SchedulerState: "disabled", Workers: []Worker{{Group: "imports", Desired: 2, Running: 1, DrainSeconds: 30}}},
 						Databases: &DatabaseList{Items: []Database{{Name: "app", Engine: "postgresql-16", Status: "incomplete"}}},
 						Domains:   &DomainList{Items: []Domain{{Domain: "one.test", Status: "none"}}},
 						Recent:    &RecentReleases{Items: []SiteRelease{{EnvironmentID: id, Domain: "one.test", Type: "static", Release: Release{Revision: 3, PublishedAt: "2026-12-19T10:00:00Z", Action: "deploy", Visibility: "local", Source: "operator", Live: true}}}},

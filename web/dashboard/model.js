@@ -836,11 +836,16 @@ export function createModel(source) {
     if (p === 'Workers' && t === 'Scheduler')
       return table('Process|Ownership|Status', [
         row(
-          ['Scheduler', 'Single instance', pill(a.scheduler ? 'Running' : 'Stopped')],
-          act(a.scheduler ? 'Disable' : 'Enable', () => {
-            a.scheduler = !a.scheduler
-            record('Scheduler changed')
-          })
+          ['Scheduler', 'Single instance', pill(a.schedulerLabel || (a.scheduler ? 'Running' : 'Stopped'))],
+          act(
+            a.scheduler ? 'Disable' : 'Enable',
+            () => {
+              a.scheduler = !a.scheduler
+              record('Scheduler changed')
+            },
+            '',
+            'record'
+          )
         )
       ])
     if (p === 'Workers')
@@ -852,14 +857,14 @@ export function createModel(source) {
               label(w.Group, w.Command),
               w.Running + ' / ' + w.Replicas,
               w.Timeout + ' s',
-              pill(w.Running < Number(w.Replicas) ? 'Attention' : 'Running')
+              pill(Number(w.Replicas) === 0 ? 'Disabled' : w.Running < Number(w.Replicas) ? 'Attention' : 'Running')
             ],
-            act('Scale', () => editWorker(a, w)),
-            act('Disable', () => remove('worker group', a.workers, w)),
+            act('Scale', () => editWorker(a, w), '', 'editWorker'),
+            act('Disable', () => remove('worker group', a.workers, w), '', 'remove'),
             act('Force', () => cli('Force worker removal', a.name, 'keelstead site worker --help'))
           )
         ),
-        add('New group', () => editWorker(a))
+        act('New group', () => editWorker(a), 'plus', 'editWorker')
       )
     if (p === 'Cron jobs')
       return collection('task', a.tasks, ['Task', ['Schedule', schedule], 'Command', ['Status', enabled]], {

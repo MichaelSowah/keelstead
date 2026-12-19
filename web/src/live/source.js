@@ -320,7 +320,9 @@ function liveActions({ s, active, tabs, serverNav, serverTabs, dismiss, note, ju
   watch(c.site, (detail) => {
     if (!detail) return
     const site = siteFrom({ ...detail, workers: 'none' })
-    site.workers = detail.workers.map((w) => ({ Group: w.group, Replicas: w.desired, Running: w.running }))
+    // Worker commands stay on the server: the group shows without one.
+    site.workers = detail.workers.map((w) => ({ Group: w.group, Replicas: w.desired, Running: w.running, Timeout: w.drainSeconds }))
+    site.scheduler = detail.schedulerState !== 'disabled'
     site.schedulerLabel = statusLabelOf(detail.schedulerState)
     site.releases = (c.releases.value || []).map((r) => releaseFrom(r, detail.domain))
     if (c.domains.value) site.domains = c.domains.value.map(domainFrom)
@@ -568,9 +570,9 @@ function liveActions({ s, active, tabs, serverNav, serverTabs, dismiss, note, ju
 // What the management API connects today. Every other page, tab and panel shows
 // "Not connected yet" rather than sample or empty content.
 const connected = {
-  site: ['Overview', 'Deployments', 'Domains & SSL', 'Database', 'Backups'],
+  site: ['Overview', 'Deployments', 'Domains & SSL', 'Database', 'Workers & Cron', 'Backups'],
   server: { Activity: ['Jobs', 'Deployments'] },
-  panels: ['Release history', 'Deployments', 'Domains', 'Databases', 'Database users']
+  panels: ['Release history', 'Deployments', 'Domains', 'Databases', 'Database users', 'Worker groups', 'Scheduler']
 }
 
 export default { s, host, actions: liveActions, connected }

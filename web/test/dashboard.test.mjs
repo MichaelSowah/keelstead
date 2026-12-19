@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { delaySeconds, Failure, validID, validDatabase, validDomain, validRelease, validSiteRelease } from '../src/api.ts'
+import { delaySeconds, Failure, validID, validDatabase, validDomain, validWorker, validRelease, validSiteRelease } from '../src/api.ts'
 import { age, utc, jobResult, statusLabel, pending, statusKind, typeName } from '../src/presentation.ts'
 import { bundledIcons } from '../src/icons.ts'
 import { icons } from '@iconify-json/lucide'
@@ -91,4 +91,11 @@ test('databases carry no physical names or credentials', () => {
   assert.equal(validDatabase({ ...d, status: 'incomplete', sizeBytes: null }), true)
   for (const bad of [{ name: 'ks_3f2a_app' + 'x'.repeat(30) }, { name: 'App' }, { engine: 'mysql' }, { status: 'complete' }, { sizeBytes: -1 }, { sizeBytes: 1.5 }])
     assert.equal(validDatabase({ ...d, ...bad }), false, JSON.stringify(bad))
+})
+
+test('worker groups carry counts and a drain limit, never a command', () => {
+  const w = { group: 'imports', desired: 2, running: 1, drainSeconds: 120 }
+  assert.equal(validWorker(w), true)
+  for (const bad of [{ group: 'php artisan queue:work' }, { group: '' }, { running: -1 }, { desired: 1.5 }, { drainSeconds: undefined }])
+    assert.equal(validWorker({ ...w, ...bad }), false, JSON.stringify(bad))
 })

@@ -123,7 +123,7 @@ func TestManagementWorkerProjection(t *testing.T) {
 		}
 		env, err := m.ManagementEnvironment(ctx, s.ID)
 		must(t, err)
-		if env.Summary != s.Summary || s.Workers != "below-target" || len(env.Workers) != 1 || env.Workers[0].Group != "imports" || env.Workers[0].Desired != 2 || env.Workers[0].Running != 1 || env.SchedulerState != "running" {
+		if env.Summary != s.Summary || s.Workers != "below-target" || len(env.Workers) != 1 || env.Workers[0].Group != "imports" || env.Workers[0].Desired != 2 || env.Workers[0].Running != 1 || env.Workers[0].DrainSeconds != 30 || env.SchedulerState != "running" {
 			t.Fatal(env)
 		}
 		return

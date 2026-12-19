@@ -58,7 +58,7 @@ func (h demoHost) ManagementEnvironment(_ context.Context, id string) (managemen
 			if i >= 6 && i < 25 {
 				v.Domain = fmt.Sprintf("site-%d.example.test", i)
 			}
-			e := management.Environment{Summary: v, State: "public-active", SchedulerState: "running", LastBackupAt: &d, Workers: []management.Worker{{Group: "default", Desired: 1, Running: 1}, {Group: "imports", Desired: 2, Running: 1}}}
+			e := management.Environment{Summary: v, State: "public-active", SchedulerState: "running", LastBackupAt: &d, Workers: []management.Worker{{Group: "default", Desired: 1, Running: 1, DrainSeconds: 30}, {Group: "imports", Desired: 2, Running: 1, DrainSeconds: 120}}}
 			if v.Type == "node" {
 				e.State = "stopped"
 			}

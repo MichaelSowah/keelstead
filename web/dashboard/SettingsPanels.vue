@@ -6,11 +6,11 @@ export default { components: { DashboardPanel, RecordTable }, setup: useDashboar
 </script>
 <template>
   <DashboardPanel
-    v-for="({ recs, title, p, t, off }, i) in shownPanels"
+    v-for="({ recs, title, p, t, off: closed }, i) in shownPanels"
     :key="s.area + s.sid + s.page + title"
     :id="sl(title)"
     :title="title"
-    :count="off ? null : recs.rows?.length"
+    :count="closed ? null : recs.rows?.length"
     :show-header="!recs.config"
     :collapsible="!!curr"
     :initial="i === 0 && !['Backups', 'Files & SSH'].includes(s.page)"
@@ -19,7 +19,7 @@ export default { components: { DashboardPanel, RecordTable }, setup: useDashboar
       <UButton
         variant="link"
         color="neutral"
-        v-if="recs.add && !editing && !off"
+        v-if="recs.add && !editing && !closed"
         class="btn smallbtn"
         v-bind="recs.add.attrs"
         @click.stop.prevent="recs.add.fn()"
@@ -28,11 +28,11 @@ export default { components: { DashboardPanel, RecordTable }, setup: useDashboar
         {{ recs.add.name }}
       </UButton>
     </template>
-    <p v-if="off" class="empty">Not connected yet</p>
+    <p v-if="closed" class="empty">Not connected yet</p>
     <template v-else>
     <div class="banner" v-if="p === 'Workers' && t === 'Worker groups' && health(curr)">
       A worker is missing. The active scheduler can keep running.
-      <UButton variant="link" color="neutral" class="link" @click="runChecks(curr)">Reconcile workers</UButton>
+      <UButton variant="link" color="neutral" class="link" v-bind="off('runChecks')" @click="runChecks(curr)">Reconcile workers</UButton>
     </div>
     <div class="banner" v-if="p === 'Jobs' && s.paused">
       Queue paused. New captures wait until the queue resumes.

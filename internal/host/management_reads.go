@@ -453,7 +453,9 @@ func projectProcesses(ctx context.Context, ops processEngine, s site.Site, ps []
 		}
 		g := &workers[len(workers)-1]
 		if p.Enabled {
-			g.Desired = p.Replicas
+			g.Desired, g.DrainSeconds = p.Replicas, p.GraceSeconds
+		} else if g.DrainSeconds == 0 {
+			g.DrainSeconds = p.GraceSeconds
 		}
 		if state == "running" {
 			g.Running++

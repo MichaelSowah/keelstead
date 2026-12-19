@@ -30,10 +30,14 @@ type Page struct {
 	Items      []SiteItem `json:"items"`
 	NextCursor string     `json:"nextCursor"`
 }
+
+// Worker is one worker group. DrainSeconds is how long a stopping worker
+// may finish its current job. Commands never leave the agent.
 type Worker struct {
-	Group   string `json:"group"`
-	Desired int    `json:"desired"`
-	Running int    `json:"running"`
+	Group        string `json:"group"`
+	Desired      int    `json:"desired"`
+	Running      int    `json:"running"`
+	DrainSeconds int    `json:"drainSeconds"`
 }
 type Environment struct {
 	Summary

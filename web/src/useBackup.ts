@@ -1,5 +1,5 @@
 import { computed, ref, shallowRef, type Ref } from 'vue'
-import { Failure, request, validID, type Environment, type Job } from './api'
+import { Failure, request, validID, validWorker, type Environment, type Job } from './api'
 import {
   clearIntents, finished, forgetIntent, loadIntent, matches, revisionOK,
   saveIntent, submitBackup, type Intent
@@ -8,7 +8,7 @@ import {
 export async function environment(id: string, signal: AbortSignal) {
   const result = await request<Environment>('environments/' + id, signal)
   signal.throwIfAborted()
-  if (result.id !== id || !Array.isArray(result.workers) || !revisionOK(result.revision)) throw new Failure()
+  if (result.id !== id || !Array.isArray(result.workers) || !result.workers.every(validWorker) || !revisionOK(result.revision)) throw new Failure()
   return result
 }
 

@@ -158,7 +158,7 @@ export const about = {
 }
 export const units = ['PHP', 'Go', 'Node.js', 'Python', 'WordPress']
 export const privateOps =
-  'In Keelstead this operation requires the local administrator CLI. The preview only walks through the decision.'
+  'In Keelstead this operation requires the local administrator CLI. Run it on the server.'
 export const badges = {
   Applications: 'v0.3.8',
   Deployments: 'v0.3.8',
