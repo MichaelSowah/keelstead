@@ -300,7 +300,7 @@ footer { justify-content: space-between; padding-block: 20px; border-top: 1px so
   .filter-tabs { gap: 17px; }
 }
 @media (max-width: 680px) {
-  .jobs thead { position: absolute; clip-path: inset(100%); width: 1px; height: 1px; }
+  .jobs thead { display: none; }
   .jobs, .jobs tbody, .jobs tr { display: block; }
   .jobs tbody tr { padding: 14px 15px; }
   .jobs tbody tr + tr { border-top: 1px solid var(--line); }
