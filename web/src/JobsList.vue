@@ -5,8 +5,8 @@ import { jobViews, type JobPage, type JobSummary, type JobView } from './api'
 import CursorPager from './CursorPager.vue'
 import { age, jobName, jobTarget, sourceName, statusKind, statusLabel, utc, viewNames } from './presentation'
 
-const props = defineProps<{ jobs: JobPage; number: number; view: JobView; disabled: boolean; now: number }>()
-const emit = defineEmits<{ view: [view: JobView]; go: [page: number] }>()
+const props = defineProps<{ jobs: JobPage; number: number; view: JobView; disabled: boolean; now: number; embedded?: boolean }>()
+const emit = defineEmits<{ view: [view: JobView]; go: [page: number]; details: [job: JobSummary] }>()
 const empty = { all: 'No jobs yet.', active: 'No jobs are queued or running.', review: 'No jobs need review.', finished: 'No finished jobs.' }
 const held = (state: string) => ['review', 'switched', 'incompatible'].includes(state)
 // Search covers the page on screen, like the Sites page.
@@ -31,19 +31,20 @@ const emptyText = computed(() => search.value && props.jobs.items.length ? 'No j
 </script>
 
 <template>
-  <div class="server-lead"><h1>Activity</h1><p>Review jobs on this server, from the dashboard or the terminal.</p></div>
+  <div v-if="!embedded" class="server-lead"><h1>Activity</h1><p>Review jobs on this server, from the dashboard or the terminal.</p></div>
   <div class="tools">
     <UInput v-model="search" class="find" type="search" icon="i-lucide-search" variant="none"
       placeholder="Search this page…" aria-label="Search jobs on this page" />
     <USelect :model-value="view" :items="viewItems" aria-label="Filter jobs by status" class="ks-select" variant="none" :disabled="disabled"
       icon="i-lucide-list-filter" trailing-icon="i-lucide-chevron-down" selected-icon="i-lucide-check"
       :content="{ align: 'start', sideOffset: 4 }" :ui="{ content: 'ks-choices' }" @update:model-value="(v: JobView) => emit('view', v)" />
+    <slot name="tools" />
   </div>
   <UCard :ui="{ root: 'card', header: 'panel-head', footer: 'panel-note' }">
     <template #header><h2>Jobs</h2><UBadge class="count" color="neutral" variant="soft">{{ shown.length }}</UBadge></template>
     <UTable class="jobs" :data="shown" :columns="columns" :empty="emptyText">
       <template #operation-cell="{ row: { original: item } }">
-        <span><strong>{{ jobName(item) }}</strong>
+        <span><strong><slot name="operation" :job="item">{{ jobName(item) }}</slot></strong>
           <small>#{{ item.id.slice(0, 8) }} · {{ sourceName(item.source) }}<template v-if="item.revision"> · r{{ item.revision }}</template></small></span>
       </template>
       <template #target-cell="{ row: { original: item } }"><span :class="{ faint: !item.siteActive }">{{ jobTarget(item) }}</span></template>
@@ -57,7 +58,7 @@ const emptyText = computed(() => search.value && props.jobs.items.length ? 'No j
         </UBadge>
       </template>
       <template #actions-cell="{ row: { original: item } }">
-        <UButton class="link" variant="link" :to="'/jobs/' + item.id"
+        <UButton class="link" variant="link" :to="embedded ? undefined : '/jobs/' + item.id" @click="embedded && emit('details',item)"
           :aria-label="(held(item.state) && !item.acknowledged ? 'Review ' : 'Details for ') + jobName(item) + ' ' + item.id.slice(0, 8)">
           {{ held(item.state) && !item.acknowledged ? 'Review' : 'Details' }}</UButton>
       </template>

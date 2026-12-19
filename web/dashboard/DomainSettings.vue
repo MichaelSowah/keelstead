@@ -1,0 +1,135 @@
+<script>
+import { useDashboard } from './context.js'
+export default { setup: useDashboard }
+</script>
+<template>
+  <form
+    v-if="s.page === 'Settings'"
+    class="card domainSettings bottom"
+    @submit.prevent="directory.save()"
+    autocomplete="off"
+  >
+    <div class="domainHeading row">
+      <Icon name="globe" :size="17" />
+      <h2>Domain settings</h2>
+    </div>
+    <div class="domainFields" :class="{ withPort: directory.service }">
+      <div>
+        <label for="siteDomain">Domain name</label>
+        <div class="domainField">
+          <UInput variant="none" class="controlField" id="siteDomain" readonly :model-value="curr.name" />
+          <Icon name="lock" :size="15" />
+        </div>
+      </div>
+      <div>
+        <label for="siteRoot">{{ directory.label }}</label>
+        <div class="rootRow">
+          <div class="releaseField">
+            <Icon :name="directory.proxy ? 'network' : 'folder'" :size="16" />
+            <UInput
+              variant="none"
+              class="controlField"
+              id="siteRoot"
+              v-model="directory.draft"
+              :type="directory.proxy ? 'url' : 'text'"
+              spellcheck="false"
+              autocapitalize="none"
+              :aria-invalid="!!directory.error"
+              aria-describedby="rootHint"
+              @keydown.esc="directory.reset()"
+            />
+          </div>
+          <UButton
+            variant="link"
+            color="neutral"
+            type="button"
+            v-if="!directory.proxy"
+            class="btn"
+            :disabled="!!editing"
+            @click="directory.browse()"
+          >
+            <Icon name="folder-open" :size="16" />
+            Browse directory
+          </UButton>
+        </div>
+        <div id="rootHint" class="rootHint" aria-live="polite">
+          <span v-if="directory.error" class="red">{{ directory.error }}</span>
+          <template v-else-if="directory.proxy">Requests to {{ curr.name }} are forwarded to this origin.</template>
+          <template v-else>
+            {{ directory.service ? 'Starts in' : 'Serves files from' }}
+            <span class="directoryPath">{{ directory.resolved }}</span>
+          </template>
+        </div>
+      </div>
+      <div v-if="directory.service">
+        <label for="sitePort">HTTP port</label>
+        <UInput
+          variant="none"
+          class="controlField"
+          id="sitePort"
+          v-model="directory.port"
+          inputmode="numeric"
+          :aria-invalid="!!directory.portError"
+          aria-describedby="portHint"
+          @keydown.esc="directory.reset()"
+        />
+        <div class="rootHint" :class="{ red: directory.portError }" id="portHint" aria-live="polite">
+          {{ directory.portError }}
+        </div>
+      </div>
+    </div>
+    <div class="domainActions between wrap">
+      <span v-if="editing">Finish the open edit before saving domain settings.</span>
+      <span v-else-if="directory.proxy">
+        Use an HTTP or HTTPS URL without a path. Test changes in staging first.
+      </span>
+      <span v-else-if="directory.service">
+        Use
+        <span class="directoryPath">.</span>
+        for the release folder. The port must match the application’s listening port.
+      </span>
+      <span v-else>Choose the folder visitors should access. Test changes in staging before promotion.</span>
+      <div class="row">
+        <UButton
+          variant="link"
+          color="neutral"
+          v-if="directory.changed"
+          type="button"
+          class="btn"
+          @click="directory.reset()"
+        >
+          Cancel
+        </UButton>
+        <UButton
+          variant="link"
+          color="neutral"
+          type="submit"
+          class="primary"
+          :disabled="!!editing || !directory.changed || !!directory.error || !!directory.portError"
+        >
+          Save changes
+        </UButton>
+      </div>
+    </div>
+  </form>
+  <div v-if="s.page === 'Settings' && curr.pending" class="banner bottom wrap">
+    <span>
+      Candidate saved.
+      <template v-if="directory.pending">
+        Live destination
+        <span class="directoryPath">{{ destination(curr) }}</span>
+        .
+      </template>
+      Test it before applying it to production.
+    </span>
+    <UButton
+      variant="link"
+      color="neutral"
+      class="link"
+      :disabled="!!editing || directory.changed"
+      @click="drafts(curr)"
+    >
+      Test in staging
+    </UButton>
+  </div>
+</template>

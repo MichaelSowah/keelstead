@@ -1,0 +1,524 @@
+.root.refined {
+  --foot: 0px;
+}
+.review-mark {
+  color: var(--sub);
+  text-align: center;
+  font-size: 12px;
+  margin: 32px auto 0;
+}
+.adminArea .review-mark {
+  padding-left: var(--railW);
+}
+.controlField {
+  width: 100%;
+  min-width: 0;
+}
+.controlField input {
+  width: 100%;
+}
+.siteSearch input {
+  padding-left: 22px;
+}
+.siteSearch [data-slot='leading'] {
+  padding: 0 9px;
+}
+.siteSearch svg,
+.refSelect svg {
+  width: 16px;
+  height: 16px;
+}
+.siteTools button.refSelect {
+  padding: 0 9px;
+  gap: 7px;
+  color: var(--nav);
+}
+.refSelect [data-slot='trailing'] {
+  margin-left: auto;
+}
+.refSelect [data-slot='value'] {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.filterTabs,
+.section-tabs {
+  min-width: 0;
+  flex: 1;
+}
+.filterTabs [role='tablist'],
+.section-tabs [role='tablist'] {
+  position: relative;
+  width: 100%;
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 24px;
+  padding: 0;
+  border: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  justify-content: flex-start;
+}
+.filterTabs [data-slot='indicator'],
+.section-tabs [data-slot='indicator'] {
+  display: none;
+}
+.filterTabs [data-slot='label'] {
+  color: inherit;
+  background: none;
+  padding: 0;
+  font: inherit;
+}
+.filterTabs button[data-state='active'] {
+  border-color: var(--ink);
+  color: var(--ink);
+  font-weight: 580;
+}
+.section-tabs button {
+  flex: none;
+  white-space: nowrap;
+  border-bottom: 2px solid transparent;
+  padding: 14px 0;
+  font-size: 13.5px;
+  font-weight: 520;
+  border-radius: 0;
+  color: var(--sub);
+}
+.section-tabs button:hover,
+.section-tabs button[data-state='active'] {
+  color: var(--blue);
+}
+.section-tabs button[data-state='active'] {
+  border-color: currentColor;
+  font-weight: 600;
+}
+.all-sections {
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--border);
+  background: var(--paper);
+  flex: none;
+}
+@media (max-width: 740px) {
+  .review-mark,
+  .adminArea .review-mark {
+    padding-left: 0;
+  }
+  .section-tabs [role='tablist'],
+  .filterTabs [role='tablist'] {
+    gap: 17px;
+  }
+  .siteTools button.refSelect {
+    font-size: 12px;
+    gap: 4px;
+    padding-inline: 7px;
+  }
+}
+@media (max-width: 580px) {
+  .siteTools button.refSelect [data-slot='leading'] {
+    display: none;
+  }
+}
+
+.activity-jobs {
+  --muted: var(--sub);
+  --blue-soft: var(--light);
+}
+.activity-jobs .tools,
+.activity-jobs .pages {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 0;
+}
+.activity-jobs .tools .btn {
+  margin-left: auto;
+}
+.activity-jobs .find {
+  position: relative;
+}
+.activity-jobs .find input {
+  padding-left: 32px;
+  border: 0;
+  background: none;
+  margin: 0;
+}
+.activity-jobs .status {
+  padding: 4px 8px;
+  font-size: 12px;
+  border-radius: 5px;
+  background: var(--light);
+  color: var(--blue);
+}
+.activity-jobs .status[data-state='active'] {
+  background: var(--mint);
+  color: var(--green);
+}
+.activity-jobs .status[data-state='attention'] {
+  background: var(--amber);
+  color: var(--alert);
+}
+.activity-jobs .panel-head {
+  border-bottom: 1px solid var(--line);
+}
+.activity-jobs .card > [data-slot='body'] {
+  padding: 0;
+}
+.activity-jobs .card {
+  box-shadow: var(--lift);
+}
+.activity-jobs .jobs table {
+  width: 100%;
+}
+.ks-choices {
+  background: var(--paper);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  box-shadow: 0 10px 32px #111d3720;
+  border-radius: 10px;
+  font-size: 13px;
+}
+.ks-choices :is([role='option'], [role='menuitem']) {
+  cursor: pointer;
+  color: var(--ink);
+  font-size: 13px;
+  padding: 9px;
+  gap: 9px;
+}
+.ks-choices :is([role='option'], [role='menuitem'])::before {
+  display: none;
+}
+.ks-choices :is([role='option'], [role='menuitem'])[data-highlighted] {
+  background: var(--light);
+}
+.ks-choices [role='menuitem'][data-disabled] {
+  opacity: 0.5;
+  cursor: default;
+}
+.ks-choices [role='menuitem'] svg {
+  color: var(--sub);
+}
+.ks-choices [role='option'][data-state='checked'] {
+  color: var(--blue);
+}
+
+.activity-jobs {
+  .tools {
+    flex-wrap: wrap;
+    gap: 9px;
+    margin-bottom: 14px;
+  }
+  .find {
+    color: var(--nav);
+    font-size: 13px;
+    border-radius: 7px;
+    border: 1px solid var(--line);
+    background: var(--paper);
+    height: 35px;
+    box-shadow: var(--lift);
+  }
+  .tools .find {
+    width: clamp(216px, 22vw, 315px);
+  }
+  .find input {
+    min-width: 0;
+    width: 100%;
+    color: var(--ink);
+    height: 100%;
+    outline: none;
+    font-size: 13px;
+  }
+  .find [data-slot='leadingIcon'] {
+    color: var(--nav);
+    width: 17px;
+    height: 17px;
+  }
+  .find input::placeholder {
+    color: var(--muted);
+  }
+  .panel-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 15px 19px;
+    min-height: 61px;
+  }
+  .panel-head h2 {
+    padding: 0;
+    border: 0;
+    font-size: 15px;
+  }
+  .jobs th {
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    font-size: 11.5px;
+  }
+  .jobs :is(th, td) {
+    padding-inline: 19px;
+  }
+  .jobs td :is(strong, small) {
+    display: block;
+  }
+  .jobs td strong {
+    color: var(--ink);
+    font-weight: 590;
+  }
+  .jobs td small {
+    display: block;
+    color: var(--muted);
+    font-size: 12.5px;
+    margin-top: 2px;
+  }
+  .jobs .faint {
+    color: var(--muted);
+    font-style: italic;
+  }
+  .jobs td:last-child {
+    text-align: right;
+    width: 1%;
+    white-space: nowrap;
+  }
+  .jobs .link {
+    font-weight: 560;
+  }
+  .jobs .status small {
+    display: inline;
+    margin: 0 0 0 4px;
+  }
+  .jobs .link {
+    padding: 0;
+  }
+
+  @media (max-width: 740px) {
+    .tools .find {
+      width: 100%;
+    }
+    .jobs thead {
+      display: none;
+    }
+    .jobs table,
+    .jobs tbody,
+    .jobs tr {
+      display: block;
+    }
+    .jobs tbody tr {
+      padding: 14px 15px;
+    }
+    .jobs tbody tr + tr {
+      border-top: 1px solid var(--line);
+    }
+    .jobs td {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 16px;
+      border: 0;
+      padding: 5px 0;
+      font-size: 13.5px;
+      text-align: right;
+      width: auto;
+    }
+    .jobs td::before {
+      color: var(--muted);
+      text-align: left;
+      flex: none;
+    }
+    .jobs td:nth-child(1)::before {
+      content: 'Operation';
+    }
+    .jobs td:nth-child(2)::before {
+      content: 'Target';
+    }
+    .jobs td:nth-child(3)::before {
+      content: 'Requested';
+    }
+    .jobs td:nth-child(4)::before {
+      content: 'Status';
+    }
+    .jobs td[data-slot='empty'] {
+      justify-content: center;
+    }
+    .jobs td[data-slot='empty']::before {
+      content: none;
+    }
+    .jobs td:last-child {
+      justify-content: flex-end;
+      padding-top: 10px;
+      width: auto;
+    }
+    .jobs td:last-child::before {
+      content: none;
+    }
+  }
+}
+.site-panel {
+  position: relative;
+}
+.site-panel .panel-toggle {
+  width: 100%;
+  display: flex;
+  justify-content: flex-start;
+  gap: 10px;
+  padding: 15px 20px;
+  min-height: 58px;
+  cursor: pointer;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 590;
+  color: var(--ink);
+}
+.panel-toggle > .icon {
+  color: var(--sub);
+}
+.panel-toggle[aria-expanded='true'] > .icon {
+  transform: rotate(90deg);
+}
+.site-panel .panel-toggle:hover {
+  color: var(--blue);
+}
+.site-panel .panel-action {
+  position: absolute;
+  top: 12px;
+  right: 16px;
+}
+.records {
+  width: 100%;
+  min-width: 0;
+  overflow: auto;
+}
+.records table {
+  width: 100%;
+  white-space: normal;
+}
+.records :is(th, td) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 740px) {
+  .records td:before {
+    content: var(--field, none);
+  }
+}
+.records td:has(.editArea) {
+  display: table-cell;
+  text-align: left;
+  padding: 0;
+}
+.records td:has(.editArea) .editArea {
+  width: 100%;
+}
+.records td[data-slot='empty'] {
+  padding: 30px;
+  justify-content: center;
+  text-align: center;
+}
+.records .badge {
+  box-shadow: none;
+}
+@media (max-width: 740px) {
+  .site-panel .panel-toggle {
+    padding: 12px;
+    gap: 7px;
+    font-size: 14px;
+  }
+  .site-panel .panel-action {
+    right: 10px;
+  }
+  .site-panel:has(.panel-action button) .panel-toggle {
+    padding-right: 116px;
+  }
+  .records td:has(.editArea) {
+    display: block;
+  }
+  .records td:not([style])::before {
+    content: none;
+  }
+}
+.destinations {
+  background: var(--paper);
+  color: var(--ink);
+}
+.destinations [data-slot='content'] {
+  max-height: 48dvh;
+}
+.destinations [role='option'] {
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--nav);
+  border-radius: 7px;
+  padding: 10px;
+}
+.destinations [role='option'][data-highlighted] {
+  color: var(--blue);
+  background: var(--light);
+}
+.destinations input {
+  padding-left: 34px;
+}
+.destinations [data-slot='leadingIcon'] {
+  width: 17px;
+  height: 17px;
+}
+.destinations [data-slot='itemLabelSuffix'] {
+  color: var(--sub);
+}
+.destinations [role='option']:before {
+  display: none;
+}
+.ks-choices {
+  z-index: 66;
+  --blue-soft: var(--light);
+}
+.refSelect [data-slot='leading'],
+.refSelect [data-slot='trailing'] {
+  display: flex;
+  align-items: center;
+  flex: none;
+}
+.siteTools .toggleView svg {
+  width: 16px;
+  height: 16px;
+}
+
+@media (min-width: 741px) {
+  .siteTools .refSelect:not(.statusMenu) {
+    min-width: 120px;
+    gap: 8px;
+  }
+  .refSelect [data-slot='trailing'] {
+    margin-left: auto;
+  }
+}
+.records td:is([data-slot='empty'], [data-slot='loading']) {
+  color: var(--sub);
+}
+@media (max-width: 740px) {
+  .overview .records td:nth-child(1) {
+    --field: 'Group';
+  }
+  .overview .records td:nth-child(2) {
+    --field: 'Desired';
+  }
+  .overview .records td:nth-child(3) {
+    --field: 'Running';
+  }
+  .overview .records td::before {
+    content: var(--field);
+  }
+}
+.activity-jobs .ks-select {
+  display: flex;
+  gap: 8px;
+  padding-inline: 10px;
+  color: var(--ink);
+  font-size: 13px;
+  height: 35px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--paper);
+}
+.activity-jobs .ks-select svg {width:16px;height:16px;color:var(--sub)}

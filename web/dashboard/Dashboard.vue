@@ -1,0 +1,105 @@
+<script>
+import { provideDashboard } from './context.js'
+import DashboardHeader from './DashboardHeader.vue'
+import ServerRail from './ServerRail.vue'
+import SitesView from './SitesView.vue'
+import SiteHeader from './SiteHeader.vue'
+import DomainSettings from './DomainSettings.vue'
+import SiteOverview from './SiteOverview.vue'
+import BackupStatus from './BackupStatus.vue'
+import SiteStaging from './SiteStaging.vue'
+import SiteLogs from './SiteLogs.vue'
+import FileManager from './FileManager.vue'
+import ServerView from './ServerView.vue'
+import SettingsPanels from './SettingsPanels.vue'
+import DashboardDialogs from './DashboardDialogs.vue'
+import AuthPage from './AuthPage.vue'
+export default {
+  components: {
+    DashboardHeader,
+    ServerRail,
+    SitesView,
+    SiteHeader,
+    DomainSettings,
+    SiteOverview,
+    BackupStatus,
+    SiteStaging,
+    SiteLogs,
+    FileManager,
+    ServerView,
+    SettingsPanels,
+    DashboardDialogs,
+    AuthPage
+  },
+  setup: provideDashboard
+}
+</script>
+<template>
+  <UApp>
+    <div
+      class="root refined"
+      :class="{
+        adminArea: !s.login && s.area === 'server',
+        compactRail: compactRail && s.area === 'server',
+        signedOut: s.login,
+        dark: s.mode
+      }"
+    >
+      <DashboardHeader />
+      <ServerRail />
+      <AuthPage
+        v-if="s.login"
+        :key="s.register"
+        :register="s.register"
+        :expired="s.expired"
+        :can-create-admin="s.canCreateAdmin"
+        :host="s.settings.Hostname"
+        :email="s.previewEmail"
+        @submit="login"
+        @switch="switchAuth"
+      />
+      <div v-else class="workSpace" :inert="s.mobile">
+        <main class="frame">
+          <SitesView />
+          <template v-if="curr">
+            <SiteHeader />
+            <DomainSettings />
+            <SiteOverview />
+            <BackupStatus />
+
+            <SiteStaging />
+            <SiteLogs />
+
+            <FileManager />
+
+            <Routing
+              v-if="s.page === 'Routing'"
+              :key="curr.id"
+              :site="curr"
+              @change="record"
+              @domains="go('Domains & SSL', curr)"
+              @logs="go('Logs', curr)"
+            />
+          </template>
+          <div :class="{ serverArea: s.area === 'server' }">
+            <div class="content">
+              <ServerView />
+              <slot
+                name="jobs"
+                v-if="s.area === 'server' && s.page === 'Activity' && s.tab === 'Jobs'"
+                :model="{ jobs: s.jobs, paused: s.paused, taskDetails, pause }"
+              />
+              <SettingsPanels />
+            </div>
+          </div>
+        </main>
+      </div>
+      <DashboardDialogs />
+      <div id="notice" v-if="s.notice && !modal && !s.login" role="status">
+        <Icon name="circle-check" />
+        {{ s.notice }}
+      </div>
+      <slot name="footer" />
+    </div>
+  </UApp>
+</template>

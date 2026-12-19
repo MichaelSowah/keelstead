@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { NavigationMenuItem, TableColumn, TabsItem } from '@nuxt/ui'
+import WorkspaceNav from './WorkspaceNav.vue'
 import SitesList from './SitesList.vue'
 import JobsList from './JobsList.vue'
 import WorkspaceDialog from './WorkspaceDialog.vue'
@@ -28,10 +29,6 @@ const requested = ref('')
 const backups = computed(() => route.hash === '#backups')
 // Single sites and jobs belong to their list's section.
 const section = computed(() => /^\/(server|jobs)\//.test(route.path) ? 'server' : 'sites')
-const mainNav = computed<NavigationMenuItem[]>(() => [
-  { label: 'Sites', icon: 'i-lucide-layers', to: '/environments', active: section.value === 'sites' },
-  { label: 'Server', icon: 'i-lucide-server', to: '/server/activity', active: section.value === 'server' }
-])
 // Group labels head each run of sections, as in the preview's rail.
 const railNav = computed<NavigationMenuItem[]>(() => serverSections.flatMap((entry, i) => [
   ...(!i || serverSections[i - 1].group !== entry.group ? [{ label: entry.group, type: 'label' as const }] : []),
@@ -78,7 +75,7 @@ onUnmounted(() => document.removeEventListener('keydown', shortcut))
       <ULink class="brand" to="/environments" active-class="" inactive-class="">
         <img :src="mark" alt="Keelstead" width="28" height="28"><span aria-hidden="true">Keelstead</span>
       </ULink>
-      <UNavigationMenu class="main-nav" :items="mainNav" variant="link" aria-label="Main" :ui="{ link: 'nav' }" />
+      <WorkspaceNav :section="section" sites="/environments" server="/server/activity" />
       <UDropdownMenu :items="sectionMenu" :content="{ align: 'start', sideOffset: 8 }" :ui="{ content: 'ks-choices' }">
         <UButton class="sections" icon="i-lucide-chevron-down" color="primary" variant="ghost" square aria-label="Server sections" />
       </UDropdownMenu>

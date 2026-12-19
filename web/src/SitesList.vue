@@ -2,6 +2,7 @@
 import { computed, ref, shallowRef, watch } from 'vue'
 import type { DropdownMenuItem, TableColumn } from '@nuxt/ui'
 import type { Page, Summary } from './api'
+import SitesToolbar from './SitesToolbar.vue'
 import CursorPager from './CursorPager.vue'
 import { typeIcon, typeName } from './presentation'
 import { environment } from './useBackup'
@@ -18,7 +19,6 @@ const typeItems = computed(() => [{ label: 'All types', value: 'all' }, ...types
 const typeChoice = computed({ get: () => type.value || 'all', set: (v: string) => { type.value = v === 'all' ? '' : v } })
 const sortItems = [{ label: 'Sort by', value: 'default' }, { label: 'Domain', value: 'domain' }]
 const sortChoice = computed({ get: () => sort.value || 'default', set: (v: string) => { sort.value = v === 'default' ? '' : v } })
-const layouts = [{ value: 'List', icon: 'i-lucide-list' }, { value: 'Grid', icon: 'i-lucide-layout-grid' }] as const
 const columns: TableColumn<Summary>[] = [
   { accessorKey: 'domain', header: 'Domain' },
   { accessorKey: 'type', header: 'Application' },
@@ -82,20 +82,8 @@ function opened(item: Summary, value: boolean) {
 
 <template>
   <div class="title"><h1>Sites</h1><UBadge class="count" color="neutral" variant="soft">{{ page.items.length }} on this page</UBadge></div>
-  <div v-if="page.items.length" class="tools">
-    <UInput v-model="search" class="find" type="search" icon="i-lucide-search" variant="none"
-      placeholder="Search this page…" aria-label="Search sites on this page" />
-    <USelect v-model="typeChoice" :items="typeItems" aria-label="Site type" class="ks-select" variant="none"
-      icon="i-lucide-list-filter" trailing-icon="i-lucide-chevron-down" selected-icon="i-lucide-check"
-      :content="{ align: 'start', sideOffset: 4 }" :ui="{ content: 'ks-choices' }" />
-    <USelect v-model="sortChoice" :items="sortItems" aria-label="Sort sites" class="ks-select" variant="none"
-      icon="i-lucide-arrow-down-up" trailing-icon="i-lucide-chevron-down" selected-icon="i-lucide-check"
-      :content="{ align: 'start', sideOffset: 4 }" :ui="{ content: 'ks-choices' }" />
-    <UFieldGroup class="segmented" role="group" aria-label="Site layout">
-      <UButton v-for="view in layouts" :key="view.value" :icon="view.icon" color="neutral" variant="ghost" square
-        :aria-label="view.value + ' view'" :title="view.value + ' view'" :aria-pressed="view.value === layout" @click="layout = view.value" />
-    </UFieldGroup>
-  </div>
+  <SitesToolbar v-if="page.items.length" v-model:search="search" v-model:type="typeChoice" v-model:sort="sortChoice"
+    v-model:layout="layout" :type-items="typeItems" :sort-items="sortItems" />
   <template v-if="filtered.length">
     <UTable v-if="layout === 'List'" class="card sites" :data="filtered" :columns="columns">
       <template #domain-cell="{ row }">

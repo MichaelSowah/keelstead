@@ -1,6 +1,8 @@
 @import "tailwindcss";
 @import "@nuxt/ui";
 @import "./theme.css";
+@source not "../dashboard";
+@source not "../review";
 
 /* Inter, as in the Refined preview. OFL 1.1: see fonts/OFL.txt. */
 @font-face {
@@ -60,7 +62,7 @@ html:not(.dark) body {
 }
 #app { min-height: 100dvh; display: flex; flex-direction: column; }
 .frame { width: min(calc(100% - 64px), 1144px); margin-inline: auto; }
-.bar, .brand, .nav, .account, .back, .title, .domain, .revision, .pages, .flexline, footer,
+.bar, .brand, .account, .back, .title, .domain, .revision, .pages, .flexline, footer,
 .crumbs, .command, .help, .segmented, .segmented button, .tools, .more {
   display: flex;
   align-items: center;
@@ -83,9 +85,6 @@ button:not(:disabled), select { cursor: pointer; }
 a { color: var(--blue); }
 :where(button, input, select, a):focus-visible { outline: 3px solid #608af9; outline-offset: 2px; }
 .brand { margin-right: 20px; color: var(--ink); font-size: 18px; font-weight: 680; letter-spacing: -.052em; }
-.main-nav, .main-nav [data-slot=list], .main-nav [data-slot=item] { height: 100%; }
-.main-nav { align-self: stretch; }
-.nav { height: 100%; gap: 8px; padding: 2px 12px 0; border-bottom: 2px solid; font-size: 14px; font-weight: 550; }
 .account, .help, .command { border-radius: 20px; height: 34px; width: 34px; justify-content: center; padding: 0; box-shadow: none; }
 .account .avatar { width: 34px; height: 34px; background: var(--blue-soft); border: 1px solid var(--line); }
 .avatar [data-slot=fallback] { color: var(--blue); font-size: 12px; font-weight: 620; }
@@ -207,7 +206,6 @@ footer { justify-content: space-between; padding-block: 20px; border-top: 1px so
   .brand { margin-right: 0; }
   a.brand span, .command span, .command kbd { display: none; }
   .command { width: 34px; padding: 0; }
-  .nav { font-size: 13.5px; gap: 5px; padding-inline: 6px; }
   .secret input, .find input { font-size: 16px; }
 }
 @media (max-width: 370px) {
@@ -270,7 +268,6 @@ footer { justify-content: space-between; padding-block: 20px; border-top: 1px so
 .dark .status[data-state=active] { color: #75d9b0; background: #18332a; }
 .dark .shortfall td, .dark .status[data-state=attention], .dark .backup-note:has([role=alert]), .dark .backup-note[role=alert] { background: #392a19; color: #ffc27a; }
 .dark .alert, .dark .status[data-state=failed] { background: #391d26; color: #ff9cac; }
-.nav:not([aria-current=page]) { border-color: transparent; color: var(--muted); }
 /* Server area, after the Refined preview: rail, lead, filter tabs and panels. */
 .rail { position: fixed; top: var(--bar); bottom: 0; left: 0; width: var(--rail); z-index: 4; display: flex; flex-direction: column; gap: 4px;
   padding: 20px 12px 12px; overflow-y: auto; background: #fafafb; border-right: 1px solid var(--line); }
