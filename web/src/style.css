@@ -253,7 +253,7 @@ footer { justify-content: space-between; padding-block: 20px; border-top: 1px so
 .dark .status[data-state=active] { color: #75d9b0; background: #18332a; }
 .dark .shortfall td, .dark .status[data-state=attention], .dark .backup-note:has([role=alert]), .dark .backup-note[role=alert] { background: #392a19; color: #ffc27a; }
 .dark .alert, .dark .status[data-state=failed] { background: #391d26; color: #ff9cac; }
-.nav:not(.router-link-active) { border-color: transparent; color: var(--muted); }
+.nav:not(.current) { border-color: transparent; color: var(--muted); }
 .lead { color: var(--muted); font-size: 13.5px; margin: -6px 0 18px; }
 .tabs button { color: var(--muted); margin-right: 24px; padding: 12px 0; border-bottom: 2px solid transparent; font-weight: 520; }
 .tabs button:is(.chosen,:hover:not(:disabled)) { color: var(--blue); }

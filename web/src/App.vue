@@ -24,6 +24,8 @@ const workspace = ref<'Search Keelstead' | 'Switch site' | 'Quick guide'>()
 const reveal = ref(false)
 const requested = ref('')
 const backups = computed(() => route.hash === '#backups')
+// Single sites and jobs belong to their list's section.
+const section = computed(() => route.path.startsWith('/jobs') ? 'jobs' : 'sites')
 
 function review(item: Summary) {
   requested.value = item.id
@@ -51,8 +53,10 @@ onUnmounted(() => document.removeEventListener('keydown', shortcut))
       <RouterLink class="brand" to="/environments">
         <img :src="mark" alt="Keelstead" width="28" height="28"><span aria-hidden="true">Keelstead</span>
       </RouterLink>
-      <RouterLink class="nav" to="/environments"><UIcon name="i-lucide-layers" />Sites</RouterLink>
-      <RouterLink class="nav" to="/jobs"><UIcon name="i-lucide-list-checks" />Jobs</RouterLink>
+      <RouterLink class="nav" to="/environments" :class="{ current: section === 'sites' }" :aria-current="section === 'sites' ? 'page' : undefined">
+        <UIcon name="i-lucide-layers" />Sites</RouterLink>
+      <RouterLink class="nav" to="/jobs" :class="{ current: section === 'jobs' }" :aria-current="section === 'jobs' ? 'page' : undefined">
+        <UIcon name="i-lucide-list-checks" />Jobs</RouterLink>
       <button class="command" aria-label="Search Keelstead" @click="workspace = 'Search Keelstead'">
         <UIcon name="i-lucide-search" /><span>Search…</span><kbd>⌘ K</kbd>
       </button>
@@ -199,7 +203,7 @@ onUnmounted(() => document.removeEventListener('keydown', shortcut))
                 <RouterLink v-if="job.siteActive" :to="'/environments/' + job.environmentId">{{ job.domain }}</RouterLink>
                 <span v-else>{{ jobTarget(job) }}</span></dd></div>
               <div><dt>Source</dt><dd>{{ sourceName(job.source) }}</dd></div>
-              <div v-if="job.scope === 'site'"><dt>Requested revision</dt><dd>r{{ job.revision }}</dd></div>
+              <div v-if="job.scope === 'site' && job.revision > 0"><dt>Requested revision</dt><dd>r{{ job.revision }}</dd></div>
               <div><dt>Result</dt><dd>{{ jobResult(job.state, job.resultCode) }}<small v-if="job.acknowledged">Review acknowledged</small></dd></div>
               <div><dt>Submitted</dt><dd>{{ job.submittedAt ? utc(job.submittedAt) : 'Unknown' }}</dd></div>
               <div v-if="job.startedAt"><dt>Started</dt><dd>{{ utc(job.startedAt) }}</dd></div>
