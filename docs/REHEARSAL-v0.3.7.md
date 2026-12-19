@@ -1,6 +1,8 @@
-# v0.3.7 VPS rehearsal · proposed, awaiting review
+# v0.3.7 VPS rehearsal
 
-**Blocked pending review of the [release packages and private restores](milestones/v0.3.7.md#packaged-release-and-private-restores) and this runbook. No access is authorized by this plan.** The reviewer and operator must approve each gate separately, starting with the first read. The operator alone handles recovery identities and interactive confirmations. Use the [offline reboot lab](milestones/v0.3.7.md#release-acceptance-lab) first. Require a reviewed release package, a successful private restore and a verified matching recovery set before the VPS change. Never run lab automation on the VPS.
+**Passed on 19 December 2026 with a [private restore exception](milestones/v0.3.7.md#vps-rehearsal).** The procedure below incorporates lessons from that run. Use the [rehearsal template](REHEARSAL-TEMPLATE.md) for the next version. The exception applies only to the recorded rehearsal.
+
+This runbook grants no access. The reviewer and operator must approve each gate separately, starting with the first read. The operator alone handles recovery identities and interactive confirmations. Use the [offline reboot lab](milestones/v0.3.7.md#release-acceptance-lab) first. Require a [reviewed release package and successful lab restore](milestones/v0.3.7.md#packaged-release-and-private-restores) and a verified matching recovery set before the VPS change. Never run lab automation on the VPS.
 
 Scope is one upgrade from **v0.3.6, inventory 26, queue 4** to **v0.3.7, inventory 27, queue 4**, followed by a separately approved test of one newly created, database-free static identity. Keep management disabled. No existing retirement is a removal candidate. No waiver, forced interruption, reboot, pruning, manual journal repair, provider change or cleanup of the replacement is part of this rehearsal. Stop at the first mismatch. Keep access to the provider console.
 
@@ -38,12 +40,28 @@ for name in ("keelstead", "queue"):
     with sqlite3.connect(path.as_uri()+"?mode=ro", uri=True) as db:
         db.execute("PRAGMA query_only=ON")
         db.execute("BEGIN")
-        print(name, "schema", db.execute("PRAGMA user_version").fetchone()[0])
+        version = db.execute("PRAGMA user_version").fetchone()[0]
+        print(name, "schema", version)
         if db.execute("PRAGMA integrity_check").fetchall() != [("ok",)] or db.execute("PRAGMA foreign_key_check").fetchone():
             raise SystemExit("Invalid " + name)
         if name == "queue":
             jobs = list(db.execute("SELECT id,state,started,finished FROM requests ORDER BY id"))
             print(len(jobs), "jobs", hashlib.sha256(repr(jobs).encode()).hexdigest())
+        if name == "keelstead" and version == 27:
+            layout = hashlib.sha256()
+            for row in db.execute("""SELECT type,name,tbl_name,coalesce(sql,'') FROM sqlite_schema
+                                     WHERE name NOT GLOB 'sqlite_stat*' ORDER BY type,name"""):
+                for field in row:
+                    layout.update(field.encode() + b"\0")
+            print("layout", layout.hexdigest())
+            for table, order in (("purge_intents", "id"), ("purge_resources", "operation_id,ordinal"),
+                                 ("purge_completions", "operation_id"), ("purge_audit", "sequence")):
+                rows = list(db.execute(f"SELECT * FROM {table} ORDER BY {order}"))
+                print(table, len(rows), hashlib.sha256(repr(rows).encode()).hexdigest())
+            for (archive,) in db.execute("SELECT DISTINCT archive_id FROM purge_coverage ORDER BY archive_id"):
+                rows = list(db.execute("""SELECT * FROM purge_coverage WHERE archive_id=?
+                                         ORDER BY inventory_id,environment_id""", (archive,)))
+                print("purge_coverage", archive, len(rows), hashlib.sha256(repr(rows).encode()).hexdigest())
 PY
 ```
 
@@ -57,6 +75,10 @@ The [E1 comparison](milestones/v0.3.7.md#independent-e1-acceptance--18-december-
 2. Freeze CI, direct changes, submissions and scheduled producers. Record active and enabled states separately. Stop only the previously active backup timers. Drain all captures and jobs. Resolve holds before continuing. If dispatch was running, run `keelstead agent pause`. Verify the paused queue is idle. Pausing still allows submissions.
 3. Save a verified full v0.3.6 backup and matching encrypted recovery set off-host. Include programs, units, configuration, protected key recovery material, consistent inventory and queue snapshots, Caddy configuration, schedules, operator state and audit. Follow [backup and recovery](BACKUP-RECOVERY.md). Preserve enough storage for all subsequent archives, snapshots and scratch work. Do not discard an earlier set to make space.
 
+**Prepare both private restores before Gate E.** Match the source OS and architecture from A (Ubuntu 24.04 **amd64** for this VPS). Use a fresh, isolated, empty schema 1 guest for each archive. Confirm its own recovery export and verify registry access to every retained image digest needed by the active sites. Keep that access through verification. The restore preview checks the platform. Confirmation pulls the images.
+
+Locate the **source host's encrypted key export** saved off-host with `keelstead recovery export` during [initialization](INSTALLATION.md#4-download-and-confirm-recovery). The operator must verify it decrypts with the matching identity. Confirmation clears the pending server download. Keep the source export separate from each guest's export. Stop before Gate E if the source export, identity, matching guests or registry access are unavailable.
+
 **For every full capture**, run `keelstead backup create`, record its UUID, scope, time, size and ciphertext SHA-256, then run `keelstead backup verify "$ID"` for that exact UUID. Require a complete host archive. Reject a fallback, stale receipt, skipped member or warning. Transfer `/var/lib/keelstead/backups/$ID/archive.tar.age` to a unique protected workstation directory. On the workstation compare the file hash with the recorded value and verify the decrypted stream with the matching reviewed CLI. Keep the identity off-host.
 
 ```bash
@@ -64,6 +86,10 @@ set -o pipefail
 shasum -a 256 "$COPY"
 age --decrypt -i "$IDENTITY" "$COPY" | "$REVIEWED_CLI" backup verify "$ID" --stdin
 ```
+
+At inventory 27, run A's database checks immediately before and after each full capture. Publishing a full archive writes `purge_coverage` rows for its captured retirements, changing the inventory file hash. Require the [schema 27 layout](milestones/v0.3.7-recovery.md#final-schema-27-layout), clean integrity and foreign keys, unchanged fingerprints for the other four purge tables and unchanged coverage for earlier archives. Match the new archive's rows to its verified captured entries. The snapshot inside the archive predates these rows. Use the ciphertext SHA-256 to verify the transferred file. Do not require equal raw inventory hashes across a capture.
+
+With `set -o pipefail`, piping long output into `head` can send SIGPIPE to the producer and abort the script. Save the complete output for review. For a first-line display use `keelstead site retired | sed -n '1p'`, which drains the stream.
 
 ## C · Install first, then explicitly migrate
 
@@ -136,7 +162,7 @@ with sqlite3.connect("file:/var/lib/keelstead/keelstead.db?mode=ro", uri=True) a
 PY
 ```
 
-Take a new full schema 27 capture **after retirement and replacement**. Verify both copies as in B. Set `BEFORE` to this archive UUID. Require exactly one captured entry for the target and record its fingerprint and the coverage digest. Restore privately on a separate isolated guest and confirm both synthetic identities, the retired marker, the replacement and every survivor. Obtain separate approval for the exact server, target, replacement, archive and plan.
+Take a new full schema 27 capture **after retirement and replacement**. Verify both copies as in B. Set `BEFORE` to this archive UUID. Require exactly one captured entry for the target and record its fingerprint and the coverage digest. [Run the private restore](BACKUP-RECOVERY.md#run-the-private-restore) on the matching guest prepared in B. Confirm both synthetic identities, the retired marker, the replacement and every survivor. Stop if the restore fails. Obtain separate approval for the exact server, target, replacement, archive and plan.
 
 ```bash
 keelstead site purge "$TARGET" --check --backup="$BEFORE"
@@ -148,7 +174,7 @@ Match the terminal output against the verified workstation copy. Only the operat
 
 Check status for the exact UUID and export the purge audit. Require one completed operation, the pinned archive ID in the events, no waiver, no pending steps, no target in active or retired inventory and no unexpected removal. Compare every prior retired UUID and the original sites, containers, jobs, timers, Caddyfile and replacement response against the pre-removal baseline. Only empty shared parent directories may remain for the target.
 
-Verify another full archive off-host and restore it privately. Require the target absent, every survivor intact, successful integrity and foreign key checks and preserved history. Verify the earlier archive still validates. Keep the replacement and evidence for review. Restore only previously running dispatch, producers and timers. Confirm management remains disabled and listener 9443 absent. Run doctor and final probes, summarize monitor failures and gaps, then stop the monitor. Record final versions, schemas, audit sequence, UTC times, recovery locations and any deviations privately.
+Verify another full archive off-host as in B and [restore it privately](BACKUP-RECOVERY.md#run-the-private-restore) on a second fresh matching guest with registry access. Require the target absent, every survivor intact, successful integrity and foreign key checks and preserved history. Verify the earlier archive still validates. Keep the replacement and evidence for review. Restore only previously running dispatch, producers and timers. Confirm management remains disabled and listener 9443 absent. Run doctor and final probes, summarize monitor failures and gaps, then stop the monitor. Record final versions, schemas, audit sequence, UTC times, recovery locations and any deviations privately.
 
 ## Stop and recovery rules
 
