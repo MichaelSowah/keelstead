@@ -90,7 +90,7 @@ func (a *authenticator) deny(ctx context.Context, reason string) management.Resp
 func (a *authenticator) handle(ctx context.Context, r management.Request) management.Response {
 	id := uuid.NewString()
 	host := a.authority()
-	read := r.Action == "environments" || r.Action == "environment" || r.Action == "releases" || r.Action == "recent_releases" || r.Action == "domains" || r.Action == "databases" || r.Action == "backups" || r.Action == "settings" || r.Action == "staging" || r.Action == "server" || r.Action == "job" || r.Action == "jobs"
+	read := r.Action == "environments" || r.Action == "environment" || r.Action == "releases" || r.Action == "recent_releases" || r.Action == "domains" || r.Action == "databases" || r.Action == "backups" || r.Action == "settings" || r.Action == "staging" || r.Action == "server" || r.Action == "server_history" || r.Action == "job" || r.Action == "jobs"
 	if host == "" || r.Host != host || ((!read && r.Action != "session" && r.Action != "invalid" || r.Origin != "") && r.Origin != "https://"+host) {
 		res := a.deny(ctx, "origin")
 		res.ID = id
@@ -98,13 +98,13 @@ func (a *authenticator) handle(ctx context.Context, r management.Request) manage
 	}
 	var res management.Response
 	var err error
-	if r.Action != "backup" && (r.Key != "" || r.Revision != nil || !read && (r.Target != "" || r.Cursor != "")) || r.Action != "jobs" && r.View != "" {
+	if r.Action != "backup" && (r.Key != "" || r.Revision != nil || !read && (r.Target != "" || r.Cursor != "")) || r.Action != "jobs" && r.Action != "server_history" && r.View != "" {
 		r.Action = "invalid"
 	}
 	switch r.Action {
 	case "backup":
 		res, err = a.submitBackup(ctx, r)
-	case "environments", "environment", "releases", "recent_releases", "domains", "databases", "backups", "settings", "staging", "server", "job", "jobs":
+	case "environments", "environment", "releases", "recent_releases", "domains", "databases", "backups", "settings", "staging", "server", "server_history", "job", "jobs":
 		res, err = a.read(ctx, r)
 	case "session":
 		res, err = a.session(ctx, r, false, id)

@@ -4,7 +4,7 @@
 import { reactive, watch, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useConsole } from '../console'
-import { Failure, request, validSummary } from '../api'
+import { Failure, historyRanges, request, validSummary } from '../api'
 import { finished } from '../backups'
 import { human, jobName, jobResult, jobTarget, sourceName, statusLabel, utc, waitReasons } from '../presentation'
 import { types } from '../../dashboard/data.js'
@@ -153,6 +153,41 @@ function serverFrom(x) {
   }
 }
 
+// Chart lines from the history's 60 points, in the approved 240 × 52 box:
+// one segment per unbroken run, so a gap where nothing was recorded stays
+// empty. Like the approved charts, a line fills the box between its lowest
+// and highest value, over at least 10 points (1 for load) so a steady
+// reading stays a calm line.
+const chartKeys = ['cpuPercent', 'memoryPercent', 'diskPercent', 'load1']
+function chartRuns(history, i) {
+  const values = (history?.points || []).map((p) => (p ? p[chartKeys[i]] : null))
+  const shown = values.filter((v) => v !== null)
+  const span = Math.max(i === 3 ? 1 : 10, Math.max(...shown) - Math.min(...shown))
+  const low = Math.max(0, (Math.max(...shown) + Math.min(...shown)) / 2 - span / 2)
+  const runs = []
+  let run = null
+  values.forEach((v, j) => {
+    if (v === null) return (run = null)
+    if (!run) runs.push((run = []))
+    run.push([(j * 240) / 59, 44 - ((v - low) / span) * 39])
+  })
+  return runs
+}
+const fixed = (n) => n.toFixed(2)
+function chartLine(runs) {
+  return runs
+    .map((r) => 'M' + fixed(r[0][0]) + ' ' + fixed(r[0][1]) + (r.length === 1 ? ' h1' : r.slice(1).map(([x, y]) => ' L' + fixed(x) + ' ' + fixed(y)).join('')))
+    .join(' ')
+}
+function chartArea(runs) {
+  return runs
+    .map((r) => {
+      const last = r.length === 1 ? r[0][0] + 1 : r.at(-1)[0]
+      return chartLine([r]) + ' L' + fixed(last) + ' 52 L' + fixed(r[0][0]) + ' 52Z'
+    })
+    .join(' ')
+}
+
 // Staging: the copy's facts; checks and promotion run in the CLI, so the
 // card never claims a copy is ready to promote.
 function stagingInto(site, x) {
@@ -280,8 +315,8 @@ const s = reactive({
   tokens: [],
   alertsConfig: [],
   account: false,
-  // No metric history yet: charts hide until v0.4.5.
-  history: false,
+  // The chart range, an index into the model's ranges: 6h first.
+  range: 1,
   ...serverFrom(null),
   area: 'sites',
   scenario: '',
@@ -422,6 +457,16 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, dismis
   jobControls.page = (n) => c.pageJobs(n)
 
   watch(c.server, (facts) => Object.assign(s, serverFrom(facts || null)))
+  // The model's ranges match the API's: a pick loads that range.
+  watch(
+    () => s.range,
+    (i) => {
+      c.chooseRange(historyRanges[i])
+      // A busy console refuses the pick: show the range on screen.
+      if (c.range.value !== historyRanges[i]) s.range = historyRanges.indexOf(c.range.value)
+    }
+  )
+  watch(c.range, (r) => (s.range = historyRanges.indexOf(r)))
   watch(c.page, (page) => {
     if (page) s.sites = page.items.map(siteFrom)
   })
@@ -678,9 +723,10 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, dismis
     resolveError,
     taskDetails,
     start: sync,
-    // Current readings only: history arrives in v0.4.5.
+    // Current readings, and the chosen range's minute-by-minute history.
     metricVal: (i) => s.metricValues[i],
-    metricData: () => '',
+    metricData: (i) => chartLine(chartRuns(c.metricHistory.value, i)),
+    metricArea: (i) => chartArea(chartRuns(c.metricHistory.value, i)),
     // Staging runs from the CLI: these show the exact commands.
     clone(a) {
       if (!a.stage)

@@ -391,7 +391,8 @@ export default { setup: useDashboard }
               </div>
             </div>
             <p v-if="!history">History arrives in v0.4.5. This is the reading taken when the page opened.</p>
-            <svg v-if="history" viewBox="0 0 240 52" preserveAspectRatio="none" class="chart">
+            <p v-else-if="!metricData(modal.index)">No readings recorded in this range yet.</p>
+            <svg v-if="history && metricData(modal.index)" viewBox="0 0 240 52" preserveAspectRatio="none" class="chart">
               <path
                 :d="metricData(modal.index, true)"
                 fill="none"

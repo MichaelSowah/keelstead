@@ -159,6 +159,26 @@ type ServerFacts struct {
 	Load1      *float64 `json:"load1"`
 }
 
+// HistoryRanges are the chart ranges, each split into 60 points.
+var HistoryRanges = map[string]int{"1h": 60, "6h": 360, "24h": 1440, "7d": 10080}
+
+// MetricHistory is one chart range: Points runs oldest first, each the
+// average of StepSeconds ending at End plus its offset. A point is null when
+// nothing was recorded, such as while the agent was stopped. Memory and disk
+// are percentages of their totals.
+type MetricHistory struct {
+	Range       string         `json:"range"`
+	End         string         `json:"end"`
+	StepSeconds int            `json:"stepSeconds"`
+	Points      []*MetricPoint `json:"points"`
+}
+type MetricPoint struct {
+	CPUPercent    *float64 `json:"cpuPercent"`
+	MemoryPercent *float64 `json:"memoryPercent"`
+	DiskPercent   *float64 `json:"diskPercent"`
+	Load1         *float64 `json:"load1"`
+}
+
 // Usage is used and total bytes. Disk is the filesystem holding Keelstead's
 // data.
 type Usage struct {
@@ -251,6 +271,12 @@ func parseRead(r *http.Request, req *Request) {
 			req.Cursor = cursor
 		}
 		req.Action = "environments"
+		return
+	}
+	if r.URL.Path == "/api/v1/server/history" {
+		if value, ok := strings.CutPrefix(r.URL.RawQuery, "range="); ok && HistoryRanges[value] > 0 {
+			req.Action, req.View = "server_history", value
+		}
 		return
 	}
 	if r.URL.RawQuery != "" {

@@ -54,14 +54,14 @@ export default { components: { SectionTabs, NotConnected }, setup: useDashboard 
             <small v-if="i === 1 || i === 2">/ {{ sub }}</small>
             <small v-else>{{ sub }}</small>
           </div>
-          <svg v-if="history" viewBox="0 0 240 52" preserveAspectRatio="none">
+          <svg v-if="history && metricData(i)" viewBox="0 0 240 52" preserveAspectRatio="none">
             <defs>
               <linearGradient :id="'grad' + i" x1="0" x2="0" y1="0" y2="1">
                 <stop stop-color="currentColor" stop-opacity=".23" />
                 <stop offset="1" stop-color="currentColor" stop-opacity=".02" />
               </linearGradient>
             </defs>
-            <path :d="metricData(i) + ' L240 52 H0Z'" :fill="'url(#grad' + i + ')'" />
+            <path :d="metricArea(i)" :fill="'url(#grad' + i + ')'" />
             <path
               :d="metricData(i)"
               fill="none"

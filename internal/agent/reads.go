@@ -33,6 +33,7 @@ type managementReader interface {
 	ManagementSettings(context.Context, string) (management.SiteSettings, error)
 	ManagementStaging(context.Context, string) (management.Staging, error)
 	ManagementServer(context.Context) (management.ServerFacts, error)
+	ManagementHistory(context.Context, string) (management.MetricHistory, error)
 	ManagementTarget(context.Context, string, string, string, string) error
 }
 
@@ -59,9 +60,11 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 	}
 	list := r.Action == "environments" || r.Action == "jobs"
 	// Server-wide reads take neither a target nor a cursor.
-	bare := r.Action == "recent_releases" || r.Action == "server"
+	history := r.Action == "server_history"
+	bare := r.Action == "recent_releases" || r.Action == "server" || history
 	if len(r.Password) != 0 || !list && r.Cursor != "" || (list || bare) && r.Target != "" ||
-		(r.Action == "jobs") != (r.View != "") || r.Action == "jobs" && !management.JobViews[r.View] {
+		(r.Action == "jobs" || history) != (r.View != "") || r.Action == "jobs" && !management.JobViews[r.View] ||
+		history && management.HistoryRanges[r.View] == 0 {
 		return a.deny(ctx, "invalid"), nil
 	}
 	if !list && !bare && !backup.ValidID(r.Target) {
@@ -132,6 +135,10 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 			list.Items = []management.Domain{}
 		}
 		res.Domains = &list
+	case "server_history":
+		var h management.MetricHistory
+		h, err = reader.ManagementHistory(ctx, r.View)
+		res.History = &h
 	case "server":
 		var facts management.ServerFacts
 		facts, err = reader.ManagementServer(ctx)

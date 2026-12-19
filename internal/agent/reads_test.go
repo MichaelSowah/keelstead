@@ -100,6 +100,12 @@ func (f *readHost) ManagementServer(context.Context) (management.ServerFacts, er
 	}
 	return management.ServerFacts{System: "other"}, f.failure
 }
+func (f *readHost) ManagementHistory(_ context.Context, rangeCode string) (management.MetricHistory, error) {
+	if f.during != nil {
+		f.during()
+	}
+	return management.MetricHistory{Range: rangeCode, Points: []*management.MetricPoint{}}, f.failure
+}
 func (f *readHost) ManagementTarget(_ context.Context, server, inventory, id, domain string) error {
 	if f.binding.Server != server || f.binding.Inventory != inventory || f.binding.Environment != id || domain != "one.test" {
 		return site.ErrMissing
@@ -172,6 +178,30 @@ func TestManagementRecentReleases(t *testing.T) {
 	if l.check(r, "session").Recent != nil {
 		t.Fatal("stale response")
 	}
+}
+func TestManagementHistoryRead(t *testing.T) {
+	l, _, r := readLab(t)
+	r.Action, r.View = "server_history", "24h"
+	if got := l.check(r, "server_history").History; got == nil || got.Range != "24h" {
+		t.Fatal(got)
+	}
+	for _, bad := range []func(*management.Request){
+		func(q *management.Request) { q.View = "" },
+		func(q *management.Request) { q.View = "2h" },
+		func(q *management.Request) { q.View = "all" },
+		func(q *management.Request) { q.Target = uuid.NewString() },
+		func(q *management.Request) { q.Cursor = strings.Repeat("x", 80) },
+	} {
+		q := r
+		bad(&q)
+		l.check(q, "invalid")
+	}
+	q := r
+	q.Action = "server"
+	l.check(q, "invalid")
+	q = r
+	q.Action = "recent_releases"
+	l.check(q, "invalid")
 }
 func TestManagementDomains(t *testing.T) {
 	l, h, r := readLab(t)

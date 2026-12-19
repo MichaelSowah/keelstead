@@ -193,6 +193,8 @@ export function createModel(source) {
   function pickRange(i) {
     if (history.value) s.range = i
   }
+  // A source with gaps in its history supplies its own filled area.
+  const metricArea = (i) => ('metricArea' in provided ? x.metricArea(i) : metricData(i) + ' L240 52 H0Z')
   function showMetric(i) {
     open({ title: metricRows.value[i][0], kind: 'metric', index: i })
   }
@@ -1193,6 +1195,7 @@ export function createModel(source) {
     pickRange,
     ranges,
     metricData,
+    metricArea,
     metricVal,
     showMetric,
     types,

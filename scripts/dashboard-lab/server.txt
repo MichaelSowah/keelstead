@@ -172,6 +172,24 @@ func (h demoHost) ManagementBackups(_ context.Context, id string) (management.Ba
 	}
 	return management.BackupList{}, site.ErrMissing
 }
+// Lab history: a fixed wave per range with a gap where the agent was stopped.
+func (h demoHost) ManagementHistory(_ context.Context, rangeCode string) (management.MetricHistory, error) {
+	minutes := management.HistoryRanges[rangeCode]
+	if minutes == 0 {
+		return management.MetricHistory{}, site.ErrMissing
+	}
+	out := management.MetricHistory{Range: rangeCode, End: "2026-12-19T12:00:00Z", StepSeconds: minutes, Points: make([]*management.MetricPoint, 60)}
+	for i := range out.Points {
+		if i >= 20 && i < 25 {
+			continue
+		}
+		w := float64((i*7+len(rangeCode)*3)%17) / 17
+		cpu, memory, disk, load := 15+w*20, 40+w*5, 30.3+float64(i)/60, 0.5+w*0.6
+		out.Points[i] = &management.MetricPoint{CPUPercent: &cpu, MemoryPercent: &memory, DiskPercent: &disk, Load1: &load}
+	}
+	return out, nil
+}
+
 // The lab host's facts: fixed readings, no history.
 func (h demoHost) ManagementServer(context.Context) (management.ServerFacts, error) {
 	cpu, load := 23.8, 0.82

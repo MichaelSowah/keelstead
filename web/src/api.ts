@@ -116,6 +116,16 @@ export const validServer = (x: ServerFacts) => !!x && typeof x.hostname === 'str
     /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/.test(x.hostname)) &&
   ['ubuntu-24.04', 'other'].includes(x.system) && Number.isSafeInteger(x.cpus) && x.cpus >= 1 && x.cpus <= 4096 &&
   reading(x.cpuPercent, 100) && reading(x.load1, 1e6) && validUsage(x.memory) && validUsage(x.disk)
+// One chart range: 60 points, oldest first; null where nothing was recorded.
+export type HistoryRange = '1h' | '6h' | '24h' | '7d'
+export const historyRanges: HistoryRange[] = ['1h', '6h', '24h', '7d']
+export interface MetricPoint { cpuPercent: number | null; memoryPercent: number | null; diskPercent: number | null; load1: number | null }
+export interface MetricHistory { range: HistoryRange; end: string; stepSeconds: number; points: (MetricPoint | null)[] }
+const steps: Record<HistoryRange, number> = { '1h': 60, '6h': 360, '24h': 1440, '7d': 10080 }
+export const validHistory = (x: MetricHistory, range: HistoryRange) => !!x && x.range === range &&
+  x.stepSeconds === steps[range] && typeof x.end === 'string' && !Number.isNaN(Date.parse(x.end)) &&
+  Array.isArray(x.points) && x.points.length === 60 && x.points.every((p) => p === null || !!p &&
+    reading(p.cpuPercent, 100) && reading(p.memoryPercent, 100) && reading(p.diskPercent, 100) && reading(p.load1, 1e6))
 // A site's private staging copy, or for a copy its production source.
 export interface StageCopy extends Summary {
   clonedFrom: number

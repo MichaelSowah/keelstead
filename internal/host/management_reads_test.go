@@ -573,3 +573,110 @@ func TestManagementServer(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestMetricHistory(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	m := SiteManager{host: layout{data: dir}}
+	path := m.host.historyPath()
+	now := time.Date(2026, 12, 19, 12, 0, 30, 0, time.UTC)
+	oldNow := historyNow
+	t.Cleanup(func() { historyNow = oldNow })
+	historyNow = func() time.Time { return now }
+	end := now.Unix() / 60
+	// Ten minutes recorded, then a gap, then the last two minutes.
+	for i := int64(0); i < 60; i++ {
+		if i >= 10 && i < 58 {
+			continue
+		}
+		must(t, writeSample(path, metricSample{Minute: end - 59 + i, CPU: uint16(1000 + i*100), Memory: 5000, Disk: noReading16, Load: 82}))
+	}
+	if info, err := os.Stat(path); err != nil || info.Size() != historySize || info.Mode().Perm() != 0o600 {
+		t.Fatal(info, err)
+	}
+	h, err := m.ManagementHistory(ctx, "1h")
+	must(t, err)
+	if h.Range != "1h" || h.StepSeconds != 60 || h.End != "2026-12-19T12:00:00Z" || len(h.Points) != 60 {
+		t.Fatal(h.Range, h.StepSeconds, h.End, len(h.Points))
+	}
+	p := h.Points[0]
+	if p == nil || *p.CPUPercent != 10 || *p.MemoryPercent != 50 || p.DiskPercent != nil || *p.Load1 != 0.82 || h.Points[10] != nil || h.Points[57] != nil || *h.Points[59].CPUPercent != 69 {
+		t.Fatal(p, h.Points[10], h.Points[59])
+	}
+	// Six-minute points average what was recorded in each.
+	h, err = m.ManagementHistory(ctx, "6h")
+	must(t, err)
+	if h.StepSeconds != 360 || h.Points[59] == nil || *h.Points[59].CPUPercent != 68.5 || h.Points[0] != nil {
+		t.Fatal(h.Points[59], h.Points[0])
+	}
+	// A week later the same slots hold newer minutes: old ones are gone.
+	must(t, writeSample(path, metricSample{Minute: end + historySlots, CPU: 4200, Memory: 1, Disk: 2, Load: 3}))
+	now = now.Add(historySlots * time.Minute)
+	h, err = m.ManagementHistory(ctx, "7d")
+	must(t, err)
+	count := 0
+	for _, p := range h.Points {
+		if p != nil {
+			count++
+		}
+	}
+	if count != 1 || h.Points[59] == nil || *h.Points[59].CPUPercent != 42 {
+		t.Fatal(count, h.Points[59])
+	}
+	// A damaged slot reads as empty; a damaged file starts fresh.
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	must(t, err)
+	_, err = f.WriteAt([]byte{0xff}, historyHeader+((end+historySlots)%historySlots)*historySlot+9)
+	must(t, err)
+	must(t, f.Close())
+	if h, err = m.ManagementHistory(ctx, "1h"); err != nil || h.Points[59] != nil {
+		t.Fatal(err, h.Points[59])
+	}
+	must(t, os.WriteFile(path, []byte("not history"), 0o600))
+	if h, err = m.ManagementHistory(ctx, "24h"); err != nil || len(h.Points) != 60 || h.Points[59] != nil {
+		t.Fatal(err)
+	}
+	if info, _ := os.Stat(path); info.Size() != historySize {
+		t.Fatal(info.Size())
+	}
+	if _, err = m.ManagementHistory(ctx, "2h"); err == nil {
+		t.Fatal("unknown range")
+	}
+	// A symlinked file is refused, not followed.
+	must(t, os.Remove(path))
+	must(t, os.Symlink(filepath.Join(dir, "elsewhere"), path))
+	if _, err = m.ManagementHistory(ctx, "1h"); err == nil {
+		t.Fatal("followed a symlink")
+	}
+	if _, err = os.Stat(filepath.Join(dir, "elsewhere")); !os.IsNotExist(err) {
+		t.Fatal("wrote through a symlink")
+	}
+}
+
+func TestRecordHistory(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, body string) { must(t, os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600)) }
+	write("meminfo", "MemTotal: 8000 kB\nMemAvailable: 6000 kB\n")
+	write("loadavg", "1.50 1 1 1/1 1\n")
+	write("stat", "cpu  100 0 0 900 0 0 0 0\n")
+	oldProc := procDir
+	t.Cleanup(func() { procDir = oldProc })
+	procDir = dir
+	m := SiteManager{host: layout{data: dir}}
+	ctx, cancel := context.WithCancel(t.Context())
+	tick := make(chan time.Time)
+	done := make(chan struct{})
+	go func() { defer close(done); m.recordHistory(ctx, tick) }()
+	at := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
+	tick <- at // the counters have not moved since the start: no CPU reading
+	write("stat", "cpu  200 0 0 1000 0 0 0 0\n")
+	tick <- at.Add(time.Minute)
+	cancel()
+	<-done
+	samples, err := readSamples(m.host.historyPath(), at.Unix()/60+1, 2)
+	must(t, err)
+	first, second := samples[at.Unix()/60], samples[at.Unix()/60+1]
+	if first.CPU != noReading16 || first.Memory != 2500 || first.Load != 150 || second.CPU != 5000 || second.Disk == noReading16 {
+		t.Fatalf("%+v %+v", first, second)
+	}
+}

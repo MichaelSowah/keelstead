@@ -1,6 +1,6 @@
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Failure, request, validID, validBackupList, validDatabase, validSettings, validStaging, validServer, validDomain, validRelease, validSiteItem, validSiteRelease, validSummary, type Session, type Page, type Job, type JobPage, type JobView, type Environment, type Release, type SiteRelease, type Domain, type Database, type BackupList, type SiteSettings, type Staging, type ServerFacts } from './api'
+import { Failure, request, validID, validBackupList, validDatabase, validSettings, validStaging, validServer, validHistory, validDomain, validRelease, validSiteItem, validSiteRelease, validSummary, type Session, type Page, type Job, type JobPage, type JobView, type Environment, type Release, type SiteRelease, type Domain, type Database, type BackupList, type SiteSettings, type Staging, type ServerFacts, type MetricHistory, type HistoryRange } from './api'
 import { pending } from './presentation'
 
 import { environment, useBackup } from './useBackup'
@@ -61,6 +61,14 @@ export async function readServer(signal: AbortSignal) {
   return result
 }
 
+// One chart range of the server's minute-by-minute history.
+export async function readHistory(range: HistoryRange, signal: AbortSignal) {
+  const result = await request<MetricHistory>('server/history?range=' + range, signal)
+  signal.throwIfAborted()
+  if (!validHistory(result, range)) throw new Failure()
+  return result
+}
+
 // A site's staging copy, or for a staging copy its production source.
 export async function readStaging(id: string, signal: AbortSignal) {
   const result = await request<Staging>('environments/' + id + '/staging', signal)
@@ -104,6 +112,8 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
   const settings = shallowRef<SiteSettings>()
   const staging = shallowRef<Staging>()
   const server = shallowRef<ServerFacts>()
+  const metricHistory = shallowRef<MetricHistory>()
+  const range = ref<HistoryRange>('6h')
   const job = shallowRef<Job>()
   const jobs = shallowRef<JobPage>()
   const view = ref<JobView>('all')
@@ -238,7 +248,7 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
       jobs.value = result
     } else if (route.name === 'server') {
       // The overview's facts, and the sites behind Needs attention.
-      const [facts, result] = await Promise.all([readServer(signal), listSites(undefined, signal)])
+      const [facts, result, chart] = await Promise.all([readServer(signal), listSites(undefined, signal), readHistory(range.value, signal)])
       for (let n = 1; options.allSites && result.nextCursor && n < sitePages; n++) {
         const next = await listSites(result.nextCursor, signal)
         result.items.push(...next.items)
@@ -246,6 +256,7 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
       }
       signal.throwIfAborted()
       server.value = facts
+      metricHistory.value = chart
       page.value = result
     } else if (!validID(id)) {
       throw new Failure(404)
@@ -314,6 +325,11 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
     })
   }
   // The list stays on screen until the new view arrives.
+  function chooseRange(choice: HistoryRange) {
+    if (cooldown.value || busy.value || choice === range.value) return
+    range.value = choice
+    void refresh()
+  }
   function chooseView(choice: JobView) {
     if (cooldown.value || busy.value || choice === view.value) return
     view.value = choice
@@ -446,5 +462,5 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
     document.removeEventListener('pointerdown', activity)
   })
   return { backup, confirmBackup, lookupFailure, session, canLogin, password, expires, login, logout, menu, refresh, notice, busy,
-    page, site, releases, recent, domains, databases, backupList, settings, staging, server, job, jobs, view, chooseView, pageJobs, jobCursors, cursors, cooldown, now, paused }
+    page, site, releases, recent, domains, databases, backupList, settings, staging, server, metricHistory, range, chooseRange, job, jobs, view, chooseView, pageJobs, jobCursors, cursors, cooldown, now, paused }
 }

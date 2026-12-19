@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { delaySeconds, Failure, validID, validBackupList, validDatabase, validSettings, validStaging, validServer, validDomain, validWorker, validRelease, validSiteRelease } from '../src/api.ts'
+import { delaySeconds, Failure, validID, validBackupList, validDatabase, validSettings, validStaging, validServer, validHistory, validDomain, validWorker, validRelease, validSiteRelease } from '../src/api.ts'
 import { age, utc, jobResult, statusLabel, pending, statusKind, typeName } from '../src/presentation.ts'
 import { bundledIcons } from '../src/icons.ts'
 import { icons } from '@iconify-json/lucide'
@@ -144,4 +144,14 @@ test('accept server facts only as codes and numbers', () => {
     { cpuPercent: 101 }, { cpuPercent: -1 }, { load1: Infinity }, { memory: { usedBytes: 9, totalBytes: 8 } },
     { disk: { usedBytes: 0, totalBytes: 0 } }])
     assert.equal(validServer({ ...x, ...bad }), false, JSON.stringify(bad))
+})
+
+test('accept a chart range only as 60 points of numbers', () => {
+  const point = { cpuPercent: 23.8, memoryPercent: 42.75, diskPercent: null, load1: 0.82 }
+  const x = { range: '6h', end: '2026-12-19T12:00:00Z', stepSeconds: 360, points: Array(60).fill(point).map((p, i) => (i === 3 ? null : p)) }
+  assert.equal(validHistory(x, '6h'), true)
+  assert.equal(validHistory(x, '1h'), false)
+  for (const bad of [{ stepSeconds: 60 }, { end: 'soon' }, { points: x.points.slice(1) }, { points: [...x.points.slice(1), { ...point, cpuPercent: 120 }] },
+    { points: [...x.points.slice(1), { ...point, load1: -1 }] }, { points: [...x.points.slice(1), 'up'] }])
+    assert.equal(validHistory({ ...x, ...bad }, '6h'), false, JSON.stringify(bad).slice(0, 80))
 })
