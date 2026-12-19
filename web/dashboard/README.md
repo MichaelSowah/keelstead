@@ -38,3 +38,28 @@ errors and progress handling. Keep the SSH tunnel and CLI-only operations in pla
 Run `npm run build` to test and type-check the installed console. With the review running and Playwright available,
 run `node review/check.cjs chromium` or `node review/check.cjs webkit`. Set `PLAYWRIGHT_CORE` to the absolute
 path of an existing playwright-core package if it is outside the project.
+
+## Live integration plan
+
+One design, one stylesheet, one component library, two data sources.
+
+- `dashboard/` holds the only UI: components, `styles/` and the shared model (navigation, tabs, dialogs,
+  editing, filters and panel layouts).
+- `review/` supplies sample data and simulated actions. It is never imported by the installed console.
+- `src/live/` supplies data and actions from the management API, through the existing session, CSRF and
+  backup safety code.
+- A data source declares which features it connects. In the installed console a feature without an API keeps
+  its approved screen and controls, shows **Not connected yet**, disables its actions and shows no sample data.
+
+Each step keeps both builds passing. The installed console keeps its current UI until step 3 switches it.
+
+1. Move the shared model from `review/model.js` into `dashboard/`. Fixtures, setup codes and simulated actions
+   move to `review/`. The review build must look and behave exactly as approved.
+2. Add the connected-feature switch and the **Not connected yet** state to the approved components.
+3. Live source for the session, sign in, sign out and the Sites list. The installed console then mounts the
+   dashboard with the production router and `dashboard/styles` as its only stylesheet. The old console
+   components and `src/style.css` are retired. Sign in keeps the approved Email field; the API checks only the
+   password until accounts arrive in v0.4.
+4. Site overview and backups, keeping the saved-request recovery and duplicate-submit protection.
+5. Server Activity jobs and job details.
+6. The browser lab (`scripts/dashboard-lab`) moves to the new screens and keeps its security checks.
