@@ -42,6 +42,16 @@ export const validDomain = (d: Domain) => typeof d.domain === 'string' && d.doma
   ['issued', 'expiring', 'invalid', 'none', 'unknown'].includes(d.status) &&
   ['', 'letsencrypt', 'zerossl', 'local', 'other'].includes(d.issuer) &&
   (d.expiresAt === null || typeof d.expiresAt === 'string' && !Number.isNaN(Date.parse(d.expiresAt)))
+// A site's managed database. Physical names, roles and credentials stay on the server.
+export interface Database {
+  name: string
+  engine: 'postgresql-16'
+  status: 'ready' | 'incomplete'
+  sizeBytes: number | null
+}
+export const validDatabase = (d: Database) => typeof d.name === 'string' && /^[a-z][a-z0-9_]{0,30}$/.test(d.name) &&
+  d.engine === 'postgresql-16' && ['ready', 'incomplete'].includes(d.status) &&
+  (d.sizeBytes === null || Number.isSafeInteger(d.sizeBytes) && d.sizeBytes >= 0)
 // A release in the server-wide history, with its site.
 export interface SiteRelease extends Release {
   environmentId: string

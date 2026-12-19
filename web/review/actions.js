@@ -423,7 +423,8 @@ export function reviewActions(ctx) {
         Database: 'app_' + a.id,
         Engine: v.type === 7 ? 'MySQL 8' : 'PostgreSQL 16',
         Owner: 'role_' + a.id,
-        Size: '0 MB'
+        Size: '0 MB',
+        Status: 'Ready'
       })
     s.sites.unshift(a)
     job('Application created', a.name)
@@ -822,7 +823,8 @@ export function reviewActions(ctx) {
       Database: 'analytics',
       Engine: 'PostgreSQL 16',
       Owner: 'analytics_app',
-      Size: '0 MB'
+      Size: '0 MB',
+      Status: 'Ready'
     })
     modal.value.validate = (v) =>
       a.db.some((db) => db.Database === v.Database) ? 'This database already exists.' : ''

@@ -1,6 +1,6 @@
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Failure, request, validID, validDomain, validRelease, validSiteItem, validSiteRelease, validSummary, type Session, type Page, type Job, type JobPage, type JobView, type Environment, type Release, type SiteRelease, type Domain } from './api'
+import { Failure, request, validID, validDatabase, validDomain, validRelease, validSiteItem, validSiteRelease, validSummary, type Session, type Page, type Job, type JobPage, type JobView, type Environment, type Release, type SiteRelease, type Domain, type Database } from './api'
 import { pending } from './presentation'
 
 import { environment, useBackup } from './useBackup'
@@ -26,6 +26,14 @@ export async function listDomains(id: string, signal: AbortSignal) {
   const result = await request<{ items: Domain[] }>('environments/' + id + '/domains', signal)
   signal.throwIfAborted()
   if (!Array.isArray(result.items) || !result.items.length || result.items.length > 100 || !result.items.every(validDomain)) throw new Failure()
+  return result.items
+}
+
+// A site's managed databases; empty when it has none.
+export async function listDatabases(id: string, signal: AbortSignal) {
+  const result = await request<{ items: Database[] }>('environments/' + id + '/databases', signal)
+  signal.throwIfAborted()
+  if (!Array.isArray(result.items) || result.items.length > 10 || !result.items.every(validDatabase)) throw new Failure()
   return result.items
 }
 
@@ -59,6 +67,7 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
   const releases = shallowRef<Release[]>()
   const recent = shallowRef<SiteRelease[]>()
   const domains = shallowRef<Domain[]>()
+  const databases = shallowRef<Database[]>()
   const job = shallowRef<Job>()
   const jobs = shallowRef<JobPage>()
   const view = ref<JobView>('all')
@@ -90,7 +99,7 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
   function clearData() {
     backup.reset()
     menu.value = paused.value = false
-    site.value = releases.value = recent.value = domains.value = job.value = page.value = jobs.value = undefined
+    site.value = releases.value = recent.value = domains.value = databases.value = job.value = page.value = jobs.value = undefined
     cursors.value = ['']
     jobCursors.value = ['']
   }
@@ -196,11 +205,13 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
     } else if (!validID(id)) {
       throw new Failure(404)
     } else if (route.name === 'site') {
-      const [result, history, names] = await Promise.all([environment(id, signal), listReleases(id, signal), listDomains(id, signal)])
+      const [result, history, names, data] = await Promise.all([
+        environment(id, signal), listReleases(id, signal), listDomains(id, signal), listDatabases(id, signal)])
       await backup.recover(id, signal)
       signal.throwIfAborted()
       releases.value = history
       domains.value = names
+      databases.value = data
       site.value = result
     } else if (route.name === 'job') {
       const result = await request<Job>('jobs/' + id, signal)
@@ -386,5 +397,5 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
     document.removeEventListener('pointerdown', activity)
   })
   return { backup, confirmBackup, lookupFailure, session, canLogin, password, expires, login, logout, menu, refresh, notice, busy,
-    page, site, releases, recent, domains, job, jobs, view, chooseView, pageJobs, jobCursors, cursors, cooldown, now, paused }
+    page, site, releases, recent, domains, databases, job, jobs, view, chooseView, pageJobs, jobCursors, cursors, cooldown, now, paused }
 }

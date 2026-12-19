@@ -62,7 +62,8 @@ function site(name, type, rev, age, count, title, hue = type % 8) {
             Database: base,
             Engine: type === 7 ? 'MySQL 8' : 'PostgreSQL 16',
             Owner: base + '_app',
-            Size: count > 2 ? '1.4 GB' : '325 MB'
+            Size: count > 2 ? '1.4 GB' : '325 MB',
+            Status: 'Ready'
           }
         ]
       : [],

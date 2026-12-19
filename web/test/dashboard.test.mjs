@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { delaySeconds, Failure, validID, validDomain, validRelease, validSiteRelease } from '../src/api.ts'
+import { delaySeconds, Failure, validID, validDatabase, validDomain, validRelease, validSiteRelease } from '../src/api.ts'
 import { age, utc, jobResult, statusLabel, pending, statusKind, typeName } from '../src/presentation.ts'
 import { bundledIcons } from '../src/icons.ts'
 import { icons } from '@iconify-json/lucide'
@@ -83,4 +83,12 @@ test('domains carry only fixed certificate codes', () => {
   assert.equal(validDomain({ ...d, status: 'none', issuer: '', expiresAt: null }), true)
   for (const bad of [{ domain: '' }, { status: 'valid' }, { issuer: "Let's Encrypt" }, { expiresAt: 'soon' }, { expiresAt: 0 }])
     assert.equal(validDomain({ ...d, ...bad }), false, JSON.stringify(bad))
+})
+
+test('databases carry no physical names or credentials', () => {
+  const d = { name: 'app', engine: 'postgresql-16', status: 'ready', sizeBytes: 358612992 }
+  assert.equal(validDatabase(d), true)
+  assert.equal(validDatabase({ ...d, status: 'incomplete', sizeBytes: null }), true)
+  for (const bad of [{ name: 'ks_3f2a_app' + 'x'.repeat(30) }, { name: 'App' }, { engine: 'mysql' }, { status: 'complete' }, { sizeBytes: -1 }, { sizeBytes: 1.5 }])
+    assert.equal(validDatabase({ ...d, ...bad }), false, JSON.stringify(bad))
 })

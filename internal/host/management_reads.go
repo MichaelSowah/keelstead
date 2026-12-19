@@ -13,6 +13,7 @@ import (
 	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
+	"github.com/keelstead/keelstead/internal/postgres"
 	"github.com/keelstead/keelstead/internal/routing"
 	"github.com/keelstead/keelstead/internal/site"
 )
@@ -299,6 +300,50 @@ func (m SiteManager) ManagementDomains(ctx context.Context, id string) ([]manage
 		}
 	}
 	return []management.Domain{d}, nil
+}
+
+// databaseSize reads a database's size; tests replace it.
+var databaseSize = postgres.Size
+
+// Keep size checks few and short: PostgreSQL may be busy with a backup.
+var databaseSlots = make(chan struct{}, 2)
+
+// ManagementDatabases lists a site's managed database with its live size.
+// A size that cannot be read in time is left out; it never fails the read.
+func (m SiteManager) ManagementDatabases(ctx context.Context, id string) ([]management.Database, error) {
+	var s site.Site
+	err := m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) error {
+		var e error
+		if s, e = db.ActiveEnvironment(ctx, id); e != nil {
+			return e
+		}
+		if s.ServerID != h.ID {
+			return site.ErrMissing
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := []management.Database{}
+	if s.Database.ID == "" {
+		return out, nil
+	}
+	d := management.Database{Name: s.Database.Name, Engine: "postgresql-16", Status: "incomplete"}
+	if s.Database.State == "complete" {
+		d.Status = "ready"
+		select {
+		case databaseSlots <- struct{}{}:
+			defer func() { <-databaseSlots }()
+			ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+			defer cancel()
+			if size, e := databaseSize(ctx, s.Database); e == nil {
+				d.SizeBytes = &size
+			}
+		default:
+		}
+	}
+	return append(out, d), nil
 }
 
 // ManagementRecentReleases lists the newest published revisions of all

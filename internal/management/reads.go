@@ -76,6 +76,22 @@ type DomainList struct {
 	Items []Domain `json:"items"`
 }
 
+// Database is a site's managed database. Engine is "postgresql-16"; Status
+// is "ready" or "incomplete" (provisioning stopped). SizeBytes is null when
+// the size could not be read in time or the database is incomplete. Physical
+// names, roles and credentials never leave the agent.
+type Database struct {
+	Name      string `json:"name"`
+	Engine    string `json:"engine"`
+	Status    string `json:"status"`
+	SizeBytes *int64 `json:"sizeBytes"`
+}
+
+// DatabaseList holds a site's managed databases; empty when it has none.
+type DatabaseList struct {
+	Items []Database `json:"items"`
+}
+
 // SiteRelease is a release in the server-wide history, with its site.
 type SiteRelease struct {
 	EnvironmentID string `json:"environmentId"`
@@ -152,7 +168,7 @@ func parseRead(r *http.Request, req *Request) {
 		return
 	}
 	if rest, ok := strings.CutPrefix(r.URL.Path, list+"/"); ok {
-		for suffix, action := range map[string]string{"/releases": "releases", "/domains": "domains"} {
+		for suffix, action := range map[string]string{"/releases": "releases", "/domains": "domains", "/databases": "databases"} {
 			if id, ok := strings.CutSuffix(rest, suffix); ok && len(id) == 36 && !strings.Contains(id, "/") {
 				req.Action, req.Target = action, id
 				return

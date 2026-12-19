@@ -127,6 +127,7 @@ type Response struct {
 	Releases                    *ReleaseList    `json:",omitempty"`
 	Recent                      *RecentReleases `json:",omitempty"`
 	Domains                     *DomainList     `json:",omitempty"`
+	Databases                   *DatabaseList   `json:",omitempty"`
 	Job                         *JobStatus      `json:",omitempty"`
 	Code                        string
 	ID, Token, Challenge, Proof string `json:",omitempty"`

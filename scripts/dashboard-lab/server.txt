@@ -120,6 +120,29 @@ func (h demoHost) ManagementDomains(_ context.Context, id string) ([]management.
 	}
 	return nil, site.ErrMissing
 }
+// Container sites have an app database: northline.app is 342 MB, the Go
+// site's size timed out and the node site's provisioning stopped.
+func (h demoHost) ManagementDatabases(_ context.Context, id string) ([]management.Database, error) {
+	for i := 0; i < 26; i++ {
+		if v := sample(i); v.ID == id {
+			d := management.Database{Name: "app", Engine: "postgresql-16", Status: "ready"}
+			switch v.Type {
+			case "static", "proxy":
+				return []management.Database{}, nil
+			case "php":
+				size := int64(342 << 20)
+				d.SizeBytes = &size
+			case "docker":
+				size := int64(1503238553)
+				d.SizeBytes = &size
+			case "node":
+				d.Status = "incomplete"
+			}
+			return []management.Database{d}, nil
+		}
+	}
+	return nil, site.ErrMissing
+}
 func (h demoHost) ManagementBackup(ctx context.Context, id string, revision int64) (string, Binding, error) {
 	e, err := h.ManagementEnvironment(ctx, id)
 	b := h.binding

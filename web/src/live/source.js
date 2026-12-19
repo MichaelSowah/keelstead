@@ -54,6 +54,24 @@ const domainFrom = (d) => ({
   Expires: d.expiresAt ? calendarDay(d.expiresAt) : '—',
   Status: certificateNames[d.status]
 })
+// The Database tab: one managed PostgreSQL database and its two roles.
+const sizeLabel = (bytes) => {
+  const units = ['B', 'KB', 'MB', 'GB', 'TB']
+  let n = bytes,
+    i = 0
+  for (; n >= 1024 && i < units.length - 1; i++) n /= 1024
+  return (i && n < 10 ? n.toFixed(1) : Math.round(n)) + ' ' + units[i]
+}
+const databaseFrom = (d) => ({
+  Database: d.name,
+  Engine: 'PostgreSQL 16',
+  Size: d.sizeBytes !== null ? sizeLabel(d.sizeBytes) : d.status === 'ready' ? 'Unknown' : '—',
+  Status: d.status === 'ready' ? 'Ready' : 'Setup incomplete',
+  roles: [
+    { Role: 'Application', Permission: 'Read and write data' },
+    { Role: 'Migration', Permission: 'Change tables during deploys' }
+  ]
+})
 const minutesSince = (stamp) => (stamp ? Math.max(0, Math.floor((Date.now() - Date.parse(stamp)) / 60000)) : null)
 
 // The approved screens read the review's site shape. Every field the API does not
@@ -306,6 +324,7 @@ function liveActions({ s, active, tabs, serverNav, serverTabs, dismiss, note, ju
     site.schedulerLabel = statusLabelOf(detail.schedulerState)
     site.releases = (c.releases.value || []).map((r) => releaseFrom(r, detail.domain))
     if (c.domains.value) site.domains = c.domains.value.map(domainFrom)
+    site.db = (c.databases.value || []).map(databaseFrom)
     delete site.workerHealth
     const at = s.sites.findIndex((a) => a.id === detail.id)
     site.capture = s.sites[at]?.capture
@@ -549,9 +568,9 @@ function liveActions({ s, active, tabs, serverNav, serverTabs, dismiss, note, ju
 // What the management API connects today. Every other page, tab and panel shows
 // "Not connected yet" rather than sample or empty content.
 const connected = {
-  site: ['Overview', 'Deployments', 'Domains & SSL', 'Backups'],
+  site: ['Overview', 'Deployments', 'Domains & SSL', 'Database', 'Backups'],
   server: { Activity: ['Jobs', 'Deployments'] },
-  panels: ['Release history', 'Deployments', 'Domains']
+  panels: ['Release history', 'Deployments', 'Domains', 'Databases', 'Database users']
 }
 
 export default { s, host, actions: liveActions, connected }

@@ -316,17 +316,22 @@ export function createModel(source) {
         return table(
           'Role|Database|Permission|Site',
           ls.flatMap((x) => [
-            ...x.db.map((db) =>
-              row(
-                [db.Owner, db.Database, 'Owner', x.name],
-                act('Inspect', () =>
-                  info(
-                    'Database owner',
-                    [
-                      ['Owner', db.Owner],
-                      ['Site', x.name]
-                    ],
-                    'Managed PostgreSQL role. Use the local CLI for credentials.'
+            // A source may list a database's managed roles; otherwise its owner.
+            ...x.db.flatMap((db) =>
+              (db.roles || [{ Role: db.Owner, Permission: 'Owner' }]).map((r) =>
+                row(
+                  [r.Role, db.Database, r.Permission, x.name],
+                  act('Inspect', () =>
+                    info(
+                      'Database role',
+                      [
+                        ['Role', r.Role],
+                        ['Database', db.Database],
+                        ['Permission', r.Permission],
+                        ['Site', x.name]
+                      ],
+                      'Managed PostgreSQL role. Passwords stay on the server.'
+                    )
                   )
                 )
               )
@@ -335,32 +340,32 @@ export function createModel(source) {
               row([u.Role, u.Database, u.Permission, x.name], del('role', x.dbUsers, u))
             )
           ]),
-          !a || a.db.length ? add('Add user', () => dbUser(a)) : null,
+          !a || a.db.length ? act('Add user', () => dbUser(a), 'plus', 'dbUser') : null,
           'Add a database before granting access.'
         )
       return table(
-        'Database|Application|Size|Owner',
+        'Database|Application|Size|Status',
         ls.flatMap((x) =>
           x.db.map((db) =>
             row(
-              [label(db.Database, db.Engine), x.name, db.Size, db.Owner],
+              [label(db.Database, db.Engine), x.name, db.Size, pill(db.Status)],
               act('Connect', () =>
                 info(
                   'Connection details',
                   [
                     ['Database', db.Database],
                     ['Application', x.name],
-                    ['Role', db.Owner],
+                    ['Engine', db.Engine],
                     ['Transport', 'Private socket']
                   ],
-                  'Credentials are available only through the administrator CLI.'
+                  'The application receives PGHOST, PGPORT, PGDATABASE, PGUSER and PGPASSWORD. Passwords stay on the server.'
                 )
               ),
               act('Back up', () => backup(x))
             )
           )
         ),
-        add('New database', () => newDB(a))
+        act('New database', () => newDB(a), 'plus', 'newDB')
       )
     }
     if (p === 'Backups') {

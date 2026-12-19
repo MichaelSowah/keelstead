@@ -308,3 +308,62 @@ func TestReleaseCodes(t *testing.T) {
 		}
 	}
 }
+
+func TestManagementDatabases(t *testing.T) {
+	ctx := t.Context()
+	l, o, _ := sandbox(t)
+	_, err := l.initialize(o, testMount)
+	must(t, err)
+	m := SiteManager{host: l, supported: func() error { return nil }, services: func() []Check { return nil }}
+	s, err := m.Create(site.Spec{Domain: "data.test", Type: "docker", Port: 8080, Health: "/"})
+	must(t, err)
+	list, err := m.ManagementDatabases(ctx, s.ID)
+	must(t, err)
+	if list == nil || len(list) != 0 {
+		t.Fatal("database without provisioning", list)
+	}
+	key, err := os.ReadFile(l.key())
+	must(t, err)
+	must(t, m.withInventory(true, func(db *inventory.Store, _ inventory.Server) error {
+		_, e := db.PlanDatabase(s, "app", key)
+		return e
+	}))
+	sizes := 0
+	defer func(before func(context.Context, site.Database) (int64, error)) { databaseSize = before }(databaseSize)
+	databaseSize = func(ctx context.Context, d site.Database) (int64, error) {
+		sizes++
+		if _, ok := ctx.Deadline(); !ok || d.Name != "app" {
+			return 0, errors.New("unbounded size check")
+		}
+		return 1 << 20, nil
+	}
+	// Provisioning stopped: no size check and no size.
+	list, err = m.ManagementDatabases(ctx, s.ID)
+	must(t, err)
+	if len(list) != 1 || list[0] != (management.Database{Name: "app", Engine: "postgresql-16", Status: "incomplete"}) || sizes != 0 {
+		t.Fatal(list)
+	}
+	must(t, m.withInventory(true, func(db *inventory.Store, _ inventory.Server) error {
+		current, e := db.Site(s.Domain)
+		if e != nil {
+			return e
+		}
+		return db.FinishDatabase(current)
+	}))
+	list, err = m.ManagementDatabases(ctx, s.ID)
+	must(t, err)
+	if len(list) != 1 || list[0].Status != "ready" || list[0].SizeBytes == nil || *list[0].SizeBytes != 1<<20 {
+		t.Fatal(list)
+	}
+	databaseSize = func(context.Context, site.Database) (int64, error) {
+		return 0, errors.New("PostgreSQL operation failed")
+	}
+	list, err = m.ManagementDatabases(ctx, s.ID)
+	must(t, err)
+	if len(list) != 1 || list[0].Status != "ready" || list[0].SizeBytes != nil {
+		t.Fatal("size failure must not fail the read", list)
+	}
+	if _, err = m.ManagementDatabases(ctx, uuid.NewString()); !errors.Is(err, site.ErrMissing) {
+		t.Fatal(err)
+	}
+}
