@@ -110,7 +110,7 @@ onUnmounted(() => document.removeEventListener('keydown', shortcut))
     <WorkspaceDialog v-if="session && workspace" :kind="workspace" :site="site" :page="page" :cursors="cursors"
       :cooldown="cooldown" @close="workspace = undefined" @failure="lookupFailure" />
     <aside v-if="session && section === 'server'" class="rail">
-      <UNavigationMenu orientation="vertical" :items="railNav" aria-label="Server navigation" :ui="{ label: 'group', link: 'item' }" />
+      <UNavigationMenu orientation="vertical" :items="railNav" aria-label="Server navigation" :ui="{ label: 'rail-group', link: 'item' }" />
     </aside>
     <main class="frame" tabindex="-1" :class="{ entry: !session, railed: session && section === 'server' }">
       <div v-if="!session" class="auth">
