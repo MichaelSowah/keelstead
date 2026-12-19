@@ -44,7 +44,7 @@ func TestNodeBackupMetadata(t *testing.T) {
 	plain := read(t, path)
 	for name, edit := range map[string]func(*backup.Manifest){
 		"older":  func(b *backup.Manifest) { b.Schema = 25 },
-		"future": func(b *backup.Manifest) { b.Schema = 27 },
+		"future": func(b *backup.Manifest) { b.Schema = 28 },
 		"disguised": func(b *backup.Manifest) {
 			e := &b.Environments[0]
 			e.Site.Type = "docker"

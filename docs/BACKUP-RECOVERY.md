@@ -81,9 +81,24 @@ If whole-host capture fails while the caller is still active and helper cleanup 
 
 Preview local retention with `keelstead backup prune --keep=7 --check`. Review every listed archive before repeating with `--confirm="$TOKEN"` in place of `--check`. Keep at least two sets per host or environment UUID. Confirmation rechecks the plan and verifies ciphertext before removing complete pairs of local archive and receipt files. Off-site objects, recovery keys and attempt history are separate. Retention is operator-triggered.
 
+## Schema 27 retirement coverage
+
+The [v0.3.7 development build](CLI.md#inventory-27-and-the-retirement-audit) reads through schema 27. Node.js still requires at least 26. A schema 27 **full host backup** includes a frozen `host/coverage-v1.json` inside the encrypted archive. A decrypted `keelstead backup verify ID --stdin` checks the record against the manifest and captured members, then prints its SHA-256 and the status and fingerprint of each retired UUID. Older archives, fallback copies and single-site captures supply no such proof.
+
+`captured` describes a historical snapshot only. Verify the local encrypted archive separately. The host records authenticated fingerprints after publication. A failed evidence transaction leaves the archive available for ordinary verification and recovery without partial proof rows. Restoring a host changes its identity, so old evidence stays historical. A schema 27 inventory digest describes the original snapshot even when publishing proofs subsequently changed the inventory.
+
+`incomplete` means a target lacks evidence for a removal decision. Examples include a discarded static bundle outside committed history, edited schedule files and retired PostgreSQL databases. A validated database dump proves what was saved. This build cannot establish that no writes occurred afterwards. It therefore withholds the local proof for such targets. Never interpret a successful backup or a preview as permission to remove data. See the [coverage format and limits](milestones/v0.3.7-recovery.md#e1-coverage-format).
+
 ## Planned retired data removal
 
-[Site deletion](CLI.md#delete-a-site) currently archives the environment. The [v0.3.7 proposal](milestones/v0.3.7.md#leaf-only-scope) limits permanent removal to retired environments with no surviving dependencies. Refuse linked history and shared release IDs. Never rewrite history during backup, import or restore to make a target eligible. It is unavailable in `v0.3.4-rc.1`.
+**E2 passed independent review. Release acceptance is pending.** Follow the [operator procedure](CLI.md#permanently-remove-a-retired-environment). Database-backed targets require a separately confirmed waiver because the current proof cannot exclude later writes. Leave them retired on the test VPS.
+
+An interrupted operation pins its selected local archive against pruning. Full captures stay incomplete while the journal is open. Check `doctor` and `site purge UUID --status`. Follow the [interruption procedure](CLI.md#interrupted-removal). Only an untouched plan can be abandoned with `site purge UUID --abandon`. Abandonment releases the archive pin and restores full capture eligibility while keeping the environment retired. After any step starts, resolve blockers and explicitly reconfirm the same operation. Unaffected site backups remain available, including the existing fallback path. After completion take a new full backup and verify its contents. A private restore of an older set can bring back retired data. Restored proof records belong to their original host and cannot authorize a new removal.
+
+
+[Site deletion](CLI.md#delete-a-site) currently archives the environment. The [v0.3.7 plan](milestones/v0.3.7.md#leaf-only-scope) limits permanent removal to retired leaves with no surviving dependencies. Linked history and shared release IDs block removal. Never rewrite history during backup, import or restore to make a target eligible. Permanent removal is unavailable in v0.3.6.
+
+The [17 December VPS count](milestones/v0.3.7.md#vps-lineage-count) found 17 candidates among 54 retired environments before checking ownership, live work or backup coverage. The [read-only preview](CLI.md#inspect-retired-environments) recomputes dependencies and lists retained local receipts. The [coverage and upgrade design](milestones/v0.3.7-recovery.md) specifies the proof required before removal. Exclude Docker images, layers and existing archives from space estimates because removal leaves them intact.
 
 Preview the exact retired environment UUID, managed database and roles, encrypted settings, uploads and exclusively owned releases. Show dependencies and retained copies. Refuse an active identity, an unresolved reference or a conflicting backup, restore or promotion. Bind confirmation to the reviewed identity and resource list. Recheck both under lock and record progress. After interruption, require review and fresh confirmation.
 
@@ -151,7 +166,7 @@ Preserve numeric ownership, modes and file hashes in protected off-host storage.
 
 **Local queue.** Host archives include the inventory journal and exclude `queue.db`. A restored journal is evidence only. Before replacing inventory, drain the [agent](JOBS.md#upgrade-order), pause dispatch and stop the service. Review outstanding work before restarting. A single-site import preserves existing bindings. A whole-host restore invalidates old bindings. See [holds after restore](JOBS.md#holds-after-restore). Never import a queue from the source host.
 
-**Node.js recovery in v0.3.6-dev.5.** A verified whole-host archive at schema 26 restores to an empty, freshly initialized host and retains 26. A single-site Node.js import requires [schema 26](CLI.md#inventory-schema-26) on the target before preview and confirmation. Verify the approved digest and exact runtime again on recovery. Restored sites stay private and host process definitions stay suspended until explicit cutover and resume.
+**Node.js recovery in v0.3.6.** A verified whole-host archive at schema 26 restores to an empty, freshly initialized host and retains 26. A single-site Node.js import requires [schema 26](CLI.md#inventory-schema-26) on the target before preview and confirmation. Verify the approved digest and exact runtime again on recovery. Restored sites stay private and host process definitions stay suspended until explicit cutover and resume.
 
 In archive format 1, `sites/<id>/node.json` records a fixed projection of the site ID, specification and ordered deployment history. Verification checks the member digest against that projection and rejects unsupported versions or missing records. Format 1 preserves its original field order and encoding even as application structs change. Keep the [original test fixture](../internal/backup/testdata/node-v1/node.json) with the verifier. Older programs including v0.3.5 cannot open inventory 26. Restore the matching pre-upgrade set to downgrade.
 

@@ -63,6 +63,9 @@ func restoreCommand(args []string, in io.Reader, out, errs io.Writer, m host.Sit
 		return operationError(errs, err)
 	}
 	fmt.Fprintf(out, "Source: %s\nTarget: %s\nRecovery point: %s\nRetired: %d\n", plan.Source, plan.Target, plan.RecoveryPoint.UTC().Format(time.RFC3339), plan.Retired)
+	if plan.Retired > 0 {
+		fmt.Fprintln(out, "Warning: this snapshot can reintroduce retired data removed after capture. It remains retired.")
+	}
 	for _, s := range plan.Sites {
 		fmt.Fprintf(out, "%s %s revision=%d database=%t uploads=%t stopped=%t\n", s.Domain, s.Type, s.Revision, s.Database.ID != "", s.Uploads, s.Stopped)
 	}

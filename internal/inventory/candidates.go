@@ -112,6 +112,9 @@ func (s *Store) beginCandidate(item site.Site, image string, expected int64, act
 		return c, err
 	}
 	defer tx.Rollback()
+	if err = availableForCandidate(tx, item.ID, image); err != nil {
+		return c, err
+	}
 	id := uuid.NewString()
 	op := "site.private"
 	if actor == "" && mode == "public" && item.Recovery && item.Stopped {
@@ -160,6 +163,9 @@ func (s *Store) AdvanceCandidate(c *site.Candidate, next, platform, imageID stri
 	case "creating":
 		if c.Step != "pulling" || imageID == "" || platform == "" {
 			return errors.New("missing verified image")
+		}
+		if err = availableForCandidate(tx, "", c.Image); err != nil {
+			return err
 		}
 		if _, err = tx.Exec(`INSERT INTO releases(id,image,platform,image_id) VALUES(?,?,?,?)
             ON CONFLICT(image,platform) DO NOTHING`, uuid.NewString(), c.Image, platform, imageID); err != nil {

@@ -28,7 +28,7 @@ const usage = `Keelstead — single-server host management
 
   keelstead api enable|disable
   keelstead operator create|reset|revoke
-  keelstead audit export
+  keelstead audit export [--purge]
   keelstead agent status|pause|resume
   keelstead job submit < request.json
   keelstead job list
@@ -88,6 +88,8 @@ const usage = `Keelstead — single-server host management
   keelstead site migrations DOMAIN --review=JOB --outcome=applied|not-applied|historical --history-reviewed
   keelstead site run DOMAIN [--image=IMAGE] [--migration --migration-id=NAME --backup-confirmed [--history-reviewed]] -- COMMAND [ARG...]
   keelstead site delete DOMAIN [--confirm=TOKEN]
+  keelstead site retired
+  keelstead site purge UUID [--check [--backup=UUID | --waive-backup] | --status | --abandon | --confirm=TOKEN]
   keelstead site list
   keelstead site status DOMAIN
   keelstead site logs DOMAIN [--tail=100] [--follow]
@@ -108,14 +110,29 @@ Keep your age private identity off this host. Run init again without flags to ve
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 
 func run(args []string, out, errs io.Writer) int {
+	return runAs(os.Geteuid(), args, out, errs)
+}
+
+func runAs(euid int, args []string, out, errs io.Writer) int {
 	if len(args) == 0 {
 		fmt.Fprintln(out, usage)
 		return 0
 	}
 	switch args[0] {
 	case "inventory":
+		// Leave malformed recovery requests to the usage parser.
+		if len(args) == 2 && args[1] == "recover" && euid != 0 {
+			fmt.Fprintln(errs, "keelstead inventory recover must run as root")
+			return 1
+		}
 		return inventoryCommand(args[1:], out, errs, host.Sites(), inventoryTTY)
 	case "operator", "audit":
+		if len(args) == 3 && args[0] == "audit" && args[1] == "export" && args[2] == "--purge" {
+			if err := host.Sites().ExportPurgeAudit(context.Background(), out); err != nil {
+				return operationError(errs, err)
+			}
+			return 0
+		}
 		return operatorCommand(args, os.Stdin, out, errs)
 	case "api":
 		if len(args) != 2 || args[1] != "enable" && args[1] != "disable" {
@@ -151,6 +168,13 @@ func run(args []string, out, errs io.Writer) int {
 	case "backup":
 		return backupCommand(args[1:], os.Stdin, out, errs, host.Sites())
 	case "site":
+		if len(args) > 1 && (args[1] == "retired" || args[1] == "purge") {
+			if euid != 0 {
+				fmt.Fprintf(errs, "keelstead site %s must run as root\n", args[1])
+				return 1
+			}
+			return retiredCommand(args[1:], out, errs, host.Sites())
+		}
 		if len(args) > 1 && args[1] == "seed" {
 			return seedCommand(args[2:], out, errs, host.Sites())
 		}

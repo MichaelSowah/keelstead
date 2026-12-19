@@ -35,7 +35,7 @@ Ordinary sites return 404 for missing files. For client-side routing, offer an e
 
 ## Node.js hosting
 
-The [v0.3.6 development CLI](milestones/v0.3.md#v036-nodejs-hosting) adds a preset for hosted HTTP services, including server-rendered web applications. Build and test the service in CI. Package Node.js and its runtime dependencies in the pinned application image. Apply the same readiness, isolation, promotion and rollback checks as other container sites.
+The [v0.3.6 CLI](milestones/v0.3.6.md#release-notes) adds a preset for hosted HTTP services, including server-rendered web applications. Build and test the service in CI. Package Node.js and its runtime dependencies in the pinned application image. Apply the same readiness, isolation, promotion and rollback checks as other container sites.
 
 **Requires [inventory schema 26](CLI.md#inventory-schema-26).** Register the application with `--type=node`. Use [the CI template](CI-CD.md#nodejs-image-lab) for Node.js 26 by default or 24 explicitly. Specify a port from 1 through 65535 and a valid health path returning 200. Bind the application to `0.0.0.0` inside the container. Keelstead publishes only to host loopback. The existing container limits, non-root UID 65532, read-only filesystem and temporary storage apply. `--spa` is reserved for static sites.
 

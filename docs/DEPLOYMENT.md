@@ -97,7 +97,7 @@ The Go CI template resolves the source revision, compiler and main package befor
 
 ### Node.js HTTP service
 
-The v0.3.6 development CLI requires [inventory 26](CLI.md#inventory-schema-26). Build the service with the [CI template](CI-CD.md#nodejs-image-lab). Select `node26` (default) or `node24` in CI. The site type is always `node`. For a local rehearsal use a private `.test` hostname and set `NODE_IMAGE` to the approved image reference including its SHA-256 digest.
+Node.js registration in v0.3.6 requires [inventory 26](CLI.md#inventory-schema-26). Build the service with the [CI template](CI-CD.md#nodejs-image-lab). Select `node26` (default) or `node24` in CI. The site type is always `node`. For a local rehearsal use a private `.test` hostname and set `NODE_IMAGE` to the approved image reference including its SHA-256 digest.
 
 ```bash
 set -eo pipefail

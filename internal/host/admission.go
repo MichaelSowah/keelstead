@@ -68,6 +68,7 @@ func budgets(ctx context.Context) waitLimits {
 }
 
 type admission struct {
+	purge                  bool
 	owner, slot, writer    *os.File
 	scope                  ticketScope
 	path                   string
@@ -276,7 +277,7 @@ func (a *admission) attempt(dir, data string, c caller) (string, error) {
 			ahead = "host writer behind " + string(t.kind)
 		}
 	}
-	if c.backup() && a.slot == nil {
+	if (c.backup() || a.purge && ahead == "") && a.slot == nil {
 		root := filepath.Join(data, "backups")
 		if err = os.Mkdir(root, 0700); err != nil && !os.IsExist(err) {
 			return "", err
@@ -321,6 +322,7 @@ func waitLock(ctx context.Context, data string) (*admission, error) {
 	if !ok {
 		a = new(admission)
 	}
+	a.purge, _ = ctx.Value(purgeLockKey{}).(bool)
 	a.scope.Domains, _ = ctx.Value(targetKey{}).([]string)
 	if owner, ok := ctx.Value(captureKey{}).(*captureOwner); ok {
 		a.scope.Request = owner.request

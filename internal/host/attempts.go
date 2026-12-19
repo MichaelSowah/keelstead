@@ -223,7 +223,14 @@ func (m SiteManager) backupHealthContext(ctx context.Context, now time.Time) Che
 		}
 	}
 	var last time.Time
-	err = m.withInventory(false, func(_ *inventory.Store, h inventory.Server) error {
+	err = m.withInventory(false, func(db *inventory.Store, h inventory.Server) error {
+		id, _, e := db.PendingPurge()
+		if e != nil {
+			return e
+		}
+		if id != "" {
+			issues = append(issues, "unfinished purge, inspect keelstead site purge "+id+" --status")
+		}
 		sets, e := m.localReceipts(h.ID)
 		if e != nil {
 			return e

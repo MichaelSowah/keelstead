@@ -147,6 +147,7 @@ func (m SiteManager) captureLocked(ctx context.Context, db *inventory.Store, h i
 				return err
 			}
 		}
+		var targets []backup.TargetV1
 		all := append(items, retired...)
 		for i, s := range all {
 			if p := captureSnapshot(ctx); p != nil {
@@ -164,12 +165,26 @@ func (m SiteManager) captureLocked(ctx context.Context, db *inventory.Store, h i
 			if err := m.host.siteFiles(ctx, tmp, w, db, &env); err != nil {
 				return fmt.Errorf("%s: %w", s.Domain, err)
 			}
+			if env.Retired && v == inventory.PurgeSchemaVersion {
+				target, e := m.host.coverageTarget(ctx, db, env)
+				if e != nil {
+					return e
+				}
+				targets = append(targets, target)
+			}
 			manifest.Environments = append(manifest.Environments, env)
 			if p := captureSnapshot(ctx); p != nil {
 				if err := p.guard.releaseSite(ctx, s.ID); err != nil {
 					return err
 				}
 			}
+		}
+		if domain == "" && v == inventory.PurgeSchemaVersion {
+			id, e := db.InventoryID()
+			if e != nil {
+				return e
+			}
+			return w.WriteCoverage(&manifest, id, targets)
 		}
 		return nil
 	})
@@ -385,7 +400,10 @@ func (l layout) capture(ctx context.Context, m *backup.Manifest, fn func(string,
 		p.pins = append(p.pins, guard)
 		guard = nil
 	}
-	return r, parent.Sync()
+	if err = parent.Sync(); err != nil {
+		return r, err
+	}
+	return r, l.recordArchiveCoverage(ctx, m, r)
 }
 
 // Bound rollback latency during the final ciphertext verification to

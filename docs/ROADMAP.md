@@ -1,6 +1,6 @@
 # Keelstead roadmap
 
-**Development status · 18 December 2026 · v0.1, v0.2, v0.2.1, v0.2.2, v0.3.1, v0.3.2, v0.3.3 and v0.3.4 closed · [v0.3.5 released and tagged](milestones/v0.3.5.md#release-notes)**
+**Development status · 18 December 2026 · v0.1, v0.2, v0.2.1, v0.2.2, v0.3.1, v0.3.2, v0.3.3 and v0.3.4 closed · [v0.3.5 released and tagged](milestones/v0.3.5.md#release-notes) · [v0.3.6 released and tagged](milestones/v0.3.6.md#release-notes) · [v0.3.7 open on `dev`](milestones/v0.3.7.md)**
 
 | Recent checkpoint | Status | Evidence or remaining work |
 |---|---|---|
@@ -86,7 +86,7 @@ Future candidates include Rust, Java and .NET build presets, MySQL or MariaDB, R
 
 ## Proposed v0.3 checkpoints
 
-The operator confirmed the [v0.3.5 starting baseline](milestones/v0.3.5.md#vps-starting-state) on 17 December 2026. The VPS runs `v0.3.4-rc.1` with inventory schema 25, queue schema 4 and management disabled. Both sites stayed online during the upgrade. The [v0.3.3 release checklist](milestones/v0.3.3.md#release-checklist) records both Linux scans on the later Step A source. The [operator drill](milestones/v0.3.md#operator-drill-on-17-december-2026) verified single-site restore. The [targeted retest](milestones/v0.3.md#final-acceptance-on-17-december-2026) confirmed that rollbacks wait for live operations and require reconciliation after an interrupted change.
+The operator confirmed the [v0.3.5 starting baseline](milestones/v0.3.5.md#vps-starting-state) on 17 December 2026. The [18 December VPS upgrade](milestones/v0.3.6.md#vps-upgrade-complete) moved the host from `v0.3.4-rc.1` through v0.3.5 to v0.3.6 with inventory 26, queue 4 and management disabled. All 406 public HTTPS checks returned 200. The [v0.3.3 release checklist](milestones/v0.3.3.md#release-checklist) records both Linux scans on the later Step A source. The [operator drill](milestones/v0.3.md#operator-drill-on-17-december-2026) verified single-site restore. The [targeted retest](milestones/v0.3.md#final-acceptance-on-17-december-2026) confirmed that rollbacks wait for live operations and require reconciliation after an interrupted change.
 
 | Step | Work | Evidence to advance |
 |---|---|---|
@@ -95,8 +95,8 @@ The operator confirmed the [v0.3.5 starting baseline](milestones/v0.3.5.md#vps-s
 | [v0.3.3](milestones/v0.3.3.md#final-acceptance) · Closed | Named worker groups, a separate scheduler and a test-only Node.js schema migration. | Seven workers and one scheduler passed deployment, rollback, promotion and 16 interruption tests on the VPS. |
 | [v0.3.4](milestones/v0.3.4.md) · Closed | SSH tunnel to Caddy, Unix-only API, agent-enforced login and audit, status reads and single-site backups. | [Release checks](milestones/v0.3.4-step-e.md#release-checks) and the [live upgrade and rollback](milestones/v0.3.4-step-e.md#live-vps-rehearsal) passed. Both sites stayed online. |
 | [v0.3.5](milestones/v0.3.5.md#release-notes) · Released and tagged | Dashboard for login, site inspection and single-environment backups through the v0.3.4 API. | Steps A–C passed independent review, including [backup confirmation and recovery](milestones/v0.3.5-step-c.md#independent-acceptance). The [lab checks](milestones/v0.3.5-rc.1.md) and [live rehearsal and rollback](milestones/v0.3.5-rehearsal.md) passed. An independent rebuild of `4821b91` matched [all three SHA-256 checksums](milestones/v0.3.5.md#release-notes). |
-| [v0.3.6](milestones/v0.3.6.md#release-checks) · Release checks passed, final build awaiting review | Node.js hosting preset and CI template. | Stage, promote and roll back a server-rendered application. Serve the dashboard without a Node.js runtime. |
-| [v0.3.7](milestones/v0.3.7.md) | CLI-only permanent removal of retired environments with no surviving dependencies. | Reject linked sites, preserve a replacement site and pass separate migration, recovery and VPS reviews. |
+| [v0.3.6](milestones/v0.3.6.md#release-notes) · Released and tagged | Node.js 24 and 26 hosting, CI template and opt-in inventory schema 26. | Staging, promotion, rollback and recovery passed. The independent rebuild matched both Linux packages and the dashboard manifest. |
+| [v0.3.7](milestones/v0.3.7.md) · Open on `dev` | CLI-only permanent removal of retired environments with no surviving dependencies. | Reject linked sites, preserve a replacement site and pass separate migration, recovery and VPS reviews. |
 | [v0.3.8](milestones/v0.3.md#v038-dashboard-actions-and-api-contracts) | Reviewed API contracts and screens for Add Application, rollback, job history, logs, charts, promotion baselines and restore status. | Exercise all six types. Verify scoped reads, audited actions and fresh confirmation after a switch. |
 
 The proposal keeps two-factor authentication in v0.4. Require it and review access controls before exposing management endpoints publicly. Evaluate repository-triggered CI separately from the dashboard build.
