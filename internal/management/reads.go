@@ -96,6 +96,32 @@ type DatabaseList struct {
 	Items []Database `json:"items"`
 }
 
+// RecoveryPoint is one of a site's local encrypted backups. Check is
+// "passed" or "failed" from the latest `keelstead backup verify`, or
+// "unchecked". Offsite is true after a confirmed off-site copy. Checksums
+// and archive contents never leave the agent.
+type RecoveryPoint struct {
+	ID          string `json:"id"`
+	CompletedAt string `json:"completedAt"`
+	SizeBytes   int64  `json:"sizeBytes"`
+	Offsite     bool   `json:"offsite"`
+	Check       string `json:"check"`
+}
+
+// BackupSchedule is a site's daily backup timer: Daily is HH:MM in UTC.
+type BackupSchedule struct {
+	Daily   string `json:"daily"`
+	Offsite bool   `json:"offsite"`
+	Active  bool   `json:"active"`
+}
+
+// BackupList holds a site's newest recovery points and its schedule, or
+// null when it has none.
+type BackupList struct {
+	Items    []RecoveryPoint `json:"items"`
+	Schedule *BackupSchedule `json:"schedule"`
+}
+
 // SiteRelease is a release in the server-wide history, with its site.
 type SiteRelease struct {
 	EnvironmentID string `json:"environmentId"`
@@ -172,7 +198,7 @@ func parseRead(r *http.Request, req *Request) {
 		return
 	}
 	if rest, ok := strings.CutPrefix(r.URL.Path, list+"/"); ok {
-		for suffix, action := range map[string]string{"/releases": "releases", "/domains": "domains", "/databases": "databases"} {
+		for suffix, action := range map[string]string{"/releases": "releases", "/domains": "domains", "/databases": "databases", "/backups": "backups"} {
 			if id, ok := strings.CutSuffix(rest, suffix); ok && len(id) == 36 && !strings.Contains(id, "/") {
 				req.Action, req.Target = action, id
 				return

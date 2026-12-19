@@ -9,6 +9,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -364,6 +365,86 @@ func TestManagementDatabases(t *testing.T) {
 		t.Fatal("size failure must not fail the read", list)
 	}
 	if _, err = m.ManagementDatabases(ctx, uuid.NewString()); !errors.Is(err, site.ErrMissing) {
+		t.Fatal(err)
+	}
+}
+
+func TestManagementBackups(t *testing.T) {
+	ctx := t.Context()
+	l, o, _ := sandbox(t)
+	_, err := l.initialize(o, testMount)
+	must(t, err)
+	m := SiteManager{host: l, supported: func() error { return nil }, services: func() []Check { return nil }}
+	s, err := m.Create(site.Spec{Domain: "points.test", Type: "static", Health: "/"})
+	must(t, err)
+	defer func(before string) { scheduleDir = before }(scheduleDir)
+	scheduleDir = t.TempDir()
+	list, err := m.ManagementBackups(ctx, s.ID)
+	must(t, err)
+	if list.Items == nil || len(list.Items) != 0 || list.Schedule != nil {
+		t.Fatal(list)
+	}
+	// Three of the site's own backups, one host set and another site's set.
+	var ids []string
+	for i, scope := range []string{s.ID, s.ID, s.ID, "host", uuid.NewString()} {
+		r := Receipt{ID: uuid.NewString(), Scope: scope, ServerID: s.ServerID, Size: int64(1000 + i), Completed: time.Unix(100+int64(i), 0)}
+		dir := filepath.Join(l.backups(), r.ID)
+		must(t, os.MkdirAll(dir, 0700))
+		raw, err := json.Marshal(r)
+		must(t, err)
+		must(t, os.WriteFile(filepath.Join(dir, "receipt.json"), raw, 0600))
+		ids = append(ids, r.ID)
+	}
+	// A damaged receipt is left out.
+	must(t, os.MkdirAll(filepath.Join(l.backups(), uuid.NewString()), 0700))
+	record := func(kind, id string, fail error) {
+		_, _ = m.track(kind, id, func() (Receipt, error) { return Receipt{ID: id}, fail })
+	}
+	record("offsite", ids[2], nil)
+	record("offsite", ids[1], errors.New("storage"))
+	record("verify", ids[2], errors.New("mismatch"))
+	time.Sleep(10 * time.Millisecond)
+	record("verify", ids[2], nil)
+	// The operator's check of a missing archive is a failed check.
+	if _, err = m.CheckBackup(ids[1]); err == nil {
+		t.Fatal("verified a backup without an archive")
+	}
+	if _, err = m.CheckBackup("../x"); err == nil {
+		t.Fatal("invalid ID")
+	}
+	list, err = m.ManagementBackups(ctx, s.ID)
+	must(t, err)
+	want := []management.RecoveryPoint{
+		{ID: ids[2], CompletedAt: "1970-01-01T00:01:42Z", SizeBytes: 1002, Offsite: true, Check: "passed"},
+		{ID: ids[1], CompletedAt: "1970-01-01T00:01:41Z", SizeBytes: 1001, Check: "failed"},
+		{ID: ids[0], CompletedAt: "1970-01-01T00:01:40Z", SizeBytes: 1000, Check: "unchecked"},
+	}
+	if !slices.Equal(list.Items, want) {
+		t.Fatal(list.Items)
+	}
+	// Doctor ignores verify records.
+	if c := m.backupHealth(time.Now()); c.Err != nil && strings.Contains(c.Err.Error(), "verify") {
+		t.Fatal(c.Err)
+	}
+	// Only an exact rendering counts; enabling is the wants link.
+	timers := scheduler{dir: scheduleDir, ctl: func(...string) error { return nil }, offsite: true}
+	must(t, timers.install(s.ID, s.ServerID, s.ID, "03:30"))
+	list, err = m.ManagementBackups(ctx, s.ID)
+	must(t, err)
+	if list.Schedule == nil || *list.Schedule != (management.BackupSchedule{Daily: "03:30", Offsite: true}) {
+		t.Fatal(list.Schedule)
+	}
+	name := "keelstead-backup-" + s.ID + ".timer"
+	must(t, os.MkdirAll(filepath.Join(scheduleDir, "timers.target.wants"), 0755))
+	must(t, os.Symlink(filepath.Join(scheduleDir, name), filepath.Join(scheduleDir, "timers.target.wants", name)))
+	if list, err = m.ManagementBackups(ctx, s.ID); err != nil || list.Schedule == nil || !list.Schedule.Active {
+		t.Fatal(list.Schedule, err)
+	}
+	must(t, os.WriteFile(filepath.Join(scheduleDir, name), []byte("[Timer]\nOnCalendar=*-*-* 03:30:00 UTC\n"), 0644))
+	if list, err = m.ManagementBackups(ctx, s.ID); err != nil || list.Schedule != nil {
+		t.Fatal("edited timer", list.Schedule, err)
+	}
+	if _, err = m.ManagementBackups(ctx, uuid.NewString()); !errors.Is(err, site.ErrMissing) {
 		t.Fatal(err)
 	}
 }

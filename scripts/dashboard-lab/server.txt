@@ -143,6 +143,26 @@ func (h demoHost) ManagementDatabases(_ context.Context, id string) ([]managemen
 	}
 	return nil, site.ErrMissing
 }
+// The PHP site has three recovery points and an off-site daily schedule.
+func (h demoHost) ManagementBackups(_ context.Context, id string) (management.BackupList, error) {
+	for i := 0; i < 26; i++ {
+		if v := sample(i); v.ID == id {
+			list := management.BackupList{Items: []management.RecoveryPoint{}}
+			if v.Type == "php" {
+				now := time.Now().UTC()
+				at := func(h int) string { return now.Add(-time.Duration(h) * time.Hour).Format(time.RFC3339) }
+				list.Items = []management.RecoveryPoint{
+					{ID: "3f2a9c1e-4b7d-4c2a-9e1f-0a6b5c4d3e21", CompletedAt: at(2), SizeBytes: 358612992, Offsite: true, Check: "passed"},
+					{ID: "8c1d2e3f-5a6b-4c7d-8e9f-1a2b3c4d5e62", CompletedAt: at(26), SizeBytes: 356515840, Check: "unchecked"},
+					{ID: "b5e4d3c2-1a0f-4e9d-8c7b-6a5f4e3d2c13", CompletedAt: at(50), SizeBytes: 352321536, Check: "failed"},
+				}
+				list.Schedule = &management.BackupSchedule{Daily: "03:30", Offsite: true, Active: true}
+			}
+			return list, nil
+		}
+	}
+	return management.BackupList{}, site.ErrMissing
+}
 func (h demoHost) ManagementBackup(ctx context.Context, id string, revision int64) (string, Binding, error) {
 	e, err := h.ManagementEnvironment(ctx, id)
 	b := h.binding

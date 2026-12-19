@@ -57,6 +57,24 @@ export interface Database {
 export const validDatabase = (d: Database) => typeof d.name === 'string' && /^[a-z][a-z0-9_]{0,30}$/.test(d.name) &&
   d.engine === 'postgresql-16' && ['ready', 'incomplete'].includes(d.status) &&
   (d.sizeBytes === null || Number.isSafeInteger(d.sizeBytes) && d.sizeBytes >= 0)
+// A site's local backup and its last operator check. No checksum or contents.
+export interface RecoveryPoint {
+  id: string
+  completedAt: string
+  sizeBytes: number
+  offsite: boolean
+  check: 'passed' | 'failed' | 'unchecked'
+}
+export interface BackupSchedule { daily: string; offsite: boolean; active: boolean }
+export interface BackupList { items: RecoveryPoint[]; schedule: BackupSchedule | null }
+export const validRecoveryPoint = (b: RecoveryPoint) => validID(b.id) &&
+  typeof b.completedAt === 'string' && !Number.isNaN(Date.parse(b.completedAt)) &&
+  Number.isSafeInteger(b.sizeBytes) && b.sizeBytes >= 0 && typeof b.offsite === 'boolean' &&
+  ['passed', 'failed', 'unchecked'].includes(b.check)
+export const validBackupList = (l: BackupList) => Array.isArray(l.items) && l.items.length <= 50 &&
+  l.items.every(validRecoveryPoint) && (l.schedule === null || typeof l.schedule === 'object' &&
+  /^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(l.schedule.daily) && typeof l.schedule.offsite === 'boolean' &&
+  typeof l.schedule.active === 'boolean')
 // A release in the server-wide history, with its site.
 export interface SiteRelease extends Release {
   environmentId: string

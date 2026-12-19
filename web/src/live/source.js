@@ -72,6 +72,34 @@ const databaseFrom = (d) => ({
     { Role: 'Migration', Permission: 'Change tables during deploys' }
   ]
 })
+// Backups: local encrypted sets; the check is the operator's last verify.
+const checkNames = { passed: 'Verified', failed: 'Check failed', unchecked: 'Not checked' }
+const recoveryFrom = (b, site) => ({
+  id: b.id,
+  short: b.id.slice(0, 8),
+  name: site.name,
+  site: site.id,
+  age: minutesSince(b.completedAt),
+  size: sizeLabel(b.sizeBytes),
+  remote: b.offsite,
+  status: checkNames[b.check],
+  facts: [
+    ['Backup ID', b.id],
+    ['Created', new Date(b.completedAt).toISOString().slice(0, 16).replace('T', ' ') + ' UTC'],
+    ['Size', sizeLabel(b.sizeBytes)],
+    ['Location', b.offsite ? 'Local + off-site' : 'Local'],
+    ['Status', checkNames[b.check]]
+  ],
+  note: 'Encrypted archive. Check it with keelstead backup verify ' + b.id + '. The checksum stays on the server.'
+})
+const scheduleFrom = (x, site) => ({
+  Scope: site.name,
+  Status: x.active ? 'Active' : 'Disabled',
+  Frequency: 'Daily',
+  Time: x.daily + ' UTC',
+  Destination: x.offsite ? 'Local + off-site' : 'Local',
+  Retention: 'Manual'
+})
 const minutesSince = (stamp) => (stamp ? Math.max(0, Math.floor((Date.now() - Date.parse(stamp)) / 60000)) : null)
 
 // The approved screens read the review's site shape. Every field the API does not
@@ -327,6 +355,9 @@ function liveActions({ s, active, tabs, serverNav, serverTabs, dismiss, note, ju
     site.releases = (c.releases.value || []).map((r) => releaseFrom(r, detail.domain))
     if (c.domains.value) site.domains = c.domains.value.map(domainFrom)
     site.db = (c.databases.value || []).map(databaseFrom)
+    const kept = c.backupList.value
+    s.backups = (kept?.items || []).map((b) => recoveryFrom(b, site))
+    s.schedules = kept?.schedule ? [scheduleFrom(kept.schedule, site)] : []
     delete site.workerHealth
     const at = s.sites.findIndex((a) => a.id === detail.id)
     site.capture = s.sites[at]?.capture
@@ -572,7 +603,7 @@ function liveActions({ s, active, tabs, serverNav, serverTabs, dismiss, note, ju
 const connected = {
   site: ['Overview', 'Deployments', 'Domains & SSL', 'Database', 'Workers & Cron', 'Backups'],
   server: { Activity: ['Jobs', 'Deployments'] },
-  panels: ['Release history', 'Deployments', 'Domains', 'Databases', 'Database users', 'Worker groups', 'Scheduler']
+  panels: ['Release history', 'Deployments', 'Domains', 'Databases', 'Database users', 'Worker groups', 'Scheduler', 'Recovery points', 'Schedules', 'Restore']
 }
 
 export default { s, host, actions: liveActions, connected }

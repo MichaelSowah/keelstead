@@ -128,6 +128,7 @@ type Response struct {
 	Recent                      *RecentReleases `json:",omitempty"`
 	Domains                     *DomainList     `json:",omitempty"`
 	Databases                   *DatabaseList   `json:",omitempty"`
+	Backups                     *BackupList     `json:",omitempty"`
 	Job                         *JobStatus      `json:",omitempty"`
 	Code                        string
 	ID, Token, Challenge, Proof string `json:",omitempty"`

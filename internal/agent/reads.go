@@ -29,6 +29,7 @@ type managementReader interface {
 	ManagementRecentReleases(context.Context, int) ([]management.SiteRelease, error)
 	ManagementDomains(context.Context, string) ([]management.Domain, error)
 	ManagementDatabases(context.Context, string) ([]management.Database, error)
+	ManagementBackups(context.Context, string) (management.BackupList, error)
 	ManagementTarget(context.Context, string, string, string, string) error
 }
 
@@ -96,6 +97,13 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 			list.Items = []management.Release{}
 		}
 		res.Releases = &list
+	case "backups":
+		var list management.BackupList
+		list, err = reader.ManagementBackups(ctx, r.Target)
+		if list.Items == nil {
+			list.Items = []management.RecoveryPoint{}
+		}
+		res.Backups = &list
 	case "databases":
 		var list management.DatabaseList
 		list.Items, err = reader.ManagementDatabases(ctx, r.Target)

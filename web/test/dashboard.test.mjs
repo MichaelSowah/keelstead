@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { delaySeconds, Failure, validID, validDatabase, validDomain, validWorker, validRelease, validSiteRelease } from '../src/api.ts'
+import { delaySeconds, Failure, validID, validBackupList, validDatabase, validDomain, validWorker, validRelease, validSiteRelease } from '../src/api.ts'
 import { age, utc, jobResult, statusLabel, pending, statusKind, typeName } from '../src/presentation.ts'
 import { bundledIcons } from '../src/icons.ts'
 import { icons } from '@iconify-json/lucide'
@@ -98,4 +98,16 @@ test('worker groups carry counts and a drain limit, never a command', () => {
   assert.equal(validWorker(w), true)
   for (const bad of [{ group: 'php artisan queue:work' }, { group: '' }, { running: -1 }, { desired: 1.5 }, { drainSeconds: undefined }])
     assert.equal(validWorker({ ...w, ...bad }), false, JSON.stringify(bad))
+})
+
+test('backup lists carry no checksums and only fixed check codes', () => {
+  const b = { id: '3f2a9c1e-0000-4000-8000-000000000001', completedAt: '2026-12-19T03:30:00Z', sizeBytes: 4096, offsite: true, check: 'passed' }
+  const s = { daily: '03:30', offsite: false, active: true }
+  assert.equal(validBackupList({ items: [b], schedule: s }), true)
+  assert.equal(validBackupList({ items: [], schedule: null }), true)
+  for (const bad of [{ id: 'x' }, { completedAt: 'soon' }, { sizeBytes: -1 }, { offsite: 'yes' }, { check: 'verified' }])
+    assert.equal(validBackupList({ items: [{ ...b, ...bad }], schedule: null }), false, JSON.stringify(bad))
+  for (const bad of [{ daily: '3:30' }, { daily: '24:00' }, { active: 1 }])
+    assert.equal(validBackupList({ items: [], schedule: { ...s, ...bad } }), false, JSON.stringify(bad))
+  assert.equal(validBackupList({ items: Array(51).fill(b), schedule: null }), false)
 })

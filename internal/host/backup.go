@@ -440,6 +440,16 @@ func checkArchive(ctx context.Context, path string, r Receipt) error {
 	return nil
 }
 
+// CheckBackup verifies a backup for the operator and keeps the result in
+// the attempt history, where the dashboard reads it. Internal checks use
+// VerifyBackup and record nothing.
+func (m SiteManager) CheckBackup(id string) (Receipt, error) {
+	if !backup.ValidID(id) {
+		return Receipt{}, errors.New("invalid backup ID")
+	}
+	return m.track("verify", id, func() (Receipt, error) { return m.VerifyBackup(id) })
+}
+
 func (m SiteManager) VerifyBackup(id string) (Receipt, error) {
 	r, err := m.readReceipt(id)
 	if err != nil {

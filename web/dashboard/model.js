@@ -43,7 +43,9 @@ const when = (m) =>
         ? m + ' min ago'
         : m < 1440
           ? Math.floor(m / 60) + ' hr ago'
-          : Math.floor(m / 1440) + ' days ago'
+          : m < 2880
+            ? '1 day ago'
+            : Math.floor(m / 1440) + ' days ago'
 const snapshot = (x) => JSON.parse(JSON.stringify(x))
 const enabled = ['Enabled', 'Disabled'],
   yes = ['Yes', 'No']
@@ -206,7 +208,7 @@ export function createModel(source) {
   const info = (title, facts, text = '') => open({ kind: 'confirm', title, facts, text, label: 'Done' })
   const add = (name, fn) => act(name, fn, 'plus')
   const update = (...args) => act('Edit', () => edit(...args))
-  const del = (n, l, r) => act('Remove', () => remove(n, l, r))
+  const del = (n, l, r) => act('Remove', () => remove(n, l, r), '', 'remove')
   const conf = (title, obj, fields, tip = '') => ({
     config: title,
     fields: fields.map((f) => {
@@ -389,21 +391,21 @@ export function createModel(source) {
             .map((x) =>
               row(
                 [label(x.Scope, x.Status), x.Frequency + ' · ' + x.Time, x.Destination, x.Retention],
-                act('Edit', () => scheduleBackup(a, x)),
+                act('Edit', () => scheduleBackup(a, x), '', 'scheduleBackup'),
                 del('schedule', s.schedules, x)
               )
             ),
-          add('New schedule', () => scheduleBackup(a))
+          act('New schedule', () => scheduleBackup(a), 'plus', 'scheduleBackup')
         )
       return table(
         'Recovery point|Created|Size|Status',
         bs.map((b) =>
           row(
             [
-              label(b.name, (b.remote ? 'Off-site' : 'Local') + ' · #' + b.id),
+              label(b.name, (b.remote ? 'Off-site' : 'Local') + ' · #' + (b.short ?? b.id)),
               when(b.age),
               b.size,
-              pill(b.verified ? 'Verified' : 'Pending')
+              pill(b.status ?? (b.verified ? 'Verified' : 'Pending'))
             ],
             act(t === 'Restore' ? 'Review restore' : 'Details', () => {
               if (t === 'Restore')
@@ -415,22 +417,28 @@ export function createModel(source) {
                     b.id +
                     ' · Restore privately, verify records and uploads, then review cutover and resume workers separately.'
                 )
+              // A source may give its own facts; checksums stay on the server.
               info(
-                'Backup #' + b.id,
-                [
+                'Backup #' + (b.short ?? b.id),
+                b.facts ?? [
                   ['Scope', b.name],
                   ['Revision', b.rev ? 'r' + b.rev : 'Multiple'],
                   ['Status', b.verified ? 'Verified' : 'Pending verification'],
                   ['Size', b.size],
                   ['Location', b.remote ? 'Local + S3' : 'Local']
                 ],
-                'Encrypted sample archive. Verification checks the archive separately from job success.'
+                b.note ?? 'Encrypted sample archive. Verification checks the archive separately from job success.'
               )
             }),
-            act('Verify', () => {
-              b.verified = true
-              job('Backup verified', b.name)
-            })
+            act(
+              'Verify',
+              () => {
+                b.verified = true
+                job('Backup verified', b.name)
+              },
+              '',
+              'job'
+            )
           )
         ),
         !a && t !== 'Restore' ? act('Back up server', () => backup(a), 'cloud-upload') : null
