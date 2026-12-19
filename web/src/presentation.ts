@@ -56,6 +56,7 @@ export function jobName(job: { operation: string; scope: string }) {
 export const sourceName = (source: string) => source === 'terminal' ? 'Terminal' : source === 'dashboard' ? 'Dashboard' : 'Unknown'
 export const jobTarget = (job: { scope: string; siteActive: boolean; domain: string }) =>
   job.siteActive ? job.domain : job.scope === 'server' ? 'Whole server' : 'Retired or removed site'
+export const viewNames = { all: 'All jobs', active: 'Active', review: 'Needs review', finished: 'Finished' }
 export const serverSections = [{ group: 'Admin area', name: 'Activity', path: '/server/activity', icon: sectionIcons.activity }]
 export const waitReasons: Record<string, string> = {
   none: 'None', paused: 'The queue is paused.', dispatch_blocked: 'Dispatch is blocked. Check keelstead agent status.',

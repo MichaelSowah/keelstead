@@ -15,7 +15,7 @@ import { jobIcons, stateIcons } from './icons'
 const revision = import.meta.env.VITE_REVISION
 const source = import.meta.env.VITE_SOURCE
 const { backup, confirmBackup, session, canLogin, password, expires, login, logout, menu, refresh, notice, busy,
-  page, site, lookupFailure, job, jobs, moreJobs, cursors, cooldown, now, paused } = useConsole()
+  page, site, lookupFailure, job, jobs, view, chooseView, moreJobs, cursors, cooldown, now, paused } = useConsole()
 const { intent, issue, blocked, wait, sending, refreshed } = backup
 const unconfirmed = computed(() => !!intent.value && !intent.value.jobId && !blocked.value)
 const route = useRoute()
@@ -138,7 +138,7 @@ onUnmounted(() => document.removeEventListener('keydown', shortcut))
         <SitesList v-if="page" :page="page" :number="cursors.length" :disabled="busy || !!cooldown"
           @failure="lookupFailure" @backup="review" @previous="refresh(cursors.slice(0,-1))"
           @next="refresh([...cursors, page.nextCursor])" />
-        <JobsList v-else-if="jobs" :jobs="jobs" :now="now" :disabled="busy || !!cooldown" @more="moreJobs" />
+        <JobsList v-else-if="jobs" :jobs="jobs" :view="view" :now="now" :disabled="busy || !!cooldown" @view="chooseView" @more="moreJobs" />
         <template v-else-if="site">
           <div class="title">
             <span class="symbol hero" :data-type="site.type"><UIcon :name="typeIcon(site.type)" /></span>

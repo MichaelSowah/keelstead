@@ -280,6 +280,11 @@ footer { justify-content: space-between; padding-block: 20px; border-top: 1px so
 .server-lead p { margin: 6px 0 0; color: var(--muted); font-size: 14px; }
 .panel-head { display: flex; align-items: center; gap: 10px; padding: 15px 19px; min-height: 61px; }
 .panel-head h2 { padding: 0; border: 0; font-size: 15px; }
+.pick { position: relative; display: inline-flex; align-items: center; gap: 7px; height: 35px; padding-inline: 10px; color: var(--nav); font-size: 13px;
+  border-radius: 7px; border: 1px solid var(--line); background: var(--paper); box-shadow: var(--lift); }
+.pick select { appearance: none; background: none; border: 0; padding-right: 2px; color: var(--ink); font: inherit; outline: none; }
+.pick svg.iconify { font-size: 15px; color: var(--muted); }
+.pick:focus-within { border-color: var(--blue); box-shadow: 0 0 0 3px var(--blue-soft); }
 .jobs th { text-transform: uppercase; letter-spacing: .05em; font-size: 11.5px; }
 .jobs :is(th, td) { padding-inline: 19px; }
 .jobs td strong { display: block; color: var(--ink); font-weight: 590; }

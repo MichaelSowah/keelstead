@@ -1,20 +1,40 @@
 <script setup lang="ts">
+import { computed, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
-import type { JobPage } from './api'
-import { age, jobName, jobTarget, sourceName, statusKind, statusLabel, utc } from './presentation'
+import { jobViews, type JobPage, type JobView } from './api'
+import { age, jobName, jobTarget, sourceName, statusKind, statusLabel, utc, viewNames } from './presentation'
 
-defineProps<{ jobs: JobPage; disabled: boolean; now: number }>()
-const emit = defineEmits<{ more: [] }>()
+const props = defineProps<{ jobs: JobPage; view: JobView; disabled: boolean; now: number }>()
+const emit = defineEmits<{ view: [view: JobView]; more: [] }>()
+const empty = { all: 'No jobs yet.', active: 'No jobs are queued or running.', review: 'No jobs need review.', finished: 'No finished jobs.' }
 const held = (state: string) => ['review', 'switched', 'incompatible'].includes(state)
+// Search covers loaded rows only, like the Sites page.
+const search = ref('')
+watch(() => props.view, () => { search.value = '' })
+const shown = computed(() => {
+  const term = search.value.trim().toLowerCase()
+  return term ? props.jobs.items.filter(item => [jobName(item), jobTarget(item), sourceName(item.source), item.id, statusLabel(item.state)]
+    .join(' ').toLowerCase().includes(term)) : props.jobs.items
+})
 </script>
 
 <template>
   <div class="server-lead"><h1>Activity</h1><p>Review jobs on this server, from the dashboard or the terminal.</p></div>
+  <div class="tools">
+    <label class="find"><UIcon name="i-lucide-search" />
+      <input type="search" v-model="search" placeholder="Search loaded jobs…" aria-label="Search loaded jobs">
+    </label>
+    <label class="pick"><UIcon name="i-lucide-list-filter" />
+      <select aria-label="Filter jobs by status" :value="view" :disabled="disabled"
+        @change="emit('view', ($event.target as HTMLSelectElement).value as JobView)">
+        <option v-for="choice in jobViews" :key="choice" :value="choice">{{ viewNames[choice] }}</option>
+      </select><UIcon name="i-lucide-chevron-down" /></label>
+  </div>
   <section class="card">
-    <div class="panel-head"><h2>Jobs</h2><span class="count">{{ jobs.items.length }}</span></div>
-    <table v-if="jobs.items.length" class="jobs" aria-label="Jobs">
+    <div class="panel-head"><h2>Jobs</h2><span class="count">{{ shown.length }}</span></div>
+    <table v-if="shown.length" class="jobs" aria-label="Jobs">
       <thead><tr><th>Operation</th><th>Target</th><th>Requested</th><th>Status</th><th>Actions</th></tr></thead>
-      <tbody><tr v-for="item in jobs.items" :key="item.id">
+      <tbody><tr v-for="item in shown" :key="item.id">
         <td data-label="Operation"><span><strong>{{ jobName(item) }}</strong>
           <small>#{{ item.id.slice(0, 8) }} · {{ sourceName(item.source) }}<template v-if="item.revision"> · r{{ item.revision }}</template></small></span></td>
         <td data-label="Target"><span :class="{ faint: !item.siteActive }">{{ jobTarget(item) }}</span></td>
@@ -24,7 +44,8 @@ const held = (state: string) => ['review', 'switched', 'incompatible'].includes(
           {{ held(item.state) && !item.acknowledged ? 'Review' : 'Details' }}</RouterLink></td>
       </tr></tbody>
     </table>
-    <p v-else class="empty">No jobs yet.</p>
+    <p v-else-if="search && jobs.items.length" class="empty">No loaded jobs match your search.</p>
+    <p v-else class="empty">{{ jobs.nextCursor ? 'No matching jobs in this part of the history. Load more to keep looking.' : empty[view] }}</p>
     <div v-if="jobs.nextCursor" class="panel-note">
       <div class="pages"><UButton variant="outline" :disabled="disabled" @click="emit('more')">Load more</UButton></div>
     </div>

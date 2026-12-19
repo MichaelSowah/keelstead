@@ -1,6 +1,6 @@
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Failure, request, validID, validSummary, type Session, type Page, type Job, type JobPage, type Environment } from './api'
+import { Failure, request, validID, validSummary, type Session, type Page, type Job, type JobPage, type JobView, type Environment } from './api'
 import { pending } from './presentation'
 
 import { environment, useBackup } from './useBackup'
@@ -13,10 +13,8 @@ export async function listSites(cursor: string | undefined, signal: AbortSignal)
   return result
 }
 
-// The dashboard shows every job, as the Refined preview does. The API also
-// offers active, review and finished views for later use.
-export async function listJobs(cursor: string | undefined, signal: AbortSignal) {
-  const result = await request<JobPage>('jobs?view=all' + (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''), signal)
+export async function listJobs(view: JobView, cursor: string | undefined, signal: AbortSignal) {
+  const result = await request<JobPage>('jobs?view=' + view + (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''), signal)
   signal.throwIfAborted()
   if (!Array.isArray(result.items) || !result.items.every(validSummary) || typeof result.nextCursor !== 'string') throw new Failure()
   return result
@@ -33,6 +31,7 @@ export function useConsole() {
   const site = shallowRef<Environment>()
   const job = shallowRef<Job>()
   const jobs = shallowRef<JobPage>()
+  const view = ref<JobView>('all')
   const busy = ref(false)
   const notice = ref('')
   const paused = ref(false)
@@ -150,7 +149,7 @@ export function useConsole() {
       page.value = result
       cursors.value = history
     } else if (route.name === 'activity') {
-      const result = await listJobs(undefined, signal)
+      const result = await listJobs(view.value, undefined, signal)
       signal.throwIfAborted()
       jobs.value = result
     } else if (!validID(id)) {
@@ -208,14 +207,21 @@ export function useConsole() {
       if (await check(signal)) await read(signal, history)
     })
   }
+  // The list stays on screen until the new view arrives.
+  function chooseView(choice: JobView) {
+    if (cooldown.value || busy.value || choice === view.value) return
+    view.value = choice
+    void refresh()
+  }
   // Older rows only. Jobs that arrive meanwhile appear after Check again.
   function moreJobs() {
     const current = jobs.value
     if (!current?.nextCursor || busy.value || cooldown.value) return
+    const chosen = view.value
     void run(async signal => {
-      const next = await listJobs(current.nextCursor, signal)
+      const next = await listJobs(chosen, current.nextCursor, signal)
       signal.throwIfAborted()
-      if (jobs.value !== current) return
+      if (jobs.value !== current || view.value !== chosen) return
       const seen = new Set(current.items.map(item => item.id))
       jobs.value = { items: [...current.items, ...next.items.filter(item => !seen.has(item.id))], nextCursor: next.nextCursor }
     })
@@ -299,6 +305,7 @@ export function useConsole() {
   watch(() => route.path, () => {
     cancel()
     clearData()
+    view.value = 'all'
     password.value = ''
     if (!cooldown.value) void refresh()
     else notice.value = 'Please wait before requesting another page.'
@@ -326,5 +333,5 @@ export function useConsole() {
     document.removeEventListener('pointerdown', activity)
   })
   return { backup, confirmBackup, lookupFailure, session, canLogin, password, expires, login, logout, menu, refresh, notice, busy,
-    page, site, job, jobs, moreJobs, cursors, cooldown, now, paused }
+    page, site, job, jobs, view, chooseView, moreJobs, cursors, cooldown, now, paused }
 }
