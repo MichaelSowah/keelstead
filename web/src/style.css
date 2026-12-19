@@ -261,7 +261,10 @@ footer { justify-content: space-between; padding-block: 20px; border-top: 1px so
 .jobs .domain small, .jobs td small { color: var(--muted); font-weight: 500; }
 .jobs td.faint { color: var(--muted); font-style: italic; }
 .jobs { width: 100%; }
+.jobs tbody tr { position: relative; }
 .jobs tbody tr:hover { background: var(--wash); }
+.jobs .domain:focus-visible { outline: 0; }
+.jobs .domain:focus-visible::after { outline: 3px solid #608af9; outline-offset: -3px; border-radius: 10px; }
 .jobs .domain { gap: 8px; }
 @media (max-width: 680px) {
   .jobs thead { position: absolute; clip-path: inset(100%); width: 1px; height: 1px; }
