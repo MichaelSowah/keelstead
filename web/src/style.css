@@ -255,7 +255,7 @@ footer { justify-content: space-between; padding-block: 20px; border-top: 1px so
 .dark .alert, .dark .status[data-state=failed] { background: #391d26; color: #ff9cac; }
 .nav:not(.current) { border-color: transparent; color: var(--muted); }
 .heading { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 10px; }
-.heading h2 { font-size: 17px; font-weight: 620; color: var(--ink); }
+.heading h2 { padding: 0; border: 0; font-size: 17px; font-weight: 620; color: var(--ink); }
 .heading .segmented { margin-left: auto; }
 .heading .segmented button { padding-inline: 11px; flex: none; }
 .lead { color: var(--muted); font-size: 13.5px; margin: 0 0 18px; }
