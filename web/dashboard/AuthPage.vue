@@ -7,7 +7,12 @@ const props = defineProps({
   expired: Boolean,
   canCreateAdmin: Boolean,
   host: String,
-  email: String
+  email: String,
+  // The installed console: the password goes to the sign-in request. Email stays
+  // as approved; the API checks only the password until accounts arrive.
+  live: Boolean,
+  failure: String,
+  busy: Boolean
 })
 const emit = defineEmits(['submit', 'switch'])
 const visible = ref(false)
@@ -26,8 +31,11 @@ function submit(event) {
     fields.confirmation.focus()
     return
   }
-  // Leave password values in the form only. This preview makes no authentication requests.
-  emit('submit', { name, email: fields.email.value.trim() })
+  // The review leaves password values in the form and makes no authentication requests.
+  if (!props.live) return emit('submit', { name, email: fields.email.value.trim() })
+  const password = fields.password.value
+  fields.password.value = ''
+  emit('submit', { name, email: fields.email.value.trim(), password })
 }
 </script>
 
@@ -73,8 +81,8 @@ function submit(event) {
             id="auth-email"
             type="email"
             name="email"
-            required
-            :defaultValue="register ? '' : email"
+            :required="!live"
+            :defaultValue="register || live ? '' : email"
             placeholder="alex@example.com"
             autocapitalize="none"
             spellcheck="false"
@@ -89,9 +97,9 @@ function submit(event) {
               :type="visible ? 'text' : 'password'"
               required
               :minlength="register ? 8 : 1"
-              :defaultValue="register ? '' : 'fictional'"
+              :defaultValue="register || live ? '' : 'fictional'"
               :placeholder="register ? 'At least 8 characters' : 'Enter your password'"
-              autocomplete="new-password"
+              :autocomplete="live ? 'current-password' : 'new-password'"
               spellcheck="false"
               autocapitalize="none"
             />
@@ -120,8 +128,8 @@ function submit(event) {
               aria-describedby="auth-error"
             />
           </template>
-          <p v-if="error" id="auth-error" class="authError" role="alert">{{ error }}</p>
-          <UButton variant="link" color="neutral" class="primary" type="submit">
+          <p v-if="error || failure" id="auth-error" class="authError" role="alert">{{ error || failure }}</p>
+          <UButton variant="link" color="neutral" class="primary" type="submit" :disabled="busy">
             {{ register ? 'Create account' : 'Sign in' }}
             <Icon name="arrow-right" />
           </UButton>
@@ -133,7 +141,7 @@ function submit(event) {
           </UButton>
         </div>
       </div>
-      <p class="authHint">
+      <p v-if="!live" class="authHint">
         <Icon name="info" :size="14" />
         Preview only. Use sample details.
       </p>

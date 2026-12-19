@@ -55,6 +55,9 @@ export default {
         :can-create-admin="s.canCreateAdmin"
         :host="s.settings.Hostname"
         :email="s.previewEmail"
+        :live="s.live"
+        :failure="s.authFailure"
+        :busy="s.authBusy"
         @submit="login"
         @switch="switchAuth"
       />

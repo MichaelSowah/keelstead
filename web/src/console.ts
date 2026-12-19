@@ -20,7 +20,10 @@ export async function listJobs(view: JobView, cursor: string | undefined, signal
   return result
 }
 
-export function useConsole() {
+// The approved Sites screen has no pager: it loads up to this many pages.
+const sitePages = 40
+
+export function useConsole(options: { allSites?: boolean } = {}) {
   const router = useRouter()
   const route = useRoute()
   const now = ref(Date.now())
@@ -148,6 +151,11 @@ export function useConsole() {
     const id = String(route.params.id || '')
     if (route.name === 'sites') {
       const result = await listSites(history.at(-1), signal)
+      for (let n = 1; options.allSites && result.nextCursor && n < sitePages; n++) {
+        const next = await listSites(result.nextCursor, signal)
+        result.items.push(...next.items)
+        result.nextCursor = next.nextCursor
+      }
       signal.throwIfAborted()
       page.value = result
       cursors.value = history
@@ -155,6 +163,8 @@ export function useConsole() {
       const result = await listJobs(view.value, jobCursors.value.at(-1), signal)
       signal.throwIfAborted()
       jobs.value = result
+    } else if (route.name === 'server') {
+      // Server pages without an API yet.
     } else if (!validID(id)) {
       throw new Failure(404)
     } else if (route.name === 'site') {

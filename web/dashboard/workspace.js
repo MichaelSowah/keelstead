@@ -137,6 +137,7 @@ export function workspace({
   })
   function statusText(a) {
     if (markStatus(a) !== 'Attention') return markStatus(a)
+    if (a.workerHealth) return a.workerHealth === 'unknown' ? 'Workers unknown' : 'Workers below target'
     const total = a.workers.reduce((n, g) => n + Number(g.Replicas), 0)
     const running = a.workers.reduce((n, g) => n + Number(g.Running), 0)
     return running + ' of ' + total + ' workers'
@@ -144,7 +145,7 @@ export function workspace({
   const issues = computed(() =>
     active.value.flatMap((a) => [
       ...(markStatus(a) === 'Attention'
-        ? [{ a, message: statusText(a) + ' running', page: 'Workers & Cron', icon: 'cpu' }]
+        ? [{ a, message: statusText(a) + (a.workerHealth ? '' : ' running'), page: 'Workers & Cron', icon: 'cpu' }]
         : []),
       ...(a.age === null ? [{ a, message: 'No backup recorded', page: 'Backups', icon: 'cloud-off' }] : [])
     ])

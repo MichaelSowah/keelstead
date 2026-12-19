@@ -132,7 +132,7 @@ export default { components: { SitesToolbar }, setup: useDashboard }
       </div>
     </div>
     <div v-else class="card empty">
-      <h2>{{ active.length ? 'No matching sites' : 'No sites here.' }}</h2>
+      <h2>{{ active.length ? 'No matching sites' : s.loading ? 'Loading sites…' : 'No sites here.' }}</h2>
       <UButton variant="link" color="neutral" v-if="active.length" class="link gap" @click="resetSites">
         Clear filters
       </UButton>

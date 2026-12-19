@@ -156,7 +156,9 @@ export function createModel(source) {
       (a) => (s.filter === 'All' || s.filter === a.kind) && a.name.toLowerCase().includes(s.search.toLowerCase())
     )
   }
+  // Live sites carry the list API's worker health code until their workers load.
   function health(a) {
+    if (a.workerHealth) return ['below-target', 'unknown'].includes(a.workerHealth)
     return a.workers.some((w) => w.Running < Number(w.Replicas))
   }
   function markStatus(a) {
