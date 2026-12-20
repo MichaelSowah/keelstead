@@ -235,6 +235,42 @@ func (h demoHost) ManagementServices(context.Context) (management.ServiceList, e
 }
 
 // The lab host's facts: fixed readings, no history.
+// One line every five minutes of the window; static and proxy sites have none.
+func (h demoHost) ManagementLogs(_ context.Context, id string, since, until time.Time, limit int) (out management.LogPage, before time.Time, err error) {
+	out.Lines = []management.LogLine{}
+	for i := 0; i < 26; i++ {
+		v := sample(i)
+		if v.ID != id {
+			continue
+		}
+		if v.Type == "static" || v.Type == "proxy" {
+			out.Status = "container_only"
+			return out, before, nil
+		}
+		out.Status = "ok"
+		texts := []string{"GET /health 200 2ms", "queue imports: 12 jobs done", "[redacted]", "cache warmed in 41ms", "GET /orders 200 18ms", "slow query 812ms on orders"}
+		var times []time.Time
+		for t := since.Truncate(5 * time.Minute); t.Before(until); t = t.Add(5 * time.Minute) {
+			if !t.Before(since) {
+				times = append(times, t)
+			}
+		}
+		if len(times) > limit {
+			times = times[len(times)-limit:]
+			before = times[0]
+		}
+		for _, t := range times {
+			n := int(t.Unix()/300) % len(texts)
+			stream := "out"
+			if n == 5 {
+				stream = "err"
+			}
+			out.Lines = append(out.Lines, management.LogLine{Time: t.Format(time.RFC3339Nano), Stream: stream, Text: texts[n]})
+		}
+		return out, before, nil
+	}
+	return out, before, site.ErrMissing
+}
 func (h demoHost) ManagementServerSettings(context.Context) (management.ServerSettings, error) {
 	return management.ServerSettings{InventorySchema: 27, Recovery: "confirmed"}, nil
 }

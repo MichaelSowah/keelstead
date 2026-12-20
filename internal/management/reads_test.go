@@ -36,6 +36,7 @@ func TestExactPublicContracts(t *testing.T) {
 		{"GET", "environments/" + id + "/staging", "staging", "staging", `{"environment":"production","copy":{"id":"` + id + `","domain":"stage.one.test","type":"php","revision":2,"clonedFrom":35,"productionChanged":false,"database":"separate","uploads":true},"production":null}`},
 		{"GET", "server/history?range=6h", "server_history", "server_history", `{"range":"6h","end":"2026-12-19T12:00:00Z","stepSeconds":360,"points":[null,{"cpuPercent":23.8,"memoryPercent":42.75,"diskPercent":null,"load1":0.82}]}`},
 		{"GET", "server/backups", "server_backups", "server_backups", `{"items":[{"id":"7b0c9a64-4c51-4f5e-9d4a-2f1f3a5b6c7d","completedAt":"2026-12-19T02:15:04Z","sizeBytes":4096,"offsite":false,"check":"passed"}],"schedule":{"daily":"02:15","offsite":false,"active":true},"offsite":"missing","retired":[{"id":"1d2e3f40-5a6b-4c7d-8e9f-0a1b2c3d4e5f","domain":"old.test","type":"static","environment":"production","retiredAt":"2026-12-18T09:00:00Z","purgePending":false}]}`},
+		{"GET", "environments/" + id + "/logs?day=today&lines=100", "logs", "logs", `{"status":"ok","lines":[{"time":"2026-12-20T10:00:00.5Z","stream":"err","text":"[redacted]"}],"nextCursor":"","truncated":true}`},
 		{"GET", "server/settings", "server_settings", "server_settings", `{"version":"v0.3.7","inventorySchema":27,"queueSchema":4,"recovery":"confirmed"}`},
 		{"GET", "server/audit", "audit", "audit", `{"items":[{"time":"2026-12-19T14:02:00Z","event":"session.login","actor":"operator","target":"","revision":0,"job":"","outcome":"success","count":0}]}`},
 		{"GET", "server/storage", "storage", "storage", `{"usedBytes":8192,"totalBytes":16384,"categories":[{"name":"images","sizeBytes":4096},{"name":"other","sizeBytes":null}]}`},
@@ -58,7 +59,7 @@ func TestExactPublicContracts(t *testing.T) {
 				r.Header.Set("Content-Type", "application/json")
 				w := httptest.NewRecorder()
 				sessionHTTP(func(q *Request) Response {
-					if q.Action != tc.action || q.Action == "job" && q.Target != job || q.Action == "environment" && q.Target != id || q.Action == "releases" && q.Target != id || q.Action == "domains" && q.Target != id || q.Action == "databases" && q.Target != id || q.Action == "backups" && q.Target != id || q.Action == "settings" && q.Target != id || q.Action == "staging" && q.Target != id {
+					if q.Action != tc.action || q.Action == "job" && q.Target != job || q.Action == "environment" && q.Target != id || q.Action == "releases" && q.Target != id || q.Action == "domains" && q.Target != id || q.Action == "databases" && q.Target != id || q.Action == "backups" && q.Target != id || q.Action == "settings" && q.Target != id || q.Action == "staging" && q.Target != id || q.Action == "logs" && (q.Target != id || q.View != "today/100") {
 						t.Fatal(q.Action)
 					}
 					cpu, load, memory, used := 23.8, 0.82, 42.75, int64(4096)
@@ -67,6 +68,7 @@ func TestExactPublicContracts(t *testing.T) {
 						ServerBackups: &ServerBackups{Items: []RecoveryPoint{{ID: "7b0c9a64-4c51-4f5e-9d4a-2f1f3a5b6c7d", CompletedAt: "2026-12-19T02:15:04Z", SizeBytes: 4096, Check: "passed"}},
 							Schedule: &BackupSchedule{Daily: "02:15", Active: true}, Offsite: "missing",
 							Retired: []RetiredSite{{ID: "1d2e3f40-5a6b-4c7d-8e9f-0a1b2c3d4e5f", Domain: "old.test", Type: "static", Environment: "production", RetiredAt: "2026-12-18T09:00:00Z"}}},
+						Logs:           &LogPage{Status: "ok", Lines: []LogLine{{Time: "2026-12-20T10:00:00.5Z", Stream: "err", Text: "[redacted]"}}, Truncated: true},
 						ServerSettings: &ServerSettings{Version: "v0.3.7", InventorySchema: 27, QueueSchema: 4, Recovery: "confirmed"},
 						Audit:          &AuditList{Items: []AuditEvent{{Time: "2026-12-19T14:02:00Z", Event: "session.login", Actor: "operator", Outcome: "success"}}},
 						Storage:        &DiskUsage{UsedBytes: 8192, TotalBytes: 16384, Categories: []DiskCategory{{Name: "images", SizeBytes: &used}, {Name: "other"}}},
@@ -111,7 +113,12 @@ func TestExactPublicContracts(t *testing.T) {
 
 func TestReadQueryAndPath(t *testing.T) {
 	cursor := strings.Repeat("x", 80)
-	for _, path := range []string{"environments?cursor=" + cursor + "&cursor=" + cursor, "environments?limit=1", "environments?cursor=", "environments?", "environments/one.test", "environments/" + strings.Repeat("a", 36) + "/releases?all=true", "environments/" + strings.Repeat("a", 36) + "/releases/", "environments//releases", "environments/" + strings.Repeat("a", 35) + "/releases", "jobs/" + strings.Repeat("a", 36) + "/releases", "releases?", "releases?cursor=" + cursor, "environments/" + strings.Repeat("a", 36) + "/domains?all=true", "environments/" + strings.Repeat("a", 36) + "/domains/x", "environments//domains", "environments/" + strings.Repeat("a", 36) + "/databases?x", "environments//databases", "environments/" + strings.Repeat("a", 36) + "/backups?x", "environments//backups", "environments/" + strings.Repeat("a", 36) + "/settings?x", "environments//settings", "environments/" + strings.Repeat("a", 36) + "/staging?x", "environments//staging", "server?x", "server/", "server/history", "server/history?range=2h", "server/history?range=1h&range=1h", "server/history?view=1h", "server/history?range=1h&x=1", "server/history/", "server/services?x", "server/services/", "server/backups?x", "server/storage/", "server/audit?limit=5", "server/settings/x", "server/" + strings.Repeat("a", 36), "releases/", "releases/" + strings.Repeat("a", 36), "jobs/" + strings.Repeat("b", 36) + "?debug=true", "%65nvironments",
+	for _, path := range []string{"environments?cursor=" + cursor + "&cursor=" + cursor, "environments?limit=1", "environments?cursor=", "environments?", "environments/one.test", "environments/" + strings.Repeat("a", 36) + "/releases?all=true", "environments/" + strings.Repeat("a", 36) + "/releases/", "environments//releases", "environments/" + strings.Repeat("a", 35) + "/releases", "jobs/" + strings.Repeat("a", 36) + "/releases", "releases?", "releases?cursor=" + cursor, "environments/" + strings.Repeat("a", 36) + "/domains?all=true", "environments/" + strings.Repeat("a", 36) + "/domains/x", "environments//domains", "environments/" + strings.Repeat("a", 36) + "/databases?x", "environments//databases", "environments/" + strings.Repeat("a", 36) + "/backups?x", "environments//backups", "environments/" + strings.Repeat("a", 36) + "/settings?x", "environments//settings", "environments/" + strings.Repeat("a", 36) + "/staging?x", "environments//staging", "server?x", "server/", "server/history", "server/history?range=2h", "server/history?range=1h&range=1h", "server/history?view=1h", "server/history?range=1h&x=1", "server/history/", "server/services?x", "server/services/", "server/backups?x", "server/storage/", "server/audit?limit=5", "server/settings/x",
+		"environments/" + strings.Repeat("a", 36) + "/logs", "environments/" + strings.Repeat("a", 36) + "/logs?day=today", "environments/" + strings.Repeat("a", 36) + "/logs?lines=100",
+		"environments/" + strings.Repeat("a", 36) + "/logs?day=monday&lines=100", "environments/" + strings.Repeat("a", 36) + "/logs?day=today&lines=7",
+		"environments/" + strings.Repeat("a", 36) + "/logs?day=today&lines=100&day=today", "environments/" + strings.Repeat("a", 36) + "/logs?day=today&lines=100&tail=5",
+		"environments/" + strings.Repeat("a", 36) + "/logs?day=today&lines=100&cursor=short", "environments/" + strings.Repeat("a", 36) + "/logs?day=to%64ay&lines=100",
+		"environments/" + strings.Repeat("a", 36) + "/logs/?day=today&lines=100", "environments//logs?day=today&lines=100", "server/" + strings.Repeat("a", 36), "releases/", "releases/" + strings.Repeat("a", 36), "jobs/" + strings.Repeat("b", 36) + "?debug=true", "%65nvironments",
 		"jobs?", "jobs?view=", "jobs?view=other", "jobs?view=all&view=all", "jobs?cursor=" + cursor[1:], "jobs?cursor=" + cursor + "&cursor=" + cursor,
 		"jobs?limit=5", "jobs?view=all&", "jobs?view=al%6C", "jobs?view=all;cursor=" + cursor, "jobs/", "jobs?cursor"} {
 		r := httptest.NewRequest("GET", "/api/v1/"+path, nil)
@@ -136,5 +143,11 @@ func TestReadQueryAndPath(t *testing.T) {
 		if q.Action != "jobs" || q.View != want[0] || q.Cursor != want[1] || q.Target != "" {
 			t.Error(path, q)
 		}
+	}
+	logCursor, id := strings.Repeat("1", 19)+"."+strings.Repeat("c", 43), "7b0c9a64-4c51-4f5e-9d4a-2f1f3a5b6c7d"
+	q = Request{}
+	parseRead(httptest.NewRequest("GET", "/api/v1/environments/"+id+"/logs?cursor="+logCursor+"&lines=10000&day=yesterday", nil), &q)
+	if q.Action != "logs" || q.Target != id || q.View != "yesterday/10000" || q.Cursor != logCursor {
+		t.Error(q)
 	}
 }

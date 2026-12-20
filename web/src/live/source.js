@@ -121,6 +121,12 @@ function settingsInto(site, x) {
   const value = x.pending ? 'Hidden · not live yet' : 'Hidden'
   site.vars = x.variables.map((v) => ({ Name: v.name, Value: value, Type: v.secret ? 'Secret' : 'Setting' }))
 }
+const logNotes = {
+  container_only: 'Logs are available for container sites only.',
+  not_deployed: 'This site has not been deployed yet.',
+  missing: 'The site container is missing. Run keelstead site status on the server.'
+}
+
 // Audit trail: fixed codes become words; the operator's ID never arrives.
 const auditActions = {
   'session.login': 'Signed in',
@@ -396,7 +402,11 @@ const s = reactive({
   search: '',
   tab: '',
   filter: 'All',
-  log: 'All',
+  // Only the application's own output is connected; see the logs contract.
+  log: 'Application',
+  logSources: ['Application'],
+  logNote: '',
+  logOlder: false,
   limit: '100',
   day: 'Today',
   role: 'Operator',
@@ -584,6 +594,24 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, dismis
   watch(c.server, (facts) => {
     Object.assign(s, serverFrom(facts || null))
     if (facts) s.settings.Hostname = facts.hostname || 'Not a valid hostname'
+  })
+  // Logs: read when the tab opens and whenever the site, day or line count changes.
+  const logDay = () => (s.day === 'Yesterday' ? 'yesterday' : 'today')
+  watch(
+    () => [s.area, s.page, s.sid, s.day, s.limit],
+    () => {
+      if (s.area === 'site' && s.page === 'Logs' && s.sid) c.loadLogs(s.sid, logDay(), +s.limit)
+    },
+    { immediate: true }
+  )
+  watch(c.logs, (v) => {
+    s.logOlder = !!(v?.cursor && !v.loading && !v.error)
+    s.logNote = !v
+      ? ''
+      : v.error ||
+        (v.loading && !v.lines.length
+          ? 'Reading logs…'
+          : logNotes[v.status] || (v.truncated ? 'This page reached the 1 MiB limit. Show older lines to continue.' : ''))
   })
   watch(c.serverSettings, (x) => {
     if (!x) return
@@ -856,7 +884,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, dismis
     s.mobile = false
     s.account = false
     s.folder = '/'
-    s.log = 'All'
+    s.log = 'Application'
     s.search = ''
     const site = active.value.find((a) => a.id === s.sid)
     document.title = (site ? site.name + ' · ' + s.page : s.page) + ' · Keelstead'
@@ -909,6 +937,16 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, dismis
         'keelstead audit export > audit.jsonl',
         'Writes the full 90-day log as redacted JSON Lines. Keep the file private and off this server.'
       )
+    },
+    // Rows for the approved log view, filtered by the search box.
+    logs() {
+      const term = s.search.toLowerCase()
+      return (c.logs.value?.lines || [])
+        .map((l) => [l.time.slice(11, 19), 'Application', l.stream, l.text])
+        .filter((row) => !term || row.join(' ').toLowerCase().includes(term))
+    },
+    olderLogs() {
+      if (s.sid) c.loadLogs(s.sid, logDay(), +s.limit, true)
     },
     manageOperator() {
       cli(
@@ -1006,7 +1044,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, dismis
 // What the management API connects today. Every other page, tab and panel shows
 // "Not connected yet" rather than sample or empty content.
 const connected = {
-  site: ['Overview', 'Staging', 'Deployments', 'Domains & SSL', 'Database', 'Workers & Cron', 'Backups', 'Settings'],
+  site: ['Overview', 'Staging', 'Deployments', 'Domains & SSL', 'Database', 'Workers & Cron', 'Backups', 'Logs', 'Settings'],
   server: {
     Overview: ['Summary'],
     Services: ['System services', 'Runtimes'],

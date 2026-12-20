@@ -80,6 +80,15 @@ export const validBackupList = (l: BackupList) => Array.isArray(l.items) && l.it
   l.items.every(validRecoveryPoint) && (l.schedule === null || typeof l.schedule === 'object' &&
   /^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(l.schedule.daily) && typeof l.schedule.offsite === 'boolean' &&
   typeof l.schedule.active === 'boolean')
+// One page of a site's redacted application output, oldest line first.
+export interface LogLine { time: string; stream: 'out' | 'err'; text: string }
+export interface LogPage { status: 'ok' | 'container_only' | 'not_deployed' | 'missing'; lines: LogLine[]; nextCursor: string; truncated: boolean }
+export const logLimits = [5, 10, 100, 500, 1000, 10000]
+export const validLogPage = (x: LogPage, limit: number) => !!x && ['ok', 'container_only', 'not_deployed', 'missing'].includes(x.status) &&
+  Array.isArray(x.lines) && x.lines.length <= limit && (x.status === 'ok' || x.lines.length === 0) &&
+  typeof x.truncated === 'boolean' && typeof x.nextCursor === 'string' && (x.nextCursor === '' || /^\d{19}\.[\w-]{43}$/.test(x.nextCursor)) &&
+  x.lines.reduce((n, l) => n + (typeof l?.text === 'string' ? l.text.length : Infinity), 0) <= 1 << 20 &&
+  x.lines.every((l) => typeof l.time === 'string' && !Number.isNaN(Date.parse(l.time)) && ['out', 'err'].includes(l.stream))
 // The running release and the recovery state.
 export interface ServerSettings { version: string; inventorySchema: number; queueSchema: number; recovery: 'confirmed' | 'mounted' }
 export const validServerSettings = (x: ServerSettings) => !!x && typeof x.version === 'string' &&

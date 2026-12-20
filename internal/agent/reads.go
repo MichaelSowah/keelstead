@@ -10,7 +10,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
+	"strconv"
 	"strings"
 	"time"
 
@@ -34,6 +36,10 @@ type managementReader interface {
 	ManagementStaging(context.Context, string) (management.Staging, error)
 	ManagementServer(context.Context) (management.ServerFacts, error)
 	ManagementServerSettings(context.Context) (management.ServerSettings, error)
+	// ManagementLogs reads up to limit lines from since up to, not
+	// including, until. Before is the oldest line's time when older lines
+	// remain in the window, otherwise zero.
+	ManagementLogs(ctx context.Context, id string, since, until time.Time, limit int) (page management.LogPage, before time.Time, err error)
 	ManagementHistory(context.Context, string) (management.MetricHistory, error)
 	ManagementServices(context.Context) (management.ServiceList, error)
 	ManagementServerBackups(context.Context) (management.ServerBackups, error)
@@ -66,8 +72,9 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 	// Server-wide reads take neither a target nor a cursor.
 	history := r.Action == "server_history"
 	bare := r.Action == "recent_releases" || r.Action == "server" || r.Action == "services" || r.Action == "server_backups" || r.Action == "storage" || r.Action == "audit" || r.Action == "server_settings" || history
-	if len(r.Password) != 0 || !list && r.Cursor != "" || (list || bare) && r.Target != "" ||
-		(r.Action == "jobs" || history) != (r.View != "") || r.Action == "jobs" && !management.JobViews[r.View] ||
+	logs := r.Action == "logs"
+	if len(r.Password) != 0 || !list && !logs && r.Cursor != "" || (list || bare) && r.Target != "" ||
+		(r.Action == "jobs" || history || logs) != (r.View != "") || r.Action == "jobs" && !management.JobViews[r.View] ||
 		history && management.HistoryRanges[r.View] == 0 {
 		return a.deny(ctx, "invalid"), nil
 	}
@@ -143,6 +150,12 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 		var h management.MetricHistory
 		h, err = reader.ManagementHistory(ctx, r.View)
 		res.History = &h
+	case "logs":
+		var reason string
+		res.Logs, reason, err = a.logs(ctx, reader, d, r)
+		if reason != "" {
+			return a.deny(ctx, reason), nil
+		}
 	case "server_settings":
 		var settings management.ServerSettings
 		settings, err = reader.ManagementServerSettings(ctx)
@@ -364,4 +377,53 @@ func ReportCaptureWait(ctx context.Context, slotAcquired bool) {
 	if fn, ok := ctx.Value(captureWaitKey{}).(func(bool)); ok {
 		fn(slotAcquired)
 	}
+}
+
+// logs reads one page of a site's output. A cursor is bound to the session,
+// site and view and carries the time the next page ends before; the day it
+// belongs to stays fixed even after midnight passes. A refusal returns its
+// reason.
+func (a *authenticator) logs(ctx context.Context, reader managementReader, d [32]byte, r management.Request) (*management.LogPage, string, error) {
+	day, limit, ok := management.LogView(r.View)
+	if !ok {
+		return nil, "invalid", nil
+	}
+	start := a.now().UTC().Truncate(24 * time.Hour)
+	since, until := start, a.now().UTC()
+	if day == "yesterday" {
+		since, until = start.Add(-24*time.Hour), start
+	}
+	if r.Cursor != "" {
+		stamp, _, _ := strings.Cut(r.Cursor, ".")
+		nanos, err := strconv.ParseInt(stamp, 10, 64)
+		if err != nil || len(stamp) != 19 || !hmac.Equal([]byte(r.Cursor), []byte(a.logCursor(d, r.Target, r.View, nanos))) {
+			return nil, "invalid", nil
+		}
+		until = time.Unix(0, nanos).UTC()
+		since = until.Truncate(24 * time.Hour)
+		if until.Equal(since) || until.Before(start.Add(-24*time.Hour)) {
+			return nil, "invalid", nil
+		}
+	}
+	if !a.logReads.TryLock() {
+		return nil, "busy", nil
+	}
+	defer a.logReads.Unlock()
+	page, before, err := reader.ManagementLogs(ctx, r.Target, since, until, limit)
+	if err != nil {
+		return nil, "", err
+	}
+	if page.Lines == nil {
+		page.Lines = []management.LogLine{}
+	}
+	if !before.IsZero() {
+		page.NextCursor = a.logCursor(d, r.Target, r.View, before.UnixNano())
+	}
+	return &page, "", nil
+}
+
+func (a *authenticator) logCursor(session [32]byte, target, view string, nanos int64) string {
+	stamp := fmt.Sprintf("%019d", nanos)
+	msg := append(append(append([]byte(nil), session[:]...), target+"/"+view+"/"...), stamp...)
+	return stamp + "." + base64.RawURLEncoding.EncodeToString(a.s.mac("logs", msg))
 }

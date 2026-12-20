@@ -24,6 +24,13 @@ type readHost struct {
 	wrong   bool
 	failure error
 	batches int
+	logs    []logCall
+	before  time.Time
+}
+type logCall struct {
+	id           string
+	since, until time.Time
+	limit        int
 }
 
 func (f *readHost) ManagementList(_ context.Context, after string, limit int) ([]management.SiteItem, error) {
@@ -93,6 +100,16 @@ func (f *readHost) ManagementStaging(_ context.Context, id string) (management.S
 		f.during()
 	}
 	return management.Staging{Environment: "production"}, f.failure
+}
+func (f *readHost) ManagementLogs(_ context.Context, id string, since, until time.Time, limit int) (management.LogPage, time.Time, error) {
+	f.logs = append(f.logs, logCall{id, since, until, limit})
+	if f.during != nil {
+		f.during()
+	}
+	if id != f.binding.Environment {
+		return management.LogPage{}, time.Time{}, site.ErrMissing
+	}
+	return management.LogPage{Status: "ok", Lines: []management.LogLine{{Time: "2026-12-20T10:00:00Z", Stream: "out", Text: "ready"}}}, f.before, f.failure
 }
 func (f *readHost) ManagementServerSettings(context.Context) (management.ServerSettings, error) {
 	return management.ServerSettings{InventorySchema: 27, Recovery: "confirmed"}, f.failure
@@ -449,4 +466,77 @@ func TestManagementServerSettingsRead(t *testing.T) {
 	bad = r
 	bad.View = "all"
 	l.check(bad, "invalid")
+}
+
+// flip changes one character of a cursor to another of the same kind.
+func flip(s string, i int) string {
+	c := byte('1')
+	if s[i] == c {
+		c = '2'
+	}
+	return s[:i] + string(c) + s[i+1:]
+}
+
+func TestManagementLogsRead(t *testing.T) {
+	l, h, r := readLab(t)
+	start := l.at.UTC().Truncate(24 * time.Hour)
+	r.Action, r.Target, r.View = "logs", h.binding.Environment, "today/100"
+	got := l.check(r, "logs").Logs
+	if got == nil || got.Status != "ok" || len(got.Lines) != 1 || got.NextCursor != "" {
+		t.Fatalf("%+v", got)
+	}
+	if c := h.logs[0]; c.id != h.binding.Environment || !c.since.Equal(start) || !c.until.Equal(l.at.UTC()) || c.limit != 100 {
+		t.Fatalf("%+v", c)
+	}
+	r.View = "yesterday/10000"
+	l.check(r, "logs")
+	if c := h.logs[1]; !c.since.Equal(start.Add(-24*time.Hour)) || !c.until.Equal(start) || c.limit != 10000 {
+		t.Fatalf("%+v", c)
+	}
+	// Older lines remain: the cursor ends the next page before them, on the same day.
+	h.before = start.Add(-90 * time.Minute)
+	cursor := l.check(r, "logs").Logs.NextCursor
+	if len(cursor) != management.LogCursorSize {
+		t.Fatal(cursor)
+	}
+	h.before = time.Time{}
+	next := r
+	next.Cursor = cursor
+	l.check(next, "logs")
+	if c := h.logs[3]; !c.since.Equal(start.Add(-24*time.Hour)) || !c.until.Equal(start.Add(-90*time.Minute)) || c.limit != 10000 {
+		t.Fatalf("%+v", c)
+	}
+	calls := len(h.logs)
+	for _, bad := range []func(*management.Request){
+		func(q *management.Request) { q.View = "today/10000" },
+		func(q *management.Request) { q.Target = uuid.NewString() },
+		func(q *management.Request) { q.Cursor = flip(q.Cursor, 12) },
+		func(q *management.Request) { q.Cursor = flip(q.Cursor, 30) },
+		func(q *management.Request) { q.View = "today/7" },
+		func(q *management.Request) { q.View = "" },
+		func(q *management.Request) { q.Target = "" },
+	} {
+		q := next
+		bad(&q)
+		l.check(q, "invalid")
+	}
+	// A cursor belongs to the session that received it.
+	other := next
+	other.Session = l.check(l.credentials(), "login_ok").Token
+	l.check(other, "invalid")
+	if len(h.logs) != calls {
+		t.Fatal("host read after a refused request")
+	}
+	// One log read at a time.
+	inner := r
+	inner.Session = other.Session
+	h.during = func() {
+		h.during = nil
+		l.check(inner, "busy")
+	}
+	l.check(r, "logs")
+	h.during = nil
+	unknown := inner
+	unknown.Target = uuid.NewString()
+	l.check(unknown, "not_found")
 }

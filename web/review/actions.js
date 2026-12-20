@@ -885,6 +885,14 @@ export function reviewActions(ctx) {
       { danger: action === 'Stop' }
     )
   }
+  function exportLogs(a) {
+    download(
+      'sample.log',
+      logs(a)
+        .map((x) => x.join(' '))
+        .join('\n')
+    )
+  }
   function logs(a) {
     const lines = (
       s.day === 'Today'
@@ -1542,5 +1550,5 @@ export function reviewActions(ctx) {
     if (!location.hash) history.replaceState(null, '', '#/sites')
     route()
   }
-  return { accountEdit, activate, advance, backup, capture, changeStage, clone, cooldown, create, dbUser, deploy, directory, drafts, dropStage, edit, editDomains, editList, editWorker, expiry, fileActions, fileAdd, fileSet, fm, go, job, leaveAuth, login, logout, logs, makeBackup, manualSnapshot, metricData, metricVal, newDB, pause, problems, promote, purge, readAdminSetup, record, remove, resolveError, retire, rollback, rootPath, route, runCapture, runChecks, scheduleBackup, serverReload, service, setType, setupKey, simulate, startBackup, stopSite, switchAuth, syncAdminSetup, taskDetails, testStage, tick, uuid, start }
+  return { accountEdit, activate, advance, backup, capture, changeStage, clone, cooldown, create, dbUser, deploy, directory, drafts, dropStage, edit, editDomains, editList, editWorker, expiry, fileActions, fileAdd, fileSet, fm, go, job, leaveAuth, login, logout, logs, exportLogs, makeBackup, manualSnapshot, metricData, metricVal, newDB, pause, problems, promote, purge, readAdminSetup, record, remove, resolveError, retire, rollback, rootPath, route, runCapture, runChecks, scheduleBackup, serverReload, service, setType, setupKey, simulate, startBackup, stopSite, switchAuth, syncAdminSetup, taskDetails, testStage, tick, uuid, start }
 }

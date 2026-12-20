@@ -9,14 +9,8 @@ export default { setup: useDashboard }
         variant="link"
         color="neutral"
         class="btn"
-        @click="
-          download(
-            'sample.log',
-            logs(curr)
-              .map((x) => x.join(' '))
-              .join('\n')
-          )
-        "
+        v-bind="off('exportLogs')"
+        @click="exportLogs(curr)"
       >
         <Icon name="download" />
         Export logs
@@ -27,7 +21,7 @@ export default { setup: useDashboard }
       </label>
       <USelect
         v-model="s.log"
-        :items="['All', 'Application', 'Access', 'Caddy', 'Worker']"
+        :items="s.logSources ?? ['All', 'Application', 'Access', 'Caddy', 'Worker']"
         class="ksSelect"
         :selected-icon="checkmark"
         :ui="{ content: 'ksChoices' }"
@@ -60,7 +54,12 @@ export default { setup: useDashboard }
         <b>{{ status }}</b>
         <span class="logMessage">{{ msg }}</span>
       </div>
-      <p v-if="!logs(curr).length">No matching logs.</p>
+      <p v-if="s.logNote">{{ s.logNote }}</p>
+      <p v-else-if="!logs(curr).length">No matching logs.</p>
     </div>
+    <!-- A source that pages its logs offers the lines before these. -->
+    <UButton v-if="s.logOlder" variant="link" color="neutral" class="btn" @click="olderLogs(curr)">
+      Show older lines
+    </UButton>
   </template>
 </template>

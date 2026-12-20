@@ -179,6 +179,39 @@ type MetricPoint struct {
 	Load1         *float64 `json:"load1"`
 }
 
+// LogPage is one page of a site's application output for one UTC day,
+// oldest line first. This is the only read that returns free text: each
+// line is redacted on the server like keelstead site logs. Status is "ok",
+// "container_only" (a static or proxy site), "not_deployed" or "missing"
+// (no container). NextCursor reads older lines of the same day. Truncated
+// is set when the byte cap left the page short of the lines asked for.
+type LogPage struct {
+	Status     string    `json:"status"`
+	Lines      []LogLine `json:"lines"`
+	NextCursor string    `json:"nextCursor"`
+	Truncated  bool      `json:"truncated"`
+}
+
+// LogLine is one line: Stream is "out" or "err".
+type LogLine struct {
+	Time   string `json:"time"`
+	Stream string `json:"stream"`
+	Text   string `json:"text"`
+}
+
+// LogLimits are the line counts a page may ask for; LogBytes caps the text
+// of one page.
+var LogLimits = map[string]int{"5": 5, "10": 10, "100": 100, "500": 500, "1000": 1000, "10000": 10000}
+
+const LogBytes = 1 << 20
+
+// LogView splits a logs view into its day and line count.
+func LogView(view string) (day string, lines int, ok bool) {
+	day, count, _ := strings.Cut(view, "/")
+	lines = LogLimits[count]
+	return day, lines, (day == "today" || day == "yesterday") && lines > 0
+}
+
 // ServerSettings are the running release and recovery state. Version is the
 // agent's build version. The schemas are the inventory and queue database
 // versions. Recovery is "confirmed" when the off-host recovery export was
@@ -371,6 +404,12 @@ func parseRead(r *http.Request, req *Request) {
 		req.Action = "environments"
 		return
 	}
+	if rest, ok := strings.CutPrefix(r.URL.Path, list+"/"); ok {
+		if id, ok := strings.CutSuffix(rest, "/logs"); ok && len(id) == 36 && !strings.Contains(id, "/") {
+			parseLogs(r.URL.RawQuery, id, req)
+			return
+		}
+	}
 	if r.URL.Path == "/api/v1/server/history" {
 		if value, ok := strings.CutPrefix(r.URL.RawQuery, "range="); ok && HistoryRanges[value] > 0 {
 			req.Action, req.View = "server_history", value
@@ -423,6 +462,30 @@ func parseRead(r *http.Request, req *Request) {
 		}
 	}
 }
+
+// Accept day=D and lines=N, both required, and an optional cursor=C, each
+// at most once, in any order, without percent-encoding.
+func parseLogs(raw, id string, req *Request) {
+	values := map[string]string{}
+	for _, part := range strings.Split(raw, "&") {
+		key, value, ok := strings.Cut(part, "=")
+		if _, seen := values[key]; !ok || seen || strings.ContainsAny(value, "&;=%+/") || key != "day" && key != "lines" && key != "cursor" {
+			return
+		}
+		values[key] = value
+	}
+	view := values["day"] + "/" + values["lines"]
+	if _, _, ok := LogView(view); !ok {
+		return
+	}
+	if c, ok := values["cursor"]; ok && len(c) != LogCursorSize {
+		return
+	}
+	req.Action, req.Target, req.View, req.Cursor = "logs", id, view, values["cursor"]
+}
+
+// LogCursorSize is a 19-digit Unix nanosecond time, a dot and a MAC.
+const LogCursorSize = 19 + 1 + 43
 
 // Accept only view=V and cursor=C, each at most once, in either order,
 // without percent-encoding. Anything else leaves the request invalid.

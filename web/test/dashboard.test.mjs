@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { delaySeconds, Failure, validID, validBackupList, validDatabase, validSettings, validStaging, validServer, validServices, validServerBackups, validDiskUsage, validAudit, validServerSettings, validHistory, validDomain, validWorker, validRelease, validSiteRelease } from '../src/api.ts'
+import { delaySeconds, Failure, validID, validBackupList, validDatabase, validSettings, validStaging, validServer, validServices, validServerBackups, validDiskUsage, validAudit, validServerSettings, validLogPage, validHistory, validDomain, validWorker, validRelease, validSiteRelease } from '../src/api.ts'
 import { age, utc, jobResult, statusLabel, pending, statusKind, typeName } from '../src/presentation.ts'
 import { bundledIcons } from '../src/icons.ts'
 import { icons } from '@iconify-json/lucide'
@@ -211,4 +211,17 @@ test('accept server settings only as a version, schema numbers and a recovery co
   assert.equal(validServerSettings({ ...x, version: 'v0.3.8-dev.1', recovery: 'mounted' }), true)
   for (const bad of [{ version: '0.3.7' }, { version: 'v0.3.7 <b>' }, { inventorySchema: 0 }, { queueSchema: 1.5 }, { recovery: 'pending' }])
     assert.equal(validServerSettings({ ...x, ...bad }), false, JSON.stringify(bad))
+})
+
+test('accept a log page only within its line and byte caps', () => {
+  const line = { time: '2026-12-20T10:00:00.5Z', stream: 'out', text: 'ready' }
+  const page = { status: 'ok', lines: [line, { ...line, stream: 'err', text: '[redacted]' }], nextCursor: '1766224800000000000.' + 'a'.repeat(43), truncated: false }
+  assert.equal(validLogPage(page, 10), true)
+  assert.equal(validLogPage({ ...page, status: 'container_only', lines: [], nextCursor: '' }, 10), true)
+  assert.equal(validLogPage(page, 1), false)
+  assert.equal(validLogPage({ ...page, status: 'missing' }, 10), false)
+  for (const bad of [{ stream: 'stdin' }, { time: 'now' }, { text: 7 }])
+    assert.equal(validLogPage({ ...page, lines: [{ ...line, ...bad }] }, 10), false, JSON.stringify(bad))
+  assert.equal(validLogPage({ ...page, nextCursor: 'x' }, 10), false)
+  assert.equal(validLogPage({ ...page, lines: [{ ...line, text: 'x'.repeat((1 << 20) + 1) }] }, 10), false)
 })
