@@ -14,7 +14,7 @@ import (
 	"github.com/keelstead/keelstead/internal/management"
 )
 
-// historyBudget includes the optional count and the inventory check.
+// historyBudget includes the exact matching count and the inventory check.
 const historyBudget = 2 * time.Second
 
 // The main administrator sees every queue job. Roles added later must
