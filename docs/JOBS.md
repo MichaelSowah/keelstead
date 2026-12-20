@@ -107,6 +107,7 @@ An operator pause persists across restarts. It accepts ordinary submissions whil
 
 - `Paused` means an operator stopped dispatch. Use `keelstead agent resume` when ready.
 - `BlockedID` and `BlockReason` identify a pre-start host or inventory failure. Requests remain queued. Repair the problem, run `keelstead doctor` and resume. A persistent fault blocks again.
+- A registration has a domain but no environment until it succeeds. A registration review holds that name only. Other domains can proceed. Site reviews do not stop unrelated registrations. Full backups retain queue order. A queued full backup waiting on a site hold can therefore still delay later work.
 - `Holds` lists outstanding review and switched requests. A site hold covers its environment, any linked staging environment and overlapping full backups. Unrelated queued changes can proceed unless they depend on an earlier job, such as a [full backup waiting on that hold](#find-out-why-a-job-is-queued). A host-wide hold covers all ordinary jobs. Inspect and resolve the issue, then use `keelstead job ack ID` for that specific request. This releases waiting work immediately if other controls permit. Resume alone leaves holds intact. Acknowledgement neither reruns the request nor repairs the site.
 
 An eligible rollback goes ahead of ordinary work and waiting exclusive operations. The queue allows rollback during a review hold. An operator pause or dispatch block still prevents a new queued rollback. Direct rollback works with the agent stopped. Check the previous distinct release, current revision and site state before submitting.
@@ -147,9 +148,51 @@ This option requires the same target server, its original initialization UUID, a
 
 ## Upgrade order
 
-**v0.3.8 to v0.3.9.** Freeze producers and drain the queue, resolve reviews, disable management and pause dispatch. Protect the matching inventory, queue, configuration, key recovery material and programs off-host. Check the full backup separately. Start the matching v0.3.9 agent with a settled queue 4. It validates the layout and upgrades to queue 5 transactionally. Inventory stays at its existing version. Confirm paused state and job history before resuming.
+**v0.3.8 to v0.3.9.** Perform the [read-only layout check](#queue-4-layout-check) before changing the host. Freeze producers and drain the queue, resolve reviews, disable management and pause dispatch. Protect the matching inventory, queue, configuration, key recovery material and programs off-host. Check the full backup separately. Start the matching v0.3.9 agent with a settled queue 4. It validates the layout and upgrades to queue 5 transactionally. Inventory stays at its existing version. Confirm paused state and job history before resuming.
 
 **Returning with current history.** Follow the [offline return procedure](REHEARSAL-v0.3.9.md#e--export-the-current-queue). With management disabled, dispatch paused, the agent stopped and work settled, run `keelstead queue export --to=4 --output=NEW_DIRECTORY` using the v0.3.9 CLI as root. Use a new absolute path in a private root-owned 0700 directory. The command publishes a checked copy, action evidence and checksums. Browser sessions are discarded. Keep the evidence private. Install only the verified copy offline, together with the matching v0.3.8 binaries. An earlier queue snapshot would lose subsequent jobs. A later upgrade recovers retry bindings from authenticated terminal requests. Never submit the evidence file as work.
+
+### Queue 4 layout check
+
+Run as root against the current v0.3.8 queue before any swap. Schema number alone is insufficient.
+This uses the same ordered fields and NUL separators as `inspect.LayoutHash`. Stop if it fails.
+If SQLite is busy, let the writer finish before repeating. Never delete a sidecar or edit the layout.
+
+```bash
+python3 - <<'PY'
+import hashlib, pathlib, sqlite3, stat
+path = pathlib.Path("/var/lib/keelstead/queue.db")
+info = path.lstat()
+if not stat.S_ISREG(info.st_mode) or info.st_uid or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600:
+    raise SystemExit("Stop and inspect queue ownership and mode")
+for suffix in ("-journal", "-wal", "-shm"):
+    sidecar = pathlib.Path(str(path) + suffix)
+    if sidecar.exists() or sidecar.is_symlink():
+        raise SystemExit("Stop and inspect queue sidecar")
+db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
+db.execute("PRAGMA query_only=ON")
+db.execute("BEGIN")
+if db.execute("PRAGMA user_version").fetchone() != (4,):
+    raise SystemExit("Expected queue schema 4")
+digest = hashlib.sha256()
+for row in db.execute("""SELECT type,name,tbl_name,coalesce(sql,'') FROM sqlite_schema
+                         WHERE name NOT GLOB 'sqlite_stat*' ORDER BY type,name"""):
+    for value in row:
+        digest.update(value.encode("utf-8") + bytes(1))
+db.rollback()
+db.close()
+print("Queue 4 layout", digest.hexdigest())
+if digest.hexdigest() != "baf9d7e016869359f04603e99b1ec0309c3c0d8a75727a7f8a0c7fc9fc481f7b":
+    raise SystemExit("Stop before upgrade and review schema differences")
+PY
+```
+
+Recheck after draining. Settle queued, waiting, running and incompatible jobs, unfinished or
+payload-bearing requests, outstanding backup bindings, unacknowledged review and switched holds
+and any dispatch block with the previous agent. Acknowledged history is allowed. Keep the complete
+protected set until the return and re-upgrade are verified. Export retries in the same private
+parent clean up interrupted v0.3.9-rc.2 staging directories for this host under the agent and
+writer locks. Foreign, unrecognized and older unmarked directories are left alone.
 
 ### Earlier releases
 

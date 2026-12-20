@@ -1,6 +1,6 @@
 # Keelstead roadmap
 
-**Development status · 20 December 2026 · v0.1, v0.2, v0.2.1, v0.2.2, v0.3.1, v0.3.2, v0.3.3 and v0.3.4 closed · [v0.3.5 released and tagged](milestones/v0.3.5.md#release-notes) · [v0.3.6 released and tagged](milestones/v0.3.6.md#release-notes) · [v0.3.7](milestones/v0.3.7.md) and [v0.3.8](milestones/v0.3.8.md) tagged · [v0.3.9-rc.1 under local review](milestones/v0.3.9.md)**
+**Development status · 20 December 2026 · v0.1, v0.2, v0.2.1, v0.2.2, v0.3.1, v0.3.2, v0.3.3 and v0.3.4 closed · [v0.3.5 released and tagged](milestones/v0.3.5.md#release-notes) · [v0.3.6 released and tagged](milestones/v0.3.6.md#release-notes) · [v0.3.7](milestones/v0.3.7.md) and [v0.3.8](milestones/v0.3.8.md) tagged · [v0.3.9-rc.2 under local review](milestones/v0.3.9.md)**
 
 | Recent checkpoint | Status | Evidence or remaining work |
 |---|---|---|

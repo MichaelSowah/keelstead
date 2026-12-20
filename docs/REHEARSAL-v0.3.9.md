@@ -27,6 +27,12 @@ systemctl list-units --type=timer --all --no-legend --no-pager |
   awk '$1 ~ /^keelstead-backup-.*\.timer$/{print $1,$3,$4}' | sort
 ```
 
+**Before Gate B**, run the [read-only queue 4 layout check](JOBS.md#queue-4-layout-check)
+as root. Require schema 4 and exactly
+`baf9d7e016869359f04603e99b1ec0309c3c0d8a75727a7f8a0c7fc9fc481f7b`.
+Stop on a mismatch, even with valid integrity and foreign keys. Preserve the old queue and programs.
+Report the schema differences privately before considering any compatibility change.
+
 ## B · Monitor, freeze and protect
 
 Create new private 0700 evidence directories `/root/ks039` and `~/ks039-review`. Stop if either
@@ -40,7 +46,8 @@ on the host. Verify the saved v0.3.8 files separately. Stop on any unit or confi
 
 Follow [the recovery checklist](REHEARSAL-TEMPLATE.md#b--freeze-writes-and-prepare-recovery).
 Freeze direct, CI and scheduled producers. Stop only previously active backup timers. Drain jobs and
-captures, resolve holds and pause dispatch. Pausing alone still allows submissions. Take and verify
+captures, clear incompatible jobs, resolve and acknowledge holds and clear dispatch blocks
+before pausing dispatch. Repeat the Gate A layout check while frozen. Pausing alone still allows submissions. Take and verify
 a full backup and protect a matching recovery set including the queue, inventory, audit, binaries,
 units, settings and key recovery material. Host archives exclude the queue. Take offline copies with
 the password socket, helpers, management and agent stopped. Require off-host verification by the
@@ -51,7 +58,7 @@ each gate. Expect new backup receipts and coverage where applicable.
 
 Use the [program replacement sequence](UPGRADE-v0.3.6.md#3-install-v036-while-keeping-schema-25)
 with the approved candidate only. Leave the identical units in place. Compare installed bytes
-before starting the agent and password socket. Expect all three versions `v0.3.9-rc.1`,
+before starting the agent and password socket. Expect all three versions `v0.3.9-rc.2`,
 dashboard hash as recorded, paused dispatch, **queue 5** after agent startup and **inventory 27**
 throughout. No inventory upgrade command. Verify all prior jobs, acknowledgements, audit continuity,
 original routes, containers and health before resuming dispatch. Timers and outside submissions
@@ -89,7 +96,11 @@ curl -fsS --cacert /var/lib/caddy/.local/share/caddy/pki/authorities/local/root.
    Preview rollback to the first digest. Cancel once and check no submission. Preview again and
    type the exact name. Require one successful rollback job, committed r3 and the first marker on
    the same local URL. A switched result requires review, never a second rollback.
-5. Require seven additional completed jobs and matching action bindings. Confirm no new processes.
+5. Account for **11 operations**. Require seven successful dashboard action jobs and seven
+   matching bindings (six registrations and one rollback). Two private deploys and two activations
+   are direct CLI operations. Only the seven dashboard jobs appear in `queue.db`. When inspecting
+   inventory journal rows, group the rollback's private candidate and route switch under its single
+   request ID. They are two rows for one rollback. Confirm no new processes.
    Check both monitors and original sites. Sign out, drain and disable management. Verify 9443
    closed and the management socket and service inactive.
 
