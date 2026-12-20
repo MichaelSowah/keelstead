@@ -16,11 +16,12 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/keelstead/keelstead/internal/inspect"
 	"github.com/keelstead/keelstead/internal/vault"
 	_ "modernc.org/sqlite"
 )
 
-const queueSchemaVersion = 4
+const queueSchemaVersion = 5
 
 const schema = `CREATE TABLE IF NOT EXISTS control (
  singleton INTEGER PRIMARY KEY CHECK(singleton=1),paused INTEGER NOT NULL
@@ -62,7 +63,7 @@ func open(path string, key []byte) (*store, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err = prepareQueue(db); err != nil {
+	if err = prepareQueue(db, key); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -97,7 +98,7 @@ func queueDB(path string, create bool) (*sql.DB, error) {
 
 // The singleton agent lock covers this check and the migration. Check
 // compatibility before changing even the persistent journal mode.
-func prepareQueue(db *sql.DB) error {
+func prepareQueue(db *sql.DB, keys ...[]byte) error {
 	var version int
 	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return err
@@ -122,17 +123,23 @@ func prepareQueue(db *sql.DB) error {
 		return err
 	}
 	defer tx.Rollback()
-	if err = upgradeQueue(tx, version); err != nil {
+	if err = upgradeQueue(tx, version, keys...); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
-func upgradeQueue(tx *sql.Tx, version int) error {
+func upgradeQueue(tx *sql.Tx, version int, keys ...[]byte) error {
 	var err error
+	if version == 4 {
+		hash, e := inspect.LayoutHash(context.Background(), inspect.Queries(tx))
+		if e != nil || hash != legacyHash {
+			return errors.New("unrecognized schema 4 queue")
+		}
+	}
 	if _, err = tx.Exec(schema); err != nil {
 		return err
 	}
-	if version == 2 || version == 3 {
+	if version >= 2 && version <= 4 {
 		var n int
 		if err = tx.QueryRow("SELECT count(*) FROM requests WHERE state IN ('queued','waiting','running')").Scan(&n); err != nil {
 			return err
@@ -144,8 +151,15 @@ func upgradeQueue(tx *sql.Tx, version int) error {
 	if _, err = tx.Exec(accountSchema); err != nil {
 		return err
 	}
-	if _, err = tx.Exec(apiBackupSchema + "PRAGMA user_version=4;"); err != nil {
+	if _, err = tx.Exec(apiBackupSchema + actionSchema + "PRAGMA user_version=5;"); err != nil {
 		return err
+	}
+	if version == 4 {
+		var key []byte
+		if len(keys) > 0 {
+			key = keys[0]
+		}
+		return rebind(tx, key)
 	}
 	return nil
 }
@@ -258,7 +272,14 @@ func (s *store) load(j *Job) (Request, error) {
 	if Decode(raw, &r) != nil || r.Validate() != nil || r.ID != j.ID || r.Operation != j.Operation || r.Domain != j.Domain || r.ExpectedRevision != j.ExpectedRevision {
 		return r, errors.New("request metadata mismatch")
 	}
-	if j.Actor != localActor {
+	if j.Actor != localActor && j.Operation != "backup" {
+		var valid bool
+		err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM api_actions a JOIN operator o ON o.id=a.actor AND o.generation=a.generation AND o.enabled=1
+ WHERE job=? AND actor=? AND fingerprint=? AND coalesce(environment,'')=? AND server=? AND inventory=? AND revision=? AND domain=? AND operation=? AND state='queued')`, j.ID, j.Actor, fp, j.Environment, j.Server, j.Inventory, j.ExpectedRevision, j.Domain, j.Operation).Scan(&valid)
+		if err != nil || !valid || j.Action == "" {
+			return r, errAction
+		}
+	} else if j.Actor != localActor {
 		if j.Operation != "backup" || r.Domain == "" || j.Environment == "" {
 			return r, errors.New("invalid operator target")
 		}

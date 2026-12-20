@@ -29,6 +29,7 @@ const usage = `Keelstead — single-server host management
   keelstead api enable|disable
   keelstead operator create|reset|revoke
   keelstead audit export [--purge]
+  keelstead queue export --to=4 --output=NEW_DIRECTORY
   keelstead agent status|pause|resume
   keelstead job submit < request.json
   keelstead job list
@@ -119,6 +120,20 @@ func runAs(euid int, args []string, out, errs io.Writer) int {
 		return 0
 	}
 	switch args[0] {
+	case "queue":
+		if len(args) != 4 || args[1] != "export" || args[2] != "--to=4" || !strings.HasPrefix(args[3], "--output=") {
+			fmt.Fprintln(errs, "usage: keelstead queue export --to=4 --output=NEW_DIRECTORY")
+			return 2
+		}
+		if euid != 0 {
+			fmt.Fprintln(errs, "keelstead queue export must run as root")
+			return 1
+		}
+		if err := host.Sites().ExportQueue(context.Background(), strings.TrimPrefix(args[3], "--output=")); err != nil {
+			return operationError(errs, err)
+		}
+		fmt.Fprintln(out, "Verified schema 4 copy. The live queue is unchanged.")
+		return 0
 	case "inventory":
 		// Leave malformed recovery requests to the usage parser.
 		if len(args) == 2 && args[1] == "recover" && euid != 0 {

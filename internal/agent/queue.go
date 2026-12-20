@@ -455,7 +455,7 @@ func (q *Queue) runOne() (bool, error) {
 	q.mu.Lock()
 	if q.reason != "" && q.blockedID != "" {
 		var cancelled bool
-		if q.store.db.QueryRow("SELECT EXISTS(SELECT 1 FROM api_backups WHERE job=? AND state='cancelled')", q.blockedID).Scan(&cancelled) == nil && cancelled {
+		if q.store.db.QueryRow("SELECT EXISTS(SELECT 1 FROM requests WHERE id=? AND state='cancelled')", q.blockedID).Scan(&cancelled) == nil && cancelled {
 			q.reason, q.blockedID = "", ""
 		}
 	}

@@ -12,8 +12,7 @@ import (
 
 // CheckRecoveryLayout pins the queue schema without opening or migrating the agent.
 func CheckRecoveryLayout(version int, hash string) error {
-	const schema4Hash = "baf9d7e016869359f04603e99b1ec0309c3c0d8a75727a7f8a0c7fc9fc481f7b"
-	if version != queueSchemaVersion || hash != schema4Hash {
+	if version != queueSchemaVersion || hash != currentHash {
 		return errors.New("unrecognized queue layout")
 	}
 	return nil
@@ -64,7 +63,7 @@ func retirementQueue(ctx context.Context, q inspect.Reader, v int, id string, hi
 		return errors.New("preview requires current queue schema")
 	}
 	rules := map[string]inspect.Rule{}
-	for _, table := range []string{"control", "requests", "acknowledgements", "operator", "sessions", "audit", "denials", "api_backups", "dispatch_block"} {
+	for _, table := range []string{"control", "requests", "acknowledgements", "operator", "sessions", "audit", "denials", "api_backups", "api_actions", "dispatch_block"} {
 		rules[table] = inspect.Rule{Disposition: "keep"}
 	}
 	tables, e := inspect.Relationships(ctx, q, rules)
@@ -74,14 +73,18 @@ func retirementQueue(ctx context.Context, q inspect.Reader, v int, id string, hi
 	if len(tables) != len(rules) {
 		return errors.New("incomplete queue schema")
 	}
+	if err := actionPairs(ctx, q); err != nil {
+		return err
+	}
 	// Preserve terminal results and idempotency, even after a domain is reused.
 	if e = q.QueryRowContext(ctx, `SELECT count(*) FROM (
  SELECT id FROM requests WHERE json_extract(binding,'$.Environment')=?1 OR json_extract(binding,'$.StageID')=?1
- UNION SELECT job FROM api_backups WHERE environment=?1)`, id).Scan(history); e != nil {
+ UNION SELECT job FROM api_backups WHERE environment=?1 UNION SELECT job FROM api_actions WHERE environment=?1)`, id).Scan(history); e != nil {
 		return e
 	}
 	rows, e := q.QueryContext(ctx, `SELECT id FROM requests WHERE state IN ('queued','waiting','running','incompatible')
  UNION SELECT id FROM review_holds UNION SELECT request_id FROM dispatch_block
+ UNION SELECT job FROM api_actions WHERE state IN ('queued','waiting','running','incompatible')
  UNION SELECT job FROM api_backups WHERE state IN ('queued','waiting','running','incompatible') ORDER BY 1`)
 	if e != nil {
 		return e

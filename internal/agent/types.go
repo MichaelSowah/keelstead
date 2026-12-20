@@ -117,6 +117,7 @@ func (r Request) Validate() error {
 
 // Binding is resolved by the host, never supplied by the socket caller.
 type Binding struct {
+	Action                       string `json:",omitempty"`
 	Server, Environment, StageID string
 	Inventory                    string
 	Config                       int64
