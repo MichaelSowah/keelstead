@@ -522,6 +522,9 @@ async function run(engine) {
 
     // A batch is capped at 40 API reads. A partial list must be explicit
     // and sites beyond it remain reachable and searchable.
+    // Detach the previous view before intercepting requests. Its in-flight
+    // list reads must not count against the new document's 40-read cap.
+    await p.goto('about:blank')
     const sitesURL = u => u.pathname === '/api/v1/environments'
     let batches = 0
     await p.route(sitesURL, r => {
@@ -533,7 +536,7 @@ async function run(engine) {
       }))
       return r.fulfill({json:{items,nextCursor:start===1000?'':String(start+25)}})
     })
-    await p.reload()
+    await p.goto(base+'/environments')
     await sitePage('Page 1 of 40 · 1000 loaded sites',25)
     assert.equal(batches,40)
     await click('Load more sites')
