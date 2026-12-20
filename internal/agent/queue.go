@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/keelstead/keelstead/internal/backup"
+	"github.com/keelstead/keelstead/internal/inspect"
 )
 
 type Queue struct {
@@ -35,6 +36,10 @@ type Queue struct {
 func Open(path string, key []byte, host Backend) (*Queue, error) {
 	s, err := open(path, key)
 	if err != nil {
+		return nil, err
+	}
+	if err = checkActions(s); err != nil {
+		s.db.Close()
 		return nil, err
 	}
 	q := &Queue{store: s, host: host, wake: make(chan struct{}, 1)}
@@ -106,6 +111,9 @@ func (q *Queue) acknowledge(id string, afterRestore bool) (Job, error) {
 	j, err := q.lookup(id)
 	if err != nil {
 		return Job{}, err
+	}
+	if j.Actor != localActor && j.Operation != "backup" && !runnableAction(j.Operation) {
+		return Job{}, errAction
 	}
 	if j.State != Review && j.State != Switched {
 		return Job{}, errors.New("request has no review hold")
@@ -733,4 +741,22 @@ func (q *Queue) signalRollback() {
 	if q.active != nil && q.active.State == "waiting" && q.active.Priority == 0 {
 		q.cancel()
 	}
+}
+
+// Refuse unfamiliar active work before recovery can claim, cancel or replay it.
+func checkActions(s *store) error {
+	if err := actionPairs(context.Background(), inspect.Queries(s.db)); err != nil {
+		return err
+	}
+	rows, err := s.db.Query(actionJobs)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		if _, err = verifiedRow(rows, s); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
 }

@@ -21,7 +21,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const queueSchemaVersion = 5
+const queueSchemaVersion = 6
 
 const schema = `CREATE TABLE IF NOT EXISTS control (
  singleton INTEGER PRIMARY KEY CHECK(singleton=1),paused INTEGER NOT NULL
@@ -138,6 +138,13 @@ const settledHistory = `NOT EXISTS(SELECT 1 FROM requests WHERE finished='' OR p
 
 func upgradeQueue(tx *sql.Tx, version int, keys ...[]byte) error {
 	var err error
+	if version == 5 {
+		var key []byte
+		if len(keys) > 0 {
+			key = keys[0]
+		}
+		return upgradeFive(tx, key)
+	}
 	if version == 4 {
 		hash, e := inspect.LayoutHash(context.Background(), inspect.Queries(tx))
 		if e != nil || hash != legacyHash {
@@ -166,7 +173,7 @@ func upgradeQueue(tx *sql.Tx, version int, keys ...[]byte) error {
 	if _, err = tx.Exec(accountSchema); err != nil {
 		return err
 	}
-	if _, err = tx.Exec(apiBackupSchema + actionSchema + "PRAGMA user_version=5;"); err != nil {
+	if _, err = tx.Exec(apiBackupSchema + actionSchema + "PRAGMA user_version=6;"); err != nil {
 		return err
 	}
 	if version == 4 {

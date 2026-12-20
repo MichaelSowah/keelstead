@@ -175,7 +175,7 @@ func (a *authenticator) retryAction(ctx context.Context, q retryReader, v action
 		}
 		// A missing attribution row must not silently release an old key.
 		var orphan bool
-		err = q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM requests r WHERE actor=? AND operation IN ('rollback','register')
+		err = q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM requests r WHERE actor=? AND operation<>'backup'
  AND json_extract(json_extract(binding,'$.Action'),'$.KeyHash')=?)`, v.Actor, base64.StdEncoding.EncodeToString(v.KeyHash)).Scan(&orphan)
 		if err != nil || orphan {
 			return management.Response{}, errAction

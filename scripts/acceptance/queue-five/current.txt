@@ -1,0 +1,55 @@
+package agent
+
+import (
+	"github.com/keelstead/keelstead/internal/inspect"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestReturnHelper(t *testing.T) {
+	ctx := t.Context()
+	dir := filepath.Dir(os.Args[0])
+	path := dir + "/working.db"
+	key, e := os.ReadFile(dir + "/fixture.key")
+	must(t, e)
+	s, e := open(path, key)
+	must(t, e)
+	defer s.db.Close()
+	must(t, checkedLayout(ctx, inspect.Queries(s.db), currentHash))
+	if os.Getenv("KS_COMPARE") == "yes" {
+		h := &authenticator{s: s}
+		rows, e := s.db.Query(actionJobs)
+		must(t, e)
+		var actions []actionRow
+		for rows.Next() {
+			v, err := verifiedRow(rows, s)
+			must(t, err)
+			actions = append(actions, v)
+		}
+		must(t, rows.Err())
+		must(t, rows.Close())
+		for _, v := range actions {
+			replay, err := h.retryAction(ctx, s.db, v)
+			must(t, err)
+			if replay.Code != "replayed" || replay.Submission.JobID != v.Job {
+				t.Fatal(replay)
+			}
+		}
+		if len(actions) != 2 {
+			t.Fatal(len(actions))
+		}
+		assertCount(t, s.db, 1, "requests WHERE actor='local-root' AND operation='backup' AND state='succeeded'")
+		assertCount(t, s.db, 3, "requests")
+		return
+	}
+	if os.Getenv("KS_FUTURE") == "yes" {
+		for _, op := range []string{"future-verb", "rollback"} {
+			a := syntheticAction(t, s, op)
+			must(t, s.finish(a.Job, Result{Success, "ok"}))
+		}
+	}
+	out := dir + "/return-" + os.Getenv("KS_FUTURE")
+	must(t, os.Mkdir(out, 0700))
+	must(t, ExportFive(ctx, path, out, "demo", "demo", key))
+}
