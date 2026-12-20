@@ -34,6 +34,10 @@ func validSealed(r Request, actor string) bool {
 		return false
 	}
 	r.PlanDigest = ""
+	if r.Publish && r.Operation != "activate" && r.Operation != "rollback" {
+		return false
+	}
+	r.Publish = false
 	if management.DeploymentAction(r.Operation) {
 		if r.Selection == nil || r.Domain == "" {
 			return false
@@ -127,7 +131,8 @@ func (a *authenticator) handleAction(ctx context.Context, r management.Request) 
 			p, b, err = h.ManagementRollback(ctx, r.Target)
 			res.Rollback = &p
 			input.Domain, input.ExpectedRevision = in.TypedDomain, in.Revision
-			if p.Domain != in.TypedDomain {
+			input.Publish = p.Publish
+			if p.Domain != in.TypedDomain || p.Publish != in.Publish {
 				refusal = "invalid"
 			} else if !p.Eligible || p.CurrentRevision != in.Revision || p.Digest != in.Digest || b.Environment != r.Target {
 				refusal = "stale_plan"
@@ -145,7 +150,10 @@ func (a *authenticator) handleAction(ctx context.Context, r management.Request) 
 			}
 		}
 		if err != nil {
+			var code Refusal
 			switch {
+			case errors.As(err, &code):
+				refusal = string(code)
 			case errors.Is(err, site.ErrMissing):
 				refusal = "not_found"
 			case errors.Is(err, ErrActionSchema):
@@ -315,6 +323,11 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 	}
 	if err = a.s.insert(ctx, tx, v.Actor, input, b, data); err != nil {
 		return empty, err
+	}
+	if input.Publish {
+		if _, err = tx.ExecContext(ctx, `INSERT INTO audit(actor,event,target,revision,request,job,outcome) VALUES(?,'loopback.publish',?,?,?,?, 'accepted')`, v.Actor, r.Target, v.Revision, v.Job, v.Job); err != nil {
+			return empty, err
+		}
 	}
 	reserved := rollback && q.priority == nil
 	if reserved {

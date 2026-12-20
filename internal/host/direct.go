@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/site"
 	"github.com/keelstead/keelstead/internal/static"
@@ -131,6 +132,11 @@ func (m SiteManager) switchDirect(ctx context.Context, db *inventory.Store, s si
 		prior, err := previousRelease(db, s)
 		if err != nil {
 			return err
+		}
+		if _, ok := ctx.Value(publicationKey{}).(agent.Request); ok {
+			if err = m.checkLocalOrigin(ctx, db, prior.Origin); err != nil {
+				return err
+			}
 		}
 		if err = m.checkArtifact(ctx, db, s, prior); err != nil {
 			return err

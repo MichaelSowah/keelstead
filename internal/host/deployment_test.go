@@ -29,7 +29,7 @@ func reviewDeployment(t *testing.T, m SiteManager, s site.Site, op string, in ma
 	t.Helper()
 	p, b, e := m.ManagementDeployment(t.Context(), s.ID, op, in)
 	must(t, e)
-	r := agent.Request{ID: uuid.NewString(), Operation: op, Domain: p.Domain, ExpectedRevision: p.Revision, PlanDigest: p.Plan, Selection: &in}
+	r := agent.Request{ID: uuid.NewString(), Operation: op, Domain: p.Domain, ExpectedRevision: p.Revision, PlanDigest: p.Plan, Publish: p.Publish, Selection: &in}
 	j := agent.Job{ID: r.ID, Domain: p.Domain, Binding: b, Operation: op, ExpectedRevision: p.Revision}
 	j.Action = "signed"
 	if r.Validate() == nil {

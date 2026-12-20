@@ -107,7 +107,11 @@ func (s *Store) ApproveOrigin(item site.Site, o site.Origin) error {
 	if n, e := result.RowsAffected(); e != nil || n == 0 {
 		return e
 	}
-	if _, err = tx.Exec(`INSERT INTO jobs(id,operation,target,step,finished_at) VALUES(?,'site.authorize',?,'complete',CURRENT_TIMESTAMP)`, uuid.NewString(), item.ID); err != nil {
+	id := uuid.NewString()
+	if _, err = tx.Exec(`INSERT INTO jobs(id,operation,target,step,finished_at) VALUES(?,'site.authorize',?,'complete',CURRENT_TIMESTAMP)`, id, item.ID); err != nil {
+		return err
+	}
+	if err = s.linkJob(tx, id); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -260,4 +264,23 @@ func (s *Store) OriginPage(ctx context.Context, item site.Site) ([]site.Origin, 
 		out = append(out, o)
 	}
 	return out, false, rows.Err()
+}
+
+// ReviewOrigin checks the same staging exclusions as approval and binds
+// the previous value so a concurrent change requires a new confirmation.
+func (s *Store) ReviewOrigin(item site.Site, o site.Origin) (string, error) {
+	if e := s.checkOrigin(item, o, false); e != nil {
+		return "", e
+	}
+	var prior string
+	e := s.db.QueryRow("SELECT address FROM origins WHERE site_id=? AND url=?", item.ID, o.URL).Scan(&prior)
+	if errors.Is(e, sql.ErrNoRows) {
+		return "", nil
+	}
+	return prior, e
+}
+func (s *Store) AssignedPort(ctx context.Context, port uint16) (bool, error) {
+	var held bool
+	err := s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM candidates WHERE port=?)", port).Scan(&held)
+	return held, err
 }

@@ -71,6 +71,20 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 	}
 	var o site.Origin
 	switch op {
+	case "approve-origin":
+		if s.Type != "proxy" || s.Candidate.Open() {
+			return p, invalid
+		}
+		var e error
+		o, e = site.ResolveOrigin(ctx, s.Domain, in.Origin)
+		if e != nil {
+			return p, invalid
+		}
+		p.Previous, e = db.ReviewOrigin(s, o)
+		if e != nil {
+			return p, stale
+		}
+		p.Protected = true
 	case "approve-repository":
 		if !s.Container() || site.Repository(in.Repository) != nil {
 			return p, invalid
@@ -121,12 +135,16 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 					return p, stale
 				}
 				if p.Visibility == "public" && strings.HasPrefix(o.URL, "http://") {
-					return p, agent.Refusal("loopback_public_cli_only")
+					p.Publish = true
+					p.Protected = true
 				}
 			}
 		}
 	default:
 		return p, invalid
+	}
+	if e := m.checkLocalOrigin(ctx, db, o); e != nil {
+		return p, e
 	}
 	p.Origin, p.Address = o.URL, o.Address
 	b.Action = ""

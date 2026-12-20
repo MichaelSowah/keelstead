@@ -86,7 +86,7 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 	if preview {
 		return a.deny(ctx, refusal), nil
 	}
-	input := Request{ID: uuid.NewString(), Operation: op, Domain: p.Domain, ExpectedRevision: p.Revision, Selection: &in.Selection, PlanDigest: p.Plan}
+	input := Request{ID: uuid.NewString(), Operation: op, Domain: p.Domain, ExpectedRevision: p.Revision, Selection: &in.Selection, Publish: p.Publish, PlanDigest: p.Plan}
 	if !q.lockForRead(ctx) {
 		return empty, errors.New("dispatcher busy")
 	}

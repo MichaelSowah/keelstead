@@ -182,6 +182,9 @@ func (m SiteManager) publish(ctx context.Context, db *inventory.Store, s site.Si
 	if err = m.syncProcesses(ctx, db, s, true, ""); err != nil {
 		return errors.Join(err, m.abortSwitch(db, p, s, true))
 	}
+	if err = m.checkPublication(ctx, db, s, mode); err != nil {
+		return errors.Join(err, m.abortSwitch(db, p, s, true))
+	}
 	if err = m.router.Install(ctx, before, after, false); err == nil {
 		err = m.verify(ctx, next)
 	} else if errors.Is(err, routing.ErrUntouched) {

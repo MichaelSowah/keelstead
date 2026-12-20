@@ -20,6 +20,9 @@ type RollbackGroup struct {
 	Replicas int    `json:"replicas"`
 }
 type RollbackPlan struct {
+	Origin          string          `json:"origin,omitempty"`
+	Address         string          `json:"address,omitempty"`
+	Publish         bool            `json:"publish,omitempty"`
 	Domain          string          `json:"domain"`
 	CurrentRevision int64           `json:"currentRevision"`
 	TargetRevision  int64           `json:"targetRevision"`
@@ -49,6 +52,7 @@ type RegistrationPlan struct {
 	Digest      string      `json:"planDigest"`
 }
 type ActionInput struct {
+	Publish bool `json:"publish,omitempty"`
 	Application
 	Revision    int64  `json:"expectedRevision,omitempty"`
 	TypedDomain string `json:"typedDomain,omitempty"`
@@ -109,6 +113,12 @@ func ParseAction(op string, data []byte) (in ActionInput, ok bool) {
 		delete(fields, "planDigest")
 	}
 	if op == "rollback" {
+		if fields["publish"] {
+			if !in.Publish {
+				return in, false
+			}
+			delete(fields, "publish")
+		}
 		name, e := site.Domain(in.TypedDomain)
 		return in, needs("typedDomain", "expectedRevision") && in.Revision >= 2 && e == nil && name == in.TypedDomain
 	}

@@ -72,7 +72,7 @@ func (m SiteManager) binding(db *inventory.Store, h inventory.Server, r agent.Re
 	}
 	if r.Operation == "rollback" && r.PlanDigest != "" {
 		plan, e := rollbackPlan(db, s, b)
-		if e != nil || !plan.Eligible || plan.Digest != r.PlanDigest {
+		if e != nil || !plan.Eligible || plan.Digest != r.PlanDigest || plan.Publish != r.Publish {
 			return b, errStaleBinding
 		}
 	}
@@ -199,6 +199,11 @@ func (m SiteManager) bindContext(ctx context.Context, r agent.Request, expected 
 		}
 		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
+		if r.PlanDigest != "" {
+			if e = m.checkLocalOrigin(ctx, db, prior.Origin); e != nil {
+				return e
+			}
+		}
 		return m.checkArtifact(ctx, db, s, prior)
 	})
 	return
@@ -223,6 +228,9 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 		if err != nil {
 			return err
 		}
+		if r.PlanDigest != "" && (r.Operation == "rollback" || r.Operation == "activate") {
+			ctx = context.WithValue(ctx, publicationKey{}, r)
+		}
 		if r.Selection != nil {
 			s, e := db.ActiveEnvironment(ctx, b.Environment)
 			if e != nil || registrationReady(db) != nil {
@@ -230,7 +238,7 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 				return nil
 			}
 			p, e := m.deploymentPlan(ctx, db, s, b, r.Operation, *r.Selection)
-			if e != nil || p.Plan != r.PlanDigest {
+			if e != nil || p.Plan != r.PlanDigest || p.Publish != r.Publish {
 				result = agent.Result{State: agent.Failed, Info: "stale_plan"}
 				return nil
 			}
@@ -349,6 +357,22 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 		} else if storageError(err) {
 			return agent.Result{State: agent.Failed, Info: agent.BackupStorageFailure}
 		}
+	case "approve-origin":
+		err = m.updateSite(ctx, r.Domain, false, func(db *inventory.Store, s site.Site) error {
+			h, e := db.Server()
+			if e != nil {
+				return e
+			}
+			inv, e := db.InventoryID()
+			if e != nil {
+				return e
+			}
+			p, e := m.deploymentPlan(ctx, db, s, agent.Binding{Server: h.ID, Environment: s.ID, Inventory: inv, Config: s.Config}, r.Operation, *r.Selection)
+			if e != nil || p.Plan != r.PlanDigest {
+				return agent.Refusal("stale_plan")
+			}
+			return db.ApproveOrigin(s, site.Origin{URL: p.Origin, Address: p.Address})
+		})
 	case "approve-repository":
 		err = m.updateSite(ctx, r.Domain, false, func(db *inventory.Store, s site.Site) error { return db.Authorize(s, r.Selection.Repository) })
 	case "launch":

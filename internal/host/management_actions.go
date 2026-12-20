@@ -120,9 +120,9 @@ func rollbackPlan(db *inventory.Store, s site.Site, b agent.Binding) (management
 	if e != nil {
 		return p, e
 	}
-	if s.Mode == "public" && strings.HasPrefix(previous.Origin.URL, "http://") {
-		p.Refusal = "loopback_public_cli_only"
-		return p, nil
+	if s.Type == "proxy" {
+		p.Origin, p.Address = previous.Origin.URL, previous.Origin.Address
+		p.Publish = s.Mode == "public" && strings.HasPrefix(p.Origin, "http://")
 	}
 	p.TargetRevision, p.TargetRelease = rev, previous.ReleaseID
 	p.TargetAt, e = db.Published(s.ID, rev)
@@ -152,7 +152,7 @@ func rollbackPlan(db *inventory.Store, s site.Site, b agent.Binding) (management
 		p.Workers = append(p.Workers, management.RollbackGroup{Group: name, Replicas: n})
 	}
 	p.Eligible = true
-	p.Digest = planHash("rollback/v1", b, p, s.Active.ID, previous.ID, procs)
+	p.Digest = planHash("rollback/v1", b, p, s.Mode, s.MemoryLimit(), s.Active, previous, procs)
 	return p, nil
 }
 
@@ -176,10 +176,14 @@ func (m SiteManager) ManagementRollback(ctx context.Context, id string) (p manag
 	if err == nil && p.Eligible {
 		// The same preflight protects the CLI and the API. No writer or queue
 		// lock is held while inspecting services, artifacts or the bridge pool.
-		r := agent.Request{Operation: "rollback", Domain: p.Domain, ExpectedRevision: p.CurrentRevision, PlanDigest: p.Digest}
+		r := agent.Request{Operation: "rollback", Domain: p.Domain, ExpectedRevision: p.CurrentRevision, PlanDigest: p.Digest, Publish: p.Publish}
 		probe, cancel := context.WithTimeout(ctx, 3*time.Second)
 		defer cancel()
 		if _, e := m.bindContext(probe, r, &b, m.host.settledOrOwned); e != nil {
+			var reason agent.Refusal
+			if errors.As(e, &reason) {
+				return p, b, e
+			}
 			p.Eligible = false
 			p.Refusal = "unavailable"
 			p.Digest = ""
