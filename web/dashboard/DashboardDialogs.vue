@@ -1,7 +1,8 @@
 <script>
 import { useDashboard } from './context.js'
+import DeploymentDialog from '../src/live/DeploymentDialog.vue'
 import ApplicationDialog from '../src/live/ApplicationDialog.vue'
-export default { components: { ApplicationDialog }, setup: useDashboard }
+export default { components: { ApplicationDialog, DeploymentDialog }, setup: useDashboard }
 </script>
 <template>
   <UModal
@@ -121,6 +122,7 @@ export default { components: { ApplicationDialog }, setup: useDashboard }
             <Icon name="arrow-right" />
           </UButton>
         </template>
+        <DeploymentDialog v-if="modal.kind === 'deployment'" :key="modal.action" :model="modal" @cancel="closePanel" />
         <ApplicationDialog v-if="modal.kind === 'application'" :key="modal.action" :model="modal" @cancel="closePanel" />
         <template v-for="f in [modal.values]">
           <form v-if="['form', 'confirm'].includes(modal.kind)" @submit.prevent="submit" autocomplete="off">

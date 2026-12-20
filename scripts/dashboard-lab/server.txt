@@ -493,3 +493,17 @@ func TestLocalDashboard(t *testing.T) {
 		return result
 	}, dashboard{files: files})))
 }
+
+func (h demoHost) ManagementDeployment(ctx context.Context, id, op string, in management.Selection) (management.DeploymentPlan, Binding, error) {
+	e, err := h.ManagementEnvironment(ctx, id)
+	b := h.binding
+	b.Environment = id
+	p := management.DeploymentPlan{Action: op, Type: e.Type, Domain: e.Domain, Revision: e.Revision, Health: "/ready", Config: 3, Memory: 256, Workers: 3, Scheduler: true, Visibility: "public", Candidate: in.Candidate, Repository: in.Repository, Origin: in.Origin, Release: in.Digest, Plan: strings.Repeat("c", 64)}
+	if e.Type == "proxy" && op == "activate" {
+		p.Publish = true
+		p.Origin = "http://127.0.0.1:12000"
+		p.Address = "127.0.0.1:12000"
+	}
+	p.Protected = p.Publish || strings.HasPrefix(op, "approve-")
+	return p, b, err
+}

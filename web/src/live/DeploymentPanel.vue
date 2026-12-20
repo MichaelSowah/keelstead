@@ -7,6 +7,10 @@ import { utc } from '../presentation'
 const props = defineProps({ site: { type: Object, required: true }, overview: Boolean })
 const { go } = useDashboard()
 const failure = inject('deploymentFailure')
+const openReview = inject('deploymentAction')
+function review(action) {
+  openReview(props.site, action, ['discard', 'activate'].includes(action) ? candidate.value : null)
+}
 const panel = ref('')
 const candidate = ref(null)
 const state = ref('loading')
@@ -86,6 +90,26 @@ function toggle(section) {
           :aria-expanded="panel === 'ci'" @click="toggle('ci')"><Icon name="history" /> CI history</UButton>
         <UButton v-if="site.type !== 2" variant="link" color="neutral" class="btn smallbtn"
           :aria-expanded="panel === 'sources'" @click="toggle('sources')"><Icon name="shield-check" /> Approved sources</UButton>
+      </div>
+    </div>
+    <div v-if="!overview && !site.staging && !site.privateRecovery && state === 'loaded'" class="runActions">
+      <div class="deploymentTools">
+        <template v-if="candidate">
+          <UButton v-if="candidate.step === 'ready' && !site.stopped" variant="link" color="neutral" class="primary" @click="review('activate')">Activate release</UButton>
+          <UButton variant="link" color="neutral" class="btn" @click="review('discard')">Discard candidate</UButton>
+        </template>
+        <template v-else>
+          <UButton v-if="site.type !== 2 && !site.stopped" variant="link" color="neutral" class="primary" @click="review('launch')">Deploy privately</UButton>
+          <small v-if="site.type === 2">Prepare static files on the server, then refresh to review the candidate.</small>
+          <UButton v-else variant="link" color="neutral" class="btn" @click="review(site.container ? 'approve-repository' : 'approve-origin')">{{ site.container ? 'Approve repository' : 'Approve origin' }}</UButton>
+        </template>
+      </div>
+      <div v-if="site.container" class="deploymentTools">
+        <UButton v-if="!candidate" variant="link" color="neutral" class="btn" @click="review('memory')">Change memory</UButton>
+        <template v-if="site.rev">
+          <UButton v-if="!candidate && !site.stopped" variant="link" color="neutral" class="btn" @click="review('restart')">Restart site</UButton>
+          <UButton variant="link" color="neutral" class="btn" @click="review(site.stopped ? 'start' : 'stop')">{{ site.stopped ? 'Start site' : 'Stop site' }}</UButton>
+        </template>
       </div>
     </div>
     <div v-if="panel" class="deploymentDetail">

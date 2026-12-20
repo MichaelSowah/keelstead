@@ -29,6 +29,9 @@ const labels: Record<string, string> = {
 export const statusLabel = (s: string) => Object.hasOwn(labels, s) ? labels[s] : human(s)
 export function jobResult(state: string, result: string) {
   if (result === 'stale_plan') return 'The reviewed plan changed. Preview again.'
+  if (result === 'image_pull_failed') return 'Could not pull the active image. Check registry access and that the digest is still available.'
+  if (result === 'readiness_failed') return 'The new container did not pass readiness checks.'
+  if (result === 'capacity') return 'Insufficient capacity for a new deployment.'
   if (result === 'domain_taken') return 'Another site claimed the domain.'
   if (result === 'storage') return 'Storage failure after acceptance. Run keelstead doctor and keelstead backup history.'
   if (pending(state) && (!result || result === 'pending' || result === 'unknown')) return 'Not finished yet'
@@ -49,7 +52,9 @@ export function age(value: string | null, now: number) {
 // Job names follow the Refined preview.
 const operations: Record<string, string> = {
   register: 'Register application', backup: 'Capture backup', deploy: 'Deploy release', rollback: 'Roll back release', promote: 'Promote release',
-  migrate: 'Run migration', discard: 'Discard staging'
+  migrate: 'Run migration', discard: 'Discard candidate', launch: 'Deploy privately', activate: 'Activate release',
+  'approve-repository': 'Approve repository', 'approve-origin': 'Approve origin',
+  start: 'Start site', stop: 'Stop site', restart: 'Restart site', memory: 'Change memory'
 }
 export function jobName(job: { operation: string; scope: string }) {
   if (job.operation === 'backup' && job.scope === 'server') return 'Full backup'

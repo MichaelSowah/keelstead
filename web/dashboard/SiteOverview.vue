@@ -6,7 +6,9 @@ export default { setup: useDashboard }
   <template v-if="s.page === 'Overview'">
     <section v-if="curr.registered" class="card pad firstDeploy">
       <h2>Not deployed yet</h2>
-      <p>Registered at revision 0. Run the first deployment on the server after setting the variables below.</p>
+      <p>Registered at revision 0. Review your source, deploy privately, then activate the verified candidate.</p>
+      <UButton v-if="s.live && !curr.staging && !curr.privateRecovery" variant="link" color="neutral" class="btn" @click="go('Deployments', curr)">Open Deployments</UButton>
+      <details><summary>{{ curr.type === 2 ? 'Prepare static files on the server' : 'Command-line alternative' }}</summary>
       <template v-if="curr.container">
         <p>Authorize the repository and use a digest-pinned application image. To provision PostgreSQL first, run the optional database command.</p>
         <code>keelstead database create {{ curr.name }} app</code>
@@ -23,8 +25,9 @@ export default { setup: useDashboard }
         <code>keelstead site authorize {{ curr.name }} --upstream="$UPSTREAM"</code>
         <code>keelstead site deploy {{ curr.name }} --upstream="$UPSTREAM" --private --expected-revision=0</code>
       </template>
-      <p>After the private deployment succeeds, use the returned candidate ID to activate locally and check the site.</p>
-      <code>keelstead site activate {{ curr.name }} --candidate="$CANDIDATE" --local --expected-revision=0</code>
+      <p>After the private deployment succeeds, use the returned candidate ID to activate with the intended visibility and check the site.</p>
+      <code>keelstead site activate {{ curr.name }} --candidate="$CANDIDATE" {{ curr.name.endsWith('.test') ? '--local' : '--public' }} --expected-revision=0</code>
+      </details>
     </section>
     <div class="overview">
       <div class="card pad">

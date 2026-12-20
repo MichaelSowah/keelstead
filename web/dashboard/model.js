@@ -121,7 +121,7 @@ export function createModel(source) {
   }
   function closePanel() {
     const m = modal.value
-    if (m?.kind === 'application' && m.sending) return
+    if (['application', 'deployment'].includes(m?.kind) && m.sending) return
     if (m?.kind === 'inspect' && m.editing && m.file.body !== m.values.content) {
       m.exit = true
       return

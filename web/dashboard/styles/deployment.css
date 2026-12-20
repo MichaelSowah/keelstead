@@ -94,3 +94,18 @@
   .deploymentBar, .deploymentDetail { padding: 14px; }
   .deploymentTools { margin-top: 4px; }
 }
+.runActions {
+  padding: 14px 20px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 12px;
+  border-top: 1px solid var(--line);
+}
+.runActions .deploymentTools {
+  display: flex;
+  flex-wrap: wrap;
+}
+.firstDeploy details { margin-top: 16px; }
+.firstDeploy summary { color: var(--sub); cursor: pointer; }
+.applicationFlow strong, .applicationFlow label { overflow-wrap: anywhere; }

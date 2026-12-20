@@ -4,7 +4,7 @@
 import { reactive, watch, nextTick, provide } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useConsole } from '../console'
-import { Failure, historyRanges, request, validSummary } from '../api'
+import { deploymentActions, Failure, historyRanges, request, validSummary } from '../api'
 import { readRelease } from '../deployments'
 import { finished } from '../backups'
 import { human, jobName, jobResult, jobTarget, sourceName, statusLabel, utc, waitReasons } from '../presentation'
@@ -111,6 +111,7 @@ const scheduleFrom = (x, site) => ({
 function settingsInto(site, x) {
   const onOff = (v) => (v ? 'Enabled' : 'Disabled')
   const pending = x.liveMemoryMiB !== null && x.liveMemoryMiB !== x.memoryMiB
+  site.memoryMiB = x.memoryMiB
   site.settings = {
     'HTTP port': x.port ? String(x.port) : '',
     'Health path': x.healthPath,
@@ -136,6 +137,12 @@ const logNotes = {
 
 // Audit trail: fixed codes become words; the operator's ID never arrives.
 const auditActions = {
+  'session.verified': 'Password confirmed',
+  'loopback.publish': 'Local service publication requested',
+  ...Object.fromEntries(deploymentActions.flatMap(op => [
+    [op + '.accepted', jobName({operation: op}) + ' requested'],
+    [op + '.transition', jobName({operation: op}) + ' status changed']
+  ])),
   'session.login': 'Signed in',
   'session.logout': 'Signed out',
   'register.accepted': 'Registration requested',
@@ -500,6 +507,11 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
   const route = useRoute()
   const c = useConsole({ allSites: true, accepted: (id, jobId, revision) => follow(id, jobId, revision) })
   provide('deploymentFailure', c.lookupFailure)
+  provide('deploymentAction', (site, action, candidate) => open({
+    kind: 'deployment', action, site, candidate, title: jobName({ operation: action }),
+    send: c.applicationRequest, failure: c.lookupFailure,
+    accepted: id => router.push('/jobs/' + id)
+  }))
   async function releaseDetails(site, release) {
     const controller = new AbortController()
     open({ kind: 'confirm', label: 'Done', title: 'Release r' + release.rev, text: 'Reading release…' })
@@ -596,6 +608,8 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
   function jobText(job) {
     if (['queued', 'waiting', 'running'].includes(job.state))
       return c.paused.value ? 'Updates paused. Open the job again to refresh it.' : 'Updating automatically.'
+    if (job.state === 'switched' && ['activate', 'restart'].includes(job.operation))
+      return 'Traffic switched to revision ' + job.committedRevision + '. Check workers, scheduler and cleanup before acknowledging.'
     if (job.state === 'switched' && job.operation === 'rollback')
       return 'Traffic has moved. Check workers, scheduler and cleanup before acknowledging in the CLI. Rolling back again can restore the failing release.'
     if (job.operation === 'register' && job.state === 'succeeded' && job.siteActive) return 'Registered, not yet deployed.'
