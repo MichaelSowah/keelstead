@@ -66,6 +66,8 @@ function toggle(section) {
       <div class="deploymentSummary" aria-live="polite">
         <Icon name="layers" />
         <strong>Private candidate</strong>
+        <span v-if="site.stagingOf">Staging</span>
+        <span v-else-if="site.privateRecovery">Private recovery</span>
         <span v-if="state === 'loading'">Checking…</span>
         <span v-else-if="state === 'failed'" class="deploymentWarning">Could not check. Refresh to try again.</span>
         <template v-else-if="candidate">
@@ -97,9 +99,11 @@ function toggle(section) {
       <template v-else-if="panel === 'sources'">
         <h3>{{ site.container ? 'Approved repository' : 'Approved origins and pinned addresses' }}</h3>
         <code v-if="detail.repository">{{ detail.repository }}</code>
-        <div v-else-if="detail.origins.length" v-for="pin in detail.origins" :key="pin.url" class="deploymentPin">
-          <code>{{ pin.url }}</code><code>{{ pin.address }}</code>
-        </div>
+        <template v-else-if="detail.origins.length">
+          <div v-for="pin in detail.origins" :key="pin.url" class="deploymentPin">
+            <code>{{ pin.url }}</code><code>{{ pin.address }}</code>
+          </div>
+        </template>
         <p v-else>{{ site.container ? 'No approved repository.' : 'No approved origins.' }}</p>
         <p v-if="detail.truncated">Showing the first 25 origins.</p>
       </template>

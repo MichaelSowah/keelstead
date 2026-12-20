@@ -727,6 +727,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
     s.schedules = [...(kept?.schedule ? [scheduleFrom(kept.schedule, site)] : []), ...s.schedules.filter((x) => x.Scope === fullServer.name)]
     if (c.settings.value) settingsInto(site, c.settings.value)
     stagingInto(site, c.staging.value)
+    site.privateRecovery = !!detail.recovery?.private
     site.detailLoaded = true
     delete site.workerHealth
     const at = s.sites.findIndex((a) => a.id === detail.id)

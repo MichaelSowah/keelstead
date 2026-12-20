@@ -18,7 +18,13 @@ import (
 	"time"
 )
 
-type demoHost struct{ *readHost }
+type demoHost struct {
+	*readHost
+	Release        management.ReleaseDetail
+	Candidate      management.CandidateStatus
+	CI             management.CIHistory
+	Sources, Proxy management.ApprovedSources
+}
 
 func sample(i int) management.Summary {
 	if i == 26 {
@@ -113,6 +119,58 @@ func (h demoHost) ManagementReleases(_ context.Context, id string, limit int) ([
 		}
 	}
 	return nil, site.ErrMissing
+}
+
+// Use the shared wire examples, scoped to the selected lab environment.
+func (h demoHost) ManagementRelease(ctx context.Context, id string, rev int64) (management.ReleaseDetail, error) {
+	list, err := h.ManagementReleases(ctx, id, 25)
+	if err != nil {
+		return management.ReleaseDetail{}, err
+	}
+	for _, r := range list {
+		if rev != r.Revision {
+			continue
+		}
+		e, _ := h.ManagementEnvironment(ctx, id)
+		d := h.Release
+		d.EnvironmentID, d.Release = id, r
+		if e.Type != "php" {
+			d.Runtime = ""
+		}
+		if e.Type == "static" || e.Type == "proxy" {
+			d.Kind = e.Type
+		}
+		return d, nil
+	}
+	return management.ReleaseDetail{}, site.ErrMissing
+}
+
+func (h demoHost) ManagementCandidate(_ context.Context, id string) (management.CandidateStatus, error) {
+	out := management.CandidateStatus{EnvironmentID: id}
+	if id == sample(6).ID {
+		out.Candidate = h.Candidate.Candidate
+	}
+	return out, nil
+}
+
+func (h demoHost) ManagementCI(_ context.Context, id string) (management.CIHistory, error) {
+	out := management.CIHistory{EnvironmentID: id, Items: []management.CIRequest{}}
+	if id == sample(0).ID {
+		out.Items = h.CI.Items
+	}
+	return out, nil
+}
+
+func (h demoHost) ManagementSources(_ context.Context, id string) (management.ApprovedSources, error) {
+	out := management.ApprovedSources{Origins: []management.ApprovedOrigin{}}
+	switch id {
+	case sample(0).ID:
+		out = h.Sources
+	case sample(4).ID:
+		out = h.Proxy
+	}
+	out.EnvironmentID = id
+	return out, nil
 }
 
 // The server-wide history: every sample site's releases, newest first.
@@ -336,6 +394,9 @@ func (h demoHost) ManagementSettings(_ context.Context, id string) (management.S
 				out.HealthPath = "/health"
 			default:
 				out.Port, out.HealthPath, out.MemoryMiB, out.Uploads = 8080, "/health", 512, v.Type == "php"
+				if v.Type == "php" {
+					out.LiveMemoryMiB = new(int64(256))
+				}
 				out.Variables = []management.Variable{{Name: "APP_ENV"}, {Name: "APP_KEY", Secret: true}}
 			}
 			return out, nil
@@ -390,12 +451,16 @@ func TestLocalDashboard(t *testing.T) {
 	l.authority = func() string { return "ks-388c207f-cc9b-4f8b-8ed4-b724185e6612.localhost:9443" }
 	l.now = time.Now
 	h.binding.Environment = sample(0).ID
-	l.queue.host = demoHost{h}
+	host := demoHost{readHost: h}
+	data, err := os.ReadFile("/lab/deployment-reads.json")
+	must(t, err)
+	must(t, json.Unmarshal(data, &host))
+	l.queue.host = host
 	var actor string
 	must(t, l.s.db.QueryRow("SELECT id FROM operator").Scan(&actor))
 	job := submit(t, l.queue, request("backup"))
 	binding, _ := json.Marshal(h.binding)
-	_, err := l.s.db.Exec("UPDATE requests SET actor=?,state=?,binding=? WHERE id=?", actor, Success, string(binding), job.ID)
+	_, err = l.s.db.Exec("UPDATE requests SET actor=?,state=?,binding=? WHERE id=?", actor, Success, string(binding), job.ID)
 	must(t, err)
 	// History rows for a terminal job on a removed site and a whole-server job.
 	for _, row := range [][3]string{{"deploy", "gone.example.test", Failed}, {"backup", "", Success}} {

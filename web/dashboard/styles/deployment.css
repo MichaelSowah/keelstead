@@ -12,6 +12,7 @@
   overflow-wrap: anywhere;
 }
 .deploymentRead {
+  padding: 0;
   margin-bottom: 18px;
   font-size: 13px;
   color: var(--sub);
@@ -66,10 +67,19 @@
   gap: 10px;
   grid-template-columns: minmax(0, 1fr);
 }
+.deploymentDetail h3 {
+  margin: 0;
+}
+.deploymentDetail code {
+  margin: 0;
+  border-radius: 5px;
+  padding: 6px 10px;
+  background: var(--hover);
+}
 .deploymentDetail code,
 .dialog .deploymentDigest {
-  font: 12px/1.6 ui-monospace, monospace;
-  color: var(--nav);
+  font: 13px/1.55 "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  color: var(--ink);
   overflow-wrap: anywhere;
   white-space: normal;
   min-width: 0;

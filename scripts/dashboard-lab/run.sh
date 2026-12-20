@@ -9,6 +9,7 @@ mkdir -p "$out"
 base=$(mktemp -d)
 base=$(cd "$base" && pwd -P)
 trap 'rm -rf "$base"' EXIT
+cp web/test/fixtures/deployment-reads.json "$base/"
 cp "$lab"/{browser.cjs,backups.cjs,start.sh,server.txt} "$base/"
 sed -n 's/^const Version = "\(v[0-9.rcdev-]*\)"$/\1/p' internal/agent/types.go > "$base/version"
 grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+(-(dev|rc)\.[0-9]+)?' "$base/version"
