@@ -29,6 +29,7 @@ const MaxInput = 1 << 20
 
 // No generic command runner, restore keys, settings, paths or caller-provided actor.
 type Request struct {
+	Publish          bool                  `json:",omitempty"`
 	Selection        *management.Selection `json:",omitempty"`
 	PlanDigest       string                `json:",omitempty"`
 	Application      *site.Spec            `json:",omitempty"`
@@ -61,7 +62,7 @@ func Decode(data []byte, value any) error {
 
 func (r Request) Validate() error {
 	bad := errors.New("invalid queue operation or parameters")
-	if r.Selection != nil || r.Application != nil || r.PlanDigest != "" {
+	if r.Publish || r.Selection != nil || r.Application != nil || r.PlanDigest != "" {
 		return bad
 	}
 	if !backup.ValidID(r.ID) || r.ExpectedRevision < 0 {

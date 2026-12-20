@@ -113,9 +113,10 @@ type hello struct {
 	*Request
 }
 type Request struct {
-	Body                                            []byte `json:",omitempty"`
-	Revision                                        *int64 `json:",omitempty"`
-	Target, Cursor, Key, View                       string `json:",omitempty"`
+	Verification                                    *Verification `json:",omitempty"`
+	Body                                            []byte        `json:",omitempty"`
+	Revision                                        *int64        `json:",omitempty"`
+	Target, Cursor, Key, View                       string        `json:",omitempty"`
 	Action, Host, Origin, Session, Challenge, Proof string
 	Password                                        []byte
 }

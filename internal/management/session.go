@@ -137,6 +137,22 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			if r.ContentLength == 0 {
 				req.Action = "session"
 			}
+		case "POST /api/v1/reauth":
+			typ, _, e := mime.ParseMediaType(r.Header.Get("Content-Type"))
+			data, readErr := io.ReadAll(io.LimitReader(r.Body, 4097))
+			defer clear(data)
+			var in struct {
+				Verification
+				Password string `json:"password"`
+			}
+			fields := exactObject(data, &in)
+			if e == nil && readErr == nil && typ == "application/json" && len(r.Header.Values("Content-Type")) == 1 && len(r.Header.Values("Idempotency-Key")) == 1 && utf8.Valid(data) && len(fields) == 4 && fields["environmentId"] && fields["operation"] && fields["planDigest"] && fields["password"] && in.Valid() {
+				req.Action = "reauth"
+				req.Verification = &in.Verification
+				req.Key = r.Header.Get("Idempotency-Key")
+				req.Password = []byte(in.Password)
+				defer clear(req.Password)
+			}
 		case "POST /api/v1/login":
 			req.Password = passwordBody(r)
 			defer clear(req.Password)
@@ -184,6 +200,8 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 		expiry := time.Unix(res.Expiry, 0).UTC().Format(time.RFC3339)
 		enc := json.NewEncoder(w)
 		switch res.Code {
+		case "verified":
+			w.WriteHeader(http.StatusNoContent)
 		case "deployment_preview":
 			_ = enc.Encode(res.Deployment)
 		case "rollback_preview":
@@ -262,7 +280,7 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			switch res.Code {
 			case "login", "session":
 				status = http.StatusUnauthorized
-			case "origin", "csrf":
+			case "reauth_denied", "reauth_required", "origin", "csrf":
 				status = http.StatusForbidden
 			case "review_hold", "loopback_public_cli_only", "repository_locked", "port_reserved", "port_range_overlap", "conflict", "stale_plan", "domain_taken", "dispatch_paused", "dispatch_blocked", "stale_revision":
 				status = http.StatusConflict

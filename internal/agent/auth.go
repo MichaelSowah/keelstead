@@ -39,6 +39,7 @@ type authenticator struct {
 	hashing    sync.Mutex
 	mu         sync.Mutex
 	challenges []challenge
+	grants     map[[32]byte]verificationGrant
 	// logReads admits one log read at a time across all sessions.
 	logReads sync.Mutex
 }
@@ -102,7 +103,7 @@ func (a *authenticator) handle(ctx context.Context, r management.Request) manage
 	var res management.Response
 	var err error
 	deploy := management.DeploymentAction(strings.TrimSuffix(r.Action, "_preview"))
-	action := deploy || r.Action == "register" || r.Action == "register_preview" || r.Action == "rollback" || r.Action == "rollback_preview"
+	action := r.Action == "reauth" || deploy || r.Action == "register" || r.Action == "register_preview" || r.Action == "rollback" || r.Action == "rollback_preview"
 	if !action && (len(r.Body) != 0 || r.Action != "backup" && (r.Key != "" || r.Action != "release" && r.Revision != nil || !read && (r.Target != "" || r.Cursor != ""))) || r.Action != "jobs" && r.Action != "server_history" && r.Action != "logs" && r.View != "" {
 		r.Action = "invalid"
 	}
@@ -126,6 +127,8 @@ func (a *authenticator) handle(ctx context.Context, r management.Request) manage
 			res, err = a.read(ctx, r)
 		case "session":
 			res, err = a.session(ctx, r, false, id)
+		case "reauth":
+			res, err = a.reauth(ctx, r, id)
 		case "login":
 			res, err = a.login(ctx, r, id)
 		case "logout":
@@ -143,7 +146,7 @@ func (a *authenticator) handle(ctx context.Context, r management.Request) manage
 
 func (a *authenticator) login(ctx context.Context, r management.Request, id string) (management.Response, error) {
 	var empty management.Response
-	if !a.consume(r.Challenge, r.Proof) {
+	if r.Action != "reauth" && !a.consume(r.Challenge, r.Proof) {
 		return a.deny(ctx, "csrf"), nil
 	}
 	if len(r.Password) == 0 || len(r.Password) > MaxPassword {
@@ -208,10 +211,17 @@ func (a *authenticator) login(ctx context.Context, r management.Request, id stri
 		return empty, errors.New("credentials changed")
 	}
 	if !correct {
-		if err = denial(ctx, tx, "login"); err != nil {
+		code := "login"
+		if r.Action == "reauth" {
+			code = "reauth_denied"
+		}
+		if err = denial(ctx, tx, code); err != nil {
 			return empty, err
 		}
-		return management.Response{Code: "login", Retry: int((retry - last) / 1000)}, tx.Commit()
+		return management.Response{Code: code, Retry: int((retry - last) / 1000)}, tx.Commit()
+	}
+	if r.Action == "reauth" {
+		return a.authorize(ctx, tx, r, generation, actor, id, now)
 	}
 	value := token()
 	d := digest(value)
@@ -267,6 +277,9 @@ func (a *authenticator) session(ctx context.Context, r management.Request, logou
 		if err = record(ctx, tx, actor, "session.logout", id); err != nil {
 			return empty, err
 		}
+		a.mu.Lock()
+		delete(a.grants, d)
+		a.mu.Unlock()
 		return management.Response{Code: "logout_ok"}, tx.Commit()
 	}
 	return management.Response{Code: "authenticated", Proof: proof, Expiry: expiry}, nil

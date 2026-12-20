@@ -71,6 +71,15 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 	}
 	var o site.Origin
 	switch op {
+	case "approve-repository":
+		if !s.Container() || site.Repository(in.Repository) != nil {
+			return p, invalid
+		}
+		if s.Repository != "" && s.Repository != in.Repository {
+			return p, agent.Refusal("repository_locked")
+		}
+		p.Protected = true
+		p.Repository = in.Repository
 	case "launch":
 		if s.Stopped || s.Candidate.Open() {
 			return p, stale
@@ -121,6 +130,6 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 	}
 	p.Origin, p.Address = o.URL, o.Address
 	b.Action = ""
-	p.Plan = planHash("deployment/v1", b, p, in, s.Spec, s.Active, s.Candidate, s.Stopped, s.Mode, s.Uploads, procs)
+	p.Plan = planHash("deployment/v1", b, p, in, s.Spec, s.Repository, s.Active, s.Candidate, s.Stopped, s.Mode, s.Uploads, procs)
 	return p, nil
 }

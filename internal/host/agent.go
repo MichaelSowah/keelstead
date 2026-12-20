@@ -349,6 +349,8 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 		} else if storageError(err) {
 			return agent.Result{State: agent.Failed, Info: agent.BackupStorageFailure}
 		}
+	case "approve-repository":
+		err = m.updateSite(ctx, r.Domain, false, func(db *inventory.Store, s site.Site) error { return db.Authorize(s, r.Selection.Repository) })
 	case "launch":
 		s, e := db.Site(r.Domain)
 		err = e

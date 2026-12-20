@@ -81,3 +81,20 @@ func TestDashboardDeploy(t *testing.T) {
 		t.Fatal(s)
 	}
 }
+func TestDashboardRepository(t *testing.T) {
+	m, _ := deploymentLab(t)
+	s, e := m.Create(site.Spec{Domain: stageSource, Type: "docker", Health: "/", Port: 8080})
+	must(t, e)
+	alt := management.Selection{Repository: "ghcr.io/team/other"}
+	j, r := reviewDeployment(t, m, s, "approve-repository", alt)
+	s = applyDeployment(t, m, s, "approve-repository", management.Selection{Repository: stageRepo})
+	if s.Repository != stageRepo || s.Revision != 0 || s.Candidate.Open() {
+		t.Fatal(s)
+	}
+	if _, _, e = m.ManagementDeployment(t.Context(), s.ID, "approve-repository", alt); e != agent.Refusal("repository_locked") {
+		t.Fatal(e)
+	}
+	if got := m.Execute(t.Context(), j, r, func() bool { t.Fatal("competing approval"); return true }); got.Info != "stale_plan" {
+		t.Fatal(got)
+	}
+}

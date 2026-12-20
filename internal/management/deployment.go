@@ -52,7 +52,7 @@ type DeploymentPlan struct {
 
 func DeploymentAction(op string) bool {
 	switch op {
-	case "launch", "discard", "activate":
+	case "approve-repository", "launch", "discard", "activate":
 		return true
 	}
 	return false
@@ -105,6 +105,8 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 		}
 	}
 	switch op {
+	case "approve-repository":
+		ok = take("repository") && site.Repository(in.Repository) == nil
 	case "launch":
 		if take("digest") {
 			ok = strings.HasPrefix(in.Digest, "sha256:") && PlanHash.MatchString(strings.TrimPrefix(in.Digest, "sha256:"))
@@ -119,4 +121,18 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 		}
 	}
 	return in, ok && len(f) == 0
+}
+
+type Verification struct {
+	Environment string `json:"environmentId"`
+	Operation   string `json:"operation"`
+	Plan        string `json:"planDigest"`
+}
+
+func (v Verification) Valid() bool {
+	switch v.Operation {
+	case "approve-repository", "approve-origin", "activate", "rollback":
+		return backup.ValidID(v.Environment) && PlanHash.MatchString(v.Plan)
+	}
+	return false
 }

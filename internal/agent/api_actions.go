@@ -299,6 +299,11 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 	if !validSealed(input, v.Actor) || !backup.ValidID(b.Server) || !backup.ValidID(b.Inventory) || b.StageID != "" || b.Action != "" || input.Operation == "register" && b.Environment != "" {
 		return empty, errAction
 	}
+	if input.Operation == "approve-repository" || input.Operation == "approve-origin" || input.Publish {
+		if !a.useGrant(d, v.Generation, r.Key, input.Operation, r.Target, input.PlanDigest) {
+			return a.deny(ctx, "reauth_required"), nil
+		}
+	}
 	data, err := json.Marshal(input)
 	if err != nil {
 		return empty, err
