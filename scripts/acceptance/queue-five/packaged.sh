@@ -11,6 +11,14 @@ mkdir "$scratch"/{old,new}
 tar xzf bin/v0.3.9/keelstead-v0.3.9-linux-arm64.tar.gz -C "$scratch/old"
 tar xzf "${1:?supply candidate linux-arm64 archive}" -C "$scratch/new"
 export GOOS=linux GOARCH=arm64 CGO_ENABLED=0
+# Produce real schema-5 requests and signatures before starting either agent.
+mkdir "$scratch/legacy"
+git archive c65b330 | tar -xf - -C "$scratch/legacy"
+(
+  cd "$scratch/legacy"
+  printf '{"Replace":{"%s/internal/agent/seed_test.go":"%s/legacy.txt"}}\n' "$PWD" "$base" >"$scratch/legacy.json"
+  go test -c -overlay="$scratch/legacy.json" -o "$scratch/seed" ./internal/agent
+)
 for pkg in host agent; do
   printf '{"Replace":{"%s/internal/%s/seed_test.go":"%s/%s.txt"}}\n' "$PWD" "$pkg" "$base" "$pkg" >"$scratch/$pkg.json"
   go test -c -overlay="$scratch/$pkg.json" -o "$scratch/$pkg" ./internal/"$pkg"
@@ -26,7 +34,7 @@ for v in old new; do (cd /fixture/$v; sha256sum -c SHA256SUMS >/dev/null; ./keel
 printf '%s\n' '#!/bin/sh' 'echo ActiveState=inactive' 'echo UnitFileState=disabled' > /usr/bin/systemctl
 chmod 755 /usr/bin/systemctl
 /fixture/host -test.run '^TestSeedInventory$'
-/fixture/agent -test.run '^TestSeedQueue$'
+/fixture/seed -test.run '^TestSeedQueue$' -test.v
 queue=/var/lib/keelstead/queue.db
 boot(){
   /fixture/$1/keelstead-agent &
@@ -41,6 +49,8 @@ boot(){
   wait "$pid"
 }
 boot old baseline
+grep -q register baseline
+grep -q rollback baseline
 boot new upgraded
 cmp baseline upgraded
 /fixture/agent -test.run '^TestSeedHistory$'

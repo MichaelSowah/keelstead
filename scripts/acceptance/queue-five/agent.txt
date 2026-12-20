@@ -7,19 +7,6 @@ import (
 
 const fixtureDB = "/var/lib/keelstead/queue.db"
 
-func TestSeedQueue(t *testing.T) {
-	if _, err := os.Stat("/run/.containerenv"); err != nil {
-		t.Skip()
-	}
-	f, e := os.OpenFile(fixtureDB, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	must(t, e)
-	must(t, f.Close())
-	db, e := queueDB(fixtureDB, false)
-	must(t, e)
-	_, e = db.Exec(schema + accountSchema + apiBackupSchema + fiveSchema + "PRAGMA user_version=5;UPDATE control SET paused=1")
-	must(t, e)
-	must(t, db.Close())
-}
 func TestSeedHistory(t *testing.T) {
 	if _, err := os.Stat("/run/.containerenv"); err != nil {
 		t.Skip()
@@ -31,7 +18,10 @@ func TestSeedHistory(t *testing.T) {
 	must(t, e)
 	s, e := open(fixtureDB, k)
 	must(t, e)
-	for _, op := range []string{"rollback", "launch", "approve-origin", "future-verb"} {
+	for _, op := range []string{"register", "rollback"} {
+		assertCount(t, s.db, 1, "api_actions WHERE operation=? AND state='succeeded' AND environment IS NOT NULL", op)
+	}
+	for _, op := range []string{"launch", "approve-origin", "future-verb"} {
 		a := syntheticAction(t, s, op)
 		must(t, s.finish(a.Job, Result{Success, "complete"}))
 	}
