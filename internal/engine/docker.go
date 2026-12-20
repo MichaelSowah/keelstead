@@ -152,10 +152,6 @@ func (d *Docker) Create(ctx context.Context, s site.Site, env site.Environment) 
 	if err != nil {
 		return "", err
 	}
-	bridge, err := d.api.NetworkCreate(ctx, name(s), options)
-	if err != nil || bridge.ID == "" {
-		return "", containerError(err, "cannot create candidate bridge")
-	}
 	// Keep an explicit port in Docker's persistent HostConfig so a restart
 	// still agrees with Caddy. If another process claims it after Close,
 	// Docker start fails and only the new candidate is cleaned up.
@@ -163,11 +159,20 @@ func (d *Docker) Create(ctx context.Context, s site.Site, env site.Environment) 
 	if err != nil {
 		return "", errors.New("cannot allocate loopback port")
 	}
-	hostPort := strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)
+	port := listener.Addr().(*net.TCPAddr).Port
 	if err = listener.Close(); err != nil {
 		return "", err
 	}
-	opts := createOptions(s, bridge.ID, hostPort)
+	// Loopback proxy origins are never container endpoints, even if the
+	// kernel's ephemeral range changes after an origin was approved.
+	if !containerPortAllowed(port) {
+		return "", errors.New("allocated port reserved for loopback origins")
+	}
+	bridge, err := d.api.NetworkCreate(ctx, name(s), options)
+	if err != nil || bridge.ID == "" {
+		return "", containerError(err, "cannot create candidate bridge")
+	}
+	opts := createOptions(s, bridge.ID, strconv.Itoa(port))
 	applyEnvironment(&opts, env)
 	res, err := d.api.ContainerCreate(ctx, opts)
 	if err != nil || res.ID == "" {
@@ -346,3 +351,5 @@ func applyEnvironment(opts *client.ContainerCreateOptions, env site.Environment)
 		opts.HostConfig.Mounts = append(opts.HostConfig.Mounts, mount.Mount{Type: mount.TypeBind, Source: env.UploadDir, Target: "/uploads"})
 	}
 }
+
+func containerPortAllowed(port int) bool { return port < 10000 || port > 19999 }

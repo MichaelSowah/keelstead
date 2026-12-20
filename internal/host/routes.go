@@ -183,7 +183,13 @@ func (m SiteManager) publish(ctx context.Context, db *inventory.Store, s site.Si
 		return errors.Join(err, m.abortSwitch(db, p, s, true))
 	}
 	if err = m.checkPublication(ctx, db, s, mode); err != nil {
-		return errors.Join(err, m.abortSwitch(db, p, s, true))
+		cleanup := m.abortSwitch(db, p, s, true)
+		// Only direct rollback staged this candidate solely for this switch.
+		// Keep a user's activation candidate and any unsettled route intact.
+		if cleanup == nil && op == "site.rollback" && s.Direct() {
+			cleanup = db.DiscardArtifact(s)
+		}
+		return errors.Join(err, cleanup)
 	}
 	if err = m.router.Install(ctx, before, after, false); err == nil {
 		err = m.verify(ctx, next)

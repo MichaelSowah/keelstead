@@ -176,7 +176,7 @@ func TestDashboardRegistrationUncommitted(t *testing.T) {
 		}
 		bad := a.Spec()
 		bad.Domain = ""
-		if got := m.dispatch(t.Context(), db, agent.Request{ID: j.ID, Operation: j.Operation, Application: &bad}); got.State != agent.Failed {
+		if got := m.dispatch(t.Context(), db, agent.Request{ID: j.ID, Operation: j.Operation, Application: &bad}, site.Origin{}); got.State != agent.Failed {
 			t.Fatal(got)
 		}
 		return nil

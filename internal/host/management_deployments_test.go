@@ -119,6 +119,8 @@ func TestDeploymentReadMeasurement(t *testing.T) {
 	m, _, _ := stagingFixture(t, "go", "go1.26.12")
 	prod, err := m.recorded(stageSource)
 	must(t, err)
+	quiet, err := m.Create(site.Spec{Domain: "quiet.test", Type: "go", Port: 8080, Health: "/"})
+	must(t, err)
 	db, err := sql.Open("sqlite", m.host.database())
 	must(t, err)
 	defer db.Close()
@@ -172,6 +174,10 @@ func TestDeploymentReadMeasurement(t *testing.T) {
 	measure("detail r50000", func(ctx context.Context) bool {
 		v, e := m.ManagementRelease(ctx, prod.ID, 50000)
 		return e == nil && v.Revision == 50000 && !v.Live
+	})
+	measure("CI quiet sibling", func(ctx context.Context) bool {
+		v, e := m.ManagementCI(ctx, quiet.ID)
+		return e == nil && len(v.Items) == 0
 	})
 	measure("CI", func(ctx context.Context) bool {
 		v, e := m.ManagementCI(ctx, prod.ID)

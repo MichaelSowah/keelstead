@@ -4,9 +4,13 @@
 package host
 
 import (
+	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -22,9 +26,10 @@ func TestDashboardJournalCrash(t *testing.T) {
 	if root := os.Getenv("KS_ACTION_CHILD"); root != "" {
 		l := layout{root + "/etc", root + "/state", root + "/log", root + "/run", root + "/srv/sites"}
 		m := SiteManager{host: l, supported: func() error { return nil }, router: &testRoutes{}}
+		must(t, json.Unmarshal([]byte(os.Getenv("KS_ROUTES")), &m.router.(*testRoutes).file))
 		point, op := os.Getenv("KS_POINT"), os.Getenv("KS_ACTION")
 		kill := func() { must(t, syscall.Kill(os.Getpid(), syscall.SIGKILL)) }
-		must(t, m.withInventory(true, func(db *inventory.Store, _ inventory.Server) error {
+		must(t, m.withInventory(true, func(db *inventory.Store, h inventory.Server) error {
 			s, e := db.Site(stageSource)
 			must(t, e)
 			if point == "before" {
@@ -42,7 +47,18 @@ func TestDashboardJournalCrash(t *testing.T) {
 			case "stop":
 				must(t, db.RecordDrain(s.ID))
 			default:
-				t.Fatal(op)
+				var r agent.Request
+				must(t, json.Unmarshal([]byte(os.Getenv("KS_INPUT")), &r))
+				port, e := strconv.Atoi(os.Getenv("KS_PORT"))
+				must(t, e)
+				d := &testDocker{port: uint16(port), stopped: op == "start"}
+				m.connect = func() (candidateEngine, error) { return d, nil }
+				m.services = func() []Check { return nil }
+				ctx := context.WithValue(t.Context(), writerKey{}, queuedWriter{db, h})
+				// Die after durable effects but before FinishRequest.
+				if got := m.dispatch(ctx, db, r, site.Origin{}); got.State != agent.Success {
+					t.Fatal(got)
+				}
 			}
 			if point == "finished" {
 				must(t, db.FinishRequest(agent.Success, "complete"))
@@ -56,9 +72,11 @@ func TestDashboardJournalCrash(t *testing.T) {
 		{"memory", "before", agent.Failed}, {"memory", "intent", agent.Failed},
 		{"memory", "commit", agent.Success}, {"approve-repository", "commit", agent.Success},
 		{"approve-repository", "finished", agent.Success}, {"stop", "drain", agent.Review},
+		{"launch", "commit", agent.Success}, {"discard", "commit", agent.Success},
+		{"activate", "commit", agent.Switched}, {"start", "commit", agent.Review}, {"restart", "commit", agent.Switched},
 	} {
 		t.Run(tc.op+"/"+tc.point, func(t *testing.T) {
-			m, _ := deploymentLab(t)
+			m, d := deploymentLab(t)
 			s, e := m.Create(site.Spec{Domain: stageSource, Type: "docker", Health: "/", Port: 8080})
 			must(t, e)
 			op := tc.op
@@ -66,17 +84,33 @@ func TestDashboardJournalCrash(t *testing.T) {
 			if tc.op == "approve-repository" {
 				in = management.Selection{Repository: stageRepo}
 			}
-			if tc.op == "stop" {
+			switch op {
+			case "launch":
+				must(t, m.Authorize(s.Domain, stageRepo))
+				in = management.Selection{Digest: strings.TrimPrefix(sourceImage, stageRepo+"@")}
+			case "discard", "activate", "start", "restart", "stop":
 				must(t, m.Authorize(s.Domain, stageRepo))
 				c, err := m.Launch(t.Context(), s.Domain, sourceImage, 0)
 				must(t, err)
-				must(t, m.Activate(t.Context(), s.Domain, c.ID, "local", 0))
-				in = management.Selection{}
+				in = management.Selection{Candidate: c.ID}
+				if op == "activate" {
+					in.Visibility = "local"
+				} else if op != "discard" {
+					must(t, m.Activate(t.Context(), s.Domain, c.ID, "local", 0))
+					if op == "start" {
+						must(t, m.Lifecycle(t.Context(), s.Domain, "stop", 1))
+					}
+					in = management.Selection{}
+				}
 			}
-			j, _ := reviewDeployment(t, m, s, op, in)
+			j, r := reviewDeployment(t, m, s, op, in)
+			data, e := json.Marshal(r)
+			must(t, e)
 
+			routes, e := json.Marshal(m.router.(*testRoutes).file)
+			must(t, e)
 			child := exec.Command(os.Args[0], "-test.run=^TestDashboardJournalCrash$")
-			child.Env = append(os.Environ(), "KS_ACTION_CHILD="+filepath.Dir(m.host.data), "KS_POINT="+tc.point, "KS_ACTION="+tc.op, "KS_JOB="+j.ID)
+			child.Env = append(os.Environ(), "KS_ACTION_CHILD="+filepath.Dir(m.host.data), "KS_POINT="+tc.point, "KS_ACTION="+tc.op, "KS_JOB="+j.ID, "KS_INPUT="+string(data), "KS_ROUTES="+string(routes), "KS_PORT="+strconv.Itoa(int(d.port)))
 			log, err := child.CombinedOutput()
 			if err == nil || child.ProcessState == nil || child.ProcessState.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
 				t.Fatalf("missing kill %v %s", err, log)
@@ -94,6 +128,9 @@ func TestDashboardJournalCrash(t *testing.T) {
 			}
 			must(t, e)
 			want := 1
+			if op == "restart" {
+				want = 2
+			}
 			if tc.want == agent.Failed {
 				want = 0
 			}

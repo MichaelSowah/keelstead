@@ -180,3 +180,11 @@ func TestReleaseBridgeLimits(t *testing.T) {
 		t.Fatal("expected room for web plus 60 processes")
 	}
 }
+
+func TestContainerPortReservation(t *testing.T) {
+	for _, p := range []int{9999, 10000, 15555, 19999, 20000, 32768} {
+		if containerPortAllowed(p) != (p < 10000 || p > 19999) {
+			t.Fatal(p)
+		}
+	}
+}

@@ -63,6 +63,7 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 	if !ok {
 		return empty, errors.New("deployment review unavailable")
 	}
+	in.Selection.ReviewedPlan = in.Plan
 	p, b, err := host.ManagementDeployment(ctx, r.Target, op, in.Selection)
 	current, _, e := a.authenticated(ctx, d, false)
 	if errors.Is(e, sql.ErrNoRows) || current != actor || a.authority() != r.Host {
@@ -82,9 +83,9 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 			a.reviewed(d, r.Target, op, p.Plan)
 		}
 		return management.Response{Code: "deployment_preview", Deployment: &p}, nil
-	case management.Typed(op) && in.Domain != p.Domain || in.Publish != p.Publish:
+	case management.Typed(op) && in.Domain != p.Domain:
 		refusal = "invalid"
-	case in.Expected != p.Revision || in.Plan != p.Plan:
+	case in.Publish != p.Publish || in.Expected != p.Revision || in.Plan != p.Plan:
 		refusal = "stale_plan"
 	}
 	if preview {

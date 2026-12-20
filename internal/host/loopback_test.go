@@ -70,8 +70,8 @@ func TestDashboardLoopback(t *testing.T) {
 		}
 		l.conflictAt = l.calls + 2
 		got := m.Execute(ctx, j, r, func() bool { return true })
-		if got.State == agent.Success {
-			t.Fatal("late conflict ignored")
+		if got.State != agent.Failed || got.Info != "port_reserved" {
+			t.Fatal(got)
 		}
 		after, e := m.recorded(s.Domain)
 		must(t, e)
@@ -88,7 +88,66 @@ func TestDashboardLoopback(t *testing.T) {
 	}
 	r := agent.Request{ID: uuid.NewString(), Operation: "rollback", Domain: s.Domain, ExpectedRevision: 2, Publish: true, PlanDigest: p.Digest}
 	j := agent.Job{ID: r.ID, Operation: r.Operation, Domain: r.Domain, Binding: b}
+	for _, tc := range []struct {
+		ports, code string
+		after       int
+	}{{"10000 21000", "port_range_overlap", 0}, {"", "unavailable", 0}, {good, "port_reserved", 3}} {
+		l.ports = tc.ports
+		if tc.after > 0 {
+			l.conflictAt = l.calls + tc.after
+		}
+		got := m.Execute(ctx, j, r, func() bool { return true })
+		if tc.after > 0 && l.calls != l.conflictAt {
+			t.Fatal("did not reach final gate")
+		}
+		if got.State != agent.Failed || got.Info != tc.code {
+			t.Fatalf("expected %s, got %+v", tc.code, got)
+		}
+		after, err := m.recorded(s.Domain)
+		must(t, err)
+		if after.Revision != 2 || after.Candidate.Open() {
+			t.Fatal(after)
+		}
+		l.conflictAt = 0
+		r.ID = uuid.NewString()
+		j.ID = r.ID
+	}
 	if got := m.Execute(ctx, j, r, func() bool { return true }); got.State != agent.Success {
 		t.Fatal(got)
+	}
+}
+
+func TestDashboardProxyReadiness(t *testing.T) {
+	m, d := deploymentLab(t)
+	l := &portLab{testDocker: d, ports: "32768 60999"}
+	m.connect = func() (candidateEngine, error) { return l, nil }
+	s, e := m.Create(site.Spec{Domain: stageSource, Type: "proxy", Health: "/"})
+	must(t, e)
+	in := management.Selection{Origin: localUpstream(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(503) }))}
+	s = applyDeployment(t, m, s, "approve-origin", in)
+	j, r := reviewDeployment(t, m, s, "launch", in)
+	if got := m.Execute(t.Context(), j, r, func() bool { return true }); got.State != agent.Failed || got.Info != "readiness_failed" {
+		t.Fatal(got)
+	}
+}
+
+func TestDashboardRotatingDNS(t *testing.T) {
+	a := site.Origin{URL: "https://origin.test", Address: "8.8.8.8:443"}
+	b := site.Origin{URL: a.URL, Address: "1.1.1.1:443"}
+	p := management.DeploymentPlan{Action: "approve-origin", Domain: "proxy.test"}
+	digest := func(v management.DeploymentPlan) string { return planHash(v) }
+	preview, e := reviewedOriginPlan(p, []site.Origin{a, b}, "", digest)
+	must(t, e)
+	got, e := reviewedOriginPlan(p, []site.Origin{b, a}, preview.Plan, digest)
+	must(t, e)
+	if got.Address != a.Address || got.Plan != preview.Plan {
+		t.Fatal(got)
+	}
+	if _, e = reviewedOriginPlan(p, []site.Origin{b}, preview.Plan, digest); e != agent.Refusal("stale_plan") {
+		t.Fatal(e)
+	}
+	p.Revision++
+	if _, e = reviewedOriginPlan(p, []site.Origin{a, b}, preview.Plan, digest); e != agent.Refusal("stale_plan") {
+		t.Fatal(e)
 	}
 }

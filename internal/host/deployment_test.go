@@ -147,3 +147,43 @@ func TestDashboardPower(t *testing.T) {
 		t.Fatal(s, d.pulls)
 	}
 }
+
+func TestDashboardStopDrainTimeout(t *testing.T) {
+	m, web := deploymentLab(t)
+	s, e := m.Create(site.Spec{Domain: stageSource, Type: "docker", Port: 8080, Health: "/"})
+	must(t, e)
+	must(t, m.Authorize(s.Domain, stageRepo))
+	c, e := m.Launch(t.Context(), s.Domain, sourceImage, 0)
+	must(t, e)
+	must(t, m.Activate(t.Context(), s.Domain, c.ID, "local", 0))
+	d := &replicaDocker{processDocker: &processDocker{stageDocker: &stageDocker{testDocker: web}}, live: map[string]string{}, identities: map[string]site.Process{}, stuck: map[string]bool{}}
+	m.connect = func() (candidateEngine, error) { return d, nil }
+	must(t, m.SetProcess(t.Context(), stageSource, schedulerProcess()))
+	d.stuck["/0"] = true
+	j, r := reviewDeployment(t, m, s, "stop", management.Selection{})
+	got := m.Execute(t.Context(), j, r, func() bool { return true })
+	if got.State != agent.Review || m.Recover(j) != got {
+		t.Fatal(got)
+	}
+	for _, p := range replicas(t, m) {
+		if p.Role == "scheduler" && p.Draining {
+			return
+		}
+	}
+	t.Fatal("expected unsettled scheduler")
+}
+
+func TestDashboardPHPMemory(t *testing.T) {
+	m, _ := deploymentLab(t)
+	s, e := m.Create(site.Spec{Domain: stageSource, Type: "php", Port: 8080, Health: "/"})
+	must(t, e)
+	if _, _, e = m.ManagementDeployment(t.Context(), s.ID, "memory", management.Selection{Memory: 255}); e != agent.Refusal("invalid") {
+		t.Fatal(e)
+	}
+	for _, mb := range []int64{512, 256} {
+		s = applyDeployment(t, m, s, "memory", management.Selection{Memory: mb})
+		if s.MemoryLimit() != mb {
+			t.Fatal(s)
+		}
+	}
+}

@@ -73,6 +73,9 @@ func (m SiteManager) Prepare(ctx context.Context, domain, kind, input string, ex
 			}
 			if !dry {
 				if e = o.Probe(ctx, s); e != nil {
+					if _, ok := ctx.Value(writerKey{}).(queuedWriter); ok {
+						return errors.Join(agent.Refusal("readiness_failed"), e)
+					}
 					return e
 				}
 			}

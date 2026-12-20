@@ -74,27 +74,42 @@ func (o Origin) Validate(domain string) error {
 }
 
 func ResolveOrigin(ctx context.Context, domain, raw string) (Origin, error) {
-	u, err := OriginURL(raw)
+	origins, err := ResolveOrigins(ctx, domain, raw)
 	if err != nil {
 		return Origin{}, err
 	}
-	o := Origin{raw, u.Host}
-	if u.Scheme == "https" {
-		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		defer cancel()
-		ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip4", u.Host+".")
-		if err != nil || len(ips) == 0 {
-			return Origin{}, errors.New("upstream requires a public IPv4 address")
-		}
-		for _, ip := range ips {
-			target := Origin{raw, netip.AddrPortFrom(ip.Unmap(), 443).String()}
-			if err = target.Validate(domain); err != nil {
-				return Origin{}, err
-			}
-		}
-		o.Address = netip.AddrPortFrom(ips[0].Unmap(), 443).String()
+	return origins[0], nil
+}
+
+// ResolveOrigins validates the entire answer before a caller can select a pin.
+func ResolveOrigins(ctx context.Context, domain, raw string) ([]Origin, error) {
+	u, err := OriginURL(raw)
+	if err != nil {
+		return nil, err
 	}
-	return o, o.Validate(domain)
+	if u.Scheme == "http" {
+		o := Origin{raw, u.Host}
+		return []Origin{o}, o.Validate(domain)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip4", u.Host+".")
+	if err != nil || len(ips) == 0 {
+		return nil, errors.New("upstream requires a public IPv4 address")
+	}
+	return validatedOrigins(domain, raw, ips)
+}
+
+func validatedOrigins(domain, raw string, ips []netip.Addr) ([]Origin, error) {
+	result := make([]Origin, 0, len(ips))
+	for _, ip := range ips {
+		o := Origin{raw, netip.AddrPortFrom(ip.Unmap(), 443).String()}
+		if err := o.Validate(domain); err != nil {
+			return nil, err
+		}
+		result = append(result, o)
+	}
+	return result, nil
 }
 
 func (o Origin) Probe(ctx context.Context, s Site) error {

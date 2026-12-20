@@ -268,12 +268,13 @@ func (s *Store) OriginPage(ctx context.Context, item site.Site) ([]site.Origin, 
 
 // ReviewOrigin checks the same staging exclusions as approval and binds
 // the previous value so a concurrent change requires a new confirmation.
-func (s *Store) ReviewOrigin(item site.Site, o site.Origin) (string, error) {
-	if e := s.checkOrigin(item, o, false); e != nil {
-		return "", e
-	}
+func (s *Store) ReviewOrigin(item site.Site, o site.Origin) error {
+	return s.checkOrigin(item, o, false)
+}
+
+func (s *Store) PreviousOriginAddress(item site.Site, url string) (string, error) {
 	var prior string
-	e := s.db.QueryRow("SELECT address FROM origins WHERE site_id=? AND url=?", item.ID, o.URL).Scan(&prior)
+	e := s.db.QueryRow("SELECT address FROM origins WHERE site_id=? AND url=?", item.ID, url).Scan(&prior)
 	if errors.Is(e, sql.ErrNoRows) {
 		return "", nil
 	}

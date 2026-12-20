@@ -14,12 +14,14 @@ import (
 
 // Only the per-verb inputs survive admission. No password or confirmation text.
 type Selection struct {
-	Digest     string `json:"digest,omitempty"`
-	Candidate  string `json:"candidateId,omitempty"`
-	Visibility string `json:"visibility,omitempty"`
-	Repository string `json:"repository,omitempty"`
-	Origin     string `json:"origin,omitempty"`
-	Memory     int64  `json:"memoryMiB,omitempty"`
+	// Set internally for plan revalidation. Never part of the input or journal.
+	ReviewedPlan string `json:"-"`
+	Digest       string `json:"digest,omitempty"`
+	Candidate    string `json:"candidateId,omitempty"`
+	Visibility   string `json:"visibility,omitempty"`
+	Repository   string `json:"repository,omitempty"`
+	Origin       string `json:"origin,omitempty"`
+	Memory       int64  `json:"memoryMiB,omitempty"`
 }
 type Confirmation struct {
 	Selection

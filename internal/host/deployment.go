@@ -70,6 +70,10 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 			}
 		}
 	}
+	b.Action = ""
+	digest := func(candidate management.DeploymentPlan) string {
+		return planHash("deployment/v1", b, candidate, in, s.Spec, s.Repository, s.Active, s.Candidate, s.Stopped, s.Mode, s.Uploads, procs)
+	}
 	var o site.Origin
 	switch op {
 	case "memory":
@@ -90,16 +94,24 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 		if s.Type != "proxy" || s.Candidate.Open() {
 			return p, invalid
 		}
-		var e error
-		o, e = site.ResolveOrigin(ctx, s.Domain, in.Origin)
+		origins, e := site.ResolveOrigins(ctx, s.Domain, in.Origin)
 		if e != nil {
 			return p, invalid
 		}
-		p.Previous, e = db.ReviewOrigin(s, o)
+		p.Previous, e = db.PreviousOriginAddress(s, in.Origin)
 		if e != nil {
-			return p, stale
+			return p, agent.Refusal("unavailable")
 		}
 		p.Protected = true
+		p, e = reviewedOriginPlan(p, origins, in.ReviewedPlan, digest)
+		if e != nil {
+			return p, e
+		}
+		o = site.Origin{URL: p.Origin, Address: p.Address}
+		if db.ReviewOrigin(s, o) != nil {
+			return p, stale
+		}
+		return p, m.checkLocalOrigin(ctx, db, o)
 	case "approve-repository":
 		if !s.Container() || site.Repository(in.Repository) != nil {
 			return p, invalid
@@ -162,7 +174,20 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 		return p, e
 	}
 	p.Origin, p.Address = o.URL, o.Address
-	b.Action = ""
-	p.Plan = planHash("deployment/v1", b, p, in, s.Spec, s.Repository, s.Active, s.Candidate, s.Stopped, s.Mode, s.Uploads, procs)
+	p.Plan = digest(p)
 	return p, nil
+}
+
+// A preview chooses the first validated address. At admission and execution
+// only the exact previously reviewed plan may match, in any DNS order.
+func reviewedOriginPlan(p management.DeploymentPlan, origins []site.Origin, expected string, digest func(management.DeploymentPlan) string) (management.DeploymentPlan, error) {
+	for _, o := range origins {
+		p.Origin, p.Address = o.URL, o.Address
+		h := digest(p)
+		if expected == "" || expected == h {
+			p.Plan = h
+			return p, nil
+		}
+	}
+	return management.DeploymentPlan{}, agent.Refusal("stale_plan")
 }

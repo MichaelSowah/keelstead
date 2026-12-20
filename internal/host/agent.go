@@ -231,15 +231,19 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 		if r.PlanDigest != "" && (r.Operation == "rollback" || r.Operation == "activate") {
 			ctx = context.WithValue(ctx, publicationKey{}, r)
 		}
+		var approved site.Origin
 		if r.Selection != nil {
 			s, e := db.ActiveEnvironment(ctx, b.Environment)
 			if e != nil || registrationReady(db) != nil {
 				result = agent.Result{State: agent.Failed, Info: "unavailable"}
 				return nil
 			}
-			p, e := m.deploymentPlan(ctx, db, s, b, r.Operation, *r.Selection)
+			selection := *r.Selection
+			selection.ReviewedPlan = r.PlanDigest
+			p, e := m.deploymentPlan(ctx, db, s, b, r.Operation, selection)
+			approved = site.Origin{URL: p.Origin, Address: p.Address}
 			if e != nil || p.Plan != r.PlanDigest || p.Publish != r.Publish {
-				result = agent.Result{State: agent.Failed, Info: "stale_plan"}
+				result = deploymentRefusal(e)
 				return nil
 			}
 		}
@@ -263,8 +267,11 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 			}
 			if r.PlanDigest != "" && r.Operation == "rollback" && s.Type == "proxy" {
 				previous, e := previousRelease(db, s)
-				if e != nil || m.checkLocalOrigin(ctx, db, previous.Origin) != nil {
-					result = agent.Result{State: agent.Failed, Info: "stale_plan"}
+				if e == nil {
+					e = m.checkLocalOrigin(ctx, db, previous.Origin)
+				}
+				if e != nil {
+					result = deploymentRefusal(e)
 					return nil
 				}
 			}
@@ -285,7 +292,7 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 			return err
 		}
 		ctx = context.WithValue(ctx, writerKey{}, queuedWriter{db, h})
-		outcome := m.dispatch(ctx, db, r)
+		outcome := m.dispatch(ctx, db, r, approved)
 		// Cancellation is already terminal in the journal under the decision gate.
 		if r.Operation == "promote" && outcome.State == agent.Cancelled {
 			result = outcome
@@ -318,7 +325,7 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 
 	var refusal agent.Refusal
 	if result.State == agent.Blocked && r.PlanDigest != "" && errors.As(err, &refusal) {
-		return agent.Result{State: agent.Failed, Info: "stale_plan"}
+		return deploymentRefusal(err)
 	}
 	if errors.Is(err, errStaleBinding) && result.State == agent.Blocked {
 		if r.PlanDigest != "" {
@@ -332,7 +339,19 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 	return result
 }
 
-func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.Request) agent.Result {
+// Preserve operational failures separately from changed preview inputs.
+func deploymentRefusal(err error) agent.Result {
+	var code agent.Refusal
+	if errors.As(err, &code) {
+		switch code {
+		case "port_reserved", "port_range_overlap", "unavailable":
+			return agent.Result{State: agent.Failed, Info: string(code)}
+		}
+	}
+	return agent.Result{State: agent.Failed, Info: "stale_plan"}
+}
+
+func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.Request, approved site.Origin) agent.Result {
 	var err error
 	info := "complete"
 	switch r.Operation {
@@ -374,19 +393,8 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 		err = m.updateSite(ctx, r.Domain, false, func(db *inventory.Store, s site.Site) error { return db.SetMemory(s, r.Selection.Memory) })
 	case "approve-origin":
 		err = m.updateSite(ctx, r.Domain, false, func(db *inventory.Store, s site.Site) error {
-			h, e := db.Server()
-			if e != nil {
-				return e
-			}
-			inv, e := db.InventoryID()
-			if e != nil {
-				return e
-			}
-			p, e := m.deploymentPlan(ctx, db, s, agent.Binding{Server: h.ID, Environment: s.ID, Inventory: inv, Config: s.Config}, r.Operation, *r.Selection)
-			if e != nil || p.Plan != r.PlanDigest {
-				return agent.Refusal("stale_plan")
-			}
-			return db.ApproveOrigin(s, site.Origin{URL: p.Origin, Address: p.Address})
+			// This exact pin passed review under the same writer. Do not resolve again.
+			return db.ApproveOrigin(s, approved)
 		})
 	case "approve-repository":
 		err = m.updateSite(ctx, r.Domain, false, func(db *inventory.Store, s site.Site) error { return db.Authorize(s, r.Selection.Repository) })
@@ -458,7 +466,7 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 		case errors.Is(err, engine.ErrNoAddress):
 			result.Info += ". " + engine.ErrNoAddress.Error()
 		}
-		if r.Selection != nil && result.State == agent.Failed {
+		if r.PlanDigest != "" && result.State == agent.Failed {
 			var code agent.Refusal
 			switch {
 			case errors.Is(err, engine.ErrImagePull):
@@ -499,6 +507,12 @@ func (m SiteManager) changeError(db *inventory.Store, r agent.Request) agent.Res
 	if err != nil {
 		return review
 	}
+	if r.Operation == "rollback" && r.PlanDigest != "" {
+		s, e := db.Site(r.Domain)
+		if e != nil || s.Candidate.Open() {
+			return review
+		}
+	}
 	if r.Operation == "discard" || r.Operation == "launch" || r.Operation == "restart" {
 		s, e := db.Site(r.Domain)
 		if e != nil || s.Candidate.Step == "removing" {
@@ -507,7 +521,7 @@ func (m SiteManager) changeError(db *inventory.Store, r agent.Request) agent.Res
 	}
 	if r.Operation == "start" || r.Operation == "stop" {
 		for _, entry := range jobs {
-			if entry.Step == "complete" || entry.Finished == "" {
+			if entry.Step == "complete" || entry.Finished == "" || (entry.Operation == "site.drain" && entry.Step == "intent") {
 				return review
 			}
 		}
