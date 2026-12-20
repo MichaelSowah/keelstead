@@ -219,7 +219,8 @@ Inventory stays at 27. Compare all jobs and audit history before resuming.
 For an approved temporary return, repeat those precautions and use the v0.3.10 CLI
 offline with `keelstead queue export --to=5 --output=NEW_DIRECTORY`. Protect the copy
 and evidence as root-only. Install the checked copy with v0.3.9, keeping management off.
-Newer finished actions appear as Other. Their signed records stay in the requests table.
+v0.3.9 recognizes dashboard `discard` as **discard**. Unfamiliar finished actions
+appear as **Other**. Their signed records stay in the requests table.
 While those records exist, purge, export to queue 4 and an inventory upgrade requiring
 the queue check will refuse. Retired and recovery status reads and CLI backups still work.
 Re-upgrade the current queue to recover the action bindings. Never substitute a stale

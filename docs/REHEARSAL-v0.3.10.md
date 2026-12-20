@@ -107,7 +107,7 @@ cp -a /etc/tmpfiles.d/keelstead-api.conf "$units/keelstead-api.tmpfiles"
 ## C · Upgrade to queue 6
 
 Use the [program replacement sequence](UPGRADE-v0.3.6.md#3-install-v036-while-keeping-schema-25)
-for the verified v0.3.10-rc.1 binaries only. Check unchanged units and configuration.
+for the verified v0.3.10-rc.2 binaries only. Check unchanged units and configuration.
 Compare the installed bytes before starting the password socket and agent. Expect paused
 dispatch, management still off, queue 6 and inventory 27. Check integrity and foreign keys.
 Compare requests, audit, backup bindings and action rows by ID to the protected copy.
@@ -258,8 +258,8 @@ cmp "$q" return5/queue.db
 ```
 
 Keep the agent, management and password units stopped until all three verified v0.3.9 programs are installed. Start paused,
-management off. Repeat Gate A checks against the settled Gate E job set. Unknown terminal operations
-may display as **other**. Resume only after comparison. Submit [one fresh queued host backup](JOBS.md#submit-and-inspect)
+management off. Repeat Gate A checks against the settled Gate E job set. Expect dashboard **discard** to keep its name.
+Unknown terminal operations may display as **other**. Resume only after comparison. Submit [one fresh queued host backup](JOBS.md#submit-and-inspect)
 with a new UUID. Verify the archive. Require exactly one extra success and no old request changes.
 
 Do not perform purge, further downgrade, inventory migration or recovery on the returned
