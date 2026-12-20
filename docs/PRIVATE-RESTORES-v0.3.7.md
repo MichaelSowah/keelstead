@@ -1,6 +1,6 @@
 # Closing the v0.3.7 private restore exception
 
-**Draft, not yet run.** This plan closes the [one-run private restore exception](milestones/v0.3.7.md#private-restore-exception) before the [v0.3.8 rehearsal](REHEARSAL-v0.3.8.md). It restores the two VPS purge archives privately, each on its own fresh AMD64 guest, and checks every record the exception left unproven. Nothing in this plan touches the VPS or its live sites. A reviewer approves each gate before it starts.
+**Recovery drill, not yet run.** Due before the next release that changes restore or purge, and no later than v0.4. It is not part of v0.3.8, which changes no restore or purge behaviour. This plan closes the [one-run private restore exception](milestones/v0.3.7.md#private-restore-exception). It restores the two VPS purge archives privately, each on its own fresh AMD64 guest, and checks every record the exception left unproven. Nothing in this plan touches the VPS or its live sites. A reviewer approves each gate before it starts.
 
 ## What is being proven
 

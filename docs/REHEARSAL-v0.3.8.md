@@ -15,9 +15,9 @@ settings change, worker change or restart from the dashboard**. Never alter
 the first mismatch and keep access to the provider console.
 
 **Before Gate A.** Require the reviewed [v0.3.8 package](milestones/v0.3.8.md#package-identity-and-checks)
-and its native AMD64 run, the owner's `govulncheck` and `npm audit`, and the closed
-[v0.3.7 private restore exception](milestones/v0.3.7.md#private-restore-exception). Keep `/root/ks037`
-and `~/ks037-review` until v0.3.8 is installed and accepted.
+and its native AMD64 run, and the owner's `govulncheck` and `npm audit`. Keep `/root/ks037` until v0.3.8
+is installed and accepted. Keep `~/ks037-review` until the
+[v0.3.7 recovery drill](PRIVATE-RESTORES-v0.3.7.md) is done: it holds both purge archives.
 
 ## A · Read-only baseline
 
