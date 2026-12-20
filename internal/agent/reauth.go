@@ -36,7 +36,7 @@ func (a *authenticator) reviewed(d [32]byte, target, op, plan string) {
 	}
 	v := management.Verification{Environment: target, Operation: op, Plan: plan}
 	if a.reviews[d].Verification != v {
-		delete(a.grants, d)
+		a.forgetGrantLocked(d, a.now())
 	}
 	a.reviews[d] = reviewedAction{v, now.Add(idleLife)}
 }
@@ -63,7 +63,7 @@ func (a *authenticator) reauth(ctx context.Context, r management.Request, id str
 		return a.deny(ctx, "invalid"), nil
 	}
 	a.mu.Lock()
-	delete(a.grants, d)
+	a.forgetGrantLocked(d, a.now())
 	review := a.reviews[d]
 	a.mu.Unlock()
 	if review.Verification != *r.Verification || !a.now().Before(review.until) {
@@ -104,7 +104,7 @@ func (a *authenticator) authorize(ctx context.Context, tx *sql.Tx, r management.
 	}
 	for k, g := range a.grants {
 		if !now.Before(g.until) {
-			delete(a.grants, k)
+			a.forgetGrantLocked(k, now)
 		}
 	}
 	until := now.Add(120 * time.Second)
@@ -114,13 +114,17 @@ func (a *authenticator) authorize(ctx context.Context, tx *sql.Tx, r management.
 	a.grants[d] = verificationGrant{*r.Verification, generation, r.Key, until}
 	return management.Response{Code: "verified"}, nil
 }
-func (a *authenticator) useGrant(d [32]byte, generation int64, key, op, target, plan string) bool {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	g, ok := a.grants[d]
+func (a *authenticator) forgetGrantLocked(d [32]byte, now time.Time) {
+	if g, ok := a.grants[d]; ok && !now.Before(g.until) {
+		a.s.denied.addAt("reauth_expired", now)
+	}
 	delete(a.grants, d)
-	if ok && !a.now().Before(g.until) {
-		a.s.denied.add("reauth_expired")
+}
+
+func (a *authenticator) validGrantLocked(d [32]byte, generation int64, key, op, target, plan string) bool {
+	g, ok := a.grants[d]
+	if now := a.now(); ok && !now.Before(g.until) {
+		a.forgetGrantLocked(d, now)
 		return false
 	}
 	return ok && g.generation == generation && g.key == key && g.Operation == op && g.Environment == target && g.Plan == plan

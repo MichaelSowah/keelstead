@@ -39,10 +39,11 @@ func (b *denialBuffer) merge(k bucket, n int64) {
 		b.counts[k] += n
 	}
 }
-func (b *denialBuffer) add(reason string) {
+func (b *denialBuffer) add(reason string) { b.addAt(reason, time.Now()) }
+func (b *denialBuffer) addAt(reason string, now time.Time) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.merge(bucket{time.Now().Unix() / 60, denialReason(reason)}, 1)
+	b.merge(bucket{now.Unix() / 60, denialReason(reason)}, 1)
 }
 func (b *denialBuffer) flush(db *sql.DB) error {
 	b.mu.Lock()

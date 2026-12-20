@@ -63,10 +63,10 @@ func record(ctx context.Context, db executor, actor, event, id string) error {
 	return err
 }
 
-func denial(ctx context.Context, db executor, reason string) error {
+func denialAt(ctx context.Context, db executor, reason string, now time.Time) error {
 	reason = denialReason(reason)
-	_, err := db.ExecContext(ctx, `INSERT INTO denials(minute,reason,total) VALUES(unixepoch()/60,?,1)
- ON CONFLICT(minute,reason) DO UPDATE SET total=total+1`, reason)
+	_, err := db.ExecContext(ctx, `INSERT INTO denials(minute,reason,total) VALUES(?,?,1)
+ ON CONFLICT(minute,reason) DO UPDATE SET total=total+1`, now.Unix()/60, reason)
 	return err
 }
 

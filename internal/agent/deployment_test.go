@@ -86,8 +86,17 @@ func TestDeploymentVerification(t *testing.T) {
 		other := r
 		other.Key = uuid.NewString()
 		l.check(other, "reauth_required")
-		l.check(v, "verified")
+		// A failed insert must leave both the queue and grant untouched.
+		_, e := l.s.db.Exec("CREATE TEMP TRIGGER fail_insert BEFORE INSERT ON requests BEGIN SELECT RAISE(ABORT,'test'); END")
+		must(t, e)
+		l.check(r, "unavailable")
+		assertCount(t, l.s.db, 0, "api_actions")
+		_, e = l.s.db.Exec("DROP TRIGGER fail_insert")
+		must(t, e)
 		id := l.check(r, "accepted").Submission.JobID
+		if len(l.grants) != 0 {
+			t.Fatal("grant survived acceptance")
+		}
 		l.at = l.at.Add(5 * time.Minute)
 		if l.check(r, "replayed").Submission.JobID != id {
 			t.Fatal("retry")
@@ -114,7 +123,7 @@ func TestDeploymentVerification(t *testing.T) {
 }
 
 func TestDeploymentPublication(t *testing.T) {
-	l, _, r := actionLab(t)
+	l, h, r := actionLab(t)
 	r.Action = "activate"
 	candidate := uuid.NewString()
 	preview := r
@@ -126,7 +135,8 @@ func TestDeploymentPublication(t *testing.T) {
 		r.Body = []byte(fmt.Sprintf(`{"candidateId":"%s","visibility":"public","expectedRevision":3,"typedDomain":"one.test","planDigest":"%s"%s}`, candidate, testDigest, extra))
 	}
 	confirm("")
-	l.check(r, "invalid")
+	l.check(r, "stale_plan")
+	l.check(preview, "deployment_preview")
 	confirm(`,"publish":true`)
 	l.check(r, "reauth_required")
 	v := r
@@ -151,6 +161,14 @@ func TestDeploymentPublication(t *testing.T) {
 		t.Fatal("repeated publication")
 	}
 	assertCount(t, l.s.db, 1, "audit WHERE event='loopback.publish' AND job='"+id+"'")
+	h.execute = func(_ context.Context, _ Job, r Request, begin func() bool) Result {
+		if !r.Publish || !begin() {
+			t.Fatal("lost publication")
+		}
+		return Result{Failed, "port_reserved"}
+	}
+	run(t, l.queue)
+	assertCount(t, l.s.db, 1, "audit WHERE event='activate.transition' AND job=? AND outcome='failed'", id)
 	assertCount(t, l.s.db, 2, "audit WHERE event='reauth.verified' AND target='"+r.Target+"' AND outcome='activate'")
 }
 
@@ -169,4 +187,109 @@ func TestDeploymentRollbackWithdrawnBeforeYield(t *testing.T) {
 	}
 	run(t, l.queue)
 	state(t, l.queue, id, Cancelled)
+}
+
+func publishRollback(t *testing.T) (*authLab, *actionFixture, management.Request, management.Request) {
+	t.Helper()
+	l, h, r := actionLab(t)
+	h.publish = true
+	p := r
+	p.Action = "rollback_preview"
+	p.Body = nil
+	p.Key = ""
+	l.check(p, "rollback_preview")
+	v := r
+	v.Action = "reauth"
+	v.Target = ""
+	v.Body = nil
+	v.Password = []byte(testPassword)
+	v.Verification = &management.Verification{Environment: r.Target, Operation: r.Action, Plan: testDigest}
+	l.check(r, "stale_plan")
+	l.check(v, "stale_plan")
+	l.check(p, "rollback_preview")
+	r.Body = []byte(fmt.Sprintf(`{"expectedRevision":3,"typedDomain":"one.test","planDigest":"%s","publish":true}`, testDigest))
+	l.check(r, "reauth_required")
+	return l, h, r, v
+}
+
+func TestDeploymentPublishRollback(t *testing.T) {
+	l, h, r, v := publishRollback(t)
+	l.check(v, "verified")
+	const n = 8
+	replies := make(chan management.Response, n)
+	for range n {
+		go func() { replies <- l.handle(t.Context(), r) }()
+	}
+	var id string
+	accepted := 0
+	for range n {
+		res := <-replies
+		if res.Code == "accepted" {
+			accepted++
+		} else if res.Code != "replayed" {
+			t.Fatal(res.Code)
+		}
+		if id != "" && res.Submission.JobID != id {
+			t.Fatal("two jobs")
+		}
+		id = res.Submission.JobID
+	}
+	if accepted != 1 || len(l.grants) != 0 {
+		t.Fatal(accepted)
+	}
+	h.execute = func(_ context.Context, j Job, r Request, start func() bool) Result {
+		if !r.Publish || !start() {
+			t.Fatal("lost publication")
+		}
+		return Result{Success, "complete"}
+	}
+	run(t, l.queue)
+	for _, event := range []struct{ name, outcome string }{{"loopback.publish", "accepted"}, {"rollback.transition", Success}} {
+		assertCount(t, l.s.db, 1, "audit WHERE event=? AND job=? AND outcome=?", event.name, id, event.outcome)
+	}
+}
+
+func TestDeploymentReauthResetDuringHash(t *testing.T) {
+	l, _, _, v := publishRollback(t)
+	l.hash = func(ctx context.Context, salt, password []byte) ([]byte, error) {
+		must(t, l.admin.password(ctx, true, []byte(testPassword), testHash))
+		return testHash(ctx, salt, password)
+	}
+	l.check(v, "unavailable")
+	if len(l.grants) != 0 {
+		t.Fatal("stale grant")
+	}
+	assertCount(t, l.s.db, 0, "audit WHERE event='reauth.verified'")
+}
+
+func TestDeploymentReauthThrottle(t *testing.T) {
+	l, _, r, v := publishRollback(t)
+	l.at = l.at.Add(3 * time.Minute).Truncate(time.Minute)
+	l.hashing.Lock()
+	busy := l.check(v, "busy")
+	l.hashing.Unlock()
+	if busy.Retry != 1 {
+		t.Fatal(busy)
+	}
+	v.Password = []byte("incorrect")
+	for _, sec := range []int{1, 2, 4, 8, 16, 30, 30} {
+		if l.check(v, "reauth_denied").Retry != sec || l.check(v, "throttled").Retry != sec {
+			t.Fatal(sec)
+		}
+		l.at = l.at.Add(time.Duration(sec) * time.Second)
+	}
+	v.Password = []byte(testPassword)
+	l.check(v, "verified")
+	l.at = l.at.Add(121 * time.Second).Truncate(time.Minute).Add(time.Minute)
+	l.check(v, "verified") // replace an expired grant without submitting it
+	l.at = l.at.Add(2 * time.Minute)
+	const n = 500
+	for range n {
+		l.check(r, "reauth_required")
+	}
+	must(t, l.s.denied.flush(l.s.db))
+	assertCount(t, l.s.db, 1, "denials WHERE reason='reauth_required' AND minute=? AND total=?", l.at.Unix()/60, n)
+	assertCount(t, l.s.db, 2, "denials WHERE reason='reauth_expired' AND total=1")
+	assertCount(t, l.s.db, 2, "audit WHERE event='reauth.verified'")
+	assertCount(t, l.s.db, 0, "requests")
 }

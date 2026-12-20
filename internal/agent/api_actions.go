@@ -132,9 +132,9 @@ func (a *authenticator) handleAction(ctx context.Context, r management.Request) 
 			res.Rollback = &p
 			input.Domain, input.ExpectedRevision = in.TypedDomain, in.Revision
 			input.Publish = p.Publish
-			if p.Domain != in.TypedDomain || p.Publish != in.Publish {
+			if p.Domain != in.TypedDomain {
 				refusal = "invalid"
-			} else if !p.Eligible || p.CurrentRevision != in.Revision || p.Digest != in.Digest || b.Environment != r.Target {
+			} else if p.Publish != in.Publish || !p.Eligible || p.CurrentRevision != in.Revision || p.Digest != in.Digest || b.Environment != r.Target {
 				refusal = "stale_plan"
 			}
 		} else {
@@ -281,7 +281,7 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 		if refusal == "stale_plan" || refusal == "not_found" {
 			a.mu.Lock()
 			if a.reviews[d].Environment == r.Target {
-				delete(a.grants, d)
+				a.forgetGrantLocked(d, a.now())
 				delete(a.reviews, d)
 			}
 			a.mu.Unlock()
@@ -318,8 +318,13 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 	if !validSealed(input, v.Actor) || !backup.ValidID(b.Server) || !backup.ValidID(b.Inventory) || b.StageID != "" || b.Action != "" || input.Operation == "register" && b.Environment != "" {
 		return empty, errAction
 	}
-	if input.Operation == "approve-repository" || input.Operation == "approve-origin" || input.Publish {
-		if !a.useGrant(d, v.Generation, r.Key, input.Operation, r.Target, input.PlanDigest) {
+	protected := input.Operation == "approve-repository" || input.Operation == "approve-origin" || input.Publish
+	if protected {
+		// Keep the review stable until the job is durable. As in authorize,
+		// acquire the queue transaction before the in-memory grant lock.
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if !a.validGrantLocked(d, v.Generation, r.Key, input.Operation, r.Target, input.PlanDigest) {
 			return a.deny(ctx, "reauth_required"), nil
 		}
 	}
@@ -352,6 +357,9 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 			q.releasePriority()
 		}
 		return empty, err
+	}
+	if protected {
+		delete(a.grants, d)
 	}
 	if rollback {
 		q.signalRollback()

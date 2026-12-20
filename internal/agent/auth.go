@@ -88,7 +88,7 @@ func (a *authenticator) consume(id, proof string) bool {
 }
 
 func (a *authenticator) deny(ctx context.Context, reason string) management.Response {
-	a.s.denied.add(reason)
+	a.s.denied.addAt(reason, a.now())
 	return management.Response{Code: reason}
 }
 
@@ -154,7 +154,9 @@ func (a *authenticator) login(ctx context.Context, r management.Request, id stri
 		return a.deny(ctx, "invalid"), nil
 	}
 	if !a.hashing.TryLock() {
-		return a.deny(ctx, "busy"), nil
+		res := a.deny(ctx, "busy")
+		res.Retry = 1
+		return res, nil
 	}
 	defer a.hashing.Unlock()
 	var actor string
@@ -221,7 +223,7 @@ func (a *authenticator) login(ctx context.Context, r management.Request, id stri
 		if r.Action == "reauth" {
 			code = "reauth_denied"
 		}
-		if err = denial(ctx, tx, code); err != nil {
+		if err = denialAt(ctx, tx, code, now); err != nil {
 			return empty, err
 		}
 		return management.Response{Code: code, Retry: int((retry - last) / 1000)}, tx.Commit()
@@ -257,7 +259,7 @@ func (a *authenticator) session(ctx context.Context, r management.Request, logou
 		if logout {
 			return a.deny(ctx, "session"), nil
 		}
-		a.s.denied.add("anonymous")
+		a.s.denied.addAt("anonymous", a.now())
 		return a.issue(), nil
 	}
 	if err != nil {
@@ -284,7 +286,7 @@ func (a *authenticator) session(ctx context.Context, r management.Request, logou
 			return empty, err
 		}
 		a.mu.Lock()
-		delete(a.grants, d)
+		a.forgetGrantLocked(d, a.now())
 		delete(a.reviews, d)
 		a.mu.Unlock()
 		return management.Response{Code: "logout_ok"}, tx.Commit()

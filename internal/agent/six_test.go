@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/keelstead/keelstead/internal/inspect"
@@ -22,12 +23,16 @@ import (
 // is never a valid input for this build.
 func syntheticAction(t *testing.T, s *store, op string) actionRow {
 	t.Helper()
-	ctx := t.Context()
 	r := request(op)
 	b := Binding{Server: uuid.NewString(), Inventory: uuid.NewString(), Environment: uuid.NewString()}
-	actor := uuid.NewString()
+	return syntheticFor(t, s, op, r, b, uuid.NewString(), 1)
+}
+
+func syntheticFor(t *testing.T, s *store, op string, r Request, b Binding, actor string, generation int64) actionRow {
+	t.Helper()
+	ctx := t.Context()
 	data := []byte("opaque input for a future writer")
-	a := actionRow{Actor: actor, Job: r.ID, Generation: 1, KeyHash: vault.Generate(), Inputs: vault.Generate(), Operation: op, Server: b.Server, Inventory: b.Inventory, Environment: &b.Environment, Domain: r.Domain, Revision: r.ExpectedRevision, Accepted: 123, State: "queued", Fingerprint: s.fingerprint(actor, b.Environment, data)}
+	a := actionRow{Actor: actor, Job: r.ID, Generation: generation, KeyHash: vault.Generate(), Inputs: vault.Generate(), Operation: op, Server: b.Server, Inventory: b.Inventory, Environment: &b.Environment, Domain: r.Domain, Revision: r.ExpectedRevision, Accepted: 123, State: "queued", Fingerprint: s.fingerprint(actor, b.Environment, data)}
 	b.Action = a.stamp(s)
 	tx, e := s.db.Begin()
 	must(t, e)
@@ -91,7 +96,7 @@ func TestQueueSixHistory(t *testing.T) {
 	assertCount(t, db, 0, "api_actions")
 	before, e := os.ReadFile(copy)
 	must(t, e)
-	for _, mutation := range []string{"UPDATE control SET paused=0", "CREATE TABLE unexpected(i)", "UPDATE requests SET payload=x'01'", "UPDATE requests SET finished=''", "UPDATE requests SET state='incompatible'", "DELETE FROM acknowledgements", "INSERT INTO dispatch_block VALUES(1,'job','hold')", "UPDATE requests SET binding='{}'", "UPDATE requests SET domain='new.test'", "UPDATE requests SET binding=replace(binding,'environment','newscope')", "UPDATE requests SET fingerprint=zeroblob(32)"} {
+	for _, mutation := range []string{"UPDATE control SET paused=0", "CREATE TABLE unexpected(i)", "UPDATE requests SET payload=x'01'", "UPDATE requests SET finished=''", "UPDATE requests SET state='incompatible'", "DELETE FROM acknowledgements", "INSERT INTO dispatch_block VALUES(1,'job','hold')", "UPDATE requests SET binding='{}'", "UPDATE requests SET domain='new.test'", "UPDATE requests SET binding=replace(binding,'environment','newscope')", "UPDATE requests SET binding=json_set(binding,'$.Action',json_set(json_extract(binding,'$.Action'),'$.Version',3)||'')", "UPDATE requests SET fingerprint=zeroblob(32)"} {
 		bad := filepath.Join(dir, uuid.NewString())
 		must(t, os.WriteFile(bad, before, 0600))
 		b, e := queueDB(bad, false)
@@ -106,7 +111,7 @@ func TestQueueSixHistory(t *testing.T) {
 	}
 	must(t, prepareQueue(db, key))
 	assertCount(t, db, 1, "api_actions WHERE job=? AND outcome='private future result'", a.Job)
-	auth := &authenticator{s: &store{db: db, key: key}}
+	auth := &authenticator{now: time.Now, s: &store{db: db, key: key}}
 	replay, e := auth.retryAction(ctx, db, a)
 	must(t, e)
 	if replay.Code != "replayed" || replay.Submission.JobID != a.Job {
@@ -155,5 +160,41 @@ func TestFiveCrash(t *testing.T) {
 		assertCount(t, db, n, "sessions")
 		assertCount(t, db, 1, "control WHERE paused=1")
 		must(t, db.Close())
+	}
+}
+
+func TestQueueSixFutureRevocationAndReuse(t *testing.T) {
+	testutil.RequireInspector(t)
+	l := newAuth(t)
+	var actor, path string
+	var gen int64
+	must(t, l.s.db.QueryRow("SELECT id,generation FROM operator").Scan(&actor, &gen))
+	must(t, l.s.db.QueryRow("SELECT file FROM pragma_database_list WHERE name='main'").Scan(&path))
+	path, e := filepath.EvalSymlinks(path)
+	must(t, e)
+	must(t, os.Chmod(filepath.Dir(path), 0700))
+	b := Binding{Server: uuid.NewString(), Inventory: uuid.NewString(), Environment: uuid.NewString()}
+	old := syntheticFor(t, l.s, "future-verb", request("future-verb"), b, actor, gen)
+	jobs := []string{old.Job}
+	for _, op := range []string{"launch", "discard", "activate", "approve-origin", "approve-repository", "stop", "start", "restart", "memory"} {
+		target := b
+		target.Environment = uuid.NewString()
+		job := syntheticFor(t, l.s, op, request(op), target, actor, gen)
+		jobs = append(jobs, job.Job)
+	}
+	must(t, l.admin.Control(t.Context(), "operator.revoke"))
+	for _, job := range jobs {
+		state(t, l.queue, job, Cancelled)
+	}
+	b.Environment = uuid.NewString()
+	replacement := syntheticFor(t, l.s, "future-verb", request("future-verb"), b, actor, gen+1)
+	must(t, l.s.finish(replacement.Job, Result{Success, "complete"}))
+	if old.Domain != replacement.Domain || *old.Environment == *replacement.Environment {
+		t.Fatal("invalid reuse fixture")
+	}
+	for _, a := range []actionRow{old, replacement} {
+		if n, wait, e := InspectRetirement(t.Context(), path, *a.Environment); e != nil || n != 1 || len(wait) != 0 {
+			t.Fatal(n, wait, e)
+		}
 	}
 }
