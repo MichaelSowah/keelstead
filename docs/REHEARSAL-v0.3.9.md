@@ -1,7 +1,8 @@
 # v0.3.9 VPS rehearsal
 
-**Draft for review. No gate has run.** One reviewer operates the host and monitor after separate
-operator approval for each gate, including the first read. The operator handles passphrases, browser
+[All seven gates passed on 20 December 2026](milestones/v0.3.9.md#vps-rehearsal).
+The steps below include the corrections from that run. One reviewer operates the host and monitor
+after separate operator approval for each gate, including the first read. The operator handles passphrases, browser
 login and typed confirmations. The author stays off the host. Use UTC throughout. Stop at the first
 unexpected result. No reboot, emergency fault injection, external deployment or waiver.
 
@@ -54,6 +55,20 @@ the password socket, helpers, management and agent stopped. Require off-host ver
 operator. Repeat these protections at each subsequent binary swap. Rerun the database checks at
 each gate. Expect new backup receipts and coverage where applicable.
 
+For each offline copy, point `OFFLINE_SET` at the new private directory with its
+`units/` subdirectory. Copy the two API configuration files separately before hashing
+the set. Restore each to its original path if recovery is needed.
+
+```bash
+set -euo pipefail
+units="${OFFLINE_SET:?set the new offline directory}/units"
+test -d "$units"
+test ! -e "$units/keelstead-api.sysusers"
+test ! -e "$units/keelstead-api.tmpfiles"
+cp -a /etc/sysusers.d/keelstead-api.conf "$units/keelstead-api.sysusers"
+cp -a /etc/tmpfiles.d/keelstead-api.conf "$units/keelstead-api.tmpfiles"
+```
+
 ## C · Upgrade to queue 5
 
 Use the [program replacement sequence](UPGRADE-v0.3.6.md#3-install-v036-while-keeping-schema-25)
@@ -96,11 +111,14 @@ curl -fsS --cacert /var/lib/caddy/.local/share/caddy/pki/authorities/local/root.
    Preview rollback to the first digest. Cancel once and check no submission. Preview again and
    type the exact name. Require one successful rollback job, committed r3 and the first marker on
    the same local URL. A switched result requires review, never a second rollback.
-5. Account for **11 operations**. Require seven successful dashboard action jobs and seven
-   matching bindings (six registrations and one rollback). Two private deploys and two activations
-   are direct CLI operations. Only the seven dashboard jobs appear in `queue.db`. When inspecting
-   inventory journal rows, group the rollback's private candidate and route switch under its single
-   request ID. They are two rows for one rollback. Confirm no new processes.
+5. Expect six registrations and one rollback, plus four direct CLI operations (two deploys
+   and two activations). Only dashboard actions add queue jobs. Count the rollback's two
+   journal rows as one request. Match each successful action to its binding and accepted audit
+   event. Stop on any discrepancy. Document and obtain approval for any deviation before continuing.
+6. In the private host evidence directory, record the reconciled dashboard job IDs in
+   `gate-d-actions.txt`, one distinct ID per line, no header. Its line count is the expected
+   total for Gates E and G. Exclude cancellations, refusals and direct CLI commands. Keep the
+   approved synthetic environment IDs separately for cleanup. Confirm no new processes.
    Check both monitors and original sites. Sign out, drain and disable management. Verify 9443
    closed and the management socket and service inactive.
 
@@ -130,6 +148,7 @@ inventory IDs against the baseline. Validate the copy independently before appro
 cd /root/ks039
 python3 - <<'PY'
 from pathlib import Path
+import json
 import sqlite3
 def read(path, version):
     for suffix in ('-journal', '-wal', '-shm'):
@@ -153,11 +172,15 @@ for table in ('control','operator','requests','acknowledgements','api_backups',
         raise SystemExit('mismatch in '+table)
 if b.execute('SELECT count(*) FROM sessions').fetchone()[0]:
     raise SystemExit('session retained')
+expected = sorted(Path('gate-d-actions.txt').read_text().splitlines())
+if not expected or not expected[0] or len(expected) != len(set(expected)):
+    raise SystemExit('empty or duplicate Gate D action IDs')
+live = sorted(row[0] for row in a.execute('SELECT job FROM api_actions'))
 with open('return4/api_actions.jsonl','rb') as f:
-    n = sum(1 for line in f)
-if n != a.execute('SELECT count(*) FROM api_actions').fetchone()[0] or n != 7:
-    raise SystemExit('unexpected action count')
-print('queue history matches, sessions empty, seven actions preserved as evidence')
+    exported = sorted(json.loads(line)['Job'] for line in f)
+if live != expected or exported != expected:
+    raise SystemExit(f'expected {len(expected)} Gate D actions, check IDs in queue and export')
+print(f'queue history matches, sessions empty, {len(expected)} actions preserved as evidence')
 PY
 ```
 
@@ -192,12 +215,12 @@ with a new UUID. Verify the archive. Require exactly one extra success and no ol
 ## G · Reinstall and close
 
 Repeat Gates B and C against this latest state, keeping the monitors running. Require the new backup
-job and all prior outcomes, queue 5, inventory 27 and the same seven action bindings reconstructed
+job and all prior outcomes, queue 5, inventory 27 and all Gate D action bindings reconstructed
 from retained jobs. Compare the rows by job with the protected schema 5 copy. No replay.
 Resume dispatch. Keep management disabled.
 
-After separate approval for the six recorded synthetic IDs only, [retire them](CLI.md) and verify
-a fresh complete backup with coverage for those exact targets. Review each [purge preview](CLI.md#inspect-retired-environments)
+After separate approval, [retire only the synthetic environments recorded in Gate D](CLI.md).
+Verify a fresh complete backup with coverage for those exact targets. Review each [purge preview](CLI.md#inspect-retired-environments)
 and confirm individually. Stop if any target is linked, blocked, needs a waiver or was present at
 baseline. Verify history remains, all original identities and routes match and no test route survives.
 Verify a final full backup. Restore only the original active timers, preserve enablement, unfreeze
