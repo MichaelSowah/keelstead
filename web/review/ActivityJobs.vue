@@ -6,6 +6,7 @@ defineEmits(['pause', 'details'])
 const now = Date.now()
 const view = ref('all')
 const number = ref(1)
+const size = ref(25)
 const page = computed(() => {
   const filtered = props.jobs.filter((j) => {
     const active = ['Running', 'Waiting', 'Queued'].includes(j.state)
@@ -15,10 +16,11 @@ const page = computed(() => {
       (view.value === 'active' ? active : view.value === 'review' ? review : !active && !review)
     )
   })
-  const end = number.value * 25
+  const end = number.value * size.value
   return {
+    total: filtered.length,
     nextCursor: filtered.length > end ? 'more' : '',
-    items: filtered.slice(end - 25, end).map((j) => ({
+    items: filtered.slice(end - size.value, end).map((j) => ({
       id: String(j.id).padStart(8, '0'),
       state: j.state.toLowerCase(),
       source: j.source || 'dashboard',
@@ -38,6 +40,7 @@ const page = computed(() => {
       embedded
       :jobs="page"
       :number="number"
+      :size="size"
       :view="view"
       :disabled="false"
       :now="now"
@@ -47,7 +50,7 @@ const page = computed(() => {
           number = 1
         }
       "
-      @go="number = $event"
+      @go="(page, count = size) => { number = page; size = count }"
       @details="$emit('details', $event.original)"
     >
       <template #operation="{ job }">{{ job.operation }}</template>

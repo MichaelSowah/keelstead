@@ -16,12 +16,10 @@ import tempfile
 sys.dont_write_bytecode = True
 from dashboard import ROOT, digest, revision, verify
 
-VERSION = "v0.3.8"
-RC = "4d8cbcf2058aa31f676af57045b17510a2e89215"
-RC_HASH = {
-    "amd64": "d039fc9aa40e111c2c2934b4544b302ffc6e6bb5ccd804990ba748e513dedae0",
-    "arm64": "73e03c51f350e9c1c45eb948f4ade38030162736811deea8bfb1353838af96a2",
-}
+VERSION = "v0.3.9"
+# Pre-dashboard archives have one-line metadata. Only accept known, reviewed
+# hashes for those builds. Current releases always require a dashboard.
+LEGACY = json.loads(Path(__file__).with_name("legacy_packages.json").read_text())
 BINS = ("keelstead", "keelstead-agent", "keelstead-api")
 UNITS = ("keelstead-agent.service", "keelstead-api.service", "keelstead-password@.service",
          "keelstead-api.socket", "keelstead-password.socket")
@@ -35,7 +33,7 @@ def require(ok, message):
 
 def metadata(rev, manifest):
     require(re.fullmatch("[a-f0-9]{40}", rev), "invalid revision")
-    if rev == RC:
+    if rev in LEGACY:
         require(manifest is None, "unexpected legacy manifest")
         return (rev + "\n").encode()
     require(manifest and json.loads(manifest)["revision"] == rev, "missing or stale manifest")
@@ -46,8 +44,8 @@ def check(archive, arch, rev, expected):
     data = archive.read_bytes()
     require(digest(data) == expected, "archive checksum mismatch")
     names = COMMON | {"SHA256SUMS"}
-    if rev == RC:
-        require(expected == RC_HASH[arch], "unknown rc.1 package")
+    if rev in LEGACY:
+        require(expected == LEGACY[rev].get(arch), "unknown legacy package")
     else:
         names.add("dashboard.json")
     files = {}
@@ -109,7 +107,7 @@ def build(arch):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("arch", choices=RC_HASH)
+    parser.add_argument("arch", choices=("amd64", "arm64"))
     sub = parser.add_subparsers(dest="action", required=True)
     sub.add_parser("build")
     reader = sub.add_parser("verify")

@@ -54,6 +54,14 @@ func TestInspectorCommandsRequireRoot(t *testing.T) {
 	}
 }
 
+func TestPurgeAuditRequiresRoot(t *testing.T) {
+	var out, errs bytes.Buffer
+	code := runAs(1000, []string{"audit", "export", "--purge"}, &out, &errs)
+	if code != 1 || out.Len() != 0 || errs.String() != "keelstead audit export --purge must run as root\n" {
+		t.Fatalf("code %d, stdout %q, stderr %q", code, out.String(), errs.String())
+	}
+}
+
 func TestRetirementCommands(t *testing.T) {
 	id := "ef78408d-0596-4820-95cd-4653092ed8bc"
 	f := &previewFixture{site: inventory.RetiredSite{ID: id, Domain: "retired.test", Replacement: "cdfeaaa8-e53a-4592-80b1-2a3d13f820db"}}

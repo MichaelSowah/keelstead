@@ -133,7 +133,7 @@ export interface AuditEvent {
   revision: number; job: string; outcome: string; count: number
 }
 export interface AuditList { items: AuditEvent[] }
-export const auditEvents = ['session.login', 'session.logout', 'backup.accepted', 'backup.transition', 'operator.create',
+export const auditEvents = ['session.login', 'session.logout', 'register.accepted', 'register.transition', 'rollback.accepted', 'rollback.transition', 'backup.accepted', 'backup.transition', 'operator.create',
   'operator.reset', 'operator.revoke', 'sessions.revoke', 'api.enable', 'api.disable', 'denial']
 export const validAudit = (x: AuditList) => !!x && Array.isArray(x.items) && x.items.length <= 100 &&
   x.items.every((e) => !!e && typeof e.time === 'string' && !Number.isNaN(Date.parse(e.time)) &&
@@ -264,7 +264,7 @@ export interface JobSummary {
   startedAt: string
   finishedAt: string
 }
-export interface JobPage { items: JobSummary[]; nextCursor: string }
+export interface JobPage { total: number; items: JobSummary[]; nextCursor: string }
 export const jobViews = ['all', 'active', 'review', 'finished'] as const
 export type JobView = typeof jobViews[number]
 export const validSummary = (job: JobSummary) => validID(job.id) &&
@@ -305,24 +305,27 @@ export class Failure {
   }
 }
 
-type Mutation = { proof: string; password?: string; backup?: never }
+type Mutation = { proof: string; action: { body: object; key?: string }; password?: never; backup?: never }
+  | { proof: string; password?: string; backup?: never }
   | { proof: string; backup: { key: string; revision: number }; password?: never }
 
 // Keep request bodies and server diagnostics out of errors.
 export async function request<T>(path: string, signal: AbortSignal, auth?: Mutation): Promise<T> {
   // Firefox otherwise redacts Origin on POST under the document's no-referrer
   // policy. Send only the origin to this same-origin, non-redirecting endpoint.
+  const action = auth && 'action' in auth ? auth.action : undefined
   const response = await fetch('/api/v1/' + path, {
     mode: 'same-origin', credentials: 'same-origin', redirect: 'error', cache: 'no-store',
     signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
     ...(auth ? { referrerPolicy: 'origin' as const } : {}),
     method: auth ? 'POST' : 'GET',
     headers: auth ? { 'X-CSRF-Token': auth.proof, ...(auth.backup ? { 'Idempotency-Key': auth.backup.key } : {}),
-      ...(auth.password !== undefined || auth.backup ? { 'Content-Type': 'application/json' } : {}) } : {},
-    body: auth?.backup ? JSON.stringify({ revision: auth.backup.revision }) : auth?.password !== undefined ? JSON.stringify({ password: auth.password }) : undefined
+      ...(action?.key ? { 'Idempotency-Key': action.key } : {}),
+      ...(auth.password !== undefined || auth.backup || action ? { 'Content-Type': 'application/json' } : {}) } : {},
+    body: action ? JSON.stringify(action.body) : auth?.backup ? JSON.stringify({ revision: auth.backup.revision }) : auth?.password !== undefined ? JSON.stringify({ password: auth.password }) : undefined
   })
   if (path === 'logout' && response.status === 204) return undefined as T
   const data = response.headers.get('Content-Type')?.startsWith('application/json') ? await response.json().catch(() => null) : null
-  if (!response.ok || !data || (auth?.backup && ![200, 202].includes(response.status))) throw new Failure(response.status, data?.code, delaySeconds(data?.retryAfterSeconds, response.headers.get('Retry-After')))
+  if (!response.ok || !data || ((auth?.backup || action?.key) && ![200, 202].includes(response.status))) throw new Failure(response.status, data?.code, delaySeconds(data?.retryAfterSeconds, response.headers.get('Retry-After')))
   return data
 }

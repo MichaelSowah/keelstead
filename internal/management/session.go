@@ -65,7 +65,7 @@ func passwordBody(r *http.Request) []byte {
 	return []byte(pw)
 }
 
-// The only write contract is a single nonnegative integer. In particular
+// The backup contract is a single nonnegative integer. In particular
 // an absent or null revision is different from an explicit revision zero.
 func parseBackup(r *http.Request, q *Request) {
 	if r.Method != "POST" || r.URL.RawQuery != "" || r.URL.ForceQuery || r.URL.RawPath != "" {
@@ -150,6 +150,9 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 		default:
 			if r.Method == "POST" {
 				parseBackup(r, &req)
+				if req.Action == "" {
+					parseAction(r, &req)
+				}
 			} else {
 				parseRead(r, &req)
 			}
@@ -165,11 +168,26 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 		}
 		if req.Action == "invalid" {
 			req.Password = nil
+			// Forward only the authentication context for rejected writes.
+			// Login itself has no authenticated session yet.
+			if r.Method == "POST" && r.URL.Path != "/api/v1/login" {
+				req = Request{Action: "invalid_post", Host: req.Host, Origin: req.Origin, Session: req.Session, Proof: req.Proof}
+				if len(r.Header.Values("Origin")) != 1 {
+					req.Origin = "null"
+				}
+				if len(r.CookiesNamed(sessionCookie)) != 1 {
+					req.Session = ""
+				}
+			}
 		}
 		res := call(&req)
 		expiry := time.Unix(res.Expiry, 0).UTC().Format(time.RFC3339)
 		enc := json.NewEncoder(w)
 		switch res.Code {
+		case "rollback_preview":
+			_ = enc.Encode(res.Rollback)
+		case "register_preview":
+			_ = enc.Encode(res.Registration)
 		case "accepted", "replayed":
 			if res.Code == "accepted" {
 				w.WriteHeader(http.StatusAccepted)
@@ -236,11 +254,11 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 				status = http.StatusUnauthorized
 			case "origin", "csrf":
 				status = http.StatusForbidden
-			case "conflict", "stale_revision":
+			case "conflict", "stale_plan", "domain_taken", "dispatch_paused", "dispatch_blocked", "stale_revision":
 				status = http.StatusConflict
 			case "insufficient_storage":
 				status = http.StatusInsufficientStorage
-			case "throttled", "busy", "backup_limit":
+			case "throttled", "busy", "backup_limit", "action_limit":
 				status = http.StatusTooManyRequests
 			case "not_found":
 				status = http.StatusNotFound

@@ -5,6 +5,7 @@ package agent
 
 import (
 	"context"
+	"database/sql"
 	"encoding/base64"
 	"errors"
 	"time"
@@ -13,12 +14,7 @@ import (
 	"github.com/keelstead/keelstead/internal/management"
 )
 
-// historyScan bounds the queue rows one history page may examine, so a
-// filtered view of a long queue stays cheap without a new index.
-const historyScan = 1000
-
-// historyBudget bounds one page, inventory check included. A 100,000-row
-// queue measured under 3 ms per page.
+// historyBudget includes the exact matching count and the inventory check.
 const historyBudget = 2 * time.Second
 
 // The main administrator sees every queue job. Roles added later must
@@ -32,7 +28,7 @@ const historySelect = `SELECT r.rowid,r.id,r.operation,r.actor,r.domain,r.revisi
  r.submitted,r.started,r.finished,r.result=?,
  EXISTS(SELECT 1 FROM acknowledgements k WHERE k.id=r.id),
  coalesce(json_extract(r.binding,'$.Server'),''),coalesce(json_extract(r.binding,'$.Inventory'),''),
- coalesce(json_extract(r.binding,'$.Environment'),'') FROM requests r`
+ coalesce(CASE WHEN r.operation='register' AND r.state='succeeded' THEN r.result ELSE json_extract(r.binding,'$.Environment') END,'') FROM requests r`
 
 type historyRow struct {
 	rowid                               int64
@@ -68,7 +64,7 @@ func (h historyRow) summary(active bool) management.JobSummary {
 		Source: "dashboard", Acknowledged: h.acked, SubmittedAt: stamp(h.submitted),
 		StartedAt: stamp(h.started), FinishedAt: stamp(h.finished)}
 	switch h.operation {
-	case "backup", "deploy", "rollback", "promote", "migrate", "discard":
+	case "register", "backup", "deploy", "rollback", "promote", "migrate", "discard":
 		s.Operation = h.operation
 	}
 	if h.domain == "" {
@@ -87,60 +83,81 @@ func (h historyRow) summary(active bool) management.JobSummary {
 	return s
 }
 
-func viewMatch(view string, h historyRow) bool {
-	held := h.state == Review || h.state == Switched || h.state == "incompatible"
-	switch view {
-	case "active":
-		return h.state == "queued" || h.state == "waiting" || h.state == "running"
-	case "review":
-		return held && !h.acked
-	case "finished":
-		return h.state == Success || h.state == Failed || h.state == Cancelled || held && h.acked
-	}
-	return true
-}
-
-// jobCursor binds the last examined job to the session and view.
+// jobCursor binds the last returned job to the session, view and page size.
 func (a *authenticator) jobCursor(session [32]byte, view, id string) string {
 	msg := make([]byte, 0, len(session)+len(id))
 	msg = append(append(msg, session[:]...), id...)
 	return id + "." + base64.RawURLEncoding.EncodeToString(a.s.mac("jobs/"+view, msg))
 }
 
-// jobHistory returns up to pageSize matching rows older than before, newest
-// first, examining at most historyScan rows. sign builds the next cursor.
-func (q *Queue) jobHistory(ctx context.Context, reader managementReader, view string, before int64, sign func(string) string) (*management.JobPage, error) {
+// A page counts the same rows it selects, including on sparse views.
+// These are fixed SQL fragments. Request strings never enter the query.
+func historyPredicate(view string) string {
+	const held = `r.state IN ('review','switched','incompatible')`
+	const acked = `EXISTS(SELECT 1 FROM acknowledgements k WHERE k.id=r.id)`
+	switch view {
+	case "all":
+		return "1"
+	case "active":
+		return `r.state IN ('queued','waiting','running')`
+	case "review":
+		return held + " AND NOT " + acked
+	case "finished":
+		return `r.state IN ('succeeded','failed','cancelled') OR (` + held + " AND " + acked + ")"
+	default:
+		return "0"
+	}
+}
+
+// Finish the read transaction before consulting the inventory. The queue
+// uses a single connection, and site inspection may need to wait.
+func (q *Queue) historyRows(ctx context.Context, view string, size int, before int64, page *management.JobPage) ([]historyRow, string, error) {
+	tx, err := q.store.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, "", err
+	}
+	defer tx.Rollback()
+	predicate := historyPredicate(view)
+	count := "SELECT count(*) FROM requests r"
+	if view != "all" {
+		count += " WHERE " + predicate
+	}
+	if err = tx.QueryRowContext(ctx, count).Scan(&page.Total); err != nil {
+		return nil, "", err
+	}
+	query := historySelect
+	// Finished is normally most of the queue. Walk rowid in order instead
+	// of sorting the full union of matching state-index entries.
+	if view == "finished" {
+		query += " NOT INDEXED"
+	}
+	rows, err := tx.QueryContext(ctx, query+` WHERE r.rowid<? AND (`+predicate+`) ORDER BY r.rowid DESC LIMIT ?`,
+		BackupStorageFailure, before, size+1)
+	if err != nil {
+		return nil, "", err
+	}
+	defer rows.Close()
+	var picked []historyRow
+	for rows.Next() {
+		if len(picked) == size {
+			return picked, picked[size-1].id, rows.Err()
+		}
+		var h historyRow
+		if err = rows.Scan(h.dest()...); err != nil {
+			return nil, "", err
+		}
+		picked = append(picked, h)
+	}
+	return picked, "", rows.Err()
+}
+
+func (q *Queue) jobHistory(ctx context.Context, reader managementReader, view string, size int, before int64, sign func(string) string) (*management.JobPage, error) {
 	batch, ok := reader.(siteBatchReader)
 	if !ok {
 		return nil, errors.New("inventory unavailable")
 	}
-	rows, err := q.store.db.QueryContext(ctx, historySelect+` WHERE r.rowid<? ORDER BY r.rowid DESC LIMIT ?`,
-		BackupStorageFailure, before, historyScan+1)
-	if err != nil {
-		return nil, err
-	}
-	var picked []historyRow
-	var last string
-	examined, more := 0, false
-	for rows.Next() {
-		if examined == historyScan || len(picked) == pageSize {
-			more = true
-			break
-		}
-		var h historyRow
-		if err = rows.Scan(h.dest()...); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		examined++
-		last = h.id
-		if viewMatch(view, h) {
-			picked = append(picked, h)
-		}
-	}
-	if err = rows.Close(); err == nil {
-		err = rows.Err()
-	}
+	page := &management.JobPage{}
+	picked, last, err := q.historyRows(ctx, view, size, before, page)
 	if err != nil {
 		return nil, err
 	}
@@ -164,11 +181,11 @@ func (q *Queue) jobHistory(ctx context.Context, reader managementReader, view st
 			active[index[i]] = ok
 		}
 	}
-	page := &management.JobPage{Items: make([]management.JobSummary, 0, len(picked))}
+	page.Items = make([]management.JobSummary, 0, len(picked))
 	for i, h := range picked {
 		page.Items = append(page.Items, h.summary(active[i]))
 	}
-	if more && backup.ValidID(last) {
+	if backup.ValidID(last) {
 		page.NextCursor = sign(last)
 	}
 	return page, nil

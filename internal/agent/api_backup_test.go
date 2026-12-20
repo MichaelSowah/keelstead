@@ -391,7 +391,7 @@ func TestBrowserBackupSchemaUpgrade(t *testing.T) {
 		t.Fatal("schema 3 disable failed")
 	}
 	must(t, prepareQueue(db))
-	assertCount(t, db, 1, "pragma_user_version WHERE user_version=4")
+	assertCount(t, db, 1, "pragma_user_version WHERE user_version=5")
 	assertCount(t, db, 1, "control WHERE paused=1")
 	assertCount(t, db, 1, "operator WHERE enabled=0")
 	assertCount(t, db, 0, "api_backups")

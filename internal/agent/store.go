@@ -16,11 +16,12 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/keelstead/keelstead/internal/inspect"
 	"github.com/keelstead/keelstead/internal/vault"
 	_ "modernc.org/sqlite"
 )
 
-const queueSchemaVersion = 4
+const queueSchemaVersion = 5
 
 const schema = `CREATE TABLE IF NOT EXISTS control (
  singleton INTEGER PRIMARY KEY CHECK(singleton=1),paused INTEGER NOT NULL
@@ -62,7 +63,7 @@ func open(path string, key []byte) (*store, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err = prepareQueue(db); err != nil {
+	if err = prepareQueue(db, key); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -97,7 +98,7 @@ func queueDB(path string, create bool) (*sql.DB, error) {
 
 // The singleton agent lock covers this check and the migration. Check
 // compatibility before changing even the persistent journal mode.
-func prepareQueue(db *sql.DB) error {
+func prepareQueue(db *sql.DB, keys ...[]byte) error {
 	var version int
 	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return err
@@ -122,17 +123,38 @@ func prepareQueue(db *sql.DB) error {
 		return err
 	}
 	defer tx.Rollback()
-	if err = upgradeQueue(tx, version); err != nil {
+	if err = upgradeQueue(tx, version, keys...); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
-func upgradeQueue(tx *sql.Tx, version int) error {
+
+// Shared with offline export. Version 4 has no api_actions table yet.
+const settledHistory = `NOT EXISTS(SELECT 1 FROM requests WHERE finished='' OR payload IS NOT NULL
+ OR state NOT IN ('succeeded','failed','cancelled','review','switched'))
+ AND NOT EXISTS(SELECT 1 FROM review_holds)
+ AND NOT EXISTS(SELECT 1 FROM dispatch_block)
+ AND NOT EXISTS(SELECT 1 FROM api_backups WHERE state IN ('queued','waiting','running','incompatible'))`
+
+func upgradeQueue(tx *sql.Tx, version int, keys ...[]byte) error {
 	var err error
+	if version == 4 {
+		hash, e := inspect.LayoutHash(context.Background(), inspect.Queries(tx))
+		if e != nil || hash != legacyHash {
+			return errors.New("unrecognized schema 4 queue")
+		}
+		var settled bool
+		if e := tx.QueryRow("SELECT " + settledHistory).Scan(&settled); e != nil {
+			return e
+		}
+		if !settled {
+			return errors.New("drain the schema 4 queue, clear dispatch blocks and acknowledge reviews with the previous agent before upgrading")
+		}
+	}
 	if _, err = tx.Exec(schema); err != nil {
 		return err
 	}
-	if version == 2 || version == 3 {
+	if version >= 2 && version <= 3 {
 		var n int
 		if err = tx.QueryRow("SELECT count(*) FROM requests WHERE state IN ('queued','waiting','running')").Scan(&n); err != nil {
 			return err
@@ -144,8 +166,15 @@ func upgradeQueue(tx *sql.Tx, version int) error {
 	if _, err = tx.Exec(accountSchema); err != nil {
 		return err
 	}
-	if _, err = tx.Exec(apiBackupSchema + "PRAGMA user_version=4;"); err != nil {
+	if _, err = tx.Exec(apiBackupSchema + actionSchema + "PRAGMA user_version=5;"); err != nil {
 		return err
+	}
+	if version == 4 {
+		var key []byte
+		if len(keys) > 0 {
+			key = keys[0]
+		}
+		return rebind(tx, key)
 	}
 	return nil
 }
@@ -255,10 +284,17 @@ func (s *store) load(j *Job) (Request, error) {
 		return r, errors.New("request attribution changed")
 	}
 	copy(j.Fingerprint[:], fp)
-	if Decode(raw, &r) != nil || r.Validate() != nil || r.ID != j.ID || r.Operation != j.Operation || r.Domain != j.Domain || r.ExpectedRevision != j.ExpectedRevision {
+	if Decode(raw, &r) != nil || !validSealed(r, j.Actor) || r.ID != j.ID || r.Operation != j.Operation || r.Domain != j.Domain || r.ExpectedRevision != j.ExpectedRevision {
 		return r, errors.New("request metadata mismatch")
 	}
-	if j.Actor != localActor {
+	if j.Actor != localActor && j.Operation != "backup" {
+		var valid bool
+		err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM api_actions a JOIN operator o ON o.id=a.actor AND o.generation=a.generation AND o.enabled=1
+ WHERE job=? AND actor=? AND fingerprint=? AND coalesce(environment,'')=? AND server=? AND inventory=? AND revision=? AND domain=? AND operation=? AND state='queued')`, j.ID, j.Actor, fp, j.Environment, j.Server, j.Inventory, j.ExpectedRevision, j.Domain, j.Operation).Scan(&valid)
+		if err != nil || !valid || j.Action == "" {
+			return r, errAction
+		}
+	} else if j.Actor != localActor {
 		if j.Operation != "backup" || r.Domain == "" || j.Environment == "" {
 			return r, errors.New("invalid operator target")
 		}
@@ -271,11 +307,13 @@ func (s *store) load(j *Job) (Request, error) {
 }
 
 // Dispatch and inspection use the same blockers. Both ends of a promotion
-// participate in ordering. After a job starts, the writer and reservations
-// take over. A rollback only needs a free change executor. Materialize the
+// participate in ordering. Registration has no environment yet. Match its
+// domain, keeping the global ordering barrier for full backups. After start,
+// the writer and reservations take over. Rollback needs a free change
+// executor. Materialize the
 // queue once in arrival order so a matching predecessor can stop the scan.
 const dispatchSQL = `WITH pending AS MATERIALIZED (
- SELECT rowid AS position,id,operation,state,priority,
+ SELECT rowid AS position,id,operation,domain,state,priority,
         json_extract(binding,'$.Environment') AS env,
         NULLIF(json_extract(binding,'$.StageID'),'') AS stage
  FROM requests WHERE state IN ('queued','waiting') ORDER BY rowid
@@ -285,13 +323,17 @@ const dispatchSQL = `WITH pending AS MATERIALIZED (
   AND (a.operation='backup')=(r.operation='backup')) AS executor,
  CASE WHEN r.operation!='rollback' THEN (
   SELECT older.id FROM pending older WHERE older.position < r.position
-  AND (older.env='' OR r.env='' OR older.env IN (r.env,r.stage) OR older.stage IN (r.env,r.stage))
+  AND (older.operation='backup' AND older.env='' OR r.operation='backup' AND r.env=''
+       OR CASE WHEN older.operation='register' OR r.operation='register' THEN older.domain=r.domain
+               ELSE older.env IN (r.env,r.stage) OR older.stage IN (r.env,r.stage) END)
   LIMIT 1) END AS earlier,
  CASE WHEN r.operation NOT IN ('rollback','backup') THEN (
   SELECT b.value FROM json_each(?) b WHERE b.key IN (r.env,r.stage) LIMIT 1) END AS reserved,
  CASE WHEN r.operation!='rollback' THEN (
-  SELECT h.id FROM review_holds h WHERE h.environment='' OR r.env=''
-  OR h.environment IN (r.env,r.stage) OR h.stage IN (r.env,r.stage)
+  SELECT h.id FROM review_holds h JOIN requests held ON held.id=h.id
+  WHERE CASE WHEN held.operation='register' THEN h.domain=r.domain
+             WHEN r.operation='register' THEN h.environment='' OR h.domain=r.domain
+             ELSE h.environment='' OR r.env='' OR h.environment IN (r.env,r.stage) OR h.stage IN (r.env,r.stage) END
   ORDER BY h.id LIMIT 1) END AS hold
  FROM pending r WHERE r.state='queued'
 )

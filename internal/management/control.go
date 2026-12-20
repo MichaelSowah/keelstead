@@ -106,13 +106,14 @@ func CheckSockets() error {
 	return checkNode(Control, os.ModeSocket|0660, a.GID)
 }
 
-// The wire protocol has no job submission or local account controls.
+// Only the explicitly typed API operations cross this boundary.
 type hello struct {
 	Protocol int
 	Version  string
 	*Request
 }
 type Request struct {
+	Body                                            []byte `json:",omitempty"`
 	Revision                                        *int64 `json:",omitempty"`
 	Target, Cursor, Key, View                       string `json:",omitempty"`
 	Action, Host, Origin, Session, Challenge, Proof string
@@ -123,26 +124,28 @@ type Submission struct {
 	State string `json:"state"`
 }
 type Response struct {
-	Submission                  *Submission     `json:",omitempty"`
-	Page                        *Page           `json:",omitempty"`
-	Jobs                        *JobPage        `json:",omitempty"`
-	Environment                 *Environment    `json:",omitempty"`
-	Releases                    *ReleaseList    `json:",omitempty"`
-	Recent                      *RecentReleases `json:",omitempty"`
-	Domains                     *DomainList     `json:",omitempty"`
-	Databases                   *DatabaseList   `json:",omitempty"`
-	Backups                     *BackupList     `json:",omitempty"`
-	Settings                    *SiteSettings   `json:",omitempty"`
-	Staging                     *Staging        `json:",omitempty"`
-	Server                      *ServerFacts    `json:",omitempty"`
-	History                     *MetricHistory  `json:",omitempty"`
-	Services                    *ServiceList    `json:",omitempty"`
-	ServerBackups               *ServerBackups  `json:",omitempty"`
-	Storage                     *DiskUsage      `json:",omitempty"`
-	Audit                       *AuditList      `json:",omitempty"`
-	ServerSettings              *ServerSettings `json:",omitempty"`
-	Logs                        *LogPage        `json:",omitempty"`
-	Job                         *JobStatus      `json:",omitempty"`
+	Rollback                    *RollbackPlan     `json:",omitempty"`
+	Registration                *RegistrationPlan `json:",omitempty"`
+	Submission                  *Submission       `json:",omitempty"`
+	Page                        *Page             `json:",omitempty"`
+	Jobs                        *JobPage          `json:",omitempty"`
+	Environment                 *Environment      `json:",omitempty"`
+	Releases                    *ReleaseList      `json:",omitempty"`
+	Recent                      *RecentReleases   `json:",omitempty"`
+	Domains                     *DomainList       `json:",omitempty"`
+	Databases                   *DatabaseList     `json:",omitempty"`
+	Backups                     *BackupList       `json:",omitempty"`
+	Settings                    *SiteSettings     `json:",omitempty"`
+	Staging                     *Staging          `json:",omitempty"`
+	Server                      *ServerFacts      `json:",omitempty"`
+	History                     *MetricHistory    `json:",omitempty"`
+	Services                    *ServiceList      `json:",omitempty"`
+	ServerBackups               *ServerBackups    `json:",omitempty"`
+	Storage                     *DiskUsage        `json:",omitempty"`
+	Audit                       *AuditList        `json:",omitempty"`
+	ServerSettings              *ServerSettings   `json:",omitempty"`
+	Logs                        *LogPage          `json:",omitempty"`
+	Job                         *JobStatus        `json:",omitempty"`
 	Code                        string
 	ID, Token, Challenge, Proof string `json:",omitempty"`
 	Expiry                      int64  `json:",omitempty"`

@@ -74,7 +74,7 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 	bare := r.Action == "recent_releases" || r.Action == "server" || r.Action == "services" || r.Action == "server_backups" || r.Action == "storage" || r.Action == "audit" || r.Action == "server_settings" || history
 	logs := r.Action == "logs"
 	if len(r.Password) != 0 || !list && !logs && r.Cursor != "" || (list || bare) && r.Target != "" ||
-		(r.Action == "jobs" || history || logs) != (r.View != "") || r.Action == "jobs" && !management.JobViews[r.View] ||
+		(r.Action == "jobs" || history || logs) != (r.View != "") ||
 		history && management.HistoryRanges[r.View] == 0 {
 		return a.deny(ctx, "invalid"), nil
 	}
@@ -189,10 +189,15 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 		}
 		res.Recent = &list
 	case "jobs":
+		view, size, valid := management.JobView(r.View)
+		if !valid {
+			return a.deny(ctx, "invalid"), nil
+		}
+		key := view + "/" + strconv.Itoa(size)
 		before := int64(math.MaxInt64)
 		if r.Cursor != "" {
 			after, _, _ := strings.Cut(r.Cursor, ".")
-			if !backup.ValidID(after) || !hmac.Equal([]byte(r.Cursor), []byte(a.jobCursor(d, r.View, after))) {
+			if !backup.ValidID(after) || !hmac.Equal([]byte(r.Cursor), []byte(a.jobCursor(d, key, after))) {
 				return a.deny(ctx, "invalid"), nil
 			}
 			err = a.queue.store.db.QueryRowContext(ctx, "SELECT rowid FROM requests WHERE id=?", after).Scan(&before)
@@ -204,7 +209,7 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 			}
 		}
 		scan, cancel := context.WithTimeout(ctx, historyBudget)
-		res.Jobs, err = a.queue.jobHistory(scan, reader, r.View, before, func(id string) string { return a.jobCursor(d, r.View, id) })
+		res.Jobs, err = a.queue.jobHistory(scan, reader, view, size, before, func(id string) string { return a.jobCursor(d, key, id) })
 		cancel()
 	case "job":
 		res.Job, err = a.queue.managementJob(ctx, reader, r.Target)
@@ -267,7 +272,7 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 	err := q.store.db.QueryRowContext(ctx, historySelect+` WHERE r.id=?`, BackupStorageFailure, id).Scan(h.dest()...)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = q.store.db.QueryRowContext(ctx, `SELECT 0,job,'backup',actor,domain,revision,state,'','','',0,0,
- server,inventory,environment FROM api_backups WHERE job=?`, id).Scan(h.dest()...)
+ server,inventory,environment FROM api_backups WHERE job=?1 UNION ALL SELECT 0,job,operation,actor,domain,revision,state,'','','',0,0,server,inventory,coalesce(environment,'') FROM api_actions WHERE job=?1`, id).Scan(h.dest()...)
 	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, site.ErrMissing
@@ -285,6 +290,21 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 	}
 	b := Binding{Server: h.server, Inventory: h.inventory, Environment: h.environment}
 	out := management.JobStatus{JobSummary: h.summary(active), WaitCode: "none"}
+	if h.actor != localActor && (h.operation == "rollback" || h.operation == "register") {
+		var result string
+		if err = q.store.db.QueryRowContext(ctx, "SELECT outcome FROM api_actions WHERE job=?", id).Scan(&result); err != nil {
+			return nil, err
+		}
+		if h.state == Failed && (result == "stale_plan" || result == "domain_taken") {
+			out.ResultCode = result
+		}
+		if h.operation == "rollback" && (h.state == Success || h.state == Switched) {
+			out.CommittedRevision = h.revision + 1
+			if h.state == Switched {
+				out.PendingFollowUps = []string{"workers", "scheduler", "cleanup"}
+			}
+		}
+	}
 	state := h.state
 	err = nil
 	switch state {

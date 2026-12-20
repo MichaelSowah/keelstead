@@ -40,6 +40,16 @@ func (m SiteManager) binding(db *inventory.Store, h inventory.Server, r agent.Re
 		return agent.Binding{}, fmt.Errorf("%w: %w", errInventory, err)
 	}
 	b := agent.Binding{Server: h.ID, Inventory: identity}
+	if r.Operation == "register" {
+		if r.Application == nil || r.Application.Domain != r.Domain {
+			return b, errStaleBinding
+		}
+		current, hash, e := registrationBinding(db, h, *r.Application)
+		if e != nil || hash != r.PlanDigest {
+			return b, errStaleBinding
+		}
+		return current, nil
+	}
 	if r.Domain == "" {
 		return b, nil
 	}
@@ -58,6 +68,12 @@ func (m SiteManager) binding(db *inventory.Store, h inventory.Server, r agent.Re
 	if r.Operation == "deploy" {
 		if s.Direct() || s.Stopped || s.Candidate.Open() || s.Allows(r.Image) != nil || routing.CheckMode(s.Domain, r.Mode) != nil || s.Mode != "" && s.Mode != r.Mode {
 			return b, errors.New("check site, repository, visibility and candidate")
+		}
+	}
+	if r.Operation == "rollback" && r.PlanDigest != "" {
+		plan, e := rollbackPlan(db, s, b)
+		if e != nil || !plan.Eligible || plan.Digest != r.PlanDigest {
+			return b, errStaleBinding
 		}
 	}
 	if r.Operation == "rollback" && (s.Stopped || s.Candidate.Open()) {
@@ -134,6 +150,7 @@ func (m SiteManager) checkBinding(db *inventory.Store, h inventory.Server, r age
 			b.Inventory = expected.Inventory
 		}
 	}
+	b.Action = expected.Action
 	if err != nil || b != *expected {
 		return b, errStaleBinding
 	}
@@ -141,7 +158,10 @@ func (m SiteManager) checkBinding(db *inventory.Store, h inventory.Server, r age
 }
 
 func (m SiteManager) bind(r agent.Request, expected *agent.Binding, settled func(*inventory.Store) error) (b agent.Binding, err error) {
-	err = m.withInventory(false, func(db *inventory.Store, h inventory.Server) error {
+	return m.bindContext(context.Background(), r, expected, settled)
+}
+func (m SiteManager) bindContext(ctx context.Context, r agent.Request, expected *agent.Binding, settled func(*inventory.Store) error) (b agent.Binding, err error) {
+	err = m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) error {
 		var e error
 		b, e = m.checkBinding(db, h, r, expected)
 		if e != nil || r.Operation != "rollback" {
@@ -175,9 +195,9 @@ func (m SiteManager) bind(r agent.Request, expected *agent.Binding, settled func
 			if e = checkReleaseSize(db, s); e != nil {
 				return e
 			}
-			return m.checkBridgePool(context.Background(), 1)
+			return m.checkBridgePool(ctx, 1)
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
 		return m.checkArtifact(ctx, db, s, prior)
 	})
@@ -202,6 +222,17 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 		b, err := m.checkBinding(db, h, r, &j.Binding)
 		if err != nil {
 			return err
+		}
+		if r.Operation == "register" {
+			taken, e := db.DomainTaken(ctx, r.Domain)
+			if e != nil || (!taken && registrationReady(db) != nil) {
+				result = agent.Result{State: agent.Failed, Info: "unavailable"}
+				return nil
+			}
+			if taken {
+				result = agent.Result{State: agent.Failed, Info: "domain_taken"}
+				return nil
+			}
 		}
 		// A failed prerequisite is not evidence of a failed operation. Keep
 		// the running boundary after these checks, including on a retry.
@@ -259,6 +290,9 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 	}
 
 	if errors.Is(err, errStaleBinding) && result.State == agent.Blocked {
+		if r.PlanDigest != "" {
+			return agent.Result{State: agent.Failed, Info: "stale_plan"}
+		}
 		return agent.Result{State: agent.Failed, Info: errStaleBinding.Error()}
 	}
 	if (errors.Is(err, context.DeadlineExceeded) || errors.Is(err, errReserved)) && result.State == agent.Blocked {
@@ -271,6 +305,18 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 	var err error
 	info := "complete"
 	switch r.Operation {
+	case "register":
+		var h inventory.Server
+		h, err = db.Server()
+		if err == nil {
+			info, err = db.RegisterRequest(h.ID, *r.Application)
+		}
+		if errors.Is(err, site.ErrConflict) {
+			return agent.Result{State: agent.Failed, Info: "domain_taken"}
+		}
+		if err != nil {
+			return registrationOutcome(db, r.ID)
+		}
 	case "backup":
 		scope := r.Domain
 		if scope == "" {
@@ -429,7 +475,20 @@ func (m SiteManager) CanAcknowledgeRestored(j agent.Job) error {
 
 var interrupted = agent.Result{State: agent.Review, Info: "interrupted request: inspect journal and site state"}
 
+func registrationOutcome(db *inventory.Store, id string) agent.Result {
+	if env, e := db.RegisteredRequest(id); e == nil {
+		return agent.Result{State: agent.Success, Info: env}
+	}
+	if db.RegistrationUncommitted(id) {
+		return agent.Result{State: agent.Failed, Info: "unavailable"}
+	}
+	return interrupted
+}
+
 func interruptedOutcome(db *inventory.Store, id string) (agent.Result, error) {
+	if registration := registrationOutcome(db, id); registration.State != agent.Review {
+		return registration, nil
+	}
 	rev, err := db.RequestRevision(id)
 	if err != nil {
 		return interrupted, err
@@ -477,6 +536,17 @@ func (m SiteManager) Recover(j agent.Job) agent.Result {
 		state, info, err := db.RequestOutcome(j.ID)
 		if err != nil {
 			return err
+		}
+		if j.Operation == "register" && (state == agent.Success || state == "started") {
+			outcome := registrationOutcome(db, j.ID)
+			if state == agent.Success && (outcome.State != agent.Success || outcome.Info != info) {
+				return nil
+			}
+			res = outcome
+			if state == "started" && write {
+				return db.FinishInterrupted(j.ID, res.State, res.Info)
+			}
+			return nil
 		}
 		switch state {
 		case agent.Success, agent.Cancelled, agent.Failed, agent.Review, agent.Switched:

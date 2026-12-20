@@ -229,11 +229,8 @@ func (q *Queue) Submit(r Request) (Job, error) {
 		}
 		return Job{}, err
 	}
-	if r.Operation == "rollback" && q.promotion != nil {
-		q.promotion.request()
-	}
-	if r.Operation == "rollback" && q.active != nil && q.active.State == "waiting" && q.active.Priority == 0 {
-		q.cancel()
+	if r.Operation == "rollback" {
+		q.signalRollback()
 	}
 	q.notify()
 	return q.store.lookup(r.ID)
@@ -455,7 +452,7 @@ func (q *Queue) runOne() (bool, error) {
 	q.mu.Lock()
 	if q.reason != "" && q.blockedID != "" {
 		var cancelled bool
-		if q.store.db.QueryRow("SELECT EXISTS(SELECT 1 FROM api_backups WHERE job=? AND state='cancelled')", q.blockedID).Scan(&cancelled) == nil && cancelled {
+		if q.store.db.QueryRow("SELECT EXISTS(SELECT 1 FROM requests WHERE id=? AND state='cancelled')", q.blockedID).Scan(&cancelled) == nil && cancelled {
 			q.reason, q.blockedID = "", ""
 		}
 	}
@@ -727,4 +724,13 @@ func (q *Queue) lookup(id string) (Job, error) {
 		}
 	}
 	return j, nil
+}
+
+func (q *Queue) signalRollback() {
+	if q.promotion != nil {
+		q.promotion.request()
+	}
+	if q.active != nil && q.active.State == "waiting" && q.active.Priority == 0 {
+		q.cancel()
+	}
 }

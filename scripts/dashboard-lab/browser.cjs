@@ -158,7 +158,7 @@ async function run(engine) {
     assert.match(p.url(),/#settings$/)
     await wait('.domainSettings')
     assert.equal(await p.locator('#siteDomain').inputValue(),'northline.app')
-    assert.equal(await p.locator('#siteRoot').inputValue(),'Root folder settings arrive in v0.3.9')
+    assert.equal(await p.locator('#siteRoot').inputValue(),'Custom root folders are planned for v0.3.14')
     assert.equal(await p.locator('#siteRoot').getAttribute('readonly'),'')
     assert.equal(await p.locator('#sitePort').inputValue(),'8080')
     assert.equal(await p.locator('#sitePort').getAttribute('readonly'),'')
@@ -187,10 +187,21 @@ async function run(engine) {
     await click('Logs','tab')
     assert.match(p.url(),/#logs$/)
     const logRows = p.locator('.logs > div')
+    const checkLogArrows = async () => {
+      const gaps = await p.locator('main [role=combobox]').evaluateAll(selects => selects.map(select => {
+        const label = select.querySelector('[data-slot=value]').getBoundingClientRect()
+        const arrow = select.querySelector('[data-slot=trailing] svg').getBoundingClientRect()
+        return [Math.round(arrow.left - label.right), Math.round(select.getBoundingClientRect().right - arrow.right)]
+      }))
+      assert.equal(gaps.length,3)
+      assert(gaps.every(([gap,inset]) => gap >= 8 && gap === gaps[0][0] && inset >= 8 && inset === gaps[0][1]),
+        'Log select gaps and insets: '+JSON.stringify(gaps))
+    }
     const choose = async (n, option) => {
       await p.locator('main [role=combobox]').nth(n).click()
       await p.getByRole('option',{name:option,exact:true}).click()
     }
+    await checkLogArrows()
     await p.locator('main [role=combobox]').first().click()
     assert.deepEqual(await p.getByRole('option').allInnerTexts(),['Application'])
     await p.keyboard.press('Escape')
@@ -202,6 +213,17 @@ async function run(engine) {
     assert.ok(firstPage.some(r=>/ \[redacted\]$/.test(r)))
     assert.equal(await p.getByRole('button',{name:'Export logs'}).getAttribute('aria-disabled'),'true')
     await check('logs')
+    const logSearch = p.getByRole('searchbox',{name:'Search logs'})
+    await logSearch.focus()
+    assert.deepEqual(await logSearch.evaluate(input => {
+      const label = input.closest('label')
+      const field = getComputedStyle(label)
+      const inner = getComputedStyle(input)
+      const search = label.getBoundingClientRect()
+      const stream = label.parentElement.querySelector('[role=combobox]').getBoundingClientRect()
+      return [field.outlineStyle, inner.outlineStyle, inner.boxShadow, search.y === stream.y && search.height === stream.height]
+    }), ['solid','none','none',true])
+    await check('logs-focus')
     await click('Show older lines')
     await p.waitForFunction(()=>document.querySelectorAll('.logs > div').length===200)
     await click('Show older lines')
@@ -216,6 +238,7 @@ async function run(engine) {
     await p.getByPlaceholder('Search logs').fill('')
     await choose(2,'10 lines')
     await p.waitForFunction(()=>document.querySelectorAll('.logs > div').length===10)
+    await checkLogArrows()
     await choose(1,'Today')
     await choose(2,'100 lines')
     // A static site has no container output.
@@ -302,9 +325,18 @@ async function run(engine) {
     assert.match(releases[1],/Rollback[\s\S]*r35[\s\S]*Previous/)
     assert.match(releases[2],/Deploy \(CI\)[\s\S]*r34/)
     const rollback = history.getByRole('button',{name:'Roll back'}).first()
-    assert.equal(await rollback.getAttribute('aria-disabled'),'true')
-    await rollback.dispatchEvent('click')
-    await notice().filter({hasText:'Not connected yet'}).waitFor()
+    assert.equal(await rollback.getAttribute('aria-disabled'),null)
+    await rollback.click()
+    const typed = dialog().getByLabel('Type northline.app to confirm')
+    await typed.fill('wrong.test')
+    const confirmBack = dialog().getByRole('button',{name:'Confirm rollback'})
+    assert(await confirmBack.isDisabled())
+    await typed.fill('northline.app')
+    assert(await confirmBack.isEnabled())
+    assert.match(await details(), /r36[\s\S]*r35[\s\S]*imports × 2/)
+    await check('rollback-preview')
+    await click('Cancel')
+    assert(!report.writes.some(path=>path.endsWith('/rollback')))
     assert.equal(await history.getByRole('button',{name:'Deploy release'}).getAttribute('aria-disabled'),'true')
     await history.getByRole('button',{name:'Details'}).nth(1).click()
     const facts = await details()
@@ -397,7 +429,27 @@ async function run(engine) {
     await p.getByRole('option',{name:/northline\.app/}).first().waitFor()
     await click('Close')
     const search = p.getByLabel('Search sites',{exact:true})
+    const sitePager = p.locator('.sitePager')
+    const sitePage = async (summary, rows) => {
+      await sitePager.locator('.pageSummary',{hasText:summary}).waitFor()
+      assert.equal(await p.locator('.siteItem').count(),rows)
+    }
+    await sitePage('Page 1 of 2 · 26 sites',25)
+    await sitePager.getByRole('button',{name:'Next page'}).click()
+    await sitePage('Page 2 of 2 · 26 sites',1)
+    await check('sites-page-2')
+    await click('Grid view')
+    await sitePage('Page 2 of 2 · 26 sites',1)
+    await check('grid-page-2')
+    await pick('Sites per page','50')
+    await sitePage('Page 1 of 1 · 26 sites',26)
+    await pick('Sites per page','25')
+    await click('List view')
+    await sitePager.getByRole('button',{name:'Next page'}).click()
+    await search.fill('northline.app')
+    await sitePager.locator('[aria-current=page]',{hasText:'1'}).waitFor()
     await search.fill('no-match.invalid')
+    assert.equal(await sitePager.count(),0)
     await wait('text=No matching sites')
     await p.getByRole('button',{name:'Clear filters'}).first().click()
     await pick('Site type','PHP')
@@ -468,6 +520,32 @@ async function run(engine) {
     await click('List view')
     await p.setViewportSize({width:1366,height:886})
 
+    // A batch is capped at 40 API reads. A partial list must be explicit
+    // and sites beyond it remain reachable and searchable.
+    // Detach the previous view before intercepting requests. Its in-flight
+    // list reads must not count against the new document's 40-read cap.
+    await p.goto('about:blank')
+    const sitesURL = u => u.pathname === '/api/v1/environments'
+    let batches = 0
+    await p.route(sitesURL, r => {
+      const start = Number(new URL(r.request().url()).searchParams.get('cursor'))
+      batches++
+      const items = Array.from({length:start===1000?1:25},(_,i)=>({
+        id:'11111111-1111-4111-8111-'+String(start+i).padStart(12,'0'), domain:'batch-'+(start+i)+'.test',
+        type:'go', revision:1, state:'public-active', environment:'production', lastBackupAt:null, workers:'none'
+      }))
+      return r.fulfill({json:{items,nextCursor:start===1000?'':String(start+25)}})
+    })
+    await p.goto(base+'/environments')
+    await sitePage('Page 1 of 40 · 1000 loaded sites',25)
+    assert.equal(batches,40)
+    await click('Load more sites')
+    await sitePage('Page 1 of 41 · 1001 sites',25)
+    assert.equal(batches,41)
+    await search.fill('batch-1000.test')
+    await sitePage('Page 1 of 1 · 1 site',1)
+    await search.fill('')
+    await p.unroute(sitesURL)
     // Job history and details.
     await p.goto(base+job)
     assert.match(await details(),/Completed/)
@@ -506,19 +584,70 @@ async function run(engine) {
     const row = (n,extra={}) => ({id:'11111111-1111-4111-8111-2222222222'+n, operation:'migrate', scope:'site', environmentId:'', domain:'',
       siteActive:false, revision:4, source:'terminal', state:'succeeded', resultCode:'completed', acknowledged:false,
       submittedAt:'2026-12-18T10:00:00Z', startedAt:'', finishedAt:'', ...extra})
-    await p.route(firstURL, r=>r.fulfill({json:{items:[row('01')],nextCursor:'11111111-1111-4111-8111-222222222201.'+'a'.repeat(43)}}),{times:1})
-    await p.route(moreURL, r=>r.fulfill({json:{items:[row('02',{state:'review',resultCode:'review_required',acknowledged:true}),row('04',{state:'review',resultCode:'review_required'}),row('01')],nextCursor:''}}),{times:1})
+    const firstJobs = Array.from({length:25},(_,i)=>row(String(i+10)))
+    await p.route(firstURL, r=>r.fulfill({json:{total:28,items:firstJobs,nextCursor:'11111111-1111-4111-8111-222222222201.'+'a'.repeat(43)}}),{times:1})
+    await p.route(moreURL, r=>r.fulfill({json:{total:29,items:[row('02',{state:'review',resultCode:'review_required',acknowledged:true}),row('04',{state:'review',resultCode:'review_required'}),row('01')],nextCursor:''}}),{times:1})
+    const checkJobPager = async number => {
+      const pages = p.locator('.pages').filter({hasText:'Page '+number})
+      await pages.scrollIntoViewIfNeeded()
+      const nav = pages.getByRole('navigation',{name:'Job pages'})
+      assert.equal(await nav.locator('[aria-current=page]').innerText(),String(number))
+      assert.equal(await nav.evaluate(el=>getComputedStyle(el).borderBottomWidth),'0px')
+      // Let the selection and hover colors settle after a page change.
+      await nav.evaluate(el=>Promise.all(el.getAnimations({subtree:true}).map(a=>a.finished)))
+      const summary = pages.locator('.pageSummary')
+      assert.equal(await summary.innerText(),'Page '+number+' of 2 · 28 jobs')
+      const label = await summary.boundingBox()
+      const size = await pages.getByRole('combobox',{name:'Jobs per page'}).boundingBox()
+      const footer = await pages.boundingBox()
+      const controls = await nav.boundingBox()
+      assert(Math.abs(label.x-footer.x) < 1 && Math.abs(controls.x+controls.width-footer.x-footer.width) < 1)
+      assert(size.x+size.width < controls.x)
+      const center = size.y+size.height/2
+      if (p.viewportSize().width > 550) assert(Math.abs(center-label.y-label.height/2) < 1)
+      const buttons = await nav.getByRole('button').evaluateAll(items=>items.map(item=>{
+        const {width,height,y} = item.getBoundingClientRect()
+        const style = getComputedStyle(item)
+        return {width,height,center:y+height/2,background:style.backgroundColor,
+          border:style.borderBottomWidth,current:item.matches('[aria-current=page]')}
+      }))
+      assert.equal(buttons.length,4)
+      const active = buttons.find(b=>b.current)
+      for (const b of buttons) {
+        assert(Math.abs(b.center-center) < 1,'Page controls should align')
+        assert(b.width === active.width && b.height === active.height && b.border === '0px')
+        if (!b.current) assert.notEqual(b.background,active.background)
+      }
+    }
     await p.reload()
-    await p.locator('.pages').filter({hasText:'Page 1'}).waitFor()
+    await checkJobPager(1)
+    await check('jobs-page-1')
+    await p.locator('.pages').screenshot({path:'/results/'+name+'-jobs-footer.png'})
+    await p.setViewportSize({width:390,height:844})
+    await checkJobPager(1)
     await click('Next page')
     await wait('text=Acknowledged')
-    await p.locator('.pages').filter({hasText:'Page 2'}).waitFor()
+    await checkJobPager(2)
+    await check('phone-jobs-page-2')
+    await p.setViewportSize({width:1366,height:886})
+    await checkJobPager(2)
     assert.equal(await p.locator('.jobs tbody tr').count(),3)
     assert.equal(await p.locator('.jobs .link',{hasText:'Review'}).count(),1)
     assert.equal(await p.locator('.jobs tr').filter({has:p.locator('.link',{hasText:'Review'})}).locator('.status').getAttribute('data-state'),'attention')
     assert(await p.getByRole('button',{name:'Next page'}).isDisabled())
+    // Size changes restart at the first page, without an old cursor.
+    for (const size of [50,100,25]) {
+      const items = Array.from({length:size},(_,i)=>row(String(i).padStart(2,'0')))
+      await p.route(firstURL, r=>r.fulfill({json:{total:size,items,nextCursor:''}}),{times:1})
+      const pending = p.waitForRequest(u=>firstURL(new URL(u.url())) && new URL(u.url()).searchParams.get('size')===String(size))
+      await pick('Jobs per page',String(size))
+      await pending
+      await p.locator('.pageSummary',{hasText:'Page 1 of 1 · '+size+' jobs'}).waitFor()
+      assert.equal(await p.locator('.jobs tbody tr').count(),size)
+      assert.equal(await p.getByRole('button',{name:'Next page'}).isDisabled(),true)
+    }
     // A site job must name an active site.
-    await p.route(firstURL, r=>r.fulfill({json:{items:[row('03',{environmentId:'11111111-1111-4111-8111-000000000000'})],nextCursor:''}}),{times:1})
+    await p.route(firstURL, r=>r.fulfill({json:{total:1,items:[row('03',{environmentId:'11111111-1111-4111-8111-000000000000'})],nextCursor:''}}),{times:1})
     await p.reload()
     await notice().waitFor()
     assert.equal(await p.locator('.jobs').count(),0)
@@ -548,7 +677,7 @@ async function run(engine) {
     assert.equal(across.slice(0,6).filter(r=>/Live/.test(r)).length,6)
     assert.match(across.join('\n'),/foundry\.studio[\s\S]*dispatch\.io/)
     assert.match(across.at(-1),/Deploy \(CI\)[\s\S]*Previous/)
-    assert.equal(await recent.getByRole('button',{name:'Roll back'}).first().getAttribute('aria-disabled'),'true')
+    assert.equal(await recent.getByRole('button',{name:'Roll back'}).first().getAttribute('aria-disabled'),null)
     await recent.locator('tbody tr',{hasText:'dispatch.io'}).first().getByRole('button',{name:'Details'}).click()
     const fromServer = await details()
     assert.match(fromServer,/Site\s+dispatch\.io[\s\S]*Live now\s+Yes/)
@@ -621,6 +750,9 @@ async function run(engine) {
     assert.deepEqual(runtimes.map(r=>r.replace(/ (Use version|Install)$/,'')),['PHP 8.5 FrankenPHP image Template ready','PHP 8.4 FrankenPHP image In use by 2 sites',
       'Go 1.26 Build template In use by 1 site','Node.js 26 Build template Template ready','Node.js 24 Build template Template ready'])
     assert.equal(await p.locator('.records [aria-disabled=true]').count(),5)
+    await p.locator('.records tbody tr button').first().dispatchEvent('click')
+    await notice().filter({hasText:'Not connected yet'}).waitFor()
+    assert.equal(await dialog().count(),0)
     await check('server-runtimes')
     // Storage & backups: measured disk, whole-server backups, schedule,
     // off-site state and retired sites. Changes open the CLI dialog.
@@ -706,9 +838,9 @@ async function run(engine) {
     await check('server-recovery')
     await click('Updates', 'tab')
     await p.locator('.records').getByText(version, { exact: true }).waitFor()
-    assert.deepEqual(await tableRows(), [`Keelstead ${version} Stable Upgrade plan`])
+    assert.deepEqual(await tableRows(), [`Keelstead ${version} ${version.includes('-')?'Preview':'Stable'} Upgrade plan`])
     await p.locator('.records').getByRole('button', { name: 'Upgrade plan' }).click()
-    assert.match(await details(), /Dashboard upgrades arrive in v0\.5\.\s+Inventory\s+27\s+Queue\s+4/)
+    assert.match(await details(), /Dashboard upgrades arrive in v0\.5\.\s+Inventory\s+27\s+Queue\s+5/)
     await check('server-updates')
     await click('Done')
     await click('Database servers', 'tab')
@@ -757,6 +889,15 @@ async function run(engine) {
       if(state==='review') assert.match(text, /Operator review required/)
       await check('job-'+state,false)
     }
+    await simulate(path,200,{...example,operation:'rollback',state:'switched',resultCode:'switched',
+      committedRevision:4,pendingFollowUps:['workers','scheduler','cleanup']})
+    await p.goto(base+job)
+    const followUp=await details()
+    assert.match(followUp,/Traffic has moved/)
+    assert.match(followUp,/Committed revision\s+r4/)
+    assert.match(followUp,/workers, scheduler, cleanup/)
+    assert.match(followUp,/Rolling back again can restore the failing release/)
+    await check('rollback-follow-up')
     // A running job refreshes while the operator is active, pauses when idle
     // or hidden, and the session locks once it expires.
     await p.clock.install()
@@ -813,6 +954,80 @@ async function run(engine) {
     const copyRow = p.locator('.siteItem').filter({hasText:'Staging'})
     assert.equal(squash(await copyRow.locator('.sDomain').innerText()),'stage.northline.test')
     assert.match(squash(await copyRow.locator('.sType').innerText()),/PHP Staging$/)
+    // Real API admission and replay. Only execution uses the simulated host.
+    await click('Add site')
+    const domain = dialog().getByLabel('Domain',{exact:true})
+    await domain.fill('northline.app')
+    await click('Review application')
+    await dialog().getByText(/already in use/).waitFor()
+    await click('Edit')
+    await domain.fill('fresh.test')
+    for(const choice of ['Go','PHP','Docker','Static','Reverse proxy','Node.js']) {
+      await pick('Application type',choice)
+      await click('Review application')
+      await dialog().getByText(/Registration creates/).waitFor()
+      assert((await details()).includes(choice))
+      if(choice!=='Node.js') await click('Edit')
+    }
+    await check('registration-preview')
+    await p.setViewportSize({width:390,height:844})
+    await check('registration-phone')
+    await p.setViewportSize({width:1366,height:886})
+    const actionPath='/api/v1/environments'
+    await p.evaluate(url=>{
+      const original=window.fetch
+      window.fetch=async (...args)=>{
+        const response=await original(...args)
+        if(response.url===url && response.status===202){
+          window.fetch=original
+          window.labRegistrationID=(await response.json()).jobId
+          throw new TypeError('Simulated connection loss after commit')
+        }
+        return response
+      }
+    },base+actionPath)
+    const submission=()=>p.waitForResponse(r=>r.url()===base+actionPath && r.request().method()==='POST')
+    const accepted=submission()
+    await dialog().getByRole('button',{name:'Register application'}).evaluate(b=>{b.click();b.click()})
+    const first=await accepted
+    assert.equal(first.status(),202)
+    await dialog().getByText(/server may have accepted/).waitFor()
+    const originalID=await p.evaluate(()=>window.labRegistrationID)
+    assert(originalID)
+    await check('registration-retry')
+    const replay=submission()
+    await click('Retry same request')
+    const repeated=await replay
+    assert.equal(repeated.status(),200)
+    await p.waitForURL(base+'/jobs/'+originalID)
+    assert.equal(report.writes.filter(path=>path===actionPath).length,2)
+    await dialog().getByText(/Registered, not yet deployed/).waitFor({timeout:12000})
+    await click('Open Overview')
+    await p.getByText('Not deployed yet',{exact:true}).first().waitFor()
+    assert.match(await p.locator('body').innerText(), /site authorize fresh.test/)
+    assert.equal((await p.locator('.siteTitle .badge').innerText()).trim(),'Registered')
+    assert.equal(await p.locator('.stageLink').count(),0)
+    await check('registration-overview')
+    await p.goto(base+site)
+    const rollbackURL=base+'/api/v1'+site+'/rollback'
+    await p.route(rollbackURL+'/preview',r=>r.fulfill({status:200,json:{
+      domain:'northline.app',eligible:false,refusal:'configuration_changed',workers:[]
+    }}),{times:1})
+    await click('Roll back')
+    await dialog().getByText(/earlier release used different settings/).waitFor()
+    assert.equal(await confirmBack.count(),0)
+    await click('Cancel')
+    await click('Roll back')
+    await typed.fill('northline.app')
+    await p.setViewportSize({width:390,height:844})
+    await check('rollback-phone')
+    await p.setViewportSize({width:1366,height:886})
+    await confirmBack.click()
+    await dialog().getByText(/Succeeded/).first().waitFor({timeout:12000})
+    assert.equal(report.writes.filter(path=>path.endsWith('/rollback')).length,1)
+    await check('rollback-job')
+    await p.goto(base+'/environments')
+    await wait('.siteItem')
     await p.route('**/api/v1/logout', r=>r.abort(),{times:1})
     await click('Account')
     await click('Sign out')
@@ -822,7 +1037,7 @@ async function run(engine) {
     assert.deepEqual(report.errors,[])
     assert.deepEqual(report.external,[])
     assert.deepEqual(report.violations,[])
-    assert(report.writes.every(path=>['/api/v1/login','/api/v1/logout'].includes(path) || /^\/api\/v1\/environments\/[a-f0-9-]{36}\/backups$/.test(path)))
+    assert(report.writes.every(path=>['/api/v1/login','/api/v1/logout',actionPath,actionPath+'/preview', '/api/v1'+site+'/rollback'].includes(path) || /^\/api\/v1\/environments\/[a-f0-9-]{36}\/backups$/.test(path)))
     console.log(name,report.routes.join(' '),'passed')
   } catch(e) {
     console.log((await p.locator('body').innerText()).slice(0,280), report.errors.slice(0,3), report.violations.slice(0,2))

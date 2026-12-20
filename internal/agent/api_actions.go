@@ -1,0 +1,303 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package agent
+
+import (
+	"context"
+	"crypto/hmac"
+	"database/sql"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+
+	"github.com/google/uuid"
+	"github.com/keelstead/keelstead/internal/backup"
+	"github.com/keelstead/keelstead/internal/management"
+	"github.com/keelstead/keelstead/internal/site"
+)
+
+type actionHost interface {
+	ManagementRegistration(context.Context, management.Application) (management.RegistrationPlan, Binding, error)
+	ManagementRollback(context.Context, string) (management.RollbackPlan, Binding, error)
+}
+
+var ErrActionSchema = errors.New("registration requires inventory 27")
+
+// Local queue submission never accepts either the registration operation
+// or browser-only fields. Only the admission transaction creates these.
+func validSealed(r Request, actor string) bool {
+	if actor == localActor || r.Operation == "backup" {
+		return r.Validate() == nil
+	}
+	if !backup.ValidID(actor) || !management.PlanHash.MatchString(r.PlanDigest) {
+		return false
+	}
+	r.PlanDigest = ""
+	switch r.Operation {
+	case "rollback":
+		return r.Validate() == nil
+	case "register":
+		if r.Application == nil || r.Application.Validate() != nil || r.Application.Domain != r.Domain || site.CheckCustomerDomain(r.Domain) != nil || r.ExpectedRevision != 0 {
+			return false
+		}
+		r.Operation = "backup"
+		r.Application = nil
+		return r.Validate() == nil
+	}
+	return false
+}
+
+func (a *authenticator) handleAction(ctx context.Context, r management.Request) (management.Response, error) {
+	var res management.Response
+	d := digest(r.Session)
+	actor, _, err := a.authenticated(ctx, d, true)
+	if errors.Is(err, sql.ErrNoRows) {
+		return a.deny(ctx, "session"), nil
+	}
+	if err != nil {
+		return res, err
+	}
+	if !backup.ValidID(actor) {
+		return a.deny(ctx, "session"), nil
+	}
+	if r.Action != "rollback_preview" && !hmac.Equal([]byte(r.Proof), []byte(a.proof("session", r.Session))) {
+		return a.deny(ctx, "csrf"), nil
+	}
+	rollback := r.Action == "rollback" || r.Action == "rollback_preview"
+	submit := r.Action == "rollback" || r.Action == "register"
+	if len(r.Password) != 0 || r.Cursor != "" || r.Revision != nil || rollback && !backup.ValidID(r.Target) || !rollback && r.Target != "" || submit && !backup.ValidID(r.Key) || !submit && r.Key != "" {
+		return a.deny(ctx, "invalid"), nil
+	}
+	in, valid := management.ParseAction(r.Action, r.Body)
+	if r.Action == "rollback_preview" {
+		valid = len(r.Body) == 0
+	}
+	if !valid {
+		return a.deny(ctx, "invalid"), nil
+	}
+	q := a.queue
+	h, ok := q.host.(actionHost)
+	if !ok {
+		return res, errors.New("action host unavailable")
+	}
+	data, _ := json.Marshal(in)
+	stamp := actionRow{Actor: actor, Operation: r.Action, KeyHash: a.s.mac("actions/key/"+actor, []byte(r.Key)), Inputs: a.s.mac("actions/input/"+r.Action+"/"+r.Target, data)}
+	check := func(res management.Response, e error) (management.Response, error) {
+		if e != nil {
+			return management.Response{}, e
+		}
+		current, _, err := a.authenticated(ctx, d, false)
+		if errors.Is(err, sql.ErrNoRows) || err == nil && (current != actor || a.authority() != r.Host) {
+			return a.deny(ctx, "session"), nil
+		}
+		if err != nil {
+			return management.Response{}, err
+		}
+		return res, nil
+	}
+	if submit {
+		if old, e := a.retryAction(ctx, a.s.db, stamp); old.Code != "" || e != nil {
+			return check(old, e)
+		}
+	}
+	for {
+		if !q.lockForRead(ctx) {
+			return res, errors.New("dispatcher busy")
+		}
+		active := q.promotion
+		q.mu.Unlock()
+		var b Binding
+		var refusal string
+		input := Request{ID: uuid.NewString(), Operation: r.Action, PlanDigest: in.Digest}
+		if rollback {
+			var p management.RollbackPlan
+			p, b, err = h.ManagementRollback(ctx, r.Target)
+			res.Rollback = &p
+			input.Domain, input.ExpectedRevision = in.TypedDomain, in.Revision
+			if p.Domain != in.TypedDomain {
+				refusal = "invalid"
+			} else if !p.Eligible || p.CurrentRevision != in.Revision || p.Digest != in.Digest || b.Environment != r.Target {
+				refusal = "stale_plan"
+			}
+		} else {
+			var p management.RegistrationPlan
+			p, b, err = h.ManagementRegistration(ctx, in.Application)
+			res.Registration = &p
+			spec := in.Spec()
+			input.Application, input.Domain = &spec, spec.Domain
+			if !p.Available {
+				refusal = "domain_taken"
+			} else if p.Digest != in.Digest {
+				refusal = "stale_plan"
+			}
+		}
+		if err != nil {
+			switch {
+			case errors.Is(err, site.ErrMissing):
+				refusal = "not_found"
+			case errors.Is(err, ErrActionSchema):
+				refusal = "stale_plan"
+			default:
+				refusal = "unavailable"
+			}
+		}
+		if !submit {
+			if err != nil {
+				return check(a.deny(ctx, refusal), nil)
+			}
+			res.Code = r.Action
+			return check(res, nil)
+		}
+		if !q.lockForRead(ctx) {
+			return management.Response{}, errors.New("dispatcher busy")
+		}
+		if rollback && q.promotion != nil && q.promotion != active {
+			q.mu.Unlock()
+			continue
+		}
+		defer q.mu.Unlock()
+		return a.acceptAction(ctx, r, d, stamp, input, b, refusal)
+	}
+}
+
+type retryReader interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+func (a *authenticator) retryAction(ctx context.Context, q retryReader, v actionRow) (management.Response, error) {
+	var id, state string
+	var inputs []byte
+	err := q.QueryRowContext(ctx, "SELECT job,state,inputs FROM api_actions WHERE actor=? AND key_hash=?", v.Actor, v.KeyHash).Scan(&id, &state, &inputs)
+	if errors.Is(err, sql.ErrNoRows) {
+		if _, locked := q.(*sql.Tx); !locked {
+			return management.Response{}, nil
+		}
+		// A missing attribution row must not silently release an old key.
+		var orphan bool
+		err = q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM requests r WHERE actor=? AND operation IN ('rollback','register')
+ AND json_extract(json_extract(binding,'$.Action'),'$.KeyHash')=?)`, v.Actor, base64.StdEncoding.EncodeToString(v.KeyHash)).Scan(&orphan)
+		if err != nil || orphan {
+			return management.Response{}, errAction
+		}
+		return management.Response{}, nil
+	}
+	if err != nil {
+		return management.Response{}, err
+	}
+	if !hmac.Equal(v.Inputs, inputs) {
+		return a.deny(ctx, "conflict"), nil
+	}
+	state, _ = resultCodes(state)
+	return management.Response{Code: "replayed", Submission: &management.Submission{JobID: id, State: state}}, nil
+}
+
+func actionDelay(ctx context.Context, tx *sql.Tx, v actionRow) (int, error) {
+	const busy = "state IN ('queued','waiting','running','incompatible')"
+	if v.Operation == "rollback" {
+		var held bool
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM api_actions WHERE operation='rollback' AND environment=? AND "+busy+")", v.Environment).Scan(&held); err != nil {
+			return 0, err
+		}
+		if held {
+			return 5, nil
+		}
+		return 0, nil
+	}
+	var active, same, count int
+	var first int64
+	err := tx.QueryRowContext(ctx, `SELECT count(*) FILTER(WHERE `+busy+`),count(*) FILTER(WHERE domain=? AND `+busy+`),
+ count(*) FILTER(WHERE actor=? AND accepted>?),coalesce(min(accepted) FILTER(WHERE actor=? AND accepted>?),0)
+ FROM api_actions WHERE operation='register'`, v.Domain, v.Actor, v.Accepted-900, v.Actor, v.Accepted-900).Scan(&active, &same, &count, &first)
+	if err != nil {
+		return 0, err
+	}
+	if count >= 5 {
+		return int(max(1, min(900, 900-(v.Accepted-first)))), nil
+	}
+	if active >= 2 || same > 0 {
+		return 5, nil
+	}
+	return 0, nil
+}
+
+// Called under the same admission mutex as terminal rollback. Only signal
+// preemption after durable acceptance, never for a replay or a refusal.
+func (a *authenticator) acceptAction(ctx context.Context, r management.Request, d [32]byte, v actionRow, input Request, b Binding, refusal string) (management.Response, error) {
+	var empty management.Response
+	q := a.queue
+	if q.stopping {
+		return empty, errors.New("agent stopping")
+	}
+	tx, err := a.s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return empty, err
+	}
+	defer tx.Rollback()
+	v.Accepted = a.now().Unix()
+	err = tx.QueryRowContext(ctx, `SELECT generation FROM operator CROSS JOIN sessions
+ WHERE id=? AND enabled=1 AND digest=? AND issued>? AND seen>?`, v.Actor, d[:], v.Accepted-int64(maxLife.Seconds()), v.Accepted-int64(idleLife.Seconds())).Scan(&v.Generation)
+	if errors.Is(err, sql.ErrNoRows) || a.authority() != r.Host {
+		return a.deny(ctx, "session"), nil
+	}
+	if err != nil {
+		return empty, err
+	}
+	if old, e := a.retryAction(ctx, tx, v); old.Code != "" || e != nil {
+		return old, e
+	}
+	if refusal != "" {
+		return a.deny(ctx, refusal), nil
+	}
+	if q.paused {
+		return a.deny(ctx, "dispatch_paused"), nil
+	}
+	if q.reason != "" {
+		return a.deny(ctx, "dispatch_blocked"), nil
+	}
+	rollback := input.Operation == "rollback"
+	if rollback {
+		v.Environment = &r.Target
+	}
+	v.Server, v.Inventory, v.Job, v.State, v.Domain, v.Revision = b.Server, b.Inventory, input.ID, "queued", input.Domain, input.ExpectedRevision
+	if delay, e := actionDelay(ctx, tx, v); e != nil {
+		return empty, e
+	} else if delay > 0 {
+		res := a.deny(ctx, "action_limit")
+		res.Retry = delay
+		return res, nil
+	}
+	if !validSealed(input, v.Actor) || !backup.ValidID(b.Server) || !backup.ValidID(b.Inventory) || b.StageID != "" || b.Action != "" || input.Operation == "register" && b.Environment != "" {
+		return empty, errAction
+	}
+	data, err := json.Marshal(input)
+	if err != nil {
+		return empty, err
+	}
+	v.Fingerprint = a.s.fingerprint(v.Actor, b.Environment, data)
+	b.Action = v.stamp(a.s)
+	if err = v.insert(ctx, tx); err != nil {
+		return empty, err
+	}
+	if err = a.s.insert(ctx, tx, v.Actor, input, b, data); err != nil {
+		return empty, err
+	}
+	reserved := rollback && q.priority == nil
+	if reserved {
+		q.priority, err = q.host.ReserveRollback()
+		if err != nil {
+			return empty, err
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		if reserved {
+			q.releasePriority()
+		}
+		return empty, err
+	}
+	if rollback {
+		q.signalRollback()
+	}
+	q.notify()
+	return management.Response{Code: "accepted", Submission: &management.Submission{JobID: input.ID, State: "queued"}}, nil
+}

@@ -17,6 +17,22 @@
 .controlField input {
   width: 100%;
 }
+.logFilters .find {
+  margin-top: 0;
+  height: 35px;
+}
+.logFilters .find:focus-within {
+  outline: 2px solid var(--blue);
+  outline-offset: 1px;
+}
+.logFilters .find input:focus {
+  outline: none;
+}
+.logFilters .ksSelect {
+  min-width: 0;
+  padding-inline: 12px;
+  gap: 12px;
+}
 .siteSearch input {
   padding-left: 22px;
 }
@@ -125,8 +141,7 @@
   --muted: var(--sub);
   --blue-soft: var(--light);
 }
-.activity-jobs .tools,
-.activity-jobs .pages {
+.activity-jobs .tools {
   display: flex;
   align-items: center;
   gap: 9px;
@@ -134,6 +149,83 @@
 }
 .activity-jobs .tools .btn {
   margin-left: auto;
+}
+.pages,
+.pageControls,
+.pageSize {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.pages {
+  flex-wrap: wrap;
+  color: var(--sub);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.sitePager {
+  padding: 16px 2px;
+}
+.pageControls {
+  margin-left: auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  column-gap: 16px;
+}
+.pageSize {
+  white-space: nowrap;
+}
+.pageSize .sizeSelect {
+  min-width: 66px;
+  height: 32px;
+  padding: 0 9px;
+  gap: 6px;
+  justify-content: space-between;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--paper);
+  color: var(--ink);
+}
+.pageSize [data-slot='trailing'] {
+  position: static;
+  padding: 0;
+}
+.pageSize svg {
+  width: 15px;
+  height: 15px;
+}
+@media (max-width: 550px) {
+  .pageSummary {
+    width: 100%;
+  }
+  .pageSize > span {
+    display: none;
+  }
+  .pageControls {
+    column-gap: 6px;
+  }
+}
+/* The pagination nav isn't a tab strip. Keep keyboard focus rings visible. */
+.pages nav {
+  margin: 0;
+  border: 0;
+  overflow: visible;
+}
+.pages nav button {
+  min-width: 32px;
+  height: 32px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 7px;
+  font-size: inherit;
+}
+.pages nav button:hover:enabled {
+  background: var(--hover);
+}
+.pages nav button[aria-current='page'] {
+  background: var(--light);
+  color: var(--blue);
+  font-weight: 650;
 }
 .activity-jobs .find {
   position: relative;
@@ -524,6 +616,7 @@
 .activity-jobs .ks-select svg {width:16px;height:16px;color:var(--sub)}
 /* The padding above replaces the room Nuxt UI keeps for its absolute icons:
    lay the icons out in the row instead, as the Sites filters do. */
+.logFilters .ksSelect [data-slot='trailing'],
 .activity-jobs .ks-select [data-slot='leading'],
 .activity-jobs .ks-select [data-slot='trailing'] {
   position: static;
@@ -531,4 +624,38 @@
   align-items: center;
   flex: none;
   padding: 0;
+}
+
+.applicationFlow .ksSelect {
+  width: 100%;
+  height: 40px;
+  margin-top: 6px;
+  justify-content: space-between;
+}
+.applicationFlow .httpFields {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.applicationFlow .httpFields label {
+  flex: 1 1 140px;
+  min-width: 0;
+}
+.applicationFlow dd,
+.firstDeploy code {
+  overflow-wrap: anywhere;
+}
+.applicationFlow .end {
+  flex-wrap: wrap;
+}
+.firstDeploy {
+  margin-bottom: 18px;
+}
+.firstDeploy p {
+  margin: 10px 0;
+}
+.firstDeploy code {
+  display: block;
+  margin: 6px 0;
+  font-size: 13px;
 }

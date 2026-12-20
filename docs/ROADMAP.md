@@ -1,6 +1,6 @@
 # Keelstead roadmap
 
-**Development status · 18 December 2026 · v0.1, v0.2, v0.2.1, v0.2.2, v0.3.1, v0.3.2, v0.3.3 and v0.3.4 closed · [v0.3.5 released and tagged](milestones/v0.3.5.md#release-notes) · [v0.3.6 released and tagged](milestones/v0.3.6.md#release-notes) · [v0.3.7 open on `dev`](milestones/v0.3.7.md)**
+**Development status · 20 December 2026 · v0.1, v0.2, v0.2.1, v0.2.2, v0.3.1, v0.3.2, v0.3.3 and v0.3.4 closed · [v0.3.5 released and tagged](milestones/v0.3.5.md#release-notes) · [v0.3.6 released and tagged](milestones/v0.3.6.md#release-notes) · [v0.3.7](milestones/v0.3.7.md) and [v0.3.8](milestones/v0.3.8.md) tagged · [v0.3.9 accepted for release](milestones/v0.3.9.md)**
 
 | Recent checkpoint | Status | Evidence or remaining work |
 |---|---|---|
@@ -76,7 +76,6 @@ These are work checkpoints within one release. The [v0.1 checklist](milestones/v
 | [v0.2.1 · Backup and recovery · Closed](milestones/v0.2.1.md) | Isolate backup failures, recover one site, return recovered sites to service and rehearse migrations against masked data. | Prove partial capture and retention, recover pre-migration data, verify masking and exercise a public cutover over HTTPS. |
 | [v0.2.2 · Traffic switching and busy uploads](milestones/v0.2.2.md#vps-acceptance) · Closed | Switch existing routes by atomic rename and retry changing files individually. | Zero reloads during static, HTTPS proxy and Docker switches. Recovered PostgreSQL data and matching uploads from both site and host backups. |
 | [v0.3 · Operator dashboard and Node.js](#proposed-v03-checkpoints) · In development | Local job queue and agent, backup concurrency, worker groups, authenticated Go API, Vue dashboard and a separate Node.js preset. | Demonstrate all CLI types through Add Application, deploy a server-rendered app and restart management services without interrupting sites. |
-| v0.3.9 · Root folder for every site type | A root folder setting for all six types, saved with each release, as other hosting panels offer: the document root for PHP (`SERVER_ROOT`) and static sites, the working directory for Go, Node.js and Docker, and optional uploaded files for reverse proxies that Caddy serves before forwarding. Set it from the CLI and the dashboard's Domain settings, as a staging candidate. | The folder stays inside the release, exists and passes the health check before going live. Promote a change, roll it back to the previous folder and reject `..`, links and missing folders. |
 | v0.4 · Team operations and Python | Two-factor authentication, email alerts, team audit history, runtime catalog, team worker controls and Python preset. Email sign-in and a setup-code Create account page for the first administrator. Add users and site roles after 2FA and access review. | Demonstrate site boundaries, trace deployments, detect a failed backup and qualify a Python service. |
 | v0.4.1 · Domains and SSL | Aliases, primary-domain changes, automatic HTTPS renewal and imported certificates. Read-only certificate status shipped early in [v0.3.8](milestones/v0.3.8-domains.md). | Check ownership, conflicting names and recovery after a failed change. Review private-key handling and recovery separately. |
 | v0.4.2 · Scheduled tasks | Per-site cron-style tasks that run inside the site's container, with history and Run now. | Prove no overlap, deploy pauses, timeouts and container-only execution. |
@@ -84,7 +83,7 @@ These are work checkpoints within one release. The [v0.1 checklist](milestones/v
 | v0.4.4 · Site protection | Site basic authentication, IP rules, bot filters and Cloudflare-only access. | Test proxy trust, site isolation and recovery from lockout. |
 | v0.4.5 · Server panel | Keelstead-owned service restarts, disk and capacity, firewall presets, panel access, notifications and alerts on the seven-day metric history. | Bound retention and resource use. Test access recovery and keep core service controls local. |
 | v0.4.6 · Files and SFTP | Browse read-only releases, manage files in uploads and grant scoped SFTP access by public key. | Test storage isolation, read-only releases, limits and account revocation. |
-| v0.4.7 · Runtime settings | PHP limits, allow-listed directives, ports and health paths saved as staging candidates. Root folders come in v0.3.9. | Change production only through promotion and roll back a bad setting. |
+| v0.4.7 · Runtime settings | PHP limits, allow-listed directives, ports and health paths saved as staging candidates. Root folders come in v0.3.14. | Change production only through promotion and roll back a bad setting. |
 | v0.5 · Updates and PHP-FPM | Signed releases, Keelstead upgrades, automated rebuilds, affected-site reports and PHP-FPM support | Recover an interrupted Keelstead upgrade and stage a patch for an existing application on each PHP engine. |
 | v0.6 · Docker Compose | Multi-service deployments, service dependencies, storage and recovery rules | Verify coordinated upgrades and restore a multi-service application. Publish the tested compatibility matrix. |
 | v1.0 · Stable public release | Independent single-server installs, documented upgrades, support diagnostics, migration by restore | A second operator installs, upgrades and restores the platform on supported hardware using only the published guides. |
@@ -107,12 +106,38 @@ The operator confirmed the [v0.3.5 starting baseline](milestones/v0.3.5.md#vps-s
 | [v0.3.5](milestones/v0.3.5.md#release-notes) · Released and tagged | Dashboard for login, site inspection and single-environment backups through the v0.3.4 API. | Steps A–C passed independent review, including [backup confirmation and recovery](milestones/v0.3.5-step-c.md#independent-acceptance). The [lab checks](milestones/v0.3.5-rc.1.md) and [live rehearsal and rollback](milestones/v0.3.5-rehearsal.md) passed. An independent rebuild of `4821b91` matched [all three SHA-256 checksums](milestones/v0.3.5.md#release-notes). |
 | [v0.3.6](milestones/v0.3.6.md#release-notes) · Released and tagged | Node.js 24 and 26 hosting, CI template and opt-in inventory schema 26. | Staging, promotion, rollback and recovery passed. The independent rebuild matched both Linux packages and the dashboard manifest. |
 | [v0.3.7](milestones/v0.3.7.md) · Open on `dev` | CLI-only permanent removal of retired environments with no surviving dependencies. | Reject linked sites, preserve a replacement site and pass separate migration, recovery and VPS reviews. |
-| [v0.3.8 · Read-only dashboard](milestones/v0.3.md#v038-read-only-dashboard) | Job history, capped and paged application logs, host charts kept on disk for up to 7 days, status and backup age, promotion baselines, restore blockers, retired-site list and recovery status. No new writes. | Check the `audit export --purge` root message. Closing the [AMD64 private restore exception](milestones/v0.3.7.md#private-restore-exception) moved to a separate [recovery drill](PRIVATE-RESTORES-v0.3.7.md). Verify read limits, access and accuracy under load. |
-| [v0.3.9 · Typed actions](milestones/v0.3.md#v039-typed-actions) | Add Application for six types ends at **registered, not yet deployed**. Rollback targets the eligible previous release. Both actions share one queue database migration for safe retries. | Review each action separately. Rehearse upgrade, recovery, all six types, retries after a lost reply and interrupted rollback on disposable VPS targets. |
+| [v0.3.8 · Read-only dashboard](milestones/v0.3.md#v038-read-only-dashboard) | Job history, capped and paged application logs, host charts kept on disk for up to 7 days, status and backup age, promotion baselines, restore blockers, retired-site list and recovery status. No new writes. | Check the `audit export --purge` root message. Closing the [AMD64 private restore exception](milestones/v0.3.7.md#private-restore-exception) moved to a separate [recovery drill](PRIVATE-RESTORES-v0.3.7.md), which passed on 20 December 2026. Verify read limits, access and accuracy under load. |
+| [v0.3.9 · Typed actions](milestones/v0.3.md#v039-typed-actions) | Add Application for six types ends at **registered, not yet deployed**. Rollback targets the eligible previous release. Both actions share one queue database migration for safe retries. | [Local candidate](milestones/v0.3.9.md) under review. Keep lost replies and crash tests in the lab. Rehearse upgrade, all six types, rollback and queue return on [synthetic targets](REHEARSAL-v0.3.9.md). |
 | [v0.3.10 · Deploy and run](milestones/post-v0.4-dashboard.md#v0310-deploy-and-run) | Authorize a source, deploy privately, activate, start, stop, restart and change container memory. Keep static bundle submission local. | Verify candidate identity, first activation, failed readiness and safe retry after a switch. |
 | [v0.3.11 · Staging and promotion](milestones/post-v0.4-dashboard.md#v0311-staging-and-promotion) | Prepare a private copy, seed masked data, check migrations, promote with a safety backup and retire staging. Review new upload-copy and expiry policies separately. | Reject stale baselines and rehearse interrupted promotion, retained data and process handoff. |
 | [v0.3.12 · Processes and settings](milestones/post-v0.4-dashboard.md#v0312-processes-and-settings) | Manage worker groups, one scheduler, environment settings, write-only secrets and uploads. | Verify capacity, safe drains, exclusive scheduling and secret handling without arbitrary commands. |
 | [v0.3.13 · Data and backups](milestones/post-v0.4-dashboard.md#v0313-data-and-backups) | Create managed PostgreSQL, schedule daily backups, capture and verify archives, transfer off-site, preview retention, cancel waiting jobs and download the redacted audit export. | Complete the [everyday operator walkthrough](milestones/post-v0.4-dashboard.md#done-means) and record any remaining terminal handoffs. |
+| v0.3.14 · Root folder for every site type | A root folder setting for all six types, saved with each release, as other hosting panels offer: the document root for PHP (`SERVER_ROOT`) and static sites, the working directory for Go, Node.js and Docker, and optional uploaded files for reverse proxies that Caddy serves before forwarding. Set it from the CLI and the dashboard's Domain settings, as a staging candidate. | The folder stays inside the release, exists and passes the health check before going live. Promote a change, roll it back to the previous folder and reject `..`, links and missing folders. |
+| [v0.3 closing acceptance](#rehearsals-and-closing-acceptance) · One rented server | After v0.3.14 and before v0.4 work starts, rent one clean Ubuntu 24.04 server once for a clean installation, full-server restoration and final independent acceptance. Destroy it afterwards. | A clean installation and a full-server restore pass. |
+
+### Rehearsals and closing acceptance
+
+Decided on 20 December 2026. Each release from v0.3.9 to v0.3.14 is rehearsed on the existing test VPS with synthetic sites, and its destructive and failure cases run in the local lab. No server is rented per release.
+
+| Release | Live VPS rehearsal | Local lab |
+|---|---|---|
+| v0.3.9 | Add Application and rollback | Queue migration, downgrade and crash recovery |
+| v0.3.10 | Deploy, activate, restart and stop | Failed deployments and interruptions |
+| v0.3.11 | Staging and promotion | Interrupted migrations and recovery |
+| v0.3.12 | Workers, scheduler and settings | Memory exhaustion and stuck workers |
+| v0.3.13 | PostgreSQL and scheduled backups | Restore failures and destructive scenarios |
+| v0.3.14 | Root folder changes and rollback | Invalid paths and filesystem isolation |
+
+Rules for every live rehearsal:
+
+- Take and verify a backup before upgrading.
+- Use synthetic sites only.
+- Monitor and protect both hello sites; never change them.
+- Get explicit approval at each gate.
+- Rehearse the return to the previous release while preserving current data.
+- Run no destructive failure injection on the shared VPS.
+
+The one rented server comes once, in the closing acceptance above, and can be ARM64 or AMD64. The [v0.3.7 recovery drill](PRIVATE-RESTORES-v0.3.7.md) did not wait for it: it [passed](PRIVATE-RESTORES-v0.3.7.md#results) on 20 December 2026 on local AMD64 guests emulated on the operator's Mac.
 
 The proposal keeps two-factor authentication in v0.4. Require it and review access controls before exposing management endpoints publicly. Evaluate repository-triggered CI separately from the dashboard build.
 

@@ -2,11 +2,11 @@
 import { computed, ref, watch } from 'vue'
 import type { TableColumn } from '@nuxt/ui'
 import { jobViews, type JobPage, type JobSummary, type JobView } from './api'
-import CursorPager from './CursorPager.vue'
+import ListPager from './ListPager.vue'
 import { age, jobName, jobTarget, sourceName, statusKind, statusLabel, utc, viewNames } from './presentation'
 
-const props = defineProps<{ jobs: JobPage; number: number; view: JobView; disabled: boolean; now: number; embedded?: boolean }>()
-const emit = defineEmits<{ view: [view: JobView]; go: [page: number]; details: [job: JobSummary] }>()
+const props = defineProps<{ jobs: JobPage; number: number; size: number; view: JobView; disabled: boolean; now: number; embedded?: boolean }>()
+const emit = defineEmits<{ view: [view: JobView]; go: [page: number, size?: number]; details: [job: JobSummary] }>()
 const empty = { all: 'No jobs yet.', active: 'No jobs are queued or running.', review: 'No jobs need review.', finished: 'No finished jobs.' }
 const held = (state: string) => ['review', 'switched', 'incompatible'].includes(state)
 // Search covers the page on screen, like the Sites page.
@@ -63,8 +63,9 @@ const emptyText = computed(() => search.value && props.jobs.items.length ? 'No j
           {{ held(item.state) && !item.acknowledged ? 'Review' : 'Details' }}</UButton>
       </template>
     </UTable>
-    <template v-if="jobs.nextCursor || number > 1" #footer>
-      <CursorPager :number="number" :more="!!jobs.nextCursor" :disabled="disabled" @go="n => emit('go', n)" />
+    <template v-if="jobs.total" #footer>
+      <ListPager kind="Job" :number="number" :size="size" :total="jobs.total" :more="!!jobs.nextCursor"
+        :disabled="disabled" @go="n => emit('go', n)" @resize="value => emit('go', 1, value)" />
     </template>
   </UCard>
 </template>

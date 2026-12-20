@@ -44,7 +44,7 @@ func TestExactPublicContracts(t *testing.T) {
 		{"GET", "server", "server", "server", `{"hostname":"vps-1.example.net","system":"ubuntu-24.04","cpus":4,"cpuPercent":23.8,"memory":{"usedBytes":3,"totalBytes":8},"disk":null,"load1":0.82}`},
 		{"GET", "releases", "recent_releases", "recent_releases", `{"items":[{"environmentId":"` + id + `","domain":"one.test","type":"static","revision":3,"publishedAt":"2026-12-19T10:00:00Z","action":"deploy","visibility":"local","source":"operator","live":true}]}`},
 		{"GET", "jobs/" + job, "job", "job", strings.TrimSuffix(jobItem, "}") + `,"waitCode":"paused","blocksLaterChanges":true}`},
-		{"GET", "jobs", "jobs", "jobs", `{"items":[` + jobItem + `],"nextCursor":""}`},
+		{"GET", "jobs", "jobs", "jobs", `{"total":1,"items":[` + jobItem + `],"nextCursor":""}`},
 	} {
 		t.Run(tc.code, func(t *testing.T) {
 			for _, test := range []struct {
@@ -83,7 +83,7 @@ func TestExactPublicContracts(t *testing.T) {
 						Domains:        &DomainList{Items: []Domain{{Domain: "one.test", Status: "none"}}},
 						Recent:         &RecentReleases{Items: []SiteRelease{{EnvironmentID: id, Domain: "one.test", Type: "static", Release: Release{Revision: 3, PublishedAt: "2026-12-19T10:00:00Z", Action: "deploy", Visibility: "local", Source: "operator", Live: true}}}},
 						Releases:       &ReleaseList{Items: []Release{{Revision: 3, PublishedAt: "2026-12-19T10:00:00Z", Action: "rollback", Visibility: "public", Source: "ci", Live: true}}},
-						Jobs:           &JobPage{Items: []JobSummary{item}},
+						Jobs:           &JobPage{Total: 1, Items: []JobSummary{item}},
 						Job:            &JobStatus{JobSummary: item, WaitCode: "paused", BlocksLaterChanges: true}}
 					if test.code == "throttled" {
 						res.Retry = 2
@@ -121,6 +121,7 @@ func TestReadQueryAndPath(t *testing.T) {
 		"environments/" + strings.Repeat("a", 36) + "/logs?day=today&lines=100&cursor=short", "environments/" + strings.Repeat("a", 36) + "/logs?day=to%64ay&lines=100",
 		"environments/" + strings.Repeat("a", 36) + "/logs/?day=today&lines=100", "environments//logs?day=today&lines=100", "server/" + strings.Repeat("a", 36), "releases/", "releases/" + strings.Repeat("a", 36), "jobs/" + strings.Repeat("b", 36) + "?debug=true", "%65nvironments",
 		"jobs?", "jobs?view=", "jobs?view=other", "jobs?view=all&view=all", "jobs?cursor=" + cursor[1:], "jobs?cursor=" + cursor + "&cursor=" + cursor,
+		"jobs?size=", "jobs?size=025", "jobs?size=101", "jobs?size=-1", "jobs?size=25&size=50", "jobs?size=%32%35", "jobs?view=all/25",
 		"jobs?limit=5", "jobs?view=all&", "jobs?view=al%6C", "jobs?view=all;cursor=" + cursor, "jobs/", "jobs?cursor"} {
 		r := httptest.NewRequest("GET", "/api/v1/"+path, nil)
 		sessionHTTP(func(q *Request) Response {
@@ -136,6 +137,8 @@ func TestReadQueryAndPath(t *testing.T) {
 		t.Fatal("cursor")
 	}
 	for path, want := range map[string][2]string{
+		"jobs?size=25": {"all/25", ""}, "jobs?view=review&size=50": {"review/50", ""},
+		"jobs?cursor=" + cursor + "&size=100&view=finished": {"finished/100", cursor},
 		"jobs": {"all", ""}, "jobs?view=review": {"review", ""}, "jobs?cursor=" + cursor: {"all", cursor},
 		"jobs?view=finished&cursor=" + cursor: {"finished", cursor}, "jobs?cursor=" + cursor + "&view=active": {"active", cursor},
 	} {

@@ -216,7 +216,9 @@ func (s *store) startJob(j Job) (bool, error) {
 	result, err := s.db.Exec(`UPDATE requests SET state='running',step=?,started=?
  WHERE id=? AND state='waiting' AND (actor='local-root' OR EXISTS(
  SELECT 1 FROM api_backups a JOIN operator o ON o.id=a.actor AND o.enabled=1 AND o.generation=a.generation
- WHERE a.job=requests.id AND a.actor=requests.actor AND a.fingerprint=requests.fingerprint))`, j.Operation, j.Started, j.ID)
+ WHERE requests.operation='backup' AND a.job=requests.id AND a.actor=requests.actor AND a.fingerprint=requests.fingerprint) OR EXISTS(
+ SELECT 1 FROM api_actions a JOIN operator o ON o.id=a.actor AND o.enabled=1 AND o.generation=a.generation
+ WHERE a.job=requests.id AND a.actor=requests.actor AND a.operation=requests.operation AND a.fingerprint=requests.fingerprint AND a.state='waiting'))`, j.Operation, j.Started, j.ID)
 	if err != nil {
 		return false, err
 	}

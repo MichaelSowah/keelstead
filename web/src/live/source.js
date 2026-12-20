@@ -138,6 +138,10 @@ const logNotes = {
 const auditActions = {
   'session.login': 'Signed in',
   'session.logout': 'Signed out',
+  'register.accepted': 'Registration requested',
+  'register.transition': 'Registration status changed',
+  'rollback.accepted': 'Rollback requested',
+  'rollback.transition': 'Rollback status changed',
   'backup.accepted': 'Backup requested',
   'operator.create': 'Operator created',
   'operator.reset': 'Password reset',
@@ -347,6 +351,7 @@ function siteFrom(x) {
     version: '',
     hue: Math.max(0, type),
     rev: x.revision,
+    registered: x.state === 'registered',
     age: minutesSince(x.lastBackupAt),
     php: false,
     container: !['static', 'proxy'].includes(x.type),
@@ -387,6 +392,7 @@ const s = reactive({
   releaseSites: null,
   jobView: 'all',
   jobNumber: 1,
+  jobSize: 25,
   jobBusy: false,
   now: Date.now(),
   loading: false,
@@ -489,7 +495,7 @@ const aliases = {
   Databases: 'Database'
 }
 
-function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, dismiss, note, jump, centerActiveTab, confirm, modal }) {
+function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, dismiss, note, jump, centerActiveTab, confirm, modal }) {
   const router = useRouter()
   const route = useRoute()
   const c = useConsole({ allSites: true, accepted: (id, jobId, revision) => follow(id, jobId, revision) })
@@ -517,12 +523,13 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, dismis
   watch(c.expires, (v) => (s.expiry = v ? new Date(v).toISOString().slice(11, 16) + ' UTC' : ''))
   // Job history: the console reads a page on the Activity route.
   watch(
-    () => [c.jobs.value, c.view.value, c.jobCursors.value, c.busy.value, c.cooldown.value],
+    () => [c.jobs.value, c.view.value, c.jobCursors.value, c.jobSize.value, c.busy.value, c.cooldown.value],
     () => {
       if (c.jobs.value) s.jobPage = c.jobs.value
       else if (route.name !== 'activity') s.jobPage = null
       s.jobView = c.view.value
       s.jobNumber = c.jobCursors.value.length
+      s.jobSize = c.jobSize.value
       s.jobBusy = c.busy.value || c.cooldown.value > 0
     },
     { immediate: true }
@@ -545,6 +552,8 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, dismis
   function jobFacts(job) {
     return [
       ['Job ID', job.id],
+      ...(job.committedRevision ? [['Committed revision', 'r' + job.committedRevision]] : []),
+      ...(job.pendingFollowUps?.length ? [['Check next', job.pendingFollowUps.join(', ')]] : []),
       ['Site', jobTarget(job)],
       ['Source', sourceName(job.source)],
       ...(job.scope === 'site' && job.revision > 0 ? [['Requested revision', 'r' + job.revision]] : []),
@@ -563,11 +572,15 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, dismis
   function jobText(job) {
     if (['queued', 'waiting', 'running'].includes(job.state))
       return c.paused.value ? 'Updates paused. Open the job again to refresh it.' : 'Updating automatically.'
+    if (job.state === 'switched' && job.operation === 'rollback')
+      return 'Traffic has moved. Check workers, scheduler and cleanup before acknowledging in the CLI. Rolling back again can restore the failing release.'
+    if (job.operation === 'register' && job.state === 'succeeded' && job.siteActive) return 'Registered, not yet deployed.'
     if (['review', 'switched', 'incompatible'].includes(job.state))
       return 'Operator review required. Check keelstead agent status on the server.'
     // The title and Result already say how a finished job ended.
     return ''
   }
+  const registered = job => job.operation === 'register' && job.state === 'succeeded' && job.siteActive ? job.environmentId : ''
   watch(c.job, (job) => {
     if (!job || route.name !== 'job') return
     const shown = modal.value?.jobId === job.id ? modal.value : null
@@ -575,11 +588,12 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, dismis
       // Update in place so focus stays in the open dialog.
       shown.title = jobName(job) + ' · ' + statusLabel(job.state)
       shown.facts = jobFacts(job)
+      shown.registered = registered(job)
       shown.text = jobText(job)
       return
     }
     confirm(jobName(job) + ' · ' + statusLabel(job.state), jobText(job), 'Done', () => {}, {
-      jobId: job.id,
+      jobId: job.id, registered: registered(job),
       facts: jobFacts(job)
     })
   })
@@ -596,7 +610,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, dismis
     void router.push('/jobs/' + job.id)
   }
   jobControls.choose = (view) => c.chooseView(view)
-  jobControls.page = (n) => c.pageJobs(n)
+  jobControls.page = (n, size) => c.pageJobs(n, size)
 
   watch(c.server, (facts) => {
     Object.assign(s, serverFrom(facts || null))
@@ -667,6 +681,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, dismis
   )
   watch(c.range, (r) => (s.range = historyRanges.indexOf(r)))
   watch(c.page, (page) => {
+    s.moreSites = !!page?.nextCursor
     if (page) s.sites = page.items.map(siteFrom)
   })
   // A site's detail read replaces the list's summary of its workers.
@@ -958,10 +973,20 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, dismis
     c.password.value = password || ''
     c.login()
   }
+  function application(action, site) {
+    open({
+      kind: 'application', title: site ? 'Roll back release' : 'Add Application',
+      site, action, send: c.applicationRequest,
+      accepted: id => router.push('/jobs/' + id)
+    })
+  }
   return {
+    create: () => application('register'),
+    rollback: site => application('rollback', site),
     go,
     login,
     logout: () => c.logout(),
+    loadMoreSites: c.moreSites,
     switchAuth() {},
     backup,
     // Schedules and the off-site destination are set on the server.
@@ -1041,7 +1066,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, dismis
         'The check returns a confirmation token for these exact inputs. Promote with ' + base.replace('keelstead ', '') + ' --confirm="$TOKEN" --schema=unchanged when no migration is pending.'
       )
     },
-    // Domain settings, read-only until root folders arrive in v0.3.9.
+    // Domain settings, read-only until custom root folders arrive in v0.3.14.
     directory: reactive({
       locked: true,
       proxy: false,
@@ -1059,7 +1084,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, dismis
         return curr.value.type === 0 ? 'Root directory' : targetLabel(curr.value)
       },
       get draft() {
-        return 'Root folder settings arrive in v0.3.9'
+        return 'Custom root folders are planned for v0.3.14'
       },
       set draft(_) {},
       get port() {

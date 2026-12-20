@@ -4,7 +4,7 @@ export default { setup: useDashboard }
 </script>
 <template>
   <template v-if="s.page === 'Logs'">
-    <div class="row wrap">
+    <div class="row wrap logFilters">
       <UButton
         variant="link"
         color="neutral"
@@ -17,7 +17,7 @@ export default { setup: useDashboard }
       </UButton>
       <label class="find">
         <Icon name="search" />
-        <UInput variant="none" class="controlField" v-model="s.search" placeholder="Search logs" type="search" />
+        <UInput variant="none" class="controlField" v-model="s.search" aria-label="Search logs" placeholder="Search logs" type="search" />
       </label>
       <USelect
         v-model="s.log"

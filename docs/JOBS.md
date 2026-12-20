@@ -25,7 +25,7 @@ For example, a review hold on site A prevents a full backup from starting. A dep
 
 The queued backup does not take the host writer while waiting for review. Direct commands and eligible emergency rollbacks can still run.
 
-The [optional API probe](INSTALLATION.md#optional-management-probe) uses a different socket, peer check and protocol. The [Step C job view](milestones/v0.3.4-step-c.md) is restricted to a single backup requested by the authenticated account for a current environment. CLI jobs stay private. [Step D](milestones/v0.3.4-step-d.md) allows one unfinished API backup per environment and two on the host, with a 15-minute interval between new acceptances per environment. A retry uses the same key, UUID and revision. Acceptance starts the interval even if a job later fails stale or is cancelled before starting. This bounds queue churn as well as captures. Refusals before acceptance consume no interval. Show `retryAfterSeconds` from a cooldown response, or the outstanding job limit when there is no estimate. Logout and expiry preserve accepted work. Root revoke, reset and disable cancel work that has not started. The root CLI socket and job runner remain independent.
+The [optional API probe](INSTALLATION.md#optional-management-probe) uses a different socket, peer check and protocol. The sole administrator can read [redacted history](milestones/v0.3.8-job-history.md) including terminal jobs. The audit retains the actor. Dashboard [registration](milestones/v0.3.9-registration.md) and [rollback](milestones/v0.3.9-rollback.md) use distinct checks and share durable retry bindings. [Step D](milestones/v0.3.4-step-d.md) allows one unfinished API backup per environment and two on the host, with a 15-minute interval between new acceptances per environment. A retry uses the same key, UUID and revision. Acceptance starts the interval even if a job later fails stale or is cancelled before starting. This bounds queue churn as well as captures. Refusals before acceptance consume no interval. Show `retryAfterSeconds` from a cooldown response, or the outstanding job limit when there is no estimate. Logout and expiry preserve accepted work. Root revoke, reset and disable cancel work that has not started. The root CLI socket and job runner remain independent.
 
 From `v0.3.4-rc.1`, `keelstead backup history` reports `storage`, `stale_target`, `cancelled` or `other` for unsuccessful capture attempts. Older entries can lack a reason. A refusal before capture creates no attempt. A failed browser backup can report `resultCode: storage` while its full job record is retained. The compact retry record preserves the failed state only. Check `keelstead doctor` locally for storage paths and required free bytes. The browser receives no path or error text.
 
@@ -107,6 +107,7 @@ An operator pause persists across restarts. It accepts ordinary submissions whil
 
 - `Paused` means an operator stopped dispatch. Use `keelstead agent resume` when ready.
 - `BlockedID` and `BlockReason` identify a pre-start host or inventory failure. Requests remain queued. Repair the problem, run `keelstead doctor` and resume. A persistent fault blocks again.
+- A registration has a domain but no environment until it succeeds. A registration review holds that name only. Other domains can proceed. Site reviews do not stop unrelated registrations. Full backups retain queue order. A queued full backup waiting on a site hold can therefore still delay later work.
 - `Holds` lists outstanding review and switched requests. A site hold covers its environment, any linked staging environment and overlapping full backups. Unrelated queued changes can proceed unless they depend on an earlier job, such as a [full backup waiting on that hold](#find-out-why-a-job-is-queued). A host-wide hold covers all ordinary jobs. Inspect and resolve the issue, then use `keelstead job ack ID` for that specific request. This releases waiting work immediately if other controls permit. Resume alone leaves holds intact. Acknowledgement neither reruns the request nor repairs the site.
 
 An eligible rollback goes ahead of ordinary work and waiting exclusive operations. The queue allows rollback during a review hold. An operator pause or dispatch block still prevents a new queued rollback. Direct rollback works with the agent stopped. Check the previous distinct release, current revision and site state before submitting.
@@ -147,9 +148,57 @@ This option requires the same target server, its original initialization UUID, a
 
 ## Upgrade order
 
+**v0.3.8 to v0.3.9.** Perform the [read-only layout check](#queue-4-layout-check) before changing the host. Freeze producers and drain the queue, resolve reviews, disable management and pause dispatch. Protect the matching inventory, queue, configuration, key recovery material and programs off-host. Check the full backup separately. Start the matching v0.3.9 agent with a settled queue 4. It validates the layout and upgrades to queue 5 transactionally. Inventory stays at its existing version. Confirm paused state and job history before resuming.
+
+**Returning with current history.** Follow the [offline return procedure](REHEARSAL-v0.3.9.md#e--export-the-current-queue). With management disabled, dispatch paused, the agent stopped and work settled, run `keelstead queue export --to=4 --output=NEW_DIRECTORY` using the v0.3.9 CLI as root. Use a new absolute path in a private root-owned 0700 directory. The command publishes a checked copy, action evidence and checksums. Browser sessions are discarded. Keep the evidence private. Install only the verified copy offline, together with the matching v0.3.8 binaries. An earlier queue snapshot would lose subsequent jobs. A later upgrade recovers retry bindings from authenticated terminal requests. Never submit the evidence file as work.
+
+### Queue 4 layout check
+
+Run as root against the current v0.3.8 queue before any swap. Schema number alone is insufficient.
+This uses the same ordered fields and NUL separators as `inspect.LayoutHash`. Stop if it fails.
+If SQLite is busy, let the writer finish before repeating. Never delete a sidecar or edit the layout.
+
+```bash
+python3 - <<'PY'
+import hashlib, pathlib, sqlite3, stat
+path = pathlib.Path("/var/lib/keelstead/queue.db")
+info = path.lstat()
+if not stat.S_ISREG(info.st_mode) or info.st_uid or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600:
+    raise SystemExit("Stop and inspect queue ownership and mode")
+for suffix in ("-journal", "-wal", "-shm"):
+    sidecar = pathlib.Path(str(path) + suffix)
+    if sidecar.exists() or sidecar.is_symlink():
+        raise SystemExit("Stop and inspect queue sidecar")
+db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
+db.execute("PRAGMA query_only=ON")
+db.execute("BEGIN")
+if db.execute("PRAGMA user_version").fetchone() != (4,):
+    raise SystemExit("Expected queue schema 4")
+digest = hashlib.sha256()
+for row in db.execute("""SELECT type,name,tbl_name,coalesce(sql,'') FROM sqlite_schema
+                         WHERE name NOT GLOB 'sqlite_stat*' ORDER BY type,name"""):
+    for value in row:
+        digest.update(value.encode("utf-8") + bytes(1))
+db.rollback()
+db.close()
+print("Queue 4 layout", digest.hexdigest())
+if digest.hexdigest() != "baf9d7e016869359f04603e99b1ec0309c3c0d8a75727a7f8a0c7fc9fc481f7b":
+    raise SystemExit("Stop before upgrade and review schema differences")
+PY
+```
+
+Recheck after draining. Settle queued, waiting, running and incompatible jobs, unfinished or
+payload-bearing requests, outstanding backup bindings, unacknowledged review and switched holds
+and any dispatch block with the previous agent. Acknowledged history is allowed. Keep the complete
+protected set until the return and re-upgrade are verified. Export retries in the same private
+parent clean up interrupted v0.3.9-rc.2 staging directories for this host under the agent and
+writer locks. Foreign, unrecognized and older unmarked directories are left alone.
+
+### Earlier releases
+
 For a downgrade from schema 25, [stop and remove all labelled worker and scheduler containers](BACKUP-RECOVERY.md#downgrading-from-schema-25) before starting the older binaries.
 
-For dev.9 hosts, use the [candidate upgrade and rollback runbook](UPGRADE-v0.3.4.md). The local `queue.db` has its own schema version, currently 4. Startup upgrades earlier queues in place. Drain schema 2 or 3 first. A queued, waiting or running request on either version prevents upgrade. Schema 4 adds durable API backup attribution and cancellation on account generation changes. Schema 3 adds the operator, session digests, audit events and minute counters. The migration commits all four tables together. Version 2 permits one backup and one change. An older agent cannot open the upgraded file. Save the drained queue and its matching binaries before upgrading. If startup reports a newer queue schema, keep the queue intact and install a compatible agent and CLI. Do not clear the version marker or recreate the file. Inventory schema 25 and socket protocol 1 are separate compatibility checks.
+For dev.9 hosts, use the [candidate upgrade and rollback runbook](UPGRADE-v0.3.4.md). The local `queue.db` has its own schema version, 4 on v0.3.4 through v0.3.8. Startup upgrades earlier queues in place. Drain schema 2 or 3 first. A queued, waiting or running request on either version prevents upgrade. Schema 4 adds durable API backup attribution and cancellation on account generation changes. Schema 3 adds the operator, session digests, audit events and minute counters. The migration commits all four tables together. Version 2 permits one backup and one change. An older agent cannot open the upgraded file. Save the drained queue and its matching binaries before upgrading. If startup reports a newer queue schema, keep the queue intact and install a compatible agent and CLI. Do not clear the version marker or recreate the file. Inventory schema 25 and socket protocol 1 are separate compatibility checks.
 
 1. Disable management with the matching CLI if installed. On Step B or later export the audit to private storage. Stop new submissions and coordinate CI, scheduled backups and direct operators. Drain the queue or cancel waiting requests. Resolve reviews first.
 2. Run `keelstead agent pause` and check `keelstead agent status` for `Paused` true, `Active` null and `Queued` and `Incompatible` zero, no outstanding holds and no host block. Stop the unit and wait for it to exit.

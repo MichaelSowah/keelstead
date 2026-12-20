@@ -33,10 +33,18 @@ func (m SiteManager) Activate(ctx context.Context, domain, id, mode string, expe
 // A restart can record the same release again. Resolve the first distinct
 // release using the same rules at queue admission and execution.
 func previousRelease(db *inventory.Store, s site.Site) (site.Candidate, error) {
+	c, _, err := previousRevision(db, s)
+	return c, err
+}
+
+var errConfigChanged = errors.New("rollback references a different configuration; deploy the earlier digest explicitly after reviewing settings")
+var errNoPrevious = errors.New("no earlier distinct release")
+
+func previousRevision(db *inventory.Store, s site.Site) (site.Candidate, int64, error) {
 	for rev := s.Revision - 1; rev > 0; rev-- {
 		prior, _, err := db.Deployment(s, rev)
 		if err != nil {
-			return prior, err
+			return prior, rev, err
 		}
 		if s.Direct() {
 			if prior.Digest == s.Active.Digest {
@@ -47,12 +55,12 @@ func previousRelease(db *inventory.Store, s site.Site) (site.Candidate, error) {
 				continue
 			}
 			if prior.Config != s.Active.Config {
-				return prior, errors.New("rollback references a different configuration; deploy the earlier digest explicitly after reviewing settings")
+				return prior, rev, errConfigChanged
 			}
 		}
-		return prior, nil
+		return prior, rev, nil
 	}
-	return site.Candidate{}, errors.New("no earlier distinct release")
+	return site.Candidate{}, 0, errNoPrevious
 }
 
 func (m SiteManager) Rollback(ctx context.Context, domain string, expected int64) error {

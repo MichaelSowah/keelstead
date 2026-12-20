@@ -1,7 +1,24 @@
 <script>
 import { useDashboard } from './context.js'
 import SitesToolbar from '../src/SitesToolbar.vue'
-export default { components: { SitesToolbar }, setup: useDashboard }
+import ListPager from '../src/ListPager.vue'
+import { computed, ref, watch } from 'vue'
+
+export default {
+  components: { SitesToolbar, ListPager },
+  setup() {
+    const model = useDashboard()
+    const { ui, prefs, shown } = model
+    const number = ref(1)
+    const size = ref(25)
+    watch(() => [ui.query, ui.filter, ui.type, prefs.sort, size.value], () => { number.value = 1 })
+    watch(() => shown.value.length, count => {
+      number.value = Math.min(number.value, Math.max(1, Math.ceil(count / size.value)))
+    })
+    const visible = computed(() => shown.value.slice((number.value - 1) * size.value, number.value * size.value))
+    return { ...model, number, size, visible }
+  }
+}
 </script>
 <template>
   <template v-if="s.area === 'sites'">
@@ -67,7 +84,7 @@ export default { components: { SitesToolbar }, setup: useDashboard }
         <span>Last backup</span>
         <span />
       </div>
-      <div v-for="a in shown" :key="a.id" class="siteItem">
+      <div v-for="a in visible" :key="a.id" class="siteItem">
         <UButton
           variant="link"
           color="neutral"
@@ -87,12 +104,12 @@ export default { components: { SitesToolbar }, setup: useDashboard }
               <span v-if="a.staging" class="badge neutral">Staging</span>
             </span>
             <span class="sRev">
-              <small v-if="prefs.grid">Live revision</small>
+              <small v-if="prefs.grid">{{ a.registered ? 'Revision' : 'Live revision' }}</small>
               <Icon name="git-commit-horizontal" :size="15" />
               r{{ a.rev }}
             </span>
           </span>
-          <span class="stateLabel" :class="{ off: a.stopped, problem: !a.stopped && health(a) }">
+          <span class="stateLabel" :class="{ off: a.stopped || a.registered, problem: !a.stopped && health(a) }">
             <Icon v-if="health(a) && !a.stopped" name="triangle-alert" :size="14" />
             <i v-else />
             {{ prefs.grid ? markStatus(a) : statusText(a) }}
@@ -137,6 +154,12 @@ export default { components: { SitesToolbar }, setup: useDashboard }
       <UButton variant="link" color="neutral" v-if="active.length" class="link gap" @click="resetSites">
         Clear filters
       </UButton>
+    </div>
+    <ListPager v-if="shown.length" class="sitePager" kind="Site" :number="number" :size="size"
+      :total="shown.length" :partial="s.moreSites" @go="number = $event" @resize="size = $event" />
+    <div v-if="s.moreSites" class="resultNote">
+      Filters and counts cover loaded sites only.
+      <UButton variant="link" class="link" :disabled="s.authBusy" @click="loadMoreSites">Load more sites</UButton>
     </div>
     <div v-if="ui.query || ui.filter !== 'All sites' || ui.type !== 'All types'" class="resultNote" role="status">
       {{ shown.length === active.length ? shown.length : shown.length + ' of ' + active.length }}

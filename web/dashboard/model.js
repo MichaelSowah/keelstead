@@ -121,6 +121,7 @@ export function createModel(source) {
   }
   function closePanel() {
     const m = modal.value
+    if (m?.kind === 'application' && m.sending) return
     if (m?.kind === 'inspect' && m.editing && m.file.body !== m.values.content) {
       m.exit = true
       return
@@ -167,7 +168,7 @@ export function createModel(source) {
     return a.workers.some((w) => w.Running < Number(w.Replicas))
   }
   function markStatus(a) {
-    return a.stopped ? 'Stopped' : health(a) ? 'Attention' : 'Running'
+    return a.registered ? 'Registered' : a.stopped ? 'Stopped' : health(a) ? 'Attention' : 'Running'
   }
   const ranges = ['1h', '6h', '24h', '7d']
   // A source may supply the server's own facts and metric cards. Without
@@ -331,7 +332,8 @@ export function createModel(source) {
                   r.note ?? r.title
                 )
               ),
-              live ? act('Deploy', () => deploy(site), '', 'deploy') : act('Roll back', () => rollback(site, r), '', 'rollback')
+              s.live ? (live ? act('Roll back', () => rollback(site), '', 'rollback') : null)
+                : live ? act('Deploy', () => deploy(site), '', 'deploy') : act('Roll back', () => rollback(site, r), '', 'rollback')
             )
           ),
         a ? act('Deploy release', () => deploy(a), 'rocket', 'deploy') : null
@@ -514,6 +516,7 @@ export function createModel(source) {
               pill(v.state ?? (v.Available ? 'Installed' : 'Available'))
             ],
             act(v.Available ? 'Use version' : 'Install', () => {
+              if (s.live) return notConnected()
               if (!v.Available)
                 return confirm(
                   'Install ' + v.Name + ' ' + v.Version,
@@ -528,7 +531,7 @@ export function createModel(source) {
               setType(types.findIndex((k) => k[0] === v.Name))
               modal.value.values.version = v.Version
               advance()
-            }, '', 'create')
+            }, '', s.live ? 'selectRuntime' : 'create')
           )
         )
       )
@@ -1266,6 +1269,7 @@ export function createModel(source) {
     logs,
     exportLogs,
     olderLogs,
+    loadMoreSites: x.loadMoreSites,
     reviewRestore,
     download,
     statuses,

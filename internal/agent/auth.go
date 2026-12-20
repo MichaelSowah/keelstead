@@ -92,7 +92,7 @@ func (a *authenticator) deny(ctx context.Context, reason string) management.Resp
 func (a *authenticator) handle(ctx context.Context, r management.Request) management.Response {
 	id := uuid.NewString()
 	host := a.authority()
-	read := r.Action == "environments" || r.Action == "environment" || r.Action == "releases" || r.Action == "recent_releases" || r.Action == "domains" || r.Action == "databases" || r.Action == "backups" || r.Action == "settings" || r.Action == "staging" || r.Action == "server" || r.Action == "server_history" || r.Action == "services" || r.Action == "server_backups" || r.Action == "storage" || r.Action == "audit" || r.Action == "server_settings" || r.Action == "logs" || r.Action == "job" || r.Action == "jobs"
+	read := r.Action == "rollback_preview" || r.Action == "environments" || r.Action == "environment" || r.Action == "releases" || r.Action == "recent_releases" || r.Action == "domains" || r.Action == "databases" || r.Action == "backups" || r.Action == "settings" || r.Action == "staging" || r.Action == "server" || r.Action == "server_history" || r.Action == "services" || r.Action == "server_backups" || r.Action == "storage" || r.Action == "audit" || r.Action == "server_settings" || r.Action == "logs" || r.Action == "job" || r.Action == "jobs"
 	if host == "" || r.Host != host || ((!read && r.Action != "session" && r.Action != "invalid" || r.Origin != "") && r.Origin != "https://"+host) {
 		res := a.deny(ctx, "origin")
 		res.ID = id
@@ -100,10 +100,21 @@ func (a *authenticator) handle(ctx context.Context, r management.Request) manage
 	}
 	var res management.Response
 	var err error
-	if r.Action != "backup" && (r.Key != "" || r.Revision != nil || !read && (r.Target != "" || r.Cursor != "")) || r.Action != "jobs" && r.Action != "server_history" && r.Action != "logs" && r.View != "" {
+	action := r.Action == "register" || r.Action == "register_preview" || r.Action == "rollback" || r.Action == "rollback_preview"
+	if !action && (len(r.Body) != 0 || r.Action != "backup" && (r.Key != "" || r.Revision != nil || !read && (r.Target != "" || r.Cursor != ""))) || r.Action != "jobs" && r.Action != "server_history" && r.Action != "logs" && r.View != "" {
 		r.Action = "invalid"
 	}
 	switch r.Action {
+	case "invalid_post":
+		_, _, err = a.authenticated(ctx, digest(r.Session), false)
+		if errors.Is(err, sql.ErrNoRows) {
+			err = nil
+			res = a.deny(ctx, "session")
+		} else if err == nil {
+			res = a.deny(ctx, "invalid")
+		}
+	case "register", "register_preview", "rollback", "rollback_preview":
+		res, err = a.handleAction(ctx, r)
 	case "backup":
 		res, err = a.submitBackup(ctx, r)
 	case "environments", "environment", "releases", "recent_releases", "domains", "databases", "backups", "settings", "staging", "server", "server_history", "services", "server_backups", "storage", "audit", "server_settings", "logs", "job", "jobs":

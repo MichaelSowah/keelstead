@@ -28,6 +28,8 @@ const labels: Record<string, string> = {
 }
 export const statusLabel = (s: string) => Object.hasOwn(labels, s) ? labels[s] : human(s)
 export function jobResult(state: string, result: string) {
+  if (result === 'stale_plan') return 'The reviewed plan changed. Preview again.'
+  if (result === 'domain_taken') return 'Another site claimed the domain.'
   if (result === 'storage') return 'Storage failure after acceptance. Run keelstead doctor and keelstead backup history.'
   if (pending(state) && (!result || result === 'pending' || result === 'unknown')) return 'Not finished yet'
   return human(result)
@@ -46,7 +48,7 @@ export function age(value: string | null, now: number) {
 }
 // Job names follow the Refined preview.
 const operations: Record<string, string> = {
-  backup: 'Capture backup', deploy: 'Deploy release', rollback: 'Roll back release', promote: 'Promote release',
+  register: 'Register application', backup: 'Capture backup', deploy: 'Deploy release', rollback: 'Roll back release', promote: 'Promote release',
   migrate: 'Run migration', discard: 'Discard staging'
 }
 export function jobName(job: { operation: string; scope: string }) {
@@ -54,8 +56,8 @@ export function jobName(job: { operation: string; scope: string }) {
   return Object.hasOwn(operations, job.operation) ? operations[job.operation] : 'Other job'
 }
 export const sourceName = (source: string) => source === 'terminal' ? 'Terminal' : source === 'dashboard' ? 'Dashboard' : 'Unknown'
-export const jobTarget = (job: { scope: string; siteActive: boolean; domain: string }) =>
-  job.siteActive ? job.domain : job.scope === 'server' ? 'Whole server' : 'Retired or removed site'
+export const jobTarget = (job: { operation?: string; state?: string; scope: string; siteActive: boolean; domain: string }) =>
+  job.siteActive ? job.domain : job.operation === 'register' && job.state !== 'succeeded' ? 'New application' : job.scope === 'server' ? 'Whole server' : 'Retired or removed site'
 export const viewNames = { all: 'All jobs', active: 'Active', review: 'Needs review', finished: 'Finished' }
 export const serverSections = [{ group: 'Admin area', name: 'Activity', path: '/server/activity', icon: sectionIcons.activity }]
 export const waitReasons: Record<string, string> = {

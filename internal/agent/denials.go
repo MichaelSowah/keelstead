@@ -25,7 +25,7 @@ type denialBuffer struct {
 
 func denialReason(reason string) string {
 	switch reason {
-	case "origin", "csrf", "session", "login", "throttled", "invalid", "unavailable", "anonymous", "busy", "not_found", "backup_limit", "conflict", "stale_revision", "insufficient_storage":
+	case "action_limit", "domain_taken", "dispatch_paused", "dispatch_blocked", "stale_plan", "origin", "csrf", "session", "login", "throttled", "invalid", "unavailable", "anonymous", "busy", "not_found", "backup_limit", "conflict", "stale_revision", "insufficient_storage":
 		return reason
 	default:
 		return "invalid"
@@ -35,7 +35,7 @@ func (b *denialBuffer) merge(k bucket, n int64) {
 	if b.counts == nil {
 		b.counts = make(map[bucket]int64)
 	}
-	if len(b.counts) < 1440*14 || b.counts[k] != 0 {
+	if len(b.counts) < 1440*20 || b.counts[k] != 0 {
 		b.counts[k] += n
 	}
 }

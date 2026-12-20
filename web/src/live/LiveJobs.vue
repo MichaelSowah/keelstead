@@ -13,6 +13,7 @@ const { s, pause, taskDetails, off } = useDashboard()
       embedded
       :jobs="s.jobPage"
       :number="s.jobNumber"
+      :size="s.jobSize"
       :view="s.jobView"
       :disabled="s.jobBusy"
       :now="s.now"
