@@ -21,7 +21,8 @@ const sourcesReady = ref(false)
 const different = computed(() => action === 'approve-repository' && approved.value &&
   value.value.trim() && value.value.trim() !== approved.value)
 const value = ref(action === 'memory' ? site.memoryMiB : '')
-const visibility = ref('')
+const visibility = ref(site.rev ? site.visibility : '')
+const truncated = ref(false)
 const choices = [{ label: 'Local only', value: 'local' }, { label: 'Public internet', value: 'public' }]
 const controller = new AbortController()
 const signal = controller.signal
@@ -141,6 +142,7 @@ onMounted(async () => {
   try {
     const sources = await readSources(site.id, signal)
     approved.value = sources.repository
+    truncated.value = sources.truncated
     origins.value = sources.origins.map(o => o.url)
     sourcesReady.value = true
     if (action === 'launch') {
@@ -175,9 +177,10 @@ onUnmounted(() => { password.value = ''; controller.abort() })
       </label>
       <label v-if="action === 'launch' && !site.container">Approved origin
         <USelect v-model="value" aria-label="Approved origin" class="ksSelect" :items="origins" placeholder="Choose origin" :ui="{content:'ksChoices'}" />
+        <small v-if="truncated" role="status">Only the first 25 approved origins are shown. Use the CLI if yours is missing.</small>
       </label>
       <label v-if="action === 'activate'">Visibility
-        <USelect v-model="visibility" aria-label="Visibility" class="ksSelect" :items="choices" placeholder="Choose visibility" :ui="{content:'ksChoices'}" />
+        <USelect v-model="visibility" :disabled="site.rev > 0" aria-label="Visibility" class="ksSelect" :items="choices" placeholder="Choose visibility" :ui="{content:'ksChoices'}" />
         <small>{{ site.rev ? 'Keep the existing visibility.' : 'Local HTTPS requires a .test domain.' }}</small>
       </label>
       <label v-if="action === 'memory'">New limit in MiB

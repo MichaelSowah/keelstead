@@ -1201,6 +1201,15 @@ async function run(engine) {
     await check('change-memory')
     await finishAction('Change memory')
     await deployPage(4)
+    const proxyPath=site.slice(0,-1)+'4'
+    await p.route('**/api/v1'+proxyPath+'/sources',r=>r.fulfill({json:{
+      environmentId:proxyPath.split('/').pop(),repository:'',truncated:true,
+      origins:Array.from({length:25},(_,i)=>({url:'http://127.0.0.1:'+(12000+i),address:'127.0.0.1:'+(12000+i)}))
+    }}),{times:1})
+    await click('Deploy privately')
+    await dialog().getByText(/Only the first 25 approved origins/).waitFor()
+    await check('proxy-origins-truncated')
+    await actionButton('Cancel').click()
     await click('Approve origin')
     await dialog().getByLabel('Origin URL').fill('http://127.0.0.1:12000')
     await actionButton('Review').click()
@@ -1210,7 +1219,9 @@ async function run(engine) {
     await finishAction('Approve origin')
     await readyCandidate(4,'proxy')
     await click('Activate release')
-    await pick('Visibility','Public internet')
+    const visibility=dialog().getByRole('combobox',{name:'Visibility',exact:true})
+    assert(await visibility.isDisabled())
+    assert.match(await visibility.innerText(),/Public internet/)
     await actionButton('Review').click()
     await proxyConfirm.fill('proxy.foundry.studio')
     await reenter.fill('fixture long password')

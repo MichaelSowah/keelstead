@@ -30,7 +30,10 @@ export const statusLabel = (s: string) => Object.hasOwn(labels, s) ? labels[s] :
 export function jobResult(state: string, result: string) {
   if (result === 'stale_plan') return 'The reviewed plan changed. Preview again.'
   if (result === 'image_pull_failed') return 'Could not pull the active image. Check registry access and that the digest is still available.'
-  if (result === 'readiness_failed') return 'The new container did not pass readiness checks.'
+  if (result === 'readiness_failed') return 'The container or upstream did not pass readiness checks.'
+  if (result === 'port_reserved') return 'This port is reserved or in use by a managed container.'
+  if (result === 'port_range_overlap') return 'The server’s temporary ports overlap the local service range.'
+  if (result === 'unavailable') return 'A required check was unavailable. Review the site before trying again.'
   if (result === 'capacity') return 'Insufficient capacity for a new deployment.'
   if (result === 'domain_taken') return 'Another site claimed the domain.'
   if (result === 'storage') return 'Storage failure after acceptance. Run keelstead doctor and keelstead backup history.'

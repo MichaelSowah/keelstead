@@ -358,6 +358,7 @@ function siteFrom(x) {
     version: '',
     hue: Math.max(0, type),
     rev: x.revision,
+    visibility: x.state === 'public-active' ? 'public' : x.state === 'local-active' ? 'local' : '',
     registered: x.state === 'registered',
     age: minutesSince(x.lastBackupAt),
     php: false,
