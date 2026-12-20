@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -25,14 +26,15 @@ import (
 // Only the Docker and Caddy fixtures cross the process boundary in this
 // file. The real queue, writer, route journal and inventory survive SIGKILL.
 type handoffState struct {
-	Dirs        [5]string
-	Step        string
-	Port        uint16
-	Routes      routing.Config
-	Live        map[string]string
-	Identities  map[string]site.Process
-	Starts      []string
-	Deployments map[string]string
+	Dirs           [5]string
+	Step           string
+	TargetRevision int64
+	Port           uint16
+	Routes         routing.Config
+	Live           map[string]string
+	Identities     map[string]site.Process
+	Starts         []string
+	Deployments    map[string]string
 }
 
 // Physical observations are deliberately omitted from site.Process JSON.
@@ -130,7 +132,7 @@ func (d *crashHandoff) Binding(ctx context.Context, s site.Site) (uint16, error)
 	return d.replicaDocker.Binding(ctx, s)
 }
 func (d *crashHandoff) InspectProcess(ctx context.Context, s site.Site, p site.Process) (string, error) {
-	if s.Revision == 2 {
+	if s.Revision == d.state.TargetRevision {
 		d.kill("after-commit")
 		if len(d.live) == 2 {
 			d.kill("partial-start")
@@ -161,81 +163,92 @@ func TestHandoffCrash(t *testing.T) {
 		must(t, d.manager.ServeAgent(ctx))
 		t.Fatal("missed kill point")
 	}
-	for _, step := range []string{"intent", "partial-drain", "before-commit", "after-commit", "partial-start"} {
-		t.Run(step, func(t *testing.T) {
-			m, r, _ := handoffFixture(t, 2)
-			l := m.host
-			run, err := os.MkdirTemp("/tmp", "ks-handoff-")
-			must(t, err)
-			defer os.RemoveAll(run)
-			path := filepath.Join(run, "services")
-			routes := m.router.(*testRoutes)
-			state := handoffState{[5]string{l.config, l.data, l.logs, run, l.sites}, step, r.port, routes.file, r.live, r.identities, r.starts, nil}
-			buf, err := state.encode()
-			must(t, err)
-			must(t, os.WriteFile(path, buf, 0600))
-			q, err := agent.Open(filepath.Join(l.data, "queue.db"), read(t, l.key()), m)
-			must(t, err)
-			req := agent.Request{ID: uuid.NewString(), Operation: "deploy", Domain: stageSource, ExpectedRevision: 1, Image: stageRepo + "@sha256:" + strings.Repeat("c", 64), Mode: "local"}
-			_, err = q.Submit(req)
-			must(t, err)
-			must(t, q.Close())
-			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
-			defer cancel()
-			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestHandoffCrash$")
-			cmd.Env = append(os.Environ(), "KS_HANDOFF_STATE="+path)
-			out, err := cmd.CombinedOutput()
-			if err == nil || ctx.Err() != nil || cmd.ProcessState == nil || cmd.ProcessState.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
-				t.Fatalf("%v %s", err, out)
-			}
-			after := readHandoff(t, path)
-			r.live, r.identities, r.starts, routes.file = after.Live, after.Identities, after.Starts, after.Routes
-			if len(r.live) != map[string]int{"intent": 5, "partial-drain": 2, "before-commit": 0, "after-commit": 0, "partial-start": 2}[step] {
-				t.Fatal("missed service boundary", r.live)
-			}
-			var intent int
-			for _, p := range replicas(t, m) {
-				if p.Draining {
-					intent++
+	for _, op := range []string{"deploy", "rollback"} {
+		for _, step := range []string{"intent", "partial-drain", "before-commit", "after-commit", "partial-start"} {
+			t.Run(op+"/"+step, func(t *testing.T) {
+				m, r, o := handoffFixture(t, 2)
+				revision := int64(1)
+				if op == "rollback" {
+					_, e := m.Promote(t.Context(), previewPromotion(t, m, o), io.Discard)
+					must(t, e)
+					revision = 2
 				}
-			}
-			if intent != map[string]int{"intent": 5, "partial-drain": 2}[step] {
-				t.Fatal("wrong persisted intents", intent)
-			}
-			committed := step == "after-commit" || step == "partial-start"
-			want := int64(1)
-			if committed {
-				want = 2
-			}
-			before, err := m.recorded(stageSource)
-			must(t, err)
-			if before.Revision != want || equal(after.Routes, state.Routes) != (step == "intent" || step == "partial-drain") {
-				t.Fatal("wrong route at kill", before.Revision)
-			}
-			m.router = recoveryRoutes{routes}
-			must(t, m.Reconcile(t.Context()))
-			live, err := m.recorded(stageSource)
-			must(t, err)
-			if live.Active.ID != before.Active.ID || live.Revision != want || len(r.live) != 5 || !committed && !equal(routes.file, state.Routes) {
-				t.Fatal("repeated switch or incomplete recovery", live.Revision, r.live)
-			}
-			if committed && !equal(routes.file, after.Routes) {
-				t.Fatal("committed target moved")
-			}
-			for _, p := range replicas(t, m) {
-				key := replicaKey(p)
-				if p.Draining || r.live[key] == "" || r.identities[key].DeploymentID != live.Active.ID || p.Role == "worker" && p.ContainerID != r.live[key] {
-					t.Fatal(key, p, r.live)
+				l := m.host
+				run, err := os.MkdirTemp("/tmp", "ks-handoff-")
+				must(t, err)
+				defer os.RemoveAll(run)
+				path := filepath.Join(run, "services")
+				routes := m.router.(*testRoutes)
+				state := handoffState{[5]string{l.config, l.data, l.logs, run, l.sites}, step, revision + 1, r.port, routes.file, r.live, r.identities, r.starts, nil}
+				buf, err := state.encode()
+				must(t, err)
+				must(t, os.WriteFile(path, buf, 0600))
+				q, err := agent.Open(filepath.Join(l.data, "queue.db"), read(t, l.key()), m)
+				must(t, err)
+				req := agent.Request{ID: uuid.NewString(), Operation: "deploy", Domain: stageSource, ExpectedRevision: 1, Image: stageRepo + "@sha256:" + strings.Repeat("c", 64), Mode: "local"}
+				if op == "rollback" {
+					req = agent.Request{ID: uuid.NewString(), Operation: op, Domain: stageSource, ExpectedRevision: revision}
 				}
-			}
-			assertOwner(t, m, live.Active.ID)
-			must(t, m.withInventory(false, func(db *inventory.Store, _ inventory.Server) error {
-				change, e := db.PendingRoute()
-				if change.ID != "" {
-					return errors.New("unfinished switch")
+				_, err = q.Submit(req)
+				must(t, err)
+				must(t, q.Close())
+				ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+				defer cancel()
+				cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestHandoffCrash$")
+				cmd.Env = append(os.Environ(), "KS_HANDOFF_STATE="+path)
+				out, err := cmd.CombinedOutput()
+				if err == nil || ctx.Err() != nil || cmd.ProcessState == nil || cmd.ProcessState.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
+					t.Fatalf("%v %s", err, out)
 				}
-				return e
-			}))
-		})
+				after := readHandoff(t, path)
+				r.live, r.identities, r.starts, routes.file = after.Live, after.Identities, after.Starts, after.Routes
+				if len(r.live) != map[string]int{"intent": 5, "partial-drain": 2, "before-commit": 0, "after-commit": 0, "partial-start": 2}[step] {
+					t.Fatal("missed service boundary", r.live)
+				}
+				var intent int
+				for _, p := range replicas(t, m) {
+					if p.Draining {
+						intent++
+					}
+				}
+				if intent != map[string]int{"intent": 5, "partial-drain": 2}[step] {
+					t.Fatal("wrong persisted intents", intent)
+				}
+				committed := step == "after-commit" || step == "partial-start"
+				want := revision
+				if committed {
+					want++
+				}
+				before, err := m.recorded(stageSource)
+				must(t, err)
+				if before.Revision != want || equal(after.Routes, state.Routes) != (step == "intent" || step == "partial-drain") {
+					t.Fatal("wrong route at kill", before.Revision)
+				}
+				m.router = recoveryRoutes{routes}
+				must(t, m.Reconcile(t.Context()))
+				live, err := m.recorded(stageSource)
+				must(t, err)
+				if live.Active.ID != before.Active.ID || live.Revision != want || len(r.live) != 5 || !committed && !equal(routes.file, state.Routes) {
+					t.Fatal("repeated switch or incomplete recovery", live.Revision, r.live)
+				}
+				if committed && !equal(routes.file, after.Routes) {
+					t.Fatal("committed target moved")
+				}
+				for _, p := range replicas(t, m) {
+					key := replicaKey(p)
+					if p.Draining || r.live[key] == "" || r.identities[key].DeploymentID != live.Active.ID || p.Role == "worker" && p.ContainerID != r.live[key] {
+						t.Fatal(key, p, r.live)
+					}
+				}
+				assertOwner(t, m, live.Active.ID)
+				must(t, m.withInventory(false, func(db *inventory.Store, _ inventory.Server) error {
+					change, e := db.PendingRoute()
+					if change.ID != "" {
+						return errors.New("unfinished switch")
+					}
+					return e
+				}))
+			})
+		}
 	}
 }
