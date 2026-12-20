@@ -19,7 +19,7 @@ The [v0.3.8 and v0.3.9 contracts](v0.3.md#v038-read-only-dashboard) stand. The n
 | Release | Operator outcome | Server impact |
 |---|---|---|
 | **v0.3.8 · Reads** · Accepted | Start with job history. Add paged application logs capped by bytes, lines and time, 1h/6h/24h host charts in memory, status and backup age, Needs attention, promotion baselines and restore blockers. Finish search, single-host navigation, guide, local theme, grid/list and filters started in `2e6ec68`. Add a read-only retired-site list and recovery status. | Bounded agent and API reads, local presentation, no new writes. Retain shipped sign-in and site backup. |
-| **v0.3.9 · Create and undo** · Accepted | Register PHP, Go, Docker, static, reverse proxy or Node.js, optionally with managed PostgreSQL where supported. End at **registered, not yet deployed**. Roll back only to the eligible preceding distinct release. | Two typed actions share one queue migration. No inventory migration expected. |
+| **v0.3.9 · Create and undo** · Accepted | Register PHP, Go, Docker, static, reverse proxy or Node.js. [Managed PostgreSQL creation moves to v0.3.13](v0.3.9-plan.md#scope-decisions). End at **registered, not yet deployed**. Roll back only to the eligible preceding distinct release. | Two typed actions share one queue migration. No inventory migration expected. |
 | **v0.3.10 · Deploy and run** | Approve a source, deploy privately, activate, start, stop, restart and set memory. | Review each source type, traffic switch and lifecycle verb separately. Add scoped release history. |
 | **v0.3.11 · Staging and promotion** | Prepare, refresh, check, promote and retire a private stage. | Review isolation, seed policy, test evidence, safety backup, switch and retirement. New policy records require schema review. |
 | **v0.3.12 · Processes and settings** | Manage worker groups, one application scheduler, environment values, write-only secrets and persistent uploads. | Review process definitions, counts, capacity, secret handling and configuration revisions separately. |
@@ -186,8 +186,8 @@ The tables reproduce each feature name from the [audit](v0.3.8-audit.md#inventor
 | Reverse proxy, Health path | v0.3.9 |  |
 | Node.js | v0.3.9 |  |
 | Container port, Health path | v0.3.9 |  |
-| Create a private PostgreSQL database | v0.3.9 | Optional at registration. Add to an existing site in v0.3.13. |
-| Capacity and confirmation (gap) | v0.3.9 |  |
+| Create a private PostgreSQL database | v0.3.13 | Separate action for an eligible registered site. |
+| Capacity and confirmation (gap) | v0.3.9 | Estimate first-deployment needs. Enforce capacity at deployment. |
 | Create site | v0.3.9 |  |
 | Release image | v0.3.10 |  |
 | Bundle directory | Part C | Host-side static bundle submission. No browser path input. |
