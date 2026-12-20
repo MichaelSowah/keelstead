@@ -1161,17 +1161,22 @@ async function run(engine) {
     await dialog().getByText('sha256:'+'a'.repeat(64)).waitFor()
     await check('launch-private')
     const launchURL=base+'/api/v1'+site.slice(0,-1)+'1/launch'
-    let acceptedID
-    await p.route(launchURL,async route=>{
-      const response=await route.fetch()
-      assert.equal(response.status(),202)
-      acceptedID=(await response.json()).jobId
-      await route.abort()
-    },{times:1})
+    await p.evaluate(url=>{
+      const original=window.fetch
+      window.fetch=async (...args)=>{
+        const response=await original(...args)
+        if(response.url===url && response.status===202){
+          window.fetch=original
+          window.labLaunchID=(await response.json()).jobId
+          throw new TypeError('Simulated connection loss after commit')
+        }
+        return response
+      }
+    },launchURL)
     await actionButton('Deploy privately').click()
     await actionButton('Retry same request').click()
     await dialog().getByText(/Succeeded/).first().waitFor({timeout:12000})
-    assert(p.url().endsWith(acceptedID))
+    assert(p.url().endsWith(await p.evaluate(()=>window.labLaunchID)))
     await check('launch-replay',false)
     const readyCandidate=async (i,kind)=>{
       const path=site.slice(0,-1)+i
