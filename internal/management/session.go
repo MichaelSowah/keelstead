@@ -168,6 +168,17 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 		}
 		if req.Action == "invalid" {
 			req.Password = nil
+			// Forward only the authentication context for rejected writes.
+			// Login itself has no authenticated session yet.
+			if r.Method == "POST" && r.URL.Path != "/api/v1/login" {
+				req = Request{Action: "invalid_post", Host: req.Host, Origin: req.Origin, Session: req.Session, Proof: req.Proof}
+				if len(r.Header.Values("Origin")) != 1 {
+					req.Origin = "null"
+				}
+				if len(r.CookiesNamed(sessionCookie)) != 1 {
+					req.Session = ""
+				}
+			}
 		}
 		res := call(&req)
 		expiry := time.Unix(res.Expiry, 0).UTC().Format(time.RFC3339)

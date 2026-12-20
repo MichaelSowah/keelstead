@@ -105,6 +105,14 @@ func (a *authenticator) handle(ctx context.Context, r management.Request) manage
 		r.Action = "invalid"
 	}
 	switch r.Action {
+	case "invalid_post":
+		_, _, err = a.authenticated(ctx, digest(r.Session), false)
+		if errors.Is(err, sql.ErrNoRows) {
+			err = nil
+			res = a.deny(ctx, "session")
+		} else if err == nil {
+			res = a.deny(ctx, "invalid")
+		}
 	case "register", "register_preview", "rollback", "rollback_preview":
 		res, err = a.handleAction(ctx, r)
 	case "backup":

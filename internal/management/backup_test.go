@@ -26,7 +26,7 @@ func TestBackupHTTP(t *testing.T) {
 		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set("Idempotency-Key", tc.key)
 		sessionHTTP(func(q *Request) Response {
-			if q.Action != "invalid" {
+			if q.Action != "invalid_post" {
 				t.Error(tc)
 			}
 			return Response{Code: "invalid"}

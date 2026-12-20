@@ -218,3 +218,15 @@ func TestActionHoldScope(t *testing.T) {
 	run(t, q)
 	state(t, q, job.ID, Success)
 }
+
+func TestMalformedWriteChecksOriginAndSession(t *testing.T) {
+	l, _, r := actionLab(t)
+	bad := req("invalid_post")
+	bad.Origin = ""
+	l.check(bad, "origin")
+	bad.Origin = r.Origin
+	l.check(bad, "session")
+	bad.Session = r.Session
+	l.check(bad, "invalid")
+	assertCount(t, l.s.db, 0, "requests")
+}
