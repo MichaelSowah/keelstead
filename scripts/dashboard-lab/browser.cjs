@@ -420,7 +420,27 @@ async function run(engine) {
     await p.getByRole('option',{name:/northline\.app/}).first().waitFor()
     await click('Close')
     const search = p.getByLabel('Search sites',{exact:true})
+    const sitePager = p.locator('.sitePager')
+    const sitePage = async (summary, rows) => {
+      await sitePager.locator('.pageSummary',{hasText:summary}).waitFor()
+      assert.equal(await p.locator('.siteItem').count(),rows)
+    }
+    await sitePage('Page 1 of 2 · 26 sites',25)
+    await sitePager.getByRole('button',{name:'Next page'}).click()
+    await sitePage('Page 2 of 2 · 26 sites',1)
+    await check('sites-page-2')
+    await click('Grid view')
+    await sitePage('Page 2 of 2 · 26 sites',1)
+    await check('grid-page-2')
+    await pick('Sites per page','50')
+    await sitePage('Page 1 of 1 · 26 sites',26)
+    await pick('Sites per page','25')
+    await click('List view')
+    await sitePager.getByRole('button',{name:'Next page'}).click()
+    await search.fill('northline.app')
+    await sitePager.locator('[aria-current=page]',{hasText:'1'}).waitFor()
     await search.fill('no-match.invalid')
+    assert.equal(await sitePager.count(),0)
     await wait('text=No matching sites')
     await p.getByRole('button',{name:'Clear filters'}).first().click()
     await pick('Site type','PHP')
@@ -491,6 +511,29 @@ async function run(engine) {
     await click('List view')
     await p.setViewportSize({width:1366,height:886})
 
+    // A batch is capped at 40 API reads. A partial list must be explicit
+    // and sites beyond it remain reachable and searchable.
+    const sitesURL = u => u.pathname === '/api/v1/environments'
+    let batches = 0
+    await p.route(sitesURL, r => {
+      const start = Number(new URL(r.request().url()).searchParams.get('cursor'))
+      batches++
+      const items = Array.from({length:start===1000?1:25},(_,i)=>({
+        id:'11111111-1111-4111-8111-'+String(start+i).padStart(12,'0'), domain:'batch-'+(start+i)+'.test',
+        type:'go', revision:1, state:'public-active', environment:'production', lastBackupAt:null, workers:'none'
+      }))
+      return r.fulfill({json:{items,nextCursor:start===1000?'':String(start+25)}})
+    })
+    await p.reload()
+    await sitePage('Page 1 of 40 · 1000 loaded sites',25)
+    assert.equal(batches,40)
+    await click('Load more sites')
+    await sitePage('Page 1 of 41 · 1001 sites',25)
+    assert.equal(batches,41)
+    await search.fill('batch-1000.test')
+    await sitePage('Page 1 of 1 · 1 site',1)
+    await search.fill('')
+    await p.unroute(sitesURL)
     // Job history and details.
     await p.goto(base+job)
     assert.match(await details(),/Completed/)
@@ -567,6 +610,7 @@ async function run(engine) {
     await p.reload()
     await checkJobPager(1)
     await check('jobs-page-1')
+    await p.locator('.pages').screenshot({path:'/results/'+name+'-jobs-footer.png'})
     await p.setViewportSize({width:390,height:844})
     await checkJobPager(1)
     await click('Next page')

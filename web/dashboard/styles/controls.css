@@ -163,6 +163,9 @@
   font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
+.sitePager {
+  padding: 16px 2px;
+}
 .pageControls {
   margin-left: auto;
   flex-wrap: wrap;

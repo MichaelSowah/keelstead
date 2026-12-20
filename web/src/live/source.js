@@ -669,6 +669,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, dismis
   )
   watch(c.range, (r) => (s.range = historyRanges.indexOf(r)))
   watch(c.page, (page) => {
+    s.moreSites = !!page?.nextCursor
     if (page) s.sites = page.items.map(siteFrom)
   })
   // A site's detail read replaces the list's summary of its workers.
@@ -964,6 +965,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, dismis
     go,
     login,
     logout: () => c.logout(),
+    loadMoreSites: c.moreSites,
     switchAuth() {},
     backup,
     // Schedules and the off-site destination are set on the server.

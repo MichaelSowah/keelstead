@@ -1266,6 +1266,7 @@ export function createModel(source) {
     logs,
     exportLogs,
     olderLogs,
+    loadMoreSites: x.loadMoreSites,
     reviewRestore,
     download,
     statuses,

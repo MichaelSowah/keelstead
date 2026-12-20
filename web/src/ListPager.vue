@@ -8,6 +8,7 @@ const props = defineProps<{
   total: number
   disabled?: boolean
   more?: boolean
+  partial?: boolean
 }>()
 const emit = defineEmits<{ go: [page: number]; resize: [size: number] }>()
 const pages = computed(() => Math.max(1, Math.ceil(props.total / props.size)))
@@ -18,7 +19,7 @@ const reachable = computed(() => props.kind === 'Site' ? pages.value : props.num
 <template>
   <div class="pages">
     <span class="pageSummary" role="status">
-      Page {{ number }} of {{ pages }} · {{ total }} {{ kind.toLowerCase() }}{{ total === 1 ? '' : 's' }}
+      Page {{ number }} of {{ pages }} · {{ total }} {{ partial ? 'loaded ' : '' }}{{ kind.toLowerCase() }}{{ total === 1 ? '' : 's' }}
     </span>
     <div class="pageControls">
       <span class="pageSize">

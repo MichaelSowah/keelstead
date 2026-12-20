@@ -143,7 +143,7 @@ export async function listJobs(view: JobView, size: number, cursor: string | und
   return result
 }
 
-// The approved Sites screen has no pager: it loads up to this many pages.
+// Bound automatic site inspection per visit or explicit load.
 const sitePages = 40
 
 export function useConsole(options: { allSites?: boolean; accepted?: (id: string, jobId: string, revision: number) => void } = {}) {
@@ -307,6 +307,25 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
       void run(signal => read(signal, cursors.value))
     }, backoff)
   }
+  async function siteBatch(cursor: string | undefined, signal: AbortSignal) {
+    const result = await listSites(cursor, signal)
+    for (let n = 1; options.allSites && result.nextCursor && n < sitePages; n++) {
+      const next = await listSites(result.nextCursor, signal)
+      result.items.push(...next.items)
+      result.nextCursor = next.nextCursor
+    }
+    signal.throwIfAborted()
+    return result
+  }
+  function moreSites() {
+    const current = page.value
+    if (route.name !== 'sites' || !current?.nextCursor || busy.value || cooldown.value) return
+    void run(async signal => {
+      const next = await siteBatch(current.nextCursor, signal)
+      signal.throwIfAborted()
+      if (page.value === current) page.value = { items: [...current.items, ...next.items], nextCursor: next.nextCursor }
+    })
+  }
   async function read(signal: AbortSignal, history: string[]) {
     if (route.path === '/' || route.path === '/login') {
       await router.replace('/environments')
@@ -314,12 +333,7 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
     }
     const id = String(route.params.id || '')
     if (route.name === 'sites') {
-      const result = await listSites(history.at(-1), signal)
-      for (let n = 1; options.allSites && result.nextCursor && n < sitePages; n++) {
-        const next = await listSites(result.nextCursor, signal)
-        result.items.push(...next.items)
-        result.nextCursor = next.nextCursor
-      }
+      const result = await siteBatch(history.at(-1), signal)
       signal.throwIfAborted()
       page.value = result
       cursors.value = history
@@ -334,13 +348,8 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
       jobs.value = result
     } else if (route.name === 'server') {
       // The overview's facts, the sites behind Needs attention, and Services.
-      const [facts, result, chart, running, kept, release] = await Promise.all([readServer(signal), listSites(undefined, signal),
+      const [facts, result, chart, running, kept, release] = await Promise.all([readServer(signal), siteBatch(undefined, signal),
         readHistory(range.value, signal), readServices(signal), readServerBackups(signal), readServerSettings(signal)])
-      for (let n = 1; options.allSites && result.nextCursor && n < sitePages; n++) {
-        const next = await listSites(result.nextCursor, signal)
-        result.items.push(...next.items)
-        result.nextCursor = next.nextCursor
-      }
       signal.throwIfAborted()
       server.value = facts
       metricHistory.value = chart
@@ -568,5 +577,5 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
     document.removeEventListener('pointerdown', activity)
   })
   return { backup, confirmBackup, lookupFailure, session, canLogin, password, expires, login, logout, menu, refresh, notice, busy,
-    page, site, releases, recent, domains, databases, backupList, settings, staging, server, metricHistory, services, serverBackups, storage, audit, serverSettings, logs, loadLogs, range, chooseRange, job, jobs, view, chooseView, pageJobs, jobCursors, jobSize, cursors, cooldown, now, paused }
+    page, moreSites, site, releases, recent, domains, databases, backupList, settings, staging, server, metricHistory, services, serverBackups, storage, audit, serverSettings, logs, loadLogs, range, chooseRange, job, jobs, view, chooseView, pageJobs, jobCursors, jobSize, cursors, cooldown, now, paused }
 }
