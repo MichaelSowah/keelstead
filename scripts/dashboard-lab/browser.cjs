@@ -837,7 +837,7 @@ async function run(engine) {
     await p.locator('.records').getByText(version, { exact: true }).waitFor()
     assert.deepEqual(await tableRows(), [`Keelstead ${version} ${version.includes('-')?'Preview':'Stable'} Upgrade plan`])
     await p.locator('.records').getByRole('button', { name: 'Upgrade plan' }).click()
-    assert.match(await details(), /Dashboard upgrades arrive in v0\.5\.\s+Inventory\s+27\s+Queue\s+4/)
+    assert.match(await details(), /Dashboard upgrades arrive in v0\.5\.\s+Inventory\s+27\s+Queue\s+5/)
     await check('server-updates')
     await click('Done')
     await click('Database servers', 'tab')
@@ -958,32 +958,58 @@ async function run(engine) {
       if(choice!=='Node.js') await click('Edit')
     }
     await check('registration-preview')
+    await p.setViewportSize({width:390,height:844})
+    await check('registration-phone')
+    await p.setViewportSize({width:1366,height:886})
     const actionPath='/api/v1/environments'
-    const replies=[]
-    const loseFirst=async r=>{
-      if(r.request().method()!=='POST') return r.continue()
-      const response=await r.fetch()
-      replies.push([response.status(),(await response.json()).jobId])
-      if(replies.length===1) return r.abort()
-      return r.fulfill({response})
-    }
-    await p.route(base+actionPath,loseFirst)
-    await click('Register application')
+    await p.evaluate(url=>{
+      const original=window.fetch
+      window.fetch=async (...args)=>{
+        const response=await original(...args)
+        if(response.url===url && response.status===202){
+          window.fetch=original
+          window.labRegistrationID=(await response.json()).jobId
+          throw new TypeError('Simulated connection loss after commit')
+        }
+        return response
+      }
+    },base+actionPath)
+    const submission=()=>p.waitForResponse(r=>r.url()===base+actionPath && r.request().method()==='POST')
+    const accepted=submission()
+    await dialog().getByRole('button',{name:'Register application'}).evaluate(b=>{b.click();b.click()})
+    const first=await accepted
+    assert.equal(first.status(),202)
     await dialog().getByText(/server may have accepted/).waitFor()
+    const originalID=await p.evaluate(()=>window.labRegistrationID)
+    assert(originalID)
     await check('registration-retry')
+    const replay=submission()
     await click('Retry same request')
+    const repeated=await replay
+    assert.equal(repeated.status(),200)
+    await p.waitForURL(base+'/jobs/'+originalID)
+    assert.equal(report.writes.filter(path=>path===actionPath).length,2)
     await dialog().getByText(/Registered, not yet deployed/).waitFor({timeout:12000})
-    assert.equal(replies.length,2)
-    assert(replies[0][1])
-    assert.deepEqual(replies,[[202,replies[0][1]],[200,replies[0][1]]])
-    await p.unroute(base+actionPath,loseFirst)
     await click('Open Overview')
     await p.getByText('Not deployed yet',{exact:true}).first().waitFor()
     assert.match(await p.locator('body').innerText(), /site authorize fresh.test/)
+    assert.equal((await p.locator('.siteTitle .badge').innerText()).trim(),'Registered')
+    assert.equal(await p.locator('.stageLink').count(),0)
     await check('registration-overview')
     await p.goto(base+site)
+    const rollbackURL=base+'/api/v1'+site+'/rollback'
+    await p.route(rollbackURL+'/preview',r=>r.fulfill({status:200,json:{
+      domain:'northline.app',eligible:false,refusal:'configuration_changed',workers:[]
+    }}),{times:1})
+    await click('Roll back')
+    await dialog().getByText(/earlier release used different settings/).waitFor()
+    assert.equal(await confirmBack.count(),0)
+    await click('Cancel')
     await click('Roll back')
     await typed.fill('northline.app')
+    await p.setViewportSize({width:390,height:844})
+    await check('rollback-phone')
+    await p.setViewportSize({width:1366,height:886})
     await confirmBack.click()
     await dialog().getByText(/Succeeded/).first().waitFor({timeout:12000})
     assert.equal(report.writes.filter(path=>path.endsWith('/rollback')).length,1)

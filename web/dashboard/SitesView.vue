@@ -104,12 +104,12 @@ export default {
               <span v-if="a.staging" class="badge neutral">Staging</span>
             </span>
             <span class="sRev">
-              <small v-if="prefs.grid">Live revision</small>
+              <small v-if="prefs.grid">{{ a.registered ? 'Revision' : 'Live revision' }}</small>
               <Icon name="git-commit-horizontal" :size="15" />
               r{{ a.rev }}
             </span>
           </span>
-          <span class="stateLabel" :class="{ off: a.stopped, problem: !a.stopped && health(a) }">
+          <span class="stateLabel" :class="{ off: a.stopped || a.registered, problem: !a.stopped && health(a) }">
             <Icon v-if="health(a) && !a.stopped" name="triangle-alert" :size="14" />
             <i v-else />
             {{ prefs.grid ? markStatus(a) : statusText(a) }}

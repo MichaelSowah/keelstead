@@ -23,6 +23,8 @@ export default { setup: useDashboard }
         <code>keelstead site authorize {{ curr.name }} --upstream="$UPSTREAM"</code>
         <code>keelstead site deploy {{ curr.name }} --upstream="$UPSTREAM" --private --expected-revision=0</code>
       </template>
+      <p>After the private deployment succeeds, use the returned candidate ID to activate locally and check the site.</p>
+      <code>keelstead site activate {{ curr.name }} --candidate="$CANDIDATE" --local --expected-revision=0</code>
     </section>
     <div class="overview">
       <div class="card pad">
@@ -56,7 +58,7 @@ export default { setup: useDashboard }
         </dl>
       </div>
       <div class="stack">
-        <UButton variant="link" color="neutral" class="card feature stageLink" @click="go('Staging', curr)">
+        <UButton v-if="!curr.registered" variant="link" color="neutral" class="card feature stageLink" @click="go('Staging', curr)">
           <span class="row flag">
             <Icon name="git-branch" />
             Staging

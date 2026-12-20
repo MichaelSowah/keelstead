@@ -20,7 +20,7 @@ export default { components: { SectionTabs }, setup: useDashboard }
       <div>
         <div class="row wrap">
           <h1>{{ curr.name }}</h1>
-          <span class="badge" :class="{ warn: health(curr), neutral: curr.stopped }">
+          <span class="badge" :class="{ warn: health(curr), neutral: curr.stopped || curr.registered }">
             <i class="dot"></i>
             {{ statusText(curr) }}
           </span>

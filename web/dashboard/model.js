@@ -168,7 +168,7 @@ export function createModel(source) {
     return a.workers.some((w) => w.Running < Number(w.Replicas))
   }
   function markStatus(a) {
-    return a.stopped ? 'Stopped' : health(a) ? 'Attention' : 'Running'
+    return a.registered ? 'Registered' : a.stopped ? 'Stopped' : health(a) ? 'Attention' : 'Running'
   }
   const ranges = ['1h', '6h', '24h', '7d']
   // A source may supply the server's own facts and metric cards. Without
