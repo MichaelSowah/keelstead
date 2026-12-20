@@ -9,6 +9,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/site"
 	"regexp"
 
@@ -146,7 +147,7 @@ const actionJobs = `SELECT actor,id,operation,domain,revision,fingerprint,state,
 var errAction = errors.New("inconsistent or unverified dashboard action history")
 
 func legacyVerb(op string) bool     { return op == "rollback" || op == "register" }
-func runnableAction(op string) bool { return legacyVerb(op) }
+func runnableAction(op string) bool { return legacyVerb(op) || management.DeploymentAction(op) }
 
 var verbPattern = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,47}$`)
 

@@ -299,7 +299,7 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 	}
 	b := Binding{Server: h.server, Inventory: h.inventory, Environment: h.environment}
 	out := management.JobStatus{JobSummary: h.summary(active), WaitCode: "none"}
-	if h.actor != localActor && (h.operation == "rollback" || h.operation == "register") {
+	if h.actor != localActor && runnableAction(h.operation) {
 		var result string
 		if err = q.store.db.QueryRowContext(ctx, "SELECT outcome FROM api_actions WHERE job=?", id).Scan(&result); err != nil {
 			return nil, err
@@ -307,7 +307,7 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 		if h.state == Failed && (result == "stale_plan" || result == "domain_taken") {
 			out.ResultCode = result
 		}
-		if h.operation == "rollback" && (h.state == Success || h.state == Switched) {
+		if (h.operation == "rollback" || h.operation == "activate" || h.operation == "restart") && (h.state == Success || h.state == Switched) {
 			out.CommittedRevision = h.revision + 1
 			if h.state == Switched {
 				out.PendingFollowUps = []string{"workers", "scheduler", "cleanup"}

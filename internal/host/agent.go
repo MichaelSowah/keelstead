@@ -61,7 +61,7 @@ func (m SiteManager) binding(db *inventory.Store, h inventory.Server, r agent.Re
 		return b, errors.New("site or revision changed")
 	}
 	b.Environment, b.Config = s.ID, s.Config
-	if r.Operation == "discard" && (!s.Candidate.Open() || s.Candidate.ID != r.CandidateID || s.Active.ID == r.CandidateID) {
+	if r.Selection == nil && r.Operation == "discard" && (!s.Candidate.Open() || s.Candidate.ID != r.CandidateID || s.Active.ID == r.CandidateID) {
 		return b, errors.New("no matching private candidate")
 	}
 
@@ -223,6 +223,18 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 		if err != nil {
 			return err
 		}
+		if r.Selection != nil {
+			s, e := db.ActiveEnvironment(ctx, b.Environment)
+			if e != nil || registrationReady(db) != nil {
+				result = agent.Result{State: agent.Failed, Info: "unavailable"}
+				return nil
+			}
+			p, e := m.deploymentPlan(ctx, db, s, b, r.Operation, *r.Selection)
+			if e != nil || p.Plan != r.PlanDigest {
+				result = agent.Result{State: agent.Failed, Info: "stale_plan"}
+				return nil
+			}
+		}
 		if r.Operation == "register" {
 			taken, e := db.DomainTaken(ctx, r.Domain)
 			if e != nil || (!taken && registrationReady(db) != nil) {
@@ -337,8 +349,28 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 		} else if storageError(err) {
 			return agent.Result{State: agent.Failed, Info: agent.BackupStorageFailure}
 		}
+	case "launch":
+		s, e := db.Site(r.Domain)
+		err = e
+		if err == nil {
+			var c site.Candidate
+			if s.Type == "proxy" {
+				c, err = m.Prepare(ctx, r.Domain, s.Type, r.Selection.Origin, r.ExpectedRevision, false)
+			} else {
+				c, err = m.Launch(ctx, r.Domain, s.Repository+"@"+r.Selection.Digest, r.ExpectedRevision)
+			}
+			if err == nil {
+				info = c.ID
+			}
+		}
+	case "activate":
+		err = m.Activate(ctx, r.Domain, r.Selection.Candidate, r.Selection.Visibility, r.ExpectedRevision)
 	case "discard":
-		err = m.discard(ctx, r.Domain, r.CandidateID)
+		id := r.CandidateID
+		if r.Selection != nil {
+			id = r.Selection.Candidate
+		}
+		err = m.discard(ctx, r.Domain, id)
 	case "deploy":
 		var c site.Candidate
 		c, err = m.Launch(ctx, r.Domain, r.Image, r.ExpectedRevision)

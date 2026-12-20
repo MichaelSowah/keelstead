@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/keelstead/keelstead/internal/agent"
@@ -118,6 +119,10 @@ func rollbackPlan(db *inventory.Store, s site.Site, b agent.Binding) (management
 	}
 	if e != nil {
 		return p, e
+	}
+	if s.Mode == "public" && strings.HasPrefix(previous.Origin.URL, "http://") {
+		p.Refusal = "loopback_public_cli_only"
+		return p, nil
 	}
 	p.TargetRevision, p.TargetRelease = rev, previous.ReleaseID
 	p.TargetAt, e = db.Published(s.ID, rev)

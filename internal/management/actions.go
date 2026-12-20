@@ -145,15 +145,21 @@ func parseAction(r *http.Request, q *Request) {
 		op = "register_preview"
 	default:
 		tail, ok := strings.CutPrefix(r.URL.Path, root+"/")
-		target, route := strings.CutSuffix(tail, "/rollback")
+		target, name, route := strings.Cut(tail, "/")
+		verb, preview := strings.CutSuffix(name, "/preview")
+		if !DeploymentAction(verb) && (verb != "rollback" || preview) {
+			return
+		}
 		if !ok || !route || len(target) != 36 || strings.Contains(target, "/") {
 			return
 		}
-		id = target
-		op = "rollback"
+		id, op = target, verb
+		if preview {
+			op += "_preview"
+		}
 	}
 	key := r.Header.Get("Idempotency-Key")
-	if op == "register_preview" {
+	if strings.HasSuffix(op, "_preview") {
 		if len(r.Header.Values("Idempotency-Key")) != 0 {
 			return
 		}
@@ -168,7 +174,11 @@ func parseAction(r *http.Request, q *Request) {
 	if e != nil {
 		return
 	}
-	if _, ok := ParseAction(op, data); !ok {
+	if DeploymentAction(strings.TrimSuffix(op, "_preview")) {
+		if _, ok := ParseDeployment(op, data); !ok {
+			return
+		}
+	} else if _, ok := ParseAction(op, data); !ok {
 		return
 	}
 	q.Action, q.Target, q.Key, q.Body = op, id, key, data

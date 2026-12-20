@@ -34,6 +34,18 @@ func validSealed(r Request, actor string) bool {
 		return false
 	}
 	r.PlanDigest = ""
+	if management.DeploymentAction(r.Operation) {
+		if r.Selection == nil || r.Domain == "" {
+			return false
+		}
+		data, _ := json.Marshal(r.Selection)
+		if _, ok := management.ParseDeployment(r.Operation+"_preview", data); !ok {
+			return false
+		}
+		r.Operation = "backup"
+		r.Selection = nil
+		return r.Validate() == nil
+	}
 	switch r.Operation {
 	case "rollback":
 		return r.Validate() == nil
@@ -204,6 +216,14 @@ func actionDelay(ctx context.Context, tx *sql.Tx, v actionRow) (int, error) {
 		}
 		return 0, nil
 	}
+	if management.DeploymentAction(v.Operation) {
+		var full bool
+		err := tx.QueryRowContext(ctx, "SELECT count(*)>=2 OR count(*) FILTER(WHERE environment=?)>0 FROM api_actions WHERE operation NOT IN ('register','rollback') AND "+busy, v.Environment).Scan(&full)
+		if full {
+			return 5, nil
+		}
+		return 0, err
+	}
 	var active, same, count int
 	var first int64
 	err := tx.QueryRowContext(ctx, `SELECT count(*) FILTER(WHERE `+busy+`),count(*) FILTER(WHERE domain=? AND `+busy+`),
@@ -256,8 +276,17 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 		return a.deny(ctx, "dispatch_blocked"), nil
 	}
 	rollback := input.Operation == "rollback"
-	if rollback {
+	if input.Operation != "register" {
 		v.Environment = &r.Target
+	}
+	if management.DeploymentAction(input.Operation) {
+		var held bool
+		if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM review_holds WHERE environment IN ('',?) OR domain=?)", r.Target, input.Domain).Scan(&held); err != nil {
+			return empty, err
+		}
+		if held {
+			return a.deny(ctx, "review_hold"), nil
+		}
 	}
 	v.Server, v.Inventory, v.Job, v.State, v.Domain, v.Revision = b.Server, b.Inventory, input.ID, "queued", input.Domain, input.ExpectedRevision
 	if delay, e := actionDelay(ctx, tx, v); e != nil {

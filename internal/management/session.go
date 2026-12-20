@@ -184,6 +184,8 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 		expiry := time.Unix(res.Expiry, 0).UTC().Format(time.RFC3339)
 		enc := json.NewEncoder(w)
 		switch res.Code {
+		case "deployment_preview":
+			_ = enc.Encode(res.Deployment)
 		case "rollback_preview":
 			_ = enc.Encode(res.Rollback)
 		case "register_preview":
@@ -262,7 +264,7 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 				status = http.StatusUnauthorized
 			case "origin", "csrf":
 				status = http.StatusForbidden
-			case "conflict", "stale_plan", "domain_taken", "dispatch_paused", "dispatch_blocked", "stale_revision":
+			case "review_hold", "loopback_public_cli_only", "repository_locked", "port_reserved", "port_range_overlap", "conflict", "stale_plan", "domain_taken", "dispatch_paused", "dispatch_blocked", "stale_revision":
 				status = http.StatusConflict
 			case "insufficient_storage":
 				status = http.StatusInsufficientStorage

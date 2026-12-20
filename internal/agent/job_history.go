@@ -67,6 +67,9 @@ func (h historyRow) summary(active bool) management.JobSummary {
 	case "register", "backup", "deploy", "rollback", "promote", "migrate", "discard":
 		s.Operation = h.operation
 	}
+	if management.DeploymentAction(h.operation) {
+		s.Operation = h.operation
+	}
 	if h.domain == "" {
 		s.Scope = "server"
 	}

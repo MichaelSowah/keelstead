@@ -11,6 +11,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"errors"
+	"strings"
 	"sync"
 	"time"
 
@@ -100,33 +101,38 @@ func (a *authenticator) handle(ctx context.Context, r management.Request) manage
 	}
 	var res management.Response
 	var err error
-	action := r.Action == "register" || r.Action == "register_preview" || r.Action == "rollback" || r.Action == "rollback_preview"
+	deploy := management.DeploymentAction(strings.TrimSuffix(r.Action, "_preview"))
+	action := deploy || r.Action == "register" || r.Action == "register_preview" || r.Action == "rollback" || r.Action == "rollback_preview"
 	if !action && (len(r.Body) != 0 || r.Action != "backup" && (r.Key != "" || r.Action != "release" && r.Revision != nil || !read && (r.Target != "" || r.Cursor != ""))) || r.Action != "jobs" && r.Action != "server_history" && r.Action != "logs" && r.View != "" {
 		r.Action = "invalid"
 	}
-	switch r.Action {
-	case "invalid_post":
-		_, _, err = a.authenticated(ctx, digest(r.Session), false)
-		if errors.Is(err, sql.ErrNoRows) {
-			err = nil
-			res = a.deny(ctx, "session")
-		} else if err == nil {
+	if deploy {
+		res, err = a.handleDeployment(ctx, r)
+	} else {
+		switch r.Action {
+		case "invalid_post":
+			_, _, err = a.authenticated(ctx, digest(r.Session), false)
+			if errors.Is(err, sql.ErrNoRows) {
+				err = nil
+				res = a.deny(ctx, "session")
+			} else if err == nil {
+				res = a.deny(ctx, "invalid")
+			}
+		case "register", "register_preview", "rollback", "rollback_preview":
+			res, err = a.handleAction(ctx, r)
+		case "backup":
+			res, err = a.submitBackup(ctx, r)
+		case "environments", "environment", "release", "candidate", "ci", "sources", "releases", "recent_releases", "domains", "databases", "backups", "settings", "staging", "server", "server_history", "services", "server_backups", "storage", "audit", "server_settings", "logs", "job", "jobs":
+			res, err = a.read(ctx, r)
+		case "session":
+			res, err = a.session(ctx, r, false, id)
+		case "login":
+			res, err = a.login(ctx, r, id)
+		case "logout":
+			res, err = a.session(ctx, r, true, id)
+		default:
 			res = a.deny(ctx, "invalid")
 		}
-	case "register", "register_preview", "rollback", "rollback_preview":
-		res, err = a.handleAction(ctx, r)
-	case "backup":
-		res, err = a.submitBackup(ctx, r)
-	case "environments", "environment", "release", "candidate", "ci", "sources", "releases", "recent_releases", "domains", "databases", "backups", "settings", "staging", "server", "server_history", "services", "server_backups", "storage", "audit", "server_settings", "logs", "job", "jobs":
-		res, err = a.read(ctx, r)
-	case "session":
-		res, err = a.session(ctx, r, false, id)
-	case "login":
-		res, err = a.login(ctx, r, id)
-	case "logout":
-		res, err = a.session(ctx, r, true, id)
-	default:
-		res = a.deny(ctx, "invalid")
 	}
 	if err != nil {
 		res = a.deny(ctx, "unavailable")
