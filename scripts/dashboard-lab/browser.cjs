@@ -221,6 +221,43 @@ async function run(engine) {
     await p.goto(base+'/environments/11111111-1111-4111-8111-000000000002#logs')
     await wait('text=Logs are available for container sites only.')
     await check('logs-static')
+    // Restore blockers: a private recovery copy, then a cut-over site with a group still off.
+    const recovered = '/environments/11111111-1111-4111-8111-000000000009'
+    await p.goto(base+recovered+'#workers-cron')
+    const keptGroups = p.locator('#worker-groups')
+    await keptGroups.locator('tbody tr').first().waitFor()
+    assert.deepEqual((await keptGroups.locator('tbody tr').allInnerTexts()).map(squash),['mail 0 / 2 60 s Suspended Scale Disable Force'])
+    assert.equal(await p.getByText('A worker is missing.').count(),0)
+    const keptScheduler = p.locator('#scheduler')
+    await keptScheduler.locator('.panel-toggle').click()
+    await keptScheduler.locator('tbody tr').first().waitFor()
+    assert.deepEqual((await keptScheduler.locator('tbody tr').allInnerTexts()).map(squash),['Scheduler Single instance Suspended Enable'])
+    await check('restore-workers')
+    const restoreNote = async (path) => {
+      await p.goto(base+path+'#backups')
+      const panel = p.locator('#restore')
+      await panel.locator('.panel-toggle').click()
+      await panel.locator('.banner').waitFor()
+      return squash(await panel.locator('.banner').innerText())
+    }
+    assert.equal(await restoreNote(recovered),'Private recovery copy of orders.example.test. Public traffic is unchanged until cutover. Stop the private web container before cutover. Kept off after the restore: mail (2 workers), scheduler. Resume them after cutover. Review steps')
+    await p.locator('#restore').getByRole('button',{name:'Review steps'}).click()
+    assert.match(await details(),/keelstead site stop site-9\.example\.test\s+keelstead backup cutover site-9\.example\.test --check\s+# After cutover:\s+keelstead site worker orders\.example\.test --suspended\s+keelstead site worker orders\.example\.test --group=mail --resume\s+keelstead site scheduler orders\.example\.test --status/)
+    await check('restore-private')
+    await dialog().getByRole('button',{name:'Close',exact:true}).last().click()
+    await dialog().waitFor({state:'detached'})
+    const resumed = '/environments/11111111-1111-4111-8111-000000000012'
+    assert.equal(await restoreNote(resumed),'Kept off after the restore: mail (3 workers). Review and resume them on the server. Review steps')
+    await p.locator('#restore').getByRole('button',{name:'Review steps'}).click()
+    assert.match(await details(),/keelstead site worker site-12\.example\.test --suspended\s+keelstead site worker site-12\.example\.test --group=mail --resume/)
+    assert.doesNotMatch(await details(),/cutover|scheduler/)
+    await dialog().getByRole('button',{name:'Close',exact:true}).last().click()
+    await dialog().waitFor({state:'detached'})
+    await p.goto(base+resumed+'#workers-cron')
+    await keptGroups.locator('tbody tr').nth(2).waitFor()
+    assert.deepEqual((await keptGroups.locator('tbody tr').allInnerTexts()).map(squash).slice(2),['mail 0 / 3 60 s Suspended Scale Disable Force'])
+    // An ordinary site keeps the approved note.
+    assert.equal(await restoreNote(site),'Restores require the local CLI. Review a recovery point for next steps.')
     await p.goto(base+site+'#settings')
     await wait('.domainSettings')
     // Staging: the copy's facts; checks and promotion run in the CLI.

@@ -27,7 +27,7 @@ func TestExactPublicContracts(t *testing.T) {
 		{"POST", "login", "login", "login_ok", `{"csrfToken":"example","expiresAt":"1970-01-01T00:01:40Z"}`},
 		{"POST", "logout", "logout", "logout_ok", ""},
 		{"GET", "environments", "environments", "environments", `{"items":[` + strings.TrimSuffix(summary, "}") + `,"environment":"production","state":"stopped","lastBackupAt":null,"workers":"below-target"}],"nextCursor":""}`},
-		{"GET", "environments/" + id, "environment", "environment", `{"id":"` + id + `","domain":"one.test","type":"static","revision":3,"state":"local-active","schedulerState":"disabled","lastBackupAt":null,"workers":[{"group":"imports","desired":2,"running":1,"drainSeconds":30}]}`},
+		{"GET", "environments/" + id, "environment", "environment", `{"id":"` + id + `","domain":"one.test","type":"static","revision":3,"state":"local-active","schedulerState":"disabled","lastBackupAt":null,"workers":[{"group":"imports","desired":2,"running":1,"drainSeconds":30}],"recovery":{"private":true,"publicName":"orders.test","cutover":"stop_web","suspended":[{"role":"worker","group":"mail","replicas":2,"drainSeconds":30,"state":"suspended"}]}}`},
 		{"GET", "environments/" + id + "/releases", "releases", "releases", `{"items":[{"revision":3,"publishedAt":"2026-12-19T10:00:00Z","action":"rollback","visibility":"public","source":"ci","live":true}]}`},
 		{"GET", "environments/" + id + "/domains", "domains", "domains", `{"items":[{"domain":"one.test","status":"none","issuer":"","expiresAt":null}]}`},
 		{"GET", "environments/" + id + "/databases", "databases", "databases", `{"items":[{"name":"app","engine":"postgresql-16","status":"incomplete","sizeBytes":null}]}`},
@@ -64,7 +64,8 @@ func TestExactPublicContracts(t *testing.T) {
 					}
 					cpu, load, memory, used := 23.8, 0.82, 42.75, int64(4096)
 					res := Response{Code: test.code, ID: requestID, Token: "private", Proof: "example", Expiry: 100,
-						Page: &Page{Items: []SiteItem{{Summary: s, Environment: "production", State: "stopped", Workers: "below-target"}}}, Environment: &Environment{Summary: s, State: "local-active", SchedulerState: "disabled", Workers: []Worker{{Group: "imports", Desired: 2, Running: 1, DrainSeconds: 30}}},
+						Page: &Page{Items: []SiteItem{{Summary: s, Environment: "production", State: "stopped", Workers: "below-target"}}}, Environment: &Environment{Summary: s, State: "local-active", SchedulerState: "disabled", Workers: []Worker{{Group: "imports", Desired: 2, Running: 1, DrainSeconds: 30}},
+							Recovery: &Recovery{Private: true, PublicName: "orders.test", Cutover: "stop_web", Suspended: []SuspendedGroup{{Role: "worker", Group: "mail", Replicas: 2, DrainSeconds: 30, State: "suspended"}}}},
 						ServerBackups: &ServerBackups{Items: []RecoveryPoint{{ID: "7b0c9a64-4c51-4f5e-9d4a-2f1f3a5b6c7d", CompletedAt: "2026-12-19T02:15:04Z", SizeBytes: 4096, Check: "passed"}},
 							Schedule: &BackupSchedule{Daily: "02:15", Active: true}, Offsite: "missing",
 							Retired: []RetiredSite{{ID: "1d2e3f40-5a6b-4c7d-8e9f-0a1b2c3d4e5f", Domain: "old.test", Type: "static", Environment: "production", RetiredAt: "2026-12-18T09:00:00Z"}}},

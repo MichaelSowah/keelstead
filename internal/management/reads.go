@@ -43,10 +43,44 @@ type Worker struct {
 }
 type Environment struct {
 	Summary
-	State          string   `json:"state"`
-	SchedulerState string   `json:"schedulerState"`
-	LastBackupAt   *string  `json:"lastBackupAt"`
-	Workers        []Worker `json:"workers"`
+	State          string    `json:"state"`
+	SchedulerState string    `json:"schedulerState"`
+	LastBackupAt   *string   `json:"lastBackupAt"`
+	Workers        []Worker  `json:"workers"`
+	Recovery       *Recovery `json:"recovery"`
+}
+
+// Recovery is what a restore left for an operator to do. It is nil for a
+// site with no private recovery and no saved process to review.
+//
+// Private is true until public cutover; PublicName is the name the site
+// returns to. Cutover is the first blocker known from stored state:
+// "not_eligible" (a staging copy or no production release), "pending_change"
+// (an open deployment or settings change), "stop_web" (the private web
+// container still runs), "name_taken" (another site holds the public name)
+// or "check" (none known; backup cutover --check decides). It is empty
+// after cutover.
+//
+// Suspended lists the saved processes still to review, or is nil when they
+// cannot be read. Commands never leave the agent.
+type Recovery struct {
+	Private    bool             `json:"private"`
+	PublicName string           `json:"publicName"`
+	Cutover    string           `json:"cutover"`
+	Suspended  []SuspendedGroup `json:"suspended"`
+}
+
+// SuspendedGroup is one saved worker group or scheduler. State is
+// "suspended" (a worker group that can resume after cutover), "name-in-use"
+// (a running group already has its name) or "manual-enable" (a scheduler,
+// enabled separately). Group and Replicas are empty for the scheduler.
+// DrainSeconds is the saved stop limit.
+type SuspendedGroup struct {
+	Role         string `json:"role"`
+	Group        string `json:"group"`
+	Replicas     int    `json:"replicas"`
+	DrainSeconds int    `json:"drainSeconds"`
+	State        string `json:"state"`
 }
 
 // Release is one published revision of a site. Action is "deploy",

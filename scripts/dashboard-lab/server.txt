@@ -76,6 +76,15 @@ func (h demoHost) ManagementEnvironment(_ context.Context, id string) (managemen
 				e.Workers = []management.Worker{}
 				e.SchedulerState = "disabled"
 			}
+			// Site 9 is a private recovery copy; site 12 is cut over with a group still off.
+			if i == 9 {
+				e.State, e.Workers, e.SchedulerState = "local-active", []management.Worker{}, "disabled"
+				e.Recovery = &management.Recovery{Private: true, PublicName: "orders.example.test", Cutover: "stop_web", Suspended: []management.SuspendedGroup{
+					{Role: "scheduler", DrainSeconds: 30, State: "manual-enable"}, {Role: "worker", Group: "mail", Replicas: 2, DrainSeconds: 60, State: "suspended"}}}
+			}
+			if i == 12 {
+				e.Recovery = &management.Recovery{Suspended: []management.SuspendedGroup{{Role: "worker", Group: "mail", Replicas: 3, DrainSeconds: 60, State: "suspended"}}}
+			}
 			return e, nil
 		}
 	}

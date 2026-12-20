@@ -38,7 +38,8 @@ export default { components: { DashboardPanel, RecordTable }, setup: useDashboar
       Queue paused. New captures wait until the queue resumes.
     </div>
     <div class="banner" v-if="t === 'Restore'">
-      Restores require the local CLI. Review a recovery point for next steps.
+      {{ curr?.restoreNote || 'Restores require the local CLI. Review a recovery point for next steps.' }}
+      <UButton v-if="curr?.restoreSteps" variant="link" color="neutral" class="link" @click="reviewRestore(curr)">Review steps</UButton>
     </div>
     <div class="between tools" v-if="p === 'Files'">
       <UButton variant="link" color="neutral" class="link" @click="s.folder = '/'">

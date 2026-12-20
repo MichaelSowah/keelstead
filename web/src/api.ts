@@ -22,7 +22,40 @@ export interface Environment extends Summary {
   lastBackupAt: string | null
   schedulerState: string
   workers: Worker[]
+  recovery?: Recovery | null
 }
+// What a restore left to do. Saved commands stay on the server; suspended is
+// null when they could not be read.
+export interface SuspendedGroup {
+  role: 'worker' | 'scheduler'
+  group: string
+  replicas: number
+  drainSeconds: number
+  state: 'suspended' | 'name-in-use' | 'manual-enable'
+}
+export interface Recovery {
+  private: boolean
+  publicName: string
+  cutover: '' | 'not_eligible' | 'pending_change' | 'stop_web' | 'name_taken' | 'check'
+  suspended: SuspendedGroup[] | null
+}
+const groupName = /^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$/
+const hostName = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/
+const validSuspended = (g: SuspendedGroup) =>
+  g.role === 'worker'
+    ? groupName.test(g.group) && Number.isSafeInteger(g.replicas) && g.replicas >= 1 && g.replicas <= 32 && ['suspended', 'name-in-use'].includes(g.state)
+    : g.role === 'scheduler' && g.group === '' && g.replicas === 0 && g.state === 'manual-enable'
+// An absent field is an older agent: no recovery to show.
+export const validRecovery = (r: Recovery | null | undefined) =>
+  r == null ||
+  (typeof r === 'object' && typeof r.private === 'boolean' &&
+    (r.private
+      ? typeof r.publicName === 'string' && r.publicName.length < 254 && hostName.test(r.publicName) &&
+        ['not_eligible', 'pending_change', 'stop_web', 'name_taken', 'check'].includes(r.cutover)
+      : r.publicName === '' && r.cutover === '') &&
+    (r.suspended === null ||
+      Array.isArray(r.suspended) && r.suspended.length <= 64 &&
+        r.suspended.every((g) => typeof g === 'object' && g !== null && validSuspended(g) && count(g.drainSeconds))))
 // A worker group. Its command stays on the server.
 export interface Worker { group: string; running: number; desired: number; drainSeconds: number }
 const count = (n: number) => Number.isSafeInteger(n) && n >= 0

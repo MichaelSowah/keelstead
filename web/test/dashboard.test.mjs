@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { delaySeconds, Failure, validID, validBackupList, validDatabase, validSettings, validStaging, validServer, validServices, validServerBackups, validDiskUsage, validAudit, validServerSettings, validLogPage, validHistory, validDomain, validWorker, validRelease, validSiteRelease } from '../src/api.ts'
+import { delaySeconds, Failure, validID, validBackupList, validDatabase, validSettings, validStaging, validServer, validServices, validServerBackups, validDiskUsage, validAudit, validServerSettings, validLogPage, validRecovery, validHistory, validDomain, validWorker, validRelease, validSiteRelease } from '../src/api.ts'
 import { age, utc, jobResult, statusLabel, pending, statusKind, typeName } from '../src/presentation.ts'
 import { bundledIcons } from '../src/icons.ts'
 import { icons } from '@iconify-json/lucide'
@@ -224,4 +224,21 @@ test('accept a log page only within its line and byte caps', () => {
     assert.equal(validLogPage({ ...page, lines: [{ ...line, ...bad }] }, 10), false, JSON.stringify(bad))
   assert.equal(validLogPage({ ...page, nextCursor: 'x' }, 10), false)
   assert.equal(validLogPage({ ...page, lines: [{ ...line, text: 'x'.repeat((1 << 20) + 1) }] }, 10), false)
+})
+
+test('accept restore state only with known codes and no commands', () => {
+  const mail = { role: 'worker', group: 'mail', replicas: 2, drainSeconds: 30, state: 'suspended' }
+  const cron = { role: 'scheduler', group: '', replicas: 0, drainSeconds: 30, state: 'manual-enable' }
+  const r = { private: true, publicName: 'orders.example.com', cutover: 'stop_web', suspended: [mail, cron] }
+  assert.equal(validRecovery(r), true)
+  assert.equal(validRecovery(undefined), true)
+  assert.equal(validRecovery(null), true)
+  assert.equal(validRecovery({ ...r, suspended: null }), true)
+  assert.equal(validRecovery({ private: false, publicName: '', cutover: '', suspended: [{ ...mail, state: 'name-in-use' }] }), true)
+  for (const bad of [{ cutover: 'ready' }, { cutover: '' }, { publicName: 'orders example' }, { private: 'yes' }, { suspended: {} }])
+    assert.equal(validRecovery({ ...r, ...bad }), false, JSON.stringify(bad))
+  assert.equal(validRecovery({ private: false, publicName: 'orders.example.com', cutover: '', suspended: [] }), false)
+  for (const bad of [{ group: 'Mail;rm' }, { replicas: 0 }, { replicas: 33 }, { state: 'inactive' }, { role: 'cron' }, { drainSeconds: -1 }])
+    assert.equal(validRecovery({ ...r, suspended: [{ ...mail, ...bad }] }), false, JSON.stringify(bad))
+  assert.equal(validRecovery({ ...r, suspended: [{ ...cron, group: 'x' }] }), false)
 })

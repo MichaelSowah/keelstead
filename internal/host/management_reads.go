@@ -188,7 +188,10 @@ func (m SiteManager) ManagementEnvironment(ctx context.Context, id string) (out 
 		if s.ServerID != h.ID {
 			return site.ErrMissing
 		}
-		ps, e = db.Processes(s)
+		if ps, e = db.Processes(s); e != nil {
+			return e
+		}
+		out.Recovery, e = recoveryState(ctx, db, s)
 		return e
 	})
 	if err != nil {
@@ -526,4 +529,67 @@ func (m SiteManager) ManagementBackup(ctx context.Context, id string, revision i
 		return m.host.captureSpace(ctx)
 	})
 	return
+}
+
+// recoveryState projects what a restore left to review from stored state
+// only. It never runs the cutover check or inspects containers.
+func recoveryState(ctx context.Context, db *inventory.Store, s site.Site) (*management.Recovery, error) {
+	r := &management.Recovery{}
+	if s.Recovery {
+		name, taken, err := db.RestoredName(s.ID)
+		if err != nil {
+			return nil, err
+		}
+		r.Private, r.PublicName, r.Cutover = true, name, cutoverBlocker(s, taken)
+	}
+	// Before the worker upgrade nothing can be saved except by a restore.
+	if requireWorkerGroups(db) != nil {
+		if !r.Private {
+			return nil, nil
+		}
+		return r, nil
+	}
+	saved, err := db.SuspendedProcesses(ctx, s)
+	if err != nil {
+		if e := ctx.Err(); e != nil {
+			return nil, e
+		}
+		// Unreadable records are unknown, never "nothing to resume".
+		return r, nil
+	}
+	r.Suspended = []management.SuspendedGroup{}
+	for _, p := range saved {
+		// Disabled or superseded commands stay off, and a saved scheduler is
+		// history once a scheduler runs.
+		if !p.Enabled || p.Role == "scheduler" && p.Active {
+			continue
+		}
+		g := management.SuspendedGroup{Role: p.Role, DrainSeconds: p.GraceSeconds, State: "manual-enable"}
+		if p.Role == "worker" {
+			g.Group, g.Replicas, g.State = p.Group, p.Replicas, "suspended"
+			if p.Active {
+				g.State = "name-in-use"
+			}
+		}
+		r.Suspended = append(r.Suspended, g)
+	}
+	if !r.Private && len(r.Suspended) == 0 {
+		return nil, nil
+	}
+	return r, nil
+}
+
+// cutoverBlocker mirrors the stored-state checks of Cutover and CutoverTarget.
+func cutoverBlocker(s site.Site, taken bool) string {
+	switch {
+	case s.EnvironmentName != "production" || s.Mode != "local" || s.Revision == 0:
+		return "not_eligible"
+	case s.Candidate.Open() || s.Active.Config != s.Config:
+		return "pending_change"
+	case !s.Direct() && !s.Stopped:
+		return "stop_web"
+	case taken:
+		return "name_taken"
+	}
+	return "check"
 }

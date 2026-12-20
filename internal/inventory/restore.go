@@ -213,6 +213,15 @@ func (s *Store) CutoverTarget(item site.Site) (site.Site, error) {
 	item.Mode = "public"
 	return item, item.Spec.Validate()
 }
+
+// RestoredName returns the public name a recovered site returns to at
+// cutover and whether another site holds that name now.
+func (s *Store) RestoredName(id string) (name string, taken bool, err error) {
+	err = s.db.QueryRow(`SELECT original_domain,EXISTS(SELECT 1 FROM sites WHERE domain=original_domain)
+ FROM restored_sites WHERE site_id=?`, id).Scan(&name, &taken)
+	return
+}
+
 func (s *Store) BeginCutover(item site.Site) (site.Candidate, error) {
 	if _, err := s.CutoverTarget(item); err != nil {
 		return site.Candidate{}, err

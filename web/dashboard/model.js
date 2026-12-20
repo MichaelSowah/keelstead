@@ -211,6 +211,10 @@ export function createModel(source) {
   function cli(action, target, command, reason = '') {
     open({ kind: 'cli', title: action, text: privateOps, command, target, reason })
   }
+  // Commands a source gives for finishing a restore, run on the server.
+  function reviewRestore(a) {
+    cli('Finish the restore', a.name, a.restoreSteps, 'Run them one at a time and check each result before the next.')
+  }
   function download(name, content) {
     const a = document.createElement('a')
     a.href = URL.createObjectURL(new Blob([content], { type: 'text/plain' }))
@@ -924,13 +928,14 @@ export function createModel(source) {
     if (p === 'Workers')
       return table(
         'Group|Replicas|Drain limit|State',
-        a.workers.map((w) =>
+        // Groups a restore kept off follow the running ones, with their own state.
+        [...a.workers, ...(a.suspended ?? [])].map((w) =>
           row(
             [
               label(w.Group, w.Command),
               w.Running + ' / ' + w.Replicas,
               w.Timeout + ' s',
-              pill(Number(w.Replicas) === 0 ? 'Disabled' : w.Running < Number(w.Replicas) ? 'Attention' : 'Running')
+              pill(w.State ?? (Number(w.Replicas) === 0 ? 'Disabled' : w.Running < Number(w.Replicas) ? 'Attention' : 'Running'))
             ],
             act('Scale', () => editWorker(a, w), '', 'editWorker'),
             act('Disable', () => remove('worker group', a.workers, w), '', 'remove'),
@@ -1261,6 +1266,7 @@ export function createModel(source) {
     logs,
     exportLogs,
     olderLogs,
+    reviewRestore,
     download,
     statuses,
     when,

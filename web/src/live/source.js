@@ -25,6 +25,13 @@ const stateLabel = (state) =>
           : 'Unknown'
 // Published revisions in the approved release table. Image and actor stay on
 // the server: the details say where to see them.
+const cutoverNotes = {
+  check: 'No known blocker: the cutover check confirms the rest.',
+  stop_web: 'Stop the private web container before cutover.',
+  pending_change: 'Finish the open deployment or settings change first.',
+  name_taken: 'Another site uses the public name. Retire it before cutover.',
+  not_eligible: 'This copy cannot be cut over: staging copies and sites without a release stay private.'
+}
 const actionNames = { deploy: 'Deploy', rollback: 'Rollback', promote: 'Promotion from staging', cutover: 'Cutover', restart: 'Restart', other: 'Other change' }
 function releaseFrom(r, domain) {
   const title = actionNames[r.action] + (r.source === 'ci' ? ' (CI)' : '')
@@ -670,6 +677,8 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, dismis
     site.workers = detail.workers.map((w) => ({ Group: w.group, Replicas: w.desired, Running: w.running, Timeout: w.drainSeconds }))
     site.scheduler = detail.schedulerState !== 'disabled'
     site.schedulerLabel = statusLabelOf(detail.schedulerState)
+    Object.assign(site, restoreFrom(site.name, detail.recovery))
+    if (detail.recovery?.suspended?.some((g) => g.role === 'scheduler') && !site.scheduler) site.schedulerLabel = 'Suspended'
     site.releases = (c.releases.value || []).map((r) => releaseFrom(r, detail.domain))
     if (c.domains.value) site.domains = c.domains.value.map(domainFrom)
     site.db = (c.databases.value || []).map(databaseFrom)
@@ -688,6 +697,41 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, dismis
   })
   // The detail arrives a moment before loading ends: ask once it has.
   watch(c.busy, (busy) => busy || ask())
+  // What a restore left to do, from stored state only. Rows join Worker
+  // groups; the note and commands go on the Restore tab.
+  function restoreFrom(name, r) {
+    if (!r) return {}
+    const notes = []
+    const steps = []
+    if (r.private) {
+      notes.push('Private recovery copy of ' + r.publicName + '. Public traffic is unchanged until cutover.', cutoverNotes[r.cutover])
+      if (r.cutover === 'stop_web') steps.push('keelstead site stop ' + name)
+      steps.push('keelstead backup cutover ' + name + ' --check')
+    }
+    const target = r.private ? r.publicName : name
+    const saved = r.suspended
+    const workers = (saved || []).filter((g) => g.role === 'worker')
+    if (saved === null) notes.push('Saved workers could not be read. List them on the server.')
+    else if (saved.length)
+      notes.push(
+        'Kept off after the restore: ' +
+          [...workers.map((g) => g.group + ' (' + g.replicas + (g.replicas === 1 ? ' worker' : ' workers') + ')'), ...(workers.length < saved.length ? ['scheduler'] : [])].join(', ') +
+          '. ' +
+          (r.private ? 'Resume them after cutover.' : 'Review and resume them on the server.')
+      )
+    if (saved === null || saved.length) {
+      if (r.private) steps.push('# After cutover:')
+      steps.push('keelstead site worker ' + target + ' --suspended')
+      for (const g of workers) if (g.state === 'suspended') steps.push('keelstead site worker ' + target + ' --group=' + g.group + ' --resume')
+      if (workers.length < (saved || []).length) steps.push('keelstead site scheduler ' + target + ' --status')
+    }
+    return {
+      suspended: workers.map((g) => ({ Group: g.group, Replicas: g.replicas, Running: 0, Timeout: g.drainSeconds, State: g.state === 'suspended' ? 'Suspended' : 'Name in use' })),
+      restoreNote: notes.join(' '),
+      restoreSteps: steps.join('\n')
+    }
+  }
+
   function statusLabelOf(state) {
     return state === 'disabled' ? 'Disabled' : human(state)
   }
