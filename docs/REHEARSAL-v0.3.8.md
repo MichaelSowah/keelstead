@@ -1,6 +1,7 @@
 # v0.3.8 VPS rehearsal
 
-**Reviewed 20 December 2026 · [attempt 1](milestones/v0.3.8.md#vps-rehearsal-attempt-1) stopped at Gate D.** Run it again in full with the fixed package. Built from the [rehearsal template](REHEARSAL-TEMPLATE.md) and the
+**Updated for attempt 2 on 20 December 2026 · not yet run.** [Attempt 1](milestones/v0.3.8.md#vps-rehearsal-attempt-1)
+stopped at Gate D and returned the server to v0.3.7. Run every gate again with the fixed package. Built from the [rehearsal template](REHEARSAL-TEMPLATE.md) and the
 [v0.3.7 runbook](REHEARSAL-v0.3.7.md). No earlier approval or exception carries forward.
 
 This runbook grants no access. The reviewer and operator approve each gate separately, starting with
@@ -14,28 +15,40 @@ settings change, worker change or restart from the dashboard**. Never alter
 `hello.keelstead.dev` or `hello.keelstead.test`. No reboot, provider change or schema change. Stop at
 the first mismatch and keep access to the provider console.
 
-**Before Gate A.** Require the reviewed [v0.3.8 package](milestones/v0.3.8.md#package-identity-and-checks)
-and its native AMD64 run, and the owner's `govulncheck` and `npm audit`. Keep `/root/ks037` until v0.3.8
-is installed and accepted. Keep `~/ks037-review` until the
-[v0.3.7 recovery drill](PRIVATE-RESTORES-v0.3.7.md) is done: it holds both purge archives.
+**Before Gate A.** Require the fixed [v0.3.8 package](milestones/v0.3.8.md#package-identity-and-checks)
+from `5d72bdd` and its native AMD64 run, and the owner's `govulncheck` and `npm audit` on that code.
+Stage it in a new directory on the host and verify its hashes there. `/root/ks038/pkg` and
+`/root/ks038/8` hold the withdrawn build: keep them as evidence but never install from them. Keep
+`/root/ks037` and attempt 1's `/root/ks038` and `~/ks038-review` until v0.3.8 is installed and
+accepted. Keep `~/ks037-review` until the [v0.3.7 recovery drill](PRIVATE-RESTORES-v0.3.7.md) is done:
+it holds both purge archives. Use new evidence directories for attempt 2, such as `/root/ks038b` and
+`~/ks038b-review`.
 
 ## A · Read-only baseline
 
-Compare the [last recorded state](milestones/v0.3.7.md#vps-rehearsal) with the live host. Expect
-Ubuntu 24.04 AMD64, the three v0.3.7 binaries, agent running, password socket active, API socket and
-service inactive, port 9443 closed, no outstanding work and no `/var/lib/keelstead/metrics`. Run the
-[v0.3.7 baseline commands](REHEARSAL-v0.3.7.md#a--read-only-baseline), including its read-only
-database checks, and rerun the database checks after every gate. Expect inventory 27 with the
+Compare the state recorded when [attempt 1](milestones/v0.3.8.md#vps-rehearsal-attempt-1) ended
+with the live host. Expect Ubuntu 24.04 AMD64, the three v0.3.7 binaries equal to the files saved in
+`/root/ks038/v037`, agent running with dispatch resumed, password socket active, API socket and
+service inactive, port 9443 closed and no outstanding work. Run the
+[v0.3.7 baseline commands](REHEARSAL-v0.3.7.md#a--read-only-baseline), and rerun the database checks
+after every gate. Expect inventory 27 with the
 [schema 27 layout](milestones/v0.3.7-recovery.md#final-schema-27-layout), queue 4, clean integrity and
 foreign keys and an unchanged job fingerprint while work is frozen.
 
+Attempt 1 left three expected differences from the v0.3.7 end state: the metric history file, full
+backups `44190d69…` and `c63ac712…`, and their 34 coverage rows each. Attempt 1's final database
+checks are in `/root/ks038/returned.checks`; expect the same output unless the operator ran work since.
+Explain any difference before continuing.
+
 ```bash
-ls -ld /var/lib/keelstead/metrics 2>&1
+cmp <(python3 /root/ks038/checks.py) /root/ks038/returned.checks && echo "database unchanged since attempt 1"
+stat -c '%a %U %s %y %n' /var/lib/keelstead/metrics /var/lib/keelstead/metrics/history.bin
 keelstead recovery status
 ```
 
-Expect the metrics directory to be missing and a confirmed recovery export. Record the existing
-operator state as in v0.3.7. Start the
+Expect `700 root` for the metrics directory and `600 root 241936` for the history file, last modified
+at about 05:46 UTC on 20 December 2026 (v0.3.7 does not write it), and a confirmed recovery export.
+Record the existing operator state as in v0.3.7. Start the
 [external HTTPS monitor](REHEARSAL-v0.3.6.md#2-mac--reviewer-starts-the-external-monitor) under a new
 private evidence directory and probe the local site on the host throughout. Stop changes if a probe
 fails.
@@ -55,14 +68,15 @@ byte-identical to v0.3.7's, so only the three programs change. Compare installed
 then check versions, the dashboard digest, inventory **still 27**, queue **still 4**, unchanged jobs,
 routes, containers and responses. Stop on any schema change.
 
-Within two minutes of the agent starting, expect the history file:
+The history file from attempt 1 is reused. Within two minutes of the agent starting, expect it written
+again:
 
 ```bash
-stat -c '%a %U %s %n' /var/lib/keelstead/metrics /var/lib/keelstead/metrics/history.bin
+stat -c '%a %U %s %y %n' /var/lib/keelstead/metrics /var/lib/keelstead/metrics/history.bin
 ```
 
-Expect `700 root` for the directory and `600 root 241936` for the file. Resume dispatch and the
-previously active timers only after the reviewer accepts this gate.
+Expect `700 root` for the directory, `600 root 241936` for the file and a modification time after the
+install. Resume dispatch and the previously active timers only after the reviewer accepts this gate.
 
 ## D · Read-only dashboard checks
 
@@ -80,7 +94,7 @@ Compare each page with the CLI run on the host at about the same time:
 | Workers & Cron | `keelstead site worker DOMAIN --list`, `keelstead site scheduler DOMAIN --status` |
 | Backups: recovery points, schedule; Restore shows the approved note | `keelstead backup history`, `systemctl list-timers --all 'keelstead-backup-*'` |
 | Settings: names only, secrets hidden | `keelstead site env list DOMAIN` |
-| Logs: Today and Yesterday, 100 and 10,000 lines, Show older lines | `keelstead site logs DOMAIN --tail=100` |
+| Logs: Today and Yesterday, 100, 500 and 10,000 lines, Show older lines | `keelstead site logs DOMAIN --tail=500` |
 | Jobs and job history | `keelstead job list` |
 | Server Overview, Services, Storage & backups, Security | `keelstead doctor`, `keelstead agent status`, `keelstead site retired` |
 | Users and Audit trail: this sign-in appears | `keelstead audit export` (count only) |
@@ -89,8 +103,14 @@ Compare each page with the CLI run on the host at about the same time:
 - **Logs.** The newest lines and their order match the CLI tail, and secrets show as `[redacted]`.
   On each container site, time the 10,000-line read: it must finish within 5 seconds. Static and
   proxy sites show that logs are for container sites only.
+- **Large log pages.** This is the read that failed in attempt 1. On `hello.keelstead.dev`, open
+  Today at 500 lines, then at 10,000 lines. Both replies are far over the old 16 KiB limit: 100 real
+  nginx lines were 17.5 KB. Each page must show lines, never "The management service is
+  unavailable". If the site has fewer than 100 lines today, use Yesterday or the other container
+  site, and record which page reached over 100 lines.
 - **Charts.** After at least 60 minutes on v0.3.8, the 1h range is filled and the 6h, 24h and 7d
-  ranges show the time before the upgrade as a gap. Missing minutes are gaps, never zero.
+  ranges show the time on v0.3.7 as gaps around attempt 1's samples from 05:18 to 05:46 UTC on
+  20 December, where in range. Missing minutes are gaps, never zero.
 - **No restore state.** No site shows a suspended worker or a private recovery note.
 - **No writes.** Confirm in `keelstead job list` and the job fingerprint that reading pages submitted
   nothing.
