@@ -36,7 +36,7 @@ boot(){
     sleep .1
   done
   grep -iE '"paused": *true' status
-  /fixture/$1/keelstead job list >"$2"
+  /fixture/$1/keelstead job list | sed -E 's/^([^{]*\{"Protocol":1,)"Version":"[^"]+"/\1"Version":"compared"/' >"$2"
   kill -TERM "$pid"
   wait "$pid"
 }
