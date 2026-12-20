@@ -5,12 +5,13 @@ package host
 
 import (
 	"context"
+	"net/http"
+	"testing"
+
 	"github.com/google/uuid"
 	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/site"
-	"net/http"
-	"testing"
 )
 
 type portLab struct {

@@ -8,10 +8,38 @@ import (
 	"crypto/hmac"
 	"database/sql"
 	"errors"
+	"strings"
+	"time"
+
 	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/management"
-	"time"
 )
+
+// Keep only the latest protected review for a session. A preview carries no
+// authority. Its digest comes from the host, never from the reauth POST.
+type reviewedAction struct {
+	management.Verification
+	until time.Time
+}
+
+func (a *authenticator) reviewed(d [32]byte, target, op, plan string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.reviews == nil {
+		a.reviews = make(map[[32]byte]reviewedAction)
+	}
+	now := a.now()
+	for k, v := range a.reviews {
+		if !now.Before(v.until) {
+			delete(a.reviews, k)
+		}
+	}
+	v := management.Verification{Environment: target, Operation: op, Plan: plan}
+	if a.reviews[d].Verification != v {
+		delete(a.grants, d)
+	}
+	a.reviews[d] = reviewedAction{v, now.Add(idleLife)}
+}
 
 type verificationGrant struct {
 	management.Verification
@@ -36,7 +64,11 @@ func (a *authenticator) reauth(ctx context.Context, r management.Request, id str
 	}
 	a.mu.Lock()
 	delete(a.grants, d)
+	review := a.reviews[d]
 	a.mu.Unlock()
+	if review.Verification != *r.Verification || !a.now().Before(review.until) {
+		return a.deny(ctx, "stale_plan"), nil
+	}
 	return a.login(ctx, r, id)
 }
 
@@ -52,14 +84,21 @@ func (a *authenticator) authorize(ctx context.Context, tx *sql.Tx, r management.
 	if err != nil {
 		return management.Response{}, err
 	}
-	if err = record(ctx, tx, actor, "session.verified", id); err != nil {
+	// Serialise a replacement review or logout with the end of hashing.
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	review := a.reviews[d]
+	if review.Verification != *r.Verification || !now.Before(review.until) {
+		return a.deny(ctx, "stale_plan"), nil
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO audit(actor,event,target,request,outcome)
+       VALUES(?,'reauth.verified',?,?,?)`, actor, review.Environment, id, strings.ReplaceAll(review.Operation, "-", "_"))
+	if err != nil {
 		return management.Response{}, err
 	}
 	if err = tx.Commit(); err != nil {
 		return management.Response{}, err
 	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
 	if a.grants == nil {
 		a.grants = make(map[[32]byte]verificationGrant)
 	}
@@ -80,5 +119,9 @@ func (a *authenticator) useGrant(d [32]byte, generation int64, key, op, target, 
 	defer a.mu.Unlock()
 	g, ok := a.grants[d]
 	delete(a.grants, d)
-	return ok && g.generation == generation && a.now().Before(g.until) && g.key == key && g.Operation == op && g.Environment == target && g.Plan == plan
+	if ok && !a.now().Before(g.until) {
+		a.s.denied.add("reauth_expired")
+		return false
+	}
+	return ok && g.generation == generation && g.key == key && g.Operation == op && g.Environment == target && g.Plan == plan
 }

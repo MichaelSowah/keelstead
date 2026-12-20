@@ -5,16 +5,17 @@ package host
 
 import (
 	"context"
-	"github.com/google/uuid"
-	"github.com/keelstead/keelstead/internal/agent"
-	"github.com/keelstead/keelstead/internal/engine"
-	"github.com/keelstead/keelstead/internal/management"
-	"github.com/keelstead/keelstead/internal/site"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/google/uuid"
+	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/engine"
+	"github.com/keelstead/keelstead/internal/management"
+	"github.com/keelstead/keelstead/internal/site"
 )
 
 func deploymentLab(t *testing.T) (SiteManager, *testDocker) {

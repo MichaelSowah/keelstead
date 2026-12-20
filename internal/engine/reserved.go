@@ -6,11 +6,12 @@ package engine
 import (
 	"context"
 	"errors"
-	"github.com/moby/moby/api/types/network"
-	"github.com/moby/moby/client"
 	"os"
 	"strconv"
 	"strings"
+
+	"github.com/moby/moby/api/types/network"
+	"github.com/moby/moby/client"
 )
 
 func (d *Docker) EphemeralRange() (string, error) {

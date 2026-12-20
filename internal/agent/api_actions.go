@@ -166,6 +166,9 @@ func (a *authenticator) handleAction(ctx context.Context, r management.Request) 
 			if err != nil {
 				return check(a.deny(ctx, refusal), nil)
 			}
+			if rollback && res.Rollback.Eligible && res.Rollback.Publish {
+				a.reviewed(d, r.Target, "rollback", res.Rollback.Digest)
+			}
 			res.Code = r.Action
 			return check(res, nil)
 		}
@@ -275,6 +278,14 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 		return old, e
 	}
 	if refusal != "" {
+		if refusal == "stale_plan" || refusal == "not_found" {
+			a.mu.Lock()
+			if a.reviews[d].Environment == r.Target {
+				delete(a.grants, d)
+				delete(a.reviews, d)
+			}
+			a.mu.Unlock()
+		}
 		return a.deny(ctx, refusal), nil
 	}
 	if q.paused {

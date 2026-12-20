@@ -6,9 +6,10 @@ package management
 import (
 	"bytes"
 	"encoding/json"
+	"strings"
+
 	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/site"
-	"strings"
 )
 
 // Only the per-verb inputs survive admission. No password or confirmation text.

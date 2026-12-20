@@ -576,6 +576,10 @@ func (q *Queue) runOne() (bool, error) {
 	})
 
 	if j.Actor != localActor {
+		if j.Operation == "rollback" {
+			parent := ctx
+			ctx = context.WithValue(ctx, yieldCheckKey{}, func() bool { return s.waitingRollback(parent, j) })
+		}
 		done := make(chan struct{})
 		go func() { defer close(done); s.watchAdmission(ctx, j.ID, cancel) }()
 		defer func() { cancel(); <-done }()

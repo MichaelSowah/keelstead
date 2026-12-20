@@ -161,7 +161,7 @@ func (h demoHost) ManagementCI(_ context.Context, id string) (management.CIHisto
 func (h demoHost) ManagementSources(_ context.Context, id string) (management.ApprovedSources, error) {
 	out := management.ApprovedSources{Origins: []management.ApprovedOrigin{}}
 	switch id {
-	case sample(0).ID:
+	case sample(0).ID, sample(1).ID:
 		out = h.Sources
 	case sample(4).ID:
 		out = h.Proxy

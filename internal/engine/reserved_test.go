@@ -4,8 +4,9 @@
 package engine
 
 import (
-	"github.com/moby/moby/api/types/network"
 	"testing"
+
+	"github.com/moby/moby/api/types/network"
 )
 
 func TestWildcardPortReservation(t *testing.T) {

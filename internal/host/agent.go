@@ -261,6 +261,13 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 			if e != nil {
 				return e
 			}
+			if r.PlanDigest != "" && r.Operation == "rollback" && s.Type == "proxy" {
+				previous, e := previousRelease(db, s)
+				if e != nil || m.checkLocalOrigin(ctx, db, previous.Origin) != nil {
+					result = agent.Result{State: agent.Failed, Info: "stale_plan"}
+					return nil
+				}
+			}
 			if !s.Direct() && m.services != nil && m.requireServices() != nil {
 				result.Info = "required host service unavailable, run keelstead doctor then keelstead agent resume"
 				return nil
@@ -309,6 +316,10 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 		return agent.Result{State: agent.Failed, Info: unfinished.Error()}
 	}
 
+	var refusal agent.Refusal
+	if result.State == agent.Blocked && r.PlanDigest != "" && errors.As(err, &refusal) {
+		return agent.Result{State: agent.Failed, Info: "stale_plan"}
+	}
 	if errors.Is(err, errStaleBinding) && result.State == agent.Blocked {
 		if r.PlanDigest != "" {
 			return agent.Result{State: agent.Failed, Info: "stale_plan"}

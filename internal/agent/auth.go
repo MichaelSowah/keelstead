@@ -39,6 +39,7 @@ type authenticator struct {
 	hashing    sync.Mutex
 	mu         sync.Mutex
 	challenges []challenge
+	reviews    map[[32]byte]reviewedAction
 	grants     map[[32]byte]verificationGrant
 	// logReads admits one log read at a time across all sessions.
 	logReads sync.Mutex
@@ -173,7 +174,12 @@ func (a *authenticator) login(ctx context.Context, r management.Request, id stri
 		}
 	}
 	if wait := retry - stamp; wait > 0 {
-		res := a.deny(ctx, "throttled")
+		reason := "throttled"
+		if r.Action == "reauth" {
+			reason = "reauth_throttled"
+		}
+		res := a.deny(ctx, reason)
+		res.Code = "throttled"
 		res.Retry = int(min(30, (wait+999)/1000))
 		return res, nil
 	}
@@ -279,6 +285,7 @@ func (a *authenticator) session(ctx context.Context, r management.Request, logou
 		}
 		a.mu.Lock()
 		delete(a.grants, d)
+		delete(a.reviews, d)
 		a.mu.Unlock()
 		return management.Response{Code: "logout_ok"}, tx.Commit()
 	}

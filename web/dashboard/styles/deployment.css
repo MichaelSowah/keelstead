@@ -109,3 +109,15 @@
 .firstDeploy details { margin-top: 16px; }
 .firstDeploy summary { color: var(--sub); cursor: pointer; }
 .applicationFlow strong, .applicationFlow label { overflow-wrap: anywhere; }
+
+.deployFlow .caution {
+  border-left: 3px solid #d97706;
+  padding: 8px 12px;
+  background: rgb(245 158 11 / 9%);
+}
+@media (max-width: 520px) {
+  .deployFlow dl > div:has(dd) {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+}

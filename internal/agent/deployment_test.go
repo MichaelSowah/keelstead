@@ -6,16 +6,17 @@ package agent
 import (
 	"context"
 	"fmt"
-	"github.com/google/uuid"
-	"github.com/keelstead/keelstead/internal/management"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
+	"github.com/keelstead/keelstead/internal/management"
 )
 
 func (f *actionFixture) ManagementDeployment(ctx context.Context, id, op string, in management.Selection) (management.DeploymentPlan, Binding, error) {
 	b := f.binding
 	b.Environment = id
-	return management.DeploymentPlan{Domain: "one.test", Action: op, Revision: 3, Plan: testDigest}, b, f.failure
+	return management.DeploymentPlan{Domain: "one.test", Action: op, Protected: op == "approve-repository" || in.Visibility == "public", Publish: in.Visibility == "public", Revision: 3, Plan: testDigest}, b, f.failure
 }
 func TestDeploymentAdmission(t *testing.T) {
 	l, h, r := actionLab(t)
@@ -68,6 +69,12 @@ func TestDeploymentVerification(t *testing.T) {
 		v.Target = ""
 		v.Verification = &management.Verification{Environment: r.Target, Operation: r.Action, Plan: testDigest}
 		v.Password = []byte("wrong")
+		l.check(v, "stale_plan")
+		preview := r
+		preview.Action += "_preview"
+		preview.Key = ""
+		preview.Body = []byte(`{"repository":"ghcr.io/team/demo"}`)
+		l.check(preview, "deployment_preview")
 		l.check(v, "reauth_denied")
 		l.check(l.credentials(), "throttled")
 		l.at = l.at.Add(time.Second)
@@ -104,4 +111,62 @@ func TestDeploymentVerification(t *testing.T) {
 		state(t, l.queue, id, Success)
 		assertCount(t, l.s.db, 1, "audit WHERE event='approve-repository.accepted'")
 	}
+}
+
+func TestDeploymentPublication(t *testing.T) {
+	l, _, r := actionLab(t)
+	r.Action = "activate"
+	candidate := uuid.NewString()
+	preview := r
+	preview.Action += "_preview"
+	preview.Key = ""
+	preview.Body = []byte(fmt.Sprintf(`{"candidateId":"%s","visibility":"public"}`, candidate))
+	l.check(preview, "deployment_preview")
+	confirm := func(extra string) {
+		r.Body = []byte(fmt.Sprintf(`{"candidateId":"%s","visibility":"public","expectedRevision":3,"typedDomain":"one.test","planDigest":"%s"%s}`, candidate, testDigest, extra))
+	}
+	confirm("")
+	l.check(r, "invalid")
+	confirm(`,"publish":true`)
+	l.check(r, "reauth_required")
+	v := r
+	v.Action = "reauth"
+	v.Body = nil
+	v.Target = ""
+	v.Verification = &management.Verification{Environment: r.Target, Operation: r.Action, Plan: testDigest}
+	v.Password = []byte(testPassword)
+	second := l.check(l.credentials(), "login_ok")
+	wrong := v
+	wrong.Proof, wrong.Session = second.Proof, second.Token
+	l.check(wrong, "stale_plan")
+	l.check(v, "verified")
+	// Sessions persist across a service restart. Pending verification does not.
+	l.authenticator = &authenticator{s: l.s, queue: l.queue, authority: l.authority, now: l.now, hash: l.hash}
+	l.check(r, "reauth_required")
+	l.check(v, "stale_plan")
+	l.check(preview, "deployment_preview")
+	l.check(v, "verified")
+	id := l.check(r, "accepted").Submission.JobID
+	if l.check(r, "replayed").Submission.JobID != id {
+		t.Fatal("repeated publication")
+	}
+	assertCount(t, l.s.db, 1, "audit WHERE event='loopback.publish' AND job='"+id+"'")
+	assertCount(t, l.s.db, 2, "audit WHERE event='reauth.verified' AND target='"+r.Target+"' AND outcome='activate'")
+}
+
+func TestDeploymentRollbackWithdrawnBeforeYield(t *testing.T) {
+	l, h, r := actionLab(t)
+	id := l.check(r, "accepted").Submission.JobID
+	h.execute = func(ctx context.Context, j Job, r Request, start func() bool) Result {
+		if !CanYieldToRollback(ctx) {
+			t.Fatal("authorized rollback not recognized")
+		}
+		must(t, l.admin.Control(ctx, "operator.revoke"))
+		if CanYieldToRollback(ctx) || start() {
+			t.Fatal("withdrawn rollback")
+		}
+		return Result{State: Failed}
+	}
+	run(t, l.queue)
+	state(t, l.queue, id, Cancelled)
 }

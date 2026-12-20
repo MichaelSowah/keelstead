@@ -16,6 +16,10 @@ const password = ref('')
 const acknowledged = ref(false)
 const uncertain = ref(false)
 const origins = ref([])
+const approved = ref('')
+const sourcesReady = ref(false)
+const different = computed(() => action === 'approve-repository' && approved.value &&
+  value.value.trim() && value.value.trim() !== approved.value)
 const value = ref(action === 'memory' ? site.memoryMiB : '')
 const visibility = ref('')
 const choices = [{ label: 'Local only', value: 'local' }, { label: 'Public internet', value: 'public' }]
@@ -60,6 +64,7 @@ const input = computed(() => {
 })
 const facts = computed(() => {
   const p = review.value
+  if (action === 'approve-repository') return [['Repository', p.repository]]
   return [
     ['Environment', 'Production · r' + p.revision],
     ['Visibility', p.visibility === 'public' ? 'Public internet' : p.visibility === 'local' ? 'Local only' : 'Not published'],
@@ -73,12 +78,15 @@ const facts = computed(() => {
 const ready = computed(() => {
   if (busy.value) return false
   const p = review.value
+  if (!p && ['approve-repository', 'launch'].includes(action) &&
+      (!sourcesReady.value || different.value || !value.value.trim() || (action === 'launch' && site.container && !approved.value))) return false
   if (!p) return action === 'activate' ? !!visibility.value : action !== 'launch' || !!value.value
   if (uncertain.value) return true
   return (!typed || domain.value === p.domain) && (action !== 'approve-repository' || repository.value === p.repository) &&
     (!p.publish || acknowledged.value) && (!p.protected || password.value.length > 0)
 })
 function edit() {
+  if (review.value?.publish) model.title = 'Activate release'
   review.value = null
   domain.value = repository.value = password.value = problem.value = ''
   acknowledged.value = false
@@ -128,23 +136,33 @@ async function submit() {
 }
 onMounted(async () => {
   if (!editable) return submit()
-  if (action !== 'launch' || site.container) return
+  if (!['launch', 'approve-repository'].includes(action)) return
   busy.value = true
   try {
     const sources = await readSources(site.id, signal)
+    approved.value = sources.repository
     origins.value = sources.origins.map(o => o.url)
-    if (!origins.value.length) problem.value = 'Approve an origin first.'
-  } catch (e) { if (!signal.aborted) { problem.value = 'Could not read approved origins.'; model.failure(e) } }
+    sourcesReady.value = true
+    if (action === 'launch') {
+      if (site.container && !approved.value) problem.value = 'Approve a repository first.'
+      if (!site.container && !origins.value.length) problem.value = 'Approve an origin first.'
+    }
+  } catch (e) { if (!signal.aborted) { problem.value = 'Could not read approved sources.'; model.failure(e) } }
   finally { busy.value = false }
 })
 onUnmounted(() => { password.value = ''; controller.abort() })
 </script>
 
 <template>
-  <form class="applicationFlow" @submit.prevent="submit" autocomplete="off">
+  <form class="applicationFlow deployFlow" @submit.prevent="submit" autocomplete="off">
     <div class="registrationDomain">Production<strong>{{ site.name }}</strong></div>
     <p :class="{ caution: ['approve-repository', 'stop'].includes(action) }">{{ advice[action] }}</p>
     <template v-if="!review">
+      <dl v-if="approved">
+        <div><dt>Approved repository</dt><dd>{{ approved }}</dd></div>
+        <div v-if="different"><dt>Requested repository</dt><dd>{{ value.trim() }}</dd></div>
+      </dl>
+      <p v-if="different" class="red" role="alert">{{ errors.repository_locked }}</p>
       <label v-if="action === 'approve-repository'">Image repository
         <UInput v-model="value" variant="none" class="controlField" placeholder="ghcr.io/team/app" required />
       </label>

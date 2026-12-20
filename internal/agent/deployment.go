@@ -9,11 +9,12 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strings"
+
 	"github.com/google/uuid"
 	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/site"
-	"strings"
 )
 
 type deploymentHost interface {
@@ -77,6 +78,9 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 	case b.Environment != r.Target || p.Action != op || !management.PlanHash.MatchString(p.Plan):
 		refusal = "unavailable"
 	case preview:
+		if p.Protected {
+			a.reviewed(d, r.Target, op, p.Plan)
+		}
 		return management.Response{Code: "deployment_preview", Deployment: &p}, nil
 	case management.Typed(op) && in.Domain != p.Domain || in.Publish != p.Publish:
 		refusal = "invalid"

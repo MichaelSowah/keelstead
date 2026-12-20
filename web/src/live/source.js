@@ -137,7 +137,7 @@ const logNotes = {
 
 // Audit trail: fixed codes become words; the operator's ID never arrives.
 const auditActions = {
-  'session.verified': 'Password confirmed',
+  'reauth.verified': 'Password confirmed',
   'loopback.publish': 'Local service publication requested',
   ...Object.fromEntries(deploymentActions.flatMap(op => [
     [op + '.accepted', jobName({operation: op}) + ' requested'],

@@ -281,7 +281,7 @@ type AuditEvent struct {
 
 // AuditEvents are the event codes the audit read returns.
 var AuditEvents = map[string]bool{
-	"session.verified": true, "loopback.publish": true,
+	"reauth.verified": true, "loopback.publish": true,
 	"launch.accepted": true, "launch.transition": true,
 	"discard.accepted": true, "discard.transition": true,
 	"activate.accepted": true, "activate.transition": true,

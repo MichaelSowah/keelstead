@@ -5,12 +5,13 @@ package host
 
 import (
 	"context"
-	"github.com/keelstead/keelstead/internal/agent"
-	"github.com/keelstead/keelstead/internal/inventory"
-	"github.com/keelstead/keelstead/internal/site"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/inventory"
+	"github.com/keelstead/keelstead/internal/site"
 )
 
 type portInspector interface {

@@ -249,3 +249,23 @@ func (s *store) watchAdmission(ctx context.Context, id string, cancel context.Ca
 		}
 	}
 }
+
+type yieldCheckKey struct{}
+
+// CanYieldToRollback rechecks the waiting request after host preflight. Direct
+// CLI calls use the existing root authorization and have no queue record.
+func CanYieldToRollback(ctx context.Context) bool {
+	check, ok := ctx.Value(yieldCheckKey{}).(func() bool)
+	return ctx.Err() == nil && (!ok || check())
+}
+
+func (s *store) waitingRollback(ctx context.Context, j Job) bool {
+	var allowed bool
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(
+        SELECT 1 FROM requests r JOIN api_actions a ON r.id=a.job
+        JOIN operator o ON o.id=a.actor AND o.generation=a.generation
+        WHERE r.id=? AND r.actor=? AND a.actor=r.actor AND o.enabled=1
+          AND a.fingerprint=r.fingerprint AND r.state='waiting' AND a.state='waiting'
+          AND a.operation='rollback' AND r.operation=a.operation)`, j.ID, j.Actor).Scan(&allowed)
+	return err == nil && allowed
+}

@@ -1131,6 +1131,10 @@ async function run(engine) {
     }
     await deployPage(0)
     await click('Approve repository')
+    await dialog().getByLabel('Image repository').fill(repo+'-other')
+    await dialog().getByText(/Changing the repository/).waitFor()
+    assert(await actionButton('Review').isDisabled())
+    await check('repository-locked')
     await dialog().getByLabel('Image repository').fill(repo)
     await actionButton('Review').click()
     const retype=dialog().getByLabel('Type the exact repository')
