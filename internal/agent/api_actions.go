@@ -115,7 +115,9 @@ func (a *authenticator) handleAction(ctx context.Context, r management.Request) 
 			p, b, err = h.ManagementRollback(ctx, r.Target)
 			res.Rollback = &p
 			input.Domain, input.ExpectedRevision = in.TypedDomain, in.Revision
-			if !p.Eligible || p.Domain != in.TypedDomain || p.CurrentRevision != in.Revision || p.Digest != in.Digest || b.Environment != r.Target {
+			if p.Domain != in.TypedDomain {
+				refusal = "invalid"
+			} else if !p.Eligible || p.CurrentRevision != in.Revision || p.Digest != in.Digest || b.Environment != r.Target {
 				refusal = "stale_plan"
 			}
 		} else {
@@ -211,7 +213,7 @@ func actionDelay(ctx context.Context, tx *sql.Tx, v actionRow) (int, error) {
 		return 0, err
 	}
 	if count >= 5 {
-		return int(first + 900 - v.Accepted), nil
+		return int(max(1, min(900, 900-(v.Accepted-first)))), nil
 	}
 	if active >= 2 || same > 0 {
 		return 5, nil
@@ -244,14 +246,17 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 	if old, e := a.retryAction(ctx, tx, v); old.Code != "" || e != nil {
 		return old, e
 	}
+	if refusal != "" {
+		return a.deny(ctx, refusal), nil
+	}
+	if q.paused {
+		return a.deny(ctx, "dispatch_paused"), nil
+	}
+	if q.reason != "" {
+		return a.deny(ctx, "dispatch_blocked"), nil
+	}
 	rollback := input.Operation == "rollback"
 	if rollback {
-		if q.paused {
-			return a.deny(ctx, "dispatch_paused"), nil
-		}
-		if q.reason != "" {
-			return a.deny(ctx, "dispatch_blocked"), nil
-		}
 		v.Environment = &r.Target
 	}
 	v.Server, v.Inventory, v.Job, v.State, v.Domain, v.Revision = b.Server, b.Inventory, input.ID, "queued", input.Domain, input.ExpectedRevision
@@ -261,9 +266,6 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 		res := a.deny(ctx, "action_limit")
 		res.Retry = delay
 		return res, nil
-	}
-	if refusal != "" {
-		return a.deny(ctx, refusal), nil
 	}
 	if !validSealed(input, v.Actor) || !backup.ValidID(b.Server) || !backup.ValidID(b.Inventory) || b.StageID != "" || b.Action != "" || input.Operation == "register" && b.Environment != "" {
 		return empty, errAction

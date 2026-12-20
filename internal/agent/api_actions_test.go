@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/keelstead/keelstead/internal/management"
+	"github.com/keelstead/keelstead/internal/site"
 )
 
 type actionFixture struct {
@@ -24,7 +25,7 @@ var testDigest = strings.Repeat("a", 64)
 func (f *actionFixture) ManagementRollback(ctx context.Context, id string) (management.RollbackPlan, Binding, error) {
 	b := f.binding
 	b.Environment = id
-	return management.RollbackPlan{Domain: "one.test", Eligible: true, CurrentRevision: 3, Digest: testDigest}, b, nil
+	return management.RollbackPlan{Domain: "one.test", Eligible: true, CurrentRevision: 3, Digest: testDigest}, b, f.failure
 }
 func (f *actionFixture) ManagementRegistration(ctx context.Context, in management.Application) (management.RegistrationPlan, Binding, error) {
 	b := f.binding
@@ -54,7 +55,7 @@ func TestActionRollback(t *testing.T) {
 	l.check(wrong, "csrf")
 	wrong = r
 	wrong.Body = []byte(strings.Replace(string(r.Body), "one.test", "two.test", 1))
-	l.check(wrong, "stale_plan")
+	l.check(wrong, "invalid")
 	must(t, l.queue.pause(true))
 	l.check(r, "dispatch_paused")
 	must(t, l.queue.pause(false))
@@ -145,6 +146,75 @@ func TestActionRaceAndCooldown(t *testing.T) {
 	if l.check(registration(r, "last"), "action_limit").Retry != 900 {
 		t.Fatal("rolling limit")
 	}
-	l.at = l.at.Add(900 * time.Second)
+	l.at = l.at.Add(-time.Minute)
+	if got := l.check(registration(r, "skew"), "action_limit").Retry; got != 900 {
+		t.Fatal(got)
+	}
+	l.at = l.at.Add(960 * time.Second)
 	l.check(registration(r, "last"), "accepted")
+}
+
+func TestActionPrecedence(t *testing.T) {
+	l, h, r := actionLab(t)
+	first := registration(r, "first")
+	id := l.check(first, "accepted").Submission.JobID
+	must(t, l.queue.pause(true))
+	l.check(registration(r, "paused"), "dispatch_paused")
+	if l.check(first, "replayed").Submission.JobID != id {
+		t.Fatal("paused replay changed job")
+	}
+	must(t, l.queue.pause(false))
+	l.queue.reason = "blocked"
+	l.check(registration(r, "blocked"), "dispatch_blocked")
+	l.queue.reason = ""
+	l.check(registration(r, "second"), "accepted")
+	h.taken = true
+	l.check(registration(r, "taken"), "domain_taken")
+	h.taken = false
+	stale := registration(r, "stale")
+	stale.Body = []byte(strings.Replace(string(stale.Body), testDigest, strings.Repeat("b", 64), 1))
+	l.check(stale, "stale_plan")
+	l.check(r, "accepted")
+	r.Key = uuid.NewString()
+	h.failure = site.ErrMissing
+	l.check(r, "not_found")
+	assertCount(t, l.s.db, 3, "requests")
+}
+
+func TestActionHoldScope(t *testing.T) {
+	l, h, r := actionLab(t)
+	h.execute = func(_ context.Context, j Job, _ Request, start func() bool) Result {
+		if !start() {
+			t.Fatal("did not start")
+		}
+		switch j.Operation {
+		case "rollback":
+			return Result{Switched, "inspect"}
+		case "register":
+			return Result{Review, "inspect"}
+		}
+		return Result{Success, "ok"}
+	}
+	q := l.queue
+	rb := l.check(r, "accepted").Submission.JobID
+	run(t, q)
+	state(t, q, rb, Switched)
+	reg := l.check(registration(r, "other"), "accepted").Submission.JobID
+	run(t, q)
+	state(t, q, reg, Review)
+	same := l.check(registration(r, "other"), "accepted").Submission.JobID
+	third := l.check(registration(r, "third"), "accepted").Submission.JobID
+	run(t, q)
+	state(t, q, same, "queued")
+	state(t, q, third, Review)
+	waits, e := q.waits(nil, same)
+	must(t, e)
+	if len(waits) != 1 || !strings.Contains(waits[0].WaitReason, reg) {
+		t.Fatal(waits)
+	}
+	_, e = q.acknowledge(rb, false)
+	must(t, e)
+	job := submit(t, q, request("backup"))
+	run(t, q)
+	state(t, q, job.ID, Success)
 }

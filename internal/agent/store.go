@@ -292,11 +292,13 @@ func (s *store) load(j *Job) (Request, error) {
 }
 
 // Dispatch and inspection use the same blockers. Both ends of a promotion
-// participate in ordering. After a job starts, the writer and reservations
+// participate in ordering. Registration has no environment yet. Match its
+// domain, keeping the global ordering barrier for full backups. After start,
+// the writer and reservations
 // take over. A rollback only needs a free change executor. Materialize the
 // queue once in arrival order so a matching predecessor can stop the scan.
 const dispatchSQL = `WITH pending AS MATERIALIZED (
- SELECT rowid AS position,id,operation,state,priority,
+ SELECT rowid AS position,id,operation,domain,state,priority,
         json_extract(binding,'$.Environment') AS env,
         NULLIF(json_extract(binding,'$.StageID'),'') AS stage
  FROM requests WHERE state IN ('queued','waiting') ORDER BY rowid
@@ -306,13 +308,17 @@ const dispatchSQL = `WITH pending AS MATERIALIZED (
   AND (a.operation='backup')=(r.operation='backup')) AS executor,
  CASE WHEN r.operation!='rollback' THEN (
   SELECT older.id FROM pending older WHERE older.position < r.position
-  AND (older.env='' OR r.env='' OR older.env IN (r.env,r.stage) OR older.stage IN (r.env,r.stage))
+  AND (older.operation='backup' AND older.env='' OR r.operation='backup' AND r.env=''
+       OR CASE WHEN older.operation='register' OR r.operation='register' THEN older.domain=r.domain
+               ELSE older.env IN (r.env,r.stage) OR older.stage IN (r.env,r.stage) END)
   LIMIT 1) END AS earlier,
  CASE WHEN r.operation NOT IN ('rollback','backup') THEN (
   SELECT b.value FROM json_each(?) b WHERE b.key IN (r.env,r.stage) LIMIT 1) END AS reserved,
  CASE WHEN r.operation!='rollback' THEN (
-  SELECT h.id FROM review_holds h WHERE h.environment='' OR r.env=''
-  OR h.environment IN (r.env,r.stage) OR h.stage IN (r.env,r.stage)
+  SELECT h.id FROM review_holds h JOIN requests held ON held.id=h.id
+  WHERE CASE WHEN held.operation='register' THEN h.domain=r.domain
+             WHEN r.operation='register' THEN h.environment='' OR h.domain=r.domain
+             ELSE h.environment='' OR r.env='' OR h.environment IN (r.env,r.stage) OR h.stage IN (r.env,r.stage) END
   ORDER BY h.id LIMIT 1) END AS hold
  FROM pending r WHERE r.state='queued'
 )
