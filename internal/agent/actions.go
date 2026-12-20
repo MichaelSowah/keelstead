@@ -93,7 +93,7 @@ func (a actionRow) insert(ctx context.Context, tx *sql.Tx) error {
 	return err
 }
 
-const actionJobs = `SELECT actor,id,operation,domain,revision,fingerprint,state,result,binding FROM requests WHERE actor<>'local-root' AND operation<>'backup'`
+const actionJobs = `SELECT actor,id,operation,domain,revision,fingerprint,state,result,binding FROM requests WHERE (actor<>'local-root' AND operation<>'backup') OR json_extract(binding,'$.Action')<>''`
 
 var errAction = errors.New("inconsistent or unverified dashboard action history")
 
@@ -115,7 +115,7 @@ func verifiedRow(rows *sql.Rows, s *store) (actionRow, error) {
 	} else if a.Operation == "register" && a.State == Success {
 		a.Environment = &a.Outcome
 	}
-	if a.Environment != nil && !backup.ValidID(*a.Environment) || !hmac.Equal(stamp.Signature, a.signature(s)) {
+	if !backup.ValidID(a.Actor) || (a.Operation != "register" && a.Operation != "rollback") || a.Environment != nil && !backup.ValidID(*a.Environment) || !hmac.Equal(stamp.Signature, a.signature(s)) {
 		return a, errAction
 	}
 	return a, nil
@@ -160,5 +160,25 @@ func actionPairs(ctx context.Context, q inspect.Reader) error {
 	if mismatch {
 		return errAction
 	}
-	return nil
+	// These binary fields are stored as base64 in the retained request.
+	// Check them as bytes too, even when inspection has no access to the key.
+	rows, err := q.QueryContext(ctx, `SELECT json_extract(r.binding,'$.Action'),a.generation,a.accepted,a.key_hash,a.inputs
+ FROM api_actions a JOIN requests r ON r.id=a.job`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var stamp actionStamp
+		var encoded string
+		var generation, accepted int64
+		var key, inputs []byte
+		if err = rows.Scan(&encoded, &generation, &accepted, &key, &inputs); err != nil {
+			return err
+		}
+		if Decode([]byte(encoded), &stamp) != nil || stamp.Generation != generation || stamp.Accepted != accepted || !hmac.Equal(stamp.KeyHash, key) || !hmac.Equal(stamp.Inputs, inputs) {
+			return errAction
+		}
+	}
+	return rows.Err()
 }

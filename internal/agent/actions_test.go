@@ -75,6 +75,15 @@ func TestActionExportAndReturn(t *testing.T) {
 	if n, wait, e := InspectRetirement(ctx, path, env); e != nil || len(wait) != 0 || n != 2 {
 		t.Fatal(n, wait, e)
 	}
+	// Keep an older dashboard backup and a gap in the audit sequence.
+	old := Request{Operation: "backup", Domain: "archive.test", ID: uuid.NewString()}
+	binding := Binding{Server: uuid.NewString(), Inventory: uuid.NewString(), Environment: uuid.NewString()}
+	raw, e := json.Marshal(old)
+	must(t, e)
+	_, e = s.db.Exec("INSERT INTO api_backups VALUES(?,?,?,1,?,?,?,?,0,?,1,'queued')", actor, vault.Generate(), old.ID, binding.Server, binding.Inventory, binding.Environment, old.Domain, s.fingerprint(actor, binding.Environment, raw))
+	must(t, e)
+	must(t, s.insert(ctx, s.db, actor, old, binding, raw))
+	must(t, s.finish(old.ID, Result{Success, uuid.NewString()}))
 	_, e = s.db.Exec("UPDATE sqlite_sequence SET seq=199 WHERE name='audit'")
 	must(t, e)
 	before, e := os.ReadFile(path)
@@ -89,14 +98,15 @@ func TestActionExportAndReturn(t *testing.T) {
 	db, e := queueDB(copyPath, false)
 	must(t, e)
 	assertCount(t, db, 0, "sessions")
+	assertCount(t, db, 1, "api_backups WHERE job=? AND state='succeeded'", old.ID)
 	assertCount(t, db, 1, "sqlite_sequence WHERE name='audit' AND seq=199")
 	assertCount(t, db, 1, "pragma_user_version WHERE user_version=4")
-	_, e = db.Exec("UPDATE requests SET state='queued'")
+	_, e = db.Exec("UPDATE requests SET state='queued' WHERE operation='rollback'")
 	must(t, e)
 	if prepareQueue(db, key) == nil {
 		t.Fatal("upgraded pending requests")
 	}
-	_, e = db.Exec("UPDATE requests SET state='succeeded'")
+	_, e = db.Exec("UPDATE requests SET state='succeeded' WHERE operation='rollback'")
 	must(t, e)
 	if prepareQueue(db, vault.Generate()) == nil {
 		t.Fatal("accepted wrong key")
@@ -107,8 +117,13 @@ func TestActionExportAndReturn(t *testing.T) {
 	must(t, e)
 	defer q.Close()
 	assertCount(t, q.store.db, 2, "api_actions WHERE environment=? AND state='succeeded'", env)
-	assertCount(t, q.store.db, 4, "audit")
-	_, e = q.store.db.Exec("UPDATE api_actions SET domain='other.test'")
+	assertCount(t, q.store.db, 6, "audit")
+	_, e = q.store.db.Exec("UPDATE api_actions SET accepted=accepted+1")
+	must(t, e)
+	if _, _, e = InspectRetirement(ctx, copyPath, env); e == nil {
+		t.Fatal("accepted inconsistent stamp")
+	}
+	_, e = q.store.db.Exec("UPDATE api_actions SET accepted=accepted-1,domain='other.test'")
 	must(t, e)
 	if _, _, e = InspectRetirement(ctx, copyPath, env); e == nil {
 		t.Fatal("accepted inconsistent history")
