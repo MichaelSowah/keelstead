@@ -886,6 +886,15 @@ async function run(engine) {
       if(state==='review') assert.match(text, /Operator review required/)
       await check('job-'+state,false)
     }
+    await simulate(path,200,{...example,operation:'rollback',state:'switched',resultCode:'switched',
+      committedRevision:4,pendingFollowUps:['workers','scheduler','cleanup']})
+    await p.goto(base+job)
+    const followUp=await details()
+    assert.match(followUp,/Traffic has moved/)
+    assert.match(followUp,/Committed revision\s+r4/)
+    assert.match(followUp,/workers, scheduler, cleanup/)
+    assert.match(followUp,/Rolling back again can restore the failing release/)
+    await check('rollback-follow-up')
     // A running job refreshes while the operator is active, pauses when idle
     // or hidden, and the session locks once it expires.
     await p.clock.install()
