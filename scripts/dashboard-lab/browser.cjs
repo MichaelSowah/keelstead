@@ -158,7 +158,7 @@ async function run(engine) {
     assert.match(p.url(),/#settings$/)
     await wait('.domainSettings')
     assert.equal(await p.locator('#siteDomain').inputValue(),'northline.app')
-    assert.equal(await p.locator('#siteRoot').inputValue(),'Root folder settings arrive in v0.3.9')
+    assert.equal(await p.locator('#siteRoot').inputValue(),'Custom root folders are planned for v0.3.14')
     assert.equal(await p.locator('#siteRoot').getAttribute('readonly'),'')
     assert.equal(await p.locator('#sitePort').inputValue(),'8080')
     assert.equal(await p.locator('#sitePort').getAttribute('readonly'),'')

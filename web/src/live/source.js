@@ -1041,7 +1041,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, dismis
         'The check returns a confirmation token for these exact inputs. Promote with ' + base.replace('keelstead ', '') + ' --confirm="$TOKEN" --schema=unchanged when no migration is pending.'
       )
     },
-    // Domain settings, read-only until root folders arrive in v0.3.9.
+    // Domain settings, read-only until custom root folders arrive in v0.3.14.
     directory: reactive({
       locked: true,
       proxy: false,
@@ -1059,7 +1059,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, dismis
         return curr.value.type === 0 ? 'Root directory' : targetLabel(curr.value)
       },
       get draft() {
-        return 'Root folder settings arrive in v0.3.9'
+        return 'Custom root folders are planned for v0.3.14'
       },
       set draft(_) {},
       get port() {
