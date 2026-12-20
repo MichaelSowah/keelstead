@@ -7,10 +7,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
-"path/filepath"
-"testing"
+	"path/filepath"
+	"testing"
 
-"github.com/google/uuid"
+	"github.com/google/uuid"
 	"github.com/keelstead/keelstead/internal/inspect"
 	"github.com/keelstead/keelstead/internal/testutil"
 	"github.com/keelstead/keelstead/internal/vault"
