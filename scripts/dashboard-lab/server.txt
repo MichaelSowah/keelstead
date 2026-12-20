@@ -27,6 +27,9 @@ type demoHost struct {
 }
 
 func sample(i int) management.Summary {
+	if i == 6 {
+		return management.Summary{ID: "11111111-1111-4111-8111-000000000006", Domain: stageDomain, Type: "php", Revision: 2}
+	}
 	if i == 26 {
 		return management.Summary{ID: "11111111-1111-4111-8111-000000000026", Domain: "fresh.test", Type: "node"}
 	}
@@ -56,11 +59,8 @@ func (h demoHost) ManagementList(_ context.Context, after string, limit int) (ou
 	}
 	for i := 0; i < limit; i++ {
 		v := sample(i)
-		if i >= 6 {
+		if i > 6 {
 			v.Domain = fmt.Sprintf("site-%d.example.test", i)
-		}
-		if i == 6 {
-			v.Domain, v.Revision = stageDomain, 2
 		}
 		out = append(out, item(v, i))
 	}
@@ -71,17 +71,14 @@ func (h demoHost) ManagementEnvironment(_ context.Context, id string) (managemen
 	for i := 0; i <= 26; i++ {
 		v := sample(i)
 		if v.ID == id {
-			if i >= 6 && i < 25 {
+			if i > 6 && i < 25 {
 				v.Domain = fmt.Sprintf("site-%d.example.test", i)
-			}
-			if i == 6 {
-				v.Domain, v.Revision = stageDomain, 2
 			}
 			e := management.Environment{Summary: v, State: "public-active", SchedulerState: "running", LastBackupAt: &d, Workers: []management.Worker{{Group: "default", Desired: 1, Running: 1, DrainSeconds: 30}, {Group: "imports", Desired: 2, Running: 1, DrainSeconds: 120}}}
 			if v.Type == "node" {
 				e.State = "stopped"
 			}
-			if i == 2 || v.Type == "node" {
+			if i == 2 || v.Type == "node" || v.Type == "proxy" {
 				e.LastBackupAt = nil
 				e.Workers = []management.Worker{}
 				e.SchedulerState = "disabled"
@@ -104,7 +101,7 @@ func (h demoHost) ManagementEnvironment(_ context.Context, id string) (managemen
 	return management.Environment{}, nil
 }
 
-// Three published revisions per site: a CI deploy, a rollback and the live deploy.
+// Up to three published revisions per site: a CI deploy, a rollback and the live deploy.
 func (h demoHost) ManagementReleases(_ context.Context, id string, limit int) ([]management.Release, error) {
 	for i := 0; i <= 26; i++ {
 		if v := sample(i); v.ID == id {
@@ -367,7 +364,6 @@ const stageDomain = "stage.northline.test"
 
 func (h demoHost) ManagementStaging(_ context.Context, id string) (management.Staging, error) {
 	prod, stage := sample(0), sample(6)
-	stage.Domain, stage.Revision = stageDomain, 2
 	switch id {
 	case prod.ID:
 		return management.Staging{Environment: "production", Copy: &management.StageCopy{Summary: stage, ClonedFrom: prod.Revision, Database: "separate", Uploads: true}}, nil
