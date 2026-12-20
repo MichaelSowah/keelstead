@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"time"
 
+	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/site"
 )
@@ -243,7 +244,7 @@ func (m SiteManager) launch(ctx context.Context, db *inventory.Store, docker can
 		return failed("port recording failed", err)
 	}
 	if err = checkReady(ctx, docker, s); err != nil {
-		return failed("readiness failed", err)
+		return failed("readiness failed", errors.Join(agent.Refusal("readiness_failed"), err))
 	}
 	if s.Type != "docker" {
 		c.Runtime, err = docker.Runtime(ctx, s)

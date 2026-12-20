@@ -304,8 +304,11 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 		if err = q.store.db.QueryRowContext(ctx, "SELECT outcome FROM api_actions WHERE job=?", id).Scan(&result); err != nil {
 			return nil, err
 		}
-		if h.state == Failed && (result == "stale_plan" || result == "domain_taken") {
-			out.ResultCode = result
+		if h.state == Failed {
+			switch result {
+			case "domain_taken", "stale_plan", "image_pull_failed", "readiness_failed", "capacity", "storage", "port_reserved", "port_range_overlap", "unavailable":
+				out.ResultCode = result
+			}
 		}
 		if (h.operation == "rollback" || h.operation == "activate" || h.operation == "restart") && (h.state == Success || h.state == Switched) {
 			out.CommittedRevision = h.revision + 1

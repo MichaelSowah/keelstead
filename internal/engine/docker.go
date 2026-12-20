@@ -50,17 +50,19 @@ func (d *Docker) ImageBytes(ctx context.Context) (int64, error) {
 var target = ocispec.Platform{OS: "linux", Architecture: runtime.GOARCH}
 var loopback = netip.MustParseAddr("127.0.0.1")
 
+var ErrImagePull = errors.New("Docker image pull failed")
+
 func (d *Docker) Pull(ctx context.Context, image string) (string, error) {
 	if err := site.Image(image); err != nil {
 		return "", err
 	}
 	response, err := d.api.ImagePull(ctx, image, client.ImagePullOptions{Platforms: []ocispec.Platform{target}})
 	if err != nil {
-		return "", errors.New("Docker image pull failed")
+		return "", ErrImagePull
 	}
 	defer response.Close()
 	if err = response.Wait(ctx); err != nil {
-		return "", errors.New("Docker image transfer failed")
+		return "", fmt.Errorf("Docker image transfer failed: %w", ErrImagePull)
 	}
 	result, err := d.api.ImageInspect(ctx, image, client.ImageInspectWithPlatform(&target))
 	if err != nil {

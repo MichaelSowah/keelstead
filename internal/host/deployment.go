@@ -71,6 +71,20 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 	}
 	var o site.Origin
 	switch op {
+	case "memory":
+		if s.ValidateMemory(in.Memory) != nil {
+			return p, invalid
+		}
+		if s.Candidate.Open() {
+			return p, stale
+		}
+	case "stop", "start", "restart":
+		if !s.Container() {
+			return p, invalid
+		}
+		if s.Revision == 0 || s.Stopped != (op == "start") || op == "restart" && (s.Candidate.Open() || s.Allows(s.Active.Image) != nil) {
+			return p, stale
+		}
 	case "approve-origin":
 		if s.Type != "proxy" || s.Candidate.Open() {
 			return p, invalid

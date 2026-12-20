@@ -52,7 +52,7 @@ type DeploymentPlan struct {
 
 func DeploymentAction(op string) bool {
 	switch op {
-	case "approve-origin", "approve-repository", "launch", "discard", "activate":
+	case "start", "stop", "restart", "memory", "approve-origin", "approve-repository", "launch", "discard", "activate":
 		return true
 	}
 	return false
@@ -105,6 +105,10 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 		}
 	}
 	switch op {
+	case "stop", "start", "restart":
+		ok = true
+	case "memory":
+		ok = take("memoryMiB") && in.Memory >= 128 && in.Memory <= 65536
 	case "approve-origin":
 		_, err := site.OriginURL(in.Origin)
 		ok = take("origin") && err == nil

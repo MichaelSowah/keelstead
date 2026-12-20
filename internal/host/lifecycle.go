@@ -232,6 +232,11 @@ func (m SiteManager) applyPower(ctx context.Context, db *inventory.Store, s site
 		return err
 	}
 	if stop {
+		if !recovering && db.RequestID() != "" {
+			if err = db.RecordDrain(s.ID); err != nil {
+				return err
+			}
+		}
 		if err = m.syncProcesses(ctx, db, s, true, ""); err != nil {
 			if !recovering && !s.Stopped {
 				return errors.Join(err, m.resumeProcesses(db, s, true))

@@ -357,6 +357,10 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 		} else if storageError(err) {
 			return agent.Result{State: agent.Failed, Info: agent.BackupStorageFailure}
 		}
+	case "stop", "start", "restart":
+		err = m.Lifecycle(ctx, r.Domain, r.Operation, r.ExpectedRevision)
+	case "memory":
+		err = m.updateSite(ctx, r.Domain, false, func(db *inventory.Store, s site.Site) error { return db.SetMemory(s, r.Selection.Memory) })
 	case "approve-origin":
 		err = m.updateSite(ctx, r.Domain, false, func(db *inventory.Store, s site.Site) error {
 			h, e := db.Server()
@@ -443,6 +447,19 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 		case errors.Is(err, engine.ErrNoAddress):
 			result.Info += ". " + engine.ErrNoAddress.Error()
 		}
+		if r.Selection != nil && result.State == agent.Failed {
+			var code agent.Refusal
+			switch {
+			case errors.Is(err, engine.ErrImagePull):
+				result.Info = "image_pull_failed"
+			case errors.As(err, &code):
+				result.Info = string(code)
+			case errors.As(err, &capacity) || errors.Is(err, engine.ErrBridgePool) || errors.Is(err, engine.ErrNoAddress):
+				result.Info = "capacity"
+			case storageError(err):
+				result.Info = "storage"
+			}
+		}
 		var timeout *postgres.TimeoutError
 		if errors.As(err, &timeout) {
 			result.Info = timeout.Error() + ". " + result.Info
@@ -471,10 +488,17 @@ func (m SiteManager) changeError(db *inventory.Store, r agent.Request) agent.Res
 	if err != nil {
 		return review
 	}
-	if r.Operation == "discard" {
+	if r.Operation == "discard" || r.Operation == "launch" || r.Operation == "restart" {
 		s, e := db.Site(r.Domain)
 		if e != nil || s.Candidate.Step == "removing" {
 			return review
+		}
+	}
+	if r.Operation == "start" || r.Operation == "stop" {
+		for _, entry := range jobs {
+			if entry.Step == "complete" || entry.Finished == "" {
+				return review
+			}
 		}
 	}
 	if len(jobs) == 0 {
@@ -554,6 +578,29 @@ func interruptedOutcome(db *inventory.Store, id string) (agent.Result, error) {
 	if rev > 0 {
 		return switched(rev), nil
 	}
+	op, e := db.RequestOperation(id)
+	if e != nil {
+		return interrupted, e
+	}
+	if management.DeploymentAction(op) {
+		entries, e := db.RequestJobs(id)
+		if e != nil {
+			return interrupted, e
+		}
+		if len(entries) == 0 && op != "discard" {
+			return agent.Result{State: agent.Failed, Info: "refused before changes"}, nil
+		}
+		if len(entries) == 1 {
+			entry := entries[0]
+			switch {
+			case (op == "memory" && entry.Operation == "site.memory" || (op == "approve-origin" || op == "approve-repository") && entry.Operation == "site.authorize") && entry.Step == "complete",
+				op == "discard" && entry.Operation == "site.discard" && entry.Step == "discarded":
+				return agent.Result{State: agent.Success, Info: "complete"}, nil
+			case op == "launch" && entry.Operation == "site.private" && entry.Step == "ready":
+				return agent.Result{State: agent.Success, Info: entry.ID}, nil
+			}
+		}
+	}
 	return interrupted, nil
 }
 
@@ -607,6 +654,10 @@ func (m SiteManager) Recover(j agent.Job) agent.Result {
 			return nil
 		}
 		switch state {
+		case "":
+			if management.DeploymentAction(j.Operation) && j.Action != "" {
+				res = agent.Result{State: agent.Failed, Info: "refused before changes"}
+			}
 		case agent.Success, agent.Cancelled, agent.Failed, agent.Review, agent.Switched:
 			res = agent.Result{State: state, Info: info}
 		case "started":

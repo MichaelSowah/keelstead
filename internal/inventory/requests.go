@@ -262,3 +262,16 @@ func (s *Store) recordDiscard(tx *sql.Tx, candidate string) error {
 	return change(tx, `INSERT INTO jobs(id,operation,target,step,finished_at,request_id)
  VALUES(?,'site.discard',?,'discarded',CURRENT_TIMESTAMP,?)`, uuid.NewString(), candidate, s.request)
 }
+
+func (s *Store) RequestOperation(id string) (string, error) {
+	var op string
+	err := s.db.QueryRow("SELECT operation FROM request_journal WHERE id=?", id).Scan(&op)
+	return op, err
+}
+
+// Record the drain decision before signalling the first process. A crash
+// here needs reconciliation, even if no power intent was committed yet.
+func (s *Store) RecordDrain(id string) error {
+	_, err := s.db.Exec(`INSERT INTO jobs(id,operation,target,step,finished_at,request_id) VALUES(?,'site.drain',?,'intent',CURRENT_TIMESTAMP,?)`, uuid.NewString(), id, s.request)
+	return err
+}

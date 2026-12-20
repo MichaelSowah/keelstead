@@ -4,8 +4,10 @@
 package host
 
 import (
+	"context"
 	"github.com/google/uuid"
 	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/engine"
 	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/site"
 	"net"
@@ -96,5 +98,51 @@ func TestDashboardRepository(t *testing.T) {
 	}
 	if got := m.Execute(t.Context(), j, r, func() bool { t.Fatal("competing approval"); return true }); got.Info != "stale_plan" {
 		t.Fatal(got)
+	}
+}
+
+type unreachableRegistry struct{ *testDocker }
+
+func (d *unreachableRegistry) Pull(context.Context, string) (string, error) {
+	return "", engine.ErrImagePull
+}
+func TestDashboardPower(t *testing.T) {
+	m, d := deploymentLab(t)
+	s, e := m.Create(site.Spec{Domain: stageSource, Type: "docker", Health: "/", Port: 8080})
+	must(t, e)
+	must(t, m.Authorize(s.Domain, stageRepo))
+	c, e := m.Launch(t.Context(), s.Domain, sourceImage, 0)
+	must(t, e)
+	must(t, m.Activate(t.Context(), s.Domain, c.ID, "local", 0))
+	s = applyDeployment(t, m, s, "stop", management.Selection{})
+	if !s.Stopped || s.Active.ID != c.ID || s.Revision != 1 {
+		t.Fatal(s)
+	}
+	s = applyDeployment(t, m, s, "start", management.Selection{})
+	if s.Stopped || s.Active.ID != c.ID || s.Revision != 1 {
+		t.Fatal(s)
+	}
+	s = applyDeployment(t, m, s, "memory", management.Selection{Memory: 512})
+	if s.MemoryLimit() != 512 || s.Active.ID != c.ID || s.Revision != 1 {
+		t.Fatal(s)
+	}
+	j, r := reviewDeployment(t, m, s, "restart", management.Selection{})
+	if d.pulls != 1 {
+		t.Fatal("preview pulled image")
+	}
+	bad := m
+	bad.connect = func() (candidateEngine, error) { return &unreachableRegistry{d}, nil }
+	out := bad.Execute(t.Context(), j, r, func() bool { return true })
+	if out.State != agent.Failed || out.Info != "image_pull_failed" {
+		t.Fatal(out)
+	}
+	s, e = m.recorded(s.Domain)
+	must(t, e)
+	if s.Active.ID != c.ID || s.Revision != 1 || s.Stopped || s.Candidate.Open() {
+		t.Fatal(s)
+	}
+	s = applyDeployment(t, m, s, "restart", management.Selection{})
+	if s.Revision != 2 || d.pulls != 2 || s.Active.ID == c.ID || s.Active.Image != sourceImage {
+		t.Fatal(s, d.pulls)
 	}
 }
