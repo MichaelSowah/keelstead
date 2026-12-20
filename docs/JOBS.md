@@ -2,7 +2,7 @@
 
 [CLI](CLI.md) · [Installation](INSTALLATION.md) · [v0.3.1 acceptance](milestones/v0.3.md#v031-queue-and-local-agent)
 
-**Development build · v0.3.4-rc.1.** One local root operator can queue work on an initialized Ubuntu test host. The agent has no network listener. Sites keep serving when it stops. Direct CLI commands, timers and restricted SSH deployments share the host writer lock with the agent. [Worker groups and the application scheduler](CLI.md#production-processes) are managed through the direct CLI. The agent never queues group changes or resumes suspended definitions.
+**Local agent.** One local root operator can queue work on an initialized Ubuntu test host. The agent has no network listener. Sites keep serving when it stops. Direct CLI commands, timers and restricted SSH deployments share the host writer lock with the agent. [Worker groups and the application scheduler](CLI.md#production-processes) are managed through the direct CLI. The agent never queues group changes or resumes suspended definitions.
 
 ## Waiting for the host writer
 
@@ -210,6 +210,7 @@ For dev.9 hosts, use the [candidate upgrade and rollback runbook](UPGRADE-v0.3.4
 
 ### Queue 6 on v0.3.10
 
+Follow the [queue 5 layout check](REHEARSAL-v0.3.10.md#a--read-only-baseline) before any swap.
 Upgrade from v0.3.9 with producers frozen, all requests settled, reviews acknowledged,
 dispatch paused, management disabled and an offline recovery set. Stop the old agent.
 Starting the matching new agent upgrades queue 5 transactionally and expires sessions.
