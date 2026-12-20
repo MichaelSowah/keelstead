@@ -1,6 +1,6 @@
 # v0.3.8 VPS rehearsal
 
-**Draft · not yet run.** Built from the [rehearsal template](REHEARSAL-TEMPLATE.md) and the
+**Reviewed 20 December 2026 · not yet run.** Built from the [rehearsal template](REHEARSAL-TEMPLATE.md) and the
 [v0.3.7 runbook](REHEARSAL-v0.3.7.md). No earlier approval or exception carries forward.
 
 This runbook grants no access. The reviewer and operator approve each gate separately, starting with
@@ -50,7 +50,8 @@ package and units for Gate E.
 ## C · Install v0.3.8
 
 Use the [v0.3.7 service swap](REHEARSAL-v0.3.7.md#c--install-first-then-explicitly-migrate) with the
-approved **v0.3.8** package and **no inventory upgrade**. Compare installed bytes with the package,
+approved **v0.3.8** package and **no inventory upgrade**. The package's seven unit files are
+byte-identical to v0.3.7's, so only the three programs change. Compare installed bytes with the package,
 then check versions, the dashboard digest, inventory **still 27**, queue **still 4**, unchanged jobs,
 routes, containers and responses. Stop on any schema change.
 
@@ -88,8 +89,8 @@ Compare each page with the CLI run on the host at about the same time:
 - **Logs.** The newest lines and their order match the CLI tail, and secrets show as `[redacted]`.
   On each container site, time the 10,000-line read: it must finish within 5 seconds. Static and
   proxy sites show that logs are for container sites only.
-- **Charts.** After at least 60 minutes on v0.3.8, the 1h range is filled and earlier ranges show the
-  gap before the upgrade. Missing minutes are gaps, never zero.
+- **Charts.** After at least 60 minutes on v0.3.8, the 1h range is filled and the 6h, 24h and 7d
+  ranges show the time before the upgrade as a gap. Missing minutes are gaps, never zero.
 - **No restore state.** No site shows a suspended worker or a private recovery note.
 - **No writes.** Confirm in `keelstead job list` and the job fingerprint that reading pages submitted
   nothing.
