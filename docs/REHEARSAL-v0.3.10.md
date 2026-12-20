@@ -107,7 +107,7 @@ cp -a /etc/tmpfiles.d/keelstead-api.conf "$units/keelstead-api.tmpfiles"
 ## C · Upgrade to queue 6
 
 Use the [program replacement sequence](UPGRADE-v0.3.6.md#3-install-v036-while-keeping-schema-25)
-for the verified v0.3.10-rc.2 binaries only. Check unchanged units and configuration.
+for the verified v0.3.10-rc.3 binaries only. Check unchanged units and configuration.
 Compare the installed bytes before starting the password socket and agent. Expect paused
 dispatch, management still off, queue 6 and inventory 27. Check integrity and foreign keys.
 Compare requests, audit, backup bindings and action rows by ID to the protected copy.
@@ -130,11 +130,16 @@ dashboard history and keep their counts separate.
 
 1. Register a container site on a fresh local `.test` domain, with no database. Check the
    prominently displayed name and **Open Overview**. Cancel a review and verify no job.
-   Review the exact repository. Confirm the permanent binding by retyping both names and
+   Review the exact repository. Mistype each confirmation separately. Check that the
+   corresponding field explains the mismatch and approval is disabled. Confirm by retyping both names and
    entering the password. Check that nothing has launched. Reopen Approved sources to
    verify the binding. Check that a different name shows the warning without submitting.
-2. **Deploy privately** by digest. Check candidate ID, health and digest with no live
-   revision. Discard just that candidate. Launch again and activate locally with the typed
+2. **Deploy privately** by digest. Use two approved digests from one repository with
+   the first already present locally. For the second digest compare the candidate’s per-job
+   `local_images.image_id` with unfiltered `docker image inspect REPO@DIGEST` and
+   the `Image` field from `docker container inspect`. Never use a platform filter for this comparison.
+   Confirm the existing containers are unchanged. Check candidate ID, health and digest
+   with no live revision. Discard just that candidate. Launch again and activate locally with the typed
    domain. Verify r1 over local HTTPS. Compare server and site histories. Prepare a second
    revision, check the old marker before activating and the new marker afterwards. Check
    rollback to the first release. If using restricted CI for the second revision, use a
@@ -286,6 +291,14 @@ producers and confirm doctor, service health and both monitors. Stop monitoring.
 interruptions, all job deltas, archive IDs and evidence locations. Retain all recovery sets.
 
 ## Stop and recovery rules
+
+The rc.2 rehearsal stopped at Gate D after a failed private launch. Preserve the job,
+the registration, the approval and the original recovery sets. Do not assume the host
+is still on queue 5 or repeat the queue migration. Before any continuation, obtain
+approval for the reviewed candidate and re-establish the baseline, monitoring and
+recovery point for the actual installed state. Confirm the old request failed with
+no open candidate and no live revision. Reusing its key returns the failed job. Only
+after those checks and fresh approval, review the same digest and submit a new request.
 
 On outage, inconsistent state, failed export or unexpected work, freeze producers and keep the
 evidence. Inspect the actual schema before starting anything. Use v0.3.10 for schema 6. For a
