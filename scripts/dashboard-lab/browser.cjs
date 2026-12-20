@@ -3,6 +3,7 @@ const assert = require('node:assert/strict')
 const { readFileSync, writeFileSync } = require('node:fs')
 const base = 'https://ks-388c207f-cc9b-4f8b-8ed4-b724185e6612.localhost:9443'
 const job = '/jobs/' + readFileSync('/tmp/job', 'utf8')
+const version = readFileSync('/lab/version', 'utf8').trim()
 const site = '/environments/11111111-1111-4111-8111-000000000000'
 async function run(engine) {
   const name = engine.name()
@@ -704,8 +705,8 @@ async function run(engine) {
     assert.match(await cliOf('Recovery guide', 'Off-host key'), /keelstead recovery status\s+keelstead recovery verify --help/)
     await check('server-recovery')
     await click('Updates', 'tab')
-    await p.locator('.records').getByText('v0.3.7', { exact: true }).waitFor()
-    assert.deepEqual(await tableRows(), ['Keelstead v0.3.7 Stable Upgrade plan'])
+    await p.locator('.records').getByText(version, { exact: true }).waitFor()
+    assert.deepEqual(await tableRows(), [`Keelstead ${version} Stable Upgrade plan`])
     await p.locator('.records').getByRole('button', { name: 'Upgrade plan' }).click()
     assert.match(await details(), /Dashboard upgrades arrive in v0\.5\.\s+Inventory\s+27\s+Queue\s+4/)
     await check('server-updates')
