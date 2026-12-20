@@ -5,6 +5,7 @@ package engine
 
 import (
 	"encoding/json"
+	"errors"
 	"net/netip"
 	"strings"
 	"testing"
@@ -19,10 +20,11 @@ func TestImageIdentity(t *testing.T) {
 	digest := "@sha256:" + strings.Repeat("a", 64)
 	image := "docker.io/team/demo" + digest
 	var res client.ImageInspectResult
-	if err := json.Unmarshal([]byte(`{"Id":"test","Config":{}}`), &res); err != nil {
+	if err := json.Unmarshal([]byte(`{"Config":{}}`), &res); err != nil {
 		t.Fatal(err)
 	}
 	res.Architecture = target.Architecture
+	res.ID = strings.TrimPrefix(digest, "@")
 	res.Os = "linux"
 	res.RepoDigests = []string{"team/demo" + digest}
 	if err := verifyImage(image, res); err != nil {
@@ -60,6 +62,11 @@ func TestPrivateBinding(t *testing.T) {
 		t.Fatal("missing persistent binding accepted")
 	}
 	c.HostConfig = h
+	c.Image = "sibling-id"
+	if _, err := binding(s, c); !errors.Is(err, ErrImagePull) {
+		t.Fatal("image mismatch lost its fixed failure", err)
+	}
+	c.Image = s.Candidate.ImageID
 	if port, err := binding(s, c); err != nil || port != 32768 {
 		t.Fatal(port, err)
 	}

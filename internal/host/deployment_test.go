@@ -187,3 +187,49 @@ func TestDashboardPHPMemory(t *testing.T) {
 		}
 	}
 }
+
+// Reproduce a late mismatch after a sibling's image ID has already been
+// saved, as in rc.2. Only the new candidate may be removed.
+type siblingDocker struct{ *testDocker }
+
+func (d *siblingDocker) Binding(ctx context.Context, s site.Site) (uint16, error) {
+	if s.Candidate.ImageID == s.Active.ImageID {
+		return 0, engine.ErrImagePull
+	}
+	return d.testDocker.Binding(ctx, s)
+}
+
+func TestDashboardLaunchImageIdentity(t *testing.T) {
+	m, d := deploymentLab(t)
+	s, e := m.Create(site.Spec{Domain: stageSource, Type: "docker", Health: "/", Port: 8080})
+	must(t, e)
+	must(t, m.Authorize(s.Domain, stageRepo))
+	first := management.Selection{Digest: "sha256:" + strings.Repeat("a", 64)}
+	second := management.Selection{Digest: "sha256:" + strings.Repeat("b", 64)}
+	d.imageID = first.Digest
+	s = applyDeployment(t, m, s, "launch", first)
+	s = applyDeployment(t, m, s, "activate", management.Selection{Candidate: s.Candidate.ID, Visibility: "local"})
+	old := s.Active.ID
+	for _, backend := range []candidateEngine{&unreachableRegistry{d}, &siblingDocker{d}} {
+		m.connect = func() (candidateEngine, error) { return backend, nil }
+		j, r := reviewDeployment(t, m, s, "launch", second)
+		got := m.Execute(t.Context(), j, r, func() bool { return true })
+		if got.State != agent.Failed || got.Info != "image_pull_failed" || m.Recover(j) != got {
+			t.Fatalf("%T: %+v, recovered %+v", backend, got, m.Recover(j))
+		}
+		s, e = m.recorded(s.Domain)
+		must(t, e)
+		if s.Candidate.Open() || s.Active.ID != old || s.Active.ImageID != first.Digest {
+			t.Fatal(s)
+		}
+	}
+	d.imageID = second.Digest
+	s = applyDeployment(t, m, s, "launch", second)
+	if s.Active.ID != old || s.Active.ImageID != first.Digest || s.Candidate.ImageID != second.Digest || s.Candidate.Image != stageRepo+"@"+second.Digest {
+		t.Fatal(s)
+	}
+	s = applyDeployment(t, m, s, "activate", management.Selection{Candidate: s.Candidate.ID, Visibility: "local"})
+	if s.Revision != 2 || s.Active.ImageID != second.Digest {
+		t.Fatal(s)
+	}
+}

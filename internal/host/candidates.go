@@ -180,13 +180,13 @@ func (m SiteManager) launchPrivate(ctx context.Context, db *inventory.Store, s s
 func checkReady(ctx context.Context, docker candidateEngine, s site.Site) error {
 	port, err := docker.Binding(ctx, s)
 	if err != nil || port != s.Candidate.Port {
-		return errors.New("candidate binding changed")
+		return errors.Join(errors.New("candidate binding changed"), err)
 	}
 	if err = s.WaitReady(ctx, port); err != nil {
 		return err
 	}
 	if current, err := docker.Binding(ctx, s); err != nil || current != port {
-		return errors.New("candidate changed during readiness check")
+		return errors.Join(errors.New("candidate changed during readiness check"), err)
 	}
 	// A fresh probe is recorded by launch. Recheck persisted candidates
 	// and active releases before relying on an earlier probe.
