@@ -128,6 +128,10 @@ func runAs(euid int, args []string, out, errs io.Writer) int {
 		return inventoryCommand(args[1:], out, errs, host.Sites(), inventoryTTY)
 	case "operator", "audit":
 		if len(args) == 3 && args[0] == "audit" && args[1] == "export" && args[2] == "--purge" {
+			if euid != 0 {
+				fmt.Fprintln(errs, "keelstead audit export --purge must run as root")
+				return 1
+			}
 			if err := host.Sites().ExportPurgeAudit(context.Background(), out); err != nil {
 				return operationError(errs, err)
 			}
