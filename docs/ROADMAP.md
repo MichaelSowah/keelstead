@@ -113,6 +113,31 @@ The operator confirmed the [v0.3.5 starting baseline](milestones/v0.3.5.md#vps-s
 | [v0.3.12 · Processes and settings](milestones/post-v0.4-dashboard.md#v0312-processes-and-settings) | Manage worker groups, one scheduler, environment settings, write-only secrets and uploads. | Verify capacity, safe drains, exclusive scheduling and secret handling without arbitrary commands. |
 | [v0.3.13 · Data and backups](milestones/post-v0.4-dashboard.md#v0313-data-and-backups) | Create managed PostgreSQL, schedule daily backups, capture and verify archives, transfer off-site, preview retention, cancel waiting jobs and download the redacted audit export. | Complete the [everyday operator walkthrough](milestones/post-v0.4-dashboard.md#done-means) and record any remaining terminal handoffs. |
 | v0.3.14 · Root folder for every site type | A root folder setting for all six types, saved with each release, as other hosting panels offer: the document root for PHP (`SERVER_ROOT`) and static sites, the working directory for Go, Node.js and Docker, and optional uploaded files for reverse proxies that Caddy serves before forwarding. Set it from the CLI and the dashboard's Domain settings, as a staging candidate. | The folder stays inside the release, exists and passes the health check before going live. Promote a change, roll it back to the previous folder and reject `..`, links and missing folders. |
+| [v0.3 closing acceptance](#rehearsals-and-closing-acceptance) · One rented server | After v0.3.14 and before v0.4 work starts, rent one clean Ubuntu 24.04 AMD64 server once for a clean installation, the [v0.3.7 recovery drill](PRIVATE-RESTORES-v0.3.7.md), full-server restoration and final independent acceptance. Destroy it afterwards. | Both v0.3.7 archives restore privately with their AMD64 images pulled. A clean installation and a full-server restore pass. |
+
+### Rehearsals and closing acceptance
+
+Decided on 20 December 2026. Each release from v0.3.9 to v0.3.14 is rehearsed on the existing test VPS with synthetic sites, and its destructive and failure cases run in the local lab. No server is rented per release.
+
+| Release | Live VPS rehearsal | Local lab |
+|---|---|---|
+| v0.3.9 | Add Application and rollback | Queue migration, downgrade and crash recovery |
+| v0.3.10 | Deploy, activate, restart and stop | Failed deployments and interruptions |
+| v0.3.11 | Staging and promotion | Interrupted migrations and recovery |
+| v0.3.12 | Workers, scheduler and settings | Memory exhaustion and stuck workers |
+| v0.3.13 | PostgreSQL and scheduled backups | Restore failures and destructive scenarios |
+| v0.3.14 | Root folder changes and rollback | Invalid paths and filesystem isolation |
+
+Rules for every live rehearsal:
+
+- Take and verify a backup before upgrading.
+- Use synthetic sites only.
+- Monitor and protect both hello sites; never change them.
+- Get explicit approval at each gate.
+- Rehearse the return to the previous release while preserving current data.
+- Run no destructive failure injection on the shared VPS.
+
+The one rented AMD64 server comes once, in the closing acceptance above. It is AMD64 because the [v0.3.7 recovery drill](PRIVATE-RESTORES-v0.3.7.md) restores the VPS's AMD64 images and stops on an architecture mismatch. ARM64 testing can use a separate server.
 
 The proposal keeps two-factor authentication in v0.4. Require it and review access controls before exposing management endpoints publicly. Evaluate repository-triggered CI separately from the dashboard build.
 
