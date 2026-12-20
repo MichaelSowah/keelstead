@@ -516,6 +516,7 @@ export function createModel(source) {
               pill(v.state ?? (v.Available ? 'Installed' : 'Available'))
             ],
             act(v.Available ? 'Use version' : 'Install', () => {
+              if (s.live) return notConnected()
               if (!v.Available)
                 return confirm(
                   'Install ' + v.Name + ' ' + v.Version,
@@ -530,7 +531,7 @@ export function createModel(source) {
               setType(types.findIndex((k) => k[0] === v.Name))
               modal.value.values.version = v.Version
               advance()
-            }, '', 'create')
+            }, '', s.live ? 'selectRuntime' : 'create')
           )
         )
       )

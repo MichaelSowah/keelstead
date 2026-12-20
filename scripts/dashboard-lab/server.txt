@@ -21,8 +21,12 @@ import (
 type demoHost struct{ *readHost }
 
 func sample(i int) management.Summary {
+	if i == 26 {
+		return management.Summary{ID: "11111111-1111-4111-8111-000000000026", Domain: "fresh.test", Type: "node"}
+	}
 	return management.Summary{ID: fmt.Sprintf("11111111-1111-4111-8111-%012d", i), Domain: []string{"northline.app", "api.northline.app", "foundry.studio", "dispatch.io", "proxy.foundry.studio", "render.example.test"}[i%6], Type: []string{"php", "go", "static", "docker", "proxy", "node"}[i%6], Revision: int64(36 - i)}
 }
+
 // Fixed list facts: a stopped site, one never backed up, one short of workers.
 func item(v management.Summary, i int) management.SiteItem {
 	d := time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)
@@ -58,7 +62,7 @@ func (h demoHost) ManagementList(_ context.Context, after string, limit int) (ou
 }
 func (h demoHost) ManagementEnvironment(_ context.Context, id string) (management.Environment, error) {
 	d := time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)
-	for i := 0; i < 26; i++ {
+	for i := 0; i <= 26; i++ {
 		v := sample(i)
 		if v.ID == id {
 			if i >= 6 && i < 25 {
@@ -77,6 +81,9 @@ func (h demoHost) ManagementEnvironment(_ context.Context, id string) (managemen
 				e.SchedulerState = "disabled"
 			}
 			// Site 9 is a private recovery copy; site 12 is cut over with a group still off.
+			if i == 26 {
+				e.State = "registered"
+			}
 			if i == 9 {
 				e.State, e.Workers, e.SchedulerState = "local-active", []management.Worker{}, "disabled"
 				e.Recovery = &management.Recovery{Private: true, PublicName: "orders.example.test", Cutover: "stop_web", Suspended: []management.SuspendedGroup{
@@ -90,9 +97,10 @@ func (h demoHost) ManagementEnvironment(_ context.Context, id string) (managemen
 	}
 	return management.Environment{}, nil
 }
+
 // Three published revisions per site: a CI deploy, a rollback and the live deploy.
 func (h demoHost) ManagementReleases(_ context.Context, id string, limit int) ([]management.Release, error) {
-	for i := 0; i < 26; i++ {
+	for i := 0; i <= 26; i++ {
 		if v := sample(i); v.ID == id {
 			out := []management.Release{}
 			for n, action := range []string{"deploy", "rollback", "deploy"} {
@@ -106,6 +114,7 @@ func (h demoHost) ManagementReleases(_ context.Context, id string, limit int) ([
 	}
 	return nil, site.ErrMissing
 }
+
 // The server-wide history: every sample site's releases, newest first.
 func (h demoHost) ManagementRecentReleases(ctx context.Context, limit int) ([]management.SiteRelease, error) {
 	var out []management.SiteRelease
@@ -119,10 +128,11 @@ func (h demoHost) ManagementRecentReleases(ctx context.Context, limit int) ([]ma
 	slices.SortStableFunc(out, func(a, b management.SiteRelease) int { return strings.Compare(b.PublishedAt, a.PublishedAt) })
 	return out[:min(limit, len(out))], nil
 }
+
 // One domain per site with a fixed certificate state: dispatch.io's renewal
 // is failing and the node site was never published.
 func (h demoHost) ManagementDomains(_ context.Context, id string) ([]management.Domain, error) {
-	for i := 0; i < 26; i++ {
+	for i := 0; i <= 26; i++ {
 		if v := sample(i); v.ID == id {
 			at := time.Date(2027, 11, 11, 9, 30, 0, 0, time.UTC).Format(time.RFC3339)
 			d := management.Domain{Domain: v.Domain, Status: "issued", Issuer: "letsencrypt", ExpiresAt: &at}
@@ -138,10 +148,11 @@ func (h demoHost) ManagementDomains(_ context.Context, id string) ([]management.
 	}
 	return nil, site.ErrMissing
 }
+
 // Container sites have an app database: northline.app is 342 MB, the Go
 // site's size timed out and the node site's provisioning stopped.
 func (h demoHost) ManagementDatabases(_ context.Context, id string) ([]management.Database, error) {
-	for i := 0; i < 26; i++ {
+	for i := 0; i <= 26; i++ {
 		if v := sample(i); v.ID == id {
 			d := management.Database{Name: "app", Engine: "postgresql-16", Status: "ready"}
 			switch v.Type {
@@ -161,9 +172,10 @@ func (h demoHost) ManagementDatabases(_ context.Context, id string) ([]managemen
 	}
 	return nil, site.ErrMissing
 }
+
 // The PHP site has three recovery points and an off-site daily schedule.
 func (h demoHost) ManagementBackups(_ context.Context, id string) (management.BackupList, error) {
-	for i := 0; i < 26; i++ {
+	for i := 0; i <= 26; i++ {
 		if v := sample(i); v.ID == id {
 			list := management.BackupList{Items: []management.RecoveryPoint{}}
 			if v.Type == "php" {
@@ -181,6 +193,7 @@ func (h demoHost) ManagementBackups(_ context.Context, id string) (management.Ba
 	}
 	return management.BackupList{}, site.ErrMissing
 }
+
 // Lab history: a fixed wave per range with a gap where the agent was stopped.
 func (h demoHost) ManagementHistory(_ context.Context, rangeCode string) (management.MetricHistory, error) {
 	minutes := management.HistoryRanges[rangeCode]
@@ -247,7 +260,7 @@ func (h demoHost) ManagementServices(context.Context) (management.ServiceList, e
 // One line every five minutes of the window; static and proxy sites have none.
 func (h demoHost) ManagementLogs(_ context.Context, id string, since, until time.Time, limit int) (out management.LogPage, before time.Time, err error) {
 	out.Lines = []management.LogLine{}
-	for i := 0; i < 26; i++ {
+	for i := 0; i <= 26; i++ {
 		v := sample(i)
 		if v.ID != id {
 			continue
@@ -303,7 +316,7 @@ func (h demoHost) ManagementStaging(_ context.Context, id string) (management.St
 	case stage.ID:
 		return management.Staging{Environment: "staging", Production: &prod}, nil
 	}
-	for i := 0; i < 26; i++ {
+	for i := 0; i <= 26; i++ {
 		if sample(i).ID == id {
 			return management.Staging{Environment: "production"}, nil
 		}
@@ -313,7 +326,7 @@ func (h demoHost) ManagementStaging(_ context.Context, id string) (management.St
 
 // Stored settings: names of application settings only, never values.
 func (h demoHost) ManagementSettings(_ context.Context, id string) (management.SiteSettings, error) {
-	for i := 0; i < 26; i++ {
+	for i := 0; i <= 26; i++ {
 		if v := sample(i); v.ID == id {
 			out := management.SiteSettings{Variables: []management.Variable{}}
 			switch v.Type {
@@ -329,6 +342,17 @@ func (h demoHost) ManagementSettings(_ context.Context, id string) (management.S
 		}
 	}
 	return management.SiteSettings{}, site.ErrMissing
+}
+func (h demoHost) ManagementRollback(ctx context.Context, id string) (management.RollbackPlan, Binding, error) {
+	e, err := h.ManagementEnvironment(ctx, id)
+	b := h.binding
+	b.Environment = id
+	return management.RollbackPlan{Domain: e.Domain, CurrentRevision: e.Revision, TargetRevision: e.Revision - 1, CurrentRelease: uuid.NewString(), TargetRelease: uuid.NewString(), CurrentAt: "2026-12-20T11:00:00Z", TargetAt: "2026-12-19T12:00:00Z", Workers: []management.RollbackGroup{{Group: "imports", Replicas: 2}}, Scheduler: true, Eligible: true, Digest: strings.Repeat("a", 64)}, b, err
+}
+func (h demoHost) ManagementRegistration(_ context.Context, a management.Application) (management.RegistrationPlan, Binding, error) {
+	b := h.binding
+	b.Environment = ""
+	return management.RegistrationPlan{Application: a, Bridge: a.Spec().Container(), Memory: 256, Warnings: []string{}, Available: a.Domain != sample(0).Domain, Digest: strings.Repeat("b", 64)}, b, nil
 }
 func (h demoHost) ManagementBackup(ctx context.Context, id string, revision int64) (string, Binding, error) {
 	e, err := h.ManagementEnvironment(ctx, id)
@@ -397,7 +421,11 @@ func TestLocalDashboard(t *testing.T) {
 		// Real acceptance, replay and authorized job reads. Simulate the executor
 		// finishing after the first status read, without running an archive.
 		if result.Job != nil && result.Job.State == "queued" {
-			if err := l.s.finish(result.Job.ID, Result{State: Success}); err != nil {
+			out := Result{State: Success}
+			if result.Job.Operation == "register" {
+				out.Info = sample(26).ID
+			}
+			if err := l.s.finish(result.Job.ID, out); err != nil {
 				t.Error(err)
 			}
 		}
