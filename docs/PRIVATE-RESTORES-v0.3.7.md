@@ -1,6 +1,6 @@
 # Closing the v0.3.7 private restore exception
 
-**Recovery drill, not yet run · deferred on 20 December 2026.** It runs in the [v0.3 closing acceptance](ROADMAP.md#rehearsals-and-closing-acceptance) on one rented AMD64 server, after v0.3.14 and before v0.4 work starts. Until then the exception stays open and is not counted as passed: a real restore of the VPS archives, with their AMD64 images pulled, remains unproven. Every release that changes restore, purge or the queue layout before then must pass the 32 purge, recovery, retirement and coverage lab cases on native AMD64, as v0.3.8 did. The drill was first due before the next release changing restore or purge; v0.3.9 changes the queue layout that purge and recovery check, and the owner chose to defer it rather than rent a server per release. This plan closes the [one-run private restore exception](milestones/v0.3.7.md#private-restore-exception). It restores the two VPS purge archives privately, each on its own fresh AMD64 guest, and checks every record the exception left unproven. Nothing in this plan touches the VPS or its live sites. A reviewer approves each gate before it starts.
+**Recovery drill, not yet run · due before the v0.3.9 live rehearsal.** It runs on two local AMD64 guests emulated with QEMU on the operator's Mac, so it needs no rented server. On 20 December 2026 it was briefly deferred to the end of v0.3 to avoid rental costs; once a local guest proved workable it moved back, because v0.3.9 changes the queue layout that purge and recovery check. Until it passes, the exception stays open and is not counted as passed. This plan closes the [one-run private restore exception](milestones/v0.3.7.md#private-restore-exception). It restores the two VPS purge archives privately, each on its own fresh AMD64 guest, and checks every record the exception left unproven. Nothing in this plan touches the VPS or its live sites. A reviewer approves each gate before it starts.
 
 ## What is being proven
 
@@ -17,19 +17,30 @@ Both come from server `2a0a7acd-12ad-4f80-aa4b-f0845127a691` at inventory 27 and
 
 ## Roles
 
-- **Operator.** Provisions and destroys the guests, decrypts every archive and key export, types every confirmation, and keeps all key material. No key, password or confirmation token passes through the reviewer.
-- **Reviewer.** Checks hashes and archives off-host, reads command output, and runs read-only checks on a guest only with the operator's approval for that gate. The reviewer never connects to the VPS without a separate approval for that exact command.
+- **Operator.** Approves creating and destroying each guest, decrypts every archive and key export, types every confirmation, and keeps all key material. No key, password or confirmation token passes through the reviewer.
+- **Reviewer.** Creates and deletes the local guests with the operator's approval, checks hashes and archives off-host, reads command output, and runs read-only checks on a guest only with the operator's approval for that gate. The reviewer never connects to the VPS without a separate approval for that exact command.
 
 ## P0 · Prepare (no server changes)
 
 1. **Archives.** On the operator computer, check both ciphertexts against the table and against each `SHA256SUMS`. Run the packaged v0.3.7 `backup check` on each decrypted copy as in the rehearsal, and confirm the counts and coverage digests above. Delete the plaintext afterwards.
 2. **Source key export.** The operator confirms privately that the VPS's host key export decrypts with its matching identity, as on 19 December. Keep it separate from both guests' exports. Stop if it is missing or fails.
 3. **Image list.** Record the pinned image reference and digest of every active container site in the archives. Source: one read-only `docker inspect` of the running hello containers on the VPS, run by the operator or by the reviewer with approval for that exact command. Nothing else is read from the VPS.
-4. **Two guests.** Provision two fresh Ubuntu 24.04 **amd64** servers with new identities, no sites and at least 20 GB free disk. Neither guest has a public DNS record, and no traffic is routed to either. Allow inbound SSH only from the operator. Allow outbound access only to the Ubuntu and Docker registries for install and image pulls. Neither guest can reach the VPS.
+4. **Two guests, one at a time.** Each guest is a fresh Ubuntu 24.04 **amd64** machine emulated by QEMU on the operator's Mac (see [Local guests](#local-guests)), with a new disk, a new SSH key and a new cloud-init identity, no sites and at least 20 GB of disk. Create the second guest only after the first is destroyed. Neither guest has a DNS record, and SSH is forwarded only to `127.0.0.1` on the Mac. Before any archive is copied in, a firewall rule inside the guest drops all traffic to the VPS address, and a test connection to the VPS must fail. Outbound access is otherwise open for package installation and image pulls; QEMU's user network cannot limit it by host.
 5. **Install and initialize v0.3.7** on each guest per [installation](INSTALLATION.md). Verify the archive hash above first. Download and confirm each guest's own [recovery export](INSTALLATION.md#4-download-and-confirm-recovery), stored apart from the VPS export.
 6. **Registry access.** On each guest, `docker pull` every digest from step 3 and confirm the platform is `linux/amd64`. Keep registry access through every later check, including after a reboot.
 
 Stop before P1 if any step fails or anything is uncertain.
+
+## Local guests
+
+Set up on 20 December 2026 in `/Volumes/Apps/keelstead-drill`, readable only by the operator:
+
+- **QEMU 11.2.0** from Homebrew, emulating `x86_64` with TCG (`-machine q35 -cpu max`), 4 CPUs and 4 GB of memory.
+- **Base image** `ubuntu-24.04-server-cloudimg-amd64.img`, SHA-256 `ce8aacfc51dca2628edf87901336f21d0443bb9961d8523e727f33d76c2c77e2`, matching Ubuntu's `SHA256SUMS`. Each guest boots from its own copy-on-write disk on top of it, so the base image never changes.
+- **Network** is QEMU user mode: the guest reaches out through the Mac, and only SSH is forwarded in, on `127.0.0.1`.
+- A throwaway test guest booted as `x86_64` Ubuntu 24.04.5 in about 45 seconds, reached Docker's registry and was deleted.
+
+Emulation is several times slower than real hardware. Record recovery times, but don't compare them with real servers. The drill proves that the archives restore and that their AMD64 images pull and run, not performance.
 
 ## P1 · Restore the before-removal archive on guest 1
 
@@ -58,7 +69,8 @@ Repeat P1 on the second guest with `ID=427ce9cd-8547-43f7-aaa7-08b4a274fe2b`. Th
 ## P3 · Record and tear down
 
 1. Record both restores in the v0.3.7 exception section and the v0.3.8 checklist. For each restore, include the backup ID, ciphertext hash, guest server ID, image digests pulled, recovery time and every check above.
-2. Both guests hold real data. The operator destroys both guests and their disks, then discards each guest's own recovery export. Keep the archives, the VPS key export and the evidence.
+2. Both guests hold real data. Once each guest's checks are recorded, stop it and delete its disk, seed image and SSH key; the operator then discards that guest's own recovery export. Keep the archives, the VPS key export and the evidence.
+3. After both restores, remove the local setup with the operator's approval of the exact list: uninstall QEMU and only the Homebrew packages it added (recorded in `/Volumes/Apps/keelstead-drill/baseline`), delete the base image and the folder. Three packages QEMU upgraded (`jpeg-turbo`, `libyaml`, `xz`) stay at their newer versions.
 
 ## Stop rules
 
@@ -69,5 +81,6 @@ Repeat P1 on the second guest with `ID=427ce9cd-8547-43f7-aaa7-08b4a274fe2b`. Th
   - an active non-loopback origin;
   - a check that does not match the expected count.
 - Keep a failed guest isolated, then destroy it. Retry only on a new guest. Never remove the pending marker to get past a check.
+- **Guest network.** A guest can reach the internet through the Mac, not only the Ubuntu and Docker registries. The in-guest rule blocking the VPS, and a failed test connection to it, replace the registry-only limit. That deviation also needs the reviewer's approval in P0.
 - **The VPS stays online.** [Backup recovery](BACKUP-RECOVERY.md#run-the-private-restore) asks for the source host to be offline during verification. This plan replaces that with guest isolation instead: no route to the VPS, no public names, suspended workers, and no timers. That deviation needs the reviewer's approval in P0.
 - Never point `hello.keelstead.dev` or `hello.keelstead.test` at a guest, and never change the VPS.
