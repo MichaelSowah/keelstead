@@ -202,6 +202,17 @@ async function run(engine) {
     assert.ok(firstPage.some(r=>/ \[redacted\]$/.test(r)))
     assert.equal(await p.getByRole('button',{name:'Export logs'}).getAttribute('aria-disabled'),'true')
     await check('logs')
+    const logSearch = p.getByRole('searchbox',{name:'Search logs'})
+    await logSearch.focus()
+    assert.deepEqual(await logSearch.evaluate(input => {
+      const label = input.closest('label')
+      const field = getComputedStyle(label)
+      const inner = getComputedStyle(input)
+      const search = label.getBoundingClientRect()
+      const stream = label.parentElement.querySelector('[role=combobox]').getBoundingClientRect()
+      return [field.outlineStyle, inner.outlineStyle, inner.boxShadow, search.y === stream.y && search.height === stream.height]
+    }), ['solid','none','none',true])
+    await check('logs-focus')
     await click('Show older lines')
     await p.waitForFunction(()=>document.querySelectorAll('.logs > div').length===200)
     await click('Show older lines')

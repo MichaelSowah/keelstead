@@ -17,6 +17,17 @@
 .controlField input {
   width: 100%;
 }
+.logFilters .find {
+  margin-top: 0;
+  height: 35px;
+}
+.logFilters .find:focus-within {
+  outline: 2px solid var(--blue);
+  outline-offset: 1px;
+}
+.logFilters .find input:focus {
+  outline: none;
+}
 .siteSearch input {
   padding-left: 22px;
 }
