@@ -1,0 +1,175 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package management
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"mime"
+	"net/http"
+	"regexp"
+	"strings"
+
+	"github.com/keelstead/keelstead/internal/site"
+)
+
+type RollbackGroup struct {
+	Group    string `json:"group"`
+	Replicas int    `json:"replicas"`
+}
+type RollbackPlan struct {
+	Domain          string          `json:"domain"`
+	CurrentRevision int64           `json:"currentRevision"`
+	TargetRevision  int64           `json:"targetRevision"`
+	CurrentRelease  string          `json:"currentRelease"`
+	TargetRelease   string          `json:"targetRelease"`
+	CurrentAt       string          `json:"currentAt"`
+	TargetAt        string          `json:"targetAt"`
+	Workers         []RollbackGroup `json:"workers"`
+	Scheduler       bool            `json:"scheduler"`
+	Eligible        bool            `json:"eligible"`
+	Refusal         string          `json:"refusal"`
+	Digest          string          `json:"planDigest"`
+}
+type Application struct {
+	Type   string `json:"type"`
+	Domain string `json:"domain"`
+	Port   *int   `json:"port,omitempty"`
+	Health string `json:"healthPath,omitempty"`
+	SPA    *bool  `json:"spa,omitempty"`
+}
+type RegistrationPlan struct {
+	Application Application `json:"application"`
+	Available   bool        `json:"available"`
+	Memory      int64       `json:"memoryMiB"`
+	Bridge      bool        `json:"bridge"`
+	Warnings    []string    `json:"warnings"`
+	Digest      string      `json:"planDigest"`
+}
+type ActionInput struct {
+	Application
+	Revision    int64  `json:"expectedRevision,omitempty"`
+	TypedDomain string `json:"typedDomain,omitempty"`
+	Digest      string `json:"planDigest,omitempty"`
+}
+
+func (a Application) Spec() site.Spec {
+	s := site.Spec{Domain: a.Domain, Type: a.Type, Health: a.Health}
+	if a.Port != nil {
+		s.Port = *a.Port
+	}
+	if a.SPA != nil {
+		s.SPA = *a.SPA
+		s.Health = "/"
+	}
+	return s
+}
+
+var PlanHash = regexp.MustCompile("^[a-f0-9]{64}$")
+
+// Use exact keys, including case, and distinguish omitted fields from zero.
+func ParseAction(op string, data []byte) (in ActionInput, ok bool) {
+	if len(data) > 4096 {
+		return in, false
+	}
+	d := json.NewDecoder(bytes.NewReader(data))
+	if v, e := d.Token(); e != nil || v != json.Delim('{') {
+		return in, false
+	}
+	fields := map[string]bool{}
+	for d.More() {
+		k, e := d.Token()
+		name, valid := k.(string)
+		var raw json.RawMessage
+		if e != nil || !valid || fields[name] || d.Decode(&raw) != nil || string(raw) == "null" {
+			return in, false
+		}
+		fields[name] = true
+	}
+	if json.Unmarshal(data, &in) != nil {
+		return in, false
+	}
+	needs := func(names ...string) bool {
+		if len(names) != len(fields) {
+			return false
+		}
+		for _, s := range names {
+			if !fields[s] {
+				return false
+			}
+		}
+		return true
+	}
+	if op != "register_preview" {
+		if !PlanHash.MatchString(in.Digest) || !fields["planDigest"] {
+			return in, false
+		}
+		delete(fields, "planDigest")
+	}
+	if op == "rollback" {
+		name, e := site.Domain(in.TypedDomain)
+		return in, needs("typedDomain", "expectedRevision") && in.Revision >= 2 && e == nil && name == in.TypedDomain
+	}
+	name, e := site.Domain(in.Domain)
+	if e != nil || site.CheckCustomerDomain(name) != nil || op == "register" && name != in.Domain {
+		return in, false
+	}
+	in.Domain = name
+	switch in.Type {
+	case "static":
+		ok = needs("domain", "type", "spa")
+	case "proxy":
+		if !fields["healthPath"] {
+			in.Health = "/"
+			fields["healthPath"] = true
+		}
+		ok = needs("domain", "type", "healthPath")
+	default:
+		ok = needs("domain", "type", "port", "healthPath")
+	}
+	return in, ok && in.Spec().Validate() == nil
+}
+
+func parseAction(r *http.Request, q *Request) {
+	if r.URL.RawQuery != "" || r.URL.RawPath != "" || r.URL.ForceQuery {
+		return
+	}
+	const root = "/api/v1/environments"
+	var op, id string
+	switch r.URL.Path {
+	case root:
+		op = "register"
+	case root + "/preview":
+		op = "register_preview"
+	default:
+		tail, ok := strings.CutPrefix(r.URL.Path, root+"/")
+		target, route := strings.CutSuffix(tail, "/rollback")
+		if !ok || !route || len(target) != 36 || strings.Contains(target, "/") {
+			return
+		}
+		id = target
+		op = "rollback"
+	}
+	key := r.Header.Get("Idempotency-Key")
+	if op == "register_preview" {
+		if len(r.Header.Values("Idempotency-Key")) != 0 {
+			return
+		}
+	} else if len(r.Header.Values("Idempotency-Key")) != 1 || len(key) != 36 {
+		return
+	}
+	typ, _, e := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if e != nil || typ != "application/json" || len(r.Header.Values("Content-Type")) != 1 {
+		return
+	}
+	data, e := io.ReadAll(io.LimitReader(r.Body, 4097))
+	if e != nil {
+		return
+	}
+	if _, ok := ParseAction(op, data); !ok {
+		return
+	}
+	q.Action, q.Target, q.Key, q.Body = op, id, key, data
+}

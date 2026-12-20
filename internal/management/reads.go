@@ -279,6 +279,7 @@ type AuditEvent struct {
 
 // AuditEvents are the event codes the audit read returns.
 var AuditEvents = map[string]bool{
+	"register.accepted": true, "register.transition": true, "rollback.accepted": true, "rollback.transition": true,
 	"session.login": true, "session.logout": true, "backup.accepted": true, "backup.transition": true,
 	"operator.create": true, "operator.reset": true, "operator.revoke": true, "sessions.revoke": true,
 	"api.enable": true, "api.disable": true, "denial": true,
@@ -407,6 +408,8 @@ type JobPage struct {
 	NextCursor string       `json:"nextCursor"`
 }
 type JobStatus struct {
+	CommittedRevision int64    `json:"committedRevision,omitempty"`
+	PendingFollowUps  []string `json:"pendingFollowUps,omitempty"`
 	JobSummary
 	WaitCode           string `json:"waitCode"`
 	BlocksLaterChanges bool   `json:"blocksLaterChanges"`
@@ -483,7 +486,7 @@ func parseRead(r *http.Request, req *Request) {
 		return
 	}
 	if rest, ok := strings.CutPrefix(r.URL.Path, list+"/"); ok {
-		for suffix, action := range map[string]string{"/releases": "releases", "/domains": "domains", "/databases": "databases", "/backups": "backups", "/settings": "settings", "/staging": "staging"} {
+		for suffix, action := range map[string]string{"/rollback/preview": "rollback_preview", "/releases": "releases", "/domains": "domains", "/databases": "databases", "/backups": "backups", "/settings": "settings", "/staging": "staging"} {
 			if id, ok := strings.CutSuffix(rest, suffix); ok && len(id) == 36 && !strings.Contains(id, "/") {
 				req.Action, req.Target = action, id
 				return

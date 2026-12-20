@@ -1,0 +1,164 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package host
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/inventory"
+	"github.com/keelstead/keelstead/internal/management"
+	"github.com/keelstead/keelstead/internal/site"
+)
+
+func planHash(values ...any) string {
+	data, err := json.Marshal(values)
+	if err != nil {
+		return ""
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(data))
+}
+
+func registrationBinding(db *inventory.Store, h inventory.Server, spec site.Spec) (agent.Binding, string, error) {
+	b := agent.Binding{Server: h.ID}
+	v, e := db.BackupSchema()
+	if e != nil {
+		return b, "", e
+	}
+	if v != inventory.PurgeSchemaVersion {
+		return b, "", agent.ErrActionSchema
+	}
+	b.Inventory, e = db.InventoryID()
+	return b, planHash("register/v1", b, spec), e
+}
+
+func (m SiteManager) ManagementRegistration(ctx context.Context, a management.Application) (p management.RegistrationPlan, b agent.Binding, err error) {
+	spec := a.Spec()
+	if err = spec.Validate(); err != nil {
+		return
+	}
+	if err = site.CheckCustomerDomain(spec.Domain); err != nil {
+		return
+	}
+	err = m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) error {
+		var e error
+		b, p.Digest, e = registrationBinding(db, h, spec)
+		if e != nil {
+			return e
+		}
+		taken, e := db.DomainTaken(ctx, spec.Domain)
+		if e != nil {
+			return e
+		}
+		p.Application, p.Available, p.Warnings = a, !taken, []string{}
+		if spec.Container() {
+			p.Memory = (site.Site{}).MemoryLimit()
+			p.Bridge = true
+			p.Warnings = []string{"capacity_at_deploy"}
+		}
+		return nil
+	})
+	return
+}
+
+func rollbackPlan(db *inventory.Store, s site.Site, b agent.Binding) (management.RollbackPlan, error) {
+	p := management.RollbackPlan{Domain: s.Domain, CurrentRevision: s.Revision, CurrentRelease: s.Active.ReleaseID, Workers: []management.RollbackGroup{}}
+	var e error
+	if s.Revision > 0 {
+		p.CurrentAt, e = db.Published(s.ID, s.Revision)
+		if e != nil {
+			return p, e
+		}
+	}
+	switch {
+	case s.Stopped:
+		p.Refusal = "stopped"
+	case s.Candidate.Open():
+		p.Refusal = "candidate_pending"
+	case s.Revision < 2:
+		p.Refusal = "no_previous"
+	}
+	if p.Refusal != "" {
+		return p, nil
+	}
+	previous, rev, e := previousRevision(db, s)
+	if errors.Is(e, errConfigChanged) {
+		p.Refusal = "configuration_changed"
+		return p, nil
+	}
+	if errors.Is(e, errNoPrevious) {
+		p.Refusal = "no_previous"
+		return p, nil
+	}
+	if e != nil {
+		return p, e
+	}
+	p.TargetRevision, p.TargetRelease = rev, previous.ReleaseID
+	p.TargetAt, e = db.Published(s.ID, rev)
+	if e != nil {
+		return p, e
+	}
+	procs, e := db.Processes(s)
+	if e != nil {
+		return p, e
+	}
+	for _, pr := range procs {
+		if pr.Role == "scheduler" {
+			p.Scheduler = pr.Enabled
+			continue
+		}
+		if pr.Slot > 1 {
+			continue
+		}
+		n := pr.Replicas
+		if pr.Slot == 0 && pr.Enabled {
+			n = 1
+		}
+		name := pr.Group
+		if name == "" {
+			name = "default"
+		}
+		p.Workers = append(p.Workers, management.RollbackGroup{Group: name, Replicas: n})
+	}
+	p.Eligible = true
+	p.Digest = planHash("rollback/v1", b, p, s.Active.ID, previous.ID, procs)
+	return p, nil
+}
+
+func (m SiteManager) ManagementRollback(ctx context.Context, id string) (p management.RollbackPlan, b agent.Binding, err error) {
+	err = m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) error {
+		s, e := db.ActiveEnvironment(ctx, id)
+		if e != nil {
+			return e
+		}
+		if s.ServerID != h.ID {
+			return site.ErrMissing
+		}
+		identity, e := db.InventoryID()
+		if e != nil {
+			return e
+		}
+		b = agent.Binding{Server: h.ID, Inventory: identity, Environment: id, Config: s.Config}
+		p, e = rollbackPlan(db, s, b)
+		return e
+	})
+	if err == nil && p.Eligible {
+		// The same preflight protects the CLI and the API. No writer or queue
+		// lock is held while inspecting services, artifacts or the bridge pool.
+		r := agent.Request{Operation: "rollback", Domain: p.Domain, ExpectedRevision: p.CurrentRevision, PlanDigest: p.Digest}
+		probe, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		if _, e := m.bindContext(probe, r, &b, m.host.settledOrOwned); e != nil {
+			p.Eligible = false
+			p.Refusal = "unavailable"
+			p.Digest = ""
+		}
+	}
+	return
+}

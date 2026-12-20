@@ -117,6 +117,12 @@ func (s *Store) InterruptedRequests() ([]string, error) {
 }
 
 func (s *Store) FinishInterrupted(id, state, result string) error {
+	if state == "succeeded" && id != s.request {
+		env, e := s.RegisteredRequest(id)
+		if e == nil && env == result {
+			return s.finishRequest(id, state, result)
+		}
+	}
 	if id == s.request || (state != "review" && state != "switched") {
 		return errors.New("invalid recovery outcome")
 	}

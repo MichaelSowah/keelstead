@@ -28,7 +28,7 @@ const historySelect = `SELECT r.rowid,r.id,r.operation,r.actor,r.domain,r.revisi
  r.submitted,r.started,r.finished,r.result=?,
  EXISTS(SELECT 1 FROM acknowledgements k WHERE k.id=r.id),
  coalesce(json_extract(r.binding,'$.Server'),''),coalesce(json_extract(r.binding,'$.Inventory'),''),
- coalesce(json_extract(r.binding,'$.Environment'),'') FROM requests r`
+ coalesce(CASE WHEN r.operation='register' AND r.state='succeeded' THEN r.result ELSE json_extract(r.binding,'$.Environment') END,'') FROM requests r`
 
 type historyRow struct {
 	rowid                               int64
@@ -64,7 +64,7 @@ func (h historyRow) summary(active bool) management.JobSummary {
 		Source: "dashboard", Acknowledged: h.acked, SubmittedAt: stamp(h.submitted),
 		StartedAt: stamp(h.started), FinishedAt: stamp(h.finished)}
 	switch h.operation {
-	case "backup", "deploy", "rollback", "promote", "migrate", "discard":
+	case "register", "backup", "deploy", "rollback", "promote", "migrate", "discard":
 		s.Operation = h.operation
 	}
 	if h.domain == "" {

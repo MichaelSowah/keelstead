@@ -272,7 +272,7 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 	err := q.store.db.QueryRowContext(ctx, historySelect+` WHERE r.id=?`, BackupStorageFailure, id).Scan(h.dest()...)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = q.store.db.QueryRowContext(ctx, `SELECT 0,job,'backup',actor,domain,revision,state,'','','',0,0,
- server,inventory,environment FROM api_backups WHERE job=?`, id).Scan(h.dest()...)
+ server,inventory,environment FROM api_backups WHERE job=?1 UNION ALL SELECT 0,job,operation,actor,domain,revision,state,'','','',0,0,server,inventory,coalesce(environment,'') FROM api_actions WHERE job=?1`, id).Scan(h.dest()...)
 	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, site.ErrMissing
@@ -290,6 +290,21 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 	}
 	b := Binding{Server: h.server, Inventory: h.inventory, Environment: h.environment}
 	out := management.JobStatus{JobSummary: h.summary(active), WaitCode: "none"}
+	if h.actor != localActor && (h.operation == "rollback" || h.operation == "register") {
+		var result string
+		if err = q.store.db.QueryRowContext(ctx, "SELECT outcome FROM api_actions WHERE job=?", id).Scan(&result); err != nil {
+			return nil, err
+		}
+		if h.state == Failed && (result == "stale_plan" || result == "domain_taken") {
+			out.ResultCode = result
+		}
+		if h.operation == "rollback" && (h.state == Success || h.state == Switched) {
+			out.CommittedRevision = h.revision + 1
+			if h.state == Switched {
+				out.PendingFollowUps = []string{"workers", "scheduler", "cleanup"}
+			}
+		}
+	}
 	state := h.state
 	err = nil
 	switch state {

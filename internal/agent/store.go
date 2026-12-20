@@ -269,7 +269,7 @@ func (s *store) load(j *Job) (Request, error) {
 		return r, errors.New("request attribution changed")
 	}
 	copy(j.Fingerprint[:], fp)
-	if Decode(raw, &r) != nil || r.Validate() != nil || r.ID != j.ID || r.Operation != j.Operation || r.Domain != j.Domain || r.ExpectedRevision != j.ExpectedRevision {
+	if Decode(raw, &r) != nil || !validSealed(r, j.Actor) || r.ID != j.ID || r.Operation != j.Operation || r.Domain != j.Domain || r.ExpectedRevision != j.ExpectedRevision {
 		return r, errors.New("request metadata mismatch")
 	}
 	if j.Actor != localActor && j.Operation != "backup" {
