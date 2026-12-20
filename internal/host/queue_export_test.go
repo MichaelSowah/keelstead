@@ -91,7 +91,21 @@ func TestQueueExportOffline(t *testing.T) {
 			t.Fatal("partial export")
 		}
 	}
+	abandoned, e := filepath.Glob(root + "/.queue-export-*")
+	must(t, e)
+	if len(abandoned) != 1 {
+		t.Fatal(abandoned)
+	}
+	unknown := abandoned[0][:strings.LastIndex(abandoned[0], "-")+1] + "0123456789"
+	must(t, os.Mkdir(unknown, 0700))
+	must(t, os.WriteFile(unknown+"/keep", []byte("safe"), 0600))
 	must(t, m.ExportQueue(ctx, out))
+	if _, e = os.Lstat(abandoned[0]); !os.IsNotExist(e) {
+		t.Fatal("left interrupted export", e)
+	}
+	if string(read(t, unknown+"/keep")) != "safe" {
+		t.Fatal("removed unrelated directory")
+	}
 	if m.ExportQueue(ctx, out) == nil || !bytes.Equal(before, read(t, path)) {
 		t.Fatal("overwrote previous output or changed source")
 	}
