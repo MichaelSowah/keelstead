@@ -27,6 +27,9 @@ const pageSize = 25
 type managementReader interface {
 	ManagementList(context.Context, string, int) ([]management.SiteItem, error)
 	ManagementEnvironment(context.Context, string) (management.Environment, error)
+	ManagementRelease(context.Context, string, int64) (management.ReleaseDetail, error)
+	ManagementCandidate(context.Context, string) (management.CandidateStatus, error)
+	ManagementCI(context.Context, string) (management.CIHistory, error)
 	ManagementReleases(context.Context, string, int) ([]management.Release, error)
 	ManagementRecentReleases(context.Context, int) ([]management.SiteRelease, error)
 	ManagementDomains(context.Context, string) ([]management.Domain, error)
@@ -107,6 +110,11 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 			err = site.ErrMissing
 		}
 		res.Environment = &env
+	case "release", "candidate", "ci":
+		if r.Action == "release" && (r.Revision == nil || !management.ValidRevision(*r.Revision)) {
+			return a.deny(ctx, "invalid"), nil
+		}
+		res, err = deploymentResponse(ctx, reader, r)
 	case "releases":
 		var list management.ReleaseList
 		list.Items, err = reader.ManagementReleases(ctx, r.Target, pageSize)
@@ -446,4 +454,78 @@ func (a *authenticator) logCursor(session [32]byte, target, view string, nanos i
 	stamp := fmt.Sprintf("%019d", nanos)
 	msg := append(append(append([]byte(nil), session[:]...), target+"/"+view+"/"...), stamp...)
 	return stamp + "." + base64.RawURLEncoding.EncodeToString(a.s.mac("logs", msg))
+}
+
+// Inventory open and SQLite busy waits can outlast a context. Bound the
+// response time and keep the slot occupied until the actual work ends.
+var deploymentSlots = make(chan struct{}, 4)
+
+func deploymentResponse(ctx context.Context, reader managementReader, r management.Request) (management.Response, error) {
+	scan, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	select {
+	case deploymentSlots <- struct{}{}:
+	default:
+		return management.Response{}, errors.New("deployment inspection busy")
+	}
+	type result struct {
+		response management.Response
+		err      error
+	}
+	done := make(chan result, 1)
+	go func() {
+		defer func() { <-deploymentSlots }()
+		res, err := readDeployment(scan, reader, r)
+		done <- result{res, err}
+	}()
+	select {
+	case <-scan.Done():
+		return management.Response{}, scan.Err()
+	case v := <-done:
+		if scan.Err() != nil {
+			return management.Response{}, scan.Err()
+		}
+		return v.response, v.err
+	}
+}
+
+func readDeployment(scan context.Context, reader managementReader, r management.Request) (management.Response, error) {
+	var res management.Response
+	var err error
+	var id string
+	switch r.Action {
+	case "release":
+		var detail management.ReleaseDetail
+		detail, err = reader.ManagementRelease(scan, r.Target, *r.Revision)
+		if err == nil && detail.Revision != *r.Revision {
+			err = site.ErrMissing
+		}
+		id, res.Release = detail.EnvironmentID, &detail
+	case "candidate":
+		var status management.CandidateStatus
+		status, err = reader.ManagementCandidate(scan, r.Target)
+		id, res.Candidate = status.EnvironmentID, &status
+	case "ci":
+		var history management.CIHistory
+		history, err = reader.ManagementCI(scan, r.Target)
+		if len(history.Items) > pageSize {
+			return management.Response{}, errors.New("CI history exceeds limit")
+		}
+		if history.Items == nil {
+			history.Items = []management.CIRequest{}
+		}
+		id, res.CI = history.EnvironmentID, &history
+	}
+	if err == nil && id != r.Target {
+		err = site.ErrMissing
+	}
+
+	if err != nil {
+		return management.Response{}, err
+	}
+	data, err := json.Marshal(res)
+	if err != nil || len(data) > 64<<10 {
+		return management.Response{}, errors.New("deployment read exceeds budget")
+	}
+	return res, nil
 }

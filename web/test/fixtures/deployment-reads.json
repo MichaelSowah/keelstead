@@ -1,0 +1,52 @@
+{
+  "release": {
+    "environmentId": "11111111-1111-4111-8111-111111111111",
+    "revision": 3, "publishedAt": "2026-12-20T12:00:00Z",
+    "action": "deploy", "visibility": "local", "source": "operator", "live": true,
+    "kind": "image", "runtime": "PHP 8.5.2",
+    "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "candidate": {
+    "environmentId": "11111111-1111-4111-8111-111111111111",
+    "candidate": {
+      "id": "22222222-2222-4222-8222-222222222222", "step": "ready",
+      "kind": "image", "runtime": "PHP 8.5.3",
+      "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    }
+  },
+  "empty": {
+    "environmentId": "33333333-3333-4333-8333-333333333333",
+    "candidate": null
+  },
+  "sources": {
+    "environmentId": "11111111-1111-4111-8111-111111111111",
+    "repository": "registry.example.com/team/app", "origins": [], "truncated": false
+  },
+  "proxy": {
+    "environmentId": "44444444-4444-4444-8444-444444444444",
+    "repository": "",
+    "origins": [{"url": "http://127.0.0.1:12000", "address": "127.0.0.1:12000"}],
+    "truncated": false
+  },
+  "ci": {
+    "environmentId": "55555555-5555-4555-8555-555555555555",
+    "items": [
+      {
+        "startedAt": "2026-12-20T12:02:00Z", "visibility": "public",
+        "expectedRevision": 3, "committedRevision": 4,
+        "candidateStep": "ready", "routeStep": "draining",
+        "digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      },
+      {
+        "startedAt": "2026-12-20T12:01:00Z", "visibility": "public",
+        "expectedRevision": 3, "committedRevision": 0,
+        "candidateStep": "failed", "routeStep": "none",
+        "digest": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      }
+    ]
+  },
+  "settings": {
+    "port": 8080, "healthPath": "/up", "memoryMiB": 512, "liveMemoryMiB": 256,
+    "uploads": true, "spa": false, "variables": [{"name": "APP_KEY", "secret": true}], "pending": false
+  }
+}

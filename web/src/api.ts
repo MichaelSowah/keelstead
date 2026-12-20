@@ -165,6 +165,7 @@ export interface SiteSettings {
   port: number
   healthPath: string
   memoryMiB: number
+  liveMemoryMiB: number | null
   uploads: boolean
   spa: boolean
   variables: Variable[]
@@ -173,7 +174,9 @@ export interface SiteSettings {
 const settingName = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/
 export const validSettings = (x: SiteSettings) => Number.isSafeInteger(x.port) && x.port >= 0 && x.port <= 65535 &&
   typeof x.healthPath === 'string' && (x.healthPath === '' || /^\/[A-Za-z0-9._~/-]{0,254}$/.test(x.healthPath)) &&
-  Number.isSafeInteger(x.memoryMiB) && x.memoryMiB >= 0 && typeof x.uploads === 'boolean' &&
+  Number.isSafeInteger(x.memoryMiB) && x.memoryMiB >= 0 &&
+  (x.liveMemoryMiB === null || (x.memoryMiB > 0 && Number.isSafeInteger(x.liveMemoryMiB) && x.liveMemoryMiB > 0)) &&
+  typeof x.uploads === 'boolean' &&
   typeof x.spa === 'boolean' && typeof x.pending === 'boolean' && Array.isArray(x.variables) && x.variables.length <= 500 &&
   x.variables.every((v) => typeof v.name === 'string' && settingName.test(v.name) && typeof v.secret === 'boolean')
 // The host's facts and current readings; null when not taken.

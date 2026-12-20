@@ -1,0 +1,46 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package management
+
+// ValidRevision restricts a published revision to an exact JavaScript integer.
+func ValidRevision(n int64) bool { return n > 0 && n <= 1<<53-1 }
+
+// Artifact deliberately has no image name, address or raw probe result.
+type Artifact struct {
+	Kind    string `json:"kind"`
+	Runtime string `json:"runtime"`
+	Digest  string `json:"digest"`
+}
+
+type ReleaseDetail struct {
+	EnvironmentID string `json:"environmentId"`
+	Release
+	Artifact
+}
+
+type PrivateCandidate struct {
+	ID   string `json:"id"`
+	Step string `json:"step"`
+	Artifact
+}
+
+type CandidateStatus struct {
+	EnvironmentID string            `json:"environmentId"`
+	Candidate     *PrivateCandidate `json:"candidate"`
+}
+
+type CIRequest struct {
+	StartedAt         string `json:"startedAt"`
+	Visibility        string `json:"visibility"`
+	ExpectedRevision  int64  `json:"expectedRevision"`
+	CommittedRevision int64  `json:"committedRevision"`
+	CandidateStep     string `json:"candidateStep"`
+	RouteStep         string `json:"routeStep"`
+	Digest            string `json:"digest"`
+}
+
+type CIHistory struct {
+	EnvironmentID string      `json:"environmentId"`
+	Items         []CIRequest `json:"items"`
+}

@@ -5,6 +5,7 @@ package management
 
 import (
 	"net/http"
+	"strconv"
 	"strings"
 )
 
@@ -164,13 +165,14 @@ type BackupList struct {
 // the latest settings revision; values, images and proxy addresses never
 // leave the agent. Pending means that revision is not live yet.
 type SiteSettings struct {
-	Port       int        `json:"port"`
-	HealthPath string     `json:"healthPath"`
-	MemoryMiB  int64      `json:"memoryMiB"`
-	Uploads    bool       `json:"uploads"`
-	SPA        bool       `json:"spa"`
-	Variables  []Variable `json:"variables"`
-	Pending    bool       `json:"pending"`
+	Port          int        `json:"port"`
+	HealthPath    string     `json:"healthPath"`
+	MemoryMiB     int64      `json:"memoryMiB"`
+	LiveMemoryMiB *int64     `json:"liveMemoryMiB"`
+	Uploads       bool       `json:"uploads"`
+	SPA           bool       `json:"spa"`
+	Variables     []Variable `json:"variables"`
+	Pending       bool       `json:"pending"`
 }
 
 // Variable is an application setting's name and whether it is secret.
@@ -486,7 +488,14 @@ func parseRead(r *http.Request, req *Request) {
 		return
 	}
 	if rest, ok := strings.CutPrefix(r.URL.Path, list+"/"); ok {
-		for suffix, action := range map[string]string{"/rollback/preview": "rollback_preview", "/releases": "releases", "/domains": "domains", "/databases": "databases", "/backups": "backups", "/settings": "settings", "/staging": "staging"} {
+		if id, raw, ok := strings.Cut(rest, "/releases/"); ok {
+			n, err := strconv.ParseInt(raw, 10, 64)
+			if len(id) == 36 && !strings.Contains(id, "/") && err == nil && ValidRevision(n) && strconv.FormatInt(n, 10) == raw {
+				req.Action, req.Target, req.Revision = "release", id, &n
+			}
+			return
+		}
+		for suffix, action := range map[string]string{"/candidate": "candidate", "/ci": "ci", "/rollback/preview": "rollback_preview", "/releases": "releases", "/domains": "domains", "/databases": "databases", "/backups": "backups", "/settings": "settings", "/staging": "staging"} {
 			if id, ok := strings.CutSuffix(rest, suffix); ok && len(id) == 36 && !strings.Contains(id, "/") {
 				req.Action, req.Target = action, id
 				return

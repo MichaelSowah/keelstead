@@ -197,6 +197,12 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			_ = enc.Encode(res.Page)
 		case "environment":
 			_ = enc.Encode(res.Environment)
+		case "release":
+			_ = enc.Encode(res.Release)
+		case "candidate":
+			_ = enc.Encode(res.Candidate)
+		case "ci":
+			_ = enc.Encode(res.CI)
 		case "releases":
 			_ = enc.Encode(res.Releases)
 		case "recent_releases":

@@ -24,6 +24,7 @@ type readHost struct {
 	wrong   bool
 	failure error
 	batches int
+	ciRows  []management.CIRequest
 	logs    []logCall
 	before  time.Time
 }
@@ -52,6 +53,27 @@ func (f *readHost) ManagementEnvironment(_ context.Context, id string) (manageme
 		id = uuid.NewString()
 	}
 	return management.Environment{Summary: management.Summary{ID: id}}, f.failure
+}
+func (f *readHost) ManagementRelease(_ context.Context, id string, n int64) (management.ReleaseDetail, error) {
+	if f.during != nil {
+		f.during()
+	}
+	if f.wrong {
+		n++
+	}
+	return management.ReleaseDetail{EnvironmentID: f.binding.Environment, Release: management.Release{Revision: n}}, f.failure
+}
+func (f *readHost) ManagementCandidate(_ context.Context, id string) (management.CandidateStatus, error) {
+	if f.during != nil {
+		f.during()
+	}
+	return management.CandidateStatus{EnvironmentID: f.binding.Environment}, f.failure
+}
+func (f *readHost) ManagementCI(_ context.Context, id string) (management.CIHistory, error) {
+	if f.during != nil {
+		f.during()
+	}
+	return management.CIHistory{EnvironmentID: f.binding.Environment, Items: f.ciRows}, f.failure
 }
 func (f *readHost) ManagementReleases(_ context.Context, id string, limit int) ([]management.Release, error) {
 	if f.during != nil {
@@ -539,4 +561,96 @@ func TestManagementLogsRead(t *testing.T) {
 	unknown := inner
 	unknown.Target = uuid.NewString()
 	l.check(unknown, "not_found")
+}
+
+func TestDeploymentReadAuthority(t *testing.T) {
+	for _, action := range []string{"candidate", "ci", "release"} {
+		t.Run(action, func(t *testing.T) {
+			l, h, r := readLab(t)
+			r.Action = action
+			r.Target = h.binding.Environment
+			if action == "release" {
+				l.check(r, "invalid")
+				for _, n := range []int64{-1, 0, 1 << 53} {
+					r.Revision = &n
+					l.check(r, "invalid")
+				}
+				r.Revision = new(int64(3))
+				h.wrong = true
+				l.check(r, "not_found")
+				h.wrong = false
+			}
+			l.check(r, action)
+			bad := r
+			bad.Target = uuid.NewString()
+			l.check(bad, "not_found")
+			bad = r
+			bad.Session = ""
+			l.check(bad, "session")
+			bad = r
+			bad.Origin = "https://other.test"
+			l.check(bad, "origin")
+			h.during = func() { must(t, l.admin.Control(t.Context(), "operator.revoke")) }
+			res := l.check(r, "session")
+			if res.CI != nil || res.Release != nil || res.Candidate != nil {
+				t.Fatal("revoked read returned data")
+			}
+		})
+	}
+}
+
+func TestDeploymentReadLimitsAndQueueProgress(t *testing.T) {
+	l, h, r := readLab(t)
+	r.Action, r.Target = "ci", h.binding.Environment
+	h.ciRows = make([]management.CIRequest, pageSize+1)
+	l.check(r, "unavailable")
+	h.ciRows = []management.CIRequest{{Digest: strings.Repeat("a", 64<<10)}}
+	l.check(r, "unavailable")
+	h.ciRows = nil
+	id := seed(t, l, 1, "queued")[0]
+	entered, release := make(chan struct{}), make(chan struct{})
+	h.during = func() { close(entered); <-release }
+	done := make(chan management.Response, 1)
+	go func() { done <- l.handle(t.Context(), r) }()
+	select {
+	case <-entered:
+	case <-time.After(3 * time.Second):
+		close(release)
+		t.Fatal("CI read did not start")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	result, err := l.s.db.ExecContext(ctx, "UPDATE requests SET step='progress' WHERE id=?", id)
+	close(release)
+	res := <-done
+	must(t, err)
+	n, err := result.RowsAffected()
+	must(t, err)
+	if n != 1 || res.Code != "ci" || res.CI == nil || res.CI.Items == nil {
+		t.Fatal(n, res.Code)
+	}
+	ctx, cancelDeadline := context.WithCancel(t.Context())
+	defer cancelDeadline()
+	h.during = cancelDeadline
+	if res = l.handle(ctx, r); res.Code != "unavailable" || res.CI != nil {
+		t.Fatal("returned a cancelled read", res.Code)
+	}
+}
+
+func TestDeploymentReadDeadline(t *testing.T) {
+	l, h, r := readLab(t)
+	r.Action, r.Target = "candidate", h.binding.Environment
+	held := make(chan struct{})
+	defer close(held)
+	h.during = func() { <-held }
+	done := make(chan management.Response, 1)
+	go func() { done <- l.handle(t.Context(), r) }()
+	select {
+	case res := <-done:
+		if res.Code != "unavailable" || res.Candidate != nil {
+			t.Fatal(res.Code)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("reader blocked the response past its budget")
+	}
 }

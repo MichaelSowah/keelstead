@@ -51,6 +51,9 @@ func runtimeState(s site.Site, c container.InspectResponse) (site.Runtime, error
 			return r, errors.New("live port mapping changed")
 		}
 		r.State = "running"
+		if n := c.HostConfig.Memory; n > 0 && n%(1<<20) == 0 {
+			r.MemoryMiB = n >> 20
+		}
 		r.StartedAt, _ = time.Parse(time.RFC3339Nano, c.State.StartedAt)
 	case c.State.Status == "exited" || c.State.Status == "created":
 		r.State = "stopped"

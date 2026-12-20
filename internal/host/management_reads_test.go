@@ -98,6 +98,15 @@ func TestManagementReusedDomain(t *testing.T) {
 	if _, err = m.ManagementReleases(ctx, s.ID, 25); !errors.Is(err, site.ErrMissing) {
 		t.Fatal("retired site releases")
 	}
+	if _, err = m.ManagementRelease(ctx, s.ID, 1); !errors.Is(err, site.ErrMissing) {
+		t.Fatal(err)
+	}
+	if _, err = m.ManagementCI(ctx, s.ID); !errors.Is(err, site.ErrMissing) {
+		t.Fatal(err)
+	}
+	if _, err = m.ManagementCandidate(ctx, s.ID); !errors.Is(err, site.ErrMissing) {
+		t.Fatal(err)
+	}
 	env, err = m.ManagementEnvironment(ctx, replacement.ID)
 	must(t, err)
 	if env.LastBackupAt != nil {

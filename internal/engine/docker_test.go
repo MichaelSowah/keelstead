@@ -63,6 +63,11 @@ func TestPrivateBinding(t *testing.T) {
 	if port, err := binding(s, c); err != nil || port != 32768 {
 		t.Fatal(port, err)
 	}
+	s.Candidate.Port = 32768
+	c.HostConfig.Memory = 512 << 20
+	if state, err := runtimeState(s, c); err != nil || state.MemoryMiB != 512 {
+		t.Fatal(state, err)
+	}
 	b[0].HostIP = netip.MustParseAddr("0.0.0.0")
 	if _, err := binding(s, c); err == nil {
 		t.Fatal("accepted public listener")
