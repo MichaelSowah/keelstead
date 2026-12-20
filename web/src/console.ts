@@ -134,10 +134,12 @@ export async function listRecentReleases(signal: AbortSignal) {
   return result.items
 }
 
-export async function listJobs(view: JobView, cursor: string | undefined, signal: AbortSignal) {
-  const result = await request<JobPage>('jobs?view=' + view + (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''), signal)
+export async function listJobs(view: JobView, size: number, cursor: string | undefined, signal: AbortSignal) {
+  const result = await request<JobPage>('jobs?view=' + view + '&size=' + size + (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''), signal)
   signal.throwIfAborted()
-  if (!Array.isArray(result.items) || !result.items.every(validSummary) || typeof result.nextCursor !== 'string') throw new Failure()
+  if (!Array.isArray(result.items) || !result.items.every(validSummary) || typeof result.nextCursor !== 'string' ||
+      !Number.isSafeInteger(result.total) || result.total < result.items.length || result.items.length > size ||
+      (result.nextCursor && result.items.length !== size)) throw new Failure()
   return result
 }
 
@@ -205,6 +207,7 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
   const cursors = ref([''])
   // Cursors of the job pages visited, newest last, as for sites.
   const jobCursors = ref([''])
+  const jobSize = ref(25)
   let proof = ''
   let flight: AbortController | undefined
   let interval: number
@@ -322,7 +325,7 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
       cursors.value = history
     } else if (route.name === 'activity') {
       // The audit trail names sites by domain: the first page of sites.
-      const [result, history, events, names] = await Promise.all([listJobs(view.value, jobCursors.value.at(-1), signal),
+      const [result, history, events, names] = await Promise.all([listJobs(view.value, jobSize.value, jobCursors.value.at(-1), signal),
         listRecentReleases(signal), readAudit(signal), listSites(undefined, signal)])
       signal.throwIfAborted()
       recent.value = history
@@ -427,17 +430,31 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
   }
   // Page n of the jobs visited so far, or the next one. Jobs that arrive
   // meanwhile appear on page 1.
-  function pageJobs(n: number) {
+  function pageJobs(n: number, size = jobSize.value) {
+    if (![25, 50, 100].includes(size) || n < 1 || (size !== jobSize.value && n !== 1)) return
     const current = jobs.value
     const history = n <= jobCursors.value.length ? jobCursors.value.slice(0, n)
       : n === jobCursors.value.length + 1 && current?.nextCursor ? [...jobCursors.value, current.nextCursor] : undefined
     if (!history || busy.value || cooldown.value) return
     const chosen = view.value
     void run(async signal => {
-      const result = await listJobs(chosen, history.at(-1), signal)
+      let result = await listJobs(chosen, size, history.at(-1), signal)
+      // New arrivals belong to the next first-page read. Preserve this
+      // traversal's total while the cursor still agrees with its boundaries.
+      if (n > 1 && current) {
+        const end = (n - 1) * size + result.items.length
+        if (result.nextCursor ? end < current.total : end === current.total) {
+          result = { ...result, total: current.total }
+        } else {
+          // A changed filter membership invalidated the last page.
+          result = await listJobs(chosen, size, undefined, signal)
+          history.splice(1)
+        }
+      }
       signal.throwIfAborted()
       if (jobs.value !== current || view.value !== chosen) return
       jobs.value = result
+      jobSize.value = size
       jobCursors.value = history
     })
   }
@@ -551,5 +568,5 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
     document.removeEventListener('pointerdown', activity)
   })
   return { backup, confirmBackup, lookupFailure, session, canLogin, password, expires, login, logout, menu, refresh, notice, busy,
-    page, site, releases, recent, domains, databases, backupList, settings, staging, server, metricHistory, services, serverBackups, storage, audit, serverSettings, logs, loadLogs, range, chooseRange, job, jobs, view, chooseView, pageJobs, jobCursors, cursors, cooldown, now, paused }
+    page, site, releases, recent, domains, databases, backupList, settings, staging, server, metricHistory, services, serverBackups, storage, audit, serverSettings, logs, loadLogs, range, chooseRange, job, jobs, view, chooseView, pageJobs, jobCursors, jobSize, cursors, cooldown, now, paused }
 }

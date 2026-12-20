@@ -264,7 +264,7 @@ export interface JobSummary {
   startedAt: string
   finishedAt: string
 }
-export interface JobPage { items: JobSummary[]; nextCursor: string }
+export interface JobPage { total: number; items: JobSummary[]; nextCursor: string }
 export const jobViews = ['all', 'active', 'review', 'finished'] as const
 export type JobView = typeof jobViews[number]
 export const validSummary = (job: JobSummary) => validID(job.id) &&

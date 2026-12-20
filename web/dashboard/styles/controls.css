@@ -141,8 +141,7 @@
   --muted: var(--sub);
   --blue-soft: var(--light);
 }
-.activity-jobs .tools,
-.activity-jobs .pages {
+.activity-jobs .tools {
   display: flex;
   align-items: center;
   gap: 9px;
@@ -151,19 +150,65 @@
 .activity-jobs .tools .btn {
   margin-left: auto;
 }
-.activity-jobs .pages {
+.pages,
+.pageControls,
+.pageSize {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.pages {
   flex-wrap: wrap;
   color: var(--sub);
   font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
+.pageControls {
+  margin-left: auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  column-gap: 16px;
+}
+.pageSize {
+  white-space: nowrap;
+}
+.pageSize .sizeSelect {
+  min-width: 66px;
+  height: 32px;
+  padding: 0 9px;
+  gap: 6px;
+  justify-content: space-between;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--paper);
+  color: var(--ink);
+}
+.pageSize [data-slot='trailing'] {
+  position: static;
+  padding: 0;
+}
+.pageSize svg {
+  width: 15px;
+  height: 15px;
+}
+@media (max-width: 550px) {
+  .pageSummary {
+    width: 100%;
+  }
+  .pageSize > span {
+    display: none;
+  }
+  .pageControls {
+    column-gap: 6px;
+  }
+}
 /* The pagination nav isn't a tab strip. Keep keyboard focus rings visible. */
-.activity-jobs .pages nav {
+.pages nav {
   margin: 0;
   border: 0;
   overflow: visible;
 }
-.activity-jobs .pages button {
+.pages nav button {
   min-width: 32px;
   height: 32px;
   padding: 0 4px;
@@ -171,10 +216,10 @@
   border-radius: 7px;
   font-size: inherit;
 }
-.activity-jobs .pages button:hover:enabled {
+.pages nav button:hover:enabled {
   background: var(--hover);
 }
-.activity-jobs .pages button[aria-current='page'] {
+.pages nav button[aria-current='page'] {
   background: var(--light);
   color: var(--blue);
   font-weight: 650;

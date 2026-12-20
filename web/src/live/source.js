@@ -387,6 +387,7 @@ const s = reactive({
   releaseSites: null,
   jobView: 'all',
   jobNumber: 1,
+  jobSize: 25,
   jobBusy: false,
   now: Date.now(),
   loading: false,
@@ -517,12 +518,13 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, dismis
   watch(c.expires, (v) => (s.expiry = v ? new Date(v).toISOString().slice(11, 16) + ' UTC' : ''))
   // Job history: the console reads a page on the Activity route.
   watch(
-    () => [c.jobs.value, c.view.value, c.jobCursors.value, c.busy.value, c.cooldown.value],
+    () => [c.jobs.value, c.view.value, c.jobCursors.value, c.jobSize.value, c.busy.value, c.cooldown.value],
     () => {
       if (c.jobs.value) s.jobPage = c.jobs.value
       else if (route.name !== 'activity') s.jobPage = null
       s.jobView = c.view.value
       s.jobNumber = c.jobCursors.value.length
+      s.jobSize = c.jobSize.value
       s.jobBusy = c.busy.value || c.cooldown.value > 0
     },
     { immediate: true }
@@ -596,7 +598,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, dismis
     void router.push('/jobs/' + job.id)
   }
   jobControls.choose = (view) => c.chooseView(view)
-  jobControls.page = (n) => c.pageJobs(n)
+  jobControls.page = (n, size) => c.pageJobs(n, size)
 
   watch(c.server, (facts) => {
     Object.assign(s, serverFrom(facts || null))

@@ -529,8 +529,9 @@ async function run(engine) {
     const row = (n,extra={}) => ({id:'11111111-1111-4111-8111-2222222222'+n, operation:'migrate', scope:'site', environmentId:'', domain:'',
       siteActive:false, revision:4, source:'terminal', state:'succeeded', resultCode:'completed', acknowledged:false,
       submittedAt:'2026-12-18T10:00:00Z', startedAt:'', finishedAt:'', ...extra})
-    await p.route(firstURL, r=>r.fulfill({json:{items:[row('01')],nextCursor:'11111111-1111-4111-8111-222222222201.'+'a'.repeat(43)}}),{times:1})
-    await p.route(moreURL, r=>r.fulfill({json:{items:[row('02',{state:'review',resultCode:'review_required',acknowledged:true}),row('04',{state:'review',resultCode:'review_required'}),row('01')],nextCursor:''}}),{times:1})
+    const firstJobs = Array.from({length:25},(_,i)=>row(String(i+10)))
+    await p.route(firstURL, r=>r.fulfill({json:{total:28,items:firstJobs,nextCursor:'11111111-1111-4111-8111-222222222201.'+'a'.repeat(43)}}),{times:1})
+    await p.route(moreURL, r=>r.fulfill({json:{total:29,items:[row('02',{state:'review',resultCode:'review_required',acknowledged:true}),row('04',{state:'review',resultCode:'review_required'}),row('01')],nextCursor:''}}),{times:1})
     const checkJobPager = async number => {
       const pages = p.locator('.pages').filter({hasText:'Page '+number})
       await pages.scrollIntoViewIfNeeded()
@@ -539,7 +540,16 @@ async function run(engine) {
       assert.equal(await nav.evaluate(el=>getComputedStyle(el).borderBottomWidth),'0px')
       // Let the selection and hover colors settle after a page change.
       await nav.evaluate(el=>Promise.all(el.getAnimations({subtree:true}).map(a=>a.finished)))
-      const label = await pages.locator(':scope > span').boundingBox()
+      const summary = pages.locator('.pageSummary')
+      assert.equal(await summary.innerText(),'Page '+number+' of 2 · 28 jobs')
+      const label = await summary.boundingBox()
+      const size = await pages.getByRole('combobox',{name:'Jobs per page'}).boundingBox()
+      const footer = await pages.boundingBox()
+      const controls = await nav.boundingBox()
+      assert(Math.abs(label.x-footer.x) < 1 && Math.abs(controls.x+controls.width-footer.x-footer.width) < 1)
+      assert(size.x+size.width < controls.x)
+      const center = size.y+size.height/2
+      if (p.viewportSize().width > 550) assert(Math.abs(center-label.y-label.height/2) < 1)
       const buttons = await nav.getByRole('button').evaluateAll(items=>items.map(item=>{
         const {width,height,y} = item.getBoundingClientRect()
         const style = getComputedStyle(item)
@@ -549,7 +559,7 @@ async function run(engine) {
       assert.equal(buttons.length,4)
       const active = buttons.find(b=>b.current)
       for (const b of buttons) {
-        assert(Math.abs(b.center-label.y-label.height/2) < 1,'Page label and buttons should align')
+        assert(Math.abs(b.center-center) < 1,'Page controls should align')
         assert(b.width === active.width && b.height === active.height && b.border === '0px')
         if (!b.current) assert.notEqual(b.background,active.background)
       }
@@ -569,8 +579,19 @@ async function run(engine) {
     assert.equal(await p.locator('.jobs .link',{hasText:'Review'}).count(),1)
     assert.equal(await p.locator('.jobs tr').filter({has:p.locator('.link',{hasText:'Review'})}).locator('.status').getAttribute('data-state'),'attention')
     assert(await p.getByRole('button',{name:'Next page'}).isDisabled())
+    // Size changes restart at the first page, without an old cursor.
+    for (const size of [50,100,25]) {
+      const items = Array.from({length:size},(_,i)=>row(String(i).padStart(2,'0')))
+      await p.route(firstURL, r=>r.fulfill({json:{total:size,items,nextCursor:''}}),{times:1})
+      const pending = p.waitForRequest(u=>firstURL(new URL(u.url())) && new URL(u.url()).searchParams.get('size')===String(size))
+      await pick('Jobs per page',String(size))
+      await pending
+      await p.locator('.pageSummary',{hasText:'Page 1 of 1 · '+size+' jobs'}).waitFor()
+      assert.equal(await p.locator('.jobs tbody tr').count(),size)
+      assert.equal(await p.getByRole('button',{name:'Next page'}).isDisabled(),true)
+    }
     // A site job must name an active site.
-    await p.route(firstURL, r=>r.fulfill({json:{items:[row('03',{environmentId:'11111111-1111-4111-8111-000000000000'})],nextCursor:''}}),{times:1})
+    await p.route(firstURL, r=>r.fulfill({json:{total:1,items:[row('03',{environmentId:'11111111-1111-4111-8111-000000000000'})],nextCursor:''}}),{times:1})
     await p.reload()
     await notice().waitFor()
     assert.equal(await p.locator('.jobs').count(),0)
