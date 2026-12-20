@@ -311,7 +311,7 @@ export function createModel(source) {
                 pill(live ? 'Live' : 'Previous')
               ],
               act('Details', () =>
-                info(
+                s.live ? provided.releaseDetails(site, r) : info(
                   'Release r' + r.rev,
                   r.facts || [
                     ['Site', site.name],

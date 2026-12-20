@@ -128,7 +128,7 @@ export default { components: { ApplicationDialog }, setup: useDashboard }
             <dl v-if="modal.facts">
               <div v-for="[key, value] in modal.facts">
                 <dt>{{ key }}</dt>
-                <dd>{{ value }}</dd>
+                <dd :class="{ deploymentDigest: key === 'Digest' }">{{ value }}</dd>
               </div>
             </dl>
             <label v-for="[key, opts, min, max] in modal.fields">

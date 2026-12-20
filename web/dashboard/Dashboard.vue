@@ -5,6 +5,7 @@ import ServerRail from './ServerRail.vue'
 import SitesView from './SitesView.vue'
 import SiteHeader from './SiteHeader.vue'
 import DomainSettings from './DomainSettings.vue'
+import DeploymentPanel from '../src/live/DeploymentPanel.vue'
 import SiteOverview from './SiteOverview.vue'
 import BackupStatus from './BackupStatus.vue'
 import SiteStaging from './SiteStaging.vue'
@@ -23,6 +24,7 @@ export default {
     SitesView,
     SiteHeader,
     DomainSettings,
+    DeploymentPanel,
     SiteOverview,
     BackupStatus,
     SiteStaging,
@@ -71,6 +73,10 @@ export default {
             <NotConnected v-if="!ready" />
             <template v-else>
             <DomainSettings />
+            <DeploymentPanel
+              v-if="s.live && curr.detailLoaded && (s.page === 'Deployments' || s.page === 'Overview')"
+              :key="curr.id + s.page" :site="curr" :overview="s.page === 'Overview'"
+            />
             <SiteOverview />
             <BackupStatus />
 

@@ -38,6 +38,11 @@ export default { setup: useDashboard }
             <dt>Application</dt>
             <dd>{{ curr.kind }} {{ curr.php ? '· ' + curr.runtime + ' ' + curr.version : '' }}</dd>
           </div>
+          <template v-if="s.live && curr.container && curr.settings['Configured memory']">
+            <div v-for="field in ['Configured memory', 'Live limit']" :key="field">
+              <dt>{{ field }}</dt><dd>{{ curr.settings[field] }}</dd>
+            </div>
+          </template>
           <div v-if="destination(curr)">
             <dt>{{ directory.label }}</dt>
             <dd class="siteDestination">{{ destination(curr) }}</dd>

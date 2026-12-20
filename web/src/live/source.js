@@ -1,10 +1,11 @@
 // The installed console's data source: the management API through the console's
 // session, CSRF, throttling and cross-tab sign-out. It supplies only facts the API
 // returns. Actions it does not provide report that they are not connected yet.
-import { reactive, watch, nextTick } from 'vue'
+import { reactive, watch, nextTick, provide } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useConsole } from '../console'
 import { Failure, historyRanges, request, validSummary } from '../api'
+import { readRelease } from '../deployments'
 import { finished } from '../backups'
 import { human, jobName, jobResult, jobTarget, sourceName, statusLabel, utc, waitReasons } from '../presentation'
 import { types } from '../../dashboard/data.js'
@@ -23,8 +24,6 @@ const stateLabel = (state) =>
         : state.startsWith('private-')
           ? 'Updating'
           : 'Unknown'
-// Published revisions in the approved release table. Image and actor stay on
-// the server: the details say where to see them.
 const cutoverNotes = {
   check: 'No known blocker: the cutover check confirms the rest.',
   stop_web: 'Stop the private web container before cutover.',
@@ -49,8 +48,7 @@ function releaseFrom(r, domain) {
       ['Visibility', r.visibility === 'public' ? 'Public' : 'Private'],
       ['Published', utc(r.publishedAt)],
       ['Live now', r.live ? 'Yes' : 'No']
-    ],
-    note: 'The image and who sent it stay on the server. Run keelstead ci history ' + domain + ' there to see them.'
+    ]
   }
 }
 // The Domains panel: one row per address with its certificate.
@@ -112,10 +110,12 @@ const scheduleFrom = (x, site) => ({
 // images and proxy addresses stay on the server.
 function settingsInto(site, x) {
   const onOff = (v) => (v ? 'Enabled' : 'Disabled')
+  const pending = x.liveMemoryMiB !== null && x.liveMemoryMiB !== x.memoryMiB
   site.settings = {
     'HTTP port': x.port ? String(x.port) : '',
     'Health path': x.healthPath,
-    'Container memory': x.memoryMiB ? x.memoryMiB + ' MiB' : '',
+    'Configured memory': x.memoryMiB ? x.memoryMiB + ' MiB' + (pending ? ' · Pending' : '') : '',
+    'Live limit': x.liveMemoryMiB === null ? 'Unknown' : x.liveMemoryMiB + ' MiB',
     Uploads: onOff(x.uploads),
     'SPA fallback': onOff(x.spa)
   }
@@ -124,7 +124,7 @@ function settingsInto(site, x) {
       ? ['SPA fallback']
       : site.type === 4
         ? ['Health path']
-        : [...(site.php ? ['HTTP port'] : []), 'Health path', 'Container memory', 'Uploads']
+        : [...(site.php ? ['HTTP port'] : []), 'Health path', 'Configured memory', 'Live limit', 'Uploads']
   const value = x.pending ? 'Hidden · not live yet' : 'Hidden'
   site.vars = x.variables.map((v) => ({ Name: v.name, Value: value, Type: v.secret ? 'Secret' : 'Setting' }))
 }
@@ -499,6 +499,30 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
   const router = useRouter()
   const route = useRoute()
   const c = useConsole({ allSites: true, accepted: (id, jobId, revision) => follow(id, jobId, revision) })
+  provide('deploymentFailure', c.lookupFailure)
+  async function releaseDetails(site, release) {
+    const controller = new AbortController()
+    open({ kind: 'confirm', label: 'Done', title: 'Release r' + release.rev, text: 'Reading release…' })
+    const dialog = modal.value
+    const stop = watch(modal, () => controller.abort(), { flush: 'sync' })
+    try {
+      const r = await readRelease(site.id, release.rev, controller.signal)
+      if (controller.signal.aborted || s.login) return
+      dialog.text = ''
+      dialog.facts = [
+        ...releaseFrom(r, site.name).facts,
+        ['Artifact', { image: 'Container image', proxy: 'Proxy', static: 'Static snapshot' }[r.kind]],
+        ...(r.kind === 'image' ? [['Verified runtime', r.runtime || 'Unknown']] : []),
+        ['Digest', r.digest]
+      ]
+    } catch (error) {
+      if (controller.signal.aborted) return
+      dialog.text = error.status === 404 ? 'This release is no longer available.' : 'Could not read this release. Close and try again.'
+      c.lookupFailure(error)
+    } finally {
+      stop()
+    }
+  }
   const shown = (id) => s.sites.find((a) => a.id === id)
 
   watch(
@@ -703,6 +727,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
     s.schedules = [...(kept?.schedule ? [scheduleFrom(kept.schedule, site)] : []), ...s.schedules.filter((x) => x.Scope === fullServer.name)]
     if (c.settings.value) settingsInto(site, c.settings.value)
     stagingInto(site, c.staging.value)
+    site.detailLoaded = true
     delete site.workerHealth
     const at = s.sites.findIndex((a) => a.id === detail.id)
     site.capture = s.sites[at]?.capture
@@ -1035,6 +1060,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
     },
     resolveError,
     taskDetails,
+    releaseDetails,
     start: sync,
     // Current readings, and the chosen range's minute-by-minute history.
     metricVal: (i) => s.metricValues[i],

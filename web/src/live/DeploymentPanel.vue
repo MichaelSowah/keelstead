@@ -1,0 +1,125 @@
+<script setup>
+import { inject, ref, watch } from 'vue'
+import { useDashboard } from '../../dashboard/context.js'
+import { readCandidate, readCI, readSources } from '../deployments'
+import { utc } from '../presentation'
+
+const props = defineProps({ site: { type: Object, required: true }, overview: Boolean })
+const { go } = useDashboard()
+const failure = inject('deploymentFailure')
+const panel = ref('')
+const candidate = ref(null)
+const state = ref('loading')
+const detail = ref(null)
+const error = ref('')
+const steps = {
+  pulling: 'Pulling', creating: 'Creating', starting: 'Starting', probing: 'Checking health',
+  ready: 'Ready', removing: 'Removing', failed: 'Failed', discarded: 'Discarded', other: 'Unknown',
+  none: 'No switch', switching: 'Switching', draining: 'Draining', complete: 'Complete'
+}
+const kind = { image: 'Container image', static: 'Static snapshot', proxy: 'Proxy' }
+
+watch(() => props.site, async (site, _, cleanup) => {
+  panel.value = ''
+  candidate.value = null
+  state.value = 'loading'
+  const controller = new AbortController()
+  cleanup(() => controller.abort())
+  try {
+    const result = await readCandidate(site.id, controller.signal)
+    if (controller.signal.aborted) return
+    candidate.value = result.candidate
+    state.value = 'loaded'
+  } catch (e) {
+    if (controller.signal.aborted) return
+    state.value = 'failed'
+    failure(e)
+  }
+}, { immediate: true })
+
+// Keep the disclosure local to the expanded section. Never prefetch or cache pins.
+watch(panel, async (section, _, cleanup) => {
+  detail.value = null
+  error.value = ''
+  if (section !== 'sources' && section !== 'ci') return
+  const controller = new AbortController()
+  cleanup(() => controller.abort())
+  try {
+    const read = section === 'sources' ? readSources : readCI
+    const result = await read(props.site.id, controller.signal)
+    if (!controller.signal.aborted) detail.value = result
+  } catch (e) {
+    if (controller.signal.aborted) return
+    error.value = e.status === 404 ? 'This site is no longer available.' : 'Could not load these details. Close and try again.'
+    failure(e)
+  }
+}, { flush: 'sync' })
+
+function toggle(section) {
+  panel.value = panel.value === section ? '' : section
+}
+</script>
+
+<template>
+  <section v-if="!overview || candidate || state === 'failed'" class="card deploymentRead" aria-label="Deployment status">
+    <div class="deploymentBar">
+      <div class="deploymentSummary" aria-live="polite">
+        <Icon name="layers" />
+        <strong>Private candidate</strong>
+        <span v-if="state === 'loading'">Checking…</span>
+        <span v-else-if="state === 'failed'" class="deploymentWarning">Could not check. Refresh to try again.</span>
+        <template v-else-if="candidate">
+          <span class="deploymentState">{{ steps[candidate.step] }}</span>
+          <span>{{ candidate.runtime || kind[candidate.kind] }}</span>
+        </template>
+        <span v-else>None</span>
+      </div>
+      <UButton v-if="overview" variant="link" color="neutral" class="btn smallbtn" @click="go('Deployments', site)">
+        View deployments <Icon name="arrow-right" />
+      </UButton>
+      <div v-else class="deploymentTools">
+        <UButton v-if="candidate" variant="link" color="neutral" class="btn smallbtn"
+          :aria-expanded="panel === 'candidate'" @click="toggle('candidate')">Candidate details</UButton>
+        <UButton v-if="site.container" variant="link" color="neutral" class="btn smallbtn"
+          :aria-expanded="panel === 'ci'" @click="toggle('ci')"><Icon name="history" /> CI history</UButton>
+        <UButton v-if="site.type !== 2" variant="link" color="neutral" class="btn smallbtn"
+          :aria-expanded="panel === 'sources'" @click="toggle('sources')"><Icon name="shield-check" /> Approved sources</UButton>
+      </div>
+    </div>
+    <div v-if="panel" class="deploymentDetail">
+      <template v-if="panel === 'candidate' && candidate">
+        <h3>{{ kind[candidate.kind] }} · {{ candidate.step === 'ready' ? 'Private' : 'Requested' }}</h3>
+        <span>Candidate ID</span> <code>{{ candidate.id }}</code>
+        <span>Digest</span> <code>{{ candidate.digest }}</code>
+      </template>
+      <p v-else-if="error" role="alert" class="deploymentWarning">{{ error }}</p>
+      <p v-else-if="!detail" role="status">Loading…</p>
+      <template v-else-if="panel === 'sources'">
+        <h3>{{ site.container ? 'Approved repository' : 'Approved origins and pinned addresses' }}</h3>
+        <code v-if="detail.repository">{{ detail.repository }}</code>
+        <div v-else-if="detail.origins.length" v-for="pin in detail.origins" :key="pin.url" class="deploymentPin">
+          <code>{{ pin.url }}</code><code>{{ pin.address }}</code>
+        </div>
+        <p v-else>{{ site.container ? 'No approved repository.' : 'No approved origins.' }}</p>
+        <p v-if="detail.truncated">Showing the first 25 origins.</p>
+      </template>
+      <template v-else>
+        <h3>CI requests · latest 25</h3>
+        <p v-if="!detail.items.length">No CI requests for this site.</p>
+        <article v-for="(item, i) in detail.items" :key="i" class="deploymentAttempt">
+          <div>
+            <strong>{{ utc(item.startedAt) }}</strong>
+            <span>{{ item.visibility === 'public' ? 'Public' : 'Private' }}</span>
+            <span>Expected r{{ item.expectedRevision }}</span>
+            <strong>{{ item.committedRevision ? 'Published r' + item.committedRevision : 'No published revision' }}</strong>
+          </div>
+          <div>
+            <span :class="{ deploymentWarning: item.candidateStep === 'failed' }">Candidate · {{ steps[item.candidateStep] }}</span>
+            <span :class="{ deploymentWarning: item.routeStep === 'failed' }">Traffic · {{ steps[item.routeStep] }}</span>
+          </div>
+          <code>{{ item.digest }}</code>
+        </article>
+      </template>
+    </div>
+  </section>
+</template>

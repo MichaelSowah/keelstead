@@ -41,7 +41,7 @@ const facts = computed(() => {
   ]
   const a = p.application
   return [
-    ['Domain', a.domain], ['Application', types[a.type]],
+    ['Application', types[a.type]],
     ...(a.port ? [['Container port', a.port]] : []),
     ...(a.healthPath ? [['Health path', a.healthPath]] : [['SPA fallback', a.spa ? 'On' : 'Off']]),
     ['First deployment', p.bridge ? p.memoryMiB + ' MiB · private bridge · loopback port' : 'No application container']
@@ -131,7 +131,10 @@ onUnmounted(() => controller.abort())
     <p v-else-if="!plan && waiting" role="status">Checking the previous release…</p>
     <template v-else-if="plan && !blocked">
       <p v-if="rollback">Traffic will switch to the earlier release. Database changes and uploads stay in place. Rolling back again can restore the failing release.</p>
-      <p v-else>Registration creates a site at revision 0. Nothing is deployed and no database is created. Capacity is checked at deployment.</p>
+      <template v-else>
+        <div class="registrationDomain">Check the domain<strong>{{ spec.domain }}</strong></div>
+        <p>Registration creates a site at revision 0. Nothing is deployed and no database is created. Capacity is checked at deployment.</p>
+      </template>
       <dl><div v-for="[label, value] in facts" :key="label"><dt>{{ label }}</dt><dd>{{ value }}</dd></div></dl>
       <label v-if="rollback">Type {{ plan.domain }} to confirm
         <UInput variant="none" class="controlField" v-model="typed" :readonly="uncertain" required />
