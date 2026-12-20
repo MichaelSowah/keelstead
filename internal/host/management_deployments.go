@@ -142,3 +142,28 @@ func (m SiteManager) ManagementCI(ctx context.Context, id string) (out managemen
 	})
 	return
 }
+
+func (m SiteManager) ManagementSources(ctx context.Context, id string) (management.ApprovedSources, error) {
+	out := management.ApprovedSources{EnvironmentID: id, Origins: []management.ApprovedOrigin{}}
+	err := m.deploymentRead(ctx, id, func(db *inventory.Store, s site.Site) error {
+		switch {
+		case s.Type == "proxy":
+			rows, more, e := db.OriginPage(ctx, s)
+			if e != nil {
+				return e
+			}
+			for _, o := range rows {
+				out.Origins = append(out.Origins, management.ApprovedOrigin{URL: o.URL, Address: o.Address})
+			}
+			out.Truncated = more
+		case s.Container():
+			// ActiveEnvironment validates the repository using site.Repository.
+			out.Repository = s.Repository
+		}
+		return nil
+	})
+	if err != nil {
+		return management.ApprovedSources{}, err
+	}
+	return out, nil
+}

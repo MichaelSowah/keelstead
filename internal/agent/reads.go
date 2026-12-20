@@ -28,6 +28,7 @@ type managementReader interface {
 	ManagementList(context.Context, string, int) ([]management.SiteItem, error)
 	ManagementEnvironment(context.Context, string) (management.Environment, error)
 	ManagementRelease(context.Context, string, int64) (management.ReleaseDetail, error)
+	ManagementSources(context.Context, string) (management.ApprovedSources, error)
 	ManagementCandidate(context.Context, string) (management.CandidateStatus, error)
 	ManagementCI(context.Context, string) (management.CIHistory, error)
 	ManagementReleases(context.Context, string, int) ([]management.Release, error)
@@ -110,7 +111,7 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 			err = site.ErrMissing
 		}
 		res.Environment = &env
-	case "release", "candidate", "ci":
+	case "release", "candidate", "ci", "sources":
 		if r.Action == "release" && (r.Revision == nil || !management.ValidRevision(*r.Revision)) {
 			return a.deny(ctx, "invalid"), nil
 		}
@@ -501,6 +502,13 @@ func readDeployment(scan context.Context, reader managementReader, r management.
 			err = site.ErrMissing
 		}
 		id, res.Release = detail.EnvironmentID, &detail
+	case "sources":
+		var sources management.ApprovedSources
+		sources, err = reader.ManagementSources(scan, r.Target)
+		if len(sources.Origins) > pageSize {
+			return management.Response{}, errors.New("origin list exceeds limit")
+		}
+		id, res.Sources = sources.EnvironmentID, &sources
 	case "candidate":
 		var status management.CandidateStatus
 		status, err = reader.ManagementCandidate(scan, r.Target)

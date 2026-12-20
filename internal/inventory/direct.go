@@ -4,6 +4,7 @@
 package inventory
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"regexp"
@@ -232,4 +233,31 @@ func (s *Store) DiscardArtifact(item site.Site) error {
 		return err
 	}
 	return tx.Commit()
+}
+
+// OriginPage lists only current approvals for this active environment. Keep
+// old route pins and sibling environments out of the disclosure.
+func (s *Store) OriginPage(ctx context.Context, item site.Site) ([]site.Origin, bool, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT o.url,o.address FROM origins o
+ JOIN sites s ON s.id=o.site_id WHERE o.site_id=? AND s.domain=? AND s.server_id=?
+ AND s.type='proxy' AND s.domain NOT LIKE '@%' ORDER BY o.url LIMIT 26`, item.ID, item.Domain, item.ServerID)
+	if err != nil {
+		return nil, false, err
+	}
+	defer rows.Close()
+	out := []site.Origin{}
+	for rows.Next() {
+		if len(out) == 25 {
+			return out, true, nil
+		}
+		var o site.Origin
+		if err := rows.Scan(&o.URL, &o.Address); err != nil {
+			return nil, false, err
+		}
+		if err := o.Validate(item.Domain); err != nil {
+			return nil, false, err
+		}
+		out = append(out, o)
+	}
+	return out, false, rows.Err()
 }

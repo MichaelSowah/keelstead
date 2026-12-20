@@ -101,6 +101,9 @@ func TestManagementReusedDomain(t *testing.T) {
 	if _, err = m.ManagementRelease(ctx, s.ID, 1); !errors.Is(err, site.ErrMissing) {
 		t.Fatal(err)
 	}
+	if _, err = m.ManagementSources(ctx, s.ID); !errors.Is(err, site.ErrMissing) {
+		t.Fatal(err)
+	}
 	if _, err = m.ManagementCI(ctx, s.ID); !errors.Is(err, site.ErrMissing) {
 		t.Fatal(err)
 	}

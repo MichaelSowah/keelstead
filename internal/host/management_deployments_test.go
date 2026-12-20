@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -207,5 +208,58 @@ func TestDeploymentArtifactDisplay(t *testing.T) {
 		if got.Kind != kind || got.Runtime != tc.display || got.Digest != "sha256:"+c.Digest {
 			t.Fatal(tc, got)
 		}
+	}
+}
+
+func TestSourceDisclosure(t *testing.T) {
+	ctx := t.Context()
+	m, _, _ := stagingFixture(t, "docker", "")
+	prod, e := m.recorded(stageSource)
+	must(t, e)
+	stage, e := m.recorded(stageTarget)
+	must(t, e)
+	p, e := m.ManagementSources(ctx, prod.ID)
+	must(t, e)
+	if p.Repository != stageRepo || len(p.Origins) != 0 || p.Truncated {
+		t.Fatal(p)
+	}
+	q, e := m.ManagementSources(ctx, stage.ID)
+	must(t, e)
+	if q.Repository != "" || len(q.Origins) != 0 {
+		t.Fatal("production approval leaked to sibling")
+	}
+	proxy, e := m.Create(site.Spec{Domain: "sources.test", Type: "proxy", Health: "/"})
+	must(t, e)
+	for i := 25; i >= 0; i-- {
+		_, e = m.AuthorizeOrigin(ctx, proxy.Domain, fmt.Sprintf("http://127.0.0.1:%d", 12000+i), false)
+		must(t, e)
+	}
+	p, e = m.ManagementSources(ctx, proxy.ID)
+	must(t, e)
+	if p.Repository != "" || !p.Truncated || len(p.Origins) != 25 || p.Origins[0].Address != "127.0.0.1:12000" || p.Origins[24].Address != "127.0.0.1:12024" {
+		t.Fatal(p)
+	}
+	for _, read := range []func() (any, error){
+		func() (any, error) { return m.ManagementList(ctx, "", 25) },
+		func() (any, error) { return m.ManagementEnvironment(ctx, proxy.ID) },
+		func() (any, error) { return m.ManagementRecentReleases(ctx, 25) },
+		func() (any, error) { return m.ManagementRelease(ctx, prod.ID, 1) },
+		func() (any, error) { return m.ManagementSettings(ctx, prod.ID) },
+	} {
+		v, err := read()
+		must(t, err)
+		b, err := json.Marshal(v)
+		must(t, err)
+		if strings.Contains(string(b), stageRepo) || strings.Contains(string(b), "127.0.0.1:") {
+			t.Fatal("unexpected disclosure", string(b))
+		}
+	}
+	db, e := sql.Open("sqlite", m.host.database())
+	must(t, e)
+	defer db.Close()
+	_, e = db.Exec("UPDATE origins SET address='private' WHERE site_id=? AND address='127.0.0.1:12001'", proxy.ID)
+	must(t, e)
+	if v, e := m.ManagementSources(ctx, proxy.ID); e == nil || len(v.Origins) != 0 {
+		t.Fatal("partial list after invalid pin", v)
 	}
 }

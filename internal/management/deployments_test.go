@@ -11,17 +11,6 @@ import (
 	"testing"
 )
 
-// The separate source disclosure proposal has no route or control message yet.
-type sourceFixture struct {
-	EnvironmentID string `json:"environmentId"`
-	Repository    string `json:"repository"`
-	Origins       []struct {
-		URL     string `json:"url"`
-		Address string `json:"address"`
-	} `json:"origins"`
-	Truncated bool `json:"truncated"`
-}
-
 func deploymentSamples(t *testing.T) map[string]json.RawMessage {
 	t.Helper()
 	raw, err := os.ReadFile("../../web/test/fixtures/deployment-reads.json")
@@ -39,7 +28,7 @@ func TestDeploymentReadFixtures(t *testing.T) {
 	samples := deploymentSamples(t)
 	for name, wire := range map[string]any{
 		"release": &ReleaseDetail{}, "candidate": &CandidateStatus{}, "empty": &CandidateStatus{},
-		"ci": &CIHistory{}, "settings": &SiteSettings{}, "sources": &sourceFixture{}, "proxy": &sourceFixture{},
+		"ci": &CIHistory{}, "settings": &SiteSettings{}, "sources": &ApprovedSources{}, "proxy": &ApprovedSources{},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if err := json.Unmarshal(samples[name], wire); err != nil {
@@ -62,7 +51,7 @@ func TestDeploymentHTTPReads(t *testing.T) {
 	for _, tc := range []struct{ path, action string }{
 		{"releases/3", "release"}, {"candidate", "candidate"}, {"ci", "ci"},
 		{"releases/0", "invalid"}, {"releases/03", "invalid"}, {"releases/9007199254740992", "invalid"}, {"releases/1/2", "invalid"},
-		{"releases/+1", "invalid"}, {"releases/1?x=1", "invalid"}, {"candidate/", "invalid"}, {"ci?limit=100", "invalid"}, {"sources", "invalid"},
+		{"releases/+1", "invalid"}, {"releases/1?x=1", "invalid"}, {"candidate/", "invalid"}, {"ci?limit=100", "invalid"}, {"sources", "sources"}, {"sources?all=true", "invalid"},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
 			id := "11111111-1111-4111-8111-111111111111"
@@ -86,6 +75,8 @@ func TestDeploymentHTTPReads(t *testing.T) {
 						t.Fatal(q.Revision)
 					}
 					dst = &res.Release
+				case "sources":
+					dst = &res.Sources
 				case "ci":
 					dst = &res.CI
 				case "candidate":

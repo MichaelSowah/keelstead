@@ -130,6 +130,7 @@ type Response struct {
 	Page                        *Page             `json:",omitempty"`
 	Jobs                        *JobPage          `json:",omitempty"`
 	Environment                 *Environment      `json:",omitempty"`
+	Sources                     *ApprovedSources  `json:",omitempty"`
 	Release                     *ReleaseDetail    `json:",omitempty"`
 	Candidate                   *CandidateStatus  `json:",omitempty"`
 	CI                          *CIHistory        `json:",omitempty"`

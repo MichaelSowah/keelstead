@@ -69,3 +69,26 @@ export function readRelease(id: string, revision: number, signal: AbortSignal) {
 }
 export const readCandidate = (id: string, signal: AbortSignal) => read(id, 'candidate', signal, validCandidate)
 export const readCI = (id: string, signal: AbortSignal) => read(id, 'ci', signal, validCI)
+
+interface Sources {
+  environmentId: string
+  repository: string
+  origins: { url: string; address: string }[]
+  truncated: boolean
+}
+// Display only. The agent validates and pins the destination. Never request
+// the returned URLs or use this list as an authorization for a deployment.
+export function validSources(x: Sources, id: string) {
+  if (!fields(x, ['environmentId', 'repository', 'origins', 'truncated']) ||
+    !validID(id) || x.environmentId !== id || typeof x.repository !== 'string' ||
+    !Array.isArray(x.origins) || x.origins.length > 25 || typeof x.truncated !== 'boolean' ||
+    (x.truncated && x.origins.length !== 25)) return false
+  if (x.repository) return !x.origins.length && x.repository.length <= 258 &&
+    /^(?:[a-z0-9.-]+|\[[a-f0-9:]+\])(?::[0-9]{1,5})?\/[a-z0-9._/-]+$/.test(x.repository)
+  return x.origins.every((o, i) => fields(o, ['url', 'address']) &&
+    typeof o.url === 'string' && typeof o.address === 'string' && o.url.length <= 261 &&
+    (!i || x.origins[i - 1].url < o.url) &&
+    ((/^http:\/\/127\.0\.0\.1:1\d{4}$/.test(o.url) && o.url === 'http://' + o.address) ||
+     (/^https:\/\/[a-z0-9.-]+$/.test(o.url) && /^(?:\d{1,3}\.){3}\d{1,3}:443$/.test(o.address))))
+}
+export const readSources = (id: string, signal: AbortSignal) => read(id, 'sources', signal, validSources)

@@ -59,3 +59,20 @@ test('deployment reads are GET only and reject late replies', async (t) => {
   assert.deepEqual(calls, [id + '/releases/3', id + '/candidate', ci.environmentId + '/ci', empty.environmentId + '/candidate']
     .map(s => ['/api/v1/environments/' + s, 'GET']))
 })
+
+test('approved source reads accept only the selected environment and fixed fields', async () => {
+  const { validSources } = await import('../src/deployments.ts')
+  for (const s of [samples.sources, samples.proxy]) {
+    assert(validSources(s, s.environmentId))
+    assert(!validSources(s, empty.environmentId))
+    assert(!validSources({ ...s, credentials: 'private' }, s.environmentId))
+    assert(!validSources({ ...s, truncated: true }, s.environmentId))
+  }
+  for (const repository of ['registry.test/team:latest', 'user@registry.test/team', 'a/b\nc'])
+    assert(!validSources({ ...samples.sources, repository }, id))
+  const s = samples.proxy
+  const origin = s.origins[0]
+  for (const origins of [[{ ...origin, address: '127.0.0.1:12001' }], [origin, origin], Array(26).fill(origin)])
+    assert(!validSources({ ...s, origins }, s.environmentId))
+  assert(validSources({ ...s, origins: [{ url: 'https://origin.example.com', address: '1.1.1.1:443' }] }, s.environmentId))
+})

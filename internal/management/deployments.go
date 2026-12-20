@@ -44,3 +44,16 @@ type CIHistory struct {
 	EnvironmentID string      `json:"environmentId"`
 	Items         []CIRequest `json:"items"`
 }
+
+// ApprovedSources is returned solely by a site-scoped sources request.
+// It is never embedded in a deployment, site summary, job or audit entry.
+type ApprovedSources struct {
+	EnvironmentID string           `json:"environmentId"`
+	Repository    string           `json:"repository"`
+	Origins       []ApprovedOrigin `json:"origins"`
+	Truncated     bool             `json:"truncated"`
+}
+type ApprovedOrigin struct {
+	URL     string `json:"url"`
+	Address string `json:"address"`
+}

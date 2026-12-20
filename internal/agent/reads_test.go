@@ -63,6 +63,12 @@ func (f *readHost) ManagementRelease(_ context.Context, id string, n int64) (man
 	}
 	return management.ReleaseDetail{EnvironmentID: f.binding.Environment, Release: management.Release{Revision: n}}, f.failure
 }
+func (f *readHost) ManagementSources(_ context.Context, id string) (management.ApprovedSources, error) {
+	if f.during != nil {
+		f.during()
+	}
+	return management.ApprovedSources{EnvironmentID: f.binding.Environment, Repository: "registry.example.com/team/app", Origins: []management.ApprovedOrigin{}}, f.failure
+}
 func (f *readHost) ManagementCandidate(_ context.Context, id string) (management.CandidateStatus, error) {
 	if f.during != nil {
 		f.during()
@@ -564,7 +570,7 @@ func TestManagementLogsRead(t *testing.T) {
 }
 
 func TestDeploymentReadAuthority(t *testing.T) {
-	for _, action := range []string{"candidate", "ci", "release"} {
+	for _, action := range []string{"candidate", "ci", "release", "sources"} {
 		t.Run(action, func(t *testing.T) {
 			l, h, r := readLab(t)
 			r.Action = action
@@ -592,7 +598,7 @@ func TestDeploymentReadAuthority(t *testing.T) {
 			l.check(bad, "origin")
 			h.during = func() { must(t, l.admin.Control(t.Context(), "operator.revoke")) }
 			res := l.check(r, "session")
-			if res.CI != nil || res.Release != nil || res.Candidate != nil {
+			if res.Sources != nil || res.CI != nil || res.Release != nil || res.Candidate != nil {
 				t.Fatal("revoked read returned data")
 			}
 		})
