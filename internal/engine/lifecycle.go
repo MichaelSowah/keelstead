@@ -6,6 +6,7 @@ package engine
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -183,7 +184,9 @@ type LogLine struct {
 // until and keeps the newest lines that fit both limits, oldest first.
 // Docker applies its tail before until, so the window is read in full; the
 // local log driver keeps at most two 5 MiB files. More reports older lines in
-// the window. Lines sharing a timestamp are never split across pages.
+// the window. Lines sharing a timestamp are never split across pages. The
+// budget counts JSON-encoded text, the size that crosses the management
+// socket.
 func (d *Docker) LogPage(ctx context.Context, s site.Site, since, until time.Time, limit, budget int, mask []string) (lines []LogLine, more bool, err error) {
 	stream, err := d.api.ContainerLogs(ctx, s.Candidate.ContainerID, client.ContainerLogsOptions{
 		ShowStdout: true, ShowStderr: true, Timestamps: true,
@@ -222,12 +225,12 @@ func (p *logPage) add(stderr bool) func([]byte, bool) error {
 		}
 		line := LogLine{Time: t.UTC(), Stderr: stderr, Text: redact(rest, overflow, p.mask)}
 		p.kept = append(p.kept, line)
-		p.bytes += len(line.Text)
+		p.bytes += encodedLen(line.Text)
 		for len(p.kept)-p.head > p.limit || p.bytes > p.budget {
 			old := p.kept[p.head]
 			p.kept[p.head] = LogLine{}
 			p.head++
-			p.bytes -= len(old.Text)
+			p.bytes -= encodedLen(old.Text)
 			p.more, p.dropped = true, old.Time
 		}
 		if p.head > 4096 && p.head > len(p.kept)/2 {
@@ -236,6 +239,13 @@ func (p *logPage) add(stderr bool) func([]byte, bool) error {
 		}
 		return nil
 	}
+}
+
+// encodedLen is the size of s inside a JSON string. Escaping can make it up
+// to six times the raw length, as for <, > and &.
+func encodedLen(s string) int {
+	b, _ := json.Marshal(s)
+	return len(b) - 2
 }
 
 func (p *logPage) result() ([]LogLine, bool) {

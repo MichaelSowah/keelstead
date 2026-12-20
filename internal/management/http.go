@@ -43,14 +43,24 @@ func exchange(path, version string, req *Request) Response {
 	}
 	defer c.Close()
 	u := c.(*net.UnixConn)
-	if !peer(u, 0) || u.SetDeadline(time.Now().Add(Deadline)) != nil {
+	if !peer(u, 0) {
+		return failure
+	}
+	return roundTrip(u, version, req)
+}
+
+// roundTrip sends one request and reads the reply. A request fits in
+// MaxFrame; a reply may be up to MaxReply.
+func roundTrip(u *net.UnixConn, version string, req *Request) Response {
+	failure := Response{Code: "unavailable"}
+	if u.SetDeadline(time.Now().Add(Deadline)) != nil {
 		return failure
 	}
 	if json.NewEncoder(u).Encode(hello{Protocol, version, req}) != nil || u.CloseWrite() != nil {
 		return failure
 	}
 	var r Response
-	if json.NewDecoder(io.LimitReader(u, MaxFrame)).Decode(&r) != nil {
+	if json.NewDecoder(io.LimitReader(u, MaxReply)).Decode(&r) != nil {
 		return failure
 	}
 	return r

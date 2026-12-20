@@ -1,6 +1,6 @@
 # v0.3.8 VPS rehearsal
 
-**Reviewed 20 December 2026 · not yet run.** Built from the [rehearsal template](REHEARSAL-TEMPLATE.md) and the
+**Reviewed 20 December 2026 · [attempt 1](milestones/v0.3.8.md#vps-rehearsal-attempt-1) stopped at Gate D.** Run it again in full with the fixed package. Built from the [rehearsal template](REHEARSAL-TEMPLATE.md) and the
 [v0.3.7 runbook](REHEARSAL-v0.3.7.md). No earlier approval or exception carries forward.
 
 This runbook grants no access. The reviewer and operator approve each gate separately, starting with

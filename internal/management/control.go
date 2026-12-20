@@ -28,8 +28,11 @@ const (
 	HTTP       = HTTPDir + "/api.sock"
 	account    = "keelstead-api"
 	MaxFrame   = 16 << 10
-	Deadline   = 5 * time.Second
-	Protocol   = 1
+	// MaxReply caps an agent reply, which can carry a whole log page:
+	// LogBytes of encoded text plus the fields of up to 10,000 lines.
+	MaxReply = 4 << 20
+	Deadline = 5 * time.Second
+	Protocol = 1
 )
 
 type Identity struct{ UID, GID uint32 }

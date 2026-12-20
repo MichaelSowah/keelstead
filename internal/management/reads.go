@@ -233,8 +233,8 @@ type LogLine struct {
 	Text   string `json:"text"`
 }
 
-// LogLimits are the line counts a page may ask for; LogBytes caps the text
-// of one page.
+// LogLimits are the line counts a page may ask for; LogBytes caps the
+// JSON-encoded text of one page, so the reply stays within MaxReply.
 var LogLimits = map[string]int{"5": 5, "10": 10, "100": 100, "500": 500, "1000": 1000, "10000": 10000}
 
 const LogBytes = 1 << 20

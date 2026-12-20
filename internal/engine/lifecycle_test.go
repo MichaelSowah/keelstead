@@ -116,4 +116,13 @@ func TestLogPage(t *testing.T) {
 	if !more || !slices.Equal(text(lines), []string{"request three"}) {
 		t.Fatal(more, text(lines))
 	}
+	// The budget counts encoded bytes: "<tag>" is 15 bytes in JSON, so a
+	// budget that fits both raw lines keeps only the newer one.
+	lines, more = read(100, len("<tag>")+len("plain"), day.Add(7*time.Second), at(1)+" <tag>", at(2)+" plain")
+	if !more || !slices.Equal(text(lines), []string{"plain"}) {
+		t.Fatal(more, text(lines))
+	}
+	if n := encodedLen(`<a href="x">&</a>` + "\t"); n != 46 {
+		t.Fatal("encoded length", n)
+	}
 }
