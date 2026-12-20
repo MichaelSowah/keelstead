@@ -121,6 +121,7 @@ export function createModel(source) {
   }
   function closePanel() {
     const m = modal.value
+    if (m?.kind === 'application' && m.sending) return
     if (m?.kind === 'inspect' && m.editing && m.file.body !== m.values.content) {
       m.exit = true
       return
@@ -331,7 +332,8 @@ export function createModel(source) {
                   r.note ?? r.title
                 )
               ),
-              live ? act('Deploy', () => deploy(site), '', 'deploy') : act('Roll back', () => rollback(site, r), '', 'rollback')
+              s.live ? (live ? act('Roll back', () => rollback(site), '', 'rollback') : null)
+                : live ? act('Deploy', () => deploy(site), '', 'deploy') : act('Roll back', () => rollback(site, r), '', 'rollback')
             )
           ),
         a ? act('Deploy release', () => deploy(a), 'rocket', 'deploy') : null

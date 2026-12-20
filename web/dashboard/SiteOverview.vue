@@ -4,12 +4,32 @@ export default { setup: useDashboard }
 </script>
 <template>
   <template v-if="s.page === 'Overview'">
+    <section v-if="curr.registered" class="card pad firstDeploy">
+      <h2>Not deployed yet</h2>
+      <p>Registered at revision 0. Run the first deployment on the server after setting the variables below.</p>
+      <template v-if="curr.container">
+        <p>Authorize the repository and use a digest-pinned application image. To provision PostgreSQL first, run the optional database command.</p>
+        <code>keelstead database create {{ curr.name }} app</code>
+        <code>keelstead site authorize {{ curr.name }} --repository="$REPOSITORY"</code>
+        <code>keelstead site deploy {{ curr.name }} --image="$IMAGE" --private --expected-revision=0</code>
+      </template>
+      <template v-else-if="curr.type === 2">
+        <p>Prepare a static directory containing index.html and public assets only. Validate it before publishing.</p>
+        <code>keelstead site deploy {{ curr.name }} --dir="$BUNDLE" --dry-run</code>
+        <code>keelstead site deploy {{ curr.name }} --dir="$BUNDLE" --private --expected-revision=0</code>
+      </template>
+      <template v-else>
+        <p>Approve the exact trusted upstream URL and check its pinned address.</p>
+        <code>keelstead site authorize {{ curr.name }} --upstream="$UPSTREAM"</code>
+        <code>keelstead site deploy {{ curr.name }} --upstream="$UPSTREAM" --private --expected-revision=0</code>
+      </template>
+    </section>
     <div class="overview">
       <div class="card pad">
         <h2>Site details</h2>
         <dl>
           <div>
-            <dt>Live revision</dt>
+            <dt>{{ curr.registered ? 'Revision' : 'Live revision' }}</dt>
             <dd>r{{ curr.rev }}</dd>
           </div>
           <div>

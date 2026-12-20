@@ -25,10 +25,11 @@ export default { components: { SectionTabs }, setup: useDashboard }
             {{ statusText(curr) }}
           </span>
         </div>
-        <p>{{ curr.kind }} {{ curr.php ? curr.version : '' }} · Live revision r{{ curr.rev }}</p>
+        <p>{{ curr.kind }} {{ curr.php ? curr.version : '' }} · {{ curr.registered ? 'Not deployed yet' : 'Live revision r' + curr.rev }}</p>
       </div>
     </div>
     <div class="row">
+      <UButton variant="link" color="neutral" class="btn" v-if="s.live && s.page === 'Overview' && curr.rev > 0" @click="rollback(curr)">Roll back</UButton>
       <UButton variant="link" color="neutral" class="btn" v-if="s.page === 'Overview'" v-bind="off('deploy')" @click="deploy(curr)">
         <Icon name="rocket" />
         Deploy

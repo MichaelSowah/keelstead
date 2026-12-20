@@ -1,6 +1,7 @@
 <script>
 import { useDashboard } from './context.js'
-export default { setup: useDashboard }
+import ApplicationDialog from '../src/live/ApplicationDialog.vue'
+export default { components: { ApplicationDialog }, setup: useDashboard }
 </script>
 <template>
   <UModal
@@ -120,6 +121,7 @@ export default { setup: useDashboard }
             <Icon name="arrow-right" />
           </UButton>
         </template>
+        <ApplicationDialog v-if="modal.kind === 'application'" :key="modal.action" :model="modal" @cancel="closePanel" />
         <template v-for="f in [modal.values]">
           <form v-if="['form', 'confirm'].includes(modal.kind)" @submit.prevent="submit" autocomplete="off">
             <p v-if="modal.text">{{ modal.text }}</p>
@@ -164,6 +166,7 @@ export default { setup: useDashboard }
             </label>
             <p class="red" role="alert" v-if="modal.error">{{ modal.error }}</p>
             <div class="end">
+              <UButton v-if="modal.registered" variant="link" class="primary" type="button" @click="go('Overview', { id: modal.registered })">Open Overview</UButton>
               <UButton
                 variant="link"
                 color="neutral"

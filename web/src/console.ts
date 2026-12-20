@@ -576,6 +576,20 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
     document.removeEventListener('keydown', activity)
     document.removeEventListener('pointerdown', activity)
   })
-  return { backup, confirmBackup, lookupFailure, session, canLogin, password, expires, login, logout, menu, refresh, notice, busy,
+  // Keep the CSRF proof inside the console. No general-purpose POST handler.
+  async function applicationRequest(action: 'register' | 'rollback', id: string, signal: AbortSignal, body: object, key?: string) {
+    if (!session.value || !proof || (action === 'rollback' && !validID(id)) || (key && !validID(key))) throw new Failure(401)
+    const base = action === 'rollback' ? 'environments/' + id + '/rollback' : 'environments'
+    try {
+      const result = await request(base + (key ? '' : '/preview'), signal,
+        action === 'rollback' && !key ? undefined : { proof, action: { body, key } })
+      signal.throwIfAborted()
+      return result
+    } catch (error) {
+      if (!signal.aborted) lookupFailure(error)
+      throw error
+    }
+  }
+  return { applicationRequest, backup, confirmBackup, lookupFailure, session, canLogin, password, expires, login, logout, menu, refresh, notice, busy,
     page, moreSites, site, releases, recent, domains, databases, backupList, settings, staging, server, metricHistory, services, serverBackups, storage, audit, serverSettings, logs, loadLogs, range, chooseRange, job, jobs, view, chooseView, pageJobs, jobCursors, jobSize, cursors, cooldown, now, paused }
 }

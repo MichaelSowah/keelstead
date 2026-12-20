@@ -1,0 +1,150 @@
+<script setup>
+import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { Failure, validID } from '../api'
+import { types, utc } from '../presentation'
+
+const { model } = defineProps({ model: { type: Object, required: true } })
+defineEmits(['cancel'])
+const rollback = model.action === 'rollback'
+const choices = Object.entries(types).map(([value, label]) => ({ value, label }))
+const form = reactive({ domain: '', type: 'node', port: 3000, healthPath: '/', spa: false })
+const plan = ref(null)
+const typed = ref('')
+const waiting = ref(false)
+const error = ref('')
+const uncertain = ref(false)
+const controller = new AbortController()
+const spec = computed(() => plan.value?.application)
+const refusals = {
+  stopped: 'Start this site before rolling back.',
+  candidate_pending: 'Activate or discard the pending candidate before rolling back.',
+  no_previous: 'No earlier distinct release is available.',
+  configuration_changed: 'The earlier release used different settings. Review the settings and deploy its digest explicitly in the CLI.',
+  unavailable: 'Check site status and service health on the server before trying again.',
+  domain_taken: 'This domain is already in use. Choose another domain.',
+  stale_plan: 'The plan changed. Close this dialog and review a fresh preview.',
+  dispatch_paused: 'Dispatch is paused. Check pending jobs in the CLI before resuming.',
+  dispatch_blocked: 'Dispatch is blocked. Run keelstead agent status on the server.',
+  invalid: 'Check the domain, application type and HTTP settings.'
+}
+const blocked = computed(() => plan.value && (rollback ? !plan.value.eligible : !plan.value.available))
+const facts = computed(() => {
+  const p = plan.value
+  if (rollback) return [
+    ['Site', p.domain],
+    ['Current', 'r' + p.currentRevision + ' · ' + utc(p.currentAt)],
+    ['Current release', p.currentRelease],
+    ['Restore', 'r' + p.targetRevision + ' · ' + utc(p.targetAt)],
+    ['Target release', p.targetRelease],
+    ['Workers', p.workers.map(w => w.group + ' × ' + w.replicas).join(', ') || 'None'],
+    ['Scheduler', p.scheduler ? 'Drain and restart' : 'Disabled']
+  ]
+  const a = p.application
+  return [
+    ['Domain', a.domain], ['Application', types[a.type]],
+    ...(a.port ? [['Container port', a.port]] : []),
+    ...(a.healthPath ? [['Health path', a.healthPath]] : [['SPA fallback', a.spa ? 'On' : 'Off']]),
+    ['First deployment', p.bridge ? p.memoryMiB + ' MiB · private bridge · loopback port' : 'No application container']
+  ]
+})
+let key
+let submitted
+function edit() {
+  plan.value = null
+  error.value = ''
+  key = submitted = undefined
+}
+function application() {
+  const body = { domain: form.domain.trim(), type: form.type }
+  if (form.type === 'static') return { ...body, spa: form.spa }
+  if (form.type !== 'proxy') body.port = Number(form.port)
+  return { ...body, healthPath: form.healthPath || '/' }
+}
+async function send() {
+  if (waiting.value || blocked.value) return
+  const preview = !plan.value
+  if (!preview && rollback && typed.value !== plan.value.domain) return
+  waiting.value = true
+  error.value = ''
+  model.sending = !preview
+  try {
+    if (!preview && !key) {
+      key = crypto.randomUUID()
+      submitted = {
+        ...(rollback ? { expectedRevision: plan.value.currentRevision, typedDomain: typed.value } : spec.value),
+        planDigest: plan.value.planDigest
+      }
+    }
+    const result = await model.send(model.action, model.site?.id || '', controller.signal,
+      preview ? (rollback ? {} : application()) : submitted, key)
+    controller.signal.throwIfAborted()
+    if (preview) {
+      if (!result || (rollback ? result.domain !== model.site.name || !Array.isArray(result.workers)
+        : !result.application || result.application.type !== form.type)) throw new Failure()
+      if ((result.eligible || result.available) && !/^[a-f0-9]{64}$/.test(result.planDigest)) throw new Failure()
+      plan.value = result
+      if (blocked.value) error.value = refusals[result.refusal || 'domain_taken'] || refusals.unavailable
+    } else {
+      if (!validID(result?.jobId)) throw new Failure()
+      model.accepted(result.jobId)
+    }
+  } catch (e) {
+    if (controller.signal.aborted) return
+    if (!preview && (!e.status || e.status >= 500 || e.status < 400)) uncertain.value = true
+    error.value = uncertain.value
+      ? 'The server may have accepted this request. Retry with the same key, or check Activity before starting again.'
+      : e.code === 'action_limit' ? 'Action limit reached. Try again in ' + e.delay + ' seconds.'
+      : preview && !rollback && e.code === 'stale_plan' ? 'Registration requires inventory schema 27. Upgrade in the CLI first.'
+      : refusals[e.code] || (e instanceof Failure ? e.message : refusals.unavailable)
+  } finally {
+    waiting.value = model.sending = false
+  }
+}
+onMounted(() => { if (rollback) void send() })
+onUnmounted(() => controller.abort())
+</script>
+
+<template>
+  <form class="applicationFlow" @submit.prevent="send" autocomplete="off">
+    <template v-if="!plan && !rollback">
+      <p>Register a domain and choose how Keelstead will serve it. You’ll review the settings before anything changes.</p>
+      <label>Domain
+        <UInput variant="none" class="controlField" placeholder="app.example.com" v-model="form.domain" maxlength="254" required />
+      </label>
+      <label>Application type
+        <USelect class="ksSelect" aria-label="Application type" v-model="form.type" :items="choices" :ui="{ content: 'ksChoices' }">
+          <template #trailing><Icon name="chevron-down" :size="15" /></template>
+        </USelect>
+      </label>
+      <label v-if="form.type === 'static'">SPA fallback
+        <USelect class="ksSelect" aria-label="SPA fallback" v-model="form.spa" :items="[{label:'Off',value:false},{label:'On',value:true}]" :ui="{ content: 'ksChoices' }" />
+      </label>
+      <div v-else class="httpFields">
+        <label v-if="form.type !== 'proxy'">Container port
+          <UInput class="controlField" variant="none" type="number" min="1" max="65535" v-model="form.port" required />
+        </label>
+        <label>Health path
+          <UInput variant="none" class="controlField" v-model="form.healthPath" maxlength="1024" :required="form.type !== 'proxy'" placeholder="/" />
+        </label>
+      </div>
+    </template>
+    <p v-else-if="!plan && waiting" role="status">Checking the previous release…</p>
+    <template v-else-if="plan && !blocked">
+      <p v-if="rollback">Traffic will switch to the earlier release. Database changes and uploads stay in place. Rolling back again can restore the failing release.</p>
+      <p v-else>Registration creates a site at revision 0. Nothing is deployed and no database is created. Capacity is checked at deployment.</p>
+      <dl><div v-for="[label, value] in facts" :key="label"><dt>{{ label }}</dt><dd>{{ value }}</dd></div></dl>
+      <label v-if="rollback">Type {{ plan.domain }} to confirm
+        <UInput variant="none" class="controlField" v-model="typed" :readonly="uncertain" required />
+      </label>
+    </template>
+    <p v-if="error" role="alert" :class="uncertain ? 'caution' : 'red'">{{ error }}</p>
+    <div class="end">
+      <UButton variant="link" color="neutral" class="btn" type="button" :disabled="model.sending" @click="$emit('cancel')">{{ uncertain ? 'Close' : 'Cancel' }}</UButton>
+      <UButton v-if="plan && !rollback && !uncertain" variant="link" color="neutral" class="btn" type="button" :disabled="waiting" @click="edit">Edit</UButton>
+      <UButton v-if="!blocked && (!rollback || plan)" variant="link" color="neutral" class="primary" type="submit"
+        :disabled="waiting || (rollback && typed !== plan.domain)">
+        {{ waiting ? 'Working…' : uncertain ? 'Retry same request' : !plan ? 'Review application' : rollback ? 'Confirm rollback' : 'Register application' }}
+      </UButton>
+    </div>
+  </form>
+</template>

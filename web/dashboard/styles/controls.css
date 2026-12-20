@@ -625,3 +625,37 @@
   flex: none;
   padding: 0;
 }
+
+.applicationFlow .ksSelect {
+  width: 100%;
+  height: 40px;
+  margin-top: 6px;
+  justify-content: space-between;
+}
+.applicationFlow .httpFields {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.applicationFlow .httpFields label {
+  flex: 1 1 140px;
+  min-width: 0;
+}
+.applicationFlow dd,
+.firstDeploy code {
+  overflow-wrap: anywhere;
+}
+.applicationFlow .end {
+  flex-wrap: wrap;
+}
+.firstDeploy {
+  margin-bottom: 18px;
+}
+.firstDeploy p {
+  margin: 10px 0;
+}
+.firstDeploy code {
+  display: block;
+  margin: 6px 0;
+  font-size: 13px;
+}
