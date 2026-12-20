@@ -12,6 +12,8 @@ const problem = ref('')
 const review = ref()
 const domain = ref('')
 const repository = ref('')
+const domainMismatch = computed(() => domain.value !== '' && domain.value !== review.value?.domain)
+const repositoryMismatch = computed(() => repository.value !== '' && repository.value !== review.value?.repository)
 const password = ref('')
 const acknowledged = ref(false)
 const uncertain = ref(false)
@@ -191,11 +193,15 @@ onUnmounted(() => { password.value = ''; controller.abort() })
       <dl><div v-for="[k,v] in facts" :key="k"><dt>{{ k }}</dt><dd>{{ v }}</dd></div></dl>
       <PublishWarning v-if="review.publish" v-model="acknowledged" />
       <label v-if="typed">Type {{ site.name }} to confirm
-        <UInput v-model="domain" variant="none" class="controlField" :readonly="uncertain" required />
+        <UInput v-model="domain" variant="none" class="controlField" :readonly="uncertain" required
+          :aria-invalid="domainMismatch || undefined" :aria-describedby="domainMismatch ? 'domain-mismatch' : undefined" />
       </label>
+      <small v-if="domainMismatch" id="domain-mismatch" role="alert" class="red">The domain does not match. Type {{ review.domain }} exactly.</small>
       <label v-if="action === 'approve-repository'">Type the exact repository
-        <UInput v-model="repository" variant="none" class="controlField" :readonly="uncertain" required />
+        <UInput v-model="repository" variant="none" class="controlField" :readonly="uncertain" required
+          :aria-invalid="repositoryMismatch || undefined" :aria-describedby="repositoryMismatch ? 'repository-mismatch' : undefined" />
       </label>
+      <small v-if="repositoryMismatch" id="repository-mismatch" role="alert" class="red">The repository does not match. Type {{ review.repository }} exactly.</small>
       <label v-if="review.protected && !uncertain">Operator password
         <UInput v-model="password" type="password" variant="none" class="controlField" autocomplete="off" required />
       </label>

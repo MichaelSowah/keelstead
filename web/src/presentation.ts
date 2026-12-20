@@ -29,7 +29,7 @@ const labels: Record<string, string> = {
 export const statusLabel = (s: string) => Object.hasOwn(labels, s) ? labels[s] : human(s)
 export function jobResult(state: string, result: string) {
   if (result === 'stale_plan') return 'The reviewed plan changed. Preview again.'
-  if (result === 'image_pull_failed') return 'Could not pull the active image. Check registry access and that the digest is still available.'
+  if (result === 'image_pull_failed') return 'Could not pull or verify the requested image. Check registry access, the digest and the server architecture.'
   if (result === 'readiness_failed') return 'The container or upstream did not pass readiness checks.'
   if (result === 'port_reserved') return 'This port is reserved or in use by a managed container.'
   if (result === 'port_range_overlap') return 'The server’s temporary ports overlap the local service range.'
