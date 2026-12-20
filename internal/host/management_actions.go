@@ -38,6 +38,21 @@ func registrationBinding(db *inventory.Store, h inventory.Server, spec site.Spec
 	return b, planHash("register/v1", b, spec), e
 }
 
+// Check at preview and submission, then again under the writer at execution.
+func registrationReady(db *inventory.Store) error {
+	if err := requireSettled(db); err != nil {
+		return err
+	}
+	pending, err := db.PendingRetirement()
+	if err != nil {
+		return err
+	}
+	if pending.ID != "" {
+		return errors.New("retirement in progress")
+	}
+	return nil
+}
+
 func (m SiteManager) ManagementRegistration(ctx context.Context, a management.Application) (p management.RegistrationPlan, b agent.Binding, err error) {
 	spec := a.Spec()
 	if err = spec.Validate(); err != nil {
@@ -55,6 +70,11 @@ func (m SiteManager) ManagementRegistration(ctx context.Context, a management.Ap
 		taken, e := db.DomainTaken(ctx, spec.Domain)
 		if e != nil {
 			return e
+		}
+		if !taken {
+			if e := registrationReady(db); e != nil {
+				return e
+			}
 		}
 		p.Application, p.Available, p.Warnings = a, !taken, []string{}
 		if spec.Container() {

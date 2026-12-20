@@ -12,6 +12,7 @@ import (
 	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
+	"github.com/keelstead/keelstead/internal/site"
 )
 
 func TestDashboardRegistration(t *testing.T) {
@@ -123,5 +124,66 @@ func TestDashboardRegistrationRequires27(t *testing.T) {
 	_, _, e := m.ManagementRegistration(t.Context(), management.Application{Domain: "no.test", Type: "proxy", Health: "/"})
 	if !errors.Is(e, agent.ErrActionSchema) {
 		t.Fatal(e)
+	}
+}
+
+func TestDashboardRegistrationPreflight(t *testing.T) {
+	for _, cause := range []string{"retirement", "migration"} {
+		t.Run(cause, func(t *testing.T) {
+			x, _ := purgeLab(t)
+			m := x.manager
+			ctx := t.Context()
+			s, e := m.Create(site.Spec{Domain: "existing.test", Type: "static", Health: "/"})
+			must(t, e)
+			a := management.Application{Domain: "pending.test", Type: "proxy", Health: "/"}
+			plan, b, e := m.ManagementRegistration(ctx, a)
+			must(t, e)
+			spec := a.Spec()
+			r := agent.Request{ID: uuid.NewString(), Domain: a.Domain, Operation: "register", Application: &spec, PlanDigest: plan.Digest}
+			j := agent.Job{ID: r.ID, Domain: r.Domain, Operation: r.Operation, Binding: b}
+			must(t, m.withInventory(true, func(db *inventory.Store, h inventory.Server) error {
+				if cause == "retirement" {
+					_, e := db.BeginRetirement(s)
+					return e
+				}
+				_, e := db.BeginCommand(s, true)
+				return e
+			}))
+			if _, _, e = m.ManagementRegistration(ctx, a); e == nil {
+				t.Fatal("accepted unfinished inventory")
+			}
+			got := m.Execute(ctx, j, r, func() bool { t.Fatal("started"); return false })
+			if got.State != agent.Failed || got.Info != "unavailable" {
+				t.Fatal(got)
+			}
+			if _, e = m.recorded(a.Domain); !errors.Is(e, site.ErrMissing) {
+				t.Fatal(e)
+			}
+		})
+	}
+}
+
+func TestDashboardRegistrationUncommitted(t *testing.T) {
+	x, _ := purgeLab(t)
+	m := x.manager
+	a := management.Application{Domain: "never.test", Type: "proxy", Health: "/"}
+	_, b, e := m.ManagementRegistration(t.Context(), a)
+	must(t, e)
+	j := agent.Job{ID: uuid.NewString(), Domain: a.Domain, Operation: "register", Binding: b}
+	must(t, m.withInventory(true, func(db *inventory.Store, h inventory.Server) error {
+		if err := db.BeginRequest(j.ID, j.Operation, h.ID, j.Fingerprint); err != nil {
+			return err
+		}
+		bad := a.Spec()
+		bad.Domain = ""
+		if got := m.dispatch(t.Context(), db, agent.Request{ID: j.ID, Operation: j.Operation, Application: &bad}); got.State != agent.Failed {
+			t.Fatal(got)
+		}
+		return nil
+	}))
+	for range 2 {
+		if got := m.Recover(j); got.State != agent.Failed {
+			t.Fatal(got)
+		}
 	}
 }

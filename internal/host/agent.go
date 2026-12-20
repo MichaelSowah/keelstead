@@ -224,15 +224,10 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 			return err
 		}
 		if r.Operation == "register" {
-			if e := requireSettled(db); e != nil {
-				return e
-			}
-			if pending, e := db.PendingRetirement(); e != nil || pending.ID != "" {
-				return errors.New("retirement in progress")
-			}
 			taken, e := db.DomainTaken(ctx, r.Domain)
-			if e != nil {
-				return e
+			if e != nil || (!taken && registrationReady(db) != nil) {
+				result = agent.Result{State: agent.Failed, Info: "unavailable"}
+				return nil
 			}
 			if taken {
 				result = agent.Result{State: agent.Failed, Info: "domain_taken"}
@@ -320,7 +315,7 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 			return agent.Result{State: agent.Failed, Info: "domain_taken"}
 		}
 		if err != nil {
-			return interrupted
+			return registrationOutcome(db, r.ID)
 		}
 	case "backup":
 		scope := r.Domain
@@ -480,9 +475,19 @@ func (m SiteManager) CanAcknowledgeRestored(j agent.Job) error {
 
 var interrupted = agent.Result{State: agent.Review, Info: "interrupted request: inspect journal and site state"}
 
-func interruptedOutcome(db *inventory.Store, id string) (agent.Result, error) {
+func registrationOutcome(db *inventory.Store, id string) agent.Result {
 	if env, e := db.RegisteredRequest(id); e == nil {
-		return agent.Result{State: agent.Success, Info: env}, nil
+		return agent.Result{State: agent.Success, Info: env}
+	}
+	if db.RegistrationUncommitted(id) {
+		return agent.Result{State: agent.Failed, Info: "unavailable"}
+	}
+	return interrupted
+}
+
+func interruptedOutcome(db *inventory.Store, id string) (agent.Result, error) {
+	if registration := registrationOutcome(db, id); registration.State != agent.Review {
+		return registration, nil
 	}
 	rev, err := db.RequestRevision(id)
 	if err != nil {
@@ -533,13 +538,13 @@ func (m SiteManager) Recover(j agent.Job) agent.Result {
 			return err
 		}
 		if j.Operation == "register" && (state == agent.Success || state == "started") {
-			id, e := db.RegisteredRequest(j.ID)
-			if e != nil || state == agent.Success && id != info {
+			outcome := registrationOutcome(db, j.ID)
+			if state == agent.Success && (outcome.State != agent.Success || outcome.Info != info) {
 				return nil
 			}
-			res = agent.Result{State: agent.Success, Info: id}
+			res = outcome
 			if state == "started" && write {
-				return db.FinishInterrupted(j.ID, res.State, id)
+				return db.FinishInterrupted(j.ID, res.State, res.Info)
 			}
 			return nil
 		}

@@ -123,6 +123,9 @@ func (s *Store) FinishInterrupted(id, state, result string) error {
 			return s.finishRequest(id, state, result)
 		}
 	}
+	if state == "failed" && id != s.request && s.RegistrationUncommitted(id) {
+		return s.finishRequest(id, state, result)
+	}
 	if id == s.request || (state != "review" && state != "switched") {
 		return errors.New("invalid recovery outcome")
 	}

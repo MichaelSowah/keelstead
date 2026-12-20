@@ -83,3 +83,15 @@ func registeredRequest(q rowReader, request string) (string, error) {
  AND (SELECT count(*) FROM jobs WHERE request_id=j.request_id)=1`, request).Scan(&id)
 	return id, err
 }
+
+// Registration changes the journal target from host to environment and
+// links the creation job in the same transaction as the site. Only an
+// intact, unadvanced intent proves the transaction did not commit.
+func (s *Store) RegistrationUncommitted(id string) bool {
+	var unchanged bool
+	err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM request_journal
+ WHERE id=?1 AND operation='register' AND state='started'
+ AND target=(SELECT id FROM server WHERE singleton=1)
+ AND NOT EXISTS (SELECT 1 FROM jobs WHERE request_id=?1))`, id).Scan(&unchanged)
+	return err == nil && unchanged
+}
