@@ -151,6 +151,34 @@
 .activity-jobs .tools .btn {
   margin-left: auto;
 }
+.activity-jobs .pages {
+  flex-wrap: wrap;
+  color: var(--sub);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+/* The pagination nav isn't a tab strip. Keep keyboard focus rings visible. */
+.activity-jobs .pages nav {
+  margin: 0;
+  border: 0;
+  overflow: visible;
+}
+.activity-jobs .pages button {
+  min-width: 32px;
+  height: 32px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 7px;
+  font-size: inherit;
+}
+.activity-jobs .pages button:hover:enabled {
+  background: var(--hover);
+}
+.activity-jobs .pages button[aria-current='page'] {
+  background: var(--light);
+  color: var(--blue);
+  font-weight: 650;
+}
 .activity-jobs .find {
   position: relative;
 }

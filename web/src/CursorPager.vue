@@ -8,8 +8,8 @@ const emit = defineEmits<{ go: [page: number] }>()
 <template>
   <div class="pages">
     <span>Page {{ number }}</span>
-    <UPagination :page="number" :total="number + (more ? 1 : 0)" :items-per-page="1" :sibling-count="1" :show-edges="false"
-      :disabled="disabled" color="neutral" variant="outline" active-color="primary" active-variant="soft" size="sm" :ui="{ first: 'hidden', last: 'hidden' }"
+    <UPagination aria-label="Job pages" :page="number" :total="number + (more ? 1 : 0)" :items-per-page="1" :sibling-count="1" :show-edges="false"
+      :disabled="disabled" color="neutral" variant="ghost" active-color="primary" active-variant="soft" size="sm" :ui="{ first: 'hidden!', last: 'hidden!' }"
       @update:page="(page: number) => { if (page !== props.number) emit('go', page) }" />
   </div>
 </template>

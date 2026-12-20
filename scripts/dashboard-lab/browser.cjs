@@ -531,11 +531,40 @@ async function run(engine) {
       submittedAt:'2026-12-18T10:00:00Z', startedAt:'', finishedAt:'', ...extra})
     await p.route(firstURL, r=>r.fulfill({json:{items:[row('01')],nextCursor:'11111111-1111-4111-8111-222222222201.'+'a'.repeat(43)}}),{times:1})
     await p.route(moreURL, r=>r.fulfill({json:{items:[row('02',{state:'review',resultCode:'review_required',acknowledged:true}),row('04',{state:'review',resultCode:'review_required'}),row('01')],nextCursor:''}}),{times:1})
+    const checkJobPager = async number => {
+      const pages = p.locator('.pages').filter({hasText:'Page '+number})
+      await pages.scrollIntoViewIfNeeded()
+      const nav = pages.getByRole('navigation',{name:'Job pages'})
+      assert.equal(await nav.locator('[aria-current=page]').innerText(),String(number))
+      assert.equal(await nav.evaluate(el=>getComputedStyle(el).borderBottomWidth),'0px')
+      // Let the selection and hover colors settle after a page change.
+      await nav.evaluate(el=>Promise.all(el.getAnimations({subtree:true}).map(a=>a.finished)))
+      const label = await pages.locator(':scope > span').boundingBox()
+      const buttons = await nav.getByRole('button').evaluateAll(items=>items.map(item=>{
+        const {width,height,y} = item.getBoundingClientRect()
+        const style = getComputedStyle(item)
+        return {width,height,center:y+height/2,background:style.backgroundColor,
+          border:style.borderBottomWidth,current:item.matches('[aria-current=page]')}
+      }))
+      assert.equal(buttons.length,4)
+      const active = buttons.find(b=>b.current)
+      for (const b of buttons) {
+        assert(Math.abs(b.center-label.y-label.height/2) < 1,'Page label and buttons should align')
+        assert(b.width === active.width && b.height === active.height && b.border === '0px')
+        if (!b.current) assert.notEqual(b.background,active.background)
+      }
+    }
     await p.reload()
-    await p.locator('.pages').filter({hasText:'Page 1'}).waitFor()
+    await checkJobPager(1)
+    await check('jobs-page-1')
+    await p.setViewportSize({width:390,height:844})
+    await checkJobPager(1)
     await click('Next page')
     await wait('text=Acknowledged')
-    await p.locator('.pages').filter({hasText:'Page 2'}).waitFor()
+    await checkJobPager(2)
+    await check('phone-jobs-page-2')
+    await p.setViewportSize({width:1366,height:886})
+    await checkJobPager(2)
     assert.equal(await p.locator('.jobs tbody tr').count(),3)
     assert.equal(await p.locator('.jobs .link',{hasText:'Review'}).count(),1)
     assert.equal(await p.locator('.jobs tr').filter({has:p.locator('.link',{hasText:'Review'})}).locator('.status').getAttribute('data-state'),'attention')
