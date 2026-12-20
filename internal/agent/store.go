@@ -128,6 +128,14 @@ func prepareQueue(db *sql.DB, keys ...[]byte) error {
 	}
 	return tx.Commit()
 }
+
+// Shared with offline export. Version 4 has no api_actions table yet.
+const settledHistory = `NOT EXISTS(SELECT 1 FROM requests WHERE finished='' OR payload IS NOT NULL
+ OR state NOT IN ('succeeded','failed','cancelled','review','switched'))
+ AND NOT EXISTS(SELECT 1 FROM review_holds)
+ AND NOT EXISTS(SELECT 1 FROM dispatch_block)
+ AND NOT EXISTS(SELECT 1 FROM api_backups WHERE state IN ('queued','waiting','running','incompatible'))`
+
 func upgradeQueue(tx *sql.Tx, version int, keys ...[]byte) error {
 	var err error
 	if version == 4 {
@@ -135,11 +143,18 @@ func upgradeQueue(tx *sql.Tx, version int, keys ...[]byte) error {
 		if e != nil || hash != legacyHash {
 			return errors.New("unrecognized schema 4 queue")
 		}
+		var settled bool
+		if e := tx.QueryRow("SELECT " + settledHistory).Scan(&settled); e != nil {
+			return e
+		}
+		if !settled {
+			return errors.New("drain the schema 4 queue, clear dispatch blocks and acknowledge reviews with the previous agent before upgrading")
+		}
 	}
 	if _, err = tx.Exec(schema); err != nil {
 		return err
 	}
-	if version >= 2 && version <= 4 {
+	if version >= 2 && version <= 3 {
 		var n int
 		if err = tx.QueryRow("SELECT count(*) FROM requests WHERE state IN ('queued','waiting','running')").Scan(&n); err != nil {
 			return err
@@ -294,8 +309,8 @@ func (s *store) load(j *Job) (Request, error) {
 // Dispatch and inspection use the same blockers. Both ends of a promotion
 // participate in ordering. Registration has no environment yet. Match its
 // domain, keeping the global ordering barrier for full backups. After start,
-// the writer and reservations
-// take over. A rollback only needs a free change executor. Materialize the
+// the writer and reservations take over. Rollback needs a free change
+// executor. Materialize the
 // queue once in arrival order so a matching predecessor can stop the scan.
 const dispatchSQL = `WITH pending AS MATERIALIZED (
  SELECT rowid AS position,id,operation,domain,state,priority,

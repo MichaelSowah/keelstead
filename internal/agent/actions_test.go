@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -127,5 +128,39 @@ func TestActionExportAndReturn(t *testing.T) {
 	must(t, e)
 	if _, _, e = InspectRetirement(ctx, copyPath, env); e == nil {
 		t.Fatal("accepted inconsistent history")
+	}
+}
+
+func TestUpgradeFourRequiresSettledHistory(t *testing.T) {
+	for name, mutation := range map[string]string{
+		"incompatible":    "UPDATE requests SET state='incompatible'",
+		"pending":         "UPDATE requests SET state='waiting'",
+		"review":          "UPDATE requests SET state='review'",
+		"switched":        "UPDATE requests SET state='switched'",
+		"blocked":         "INSERT INTO dispatch_block VALUES(1,'x','check')",
+		"incomplete":      "UPDATE requests SET finished=''",
+		"pending payload": "UPDATE requests SET payload=x'00'",
+		"backup":          "INSERT INTO api_backups VALUES('op',x'00','x',1,'s','i','e','d',1,x'00',1,'running')",
+	} {
+		t.Run(name, func(t *testing.T) {
+			db, e := queueDB(filepath.Join(t.TempDir(), "queue.db"), true)
+			must(t, e)
+			defer db.Close()
+			_, e = db.Exec(schema + accountSchema + apiBackupSchema + `
+ PRAGMA user_version=4;
+ INSERT INTO requests(id,operation,actor,domain,version,revision,binding,priority,state,step,submitted,finished,fingerprint)
+ VALUES('x','backup','local-root','one.test','old',0,'{}',0,'succeeded','done','then','now',x'00');` + mutation)
+			must(t, e)
+			if e = prepareQueue(db); e == nil || !strings.Contains(e.Error(), "drain the schema 4") {
+				t.Fatalf("upgrade: %v", e)
+			}
+			assertCount(t, db, 1, "pragma_user_version WHERE user_version=4")
+			assertCount(t, db, 0, "sqlite_schema WHERE name='api_actions'")
+			_, e = db.Exec("UPDATE requests SET state='switched',finished='now',payload=NULL; INSERT INTO acknowledgements VALUES('x','now'); DELETE FROM dispatch_block; UPDATE api_backups SET state='succeeded'")
+			must(t, e)
+			must(t, prepareQueue(db))
+			assertCount(t, db, 1, "pragma_user_version WHERE user_version=5")
+			assertCount(t, db, 1, "acknowledgements")
+		})
 	}
 }

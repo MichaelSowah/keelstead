@@ -155,7 +155,7 @@ func ExportFour(ctx context.Context, path, dir, server, inventory string, key []
 		}
 		var idle bool
 		if err := q.QueryRowContext(ctx, `SELECT paused AND NOT EXISTS(SELECT 1 FROM operator WHERE enabled)
- AND NOT EXISTS(SELECT 1 FROM requests WHERE finished='' OR payload IS NOT NULL OR state NOT IN ('succeeded','failed','cancelled','review','switched')) FROM control`).Scan(&idle); err != nil || !idle || len(pending) > 0 {
+ AND `+settledHistory+` FROM control`).Scan(&idle); err != nil || !idle || len(pending) > 0 {
 			return errors.New("disable management, settle all work and pause dispatch before export")
 		}
 		db := filepath.Join(dir, "queue.db")
