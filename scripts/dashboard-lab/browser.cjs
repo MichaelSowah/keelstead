@@ -187,10 +187,21 @@ async function run(engine) {
     await click('Logs','tab')
     assert.match(p.url(),/#logs$/)
     const logRows = p.locator('.logs > div')
+    const checkLogArrows = async () => {
+      const gaps = await p.locator('main [role=combobox]').evaluateAll(selects => selects.map(select => {
+        const label = select.querySelector('[data-slot=value]').getBoundingClientRect()
+        const arrow = select.querySelector('[data-slot=trailing] svg').getBoundingClientRect()
+        return [Math.round(arrow.left - label.right), Math.round(select.getBoundingClientRect().right - arrow.right)]
+      }))
+      assert.equal(gaps.length,3)
+      assert(gaps.every(([gap,inset]) => gap >= 8 && gap === gaps[0][0] && inset >= 8 && inset === gaps[0][1]),
+        'Log select gaps and insets: '+JSON.stringify(gaps))
+    }
     const choose = async (n, option) => {
       await p.locator('main [role=combobox]').nth(n).click()
       await p.getByRole('option',{name:option,exact:true}).click()
     }
+    await checkLogArrows()
     await p.locator('main [role=combobox]').first().click()
     assert.deepEqual(await p.getByRole('option').allInnerTexts(),['Application'])
     await p.keyboard.press('Escape')
@@ -227,6 +238,7 @@ async function run(engine) {
     await p.getByPlaceholder('Search logs').fill('')
     await choose(2,'10 lines')
     await p.waitForFunction(()=>document.querySelectorAll('.logs > div').length===10)
+    await checkLogArrows()
     await choose(1,'Today')
     await choose(2,'100 lines')
     // A static site has no container output.
