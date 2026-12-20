@@ -1,0 +1,335 @@
+// In-memory operator session. This module is excluded from the installed dashboard.
+import { reactive } from 'vue'
+import { types, rows, servers, versions } from '../dashboard/data.js'
+import { calendarDay } from '../dashboard/model.js'
+
+const certificate = (days) => ({ Issuer: "Let's Encrypt", Expires: calendarDay(Date.now() + days * 86400000), Status: 'Issued' })
+const host = 'prod-01'
+let seq = 100
+const newID = () => ++seq
+function site(name, type, rev, age, count, title, hue = type % 8) {
+  const [kind, icon, , version] = types[type]
+  const container = ![2, 4].includes(type),
+    php = type === 0 || type === 7
+  const now = new Date().toISOString().slice(0, 10)
+  const base = name.split('.')[0].replaceAll('-', '_')
+  return {
+    id: newID(),
+    name,
+    user: base,
+    type,
+    kind,
+    icon,
+    version,
+    hue,
+    rev,
+    age,
+    php,
+    container,
+    state: 'Running',
+    created: now,
+    runtime: php ? 'FrankenPHP' : kind,
+    stage: null,
+    stopped: false,
+    retired: false,
+    env: 'Production',
+    settings: {
+      'Health path': '/health',
+      'HTTP port': '8080',
+      'Memory limit': '256 MB',
+      ...(type === 4
+        ? { Upstream: 'https://origin.example' }
+        : { 'Root directory': php || type === 2 ? 'public' : '.' }),
+      'Grace period': '30 seconds',
+      'Max execution time': '30',
+      'Upload limit': '64 MB',
+      'PHP threads': '2',
+      'Max input vars': '1000',
+      'POST limit': '64 MB',
+      'Max input time': '60',
+      'PHP directives': 'display_errors = Off',
+      'Pinned address': '192.0.2.17',
+      'SPA fallback': 'Disabled',
+      'Index file': 'index.html',
+      'Page optimization': 'Disabled',
+      'Build preset': type === 7 ? 'WordPress' : 'Generic PHP',
+      Source: 'ghcr.io/demo/' + base
+    },
+    domains: [{ Domain: name, ...certificate(74) }],
+    db: count
+      ? [
+          {
+            Database: base,
+            Engine: type === 7 ? 'MySQL 8' : 'PostgreSQL 16',
+            Owner: base + '_app',
+            Size: count > 2 ? '1.4 GB' : '325 MB',
+            Status: 'Ready'
+          }
+        ]
+      : [],
+    vars: container
+      ? [
+          { Name: 'APP_ENV', Value: 'production', Type: 'Setting' },
+          { Name: 'APP_KEY', Value: '••••••••', Type: 'Secret' }
+        ]
+      : [],
+    redirects: [{ Source: '/home', Destination: '/', Code: '308' }],
+    cache: {
+      Engine: 'Disabled',
+      Lifetime: '30 minutes',
+      'Excluded paths': '/admin, /login',
+      'Tag prefix': base,
+      'Excluded parameters': 'utm_source'
+    },
+    security: {
+      'Basic authentication': 'Disabled',
+      'Cloudflare only': 'Disabled',
+      'Bot filtering': 'Enabled',
+      'IP exceptions': 'None'
+    },
+    blocks: [],
+    users: [],
+    tasks: count
+      ? [{ Task: 'Refresh reports', Schedule: 'Daily', Command: './bin/reports', Status: 'Enabled' }]
+      : [],
+    files: [
+      { Name: 'uploads', Type: 'Folder', Size: '—', Permissions: '0750', Path: '/' },
+      { Name: 'public', Type: 'Release', Size: '42 MB', Permissions: '0550', Path: '/' },
+      { Name: 'banner.webp', Type: 'Image', Size: '182 KB', Permissions: '0640', Path: '/uploads' },
+      { Name: 'index.html', Type: 'Release', Size: '2 KB', Permissions: '0440', Path: '/public' }
+    ],
+    workers: count
+      ? [
+          {
+            Group: 'default',
+            Replicas: String(count),
+            Running: name === 'dispatch.io' ? count - 1 : count,
+            Command: './bin/worker',
+            Timeout: '60'
+          }
+        ]
+      : [],
+    scheduler: count > 0,
+    releases: [
+      { rev, version, title, age: age ?? 0, by: 'Michael Sowah' },
+      ...(rev > 1
+        ? [
+            { rev: rev - 1, version, title: 'Routine service update', age: 1560 + rev, by: 'CI pipeline' },
+            { rev: rev - 2, version, title: 'Production release', age: 4330 + rev, by: 'CI pipeline' }
+          ]
+        : [])
+    ],
+    repo: {
+      Repository: 'github.com/demo/' + base,
+      Branch: 'main',
+      'Build method': 'CI image',
+      'Deploy approval': 'Required'
+    },
+    logs: [
+      ['Application', 'INFO', 'Health check passed'],
+      ['Access', '200', 'GET /health'],
+      ['Access', '200', 'GET /'],
+      ['Worker', 'INFO', 'Worker started'],
+      ['Caddy', 'INFO', 'HTTPS listener ready'],
+      ['Application', 'INFO', 'Release r' + rev + ' activated'],
+      ['Application', 'WARN', 'Cache warming delayed']
+    ]
+  }
+}
+const sites = rows.map((r, i) => site(...r, i))
+sites[0].domains.push({ Domain: 'www.' + sites[0].name, ...certificate(74) })
+sites[0].domains.push({ ...sites[0].domains[1], Domain: 'www1.' + sites[0].name })
+sites[0].age = 32
+sites[0].workers.push({ Group: 'imports', Replicas: '2', Running: 2, Command: './bin/import', Timeout: '60' })
+sites[2].age = null
+sites[4].wp = { Title: 'Journal', Administrator: 'editor', Email: 'editor@example.test', Multisite: 'Disabled' }
+
+function makeStage(a, name, ver, mask = 'Masked copy') {
+  return {
+    name,
+    version: ver,
+    baseline: a.rev,
+    revision: 1,
+    checks: true,
+    mask,
+    uploads: 'Private copy',
+    egress: 'Blocked',
+    expires: '7 days',
+    source: 'Production image',
+    migration: 'No migration',
+    id: newID()
+  }
+}
+sites[0].stage = makeStage(sites[0], 'stage.northline.app', '8.5')
+sites[3].stage = makeStage(sites[3], 'stage.dispatch.io', 'OCI', 'Empty database')
+sites[3].stage.baseline--
+const jobs = [
+  ['Deploy release', 'northline.app', 'Succeeded', 14],
+  ['Capture backup', 'api.northline.app', 'Succeeded', 28],
+  ['Inspect worker', 'dispatch.io', 'Review', 43],
+  ['Promote release', 'journal.studio', 'Succeeded', 89],
+  ['Verify backup', 'foundry.studio', 'Succeeded', 99]
+].map(([name, target, state, age]) => ({
+  id: newID(),
+  name,
+  target,
+  state,
+  age,
+  source: name === 'Capture backup' ? 'dashboard' : 'terminal'
+}))
+const backups = sites
+  .filter((a) => a.age !== null)
+  .map((a) => ({
+    id: newID(),
+    name: a.name,
+    site: a.id,
+    age: a.age,
+    size: '456 MB',
+    verified: true,
+    rev: a.rev,
+    remote: false
+  }))
+backups.push({ id: newID(), name: 'Full server', age: 140, size: '6.2 GB', verified: true, remote: true })
+const old = site('archive.foundry.studio', 2, 3, 4100, 0, 'Retired preview')
+old.retired = true
+sites.push(old)
+const state = reactive({
+  adminCreated: false,
+  get canCreateAdmin() {
+    return !this.expired && !this.adminCreated
+  },
+  sites,
+  jobs,
+  backups,
+  paused: false,
+  mode: false,
+  mobile: false,
+  range: 1,
+  notice: '',
+  read: false,
+  login: false,
+  register: false,
+  expired: false,
+  previewEmail: 'operator@example.test',
+  folder: '/',
+  search: '',
+  tab: '',
+  filter: 'All',
+  log: 'All',
+  limit: '100',
+  day: 'Today',
+  role: 'Operator',
+  alerts: true,
+  page: 'Overview',
+  sid: 0,
+  server: host,
+  services: servers.map(([name, desc, version, mem], i) => ({ name, desc, version, mem, on: i !== 6 })),
+  engines: Object.entries(versions)
+    .filter(([k]) => k !== 'WordPress')
+    .flatMap(([Name, v]) => v.map((Version, i) => ({ Name, Version, Available: i < 2 }))),
+  firewall: [
+    {
+      Rule: 'SSH',
+      Preset: 'SSH',
+      Family: 'IPv4',
+      Port: '22',
+      Protocol: 'TCP',
+      Source: 'Office network',
+      Action: 'Allow'
+    },
+    {
+      Rule: 'HTTP',
+      Preset: 'HTTP',
+      Family: 'Both',
+      Port: '80',
+      Protocol: 'TCP',
+      Source: 'Anywhere',
+      Action: 'Allow'
+    },
+    {
+      Rule: 'HTTPS',
+      Preset: 'HTTPS',
+      Family: 'Both',
+      Port: '443',
+      Protocol: 'TCP',
+      Source: 'Anywhere',
+      Action: 'Allow'
+    }
+  ],
+  roles: [
+    {
+      Name: 'Michael Sowah',
+      Email: 'operator@example.test',
+      Zone: 'UTC',
+      Role: 'Administrator',
+      Sites: 'All sites',
+      Status: 'Active'
+    },
+    {
+      Name: 'Ada Mensah',
+      Email: 'ada@example.test',
+      Zone: 'Africa/Accra',
+      Role: 'Site manager',
+      Sites: 'northline.app',
+      Status: 'Active'
+    }
+  ],
+  schedules: [
+    {
+      Scope: 'Full server',
+      Frequency: 'Daily',
+      Time: '02:00',
+      Retention: '14 days',
+      Destination: 'Local + S3',
+      Status: 'Enabled'
+    }
+  ],
+  destinations: [{ Name: 'Production vault', Provider: 'S3', Region: 'eu-west-1', Status: 'Connected' }],
+  snapshots: [],
+  captures: [],
+  partners: [
+    { Name: 'GitHub', Use: 'Repository builds', Status: 'Connected' },
+    { Name: 'Hetzner', Use: 'Scheduled snapshots', Status: 'Disconnected' },
+    { Name: 'Cloudflare', Use: 'DNS integration', Status: 'Disconnected' },
+    { Name: 'Slack', Use: 'Incident notifications', Status: 'Disconnected' }
+  ],
+  activity: jobs.map((j) => ({
+    action: j.name,
+    target: j.target,
+    age: j.age,
+    actor: j.id % 2 ? 'Michael Sowah' : 'Agent'
+  })),
+  dbServers: [
+    { Name: 'Local PostgreSQL', Engine: 'PostgreSQL 16', Host: 'Local socket', Port: '5432', TLS: 'Local' }
+  ],
+  settings: {
+    Hostname: host,
+    'Time zone': 'UTC',
+    'Basic authentication': 'Disabled',
+    'Panel domain': 'ks-prod-01.localhost',
+    'Tunnel only': 'Enabled',
+    'Alert email': 'operator@example.test',
+    'Disk warning': '85%',
+    'Two-factor login': 'Disabled',
+    'Session timeout': '30 minutes',
+    'Display name': 'Michael Sowah',
+    'Server region': 'Frankfurt · DE',
+    'Email notifications': 'Enabled'
+  },
+  quotas: { Memory: '8 GB', 'Reserved memory': '1 GB', 'Minimum free disk': '5 GB' },
+  tokens: [],
+  alertsConfig: [{ Metric: 'Disk usage', Threshold: '85%', Destination: 'Email', Status: 'Enabled' }]
+})
+const s = state
+Object.assign(s, {
+  account: false,
+  area: 'sites',
+  page: 'Sites',
+  scenario: '',
+  error: null,
+  remaining: 0,
+  expiry: '',
+  login: false
+})
+
+export { s, site, makeStage, host, newID }

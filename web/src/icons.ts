@@ -9,4 +9,11 @@ export const stateIcons = {
   waiting: 'i-lucide-clock', running: 'i-lucide-loader-circle',
   failed: 'i-lucide-circle-x', cancelled: 'i-lucide-ban'
 }
-export const bundledIcons = [...Object.values(siteIcons), ...Object.values(stateIcons)]
+export const jobIcons = { backup: 'i-lucide-archive', other: 'i-lucide-list-checks' }
+export const sectionIcons = { activity: 'i-lucide-activity' }
+// Icons passed as props to Nuxt UI controls, and the ones Nuxt UI draws itself
+// (pager arrows, close, search, external link).
+export const controlIcons = ['i-lucide-list-filter', 'i-lucide-arrow-down-up', 'i-lucide-chevron-down', 'i-lucide-check',
+  'i-lucide-chevron-left', 'i-lucide-chevron-right', 'i-lucide-chevrons-left', 'i-lucide-chevrons-right', 'i-lucide-ellipsis',
+  'i-lucide-x', 'i-lucide-search', 'i-lucide-arrow-up-right', 'i-lucide-loader-circle']
+export const bundledIcons = [...Object.values(siteIcons), ...Object.values(stateIcons), ...Object.values(jobIcons), ...Object.values(sectionIcons), ...controlIcons]

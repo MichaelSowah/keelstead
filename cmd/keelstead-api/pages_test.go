@@ -15,7 +15,7 @@ func TestPublicShell(t *testing.T) {
 		t.Fatal(err)
 	}
 	const id = "388c207f-cc9b-4f8b-8ed4-b724185e6612"
-	for _, url := range []string{"/", "/login", "/environments", "/environments/" + id, "/jobs/" + id} {
+	for _, url := range []string{"/", "/login", "/environments", "/server", "/server/activity", "/environments/" + id, "/jobs/" + id} {
 		for _, method := range []string{"GET", "HEAD"} {
 			w := httptest.NewRecorder()
 			d.ServeHTTP(w, httptest.NewRequest(method, url, nil))
@@ -31,7 +31,7 @@ func TestPublicShell(t *testing.T) {
 			}
 		}
 	}
-	for _, path := range []string{"/login/", "/index.html", "/manifest.json", "/jobs/0", "/jobs/" + id + "/", "/jobs/00000000-0000-0000-0000-000000000000", "/environments/" + strings.ToUpper(id), "/%6cogin", "/assets/", "/assets/../index.html", "/assets/x.js", "/api", "/api/v1/login", "/unknown", "//"} {
+	for _, path := range []string{"/login/", "/jobs", "/jobs/", "/server/", "/server/activity/", "/server/jobs", "/index.html", "/manifest.json", "/jobs/0", "/jobs/" + id + "/", "/jobs/00000000-0000-0000-0000-000000000000", "/environments/" + strings.ToUpper(id), "/%6cogin", "/assets/", "/assets/../index.html", "/assets/x.js", "/api", "/api/v1/login", "/unknown", "//"} {
 		w := httptest.NewRecorder()
 		d.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
 		if w.Code != 404 || w.Header().Get("Cache-Control") != "no-store" {

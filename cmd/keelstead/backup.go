@@ -145,7 +145,7 @@ func backupCommand(args []string, in io.Reader, out, errs io.Writer, m host.Site
 			return 0
 		}
 		if len(args) == 2 {
-			r, err := m.VerifyBackup(args[1])
+			r, err := m.CheckBackup(args[1])
 			if err != nil {
 				return operationError(errs, err)
 			}

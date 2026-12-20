@@ -73,7 +73,7 @@ A scheduled capture stopped for rollback can retry **once** after the rollback c
 
 ## Attempts and local retention
 
-`keelstead backup history` lists captures, scheduled runs, promotion backups, per-site fallback attempts and off-site transfers, newest first. A durable `unfinished` record also covers an interrupted command. Check whether it is still running before retrying. `doctor` reports the latest local whole-host backup age, or `never`, and warns on incomplete latest attempts or an age over 36 hours. Age uses receipt timestamps and file sizes. Run `backup verify` for the full checksum.
+`keelstead backup history` lists captures, scheduled runs, promotion backups, per-site fallback attempts and off-site transfers, newest first. A durable `unfinished` record also covers an interrupted command. Check whether it is still running before retrying. `doctor` reports the latest local whole-host backup age, or `never`, and warns on incomplete latest attempts or an age over 36 hours. Age uses receipt timestamps and file sizes. Run `backup verify` for the full checksum. Each run adds a `verify` record with its result, which the dashboard shows; `doctor` ignores those records.
 
 Starting in `v0.3.2-dev.3`, a subsequent capture or `keelstead site reconcile` with no pending route, power or command work reclaims abandoned `.capture-*` directories. Cleanup runs under the host writer lock and skips locked directories, links, nested directories and unfamiliar files. It preserves published backups and the original attempt history. Avoid deleting scratch directories by hand while a capture may be running.
 

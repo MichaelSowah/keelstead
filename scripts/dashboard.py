@@ -42,10 +42,11 @@ def manifest(directory, rev, source):
             raise ValueError(name)
         if name in ("assets", "manifest.json"):
             continue
-        if name != "index.html" and not re.fullmatch(r"assets/[\w-]+-[\w-]{8}\.(css|js|svg)", name, re.ASCII):
+        if name != "index.html" and not re.fullmatch(r"assets/[\w-]+-[\w-]{8}\.(css|js|svg|woff2)", name, re.ASCII):
             raise ValueError(f"unexpected asset {name}")
         data = f.read_bytes()
-        text = data.decode()
+        # Fonts are binary. Everything else must be UTF-8 text.
+        text = "" if name.endswith(".woff2") else data.decode()
         if not data or "sourceMappingURL=" in text:
             raise ValueError(name)
         if name == "index.html":

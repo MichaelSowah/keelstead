@@ -16,38 +16,417 @@ type Summary struct {
 	Type     string `json:"type"`
 	Revision int64  `json:"revision"`
 }
-type Page struct {
-	Items      []Summary `json:"items"`
-	NextCursor string    `json:"nextCursor"`
+
+// SiteItem is one row of the site list. Workers is "none", "healthy",
+// "below-target" or "unknown" when the container engine could not be
+// inspected in time; the list never waits for a busy engine.
+type SiteItem struct {
+	Summary
+	// Environment is "production" or "staging".
+	Environment  string  `json:"environment"`
+	State        string  `json:"state"`
+	LastBackupAt *string `json:"lastBackupAt"`
+	Workers      string  `json:"workers"`
 }
+type Page struct {
+	Items      []SiteItem `json:"items"`
+	NextCursor string     `json:"nextCursor"`
+}
+
+// Worker is one worker group. DrainSeconds is how long a stopping worker
+// may finish its current job. Commands never leave the agent.
 type Worker struct {
-	Group   string `json:"group"`
-	Desired int    `json:"desired"`
-	Running int    `json:"running"`
+	Group        string `json:"group"`
+	Desired      int    `json:"desired"`
+	Running      int    `json:"running"`
+	DrainSeconds int    `json:"drainSeconds"`
 }
 type Environment struct {
 	Summary
-	State          string   `json:"state"`
-	SchedulerState string   `json:"schedulerState"`
-	LastBackupAt   *string  `json:"lastBackupAt"`
-	Workers        []Worker `json:"workers"`
+	State          string    `json:"state"`
+	SchedulerState string    `json:"schedulerState"`
+	LastBackupAt   *string   `json:"lastBackupAt"`
+	Workers        []Worker  `json:"workers"`
+	Recovery       *Recovery `json:"recovery"`
+}
+
+// Recovery is what a restore left for an operator to do. It is nil for a
+// site with no private recovery and no saved process to review.
+//
+// Private is true until public cutover; PublicName is the name the site
+// returns to. Cutover is the first blocker known from stored state:
+// "not_eligible" (a staging copy or no production release), "pending_change"
+// (an open deployment or settings change), "stop_web" (the private web
+// container still runs), "name_taken" (another site holds the public name)
+// or "check" (none known; backup cutover --check decides). It is empty
+// after cutover.
+//
+// Suspended lists the saved processes still to review, or is nil when they
+// cannot be read. Commands never leave the agent.
+type Recovery struct {
+	Private    bool             `json:"private"`
+	PublicName string           `json:"publicName"`
+	Cutover    string           `json:"cutover"`
+	Suspended  []SuspendedGroup `json:"suspended"`
+}
+
+// SuspendedGroup is one saved worker group or scheduler. State is
+// "suspended" (a worker group that can resume after cutover), "name-in-use"
+// (a running group already has its name) or "manual-enable" (a scheduler,
+// enabled separately). Group and Replicas are empty for the scheduler.
+// DrainSeconds is the saved stop limit.
+type SuspendedGroup struct {
+	Role         string `json:"role"`
+	Group        string `json:"group"`
+	Replicas     int    `json:"replicas"`
+	DrainSeconds int    `json:"drainSeconds"`
+	State        string `json:"state"`
+}
+
+// Release is one published revision of a site. Action is "deploy",
+// "rollback", "promote", "cutover", "restart" or "other"; Visibility is
+// "public" or "local"; Source is "ci" or "operator". Image references and
+// actor IDs never leave the agent.
+type Release struct {
+	Revision    int64  `json:"revision"`
+	PublishedAt string `json:"publishedAt"`
+	Action      string `json:"action"`
+	Visibility  string `json:"visibility"`
+	Source      string `json:"source"`
+	Live        bool   `json:"live"`
+}
+
+// ReleaseList holds the newest published revisions, newest first.
+type ReleaseList struct {
+	Items []Release `json:"items"`
+}
+
+// Domain is one address of a site and the certificate local Caddy presents
+// for it. Status is "issued", "expiring", "invalid", "none" (never published)
+// or "unknown"; Issuer is "letsencrypt", "zerossl", "local", "other" or empty.
+type Domain struct {
+	Domain    string  `json:"domain"`
+	Status    string  `json:"status"`
+	Issuer    string  `json:"issuer"`
+	ExpiresAt *string `json:"expiresAt"`
+}
+
+// DomainList holds a site's addresses, its own domain first.
+type DomainList struct {
+	Items []Domain `json:"items"`
+}
+
+// Database is a site's managed database. Engine is "postgresql-16"; Status
+// is "ready" or "incomplete" (provisioning stopped). SizeBytes is null when
+// the size could not be read in time or the database is incomplete. Physical
+// names, roles and credentials never leave the agent.
+type Database struct {
+	Name      string `json:"name"`
+	Engine    string `json:"engine"`
+	Status    string `json:"status"`
+	SizeBytes *int64 `json:"sizeBytes"`
+}
+
+// DatabaseList holds a site's managed databases; empty when it has none.
+type DatabaseList struct {
+	Items []Database `json:"items"`
+}
+
+// RecoveryPoint is one of a site's local encrypted backups. Check is
+// "passed" or "failed" from the latest `keelstead backup verify`, or
+// "unchecked". Offsite is true after a confirmed off-site copy. Checksums
+// and archive contents never leave the agent.
+type RecoveryPoint struct {
+	ID          string `json:"id"`
+	CompletedAt string `json:"completedAt"`
+	SizeBytes   int64  `json:"sizeBytes"`
+	Offsite     bool   `json:"offsite"`
+	Check       string `json:"check"`
+}
+
+// BackupSchedule is a site's daily backup timer: Daily is HH:MM in UTC.
+type BackupSchedule struct {
+	Daily   string `json:"daily"`
+	Offsite bool   `json:"offsite"`
+	Active  bool   `json:"active"`
+}
+
+// BackupList holds a site's newest recovery points and its schedule, or
+// null when it has none.
+type BackupList struct {
+	Items    []RecoveryPoint `json:"items"`
+	Schedule *BackupSchedule `json:"schedule"`
+}
+
+// SiteSettings are the settings Keelstead stores for a site. Port and
+// MemoryMiB are 0 and Variables empty for static and proxy sites; SPA only
+// applies to static sites. Variables carry names and the secret flag from
+// the latest settings revision; values, images and proxy addresses never
+// leave the agent. Pending means that revision is not live yet.
+type SiteSettings struct {
+	Port       int        `json:"port"`
+	HealthPath string     `json:"healthPath"`
+	MemoryMiB  int64      `json:"memoryMiB"`
+	Uploads    bool       `json:"uploads"`
+	SPA        bool       `json:"spa"`
+	Variables  []Variable `json:"variables"`
+	Pending    bool       `json:"pending"`
+}
+
+// Variable is an application setting's name and whether it is secret.
+type Variable struct {
+	Name   string `json:"name"`
+	Secret bool   `json:"secret"`
+}
+
+// ServerFacts are the host's fixed facts and readings taken for this
+// request. System is "ubuntu-24.04" or "other". Hostname is a lowercase
+// RFC 1123 name, or "" when the host's name is not one. A reading that
+// could not be taken is null; Keelstead keeps no history.
+type ServerFacts struct {
+	Hostname   string   `json:"hostname"`
+	System     string   `json:"system"`
+	CPUs       int      `json:"cpus"`
+	CPUPercent *float64 `json:"cpuPercent"`
+	Memory     *Usage   `json:"memory"`
+	Disk       *Usage   `json:"disk"`
+	Load1      *float64 `json:"load1"`
+}
+
+// HistoryRanges are the chart ranges, each split into 60 points.
+var HistoryRanges = map[string]int{"1h": 60, "6h": 360, "24h": 1440, "7d": 10080}
+
+// MetricHistory is one chart range: Points runs oldest first, each the
+// average of StepSeconds ending at End plus its offset. A point is null when
+// nothing was recorded, such as while the agent was stopped. Memory and disk
+// are percentages of their totals.
+type MetricHistory struct {
+	Range       string         `json:"range"`
+	End         string         `json:"end"`
+	StepSeconds int            `json:"stepSeconds"`
+	Points      []*MetricPoint `json:"points"`
+}
+type MetricPoint struct {
+	CPUPercent    *float64 `json:"cpuPercent"`
+	MemoryPercent *float64 `json:"memoryPercent"`
+	DiskPercent   *float64 `json:"diskPercent"`
+	Load1         *float64 `json:"load1"`
+}
+
+// LogPage is one page of a site's application output for one UTC day,
+// oldest line first. This is the only read that returns free text: each
+// line is redacted on the server like keelstead site logs. Status is "ok",
+// "container_only" (a static or proxy site), "not_deployed" or "missing"
+// (no container). NextCursor reads older lines of the same day. Truncated
+// is set when the byte cap left the page short of the lines asked for.
+type LogPage struct {
+	Status     string    `json:"status"`
+	Lines      []LogLine `json:"lines"`
+	NextCursor string    `json:"nextCursor"`
+	Truncated  bool      `json:"truncated"`
+}
+
+// LogLine is one line: Stream is "out" or "err".
+type LogLine struct {
+	Time   string `json:"time"`
+	Stream string `json:"stream"`
+	Text   string `json:"text"`
+}
+
+// LogLimits are the line counts a page may ask for; LogBytes caps the
+// JSON-encoded text of one page, so the reply stays within MaxReply.
+var LogLimits = map[string]int{"5": 5, "10": 10, "100": 100, "500": 500, "1000": 1000, "10000": 10000}
+
+const LogBytes = 1 << 20
+
+// LogView splits a logs view into its day and line count.
+func LogView(view string) (day string, lines int, ok bool) {
+	day, count, _ := strings.Cut(view, "/")
+	lines = LogLimits[count]
+	return day, lines, (day == "today" || day == "yesterday") && lines > 0
+}
+
+// ServerSettings are the running release and recovery state. Version is the
+// agent's build version. The schemas are the inventory and queue database
+// versions. Recovery is "confirmed" when the off-host recovery export was
+// downloaded and its checksum confirmed, or "mounted" when it was written to
+// mounted storage; a pending download blocks every read.
+type ServerSettings struct {
+	Version         string `json:"version"`
+	InventorySchema int    `json:"inventorySchema"`
+	QueueSchema     int    `json:"queueSchema"`
+	Recovery        string `json:"recovery"`
+}
+
+// AuditList is the newest audit events, newest first: recorded events from
+// the last 90 days and refused requests from the last 24 hours, counted per
+// minute and reason. Event is one of AuditEvents. Actor is operator, server
+// (the local CLI) or anonymous. Target is an environment ID or "". Job is a
+// request ID or "". Outcome is a lowercase code. Count is set for denials.
+type AuditList struct {
+	Items []AuditEvent `json:"items"`
+}
+type AuditEvent struct {
+	Time     string `json:"time"`
+	Event    string `json:"event"`
+	Actor    string `json:"actor"`
+	Target   string `json:"target"`
+	Revision int64  `json:"revision"`
+	Job      string `json:"job"`
+	Outcome  string `json:"outcome"`
+	Count    int    `json:"count"`
+}
+
+// AuditEvents are the event codes the audit read returns.
+var AuditEvents = map[string]bool{
+	"session.login": true, "session.logout": true, "backup.accepted": true, "backup.transition": true,
+	"operator.create": true, "operator.reset": true, "operator.revoke": true, "sessions.revoke": true,
+	"api.enable": true, "api.disable": true, "denial": true,
+}
+
+// ServerBackups are the whole-server recovery points and daily schedule,
+// whether an off-site destination is configured, and the retired sites.
+// Offsite is "configured", "missing" or "invalid"; its address and token
+// never leave the agent.
+type ServerBackups struct {
+	Items    []RecoveryPoint `json:"items"`
+	Schedule *BackupSchedule `json:"schedule"`
+	Offsite  string          `json:"offsite"`
+	Retired  []RetiredSite   `json:"retired"`
+}
+
+// RetiredSite is a retired environment kept for review. Environment is
+// production or staging; PurgePending is true while a purge is unfinished.
+type RetiredSite struct {
+	ID           string `json:"id"`
+	Domain       string `json:"domain"`
+	Type         string `json:"type"`
+	Environment  string `json:"environment"`
+	RetiredAt    string `json:"retiredAt"`
+	PurgePending bool   `json:"purgePending"`
+}
+
+// DiskUsage splits the data disk into fixed categories: images, backups,
+// static, uploads, postgresql and other. SizeBytes is null when a category
+// could not be measured in time; other is then null too.
+type DiskUsage struct {
+	UsedBytes  int64          `json:"usedBytes"`
+	TotalBytes int64          `json:"totalBytes"`
+	Categories []DiskCategory `json:"categories"`
+}
+type DiskCategory struct {
+	Name      string `json:"name"`
+	SizeBytes *int64 `json:"sizeBytes"`
+}
+
+// ServiceList is the services Keelstead installs and the runtimes its sites
+// use. Name is caddy, postgresql, docker, agent, api or network. State is
+// running, stopped, failed or unknown; for network, active or missing.
+// Version is digits and dots, or "" when it could not be read.
+type ServiceList struct {
+	Services []Service    `json:"services"`
+	Runtimes []RuntimeUse `json:"runtimes"`
+}
+type Service struct {
+	Name        string `json:"name"`
+	Version     string `json:"version"`
+	MemoryBytes *int64 `json:"memoryBytes"`
+	State       string `json:"state"`
+}
+
+// RuntimeUse is a runtime major.minor version from the sites' last checked
+// releases, or a version a CI template supports (Sites 0, Template true).
+// Runtime is php, go or node.
+type RuntimeUse struct {
+	Runtime  string `json:"runtime"`
+	Version  string `json:"version"`
+	Sites    int    `json:"sites"`
+	Template bool   `json:"template"`
+}
+
+// Usage is used and total bytes. Disk is the filesystem holding Keelstead's
+// data.
+type Usage struct {
+	UsedBytes  int64 `json:"usedBytes"`
+	TotalBytes int64 `json:"totalBytes"`
+}
+
+// StageCopy is a production site's private staging copy. ClonedFrom is the
+// production revision it was copied from, 0 if unknown. ProductionChanged
+// means production has moved on since. Database is "separate" or "none".
+type StageCopy struct {
+	Summary
+	ClonedFrom        int64  `json:"clonedFrom"`
+	ProductionChanged bool   `json:"productionChanged"`
+	Database          string `json:"database"`
+	Uploads           bool   `json:"uploads"`
+}
+
+// Staging describes a site's place in its application. A production site
+// has Copy or null; a staging copy has Production, its source.
+type Staging struct {
+	Environment string     `json:"environment"`
+	Copy        *StageCopy `json:"copy"`
+	Production  *Summary   `json:"production"`
+}
+
+// SiteRelease is a release in the server-wide history, with its site.
+type SiteRelease struct {
+	EnvironmentID string `json:"environmentId"`
+	Domain        string `json:"domain"`
+	Type          string `json:"type"`
+	Release
+}
+
+// RecentReleases holds the newest published revisions of all active sites.
+type RecentReleases struct {
+	Items []SiteRelease `json:"items"`
+}
+
+// JobSummary carries only fixed codes, identifiers and times. Queue free
+// text, payloads, commands, images and actor IDs never leave the agent.
+type JobSummary struct {
+	ID            string `json:"id"`
+	Operation     string `json:"operation"`
+	Scope         string `json:"scope"`
+	EnvironmentID string `json:"environmentId"`
+	Domain        string `json:"domain"`
+	SiteActive    bool   `json:"siteActive"`
+	Revision      int64  `json:"revision"`
+	Source        string `json:"source"`
+	State         string `json:"state"`
+	ResultCode    string `json:"resultCode"`
+	Acknowledged  bool   `json:"acknowledged"`
+	SubmittedAt   string `json:"submittedAt"`
+	StartedAt     string `json:"startedAt"`
+	FinishedAt    string `json:"finishedAt"`
+}
+type JobPage struct {
+	Items      []JobSummary `json:"items"`
+	NextCursor string       `json:"nextCursor"`
 }
 type JobStatus struct {
-	ID                 string `json:"id"`
-	EnvironmentID      string `json:"environmentId"`
-	Revision           int64  `json:"revision"`
-	State              string `json:"state"`
-	ResultCode         string `json:"resultCode"`
+	JobSummary
 	WaitCode           string `json:"waitCode"`
 	BlocksLaterChanges bool   `json:"blocksLaterChanges"`
 	HoldID             string `json:"holdId,omitempty"`
 }
+
+// Target names the inventory binding of a queued site job.
+type Target struct{ Server, Inventory, Environment, Domain string }
+
+// JobViews are the only job history filters.
+var JobViews = map[string]bool{"all": true, "active": true, "review": true, "finished": true}
 
 func parseRead(r *http.Request, req *Request) {
 	if r.Method != "GET" || r.ContentLength != 0 || r.URL.RawPath != "" || r.URL.ForceQuery {
 		return
 	}
 	const list = "/api/v1/environments"
+	if r.URL.Path == "/api/v1/jobs" {
+		parseJobs(r.URL.RawQuery, req)
+		return
+	}
 	if r.URL.Path == list {
 		if raw := r.URL.RawQuery; raw != "" {
 			cursor, ok := strings.CutPrefix(raw, "cursor=")
@@ -59,8 +438,56 @@ func parseRead(r *http.Request, req *Request) {
 		req.Action = "environments"
 		return
 	}
+	if rest, ok := strings.CutPrefix(r.URL.Path, list+"/"); ok {
+		if id, ok := strings.CutSuffix(rest, "/logs"); ok && len(id) == 36 && !strings.Contains(id, "/") {
+			parseLogs(r.URL.RawQuery, id, req)
+			return
+		}
+	}
+	if r.URL.Path == "/api/v1/server/history" {
+		if value, ok := strings.CutPrefix(r.URL.RawQuery, "range="); ok && HistoryRanges[value] > 0 {
+			req.Action, req.View = "server_history", value
+		}
+		return
+	}
 	if r.URL.RawQuery != "" {
 		return
+	}
+	if r.URL.Path == "/api/v1/releases" {
+		req.Action = "recent_releases"
+		return
+	}
+	if r.URL.Path == "/api/v1/server" {
+		req.Action = "server"
+		return
+	}
+	if r.URL.Path == "/api/v1/server/services" {
+		req.Action = "services"
+		return
+	}
+	if r.URL.Path == "/api/v1/server/backups" {
+		req.Action = "server_backups"
+		return
+	}
+	if r.URL.Path == "/api/v1/server/storage" {
+		req.Action = "storage"
+		return
+	}
+	if r.URL.Path == "/api/v1/server/settings" {
+		req.Action = "server_settings"
+		return
+	}
+	if r.URL.Path == "/api/v1/server/audit" {
+		req.Action = "audit"
+		return
+	}
+	if rest, ok := strings.CutPrefix(r.URL.Path, list+"/"); ok {
+		for suffix, action := range map[string]string{"/releases": "releases", "/domains": "domains", "/databases": "databases", "/backups": "backups", "/settings": "settings", "/staging": "staging"} {
+			if id, ok := strings.CutSuffix(rest, suffix); ok && len(id) == 36 && !strings.Contains(id, "/") {
+				req.Action, req.Target = action, id
+				return
+			}
+		}
 	}
 	for prefix, action := range map[string]string{list + "/": "environment", "/api/v1/jobs/": "job"} {
 		if id, ok := strings.CutPrefix(r.URL.Path, prefix); ok && len(id) == 36 && !strings.Contains(id, "/") {
@@ -68,4 +495,59 @@ func parseRead(r *http.Request, req *Request) {
 			return
 		}
 	}
+}
+
+// Accept day=D and lines=N, both required, and an optional cursor=C, each
+// at most once, in any order, without percent-encoding.
+func parseLogs(raw, id string, req *Request) {
+	values := map[string]string{}
+	for _, part := range strings.Split(raw, "&") {
+		key, value, ok := strings.Cut(part, "=")
+		if _, seen := values[key]; !ok || seen || strings.ContainsAny(value, "&;=%+/") || key != "day" && key != "lines" && key != "cursor" {
+			return
+		}
+		values[key] = value
+	}
+	view := values["day"] + "/" + values["lines"]
+	if _, _, ok := LogView(view); !ok {
+		return
+	}
+	if c, ok := values["cursor"]; ok && len(c) != LogCursorSize {
+		return
+	}
+	req.Action, req.Target, req.View, req.Cursor = "logs", id, view, values["cursor"]
+}
+
+// LogCursorSize is a 19-digit Unix nanosecond time, a dot and a MAC.
+const LogCursorSize = 19 + 1 + 43
+
+// Accept only view=V and cursor=C, each at most once, in either order,
+// without percent-encoding. Anything else leaves the request invalid.
+func parseJobs(raw string, req *Request) {
+	view, cursor := "all", ""
+	if raw != "" {
+		seen := map[string]bool{}
+		for _, part := range strings.Split(raw, "&") {
+			key, value, ok := strings.Cut(part, "=")
+			if !ok || seen[key] || strings.ContainsAny(value, "&;=%+") {
+				return
+			}
+			seen[key] = true
+			switch key {
+			case "view":
+				if !JobViews[value] {
+					return
+				}
+				view = value
+			case "cursor":
+				if len(value) != 80 {
+					return
+				}
+				cursor = value
+			default:
+				return
+			}
+		}
+	}
+	req.Action, req.View, req.Cursor = "jobs", view, cursor
 }

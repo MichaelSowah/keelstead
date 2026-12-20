@@ -210,7 +210,9 @@ func (m SiteManager) backupHealthContext(ctx context.Context, now time.Time) Che
 	var issues []string
 	latest := map[string]bool{}
 	for _, a := range history {
-		if a.Kind == "fallback" {
+		// The verify command reports its own result; a pruned archive's old
+		// check must not warn forever.
+		if a.Kind == "fallback" || a.Kind == "verify" {
 			continue
 		}
 		k := a.Kind + "/" + a.Scope

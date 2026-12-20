@@ -21,6 +21,8 @@
   },
   "scripts": {
     "test": "node --experimental-transform-types --test test/*.test.mjs",
-    "build": "node --experimental-transform-types --test test/*.test.mjs && node theme.mjs && vite build && vue-tsc --noEmit"
+    "build": "node --experimental-transform-types --test test/*.test.mjs && node theme.mjs && vite build && vue-tsc --noEmit",
+    "build:review": "node theme.mjs && vite build --mode review",
+    "review": "npm run build:review && node review/serve.mjs"
   }
 }

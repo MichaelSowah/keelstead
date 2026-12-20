@@ -1,0 +1,118 @@
+<script>
+import { useDashboard } from './context.js'
+export default { setup: useDashboard }
+</script>
+<template>
+  <div class="stack" v-if="s.page === 'Staging'">
+    <div class="card pad" v-for="a in stages.filter((x) => x.id === curr.id)">
+      <div class="between wrap">
+        <h2>Release comparison</h2>
+        <span
+          class="badge"
+          :class="{
+            warn: a.rev !== a.stage.baseline || !a.stage.checks || a.stage.migration === 'Incompatible migration'
+          }"
+        >
+          <i class="dot"></i>
+          {{
+            a.rev !== a.stage.baseline
+              ? 'Production changed'
+              : a.stage.testing
+                ? 'Testing…'
+                : !a.stage.checks
+                  ? 'Checks required'
+                  : a.stage.migration === 'Incompatible migration'
+                    ? 'Migration blocked'
+                    : 'Ready to promote'
+          }}
+        </span>
+      </div>
+      <div class="compare">
+        <div>
+          <span class="row">
+            <Icon name="globe" />
+            Production · r{{ a.rev }}
+          </span>
+          <h2>{{ a.kind }} {{ a.version }}</h2>
+          <p>{{ a.name }}</p>
+        </div>
+        <Icon name="arrow-right" />
+        <div>
+          <span class="row">
+            <Icon name="lock" />
+            Private staging · s{{ a.stage.revision }}
+          </span>
+          <h2>{{ a.kind }} {{ a.stage.version }}</h2>
+          <p>{{ a.stage.name }}</p>
+        </div>
+      </div>
+      <div class="spec">
+        <div v-if="a.stage.pending" class="siteDestination">
+          <small>{{ directory.label }} after promotion</small>
+          <strong>{{ destination(a, a.stage.pending, a.stage.baseline + 1) }}</strong>
+        </div>
+        <div
+          v-for="[k, v] in [
+            ['Cloned from', 'r' + a.stage.baseline],
+            ['Database', a.stage.mask],
+            ['Uploads', a.stage.uploads],
+            ['Outbound traffic', a.stage.egress],
+            ['Expiry', a.stage.expires],
+            ['Schema', a.stage.migration]
+          ]"
+        >
+          <small>{{ k }}</small>
+          <strong>{{ v }}</strong>
+        </div>
+      </div>
+      <div class="banner" v-if="a.rev !== a.stage.baseline">
+        A production hotfix landed after this copy was made. Refresh staging and rerun checks.
+      </div>
+      <div class="banner" v-else-if="a.stage.migration === 'Incompatible migration'">
+        Use a backward-compatible migration before promoting.
+      </div>
+      <div class="between wrap gap">
+        <div class="row wrap">
+          <UButton variant="link" color="neutral" class="btn" v-bind="off('changeStage')" @click="changeStage(a)">Edit release</UButton>
+          <UButton variant="link" color="neutral" class="btn" @click="clone(a)">Refresh copy</UButton>
+          <UButton variant="link" color="neutral" class="ic" title="Remove staging" aria-label="Remove staging" v-bind="off('dropStage')" @click="dropStage(a)">
+            <Icon name="trash-2" />
+          </UButton>
+        </div>
+        <div class="row wrap">
+          <UButton variant="link" color="neutral" class="btn" @click="testStage(a)" :disabled="a.stage.testing">
+            {{ a.stage.testing ? 'Testing…' : 'Run checks' }}
+          </UButton>
+          <UButton
+            variant="link"
+            color="neutral"
+            class="primary"
+            @click="promote(a)"
+            :disabled="
+              a.rev !== a.stage.baseline || !a.stage.checks || a.stage.migration === 'Incompatible migration'
+            "
+          >
+            Review promotion
+            <Icon name="arrow-right" />
+          </UButton>
+        </div>
+      </div>
+    </div>
+    <div class="card empty" v-if="curr?.stagingOf">
+      <h2>Staging copy</h2>
+      <p>This is the private staging copy of {{ curr.stagingOf.name }}.</p>
+      <UButton variant="link" color="neutral" class="primary gap" @click="go('Staging', curr.stagingOf)">
+        <Icon name="globe" />
+        Open {{ curr.stagingOf.name }}
+      </UButton>
+    </div>
+    <div class="card empty" v-else-if="curr ? !curr.stage : !stages.length">
+      <h2>Test a release privately</h2>
+      <p>Create a staging copy with isolated storage and credentials.</p>
+      <UButton variant="link" color="neutral" class="primary gap" @click="clone(curr)">
+        <Icon name="git-branch" />
+        Clone to staging
+      </UButton>
+    </div>
+  </div>
+</template>

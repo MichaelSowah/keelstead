@@ -4,19 +4,272 @@ export interface Session {
   expiresAt: string
 }
 export interface Summary { id: string; domain: string; type: string; revision: number }
-export interface Page { items: Summary[]; nextCursor: string }
+export type WorkerHealth = 'none' | 'healthy' | 'below-target' | 'unknown'
+// One row of GET /environments. See docs/milestones/v0.3.8-site-list.md.
+export interface SiteItem extends Summary {
+  environment: 'production' | 'staging'
+  state: string
+  lastBackupAt: string | null
+  workers: WorkerHealth
+}
+export interface Page { items: SiteItem[]; nextCursor: string }
+const workerHealth = ['none', 'healthy', 'below-target', 'unknown']
+export const validSiteItem = (item: SiteItem) => validID(item.id) && typeof item.domain === 'string' &&
+  typeof item.state === 'string' && (item.lastBackupAt === null || typeof item.lastBackupAt === 'string') &&
+  workerHealth.includes(item.workers) && ['production', 'staging'].includes(item.environment)
 export interface Environment extends Summary {
   state: string
   lastBackupAt: string | null
   schedulerState: string
-  workers: { group: string; running: number; desired: number }[]
+  workers: Worker[]
+  recovery?: Recovery | null
 }
-export interface Job {
-  id: string
-  environmentId: string
+// What a restore left to do. Saved commands stay on the server; suspended is
+// null when they could not be read.
+export interface SuspendedGroup {
+  role: 'worker' | 'scheduler'
+  group: string
+  replicas: number
+  drainSeconds: number
+  state: 'suspended' | 'name-in-use' | 'manual-enable'
+}
+export interface Recovery {
+  private: boolean
+  publicName: string
+  cutover: '' | 'not_eligible' | 'pending_change' | 'stop_web' | 'name_taken' | 'check'
+  suspended: SuspendedGroup[] | null
+}
+const groupName = /^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$/
+const hostName = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/
+const validSuspended = (g: SuspendedGroup) =>
+  g.role === 'worker'
+    ? groupName.test(g.group) && Number.isSafeInteger(g.replicas) && g.replicas >= 1 && g.replicas <= 32 && ['suspended', 'name-in-use'].includes(g.state)
+    : g.role === 'scheduler' && g.group === '' && g.replicas === 0 && g.state === 'manual-enable'
+// An absent field is an older agent: no recovery to show.
+export const validRecovery = (r: Recovery | null | undefined) =>
+  r == null ||
+  (typeof r === 'object' && typeof r.private === 'boolean' &&
+    (r.private
+      ? typeof r.publicName === 'string' && r.publicName.length < 254 && hostName.test(r.publicName) &&
+        ['not_eligible', 'pending_change', 'stop_web', 'name_taken', 'check'].includes(r.cutover)
+      : r.publicName === '' && r.cutover === '') &&
+    (r.suspended === null ||
+      Array.isArray(r.suspended) && r.suspended.length <= 64 &&
+        r.suspended.every((g) => typeof g === 'object' && g !== null && validSuspended(g) && count(g.drainSeconds))))
+// A worker group. Its command stays on the server.
+export interface Worker { group: string; running: number; desired: number; drainSeconds: number }
+const count = (n: number) => Number.isSafeInteger(n) && n >= 0
+export const validWorker = (w: Worker) => typeof w.group === 'string' && /^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$/.test(w.group) &&
+  count(w.running) && count(w.desired) && count(w.drainSeconds)
+// One published revision of a site, newest first. No image or actor.
+export interface Release {
   revision: number
+  publishedAt: string
+  action: 'deploy' | 'rollback' | 'promote' | 'cutover' | 'restart' | 'other'
+  visibility: 'public' | 'local'
+  source: 'ci' | 'operator'
+  live: boolean
+}
+export const validRelease = (r: Release) => Number.isSafeInteger(r.revision) && r.revision > 0 &&
+  typeof r.publishedAt === 'string' && !Number.isNaN(Date.parse(r.publishedAt)) &&
+  ['deploy', 'rollback', 'promote', 'cutover', 'restart', 'other'].includes(r.action) &&
+  ['public', 'local'].includes(r.visibility) && ['ci', 'operator'].includes(r.source) && typeof r.live === 'boolean'
+// A site address and the certificate local Caddy presents for it.
+export interface Domain {
+  domain: string
+  status: 'issued' | 'expiring' | 'invalid' | 'none' | 'unknown'
+  issuer: '' | 'letsencrypt' | 'zerossl' | 'local' | 'other'
+  expiresAt: string | null
+}
+export const validDomain = (d: Domain) => typeof d.domain === 'string' && d.domain.length > 0 &&
+  ['issued', 'expiring', 'invalid', 'none', 'unknown'].includes(d.status) &&
+  ['', 'letsencrypt', 'zerossl', 'local', 'other'].includes(d.issuer) &&
+  (d.expiresAt === null || typeof d.expiresAt === 'string' && !Number.isNaN(Date.parse(d.expiresAt)))
+// A site's managed database. Physical names, roles and credentials stay on the server.
+export interface Database {
+  name: string
+  engine: 'postgresql-16'
+  status: 'ready' | 'incomplete'
+  sizeBytes: number | null
+}
+export const validDatabase = (d: Database) => typeof d.name === 'string' && /^[a-z][a-z0-9_]{0,30}$/.test(d.name) &&
+  d.engine === 'postgresql-16' && ['ready', 'incomplete'].includes(d.status) &&
+  (d.sizeBytes === null || Number.isSafeInteger(d.sizeBytes) && d.sizeBytes >= 0)
+// A site's local backup and its last operator check. No checksum or contents.
+export interface RecoveryPoint {
+  id: string
+  completedAt: string
+  sizeBytes: number
+  offsite: boolean
+  check: 'passed' | 'failed' | 'unchecked'
+}
+export interface BackupSchedule { daily: string; offsite: boolean; active: boolean }
+export interface BackupList { items: RecoveryPoint[]; schedule: BackupSchedule | null }
+export const validRecoveryPoint = (b: RecoveryPoint) => validID(b.id) &&
+  typeof b.completedAt === 'string' && !Number.isNaN(Date.parse(b.completedAt)) &&
+  Number.isSafeInteger(b.sizeBytes) && b.sizeBytes >= 0 && typeof b.offsite === 'boolean' &&
+  ['passed', 'failed', 'unchecked'].includes(b.check)
+export const validBackupList = (l: BackupList) => Array.isArray(l.items) && l.items.length <= 50 &&
+  l.items.every(validRecoveryPoint) && (l.schedule === null || typeof l.schedule === 'object' &&
+  /^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(l.schedule.daily) && typeof l.schedule.offsite === 'boolean' &&
+  typeof l.schedule.active === 'boolean')
+// One page of a site's redacted application output, oldest line first.
+export interface LogLine { time: string; stream: 'out' | 'err'; text: string }
+export interface LogPage { status: 'ok' | 'container_only' | 'not_deployed' | 'missing'; lines: LogLine[]; nextCursor: string; truncated: boolean }
+export const logLimits = [5, 10, 100, 500, 1000, 10000]
+export const validLogPage = (x: LogPage, limit: number) => !!x && ['ok', 'container_only', 'not_deployed', 'missing'].includes(x.status) &&
+  Array.isArray(x.lines) && x.lines.length <= limit && (x.status === 'ok' || x.lines.length === 0) &&
+  typeof x.truncated === 'boolean' && typeof x.nextCursor === 'string' && (x.nextCursor === '' || /^\d{19}\.[\w-]{43}$/.test(x.nextCursor)) &&
+  x.lines.reduce((n, l) => n + (typeof l?.text === 'string' ? l.text.length : Infinity), 0) <= 1 << 20 &&
+  x.lines.every((l) => typeof l.time === 'string' && !Number.isNaN(Date.parse(l.time)) && ['out', 'err'].includes(l.stream))
+// The running release and the recovery state.
+export interface ServerSettings { version: string; inventorySchema: number; queueSchema: number; recovery: 'confirmed' | 'mounted' }
+export const validServerSettings = (x: ServerSettings) => !!x && typeof x.version === 'string' &&
+  /^v\d+\.\d+\.\d+(-[0-9a-z.]{1,32})?$/.test(x.version) && Number.isSafeInteger(x.inventorySchema) && x.inventorySchema > 0 &&
+  Number.isSafeInteger(x.queueSchema) && x.queueSchema > 0 && ['confirmed', 'mounted'].includes(x.recovery)
+// The newest audit events: fixed codes, times and IDs only.
+export interface AuditEvent {
+  time: string; event: string; actor: 'operator' | 'server' | 'anonymous'; target: string
+  revision: number; job: string; outcome: string; count: number
+}
+export interface AuditList { items: AuditEvent[] }
+export const auditEvents = ['session.login', 'session.logout', 'backup.accepted', 'backup.transition', 'operator.create',
+  'operator.reset', 'operator.revoke', 'sessions.revoke', 'api.enable', 'api.disable', 'denial']
+export const validAudit = (x: AuditList) => !!x && Array.isArray(x.items) && x.items.length <= 100 &&
+  x.items.every((e) => !!e && typeof e.time === 'string' && !Number.isNaN(Date.parse(e.time)) &&
+    auditEvents.includes(e.event) && ['operator', 'server', 'anonymous'].includes(e.actor) &&
+    (e.target === '' || validID(e.target)) && (e.job === '' || validID(e.job)) &&
+    Number.isSafeInteger(e.revision) && e.revision >= 0 && typeof e.outcome === 'string' && /^[a-z_]{1,32}$/.test(e.outcome) &&
+    Number.isSafeInteger(e.count) && e.count >= 0)
+// Whole-server backups, the off-site state and retired sites.
+export interface RetiredSite { id: string; domain: string; type: string; environment: 'production' | 'staging'; retiredAt: string; purgePending: boolean }
+export interface ServerBackups extends BackupList { offsite: 'configured' | 'missing' | 'invalid'; retired: RetiredSite[] }
+export const validServerBackups = (x: ServerBackups) => !!x && validBackupList(x) &&
+  ['configured', 'missing', 'invalid'].includes(x.offsite) && Array.isArray(x.retired) && x.retired.length <= 1000 &&
+  x.retired.every((r) => !!r && validID(r.id) && typeof r.domain === 'string' && /^[a-z0-9.-]{1,253}$/.test(r.domain) &&
+    typeof r.type === 'string' && /^[a-z]{1,16}$/.test(r.type) && ['production', 'staging'].includes(r.environment) &&
+    typeof r.retiredAt === 'string' && (r.retiredAt === '' || !Number.isNaN(Date.parse(r.retiredAt))) &&
+    typeof r.purgePending === 'boolean')
+// The data disk by category; null where a category was not measured in time.
+export type DiskName = 'images' | 'backups' | 'static' | 'uploads' | 'postgresql' | 'other'
+export interface DiskUsage { usedBytes: number; totalBytes: number; categories: { name: DiskName; sizeBytes: number | null }[] }
+const diskNames: DiskName[] = ['images', 'backups', 'static', 'uploads', 'postgresql', 'other']
+export const validDiskUsage = (x: DiskUsage) => !!x && Number.isSafeInteger(x.totalBytes) && x.totalBytes > 0 &&
+  Number.isSafeInteger(x.usedBytes) && x.usedBytes >= 0 && x.usedBytes <= x.totalBytes &&
+  Array.isArray(x.categories) && x.categories.length === diskNames.length &&
+  x.categories.every((c, i) => !!c && c.name === diskNames[i] &&
+    (c.sizeBytes === null || Number.isSafeInteger(c.sizeBytes) && c.sizeBytes >= 0))
+// Settings Keelstead stores for a site: names of application settings only.
+export interface Variable { name: string; secret: boolean }
+export interface SiteSettings {
+  port: number
+  healthPath: string
+  memoryMiB: number
+  uploads: boolean
+  spa: boolean
+  variables: Variable[]
+  pending: boolean
+}
+const settingName = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/
+export const validSettings = (x: SiteSettings) => Number.isSafeInteger(x.port) && x.port >= 0 && x.port <= 65535 &&
+  typeof x.healthPath === 'string' && (x.healthPath === '' || /^\/[A-Za-z0-9._~/-]{0,254}$/.test(x.healthPath)) &&
+  Number.isSafeInteger(x.memoryMiB) && x.memoryMiB >= 0 && typeof x.uploads === 'boolean' &&
+  typeof x.spa === 'boolean' && typeof x.pending === 'boolean' && Array.isArray(x.variables) && x.variables.length <= 500 &&
+  x.variables.every((v) => typeof v.name === 'string' && settingName.test(v.name) && typeof v.secret === 'boolean')
+// The host's facts and current readings; null when not taken.
+export interface Usage { usedBytes: number; totalBytes: number }
+export interface ServerFacts {
+  hostname: string
+  system: 'ubuntu-24.04' | 'other'
+  cpus: number
+  cpuPercent: number | null
+  memory: Usage | null
+  disk: Usage | null
+  load1: number | null
+}
+const validUsage = (u: Usage | null) => u === null || !!u && Number.isSafeInteger(u.usedBytes) &&
+  Number.isSafeInteger(u.totalBytes) && u.usedBytes >= 0 && u.totalBytes > 0 && u.usedBytes <= u.totalBytes
+const reading = (n: number | null, max: number) => n === null || typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= max
+export const validServer = (x: ServerFacts) => !!x && typeof x.hostname === 'string' &&
+  (x.hostname === '' || x.hostname.length <= 253 &&
+    /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/.test(x.hostname)) &&
+  ['ubuntu-24.04', 'other'].includes(x.system) && Number.isSafeInteger(x.cpus) && x.cpus >= 1 && x.cpus <= 4096 &&
+  reading(x.cpuPercent, 100) && reading(x.load1, 1e6) && validUsage(x.memory) && validUsage(x.disk)
+// The services Keelstead installs and the runtimes its sites use.
+export type ServiceName = 'caddy' | 'postgresql' | 'docker' | 'agent' | 'api' | 'network'
+export interface Service { name: ServiceName; version: string; memoryBytes: number | null; state: string }
+export interface RuntimeUse { runtime: 'php' | 'go' | 'node'; version: string; sites: number; template: boolean }
+export interface ServiceList { services: Service[]; runtimes: RuntimeUse[] }
+const serviceNames: ServiceName[] = ['caddy', 'postgresql', 'docker', 'agent', 'api', 'network']
+const shownVersion = /^[0-9]+(\.[0-9]+){0,2}(-[0-9A-Za-z.]{1,20})?$/
+export const validServices = (x: ServiceList) => !!x && Array.isArray(x.services) && Array.isArray(x.runtimes) &&
+  x.services.length === serviceNames.length && x.services.every((v, i) => !!v && v.name === serviceNames[i] &&
+    (v.version === '' || typeof v.version === 'string' && shownVersion.test(v.version)) &&
+    (v.memoryBytes === null || Number.isSafeInteger(v.memoryBytes) && v.memoryBytes >= 0) &&
+    (v.name === 'network' ? ['active', 'missing'] : ['running', 'stopped', 'failed', 'unknown']).includes(v.state)) &&
+  x.runtimes.length <= 64 && x.runtimes.every((r) => !!r && ['php', 'go', 'node'].includes(r.runtime) &&
+    typeof r.version === 'string' && shownVersion.test(r.version) && Number.isSafeInteger(r.sites) && r.sites >= 0 &&
+    typeof r.template === 'boolean' && (r.sites > 0 || r.template))
+// One chart range: 60 points, oldest first; null where nothing was recorded.
+export type HistoryRange = '1h' | '6h' | '24h' | '7d'
+export const historyRanges: HistoryRange[] = ['1h', '6h', '24h', '7d']
+export interface MetricPoint { cpuPercent: number | null; memoryPercent: number | null; diskPercent: number | null; load1: number | null }
+export interface MetricHistory { range: HistoryRange; end: string; stepSeconds: number; points: (MetricPoint | null)[] }
+const steps: Record<HistoryRange, number> = { '1h': 60, '6h': 360, '24h': 1440, '7d': 10080 }
+export const validHistory = (x: MetricHistory, range: HistoryRange) => !!x && x.range === range &&
+  x.stepSeconds === steps[range] && typeof x.end === 'string' && !Number.isNaN(Date.parse(x.end)) &&
+  Array.isArray(x.points) && x.points.length === 60 && x.points.every((p) => p === null || !!p &&
+    reading(p.cpuPercent, 100) && reading(p.memoryPercent, 100) && reading(p.diskPercent, 100) && reading(p.load1, 1e6))
+// A site's private staging copy, or for a copy its production source.
+export interface StageCopy extends Summary {
+  clonedFrom: number
+  productionChanged: boolean
+  database: 'separate' | 'none'
+  uploads: boolean
+}
+export interface Staging {
+  environment: 'production' | 'staging'
+  copy: StageCopy | null
+  production: Summary | null
+}
+const validSiteSummary = (x: Summary) => !!x && validID(x.id) && typeof x.domain === 'string' && !!x.domain &&
+  typeof x.type === 'string' && Number.isSafeInteger(x.revision) && x.revision >= 0
+export const validStaging = (x: Staging) => !!x && (x.environment === 'production'
+  ? x.production === null && (x.copy === null || validSiteSummary(x.copy) && Number.isSafeInteger(x.copy.clonedFrom) &&
+    x.copy.clonedFrom >= 0 && typeof x.copy.productionChanged === 'boolean' &&
+    ['separate', 'none'].includes(x.copy.database) && typeof x.copy.uploads === 'boolean')
+  : x.environment === 'staging' && x.copy === null && (x.production === null || validSiteSummary(x.production)))
+// A release in the server-wide history, with its site.
+export interface SiteRelease extends Release {
+  environmentId: string
+  domain: string
+  type: string
+}
+export const validSiteRelease = (r: SiteRelease) =>
+  validID(r.environmentId) && typeof r.domain === 'string' && typeof r.type === 'string' && validRelease(r)
+// A queue job. environmentId and domain are empty unless siteActive.
+export interface JobSummary {
+  id: string
+  operation: string
+  scope: string
+  environmentId: string
+  domain: string
+  siteActive: boolean
+  revision: number
+  source: string
   state: string
   resultCode: string
+  acknowledged: boolean
+  submittedAt: string
+  startedAt: string
+  finishedAt: string
+}
+export interface JobPage { items: JobSummary[]; nextCursor: string }
+export const jobViews = ['all', 'active', 'review', 'finished'] as const
+export type JobView = typeof jobViews[number]
+export const validSummary = (job: JobSummary) => validID(job.id) &&
+  (job.siteActive ? validID(job.environmentId) && typeof job.domain === 'string' && !!job.domain : job.environmentId === '' && job.domain === '')
+export interface Job extends JobSummary {
   waitCode: string
   blocksLaterChanges: boolean
   holdId?: string

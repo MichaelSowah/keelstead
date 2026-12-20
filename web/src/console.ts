@@ -1,12 +1,150 @@
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Failure, request, validID, type Session, type Page, type Job, type Environment } from './api'
+import { Failure, request, validID, validBackupList, validDatabase, validSettings, validStaging, validServer, validServices, validServerBackups, validDiskUsage, validAudit, validServerSettings, validLogPage, validHistory, validDomain, validRelease, validSiteItem, validSiteRelease, validSummary, type Session, type Page, type Job, type JobPage, type JobView, type Environment, type Release, type SiteRelease, type Domain, type Database, type BackupList, type SiteSettings, type Staging, type ServerFacts, type MetricHistory, type HistoryRange, type ServiceList, type ServerBackups, type DiskUsage, type AuditList, type ServerSettings, type LogPage, type LogLine } from './api'
 import { pending } from './presentation'
 
 import { environment, useBackup } from './useBackup'
 import type { Intent } from './backups'
 
-export function useConsole() {
+export async function listSites(cursor: string | undefined, signal: AbortSignal) {
+  const result = await request<Page>('environments' + (cursor ? '?cursor=' + encodeURIComponent(cursor) : ''), signal)
+  signal.throwIfAborted()
+  if (!Array.isArray(result.items) || !result.items.every(validSiteItem) || typeof result.nextCursor !== 'string') throw new Failure()
+  return result
+}
+
+// The newest published revisions of one site, newest first.
+export async function listReleases(id: string, signal: AbortSignal) {
+  const result = await request<{ items: Release[] }>('environments/' + id + '/releases', signal)
+  signal.throwIfAborted()
+  if (!Array.isArray(result.items) || result.items.length > 25 || !result.items.every(validRelease)) throw new Failure()
+  return result.items
+}
+
+// A site's addresses and the certificate each presents.
+export async function listDomains(id: string, signal: AbortSignal) {
+  const result = await request<{ items: Domain[] }>('environments/' + id + '/domains', signal)
+  signal.throwIfAborted()
+  if (!Array.isArray(result.items) || !result.items.length || result.items.length > 100 || !result.items.every(validDomain)) throw new Failure()
+  return result.items
+}
+
+// A site's managed databases; empty when it has none.
+export async function listDatabases(id: string, signal: AbortSignal) {
+  const result = await request<{ items: Database[] }>('environments/' + id + '/databases', signal)
+  signal.throwIfAborted()
+  if (!Array.isArray(result.items) || result.items.length > 10 || !result.items.every(validDatabase)) throw new Failure()
+  return result.items
+}
+
+// A site's newest local backups and its daily schedule.
+export async function listBackups(id: string, signal: AbortSignal) {
+  const result = await request<BackupList>('environments/' + id + '/backups', signal)
+  signal.throwIfAborted()
+  if (!result || !validBackupList(result)) throw new Failure()
+  return result
+}
+
+// A site's stored settings; application setting values stay on the server.
+export async function readSettings(id: string, signal: AbortSignal) {
+  const result = await request<SiteSettings>('environments/' + id + '/settings', signal)
+  signal.throwIfAborted()
+  if (!result || !validSettings(result)) throw new Failure()
+  return result
+}
+
+// The host's facts and readings, taken for this request.
+export async function readServer(signal: AbortSignal) {
+  const result = await request<ServerFacts>('server', signal)
+  signal.throwIfAborted()
+  if (!validServer(result)) throw new Failure()
+  return result
+}
+
+// The services Keelstead installs, read now, and the sites' runtimes.
+export async function readServices(signal: AbortSignal) {
+  const result = await request<ServiceList>('server/services', signal)
+  signal.throwIfAborted()
+  if (!validServices(result)) throw new Failure()
+  return result
+}
+
+// Whole-server recovery points and schedule, off-site state, retired sites.
+export async function readServerBackups(signal: AbortSignal) {
+  const result = await request<ServerBackups>('server/backups', signal)
+  signal.throwIfAborted()
+  if (!validServerBackups(result)) throw new Failure()
+  return result
+}
+
+// The data disk by category. Measuring can take a few seconds.
+export async function readStorage(signal: AbortSignal) {
+  const result = await request<DiskUsage>('server/storage', signal)
+  signal.throwIfAborted()
+  if (!validDiskUsage(result)) throw new Failure()
+  return result
+}
+
+// One page of a site's logs for today or yesterday (UTC).
+export async function readLogs(id: string, day: 'today' | 'yesterday', lines: number, cursor: string, signal: AbortSignal) {
+  if (!validID(id)) throw new Failure(404)
+  const result = await request<LogPage>('environments/' + id + '/logs?day=' + day + '&lines=' + lines + (cursor ? '&cursor=' + cursor : ''), signal)
+  signal.throwIfAborted()
+  if (!validLogPage(result, lines)) throw new Failure()
+  return result
+}
+
+// The running release and the recovery state.
+export async function readServerSettings(signal: AbortSignal) {
+  const result = await request<ServerSettings>('server/settings', signal)
+  signal.throwIfAborted()
+  if (!validServerSettings(result)) throw new Failure()
+  return result
+}
+
+// The newest audit events, newest first.
+export async function readAudit(signal: AbortSignal) {
+  const result = await request<AuditList>('server/audit', signal)
+  signal.throwIfAborted()
+  if (!validAudit(result)) throw new Failure()
+  return result
+}
+
+// One chart range of the server's minute-by-minute history.
+export async function readHistory(range: HistoryRange, signal: AbortSignal) {
+  const result = await request<MetricHistory>('server/history?range=' + range, signal)
+  signal.throwIfAborted()
+  if (!validHistory(result, range)) throw new Failure()
+  return result
+}
+
+// A site's staging copy, or for a staging copy its production source.
+export async function readStaging(id: string, signal: AbortSignal) {
+  const result = await request<Staging>('environments/' + id + '/staging', signal)
+  signal.throwIfAborted()
+  if (!validStaging(result)) throw new Failure()
+  return result
+}
+
+// The newest published revisions of all active sites, newest first.
+export async function listRecentReleases(signal: AbortSignal) {
+  const result = await request<{ items: SiteRelease[] }>('releases', signal)
+  signal.throwIfAborted()
+  if (!Array.isArray(result.items) || result.items.length > 25 || !result.items.every(validSiteRelease)) throw new Failure()
+  return result.items
+}
+
+export async function listJobs(view: JobView, cursor: string | undefined, signal: AbortSignal) {
+  const result = await request<JobPage>('jobs?view=' + view + (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''), signal)
+  signal.throwIfAborted()
+  if (!Array.isArray(result.items) || !result.items.every(validSummary) || typeof result.nextCursor !== 'string') throw new Failure()
+  return result
+}
+
+// The approved Sites screen has no pager: it loads up to this many pages.
+const sitePages = 40
+
+export function useConsole(options: { allSites?: boolean; accepted?: (id: string, jobId: string, revision: number) => void } = {}) {
   const router = useRouter()
   const route = useRoute()
   const now = ref(Date.now())
@@ -15,7 +153,47 @@ export function useConsole() {
   const expires = ref('')
   const page = shallowRef<Page>()
   const site = shallowRef<Environment>()
+  const releases = shallowRef<Release[]>()
+  const recent = shallowRef<SiteRelease[]>()
+  const domains = shallowRef<Domain[]>()
+  const databases = shallowRef<Database[]>()
+  const backupList = shallowRef<BackupList>()
+  const settings = shallowRef<SiteSettings>()
+  const staging = shallowRef<Staging>()
+  const server = shallowRef<ServerFacts>()
+  const metricHistory = shallowRef<MetricHistory>()
+  const services = shallowRef<ServiceList>()
+  const serverBackups = shallowRef<ServerBackups>()
+  const storage = shallowRef<DiskUsage>()
+  const audit = shallowRef<AuditList>()
+  const serverSettings = shallowRef<ServerSettings>()
+  // The site's log lines read so far for one site, day and line count.
+  interface LogView { key: string; status?: LogPage['status']; lines: LogLine[]; cursor: string; truncated: boolean; loading: boolean; error: string }
+  const logs = shallowRef<LogView>()
+  let logRead: AbortController | undefined
+  // Read the newest page, or with older the page before the lines shown.
+  function loadLogs(id: string, day: 'today' | 'yesterday', lines: number, older = false) {
+    const key = id + '/' + day + '/' + lines
+    const current = logs.value?.key === key ? logs.value : undefined
+    if (older && (!current?.cursor || current.loading)) return
+    logRead?.abort()
+    const controller = logRead = new AbortController()
+    const base: LogView = older && current ? current : { key, lines: [], cursor: '', truncated: false, loading: false, error: '' }
+    logs.value = { ...base, loading: true, error: '' }
+    readLogs(id, day, lines, older ? base.cursor : '', controller.signal).then((page) => {
+      if (logRead !== controller) return
+      logs.value = { key, status: page.status, lines: [...page.lines, ...(older ? base.lines : [])], cursor: page.nextCursor,
+        truncated: page.truncated, loading: false, error: '' }
+    }, (error) => {
+      if (logRead !== controller || controller.signal.aborted) return
+      lookupFailure(error)
+      logs.value = { ...base, loading: false, error: error instanceof Failure ? error.message : new Failure().message }
+    })
+  }
+  const range = ref<HistoryRange>('6h')
   const job = shallowRef<Job>()
+  const jobs = shallowRef<JobPage>()
+  const view = ref<JobView>('all')
   const busy = ref(false)
   const notice = ref('')
   const paused = ref(false)
@@ -25,6 +203,8 @@ export function useConsole() {
   const retryAt = ref(0)
   const cooldown = computed(() => Math.max(0, Math.ceil((retryAt.value - now.value) / 1000)))
   const cursors = ref([''])
+  // Cursors of the job pages visited, newest last, as for sites.
+  const jobCursors = ref([''])
   let proof = ''
   let flight: AbortController | undefined
   let interval: number
@@ -42,8 +222,11 @@ export function useConsole() {
   function clearData() {
     backup.reset()
     menu.value = paused.value = false
-    site.value = job.value = page.value = undefined
+    site.value = releases.value = recent.value = domains.value = databases.value = backupList.value = settings.value = staging.value = job.value = page.value = jobs.value = undefined
     cursors.value = ['']
+    jobCursors.value = ['']
+    logRead?.abort()
+    logs.value = undefined
   }
   function lock(message: string, end = true) {
     if (end) backup.endSession()
@@ -58,6 +241,14 @@ export function useConsole() {
     notice.value = failure.message
     if (failure.delay) retryAt.value = Math.max(retryAt.value, Date.now() + failure.delay * 1000)
     return failure.status
+  }
+  // Lookups in the site switcher or a popover must not cancel a job poll or a backup.
+  function lookupFailure(error: unknown) {
+    if (error instanceof Failure && (error.status === 401 || error.status === 403)) {
+      lock(error.message, error.status === 401)
+    } else if (error instanceof Failure && error.delay) {
+      fail(error)
+    }
   }
   // A late response cannot populate another route, a revoked tab or a restored page.
   async function run(operation: (signal: AbortSignal) => Promise<void>) {
@@ -120,25 +311,64 @@ export function useConsole() {
     }
     const id = String(route.params.id || '')
     if (route.name === 'sites') {
-      const cursor = history.at(-1)
-      const result = await request<Page>('environments' + (cursor ? '?cursor=' + encodeURIComponent(cursor) : ''), signal)
+      const result = await listSites(history.at(-1), signal)
+      for (let n = 1; options.allSites && result.nextCursor && n < sitePages; n++) {
+        const next = await listSites(result.nextCursor, signal)
+        result.items.push(...next.items)
+        result.nextCursor = next.nextCursor
+      }
       signal.throwIfAborted()
-      if (!Array.isArray(result.items) || result.items.some(item => !validID(item.id))) throw new Failure()
       page.value = result
       cursors.value = history
+    } else if (route.name === 'activity') {
+      // The audit trail names sites by domain: the first page of sites.
+      const [result, history, events, names] = await Promise.all([listJobs(view.value, jobCursors.value.at(-1), signal),
+        listRecentReleases(signal), readAudit(signal), listSites(undefined, signal)])
+      signal.throwIfAborted()
+      recent.value = history
+      audit.value = events
+      page.value = names
+      jobs.value = result
+    } else if (route.name === 'server') {
+      // The overview's facts, the sites behind Needs attention, and Services.
+      const [facts, result, chart, running, kept, release] = await Promise.all([readServer(signal), listSites(undefined, signal),
+        readHistory(range.value, signal), readServices(signal), readServerBackups(signal), readServerSettings(signal)])
+      for (let n = 1; options.allSites && result.nextCursor && n < sitePages; n++) {
+        const next = await listSites(result.nextCursor, signal)
+        result.items.push(...next.items)
+        result.nextCursor = next.nextCursor
+      }
+      signal.throwIfAborted()
+      server.value = facts
+      metricHistory.value = chart
+      services.value = running
+      serverBackups.value = kept
+      serverSettings.value = release
+      // Disk usage arrives on its own so a slow measurement never holds the page.
+      void readStorage(signal).then((usage) => { storage.value = usage }, () => {})
+      page.value = result
     } else if (!validID(id)) {
       throw new Failure(404)
     } else if (route.name === 'site') {
-      const result = await environment(id, signal)
+      const [result, history, names, data, kept, stored, copy] = await Promise.all([
+        environment(id, signal), listReleases(id, signal), listDomains(id, signal), listDatabases(id, signal),
+        listBackups(id, signal), readSettings(id, signal), readStaging(id, signal)])
       await backup.recover(id, signal)
       signal.throwIfAborted()
+      releases.value = history
+      domains.value = names
+      databases.value = data
+      backupList.value = kept
+      settings.value = stored
+      staging.value = copy
       site.value = result
     } else if (route.name === 'job') {
       const result = await request<Job>('jobs/' + id, signal)
       signal.throwIfAborted()
-      if (result.id !== id || !validID(result.environmentId)) throw new Failure()
+      if (result.id !== id || !validSummary(result)) throw new Failure()
       job.value = result
-      await backup.observe(result, signal)
+      // Only a dashboard backup of a current site can match a saved request.
+      if (result.operation === 'backup' && result.siteActive) await backup.observe(result, signal)
       signal.throwIfAborted()
       schedule()
     }
@@ -153,7 +383,8 @@ export function useConsole() {
       try {
         const jobId = await backup.send(id, revision, retry, proof, signal)
         signal.throwIfAborted()
-        if (jobId) await router.push('/jobs/' + jobId)
+        if (jobId && options.accepted) options.accepted(id, jobId, revision)
+        else if (jobId) await router.push('/jobs/' + jobId)
       } catch (err) {
         signal.throwIfAborted()
         if (!(err instanceof Failure)) throw err
@@ -164,7 +395,9 @@ export function useConsole() {
         if (err.status === 404) site.value = undefined
         if (err.status !== 409 || err.code !== 'stale_revision') throw err
         site.value = undefined
-        const updated = await environment(id, signal)
+        // A new revision was published: its release history changed too.
+        const [updated, history] = await Promise.all([environment(id, signal), listReleases(id, signal)])
+        releases.value = history
         site.value = updated
         backup.issue.value = 'Revision r' + revision + ' was refused. Current revision is r' +
           updated.revision + '. Review the change and confirm a new backup.'
@@ -178,6 +411,34 @@ export function useConsole() {
     backoff = 2000
     return run(async signal => {
       if (await check(signal)) await read(signal, history)
+    })
+  }
+  // The list stays on screen until the new view arrives.
+  function chooseRange(choice: HistoryRange) {
+    if (cooldown.value || busy.value || choice === range.value) return
+    range.value = choice
+    void refresh()
+  }
+  function chooseView(choice: JobView) {
+    if (cooldown.value || busy.value || choice === view.value) return
+    view.value = choice
+    jobCursors.value = ['']
+    void refresh()
+  }
+  // Page n of the jobs visited so far, or the next one. Jobs that arrive
+  // meanwhile appear on page 1.
+  function pageJobs(n: number) {
+    const current = jobs.value
+    const history = n <= jobCursors.value.length ? jobCursors.value.slice(0, n)
+      : n === jobCursors.value.length + 1 && current?.nextCursor ? [...jobCursors.value, current.nextCursor] : undefined
+    if (!history || busy.value || cooldown.value) return
+    const chosen = view.value
+    void run(async signal => {
+      const result = await listJobs(chosen, history.at(-1), signal)
+      signal.throwIfAborted()
+      if (jobs.value !== current || view.value !== chosen) return
+      jobs.value = result
+      jobCursors.value = history
     })
   }
   function login() {
@@ -231,7 +492,10 @@ export function useConsole() {
   }
   function activity(event: Event) {
     if (!event.isTrusted || document.hidden || !session.value) return
-    if (event.target instanceof Element && event.target.closest('button,a')) return
+    // Pressing a button or link runs its own action. Other keys, such as Tab
+    // inside a dialog, still count as activity.
+    const presses = !(event instanceof KeyboardEvent) || event.key === 'Enter' || event.key === ' '
+    if (presses && event.target instanceof Element && event.target.closest('button,a')) return
     if (paused.value && !busy.value && !notice.value && !menu.value && pending(job.value?.state || '')) {
       void refresh()
     }
@@ -259,6 +523,7 @@ export function useConsole() {
   watch(() => route.path, () => {
     cancel()
     clearData()
+    view.value = 'all'
     password.value = ''
     if (!cooldown.value) void refresh()
     else notice.value = 'Please wait before requesting another page.'
@@ -285,6 +550,6 @@ export function useConsole() {
     document.removeEventListener('keydown', activity)
     document.removeEventListener('pointerdown', activity)
   })
-  return { backup, confirmBackup, session, canLogin, password, expires, login, logout, menu, refresh, notice, busy,
-    page, site, job, cursors, cooldown, now, paused }
+  return { backup, confirmBackup, lookupFailure, session, canLogin, password, expires, login, logout, menu, refresh, notice, busy,
+    page, site, releases, recent, domains, databases, backupList, settings, staging, server, metricHistory, services, serverBackups, storage, audit, serverSettings, logs, loadLogs, range, chooseRange, job, jobs, view, chooseView, pageJobs, jobCursors, cursors, cooldown, now, paused }
 }

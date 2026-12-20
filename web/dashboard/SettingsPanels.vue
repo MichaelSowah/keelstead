@@ -1,0 +1,237 @@
+<script>
+import { useDashboard } from './context.js'
+import DashboardPanel from './DashboardPanel.vue'
+import RecordTable from './RecordTable.vue'
+export default { components: { DashboardPanel, RecordTable }, setup: useDashboard }
+</script>
+<template>
+  <DashboardPanel
+    v-for="({ recs, title, p, t, off: closed }, i) in shownPanels"
+    :key="s.area + s.sid + s.page + title"
+    :id="sl(title)"
+    :title="title"
+    :count="closed ? null : recs.rows?.length"
+    :show-header="!recs.config"
+    :collapsible="!!curr"
+    :initial="i === 0 && !['Backups', 'Files & SSH'].includes(s.page)"
+  >
+    <template #action>
+      <UButton
+        variant="link"
+        color="neutral"
+        v-if="recs.add && !editing && !closed"
+        class="btn smallbtn"
+        v-bind="recs.add.attrs"
+        @click.stop.prevent="recs.add.fn()"
+      >
+        <Icon v-if="recs.add.icon" :name="recs.add.icon" :size="15" />
+        {{ recs.add.name }}
+      </UButton>
+    </template>
+    <p v-if="closed" class="empty">Not connected yet</p>
+    <template v-else>
+    <div class="banner" v-if="p === 'Workers' && t === 'Worker groups' && health(curr)">
+      A worker is missing. The active scheduler can keep running.
+      <UButton variant="link" color="neutral" class="link" v-bind="off('runChecks')" @click="runChecks(curr)">Reconcile workers</UButton>
+    </div>
+    <div class="banner" v-if="p === 'Jobs' && s.paused">
+      Queue paused. New captures wait until the queue resumes.
+    </div>
+    <div class="banner" v-if="t === 'Restore'">
+      {{ curr?.restoreNote || 'Restores require the local CLI. Review a recovery point for next steps.' }}
+      <UButton v-if="curr?.restoreSteps" variant="link" color="neutral" class="link" @click="reviewRestore(curr)">Review steps</UButton>
+    </div>
+    <div class="between tools" v-if="p === 'Files'">
+      <UButton variant="link" color="neutral" class="link" @click="s.folder = '/'">
+        <Icon name="folder" />
+        Root {{ s.folder }}
+      </UButton>
+      <UButton
+        variant="link"
+        color="neutral"
+        v-if="s.folder !== '/public'"
+        class="btn"
+        @click="fileAdd(curr, false, true)"
+      >
+        New file
+      </UButton>
+      <UButton
+        variant="link"
+        color="neutral"
+        v-if="s.folder !== '/public'"
+        class="btn"
+        @click="fileAdd(curr, true)"
+      >
+        New folder
+      </UButton>
+    </div>
+    <div class="card pad bottom" v-if="p === 'Integrations' && t === 'Snapshots'">
+      <div class="between wrap">
+        <h2>Provider snapshots</h2>
+        <UButton variant="link" color="neutral" class="btn" @click="manualSnapshot">Create snapshot</UButton>
+      </div>
+      <p v-if="!s.captures.length">No manual snapshots yet. Set a schedule below or take a snapshot now.</p>
+      <p v-for="cap in s.captures">Snapshot #{{ cap.id }} · {{ cap.time }} UTC · Completed</p>
+    </div>
+    <div v-if="curr?.wp && p === 'Settings'" class="card pad bottom">
+      <div class="between">
+        <h2>WordPress</h2>
+        <UButton
+          variant="link"
+          color="neutral"
+          class="btn"
+          @click="edit('WordPress', curr.wp, Object.keys(curr.wp))"
+        >
+          Edit
+        </UButton>
+      </div>
+      <dl>
+        <div v-for="(value, key) in curr.wp">
+          <dt>{{ key }}</dt>
+          <dd>{{ value }}</dd>
+        </div>
+      </dl>
+    </div>
+    <div class="pad config" v-if="recs?.config">
+      <div class="between">
+        <h2>{{ recs.config }}</h2>
+        <UButton
+          variant="link"
+          color="neutral"
+          v-if="editing?.key !== title"
+          class="btn"
+          v-bind="recs.attrs"
+          @click="inlineAt(title, recs.edit)"
+        >
+          <Icon name="pencil" />
+          Edit
+        </UButton>
+      </div>
+      <template v-if="editing?.key === title">
+        <form class="editArea" @submit.prevent="saveEdit" @keydown.esc.stop="editing = null" autocomplete="off">
+          <p v-if="editing.text">{{ editing.text }}</p>
+          <dl>
+            <div v-for="[key, opts, min, max] in editing.fields">
+              <dt>
+                <label :for="'draft-' + sl(key)">{{ key }}</label>
+                <small v-if="fieldHelp[key]">{{ fieldHelp[key] }}</small>
+              </dt>
+              <dd>
+                <USelect
+                  v-if="Array.isArray(opts)"
+                  :items="opts"
+                  :id="'draft-' + sl(key)"
+                  :aria-label="key"
+                  v-model="editing.values[key]"
+                  required
+                  class="ksSelect"
+                  :selected-icon="checkmark"
+                  :ui="{ content: 'ksChoices' }"
+                >
+                  <template #trailing><Icon name="chevron-down" :size="15" /></template>
+                </USelect>
+                <UInput
+                  class="ksInput"
+                  v-else
+                  :id="'draft-' + sl(key)"
+                  :aria-label="key"
+                  v-model="editing.values[key]"
+                  :type="opts || 'text'"
+                  :min="min"
+                  :max="max"
+                  required
+                />
+              </dd>
+            </div>
+            <div v-if="editing.values.Schedule === 'Custom'">
+              <dt>Cron expression</dt>
+              <dd><UInput class="ksInput" v-model="editing.values.Expression" required /></dd>
+            </div>
+          </dl>
+          <p class="red" role="alert" v-if="editing.error">{{ editing.error }}</p>
+          <div class="end">
+            <UButton type="button" color="neutral" variant="outline" @click="editing = null">Cancel</UButton>
+            <UButton type="submit" :disabled="!hasChanges">{{ editing.label }}</UButton>
+          </div>
+        </form>
+      </template>
+      <template v-else>
+        <p v-if="recs.tip">{{ recs.tip }}</p>
+        <dl>
+          <div v-for="[k, v] in recs.fields">
+            <dt>
+              {{ k }}
+              <small v-if="fieldHelp[k]">{{ fieldHelp[k] }}</small>
+            </dt>
+            <dd>{{ v }}</dd>
+          </div>
+        </dl>
+        <UButton variant="link" color="neutral" v-if="p === 'Cache'" class="btn" @click="purge(curr)">
+          Purge cache
+        </UButton>
+        <div class="row wrap" v-if="p === 'Settings' && curr">
+          <UButton variant="link" color="neutral" class="btn" v-bind="off('stopSite')" @click="stopSite(curr)">
+            {{ curr.stopped ? 'Start site' : 'Stop site' }}
+          </UButton>
+          <UButton variant="link" color="neutral" class="btn red" v-bind="off('retire')" @click="retire(curr)">Retire site</UButton>
+        </div>
+      </template>
+    </div>
+    <RecordTable
+      v-if="recs?.rows"
+      :records="recs"
+      :edit-index="editing ? recs.rows.findIndex((_, i) => editing.key === title + i) : -1"
+      @action="
+        (action, index) =>
+          ['Edit', 'Scale'].includes(action.name) ? inlineAt(title + index, action.fn) : action.fn()
+      "
+    >
+      <form class="editArea" @submit.prevent="saveEdit" @keydown.esc.stop="editing = null" autocomplete="off">
+        <p v-if="editing.text">{{ editing.text }}</p>
+        <dl>
+          <div v-for="[key, opts, min, max] in editing.fields">
+            <dt>
+              <label :for="'draft-' + sl(key)">{{ key }}</label>
+            </dt>
+            <dd>
+              <USelect
+                v-if="Array.isArray(opts)"
+                :items="opts"
+                :id="'draft-' + sl(key)"
+                :aria-label="key"
+                v-model="editing.values[key]"
+                required
+                class="ksSelect"
+                :selected-icon="checkmark"
+                :ui="{ content: 'ksChoices' }"
+              >
+                <template #trailing><Icon name="chevron-down" :size="15" /></template>
+              </USelect>
+              <UInput
+                class="ksInput"
+                v-else
+                :id="'draft-' + sl(key)"
+                :aria-label="key"
+                v-model="editing.values[key]"
+                :type="opts || 'text'"
+                :min="min"
+                :max="max"
+                required
+              />
+            </dd>
+          </div>
+          <div v-if="editing.values.Schedule === 'Custom'">
+            <dt>Cron expression</dt>
+            <dd><UInput class="ksInput" v-model="editing.values.Expression" required /></dd>
+          </div>
+        </dl>
+        <p class="red" role="alert" v-if="editing.error">{{ editing.error }}</p>
+        <div class="end">
+          <UButton type="button" color="neutral" variant="outline" @click="editing = null">Cancel</UButton>
+          <UButton type="submit">{{ editing.label }}</UButton>
+        </div>
+      </form>
+    </RecordTable>
+    </template>
+  </DashboardPanel>
+</template>

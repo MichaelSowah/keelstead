@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -200,6 +201,23 @@ func Provision(ctx context.Context, d site.Database, appPassword, ddlPassword st
 		time.Sleep(100 * time.Millisecond)
 	}
 	return errors.New("database access verification failed")
+}
+
+// Size reads the database's size in bytes as the local administrator. The
+// caller bounds the time; the physical name is generated and validated.
+func Size(ctx context.Context, d site.Database) (int64, error) {
+	if err := d.Validate(); err != nil {
+		return 0, err
+	}
+	out, err := executeSQL(ctx, "postgres", "postgres", "", fmt.Sprintf("SELECT pg_database_size('%s');", d.Physical()))
+	if err != nil {
+		return 0, err
+	}
+	size, err := strconv.ParseInt(out, 10, 64)
+	if err != nil || size < 0 {
+		return 0, errors.New("invalid database size")
+	}
+	return size, nil
 }
 
 func Check(ctx context.Context, d site.Database, appPassword, ddlPassword string) error {

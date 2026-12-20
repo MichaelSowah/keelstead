@@ -23,14 +23,22 @@ type readHost struct {
 	during  func()
 	wrong   bool
 	failure error
+	batches int
+	logs    []logCall
+	before  time.Time
+}
+type logCall struct {
+	id           string
+	since, until time.Time
+	limit        int
 }
 
-func (f *readHost) ManagementList(_ context.Context, after string, limit int) ([]management.Summary, error) {
+func (f *readHost) ManagementList(_ context.Context, after string, limit int) ([]management.SiteItem, error) {
 	f.after = after
 	if after != "" {
 		return nil, nil
 	}
-	rows := make([]management.Summary, limit)
+	rows := make([]management.SiteItem, limit)
 	for i := range rows {
 		rows[i].ID = uuid.NewString()
 	}
@@ -44,6 +52,97 @@ func (f *readHost) ManagementEnvironment(_ context.Context, id string) (manageme
 		id = uuid.NewString()
 	}
 	return management.Environment{Summary: management.Summary{ID: id}}, f.failure
+}
+func (f *readHost) ManagementReleases(_ context.Context, id string, limit int) ([]management.Release, error) {
+	if f.during != nil {
+		f.during()
+	}
+	if limit != pageSize {
+		return nil, errors.New("unbounded release history")
+	}
+	return []management.Release{{Revision: 2, Action: "deploy", Live: true}, {Revision: 1, Action: "deploy"}}, f.failure
+}
+func (f *readHost) ManagementRecentReleases(_ context.Context, limit int) ([]management.SiteRelease, error) {
+	if f.during != nil {
+		f.during()
+	}
+	if limit != pageSize {
+		return nil, errors.New("unbounded release history")
+	}
+	return []management.SiteRelease{{EnvironmentID: f.binding.Environment, Domain: "one.test", Release: management.Release{Revision: 1, Action: "deploy", Live: true}}}, f.failure
+}
+func (f *readHost) ManagementDomains(_ context.Context, id string) ([]management.Domain, error) {
+	if f.during != nil {
+		f.during()
+	}
+	return []management.Domain{{Domain: "one.test", Status: "issued", Issuer: "local"}}, f.failure
+}
+func (f *readHost) ManagementDatabases(_ context.Context, id string) ([]management.Database, error) {
+	if f.during != nil {
+		f.during()
+	}
+	return []management.Database{{Name: "app", Engine: "postgresql-16", Status: "ready"}}, f.failure
+}
+func (f *readHost) ManagementBackups(_ context.Context, id string) (management.BackupList, error) {
+	if f.during != nil {
+		f.during()
+	}
+	return management.BackupList{}, f.failure
+}
+func (f *readHost) ManagementSettings(_ context.Context, id string) (management.SiteSettings, error) {
+	if f.during != nil {
+		f.during()
+	}
+	return management.SiteSettings{}, f.failure
+}
+func (f *readHost) ManagementStaging(_ context.Context, id string) (management.Staging, error) {
+	if f.during != nil {
+		f.during()
+	}
+	return management.Staging{Environment: "production"}, f.failure
+}
+func (f *readHost) ManagementLogs(_ context.Context, id string, since, until time.Time, limit int) (management.LogPage, time.Time, error) {
+	f.logs = append(f.logs, logCall{id, since, until, limit})
+	if f.during != nil {
+		f.during()
+	}
+	if id != f.binding.Environment {
+		return management.LogPage{}, time.Time{}, site.ErrMissing
+	}
+	return management.LogPage{Status: "ok", Lines: []management.LogLine{{Time: "2026-12-20T10:00:00Z", Stream: "out", Text: "ready"}}}, f.before, f.failure
+}
+func (f *readHost) ManagementServerSettings(context.Context) (management.ServerSettings, error) {
+	return management.ServerSettings{InventorySchema: 27, Recovery: "confirmed"}, f.failure
+}
+func (f *readHost) ManagementServer(context.Context) (management.ServerFacts, error) {
+	if f.during != nil {
+		f.during()
+	}
+	return management.ServerFacts{System: "other"}, f.failure
+}
+func (f *readHost) ManagementHistory(_ context.Context, rangeCode string) (management.MetricHistory, error) {
+	if f.during != nil {
+		f.during()
+	}
+	return management.MetricHistory{Range: rangeCode, Points: []*management.MetricPoint{}}, f.failure
+}
+func (f *readHost) ManagementServerBackups(context.Context) (management.ServerBackups, error) {
+	if f.during != nil {
+		f.during()
+	}
+	return management.ServerBackups{Items: []management.RecoveryPoint{}, Offsite: "missing", Retired: []management.RetiredSite{}}, f.failure
+}
+func (f *readHost) ManagementStorage(context.Context) (management.DiskUsage, error) {
+	if f.during != nil {
+		f.during()
+	}
+	return management.DiskUsage{Categories: []management.DiskCategory{}}, f.failure
+}
+func (f *readHost) ManagementServices(context.Context) (management.ServiceList, error) {
+	if f.during != nil {
+		f.during()
+	}
+	return management.ServiceList{Services: []management.Service{}, Runtimes: []management.RuntimeUse{}}, f.failure
 }
 func (f *readHost) ManagementTarget(_ context.Context, server, inventory, id, domain string) error {
 	if f.binding.Server != server || f.binding.Inventory != inventory || f.binding.Environment != id || domain != "one.test" {
@@ -62,11 +161,11 @@ func readLab(t *testing.T) (*authLab, *readHost, management.Request) {
 }
 
 func TestManagementReadSessions(t *testing.T) {
-	for _, action := range []string{"environments", "environment", "job"} {
+	for _, action := range []string{"environments", "environment", "releases", "recent_releases", "domains", "databases", "backups", "settings", "staging", "server", "services", "server_backups", "storage", "audit", "server_settings", "job"} {
 		t.Run(action, func(t *testing.T) {
 			l, _, r := readLab(t)
 			r.Action = action
-			if action != "environments" {
+			if action != "environments" && action != "recent_releases" && action != "server" && action != "services" && action != "server_backups" && action != "storage" && action != "audit" && action != "server_settings" {
 				r.Target = uuid.NewString()
 			}
 			bad := r
@@ -94,6 +193,75 @@ func TestManagementReadSessions(t *testing.T) {
 		t.Fatal("stale response")
 	}
 }
+func TestManagementRecentReleases(t *testing.T) {
+	l, h, r := readLab(t)
+	r.Action = "recent_releases"
+	got := l.check(r, "recent_releases").Recent
+	if got == nil || len(got.Items) != 1 || got.Items[0].EnvironmentID != h.binding.Environment || !got.Items[0].Live {
+		t.Fatal(got)
+	}
+	for _, bad := range []func(*management.Request){
+		func(q *management.Request) { q.Target = h.binding.Environment },
+		func(q *management.Request) { q.Cursor = strings.Repeat("x", 80) },
+		func(q *management.Request) { q.View = "all" },
+	} {
+		q := r
+		bad(&q)
+		l.check(q, "invalid")
+	}
+	h.failure = errors.New("private failure")
+	l.check(r, "unavailable")
+	h.failure = nil
+	h.during = func() { must(t, l.admin.Control(t.Context(), "operator.revoke")) }
+	if l.check(r, "session").Recent != nil {
+		t.Fatal("stale response")
+	}
+}
+func TestManagementHistoryRead(t *testing.T) {
+	l, _, r := readLab(t)
+	r.Action, r.View = "server_history", "24h"
+	if got := l.check(r, "server_history").History; got == nil || got.Range != "24h" {
+		t.Fatal(got)
+	}
+	for _, bad := range []func(*management.Request){
+		func(q *management.Request) { q.View = "" },
+		func(q *management.Request) { q.View = "2h" },
+		func(q *management.Request) { q.View = "all" },
+		func(q *management.Request) { q.Target = uuid.NewString() },
+		func(q *management.Request) { q.Cursor = strings.Repeat("x", 80) },
+	} {
+		q := r
+		bad(&q)
+		l.check(q, "invalid")
+	}
+	q := r
+	q.Action = "server"
+	l.check(q, "invalid")
+	q = r
+	q.Action = "recent_releases"
+	l.check(q, "invalid")
+}
+func TestManagementDomains(t *testing.T) {
+	l, h, r := readLab(t)
+	r.Action = "domains"
+	r.Target = h.binding.Environment
+	got := l.check(r, "domains").Domains
+	if got == nil || len(got.Items) != 1 || got.Items[0].Status != "issued" {
+		t.Fatal(got)
+	}
+	for _, bad := range []string{"", "one.test"} {
+		q := r
+		q.Target = bad
+		l.check(q, "invalid")
+	}
+	q := r
+	q.Cursor = strings.Repeat("x", 80)
+	l.check(q, "invalid")
+	h.during = func() { must(t, l.admin.Control(t.Context(), "operator.revoke")) }
+	if l.check(r, "session").Domains != nil {
+		t.Fatal("stale response")
+	}
+}
 func TestManagementReadCursor(t *testing.T) {
 	l, h, r := readLab(t)
 	p := l.check(r, "environments").Page
@@ -115,17 +283,12 @@ func TestManagementReadCursor(t *testing.T) {
 	l.check(r, "invalid")
 }
 
-func TestManagementJobOwnershipAndCodes(t *testing.T) {
+func TestManagementJobVisibilityAndCodes(t *testing.T) {
 	l, h, r := readLab(t)
 	q := l.queue
 	r.Action = "job"
 	r.Target = uuid.NewString()
 	l.check(r, "not_found")
-	cli := submit(t, q, request("backup"))
-	r.Target = cli.ID
-	l.check(r, "not_found")
-	// Seed an otherwise identical
-	// operator-owned row directly to exercise the authorized projection.
 	var actor string
 	must(t, l.s.db.QueryRow("SELECT id FROM operator").Scan(&actor))
 	set := func(id, owner, state string, b Binding) {
@@ -135,12 +298,24 @@ func TestManagementJobOwnershipAndCodes(t *testing.T) {
 		_, err = l.s.db.Exec("UPDATE requests SET actor=?,state=?,binding=?,step='secret text',result='secret text' WHERE id=?", owner, state, string(binding), id)
 		must(t, err)
 	}
+	// Option B: the main administrator sees terminal jobs, redacted.
+	cli := submit(t, q, request("backup"))
+	r.Target = cli.ID
+	v := l.check(r, "job").Job
+	if v.Source != "terminal" || v.SiteActive || v.EnvironmentID != "" || v.Domain != "" || v.Scope != "site" || v.Operation != "backup" || v.SubmittedAt == "" {
+		t.Fatalf("terminal job before binding %+v", v)
+	}
 	set(cli.ID, cli.Actor, Review, h.binding)
-	l.check(r, "not_found")
+	v = l.check(r, "job").Job
+	if v.Source != "terminal" || !v.SiteActive || v.EnvironmentID != h.binding.Environment || v.Domain != "one.test" || v.HoldID != cli.ID || v.ResultCode != "review_required" {
+		t.Fatalf("terminal review job %+v", v)
+	}
 	job := submit(t, q, request("backup"))
 	r.Target = job.ID
 	set(job.ID, uuid.NewString(), Success, h.binding)
-	l.check(r, "not_found")
+	if v = l.check(r, "job").Job; v.Source != "dashboard" || !v.SiteActive {
+		t.Fatalf("other operator %+v", v)
+	}
 	for i := range 3 {
 		b := h.binding
 		switch i {
@@ -152,8 +327,14 @@ func TestManagementJobOwnershipAndCodes(t *testing.T) {
 			b.Inventory = uuid.NewString()
 		}
 		set(job.ID, actor, Success, b)
-		l.check(r, "not_found")
+		if v = l.check(r, "job").Job; v.SiteActive || v.EnvironmentID != "" || v.Domain != "" || v.ResultCode != "completed" {
+			t.Fatalf("inactive binding %d %+v", i, v)
+		}
 	}
+	h.failure = errors.New("private failure")
+	set(job.ID, actor, Success, h.binding)
+	l.check(r, "unavailable")
+	h.failure = nil
 	set(job.ID, actor, "queued", h.binding)
 	check := func(wait, result, hold string, blocks bool) {
 		t.Helper()
@@ -163,7 +344,7 @@ func TestManagementJobOwnershipAndCodes(t *testing.T) {
 			t.Fatalf("unexpected projection %s", raw)
 		}
 	}
-	check("review_hold", "pending", "", true)
+	check("review_hold", "pending", cli.ID, true)
 	set(cli.ID, actor, Review, h.binding)
 	check("review_hold", "pending", cli.ID, true)
 	set(cli.ID, cli.Actor, "queued", h.binding)
@@ -195,5 +376,167 @@ func TestManagementJobOwnershipAndCodes(t *testing.T) {
 	check("unknown", "unknown", "", true)
 	_, err := l.s.db.Exec("UPDATE requests SET operation='deploy' WHERE id=?", job.ID)
 	must(t, err)
-	l.check(r, "not_found")
+	if v = l.check(r, "job").Job; v.Operation != "deploy" {
+		t.Fatalf("operation %+v", v)
+	}
+	_, err = l.s.db.Exec("UPDATE requests SET operation='secret text',domain='' WHERE id=?", job.ID)
+	must(t, err)
+	if v = l.check(r, "job").Job; v.Operation != "other" || v.Scope != "server" || v.SiteActive || v.Domain != "" {
+		t.Fatalf("host job %+v", v)
+	}
+}
+
+func TestManagementAuditRead(t *testing.T) {
+	l, _, r := readLab(t)
+	ctx := t.Context()
+	db := l.queue.store.db
+	// Setup recorded operator.create and api.enable; the lab signed in once.
+	env, job := uuid.NewString(), uuid.NewString()
+	_, err := db.ExecContext(ctx, `INSERT INTO audit(at,actor,event,target,revision,request,job,outcome) VALUES
+ (unixepoch()-60,(SELECT id FROM operator),'backup.transition',?,7,?,?,'succeeded'),
+ (unixepoch()-50,(SELECT id FROM operator),'backup.transition','../x',-3,'not-an-id','','Done!'),
+ (unixepoch()-40,'local-root','future.event','',0,'','','success'),
+ (unixepoch()-30,'someone','session.login','',0,'','','success'),
+ (unixepoch()-7776100,'local-root','operator.reset','',0,'','','success')`, env, job, job)
+	must(t, err)
+	r.Action = "audit"
+	// Refusals are counted in memory and written per minute.
+	_, err = db.ExecContext(ctx, "INSERT INTO denials(minute,reason,total) VALUES(unixepoch()/60,'origin',3),(unixepoch()/60-1500,'session',9)")
+	must(t, err)
+	got := l.check(r, "audit").Audit
+	if got == nil || len(got.Items) < 5 {
+		t.Fatalf("%+v", got)
+	}
+	events := map[string]management.AuditEvent{}
+	for i, e := range got.Items {
+		if i > 0 && e.Time > got.Items[i-1].Time || !management.AuditEvents[e.Event] {
+			t.Fatalf("%+v", got.Items)
+		}
+		if _, seen := events[e.Event]; !seen {
+			events[e.Event] = e
+		}
+		if strings.Contains(e.Actor+e.Target+e.Job, "someone") || e.Actor != "operator" && e.Actor != "server" && e.Actor != "anonymous" {
+			t.Fatalf("%+v", e)
+		}
+	}
+	if e := events["denial"]; e.Actor != "anonymous" || e.Outcome != "origin" || e.Count != 3 {
+		t.Fatalf("%+v", e)
+	}
+	if e := events["session.login"]; e.Actor != "operator" || e.Outcome != "success" {
+		t.Fatalf("%+v", e)
+	}
+	if e := events["api.enable"]; e.Actor != "server" {
+		t.Fatalf("%+v", e)
+	}
+	if _, ok := events["future.event"]; ok {
+		t.Fatal("unknown event returned")
+	}
+	if _, ok := events["operator.reset"]; ok {
+		t.Fatal("event older than 90 days returned")
+	}
+	var good, cleaned bool
+	for _, e := range got.Items {
+		if e.Event == "denial" && e.Outcome == "session" {
+			t.Fatal("refusals older than a day returned")
+		}
+		good = good || e.Event == "backup.transition" && e.Target == env && e.Job == job && e.Revision == 7 && e.Outcome == "succeeded"
+		cleaned = cleaned || e.Event == "backup.transition" && e.Target == "" && e.Job == "" && e.Revision == 0 && e.Outcome == "other"
+	}
+	if !good || !cleaned {
+		t.Fatalf("%+v", got.Items)
+	}
+	bad := r
+	bad.Target = uuid.NewString()
+	l.check(bad, "invalid")
+	bad = r
+	bad.View = "all"
+	l.check(bad, "invalid")
+}
+
+func TestManagementServerSettingsRead(t *testing.T) {
+	l, _, r := readLab(t)
+	r.Action = "server_settings"
+	got := l.check(r, "server_settings").ServerSettings
+	if got == nil || got.Version != Version || got.QueueSchema != queueSchemaVersion || got.InventorySchema != 27 || got.Recovery != "confirmed" {
+		t.Fatalf("%+v", got)
+	}
+	bad := r
+	bad.Target = uuid.NewString()
+	l.check(bad, "invalid")
+	bad = r
+	bad.View = "all"
+	l.check(bad, "invalid")
+}
+
+// flip changes one character of a cursor to another of the same kind.
+func flip(s string, i int) string {
+	c := byte('1')
+	if s[i] == c {
+		c = '2'
+	}
+	return s[:i] + string(c) + s[i+1:]
+}
+
+func TestManagementLogsRead(t *testing.T) {
+	l, h, r := readLab(t)
+	start := l.at.UTC().Truncate(24 * time.Hour)
+	r.Action, r.Target, r.View = "logs", h.binding.Environment, "today/100"
+	got := l.check(r, "logs").Logs
+	if got == nil || got.Status != "ok" || len(got.Lines) != 1 || got.NextCursor != "" {
+		t.Fatalf("%+v", got)
+	}
+	if c := h.logs[0]; c.id != h.binding.Environment || !c.since.Equal(start) || !c.until.Equal(l.at.UTC()) || c.limit != 100 {
+		t.Fatalf("%+v", c)
+	}
+	r.View = "yesterday/10000"
+	l.check(r, "logs")
+	if c := h.logs[1]; !c.since.Equal(start.Add(-24*time.Hour)) || !c.until.Equal(start) || c.limit != 10000 {
+		t.Fatalf("%+v", c)
+	}
+	// Older lines remain: the cursor ends the next page before them, on the same day.
+	h.before = start.Add(-90 * time.Minute)
+	cursor := l.check(r, "logs").Logs.NextCursor
+	if len(cursor) != management.LogCursorSize {
+		t.Fatal(cursor)
+	}
+	h.before = time.Time{}
+	next := r
+	next.Cursor = cursor
+	l.check(next, "logs")
+	if c := h.logs[3]; !c.since.Equal(start.Add(-24*time.Hour)) || !c.until.Equal(start.Add(-90*time.Minute)) || c.limit != 10000 {
+		t.Fatalf("%+v", c)
+	}
+	calls := len(h.logs)
+	for _, bad := range []func(*management.Request){
+		func(q *management.Request) { q.View = "today/10000" },
+		func(q *management.Request) { q.Target = uuid.NewString() },
+		func(q *management.Request) { q.Cursor = flip(q.Cursor, 12) },
+		func(q *management.Request) { q.Cursor = flip(q.Cursor, 30) },
+		func(q *management.Request) { q.View = "today/7" },
+		func(q *management.Request) { q.View = "" },
+		func(q *management.Request) { q.Target = "" },
+	} {
+		q := next
+		bad(&q)
+		l.check(q, "invalid")
+	}
+	// A cursor belongs to the session that received it.
+	other := next
+	other.Session = l.check(l.credentials(), "login_ok").Token
+	l.check(other, "invalid")
+	if len(h.logs) != calls {
+		t.Fatal("host read after a refused request")
+	}
+	// One log read at a time.
+	inner := r
+	inner.Session = other.Session
+	h.during = func() {
+		h.during = nil
+		l.check(inner, "busy")
+	}
+	l.check(r, "logs")
+	h.during = nil
+	unknown := inner
+	unknown.Target = uuid.NewString()
+	l.check(unknown, "not_found")
 }

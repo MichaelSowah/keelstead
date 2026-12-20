@@ -6,9 +6,12 @@ package engine
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -96,27 +99,39 @@ type logLines struct {
 	out      io.Writer
 	buf      []byte
 	overflow bool
+	// each, when set, receives every complete line in place of out.
+	each func(raw []byte, overflow bool) error
 }
 
-func (w *logLines) flush() error {
+// redact strips control characters and replaces a line that is too long,
+// looks sensitive or holds one of the site's secret values.
+func redact(raw []byte, overflow bool, mask []string) string {
 	line := strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) && r != '\t' {
 			return -1
 		}
 		return r
-	}, string(w.buf))
-	if w.overflow || sensitive.MatchString(line) {
-		line = "[redacted]"
+	}, string(raw))
+	if overflow || sensitive.MatchString(line) {
+		return "[redacted]"
 	}
-	for _, v := range w.mask {
-		if v != "" && (strings.Contains(line, v) || bytes.Contains(w.buf, []byte(v))) {
-			line = "[redacted]"
-			break
+	for _, v := range mask {
+		if v != "" && (strings.Contains(line, v) || bytes.Contains(raw, []byte(v))) {
+			return "[redacted]"
 		}
+	}
+	return line
+}
+
+func (w *logLines) flush() error {
+	var err error
+	if w.each != nil {
+		err = w.each(w.buf, w.overflow)
+	} else {
+		_, err = io.WriteString(w.out, redact(w.buf, w.overflow, w.mask)+"\n")
 	}
 	w.buf = w.buf[:0]
 	w.overflow = false
-	_, err := io.WriteString(w.out, line+"\n")
 	return err
 }
 
@@ -141,7 +156,10 @@ func (w *logLines) Write(b []byte) (int, error) {
 }
 
 func copyLogs(src io.Reader, out io.Writer, mask ...string) error {
-	stdout, stderr := &logLines{out: out, mask: mask}, &logLines{out: out, mask: mask}
+	return demux(src, &logLines{out: out, mask: mask}, &logLines{out: out, mask: mask})
+}
+
+func demux(src io.Reader, stdout, stderr *logLines) error {
 	if _, err := stdcopy.StdCopy(stdout, stderr, src); err != nil {
 		return errors.New("cannot read container logs")
 	}
@@ -153,4 +171,90 @@ func copyLogs(src io.Reader, out io.Writer, mask ...string) error {
 		}
 	}
 	return nil
+}
+
+// LogLine is one redacted line of container output.
+type LogLine struct {
+	Time   time.Time
+	Stderr bool
+	Text   string
+}
+
+// LogPage reads the container's output from since up to, not including,
+// until and keeps the newest lines that fit both limits, oldest first.
+// Docker applies its tail before until, so the window is read in full; the
+// local log driver keeps at most two 5 MiB files. More reports older lines in
+// the window. Lines sharing a timestamp are never split across pages. The
+// budget counts JSON-encoded text, the size that crosses the management
+// socket.
+func (d *Docker) LogPage(ctx context.Context, s site.Site, since, until time.Time, limit, budget int, mask []string) (lines []LogLine, more bool, err error) {
+	stream, err := d.api.ContainerLogs(ctx, s.Candidate.ContainerID, client.ContainerLogsOptions{
+		ShowStdout: true, ShowStderr: true, Timestamps: true,
+		Since: unixArg(since), Until: unixArg(until),
+	})
+	if err != nil {
+		return nil, false, errors.New("cannot open container logs")
+	}
+	defer stream.Close()
+	p := &logPage{since: since, until: until, limit: limit, budget: budget, mask: mask}
+	if err = demux(stream, &logLines{each: p.add(false)}, &logLines{each: p.add(true)}); err != nil {
+		return nil, false, err
+	}
+	lines, more = p.result()
+	return lines, more, nil
+}
+
+func unixArg(t time.Time) string { return fmt.Sprintf("%d.%09d", t.Unix(), t.Nanosecond()) }
+
+type logPage struct {
+	since, until  time.Time
+	limit, budget int
+	mask          []string
+	kept          []LogLine
+	head, bytes   int
+	more          bool
+	dropped       time.Time
+}
+
+func (p *logPage) add(stderr bool) func([]byte, bool) error {
+	return func(raw []byte, overflow bool) error {
+		stamp, rest, ok := bytes.Cut(raw, []byte{' '})
+		t, err := time.Parse(time.RFC3339Nano, string(stamp))
+		if !ok && len(raw) > 0 || err != nil || t.Before(p.since) || !t.Before(p.until) {
+			return nil
+		}
+		line := LogLine{Time: t.UTC(), Stderr: stderr, Text: redact(rest, overflow, p.mask)}
+		p.kept = append(p.kept, line)
+		p.bytes += encodedLen(line.Text)
+		for len(p.kept)-p.head > p.limit || p.bytes > p.budget {
+			old := p.kept[p.head]
+			p.kept[p.head] = LogLine{}
+			p.head++
+			p.bytes -= encodedLen(old.Text)
+			p.more, p.dropped = true, old.Time
+		}
+		if p.head > 4096 && p.head > len(p.kept)/2 {
+			p.kept = append([]LogLine(nil), p.kept[p.head:]...)
+			p.head = 0
+		}
+		return nil
+	}
+}
+
+// encodedLen is the size of s inside a JSON string. Escaping can make it up
+// to six times the raw length, as for <, > and &.
+func encodedLen(s string) int {
+	b, _ := json.Marshal(s)
+	return len(b) - 2
+}
+
+func (p *logPage) result() ([]LogLine, bool) {
+	lines := p.kept[p.head:]
+	slices.SortStableFunc(lines, func(a, b LogLine) int { return a.Time.Compare(b.Time) })
+	// The next page ends before the oldest line kept here, so drop kept
+	// lines that share a timestamp with a dropped one: they come next time.
+	for p.more && len(lines) > 0 && lines[0].Time.Equal(p.dropped) && !lines[len(lines)-1].Time.Equal(p.dropped) {
+		lines = lines[1:]
+	}
+	return lines, p.more
 }

@@ -6,6 +6,7 @@ package host
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"net"
@@ -15,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -24,6 +26,7 @@ import (
 	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/engine"
 	"github.com/keelstead/keelstead/internal/inventory"
+	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/site"
 )
 
@@ -414,5 +417,94 @@ func TestWorkerRecoveryCrash(t *testing.T) {
 	must(t, target.Reconcile(ctx))
 	if len(d.live) != 4 || len(d.starts) != 4 {
 		t.Fatal("duplicate start", d.starts)
+	}
+}
+
+func TestManagementRecoveryState(t *testing.T) {
+	ctx := t.Context()
+	m, _, key, src := workerSource(t)
+	must(t, m.UpgradeWorkers(ctx))
+	must(t, m.SetProcess(ctx, workerDomain, groupRequest("mail", 2)))
+	must(t, m.SetProcess(ctx, workerDomain, schedulerProcess()))
+	env, err := m.ManagementEnvironment(ctx, src.ID)
+	must(t, err)
+	if env.Recovery != nil {
+		t.Fatal("ordinary site has recovery", env.Recovery)
+	}
+	r, _, data := openBackup(t, m, key, "")
+	restored, _, _ := restoreWorkers(t, m, r.ID, data)
+	private := src.ID + ".restore.test"
+	state := func() *management.Recovery {
+		t.Helper()
+		env, err := restored.ManagementEnvironment(ctx, src.ID)
+		must(t, err)
+		return env.Recovery
+	}
+	saved := []management.SuspendedGroup{{Role: "scheduler", DrainSeconds: 30, State: "manual-enable"}, {Role: "worker", Group: "mail", Replicas: 2, DrainSeconds: groupRequest("mail", 2).GraceSeconds, State: "suspended"}}
+	got := state()
+	if got == nil || !got.Private || got.PublicName != workerDomain || got.Cutover != "stop_web" || !slices.Equal(got.Suspended, saved) {
+		t.Fatal(got)
+	}
+	s, err := restored.recorded(private)
+	must(t, err)
+	must(t, restored.Lifecycle(ctx, private, "stop", s.Revision))
+	if got = state(); got.Cutover != "check" {
+		t.Fatal(got)
+	}
+	// Another site holding the public name blocks cutover until it is retired.
+	other, err := restored.Create(site.Spec{Domain: workerDomain, Type: "static", Health: "/"})
+	must(t, err)
+	if got = state(); got.Cutover != "name_taken" {
+		t.Fatal(got)
+	}
+	must(t, restored.Delete(ctx, workerDomain, Confirmation(other)))
+	if got = state(); got.Cutover != "check" {
+		t.Fatal(got)
+	}
+	// Records that cannot be read are unknown, not empty.
+	db, err := sql.Open("sqlite", restored.host.database())
+	must(t, err)
+	defer db.Close()
+	var argv string
+	must(t, db.QueryRow("SELECT argv FROM suspended_processes WHERE role='worker' AND enabled=1").Scan(&argv))
+	_, err = db.Exec("UPDATE suspended_processes SET argv='{' WHERE role='worker' AND enabled=1")
+	must(t, err)
+	if got = state(); got == nil || !got.Private || got.Suspended != nil {
+		t.Fatal(got)
+	}
+	_, err = db.Exec("UPDATE suspended_processes SET argv=? WHERE role='worker' AND enabled=1", argv)
+	must(t, err)
+
+	cutoverWorkers(t, restored, private)
+	if got = state(); got == nil || got.Private || got.PublicName != "" || got.Cutover != "" || !slices.Equal(got.Suspended, saved) {
+		t.Fatal(got)
+	}
+	must(t, restored.ResumeWorker(ctx, workerDomain, "mail"))
+	if got = state(); got == nil || !slices.Equal(got.Suspended, saved[:1]) {
+		t.Fatal(got)
+	}
+	// A running scheduler leaves its saved command as history.
+	must(t, restored.SetProcess(ctx, workerDomain, schedulerProcess()))
+	if got = state(); got != nil {
+		t.Fatal(got)
+	}
+}
+
+func TestCutoverBlocker(t *testing.T) {
+	ready := site.Site{Spec: site.Spec{Type: "docker"}, ApplicationID: "a", EnvironmentName: "production", Mode: "local", Revision: 3, Stopped: true}
+	for want, edit := range map[string]func(*site.Site){
+		"check":          func(*site.Site) {},
+		"not_eligible":   func(s *site.Site) { s.EnvironmentName = "staging" },
+		"pending_change": func(s *site.Site) { s.Config = 2 },
+		"stop_web":       func(s *site.Site) { s.Stopped = false },
+	} {
+		s := ready
+		edit(&s)
+		if got := cutoverBlocker(s, false); got != want {
+			t.Fatal(want, got)
+		}
+	}
+	if cutoverBlocker(ready, true) != "name_taken" || cutoverBlocker(site.Site{EnvironmentName: "production", Mode: "public", Revision: 3}, false) != "not_eligible" {
+		t.Fatal("blocker order")
 	}
 }

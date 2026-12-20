@@ -13,6 +13,8 @@ import (
 	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
+	"github.com/keelstead/keelstead/internal/postgres"
+	"github.com/keelstead/keelstead/internal/routing"
 	"github.com/keelstead/keelstead/internal/site"
 )
 
@@ -20,22 +22,99 @@ func summary(s site.Site) management.Summary {
 	return management.Summary{ID: s.ID, Domain: s.Domain, Type: s.Type, Revision: s.Revision}
 }
 
-func (m SiteManager) ManagementList(ctx context.Context, after string, limit int) (items []management.Summary, err error) {
+func (m SiteManager) ManagementList(ctx context.Context, after string, limit int) (items []management.SiteItem, err error) {
+	var rows []site.Site
+	procs := map[string][]site.Process{}
 	err = m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) error {
-		rows, e := db.ManagementPage(ctx, after, limit)
+		page, e := db.ManagementPage(ctx, after, limit)
 		if e != nil {
 			return e
 		}
-		items = make([]management.Summary, 0, len(rows))
-		for _, s := range rows {
+		for _, s := range page {
 			if s.ServerID != h.ID {
 				return errors.New("foreign inventory row")
 			}
-			items = append(items, summary(s))
+			// Load the active release as the detail read does: state and
+			// process records depend on it.
+			if s, e = db.ActiveEnvironment(ctx, s.ID); e != nil {
+				return e
+			}
+			if procs[s.ID], e = db.Processes(s); e != nil {
+				return e
+			}
+			rows = append(rows, s)
 		}
 		return nil
 	})
-	return
+	if err != nil {
+		return nil, err
+	}
+	backups, err := m.environmentBackups(ctx)
+	if err != nil {
+		return nil, err
+	}
+	health := m.workerHealth(ctx, rows, procs)
+	items = make([]management.SiteItem, 0, len(rows))
+	for _, s := range rows {
+		item := management.SiteItem{Summary: summary(s), Environment: environmentOf(s), State: siteState(s), Workers: health[s.ID]}
+		if at, ok := backups[[2]string{s.ServerID, s.ID}]; ok {
+			stamp := at.UTC().Format(time.RFC3339)
+			item.LastBackupAt = &stamp
+		}
+		items = append(items, item)
+	}
+	return items, nil
+}
+
+// workerHealth summarizes worker groups for a page of sites. It shares the
+// detail reads' inspection slots and budget, and reports "unknown" rather
+// than waiting or failing the list when the engine is busy or slow.
+func (m SiteManager) workerHealth(ctx context.Context, rows []site.Site, procs map[string][]site.Process) map[string]string {
+	out := map[string]string{}
+	var pending []site.Site
+	for _, s := range rows {
+		out[s.ID] = "none"
+		for _, p := range procs[s.ID] {
+			if p.Role == "worker" {
+				out[s.ID] = "unknown"
+				pending = append(pending, s)
+				break
+			}
+		}
+	}
+	if len(pending) == 0 {
+		return out
+	}
+	select {
+	case inspectionSlots <- struct{}{}:
+		defer func() { <-inspectionSlots }()
+	default:
+		return out
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	d, err := m.connect()
+	if err != nil {
+		return out
+	}
+	defer d.Close()
+	ops, ok := d.(processEngine)
+	if !ok {
+		return out
+	}
+	for _, s := range pending {
+		workers, _, err := projectProcesses(ctx, ops, s, procs[s.ID])
+		if err != nil {
+			continue
+		}
+		out[s.ID] = "healthy"
+		for _, w := range workers {
+			if w.Running < w.Desired {
+				out[s.ID] = "below-target"
+			}
+		}
+	}
+	return out
 }
 
 // Recheck both journal identity and environment UUID. A later deployment
@@ -60,6 +139,40 @@ func (m SiteManager) ManagementTarget(ctx context.Context, server, inventoryID, 
 	})
 }
 
+// ManagementActive checks a page of job bindings in one inventory read. A
+// binding is active only on the current server and inventory, with the
+// environment still active under the same domain.
+func (m SiteManager) ManagementActive(ctx context.Context, targets []management.Target) ([]bool, error) {
+	out := make([]bool, len(targets))
+	if len(targets) == 0 {
+		return out, nil
+	}
+	err := m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) error {
+		current, err := db.InventoryID()
+		if err != nil {
+			return err
+		}
+		for i, t := range targets {
+			if t.Server != h.ID || t.Inventory != current {
+				continue
+			}
+			s, err := db.ActiveEnvironment(ctx, t.Environment)
+			if errors.Is(err, site.ErrMissing) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			out[i] = s.ServerID == t.Server && s.Domain == t.Domain
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // Leave control connections available even while Docker is unresponsive.
 var inspectionSlots = make(chan struct{}, 2)
 
@@ -75,18 +188,17 @@ func (m SiteManager) ManagementEnvironment(ctx context.Context, id string) (out 
 		if s.ServerID != h.ID {
 			return site.ErrMissing
 		}
-		ps, e = db.Processes(s)
+		if ps, e = db.Processes(s); e != nil {
+			return e
+		}
+		out.Recovery, e = recoveryState(ctx, db, s)
 		return e
 	})
 	if err != nil {
 		return out, err
 	}
 	out.Summary = summary(s)
-	out.State = "unknown"
-	switch state := s.State(); state {
-	case "registered", "stopped", "local-active", "public-active", "private-pulling", "private-creating", "private-starting", "private-probing", "private-removing", "private-ready":
-		out.State = state
-	}
+	out.State = siteState(s)
 	out.SchedulerState = "disabled"
 	out.Workers = []management.Worker{}
 	if len(ps) > 0 {
@@ -107,56 +219,262 @@ func (m SiteManager) ManagementEnvironment(ctx context.Context, id string) (out 
 		if !ok {
 			return out, errors.New("inspection unavailable")
 		}
-		for _, p := range ps {
-			if e = ctx.Err(); e != nil {
-				return out, e
-			}
-			state, e := ops.InspectProcessHealth(ctx, s, p)
-			if e != nil {
-				return out, e
-			}
-			if p.Role == "scheduler" {
-				switch state {
-				case "running", "stopped", "missing", "restarting", "paused":
-					out.SchedulerState = state
-				case "repeated restarts within two minutes":
-					out.SchedulerState = "restarting"
-				default:
-					out.SchedulerState = "unknown"
-				}
-				if p.Draining {
-					out.SchedulerState = "draining"
-				}
-				continue
-			}
-			if p.Role != "worker" {
-				continue
-			}
-			if p.Group == "" {
-				p.Group, p.Replicas = "default", 1
-			}
-			if len(out.Workers) == 0 || out.Workers[len(out.Workers)-1].Group != p.Group {
-				out.Workers = append(out.Workers, management.Worker{Group: p.Group})
-			}
-			g := &out.Workers[len(out.Workers)-1]
-			if p.Enabled {
-				g.Desired = p.Replicas
-			}
-			if state == "running" {
-				g.Running++
-			}
+		if out.Workers, out.SchedulerState, e = projectProcesses(ctx, ops, s, ps); e != nil {
+			return out, e
 		}
 	}
-	out.LastBackupAt, err = m.lastEnvironmentBackup(ctx, s)
+	backups, err := m.environmentBackups(ctx)
+	if at, ok := backups[[2]string{s.ServerID, s.ID}]; ok && err == nil {
+		stamp := at.UTC().Format(time.RFC3339)
+		out.LastBackupAt = &stamp
+	}
 	return out, err
+}
+
+// ManagementReleases lists the newest published revisions of an active site.
+func (m SiteManager) ManagementReleases(ctx context.Context, id string, limit int) (out []management.Release, err error) {
+	var s site.Site
+	var rows []inventory.Release
+	err = m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) error {
+		var e error
+		if s, e = db.ActiveEnvironment(ctx, id); e != nil {
+			return e
+		}
+		if s.ServerID != h.ID {
+			return site.ErrMissing
+		}
+		rows, e = db.Releases(ctx, s.ID, limit)
+		return e
+	})
+	if err != nil {
+		return nil, err
+	}
+	out = []management.Release{}
+	for _, r := range rows {
+		out = append(out, release(r, s.Revision))
+	}
+	return out, nil
+}
+
+// certificateReader is implemented by the system router. Test routers leave
+// certificates unknown.
+type certificateReader interface {
+	Certificate(context.Context, site.Site) routing.Certificate
+}
+
+// Keep certificate checks few and short: local Caddy may be reloading.
+var certificateSlots = make(chan struct{}, 2)
+
+// ManagementDomains lists a site's addresses with the certificate local Caddy
+// presents for each. A check that cannot finish in time reports "unknown".
+func (m SiteManager) ManagementDomains(ctx context.Context, id string) ([]management.Domain, error) {
+	var s site.Site
+	err := m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) error {
+		var e error
+		if s, e = db.ActiveEnvironment(ctx, id); e != nil {
+			return e
+		}
+		if s.ServerID != h.ID {
+			return site.ErrMissing
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	d := management.Domain{Domain: s.Domain, Status: "unknown"}
+	reader, ok := m.router.(certificateReader)
+	switch {
+	case s.Revision == 0:
+		d.Status = "none"
+	case ok:
+		select {
+		case certificateSlots <- struct{}{}:
+			defer func() { <-certificateSlots }()
+			ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+			defer cancel()
+			c := reader.Certificate(ctx, s)
+			d.Status, d.Issuer = c.Status, c.Issuer
+			if !c.NotAfter.IsZero() {
+				stamp := c.NotAfter.UTC().Format(time.RFC3339)
+				d.ExpiresAt = &stamp
+			}
+		default:
+		}
+	}
+	return []management.Domain{d}, nil
+}
+
+// databaseSize reads a database's size; tests replace it.
+var databaseSize = postgres.Size
+
+// Keep size checks few and short: PostgreSQL may be busy with a backup.
+var databaseSlots = make(chan struct{}, 2)
+
+// ManagementDatabases lists a site's managed database with its live size.
+// A size that cannot be read in time is left out; it never fails the read.
+func (m SiteManager) ManagementDatabases(ctx context.Context, id string) ([]management.Database, error) {
+	var s site.Site
+	err := m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) error {
+		var e error
+		if s, e = db.ActiveEnvironment(ctx, id); e != nil {
+			return e
+		}
+		if s.ServerID != h.ID {
+			return site.ErrMissing
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := []management.Database{}
+	if s.Database.ID == "" {
+		return out, nil
+	}
+	d := management.Database{Name: s.Database.Name, Engine: "postgresql-16", Status: "incomplete"}
+	if s.Database.State == "complete" {
+		d.Status = "ready"
+		select {
+		case databaseSlots <- struct{}{}:
+			defer func() { <-databaseSlots }()
+			ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+			defer cancel()
+			if size, e := databaseSize(ctx, s.Database); e == nil {
+				d.SizeBytes = &size
+			}
+		default:
+		}
+	}
+	return append(out, d), nil
+}
+
+// ManagementRecentReleases lists the newest published revisions of all
+// active sites, newest first.
+func (m SiteManager) ManagementRecentReleases(ctx context.Context, limit int) (out []management.SiteRelease, err error) {
+	var rows []inventory.Release
+	sites := map[string]site.Site{}
+	err = m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) error {
+		var e error
+		if rows, e = db.RecentReleases(ctx, limit); e != nil {
+			return e
+		}
+		for _, r := range rows {
+			if _, ok := sites[r.SiteID]; ok {
+				continue
+			}
+			s, e := db.ActiveEnvironment(ctx, r.SiteID)
+			if e != nil {
+				return e
+			}
+			if s.ServerID != h.ID {
+				return errors.New("foreign inventory row")
+			}
+			sites[r.SiteID] = s
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	out = []management.SiteRelease{}
+	for _, r := range rows {
+		s := sites[r.SiteID]
+		out = append(out, management.SiteRelease{EnvironmentID: s.ID, Domain: s.Domain, Type: s.Type, Release: release(r, s.Revision)})
+	}
+	return out, nil
+}
+
+// release maps an inventory record to the fixed codes of the public contract.
+func release(r inventory.Release, live int64) management.Release {
+	v := management.Release{
+		Revision:    r.Revision,
+		PublishedAt: r.Published.UTC().Format(time.RFC3339),
+		Action:      releaseActions[r.Operation],
+		Visibility:  "local",
+		Source:      "operator",
+		Live:        r.Revision == live,
+	}
+	if v.Action == "" {
+		v.Action = "other"
+	}
+	if r.Mode == "public" {
+		v.Visibility = "public"
+	}
+	if r.CI {
+		v.Source = "ci"
+	}
+	return v
+}
+
+var releaseActions = map[string]string{
+	"site.activate": "deploy", "site.rollback": "rollback", "site.promote": "promote",
+	"site.cutover": "cutover", "site.restart": "restart",
+}
+
+func siteState(s site.Site) string {
+	switch state := s.State(); state {
+	case "registered", "stopped", "local-active", "public-active", "private-pulling", "private-creating", "private-starting", "private-probing", "private-removing", "private-ready":
+		return state
+	}
+	return "unknown"
+}
+
+// projectProcesses reads worker groups and the scheduler state of one site.
+func projectProcesses(ctx context.Context, ops processEngine, s site.Site, ps []site.Process) (workers []management.Worker, scheduler string, e error) {
+	workers, scheduler = []management.Worker{}, "disabled"
+	for _, p := range ps {
+		if e = ctx.Err(); e != nil {
+			return nil, "", e
+		}
+		state, e := ops.InspectProcessHealth(ctx, s, p)
+		if e != nil {
+			return nil, "", e
+		}
+		if p.Role == "scheduler" {
+			switch state {
+			case "running", "stopped", "missing", "restarting", "paused":
+				scheduler = state
+			case "repeated restarts within two minutes":
+				scheduler = "restarting"
+			default:
+				scheduler = "unknown"
+			}
+			if p.Draining {
+				scheduler = "draining"
+			}
+			continue
+		}
+		if p.Role != "worker" {
+			continue
+		}
+		if p.Group == "" {
+			p.Group, p.Replicas = "default", 1
+		}
+		if len(workers) == 0 || workers[len(workers)-1].Group != p.Group {
+			workers = append(workers, management.Worker{Group: p.Group})
+		}
+		g := &workers[len(workers)-1]
+		if p.Enabled {
+			g.Desired, g.DrainSeconds = p.Replicas, p.GraceSeconds
+		} else if g.DrainSeconds == 0 {
+			g.DrainSeconds = p.GraceSeconds
+		}
+		if state == "running" {
+			g.Running++
+		}
+	}
+	return workers, scheduler, nil
 }
 
 // Only a retained, completed single-environment receipt proves coverage
 // without decrypting a host archive. Attempt scopes can be reused domains.
-func (m SiteManager) lastEnvironmentBackup(ctx context.Context, s site.Site) (*string, error) {
+// environmentBackups maps server and environment to the newest such receipt.
+func (m SiteManager) environmentBackups(ctx context.Context) (map[[2]string]time.Time, error) {
+	latest := map[[2]string]time.Time{}
 	root := m.host.backups()
 	if err := private(root, true); os.IsNotExist(err) {
-		return nil, nil
+		return latest, nil
 	} else if err != nil {
 		return nil, err
 	}
@@ -164,7 +482,6 @@ func (m SiteManager) lastEnvironmentBackup(ctx context.Context, s site.Site) (*s
 	if err != nil {
 		return nil, err
 	}
-	var latest time.Time
 	for _, entry := range entries {
 		if err = ctx.Err(); err != nil {
 			return nil, err
@@ -178,15 +495,12 @@ func (m SiteManager) lastEnvironmentBackup(ctx context.Context, s site.Site) (*s
 		if e != nil {
 			continue
 		}
-		if r.ServerID == s.ServerID && r.Scope == s.ID && r.Completed.After(latest) {
-			latest = r.Completed
+		key := [2]string{r.ServerID, r.Scope}
+		if r.Completed.After(latest[key]) {
+			latest[key] = r.Completed
 		}
 	}
-	if latest.IsZero() {
-		return nil, nil
-	}
-	stamp := latest.UTC().Format(time.RFC3339)
-	return &stamp, nil
+	return latest, nil
 }
 
 // Resolve only a current environment. Execute repeats the binding check
@@ -215,4 +529,67 @@ func (m SiteManager) ManagementBackup(ctx context.Context, id string, revision i
 		return m.host.captureSpace(ctx)
 	})
 	return
+}
+
+// recoveryState projects what a restore left to review from stored state
+// only. It never runs the cutover check or inspects containers.
+func recoveryState(ctx context.Context, db *inventory.Store, s site.Site) (*management.Recovery, error) {
+	r := &management.Recovery{}
+	if s.Recovery {
+		name, taken, err := db.RestoredName(s.ID)
+		if err != nil {
+			return nil, err
+		}
+		r.Private, r.PublicName, r.Cutover = true, name, cutoverBlocker(s, taken)
+	}
+	// Before the worker upgrade nothing can be saved except by a restore.
+	if requireWorkerGroups(db) != nil {
+		if !r.Private {
+			return nil, nil
+		}
+		return r, nil
+	}
+	saved, err := db.SuspendedProcesses(ctx, s)
+	if err != nil {
+		if e := ctx.Err(); e != nil {
+			return nil, e
+		}
+		// Unreadable records are unknown, never "nothing to resume".
+		return r, nil
+	}
+	r.Suspended = []management.SuspendedGroup{}
+	for _, p := range saved {
+		// Disabled or superseded commands stay off, and a saved scheduler is
+		// history once a scheduler runs.
+		if !p.Enabled || p.Role == "scheduler" && p.Active {
+			continue
+		}
+		g := management.SuspendedGroup{Role: p.Role, DrainSeconds: p.GraceSeconds, State: "manual-enable"}
+		if p.Role == "worker" {
+			g.Group, g.Replicas, g.State = p.Group, p.Replicas, "suspended"
+			if p.Active {
+				g.State = "name-in-use"
+			}
+		}
+		r.Suspended = append(r.Suspended, g)
+	}
+	if !r.Private && len(r.Suspended) == 0 {
+		return nil, nil
+	}
+	return r, nil
+}
+
+// cutoverBlocker mirrors the stored-state checks of Cutover and CutoverTarget.
+func cutoverBlocker(s site.Site, taken bool) string {
+	switch {
+	case s.EnvironmentName != "production" || s.Mode != "local" || s.Revision == 0:
+		return "not_eligible"
+	case s.Candidate.Open() || s.Active.Config != s.Config:
+		return "pending_change"
+	case !s.Direct() && !s.Stopped:
+		return "stop_web"
+	case taken:
+		return "name_taken"
+	}
+	return "check"
 }

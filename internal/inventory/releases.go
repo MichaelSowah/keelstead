@@ -1,0 +1,63 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package inventory
+
+import (
+	"context"
+	"time"
+)
+
+// Release is one published revision of a site. It deliberately omits the
+// image reference and the actor: those stay on the server.
+type Release struct {
+	SiteID    string
+	Revision  int64
+	Operation string
+	Mode      string
+	CI        bool
+	Published time.Time
+}
+
+// Releases lists the newest committed revisions of a site, newest first.
+func (s *Store) Releases(ctx context.Context, siteID string, limit int) ([]Release, error) {
+	return s.releases(ctx, "r.site_id=? ORDER BY r.revision DESC LIMIT ?", siteID, limit)
+}
+
+// RecentReleases lists the newest committed revisions of every active site,
+// newest first.
+func (s *Store) RecentReleases(ctx context.Context, limit int) ([]Release, error) {
+	return s.releases(ctx, `r.site_id IN (SELECT id FROM sites WHERE domain NOT LIKE '@%')
+ ORDER BY COALESCE(j.finished_at,j.started_at) DESC,r.revision DESC,r.site_id LIMIT ?`, limit)
+}
+
+func (s *Store) releases(ctx context.Context, where string, args ...any) ([]Release, error) {
+	out := []Release{}
+	v, err := s.schemaVersion()
+	if err != nil || v < 4 {
+		return out, err
+	}
+	ci := "0"
+	if v >= 11 {
+		ci = "EXISTS(SELECT 1 FROM ci_requests q WHERE q.job_id=r.candidate_id)"
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT r.site_id,r.revision,j.operation,r.mode,`+ci+`,COALESCE(j.finished_at,j.started_at)
+ FROM route_changes r JOIN jobs j ON j.id=r.job_id WHERE r.committed=1 AND `+where, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var r Release
+		var stamp string
+		if err = rows.Scan(&r.SiteID, &r.Revision, &r.Operation, &r.Mode, &r.CI, &stamp); err != nil {
+			return nil, err
+		}
+		// SQLite CURRENT_TIMESTAMP is UTC without a zone.
+		if r.Published, err = time.Parse(time.DateTime, stamp); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}

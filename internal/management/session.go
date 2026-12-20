@@ -179,8 +179,40 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			_ = enc.Encode(res.Page)
 		case "environment":
 			_ = enc.Encode(res.Environment)
+		case "releases":
+			_ = enc.Encode(res.Releases)
+		case "recent_releases":
+			_ = enc.Encode(res.Recent)
+		case "server":
+			_ = enc.Encode(res.Server)
+		case "server_history":
+			_ = enc.Encode(res.History)
+		case "services":
+			_ = enc.Encode(res.Services)
+		case "server_backups":
+			_ = enc.Encode(res.ServerBackups)
+		case "storage":
+			_ = enc.Encode(res.Storage)
+		case "audit":
+			_ = enc.Encode(res.Audit)
+		case "server_settings":
+			_ = enc.Encode(res.ServerSettings)
+		case "logs":
+			_ = enc.Encode(res.Logs)
+		case "domains":
+			_ = enc.Encode(res.Domains)
+		case "databases":
+			_ = enc.Encode(res.Databases)
+		case "backups":
+			_ = enc.Encode(res.Backups)
+		case "settings":
+			_ = enc.Encode(res.Settings)
+		case "staging":
+			_ = enc.Encode(res.Staging)
 		case "job":
 			_ = enc.Encode(res.Job)
+		case "jobs":
+			_ = enc.Encode(res.Jobs)
 		case "challenge", "authenticated":
 			if res.Code == "challenge" {
 				setCookie(w, challengeCookie, res.Challenge)

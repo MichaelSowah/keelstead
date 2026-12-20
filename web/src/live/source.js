@@ -1,0 +1,1104 @@
+// The installed console's data source: the management API through the console's
+// session, CSRF, throttling and cross-tab sign-out. It supplies only facts the API
+// returns. Actions it does not provide report that they are not connected yet.
+import { reactive, watch, nextTick } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { useConsole } from '../console'
+import { Failure, historyRanges, request, validSummary } from '../api'
+import { finished } from '../backups'
+import { human, jobName, jobResult, jobTarget, sourceName, statusLabel, utc, waitReasons } from '../presentation'
+import { types } from '../../dashboard/data.js'
+import { calendarDay, sl } from '../../dashboard/model.js'
+import { serviceSite, targetLabel } from '../../dashboard/serving.js'
+
+const host = location.hostname
+const typeIndex = { php: 0, go: 1, static: 2, docker: 3, proxy: 4, node: 5 }
+const stateLabel = (state) =>
+  state === 'stopped'
+    ? 'Stopped'
+    : state === 'registered'
+      ? 'Not deployed'
+      : state.endsWith('-active')
+        ? 'Running'
+        : state.startsWith('private-')
+          ? 'Updating'
+          : 'Unknown'
+// Published revisions in the approved release table. Image and actor stay on
+// the server: the details say where to see them.
+const cutoverNotes = {
+  check: 'No known blocker: the cutover check confirms the rest.',
+  stop_web: 'Stop the private web container before cutover.',
+  pending_change: 'Finish the open deployment or settings change first.',
+  name_taken: 'Another site uses the public name. Retire it before cutover.',
+  not_eligible: 'This copy cannot be cut over: staging copies and sites without a release stay private.'
+}
+const actionNames = { deploy: 'Deploy', rollback: 'Rollback', promote: 'Promotion from staging', cutover: 'Cutover', restart: 'Restart', other: 'Other change' }
+function releaseFrom(r, domain) {
+  const title = actionNames[r.action] + (r.source === 'ci' ? ' (CI)' : '')
+  return {
+    rev: r.revision,
+    version: '',
+    title,
+    age: minutesSince(r.publishedAt),
+    live: r.live,
+    facts: [
+      ['Site', domain],
+      ['Revision', 'r' + r.revision],
+      ['Published by', actionNames[r.action]],
+      ['Source', r.source === 'ci' ? 'CI' : 'Operator'],
+      ['Visibility', r.visibility === 'public' ? 'Public' : 'Private'],
+      ['Published', utc(r.publishedAt)],
+      ['Live now', r.live ? 'Yes' : 'No']
+    ],
+    note: 'The image and who sent it stay on the server. Run keelstead ci history ' + domain + ' there to see them.'
+  }
+}
+// The Domains panel: one row per address with its certificate.
+const issuerNames = { letsencrypt: "Let's Encrypt", zerossl: 'ZeroSSL', local: 'Keelstead local', other: 'Other', '': '—' }
+const certificateNames = { issued: 'Issued', expiring: 'Expiring soon', invalid: 'Invalid', none: 'Not issued', unknown: 'Unknown' }
+const domainFrom = (d) => ({
+  Domain: d.domain,
+  Issuer: issuerNames[d.issuer],
+  Expires: d.expiresAt ? calendarDay(d.expiresAt) : '—',
+  Status: certificateNames[d.status]
+})
+// The Database tab: one managed PostgreSQL database and its two roles.
+const sizeLabel = (bytes) => {
+  const units = ['B', 'KB', 'MB', 'GB', 'TB']
+  let n = bytes,
+    i = 0
+  for (; n >= 1024 && i < units.length - 1; i++) n /= 1024
+  return (i && n < 10 ? n.toFixed(1) : Math.round(n)) + ' ' + units[i]
+}
+const databaseFrom = (d) => ({
+  Database: d.name,
+  Engine: 'PostgreSQL 16',
+  Size: d.sizeBytes !== null ? sizeLabel(d.sizeBytes) : d.status === 'ready' ? 'Unknown' : '—',
+  Status: d.status === 'ready' ? 'Ready' : 'Setup incomplete',
+  roles: [
+    { Role: 'Application', Permission: 'Read and write data' },
+    { Role: 'Migration', Permission: 'Change tables during deploys' }
+  ]
+})
+// Backups: local encrypted sets; the check is the operator's last verify.
+const checkNames = { passed: 'Verified', failed: 'Check failed', unchecked: 'Not checked' }
+const recoveryFrom = (b, site) => ({
+  id: b.id,
+  short: b.id.slice(0, 8),
+  name: site.name,
+  site: site.id,
+  age: minutesSince(b.completedAt),
+  size: sizeLabel(b.sizeBytes),
+  remote: b.offsite,
+  status: checkNames[b.check],
+  facts: [
+    ['Backup ID', b.id],
+    ['Created', new Date(b.completedAt).toISOString().slice(0, 16).replace('T', ' ') + ' UTC'],
+    ['Size', sizeLabel(b.sizeBytes)],
+    ['Location', b.offsite ? 'Local + off-site' : 'Local'],
+    ['Status', checkNames[b.check]]
+  ],
+  note: 'Encrypted archive. Check it with keelstead backup verify ' + b.id + '. The checksum stays on the server.'
+})
+const scheduleFrom = (x, site) => ({
+  Scope: site.name,
+  Status: x.active ? 'Active' : 'Disabled',
+  Frequency: 'Daily',
+  Time: x.daily + ' UTC',
+  Destination: x.offsite ? 'Local + off-site' : 'Local',
+  Retention: 'Manual'
+})
+// Settings: only what Keelstead stores. Values of application settings,
+// images and proxy addresses stay on the server.
+function settingsInto(site, x) {
+  const onOff = (v) => (v ? 'Enabled' : 'Disabled')
+  site.settings = {
+    'HTTP port': x.port ? String(x.port) : '',
+    'Health path': x.healthPath,
+    'Container memory': x.memoryMiB ? x.memoryMiB + ' MiB' : '',
+    Uploads: onOff(x.uploads),
+    'SPA fallback': onOff(x.spa)
+  }
+  site.runtimeFields =
+    site.type === 2
+      ? ['SPA fallback']
+      : site.type === 4
+        ? ['Health path']
+        : [...(site.php ? ['HTTP port'] : []), 'Health path', 'Container memory', 'Uploads']
+  const value = x.pending ? 'Hidden · not live yet' : 'Hidden'
+  site.vars = x.variables.map((v) => ({ Name: v.name, Value: value, Type: v.secret ? 'Secret' : 'Setting' }))
+}
+const logNotes = {
+  container_only: 'Logs are available for container sites only.',
+  not_deployed: 'This site has not been deployed yet.',
+  missing: 'The site container is missing. Run keelstead site status on the server.'
+}
+
+// Audit trail: fixed codes become words; the operator's ID never arrives.
+const auditActions = {
+  'session.login': 'Signed in',
+  'session.logout': 'Signed out',
+  'backup.accepted': 'Backup requested',
+  'operator.create': 'Operator created',
+  'operator.reset': 'Password reset',
+  'operator.revoke': 'Sessions revoked',
+  'sessions.revoke': 'Sessions revoked',
+  'api.enable': 'Management API turned on',
+  'api.disable': 'Management API turned off'
+}
+const refusals = {
+  login: 'Wrong password',
+  throttled: 'Too many attempts',
+  session: 'Session expired',
+  anonymous: 'Not signed in',
+  origin: 'Wrong origin',
+  csrf: 'Missing request token',
+  invalid: 'Invalid request',
+  not_found: 'Not found'
+}
+const auditActors = { operator: 'Operator', server: 'Server CLI', anonymous: 'Not signed in' }
+const auditTime = (t) => {
+  const d = new Date(t)
+  return d.getUTCDate() + ' ' + d.toLocaleString('en-GB', { month: 'short', timeZone: 'UTC' }) + ' ' + d.toISOString().slice(11, 16)
+}
+function auditFrom(e, domains) {
+  const action =
+    e.event === 'denial'
+      ? 'Request refused · ' + (refusals[e.outcome] || human(e.outcome)) + (e.count > 1 ? ' (' + e.count + '×)' : '')
+      : e.event === 'backup.transition'
+        ? 'Backup ' + jobLabel(e.outcome).toLowerCase()
+        : auditActions[e.event]
+  const target = e.target ? domains[e.target] || 'Site ' + e.target.slice(0, 8) : '—'
+  const facts = [
+    ['Event', action],
+    ['Target', target],
+    ['Actor', auditActors[e.actor]],
+    ['Time (UTC)', e.time.slice(0, 16).replace('T', ' ')],
+    ['Outcome', human(e.outcome)]
+  ]
+  if (e.revision) facts.push(['Revision', 'r' + e.revision])
+  if (e.job) facts.push(['Job ID', e.job])
+  return { action, target, actor: auditActors[e.actor], time: auditTime(e.time), facts }
+}
+
+// Storage & backups: whole-server recovery points share the site mapping.
+// The off-site address and token stay on the server.
+const fullServer = { name: 'Full server' }
+const offsiteStatus = { configured: 'Configured', missing: 'Not configured', invalid: 'Invalid' }
+const lineageOf = (r) => (r.purgePending ? 'Purge pending' : r.environment === 'staging' ? 'Staging copy' : 'Production')
+const diskLabels = {
+  images: 'Release images',
+  backups: 'Backups',
+  static: 'Static files',
+  uploads: 'Uploads',
+  postgresql: 'PostgreSQL',
+  other: 'Other'
+}
+function diskFrom(x) {
+  if (!x) return []
+  const share = (n) => (x.usedBytes ? ((100 * n) / x.usedBytes).toFixed(1) + '%' : '—')
+  return x.categories.map((c) => [
+    diskLabels[c.name],
+    c.sizeBytes === null ? 'Not measured' : sizeLabel(c.sizeBytes),
+    c.sizeBytes === null ? '—' : share(c.sizeBytes)
+  ])
+}
+
+// System services and runtimes from the services read. Controls stay
+// dimmed: restarts arrive in v0.4.5 and runtimes come with each site's image.
+const serviceLabels = {
+  caddy: ['Caddy', 'Web server'],
+  postgresql: ['PostgreSQL', 'Database'],
+  docker: ['Docker Engine', 'Containers'],
+  agent: ['Keelstead agent', 'Job processing'],
+  api: ['Keelstead API', 'Management'],
+  network: ['Network isolation', 'Container firewall']
+}
+const runtimeNames = { php: 'PHP', go: 'Go', node: 'Node.js' }
+function megabytes(n) {
+  if (n === null) return '—'
+  return n < 2 ** 30 ? Math.max(1, Math.round(n / 2 ** 20)) + ' MB' : (n / 2 ** 30).toFixed(2) + ' GB'
+}
+function servicesFrom(x) {
+  if (!x) return { services: [], engines: [] }
+  const states = { running: 'Running', stopped: 'Stopped', failed: 'Failed', unknown: 'Unknown', active: 'Active', missing: 'Not applied' }
+  return {
+    services: x.services.map((v) => ({
+      name: serviceLabels[v.name][0],
+      desc: serviceLabels[v.name][1],
+      version: v.version || '—',
+      mem: megabytes(v.memoryBytes),
+      on: v.state === 'running' || v.state === 'active',
+      state: states[v.state]
+    })),
+    engines: x.runtimes.map((r) => ({
+      Name: runtimeNames[r.runtime],
+      Version: r.version,
+      Available: r.sites > 0,
+      state: r.sites ? 'In use by ' + r.sites + (r.sites === 1 ? ' site' : ' sites') : 'Template ready'
+    }))
+  }
+}
+
+// The server card and metric cards from the host's facts. Address and region
+// are not recorded; a reading that was not taken shows a dash.
+function serverFrom(x) {
+  const gib = (n) => (n / 2 ** 30).toFixed(n < 10 * 2 ** 30 ? 2 : 1)
+  const size = (u) => (u ? Math.round(u.totalBytes / 2 ** 30) + ' GB' : '—')
+  const cpus = x ? x.cpus + (x.cpus === 1 ? ' vCPU' : ' vCPUs') : '—'
+  return {
+    serverCard: {
+      name: x ? x.hostname || 'This server' : 'This server',
+      status: x ? 'Online' : 'Reading…',
+      facts: [
+        ['System', x ? (x.system === 'ubuntu-24.04' ? 'Ubuntu 24.04 LTS' : 'Unsupported system') : '—'],
+        ['Address', 'Not recorded'],
+        ['Region', 'Not recorded'],
+        ['Hardware', x ? cpus + ' · ' + size(x.memory) + ' RAM' : '—']
+      ]
+    },
+    metricRows: [
+      ['CPU usage', 'cpu', '', '%', cpus],
+      ['Memory', 'memory-stick', '', 'GB', size(x?.memory)],
+      ['Disk usage', 'hard-drive', '', 'GB', size(x?.disk)],
+      ['Load average', 'activity', '', '', '1 minute']
+    ],
+    metricValues: [
+      x?.cpuPercent == null ? '—' : x.cpuPercent.toFixed(1),
+      x?.memory ? gib(x.memory.usedBytes) : '—',
+      x?.disk ? gib(x.disk.usedBytes) : '—',
+      x?.load1 == null ? '—' : x.load1.toFixed(2)
+    ]
+  }
+}
+
+// Chart lines from the history's 60 points, in the approved 240 × 52 box:
+// one segment per unbroken run, so a gap where nothing was recorded stays
+// empty. Like the approved charts, a line fills the box between its lowest
+// and highest value, over at least 10 points (1 for load) so a steady
+// reading stays a calm line.
+const chartKeys = ['cpuPercent', 'memoryPercent', 'diskPercent', 'load1']
+function chartRuns(history, i) {
+  const values = (history?.points || []).map((p) => (p ? p[chartKeys[i]] : null))
+  const shown = values.filter((v) => v !== null)
+  const span = Math.max(i === 3 ? 1 : 10, Math.max(...shown) - Math.min(...shown))
+  const low = Math.max(0, (Math.max(...shown) + Math.min(...shown)) / 2 - span / 2)
+  const runs = []
+  let run = null
+  values.forEach((v, j) => {
+    if (v === null) return (run = null)
+    if (!run) runs.push((run = []))
+    run.push([(j * 240) / 59, 44 - ((v - low) / span) * 39])
+  })
+  return runs
+}
+const fixed = (n) => n.toFixed(2)
+function chartLine(runs) {
+  return runs
+    .map((r) => 'M' + fixed(r[0][0]) + ' ' + fixed(r[0][1]) + (r.length === 1 ? ' h1' : r.slice(1).map(([x, y]) => ' L' + fixed(x) + ' ' + fixed(y)).join('')))
+    .join(' ')
+}
+function chartArea(runs) {
+  return runs
+    .map((r) => {
+      const last = r.length === 1 ? r[0][0] + 1 : r.at(-1)[0]
+      return chartLine([r]) + ' L' + fixed(last) + ' 52 L' + fixed(r[0][0]) + ' 52Z'
+    })
+    .join(' ')
+}
+
+// Staging: the copy's facts; checks and promotion run in the CLI, so the
+// card never claims a copy is ready to promote.
+function stagingInto(site, x) {
+  site.stage = undefined
+  site.stagingOf = undefined
+  if (x?.production) site.stagingOf = { id: x.production.id, name: x.production.domain }
+  const c = x?.copy
+  if (!c) return
+  site.stage = {
+    id: c.id,
+    name: c.domain,
+    revision: c.revision,
+    version: '',
+    baseline: c.clonedFrom,
+    checks: false,
+    testing: false,
+    mask: c.database === 'separate' ? 'Separate' : 'None',
+    uploads: c.uploads ? 'Fresh folder' : 'None',
+    egress: 'Blocked',
+    expires: 'None',
+    migration: 'Compare in the CLI'
+  }
+}
+const minutesSince = (stamp) => (stamp ? Math.max(0, Math.floor((Date.now() - Date.parse(stamp)) / 60000)) : null)
+
+// The approved screens read the review's site shape. Every field the API does not
+// supply stays empty: no sample values.
+function siteFrom(x) {
+  const type = typeIndex[x.type] ?? -1
+  const [kind, icon] = types[type] || [x.type, 'box']
+  return {
+    id: x.id,
+    name: x.domain,
+    user: '',
+    type,
+    kind,
+    icon,
+    version: '',
+    hue: Math.max(0, type),
+    rev: x.revision,
+    age: minutesSince(x.lastBackupAt),
+    php: false,
+    container: !['static', 'proxy'].includes(x.type),
+    state: stateLabel(x.state),
+    created: '',
+    runtime: kind,
+    stage: null,
+    stopped: x.state === 'stopped',
+    retired: false,
+    env: x.environment === 'staging' ? 'Staging' : 'Production',
+    staging: x.environment === 'staging',
+    settings: {},
+    domains: [{ Domain: x.domain }],
+    db: [],
+    vars: [],
+    redirects: [],
+    cache: {},
+    security: {},
+    blocks: [],
+    users: [],
+    tasks: [],
+    files: [],
+    workers: [],
+    workerHealth: x.workers,
+    scheduler: false,
+    schedulerLabel: 'Unknown',
+    releases: [],
+    repo: {},
+    logs: []
+  }
+}
+
+const s = reactive({
+  live: true,
+  authFailure: '',
+  authBusy: false,
+  jobPage: null,
+  releaseSites: null,
+  jobView: 'all',
+  jobNumber: 1,
+  jobBusy: false,
+  now: Date.now(),
+  loading: false,
+  canCreateAdmin: false,
+  adminCreated: true,
+  sites: [],
+  jobs: [],
+  backups: [],
+  paused: false,
+  mode: false,
+  mobile: false,
+  range: 1,
+  notice: '',
+  read: false,
+  login: true,
+  register: false,
+  expired: false,
+  previewEmail: '',
+  folder: '/',
+  search: '',
+  tab: '',
+  filter: 'All',
+  // Only the application's own output is connected; see the logs contract.
+  log: 'Application',
+  logSources: ['Application'],
+  logNote: '',
+  logOlder: false,
+  limit: '100',
+  day: 'Today',
+  role: 'Operator',
+  alerts: true,
+  page: 'Sites',
+  sid: 0,
+  server: host,
+  services: [],
+  engines: [],
+  firewall: [],
+  // The dashboard has one built-in operator: password sign-in, no email.
+  roles: [{ Name: 'Operator', Email: 'Not used', Zone: 'UTC', Role: 'Administrator', Sites: 'All sites', Status: 'Active' }],
+  schedules: [],
+  destinations: [],
+  retired: [],
+  disk: [],
+  diskNote: 'Measured when the page opened. Shared image layers count once. Other is the rest of the used disk.',
+  destinations: [],
+  snapshots: [],
+  captures: [],
+  partners: [],
+  activity: [],
+  // Sites reach the local PostgreSQL 16 over a mounted Unix socket.
+  dbServers: [{ Name: 'Local PostgreSQL', Engine: 'PostgreSQL 16', Host: 'Local socket', Port: '5432', TLS: 'Local' }],
+  // The dashboard shows every time in UTC.
+  // Panel access is fixed by how Keelstead runs: loopback only, reached
+  // through an SSH tunnel, password sign-in, 30-minute idle and 12-hour
+  // session limits (internal/agent/auth.go).
+  settings: {
+    Hostname: 'Reading…',
+    'Server region': 'Not recorded',
+    'Display name': 'Operator',
+    'Time zone': 'UTC',
+    'Panel domain': location.hostname,
+    'Basic authentication': 'Not used',
+    'Tunnel only': 'Enabled',
+    'Two-factor login': 'Not available yet',
+    'Session timeout': '30 minutes idle · 12 hours at most'
+  },
+  quotas: {},
+  tokens: [],
+  alertsConfig: [],
+  account: false,
+  // The chart range, an index into the model's ranges: 6h first.
+  range: 1,
+  ...serverFrom(null),
+  area: 'sites',
+  scenario: '',
+  error: null,
+  remaining: 0,
+  expiry: ''
+})
+
+// The approved progress card styles Waiting, Running and Succeeded.
+const jobLabel = (state) =>
+  ({ queued: 'Waiting', waiting: 'Waiting', running: 'Running', succeeded: 'Succeeded', review: 'Needs review' })[state] ||
+  human(state)
+const sleep = (ms, signal) =>
+  new Promise((done) => {
+    const timer = setTimeout(done, ms)
+    signal.addEventListener('abort', () => (clearTimeout(timer), done()), { once: true })
+  })
+
+// The live jobs view reaches the console's job views and pages here.
+export const jobControls = {}
+
+const aliases = {
+  Applications: 'Sites',
+  Jobs: 'Activity',
+  'Activity log': 'Activity',
+  Monitoring: 'Overview',
+  Workers: 'Workers & Cron',
+  Databases: 'Database'
+}
+
+function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, dismiss, note, jump, centerActiveTab, confirm, modal }) {
+  const router = useRouter()
+  const route = useRoute()
+  const c = useConsole({ allSites: true, accepted: (id, jobId, revision) => follow(id, jobId, revision) })
+  const shown = (id) => s.sites.find((a) => a.id === id)
+
+  watch(
+    () => [c.session.value, c.busy.value, c.cooldown.value, c.notice.value, c.page.value],
+    () => {
+      s.login = !c.session.value
+      s.authBusy = c.busy.value || c.cooldown.value > 0
+      s.loading = c.busy.value && !c.page.value
+      s.authFailure = s.login ? c.notice.value : ''
+      if (!s.login && c.notice.value) note(c.notice.value)
+      // Signed out: no dialog or record stays on screen behind the sign-in form.
+      if (s.login) {
+        dismiss()
+        s.sites = []
+        s.releaseSites = null
+        s.jobPage = null
+        s.error = null
+      }
+    },
+    { immediate: true }
+  )
+  watch(c.expires, (v) => (s.expiry = v ? new Date(v).toISOString().slice(11, 16) + ' UTC' : ''))
+  // Job history: the console reads a page on the Activity route.
+  watch(
+    () => [c.jobs.value, c.view.value, c.jobCursors.value, c.busy.value, c.cooldown.value],
+    () => {
+      if (c.jobs.value) s.jobPage = c.jobs.value
+      else if (route.name !== 'activity') s.jobPage = null
+      s.jobView = c.view.value
+      s.jobNumber = c.jobCursors.value.length
+      s.jobBusy = c.busy.value || c.cooldown.value > 0
+    },
+    { immediate: true }
+  )
+  watch(c.now, (v) => (s.now = v))
+  // Activity → Deployments: the server-wide history, grouped by site for the
+  // approved release table.
+  watch(c.recent, (items) => {
+    if (!items) return (s.releaseSites = null)
+    const owners = new Map()
+    for (const r of items) {
+      if (!owners.has(r.environmentId))
+        owners.set(r.environmentId, { ...siteFrom({ id: r.environmentId, domain: r.domain, type: r.type, revision: 0, state: '', workers: 'none', lastBackupAt: null }), releases: [] })
+      owners.get(r.environmentId).releases.push(releaseFrom(r, r.domain))
+    }
+    s.releaseSites = [...owners.values()]
+  })
+  // Job details are the approved dialog over /jobs/:id. The console reads the
+  // job there and keeps it current while it runs.
+  function jobFacts(job) {
+    return [
+      ['Job ID', job.id],
+      ['Site', jobTarget(job)],
+      ['Source', sourceName(job.source)],
+      ...(job.scope === 'site' && job.revision > 0 ? [['Requested revision', 'r' + job.revision]] : []),
+      ['Result', jobResult(job.state, job.resultCode) + (job.acknowledged ? ' · Review acknowledged' : '')],
+      ['Submitted', job.submittedAt ? utc(job.submittedAt) : 'Unknown'],
+      ...(job.startedAt ? [['Started', utc(job.startedAt)]] : []),
+      ...(job.finishedAt ? [['Finished', utc(job.finishedAt)]] : []),
+      [
+        'Wait reason',
+        (Object.hasOwn(waitReasons, job.waitCode) ? waitReasons[job.waitCode] : 'Unknown') +
+          (job.holdId ? ' · Review hold ' + job.holdId : '')
+      ],
+      ['Delays later changes', job.blocksLaterChanges ? 'Yes' : 'No']
+    ]
+  }
+  function jobText(job) {
+    if (['queued', 'waiting', 'running'].includes(job.state))
+      return c.paused.value ? 'Updates paused. Open the job again to refresh it.' : 'Updating automatically.'
+    if (['review', 'switched', 'incompatible'].includes(job.state))
+      return 'Operator review required. Check keelstead agent status on the server.'
+    // The title and Result already say how a finished job ended.
+    return ''
+  }
+  watch(c.job, (job) => {
+    if (!job || route.name !== 'job') return
+    const shown = modal.value?.jobId === job.id ? modal.value : null
+    if (shown) {
+      // Update in place so focus stays in the open dialog.
+      shown.title = jobName(job) + ' · ' + statusLabel(job.state)
+      shown.facts = jobFacts(job)
+      shown.text = jobText(job)
+      return
+    }
+    confirm(jobName(job) + ' · ' + statusLabel(job.state), jobText(job), 'Done', () => {}, {
+      jobId: job.id,
+      facts: jobFacts(job)
+    })
+  })
+  // Idle or hidden pages stop refreshing: say so in the open dialog.
+  watch(c.paused, () => {
+    const job = c.job.value
+    if (job && modal.value?.jobId === job.id) modal.value.text = jobText(job)
+  })
+  // Closing job details returns to the jobs list.
+  watch(modal, (now, before) => {
+    if (before?.jobId && !now && route.name === 'job' && !s.login) void router.replace('/server/activity')
+  })
+  function taskDetails(job) {
+    void router.push('/jobs/' + job.id)
+  }
+  jobControls.choose = (view) => c.chooseView(view)
+  jobControls.page = (n) => c.pageJobs(n)
+
+  watch(c.server, (facts) => {
+    Object.assign(s, serverFrom(facts || null))
+    if (facts) s.settings.Hostname = facts.hostname || 'Not a valid hostname'
+  })
+  // Logs: read when the tab opens and whenever the site, day or line count changes.
+  const logDay = () => (s.day === 'Yesterday' ? 'yesterday' : 'today')
+  watch(
+    () => [s.area, s.page, s.sid, s.day, s.limit],
+    () => {
+      if (s.area === 'site' && s.page === 'Logs' && s.sid) c.loadLogs(s.sid, logDay(), +s.limit)
+    },
+    { immediate: true }
+  )
+  watch(c.logs, (v) => {
+    s.logOlder = !!(v?.cursor && !v.loading && !v.error)
+    s.logNote = !v
+      ? ''
+      : v.error ||
+        (v.loading && !v.lines.length
+          ? 'Reading logs…'
+          : logNotes[v.status] || (v.truncated ? 'This page reached the 1 MiB limit. Show older lines to continue.' : ''))
+  })
+  watch(c.serverSettings, (x) => {
+    if (!x) return
+    s.recovery = {
+      state: x.recovery === 'mounted' ? 'On mounted storage' : 'Download confirmed',
+      command: 'keelstead recovery status\nkeelstead recovery verify --help'
+    }
+    s.release = {
+      version: x.version,
+      channel: x.version.includes('-') ? 'Preview' : 'Stable',
+      inventory: String(x.inventorySchema),
+      queue: String(x.queueSchema),
+      note: 'Upgrade on the server with a verified full backup. Dashboard upgrades arrive in v0.5.'
+    }
+  })
+  watch(c.services, (list) => Object.assign(s, servicesFrom(list || null)))
+  watch(c.serverBackups, (x) => {
+    if (!x) return
+    s.backups = [...s.backups.filter((b) => b.site), ...x.items.map((b) => recoveryFrom(b, fullServer))]
+    s.schedules = [...s.schedules.filter((v) => v.Scope !== fullServer.name), ...(x.schedule ? [scheduleFrom(x.schedule, fullServer)] : [])]
+    s.destinations = [{ Name: 'Off-site collection', Provider: 'HTTPS', Region: '—', Status: offsiteStatus[x.offsite] }]
+    s.retired = x.retired.map((r) => ({
+      id: r.id,
+      name: r.domain,
+      kind: types[typeIndex[r.type]]?.[0] ?? r.type,
+      rev: 0,
+      lineage: lineageOf(r),
+      command: 'keelstead site purge ' + r.id,
+      reason: 'A read-only preview: it lists what a purge would remove and any blockers. It never removes anything.'
+    }))
+  })
+  watch(c.storage, (usage) => (s.disk = diskFrom(usage || null)))
+  watch([c.audit, c.page], ([list, page]) => {
+    if (!list) return
+    const domains = Object.fromEntries((page?.items || []).map((x) => [x.id, x.domain]))
+    s.activity = list.items.map((e) => auditFrom(e, domains))
+  })
+  // The model's ranges match the API's: a pick loads that range.
+  watch(
+    () => s.range,
+    (i) => {
+      c.chooseRange(historyRanges[i])
+      // A busy console refuses the pick: show the range on screen.
+      if (c.range.value !== historyRanges[i]) s.range = historyRanges.indexOf(c.range.value)
+    }
+  )
+  watch(c.range, (r) => (s.range = historyRanges.indexOf(r)))
+  watch(c.page, (page) => {
+    if (page) s.sites = page.items.map(siteFrom)
+  })
+  // A site's detail read replaces the list's summary of its workers.
+  watch(c.site, (detail) => {
+    if (!detail) return
+    const site = siteFrom({ ...detail, workers: 'none' })
+    // Worker commands stay on the server: the group shows without one.
+    site.workers = detail.workers.map((w) => ({ Group: w.group, Replicas: w.desired, Running: w.running, Timeout: w.drainSeconds }))
+    site.scheduler = detail.schedulerState !== 'disabled'
+    site.schedulerLabel = statusLabelOf(detail.schedulerState)
+    Object.assign(site, restoreFrom(site.name, detail.recovery))
+    if (detail.recovery?.suspended?.some((g) => g.role === 'scheduler') && !site.scheduler) site.schedulerLabel = 'Suspended'
+    site.releases = (c.releases.value || []).map((r) => releaseFrom(r, detail.domain))
+    if (c.domains.value) site.domains = c.domains.value.map(domainFrom)
+    site.db = (c.databases.value || []).map(databaseFrom)
+    const kept = c.backupList.value
+    // Whole-server entries stay: the server read owns them.
+    s.backups = [...(kept?.items || []).map((b) => recoveryFrom(b, site)), ...s.backups.filter((b) => !b.site)]
+    s.schedules = [...(kept?.schedule ? [scheduleFrom(kept.schedule, site)] : []), ...s.schedules.filter((x) => x.Scope === fullServer.name)]
+    if (c.settings.value) settingsInto(site, c.settings.value)
+    stagingInto(site, c.staging.value)
+    delete site.workerHealth
+    const at = s.sites.findIndex((a) => a.id === detail.id)
+    site.capture = s.sites[at]?.capture
+    if (at < 0) s.sites.push(site)
+    else s.sites[at] = site
+    ask()
+  })
+  // The detail arrives a moment before loading ends: ask once it has.
+  watch(c.busy, (busy) => busy || ask())
+  // What a restore left to do, from stored state only. Rows join Worker
+  // groups; the note and commands go on the Restore tab.
+  function restoreFrom(name, r) {
+    if (!r) return {}
+    const notes = []
+    const steps = []
+    if (r.private) {
+      notes.push('Private recovery copy of ' + r.publicName + '. Public traffic is unchanged until cutover.', cutoverNotes[r.cutover])
+      if (r.cutover === 'stop_web') steps.push('keelstead site stop ' + name)
+      steps.push('keelstead backup cutover ' + name + ' --check')
+    }
+    const target = r.private ? r.publicName : name
+    const saved = r.suspended
+    const workers = (saved || []).filter((g) => g.role === 'worker')
+    if (saved === null) notes.push('Saved workers could not be read. List them on the server.')
+    else if (saved.length)
+      notes.push(
+        'Kept off after the restore: ' +
+          [...workers.map((g) => g.group + ' (' + g.replicas + (g.replicas === 1 ? ' worker' : ' workers') + ')'), ...(workers.length < saved.length ? ['scheduler'] : [])].join(', ') +
+          '. ' +
+          (r.private ? 'Resume them after cutover.' : 'Review and resume them on the server.')
+      )
+    if (saved === null || saved.length) {
+      if (r.private) steps.push('# After cutover:')
+      steps.push('keelstead site worker ' + target + ' --suspended')
+      for (const g of workers) if (g.state === 'suspended') steps.push('keelstead site worker ' + target + ' --group=' + g.group + ' --resume')
+      if (workers.length < (saved || []).length) steps.push('keelstead site scheduler ' + target + ' --status')
+    }
+    return {
+      suspended: workers.map((g) => ({ Group: g.group, Replicas: g.replicas, Running: 0, Timeout: g.drainSeconds, State: g.state === 'suspended' ? 'Suspended' : 'Name in use' })),
+      restoreNote: notes.join(' '),
+      restoreSteps: steps.join('\n')
+    }
+  }
+
+  function statusLabelOf(state) {
+    return state === 'disabled' ? 'Disabled' : human(state)
+  }
+
+  // Backups use the console's flow: one saved request per site in this tab,
+  // the same request ID on retry, and the live revision checked on the server.
+  let asking = ''
+  function backup(a) {
+    if (!a)
+      return cli(
+        'Back up server',
+        s.serverCard?.name || 'This server',
+        'keelstead backup create',
+        'Creates one encrypted whole-server recovery point. Add --offsite to also send it to the off-site collection.'
+      )
+    if (a.all) return note('Not connected yet')
+    asking = a.id
+    // Changing tab closes open dialogs: ask once the Backups tab is showing.
+    if (s.sid !== a.id || s.page !== 'Backups') void go('Backups', a).then(ask)
+    else ask()
+  }
+  function ask() {
+    const d = c.site.value
+    const a = d && shown(d.id)
+    // While the site's details load, the request waits for them.
+    if (!asking || !a || asking !== d.id || s.sid !== d.id || c.busy.value) return
+    asking = ''
+    if ((a.capture && !a.capture.done) || s.error || c.backup.intent.value) return
+    confirm(
+      'Back up ' + d.domain + '?',
+      'This backup can delay later changes to this site. It runs in the background, even if you sign out.',
+      'Start backup',
+      () => c.confirmBackup(d.id, d.revision),
+      {
+        facts: [
+          ['Domain', d.domain],
+          ['Environment ID', d.id],
+          ['Live revision', 'r' + d.revision],
+          ['Scope', 'This site only']
+        ]
+      }
+    )
+  }
+  // Follow an accepted job on its site's Backups tab until it finishes.
+  let following, followed
+  function unfollow() {
+    following?.abort()
+    const a = shown(followed)
+    // A recovered request resumes the card when the site is opened again.
+    if (a?.capture && !a.capture.done) a.capture = null
+    following = followed = undefined
+  }
+  function follow(id, jobId, revision) {
+    unfollow()
+    const flight = new AbortController()
+    following = flight
+    followed = id
+    const a = shown(id)
+    if (a) a.capture = { id: jobId, revision, state: 'Waiting', done: false }
+    // Tab storage refused the job: the card keeps its ID on screen instead.
+    let kept = false
+    void (async () => {
+      for (let delay = 2000; !flight.signal.aborted; delay = Math.min(15000, delay * 1.5)) {
+        try {
+          const job = await request('jobs/' + jobId, flight.signal)
+          if (job.id !== jobId || job.environmentId !== id || !validSummary(job)) throw new Failure()
+          const done = finished(job)
+          await c.backup.observe(job, flight.signal)
+          if (c.backup.issue.value.startsWith('Job accepted.')) {
+            kept = true
+            c.backup.issue.value = ''
+          }
+          const site = shown(id)
+          if (site)
+            site.capture = {
+              id: jobId,
+              revision: job.revision,
+              state: jobLabel(job.state),
+              done,
+              summary:
+                done && job.state !== 'succeeded'
+                  ? jobResult(job.state, job.resultCode)
+                  : kept
+                    ? 'Job accepted. Keep this job ID: this tab could not save it.'
+                    : ''
+            }
+          if (done) {
+            if (job.state === 'succeeded' && s.sid === id) void c.refresh()
+            return
+          }
+        } catch (err) {
+          if (flight.signal.aborted) return
+          c.lookupFailure(err)
+          if (err instanceof Failure && [401, 403, 404].includes(err.status)) return
+        }
+        await sleep(delay, flight.signal)
+      }
+    })()
+  }
+  watch(
+    () => s.sid,
+    (id) => {
+      if (followed && id !== followed) unfollow()
+    }
+  )
+  // A saved request recovered for this site: a job still running, or a
+  // request whose acceptance is unknown.
+  watch(c.backup.intent, (intent) => {
+    if (intent?.jobId && intent.environmentId === s.sid) follow(intent.environmentId, intent.jobId, intent.revision)
+  })
+  const problems = {
+    blocked: ['Backup paused', 'I checked history'],
+    retry: ['Backup not confirmed', 'Retry same request'],
+    409: ['Live revision changed', 'Review new revision'],
+    429: ['Backup cooldown', ''],
+    issue: ['Backup not started', 'Dismiss']
+  }
+  watch(
+    () => [c.backup.issue.value, c.backup.blocked.value, c.backup.intent.value, c.backup.wait.value, c.site.value, s.sid],
+    () => {
+      const b = c.backup
+      const id = c.site.value?.id
+      const unconfirmed = b.intent.value && !b.intent.value.jobId
+      const key =
+        id !== s.sid
+          ? ''
+          : b.blocked.value
+            ? 'blocked'
+            : unconfirmed
+              ? 'retry'
+              : b.wait.value
+                ? '429'
+                : b.issue.value.startsWith('Revision r')
+                  ? '409'
+                  : b.issue.value
+                    ? 'issue'
+                    : ''
+      s.remaining = b.wait.value
+      if (!key) return (s.error = null)
+      const text =
+        key === 'retry'
+          ? 'We couldn’t confirm whether the server received this request. Retrying the same request won’t start a second backup.'
+          : key === '429'
+            ? 'This site was backed up recently. Wait before starting another backup.'
+            : b.issue.value
+      s.error = {
+        key,
+        site: id,
+        copy: [problems[key][0], text, problems[key][1]],
+        request: b.intent.value?.key,
+        requested: Number(b.issue.value.match(/^Revision r(\d+)/)?.[1] ?? NaN) || undefined
+      }
+    },
+    { immediate: true }
+  )
+  function resolveError() {
+    const e = s.error
+    const d = c.site.value
+    if (!e || !d) return
+    if (e.key === 'blocked') return c.backup.discard(d.id)
+    if (e.key === 'retry') {
+      const intent = c.backup.intent.value
+      return confirm(
+        'Retry this backup request?',
+        'Keelstead will reuse the original request ID. If accepted earlier, the same job will open.',
+        'Retry request',
+        () => c.confirmBackup(d.id, intent.revision, intent),
+        {
+          facts: [
+            ['Domain', d.domain],
+            ['Environment ID', d.id],
+            ['Requested revision', 'r' + intent.revision],
+            ['Scope', 'This site only']
+          ]
+        }
+      )
+    }
+    c.backup.issue.value = ''
+    // Ask about the new revision without waiting for the card to clear.
+    s.error = null
+    if (e.key === '409') backup(shown(d.id))
+  }
+
+  function sync() {
+    const hash = decodeURIComponent(route.hash.slice(1))
+    s.sid = route.name === 'site' ? String(route.params.id) : 0
+    s.area = route.name === 'site' ? 'site' : ['server', 'activity', 'job'].includes(route.name) ? 'server' : 'sites'
+    if (s.area === 'site') s.page = tabs.value.find((p) => sl(p) === hash) || 'Overview'
+    else if (s.area === 'server') {
+      const [page, tab] = route.name === 'server' ? hash.split('/') : ['activity', hash]
+      s.page = serverNav.find(([p]) => sl(p) === page)?.[0] || 'Overview'
+      s.tab = serverTabs.value.find((t) => sl(t) === tab) || serverTabs.value[0] || ''
+    } else s.page = 'Sites'
+    s.mobile = false
+    s.account = false
+    s.folder = '/'
+    s.log = 'Application'
+    s.search = ''
+    const site = active.value.find((a) => a.id === s.sid)
+    document.title = (site ? site.name + ' · ' + s.page : s.page) + ' · Keelstead'
+    dismiss()
+    nextTick(centerActiveTab)
+  }
+  // The first sync waits for start: the model's dimmed-button check is not
+  // ready while the source's actions are being created.
+  watch(() => route.fullPath, sync)
+  watch(tabs, () => s.area === 'site' && sync())
+
+  function go(page = 'Sites', a = null, tab = '') {
+    page = aliases[page] || (page === 'Backups' && !a ? 'Storage & backups' : page)
+    if (a)
+      return router
+        .push({ name: 'site', params: { id: a.id }, hash: page === 'Overview' ? '' : '#' + sl(page) })
+        .then(() => tab && nextTick(() => jump(tab)))
+    if (page === 'Sites') return router.push('/environments')
+    if (page === 'Activity') return router.push({ path: '/server/activity', hash: tab ? '#' + sl(tab) : '' })
+    return router.push({ path: '/server', hash: '#' + sl(page) + (tab ? '/' + sl(tab) : '') })
+  }
+  async function login({ password }) {
+    // After a lost or expired session, check it first: that fetches a fresh
+    // sign-in token, or restores the page if this browser is still signed in.
+    if (!c.canLogin.value && !c.busy.value) await c.refresh()
+    if (c.session.value) return
+    c.password.value = password || ''
+    c.login()
+  }
+  return {
+    go,
+    login,
+    logout: () => c.logout(),
+    switchAuth() {},
+    backup,
+    // Schedules and the off-site destination are set on the server.
+    scheduleBackup(a, x) {
+      const scope = a ? ' ' + a.name : ''
+      cli(
+        x ? 'Edit backup schedule' : 'New backup schedule',
+        a ? a.name : s.serverCard?.name || 'This server',
+        'keelstead backup schedule' + scope + ' --daily=' + (x ? x.Time.slice(0, 5) : '03:30') + (x?.Destination === 'Local' ? '' : ' --offsite'),
+        'Use HH:MM in UTC. Leave out --offsite for local-only backups. Running it again replaces the schedule.'
+      )
+    },
+    exportAudit() {
+      cli(
+        'Export audit log',
+        s.serverCard?.name || 'This server',
+        'keelstead audit export > audit.jsonl',
+        'Writes the full 90-day log as redacted JSON Lines. Keep the file private and off this server.'
+      )
+    },
+    // Rows for the approved log view, filtered by the search box.
+    logs() {
+      const term = s.search.toLowerCase()
+      return (c.logs.value?.lines || [])
+        .map((l) => [l.time.slice(11, 19), 'Application', l.stream, l.text])
+        .filter((row) => !term || row.join(' ').toLowerCase().includes(term))
+    },
+    olderLogs() {
+      if (s.sid) c.loadLogs(s.sid, logDay(), +s.limit, true)
+    },
+    manageOperator() {
+      cli(
+        'Operator account',
+        'Operator',
+        'keelstead operator reset\nkeelstead operator revoke',
+        'reset replaces the password and signs out every session. revoke signs out every session and keeps the password.'
+      )
+    },
+    setupDestination() {
+      cli(
+        'Off-site destination',
+        'Off-site collection',
+        'sudoedit /etc/keelstead/offsite.json\nkeelstead backup push "$BACKUP_ID"',
+        'Use an HTTPS collection outside this server, as set out in the backup and recovery guide. Keep the file root-owned with mode 0600. Push one backup to test it.'
+      )
+    },
+    resolveError,
+    taskDetails,
+    start: sync,
+    // Current readings, and the chosen range's minute-by-minute history.
+    metricVal: (i) => s.metricValues[i],
+    metricData: (i) => chartLine(chartRuns(c.metricHistory.value, i)),
+    metricArea: (i) => chartArea(chartRuns(c.metricHistory.value, i)),
+    // Staging runs from the CLI: these show the exact commands.
+    clone(a) {
+      if (!a.stage)
+        return cli(
+          'Clone to staging',
+          a.name,
+          'keelstead site clone ' + a.name + ' STAGE.test --prepare --expected-revision=' + a.rev,
+          'Use an unused .test domain for STAGE. Then check and allocate with the printed baseline ID.'
+        )
+      cli(
+        'Refresh staging',
+        a.stage.name,
+        'keelstead site delete ' + a.stage.name + '\nkeelstead site clone ' + a.name + ' ' + a.stage.name +
+          ' --prepare --expected-revision=' + a.rev,
+        'Keep any staging work you need first. Deleting the copy keeps its history and retained files.'
+      )
+    },
+    testStage(a) {
+      const base = 'keelstead site promote ' + a.stage.name + ' ' + a.name + ' --baseline="$BASELINE_ID" --stage-revision=' + a.stage.revision
+      cli(
+        'Run promotion checks',
+        a.stage.name,
+        'keelstead site migrations ' + a.stage.name + ' --compare=' + a.name + '\n' + base + ' --check',
+        'The check returns a confirmation token for these exact inputs. Promote with ' + base.replace('keelstead ', '') + ' --confirm="$TOKEN" --schema=unchanged when no migration is pending.'
+      )
+    },
+    // Domain settings, read-only until root folders arrive in v0.3.9.
+    directory: reactive({
+      locked: true,
+      proxy: false,
+      changed: false,
+      pending: false,
+      error: '',
+      portError: '',
+      resolved: '',
+      attrs: { 'aria-disabled': 'true', title: 'Not connected yet' },
+      get service() {
+        return serviceSite(curr.value)
+      },
+      // Live sites leave php unset (no version to show); PHP is type 0.
+      get label() {
+        return curr.value.type === 0 ? 'Root directory' : targetLabel(curr.value)
+      },
+      get draft() {
+        return 'Root folder settings arrive in v0.3.9'
+      },
+      set draft(_) {},
+      get port() {
+        return curr.value.settings['HTTP port'] || ''
+      },
+      set port(_) {},
+      get hint() {
+        const a = curr.value
+        return a.type === 2
+          ? 'Visitors see the folder chosen at deploy (--dir).'
+          : a.type === 4
+            ? 'The origin is kept on the server.'
+            : 'The image sets the folder the application uses.'
+      },
+      reset() {},
+      browse: () => note('Not connected yet'),
+      finish() {},
+      save: () => note('Not connected yet')
+    }),
+    // The site itself, outside the console, without the console's address.
+    openSite: (a) => window.open('https://' + a.name, '_blank', 'noopener,noreferrer'),
+    uuid: (id) => id
+  }
+}
+
+// What the management API connects today. Every other page, tab and panel shows
+// "Not connected yet" rather than sample or empty content.
+const connected = {
+  site: ['Overview', 'Staging', 'Deployments', 'Domains & SSL', 'Database', 'Workers & Cron', 'Backups', 'Logs', 'Settings'],
+  server: {
+    Overview: ['Summary'],
+    Services: ['System services', 'Runtimes'],
+    Security: ['Panel access'],
+    Users: ['Users & roles'],
+    Settings: ['General', 'Recovery', 'Updates', 'Database servers'],
+    'Storage & backups': ['Disk usage', 'Server recovery points', 'Schedules', 'Destinations', 'Restore', 'Retired sites'],
+    Activity: ['Jobs', 'Audit trail', 'Deployments']
+  },
+  panels: ['System services', 'Runtimes', 'Disk usage', 'Server recovery points', 'Destinations', 'Retired sites', 'Panel access', 'Users & roles', 'Audit trail', 'General', 'Recovery', 'Updates', 'Database servers', 'Release history', 'Deployments', 'Domains', 'Databases', 'Database users', 'Worker groups', 'Scheduler', 'Recovery points', 'Schedules', 'Restore', 'Runtime', 'Environment']
+}
+
+export default { s, host, actions: liveActions, connected }

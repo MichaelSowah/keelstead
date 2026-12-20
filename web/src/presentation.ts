@@ -1,4 +1,4 @@
-import { siteIcons, stateIcons } from './icons.ts'
+import { sectionIcons, siteIcons, stateIcons } from './icons.ts'
 
 export const types = { go: 'Go', node: 'Node.js', php: 'PHP', docker: 'Docker', static: 'Static', proxy: 'Reverse proxy' }
 export const typeName = (type: string) => Object.hasOwn(types, type) ? types[type as keyof typeof types] : 'Unknown'
@@ -44,6 +44,20 @@ export function age(value: string | null, now: number) {
   const [number, unit] = minutes < 60 ? [minutes, 'minute'] : minutes < 1440 ? [Math.floor(minutes / 60), 'hour'] : [Math.floor(minutes / 1440), 'day']
   return number + ' ' + unit + (number === 1 ? '' : 's') + ' ago'
 }
+// Job names follow the Refined preview.
+const operations: Record<string, string> = {
+  backup: 'Capture backup', deploy: 'Deploy release', rollback: 'Roll back release', promote: 'Promote release',
+  migrate: 'Run migration', discard: 'Discard staging'
+}
+export function jobName(job: { operation: string; scope: string }) {
+  if (job.operation === 'backup' && job.scope === 'server') return 'Full backup'
+  return Object.hasOwn(operations, job.operation) ? operations[job.operation] : 'Other job'
+}
+export const sourceName = (source: string) => source === 'terminal' ? 'Terminal' : source === 'dashboard' ? 'Dashboard' : 'Unknown'
+export const jobTarget = (job: { scope: string; siteActive: boolean; domain: string }) =>
+  job.siteActive ? job.domain : job.scope === 'server' ? 'Whole server' : 'Retired or removed site'
+export const viewNames = { all: 'All jobs', active: 'Active', review: 'Needs review', finished: 'Finished' }
+export const serverSections = [{ group: 'Admin area', name: 'Activity', path: '/server/activity', icon: sectionIcons.activity }]
 export const waitReasons: Record<string, string> = {
   none: 'None', paused: 'The queue is paused.', dispatch_blocked: 'Dispatch is blocked. Check keelstead agent status.',
   older_job: 'An earlier job must finish.', writer: 'Another change is in progress.',

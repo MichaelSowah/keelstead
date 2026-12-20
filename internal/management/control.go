@@ -28,8 +28,11 @@ const (
 	HTTP       = HTTPDir + "/api.sock"
 	account    = "keelstead-api"
 	MaxFrame   = 16 << 10
-	Deadline   = 5 * time.Second
-	Protocol   = 1
+	// MaxReply caps an agent reply, which can carry a whole log page:
+	// LogBytes of encoded text plus the fields of up to 10,000 lines.
+	MaxReply = 4 << 20
+	Deadline = 5 * time.Second
+	Protocol = 1
 )
 
 type Identity struct{ UID, GID uint32 }
@@ -111,7 +114,7 @@ type hello struct {
 }
 type Request struct {
 	Revision                                        *int64 `json:",omitempty"`
-	Target, Cursor, Key                             string `json:",omitempty"`
+	Target, Cursor, Key, View                       string `json:",omitempty"`
 	Action, Host, Origin, Session, Challenge, Proof string
 	Password                                        []byte
 }
@@ -120,10 +123,26 @@ type Submission struct {
 	State string `json:"state"`
 }
 type Response struct {
-	Submission                  *Submission  `json:",omitempty"`
-	Page                        *Page        `json:",omitempty"`
-	Environment                 *Environment `json:",omitempty"`
-	Job                         *JobStatus   `json:",omitempty"`
+	Submission                  *Submission     `json:",omitempty"`
+	Page                        *Page           `json:",omitempty"`
+	Jobs                        *JobPage        `json:",omitempty"`
+	Environment                 *Environment    `json:",omitempty"`
+	Releases                    *ReleaseList    `json:",omitempty"`
+	Recent                      *RecentReleases `json:",omitempty"`
+	Domains                     *DomainList     `json:",omitempty"`
+	Databases                   *DatabaseList   `json:",omitempty"`
+	Backups                     *BackupList     `json:",omitempty"`
+	Settings                    *SiteSettings   `json:",omitempty"`
+	Staging                     *Staging        `json:",omitempty"`
+	Server                      *ServerFacts    `json:",omitempty"`
+	History                     *MetricHistory  `json:",omitempty"`
+	Services                    *ServiceList    `json:",omitempty"`
+	ServerBackups               *ServerBackups  `json:",omitempty"`
+	Storage                     *DiskUsage      `json:",omitempty"`
+	Audit                       *AuditList      `json:",omitempty"`
+	ServerSettings              *ServerSettings `json:",omitempty"`
+	Logs                        *LogPage        `json:",omitempty"`
+	Job                         *JobStatus      `json:",omitempty"`
 	Code                        string
 	ID, Token, Challenge, Proof string `json:",omitempty"`
 	Expiry                      int64  `json:",omitempty"`

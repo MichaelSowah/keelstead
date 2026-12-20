@@ -10,6 +10,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"math"
+	"strconv"
 	"strings"
 	"time"
 
@@ -22,8 +25,25 @@ const pageSize = 25
 
 // No mutation, raw inventory, CLI job or arbitrary database interface.
 type managementReader interface {
-	ManagementList(context.Context, string, int) ([]management.Summary, error)
+	ManagementList(context.Context, string, int) ([]management.SiteItem, error)
 	ManagementEnvironment(context.Context, string) (management.Environment, error)
+	ManagementReleases(context.Context, string, int) ([]management.Release, error)
+	ManagementRecentReleases(context.Context, int) ([]management.SiteRelease, error)
+	ManagementDomains(context.Context, string) ([]management.Domain, error)
+	ManagementDatabases(context.Context, string) ([]management.Database, error)
+	ManagementBackups(context.Context, string) (management.BackupList, error)
+	ManagementSettings(context.Context, string) (management.SiteSettings, error)
+	ManagementStaging(context.Context, string) (management.Staging, error)
+	ManagementServer(context.Context) (management.ServerFacts, error)
+	ManagementServerSettings(context.Context) (management.ServerSettings, error)
+	// ManagementLogs reads up to limit lines from since up to, not
+	// including, until. Before is the oldest line's time when older lines
+	// remain in the window, otherwise zero.
+	ManagementLogs(ctx context.Context, id string, since, until time.Time, limit int) (page management.LogPage, before time.Time, err error)
+	ManagementHistory(context.Context, string) (management.MetricHistory, error)
+	ManagementServices(context.Context) (management.ServiceList, error)
+	ManagementServerBackups(context.Context) (management.ServerBackups, error)
+	ManagementStorage(context.Context) (management.DiskUsage, error)
 	ManagementTarget(context.Context, string, string, string, string) error
 }
 
@@ -48,10 +68,17 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 	if !ok {
 		return res, errors.New("inventory unavailable")
 	}
-	if len(r.Password) != 0 || r.Action != "environments" && r.Cursor != "" || r.Action == "environments" && r.Target != "" {
+	list := r.Action == "environments" || r.Action == "jobs"
+	// Server-wide reads take neither a target nor a cursor.
+	history := r.Action == "server_history"
+	bare := r.Action == "recent_releases" || r.Action == "server" || r.Action == "services" || r.Action == "server_backups" || r.Action == "storage" || r.Action == "audit" || r.Action == "server_settings" || history
+	logs := r.Action == "logs"
+	if len(r.Password) != 0 || !list && !logs && r.Cursor != "" || (list || bare) && r.Target != "" ||
+		(r.Action == "jobs" || history || logs) != (r.View != "") || r.Action == "jobs" && !management.JobViews[r.View] ||
+		history && management.HistoryRanges[r.View] == 0 {
 		return a.deny(ctx, "invalid"), nil
 	}
-	if r.Action != "environments" && !backup.ValidID(r.Target) {
+	if !list && !bare && !backup.ValidID(r.Target) {
 		return a.deny(ctx, "invalid"), nil
 	}
 	switch r.Action {
@@ -70,7 +97,7 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 			page.NextCursor = a.cursor(actor, page.Items[pageSize-1].ID)
 		}
 		if page.Items == nil {
-			page.Items = []management.Summary{}
+			page.Items = []management.SiteItem{}
 		}
 		res.Page = &page
 	case "environment":
@@ -80,8 +107,107 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 			err = site.ErrMissing
 		}
 		res.Environment = &env
+	case "releases":
+		var list management.ReleaseList
+		list.Items, err = reader.ManagementReleases(ctx, r.Target, pageSize)
+		if list.Items == nil {
+			list.Items = []management.Release{}
+		}
+		res.Releases = &list
+	case "staging":
+		var staging management.Staging
+		staging, err = reader.ManagementStaging(ctx, r.Target)
+		res.Staging = &staging
+	case "settings":
+		var settings management.SiteSettings
+		settings, err = reader.ManagementSettings(ctx, r.Target)
+		if settings.Variables == nil {
+			settings.Variables = []management.Variable{}
+		}
+		res.Settings = &settings
+	case "backups":
+		var list management.BackupList
+		list, err = reader.ManagementBackups(ctx, r.Target)
+		if list.Items == nil {
+			list.Items = []management.RecoveryPoint{}
+		}
+		res.Backups = &list
+	case "databases":
+		var list management.DatabaseList
+		list.Items, err = reader.ManagementDatabases(ctx, r.Target)
+		if list.Items == nil {
+			list.Items = []management.Database{}
+		}
+		res.Databases = &list
+	case "domains":
+		var list management.DomainList
+		list.Items, err = reader.ManagementDomains(ctx, r.Target)
+		if list.Items == nil {
+			list.Items = []management.Domain{}
+		}
+		res.Domains = &list
+	case "server_history":
+		var h management.MetricHistory
+		h, err = reader.ManagementHistory(ctx, r.View)
+		res.History = &h
+	case "logs":
+		var reason string
+		res.Logs, reason, err = a.logs(ctx, reader, d, r)
+		if reason != "" {
+			return a.deny(ctx, reason), nil
+		}
+	case "server_settings":
+		var settings management.ServerSettings
+		settings, err = reader.ManagementServerSettings(ctx)
+		settings.Version, settings.QueueSchema = Version, queueSchemaVersion
+		res.ServerSettings = &settings
+	case "audit":
+		var list management.AuditList
+		list.Items, err = a.queue.store.auditEvents(ctx, auditPage)
+		res.Audit = &list
+	case "server_backups":
+		var list management.ServerBackups
+		list, err = reader.ManagementServerBackups(ctx)
+		res.ServerBackups = &list
+	case "storage":
+		var usage management.DiskUsage
+		usage, err = reader.ManagementStorage(ctx)
+		res.Storage = &usage
+	case "services":
+		var list management.ServiceList
+		list, err = reader.ManagementServices(ctx)
+		res.Services = &list
+	case "server":
+		var facts management.ServerFacts
+		facts, err = reader.ManagementServer(ctx)
+		res.Server = &facts
+	case "recent_releases":
+		var list management.RecentReleases
+		list.Items, err = reader.ManagementRecentReleases(ctx, pageSize)
+		if list.Items == nil {
+			list.Items = []management.SiteRelease{}
+		}
+		res.Recent = &list
+	case "jobs":
+		before := int64(math.MaxInt64)
+		if r.Cursor != "" {
+			after, _, _ := strings.Cut(r.Cursor, ".")
+			if !backup.ValidID(after) || !hmac.Equal([]byte(r.Cursor), []byte(a.jobCursor(d, r.View, after))) {
+				return a.deny(ctx, "invalid"), nil
+			}
+			err = a.queue.store.db.QueryRowContext(ctx, "SELECT rowid FROM requests WHERE id=?", after).Scan(&before)
+			if errors.Is(err, sql.ErrNoRows) {
+				return a.deny(ctx, "invalid"), nil
+			}
+			if err != nil {
+				return res, err
+			}
+		}
+		scan, cancel := context.WithTimeout(ctx, historyBudget)
+		res.Jobs, err = a.queue.jobHistory(scan, reader, r.View, before, func(id string) string { return a.jobCursor(d, r.View, id) })
+		cancel()
 	case "job":
-		res.Job, err = a.queue.managementJob(ctx, reader, actor, r.Target)
+		res.Job, err = a.queue.managementJob(ctx, reader, r.Target)
 	}
 	if errors.Is(err, site.ErrMissing) {
 		return a.deny(ctx, "not_found"), nil
@@ -134,36 +260,37 @@ func (q *Queue) lockForRead(ctx context.Context) bool {
 	return true
 }
 
-func (q *Queue) managementJob(ctx context.Context, reader managementReader, actor, id string) (*management.JobStatus, error) {
-	var domain, state string
-	var storage bool
-	var b Binding
-	out := management.JobStatus{ID: id, WaitCode: "none"}
-	err := q.store.db.QueryRowContext(ctx, `SELECT domain,state,result=?,revision,
- json_extract(binding,'$.Server'),json_extract(binding,'$.Inventory'),json_extract(binding,'$.Environment')
- FROM requests WHERE id=? AND actor=? AND operation='backup'
- UNION ALL SELECT domain,state,0,revision,server,inventory,environment FROM api_backups WHERE job=? AND actor=? LIMIT 1`, BackupStorageFailure, id, actor, id, actor).Scan(&domain, &state, &storage, &out.Revision, &b.Server, &b.Inventory, &b.Environment)
+// managementJob reads any queue job for the main administrator. A dashboard
+// backup whose queue row is gone falls back to its own attribution record.
+func (q *Queue) managementJob(ctx context.Context, reader managementReader, id string) (*management.JobStatus, error) {
+	var h historyRow
+	err := q.store.db.QueryRowContext(ctx, historySelect+` WHERE r.id=?`, BackupStorageFailure, id).Scan(h.dest()...)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = q.store.db.QueryRowContext(ctx, `SELECT 0,job,'backup',actor,domain,revision,state,'','','',0,0,
+ server,inventory,environment FROM api_backups WHERE job=?`, id).Scan(h.dest()...)
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, site.ErrMissing
 	}
 	if err != nil {
 		return nil, err
 	}
-	if !backup.ValidID(b.Server) || !backup.ValidID(b.Inventory) || !backup.ValidID(b.Environment) || domain == "" {
-		return nil, site.ErrMissing
+	active := false
+	if t, ok := h.target(); ok {
+		err = reader.ManagementTarget(ctx, t.Server, t.Inventory, t.Environment, t.Domain)
+		active = err == nil
+		if err != nil && !errors.Is(err, site.ErrMissing) {
+			return nil, err
+		}
 	}
-	if err = reader.ManagementTarget(ctx, b.Server, b.Inventory, b.Environment, domain); err != nil {
-		return nil, err
-	}
-	out.EnvironmentID = b.Environment
-	out.State, out.ResultCode = resultCodes(state)
-	if state == Failed && storage {
-		out.ResultCode = "storage"
-	}
+	b := Binding{Server: h.server, Inventory: h.inventory, Environment: h.environment}
+	out := management.JobStatus{JobSummary: h.summary(active), WaitCode: "none"}
+	state := h.state
+	err = nil
 	switch state {
 	case "queued":
 		out.BlocksLaterChanges = true
-		err = q.queuedRead(ctx, actor, b, &out)
+		err = q.queuedRead(ctx, b, &out)
 	case "waiting":
 		out.BlocksLaterChanges = true
 		if !q.lockForRead(ctx) {
@@ -195,7 +322,7 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, acto
 	return &out, err
 }
 
-func (q *Queue) queuedRead(ctx context.Context, actor string, b Binding, out *management.JobStatus) error {
+func (q *Queue) queuedRead(ctx context.Context, b Binding, out *management.JobStatus) error {
 	reserved := q.reservations()
 	busy, err := json.Marshal(reserved)
 	if err != nil {
@@ -203,11 +330,12 @@ func (q *Queue) queuedRead(ctx context.Context, actor string, b Binding, out *ma
 	}
 	var hold string
 	var own, earlier, siteBusy, executor bool
+	// The main administrator may see any hold on the same binding.
 	err = q.store.db.QueryRowContext(ctx, dispatchSQL+`SELECT coalesce(hold,''),
- EXISTS(SELECT 1 FROM requests h WHERE h.id=c.hold AND h.actor=? AND h.operation='backup'
+ EXISTS(SELECT 1 FROM requests h WHERE h.id=c.hold
  AND json_extract(h.binding,'$.Server')=? AND json_extract(h.binding,'$.Inventory')=?
  AND json_extract(h.binding,'$.Environment')=? AND h.domain=(SELECT domain FROM requests WHERE id=c.id)),
- earlier IS NOT NULL,reserved IS NOT NULL,executor IS NOT NULL FROM candidates c WHERE id=?`, string(busy), actor, b.Server, b.Inventory, b.Environment, out.ID).Scan(&hold, &own, &earlier, &siteBusy, &executor)
+ earlier IS NOT NULL,reserved IS NOT NULL,executor IS NOT NULL FROM candidates c WHERE id=?`, string(busy), b.Server, b.Inventory, b.Environment, out.ID).Scan(&hold, &own, &earlier, &siteBusy, &executor)
 	if errors.Is(err, sql.ErrNoRows) {
 		out.WaitCode = "unknown"
 		return nil
@@ -249,4 +377,53 @@ func ReportCaptureWait(ctx context.Context, slotAcquired bool) {
 	if fn, ok := ctx.Value(captureWaitKey{}).(func(bool)); ok {
 		fn(slotAcquired)
 	}
+}
+
+// logs reads one page of a site's output. A cursor is bound to the session,
+// site and view and carries the time the next page ends before; the day it
+// belongs to stays fixed even after midnight passes. A refusal returns its
+// reason.
+func (a *authenticator) logs(ctx context.Context, reader managementReader, d [32]byte, r management.Request) (*management.LogPage, string, error) {
+	day, limit, ok := management.LogView(r.View)
+	if !ok {
+		return nil, "invalid", nil
+	}
+	start := a.now().UTC().Truncate(24 * time.Hour)
+	since, until := start, a.now().UTC()
+	if day == "yesterday" {
+		since, until = start.Add(-24*time.Hour), start
+	}
+	if r.Cursor != "" {
+		stamp, _, _ := strings.Cut(r.Cursor, ".")
+		nanos, err := strconv.ParseInt(stamp, 10, 64)
+		if err != nil || len(stamp) != 19 || !hmac.Equal([]byte(r.Cursor), []byte(a.logCursor(d, r.Target, r.View, nanos))) {
+			return nil, "invalid", nil
+		}
+		until = time.Unix(0, nanos).UTC()
+		since = until.Truncate(24 * time.Hour)
+		if until.Equal(since) || until.Before(start.Add(-24*time.Hour)) {
+			return nil, "invalid", nil
+		}
+	}
+	if !a.logReads.TryLock() {
+		return nil, "busy", nil
+	}
+	defer a.logReads.Unlock()
+	page, before, err := reader.ManagementLogs(ctx, r.Target, since, until, limit)
+	if err != nil {
+		return nil, "", err
+	}
+	if page.Lines == nil {
+		page.Lines = []management.LogLine{}
+	}
+	if !before.IsZero() {
+		page.NextCursor = a.logCursor(d, r.Target, r.View, before.UnixNano())
+	}
+	return &page, "", nil
+}
+
+func (a *authenticator) logCursor(session [32]byte, target, view string, nanos int64) string {
+	stamp := fmt.Sprintf("%019d", nanos)
+	msg := append(append(append([]byte(nil), session[:]...), target+"/"+view+"/"...), stamp...)
+	return stamp + "." + base64.RawURLEncoding.EncodeToString(a.s.mac("logs", msg))
 }

@@ -58,6 +58,7 @@ The installer, CLI and optional [local agent](JOBS.md) use these paths on Ubuntu
 | Application data | `/var/lib/keelstead/` | Persistent Keelstead state |
 | SQLite database | `/var/lib/keelstead/keelstead.db` | Inventory, deployment revisions and job history |
 | Agent queue | `/var/lib/keelstead/queue.db` | Local requests and status, excluded from host restores |
+| Metric history | `/var/lib/keelstead/metrics/history.bin` | Seven days of host CPU, memory, disk and load, fixed size, excluded from host backups |
 | Agent socket | `/run/keelstead/agent.sock` | Root-only Unix socket |
 | Management policy | `/etc/keelstead/api.state` | Local toggle state, excluded from host restore |
 | Management origin | `https://ks-<server-uuid>.localhost:9443` | Opt-in Caddy listener on loopback |

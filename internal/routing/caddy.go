@@ -196,6 +196,8 @@ type Caddy struct {
 	path, backup, ca string
 	validate         func(context.Context, string) error
 	reload           func(context.Context) error
+	// certAddress replaces local Caddy's HTTPS listener in tests.
+	certAddress string
 }
 
 func System() Caddy {

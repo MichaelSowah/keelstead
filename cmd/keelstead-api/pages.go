@@ -14,7 +14,7 @@ import (
 
 func navigation(path string) bool {
 	switch path {
-	case "/", "/login", "/environments":
+	case "/", "/login", "/environments", "/server", "/server/activity":
 		return true
 	}
 	for _, prefix := range []string{"/environments/", "/jobs/"} {

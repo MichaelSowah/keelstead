@@ -543,6 +543,16 @@ func (m SiteManager) ServeAgent(ctx context.Context) error {
 			management.Watch(optional, agent.Version, func() bool { return authority() != "" }, q.Management(authority))
 		}()
 		defer func() { cancel(); <-stopped }()
+		// One metric sample a minute for the server charts.
+		recording, stopRecording := context.WithCancel(ctx)
+		recorded := make(chan struct{})
+		go func() {
+			defer close(recorded)
+			tick := time.NewTicker(time.Minute)
+			defer tick.Stop()
+			m.recordHistory(recording, tick.C)
+		}()
+		defer func() { stopRecording(); <-recorded }()
 	}
 
 	return q.Serve(ctx, filepath.Join(l.run, "agent.sock"))

@@ -38,6 +38,15 @@ func Local() (*Docker, error) {
 
 func (d *Docker) Close() error { return d.api.Close() }
 
+// ImageBytes is the disk space Docker reports for all its images.
+func (d *Docker) ImageBytes(ctx context.Context) (int64, error) {
+	r, err := d.api.DiskUsage(ctx, client.DiskUsageOptions{Images: true})
+	if err != nil {
+		return 0, err
+	}
+	return r.Images.TotalSize, nil
+}
+
 var target = ocispec.Platform{OS: "linux", Architecture: runtime.GOARCH}
 var loopback = netip.MustParseAddr("127.0.0.1")
 

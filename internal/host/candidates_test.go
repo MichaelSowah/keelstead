@@ -12,6 +12,9 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/keelstead/keelstead/internal/engine"
 
 	"github.com/keelstead/keelstead/internal/site"
 )
@@ -26,6 +29,15 @@ type testDocker struct {
 	port                    uint16
 	startErr, removeErr     error
 	cancel                  context.CancelFunc
+	missing                 bool
+	logLines                []engine.LogLine
+	logMore                 bool
+	logCall                 []any
+}
+
+func (d *testDocker) LogPage(_ context.Context, s site.Site, since, until time.Time, limit, budget int, mask []string) ([]engine.LogLine, bool, error) {
+	d.logCall = []any{s.Candidate.ID, since, until, limit, budget}
+	return d.logLines, d.logMore, nil
 }
 
 func (*testDocker) CheckNewBridges(context.Context, int) error                        { return nil }
@@ -34,6 +46,9 @@ func (*testDocker) CheckBridge(context.Context, site.Site, []site.Process, int) 
 func (d *testDocker) Inspect(ctx context.Context, s site.Site) (site.Runtime, error) {
 	if d.inspectErr != nil {
 		return site.Runtime{}, d.inspectErr
+	}
+	if d.missing {
+		return site.Runtime{State: "missing"}, nil
 	}
 	if d.stopped {
 		return site.Runtime{State: "stopped"}, nil
