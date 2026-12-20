@@ -57,7 +57,9 @@ func (m SiteManager) ExportQueue(ctx context.Context, out string) error {
 	}
 	defer guard.Close()
 	return m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) error {
-		if err = l.checkUpgradeIdle(ctx, db); err != nil {
+		// We already hold the exclusive writer. A pre-admission scan would
+		// mistake our own ticket for a competing operation.
+		if err = checkInventorySettled(db); err != nil {
 			return err
 		}
 		id, e := db.InventoryID()

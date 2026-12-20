@@ -55,6 +55,10 @@ func (l layout) checkUpgradeIdle(ctx context.Context, db *inventory.Store) error
 	} else if !os.IsNotExist(err) {
 		return err
 	}
+	return checkInventorySettled(db)
+}
+
+func checkInventorySettled(db *inventory.Store) error {
 	if err := db.BackupReady(""); err != nil {
 		return err
 	}
