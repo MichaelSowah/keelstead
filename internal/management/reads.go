@@ -402,6 +402,7 @@ type JobSummary struct {
 	FinishedAt    string `json:"finishedAt"`
 }
 type JobPage struct {
+	Total      int          `json:"total"`
 	Items      []JobSummary `json:"items"`
 	NextCursor string       `json:"nextCursor"`
 }
@@ -521,10 +522,31 @@ func parseLogs(raw, id string, req *Request) {
 // LogCursorSize is a 19-digit Unix nanosecond time, a dot and a MAC.
 const LogCursorSize = 19 + 1 + 43
 
-// Accept only view=V and cursor=C, each at most once, in either order,
+// JobView validates the same fixed view/size choices on both sides of the
+// management socket. As for LogView, the whole key is bound into the cursor.
+func JobView(key string) (view string, size int, ok bool) {
+	view, n, sized := strings.Cut(key, "/")
+	if !JobViews[view] {
+		return "", 0, false
+	}
+	if !sized {
+		return view, 25, true
+	}
+	switch n {
+	case "25":
+		return view, 25, true
+	case "50":
+		return view, 50, true
+	case "100":
+		return view, 100, true
+	}
+	return "", 0, false
+}
+
+// Accept only view, size and cursor, each at most once, in any order,
 // without percent-encoding. Anything else leaves the request invalid.
 func parseJobs(raw string, req *Request) {
-	view, cursor := "all", ""
+	view, size, cursor := "all", "", ""
 	if raw != "" {
 		seen := map[string]bool{}
 		for _, part := range strings.Split(raw, "&") {
@@ -539,6 +561,8 @@ func parseJobs(raw string, req *Request) {
 					return
 				}
 				view = value
+			case "size":
+				size = "/" + value
 			case "cursor":
 				if len(value) != 80 {
 					return
@@ -549,5 +573,7 @@ func parseJobs(raw string, req *Request) {
 			}
 		}
 	}
-	req.Action, req.View, req.Cursor = "jobs", view, cursor
+	if _, _, ok := JobView(view + size); ok {
+		req.Action, req.View, req.Cursor = "jobs", view+size, cursor
+	}
 }

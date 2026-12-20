@@ -57,12 +57,12 @@ func page(t *testing.T, l *authLab, r management.Request) *management.JobPage {
 func TestJobHistoryPagingAndArrivals(t *testing.T) {
 	l, h, r := historyLab(t)
 	empty := page(t, l, r)
-	if empty.Items == nil || len(empty.Items) != 0 || empty.NextCursor != "" {
+	if empty.Total != 0 || empty.Items == nil || len(empty.Items) != 0 || empty.NextCursor != "" {
 		t.Fatalf("empty %+v", empty)
 	}
 	ids := seed(t, l, 30, Success)
 	first := page(t, l, r)
-	if len(first.Items) != 25 || len(first.NextCursor) != 80 || first.Items[0].ID != ids[29] || first.Items[24].ID != ids[5] {
+	if first.Total != 30 || len(first.Items) != 25 || len(first.NextCursor) != 80 || first.Items[0].ID != ids[29] || first.Items[24].ID != ids[5] {
 		t.Fatalf("first page %d %q", len(first.Items), first.NextCursor)
 	}
 	it := first.Items[0]
@@ -73,7 +73,7 @@ func TestJobHistoryPagingAndArrivals(t *testing.T) {
 	seed(t, l, 1, "queued")
 	r.Cursor = first.NextCursor
 	second := page(t, l, r)
-	if len(second.Items) != 5 || second.NextCursor != "" || second.Items[0].ID != ids[4] || second.Items[4].ID != ids[0] {
+	if second.Total != 31 || len(second.Items) != 5 || second.NextCursor != "" || second.Items[0].ID != ids[4] || second.Items[4].ID != ids[0] {
 		t.Fatalf("second page %+v", second)
 	}
 	if h.batches != 0 {
@@ -106,7 +106,7 @@ func TestJobHistoryViewsAndInventory(t *testing.T) {
 		for _, it := range p.Items {
 			got[it.ID] = true
 		}
-		if len(p.Items) != len(list) || p.NextCursor != "" {
+		if p.Total != len(list) || len(p.Items) != len(list) || p.NextCursor != "" {
 			t.Fatalf("%s: %d items", view, len(p.Items))
 		}
 		for _, id := range list {
@@ -117,7 +117,7 @@ func TestJobHistoryViewsAndInventory(t *testing.T) {
 	}
 	r.View = "all"
 	p := page(t, l, r)
-	if len(p.Items) != len(states)+1 || h.batches == 0 {
+	if p.Total != len(states)+1 || len(p.Items) != len(states)+1 || h.batches == 0 {
 		t.Fatalf("all %d", len(p.Items))
 	}
 	raw, _ := json.Marshal(p)
@@ -146,19 +146,43 @@ func TestJobHistoryViewsAndInventory(t *testing.T) {
 	l.check(r, "unavailable")
 }
 
-func TestJobHistoryScanBudget(t *testing.T) {
+func TestJobHistorySparseView(t *testing.T) {
 	l, _, r := historyLab(t)
 	held := seed(t, l, 1, Review)[0]
-	seed(t, l, historyScan+10, Success)
+	seed(t, l, 1010, Success)
 	r.View = "review"
 	p := page(t, l, r)
-	if len(p.Items) != 0 || len(p.NextCursor) != 80 {
-		t.Fatalf("budgeted page %+v", p)
+	if p.Total != 1 || len(p.Items) != 1 || p.Items[0].ID != held || p.NextCursor != "" {
+		t.Fatalf("sparse view %+v", p)
 	}
-	r.Cursor = p.NextCursor
-	p = page(t, l, r)
-	if len(p.Items) != 1 || p.Items[0].ID != held || p.NextCursor != "" {
-		t.Fatalf("continued page %+v", p)
+}
+
+func TestJobHistoryPageSizes(t *testing.T) {
+	l, _, r := historyLab(t)
+	ids := seed(t, l, 100, Success)
+	for view, size := range map[string]int{"all/25": 25, "all/50": 50, "all/100": 100} {
+		r.View, r.Cursor = view, ""
+		for end := len(ids); end > 0; end -= size {
+			p := page(t, l, r)
+			if p.Total != len(ids) || len(p.Items) != size || (p.NextCursor != "") != (end > size) {
+				t.Fatalf("%s: total %d, page length %d, cursor %q", view, p.Total, len(p.Items), p.NextCursor)
+			}
+			for i, item := range p.Items {
+				if item.ID != ids[end-i-1] {
+					t.Fatal("skipped or repeated job")
+				}
+			}
+			r.Cursor = p.NextCursor
+		}
+	}
+	r.View = "all"
+	r.Cursor = page(t, l, r).NextCursor
+	r.View = "all/50"
+	l.check(r, "invalid")
+	r.Cursor = ""
+	for _, bad := range []string{"all/0", "active/10", "review/50/25", "finished/500", "other/25"} {
+		r.View = bad
+		l.check(r, "invalid")
 	}
 }
 
