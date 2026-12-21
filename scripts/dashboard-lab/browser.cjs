@@ -36,6 +36,26 @@ async function run(engine) {
   }
   const check = async (screen, capture = true) => {
     await p.waitForTimeout(200)
+    // Inventory every unavailable button on each loaded screen. Synthetic
+    // dispatch also exercises the guard when native disabled is bypassed.
+    const writes = report.writes.length
+    const disabled = await p.evaluate(async () => {
+      const snapshot = () => [location.href, ...[...document.querySelectorAll('.dialog,.editArea,#notice,input,form')]
+        .map(e => [e.outerHTML, e.value])]
+      const before = snapshot()
+      const controls = [...document.querySelectorAll('button[aria-disabled=true][title="Not connected yet"]')]
+      for (const button of controls) {
+        if (!button.disabled) throw Error('unguarded: ' + button.outerHTML)
+        button.click()
+        for (const key of ['Enter',' ']) button.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true}))
+        button.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true}))
+      }
+      await Promise.resolve()
+      if (JSON.stringify(before)!==JSON.stringify(snapshot())) throw Error('unavailable control changed the view')
+      return controls.map(b => b.innerText || b.title)
+    })
+    assert.equal(report.writes.length,writes)
+    ;(report.disabled ||= {})[screen] = disabled
     const data = await p.evaluate(() => ({
       names: Array.from(document.querySelectorAll('svg.iconify'), e=>e.outerHTML.match(/data-icon="([^"]+)/)?.[1] || e.getAttribute('class')),
       empty: document.querySelectorAll('span.iconify,svg.iconify:empty').length,
@@ -104,7 +124,7 @@ async function run(engine) {
     await click('Overview','tab')
     assert.equal(await p.getByRole('button',{name:'Deploy'}).getAttribute('aria-disabled'),'true')
     await p.getByRole('button',{name:'Deploy'}).dispatchEvent('click')
-    await notice().filter({hasText:'Not connected yet'}).waitFor()
+    assert.equal(await notice().filter({hasText:'Not connected yet'}).count(),0)
     await click('Account')
     await wait('.userMenu')
     await check('account')
@@ -170,8 +190,25 @@ async function run(engine) {
       assert.equal(await p.locator('.domainSettings').getByRole('button',{name}).getAttribute('aria-disabled'),'true')
     const runtime = p.locator('#runtime')
     await runtime.locator('dl').first().waitFor()
-    assert.equal(squash(await runtime.locator('dl').first().innerText()),'Health path /health Configured memory 512 MiB · Pending Live limit 256 MiB Uploads Enabled')
-    assert.equal(await runtime.getByRole('button',{name:'Edit'}).getAttribute('aria-disabled'),'true')
+    assert.match(squash(await runtime.locator('dl').first().innerText()),/Configured memory 512 MiB · Pending Live limit 256 MiB Uploads Enabled/)
+    const editMemory = runtime.getByRole('button',{name:'Edit',exact:true})
+    await editMemory.click()
+    const limit = runtime.getByLabel('Memory limit',{exact:true})
+    assert.equal(await limit.inputValue(),'512')
+    assert(await runtime.getByLabel('HTTP port').isDisabled())
+    await limit.fill('255')
+    await click('Review memory change')
+    assert.equal(await dialog().count(),0)
+    await limit.press('Escape')
+    await editMemory.click()
+    await limit.fill('640')
+    await click('Review memory change')
+    await dialog().getByText(/→ 640 MiB/).waitFor()
+    await click('Cancel')
+    await dialog().waitFor({state:'detached'})
+    assert(!report.writes.some(path=>path.endsWith('/memory')))
+    assert.doesNotMatch(await p.locator('body').innerText(),/Candidate saved/)
+    for (const name of ['Save candidate','Test in staging']) assert(await p.getByRole('button',{name}).isDisabled())
     for (const name of ['Stop site','Retire site'])
       assert.equal(await runtime.getByRole('button',{name}).getAttribute('aria-disabled'),'true')
     const env = p.locator('#environment')
@@ -432,7 +469,7 @@ async function run(engine) {
     const addDomain = domains.getByRole('button',{name:'Add domain'})
     assert.equal(await addDomain.getAttribute('aria-disabled'),'true')
     await addDomain.dispatchEvent('click')
-    await notice().filter({hasText:'Not connected yet'}).waitFor()
+    assert.equal(await notice().filter({hasText:'Not connected yet'}).count(),0)
     await check('domains')
     // The managed database with its live size; roles carry no generated names.
     await click('Database','tab')
@@ -821,7 +858,7 @@ async function run(engine) {
       'Go 1.26 Build template In use by 1 site','Node.js 26 Build template Template ready','Node.js 24 Build template Template ready'])
     assert.equal(await p.locator('.records [aria-disabled=true]').count(),5)
     await p.locator('.records tbody tr button').first().dispatchEvent('click')
-    await notice().filter({hasText:'Not connected yet'}).waitFor()
+    assert.equal(await notice().filter({hasText:'Not connected yet'}).count(),0)
     assert.equal(await dialog().count(),0)
     await check('server-runtimes')
     // Storage & backups: measured disk, whole-server backups, schedule,

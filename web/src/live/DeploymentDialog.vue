@@ -22,7 +22,7 @@ const approved = ref('')
 const sourcesReady = ref(false)
 const different = computed(() => action === 'approve-repository' && approved.value &&
   value.value.trim() && value.value.trim() !== approved.value)
-const value = ref(action === 'memory' ? site.memoryMiB : '')
+const value = ref(action === 'memory' ? model.memoryMiB ?? site.memoryMiB : '')
 const visibility = ref(site.rev ? site.visibility : '')
 const truncated = ref(false)
 const choices = [{ label: 'Local only', value: 'local' }, { label: 'Public internet', value: 'public' }]
@@ -138,7 +138,7 @@ async function submit() {
   }
 }
 onMounted(async () => {
-  if (!editable) return submit()
+  if (!editable || model.memoryMiB !== undefined) return submit()
   if (!['launch', 'approve-repository'].includes(action)) return
   busy.value = true
   try {

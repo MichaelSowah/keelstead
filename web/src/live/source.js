@@ -120,12 +120,12 @@ function settingsInto(site, x) {
     Uploads: onOff(x.uploads),
     'SPA fallback': onOff(x.spa)
   }
-  site.runtimeFields =
-    site.type === 2
-      ? ['SPA fallback']
-      : site.type === 4
-        ? ['Health path']
-        : [...(site.php ? ['HTTP port'] : []), 'Health path', 'Configured memory', 'Live limit', 'Uploads']
+  site.runtimeFields = site.type === 2 ? ['Index file', 'SPA fallback'] :
+    site.type === 4 ? ['Pinned address', 'Health path'] : [
+      'HTTP port', 'Health path', 'Configured memory', 'Live limit', 'Uploads', 'Grace period',
+      ...(site.type === 0 ? ['PHP threads', 'Max execution time', 'Max input time',
+        'Max input vars', 'Upload limit', 'POST limit', 'PHP directives', 'Page optimization'] : [])
+    ]
   const value = x.pending ? 'Hidden · not live yet' : 'Hidden'
   site.vars = x.variables.map((v) => ({ Name: v.name, Value: value, Type: v.secret ? 'Secret' : 'Setting' }))
 }
@@ -503,16 +503,18 @@ const aliases = {
   Databases: 'Database'
 }
 
-function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, dismiss, note, jump, centerActiveTab, confirm, modal }) {
+function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, open, dismiss, note, jump, centerActiveTab, confirm, modal }) {
   const router = useRouter()
   const route = useRoute()
   const c = useConsole({ allSites: true, accepted: (id, jobId, revision) => follow(id, jobId, revision) })
   provide('deploymentFailure', c.lookupFailure)
-  provide('deploymentAction', (site, action, candidate) => open({
+  const deployment = (site, action, candidate, memoryMiB) => open({
+    memoryMiB,
     kind: 'deployment', action, site, candidate, title: jobName({ operation: action }),
     send: c.applicationRequest, failure: c.lookupFailure,
     accepted: id => router.push('/jobs/' + id)
-  }))
+  })
+  provide('deploymentAction', deployment)
   async function releaseDetails(site, release) {
     const controller = new AbortController()
     open({ kind: 'confirm', label: 'Done', title: 'Release r' + release.rev, text: 'Reading release…' })
@@ -1022,6 +1024,21 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
     })
   }
   return {
+    runtimeSettings(site, spec) {
+      const enabled = site.container && !site.staging && !site.privateRecovery && Number.isInteger(site.memoryMiB)
+      const locked = spec.fields.map(([key]) => key).filter(k => !['Configured memory', 'Live limit', 'Uploads'].includes(k))
+      return {
+        ...spec, locked, attrs: enabled ? {} : spec.attrs,
+        tip: enabled ? 'Memory changes apply on the next deployment or restart.' : 'Not connected yet',
+        edit() {
+          if (!enabled || curr.value?.id !== site.id) return
+          form('Runtime settings', [['Memory limit', 'number', site.type === 0 ? 256 : 128, 65536]],
+            { 'Memory limit': site.memoryMiB }, values => {
+              if (curr.value?.id === site.id) deployment(site, 'memory', null, Number(values['Memory limit']))
+            }, 'Review memory change', 'Limit in MiB. Review before saving. Restart or deploy separately to apply.')
+        }
+      }
+    },
     create: () => application('register'),
     rollback: site => application('rollback', site),
     go,
@@ -1117,7 +1134,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
       error: '',
       portError: '',
       resolved: '',
-      attrs: { 'aria-disabled': 'true', title: 'Not connected yet' },
+      attrs: { disabled: true, 'aria-disabled': 'true', title: 'Not connected yet' },
       get service() {
         return serviceSite(curr.value)
       },
@@ -1142,9 +1159,9 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
             : 'The image sets the folder the application uses.'
       },
       reset() {},
-      browse: () => note('Not connected yet'),
+      browse() {},
       finish() {},
-      save: () => note('Not connected yet')
+      save() {}
     }),
     // The site itself, outside the console, without the console's address.
     openSite: (a) => window.open('https://' + a.name, '_blank', 'noopener,noreferrer'),

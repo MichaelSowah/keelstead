@@ -53,7 +53,7 @@ const columns = computed(() =>
           color="neutral"
           class="link"
           v-bind="action.attrs"
-          @click="$emit('action', action, row.index)"
+          @click="!action.attrs?.disabled && $emit('action', action, row.index)"
         >
           {{ action.name }}
         </UButton>

@@ -6,7 +6,7 @@ export default { setup: useDashboard }
   <form
     v-if="s.page === 'Settings'"
     class="card domainSettings bottom"
-    @submit.prevent="directory.save()"
+    @submit.prevent="!directory.locked && directory.save()"
     autocomplete="off"
   >
     <div class="domainHeading row">
@@ -48,7 +48,7 @@ export default { setup: useDashboard }
             class="btn"
             :disabled="!!editing"
             v-bind="directory.attrs || {}"
-            @click="directory.browse()"
+            @click="!directory.locked && directory.browse()"
           >
             <Icon name="folder-open" :size="16" />
             Browse directory
@@ -111,14 +111,19 @@ export default { setup: useDashboard }
           type="submit"
           class="primary"
           v-bind="directory.attrs || {}"
-          :disabled="!!editing || !directory.changed || !!directory.error || !!directory.portError"
+          :disabled="directory.locked || !!editing || !directory.changed || !!directory.error || !!directory.portError"
         >
           Save changes
         </UButton>
       </div>
     </div>
   </form>
-  <div v-if="s.page === 'Settings' && curr.pending" class="banner bottom wrap">
+  <div v-if="s.page === 'Settings' && directory.locked" class="row wrap bottom">
+    <UButton disabled title="Not connected yet">Save candidate</UButton>
+    <UButton disabled title="Not connected yet">Test in staging</UButton>
+    <small>Not connected yet</small>
+  </div>
+  <div v-else-if="s.page === 'Settings' && curr.pending" class="banner bottom wrap">
     <span>
       Candidate saved.
       <template v-if="directory.pending">
@@ -133,6 +138,7 @@ export default { setup: useDashboard }
       color="neutral"
       class="link"
       :disabled="!!editing || directory.changed"
+      v-bind="off('drafts')"
       @click="drafts(curr)"
     >
       Test in staging

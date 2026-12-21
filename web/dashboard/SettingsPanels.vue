@@ -22,7 +22,7 @@ export default { components: { DashboardPanel, RecordTable }, setup: useDashboar
         v-if="recs.add && !editing && !closed"
         class="btn smallbtn"
         v-bind="recs.add.attrs"
-        @click.stop.prevent="recs.add.fn()"
+        @click.stop.prevent="!recs.add.attrs?.disabled && recs.add.fn()"
       >
         <Icon v-if="recs.add.icon" :name="recs.add.icon" :size="15" />
         {{ recs.add.name }}
@@ -101,7 +101,7 @@ export default { components: { DashboardPanel, RecordTable }, setup: useDashboar
           v-if="editing?.key !== title"
           class="btn"
           v-bind="recs.attrs"
-          @click="inlineAt(title, recs.edit)"
+          @click="!recs.attrs?.disabled && inlineAt(title, recs.edit)"
         >
           <Icon name="pencil" />
           Edit
@@ -148,6 +148,12 @@ export default { components: { DashboardPanel, RecordTable }, setup: useDashboar
               <dd><UInput class="ksInput" v-model="editing.values.Expression" required /></dd>
             </div>
           </dl>
+          <dl v-if="recs.locked">
+            <div v-for="[key, value] in recs.fields.filter(([k]) => recs.locked.includes(k))" :key="key">
+              <dt>{{ key }}<small>Not connected yet</small></dt>
+              <dd><UInput :aria-label="key" disabled :model-value="value" /></dd>
+            </div>
+          </dl>
           <p class="red" role="alert" v-if="editing.error">{{ editing.error }}</p>
           <div class="end">
             <UButton type="button" color="neutral" variant="outline" @click="editing = null">Cancel</UButton>
@@ -161,7 +167,8 @@ export default { components: { DashboardPanel, RecordTable }, setup: useDashboar
           <div v-for="[k, v] in recs.fields">
             <dt>
               {{ k }}
-              <small v-if="fieldHelp[k]">{{ fieldHelp[k] }}</small>
+              <small v-if="recs.locked?.includes(k)">Not connected yet</small>
+              <small v-else-if="fieldHelp[k]">{{ fieldHelp[k] }}</small>
             </dt>
             <dd>{{ v }}</dd>
           </div>
