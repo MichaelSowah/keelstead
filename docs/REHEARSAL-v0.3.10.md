@@ -73,7 +73,7 @@ exists. Keep previous evidence intact. Adapt the [Mac monitor](REHEARSAL-v0.3.6.
 to the new directory and only `hello.keelstead.dev` (public r6). Monitor `hello.keelstead.test`
 (local r10) on the host with the local CA on 8443. Keep both monitors running through Gate G, including the temporary return.
 
-Verify both candidate packages locally using [the recorded hashes](milestones/v0.3.10.md#package-identity),
+Verify both candidate packages locally using [the recorded hashes](milestones/v0.3.10.md#rehearsed-candidate-rc3),
 transfer only AMD64 and check the same archive digest, REVISION, dashboard and extracted SHA256SUMS
 on the host. Verify the saved installed files and released v0.3.9 files separately. Stop on any unit or configuration drift.
 
