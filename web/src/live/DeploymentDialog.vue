@@ -12,8 +12,11 @@ const problem = ref('')
 const review = ref()
 const domain = ref('')
 const repository = ref('')
-const domainMismatch = computed(() => domain.value !== '' && domain.value !== review.value?.domain)
-const repositoryMismatch = computed(() => repository.value !== '' && repository.value !== review.value?.repository)
+const domainBlur = ref(false)
+const repositoryBlur = ref(false)
+const sourceBlur = ref(false)
+const domainMismatch = computed(() => domainBlur.value && domain.value !== '' && domain.value !== review.value?.domain)
+const repositoryMismatch = computed(() => repositoryBlur.value && repository.value !== '' && repository.value !== review.value?.repository)
 const password = ref('')
 const acknowledged = ref(false)
 const uncertain = ref(false)
@@ -90,6 +93,7 @@ const ready = computed(() => {
 })
 function edit() {
   if (review.value?.publish) model.title = 'Activate release'
+  domainBlur.value = repositoryBlur.value = sourceBlur.value = false
   review.value = null
   domain.value = repository.value = password.value = problem.value = ''
   acknowledged.value = false
@@ -166,9 +170,9 @@ onUnmounted(() => { password.value = ''; controller.abort() })
         <div><dt>Approved repository</dt><dd>{{ approved }}</dd></div>
         <div v-if="different"><dt>Requested repository</dt><dd>{{ value.trim() }}</dd></div>
       </dl>
-      <p v-if="different" class="red" role="alert">{{ errors.repository_locked }}</p>
+      <p v-if="different && sourceBlur" class="red" role="alert">{{ errors.repository_locked }}</p>
       <label v-if="action === 'approve-repository'">Image repository
-        <UInput v-model="value" variant="none" class="controlField" placeholder="ghcr.io/team/app" required />
+        <UInput v-model="value" @blur="sourceBlur = true" @input="sourceBlur = false" variant="none" class="controlField" placeholder="ghcr.io/team/app" required />
       </label>
       <label v-if="action === 'approve-origin'">Origin URL
         <UInput v-model="value" variant="none" class="controlField" placeholder="https://app.example.org" required />
@@ -193,12 +197,12 @@ onUnmounted(() => { password.value = ''; controller.abort() })
       <dl><div v-for="[k,v] in facts" :key="k"><dt>{{ k }}</dt><dd>{{ v }}</dd></div></dl>
       <PublishWarning v-if="review.publish" v-model="acknowledged" />
       <label v-if="typed">Type {{ site.name }} to confirm
-        <UInput v-model="domain" variant="none" class="controlField" :readonly="uncertain" required
+        <UInput v-model="domain" @blur="domainBlur = true" @input="domainBlur = false" variant="none" class="controlField" :readonly="uncertain" required
           :aria-invalid="domainMismatch || undefined" :aria-describedby="domainMismatch ? 'domain-mismatch' : undefined" />
       </label>
       <small v-if="domainMismatch" id="domain-mismatch" role="alert" class="red">The domain does not match. Type {{ review.domain }} exactly.</small>
       <label v-if="action === 'approve-repository'">Type the exact repository
-        <UInput v-model="repository" variant="none" class="controlField" :readonly="uncertain" required
+        <UInput v-model="repository" @blur="repositoryBlur = true" @input="repositoryBlur = false" variant="none" class="controlField" :readonly="uncertain" required
           :aria-invalid="repositoryMismatch || undefined" :aria-describedby="repositoryMismatch ? 'repository-mismatch' : undefined" />
       </label>
       <small v-if="repositoryMismatch" id="repository-mismatch" role="alert" class="red">The repository does not match. Type {{ review.repository }} exactly.</small>

@@ -26,7 +26,10 @@ export default { components: { ApplicationDialog, DeploymentDialog }, setup: use
     <template #content>
       <div v-if="modal" class="dialog" role="document">
         <div class="between">
-          <h2>{{ modal.title }}</h2>
+          <h2 aria-live="polite">
+            <Icon v-if="modal.tracking || modal.sending" name="loader" class="spin" />
+            {{ modal.title }}
+          </h2>
           <UButton variant="link" color="neutral" class="ic" @click="closePanel" aria-label="Close">
             <Icon name="x" />
           </UButton>
@@ -126,7 +129,8 @@ export default { components: { ApplicationDialog, DeploymentDialog }, setup: use
         <ApplicationDialog v-if="modal.kind === 'application'" :key="modal.action" :model="modal" @cancel="closePanel" />
         <template v-for="f in [modal.values]">
           <form v-if="['form', 'confirm'].includes(modal.kind)" @submit.prevent="submit" autocomplete="off">
-            <p v-if="modal.text">{{ modal.text }}</p>
+            <p v-if="modal.text" role="status">{{ modal.text }}</p>
+            <p v-if="modal.refreshError" role="alert">The page could not refresh. The job result above is unchanged.</p>
             <dl v-if="modal.facts">
               <div v-for="[key, value] in modal.facts">
                 <dt>{{ key }}</dt>
@@ -168,6 +172,8 @@ export default { components: { ApplicationDialog, DeploymentDialog }, setup: use
             </label>
             <p class="red" role="alert" v-if="modal.error">{{ modal.error }}</p>
             <div class="end">
+              <UButton v-if="modal.retryRead" type="button" variant="link" @click="modal.retryRead()">Check again</UButton>
+              <UButton v-if="modal.receipt" type="button" variant="link" @click="modal.viewJob()">View job</UButton>
               <UButton v-if="modal.registered" variant="link" class="primary" type="button" @click="go('Overview', { id: modal.registered })">Open Overview</UButton>
               <UButton
                 variant="link"
@@ -186,7 +192,7 @@ export default { components: { ApplicationDialog, DeploymentDialog }, setup: use
                 class="primary"
                 :class="{ danger: modal.danger }"
               >
-                {{ modal.label }}
+                {{ modal.tracking ? 'Close' : modal.label }}
               </UButton>
             </div>
           </form>

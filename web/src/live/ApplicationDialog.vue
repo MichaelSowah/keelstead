@@ -11,6 +11,7 @@ const choices = Object.entries(types).map(([value, label]) => ({ value, label })
 const form = reactive({ domain: '', type: 'node', port: 3000, healthPath: '/', spa: false })
 const plan = ref(null)
 const typed = ref('')
+const typedBlur = ref(false)
 const password = ref('')
 const acknowledged = ref(false)
 const waiting = ref(false)
@@ -163,7 +164,9 @@ onUnmounted(() => controller.abort())
         </label>
       </template>
       <label v-if="rollback">Type {{ plan.domain }} to confirm
-        <UInput variant="none" class="controlField" v-model="typed" :readonly="uncertain" required />
+        <UInput variant="none" class="controlField" v-model="typed" :readonly="uncertain" required
+          @blur="typedBlur = true" @input="typedBlur = false" />
+        <small v-if="typedBlur && typed && typed !== plan.domain" role="alert" class="red">Type {{ plan.domain }} exactly.</small>
       </label>
     </template>
     <p v-if="error" role="alert" :class="uncertain ? 'caution' : 'red'">{{ error }}</p>

@@ -512,7 +512,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
     memoryMiB,
     kind: 'deployment', action, site, candidate, title: jobName({ operation: action }),
     send: c.applicationRequest, failure: c.lookupFailure,
-    accepted: id => router.push('/jobs/' + id)
+    accepted: trackAction
   })
   provide('deploymentAction', deployment)
   async function releaseDetails(site, release) {
@@ -622,6 +622,59 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
     return ''
   }
   const registered = job => job.operation === 'register' && job.state === 'succeeded' && job.siteActive ? job.environmentId : ''
+  // Follow the receipt independently of the current route. Never submit again
+  // on a polling error or replace a dialog belonging to another operation.
+  function trackAction(id) {
+    const origin = route.fullPath
+    const flight = new AbortController()
+    const { signal } = flight
+    confirm('Request accepted', 'Waiting for job status…', 'Done', null, {
+      receipt: id, tracking: true, facts: [['Job ID', id]], viewJob: () => taskDetails({ id })
+    })
+    const panel = modal.value
+    const stop = watch(modal, () => { flight.abort(); stop() }, { flush: 'sync' })
+    async function poll() {
+      panel.retryRead = null
+      try {
+        for (let delay = 1000; !signal.aborted; delay = Math.min(delay * 2, 10000)) {
+          if (document.hidden || Date.now() - started >= 60000) {
+            panel.text = 'Updates paused. Check the job to resume.'
+            panel.retryRead = resume
+            return
+          }
+          const job = await request('jobs/' + id, signal)
+          if (signal.aborted || origin !== route.fullPath) return
+          if (job.id !== id || !validSummary(job)) throw new Failure()
+          panel.title = jobName(job) + ' · ' + statusLabel(job.state)
+          panel.facts = jobFacts(job)
+          panel.tracking = !finished(job)
+          panel.text = panel.tracking ? 'Closing this dialog leaves the job running. Find it in Activity.' : jobText(job)
+          panel.registered = registered(job)
+          if (!panel.tracking) {
+            await refreshView()
+            return
+          }
+          await sleep(delay, signal)
+        }
+      } catch (err) {
+        if (signal.aborted) return
+        c.lookupFailure(err)
+        panel.text = 'Job accepted. Could not read its status. Check again or open Activity.'
+        panel.retryRead = resume
+      }
+    }
+    async function refreshView() {
+      if (signal.aborted || origin !== route.fullPath) return
+      panel.retryRead = null
+      await c.refresh()
+      if (signal.aborted) return
+      panel.refreshError = !!(c.notice.value || c.cooldown.value)
+      if (panel.refreshError) panel.retryRead = refreshView
+    }
+    let started
+    function resume() { started = Date.now(); void poll() }
+    resume()
+  }
   watch(c.job, (job) => {
     if (!job || route.name !== 'job') return
     const shown = modal.value?.jobId === job.id ? modal.value : null
@@ -1020,7 +1073,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
     open({
       kind: 'application', title: site ? 'Roll back release' : 'Add Application',
       site, action, send: c.applicationRequest,
-      accepted: id => router.push('/jobs/' + id)
+      accepted: trackAction
     })
   }
   return {

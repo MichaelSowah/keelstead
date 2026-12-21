@@ -1127,7 +1127,8 @@ async function run(engine) {
     await click('Retry same request')
     const repeated=await replay
     assert.equal(repeated.status(),200)
-    await p.waitForURL(base+'/jobs/'+originalID)
+    await dialog().getByText(originalID).waitFor()
+    assert.equal(new URL(p.url()).pathname,'/environments')
     assert.equal(report.writes.filter(path=>path===actionPath).length,2)
     await dialog().getByText(/Registered, not yet deployed/).waitFor({timeout:12000})
     await click('Open Overview')
@@ -1163,12 +1164,17 @@ async function run(engine) {
     }
     const actionButton=name=>dialog().getByRole('button',{name,exact:true})
     const finishAction=async name=>{
+      const origin=p.url()
       await actionButton(name).click()
       await dialog().getByText(/Succeeded/).first().waitFor({timeout:12000})
+      assert.equal(p.url(),origin)
+      await actionButton('View job').waitFor()
     }
     await deployPage(0)
     await click('Approve repository')
     await dialog().getByLabel('Image repository').fill(repo+'-other')
+    assert.equal(await dialog().getByText(/Changing the repository/).count(),0)
+    await dialog().getByLabel('Image repository').blur()
     await dialog().getByText(/Changing the repository/).waitFor()
     assert(await actionButton('Review').isDisabled())
     await check('repository-locked')
@@ -1178,6 +1184,7 @@ async function run(engine) {
     const confirmRepo=actionButton('Approve repository')
     const reenter=dialog().getByLabel('Operator password')
     await retype.fill(repo+'x')
+    assert.equal(await dialog().getByText(/The repository does not match/).count(),0)
     await reenter.fill('fixture long password')
     await typed.fill('northline.app')
     const repoMismatch=dialog().getByText(/The repository does not match/)
@@ -1189,6 +1196,8 @@ async function run(engine) {
     await check('repository-mismatch')
     await retype.fill(repo)
     await typed.fill('northline.ap')
+    assert.equal(await domainMismatch.count(),0)
+    await typed.blur()
     await domainMismatch.waitFor()
     assert((await domainMismatch.innerText()).includes('northline.app'))
     assert.equal(await typed.getAttribute('aria-invalid'),'true')
@@ -1229,7 +1238,8 @@ async function run(engine) {
     await actionButton('Deploy privately').click()
     await actionButton('Retry same request').click()
     await dialog().getByText(/Succeeded/).first().waitFor({timeout:12000})
-    assert(p.url().endsWith(await p.evaluate(()=>window.labLaunchID)))
+    await dialog().getByText(await p.evaluate(()=>window.labLaunchID)).waitFor()
+    assert(p.url().endsWith('#deployments'))
     await check('launch-replay',false)
     const readyCandidate=async (i,kind)=>{
       const path=site.slice(0,-1)+i
