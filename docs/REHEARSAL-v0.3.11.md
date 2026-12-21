@@ -1266,8 +1266,11 @@ test "$(stat -c '%u:%g:%a' "$W")" = 0:0:700
 | `ledger` through its closing brace, before the call writing `settled` | 26 |
 
 **Host reviewer, read-only drift check.** Keep outside producers idle.
-Compare against the recorded end of D. The original `app-ks0311` had
-the wrong port. Its replacement was `pp-ks0311`. Both are retired.
+Compare against the recorded end of D. In `$W/targets` the reviewer used
+`wrongport-app-ks0311.keelstead.test` as a label for the retired
+`app-ks0311.keelstead.test` registration with the wrong port. Keep the
+evidence unchanged. Only the exact label and UUID paired below map to
+that domain. Its replacement, `pp-ks0311.keelstead.test`, is also retired.
 Neither is a live target. Check the pause backup ID in history and space
 for four more full sets, the safety capture and the return job.
 
@@ -1295,12 +1298,28 @@ witness running | grep -E '^(server |operator |requests |api_actions |queue |kee
 grep -E '^(server |operator |requests |api_actions )' "$W/before-console"
 test "$(awk 'END{print NR}' "$W/actions")" = 50
 test "$(awk 'END{print NR}' "$W/targets")" = 9
-for name in app-ks0311.keelstead.test pp-ks0311.keelstead.test; do
+for name in wrongport-app-ks0311.keelstead.test pp-ks0311.keelstead.test; do
   awk -v n="$name" '$1==n{hits++} END{exit hits!=1}' "$W/targets"
 done
 retired_targets() {
-  keelstead site retired | awk 'NR>1{print $2,$1}' | sort |
-    comm -23 <(sort "$W/targets") - | awk 'NF{print; bad=1} END{exit bad}'
+  keelstead site retired | awk -v wrong="69bce6b0-f0b4-4a19-b4d9-82902fcd98a9" \
+    -v label="wrongport-app-ks0311.keelstead.test" '
+    FILENAME != "-" {
+      if (NF != 2 || $2 in expected || ($1 == label) != ($2 == wrong)) {
+        print "Invalid target:", $0; bad=1
+      }
+      expected[$2] = ($2 == wrong ? "app-ks0311.keelstead.test" : $1)
+      next
+    }
+    FNR == 1 { next }
+    $1 in expected {
+      seen[$1]++
+      if ($2 != expected[$1]) { print "Wrong retired domain:", $1, $2; bad=1 }
+    }
+    END {
+      for (id in expected) if (seen[id] != 1) { print "Missing or duplicate retired ID:", id; bad=1 }
+      exit bad
+    }' "$W/targets" -
 }
 retired_targets
 ledger
