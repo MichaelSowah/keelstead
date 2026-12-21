@@ -28,6 +28,7 @@ type Selection struct {
 	Memory       int64  `json:"memoryMiB,omitempty"`
 }
 type Confirmation struct {
+	Consent         bool `json:"consent,omitempty"`
 	SchemaUnchanged bool `json:"schemaUnchanged,omitempty"`
 	Selection
 	Expected        int64  `json:"expectedRevision"`
@@ -37,6 +38,7 @@ type Confirmation struct {
 	Publish         bool   `json:"publish,omitempty"`
 }
 type DeploymentPlan struct {
+	Continuing           bool   `json:"continuing,omitempty"`
 	StageRevision        int64  `json:"stageRevision,omitempty"`
 	Runtime              string `json:"runtime,omitempty"`
 	CheckedAt            string `json:"checkedAt,omitempty"`
@@ -81,13 +83,13 @@ func DeploymentAction(op string) bool {
 		return true
 	}
 	switch op {
-	case "stage-promote", "stage-prepare", "stage-create", "stage-seed", "start", "stop", "restart", "memory", "approve-origin", "approve-repository", "launch", "discard", "activate":
+	case "retire", "stage-retire", "stage-promote", "stage-prepare", "stage-create", "stage-seed", "start", "stop", "restart", "memory", "approve-origin", "approve-repository", "launch", "discard", "activate":
 		return true
 	}
 	return false
 }
 func Typed(op string) bool {
-	return strings.HasPrefix(op, "stage-") || op == "activate" || op == "approve-origin" || op == "approve-repository" || op == "stop" || op == "restart"
+	return op == "retire" || strings.HasPrefix(op, "stage-") || op == "activate" || op == "approve-origin" || op == "approve-repository" || op == "stop" || op == "restart"
 }
 
 // Reject duplicates, unknown keys (including case variants), nulls and
@@ -136,6 +138,8 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 	stage := StageVerb(op) != op
 	op = StageVerb(op)
 	switch op {
+	case "stage-retire", "retire":
+		ok = preview || take("consent") && in.Consent
 	case "stage-promote":
 		ok = preview || !take("schemaUnchanged") || in.SchemaUnchanged
 		if take("origin") {
@@ -184,7 +188,7 @@ type Verification struct {
 
 func (v Verification) Valid() bool {
 	switch v.Operation {
-	case "stage-promote", "stage-approve-repository", "stage-approve-origin", "stage-seed", "approve-repository", "approve-origin", "activate", "rollback":
+	case "stage-retire", "retire", "stage-promote", "stage-approve-repository", "stage-approve-origin", "stage-seed", "approve-repository", "approve-origin", "activate", "rollback":
 		return backup.ValidID(v.Environment) && PlanHash.MatchString(v.Plan)
 	}
 	return false

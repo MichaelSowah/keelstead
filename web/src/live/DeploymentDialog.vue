@@ -7,6 +7,8 @@ import { readSources } from '../deployments'
 const { model } = defineProps({ model: { type: Object, required: true } })
 defineEmits(['cancel'])
 const { action:verb, site, candidate } = model
+const retiring = ['stage-retire', 'retire'].includes(verb)
+const consent = ref(false)
 const promotion = verb === 'stage-promote'
 const checking = computed(() => promotion && !model.promoting)
 const schema = ref(false)
@@ -43,9 +45,11 @@ const signal = controller.signal
 let key, selection, submission
 const stageName = ref(site.prepared?.domain || '')
 const clone = ['stage-prepare', 'stage-create', 'stage-seed'].includes(action)
-const typed = stage || clone || ['approve-repository', 'approve-origin', 'stop', 'restart', 'activate'].includes(action)
+const typed = retiring || stage || clone || ['approve-repository', 'approve-origin', 'stop', 'restart', 'activate'].includes(action)
 const editable = chooseOrigin || ['stage-prepare', 'launch', 'memory', 'approve-origin', 'approve-repository', 'activate'].includes(action)
 const advice = {
+  retire: (model.replacing ? 'This removes the old copy first. If replacement fails, there will be no staging copy. ' : '') +
+    'Traffic will stop for this domain. The name can be reused. Files, databases, history and backups remain. External services keep running.',
   'stage-promote': 'Check the two live routes, staged release, migration history, isolation and production capacity. These checks do not move traffic.',
   'stage-prepare': 'Save the current release and settings as a baseline. This does not reserve the name or create a site.',
   'stage-create': 'Create a separate staging environment. No production credentials, scheduled tasks or uploads will be copied.',
@@ -61,6 +65,8 @@ const advice = {
   restart: 'Registry access is required. Keelstead will pull the exact active image, apply pending settings and switch after readiness checks.'
 }
 const errors = {
+  stage_attached: 'Remove the staging copy before retiring production.',
+  schedule_active: 'Check the backup timer. Disable the site schedule and wait for any running backup to finish.',
   capacity: 'Insufficient capacity for this release.',
   checks_failed: 'The route, release or health check failed. Inspect both sites before trying again.',
   ledger_pending: 'Migration work is pending. Review the ledger and use the CLI for expansion.',
@@ -99,6 +105,9 @@ const facts = computed(() => {
     ['Runtime',p.runtime],['Upstream',p.origin],['Pinned address',p.address],['Schema','No pending migrations'],
     ['Production settings','r'+p.config], ['Memory',site.container ? p.memoryMiB+' MiB' : ''],
     ['Worker drain',site.container ? p.workers + ' workers · Scheduler ' + (p.scheduler ? 'enabled' : 'disabled') : '']].filter(([,v])=>v)
+  if (retiring) return [['Domain',p.domain],['Environment ID',site.id],['Traffic', p.visibility || 'Not published'],
+    ['Revision','r'+p.revision],['Dependencies','No dependent stage'],['Site backup timer','Inactive'],
+    ['Operation',p.continuing ? 'Continue interrupted retirement' : 'Retire this environment']]
   if (clone) return [['Production', site.name + ' · r' + p.revision], ['Staging', p.stageDomain], ['Access', 'Local only'],
     ['Release', p.release], ['Database', p.database], ['Uploads', p.uploads ? 'Empty directory' : 'None'], ['Expiry', 'Manual']]
   if (action === 'approve-repository') return [['Repository', p.repository]]
@@ -122,6 +131,7 @@ const ready = computed(() => {
       (!sourcesReady.value || different.value || !value.value.trim() || (action === 'launch' && site.container && !approved.value))) return false
   if (!p) return action === 'activate' ? !!visibility.value : action !== 'launch' || !!value.value
   if (uncertain.value) return true
+  if (retiring && !consent.value) return false
   return (!typed || domain.value === p.domain) && (action !== 'approve-repository' || repository.value === p.repository) &&
     (!p.publish || acknowledged.value) && (!p.protected || password.value.length > 0)
 })
@@ -144,7 +154,7 @@ async function submit() {
       selection = input.value
       const result = await model.send(verb, site.id, signal, selection)
       if (result?.action !== verb || result.domain !== site.name || result.revision !== site.rev ||
-          (clone && result.stageDomain !== selection.stageDomain) || (action === 'stage-seed' && !result.protected) ||
+          (retiring && !result.protected) || (clone && result.stageDomain !== selection.stageDomain) || (action === 'stage-seed' && !result.protected) ||
           !/^[a-f0-9]{64}$/.test(result.planDigest) || typeof result.protected !== 'boolean' ||
           typeof result.publish !== 'boolean' || (result.publish || action.startsWith('approve-')) && !result.protected ||
           candidate && result.candidateId !== candidate.id) throw new Failure(409, 'stale_plan')
@@ -184,6 +194,7 @@ async function submit() {
     model.sending = true
     key ||= crypto.randomUUID()
     submission ||= { ...selection, expectedRevision: p.revision, planDigest: p.planDigest,
+      ...(retiring && { consent:true }),
       ...(promotion && site.container && { schemaUnchanged:true }),
       ...(typed && { typedDomain: domain.value }), ...(action === 'approve-repository' && { typedRepository: repository.value }),
       ...(p.publish && { publish: true }) }
@@ -231,7 +242,7 @@ onUnmounted(() => { password.value = ''; controller.abort() })
 <template>
   <form class="applicationFlow deployFlow" @submit.prevent="submit" autocomplete="off">
     <div class="registrationDomain">Production<strong>{{ site.name }}</strong></div>
-    <p v-if="stage">Private staging · {{ site.name }}. Changes here do not update production settings.</p>
+    <p v-if="stage && !retiring">Private staging · {{ site.name }}. Changes here do not update production settings.</p>
     <p :class="{ caution: ['approve-repository', 'stop'].includes(action) }">{{ advice[action] }}</p>
     <template v-if="!review">
       <label v-if="action === 'stage-prepare'">Staging domain
@@ -266,6 +277,10 @@ onUnmounted(() => { password.value = ''; controller.abort() })
     </template>
     <template v-else>
       <dl><div v-for="[k,v] in facts" :key="k"><dt>{{ k }}</dt><dd>{{ v }}</dd></div></dl>
+      <template v-if="retiring">
+        <p v-if="review.continuing" class="caution">An earlier retirement stopped partway. Continue only after checking this environment ID.</p>
+        <UCheckbox v-model="consent" :disabled="uncertain" label="I understand this site will stop serving and its name can be reused" />
+      </template>
       <p v-if="expired" role="alert">Checks expired. Close and run checks again.</p>
       <template v-if="promotion && !checking">
         <p class="caution">Keelstead will verify a production backup, drain workers and switch traffic. Production data, settings, uploads and scheduler ownership stay in production. Rollback changes the release only.</p>

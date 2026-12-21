@@ -35,7 +35,7 @@ func (m SiteManager) ManagementDeployment(ctx context.Context, id, op string, in
 				return e
 			}
 		}
-		if management.StageVerb(op) != op {
+		if op == "stage-retire" || management.StageVerb(op) != op {
 			_, b.Pair, e = stagePair(ctx, db, s, op)
 			if e != nil {
 				return e
@@ -57,7 +57,7 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 	var p management.DeploymentPlan
 	const invalid = agent.Refusal("invalid")
 	const stale = agent.Refusal("stale_plan")
-	stage := management.StageVerb(op) != op
+	stage := op == "stage-retire" || management.StageVerb(op) != op
 	if s.Recovery || (!stage && s.EnvironmentName != "production") || !management.DeploymentAction(op) {
 		return p, invalid
 	}
@@ -65,6 +65,9 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 		return p, stale
 	}
 	p = management.DeploymentPlan{Action: op, Domain: s.Domain, Type: s.Type, Revision: s.Revision, Health: s.Health, Config: s.Config, Repository: s.Repository, Visibility: s.Mode, Release: releaseDigest(s.Active)}
+	if retiringAction(op) {
+		return m.retirementPlan(ctx, db, s, b, p)
+	}
 	if op == "stage-promote" {
 		return m.promotionReview(ctx, db, s, b, p, in)
 	}

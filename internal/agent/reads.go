@@ -306,7 +306,7 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 		}
 		if h.state == Failed {
 			switch result {
-			case "domain_taken", "stale_plan", "image_pull_failed", "readiness_failed", "capacity", "storage", "port_reserved", "port_range_overlap", "unavailable":
+			case "retirement_pending", "domain_taken", "stale_plan", "image_pull_failed", "readiness_failed", "capacity", "storage", "port_reserved", "port_range_overlap", "unavailable":
 				out.ResultCode = result
 			}
 		}

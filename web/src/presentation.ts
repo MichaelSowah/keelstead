@@ -60,7 +60,7 @@ const operations: Record<string, string> = {
   'stage-launch': 'Staging · Deploy privately',
   'stage-discard': 'Staging · Discard candidate',
   'stage-activate': 'Staging · Activate locally',
-  'stage-promote': 'Promote release', 'stage-prepare': 'Prepare staging', 'stage-create': 'Create private copy', 'stage-seed': 'Create masked copy',
+  'retire': 'Retire application', 'stage-retire': 'Remove private copy', 'stage-promote': 'Promote release', 'stage-prepare': 'Prepare staging', 'stage-create': 'Create private copy', 'stage-seed': 'Create masked copy',
   register: 'Register application', backup: 'Capture backup', deploy: 'Deploy release', rollback: 'Roll back release', promote: 'Promote release',
   migrate: 'Run migration', discard: 'Discard candidate', launch: 'Deploy privately', activate: 'Activate release',
   'approve-repository': 'Approve repository', 'approve-origin': 'Approve origin',

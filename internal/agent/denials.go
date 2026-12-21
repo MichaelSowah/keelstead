@@ -25,7 +25,7 @@ type denialBuffer struct {
 
 func denialReason(reason string) string {
 	switch reason {
-	case "reauth_expired", "reauth_throttled", "reauth_denied", "reauth_required", "port_reserved", "port_range_overlap", "ledger_pending", "same_release", "checks_failed", "capacity", "repository_locked", "review_hold", "action_limit", "domain_taken", "dispatch_paused", "dispatch_blocked", "stale_plan", "origin", "csrf", "session", "login", "throttled", "invalid", "unavailable", "anonymous", "busy", "not_found", "backup_limit", "conflict", "stale_revision", "insufficient_storage":
+	case "reauth_expired", "reauth_throttled", "reauth_denied", "reauth_required", "port_reserved", "port_range_overlap", "stage_attached", "schedule_active", "ledger_pending", "same_release", "checks_failed", "capacity", "repository_locked", "review_hold", "action_limit", "domain_taken", "dispatch_paused", "dispatch_blocked", "stale_plan", "origin", "csrf", "session", "login", "throttled", "invalid", "unavailable", "anonymous", "busy", "not_found", "backup_limit", "conflict", "stale_revision", "insufficient_storage":
 		return reason
 	default:
 		return "invalid"

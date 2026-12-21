@@ -123,6 +123,12 @@ func (s *Store) FinishInterrupted(id, state, result string) error {
 		if e != nil {
 			return e
 		}
+		if op == "retire" || op == "stage-retire" {
+			st, info := s.RetirementOutcome(id)
+			if st == state && info == result {
+				return s.finishRequest(id, state, result)
+			}
+		}
 		switch strings.TrimPrefix(op, "stage-") {
 		case "approve-repository", "approve-origin", "memory", "discard", "launch", "activate", "restart", "stop", "start":
 			jobs, e := s.RequestJobs(id)

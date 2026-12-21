@@ -327,6 +327,7 @@ function stagingInto(site, x) {
   site.stageFacts = x?.facts
   site.stage = undefined
   site.stagingOf = undefined
+  if (x?.environment === 'staging') site.staging = true
   if (x?.production) site.stagingOf = { id: x.production.id, name: x.production.domain }
   const c = x?.copy
   if (!c) return
@@ -633,6 +634,8 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
   // Follow the receipt independently of the current route. Never submit again
   // on a polling error or replace a dialog belonging to another operation.
   function trackAction(id) {
+    const target = modal.value?.site
+    const replacing = modal.value?.replacing
     const origin = route.fullPath
     const flight = new AbortController()
     const { signal } = flight
@@ -659,6 +662,15 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
           panel.text = panel.tracking ? 'Closing this dialog leaves the job running. Find it in Activity.' : jobText(job)
           panel.registered = registered(job)
           if (!panel.tracking) {
+            if (job.resultCode === 'retirement_pending') panel.text = 'Retirement is incomplete. Open the same retirement action again to review and continue.'
+            if (job.state === 'succeeded' && ['retire','stage-retire'].includes(job.operation)) {
+              panel.text = replacing ? 'Private copy retired. Prepare a new baseline and confirm a new copy separately.' : 'Retired. The name is available again. Backups and history are retained.'
+              if (target?.id === curr.value?.id) {
+                const parent = curr.value.stagingOf
+                watch(modal, () => { if (!s.login && route.fullPath === origin && !modal.value) go(parent ? 'Staging' : 'Sites', parent) }, { once:true })
+                return
+              }
+            }
             await refreshView()
             return
           }
@@ -1214,15 +1226,15 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
       if (test === 'save' && a.type !== 2 && !a.stageFacts?.candidate) return deployment(st, 'launch')
       return go('Deployments', st)
     },
+    retire(a) { if (!a.privateRecovery) deployment(a,'retire') },
+    dropStage(a) {
+      deployment({ id:a.stage.id, name:a.stage.name, rev:a.stage.revision, staging:true },'retire')
+    },
     clone(a, op = 'stage-prepare') {
       if (!a.stage) return deployment(a, op)
-      cli(
-        'Refresh staging',
-        a.stage.name,
-        'keelstead site delete ' + a.stage.name + '\nkeelstead site clone ' + a.name + ' ' + a.stage.name +
-          ' --prepare --expected-revision=' + a.rev,
-        'Keep any staging work you need first. Deleting the copy keeps its history and retained files.'
-      )
+      deployment({ id:a.stage.id, name:a.stage.name, rev:a.stage.revision, staging:true },'retire')
+      modal.value.replacing = true
+      modal.value.title = 'Replace private copy'
     },
     promote(a) {
       if (!a.stage?.checks) return

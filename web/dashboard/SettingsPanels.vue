@@ -180,7 +180,7 @@ export default { components: { DashboardPanel, RecordTable }, setup: useDashboar
           <UButton variant="link" color="neutral" class="btn" v-bind="off('stopSite')" @click="stopSite(curr)">
             {{ curr.stopped ? 'Start site' : 'Stop site' }}
           </UButton>
-          <UButton variant="link" color="neutral" class="btn red" v-bind="off('retire')" @click="retire(curr)">Retire site</UButton>
+          <UButton variant="link" color="neutral" class="btn red" v-bind="off('retire')" :disabled="curr.privateRecovery || off('retire').disabled" @click="retire(curr)">Retire site</UButton>
         </div>
       </template>
     </div>

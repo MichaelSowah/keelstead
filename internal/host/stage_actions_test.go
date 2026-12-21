@@ -4,6 +4,7 @@
 package host
 
 import (
+	"context"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -195,4 +196,59 @@ func TestDashboardStageProxy(t *testing.T) {
 	if s.Mode != "public" || s.Active.Origin.URL != next.Origin || s.Revision != 2 {
 		t.Fatal(s)
 	}
+}
+
+func TestDashboardRetire(t *testing.T) {
+	dir, e := filepath.EvalSymlinks(t.TempDir())
+	must(t, e)
+	oldDir := scheduleDir
+	t.Cleanup(func() { scheduleDir = oldDir })
+	scheduleDir = filepath.Join(dir, "systemd/system")
+	must(t, os.MkdirAll(scheduleDir, 0755))
+	old := retirementUnit
+	t.Cleanup(func() { retirementUnit = old })
+	ctx := t.Context()
+	m, prod, st := stagedStatic(t)
+	retirementUnit = func(context.Context, string, bool) error { return os.ErrPermission }
+	if _, _, e := m.ManagementDeployment(ctx, st.ID, "stage-retire", management.Selection{}); e != agent.Refusal("schedule_active") {
+		t.Fatal(e)
+	}
+	retirementUnit = func(context.Context, string, bool) error { return nil }
+	if _, _, e := m.ManagementDeployment(ctx, prod.ID, "retire", management.Selection{}); e != agent.Refusal("stage_attached") {
+		t.Fatal(e)
+	}
+	s := management.Selection{}
+	j, r := reviewDeployment(t, m, st, "stage-retire", s)
+	routes := m.router.(*testRoutes)
+	saved := routes.file
+	routes.file.File = []byte("unexpected")
+	if out := m.Execute(ctx, j, r, func() bool { return true }); out.Info != "retirement_pending" || m.Recover(j) != out {
+		t.Fatal(out)
+	}
+	routes.file = saved
+	p, _, e := m.ManagementDeployment(ctx, st.ID, "stage-retire", s)
+	must(t, e)
+	if !p.Continuing || p.Plan == r.PlanDigest {
+		t.Fatal(p)
+	}
+	if res := m.Execute(ctx, j, r, func() bool { t.Fatal("resumed without confirmation"); return true }); res.State != agent.Failed {
+		t.Fatal(res)
+	}
+	finish := func(v site.Site, op string) {
+		j, r := reviewDeployment(t, m, v, op, s)
+		out := m.Execute(ctx, j, r, func() bool { return true })
+		if out.State != agent.Success || m.Recover(j) != out {
+			t.Fatal(out)
+		}
+	}
+	finish(st, "stage-retire")
+	next, e := m.Create(site.Spec{Domain: st.Domain, Type: "static", Health: "/"})
+	must(t, e)
+	if res := m.Execute(ctx, j, r, func() bool { t.Fatal("retired successor"); return true }); res.State != agent.Failed {
+		t.Fatal(res)
+	}
+	if got, e := m.recorded(st.Domain); e != nil || got.ID != next.ID {
+		t.Fatal(got, e)
+	}
+	finish(prod, "retire")
 }

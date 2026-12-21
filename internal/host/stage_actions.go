@@ -171,7 +171,16 @@ func (m SiteManager) seedRequest(ctx context.Context, db *inventory.Store, r age
 
 func stagePair(ctx context.Context, db *inventory.Store, s site.Site, op string) (site.Site, *agent.Pair, error) {
 	const stale = agent.Refusal("stale_plan")
-	prod, e := db.StagingSource(s)
+	var prod site.Site
+	var e error
+	if op == "stage-retire" {
+		if s.EnvironmentName != "staging" || s.BaselineID == "" {
+			return prod, nil, stale
+		}
+		prod, e = db.ActiveEnvironment(ctx, s.ApplicationID)
+	} else {
+		prod, e = db.StagingSource(s)
+	}
 	if e != nil || prod.Recovery || s.Recovery || prod.EnvironmentName != "production" || prod.ID != prod.ApplicationID {
 		return site.Site{}, nil, stale
 	}
@@ -284,4 +293,46 @@ func (m SiteManager) ManagementSafety(ctx context.Context, id string) (receipt s
 		return nil
 	})
 	return
+}
+
+func retiringAction(op string) bool { return op == "retire" || op == "stage-retire" }
+
+var retirementUnit = stoppedUnit
+
+func (m SiteManager) retirementPlan(ctx context.Context, db *inventory.Store, s site.Site, b agent.Binding, p management.DeploymentPlan) (management.DeploymentPlan, error) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	pending, e := db.PendingRetirement()
+	if e != nil || requireSettled(db) != nil || pending.ID != "" && pending.SiteID != s.ID || s.Database.State == "provisioning" {
+		return p, agent.Refusal("unavailable")
+	}
+	if db.CheckRetirement(s) != nil {
+		return p, agent.Refusal("stage_attached")
+	}
+	if p.Action == "stage-retire" {
+		_, pair, e := stagePair(ctx, db, s, p.Action)
+		if e != nil || !samePair(b.Pair, pair) {
+			return p, agent.Refusal("stale_plan")
+		}
+		b.Pair = pair
+	} else if s.ID != s.ApplicationID {
+		return p, agent.Refusal("invalid")
+	}
+	// Refuse even a stopped but enabled timer. A disabled schedule may
+	// remain installed for later inspection.
+	var preview PurgePreview
+	preview.ID, preview.Server = s.ID, s.ServerID
+	readers := retirementReaders{etc: filepath.Dir(filepath.Dir(scheduleDir)), stopped: retirementUnit}
+	if preview.schedule(ctx, readers) != nil {
+		return p, agent.Refusal("schedule_active")
+	}
+	enabled := filepath.Join(scheduleDir, "timers.target.wants", "keelstead-backup-"+s.ID+".timer")
+	if _, e = os.Lstat(enabled); !os.IsNotExist(e) {
+		return p, agent.Refusal("schedule_active")
+	}
+	p.Continuing, p.Protected = pending.ID != "", true
+	p.Candidate = s.Candidate.ID
+	b.Action = ""
+	p.Plan = planHash("retire/v1", b, p, pending, s, preview.timer, preview.service)
+	return p, ctx.Err()
 }

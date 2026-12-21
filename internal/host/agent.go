@@ -166,7 +166,7 @@ func (m SiteManager) checkBinding(db *inventory.Store, h inventory.Server, r age
 				return b, errStaleBinding
 			}
 			b.Pair = expected.Pair
-		} else if management.StageVerb(r.Operation) != r.Operation {
+		} else if r.Operation == "stage-retire" || management.StageVerb(r.Operation) != r.Operation {
 			s, e := db.Site(r.Domain)
 			if e != nil {
 				return b, errStaleBinding
@@ -271,7 +271,7 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 		var approved site.Origin
 		if r.Selection != nil {
 			s, e := db.ActiveEnvironment(ctx, b.Environment)
-			if e != nil || registrationReady(db) != nil {
+			if e != nil || (!retiringAction(r.Operation) && registrationReady(db) != nil) {
 				result = agent.Result{State: agent.Failed, Info: "unavailable"}
 				return nil
 			}
@@ -403,6 +403,17 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 	var err error
 	info := "complete"
 	switch management.StageVerb(r.Operation) {
+	case "retire", "stage-retire":
+		s, e := db.Site(r.Domain)
+		if e != nil {
+			return interrupted
+		}
+		if e = m.Delete(ctx, r.Domain, Confirmation(s)); e != nil {
+			if pending, check := db.PendingRetirement(); check == nil && pending.SiteID == s.ID {
+				return agent.Result{State: agent.Failed, Info: "retirement_pending"}
+			}
+			return interrupted
+		}
 	case "stage-prepare", "stage-create":
 		return m.allocateRequest(ctx, db, r)
 	case "register":
@@ -663,6 +674,12 @@ func interruptedOutcome(db *inventory.Store, id string) (agent.Result, error) {
 	op, e := db.RequestOperation(id)
 	if e != nil {
 		return interrupted, e
+	}
+	if retiringAction(op) {
+		if state, info := db.RetirementOutcome(id); state != "" {
+			return agent.Result{State: state, Info: info}, nil
+		}
+		return interrupted, nil
 	}
 	if op == "stage-seed" {
 		return interrupted, nil

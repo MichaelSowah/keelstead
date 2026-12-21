@@ -58,8 +58,18 @@ func (s *Store) BeginRetirement(item site.Site) (Retirement, error) {
 		return Retirement{}, err
 	}
 	p := Retirement{uuid.NewString(), item.ID, item.Domain}
-	_, err := s.db.Exec("INSERT INTO jobs(id,operation,target,step) VALUES(?,'site.delete',?,'retiring')", p.ID, item.ID)
-	return p, err
+	tx, err := s.db.Begin()
+	if err != nil {
+		return p, err
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec("INSERT INTO jobs(id,operation,target,step) VALUES(?,'site.delete',?,'retiring')", p.ID, item.ID); err != nil {
+		return p, err
+	}
+	if err = s.linkJob(tx, p.ID); err != nil {
+		return p, err
+	}
+	return p, tx.Commit()
 }
 
 // Keep the original site row and its foreign keys. An invalid DNS key
@@ -91,5 +101,28 @@ func (s *Store) Archive(p Retirement) error {
 	if err = change(tx, "UPDATE jobs SET step='complete',finished_at=CURRENT_TIMESTAMP WHERE id=? AND target=? AND step='retiring'", p.ID, p.SiteID); err != nil {
 		return err
 	}
+	if s.request != "" {
+		if _, err = tx.Exec("INSERT INTO jobs(id,operation,target,step,finished_at,request_id) VALUES(?,'site.retired',?,'complete',CURRENT_TIMESTAMP,?)", uuid.NewString(), p.SiteID, s.request); err != nil {
+			return err
+		}
+	}
 	return tx.Commit()
+}
+
+// A partially retired site has a durable intent and requires a new
+// confirmation. Do not guess success from a missing domain.
+func (s *Store) RetirementOutcome(id string) (string, string) {
+	var done, pending bool
+	err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM jobs j JOIN archived_sites a ON j.target=a.site_id WHERE j.request_id=r.id AND j.operation='site.retired' AND j.target=r.target AND j.finished_at IS NOT NULL),
+ EXISTS(SELECT 1 FROM jobs j WHERE j.operation='site.delete' AND j.target=r.target AND j.finished_at IS NULL)
+ FROM request_journal r WHERE r.id=? AND r.operation IN ('retire','stage-retire')`, id).Scan(&done, &pending)
+	if err == nil {
+		if done {
+			return "succeeded", "complete"
+		}
+		if pending {
+			return "failed", "retirement_pending"
+		}
+	}
+	return "", ""
 }
