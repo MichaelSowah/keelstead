@@ -109,11 +109,27 @@ The operator confirmed the [v0.3.5 starting baseline](milestones/v0.3.5.md#vps-s
 | [v0.3.8 · Read-only dashboard](milestones/v0.3.md#v038-read-only-dashboard) · Released and tagged | Job history, capped and paged application logs, host charts kept on disk for up to 7 days, status and backup age, promotion baselines, restore blockers, retired-site list and recovery status. No new writes. | Check the `audit export --purge` root message. Closing the [AMD64 private restore exception](milestones/v0.3.7.md#private-restore-exception) moved to a separate [recovery drill](PRIVATE-RESTORES-v0.3.7.md), which passed on 20 December 2026. Verify read limits, access and accuracy under load. |
 | [v0.3.9 · Typed actions](milestones/v0.3.md#v039-typed-actions) · Released and tagged | Add Application for six types ends at **registered, not yet deployed**. Rollback targets the eligible previous release. Both actions share one queue database migration for safe retries. | [Tagged at `c65b330`](milestones/v0.3.9.md#package-identity). All seven [VPS rehearsal gates](milestones/v0.3.9.md#vps-rehearsal) passed, including the return to v0.3.8 with current history. |
 | [v0.3.10 · Deploy and run](milestones/v0.3.10.md) · Released and tagged | Inspect release history, authorize sources, prepare or discard a private candidate, activate, start, stop, restart and set memory. Keep static bundle preparation local. | [Tagged at `d0b8c89`](milestones/v0.3.10.md#package-identity). All seven [VPS rehearsal gates](milestones/v0.3.10.md#vps-rehearsal) passed on local `.test` sites, including the return to v0.3.9 with current history. Public activation (D5–D6) was skipped. |
-| [v0.3.11 · Staging and promotion](milestones/post-v0.4-dashboard.md#v0311-staging-and-promotion) | Prepare a private copy, seed masked data, check migrations, promote with a safety backup and retire staging. Review new upload-copy and expiry policies separately. | Reject stale baselines and rehearse interrupted promotion, retained data and process handoff. |
+| [v0.3.11 · Staging and promotion](milestones/v0.3.11-plan.md) | Fix live Settings first. Prepare a private copy, seed masked data, check migrations, promote with a safety backup and retire staging. Start with empty uploads and retire staging manually. | Close the [five rehearsal follow-ups](#v0311-dashboard-follow-ups), reject stale baselines and rehearse interrupted promotion, retained data, process handoff and return to v0.3.10. |
 | [v0.3.12 · Processes and settings](milestones/post-v0.4-dashboard.md#v0312-processes-and-settings) | Manage worker groups, one scheduler, environment settings, write-only secrets and uploads. | Verify capacity, safe drains, exclusive scheduling and secret handling without arbitrary commands. |
-| [v0.3.13 · Data and backups](milestones/post-v0.4-dashboard.md#v0313-data-and-backups) | Create managed PostgreSQL, schedule daily backups, capture and verify archives, transfer off-site, preview retention, cancel waiting jobs and download the redacted audit export. | Complete the [everyday operator walkthrough](milestones/post-v0.4-dashboard.md#done-means) and record any remaining terminal handoffs. |
-| v0.3.14 · Root folder for every site type | A root folder setting for all six types, saved with each release, as other hosting panels offer: the document root for PHP (`SERVER_ROOT`) and static sites, the working directory for Go, Node.js and Docker, and optional uploaded files for reverse proxies that Caddy serves before forwarding. Set it from the CLI and the dashboard's Domain settings, as a staging candidate. | The folder stays inside the release, exists and passes the health check before going live. Promote a change, roll it back to the previous folder and reject `..`, links and missing folders. |
+| [v0.3.13 · Data and backups](milestones/post-v0.4-dashboard.md#v0313-data-and-backups) | Create managed PostgreSQL, schedule daily backups, capture and verify archives, transfer off-site, preview retention, cancel waiting jobs and download the redacted audit export. Add [private upload copying and automatic staging expiry](milestones/post-v0.4-dashboard.md#staging-data-and-retirement-policies). | Complete the [everyday operator walkthrough](milestones/post-v0.4-dashboard.md#done-means) and record any remaining terminal handoffs. |
+| [v0.3.14 · Root folder for every site type](milestones/post-v0.4-dashboard.md#v0314-root-folder-for-every-site-type) | A root folder setting for all six types, saved with each release, as other hosting panels offer: the document root for PHP (`SERVER_ROOT`) and static sites, the working directory for Go, Node.js and Docker, and optional uploaded files for reverse proxies that Caddy serves before forwarding. Set it from the CLI and the dashboard's Domain settings, as a staging candidate. | The folder stays inside the release, exists and passes the health check before going live. Promote a change, roll it back to the previous folder and reject `..`, links and missing folders. |
 | [v0.3 closing acceptance](#rehearsals-and-closing-acceptance) · One rented server | After v0.3.14 and before v0.4 work starts, rent one clean Ubuntu 24.04 server once for a clean installation, full-server restoration and final independent acceptance. Destroy it afterwards. | A clean installation and a full-server restore pass. |
+
+### v0.3.11 dashboard follow-ups
+
+1. Fix **Settings › Runtime settings › Edit** first. Connect the missed v0.3.10
+   memory field to **Change memory**. Keep approved future controls visible and
+   disabled with **Not connected yet**. Test every disabled control and connect
+   candidate status and testing only to real staging work.
+2. Stay on the current page and refresh affected data after site actions.
+3. Show progress and the final outcome in the confirmation dialog.
+4. Delay mismatch feedback until the operator finishes typing.
+5. Preserve historical `releases.image_id` values after failed launches and
+   prove the verified per-job binding takes precedence.
+
+Start Step C with the [compatibility proof](milestones/v0.3.11-plan.md#c1-compatibility-proof-before-any-staging-write)
+against the tagged v0.3.10 programs. Build staging writes only after it passes.
+Use one independent review at the end of the milestone.
 
 ### Rehearsals and closing acceptance
 
@@ -125,7 +141,7 @@ Decided on 20 December 2026. Each release from v0.3.9 to v0.3.14 is rehearsed on
 | v0.3.10 | Deploy, activate, restart and stop | Failed deployments and interruptions |
 | v0.3.11 | Staging and promotion | Interrupted migrations and recovery |
 | v0.3.12 | Workers, scheduler and settings | Memory exhaustion and stuck workers |
-| v0.3.13 | PostgreSQL and scheduled backups | Restore failures and destructive scenarios |
+| v0.3.13 | PostgreSQL, scheduled backups, private staging uploads and opt-in stage expiry | Restore failures, copy isolation, expiry cancellation races and destructive scenarios |
 | v0.3.14 | Root folder changes and rollback | Invalid paths and filesystem isolation |
 
 Rules for every live rehearsal:
