@@ -1328,6 +1328,33 @@ async function run(engine) {
     await check('deployment-outcomes',false)
     const stagingPage = async i => p.goto(base+site.slice(0,-1)+i+'#staging')
     await stagingPage(0)
+    for (const width of [390,1366]) {
+      await p.setViewportSize({width,height:886})
+      const evidence=stage.getByRole('combobox',{name:'Migration evidence'})
+      await evidence.getByText('No pending migrations').waitFor()
+      const gap=await evidence.evaluate(el=>{
+        const text=el.querySelector('[data-slot=value]')
+        const arrow=el.querySelector('[data-slot=trailing] svg')
+        return arrow.getBoundingClientRect().left-text.getBoundingClientRect().right
+      })
+      assert(gap>=8,'Migration evidence gap at '+width+': '+gap)
+    }
+    await check('staging-evidence-spacing',false)
+    for(const [code,message] of Object.entries({
+      stage_candidate_pending:'Staging has a private candidate',
+      production_candidate_pending:'Production has a private candidate',
+      settings_pending:'Settings have not been applied',
+      site_stopped:'A site is stopped',
+      deployment_required:'An active release is required',
+      production_changed:'Production changed since this copy was made'
+    })){
+      await p.route('**/api/v1/environments/*/stage-promote/preview',r=>r.fulfill({status:409,json:{code}}),{times:1})
+      await stage.getByRole('button',{name:'Run checks'}).click()
+      await dialog().getByRole('alert').filter({hasText:message}).waitFor()
+      await click('Cancel')
+      await dialog().waitFor({state:'detached'})
+    }
+    await check('staging-blockers',false)
     await stage.getByRole('button',{name:'Run checks'}).click()
     await actionButton('Review promotion').click()
     await dialog().getByRole('checkbox').click()

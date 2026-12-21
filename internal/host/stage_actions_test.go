@@ -252,3 +252,54 @@ func TestDashboardRetire(t *testing.T) {
 	}
 	finish(prod, "retire")
 }
+
+func TestDashboardStagingBlockers(t *testing.T) {
+	for _, code := range []agent.Refusal{"stage_candidate_pending", "production_candidate_pending", "production_changed"} {
+		t.Run(string(code), func(t *testing.T) {
+			m, prod, stage := stagedStatic(t)
+			target := prod
+			if code == "stage_candidate_pending" {
+				target = stage
+			}
+			ctx := t.Context()
+			dir, e := filepath.EvalSymlinks(t.TempDir())
+			must(t, e)
+			must(t, os.WriteFile(dir+"/index.html", []byte("newer"), 0600))
+			c, e := m.Prepare(ctx, target.Domain, "static", dir, target.Revision, false)
+			must(t, e)
+			if code == "production_changed" {
+				must(t, m.Activate(ctx, prod.Domain, c.ID, "local", prod.Revision))
+			}
+			if _, _, e = m.ManagementDeployment(ctx, prod.ID, "stage-promote", management.Selection{}); e != code {
+				t.Fatalf("got %v, want %v", e, code)
+			}
+			if code == "production_candidate_pending" {
+				if _, _, e = m.ManagementDeployment(ctx, prod.ID, "stage-prepare", management.Selection{StageDomain: "other.test"}); e != code {
+					t.Fatalf("clone: %v", e)
+				}
+			}
+		})
+	}
+	m, d := deploymentLab(t)
+	ctx := t.Context()
+	m.connect = func() (candidateEngine, error) { return &processDocker{stageDocker: &stageDocker{testDocker: d}}, nil }
+	prod, e := m.Create(site.Spec{Domain: stageSource, Type: "docker", Port: 8080, Health: "/"})
+	must(t, e)
+	check := func(code agent.Refusal) {
+		t.Helper()
+		if _, _, e := m.ManagementDeployment(ctx, prod.ID, "stage-prepare", management.Selection{StageDomain: stageTarget}); e != code {
+			t.Fatalf("clone: got %v, want %v", e, code)
+		}
+	}
+	check("deployment_required")
+	must(t, m.Authorize(prod.Domain, stageRepo))
+	c, e := m.Launch(ctx, prod.Domain, sourceImage, 0)
+	must(t, e)
+	must(t, m.Activate(ctx, prod.Domain, c.ID, "local", 0))
+	must(t, m.Lifecycle(ctx, prod.Domain, "stop", 1))
+	check("site_stopped")
+	must(t, m.Lifecycle(ctx, prod.Domain, "start", 1))
+	_, e = m.ChangeSettings(prod.Domain, map[string]site.Setting{"NEW": {Value: "pending"}})
+	must(t, e)
+	check("settings_pending")
+}

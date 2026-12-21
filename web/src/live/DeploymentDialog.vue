@@ -65,6 +65,12 @@ const advice = {
   restart: 'Registry access is required. Keelstead will pull the exact active image, apply pending settings and switch after readiness checks.'
 }
 const errors = {
+  stage_candidate_pending: 'Staging has a private candidate. Activate it locally or discard it before running checks.',
+  production_candidate_pending: 'Production has a private candidate. Activate or discard it before continuing.',
+  site_stopped: 'A site is stopped. Start it before continuing.',
+  deployment_required: 'An active release is required. Deploy and activate it before continuing.',
+  settings_pending: 'Settings have not been applied. Restart or deploy the affected site before continuing.',
+  production_changed: 'Production changed since this copy was made. Refresh staging and run checks again.',
   stage_attached: 'Remove the staging copy before retiring production.',
   schedule_active: 'Check the backup timer. Disable the site schedule and wait for any running backup to finish.',
   capacity: 'Insufficient capacity for this release.',

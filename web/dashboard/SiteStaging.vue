@@ -66,7 +66,7 @@ export default { setup: useDashboard, data: () => ({ maskedFor: '' }) }
           <strong>{{ v }}</strong>
         </div>
       </div>
-      <div v-if="s.live" class="row wrap gap">
+      <div v-if="s.live" class="row wrap gap stageEvidence">
         <label>Migration evidence
           <USelect class="ksSelect" :items="[a.stage.migration]" :model-value="a.stage.migration" aria-label="Migration evidence" />
         </label>

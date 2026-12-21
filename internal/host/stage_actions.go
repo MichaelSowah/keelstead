@@ -49,12 +49,33 @@ func (l layout) stagePolicy(id string) (string, []byte, error) {
 
 func allocation(op string) bool { return op == "stage-create" || op == "stage-seed" }
 
+// Report actionable blockers separately from a stale reviewed plan.
+func stagingBlocker(s site.Site) error {
+	switch {
+	case s.Candidate.Open():
+		if s.EnvironmentName == "staging" {
+			return agent.Refusal("stage_candidate_pending")
+		}
+		return agent.Refusal("production_candidate_pending")
+	case s.Stopped:
+		return agent.Refusal("site_stopped")
+	case s.Revision < 1:
+		return agent.Refusal("deployment_required")
+	case s.Config != s.Active.Config:
+		return agent.Refusal("settings_pending")
+	}
+	return nil
+}
+
 func (m SiteManager) clonePlan(ctx context.Context, db *inventory.Store, s site.Site, b agent.Binding, p management.DeploymentPlan, in management.Selection) (management.DeploymentPlan, error) {
 	const stale = agent.Refusal("stale_plan")
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	if s.ID != s.ApplicationID || s.Revision < 1 || s.Stopped || s.Config != s.Active.Config || s.Candidate.Open() || registrationReady(db) != nil {
+	if s.ID != s.ApplicationID || registrationReady(db) != nil {
 		return p, stale
+	}
+	if err := stagingBlocker(s); err != nil {
+		return p, err
 	}
 	if _, _, found, e := db.StagingCopy(ctx, s); e != nil || found {
 		return p, stale
@@ -200,9 +221,17 @@ func samePair(a, b *agent.Pair) bool {
 }
 
 func promotionPair(ctx context.Context, db *inventory.Store, prod site.Site) (site.Site, *agent.Pair, error) {
-	stage, _, ok, e := db.StagingCopy(ctx, prod)
-	if e != nil || !ok || stage.Revision < 1 || stage.ApplicationID != prod.ID || stage.ServerID != prod.ServerID || stage.Recovery || stage.BaselineID == "" {
+	stage, from, ok, e := db.StagingCopy(ctx, prod)
+	if e != nil || !ok || stage.ApplicationID != prod.ID || stage.ServerID != prod.ServerID || stage.Recovery || stage.BaselineID == "" {
 		return site.Site{}, nil, agent.Refusal("stale_plan")
+	}
+	for _, s := range []site.Site{stage, prod} {
+		if err := stagingBlocker(s); err != nil {
+			return site.Site{}, nil, err
+		}
+	}
+	if from != prod.Revision {
+		return site.Site{}, nil, agent.Refusal("production_changed")
 	}
 	return stage, &agent.Pair{Version: 1, Production: prod.ID, ProductionRevision: prod.Revision, Stage: stage.ID, StageRevision: stage.Revision, Baseline: stage.BaselineID, OtherDomain: stage.Domain}, nil
 }
@@ -211,7 +240,10 @@ func (m SiteManager) promotionReview(ctx context.Context, db *inventory.Store, p
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	st, pair, e := promotionPair(ctx, db, prod)
-	if e != nil || !samePair(b.Pair, pair) || registrationReady(db) != nil || prod.Stopped {
+	if e != nil {
+		return p, e
+	}
+	if !samePair(b.Pair, pair) || registrationReady(db) != nil {
 		return p, agent.Refusal("stale_plan")
 	}
 	if (prod.Type == "proxy") != (in.Origin != "") {

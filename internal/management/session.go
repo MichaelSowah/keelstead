@@ -282,7 +282,8 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 				status = http.StatusUnauthorized
 			case "reauth_denied", "reauth_required", "origin", "csrf":
 				status = http.StatusForbidden
-			case "review_hold", "loopback_public_cli_only", "stage_attached", "schedule_active", "ledger_pending", "same_release", "checks_failed", "capacity", "repository_locked", "port_reserved", "port_range_overlap", "conflict", "stale_plan", "domain_taken", "dispatch_paused", "dispatch_blocked", "stale_revision":
+			case "review_hold", "loopback_public_cli_only", "stage_attached", "schedule_active", "stage_candidate_pending", "production_candidate_pending", "site_stopped", "settings_pending", "production_changed", "deployment_required",
+				"ledger_pending", "same_release", "checks_failed", "capacity", "repository_locked", "port_reserved", "port_range_overlap", "conflict", "stale_plan", "domain_taken", "dispatch_paused", "dispatch_blocked", "stale_revision":
 				status = http.StatusConflict
 			case "insufficient_storage":
 				status = http.StatusInsufficientStorage

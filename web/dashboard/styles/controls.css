@@ -28,6 +28,7 @@
 .logFilters .find input:focus {
   outline: none;
 }
+.stageEvidence .ksSelect,
 .logFilters .ksSelect {
   min-width: 0;
   padding-inline: 12px;
@@ -616,6 +617,7 @@
 .activity-jobs .ks-select svg {width:16px;height:16px;color:var(--sub)}
 /* The padding above replaces the room Nuxt UI keeps for its absolute icons:
    lay the icons out in the row instead, as the Sites filters do. */
+.stageEvidence .ksSelect [data-slot='trailing'],
 .logFilters .ksSelect [data-slot='trailing'],
 .activity-jobs .ks-select [data-slot='leading'],
 .activity-jobs .ks-select [data-slot='trailing'] {
