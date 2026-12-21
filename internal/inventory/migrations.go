@@ -4,6 +4,7 @@
 package inventory
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"database/sql"
@@ -117,4 +118,24 @@ func (s *Store) Migrations(id string) ([]Migration, error) {
 		history = append(history, r)
 	}
 	return history, rows.Err()
+}
+
+// MigrationFacts exposes at most 25 opaque job IDs, never migration names,
+// images, command fingerprints or arguments.
+func (s *Store) MigrationFacts(ctx context.Context, id string, visit func(string, bool)) error {
+	rows, e := s.db.QueryContext(ctx, `SELECT j.id, j.step='exit-0' OR EXISTS(SELECT 1 FROM jobs r WHERE r.operation='site.migration.review' AND r.target=j.id AND r.step='applied')
+ FROM jobs j WHERE j.operation='site.migrate' AND j.target=? ORDER BY j.rowid DESC LIMIT 25`, id)
+	if e != nil {
+		return e
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var job string
+		var ok bool
+		if e = rows.Scan(&job, &ok); e != nil {
+			return e
+		}
+		visit(job, ok)
+	}
+	return rows.Err()
 }

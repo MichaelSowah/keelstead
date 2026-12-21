@@ -6,6 +6,7 @@ package inventory
 import (
 	"database/sql"
 	"errors"
+	"strings"
 
 	"github.com/google/uuid"
 )
@@ -121,6 +122,37 @@ func (s *Store) FinishInterrupted(id, state, result string) error {
 		op, e := s.RequestOperation(id)
 		if e != nil {
 			return e
+		}
+		switch strings.TrimPrefix(op, "stage-") {
+		case "approve-repository", "approve-origin", "memory", "discard", "launch", "activate", "restart", "stop", "start":
+			jobs, e := s.RequestJobs(id)
+			if e != nil {
+				return e
+			}
+			if len(jobs) == 0 && state == "failed" && !strings.HasSuffix(op, "discard") && result == "refused before changes" {
+				return s.finishRequest(id, state, result)
+			}
+			if state == "succeeded" && len(jobs) == 1 {
+				j := jobs[0]
+				switch strings.TrimPrefix(op, "stage-") {
+				case "approve-repository", "approve-origin":
+					if j.Operation == "site.authorize" && j.Step == "complete" && result == "complete" {
+						return s.finishRequest(id, state, result)
+					}
+				case "memory":
+					if j.Operation == "site.memory" && j.Step == "complete" && result == "complete" {
+						return s.finishRequest(id, state, result)
+					}
+				case "discard":
+					if j.Operation == "site.discard" && j.Step == "discarded" && result == "complete" {
+						return s.finishRequest(id, state, result)
+					}
+				case "launch":
+					if j.Operation == "site.private" && j.Step == "ready" && j.ID == result {
+						return s.finishRequest(id, state, result)
+					}
+				}
+			}
 		}
 		if op == "stage-create" || op == "stage-prepare" {
 			jobs, e := s.RequestJobs(id)

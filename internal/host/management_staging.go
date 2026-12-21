@@ -6,6 +6,7 @@ package host
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
@@ -30,12 +31,21 @@ func (m SiteManager) ManagementStaging(ctx context.Context, id string) (out mana
 		if s.ServerID != h.ID {
 			return site.ErrMissing
 		}
+		if e = db.MigrationFacts(ctx, s.ID, func(id string, ok bool) {
+			out.History = append(out.History, management.MigrationFact{ID: id, Applied: ok})
+		}); e != nil {
+			return e
+		}
 		out.Environment = environmentOf(s)
 		if out.Environment == "staging" {
 			prod, e := db.ActiveEnvironment(ctx, s.ApplicationID)
 			if e == nil && prod.ServerID == h.ID {
 				p := summary(prod)
 				out.Production = &p
+				out.Facts = m.stageFacts(ctx, db, prod, s)
+				if s.Container() {
+					out.SourceDigest = releaseDigest(prod.Active)
+				}
 			} else if e != nil && !errors.Is(e, site.ErrMissing) {
 				return e
 			}
@@ -60,7 +70,51 @@ func (m SiteManager) ManagementStaging(ctx context.Context, id string) (out mana
 			c.Database = "separate"
 		}
 		out.Copy = &c
+		out.Facts = m.stageFacts(ctx, db, s, stage)
+		if !c.ProductionChanged && s.Container() {
+			out.SourceDigest = releaseDigest(s.Active)
+		}
 		return nil
 	})
 	return
+}
+
+func (m SiteManager) stageFacts(ctx context.Context, db *inventory.Store, prod, stage site.Site) *management.StageFacts {
+	f := &management.StageFacts{Revision: stage.Revision, Config: stage.Config, Ledger: "unknown", Egress: "unknown"}
+	if stage.Revision > 0 {
+		if a, e := deploymentArtifact(stage, stage.Active); e == nil {
+			f.Release = &a
+		}
+	}
+	if c := stage.Candidate; c.Open() && c.Step == "ready" && c.Config == stage.Config {
+		if a, e := deploymentArtifact(stage, c); e == nil {
+			f.Candidate = &management.PrivateCandidate{ID: c.ID, Step: c.Step, Artifact: a}
+		}
+	}
+	if p, e := db.ReconcileMigrations(prod, stage); e == nil {
+		f.Ledger = "aligned"
+		if len(p.Pending) > 0 {
+			f.Ledger = "pending"
+		}
+	}
+	if stage.Direct() {
+		f.Egress = "no-container"
+		return f
+	}
+	f.Memory = stage.MemoryLimit()
+	if stage.Revision > 0 {
+		stage.Candidate = stage.Active
+	}
+	if stage.Candidate.ID == "" || m.requireServices() != nil {
+		return f
+	}
+	ctx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	defer cancel()
+	if d, e := m.connect(); e == nil {
+		defer d.Close()
+		if port, e := d.Binding(ctx, stage); e == nil && port == stage.Candidate.Port && port != 0 {
+			f.Egress = "blocked"
+		}
+	}
+	return f
 }

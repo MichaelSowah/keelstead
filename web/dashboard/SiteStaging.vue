@@ -27,6 +27,7 @@ export default { setup: useDashboard }
           }}
         </span>
       </div>
+      <p v-if="s.live && a.stage.checks" role="status">Checked {{ a.stage.checkedAt }} · Valid for two minutes. Promotion checks both sites again.</p>
       <div class="compare">
         <div>
           <span class="row">
@@ -64,6 +65,15 @@ export default { setup: useDashboard }
           <small>{{ k }}</small>
           <strong>{{ v }}</strong>
         </div>
+      </div>
+      <div v-if="s.live" class="row wrap gap">
+        <label>Migration evidence
+          <USelect class="ksSelect" :items="[a.stage.migration]" :model-value="a.stage.migration" aria-label="Migration evidence" />
+        </label>
+        <label>Outbound traffic
+          <USelect class="ksSelect" :items="[{label:a.stage.egress,value:'current'}, {label:'Test services only · Not connected yet',value:'test',disabled:true}]" model-value="current" aria-label="Outbound traffic" />
+        </label>
+        <small v-if="a.type === 4">Approve a separate test upstream under Edit release.</small>
       </div>
       <div class="banner" v-if="a.rev !== a.stage.baseline">
         A production hotfix landed after this copy was made. Refresh staging and rerun checks.

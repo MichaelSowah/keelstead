@@ -120,9 +120,18 @@ export default { setup: useDashboard }
     </div>
   </form>
   <div v-if="s.page === 'Settings' && directory.locked" class="row wrap bottom">
-    <UButton disabled title="Not connected yet">Save candidate</UButton>
-    <UButton disabled title="Not connected yet">Test in staging</UButton>
-    <small>Not connected yet</small>
+    <template v-if="!curr.privateRecovery">
+      <template v-if="curr.stageFacts?.candidate">
+        <strong>Candidate saved</strong>
+        <small>{{ curr.stageFacts.candidate.id }} · settings r{{ curr.stageFacts.config }} {{ curr.stageFacts.memoryMiB ? '· ' + curr.stageFacts.memoryMiB + ' MiB' : '' }}</small>
+        <UButton class="primary" @click="changeStage(curr,true)">Test in staging</UButton>
+      </template>
+      <template v-else>
+        <UButton class="btn" @click="changeStage(curr,'save')">Save candidate</UButton>
+        <small>{{ curr.staging || curr.stage ? 'Review a private staging release. Production memory stays separate.' : 'Create a staging copy first.' }}</small>
+        <UButton disabled title="Save a private candidate first">Test in staging</UButton>
+      </template>
+    </template>
   </div>
   <div v-else-if="s.page === 'Settings' && curr.pending" class="banner bottom wrap">
     <span>

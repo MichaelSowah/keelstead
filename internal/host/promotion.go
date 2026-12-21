@@ -45,53 +45,9 @@ func (m SiteManager) Promote(ctx context.Context, o PromotionRequest, out io.Wri
 		ctx = withPromotionOwner(ctx)
 	}
 	err = m.updateSite(targets(ctx, o.Stage), o.Production, false, func(db *inventory.Store, prod site.Site) error {
-		stage, e := db.Site(o.Stage)
+		e := m.preparePromotion(db, prod, o, &plan)
 		if e != nil {
 			return e
-		}
-		if stage.BaselineID == "" || stage.BaselineID != o.Baseline || stage.Revision <= 0 || stage.Revision != o.StageRevision || stage.Stopped || stage.Mode != "local" || stage.Config != stage.Active.Config {
-			return errors.New("expected the reviewed active staging revision, settings and baseline")
-		}
-		source, e := db.StagingSource(stage)
-		if e != nil {
-			return e
-		}
-		expected := prod.Spec
-		expected.Domain = stage.Domain
-		if source.ID != prod.ID || stage.Spec != expected || stage.Uploads != prod.Uploads || stage.Candidate.Open() || prod.Candidate.Open() {
-			return errors.New("production binding, resources or pending candidate changed; inspect both environments")
-		}
-		plan.Production, plan.Stage = prod, stage
-		plan.Processes, e = db.Processes(prod)
-		if e != nil {
-			return e
-		}
-		for _, p := range plan.Processes {
-			if !p.Enabled || p.Draining {
-				return errors.New("unfinished process change; run site reconcile")
-			}
-		}
-		plan.Migrations, e = db.ReconcileMigrations(prod, stage)
-		if e != nil {
-			return e
-		}
-		if e = plan.selectRelease(db, o.Upstream); e != nil {
-			return e
-		}
-		data, e := json.Marshal(plan)
-		if e != nil {
-			return e
-		}
-		plan.Confirmation = fmt.Sprintf("%x", sha256.Sum256(data))
-		if o.Confirm != "" {
-			if o.Confirm != plan.Confirmation {
-				return errors.New("promotion plan changed; review a fresh check")
-			}
-			if e = plan.validateCommands(m.host, o); e != nil {
-				return e
-			}
-		} else if o.Schema != "" || len(o.Commands) > 0 {
-			return errors.New("preview does not accept executable changes")
 		}
 		var docker candidateEngine
 		if !prod.Direct() {
@@ -269,6 +225,60 @@ func (m SiteManager) applyPromotion(ctx context.Context, db *inventory.Store, p 
 	}
 	if err != nil {
 		return fmt.Errorf("inspect site status and run site reconcile before retrying promotion: %w", err)
+	}
+	return nil
+}
+
+// preparePromotion reads only. The CLI and dashboard share the same
+// eligibility rules and commitment to both environments.
+func (m SiteManager) preparePromotion(db *inventory.Store, prod site.Site, o PromotionRequest, plan *PromotionPlan) error {
+	stage, e := db.Site(o.Stage)
+	if e != nil {
+		return e
+	}
+	if stage.BaselineID == "" || stage.BaselineID != o.Baseline || stage.Revision <= 0 || stage.Revision != o.StageRevision || stage.Stopped || stage.Mode != "local" || stage.Config != stage.Active.Config {
+		return errors.New("expected the reviewed active staging revision, settings and baseline")
+	}
+	source, e := db.StagingSource(stage)
+	if e != nil {
+		return e
+	}
+	expected := prod.Spec
+	expected.Domain = stage.Domain
+	if source.ID != prod.ID || stage.Spec != expected || stage.Uploads != prod.Uploads || stage.Candidate.Open() || prod.Candidate.Open() {
+		return errors.New("production binding, resources or pending candidate changed; inspect both environments")
+	}
+	plan.Production, plan.Stage = prod, stage
+	plan.Processes, e = db.Processes(prod)
+	if e != nil {
+		return e
+	}
+	for _, p := range plan.Processes {
+		if !p.Enabled || p.Draining {
+			return errors.New("unfinished process change; run site reconcile")
+		}
+	}
+	plan.Migrations, e = db.ReconcileMigrations(prod, stage)
+	if e != nil {
+		return e
+	}
+	if e = plan.selectRelease(db, o.Upstream); e != nil {
+		return e
+	}
+	data, e := json.Marshal(plan)
+	if e != nil {
+		return e
+	}
+	plan.Confirmation = fmt.Sprintf("%x", sha256.Sum256(data))
+	if o.Confirm != "" {
+		if o.Confirm != plan.Confirmation {
+			return errors.New("promotion plan changed; review a fresh check")
+		}
+		if e = plan.validateCommands(m.host, o); e != nil {
+			return e
+		}
+	} else if o.Schema != "" || len(o.Commands) > 0 {
+		return errors.New("preview does not accept executable changes")
 	}
 	return nil
 }

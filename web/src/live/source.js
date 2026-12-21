@@ -319,10 +319,12 @@ function chartArea(runs) {
     .join(' ')
 }
 
-// Staging: the copy's facts; checks and promotion run in the CLI, so the
-// card never claims a copy is ready to promote.
+// Never infer readiness from a revision or a successful private launch.
 function stagingInto(site, x) {
   site.prepared = x?.baselineId ? { id:x.baselineId, domain:x.stageDomain, policy:x.policyId } : null
+  site.migrationFacts = x?.history || []
+  site.sourceDigest = x?.sourceDigest
+  site.stageFacts = x?.facts
   site.stage = undefined
   site.stagingOf = undefined
   if (x?.production) site.stagingOf = { id: x.production.id, name: x.production.domain }
@@ -332,15 +334,15 @@ function stagingInto(site, x) {
     id: c.id,
     name: c.domain,
     revision: c.revision,
-    version: '',
+    version: [x.facts?.release?.runtime, x.facts?.release?.digest?.slice(7,19)].filter(Boolean).join(' · '),
     baseline: c.clonedFrom,
     checks: false,
     testing: false,
     mask: c.database === 'separate' ? 'Separate' : 'None',
     uploads: c.uploads ? 'Fresh folder' : 'None',
-    egress: 'Blocked',
-    expires: 'None',
-    migration: 'Compare in the CLI'
+    egress: ({ blocked:'Blocked', 'no-container':'No container' })[x.facts?.egress] || 'Unverified',
+    expires: 'Manual',
+    migration: ({aligned:'No pending migrations',pending:'Migrations pending'})[x.facts?.ledger] || 'Unverified'
   }
 }
 const minutesSince = (stamp) => (stamp ? Math.max(0, Math.floor((Date.now() - Date.parse(stamp)) / 60000)) : null)
@@ -510,12 +512,15 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
   const route = useRoute()
   const c = useConsole({ allSites: true, accepted: (id, jobId, revision) => follow(id, jobId, revision) })
   provide('deploymentFailure', c.lookupFailure)
-  const deployment = (site, action, candidate, memoryMiB) => open({
+  const deployment = (site, verb, candidate, memoryMiB) => {
+    const action = site.staging ? 'stage-' + verb : verb
+    open({
     memoryMiB,
     kind: 'deployment', action, site, candidate, title: jobName({ operation: action }),
     send: c.applicationRequest, failure: c.lookupFailure,
     accepted: trackAction
-  })
+    })
+  }
   provide('deploymentAction', deployment)
   async function releaseDetails(site, release) {
     const controller = new AbortController()
@@ -1115,7 +1120,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
     stopSite: site => shortcut(site, true),
     showDestination,
     sourceSettings(site) {
-      const enabled = !site.staging && !site.privateRecovery && site.type !== 2
+      const enabled = (!site.staging || site.stagingOf) && !site.privateRecovery && site.type !== 2
       return { config: 'Release source', fields: [['Source', site.container ? 'Approved image repository' :
         site.type === 2 ? 'Private static bundle' : 'Approved upstream']],
         tip: site.type === 2 ? 'Prepare the static bundle in the CLI.' : 'Review approved sources in the deployment panel.',
@@ -1127,7 +1132,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
     },
     checkConnection: () => c.refresh(),
     runtimeSettings(site, spec) {
-      const enabled = site.container && !site.staging && !site.privateRecovery && Number.isInteger(site.memoryMiB)
+      const enabled = site.container && (!site.staging || site.stagingOf) && !site.privateRecovery && Number.isInteger(site.memoryMiB)
       const locked = spec.fields.map(([key]) => key).filter(k => !['Configured memory', 'Live limit', 'Uploads'].includes(k))
       return {
         ...spec, locked, attrs: enabled ? {} : spec.attrs,
@@ -1201,6 +1206,13 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
     metricVal: (i) => s.metricValues[i],
     metricData: (i) => chartLine(chartRuns(c.metricHistory.value, i)),
     metricArea: (i) => chartArea(chartRuns(c.metricHistory.value, i)),
+    changeStage(a, test = false) {
+      if (!a.staging && !a.stage) return go('Staging', a)
+      const st = a.staging ? a : { ...a, id:a.stage.id, name:a.stage.name, rev:a.stage.revision, staging:true, memoryMiB:a.stageFacts?.memoryMiB }
+      if (test === true && a.stageFacts?.candidate) return deployment(st, 'activate', a.stageFacts.candidate)
+      if (test === 'save' && a.type !== 2 && !a.stageFacts?.candidate) return deployment(st, 'launch')
+      return go('Deployments', st)
+    },
     clone(a, op = 'stage-prepare') {
       if (!a.stage) return deployment(a, op)
       cli(
@@ -1212,13 +1224,12 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
       )
     },
     testStage(a) {
-      const base = 'keelstead site promote ' + a.stage.name + ' ' + a.name + ' --baseline="$BASELINE_ID" --stage-revision=' + a.stage.revision
-      cli(
-        'Run promotion checks',
-        a.stage.name,
-        'keelstead site migrations ' + a.stage.name + ' --compare=' + a.name + '\n' + base + ' --check',
-        'The check returns a confirmation token for these exact inputs. Promote with ' + base.replace('keelstead ', '') + ' --confirm="$TOKEN" --schema=unchanged when no migration is pending.'
-      )
+      a.stage.checks = false
+      a.stage.testing = true
+      deployment(a,'stage-promote')
+      const dialog = modal.value
+      dialog.title = 'Run checks'
+      const stop = watch(modal, () => { a.stage.testing = false; stop() }, { flush:'sync' })
     },
     // Domain settings, read-only until custom root folders arrive in v0.3.14.
     directory: reactive({

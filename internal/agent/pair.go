@@ -17,6 +17,7 @@ type Pair struct {
 	Version                           int
 	Production, Stage, Baseline       string
 	ProductionRevision, StageRevision int64
+	OtherDomain                       string `json:",omitempty"`
 	Claim                             string `json:",omitempty"`
 	Signature                         []byte
 }

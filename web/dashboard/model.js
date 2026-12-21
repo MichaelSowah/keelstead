@@ -284,6 +284,11 @@ export function createModel(source) {
         ],
         'Release images stay immutable. Environment values are injected separately.'
       )
+    if (source.connected && p === 'Deployments' && t === 'Migrations')
+      return table('Migration job|Result', (a.migrationFacts || []).map(x =>
+        row([x.id, x.applied ? 'Applied' : 'Inspect ledger'])),
+        act('Reconcile', () => cli('Reconcile migrations', a.name, 'keelstead site reconcile')),
+        'No migration jobs recorded.')
     if (p === 'Deployments' && t === 'Migrations')
       return table(
         'Migration|Status|Runs',

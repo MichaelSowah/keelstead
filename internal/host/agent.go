@@ -156,6 +156,16 @@ func (m SiteManager) checkBinding(db *inventory.Store, h inventory.Server, r age
 				return b, errStaleBinding
 			}
 			b.Pair = expected.Pair
+		} else if management.StageVerb(r.Operation) != r.Operation {
+			s, e := db.Site(r.Domain)
+			if e != nil {
+				return b, errStaleBinding
+			}
+			_, p, e := stagePair(context.Background(), db, s, r.Operation)
+			if e != nil || !samePair(expected.Pair, p) {
+				return b, errStaleBinding
+			}
+			b.Pair = expected.Pair
 		}
 	}
 	b.Action = expected.Action
@@ -224,6 +234,9 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 	ctx = targets(asCaller(ctx, agentWriter), r.Domain, r.Stage)
 	if r.Selection != nil {
 		ctx = targets(ctx, r.Selection.StageDomain)
+		if j.Pair != nil {
+			ctx = targets(ctx, j.Pair.OtherDomain)
+		}
 	}
 	if r.Operation == "stage-seed" {
 		ctx = asCaller(ctx, exclusive)
@@ -242,7 +255,7 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 		if err != nil {
 			return err
 		}
-		if r.PlanDigest != "" && (r.Operation == "rollback" || r.Operation == "activate") {
+		if r.PlanDigest != "" && (r.Operation == "rollback" || management.StageVerb(r.Operation) == "activate") {
 			ctx = context.WithValue(ctx, publicationKey{}, r)
 		}
 		var approved site.Origin
@@ -372,7 +385,7 @@ func deploymentRefusal(err error) agent.Result {
 func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.Request, approved site.Origin) agent.Result {
 	var err error
 	info := "complete"
-	switch r.Operation {
+	switch management.StageVerb(r.Operation) {
 	case "stage-prepare", "stage-create":
 		return m.allocateRequest(ctx, db, r)
 	case "register":
@@ -425,6 +438,13 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 			var c site.Candidate
 			if s.Type == "proxy" {
 				c, err = m.Prepare(ctx, r.Domain, s.Type, r.Selection.Origin, r.ExpectedRevision, false)
+			} else if r.Operation == "stage-launch" && s.Revision == 0 {
+				prod, e := db.StagingSource(s)
+				if e != nil {
+					err = e
+				} else {
+					c, err = m.LaunchStaging(ctx, prod.Domain, s.Domain, s.BaselineID)
+				}
 			} else {
 				c, err = m.Launch(ctx, r.Domain, s.Repository+"@"+r.Selection.Digest, r.ExpectedRevision)
 			}
@@ -533,7 +553,7 @@ func (m SiteManager) changeError(db *inventory.Store, r agent.Request) agent.Res
 			return review
 		}
 	}
-	if r.Operation == "discard" || r.Operation == "launch" || r.Operation == "restart" {
+	if management.StageVerb(r.Operation) == "discard" || management.StageVerb(r.Operation) == "launch" || r.Operation == "restart" {
 		s, e := db.Site(r.Domain)
 		if e != nil || s.Candidate.Step == "removing" {
 			return review
@@ -634,6 +654,7 @@ func interruptedOutcome(db *inventory.Store, id string) (agent.Result, error) {
 		return cloneOutcome(db, id), nil
 	}
 	if management.DeploymentAction(op) {
+		op = management.StageVerb(op)
 		entries, e := db.RequestJobs(id)
 		if e != nil {
 			return interrupted, e

@@ -6,6 +6,7 @@ package host
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/keelstead/keelstead/internal/agent"
@@ -56,3 +57,79 @@ func dashboardStage(t *testing.T) (SiteManager, site.Site, site.Site) {
 	return m, prod, st
 }
 func TestDashboardClone(t *testing.T) { dashboardStage(t) }
+
+func TestDashboardStageDeploy(t *testing.T) {
+	for kind, runtime := range map[string]string{"php": "FrankenPHP v1.0.0 PHP 8.4.1 extensions Core,json,pdo_pgsql", "go": "go1.26.0", "docker": "", "node": node26} {
+		t.Run(kind, func(t *testing.T) {
+			m, d := deploymentLab(t)
+			wrapper := &processDocker{stageDocker: &stageDocker{testDocker: d, runtime: runtime}}
+			m.connect = func() (candidateEngine, error) { return wrapper, nil }
+			ctx := t.Context()
+			prod, e := m.Create(site.Spec{Domain: stageSource, Type: kind, Port: 8080, Health: "/"})
+			must(t, e)
+			must(t, m.Authorize(prod.Domain, stageRepo))
+			c, e := m.Launch(ctx, prod.Domain, sourceImage, 0)
+			must(t, e)
+			must(t, m.Activate(ctx, prod.Domain, c.ID, "local", 0))
+			b, e := m.CloneBaseline(prod.Domain, stageTarget, 1, "")
+			must(t, e)
+			st, e := m.AllocateStaging(ctx, prod.Domain, stageTarget, b.ID)
+			must(t, e)
+			refused := func(op string, in management.Selection) {
+				t.Helper()
+				if _, _, e := m.ManagementDeployment(ctx, st.ID, op, in); e == nil {
+					t.Fatal("allowed", op)
+				}
+			}
+			refused("approve-repository", management.Selection{Repository: stageRepo})
+			refused("stage-approve-repository", management.Selection{Repository: stageRepo + "-other"})
+			st = applyDeployment(t, m, st, "stage-approve-repository", management.Selection{Repository: stageRepo})
+			st = applyDeployment(t, m, st, "stage-memory", management.Selection{Memory: 320})
+			next := management.Selection{Digest: strings.TrimPrefix(nextNodeImage, stageRepo+"@")}
+			refused("stage-launch", next)
+			st = applyDeployment(t, m, st, "stage-launch", management.Selection{Digest: strings.TrimPrefix(sourceImage, stageRepo+"@")})
+			refused("stage-activate", management.Selection{Candidate: st.Candidate.ID, Visibility: "public"})
+			st = applyDeployment(t, m, st, "stage-activate", management.Selection{Candidate: st.Candidate.ID, Visibility: "local"})
+			if st.Active.Runtime != runtime || st.MemoryLimit() != 320 {
+				t.Fatal(st)
+			}
+			st = applyDeployment(t, m, st, "stage-launch", next)
+			st = applyDeployment(t, m, st, "stage-discard", management.Selection{Candidate: st.Candidate.ID})
+			st = applyDeployment(t, m, st, "stage-launch", next)
+			j, r := reviewDeployment(t, m, st, "stage-activate", management.Selection{Visibility: "local", Candidate: st.Candidate.ID})
+			_, e = m.ChangeSettings(prod.Domain, map[string]site.Setting{"NEW": {Value: "pending"}})
+			must(t, e)
+			if out := m.Execute(ctx, j, r, func() bool { t.Fatal("stale writer"); return true }); out.State != agent.Failed {
+				t.Fatal(out)
+			}
+		})
+	}
+}
+
+func stagedStatic(t *testing.T) (SiteManager, site.Site, site.Site) {
+	t.Helper()
+	m, prod, st := dashboardStage(t)
+	ctx := t.Context()
+	activate := func() site.Site {
+		return applyDeployment(t, m, st, "stage-activate", management.Selection{Candidate: st.Candidate.ID, Visibility: "local"})
+	}
+	st = activate()
+	if _, _, e := m.ManagementDeployment(ctx, prod.ID, "stage-promote", management.Selection{}); e != agent.Refusal("same_release") {
+		t.Fatal("identical release", e)
+	}
+	dir, e := filepath.EvalSymlinks(t.TempDir())
+	must(t, e)
+	must(t, os.WriteFile(dir+"/index.html", []byte("new"), 0600))
+	st.Candidate, e = m.Prepare(ctx, st.Domain, "static", dir, 1, false)
+	must(t, e)
+	st = activate()
+	return m, prod, st
+}
+func TestDashboardChecks(t *testing.T) {
+	m, prod, st := stagedStatic(t)
+	p, b, e := m.ManagementDeployment(t.Context(), prod.ID, "stage-promote", management.Selection{})
+	must(t, e)
+	if p.StageRevision != 2 || b.Pair.Stage != st.ID || !p.Protected || p.Release != st.Active.Digest || p.CheckedAt == "" {
+		t.Fatal(p, b)
+	}
+}

@@ -286,6 +286,12 @@ type AuditEvent struct {
 var AuditEvents = map[string]bool{
 	"stage-prepare.accepted": true, "stage-prepare.transition": true,
 	"stage-create.accepted": true, "stage-create.transition": true,
+	"stage-approve-repository.accepted": true, "stage-approve-repository.transition": true,
+	"stage-approve-origin.accepted": true, "stage-approve-origin.transition": true,
+	"stage-memory.accepted": true, "stage-memory.transition": true,
+	"stage-launch.accepted": true, "stage-launch.transition": true,
+	"stage-discard.accepted": true, "stage-discard.transition": true,
+	"stage-activate.accepted": true, "stage-activate.transition": true,
 	"stage-seed.accepted": true, "stage-seed.transition": true,
 	"reauth.verified": true, "loopback.publish": true,
 	"launch.accepted": true, "launch.transition": true,
@@ -384,7 +390,24 @@ type StageCopy struct {
 
 // Staging describes a site's place in its application. A production site
 // has Copy or null; a staging copy has Production, its source.
+type MigrationFact struct {
+	ID      string `json:"id"`
+	Applied bool   `json:"applied"`
+}
+type StageFacts struct {
+	Revision  int64             `json:"revision"`
+	Release   *Artifact         `json:"release,omitempty"`
+	Candidate *PrivateCandidate `json:"candidate,omitempty"`
+	Memory    int64             `json:"memoryMiB,omitempty"`
+	Config    int64             `json:"config"`
+	Ledger    string            `json:"ledger"`
+	Egress    string            `json:"egress"`
+}
 type Staging struct {
+	Facts        *StageFacts     `json:"facts,omitempty"`
+	History      []MigrationFact `json:"history,omitempty"`
+	SourceDigest string          `json:"sourceDigest,omitempty"`
+
 	BaselineID  string `json:"baselineId,omitempty"`
 	StageDomain string `json:"stageDomain,omitempty"`
 	PolicyID    string `json:"policyId,omitempty"`

@@ -38,7 +38,11 @@ func (a *authenticator) reviewed(d [32]byte, target, op, plan string) {
 	if a.reviews[d].Verification != v {
 		a.forgetGrantLocked(d, a.now())
 	}
-	a.reviews[d] = reviewedAction{v, now.Add(idleLife)}
+	life := idleLife
+	if op == "stage-promote" {
+		life = 2 * time.Minute
+	}
+	a.reviews[d] = reviewedAction{v, now.Add(life)}
 }
 
 type verificationGrant struct {
@@ -108,6 +112,9 @@ func (a *authenticator) authorize(ctx context.Context, tx *sql.Tx, r management.
 		}
 	}
 	until := now.Add(120 * time.Second)
+	if review.until.Before(until) {
+		until = review.until
+	}
 	if limit := time.Unix(issued, 0).Add(maxLife); limit.Before(until) {
 		until = limit
 	}

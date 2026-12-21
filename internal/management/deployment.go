@@ -36,6 +36,11 @@ type Confirmation struct {
 	Publish         bool   `json:"publish,omitempty"`
 }
 type DeploymentPlan struct {
+	StageRevision        int64  `json:"stageRevision,omitempty"`
+	Runtime              string `json:"runtime,omitempty"`
+	CheckedAt            string `json:"checkedAt,omitempty"`
+	InternalConfirmation string `json:"-"`
+
 	StageDomain string `json:"stageDomain,omitempty"`
 	Baseline    string `json:"baselineId,omitempty"`
 	Database    string `json:"database,omitempty"`
@@ -62,9 +67,20 @@ type DeploymentPlan struct {
 	Plan       string `json:"planDigest"`
 }
 
-func DeploymentAction(op string) bool {
+// StageVerb maps only explicitly permitted staging operations.
+func StageVerb(op string) string {
 	switch op {
-	case "stage-prepare", "stage-create", "stage-seed", "start", "stop", "restart", "memory", "approve-origin", "approve-repository", "launch", "discard", "activate":
+	case "stage-approve-repository", "stage-approve-origin", "stage-memory", "stage-launch", "stage-discard", "stage-activate":
+		return strings.TrimPrefix(op, "stage-")
+	}
+	return op
+}
+func DeploymentAction(op string) bool {
+	if StageVerb(op) != op {
+		return true
+	}
+	switch op {
+	case "stage-promote", "stage-prepare", "stage-create", "stage-seed", "start", "stop", "restart", "memory", "approve-origin", "approve-repository", "launch", "discard", "activate":
 		return true
 	}
 	return false
@@ -109,14 +125,22 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 		if Typed(op) && (!take("typedDomain") || in.Domain == "") {
 			return in, false
 		}
-		if op == "approve-repository" && (!take("typedRepository") || in.RepositoryCheck != in.Repository) {
+		if StageVerb(op) == "approve-repository" && (!take("typedRepository") || in.RepositoryCheck != in.Repository) {
 			return in, false
 		}
 		if op == "activate" && take("publish") && !in.Publish {
 			return in, false
 		}
 	}
+	stage := StageVerb(op) != op
+	op = StageVerb(op)
 	switch op {
+	case "stage-promote":
+		ok = preview
+		if take("origin") {
+			_, e := site.OriginURL(in.Origin)
+			ok = ok && e == nil
+		}
 	case "stage-prepare", "stage-create", "stage-seed":
 		name, err := site.Domain(in.StageDomain)
 		ok = take("stageDomain") && err == nil && name == in.StageDomain && strings.HasSuffix(name, ".test") && site.CheckCustomerDomain(name) == nil
@@ -145,7 +169,7 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 	case "discard", "activate":
 		ok = take("candidateId") && backup.ValidID(in.Candidate)
 		if op == "activate" {
-			ok = ok && take("visibility") && (in.Visibility == "public" || in.Visibility == "local")
+			ok = ok && take("visibility") && (!stage && in.Visibility == "public" || in.Visibility == "local")
 		}
 	}
 	return in, ok && len(f) == 0
@@ -159,7 +183,7 @@ type Verification struct {
 
 func (v Verification) Valid() bool {
 	switch v.Operation {
-	case "stage-seed", "approve-repository", "approve-origin", "activate", "rollback":
+	case "stage-approve-repository", "stage-approve-origin", "stage-seed", "approve-repository", "approve-origin", "activate", "rollback":
 		return backup.ValidID(v.Environment) && PlanHash.MatchString(v.Plan)
 	}
 	return false

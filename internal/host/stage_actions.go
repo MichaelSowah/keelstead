@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -166,4 +167,102 @@ func (m SiteManager) seedRequest(ctx context.Context, db *inventory.Store, r age
 		return interrupted
 	}
 	return result
+}
+
+func stagePair(ctx context.Context, db *inventory.Store, s site.Site, op string) (site.Site, *agent.Pair, error) {
+	const stale = agent.Refusal("stale_plan")
+	prod, e := db.StagingSource(s)
+	if e != nil || prod.Recovery || s.Recovery || prod.EnvironmentName != "production" || prod.ID != prod.ApplicationID {
+		return site.Site{}, nil, stale
+	}
+	stage, _, ok, e := db.StagingCopy(ctx, prod)
+	if e != nil || !ok || stage.ID != s.ID {
+		return site.Site{}, nil, stale
+	}
+	return prod, &agent.Pair{Version: 1, Production: prod.ID, ProductionRevision: prod.Revision, Stage: s.ID, StageRevision: s.Revision, Baseline: s.BaselineID, OtherDomain: prod.Domain}, nil
+}
+func samePair(a, b *agent.Pair) bool {
+	if a == nil || b == nil {
+		return false
+	}
+	x, y := *a, *b
+	x.Signature, y.Signature = nil, nil
+	return planHash(x) == planHash(y)
+}
+
+func promotionPair(ctx context.Context, db *inventory.Store, prod site.Site) (site.Site, *agent.Pair, error) {
+	stage, _, ok, e := db.StagingCopy(ctx, prod)
+	if e != nil || !ok || stage.Revision < 1 || stage.ApplicationID != prod.ID || stage.ServerID != prod.ServerID || stage.Recovery || stage.BaselineID == "" {
+		return site.Site{}, nil, agent.Refusal("stale_plan")
+	}
+	return stage, &agent.Pair{Version: 1, Production: prod.ID, ProductionRevision: prod.Revision, Stage: stage.ID, StageRevision: stage.Revision, Baseline: stage.BaselineID, OtherDomain: stage.Domain}, nil
+}
+
+func (m SiteManager) promotionReview(ctx context.Context, db *inventory.Store, prod site.Site, b agent.Binding, p management.DeploymentPlan, in management.Selection) (management.DeploymentPlan, error) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	st, pair, e := promotionPair(ctx, db, prod)
+	if e != nil || !samePair(b.Pair, pair) || registrationReady(db) != nil || prod.Stopped {
+		return p, agent.Refusal("stale_plan")
+	}
+	if (prod.Type == "proxy") != (in.Origin != "") {
+		return p, agent.Refusal("invalid")
+	}
+	var plan PromotionPlan
+	o := PromotionRequest{Stage: st.Domain, Production: prod.Domain, Baseline: st.BaselineID, StageRevision: st.Revision, Upstream: in.Origin}
+	if e = m.preparePromotion(db, prod, o, &plan); e != nil {
+		if e.Error() == "production already serves this release" {
+			return p, agent.Refusal("same_release")
+		}
+		return p, agent.Refusal("stale_plan")
+	}
+	if len(plan.Migrations.Pending) > 0 {
+		return p, agent.Refusal("ledger_pending")
+	}
+	var d candidateEngine
+	if prod.Container() {
+		if m.requireServices() != nil {
+			return p, agent.Refusal("unavailable")
+		}
+		d, e = m.connect()
+		if e != nil {
+			return p, e
+		}
+		defer d.Close()
+		p.Memory = prod.MemoryLimit()
+		if checkNewRelease(ctx, db, d, prod) != nil || processCapacity(ctx, db, d, prod, p.Memory) != nil {
+			return p, agent.Refusal("capacity")
+		}
+		for _, pr := range plan.Processes {
+			if pr.Role == "scheduler" {
+				p.Scheduler = true
+			} else {
+				p.Workers++
+			}
+		}
+	} else if prod.Type == "proxy" {
+		for _, origin := range []site.Origin{st.Active.Origin, plan.Target.Origin} {
+			if e = m.checkLocalOrigin(ctx, db, origin); e != nil {
+				return p, e
+			}
+		}
+		p.Origin, p.Address = plan.Target.Origin.URL, plan.Target.Origin.Address
+		p.Publish = prod.Mode == "public" && strings.HasPrefix(p.Origin, "http://")
+	}
+	if m.checkPair(ctx, db, plan, d) != nil {
+		return p, agent.Refusal("checks_failed")
+	}
+	if m.host.captureSpace(ctx) != nil {
+		return p, agent.Refusal("insufficient_storage")
+	}
+	a, e := deploymentArtifact(st, st.Active)
+	if e != nil {
+		return p, e
+	}
+	p.Runtime = a.Runtime
+	p.StageDomain, p.StageRevision, p.Baseline, p.Release = st.Domain, st.Revision, st.BaselineID, releaseDigest(plan.Target)
+	p.Protected, p.InternalConfirmation = true, plan.Confirmation
+	p.Plan = planHash("promotion/v1", b.Server, b.Inventory, p, pair, plan.Confirmation)
+	p.CheckedAt = time.Now().UTC().Format(time.RFC3339)
+	return p, ctx.Err()
 }

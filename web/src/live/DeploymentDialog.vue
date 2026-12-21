@@ -6,7 +6,11 @@ import { readSources } from '../deployments'
 
 const { model } = defineProps({ model: { type: Object, required: true } })
 defineEmits(['cancel'])
-const { action, site, candidate } = model
+const { action:verb, site, candidate } = model
+const checking = verb === 'stage-promote'
+const chooseOrigin = checking && site.type === 4
+const stage = !!site.staging
+const action = stage ? verb.replace(/^stage-/, '') : verb
 const busy = ref(false)
 const problem = ref('')
 const review = ref()
@@ -26,7 +30,7 @@ const sourcesReady = ref(false)
 const different = computed(() => action === 'approve-repository' && approved.value &&
   value.value.trim() && value.value.trim() !== approved.value)
 const value = ref(action === 'memory' ? model.memoryMiB ?? site.memoryMiB : '')
-const visibility = ref(site.rev ? site.visibility : '')
+const visibility = ref(stage ? 'local' : site.rev ? site.visibility : '')
 const truncated = ref(false)
 const choices = [{ label: 'Local only', value: 'local' }, { label: 'Public internet', value: 'public' }]
 const controller = new AbortController()
@@ -34,9 +38,10 @@ const signal = controller.signal
 let key, selection, submission
 const stageName = ref(site.prepared?.domain || '')
 const clone = ['stage-prepare', 'stage-create', 'stage-seed'].includes(action)
-const typed = clone || ['approve-repository', 'approve-origin', 'stop', 'restart', 'activate'].includes(action)
-const editable = ['stage-prepare', 'launch', 'memory', 'approve-origin', 'approve-repository', 'activate'].includes(action)
+const typed = stage || clone || ['approve-repository', 'approve-origin', 'stop', 'restart', 'activate'].includes(action)
+const editable = chooseOrigin || ['stage-prepare', 'launch', 'memory', 'approve-origin', 'approve-repository', 'activate'].includes(action)
 const advice = {
+  'stage-promote': 'Check the two live routes, staged release, migration history, isolation and production capacity. These checks do not move traffic.',
   'stage-prepare': 'Save the current release and settings as a baseline. This does not reserve the name or create a site.',
   'stage-create': 'Create a separate staging environment. No production credentials, scheduled tasks or uploads will be copied.',
   'stage-seed': 'Copy production database rows using the approved mask. Review the copy for sensitive data before deploying. Uploads stay empty.',
@@ -51,7 +56,10 @@ const advice = {
   restart: 'Registry access is required. Keelstead will pull the exact active image, apply pending settings and switch after readiness checks.'
 }
 const errors = {
-  capacity: 'Insufficient capacity for a private copy.',
+  capacity: 'Insufficient capacity for this release.',
+  checks_failed: 'The route, release or health check failed. Inspect both sites before trying again.',
+  ledger_pending: 'Migration work is pending. Review the ledger and use the CLI for expansion.',
+  same_release: 'Production already serves this release. A memory change alone cannot be promoted.',
   domain_taken: 'That domain is already in use. Choose another staging name.',
   invalid: 'Check the inputs and the exact site name.',
   stale_plan: 'The site or destination changed. Close this window and review it again.',
@@ -66,6 +74,7 @@ const errors = {
 }
 const input = computed(() => {
   switch (action) {
+    case 'stage-promote': return chooseOrigin ? { origin:value.value } : {}
     case 'stage-prepare': return { stageDomain: stageName.value.trim() }
     case 'stage-create': return { stageDomain: site.prepared.domain, baselineId: site.prepared.id }
     case 'stage-seed': return { stageDomain: site.prepared.domain, baselineId: site.prepared.id, policyId: site.prepared.policy }
@@ -80,11 +89,16 @@ const input = computed(() => {
 })
 const facts = computed(() => {
   const p = review.value
+  if (checking) return [['Checked (UTC)', p.checkedAt], ['From staging', p.stageDomain + ' · r' + p.stageRevision],
+    ['To production', site.name + ' · r' + p.revision], ['Visibility', p.visibility], ['Release',p.release],
+    ['Runtime',p.runtime],['Upstream',p.origin],['Pinned address',p.address],['Schema','No pending migrations'],
+    ['Production settings','r'+p.config], ['Memory',site.container ? p.memoryMiB+' MiB' : ''],
+    ['Worker drain',site.container ? p.workers + ' workers · Scheduler ' + (p.scheduler ? 'enabled' : 'disabled') : '']].filter(([,v])=>v)
   if (clone) return [['Production', site.name + ' · r' + p.revision], ['Staging', p.stageDomain], ['Access', 'Local only'],
     ['Release', p.release], ['Database', p.database], ['Uploads', p.uploads ? 'Empty directory' : 'None'], ['Expiry', 'Manual']]
   if (action === 'approve-repository') return [['Repository', p.repository]]
   return [
-    ['Environment', 'Production · r' + p.revision],
+    ['Environment', (stage ? 'Staging · r' : 'Production · r') + p.revision],
     ['Visibility', p.visibility === 'public' ? 'Public internet' : p.visibility === 'local' ? 'Local only' : 'Not published'],
     ['Candidate', p.candidateId], ['Repository', p.repository], ['Destination', p.origin], ['Previous pin', p.previousAddress],
     ['Pinned address', p.address], ['Digest', p.release], ['Health path', p.healthPath],
@@ -96,6 +110,7 @@ const facts = computed(() => {
 const ready = computed(() => {
   if (busy.value) return false
   const p = review.value
+  if (checking && (p || chooseOrigin && !value.value)) return false
   if (!p && ['approve-repository', 'launch'].includes(action) &&
       (!sourcesReady.value || different.value || !value.value.trim() || (action === 'launch' && site.container && !approved.value))) return false
   if (!p) return action === 'activate' ? !!visibility.value : action !== 'launch' || !!value.value
@@ -120,13 +135,22 @@ async function submit() {
     const p = review.value
     if (!p) {
       selection = input.value
-      const result = await model.send(action, site.id, signal, selection)
-      if (result?.action !== action || result.domain !== site.name || result.revision !== site.rev ||
+      const result = await model.send(verb, site.id, signal, selection)
+      if (result?.action !== verb || result.domain !== site.name || result.revision !== site.rev ||
           (clone && result.stageDomain !== selection.stageDomain) || (action === 'stage-seed' && !result.protected) ||
           !/^[a-f0-9]{64}$/.test(result.planDigest) || typeof result.protected !== 'boolean' ||
           typeof result.publish !== 'boolean' || (result.publish || action.startsWith('approve-')) && !result.protected ||
           candidate && result.candidateId !== candidate.id) throw new Failure(409, 'stale_plan')
+      if (checking && (!result.protected || !site.stage || result.stageDomain !== site.stage.name ||
+          result.stageRevision !== site.stage.revision || !Number.isFinite(Date.parse(result.checkedAt)))) throw new Failure(409, 'stale_plan')
       review.value = result
+      if (checking) {
+        site.stage.testing = false
+        site.stage.checks = true
+        site.stage.checkedAt = result.checkedAt
+        setTimeout(() => { if (site.stage?.checkedAt === result.checkedAt) site.stage.checks = false }, 120000)
+        model.title = 'Ready to promote'
+      }
       if (result.publish) model.title = 'Publish local service'
       return
     }
@@ -136,12 +160,12 @@ async function submit() {
       ...(typed && { typedDomain: domain.value }), ...(action === 'approve-repository' && { typedRepository: repository.value }),
       ...(p.publish && { publish: true }) }
     if (p.protected && !uncertain.value) {
-      const verify = model.send('reauth', site.id, signal, { environmentId: site.id, operation: action, planDigest: p.planDigest, password: password.value }, key)
+      const verify = model.send('reauth', site.id, signal, { environmentId: site.id, operation: verb, planDigest: p.planDigest, password: password.value }, key)
       password.value = ''
       await verify
     }
     sent = true
-    const result = await model.send(action, site.id, signal, submission, key)
+    const result = await model.send(verb, site.id, signal, submission, key)
     if (!validID(result?.jobId)) throw new Failure()
     model.accepted(result.jobId)
   } catch (e) {
@@ -156,7 +180,7 @@ async function submit() {
 }
 onMounted(async () => {
   if (!editable || model.memoryMiB !== undefined) return submit()
-  if (!['launch', 'approve-repository'].includes(action)) return
+  if (!chooseOrigin && !['launch', 'approve-repository'].includes(action)) return
   busy.value = true
   try {
     const sources = await readSources(site.id, signal)
@@ -165,6 +189,7 @@ onMounted(async () => {
     origins.value = sources.origins.map(o => o.url)
     sourcesReady.value = true
     if (action === 'launch') {
+      if (stage && site.container && !site.rev) value.value = site.sourceDigest || ''
       if (site.container && !approved.value) problem.value = 'Approve a repository first.'
       if (!site.container && !origins.value.length) problem.value = 'Approve an origin first.'
     }
@@ -177,6 +202,7 @@ onUnmounted(() => { password.value = ''; controller.abort() })
 <template>
   <form class="applicationFlow deployFlow" @submit.prevent="submit" autocomplete="off">
     <div class="registrationDomain">Production<strong>{{ site.name }}</strong></div>
+    <p v-if="stage">Private staging · {{ site.name }}. Changes here do not update production settings.</p>
     <p :class="{ caution: ['approve-repository', 'stop'].includes(action) }">{{ advice[action] }}</p>
     <template v-if="!review">
       <label v-if="action === 'stage-prepare'">Staging domain
@@ -195,14 +221,14 @@ onUnmounted(() => { password.value = ''; controller.abort() })
         <small>HTTPS on port 443 or http://127.0.0.1 on ports 10000–19999.</small>
       </label>
       <label v-if="action === 'launch' && site.container">Image digest
-        <UInput v-model="value" variant="none" class="controlField" placeholder="sha256:…" required />
+        <UInput v-model="value" variant="none" class="controlField" placeholder="sha256:…" :readonly="stage && !site.rev && !!site.sourceDigest" required />
       </label>
-      <label v-if="action === 'launch' && !site.container">Approved origin
+      <label v-if="chooseOrigin || action === 'launch' && !site.container">Approved origin
         <USelect v-model="value" aria-label="Approved origin" class="ksSelect" :items="origins" placeholder="Choose origin" :ui="{content:'ksChoices'}" />
         <small v-if="truncated" role="status">Only the first 25 approved origins are shown. Use the CLI if yours is missing.</small>
       </label>
       <label v-if="action === 'activate'">Visibility
-        <USelect v-model="visibility" :disabled="site.rev > 0" aria-label="Visibility" class="ksSelect" :items="choices" placeholder="Choose visibility" :ui="{content:'ksChoices'}" />
+        <USelect v-model="visibility" :disabled="stage || site.rev > 0" aria-label="Visibility" class="ksSelect" :items="choices" placeholder="Choose visibility" :ui="{content:'ksChoices'}" />
         <small>{{ site.rev ? 'Keep the existing visibility.' : 'Local HTTPS requires a .test domain.' }}</small>
       </label>
       <label v-if="action === 'memory'">New limit in MiB
@@ -211,7 +237,7 @@ onUnmounted(() => { password.value = ''; controller.abort() })
     </template>
     <template v-else>
       <dl><div v-for="[k,v] in facts" :key="k"><dt>{{ k }}</dt><dd>{{ v }}</dd></div></dl>
-      <PublishWarning v-if="review.publish" v-model="acknowledged" />
+      <PublishWarning v-if="!checking && review.publish" v-model="acknowledged" />
       <label v-if="typed">Type {{ site.name }} to confirm
         <UInput v-model="domain" @blur="domainBlur = true" @input="domainBlur = false" variant="none" class="controlField" :readonly="uncertain" required
           :aria-invalid="domainMismatch || undefined" :aria-describedby="domainMismatch ? 'domain-mismatch' : undefined" />
@@ -222,7 +248,7 @@ onUnmounted(() => { password.value = ''; controller.abort() })
           :aria-invalid="repositoryMismatch || undefined" :aria-describedby="repositoryMismatch ? 'repository-mismatch' : undefined" />
       </label>
       <small v-if="repositoryMismatch" id="repository-mismatch" role="alert" class="red">The repository does not match. Type {{ review.repository }} exactly.</small>
-      <label v-if="review.protected && !uncertain">Operator password
+      <label v-if="review.protected && !checking && !uncertain">Operator password
         <UInput v-model="password" type="password" variant="none" class="controlField" autocomplete="off" required />
       </label>
     </template>

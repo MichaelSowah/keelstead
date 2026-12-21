@@ -92,21 +92,21 @@ function toggle(section) {
           :aria-expanded="panel === 'sources'" @click="toggle('sources')"><Icon name="shield-check" /> Approved sources</UButton>
       </div>
     </div>
-    <div v-if="!overview && !site.staging && !site.privateRecovery && state === 'loaded'" class="runActions">
+    <div v-if="!overview && (!site.staging || site.stagingOf) && !site.privateRecovery && state === 'loaded'" class="runActions">
       <div class="deploymentTools">
         <template v-if="candidate">
-          <UButton v-if="candidate.step === 'ready' && !site.stopped" variant="link" color="neutral" class="primary" @click="review('activate')">Activate release</UButton>
+          <UButton v-if="candidate.step === 'ready' && !site.stopped" variant="link" color="neutral" class="primary" @click="review('activate')">{{ site.staging ? 'Test in staging' : 'Activate release' }}</UButton>
           <UButton variant="link" color="neutral" class="btn" @click="review('discard')">Discard candidate</UButton>
         </template>
         <template v-else>
-          <UButton v-if="site.type !== 2 && !site.stopped" variant="link" color="neutral" class="primary" @click="review('launch')">Deploy privately</UButton>
+          <UButton v-if="site.type !== 2 && !site.stopped" variant="link" color="neutral" class="primary" @click="review('launch')">{{ site.staging ? 'Update staging' : 'Deploy privately' }}</UButton>
           <small v-if="site.type === 2">Prepare static files on the server, then refresh to review the candidate.</small>
           <UButton v-else variant="link" color="neutral" class="btn" @click="review(site.container ? 'approve-repository' : 'approve-origin')">{{ site.container ? 'Approve repository' : 'Approve origin' }}</UButton>
         </template>
       </div>
       <div v-if="site.container" class="deploymentTools">
         <UButton v-if="!candidate" variant="link" color="neutral" class="btn" @click="review('memory')">Change memory</UButton>
-        <template v-if="site.rev">
+        <template v-if="site.rev && !site.staging">
           <UButton v-if="!candidate && !site.stopped" variant="link" color="neutral" class="btn" @click="review('restart')">Restart site</UButton>
           <UButton variant="link" color="neutral" class="btn" @click="review(site.stopped ? 'start' : 'stop')">{{ site.stopped ? 'Start site' : 'Stop site' }}</UButton>
         </template>
