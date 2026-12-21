@@ -7,6 +7,12 @@ every password and typed confirmation, and verifies the encrypted sets on the
 Mac. Hand over the browser or terminal for these steps. The author stays off
 the host. Keep the checkout fixed and evidence private. Use UTC throughout.
 
+**Run status.** Gates A–D passed on rc.2. The owner reported dashboard
+faults during the run. Blocks 13, 16 and 18 include the corrected checks
+for review. The package pins and swap commands below describe the rc.2 run.
+Do not repeat completed gates or use rc.2 pins for rc.3. A continuation
+requires reviewed rc.3 pins, a fresh baseline and separate owner approval.
+
 Start on v0.3.10-rc.3. The first software change installs final v0.3.10.
 Then install rc.2, return once to final v0.3.10 **with current history** and
 finish on rc.2. Queue 6 and inventory 27 throughout. No reboot, schema work,
@@ -684,13 +690,25 @@ and result. Require refreshed values there after closing the dialog.
 
 Use **Add Application** → Docker, `app-ks0311.keelstead.test`, port 8080,
 health `/`. Cancel once. Then register and open Overview. Require a new
-UUID, no deployment or database, revision zero. Check the name against
-block 12 before adding data. The CLI provisions only the synthetic fixture.
+UUID, no deployment or database, revision zero. Before adding data, check
+the registered domain, type and port on the host. The port cannot be
+changed after registration. On any mismatch stop and record the UUID for
+separate owner-approved retirement. Do not provision the incorrect site.
 
 ```bash
-keelstead site status "$app"
+keelstead site status "$app" | tee "$W/registered"
+grep -Fx 'Site: app-ks0311.keelstead.test' "$W/registered"
+grep -Fx 'Type: docker' "$W/registered"
+grep -Fx 'Port: 8080' "$W/registered"
+grep -Fx 'Revision: 0' "$W/registered"
 pid=$(siteid "$app")
 printf '%s %s\n' "$app" "$pid" >"$W/targets"
+```
+
+Compare the recorded ID with the dashboard. Only then provision this fixture.
+
+```bash
+test "$(siteid "$app")" = "$pid"
 keelstead database create "$app" orders
 keelstead site uploads "$app" --enable
 database() {
@@ -841,7 +859,10 @@ no attached process. For **every removal** in this run, first compare
 `keelstead site status DOMAIN` with `cat "$W/targets"`. Require no backup
 timer, uncertain outcome or unrecorded dependency. Have the owner approve
 that UUID, review the retention notice, acknowledge, type the exact target
-domain and reauthenticate. Use **Remove staging** here. Check
+domain and reauthenticate. Open **Remove staging** from the production
+site’s Staging tab, verify the copy ID and cancel. In rc.3 open **Remove
+staging** on the private copy’s own Staging tab. Verify the same ID in
+**Remove private copy** and confirm once. Check
 `keelstead site retired` for that UUID and `keelstead site list` for absence
 of its route. Retain data and history. Never use purge as cleanup.
 
@@ -890,7 +911,8 @@ data_ok
 ### 18. Browser and host · Reviewer tests isolation and refusal messages
 
 Open **Edit release** for the private copy. Approve the same repository
-separately with owner verification. Deploy the exact first digest, check
+separately with owner verification. On the private copy choose **Update
+staging** to deploy the exact first digest. Check
 the private candidate, activate locally and check stage r1. No public
 choice, copied passwords, workers, scheduler or production origin.
 
