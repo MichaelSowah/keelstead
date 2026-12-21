@@ -45,7 +45,7 @@ const signal = controller.signal
 let key, selection, submission
 const stageName = ref(site.prepared?.domain || '')
 const clone = ['stage-prepare', 'stage-create', 'stage-seed'].includes(action)
-const typed = retiring || stage || clone || ['approve-repository', 'approve-origin', 'stop', 'restart', 'activate'].includes(action)
+const typed = promotion || retiring || stage || clone || ['approve-repository', 'approve-origin', 'stop', 'restart', 'activate'].includes(action)
 const editable = chooseOrigin || ['stage-prepare', 'launch', 'memory', 'approve-origin', 'approve-repository', 'activate'].includes(action)
 const advice = {
   retire: (model.replacing ? 'This removes the old copy first. If replacement fails, there will be no staging copy. ' : '') +
@@ -241,7 +241,7 @@ onUnmounted(() => { password.value = ''; controller.abort() })
 
 <template>
   <form class="applicationFlow deployFlow" @submit.prevent="submit" autocomplete="off">
-    <div class="registrationDomain">Production<strong>{{ site.name }}</strong></div>
+    <div class="registrationDomain">{{ stage ? 'Staging' : 'Production' }}<strong>{{ site.name }}</strong></div>
     <p v-if="stage && !retiring">Private staging · {{ site.name }}. Changes here do not update production settings.</p>
     <p :class="{ caution: ['approve-repository', 'stop'].includes(action) }">{{ advice[action] }}</p>
     <template v-if="!review">

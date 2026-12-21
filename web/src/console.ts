@@ -120,10 +120,11 @@ export async function readHistory(range: HistoryRange, signal: AbortSignal) {
 }
 
 // A site's staging copy, or for a staging copy its production source.
-export async function readStaging(id: string, signal: AbortSignal) {
-  const result = await request<Staging>('environments/' + id + '/staging', signal)
+export async function readStaging(id: string, signal: AbortSignal, page=1, size=25) {
+  const result = await request<Staging>('environments/' + id + '/staging' + (page===1 && size===25 ? '' : '?page='+page+'&size='+size), signal)
   signal.throwIfAborted()
-  if (!validStaging(result)) throw new Failure()
+  if (!validStaging(result) || (result.history?.length || 0) !==
+      Math.max(0,Math.min(size,(result.historyTotal || 0) - (page-1)*size))) throw new Failure()
   return result
 }
 
@@ -440,6 +441,10 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
   }
   // Page n of the jobs visited so far, or the next one. Jobs that arrive
   // meanwhile appear on page 1.
+  function pageMigrations(id:string, n:number, size:number, display:(x:Staging)=>void) {
+    if (!validID(id) || busy.value || cooldown.value || !Number.isSafeInteger(n) || n<1 || ![25,50,100].includes(size)) return
+    void run(async signal => display(await readStaging(id, signal, n, size)))
+  }
   function pageJobs(n: number, size = jobSize.value) {
     if (![25, 50, 100].includes(size) || n < 1 || (size !== jobSize.value && n !== 1)) return
     const current = jobs.value
@@ -592,5 +597,5 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
     }
   }
   return { applicationRequest, backup, confirmBackup, lookupFailure, session, canLogin, password, expires, login, logout, menu, refresh, notice, busy,
-    page, moreSites, site, releases, recent, domains, databases, backupList, settings, staging, server, metricHistory, services, serverBackups, storage, audit, serverSettings, logs, loadLogs, range, chooseRange, job, jobs, view, chooseView, pageJobs, jobCursors, jobSize, cursors, cooldown, now, paused }
+    page, pageMigrations, moreSites, site, releases, recent, domains, databases, backupList, settings, staging, server, metricHistory, services, serverBackups, storage, audit, serverSettings, logs, loadLogs, range, chooseRange, job, jobs, view, chooseView, pageJobs, jobCursors, jobSize, cursors, cooldown, now, paused }
 }

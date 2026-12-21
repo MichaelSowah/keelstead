@@ -322,6 +322,9 @@ function chartArea(runs) {
 // Never infer readiness from a revision or a successful private launch.
 function stagingInto(site, x) {
   site.prepared = x?.baselineId ? { id:x.baselineId, domain:x.stageDomain, policy:x.policyId } : null
+  site.migrationPage = 1
+  site.migrationSize = 25
+  site.migrationTotal = x?.historyTotal || 0
   site.migrationFacts = x?.history || []
   site.sourceDigest = x?.sourceDigest
   site.stageFacts = x?.facts
@@ -1165,6 +1168,15 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
     login,
     logout: () => c.logout(),
     loadMoreSites: c.moreSites,
+    pageMigrations(a, n, size) {
+      c.pageMigrations(a.id, n, size, page => {
+        if (curr.value !== a || s.login) return
+        a.migrationFacts = page.history || []
+        a.migrationPage = n
+        a.migrationSize = size
+        a.migrationTotal = page.historyTotal || 0
+      })
+    },
     switchAuth() {},
     backup,
     // Schedules and the off-site destination are set on the server.
@@ -1307,7 +1319,7 @@ const connected = {
     'Storage & backups': ['Disk usage', 'Server recovery points', 'Schedules', 'Destinations', 'Restore', 'Retired sites'],
     Activity: ['Jobs', 'Audit trail', 'Deployments']
   },
-  panels: ['System services', 'Runtimes', 'Disk usage', 'Server recovery points', 'Destinations', 'Retired sites', 'Panel access', 'Users & roles', 'Audit trail', 'General', 'Recovery', 'Updates', 'Database servers', 'Release history', 'Build settings', 'Deployments', 'Domains', 'Databases', 'Database users', 'Worker groups', 'Scheduler', 'Recovery points', 'Schedules', 'Restore', 'Runtime', 'Environment']
+  panels: ['System services', 'Runtimes', 'Disk usage', 'Server recovery points', 'Destinations', 'Retired sites', 'Panel access', 'Users & roles', 'Audit trail', 'General', 'Recovery', 'Updates', 'Database servers', 'Release history', 'Build settings', 'Migrations', 'Deployments', 'Domains', 'Databases', 'Database users', 'Worker groups', 'Scheduler', 'Recovery points', 'Schedules', 'Restore', 'Runtime', 'Environment']
 }
 
 export default { s, host, actions: liveActions, connected }

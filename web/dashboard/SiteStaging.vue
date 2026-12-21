@@ -1,6 +1,6 @@
 <script>
 import { useDashboard } from './context.js'
-export default { setup: useDashboard }
+export default { setup: useDashboard, data: () => ({ maskedFor: '' }) }
 </script>
 <template>
   <div class="stack" v-if="s.page === 'Staging'">
@@ -123,8 +123,14 @@ export default { setup: useDashboard }
         <h3>{{ curr.prepared.domain }} · r{{ curr.rev }}</h3>
         <p>Private .test route · Empty uploads · Manual retirement</p>
         <div class="row wrap gap">
-          <UButton class="primary" @click="clone(curr, 'stage-create')">Create private copy</UButton>
-          <UButton v-if="curr.prepared.policy" class="btn" variant="outline" @click="clone(curr, 'stage-seed')">Create masked copy</UButton>
+          <label>Database
+            <USelect class="ksSelect" aria-label="Staging database"
+              :items="[{ label: 'Start empty', value: 'empty' }, { label: curr.prepared.policy ? 'Masked copy' : 'Masked copy · Requires an approved policy', value: 'masked', disabled: !curr.prepared.policy }]"
+              :model-value="maskedFor === curr.prepared.id && curr.prepared.policy ? 'masked' : 'empty'"
+              @update:model-value="maskedFor = $event === 'masked' ? curr.prepared.id : ''" />
+          </label>
+          <UButton v-if="curr.prepared.policy && maskedFor === curr.prepared.id" class="primary" @click="clone(curr, 'stage-seed')">Create masked copy</UButton>
+          <UButton v-else class="primary" @click="clone(curr, 'stage-create')">Create private copy</UButton>
         </div>
       </template>
       <UButton variant="link" color="neutral" :class="curr?.prepared ? 'btn gap' : 'primary gap'" @click="clone(curr)">

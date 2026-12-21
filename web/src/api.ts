@@ -231,7 +231,31 @@ export interface StageCopy extends Summary {
   database: 'separate' | 'none'
   uploads: boolean
 }
+interface StageArtifact { kind:string; runtime:string; digest:string }
+interface StageFacts {
+  config:number
+  revision:number
+  egress:string
+  ledger:string
+  memoryMiB?: number
+  release?:StageArtifact
+  candidate?:StageArtifact & {id:string; step:string}
+}
+const stageDigest = (s:string) => typeof s === 'string' && /^sha256:[0-9a-f]{64}$/.test(s)
+const stageArtifact = (a:StageArtifact) => !!a && ['image','static','proxy'].includes(a.kind) &&
+  typeof a.runtime === 'string' && a.runtime.length <= 64 && stageDigest(a.digest)
+function validFacts(f:StageFacts) {
+  return !!f && Number.isSafeInteger(f.config) && f.config>=0 && Number.isSafeInteger(f.revision) && f.revision>=0 &&
+    ['blocked','unknown','no-container'].includes(f.egress) && ['aligned','pending','unknown'].includes(f.ledger) &&
+    (f.memoryMiB===undefined || Number.isSafeInteger(f.memoryMiB) && f.memoryMiB>0) &&
+    (f.release===undefined || stageArtifact(f.release)) &&
+    (f.candidate===undefined || stageArtifact(f.candidate) && validID(f.candidate.id) && f.candidate.step==='ready')
+}
 export interface Staging {
+  sourceDigest?:string
+  facts?:StageFacts
+  history?:{id:string;applied:boolean}[]
+  historyTotal?:number
   stageDomain?: string
   baselineId?: string
   policyId?: string
@@ -242,6 +266,11 @@ export interface Staging {
 const validSiteSummary = (x: Summary) => !!x && validID(x.id) && typeof x.domain === 'string' && !!x.domain &&
   typeof x.type === 'string' && Number.isSafeInteger(x.revision) && x.revision >= 0
 export const validStaging = (x: Staging) => !!x &&
+  (x.sourceDigest === undefined || stageDigest(x.sourceDigest)) &&
+  (x.facts === undefined || validFacts(x.facts) && (!x.copy || x.copy.revision === x.facts.revision)) &&
+  (x.historyTotal === undefined || Number.isSafeInteger(x.historyTotal) && x.historyTotal >= 0) &&
+  (x.history === undefined || Array.isArray(x.history) && x.history.length <= Math.min(100,x.historyTotal || 0) &&
+    x.history.every(h => !!h && validID(h.id) && typeof h.applied === 'boolean')) &&
   (x.policyId === undefined || validID(x.policyId)) &&
   (x.baselineId === undefined ? x.stageDomain === undefined : validID(x.baselineId) &&
     typeof x.stageDomain === 'string' && /^[a-z0-9.-]+\.test$/.test(x.stageDomain)) && (x.environment === 'production'

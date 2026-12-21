@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 
 const props = defineProps<{
-  kind: 'Job' | 'Site'
+  kind: 'Job' | 'Site' | 'Migration'
   number: number
   size: number
   total: number
@@ -13,7 +13,7 @@ const props = defineProps<{
 const emit = defineEmits<{ go: [page: number]; resize: [size: number] }>()
 const pages = computed(() => Math.max(1, Math.ceil(props.total / props.size)))
 // Jobs need a cursor to move forward. Only offer pages we can actually reach.
-const reachable = computed(() => props.kind === 'Site' ? pages.value : props.number + Number(props.more))
+const reachable = computed(() => props.kind !== 'Job' ? pages.value : props.number + Number(props.more))
 </script>
 
 <template>

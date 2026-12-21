@@ -165,7 +165,7 @@ func (h demoHost) ManagementSources(_ context.Context, id string) (management.Ap
 		out = h.Sources
 	case sample(4).ID:
 		out = h.Proxy
-        out.Active = &out.Origins[0]
+		out.Active = &out.Origins[0]
 	}
 	out.EnvironmentID = id
 	return out, nil
@@ -363,13 +363,19 @@ func (h demoHost) ManagementServer(context.Context) (management.ServerFacts, err
 // live revision.
 const stageDomain = "stage.northline.test"
 
-func (h demoHost) ManagementStaging(_ context.Context, id string) (management.Staging, error) {
+func (h demoHost) ManagementStagingPage(_ context.Context, id string, page, size int) (management.Staging, error) {
 	prod, stage := sample(0), sample(6)
 	switch id {
+	case sample(3).ID:
+		return management.Staging{Environment: "production", StageDomain: "preview.dispatch.test", BaselineID: "33333333-3333-4333-8333-333333333333", PolicyID: "44444444-4444-4444-8444-444444444444"}, nil
 	case prod.ID:
-		return management.Staging{Environment: "production", Copy: &management.StageCopy{Summary: stage, ClonedFrom: prod.Revision, Database: "separate", Uploads: true}}, nil
+		var rows []management.MigrationFact
+		for i := (page - 1) * size; i < min(27, page*size); i++ {
+			rows = append(rows, management.MigrationFact{ID: sample(i).ID, Applied: i < 26})
+		}
+		return management.Staging{Environment: "production", HistoryTotal: 27, History: rows, Facts: &management.StageFacts{Revision: 2, Ledger: "aligned", Egress: "blocked"}, Copy: &management.StageCopy{Summary: stage, ClonedFrom: prod.Revision, Database: "separate", Uploads: true}}, nil
 	case stage.ID:
-		return management.Staging{Environment: "staging", Production: &prod}, nil
+		return management.Staging{Environment: "staging", Production: &prod, Facts: &management.StageFacts{Revision: 2, Config: 3, Memory: 256, Ledger: "aligned", Egress: "blocked", Candidate: h.Candidate.Candidate}}, nil
 	}
 	for i := 0; i <= 26; i++ {
 		if sample(i).ID == id {
@@ -505,6 +511,23 @@ func (h demoHost) ManagementDeployment(ctx context.Context, id, op string, in ma
 		p.Origin = "http://127.0.0.1:12000"
 		p.Address = "127.0.0.1:12000"
 	}
-	p.Protected = p.Publish || strings.HasPrefix(op, "approve-")
+	p.Protected = p.Publish || strings.HasPrefix(management.StageVerb(op), "approve-") || op == "stage-promote" || op == "retire" || op == "stage-retire" || op == "stage-seed"
+	if strings.HasPrefix(op, "stage-") {
+		p.StageDomain = in.StageDomain
+		if op == "stage-promote" {
+			p.StageDomain = stageDomain
+			p.StageRevision = 2
+			p.CheckedAt = time.Now().UTC().Format(time.RFC3339)
+			p.Release = "sha256:" + strings.Repeat("a", 64)
+		}
+		if op == "stage-create" || op == "stage-seed" {
+			b.Pair = &Pair{Version: 1, Production: id, Stage: sample(6).ID, ProductionRevision: e.Revision, Baseline: in.Baseline, Claim: in.StageDomain}
+		} else if op != "stage-prepare" {
+			b.Pair = &Pair{Version: 1, Production: sample(0).ID, Stage: sample(6).ID, ProductionRevision: 36, StageRevision: 2, Baseline: "33333333-3333-4333-8333-333333333333"}
+		}
+		if id == sample(6).ID {
+			p.Visibility = "local"
+		}
+	}
 	return p, b, err
 }

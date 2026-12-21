@@ -1,8 +1,9 @@
 <script>
 import { useDashboard } from './context.js'
 import DashboardPanel from './DashboardPanel.vue'
+import ListPager from '../src/ListPager.vue'
 import RecordTable from './RecordTable.vue'
-export default { components: { DashboardPanel, RecordTable }, setup: useDashboard }
+export default { components: { DashboardPanel, RecordTable, ListPager }, setup: useDashboard }
 </script>
 <template>
   <DashboardPanel
@@ -10,7 +11,7 @@ export default { components: { DashboardPanel, RecordTable }, setup: useDashboar
     :key="s.area + s.sid + s.page + title"
     :id="sl(title)"
     :title="title"
-    :count="closed ? null : recs.rows?.length"
+    :count="closed ? null : s.live && title === 'Migrations' ? curr.migrationTotal : recs.rows?.length"
     :show-header="!recs.config"
     :collapsible="!!curr"
     :initial="i === 0 && !['Backups', 'Files & SSH'].includes(s.page)"
@@ -239,6 +240,9 @@ export default { components: { DashboardPanel, RecordTable }, setup: useDashboar
         </div>
       </form>
     </RecordTable>
+    <ListPager v-if="s.live && title === 'Migrations' && curr.migrationTotal" kind="Migration"
+      :total="curr.migrationTotal" :number="curr.migrationPage" :size="curr.migrationSize"
+      @go="pageMigrations(curr,$event,curr.migrationSize)" @resize="pageMigrations(curr,1,$event)" />
     </template>
   </DashboardPanel>
 </template>
