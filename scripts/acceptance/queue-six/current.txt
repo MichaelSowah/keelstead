@@ -1,0 +1,136 @@
+package agent
+
+import (
+	"bytes"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/json"
+	"github.com/google/uuid"
+	"github.com/keelstead/keelstead/internal/inspect"
+	"github.com/keelstead/keelstead/internal/vault"
+	"os"
+	"testing"
+)
+
+type fixturePair struct {
+	Version                           int
+	Production, Stage, Baseline       string
+	ProductionRevision, StageRevision int64
+	Signature                         []byte
+}
+
+func (p fixturePair) seal(s *store, a actionRow) []byte {
+	p.Signature = nil
+	data, _ := json.Marshal(p)
+	return s.mac("action/v2/pair", append(a.signature(s), data...))
+}
+func TestFixtureSix(t *testing.T) {
+	if _, err := os.Stat("/run/.containerenv"); err != nil {
+		t.Fatal("offline only")
+	}
+	ctx := t.Context()
+	path := os.Getenv("QUEUE")
+	k, e := os.ReadFile(os.Getenv("KEY"))
+	must(t, e)
+	s, e := open(path, k)
+	must(t, e)
+	defer s.db.Close()
+	must(t, checkedLayout(ctx, inspect.Queries(s.db), currentHash))
+	mode := os.Getenv("MODE")
+	if mode == "seed" {
+		_, e = s.db.Exec("UPDATE control SET paused=1")
+		must(t, e)
+		actor := uuid.NewString()
+		raw := token()
+		d := digest(raw)
+		_, e = s.db.Exec("INSERT INTO operator(singleton,id,salt,verifier,enabled) VALUES(1,?,randomblob(16),randomblob(32),1)", actor)
+		must(t, e)
+		_, e = s.db.Exec("INSERT INTO sessions VALUES(?,unixepoch(),unixepoch())", d[:])
+		must(t, e)
+		must(t, os.WriteFile("/work/session", []byte(raw), 0600))
+		b := Binding{Server: os.Getenv("SERVER"), Inventory: os.Getenv("INV"), Environment: os.Getenv("PRIMARY")}
+		p := fixturePair{1, b.Environment, uuid.NewString(), uuid.NewString(), 3, 5, nil}
+		for _, op := range []string{"stage-launch", "stage-activate", "stage-memory", "stage-retire", "stage-promote"} {
+			r := request(op)
+			a := syntheticFor(t, s, op, r, b, actor, 1)
+			p.Signature = p.seal(s, a)
+			b.Action = a.stamp(s)
+			binding, err := json.Marshal(struct {
+				Binding
+				Pair fixturePair
+			}{b, p})
+			must(t, err)
+			data := []byte("opaque input for a future writer")
+			sealed, err := vault.Seal(s.mac("encryption", nil), scope(r.ID, Version, string(binding)), data)
+			must(t, err)
+			blob, err := json.Marshal(sealed)
+			must(t, err)
+			_, err = s.db.Exec("UPDATE requests SET binding=?,payload=? WHERE id=?", string(binding), blob, a.Job)
+			must(t, err)
+		}
+		return
+	}
+	rows, e := s.db.Query(actionJobs + " ORDER BY rowid")
+	must(t, e)
+	var actions []actionRow
+	for rows.Next() {
+		v, err := verifiedRow(rows, s)
+		must(t, err)
+		actions = append(actions, v)
+	}
+	must(t, rows.Err())
+	must(t, rows.Close())
+	if len(actions) != 5 {
+		t.Fatal(len(actions))
+	}
+	if mode == "finish" {
+		for i, v := range actions {
+			must(t, s.finish(v.Job, Result{[]string{Success, Failed, Cancelled, Review, Switched}[i], "fixture-only"}))
+		}
+		assertCount(t, s.db, 2, "review_holds")
+		return
+	}
+	if mode == "settle" {
+		_, e = s.db.Exec("INSERT INTO acknowledgements SELECT id,? FROM review_holds", now())
+		must(t, e)
+	}
+	var snapshot bytes.Buffer
+	enc := json.NewEncoder(&snapshot)
+	var ids string
+	for _, v := range actions {
+		var encoded string
+		must(t, s.db.QueryRow("SELECT binding FROM requests WHERE id=?", v.Job).Scan(&encoded))
+		var outer struct{ Pair fixturePair }
+		must(t, json.Unmarshal([]byte(encoded), &outer))
+		p := outer.Pair
+		if p.Production != *v.Environment || p.Stage == p.Production || !hmac.Equal(p.Signature, p.seal(s, v)) {
+			t.Fatal("lost companion")
+		}
+		must(t, enc.Encode(v))
+		must(t, enc.Encode(encoded))
+		ids += v.Job + "\n"
+		replay, err := (&authenticator{s: s}).retryAction(ctx, s.db, v)
+		must(t, err)
+		if replay.Code != "replayed" || replay.Submission.JobID != v.Job {
+			t.Fatal(replay)
+		}
+	}
+	var audit string
+	must(t, s.db.QueryRow("SELECT json_group_array(json_array(seq,at,actor,event,target,revision,request,job,outcome) ORDER BY seq) FROM audit WHERE job IN (SELECT job FROM api_actions)").Scan(&audit))
+	assertCount(t, s.db, 10, "audit WHERE job IN (SELECT job FROM api_actions)")
+	must(t, enc.Encode(audit))
+	must(t, checkActions(s))
+	if mode == "settle" {
+		must(t, os.WriteFile("/work/expected", snapshot.Bytes(), 0600))
+		must(t, os.WriteFile("/work/ids", []byte(ids), 0600))
+	} else {
+		saved, e := os.ReadFile("/work/expected")
+		must(t, e)
+		if !bytes.Equal(saved, snapshot.Bytes()) {
+			t.Fatal("retained attribution changed")
+		}
+		assertCount(t, s.db, 1, "requests WHERE operation='backup' AND state='succeeded' AND actor='local-root'")
+		assertCount(t, s.db, 6, "requests")
+	}
+	t.Logf("%s signed actions and audit %x", mode, sha256.Sum256(snapshot.Bytes()))
+}
