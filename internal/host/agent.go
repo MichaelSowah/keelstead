@@ -681,7 +681,8 @@ func interruptedOutcome(db *inventory.Store, id string) (agent.Result, error) {
 		}
 		return interrupted, nil
 	}
-	if op == "stage-seed" {
+	// A copy or a promotion safety backup can precede the first linked job.
+	if op == "stage-seed" || op == "stage-promote" {
 		return interrupted, nil
 	}
 	if op == "stage-prepare" || op == "stage-create" {
