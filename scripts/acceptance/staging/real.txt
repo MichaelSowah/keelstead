@@ -1,0 +1,107 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+package host
+
+import (
+	"os"
+	"os/exec"
+	"strings"
+	"testing"
+
+	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/management"
+	"github.com/keelstead/keelstead/internal/site"
+)
+
+func TestDashboardLiveLab(t *testing.T) {
+	if _, e := os.Stat("/run/.containerenv"); e != nil || os.Getenv("KS_ISOLATED_GUEST") != "1" {
+		t.Fatal("isolated guest required")
+	}
+	m, _ := deploymentLab(t)
+	m.router = Sites().router
+	m.connect = Sites().connect
+	command := func(args ...string) string {
+		t.Helper()
+		out, e := exec.Command(args[0], args[1:]...).CombinedOutput()
+		if e != nil {
+			t.Fatalf("%s %s %v", args, out, e)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	must(t, os.WriteFile(policyPath, []byte(bridgeRules), 0644))
+	must(t, os.WriteFile(unitPath, []byte(bridgeUnit), 0644))
+	command("systemctl", "daemon-reload")
+	command("systemctl", "enable", "--now", "keelstead-network")
+	t.Log(command("systemctl", "status", "keelstead-network", "--no-pager"))
+	t.Log(command("/usr/sbin/nft", "-y", "list", "table", "inet", "keelstead_apps"))
+	must(t, networkReady())
+	m.services = func() []Check { return []Check{{"bridge", networkReady()}} }
+	ctx := t.Context()
+	change := func(s site.Site, op string, in management.Selection) site.Site {
+		t.Helper()
+		s = applyDeployment(t, m, s, op, in)
+		t.Log(op, s.Domain, s.Revision, s.Candidate.Step)
+		return s
+	}
+	repo := management.Selection{Repository: "127.0.0.1:5015/demo/app"}
+	image := func(n string) management.Selection {
+		b, e := os.ReadFile("/tmp/digest" + n)
+		must(t, e)
+		return management.Selection{Digest: string(b)}
+	}
+	activate := func(s site.Site, op string) site.Site {
+		t.Helper()
+		return change(s, op+"activate", management.Selection{Candidate: s.Candidate.ID, Visibility: "local"})
+	}
+	check := func(s site.Site, path, want string) {
+		t.Helper()
+		out := command("curl", "-fsS", "--max-time", "5", "--resolve", s.Domain+":8443:127.0.0.1", "--cacert", "/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt", "https://"+s.Domain+":8443/"+path)
+		if out != want {
+			t.Fatal(s.Domain, path, out, want)
+		}
+		t.Log(s.Domain, path, out)
+	}
+	prod, e := m.Create(site.Spec{Domain: "fixture.test", Type: "docker", Health: "/", Port: 8080})
+	must(t, e)
+	prod = change(prod, "approve-repository", repo)
+	prod = activate(change(prod, "launch", image("1")), "")
+	check(prod, "", "release-1")
+	check(prod, "egress", "reachable")
+	in := management.Selection{StageDomain: "private.test"}
+	prod = change(prod, "stage-prepare", in)
+	facts, e := m.ManagementStaging(ctx, prod.ID)
+	must(t, e)
+	in.Baseline = facts.BaselineID
+	prod = change(prod, "stage-create", in)
+	st, e := m.recorded(in.StageDomain)
+	must(t, e)
+	st = change(st, "stage-approve-repository", repo)
+	st = activate(change(st, "stage-launch", image("1")), "stage-")
+	check(st, "egress", "blocked")
+	st = activate(change(st, "stage-launch", image("2")), "stage-")
+	check(st, "", "release-2")
+	check(prod, "", "release-1")
+	j, r := reviewDeployment(t, m, prod, "stage-promote", management.Selection{})
+	must(t, exec.Command("systemctl", "stop", "registry").Run())
+	out := m.Execute(ctx, j, r, func() bool { return true })
+	t.Log("interrupted registry", out)
+	if out.State == agent.Success {
+		t.Fatal(out)
+	}
+	check(prod, "", "release-1")
+	command("systemd-run", "--unit=registry-again", "/usr/bin/python3", "/tmp/registry.py")
+	command("curl", "-fsS", "--retry", "5", "--retry-connrefused", "http://127.0.0.1:5015/v2/")
+	must(t, m.Reconcile(ctx))
+	prod = change(prod, "stage-promote", management.Selection{})
+	check(prod, "", "release-2")
+	for _, v := range []site.Site{st, prod} {
+		op := "retire"
+		if v.ID == st.ID {
+			op = "stage-retire"
+		}
+		j, r = reviewDeployment(t, m, v, op, management.Selection{})
+		if out = m.Execute(ctx, j, r, func() bool { return true }); out.State != agent.Success {
+			t.Fatal(out)
+		}
+		t.Log(op, out)
+	}
+}

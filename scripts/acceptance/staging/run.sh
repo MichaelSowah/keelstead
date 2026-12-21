@@ -1,0 +1,58 @@
+#!/bin/bash
+# SPDX-License-Identifier: AGPL-3.0-only
+# Only in a disposable ARM64 Podman VM. No host volumes or host networking.
+set -euo pipefail
+cd "$(dirname "$0")/../../.."
+src=$PWD/scripts/acceptance/staging
+g=$(mktemp -d)
+id=
+cleanup(){
+  if [[ -n $id ]]; then podman rm -f "$id" >/dev/null || true; fi
+  rm -rf "$g"
+}
+trap cleanup EXIT
+cp "${NFT_DEB:?Supply the lab Ubuntu ARM64 nftables package}" "$g/nft.deb"
+echo "4ac418d92c740363c948db0cf55ad85a29f450e1f7173c77532cdb4bac2b7a69  $g/nft.deb" | shasum -a 256 -c -
+cp "$src/service.txt" "$g/service.go"
+cp "$src/registry.py" "$g/"
+export CGO_ENABLED=0 GOOS=linux GOARCH=arm64
+go build -o "$g/service" "$g/service.go"
+printf '{"Replace":{"%s/internal/host/lab_real_test.go":"%s/real.txt"}}\n' "$PWD" "$src" >"$g/overlay.json"
+go test -c -overlay="$g/overlay.json" ./internal/host -o "$g/real.test"
+podman run -d --rm --network=none --systemd=always --privileged --pull=never localhost/keelstead-step-a:lab >"$g/cid"
+id=$(cat "$g/cid")
+for file in nft.deb service registry.py real.test;do podman cp "$g/$file" "$id:/tmp/$file";done
+podman exec -i "$id" bash -se <<'END'
+test -f /run/.containerenv
+test "$(ls /sys/class/net)" = lo
+dpkg-deb -x /tmp/nft.deb /
+mkdir -p /etc/docker
+echo '{"storage-driver":"vfs","features":{"containerd-snapshotter":false}}' >/etc/docker/daemon.json
+systemd-run --unit=registry.service /usr/bin/python3 /tmp/registry.py
+mkdir -p /etc/caddy/keelstead /var/lib/keelstead
+cat >/etc/systemd/system/caddy.service <<'UNIT'
+[Service]
+User=caddy
+ExecStart=/usr/bin/caddy run --config /etc/caddy/Caddyfile
+ExecReload=/usr/bin/caddy reload --config /etc/caddy/Caddyfile
+UNIT
+printf 'http://127.0.0.1:8080 {\n    bind 127.0.0.1\n    respond "Keelstead" 200\n}\n' > /etc/caddy/Caddyfile
+systemctl daemon-reload
+systemctl start caddy docker postgresql
+systemctl is-active caddy registry docker postgresql
+curl --retry 5 --retry-connrefused -fsS http://127.0.0.1:5015/v2/
+test -s /tmp/digest1
+docker version --format '{{.Server.Version}}'
+caddy version
+systemctl --version|head -1
+ip netns add remote
+ip link add lab0 type veth peer name lab1
+ip link set lab1 netns remote
+ip addr add 192.0.2.1/24 dev lab0
+ip link set lab0 up
+ip -n remote addr add 192.0.2.2/24 dev lab1
+ip -n remote link set lab1 up
+systemd-run --unit=egress /usr/sbin/ip netns exec remote /usr/bin/python3 -m http.server 8081
+curl --retry 4 --retry-connrefused -fsS -o /dev/null http://192.0.2.2:8081
+KS_ISOLATED_GUEST=1 /tmp/real.test -test.v -test.run '^TestDashboardLiveLab$'
+END
