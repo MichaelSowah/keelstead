@@ -45,7 +45,7 @@ func (m SiteManager) Promote(ctx context.Context, o PromotionRequest, out io.Wri
 		ctx = withPromotionOwner(ctx)
 	}
 	err = m.updateSite(targets(ctx, o.Stage), o.Production, false, func(db *inventory.Store, prod site.Site) error {
-		e := m.preparePromotion(db, prod, o, &plan)
+		e := m.preparePromotion(ctx, db, prod, o, &plan)
 		if e != nil {
 			return e
 		}
@@ -101,7 +101,7 @@ func (p *PromotionPlan) selectRelease(db *inventory.Store, upstream string) erro
 		p.Target = site.Candidate{Image: st.Active.Image, ReleaseID: st.Active.ReleaseID, Runtime: st.Active.Runtime}
 	}
 	if prod.Direct() && p.Target.Digest == prod.Active.Digest || !prod.Direct() && p.Target.Image == prod.Active.Image {
-		return errors.New("production already serves this release")
+		return errSameRelease
 	}
 	return nil
 }
@@ -229,9 +229,11 @@ func (m SiteManager) applyPromotion(ctx context.Context, db *inventory.Store, p 
 	return nil
 }
 
+var errSameRelease = errors.New("production already serves this release")
+
 // preparePromotion reads only. The CLI and dashboard share the same
 // eligibility rules and commitment to both environments.
-func (m SiteManager) preparePromotion(db *inventory.Store, prod site.Site, o PromotionRequest, plan *PromotionPlan) error {
+func (m SiteManager) preparePromotion(ctx context.Context, db *inventory.Store, prod site.Site, o PromotionRequest, plan *PromotionPlan) error {
 	stage, e := db.Site(o.Stage)
 	if e != nil {
 		return e
@@ -258,7 +260,7 @@ func (m SiteManager) preparePromotion(db *inventory.Store, prod site.Site, o Pro
 			return errors.New("unfinished process change; run site reconcile")
 		}
 	}
-	plan.Migrations, e = db.ReconcileMigrations(prod, stage)
+	plan.Migrations, e = db.ReconcileMigrationsContext(ctx, prod, stage)
 	if e != nil {
 		return e
 	}

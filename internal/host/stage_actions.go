@@ -219,8 +219,8 @@ func (m SiteManager) promotionReview(ctx context.Context, db *inventory.Store, p
 	}
 	var plan PromotionPlan
 	o := PromotionRequest{Stage: st.Domain, Production: prod.Domain, Baseline: st.BaselineID, StageRevision: st.Revision, Upstream: in.Origin}
-	if e = m.preparePromotion(db, prod, o, &plan); e != nil {
-		if e.Error() == "production already serves this release" {
+	if e = m.preparePromotion(ctx, db, prod, o, &plan); e != nil {
+		if errors.Is(e, errSameRelease) {
 			return p, agent.Refusal("same_release")
 		}
 		return p, agent.Refusal("stale_plan")

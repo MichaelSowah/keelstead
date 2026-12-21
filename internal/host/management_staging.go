@@ -21,8 +21,13 @@ func environmentOf(s site.Site) string {
 }
 
 // ManagementStaging reads a current site's staging copy, or for a staging
-// copy its production source. Baselines, digests and grants stay here.
-func (m SiteManager) ManagementStaging(ctx context.Context, id string) (out management.Staging, err error) {
+// copy its production source. Never return credentials or mask contents.
+func (m SiteManager) ManagementStaging(ctx context.Context, id string) (management.Staging, error) {
+	return m.ManagementStagingPage(ctx, id, 1, 25)
+}
+func (m SiteManager) ManagementStagingPage(ctx context.Context, id string, page, size int) (out management.Staging, err error) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
 	err = m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) error {
 		s, e := db.ActiveEnvironment(ctx, id)
 		if e != nil {
@@ -31,7 +36,7 @@ func (m SiteManager) ManagementStaging(ctx context.Context, id string) (out mana
 		if s.ServerID != h.ID {
 			return site.ErrMissing
 		}
-		if e = db.MigrationFacts(ctx, s.ID, func(id string, ok bool) {
+		if out.HistoryTotal, e = db.MigrationFacts(ctx, s.ID, page, size, func(id string, ok bool) {
 			out.History = append(out.History, management.MigrationFact{ID: id, Applied: ok})
 		}); e != nil {
 			return e
@@ -43,6 +48,9 @@ func (m SiteManager) ManagementStaging(ctx context.Context, id string) (out mana
 				p := summary(prod)
 				out.Production = &p
 				out.Facts = m.stageFacts(ctx, db, prod, s)
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
 				if s.Container() {
 					out.SourceDigest = releaseDigest(prod.Active)
 				}
@@ -71,6 +79,9 @@ func (m SiteManager) ManagementStaging(ctx context.Context, id string) (out mana
 		}
 		out.Copy = &c
 		out.Facts = m.stageFacts(ctx, db, s, stage)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if !c.ProductionChanged && s.Container() {
 			out.SourceDigest = releaseDigest(s.Active)
 		}
@@ -91,7 +102,7 @@ func (m SiteManager) stageFacts(ctx context.Context, db *inventory.Store, prod, 
 			f.Candidate = &management.PrivateCandidate{ID: c.ID, Step: c.Step, Artifact: a}
 		}
 	}
-	if p, e := db.ReconcileMigrations(prod, stage); e == nil {
+	if p, e := db.ReconcileMigrationsContext(ctx, prod, stage); e == nil {
 		f.Ledger = "aligned"
 		if len(p.Pending) > 0 {
 			f.Ledger = "pending"

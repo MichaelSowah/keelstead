@@ -407,6 +407,7 @@ type StageFacts struct {
 }
 type Staging struct {
 	Facts        *StageFacts     `json:"facts,omitempty"`
+	HistoryTotal int             `json:"historyTotal,omitempty"`
 	History      []MigrationFact `json:"history,omitempty"`
 	SourceDigest string          `json:"sourceDigest,omitempty"`
 
@@ -471,6 +472,24 @@ type Target struct{ Server, Inventory, Environment, Domain string }
 // JobViews are the only job history filters.
 var JobViews = map[string]bool{"all": true, "active": true, "review": true, "finished": true}
 
+// MigrationPage accepts canonical one-based page numbers only.
+func MigrationPage(view string) (int, int, bool) {
+	if view == "" {
+		return 1, 25, true
+	}
+	n, s, ok := strings.Cut(view, "/")
+	page, err := strconv.Atoi(n)
+	if !ok || err != nil || page < 1 || page > 1000000 || strconv.Itoa(page) != n {
+		return 0, 0, false
+	}
+	switch s {
+	case "25", "50", "100":
+		size, _ := strconv.Atoi(s)
+		return page, size, true
+	}
+	return 0, 0, false
+}
+
 func parseRead(r *http.Request, req *Request) {
 	if r.Method != "GET" || r.ContentLength != 0 || r.URL.RawPath != "" || r.URL.ForceQuery {
 		return
@@ -492,6 +511,14 @@ func parseRead(r *http.Request, req *Request) {
 		return
 	}
 	if rest, ok := strings.CutPrefix(r.URL.Path, list+"/"); ok {
+		if id, ok := strings.CutSuffix(rest, "/staging"); ok && len(id) == 36 && !strings.Contains(id, "/") && r.URL.RawQuery != "" {
+			page, sz, both := strings.Cut(r.URL.RawQuery, "&size=")
+			view := strings.TrimPrefix(page, "page=") + "/" + sz
+			if _, _, valid := MigrationPage(view); both && strings.HasPrefix(page, "page=") && valid {
+				req.Action, req.Target, req.View = "staging", id, view
+			}
+			return
+		}
 		if id, ok := strings.CutSuffix(rest, "/logs"); ok && len(id) == 36 && !strings.Contains(id, "/") {
 			parseLogs(r.URL.RawQuery, id, req)
 			return

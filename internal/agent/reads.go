@@ -37,7 +37,7 @@ type managementReader interface {
 	ManagementDatabases(context.Context, string) ([]management.Database, error)
 	ManagementBackups(context.Context, string) (management.BackupList, error)
 	ManagementSettings(context.Context, string) (management.SiteSettings, error)
-	ManagementStaging(context.Context, string) (management.Staging, error)
+	ManagementStagingPage(context.Context, string, int, int) (management.Staging, error)
 	ManagementServer(context.Context) (management.ServerFacts, error)
 	ManagementServerSettings(context.Context) (management.ServerSettings, error)
 	// ManagementLogs reads up to limit lines from since up to, not
@@ -78,7 +78,7 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 	bare := r.Action == "recent_releases" || r.Action == "server" || r.Action == "services" || r.Action == "server_backups" || r.Action == "storage" || r.Action == "audit" || r.Action == "server_settings" || history
 	logs := r.Action == "logs"
 	if len(r.Password) != 0 || !list && !logs && r.Cursor != "" || (list || bare) && r.Target != "" ||
-		(r.Action == "jobs" || history || logs) != (r.View != "") ||
+		(r.Action != "staging" && (r.Action == "jobs" || history || logs) != (r.View != "")) ||
 		history && management.HistoryRanges[r.View] == 0 {
 		return a.deny(ctx, "invalid"), nil
 	}
@@ -125,7 +125,11 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 		res.Releases = &list
 	case "staging":
 		var staging management.Staging
-		staging, err = reader.ManagementStaging(ctx, r.Target)
+		page, size, ok := management.MigrationPage(r.View)
+		if !ok {
+			return a.deny(ctx, "invalid"), nil
+		}
+		staging, err = reader.ManagementStagingPage(ctx, r.Target, page, size)
 		res.Staging = &staging
 	case "settings":
 		var settings management.SiteSettings
