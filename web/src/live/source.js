@@ -9,12 +9,11 @@ import { environment } from '../useBackup'
 import { readSources, readRelease } from '../deployments'
 import { finished } from '../backups'
 import { human, jobName, jobResult, jobTarget, sourceName, statusLabel, utc, waitReasons } from '../presentation'
-import { types } from '../../dashboard/data.js'
+import { typeIndex, types } from '../../dashboard/data.js'
 import { calendarDay, sl } from '../../dashboard/model.js'
 import { serviceSite, targetLabel } from '../../dashboard/serving.js'
 
 const host = location.hostname
-const typeIndex = { php: 0, go: 1, static: 2, docker: 3, proxy: 4, node: 5 }
 const stateLabel = (state) =>
   state === 'stopped'
     ? 'Stopped'

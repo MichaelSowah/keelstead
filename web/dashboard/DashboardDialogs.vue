@@ -1,8 +1,9 @@
 <script>
 import { useDashboard } from './context.js'
+import ApplicationTypes from './ApplicationTypes.vue'
 import DeploymentDialog from '../src/live/DeploymentDialog.vue'
 import ApplicationDialog from '../src/live/ApplicationDialog.vue'
-export default { components: { ApplicationDialog, DeploymentDialog }, setup: useDashboard }
+export default { components: { ApplicationDialog, ApplicationTypes, DeploymentDialog }, setup: useDashboard }
 </script>
 <template>
   <UModal
@@ -199,29 +200,7 @@ export default { components: { ApplicationDialog, DeploymentDialog }, setup: use
           </form>
           <form v-else-if="modal.kind === 'create'" @submit.prevent="advance">
             <template v-if="modal.step === 1">
-              <div class="types">
-                <UButton
-                  variant="link"
-                  color="neutral"
-                  type="button"
-                  v-for="([name, ic, desc], i) in types"
-                  @click="
-                    () => {
-                      setType(i)
-                      advance()
-                    }
-                  "
-                  :class="{ selected: f.type === i }"
-                  :aria-pressed="f.type === i"
-                >
-                  <span class="mark" :class="'mark' + i"><Icon :name="ic" :size="21" /></span>
-                  <span class="grow">
-                    <strong>{{ name }}</strong>
-                    <small>{{ desc }}</small>
-                  </span>
-                  <Icon v-if="f.type === i" name="circle-check" />
-                </UButton>
-              </div>
+              <ApplicationTypes :selected="f.type" @choose="setType($event); advance()" />
             </template>
             <template v-if="modal.step === 2">
               <p class="subform">{{ types[f.type][0] }} · Automatic HTTPS · Generated site user</p>

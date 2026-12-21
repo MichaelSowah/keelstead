@@ -167,7 +167,7 @@
 .rField input[type='number'] {
   padding-right: 54px;
 }
-.rField [data-slot='trailing'] {
+.rField .ksInput [data-slot='trailing'] {
   position: absolute;
   right: 11px;
 }

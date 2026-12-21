@@ -64,6 +64,7 @@ export const siteSections = [
     ]
   ]
 ]
+export const typeIndex = { php: 0, go: 1, static: 2, docker: 3, proxy: 4, node: 5 }
 export const types = [
   ['PHP', 'code-xml', 'FrankenPHP · PHP-FPM', '8.4'],
   ['Go', 'braces', 'Compiled HTTP service', '1.26'],

@@ -111,10 +111,17 @@ export default { setup: useDashboard, data: () => ({ maskedFor: '' }) }
     <div class="card empty" v-if="curr?.stagingOf">
       <h2>Staging copy</h2>
       <p>This is the private staging copy of {{ curr.stagingOf.name }}.</p>
-      <UButton variant="link" color="neutral" class="primary gap" @click="go('Staging', curr.stagingOf)">
-        <Icon name="globe" />
-        Open {{ curr.stagingOf.name }}
-      </UButton>
+      <div class="row wrap gap stageCopyActions">
+        <UButton variant="link" color="neutral" class="primary gap" @click="go('Staging', curr.stagingOf)">
+          <Icon name="globe" />
+          Open {{ curr.stagingOf.name }}
+        </UButton>
+        <UButton v-if="s.live && curr.staging" variant="link" color="neutral" class="btn gap"
+          v-bind="off('dropStage')" @click="retire(curr)">
+          <Icon name="trash-2" />
+          Remove staging
+        </UButton>
+      </div>
     </div>
     <div class="card empty" v-else-if="curr ? !curr.stage : !stages.length">
       <h2>Test a release privately</h2>
@@ -122,7 +129,7 @@ export default { setup: useDashboard, data: () => ({ maskedFor: '' }) }
       <template v-if="s.live && curr?.prepared">
         <h3>{{ curr.prepared.domain }} · r{{ curr.rev }}</h3>
         <p>Private .test route · Empty uploads · Manual retirement</p>
-        <div class="row wrap gap">
+        <div class="row wrap gap stageAllocation">
           <label>Database
             <USelect class="ksSelect" aria-label="Staging database"
               :items="[{ label: 'Start empty', value: 'empty' }, { label: curr.prepared.policy ? 'Masked copy' : 'Masked copy · Requires an approved policy', value: 'masked', disabled: !curr.prepared.policy }]"

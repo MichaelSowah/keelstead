@@ -1,4 +1,6 @@
 <script setup>
+import ApplicationTypes from '../../dashboard/ApplicationTypes.vue'
+import { typeIndex } from '../../dashboard/data.js'
 import PublishWarning from './PublishWarning.vue'
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { Failure, validID } from '../api'
@@ -7,8 +9,8 @@ import { types, utc } from '../presentation'
 const { model } = defineProps({ model: { type: Object, required: true } })
 defineEmits(['cancel'])
 const rollback = model.action === 'rollback'
-const choices = Object.entries(types).map(([value, label]) => ({ value, label }))
-const form = reactive({ domain: '', type: 'node', port: 3000, healthPath: '/', spa: false })
+const picking = ref(!rollback)
+const form = reactive({ domain: '', type: 'php', port: 3000, healthPath: '/', spa: false })
 const plan = ref(null)
 const typed = ref('')
 const typedBlur = ref(false)
@@ -57,6 +59,12 @@ const facts = computed(() => {
 })
 let key
 let submitted
+function choose(index) {
+  const type = Object.keys(typeIndex).find(key => typeIndex[key] === index)
+  if (!type) return
+  form.type = type
+  picking.value = false
+}
 function edit() {
   plan.value = null
   error.value = ''
@@ -125,17 +133,18 @@ onUnmounted(() => controller.abort())
 </script>
 
 <template>
-  <form class="applicationFlow" @submit.prevent="send" autocomplete="off">
+  <ApplicationTypes v-if="picking" live :selected="typeIndex[form.type]" @choose="choose" />
+  <form v-else class="applicationFlow" @submit.prevent="send" autocomplete="off">
     <template v-if="!plan && !rollback">
-      <p>Register a domain and choose how Keelstead will serve it. You’ll review the settings before anything changes.</p>
+      <div class="between">
+        <strong>{{ types[form.type] }}</strong>
+        <UButton variant="link" color="neutral" type="button" class="btn" :disabled="waiting" @click="picking = true">
+          Change type
+        </UButton>
+      </div>
       <label>Domain
         <UInput variant="none" class="controlField" placeholder="app.example.com" v-model="form.domain" maxlength="254" required />
       </label>
-      <div role="group" aria-label="Application type" class="row wrap">
-        <UButton v-for="choice in choices" :key="choice.value" type="button"
-          :aria-pressed="form.type === choice.value" :variant="form.type === choice.value ? 'solid' : 'outline'"
-          @click="form.type = choice.value">{{ choice.label }}</UButton>
-      </div>
       <small>No shell user is created. Automatic HTTPS starts at public activation.</small>
       <label v-if="form.type === 'static'">SPA fallback
         <USelect class="ksSelect" aria-label="SPA fallback" v-model="form.spa" :items="[{label:'Off',value:false},{label:'On',value:true}]" :ui="{ content: 'ksChoices' }" />

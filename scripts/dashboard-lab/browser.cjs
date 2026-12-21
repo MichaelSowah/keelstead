@@ -69,6 +69,51 @@ async function run(engine) {
     report.routes.push(screen)
     report.icons.push(...data.names)
   }
+  // Measure before any click can scroll an off-screen confirmation into view.
+  const sizes = async (screen, inspect) => {
+    const previous = p.viewportSize()
+    for (const width of [1366,390]) {
+      await p.setViewportSize({width,height:width===390 ? 844 : 886})
+      await inspect(width)
+      await check(screen+'-'+width)
+    }
+    await p.setViewportSize(previous)
+  }
+  const selectGap = async label => {
+    const gap = await p.getByRole('combobox',{name:label,exact:true}).evaluate(el=>{
+      const value=el.querySelector('[data-slot=value], [data-slot=placeholder]')
+      const arrow=el.querySelector('[data-slot=trailing] svg')
+      return arrow.getBoundingClientRect().left-value.getBoundingClientRect().right
+    })
+    assert(gap>=8,label+' gap: '+gap)
+  }
+  const confirmation = async (screen, button, checkbox=true) => {
+    await dialog().getByRole('button',{name:button,exact:true}).waitFor()
+    await sizes(screen, async width => {
+      const measured = await dialog().evaluate(el=>{
+        const panel=el.closest('.ksModal')
+        const box=panel.getBoundingClientRect()
+        const buttons=[...el.querySelectorAll('.end button')]
+        const visible=buttons.length>0 && buttons.every(b=>{
+          const r=b.getBoundingClientRect()
+          return r.width>0 && r.height>0 && r.top>=Math.max(0,box.top) && r.left>=Math.max(0,box.left)
+            && r.right<=Math.min(innerWidth,box.right) && r.bottom<=Math.min(innerHeight,box.bottom)
+        })
+        const aligned=[...el.querySelectorAll('[role=checkbox]')].map(c=>{
+          const tick=c.getBoundingClientRect()
+          const range=document.createRange()
+          range.selectNodeContents(el.querySelector('label[for="'+c.id+'"]'))
+          // Firefox includes zero-area rectangles for Vue fragment boundaries.
+          const line=[...range.getClientRects()].find(r=>r.width && r.height)
+          return !!line && line.left>tick.right && Math.abs((tick.top+tick.bottom-line.top-line.bottom)/2)<=4
+        })
+        return {visible,aligned,scroll:panel.scrollTop}
+      })
+      assert.equal(measured.scroll,0,screen+' already scrolled '+width)
+      assert(measured.visible,screen+' footer '+width)
+      assert.deepEqual(measured.aligned,checkbox ? [true] : [],screen+' checkbox '+width)
+    })
+  }
   p.on('response', async response => {
     const req = response.request()
     if (req.method() !== 'POST') return
@@ -345,6 +390,7 @@ async function run(engine) {
       await stage.getByRole('button',{name:button}).click()
       await dialog().getByText('stage.northline.test',{exact:true}).first().waitFor()
       await dialog().getByLabel('Operator password').waitFor()
+      if(button==='Refresh copy') await confirmation('replace-copy','Replace private copy')
       await check('review-'+button.split(' ')[0].toLowerCase())
       await click('Cancel')
       await dialog().waitFor({state:'detached'})
@@ -354,6 +400,18 @@ async function run(engine) {
     await p.goto(base+'/environments/11111111-1111-4111-8111-000000000006#staging')
     await p.getByText('This is the private staging copy of northline.app.').waitFor()
     await check('staging-copy')
+    const stageRetire=base+'/api/v1'+site.slice(0,-1)+'6/stage-retire'
+    const ownPreview=p.waitForResponse(stageRetire+'/preview')
+    await click('Remove staging')
+    assert.equal((await ownPreview).status(),200)
+    await dialog().getByRole('heading',{name:'Remove private copy'}).waitFor()
+    await dialog().getByText('11111111-1111-4111-8111-000000000006',{exact:true}).waitFor()
+    assert.deepEqual(await dialog().locator('dt').allTextContents(),
+      ['Environment ID','Traffic','Revision','Dependencies','Site backup timer'])
+    await confirmation('remove-on-copy','Remove private copy')
+    await click('Cancel')
+    await dialog().waitFor({state:'detached'})
+    assert.equal(report.writes.filter(path=>path.endsWith('/stage-retire')).length,0)
     await click('Overview','tab')
     const panel = p.locator('.deploymentRead')
     await panel.getByText('PHP 8.5.3').waitFor()
@@ -1081,7 +1139,32 @@ async function run(engine) {
     assert.match(squash(await copyRow.locator('.sType').innerText()),/PHP Staging$/)
     // Real API admission and replay. Only execution uses the simulated host.
     await click('Add site')
+    const picker=dialog().getByRole('group',{name:'Application type'})
+    const card=name=>picker.getByRole('button').filter({has:p.getByText(name,{exact:true})})
+    await picker.waitFor()
+    await sizes('application-types',async width=>{
+      const cards=await picker.locator('button').evaluateAll(list=>list.map(el=>{
+        const r=el.getBoundingClientRect(), css=getComputedStyle(el)
+        return {w:r.width,h:r.height,pad:parseFloat(css.paddingLeft),selected:el.ariaPressed==='true',
+          icons:el.querySelectorAll('svg').length,description:el.querySelector('small')?.innerText,
+          bg:css.backgroundColor,border:css.borderColor}
+      }))
+      assert.equal(cards.length,8)
+      assert(cards.every(c=>c.w>=250 && c.h>=(width===390?60:78) && c.pad>=8 && c.description && c.icons===(c.selected?2:1)))
+      assert.equal(cards.filter(c=>c.selected).length,1)
+      assert(cards[0].selected && cards[0].bg!==cards[1].bg && cards[0].border!==cards[1].border)
+      for(const label of ['Python','WordPress']){
+        assert(await card(label).isDisabled())
+        assert.match(await card(label).innerText(),/Not connected yet/)
+      }
+    })
     const domain = dialog().getByLabel('Domain',{exact:true})
+    assert.equal(await domain.count(),0)
+    await card('Docker').click()
+    const port=dialog().getByLabel('Container port')
+    const health=dialog().getByLabel('Health path')
+    await port.fill('8080')
+    await health.fill('/ready')
     await domain.fill('northline.app')
     await click('Review application')
     await dialog().getByText(/already in use/).waitFor()
@@ -1104,13 +1187,20 @@ async function run(engine) {
     await domain.fill('fresh.test')
     await p.setViewportSize({width:1366,height:886})
     for(const choice of ['Go','PHP','Docker','Static','Reverse proxy','Node.js']) {
-      await dialog().getByRole('button',{name:choice,exact:true}).click()
+      await click('Change type')
+      if(choice==='Go') assert.equal(await card('Docker').getAttribute('aria-pressed'),'true')
+      await card(choice).click()
+      assert.equal(await domain.inputValue(),'fresh.test')
+      if(choice==='Static') await sizes('spa-menu',()=>selectGap('SPA fallback'))
+      else assert.equal(await health.inputValue(),'/ready')
+      if(!['Static','Reverse proxy'].includes(choice)) assert.equal(await port.inputValue(),'8080')
       await click('Review application')
       await dialog().getByText(/Registration creates/).waitFor()
       assert.equal(await reviewed.textContent(),'fresh.test')
       assert((await details()).includes(choice))
       if(choice!=='Node.js') await click('Back')
     }
+    assert.equal(await dialog().locator('dl div').filter({hasText:'Container port'}).locator('dd').innerText(),'8080')
     await check('registration-preview')
     await p.setViewportSize({width:390,height:844})
     await check('registration-phone')
@@ -1133,6 +1223,9 @@ async function run(engine) {
     await dialog().getByRole('button',{name:'Register application'}).evaluate(b=>{b.click();b.click()})
     const first=await accepted
     assert.equal(first.status(),202)
+    const registered=first.request().postDataJSON()
+    assert.equal(registered.port,8080)
+    assert.equal(registered.healthPath,'/ready')
     await dialog().getByText(/server may have accepted/).waitFor()
     const originalID=await p.evaluate(()=>window.labRegistrationID)
     assert(originalID)
@@ -1290,6 +1383,7 @@ async function run(engine) {
     }}),{times:1})
     await click('Deploy privately')
     await dialog().getByText(/Only the first 25 approved origins/).waitFor()
+    await sizes('origin-menu',()=>selectGap('Approved origin'))
     await check('proxy-origins-truncated')
     await actionButton('Cancel').click()
     await click('Approve origin')
@@ -1305,8 +1399,10 @@ async function run(engine) {
     await click('Activate release')
     const visibility=dialog().getByRole('combobox',{name:'Visibility',exact:true})
     assert(await visibility.isDisabled())
+    await sizes('visibility-menu',()=>selectGap('Visibility'))
     assert.match(await visibility.innerText(),/Public internet/)
     await actionButton('Review').click()
+    await confirmation('publish-warning','Publish local service')
     await proxyConfirm.fill('proxy.foundry.studio')
     await reenter.fill('fixture long password')
     assert(await actionButton('Publish local service').isDisabled())
@@ -1328,18 +1424,11 @@ async function run(engine) {
     await check('deployment-outcomes',false)
     const stagingPage = async i => p.goto(base+site.slice(0,-1)+i+'#staging')
     await stagingPage(0)
-    for (const width of [390,1366]) {
-      await p.setViewportSize({width,height:886})
-      const evidence=stage.getByRole('combobox',{name:'Migration evidence'})
-      await evidence.getByText('No pending migrations').waitFor()
-      const gap=await evidence.evaluate(el=>{
-        const text=el.querySelector('[data-slot=value]')
-        const arrow=el.querySelector('[data-slot=trailing] svg')
-        return arrow.getBoundingClientRect().left-text.getBoundingClientRect().right
-      })
-      assert(gap>=8,'Migration evidence gap at '+width+': '+gap)
-    }
-    await check('staging-evidence-spacing',false)
+    await sizes('staging-evidence-spacing',async ()=>{
+      await stage.getByRole('combobox',{name:'Migration evidence'}).getByText('No pending migrations').waitFor()
+      await selectGap('Migration evidence')
+      await selectGap('Outbound traffic')
+    })
     for(const [code,message] of Object.entries({
       stage_candidate_pending:'Staging has a private candidate',
       production_candidate_pending:'Production has a private candidate',
@@ -1357,6 +1446,7 @@ async function run(engine) {
     await check('staging-blockers',false)
     await stage.getByRole('button',{name:'Run checks'}).click()
     await actionButton('Review promotion').click()
+    await confirmation('promotion-schema','Promote release')
     await dialog().getByRole('checkbox').click()
     await reenter.fill('fixture long password')
     assert(await actionButton('Promote release').isDisabled())
@@ -1424,6 +1514,7 @@ async function run(engine) {
     await dialog().getByLabel('Staging domain').fill('try-api.test')
     for(const label of ['Private copy','7 days','14 days','30 days']) assert(await actionButton(label).isDisabled())
     await actionButton('Review').click()
+    await confirmation('prepare-staging','Prepare staging',false)
     await dialog().getByLabel('Type api.northline.app to confirm').fill('api.northline.app')
     await finishAction('Prepare staging')
     await check('staging-preparation',false)
@@ -1434,7 +1525,16 @@ async function run(engine) {
         await p.getByRole('option',{name:'Masked copy'}).click()
       }
       const label=masked?'Create masked copy':'Create private copy'
+      await sizes(masked?'masked-menu':'empty-menu',async width=>{
+        const menu=p.getByRole('combobox',{name:'Staging database'})
+        const button=p.getByRole('button',{name:label,exact:true})
+        await button.waitFor()
+        await selectGap('Staging database')
+        const [a,b]=await Promise.all([menu.boundingBox(),button.boundingBox()])
+        assert(Math.abs(a.y+a.height/2-b.y-b.height/2)<=2,'database row '+width+' '+JSON.stringify([a,b]))
+      })
       await click(label)
+      await confirmation(masked?'masked-confirm':'empty-confirm',label,false)
       await dialog().getByLabel('Type dispatch.io to confirm').fill('dispatch.io')
       if(masked) await reenter.fill('fixture long password')
       await finishAction(label)
@@ -1452,6 +1552,7 @@ async function run(engine) {
     await check('remove-staging-result',false)
     await p.goto(base+site.slice(0,-1)+'1#settings')
     await click('Retire site')
+    await confirmation('retire-confirm','Retire application')
     await dialog().getByRole('checkbox').click()
     await reenter.fill('fixture long password')
     await dialog().getByLabel('Type api.northline.app to confirm').fill('api.northline.app')

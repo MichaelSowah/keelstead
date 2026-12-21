@@ -111,9 +111,9 @@ const facts = computed(() => {
     ['Runtime',p.runtime],['Upstream',p.origin],['Pinned address',p.address],['Schema','No pending migrations'],
     ['Production settings','r'+p.config], ['Memory',site.container ? p.memoryMiB+' MiB' : ''],
     ['Worker drain',site.container ? p.workers + ' workers · Scheduler ' + (p.scheduler ? 'enabled' : 'disabled') : '']].filter(([,v])=>v)
-  if (retiring) return [['Domain',p.domain],['Environment ID',site.id],['Traffic', p.visibility || 'Not published'],
-    ['Revision','r'+p.revision],['Dependencies','No dependent stage'],['Site backup timer','Inactive'],
-    ['Operation',p.continuing ? 'Continue interrupted retirement' : 'Retire this environment']]
+  if (retiring) return [['Environment ID',site.id],
+    ['Traffic',p.visibility === 'local' ? 'Local only' : p.visibility === 'public' ? 'Public internet' : 'Not published'],
+    ['Revision','r'+p.revision],['Dependencies','No dependent stage'],['Site backup timer','Inactive']]
   if (clone) return [['Production', site.name + ' · r' + p.revision], ['Staging', p.stageDomain], ['Access', 'Local only'],
     ['Release', p.release], ['Database', p.database], ['Uploads', p.uploads ? 'Empty directory' : 'None'], ['Expiry', 'Manual']]
   if (action === 'approve-repository') return [['Repository', p.repository]]
@@ -282,7 +282,7 @@ onUnmounted(() => { password.value = ''; controller.abort() })
       </label>
     </template>
     <template v-else>
-      <dl><div v-for="[k,v] in facts" :key="k"><dt>{{ k }}</dt><dd>{{ v }}</dd></div></dl>
+      <dl :class="{ retirementFacts: retiring }"><div v-for="[k,v] in facts" :key="k"><dt>{{ k }}</dt><dd>{{ v }}</dd></div></dl>
       <template v-if="retiring">
         <p v-if="review.continuing" class="caution">An earlier retirement stopped partway. Continue only after checking this environment ID.</p>
         <UCheckbox v-model="consent" :disabled="uncertain" label="I understand this site will stop serving and its name can be reused" />
