@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# C1. No staging operation. Everything writable is disposable.
+# Default C1 fixture contains no staging operation. Use REAL=1 for G.
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 base=$PWD/scripts/acceptance/queue-six
@@ -21,7 +21,7 @@ build(){
   printf '{"Replace":{"%s/internal/%s/six_return_test.go":"%s/%s.txt"}}\n' "$PWD" "$1" "$base" "$2" >"$tmp/$2.json"
   go test -c -overlay="$tmp/$2.json" -o "$tmp/$2" "./internal/$1"
 }
-build agent current
+if [[ ${REAL:-0} = 1 ]]; then build host real; else build agent current; fi
 (cd "$tmp/old"; build host previous)
 podman run --rm -i --pull=never --network=none -v "$tmp:/fixture:ro" --entrypoint bash localhost/keelstead-dashboard-lab -seu <<'LAB'
 test -f /run/.containerenv
@@ -38,5 +38,9 @@ sha256sum -c SHA256SUMS >/dev/null
 for p in keelstead keelstead-agent keelstead-api;do install "$p" /usr/local/bin; "$p" version;done
 install /fixture/lab /usr/local/bin
 cd /work
-/fixture/previous -test.run '^TestOldSix$' -test.v -test.timeout 90s
+if test -x /fixture/real; then
+  KEELSTEAD_TEST_BACKUP_LAB=1 /fixture/real -test.run '^TestPairedReturn$' -test.v -test.timeout 90s
+else
+  /fixture/previous -test.run '^TestOldSix$' -test.v -test.timeout 90s
+fi
 LAB

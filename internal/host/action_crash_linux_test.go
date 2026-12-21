@@ -34,8 +34,8 @@ func (b crashAfterRegister) Execute(ctx context.Context, j agent.Job, r agent.Re
 	return out
 }
 
-// The disposable container has no systemd. Serve two local fixture calls
-// for account setup and sign-in, refusing to replace any existing helper.
+// The disposable container has no systemd. Serve local fixture calls
+// for account setup, sign-in and fresh authorization, refusing to replace any existing helper.
 func actionLabHelper(t *testing.T) {
 	t.Helper()
 	const addr = "/run/keelstead-password.sock"
@@ -44,7 +44,7 @@ func actionLabHelper(t *testing.T) {
 	t.Cleanup(func() { l.Close() })
 	must(t, os.Chmod(addr, 0600))
 	go func() {
-		for range 2 {
+		for {
 			c, e := l.Accept()
 			if e != nil {
 				return
