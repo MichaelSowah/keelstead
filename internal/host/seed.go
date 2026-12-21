@@ -132,7 +132,11 @@ func (m SiteManager) seed(ctx context.Context, source, target, baseline string, 
 				return e
 			}
 		}
-		if e = restoreDB(ctx, db, stage, dump.Name(), key); e == nil {
+		e = restoreDB(ctx, db, stage, dump.Name(), key)
+		// A successful restore no longer needs the unmasked archive. Remove
+		// it before masking or publication, even if the restore failed.
+		e = errors.Join(e, dump.Close(), os.Remove(dump.Name()))
+		if e == nil {
 			e = rules.Apply(ctx, stage.Database, ddl)
 		}
 		if e != nil {

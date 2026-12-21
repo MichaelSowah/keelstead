@@ -4,11 +4,22 @@
 package host
 
 import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"syscall"
+	"testing"
+
 	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/management"
+	"github.com/keelstead/keelstead/internal/postgres"
 	"github.com/keelstead/keelstead/internal/site"
-	"os"
-	"testing"
 )
 
 func TestDashboardStageData(t *testing.T) {
@@ -58,6 +69,20 @@ func TestDashboardStageData(t *testing.T) {
 				}
 				must(t, os.WriteFile(path, policy, 0600))
 			}
+			if phase := os.Getenv("KS_TEST_SEED_KILL"); phase != "" {
+				j, r := reviewDeployment(t, m, s, op, in)
+				b, e := json.Marshal(seedCrash{filepath.Dir(m.host.data), j})
+				must(t, e)
+				must(t, os.WriteFile(filepath.Join(os.TempDir(), "crash.json"), b, 0600))
+				if phase == "before" {
+					ctx = seedBoundary{ctx}
+				}
+				if got := m.Execute(ctx, j, r, func() bool { return true }); got.State == agent.Success && phase == "after" {
+					_ = syscall.Kill(os.Getpid(), syscall.SIGKILL)
+				} else {
+					t.Fatal("missed boundary", got)
+				}
+			}
 			s = applyDeployment(t, m, s, op, in)
 			st, e := m.recorded(stageTarget)
 			must(t, e)
@@ -82,6 +107,111 @@ func TestDashboardStageData(t *testing.T) {
 			must(t, e)
 			if value != "original" {
 				t.Fatal(value)
+			}
+			if op == "stage-seed" {
+				_, e = probeSQL(ctx, s, "SET ROLE "+s.Database.Role(true)+"; INSERT INTO customers VALUES ('new-write')")
+				must(t, e)
+				st = applyDeployment(t, m, st, "stage-approve-repository", management.Selection{Repository: stageRepo})
+				for _, image := range []string{sourceImage, nextNodeImage} {
+					st = applyDeployment(t, m, st, "stage-launch", management.Selection{Digest: strings.TrimPrefix(image, stageRepo+"@")})
+					st = applyDeployment(t, m, st, "stage-activate", management.Selection{Candidate: st.Candidate.ID, Visibility: "local"})
+				}
+				prod := applyDeployment(t, m, s, "stage-promote", management.Selection{})
+				value, e = probeSQL(ctx, prod, "SELECT string_agg(email,',' ORDER BY email) FROM customers")
+				must(t, e)
+				if prod.Database.ID != s.Database.ID || value != "new-write,original" {
+					t.Fatal("production rows changed", value)
+				}
+			}
+		})
+	}
+}
+
+// Intercept the last context check before the atomic rename in a child
+// process only. There are no runtime crash switches in the product.
+type seedBoundary struct{ context.Context }
+
+func (c seedBoundary) Err() error {
+	var pcs [8]uintptr
+	n := runtime.Callers(2, pcs[:])
+	frames := runtime.CallersFrames(pcs[:n])
+	for {
+		f, more := frames.Next()
+		if strings.HasSuffix(f.Function, ".publishInventory") {
+			_ = syscall.Kill(os.Getpid(), syscall.SIGKILL)
+		}
+		if !more {
+			break
+		}
+	}
+	return c.Context.Err()
+}
+
+type seedCrash struct {
+	Root string
+	Job  agent.Job
+}
+
+func TestDashboardSeedPublication(t *testing.T) {
+	requireBackupLab(t)
+	for _, phase := range []string{"before", "after"} {
+		t.Run(phase, func(t *testing.T) {
+			tmp := t.TempDir()
+			cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestDashboardStageData$/^stage-seed$", "-test.v")
+			cmd.Env = append(os.Environ(), "TMPDIR="+tmp, "KS_TEST_SEED_KILL="+phase)
+			out, err := cmd.CombinedOutput()
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) || exit.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
+				t.Fatalf("%v %s", err, out)
+			}
+			var crash seedCrash
+			must(t, json.Unmarshal(read(t, tmp+"/crash.json"), &crash))
+			root := crash.Root
+			if !strings.HasPrefix(root, tmp+"/") {
+				t.Fatal("not a lab inventory")
+			}
+			m := SiteManager{host: layout{root + "/etc", root + "/state", root + "/log", root + "/run", root + "/srv/sites"}, supported: func() error { return nil }}
+			got := m.Recover(crash.Job)
+			if m.Recover(crash.Job) != got {
+				t.Fatal("recovery changed outcome")
+			}
+			dumps, e := filepath.Glob(m.host.data + "/.seed-*/seed.dump")
+			must(t, e)
+			if len(dumps) != 0 {
+				t.Fatal("raw dump retained")
+			}
+			prod, e := m.recorded(stageSource)
+			must(t, e)
+			value, e := probeSQL(t.Context(), prod, "SELECT email FROM customers")
+			must(t, e)
+			if value != "original" {
+				t.Fatal(value)
+			}
+			st, e := m.recorded(stageTarget)
+			if phase == "before" {
+				if got.State != agent.Review || !errors.Is(e, site.ErrMissing) {
+					t.Fatal(got, e)
+				}
+				// Exercise the documented manual quarantine on the unpublished ID only.
+				db, e := sql.Open("sqlite", "file:"+m.host.database()+"?mode=ro")
+				must(t, e)
+				defer db.Close()
+				d := site.Database{Name: "orders"}
+				must(t, db.QueryRow("SELECT target FROM jobs WHERE request_id=? AND operation='site.seed' AND step='intent' AND target NOT IN (SELECT id FROM databases)", crash.Job.ID).Scan(&d.ID))
+				if d.ID == prod.Database.ID {
+					t.Fatal("unsafe quarantine")
+				}
+				must(t, postgres.Disable(t.Context(), d))
+				return
+			}
+			must(t, e)
+			if got.State != agent.Success || st.Database.ID == prod.Database.ID {
+				t.Fatal(got)
+			}
+			value, e = probeSQL(t.Context(), st, "SELECT email IS NULL FROM customers")
+			must(t, e)
+			if value != "t" {
+				t.Fatal("unmasked stage")
 			}
 		})
 	}
