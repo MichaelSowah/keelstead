@@ -495,8 +495,12 @@ const jobLabel = (state) =>
   human(state)
 const sleep = (ms, signal) =>
   new Promise((done) => {
-    const timer = setTimeout(done, ms)
-    signal.addEventListener('abort', () => (clearTimeout(timer), done()), { once: true })
+    const cancel = () => { clearTimeout(timer); done() }
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', cancel)
+      done()
+    }, ms)
+    signal.addEventListener('abort', cancel, { once: true })
   })
 
 // The live jobs view reaches the console's job views and pages here.
@@ -646,16 +650,35 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
       receipt: id, tracking: true, facts: [['Job ID', id]], viewJob: () => taskDetails({ id })
     })
     const panel = modal.value
-    const stop = watch(modal, () => { flight.abort(); stop() }, { flush: 'sync' })
-    async function poll() {
+    // Each visible interval owns its reads and timer. An aborted response
+    // must not update a resumed dialog, even for the same job.
+    let cycle
+    const stop = watch(modal, () => {
+      flight.abort()
+      cycle?.abort()
+      stop()
+    }, { flush: 'sync' })
+    function visibility() {
+      cycle?.abort()
+      if (document.hidden) {
+        panel.tracking = false
+        panel.text = 'Updates paused while this tab is hidden.'
+        return
+      }
+      cycle = new AbortController()
+      panel.tracking = true
+      panel.text = 'Waiting for job status…'
+      void poll(cycle.signal)
+    }
+    function resume() {
+      if (signal.aborted) return
       panel.retryRead = null
+      document.addEventListener('visibilitychange', visibility, { signal })
+      visibility()
+    }
+    async function poll(signal) {
       try {
         for (let delay = 1000; !signal.aborted; delay = Math.min(delay * 2, 10000)) {
-          if (document.hidden || Date.now() - started >= 60000) {
-            panel.text = 'Updates paused. Check the job to resume.'
-            panel.retryRead = resume
-            return
-          }
           const job = await request('jobs/' + id, signal)
           if (signal.aborted || origin !== route.fullPath) return
           if (job.id !== id || !validSummary(job)) throw new Failure()
@@ -665,6 +688,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
           panel.text = panel.tracking ? 'Closing this dialog leaves the job running. Find it in Activity.' : jobText(job)
           panel.registered = registered(job)
           if (!panel.tracking) {
+            document.removeEventListener('visibilitychange', visibility)
             if (job.resultCode === 'retirement_pending') panel.text = 'Retirement is incomplete. Open the same retirement action again to review and continue.'
             if (job.state === 'succeeded' && ['retire','stage-retire'].includes(job.operation)) {
               panel.text = replacing ? 'Private copy retired. Prepare a new baseline and confirm a new copy separately.' : 'Retired. The name is available again. Backups and history are retained.'
@@ -681,6 +705,8 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
         }
       } catch (err) {
         if (signal.aborted) return
+        document.removeEventListener('visibilitychange', visibility)
+        panel.tracking = false
         c.lookupFailure(err)
         panel.text = 'Job accepted. Could not read its status. Check again or open Activity.'
         panel.retryRead = resume
@@ -694,8 +720,6 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
       panel.refreshError = !!(c.notice.value || c.cooldown.value)
       if (panel.refreshError) panel.retryRead = refreshView
     }
-    let started
-    function resume() { started = Date.now(); void poll() }
     resume()
   }
   watch(c.job, (job) => {

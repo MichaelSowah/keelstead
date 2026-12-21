@@ -1361,7 +1361,55 @@ async function run(engine) {
     await reenter.fill('fixture long password')
     assert(await actionButton('Promote release').isDisabled())
     await typed.fill('northline.app')
-    await finishAction('Promote release')
+    // Let the real submission finish, but hold its visible result as running
+    // past a minute. No resubmission on visibility changes or a failed read.
+    const jobPath='**/api/v1/jobs/*'
+    let reads=0, state='running'
+    const holdResult=r=>{
+      reads++
+      return r.fulfill({json:{
+        id:r.request().url().split('/').pop(),operation:'stage-promote',scope:'site',source:'dashboard',
+        environmentId:site.split('/').pop(),siteActive:true,domain:'northline.app',
+        state,resultCode:'pending',waitCode:'none'
+      }})
+    }
+    await p.route(jobPath,holdResult)
+    const beforeSubmit=report.writes.length
+    await actionButton('Promote release').click()
+    const spinner=dialog().locator('h2 .spin')
+    const running=dialog().locator('h2').filter({hasText:'Running'})
+    await running.waitFor()
+    await spinner.waitFor()
+    await p.evaluate(()=>{Object.defineProperty(document,'hidden',{value:true,configurable:true});document.dispatchEvent(new Event('visibilitychange'))})
+    await spinner.waitFor({state:'detached'})
+    await dialog().getByText(/Updates paused/).waitFor()
+    const pausedAt=reads
+    await p.clock.fastForward(15000)
+    assert.equal(reads,pausedAt)
+    await p.evaluate(()=>{delete document.hidden;document.dispatchEvent(new Event('visibilitychange'))})
+    await spinner.waitFor()
+    await dialog().getByText(/Closing this dialog/).waitFor()
+    assert.equal(reads,pausedAt+1)
+    await check('promotion-visible-again',false)
+    // Seven successive refreshes, each due within ten seconds.
+    for (let i=0;i<7;i++) {
+      state=i%2?'running':'waiting'
+      await p.clock.fastForward(10000)
+      await dialog().locator('h2').filter({hasText:i%2?'Running':'Waiting'}).waitFor()
+    }
+    await p.unroute(jobPath,holdResult)
+    await spinner.waitFor()
+    await check('promotion-over-one-minute',false)
+    await p.route(jobPath,r=>r.fulfill({status:503,json:{code:'unavailable'}}),{times:1})
+    await p.clock.fastForward(10000)
+    await dialog().getByText(/Could not read its status/).waitFor()
+    await spinner.waitFor({state:'detached'})
+    await actionButton('Check again').click()
+    await dialog().getByText(/Succeeded/).first().waitFor()
+    await spinner.waitFor({state:'detached'})
+    assert.equal(report.writes.slice(beforeSubmit).filter(path=>path.endsWith('/stage-promote')).length,1)
+    assert(p.url().endsWith('#staging'))
+    await p.clock.setSystemTime(new Date())
     await check('promotion-result',false)
     await p.goto(base+site.slice(0,-1)+'6#settings')
     await p.getByText('Candidate saved',{exact:true}).waitFor()
