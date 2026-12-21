@@ -284,6 +284,9 @@ type AuditEvent struct {
 
 // AuditEvents are the event codes the audit read returns.
 var AuditEvents = map[string]bool{
+	"stage-prepare.accepted": true, "stage-prepare.transition": true,
+	"stage-create.accepted": true, "stage-create.transition": true,
+	"stage-seed.accepted": true, "stage-seed.transition": true,
 	"reauth.verified": true, "loopback.publish": true,
 	"launch.accepted": true, "launch.transition": true,
 	"discard.accepted": true, "discard.transition": true,
@@ -382,6 +385,10 @@ type StageCopy struct {
 // Staging describes a site's place in its application. A production site
 // has Copy or null; a staging copy has Production, its source.
 type Staging struct {
+	BaselineID  string `json:"baselineId,omitempty"`
+	StageDomain string `json:"stageDomain,omitempty"`
+	PolicyID    string `json:"policyId,omitempty"`
+
 	Environment string     `json:"environment"`
 	Copy        *StageCopy `json:"copy"`
 	Production  *Summary   `json:"production"`

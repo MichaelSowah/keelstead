@@ -14,6 +14,10 @@ import (
 
 // Only the per-verb inputs survive admission. No password or confirmation text.
 type Selection struct {
+	StageDomain string `json:"stageDomain,omitempty"`
+	Baseline    string `json:"baselineId,omitempty"`
+	Policy      string `json:"policyId,omitempty"`
+
 	// Set internally for plan revalidation. Never part of the input or journal.
 	ReviewedPlan string `json:"-"`
 	Digest       string `json:"digest,omitempty"`
@@ -32,6 +36,11 @@ type Confirmation struct {
 	Publish         bool   `json:"publish,omitempty"`
 }
 type DeploymentPlan struct {
+	StageDomain string `json:"stageDomain,omitempty"`
+	Baseline    string `json:"baselineId,omitempty"`
+	Database    string `json:"database,omitempty"`
+	Uploads     bool   `json:"uploads,omitempty"`
+
 	Action     string `json:"action"`
 	Domain     string `json:"domain"`
 	Type       string `json:"type"`
@@ -55,13 +64,13 @@ type DeploymentPlan struct {
 
 func DeploymentAction(op string) bool {
 	switch op {
-	case "start", "stop", "restart", "memory", "approve-origin", "approve-repository", "launch", "discard", "activate":
+	case "stage-prepare", "stage-create", "stage-seed", "start", "stop", "restart", "memory", "approve-origin", "approve-repository", "launch", "discard", "activate":
 		return true
 	}
 	return false
 }
 func Typed(op string) bool {
-	return op == "activate" || op == "approve-origin" || op == "approve-repository" || op == "stop" || op == "restart"
+	return strings.HasPrefix(op, "stage-") || op == "activate" || op == "approve-origin" || op == "approve-repository" || op == "stop" || op == "restart"
 }
 
 // Reject duplicates, unknown keys (including case variants), nulls and
@@ -108,6 +117,15 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 		}
 	}
 	switch op {
+	case "stage-prepare", "stage-create", "stage-seed":
+		name, err := site.Domain(in.StageDomain)
+		ok = take("stageDomain") && err == nil && name == in.StageDomain && strings.HasSuffix(name, ".test") && site.CheckCustomerDomain(name) == nil
+		if op != "stage-prepare" {
+			ok = ok && take("baselineId") && backup.ValidID(in.Baseline)
+		}
+		if op == "stage-seed" {
+			ok = ok && take("policyId") && backup.ValidID(in.Policy)
+		}
 	case "stop", "start", "restart":
 		ok = true
 	case "memory":
@@ -141,7 +159,7 @@ type Verification struct {
 
 func (v Verification) Valid() bool {
 	switch v.Operation {
-	case "approve-repository", "approve-origin", "activate", "rollback":
+	case "stage-seed", "approve-repository", "approve-origin", "activate", "rollback":
 		return backup.ValidID(v.Environment) && PlanHash.MatchString(v.Plan)
 	}
 	return false

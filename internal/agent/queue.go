@@ -395,7 +395,7 @@ func (q *Queue) status() (Status, error) {
 	if err = q.store.db.QueryRow(`SELECT count(*),coalesce((SELECT id FROM requests WHERE state='incompatible' ORDER BY rowid LIMIT 1),'') FROM requests WHERE state='incompatible'`).Scan(&s.Incompatible, &s.OldestIncompatible); err != nil {
 		return s, err
 	}
-	rows, err := q.store.db.Query("SELECT id,domain,environment,stage FROM review_holds ORDER BY id")
+	rows, err := q.store.db.Query("SELECT id,domain,environment,coalesce(stage,'') FROM (" + holdsSQL + ") ORDER BY id")
 	if err != nil {
 		return s, err
 	}
@@ -545,7 +545,7 @@ func (q *Queue) runOne() (bool, error) {
 	})
 	j.State, j.Step = "waiting", "host writer"
 	var promotion *promotionSignal
-	if j.Operation == "promote" {
+	if j.Operation == "promote" || j.Operation == "stage-promote" {
 		promotion = &promotionSignal{}
 		ctx = context.WithValue(ctx, promotionKey{}, promotion)
 	}
