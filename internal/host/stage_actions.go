@@ -266,3 +266,22 @@ func (m SiteManager) promotionReview(ctx context.Context, db *inventory.Store, p
 	p.CheckedAt = time.Now().UTC().Format(time.RFC3339)
 	return p, ctx.Err()
 }
+
+// The safety receipt is the ID of the committed promotion intent. It
+// survives an interrupted switch, independent of the queue's result text.
+func (m SiteManager) ManagementSafety(ctx context.Context, id string) (receipt string, err error) {
+	err = m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) error {
+		jobs, e := db.RequestJobs(id)
+		if e != nil {
+			return e
+		}
+		for _, job := range jobs {
+			if job.Operation == "site.promote.intent" {
+				receipt = job.ID
+				break
+			}
+		}
+		return nil
+	})
+	return
+}

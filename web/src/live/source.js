@@ -598,6 +598,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
   function jobFacts(job) {
     return [
       ['Job ID', job.id],
+      ...(job.safetyBackup ? [['Verified safety backup', job.safetyBackup]] : []),
       ...(job.committedRevision ? [['Committed revision', 'r' + job.committedRevision]] : []),
       ...(job.pendingFollowUps?.length ? [['Check next', job.pendingFollowUps.join(', ')]] : []),
       ['Site', jobTarget(job)],
@@ -618,7 +619,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
   function jobText(job) {
     if (['queued', 'waiting', 'running'].includes(job.state))
       return c.paused.value ? 'Updates paused. Open the job again to refresh it.' : 'Updating automatically.'
-    if (job.state === 'switched' && ['activate', 'restart'].includes(job.operation))
+    if (job.state === 'switched' && ['activate', 'stage-activate', 'stage-promote', 'restart'].includes(job.operation))
       return 'Traffic switched to revision ' + job.committedRevision + '. Check workers, scheduler and cleanup before acknowledging.'
     if (job.state === 'switched' && job.operation === 'rollback')
       return 'Traffic has moved. Check workers, scheduler and cleanup before acknowledging in the CLI. Rolling back again can restore the failing release.'
@@ -1222,6 +1223,12 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
           ' --prepare --expected-revision=' + a.rev,
         'Keep any staging work you need first. Deleting the copy keeps its history and retained files.'
       )
+    },
+    promote(a) {
+      if (!a.stage?.checks) return
+      deployment(a,'stage-promote')
+      modal.value.promoting = true
+      modal.value.checkedPlan = a.stage.checkedPlan
     },
     testStage(a) {
       a.stage.checks = false

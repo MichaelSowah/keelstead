@@ -28,6 +28,7 @@ type Selection struct {
 	Memory       int64  `json:"memoryMiB,omitempty"`
 }
 type Confirmation struct {
+	SchemaUnchanged bool `json:"schemaUnchanged,omitempty"`
 	Selection
 	Expected        int64  `json:"expectedRevision"`
 	Plan            string `json:"planDigest"`
@@ -128,7 +129,7 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 		if StageVerb(op) == "approve-repository" && (!take("typedRepository") || in.RepositoryCheck != in.Repository) {
 			return in, false
 		}
-		if op == "activate" && take("publish") && !in.Publish {
+		if (op == "stage-promote" || op == "activate") && take("publish") && !in.Publish {
 			return in, false
 		}
 	}
@@ -136,7 +137,7 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 	op = StageVerb(op)
 	switch op {
 	case "stage-promote":
-		ok = preview
+		ok = preview || !take("schemaUnchanged") || in.SchemaUnchanged
 		if take("origin") {
 			_, e := site.OriginURL(in.Origin)
 			ok = ok && e == nil
@@ -183,7 +184,7 @@ type Verification struct {
 
 func (v Verification) Valid() bool {
 	switch v.Operation {
-	case "stage-approve-repository", "stage-approve-origin", "stage-seed", "approve-repository", "approve-origin", "activate", "rollback":
+	case "stage-promote", "stage-approve-repository", "stage-approve-origin", "stage-seed", "approve-repository", "approve-origin", "activate", "rollback":
 		return backup.ValidID(v.Environment) && PlanHash.MatchString(v.Plan)
 	}
 	return false

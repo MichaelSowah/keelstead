@@ -7,8 +7,13 @@ import { readSources } from '../deployments'
 const { model } = defineProps({ model: { type: Object, required: true } })
 defineEmits(['cancel'])
 const { action:verb, site, candidate } = model
-const checking = verb === 'stage-promote'
-const chooseOrigin = checking && site.type === 4
+const promotion = verb === 'stage-promote'
+const checking = computed(() => promotion && !model.promoting)
+const schema = ref(false)
+const validUntil = ref(0)
+const expired = ref(false)
+let expiryTimer
+const chooseOrigin = promotion && site.type === 4
 const stage = !!site.staging
 const action = stage ? verb.replace(/^stage-/, '') : verb
 const busy = ref(false)
@@ -89,7 +94,7 @@ const input = computed(() => {
 })
 const facts = computed(() => {
   const p = review.value
-  if (checking) return [['Checked (UTC)', p.checkedAt], ['From staging', p.stageDomain + ' · r' + p.stageRevision],
+  if (promotion) return [['Checked (UTC)', p.checkedAt], ['From staging', p.stageDomain + ' · r' + p.stageRevision],
     ['To production', site.name + ' · r' + p.revision], ['Visibility', p.visibility], ['Release',p.release],
     ['Runtime',p.runtime],['Upstream',p.origin],['Pinned address',p.address],['Schema','No pending migrations'],
     ['Production settings','r'+p.config], ['Memory',site.container ? p.memoryMiB+' MiB' : ''],
@@ -110,7 +115,9 @@ const facts = computed(() => {
 const ready = computed(() => {
   if (busy.value) return false
   const p = review.value
-  if (checking && (p || chooseOrigin && !value.value)) return false
+  if (promotion && !p && chooseOrigin && !value.value) return false
+  if (promotion && p && !uncertain.value && (expired.value || (!checking.value && site.container && !schema.value))) return false
+  if (checking.value && p) return true
   if (!p && ['approve-repository', 'launch'].includes(action) &&
       (!sourcesReady.value || different.value || !value.value.trim() || (action === 'launch' && site.container && !approved.value))) return false
   if (!p) return action === 'activate' ? !!visibility.value : action !== 'launch' || !!value.value
@@ -141,22 +148,43 @@ async function submit() {
           !/^[a-f0-9]{64}$/.test(result.planDigest) || typeof result.protected !== 'boolean' ||
           typeof result.publish !== 'boolean' || (result.publish || action.startsWith('approve-')) && !result.protected ||
           candidate && result.candidateId !== candidate.id) throw new Failure(409, 'stale_plan')
-      if (checking && (!result.protected || !site.stage || result.stageDomain !== site.stage.name ||
+      if (promotion && (!result.protected || !site.stage || result.stageDomain !== site.stage.name ||
           result.stageRevision !== site.stage.revision || !Number.isFinite(Date.parse(result.checkedAt)))) throw new Failure(409, 'stale_plan')
       review.value = result
-      if (checking) {
+      if (promotion) {
+        if (model.promoting && result.planDigest !== model.checkedPlan) {
+          site.stage.checks = false
+          review.value = null
+          throw new Failure(409, 'stale_plan')
+        }
         site.stage.testing = false
         site.stage.checks = true
         site.stage.checkedAt = result.checkedAt
-        setTimeout(() => { if (site.stage?.checkedAt === result.checkedAt) site.stage.checks = false }, 120000)
-        model.title = 'Ready to promote'
+        site.stage.checkedPlan = result.planDigest
+        site.stage.upstream = selection.origin
+        validUntil.value = Date.now()+120000
+        const current = site.stage
+        clearTimeout(expiryTimer)
+        expiryTimer = setTimeout(() => {
+          if (current.checkedAt === result.checkedAt) current.checks = false
+          expired.value = true
+          password.value = ''
+        }, 120000)
+        model.title = model.promoting ? 'Promote release' : 'Ready to promote'
       }
       if (result.publish) model.title = 'Publish local service'
       return
     }
+    if (checking.value) {
+      model.promoting = true
+      model.title = p.publish ? 'Publish local service' : 'Promote release'
+      return
+    }
+    if (promotion && !uncertain.value && Date.now() >= validUntil.value) { expired.value = true; return }
     model.sending = true
     key ||= crypto.randomUUID()
     submission ||= { ...selection, expectedRevision: p.revision, planDigest: p.planDigest,
+      ...(promotion && site.container && { schemaUnchanged:true }),
       ...(typed && { typedDomain: domain.value }), ...(action === 'approve-repository' && { typedRepository: repository.value }),
       ...(p.publish && { publish: true }) }
     if (p.protected && !uncertain.value) {
@@ -179,6 +207,7 @@ async function submit() {
   }
 }
 onMounted(async () => {
+  if (model.promoting && chooseOrigin) { value.value = site.stage.upstream; return submit() }
   if (!editable || model.memoryMiB !== undefined) return submit()
   if (!chooseOrigin && !['launch', 'approve-repository'].includes(action)) return
   busy.value = true
@@ -237,8 +266,13 @@ onUnmounted(() => { password.value = ''; controller.abort() })
     </template>
     <template v-else>
       <dl><div v-for="[k,v] in facts" :key="k"><dt>{{ k }}</dt><dd>{{ v }}</dd></div></dl>
+      <p v-if="expired" role="alert">Checks expired. Close and run checks again.</p>
+      <template v-if="promotion && !checking">
+        <p class="caution">Keelstead will verify a production backup, drain workers and switch traffic. Production data, settings, uploads and scheduler ownership stay in production. Rollback changes the release only.</p>
+        <UCheckbox v-if="site.container" v-model="schema" :disabled="uncertain" label="I confirm the database schema is unchanged" />
+      </template>
       <PublishWarning v-if="!checking && review.publish" v-model="acknowledged" />
-      <label v-if="typed">Type {{ site.name }} to confirm
+      <label v-if="typed && !checking">Type {{ site.name }} to confirm
         <UInput v-model="domain" @blur="domainBlur = true" @input="domainBlur = false" variant="none" class="controlField" :readonly="uncertain" required
           :aria-invalid="domainMismatch || undefined" :aria-describedby="domainMismatch ? 'domain-mismatch' : undefined" />
       </label>
@@ -262,9 +296,9 @@ onUnmounted(() => { password.value = ''; controller.abort() })
     <p v-if="problem" role="alert" :class="uncertain ? 'caution' : 'red'">{{ problem }}</p>
     <div class="end">
       <UButton variant="link" color="neutral" class="btn" type="button" :disabled="model.sending" @click="$emit('cancel')">{{ uncertain ? 'Close' : 'Cancel' }}</UButton>
-      <UButton v-if="review && editable && !uncertain" variant="link" color="neutral" class="btn" type="button" :disabled="busy" @click="edit">Edit</UButton>
+      <UButton v-if="review && editable && !promotion && !uncertain" variant="link" color="neutral" class="btn" type="button" :disabled="busy" @click="edit">Edit</UButton>
       <UButton variant="link" color="neutral" class="primary" type="submit" :disabled="!ready">
-        {{ busy ? 'Checking…' : uncertain ? 'Retry same request' : review ? model.title : 'Review' }}
+        {{ busy ? 'Checking…' : uncertain ? 'Retry same request' : review ? (checking ? 'Review promotion' : model.title) : (checking ? 'Run checks' : 'Review') }}
       </UButton>
     </div>
   </form>

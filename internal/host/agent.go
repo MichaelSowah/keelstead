@@ -156,6 +156,16 @@ func (m SiteManager) checkBinding(db *inventory.Store, h inventory.Server, r age
 				return b, errStaleBinding
 			}
 			b.Pair = expected.Pair
+		} else if r.Operation == "stage-promote" {
+			s, e := db.Site(r.Domain)
+			if e != nil {
+				return b, errStaleBinding
+			}
+			_, p, e := promotionPair(context.Background(), db, s)
+			if e != nil || !samePair(expected.Pair, p) {
+				return b, errStaleBinding
+			}
+			b.Pair = expected.Pair
 		} else if management.StageVerb(r.Operation) != r.Operation {
 			s, e := db.Site(r.Domain)
 			if e != nil {
@@ -244,7 +254,7 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 	if r.Operation == "backup" {
 		ctx = standalone(ctx, agentCopy)
 		ctx.Value(captureKey{}).(*captureOwner).request = j.ID
-	} else if r.Operation == "promote" {
+	} else if r.Operation == "promote" || r.Operation == "stage-promote" {
 		ctx = withPromotionOwner(ctx)
 	} else if r.Operation == "rollback" {
 		ctx = m.rollbackWait(ctx, r, &j.Binding)
@@ -255,7 +265,7 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 		if err != nil {
 			return err
 		}
-		if r.PlanDigest != "" && (r.Operation == "rollback" || management.StageVerb(r.Operation) == "activate") {
+		if r.PlanDigest != "" && (r.Operation == "stage-promote" || r.Operation == "rollback" || management.StageVerb(r.Operation) == "activate") {
 			ctx = context.WithValue(ctx, publicationKey{}, r)
 		}
 		var approved site.Origin
@@ -269,6 +279,13 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 			selection.ReviewedPlan = r.PlanDigest
 			p, e := m.deploymentPlan(ctx, db, s, b, r.Operation, selection)
 			approved = site.Origin{URL: p.Origin, Address: p.Address}
+			if r.Operation == "stage-promote" {
+				r.Stage, r.StageRevision, r.Baseline = p.StageDomain, p.StageRevision, p.Baseline
+				r.Upstream, r.Confirm = p.Origin, p.InternalConfirmation
+				if s.Container() {
+					r.Schema = "unchanged"
+				}
+			}
 			if e != nil || p.Plan != r.PlanDigest || p.Publish != r.Publish {
 				result = deploymentRefusal(e)
 				return nil
@@ -287,7 +304,7 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 		}
 		// A failed prerequisite is not evidence of a failed operation. Keep
 		// the running boundary after these checks, including on a retry.
-		if r.Operation == "deploy" || r.Operation == "rollback" || r.Operation == "promote" || r.Operation == "migrate" {
+		if r.Operation == "deploy" || r.Operation == "rollback" || (r.Operation == "promote" || r.Operation == "stage-promote") || r.Operation == "migrate" {
 			s, e := db.Site(r.Domain)
 			if e != nil {
 				return e
@@ -325,7 +342,7 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 		}
 		outcome := m.dispatch(ctx, db, r, approved)
 		// Cancellation is already terminal in the journal under the decision gate.
-		if r.Operation == "promote" && outcome.State == agent.Cancelled {
+		if (r.Operation == "promote" || r.Operation == "stage-promote") && outcome.State == agent.Cancelled {
 			result = outcome
 			return nil
 		}
@@ -474,7 +491,7 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 		if err == nil && code != 0 {
 			err = errors.New("nonzero migration exit")
 		}
-	case "promote":
+	case "promote", "stage-promote":
 		_, err = m.Promote(ctx, PromotionRequest{Stage: r.Stage, Production: r.Domain, Baseline: r.Baseline, Upstream: r.Upstream, StageRevision: r.StageRevision, Confirm: r.Confirm, Schema: r.Schema, Version: agent.Version, Commands: r.Commands}, io.Discard)
 	default:
 		return agent.Result{State: agent.Failed, Info: "unsupported operation"}
@@ -578,7 +595,7 @@ func (m SiteManager) changeError(db *inventory.Store, r agent.Request) agent.Res
 		}
 		return agent.Result{State: agent.Failed, Info: "refused before changes"}
 	}
-	if r.Operation == "promote" || r.Operation == "migrate" || requireSettled(db) != nil {
+	if (r.Operation == "promote" || r.Operation == "stage-promote") || r.Operation == "migrate" || requireSettled(db) != nil {
 		return review
 	}
 	return agent.Result{State: agent.Failed, Info: "inspect site status and candidate"}

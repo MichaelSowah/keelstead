@@ -4,6 +4,7 @@
 package host
 
 import (
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -131,5 +132,67 @@ func TestDashboardChecks(t *testing.T) {
 	must(t, e)
 	if p.StageRevision != 2 || b.Pair.Stage != st.ID || !p.Protected || p.Release != st.Active.Digest || p.CheckedAt == "" {
 		t.Fatal(p, b)
+	}
+}
+
+func TestDashboardPromotion(t *testing.T) {
+	m, prod, st := stagedStatic(t)
+	j, r := reviewDeployment(t, m, prod, "stage-promote", management.Selection{})
+	out := m.Execute(t.Context(), j, r, func() bool { return true })
+	if out.State != agent.Success || m.Recover(j) != out {
+		t.Fatal(out)
+	}
+	receipt, e := m.ManagementSafety(t.Context(), r.ID)
+	must(t, e)
+	if receipt == "" {
+		t.Fatal("missing safety receipt")
+	}
+	after, e := m.recorded(prod.Domain)
+	must(t, e)
+	if after.Revision != 2 || after.Active.Digest != st.Active.Digest {
+		t.Fatal(after)
+	}
+	if again := m.Execute(t.Context(), j, r, func() bool { t.Fatal("replayed"); return true }); again.State != agent.Failed {
+		t.Fatal(again)
+	}
+}
+
+func TestDashboardStageProxy(t *testing.T) {
+	m, d := deploymentLab(t)
+	ctx := t.Context()
+	l := &portLab{testDocker: d, ports: "32768 60999"}
+	m.connect = func() (candidateEngine, error) { return l, nil }
+	origin := func() management.Selection {
+		return management.Selection{Origin: localUpstream(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) }))}
+	}
+	first, test, next := origin(), origin(), origin()
+	s, e := m.Create(site.Spec{Domain: "live.example.org", Type: "proxy", Health: "/"})
+	must(t, e)
+	s = applyDeployment(t, m, s, "approve-origin", first)
+	s = applyDeployment(t, m, s, "launch", first)
+	s = applyDeployment(t, m, s, "activate", management.Selection{Visibility: "public", Candidate: s.Candidate.ID})
+	b, e := m.CloneBaseline(s.Domain, stageTarget, 1, "")
+	must(t, e)
+	st, e := m.AllocateStaging(ctx, s.Domain, stageTarget, b.ID)
+	must(t, e)
+	if _, _, e = m.ManagementDeployment(ctx, st.ID, "stage-approve-origin", first); e == nil {
+		t.Fatal("shared upstream")
+	}
+	st = applyDeployment(t, m, st, "stage-approve-origin", test)
+	st = applyDeployment(t, m, st, "stage-launch", test)
+	st = applyDeployment(t, m, st, "stage-activate", management.Selection{Visibility: "local", Candidate: st.Candidate.ID})
+	s = applyDeployment(t, m, s, "approve-origin", next)
+	j, r := reviewDeployment(t, m, s, "stage-promote", next)
+	if !r.Publish {
+		t.Fatal("missing publication guard")
+	}
+	l.conflictAt = l.calls + 2
+	if out := m.Execute(ctx, j, r, func() bool { t.Fatal("conflicting port"); return true }); out.Info != "port_reserved" {
+		t.Fatal(out)
+	}
+	l.conflictAt = 0
+	s = applyDeployment(t, m, s, "stage-promote", next)
+	if s.Mode != "public" || s.Active.Origin.URL != next.Origin || s.Revision != 2 {
+		t.Fatal(s)
 	}
 }

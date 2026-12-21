@@ -34,7 +34,7 @@ func validSealed(r Request, actor string) bool {
 		return false
 	}
 	r.PlanDigest = ""
-	if r.Publish && r.Operation != "activate" && r.Operation != "rollback" {
+	if r.Publish && r.Operation != "stage-promote" && r.Operation != "activate" && r.Operation != "rollback" {
 		return false
 	}
 	r.Publish = false
@@ -338,7 +338,7 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 	if !validSealed(input, v.Actor) || !backup.ValidID(b.Server) || !backup.ValidID(b.Inventory) || b.StageID != "" || b.Action != "" || input.Operation == "register" && b.Environment != "" {
 		return empty, errAction
 	}
-	protected := input.Operation == "stage-seed" || management.StageVerb(input.Operation) == "approve-repository" || management.StageVerb(input.Operation) == "approve-origin" || input.Publish
+	protected := input.Operation == "stage-promote" || input.Operation == "stage-seed" || management.StageVerb(input.Operation) == "approve-repository" || management.StageVerb(input.Operation) == "approve-origin" || input.Publish
 	if protected {
 		// Keep the review stable until the job is durable. As in authorize,
 		// acquire the queue transaction before the in-memory grant lock.

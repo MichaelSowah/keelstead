@@ -310,8 +310,17 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 				out.ResultCode = result
 			}
 		}
-		if (h.operation == "rollback" || h.operation == "activate" || h.operation == "stage-activate" || h.operation == "restart") && (h.state == Success || h.state == Switched) {
+		if (h.operation == "rollback" || h.operation == "activate" || h.operation == "stage-promote" || h.operation == "stage-activate" || h.operation == "restart") && (h.state == Success || h.state == Switched) {
 			out.CommittedRevision = h.revision + 1
+			if h.operation == "stage-promote" {
+				if lookup, ok := reader.(interface {
+					ManagementSafety(context.Context, string) (string, error)
+				}); ok {
+					if receipt, e := lookup.ManagementSafety(ctx, id); e == nil && backup.ValidID(receipt) {
+						out.SafetyBackup = receipt
+					}
+				}
+			}
 			if h.state == Switched {
 				out.PendingFollowUps = []string{"workers", "scheduler", "cleanup"}
 			}

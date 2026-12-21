@@ -83,6 +83,8 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 			a.reviewed(d, r.Target, op, p.Plan)
 		}
 		return management.Response{Code: "deployment_preview", Deployment: &p}, nil
+	case op == "stage-promote" && (in.SchemaUnchanged != (p.Type != "proxy" && p.Type != "static") || !p.Protected):
+		refusal = "invalid"
 	case management.Typed(op) && in.Domain != p.Domain:
 		refusal = "invalid"
 	case in.Publish != p.Publish || in.Expected != p.Revision || in.Plan != p.Plan:
