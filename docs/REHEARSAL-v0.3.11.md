@@ -7,16 +7,15 @@ every password and typed confirmation, and verifies the encrypted sets on the
 Mac. Hand over the browser or terminal for these steps. The author stays off
 the host. Keep the checkout fixed and evidence private. Use UTC throughout.
 
-**Run status.** Gates A–D passed on rc.2. The owner reported dashboard
-faults during the run. Blocks 13, 16 and 18 include the corrected checks
-for review. The package pins and swap commands below describe the rc.2 run.
-Do not repeat completed gates or use rc.2 pins for rc.3. A continuation
-requires reviewed rc.3 pins, a fresh baseline and separate owner approval.
+**Run status.** The reviewer completed A–D on rc.2 and paused after
+the owner found dashboard faults. **Start at [Continuation on rc.3](#continuation-on-rc3)**.
+Blocks 1–23 document the earlier run, with corrections to 13, 16 and 18.
+Do not repeat those gates. The continuation keeps the current queue and
+inventory through a return to final v0.3.10 and finishes on v0.3.11-rc.3.
 
-Start on v0.3.10-rc.3. The first software change installs final v0.3.10.
-Then install rc.2, return once to final v0.3.10 **with current history** and
-finish on rc.2. Queue 6 and inventory 27 throughout. No reboot, schema work,
-queue export, session automation, crash injection, purge or waiver. Only new
+The original run started on v0.3.10-rc.3, established final v0.3.10 and
+installed v0.3.11-rc.2. Queue 6 and inventory 27 throughout. No reboot,
+schema work, queue export, session automation, crash injection, purge or waiver. Only new
 synthetic `.test` names are in scope, except the separately approved public
 production proxy in E. Never change either hello site, `purge-ks037` or any
 existing active or retired resource. Do not reuse the reviewer's lab folder
@@ -28,6 +27,8 @@ existing active or retired resource. Do not reuse the reviewer's lab folder
 | [B](#b--install-rc2) | 9–11 | Public source, `baseline` verified twice, rc.2 serving through the tunnel |
 | [C](#c--console-and-production-fixture) | 12–14 | Both memory controls and restart checked on one synthetic site |
 | [D](#d--private-staging-and-promotion) | 15–23 | Three promotions, safety receipts, refusals, progress, data checks and retirements |
+| [R1](#r1--verify-and-install-rc3) | After D | Drift checked, prior-rc3 verified twice, rc.3 running |
+| [R2](#r2--recheck-the-dashboard) | Before E | Dashboard rechecked, static promotion verified, three new IDs retired |
 | [E](#e--optional-public-proxy-previously-d5d6) | 24–25 | Separate public decisions and results, or explicit skips |
 | [F](#f--current-history-return-and-close) | 26–31 | `returned`, `reinstall` and `final` verified twice, current history, original sites, monitor report |
 
@@ -43,7 +44,8 @@ for the functions below. On any failure **stop**, including unexpected output,
 a missing approval or a lost shell. Do not rerun setup over existing files.
 The monitor and tunnel blocks use extra terminals. Open the reviewer
 host shell with `ssh -t root@keelstead-vps 'bash --noprofile --norc -i'`
-after approval A. Use `/bin/bash` on the Mac. Without a reviewer terminal,
+after approval A for the original run or R1 for the continuation.
+Use `/bin/bash` on the Mac. Without a reviewer terminal,
 pass the two digest values as `first` and `second`, call `note JOB_UUID`
 and set `public` and `origin` explicitly instead of using the corresponding
 input prompts. The owner must run block 7 personally in the primary Mac
@@ -52,7 +54,7 @@ terminal. For a separate owner shell first set `H=keelstead-vps`,
 same fixed checkout. Keep that shell for later calls to `verify_set`.
 Use a known host key,
 an encrypted Mac volume and an approved root SSH alias. Keep command tracing
-off. Check the available space for five full recovery sets, safety and queued
+off. For the original run check space for five full recovery sets, safety and queued
 backups, test images, seed scratch and retained files before starting.
 
 ## A · Establish final v0.3.10
@@ -294,7 +296,7 @@ ssh -t root@keelstead-vps 'umask 077; cd /root/ks0311 && bash monitor local.log 
 bins=(keelstead keelstead-agent keelstead-api)
 payload() (
   local v rev sum dash b
-  read -r key v rev sum dash < <(awk -v k="$1" '$1==k' "$W/packages")
+  read -r key v rev sum dash < <(awk -v k="$1" '$1==k' "${payloadPins:-$W/packages}")
   cd "$W"
   echo "$sum  $key.tgz" | sha256sum -c -
   mkdir -m 700 "$key"
@@ -332,9 +334,9 @@ survivors() {
        END{exit !(NR==3 && a==1 && b==1 && c==1)}' "$p.routes"
   while read -r name rev mode; do
     keelstead site status "$name" | grep -E '^(Site|ID|Revision|Active deployment):'
-    local port=443 opts=() code
-    if test "$mode" = local-active; then port=8443; opts=(--cacert "$CA"); fi
-    code=$(curl --noproxy '*' -fsS --max-time 10 "${opts[@]}" --resolve "$name:$port:127.0.0.1" \
+    local port=443 opts=(--noproxy '*') code
+    if test "$mode" = local-active; then port=8443; opts+=(--cacert "$CA"); fi
+    code=$(curl -fsS --max-time 10 "${opts[@]}" --resolve "$name:$port:127.0.0.1" \
       -D "$p.$name.headers" -o "$p.$name.body" -w '%{http_code}' "https://$name:$port/")
     test "$code" = 200
     test "$(awk 'tolower($1)=="x-keelstead-revision:"{sub(/\r$/,"",$2);print $2}' "$p.$name.headers")" = "$rev"
@@ -667,6 +669,10 @@ note() {
   local id=${1:-}
   if test -z "$id"; then read -r -p 'Accepted dashboard job UUID: ' id </dev/tty; fi
   [[ "$id" =~ ^[a-f0-9-]{36}$ ]]
+  if test -f "$W/actions" && grep -Fxq "$id" "$W/actions"; then
+    keelstead job status "$id"
+    return
+  fi
   keelstead job status "$id" | tee "$W/job-$id"
   printf '%s\n' "$id" >>"$W/actions"
 }
@@ -812,7 +818,7 @@ processes
 remember() {
   local sid
   sid=$(siteid "$1")
-  test "$sid" != "$pid"
+  test "$sid" != "${pid:-}"
   awk -v id="$sid" -v name="$1" '$2==id || $1==name{exit 1}' "$W/targets"
   printf '%s %s\n' "$1" "$sid" >>"$W/targets"
   keelstead site status "$1"
@@ -1169,6 +1175,408 @@ idle running
 keelstead doctor
 ```
 
+## Continuation on rc.3
+
+**Resume here after the pause.** A–D passed on rc.2. Do not replay them.
+Dispatch is running, management is off, and the tunnel and monitors have
+stopped. The pause backup was a CLI capture, so it adds no queue job.
+Keep `paused-rc3`, `hold`, the original logs, all recovery sets and package
+key `rc` intact. Follow the preamble's roles, strict shells, protected
+evidence, stop rules and owner-only password and confirmation steps.
+
+### R1 · Verify and install rc.3
+
+**One owner approval R1** before connecting. Publication is separate and
+must already have been approved and completed. R1 includes the new backup,
+the owner's verification handoff and the swap. Keep management off until R2.
+
+**Mac reviewer.** Use the shared dev checkout, frozen for this run. The
+public tip must contain the exact build source. Stop on an unknown tip,
+a private or missing source link, or either package mismatch.
+
+```bash
+set -euo pipefail
+umask 077
+export PYTHONDONTWRITEBYTECODE=1
+H=keelstead-vps
+M="$HOME/ks0311-live"
+test -d "$M" && test ! -L "$M" || exit 1
+rev=6093ba24358997fb3e8ee88121ce7807c36cf54d
+test -z "$(git status --porcelain)"
+git merge-base --is-ancestor "$rev" HEAD
+git diff --exit-code "$rev" HEAD -- ':!docs' ':!README.md'
+remote=$(git ls-remote --exit-code https://github.com/MichaelSowah/keelstead.git refs/heads/dev | awk '{print $1}')
+git merge-base --is-ancestor "$rev" "$remote"
+curl -qfsSL "https://github.com/MichaelSowah/keelstead/tree/$rev" -o /dev/null
+df -h "$M"
+```
+
+Use a separate pin list. Compare its first three rows with block 3.
+Only the AMD64 archive goes to the host.
+
+```bash
+mkdir -m 700 "$M/r3"
+cp "$M/packages" "$M/r3/packages"
+cat >>"$M/r3/packages" <<'LIST'
+rc3 v0.3.11-rc.3 6093ba24358997fb3e8ee88121ce7807c36cf54d 81251041016bd10fd6d0b8d842d347c5b577d86adeb6acaff2f1bd641900c672 7983fc3192fea66492e452bc53030e7b87fb90f144167be77185d2082f8833c0
+LIST
+cat "$M/r3/packages"
+awk 'NF!=5 || seen[$1]++ {exit 1} END{if(NR!=4)exit 1}' "$M/r3/packages"
+read -r key v src sum dash < <(awk '$1=="rc3"' "$M/r3/packages")
+test "$src" = "$rev"
+for arch in amd64 arm64; do
+  file="bin/$v/keelstead-$v-linux-$arch.tar.gz"
+  if test "$arch" = arm64; then
+    sum=8dfd2bbdfa874bf7fbb16a73be2f08c4f0176be9d239019d3b87eacfaf4b8541
+  fi
+  python3 scripts/package_release.py "$arch" verify "$file" "$src" "$sum"
+  test "$(tar xOzf "$file" dashboard.json | shasum -a 256 | awk '{print $1}')" = "$dash"
+done
+shasum -a 256 "$M/r3/packages" "$M/monitor"
+```
+
+**Restore shell definitions only.** In fresh shells copy just the named
+function definitions from this guide, through their closing `}` or `)`.
+Skip all surrounding commands, especially the old directory creation,
+captures and swaps. The owner loads `verify_set` from block 7 in the
+separate Mac shell described in the preamble. The host reviewer starts
+the approved interactive root Bash and sets the following.
+
+```bash
+set -euo pipefail
+umask 077
+export LC_ALL=C TZ=UTC
+W=/root/ks0311
+D=/var/lib/keelstead
+CA=/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt
+bins=(keelstead keelstead-agent keelstead-api)
+test "$(id -u)" = 0
+test "$(uname -m)" = x86_64
+test ! -L "$W"
+test "$(stat -c '%u:%g:%a' "$W")" = 0:0:700
+```
+
+| Host definitions | From block |
+| --- | --- |
+| `services closed timers idle` and `witness` | 1 and 2 |
+| `payload installed localget survivors` | 5 |
+| `quiet freeze coverage_delta capture offline protect` | 6 |
+| `swap resume` | 8 |
+| `siteid note`, `remember` and `safety` | 12, 15 and 19 |
+| `ledger` through its closing brace, before the call writing `settled` | 26 |
+
+**Host reviewer, read-only drift check.** Keep outside producers idle.
+Compare against the recorded end of D. The original `app-ks0311` had
+the wrong port. Its replacement was `pp-ks0311`. Both are retired.
+Neither is a live target. Check the pause backup ID in history and space
+for four more full sets, the safety capture and the return job.
+
+```bash
+date -u
+df -h / "$D" /srv
+services
+closed
+idle running
+installed rc
+for k in rc base; do
+  sum=$(awk -v k="$k" '$1==k{print $4}' "$W/packages")
+  echo "$sum  $W/$k.tgz" | sha256sum -c -
+  for b in "${bins[@]}"; do tar xOzf "$W/$k.tgz" "$b" | cmp - "$W/$k/$b"; done
+done
+timers | cmp - "$W/initial.timers"
+test ! -s "$W/initial.timers"
+sha256sum -c "$W/initial.caddy"
+docker ps -a --no-trunc --format '{{.ID}} {{.Names}} {{.State}}' | sort | cmp - "$W/initial.containers"
+keelstead site list | awk 'NR>1{print $1,$5,$6}' | sort | cmp - "$W/initial.routes"
+while read -r name revno mode; do
+  keelstead site status "$name" | grep -E '^(Site|ID|Revision|Active deployment):'
+done <"$W/initial.routes" | cmp - "$W/initial.ids"
+witness running | grep -E '^(server |operator |requests |api_actions |queue |keelstead )'
+grep -E '^(server |operator |requests |api_actions )' "$W/before-console"
+test "$(awk 'END{print NR}' "$W/actions")" = 50
+test "$(awk 'END{print NR}' "$W/targets")" = 9
+for name in app-ks0311.keelstead.test pp-ks0311.keelstead.test; do
+  awk -v n="$name" '$1==n{hits++} END{exit hits!=1}' "$W/targets"
+done
+retired_targets() {
+  keelstead site retired | awk 'NR>1{print $2,$1}' | sort |
+    comm -23 <(sort "$W/targets") - | awk 'NF{print; bad=1} END{exit bad}'
+}
+retired_targets
+ledger
+keelstead backup history
+keelstead doctor
+for n in r3 rc3 rc3.tgz prior-rc3 local-r3.log returned reinstall final; do
+  test ! -e "$W/$n"
+  test ! -L "$W/$n"
+done
+sha256sum "$W/monitor" "$W/packages"
+```
+
+Require the three original sites, identical protected IDs, routes,
+containers and Caddyfile, unchanged server and operator IDs,
+management off (the earlier toggles advanced the operator generation),
+queue 6, inventory 27 and a clean doctor. Expect the `before-console` job and
+action counts plus 50 each (370 requests and 79 actions if starting
+from 320 and 29). Review every ID. Compare the two monitor scripts with
+block 4 and each other. Stop on drift before staging anything.
+
+**Restart monitoring.** In two separate Mac terminals run one command
+each. Keep both in the foreground until block 31. Require 200s, no gaps
+over ten seconds and a fresh sample on each before proceeding.
+
+```bash
+M="$HOME/ks0311-live"
+caffeinate -ims bash "$M/monitor" "$M/r3/public.log" https://hello.keelstead.dev/
+```
+
+```bash
+ssh -t root@keelstead-vps 'umask 077; cd /root/ks0311 && bash monitor local-r3.log --cacert /var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt --resolve hello.keelstead.test:8443:127.0.0.1 https://hello.keelstead.test:8443/'
+```
+
+**Host**, then **Mac reviewer**, then **host**. Keep separate copies
+of the D lists. Compare the new pin file hash with the Mac before using it.
+
+```bash
+mkdir -m 700 "$W/r3"
+cp "$W"/{actions,targets} "$W/r3/"
+keelstead site retired >"$W/r3/retired"
+ledger >"$W/r3/paused-ledger"
+survivors r3-start
+```
+
+```bash
+scp "$M/r3/packages" "root@$H:/root/ks0311/r3/"
+scp "bin/$v/keelstead-$v-linux-amd64.tar.gz" "root@$H:/root/ks0311/rc3.tgz"
+```
+
+```bash
+payloadPins="$W/r3/packages"
+sha256sum "$payloadPins"
+head -n 3 "$payloadPins" | cmp - "$W/packages"
+```
+
+After the match, validate the payload, pause dispatch and protect the
+current rc.2 programs and data. Apply all block 6 coverage and control checks.
+
+```bash
+payload rc3
+freeze
+protect prior-rc3 rc
+ledger | cmp - "$W/r3/paused-ledger"
+```
+
+**Mac owner** runs block 7's verifier personally. Confirm receipt and
+manifest, compare coverage, ciphertext and control checksums. Leave the
+control tar on the host. Stop with services stopped until verification.
+
+```bash
+verify_set prior-rc3
+```
+
+**Host reviewer** after owner verification.
+
+```bash
+swap prior-rc3 rc3
+installed rc3
+ledger | cmp - "$W/r3/paused-ledger"
+resume
+closed
+keelstead doctor
+```
+
+Expect three v0.3.11-rc.3 versions, dashboard `7983fc31…`, identical
+witness, no replay and management off. Maintain the producer freeze.
+
+### R2 · Recheck the dashboard
+
+**One owner approval R2.** Only the three fresh local names below.
+Keep the R1 shells and monitors. The owner types passwords and confirmations
+and approves **each retirement separately by UUID**. Never deploy the Docker
+registration. No fixture databases, public routes, old names or purge.
+
+**Host reviewer.** Check full names before each claim, including optional E.
+Keep the D lists as prefixes. Reuse `siteid`, `remember` and `note` with
+the block 12 rules for every accepted job, including retirements. Append
+each new UUID once after success. Replays return the same ID. Cancellations,
+previews and refusals must add nothing. Stop on uncertain results.
+
+```bash
+rDocker=port-r3-ks0311.keelstead.test
+rStatic=web-r3-ks0311.keelstead.test
+rCopy=copy-r3-ks0311.keelstead.test
+unused() {
+  { keelstead site list && keelstead site retired && cat "$W/targets"; } |
+    awk -v n="$1" '$1==n || $2==n {print; bad=1} END{exit bad}'
+}
+for n in "$rDocker" "$rStatic" "$rCopy"; do unused "$n"; done
+installed rc3
+idle running
+keelstead api enable
+test "$(ss -H -ltn 'sport = :9443' | awk '{print $4}')" = '127.0.0.1:9443'
+openssl x509 -in "$CA" -outform DER | sha256sum
+keelstead doctor
+```
+
+**Mac reviewer** in a separate terminal. Compare the existing profile CA
+fingerprint with the host and original block 11 evidence **before** the
+tunnel. Stop on any mismatch. Follow block 11's dedicated Firefox and
+owner sign-in rules. Require the rc.3 Source link and unchanged original
+sites. Leave management and this tunnel open for E or F.
+
+```bash
+openssl x509 -in "$HOME/ks0311-live/review.crt" -outform DER | shasum -a 256
+```
+
+```bash
+ssh -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 \
+  -L 127.0.0.1:9443:127.0.0.1:9443 root@keelstead-vps
+```
+
+**Browser and host, Docker.** Check the six selectable cards, descriptions,
+icons and selected tick, and disabled Python and WordPress. Choose Docker,
+enter `port-r3-ks0311.keelstead.test`, 8080 and `/ready`. Change type to
+Static, inspect the SPA fallback arrow and switch back to Docker. Require
+all three values preserved. Review, register and record the job. Compare
+the Overview ID with the host, with no data or deployment.
+
+```bash
+remember "$rDocker"
+keelstead site status "$rDocker" | tee "$W/r3/registered"
+grep -Fx "Site: $rDocker" "$W/r3/registered"
+grep -Fx 'Type: docker' "$W/r3/registered"
+grep -Fx 'Port: 8080' "$W/r3/registered"
+grep -Fx 'Revision: 0' "$W/r3/registered"
+```
+
+For **each** retirement in R2 and E run `review_id DOMAIN` first,
+compare with the dialog ID, check dependency and timer facts and obtain
+the owner's separate approval. Never confirm a continuation warning in
+this check. After success record the job and run `retired_id DOMAIN`.
+
+```bash
+review_id() {
+  local id
+  id=$(siteid "$1")
+  grep -Fx "$1 $id" "$W/targets"
+  keelstead site status "$1"
+  timers | cmp - "$W/initial.timers"
+}
+retired_id() {
+  local id
+  id=$(awk -v n="$1" '$1==n{print $2}' "$W/targets")
+  [[ "$id" =~ ^[a-f0-9-]{36}$ ]]
+  keelstead site retired | awk -v n="$1" -v id="$id" '$1==id && $2==n{hits++} END{exit hits!=1}'
+  keelstead site list | awk -v n="$1" '$1==n{bad=1} END{exit bad}'
+}
+review_id "$rDocker"
+```
+
+Open Settings → **Retire site**. Check the tick aligns with the first
+line, the domain and operation are not repeated and the buttons stay in
+view before and during scrolling. Check desktop and 390 px without
+submitting twice. Owner confirms this ID only. Record the job.
+
+```bash
+retired_id "$rDocker"
+unused "$rStatic"
+```
+
+**Static snapshots.** Register `web-r3-ks0311.keelstead.test` as Static
+with SPA fallback off. Record the job. The reviewer prepares only the
+two private snapshots via CLI. Compare candidate IDs before each local
+dashboard activation and record each accepted job.
+
+```bash
+remember "$rStatic"
+keelstead site status "$rStatic" | grep -Fx 'Type: static'
+mkdir "$W/r3/one" "$W/r3/two"
+printf 'ks0311-r3-one\n' >"$W/r3/one/index.html"
+printf 'ks0311-r3-two\n' >"$W/r3/two/index.html"
+keelstead site deploy "$rStatic" --dir="$W/r3/one" --private --expected-revision=0
+```
+
+Activate locally on production (r1).
+
+```bash
+localget "$rStatic" | cmp - "$W/r3/one/index.html"
+unused "$rCopy"
+```
+
+On production's Staging tab prepare `copy-r3-ks0311.keelstead.test` via
+**Clone to staging**. Record preparation. Inspect Database **before**
+creating the copy. The prepared view offers **Start empty** even for a
+static site. Check text-to-arrow clearance and alignment with **Create
+private copy** at desktop and 390 px. The offline browser lab's prepared
+`dispatch.io` fixture is the safe comparison screen for both choices.
+Never provision an extra live database to see it. Create the empty copy,
+record the job and verify its new ID.
+
+```bash
+remember "$rCopy"
+```
+
+Activate the copied snapshot locally on staging (r1), then prepare the
+distinct second snapshot so the promotion actually changes production.
+
+```bash
+localget "$rCopy" | cmp - "$W/r3/one/index.html"
+keelstead site deploy "$rCopy" --dir="$W/r3/two" --private --expected-revision=1
+```
+
+Activate the second staging snapshot locally (r2).
+
+```bash
+localget "$rStatic" | cmp - "$W/r3/one/index.html"
+localget "$rCopy" | cmp - "$W/r3/two/index.html"
+```
+
+On production run checks and review the new release. Check the pinned
+buttons at both widths. Static promotion has no container schema tick.
+Check that tick in the offline `promotion-schema` browser case and check
+the retirement tick live. Owner confirms one promotion. Record the job,
+verify the safety archive and compare the new bytes.
+
+```bash
+localget "$rStatic" | cmp - "$W/r3/two/index.html"
+safety "$rCopy"
+review_id "$rCopy"
+ledger >"$W/r3/pre-cancel"
+```
+
+Open **Remove staging** on production, check the exact copy ID and cancel.
+Compare the request and action rows. Session audit can change independently.
+
+```bash
+ledger >"$W/r3/post-cancel"
+diff -u <(grep -v '^audit ' "$W/r3/pre-cancel") <(grep -v '^audit ' "$W/r3/post-cancel")
+review_id "$rCopy"
+```
+
+Open the **copy’s own Staging tab → Remove staging**. Require the same
+ID, aligned checkbox and pinned buttons. After owner confirmation and
+job success, check removal before requesting the parent ID approval.
+
+```bash
+retired_id "$rCopy"
+localget "$rStatic" | cmp - "$W/r3/two/index.html"
+review_id "$rStatic"
+```
+
+Retire only the parent via Settings with separate owner confirmation.
+Record the job. Expect Docker registration and retirement, static
+registration and activation, preparation, allocation, two stage activations,
+one promotion, copy removal and parent retirement. Reconcile these by ID
+and verb, not by counting button clicks. Keep both lists for F.
+
+```bash
+retired_id "$rStatic"
+retired_targets
+ledger | tee "$W/r3/after-r2"
+idle running
+keelstead doctor
+```
+
 ## E · Optional public proxy, previously D5–D6
 
 **Owner decision E at rehearsal time.** If declined or prerequisites are
@@ -1199,9 +1607,10 @@ shasum -a 256 "$M/https.marker"
 ```
 
 Compare addresses, TLS identity and marker with the owner's supplied
-values. Check both names against the active and retired lists. Register
-only the disposable proxy. On the host use `read -r public </dev/tty`
-for the same approved name and `remember "$public"`. Approve the exact
+values. Check both names against the active and retired lists. On the host
+set `public` to the same approved name and run `unused "$public"` before
+registration. Register only that proxy, run `remember "$public"` and
+record the job. Use `note` for every accepted E action. Approve the exact
 HTTPS origin and verify its pin, launch privately, check no route yet,
 then activate publicly. Require trusted TLS and
 `fetch "$public" | cmp - "$M/https.marker"` on the Mac. If D6 is declined,
@@ -1209,8 +1618,8 @@ record that gap and go straight to the approved retirement below.
 
 ### 25. Host, browser and Mac · Separate owner approval for D6
 
-Repeat the port checks from block 22, including Docker and ephemeral
-range, then on the host run these commands.
+Use only the port checks and three function definitions in block 22.
+Skip the old responder loop. Check Docker and the ephemeral range, then run the following on the host.
 
 ```bash
 responder 18114
@@ -1235,13 +1644,14 @@ sequence, waiting for each terminal result and checking the next revision.
 
 Check the publish audit events. Only after HTTPS is restored, run
 `end_responder 18114` on the host and recheck the external HTTPS marker.
-For either public path, obtain permission to retire just the disposable
-UUID using block 16, check removal, then have the owner retire the test
+For either public path use `review_id "$public"`, obtain separate owner
+confirmation, retire only that ID, record the job, run `retired_id "$public"`,
+then have the owner retire the test
 DNS record. Record the DNS result. Do not remove an upstream still in use.
 
 ## F · Current-history return and close
 
-**Owner approval F** covers both swaps, the single queued backup and final
+**Owner approval F** starts on rc.3 and covers both swaps, the single queued backup and final
 checks. Resolve any missing evidence first. No destructive work while on
 the older reader. Never substitute the earlier `baseline` databases.
 
@@ -1253,11 +1663,21 @@ and close the dedicated profile. Keep both monitors running. On the host
 disable management, check the three original sites and pause.
 
 ```bash
+installed rc3
 keelstead api disable
 closed
 survivors after-tests
+retired_targets
 keelstead site retired >"$W/retired.end"
 cat "$W/targets" "$W/retired.end"
+for list in actions targets; do
+  head -n "$(awk 'END{print NR}' "$W/r3/$list")" "$W/$list" | cmp - "$W/r3/$list"
+done
+awk 'NR>1{print $1,$2}' "$W/r3/retired" | sort >"$W/r3/prior"
+awk 'NR>1{print $1,$2}' "$W/retired.end" | sort >"$W/r3/current"
+comm -23 "$W/r3/prior" "$W/r3/current" | cmp - /dev/null
+comm -13 "$W/r3/prior" "$W/r3/current" |
+  cmp - <(awk 'NR==FNR{old[$2]=1;next} !($2 in old){print $2,$1}' "$W/r3/targets" "$W/targets" | sort)
 freeze
 keelstead audit export >"$W/after-tests.audit"
 ```
@@ -1268,6 +1688,7 @@ containers or Caddyfile and no unaccounted request. Check the private
 audit for the expected fresh verification and any publish events, no
 secrets and no raw destinations. Use this check before and after the
 return. It compares signed bytes and retry mappings without printing keys.
+In R1 load just the definition below. At F run both blocks.
 
 ```bash
 ledger() {
@@ -1275,18 +1696,27 @@ ledger() {
 import hashlib,json,pathlib,sqlite3,sys
 root=pathlib.Path(sys.argv[1])
 extra=sys.argv[2]
-base={s.split()[1] for s in (root/"before-console").read_text().splitlines() if s.startswith("job ")}
+before=(root/"before-console").read_text().splitlines()
+base={s.split()[1] for s in before if s.startswith("job ")}
+counts={s.split()[0]:int(s.split()[1]) for s in before if s.startswith(("requests ","api_actions "))}
 ids=(root/"actions").read_text().splitlines()
-targets={s.split()[1] for s in (root/"targets").read_text().splitlines()}
+entries=[s.split() for s in (root/"targets").read_text().splitlines()]
+targets={env for name,env in entries}
 def require(ok,why):
     if not ok: raise SystemExit(why)
+require(len(base)==counts["requests"] and extra not in base.union(ids),"baseline or backup ID")
+require(len(targets)==len(entries)==len({name for name,env in entries}),"target ledger")
 require(ids and len(set(ids))==len(ids) and not base.intersection(ids),"action ledger")
 q=sqlite3.connect("file:/var/lib/keelstead/queue.db?mode=ro",uri=True)
 q.execute("pragma query_only=on")
 q.execute("begin")
 jobs={r[0] for r in q.execute("select id from requests")}
 require(jobs==base.union(ids).union([extra] if extra else []),"job set changed")
-require({r[0] for r in q.execute("select job from api_actions")}-base==set(ids),"action set changed")
+actions={r[0] for r in q.execute("select job from api_actions")}
+require(actions-base==set(ids) and len(actions & base)==counts["api_actions"],"action set changed")
+if extra:
+    require(q.execute("select operation,actor,state from requests where id=?",(extra,)).fetchall()
+            ==[("backup","local-root","succeeded")],"unexpected return job")
 for key in ids:
     [(op,state,actor,env,binding)]=q.execute("""select r.operation,r.state,r.actor,a.environment,r.binding
       from requests r join api_actions a on a.job=r.id where r.id=? and a.actor=r.actor
@@ -1300,7 +1730,8 @@ for key in ids:
             events.count((op+".transition",state))==1,key+" audit")
     pair=b.get("Pair")
     if op.startswith("stage-") and op!="stage-prepare":
-        require(pair and pair["Signature"] and pair["Production"] in targets and
+        side="Production" if op in ("stage-create","stage-seed","stage-promote") else "Stage"
+        require(pair and pair[side]==env and pair["Signature"] and pair["Production"] in targets and
                 pair["Stage"] in targets and pair["Production"]!=pair["Stage"],key+" pair")
     print(key,op,env,pair["Baseline"] if pair else "-")
 for table,col in (("requests","id"),("api_actions","job"),("api_backups","job"),("audit","job")):
@@ -1308,14 +1739,25 @@ for table,col in (("requests","id"),("api_actions","job"),("api_backups","job"),
     print(table,len(rows),hashlib.sha256(repr(rows).encode()).hexdigest())
 PY
 }
+```
+
+```bash
 ledger >"$W/settled"
 cat "$W/settled"
 ```
 
-Check exactly two production memory changes, all signed pairs, all
-retirements, no extra launch or promotion. Compare the baseline job
-count plus `wc -l <"$W/actions"` against the current total. CLI fixture
-operations write inventory history separately.
+Check the two original production memory changes and three D promotions
+plus the one R2 static promotion. Reconcile the operations against the
+approved paths including any E work. The ledger expects the baseline from
+`before-console` plus the distinct IDs in `actions` (50 from C–D plus the
+actual R2 and optional E admissions) for both requests and action rows.
+The described R2 path has 11 new actions (two Docker and nine static),
+so with E skipped the normal projection is 381 requests and 90 actions
+before block 28, then 382 and 90. Use the observed sets as the check.
+Count each ID once. CLI private snapshots, manual backups, cancellations
+and retries of accepted IDs add zero queue jobs. The one new queued backup
+in block 28 adds a request only. Its ID is excluded from the comparison
+hashes so the rest must still match exactly.
 
 ### 27. Host → Mac → host · Reviewer and owner return to final v0.3.10
 
@@ -1323,7 +1765,7 @@ Use the same handoffs as blocks 6–8. Stop between blocks until the owner
 confirms the manifest and the control checksum matches the host.
 
 ```bash
-protect returned rc
+protect returned rc3
 ```
 
 ```bash
@@ -1337,8 +1779,10 @@ keelstead recovery status
 keelstead site retired
 keelstead job list >"$W/old.list"
 while read -r id; do keelstead job status "$id" >"$W/old.$id"; done <"$W/actions"
-probeID=$(awk -v n="$stStatic" '$1==n{print $2}' "$W/targets")
+probeID=$(awk -v n="$rCopy" '$1==n{print $2}' "$W/targets")
 [[ "$probeID" =~ ^[a-f0-9-]{36}$ ]]
+retired_id "$rCopy"
+keelstead site retired | awk -v id="$probeID" '$1==id && $3=="staging" && $4=="static"{ok=1} END{exit !ok}'
 preview() {
   local rc=0
   keelstead site purge "$probeID" --check >"$W/$1.preview" || rc=$?
@@ -1350,7 +1794,9 @@ preview() {
 preview base
 ```
 
-Require the recorded promotion dependency on the retired static copy.
+Use R2's retired `copy-r3-ks0311.keelstead.test` (`$rCopy`), whose
+promotion and safety receipt were checked before retirement. Require the
+recorded promotion dependency on that exact ID.
 An inspection error or different blocker alone is a failure. Check
 unchanged terminal states. Unknown verbs appear as **Other** in the
 older redacted reader, tested in the return lab. Raw CLI records can keep
@@ -1387,18 +1833,19 @@ ledger "$newjob" | cmp - "$W/settled"
 protect reinstall base
 ```
 
-### 29. Mac owner → host reviewer · Verify the new set, then reinstall rc.2
+### 29. Mac owner → host reviewer · Verify the new set, then reinstall rc.3
 
 ```bash
 verify_set reinstall
 ```
 
 ```bash
-swap reinstall rc
+swap reinstall rc3
+installed rc3
 ledger "$newjob" | cmp - "$W/settled"
-preview rc
+preview rc3
 count_refs() { awk -F= '/^Retain: queue jobs=/{print $2}' "$W/$1.preview"; }
-test "$(count_refs rc)" -gt "$(count_refs base)"
+test "$(count_refs rc3)" -gt "$(count_refs base)"
 keelstead job status "$newjob"
 keelstead backup verify "$archive"
 resume
@@ -1421,7 +1868,7 @@ Do not extract browser keys or resubmit retired actions.
 services
 closed
 quiet
-installed rc
+installed rc3
 survivors final-state
 keelstead recovery status
 keelstead doctor
@@ -1438,7 +1885,8 @@ date -u
 verify_set final
 ```
 
-Expect rc.2, inventory 27, queue 6, exactly the action delta plus one
+Expect v0.3.11-rc.3 and dashboard `7983fc31…`, inventory 27, queue 6,
+exactly the recorded action delta plus one
 queued backup, no replay or lost jobs, clean doctor, dispatch running,
 management off, 9443 closed, no timers and all original sites unchanged.
 The final set contains a full backup and receipt only.
@@ -1450,8 +1898,8 @@ Confirm no monitor remains on the host. In the primary Mac shell run the
 following and review both the raw logs and summary.
 
 ```bash
-scp "root@$H:/root/ks0311/local.log" "$M/"
-python3 - "$M" <<'PY'
+scp "root@$H:/root/ks0311/local-r3.log" "$M/r3/local.log"
+python3 - "$M/r3" <<'PY'
 import datetime,pathlib,sys
 def utc(t): return datetime.datetime.fromtimestamp(t,datetime.timezone.utc).isoformat()
 for name in ("public","local"):
@@ -1465,7 +1913,8 @@ for name in ("public","local"):
 PY
 ```
 
-Record owner decisions and skipped coverage, handoffs, UTC gate and pause
+Report the two monitoring windows separately. Exclude the pause from
+coverage. Keep the original logs untouched. Record owner decisions and skipped coverage, handoffs, UTC gate and pause
 times, job and audit deltas, both monitor counts and gaps, site revisions,
 all backup IDs, ciphertext hashes and verification locations. List retained
 test data, databases, images and recovery sets. Keep private evidence and
@@ -1484,7 +1933,8 @@ availability only. Sampling cannot exclude a shorter interruption.
   installed bytes and databases first. With explicit recovery approval,
   if services are stopped and `live.sha256` still matches, use block 8
   with the **same** protected label and its **original** payload
-  (`pre old`, `baseline base`, `returned rc` or `reinstall base`).
+  (historical `pre old` and `baseline base`, then `prior-rc3 rc`,
+  `returned rc3` or `reinstall base`).
   Recheck every witness before resuming. Never start mixed versions.
 - If a service already started or data changed, preserve current state.
   Prefer forward repair. A return requires a newly drained, protected
