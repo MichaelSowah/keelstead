@@ -72,6 +72,9 @@ test('approved source reads accept only the selected environment and fixed field
     assert(!validSources({ ...samples.sources, repository }, id))
   const s = samples.proxy
   const origin = s.origins[0]
+  assert(validSources({ ...s, active: origin }, s.environmentId))
+  assert(!validSources({ ...s, active: { ...origin, address: '127.0.0.1:12001' } }, s.environmentId))
+  assert(!validSources({ ...samples.sources, active: origin }, samples.sources.environmentId))
   for (const origins of [[{ ...origin, address: '127.0.0.1:12001' }], [origin, origin], Array(26).fill(origin)])
     assert(!validSources({ ...s, origins }, s.environmentId))
   assert(validSources({ ...s, origins: [{ url: 'https://origin.example.com', address: '1.1.1.1:443' }] }, s.environmentId))

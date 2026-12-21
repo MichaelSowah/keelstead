@@ -5,7 +5,8 @@ import { reactive, watch, nextTick, provide } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useConsole } from '../console'
 import { deploymentActions, Failure, historyRanges, request, validSummary } from '../api'
-import { readRelease } from '../deployments'
+import { environment } from '../useBackup'
+import { readSources, readRelease } from '../deployments'
 import { finished } from '../backups'
 import { human, jobName, jobResult, jobTarget, sourceName, statusLabel, utc, waitReasons } from '../presentation'
 import { types } from '../../dashboard/data.js'
@@ -355,7 +356,7 @@ function siteFrom(x) {
     type,
     kind,
     icon,
-    version: '',
+    version: x.type === 'php' && /^8\.\d+$/.test(x.phpVersion) ? x.phpVersion : '',
     hue: Math.max(0, type),
     rev: x.revision,
     visibility: x.state === 'public-active' ? 'public' : x.state === 'local-active' ? 'local' : '',
@@ -425,7 +426,7 @@ const s = reactive({
   filter: 'All',
   // Only the application's own output is connected; see the logs contract.
   log: 'Application',
-  logSources: ['Application'],
+  logSources: ['All', 'Application'],
   logNote: '',
   logOlder: false,
   limit: '100',
@@ -647,7 +648,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
           if (job.id !== id || !validSummary(job)) throw new Failure()
           panel.title = jobName(job) + ' · ' + statusLabel(job.state)
           panel.facts = jobFacts(job)
-          panel.tracking = !finished(job)
+          panel.tracking = !finished(job) && job.state !== 'incompatible'
           panel.text = panel.tracking ? 'Closing this dialog leaves the job running. Find it in Activity.' : jobText(job)
           panel.registered = registered(job)
           if (!panel.tracking) {
@@ -1049,7 +1050,9 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
   // The first sync waits for start: the model's dimmed-button check is not
   // ready while the source's actions are being created.
   watch(() => route.fullPath, sync)
-  watch(tabs, () => s.area === 'site' && sync())
+  // Replacing a site's details creates a fresh tab array. Only a real
+  // navigation or changed tab set should dismiss the result dialog.
+  watch(() => tabs.value.join('|'), () => s.area === 'site' && sync())
 
   function go(page = 'Sites', a = null, tab = '') {
     page = aliases[page] || (page === 'Backups' && !a ? 'Storage & backups' : page)
@@ -1069,6 +1072,36 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
     c.password.value = password || ''
     c.login()
   }
+  async function shortcut(summary, power) {
+    const flight = new AbortController()
+    const path = route.fullPath
+    const reset = watch([modal, () => route.fullPath, () => s.login], () => flight.abort(), {flush:'sync'})
+    try {
+      const data = await environment(summary.id, flight.signal)
+      if (s.login || path !== route.fullPath || data.domain !== summary.name || flight.signal.aborted) return
+      const site = siteFrom(data)
+      if (site.staging || data.recovery?.private || site.type === 2 || (power && !site.container))
+        return go('Deployments', site)
+      deployment(site, power ? (site.stopped ? 'start' : 'stop') : 'launch')
+    } catch (err) {
+      if (!flight.signal.aborted) { c.lookupFailure(err); note('Could not check this site. Refresh and try again.') }
+    } finally { reset() }
+  }
+  async function showDestination(site) {
+    if (curr.value?.id !== site.id || site.type !== 4) return
+    const flight = new AbortController()
+    confirm('Live destination', 'Reading approved destination…', 'Done', null)
+    const panel = modal.value
+    const reset = watch([modal, curr], () => flight.abort(), {flush:'sync'})
+    try {
+      const { active } = await readSources(site.id, flight.signal)
+      if (flight.signal.aborted) return
+      panel.text = active ? '' : 'No verified active destination.'
+      if (active) panel.facts = [['Domain', site.name], ['Upstream URL', active.url], ['Pinned address', active.address]]
+    } catch (err) {
+      if (!flight.signal.aborted) { panel.text = 'Could not verify this destination.'; c.lookupFailure(err) }
+    } finally { reset() }
+  }
   function application(action, site) {
     open({
       kind: 'application', title: site ? 'Roll back release' : 'Add Application',
@@ -1077,6 +1110,21 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
     })
   }
   return {
+    deploy: site => shortcut(site, false),
+    stopSite: site => shortcut(site, true),
+    showDestination,
+    sourceSettings(site) {
+      const enabled = !site.staging && !site.privateRecovery && site.type !== 2
+      return { config: 'Release source', fields: [['Source', site.container ? 'Approved image repository' :
+        site.type === 2 ? 'Private static bundle' : 'Approved upstream']],
+        tip: site.type === 2 ? 'Prepare the static bundle in the CLI.' : 'Review approved sources in the deployment panel.',
+        attrs: enabled ? {} : { disabled:true, 'aria-disabled':'true', title:'Not connected yet' },
+        edit: () => enabled && deployment(site, site.container ? 'approve-repository' : 'approve-origin') }
+    },
+    checkCapture(site) {
+      if (site.id === followed && site.capture && !site.capture.done) follow(site.id, site.capture.id, site.capture.revision)
+    },
+    checkConnection: () => c.refresh(),
     runtimeSettings(site, spec) {
       const enabled = site.container && !site.staging && !site.privateRecovery && Number.isInteger(site.memoryMiB)
       const locked = spec.fields.map(([key]) => key).filter(k => !['Configured memory', 'Live limit', 'Uploads'].includes(k))
@@ -1181,7 +1229,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
     // Domain settings, read-only until custom root folders arrive in v0.3.14.
     directory: reactive({
       locked: true,
-      proxy: false,
+      get proxy() { return curr.value?.type === 4 },
       changed: false,
       pending: false,
       error: '',
@@ -1196,7 +1244,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
         return curr.value.type === 0 ? 'Root directory' : targetLabel(curr.value)
       },
       get draft() {
-        return 'Custom root folders are planned for v0.3.14'
+        return curr.value.type === 4 ? 'Use Show live destination' : 'Custom root folders are planned for v0.3.14'
       },
       set draft(_) {},
       get port() {
@@ -1235,7 +1283,7 @@ const connected = {
     'Storage & backups': ['Disk usage', 'Server recovery points', 'Schedules', 'Destinations', 'Restore', 'Retired sites'],
     Activity: ['Jobs', 'Audit trail', 'Deployments']
   },
-  panels: ['System services', 'Runtimes', 'Disk usage', 'Server recovery points', 'Destinations', 'Retired sites', 'Panel access', 'Users & roles', 'Audit trail', 'General', 'Recovery', 'Updates', 'Database servers', 'Release history', 'Deployments', 'Domains', 'Databases', 'Database users', 'Worker groups', 'Scheduler', 'Recovery points', 'Schedules', 'Restore', 'Runtime', 'Environment']
+  panels: ['System services', 'Runtimes', 'Disk usage', 'Server recovery points', 'Destinations', 'Retired sites', 'Panel access', 'Users & roles', 'Audit trail', 'General', 'Recovery', 'Updates', 'Database servers', 'Release history', 'Build settings', 'Deployments', 'Domains', 'Databases', 'Database users', 'Worker groups', 'Scheduler', 'Recovery points', 'Schedules', 'Restore', 'Runtime', 'Environment']
 }
 
 export default { s, host, actions: liveActions, connected }

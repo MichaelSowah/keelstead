@@ -273,7 +273,7 @@ export function createModel(source) {
       ls = focused.value,
       bs = s.backups.filter((x) => (a ? x.site === a.id : !x.site))
     if (p === 'Deployments' && t === 'Build settings')
-      return conf(
+      return s.live ? provided.sourceSettings(a) : conf(
         'Release source',
         a.repo,
         [
@@ -335,6 +335,7 @@ export function createModel(source) {
                   r.note ?? r.title
                 )
               ),
+              s.live && live && act('Deploy', () => deploy(site), '', 'deploy'),
               s.live ? (live ? act('Roll back', () => rollback(site), '', 'rollback') : null)
                 : live ? act('Deploy', () => deploy(site), '', 'deploy') : act('Roll back', () => rollback(site, r), '', 'rollback')
             )
@@ -1149,8 +1150,8 @@ export function createModel(source) {
       item('Settings', 'settings', () => go('Settings', a))
     ]
     const power = a.stopped
-      ? item('Start site', 'play', () => stopSite(a), { disabled: missing('stopSite') })
-      : item('Stop site', 'square', () => stopSite(a), { color: 'error', class: 'stopAction', disabled: missing('stopSite') })
+      ? item('Start site', 'play', () => stopSite(a), { disabled: missing('stopSite') || (s.live && (!a.container || a.staging || !a.rev)) })
+      : item('Stop site', 'square', () => stopSite(a), { color: 'error', class: 'stopAction', disabled: missing('stopSite') || (s.live && (!a.container || a.staging || !a.rev)) })
     return [access, changes, pages, [power]]
   }
   watch(
@@ -1200,6 +1201,9 @@ export function createModel(source) {
     serverTabs,
     selectServerTab,
     shownPanels,
+    showDestination: provided.showDestination,
+    checkCapture: provided.checkCapture,
+    checkConnection: provided.checkConnection,
     ready,
     off,
     editing,

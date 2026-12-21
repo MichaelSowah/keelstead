@@ -22,6 +22,7 @@ type Summary struct {
 // "below-target" or "unknown" when the container engine could not be
 // inspected in time; the list never waits for a busy engine.
 type SiteItem struct {
+	PHPVersion string `json:"phpVersion,omitempty"`
 	Summary
 	// Environment is "production" or "staging".
 	Environment  string  `json:"environment"`
@@ -43,6 +44,8 @@ type Worker struct {
 	DrainSeconds int    `json:"drainSeconds"`
 }
 type Environment struct {
+	PHPVersion  string `json:"phpVersion,omitempty"`
+	Environment string `json:"environment,omitempty"`
 	Summary
 	State          string    `json:"state"`
 	SchedulerState string    `json:"schedulerState"`

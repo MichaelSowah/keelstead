@@ -156,6 +156,11 @@ func (m SiteManager) ManagementSources(ctx context.Context, id string) (manageme
 				out.Origins = append(out.Origins, management.ApprovedOrigin{URL: o.URL, Address: o.Address})
 			}
 			out.Truncated = more
+			if s.Revision > 0 && !s.Recovery {
+				if pin, err := db.Approved(s, s.Active.Origin.URL); err == nil && pin == s.Active.Origin {
+					out.Active = &management.ApprovedOrigin{URL: pin.URL, Address: pin.Address}
+				}
+			}
 		case s.Container():
 			// ActiveEnvironment validates the repository using site.Repository.
 			out.Repository = s.Repository

@@ -25,7 +25,7 @@ export default { components: { SectionTabs }, setup: useDashboard }
             {{ statusText(curr) }}
           </span>
         </div>
-        <p>{{ curr.kind }} {{ curr.php ? curr.version : '' }} · {{ curr.registered ? 'Not deployed yet' : 'Live revision r' + curr.rev }}</p>
+        <p>{{ curr.kind }} {{ (curr.php || curr.type === 0) ? curr.version : '' }} · {{ curr.registered ? 'Not deployed yet' : 'Live revision r' + curr.rev }}</p>
       </div>
     </div>
     <div class="row">

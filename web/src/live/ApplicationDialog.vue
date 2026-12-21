@@ -131,11 +131,12 @@ onUnmounted(() => controller.abort())
       <label>Domain
         <UInput variant="none" class="controlField" placeholder="app.example.com" v-model="form.domain" maxlength="254" required />
       </label>
-      <label>Application type
-        <USelect class="ksSelect" aria-label="Application type" v-model="form.type" :items="choices" :ui="{ content: 'ksChoices' }">
-          <template #trailing><Icon name="chevron-down" :size="15" /></template>
-        </USelect>
-      </label>
+      <div role="group" aria-label="Application type" class="row wrap">
+        <UButton v-for="choice in choices" :key="choice.value" type="button"
+          :aria-pressed="form.type === choice.value" :variant="form.type === choice.value ? 'solid' : 'outline'"
+          @click="form.type = choice.value">{{ choice.label }}</UButton>
+      </div>
+      <small>No shell user is created. Automatic HTTPS starts at public activation.</small>
       <label v-if="form.type === 'static'">SPA fallback
         <USelect class="ksSelect" aria-label="SPA fallback" v-model="form.spa" :items="[{label:'Off',value:false},{label:'On',value:true}]" :ui="{ content: 'ksChoices' }" />
       </label>
@@ -172,7 +173,7 @@ onUnmounted(() => controller.abort())
     <p v-if="error" role="alert" :class="uncertain ? 'caution' : 'red'">{{ error }}</p>
     <div class="end">
       <UButton variant="link" color="neutral" class="btn" type="button" :disabled="model.sending" @click="$emit('cancel')">{{ uncertain ? 'Close' : 'Cancel' }}</UButton>
-      <UButton v-if="plan && !rollback && !uncertain" variant="link" color="neutral" class="btn" type="button" :disabled="waiting" @click="edit">Edit</UButton>
+      <UButton v-if="plan && !rollback && !uncertain" variant="link" color="neutral" class="btn" type="button" :disabled="waiting" @click="edit">Back</UButton>
       <UButton v-if="!blocked && (!rollback || plan)" variant="link" color="neutral" class="primary" type="submit"
         :disabled="waiting || (rollback && typed !== plan.domain) || (plan?.publish && !uncertain && (!acknowledged || !password))">
         {{ waiting ? 'Working…' : uncertain ? 'Retry same request' : !plan ? 'Review application' : rollback ? 'Confirm rollback' : 'Register application' }}

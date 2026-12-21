@@ -13,6 +13,7 @@ export default { setup: useDashboard }
       <Icon name="globe" :size="17" />
       <h2>Domain settings</h2>
     </div>
+    <UButton v-if="s.live && curr.rev && curr.type === 4" class="link" variant="link" @click="showDestination(curr)">Show live destination</UButton>
     <div class="domainFields" :class="{ withPort: directory.service }">
       <div>
         <label for="siteDomain">Domain name</label>

@@ -47,12 +47,12 @@ export default { components: { ApplicationDialog, DeploymentDialog }, setup: use
           </UCommandPalette>
         </template>
         <template v-if="modal.kind === 'hosts'">
-          <p>This preview manages one server.</p>
+          <p>{{ s.live ? "Current server" : "This preview manages one server." }}</p>
           <UButton variant="link" color="neutral" class="guideLink" @click="go('Overview')">
             <Icon name="server" />
             <span>
               {{ s.settings.Hostname }}
-              <small>Ubuntu 24.04 LTS · {{ s.settings['Server region'] }}</small>
+              <small v-if="!s.live">Ubuntu 24.04 LTS · {{ s.settings['Server region'] }}</small>
             </span>
             <Icon name="arrow-right" />
           </UButton>
@@ -63,7 +63,8 @@ export default { components: { ApplicationDialog, DeploymentDialog }, setup: use
           </UButton>
         </template>
         <template v-if="modal.kind === 'guide'">
-          <p>Explore Keelstead with sample data. Changes made in the preview reset when you reload.</p>
+          <p v-if="s.live">Choose a site to check its status or review a change before submitting it.</p>
+          <p v-else>Explore Keelstead with sample data. Changes made in the preview reset when you reload.</p>
           <UButton variant="link" color="neutral" class="guideLink" @click="utility('palette')">
             <Icon name="search" />
             <span>
@@ -106,7 +107,7 @@ export default { components: { ApplicationDialog, DeploymentDialog }, setup: use
             </span>
             <Icon name="arrow-right" />
           </UButton>
-          <p>Use sample details only. This review is disconnected from your server.</p>
+          <p v-if="!s.live">Use sample details only. This review is disconnected from your server.</p>
         </template>
         <template v-if="modal.kind === 'alerts'">
           <p v-if="!issues.length">No outstanding worker or backup issues.</p>

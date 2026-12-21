@@ -18,6 +18,15 @@ import (
 	"github.com/keelstead/keelstead/internal/site"
 )
 
+func activePHP(s site.Site) string {
+	if s.Type == "php" && s.Revision > 0 {
+		if key, ok := runtimeKey(s.Type, s.Active.Runtime); ok {
+			return key[1]
+		}
+	}
+	return ""
+}
+
 func summary(s site.Site) management.Summary {
 	return management.Summary{ID: s.ID, Domain: s.Domain, Type: s.Type, Revision: s.Revision}
 }
@@ -56,7 +65,7 @@ func (m SiteManager) ManagementList(ctx context.Context, after string, limit int
 	health := m.workerHealth(ctx, rows, procs)
 	items = make([]management.SiteItem, 0, len(rows))
 	for _, s := range rows {
-		item := management.SiteItem{Summary: summary(s), Environment: environmentOf(s), State: siteState(s), Workers: health[s.ID]}
+		item := management.SiteItem{PHPVersion: activePHP(s), Summary: summary(s), Environment: environmentOf(s), State: siteState(s), Workers: health[s.ID]}
 		if at, ok := backups[[2]string{s.ServerID, s.ID}]; ok {
 			stamp := at.UTC().Format(time.RFC3339)
 			item.LastBackupAt = &stamp
@@ -198,6 +207,7 @@ func (m SiteManager) ManagementEnvironment(ctx context.Context, id string) (out 
 		return out, err
 	}
 	out.Summary = summary(s)
+	out.PHPVersion, out.Environment = activePHP(s), environmentOf(s)
 	out.State = siteState(s)
 	out.SchedulerState = "disabled"
 	out.Workers = []management.Worker{}
