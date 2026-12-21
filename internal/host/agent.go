@@ -150,6 +150,14 @@ func (m SiteManager) checkBinding(db *inventory.Store, h inventory.Server, r age
 			b.Inventory = expected.Inventory
 		}
 	}
+	if r.Selection != nil && err == nil {
+		if allocation(r.Operation) {
+			if expected.Pair == nil || expected.Pair.Stage != inventory.StageIdentity(r.Selection.Baseline) || expected.Pair.Production != b.Environment || expected.Pair.Claim != r.Selection.StageDomain || expected.Pair.Baseline != r.Selection.Baseline {
+				return b, errStaleBinding
+			}
+			b.Pair = expected.Pair
+		}
+	}
 	b.Action = expected.Action
 	if err != nil || b != *expected {
 		return b, errStaleBinding
@@ -214,6 +222,12 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 	parent := ctx
 	ctx = WithWaitReporter(ctx, func(reason string) error { return agent.Waiting(parent, reason) })
 	ctx = targets(asCaller(ctx, agentWriter), r.Domain, r.Stage)
+	if r.Selection != nil {
+		ctx = targets(ctx, r.Selection.StageDomain)
+	}
+	if r.Operation == "stage-seed" {
+		ctx = asCaller(ctx, exclusive)
+	}
 	if r.Operation == "backup" {
 		ctx = standalone(ctx, agentCopy)
 		ctx.Value(captureKey{}).(*captureOwner).request = j.ID
@@ -292,6 +306,10 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 			return err
 		}
 		ctx = context.WithValue(ctx, writerKey{}, queuedWriter{db, h})
+		if r.Operation == "stage-seed" {
+			result = m.seedRequest(ctx, db, r)
+			return nil
+		}
 		outcome := m.dispatch(ctx, db, r, approved)
 		// Cancellation is already terminal in the journal under the decision gate.
 		if r.Operation == "promote" && outcome.State == agent.Cancelled {
@@ -355,6 +373,8 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 	var err error
 	info := "complete"
 	switch r.Operation {
+	case "stage-prepare", "stage-create":
+		return m.allocateRequest(ctx, db, r)
 	case "register":
 		var h inventory.Server
 		h, err = db.Server()
@@ -606,6 +626,12 @@ func interruptedOutcome(db *inventory.Store, id string) (agent.Result, error) {
 	op, e := db.RequestOperation(id)
 	if e != nil {
 		return interrupted, e
+	}
+	if op == "stage-seed" {
+		return interrupted, nil
+	}
+	if op == "stage-prepare" || op == "stage-create" {
+		return cloneOutcome(db, id), nil
 	}
 	if management.DeploymentAction(op) {
 		entries, e := db.RequestJobs(id)

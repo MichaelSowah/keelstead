@@ -54,6 +54,7 @@ export function age(value: string | null, now: number) {
 }
 // Job names follow the Refined preview.
 const operations: Record<string, string> = {
+  'stage-prepare': 'Prepare staging', 'stage-create': 'Create private copy', 'stage-seed': 'Create masked copy',
   register: 'Register application', backup: 'Capture backup', deploy: 'Deploy release', rollback: 'Roll back release', promote: 'Promote release',
   migrate: 'Run migration', discard: 'Discard candidate', launch: 'Deploy privately', activate: 'Activate release',
   'approve-repository': 'Approve repository', 'approve-origin': 'Approve origin',

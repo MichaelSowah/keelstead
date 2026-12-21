@@ -28,6 +28,7 @@ func (m SiteManager) ManagementDeployment(ctx context.Context, id, op string, in
 			return e
 		}
 		b = agent.Binding{Server: h.ID, Inventory: inv, Environment: id, Config: s.Config}
+		b.Pair = assignment(s, op, in)
 		p, e = m.deploymentPlan(ctx, db, s, b, op, in)
 		return e
 	})
@@ -51,6 +52,9 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 		return p, stale
 	}
 	p = management.DeploymentPlan{Action: op, Domain: s.Domain, Type: s.Type, Revision: s.Revision, Health: s.Health, Config: s.Config, Repository: s.Repository, Visibility: s.Mode, Release: releaseDigest(s.Active)}
+	if op == "stage-prepare" || allocation(op) {
+		return m.clonePlan(ctx, db, s, b, p, in)
+	}
 	var procs []site.Process
 	if s.Container() {
 		p.Memory = s.MemoryLimit()

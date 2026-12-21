@@ -23,3 +23,18 @@ func TestDeploymentRequestShapes(t *testing.T) {
 		}
 	}
 }
+
+func TestCloneContract(t *testing.T) {
+	const stage = `"stageDomain":"demo.test"`
+	const baseline = `"baselineId":"11111111-2222-4333-8444-555555555555"`
+	for op, body := range map[string]string{"stage-prepare": stage, "stage-create": stage + "," + baseline, "stage-seed": stage + "," + baseline + `,"policyId":"33333333-2222-4333-8444-555555555555"`} {
+		if _, ok := ParseDeployment(op+"_preview", []byte("{"+body+"}")); !ok {
+			t.Fatal(op)
+		}
+		for _, extra := range []string{`"uploads":true`, `"expiry":7`, `"path":"/tmp"`, stage} {
+			if _, ok := ParseDeployment(op+"_preview", []byte("{"+body+","+extra+"}")); ok {
+				t.Fatal(op, extra)
+			}
+		}
+	}
+}

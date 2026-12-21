@@ -322,6 +322,7 @@ function chartArea(runs) {
 // Staging: the copy's facts; checks and promotion run in the CLI, so the
 // card never claims a copy is ready to promote.
 function stagingInto(site, x) {
+  site.prepared = x?.baselineId ? { id:x.baselineId, domain:x.stageDomain, policy:x.policyId } : null
   site.stage = undefined
   site.stagingOf = undefined
   if (x?.production) site.stagingOf = { id: x.production.id, name: x.production.domain }
@@ -1200,15 +1201,8 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
     metricVal: (i) => s.metricValues[i],
     metricData: (i) => chartLine(chartRuns(c.metricHistory.value, i)),
     metricArea: (i) => chartArea(chartRuns(c.metricHistory.value, i)),
-    // Staging runs from the CLI: these show the exact commands.
-    clone(a) {
-      if (!a.stage)
-        return cli(
-          'Clone to staging',
-          a.name,
-          'keelstead site clone ' + a.name + ' STAGE.test --prepare --expected-revision=' + a.rev,
-          'Use an unused .test domain for STAGE. Then check and allocate with the printed baseline ID.'
-        )
+    clone(a, op = 'stage-prepare') {
+      if (!a.stage) return deployment(a, op)
       cli(
         'Refresh staging',
         a.stage.name,

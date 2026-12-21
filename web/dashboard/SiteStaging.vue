@@ -109,7 +109,15 @@ export default { setup: useDashboard }
     <div class="card empty" v-else-if="curr ? !curr.stage : !stages.length">
       <h2>Test a release privately</h2>
       <p>Create a staging copy with isolated storage and credentials.</p>
-      <UButton variant="link" color="neutral" class="primary gap" @click="clone(curr)">
+      <template v-if="s.live && curr?.prepared">
+        <h3>{{ curr.prepared.domain }} · r{{ curr.rev }}</h3>
+        <p>Private .test route · Empty uploads · Manual retirement</p>
+        <div class="row wrap gap">
+          <UButton class="primary" @click="clone(curr, 'stage-create')">Create private copy</UButton>
+          <UButton v-if="curr.prepared.policy" class="btn" variant="outline" @click="clone(curr, 'stage-seed')">Create masked copy</UButton>
+        </div>
+      </template>
+      <UButton variant="link" color="neutral" :class="curr?.prepared ? 'btn gap' : 'primary gap'" @click="clone(curr)">
         <Icon name="git-branch" />
         Clone to staging
       </UButton>

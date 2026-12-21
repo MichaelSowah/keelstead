@@ -117,6 +117,27 @@ func (s *Store) InterruptedRequests() ([]string, error) {
 }
 
 func (s *Store) FinishInterrupted(id, state, result string) error {
+	if id != s.request && (state == "succeeded" || state == "failed") {
+		op, e := s.RequestOperation(id)
+		if e != nil {
+			return e
+		}
+		if op == "stage-create" || op == "stage-prepare" {
+			jobs, e := s.RequestJobs(id)
+			if e != nil {
+				return e
+			}
+			if state == "failed" && len(jobs) == 0 {
+				return s.finishRequest(id, state, result)
+			}
+			if state == "succeeded" && len(jobs) > 0 && result == "complete" {
+				last := jobs[len(jobs)-1]
+				if last.Finished != "" && last.Step == "complete" && (op == "stage-create" && last.Operation == "site.clone.ready" || op == "stage-prepare" && last.Operation == "site.clone.prepare") {
+					return s.finishRequest(id, state, result)
+				}
+			}
+		}
+	}
 	if state == "succeeded" && id != s.request {
 		env, e := s.RegisteredRequest(id)
 		if e == nil && env == result {

@@ -32,9 +32,14 @@ const choices = [{ label: 'Local only', value: 'local' }, { label: 'Public inter
 const controller = new AbortController()
 const signal = controller.signal
 let key, selection, submission
-const typed = ['approve-repository', 'approve-origin', 'stop', 'restart', 'activate'].includes(action)
-const editable = ['launch', 'memory', 'approve-origin', 'approve-repository', 'activate'].includes(action)
+const stageName = ref(site.prepared?.domain || '')
+const clone = ['stage-prepare', 'stage-create', 'stage-seed'].includes(action)
+const typed = clone || ['approve-repository', 'approve-origin', 'stop', 'restart', 'activate'].includes(action)
+const editable = ['stage-prepare', 'launch', 'memory', 'approve-origin', 'approve-repository', 'activate'].includes(action)
 const advice = {
+  'stage-prepare': 'Save the current release and settings as a baseline. This does not reserve the name or create a site.',
+  'stage-create': 'Create a separate staging environment. No production credentials, scheduled tasks or uploads will be copied.',
+  'stage-seed': 'Copy production database rows using the approved mask. Review the copy for sensitive data before deploying. Uploads stay empty.',
   'approve-repository': 'This repository is permanent for this site. To correct a mistake, delete the site using the CLI and register it again.',
   'approve-origin': 'Approve only this destination and pinned address. A changed pin can prevent rollback to an older release. The live route stays unchanged.',
   launch: site.container ? 'The private container can use this site’s database, uploads and credentials. Traffic stays on the current release.' : 'Keelstead will check the pinned upstream without moving traffic.',
@@ -46,6 +51,8 @@ const advice = {
   restart: 'Registry access is required. Keelstead will pull the exact active image, apply pending settings and switch after readiness checks.'
 }
 const errors = {
+  capacity: 'Insufficient capacity for a private copy.',
+  domain_taken: 'That domain is already in use. Choose another staging name.',
   invalid: 'Check the inputs and the exact site name.',
   stale_plan: 'The site or destination changed. Close this window and review it again.',
   review_hold: 'Resolve the review hold in Activity before trying again.',
@@ -59,6 +66,9 @@ const errors = {
 }
 const input = computed(() => {
   switch (action) {
+    case 'stage-prepare': return { stageDomain: stageName.value.trim() }
+    case 'stage-create': return { stageDomain: site.prepared.domain, baselineId: site.prepared.id }
+    case 'stage-seed': return { stageDomain: site.prepared.domain, baselineId: site.prepared.id, policyId: site.prepared.policy }
     case 'activate': return { candidateId: candidate.id, visibility: visibility.value }
     case 'discard': return { candidateId: candidate.id }
     case 'launch': return site.container ? { digest: value.value.trim() } : { origin: value.value }
@@ -70,6 +80,8 @@ const input = computed(() => {
 })
 const facts = computed(() => {
   const p = review.value
+  if (clone) return [['Production', site.name + ' · r' + p.revision], ['Staging', p.stageDomain], ['Access', 'Local only'],
+    ['Release', p.release], ['Database', p.database], ['Uploads', p.uploads ? 'Empty directory' : 'None'], ['Expiry', 'Manual']]
   if (action === 'approve-repository') return [['Repository', p.repository]]
   return [
     ['Environment', 'Production · r' + p.revision],
@@ -110,6 +122,7 @@ async function submit() {
       selection = input.value
       const result = await model.send(action, site.id, signal, selection)
       if (result?.action !== action || result.domain !== site.name || result.revision !== site.rev ||
+          (clone && result.stageDomain !== selection.stageDomain) || (action === 'stage-seed' && !result.protected) ||
           !/^[a-f0-9]{64}$/.test(result.planDigest) || typeof result.protected !== 'boolean' ||
           typeof result.publish !== 'boolean' || (result.publish || action.startsWith('approve-')) && !result.protected ||
           candidate && result.candidateId !== candidate.id) throw new Failure(409, 'stale_plan')
@@ -166,6 +179,9 @@ onUnmounted(() => { password.value = ''; controller.abort() })
     <div class="registrationDomain">Production<strong>{{ site.name }}</strong></div>
     <p :class="{ caution: ['approve-repository', 'stop'].includes(action) }">{{ advice[action] }}</p>
     <template v-if="!review">
+      <label v-if="action === 'stage-prepare'">Staging domain
+        <UInput v-model="stageName" class="controlField" variant="none" required placeholder="preview.example.test" />
+      </label>
       <dl v-if="approved">
         <div><dt>Approved repository</dt><dd>{{ approved }}</dd></div>
         <div v-if="different"><dt>Requested repository</dt><dd>{{ value.trim() }}</dd></div>
@@ -210,6 +226,13 @@ onUnmounted(() => { password.value = ''; controller.abort() })
         <UInput v-model="password" type="password" variant="none" class="controlField" autocomplete="off" required />
       </label>
     </template>
+    <div v-if="clone">
+      <p>Uploads · Empty directory where enabled</p>
+      <UButton disabled title="Not connected yet" class="btn">Private copy</UButton>
+      <p>Expiry · Manual</p>
+      <UButton v-for="days in [7,14,30]" :key="days" disabled title="Not connected yet" class="btn">{{ days }} days</UButton>
+      <small>Upload copying and automatic expiry · Not connected yet</small>
+    </div>
     <p v-if="problem" role="alert" :class="uncertain ? 'caution' : 'red'">{{ problem }}</p>
     <div class="end">
       <UButton variant="link" color="neutral" class="btn" type="button" :disabled="model.sending" @click="$emit('cancel')">{{ uncertain ? 'Close' : 'Cancel' }}</UButton>

@@ -41,6 +41,15 @@ func (m SiteManager) ManagementStaging(ctx context.Context, id string) (out mana
 			}
 			return nil
 		}
+		if !s.Recovery && s.Revision > 0 {
+			out.BaselineID, out.StageDomain, e = db.PreparedStage(ctx, s, "")
+			if e != nil {
+				return e
+			}
+			if s.Database.State == "complete" {
+				out.PolicyID, _, _ = m.host.stagePolicy(s.ID)
+			}
+		}
 		stage, from, ok, e := db.StagingCopy(ctx, s)
 		if e != nil || !ok || stage.ServerID != h.ID {
 			return e
