@@ -18,9 +18,18 @@ import (
 	"time"
 )
 
-type demoHost struct{ *readHost }
+type demoHost struct {
+	*readHost
+	Release        management.ReleaseDetail
+	Candidate      management.CandidateStatus
+	CI             management.CIHistory
+	Sources, Proxy management.ApprovedSources
+}
 
 func sample(i int) management.Summary {
+	if i == 6 {
+		return management.Summary{ID: "11111111-1111-4111-8111-000000000006", Domain: stageDomain, Type: "php", Revision: 2}
+	}
 	if i == 26 {
 		return management.Summary{ID: "11111111-1111-4111-8111-000000000026", Domain: "fresh.test", Type: "node"}
 	}
@@ -50,11 +59,8 @@ func (h demoHost) ManagementList(_ context.Context, after string, limit int) (ou
 	}
 	for i := 0; i < limit; i++ {
 		v := sample(i)
-		if i >= 6 {
+		if i > 6 {
 			v.Domain = fmt.Sprintf("site-%d.example.test", i)
-		}
-		if i == 6 {
-			v.Domain, v.Revision = stageDomain, 2
 		}
 		out = append(out, item(v, i))
 	}
@@ -65,17 +71,14 @@ func (h demoHost) ManagementEnvironment(_ context.Context, id string) (managemen
 	for i := 0; i <= 26; i++ {
 		v := sample(i)
 		if v.ID == id {
-			if i >= 6 && i < 25 {
+			if i > 6 && i < 25 {
 				v.Domain = fmt.Sprintf("site-%d.example.test", i)
-			}
-			if i == 6 {
-				v.Domain, v.Revision = stageDomain, 2
 			}
 			e := management.Environment{Summary: v, State: "public-active", SchedulerState: "running", LastBackupAt: &d, Workers: []management.Worker{{Group: "default", Desired: 1, Running: 1, DrainSeconds: 30}, {Group: "imports", Desired: 2, Running: 1, DrainSeconds: 120}}}
 			if v.Type == "node" {
 				e.State = "stopped"
 			}
-			if i == 2 || v.Type == "node" {
+			if i == 2 || v.Type == "node" || v.Type == "proxy" {
 				e.LastBackupAt = nil
 				e.Workers = []management.Worker{}
 				e.SchedulerState = "disabled"
@@ -98,7 +101,7 @@ func (h demoHost) ManagementEnvironment(_ context.Context, id string) (managemen
 	return management.Environment{}, nil
 }
 
-// Three published revisions per site: a CI deploy, a rollback and the live deploy.
+// Up to three published revisions per site: a CI deploy, a rollback and the live deploy.
 func (h demoHost) ManagementReleases(_ context.Context, id string, limit int) ([]management.Release, error) {
 	for i := 0; i <= 26; i++ {
 		if v := sample(i); v.ID == id {
@@ -113,6 +116,58 @@ func (h demoHost) ManagementReleases(_ context.Context, id string, limit int) ([
 		}
 	}
 	return nil, site.ErrMissing
+}
+
+// Use the shared wire examples, scoped to the selected lab environment.
+func (h demoHost) ManagementRelease(ctx context.Context, id string, rev int64) (management.ReleaseDetail, error) {
+	list, err := h.ManagementReleases(ctx, id, 25)
+	if err != nil {
+		return management.ReleaseDetail{}, err
+	}
+	for _, r := range list {
+		if rev != r.Revision {
+			continue
+		}
+		e, _ := h.ManagementEnvironment(ctx, id)
+		d := h.Release
+		d.EnvironmentID, d.Release = id, r
+		if e.Type != "php" {
+			d.Runtime = ""
+		}
+		if e.Type == "static" || e.Type == "proxy" {
+			d.Kind = e.Type
+		}
+		return d, nil
+	}
+	return management.ReleaseDetail{}, site.ErrMissing
+}
+
+func (h demoHost) ManagementCandidate(_ context.Context, id string) (management.CandidateStatus, error) {
+	out := management.CandidateStatus{EnvironmentID: id}
+	if id == sample(6).ID {
+		out.Candidate = h.Candidate.Candidate
+	}
+	return out, nil
+}
+
+func (h demoHost) ManagementCI(_ context.Context, id string) (management.CIHistory, error) {
+	out := management.CIHistory{EnvironmentID: id, Items: []management.CIRequest{}}
+	if id == sample(0).ID {
+		out.Items = h.CI.Items
+	}
+	return out, nil
+}
+
+func (h demoHost) ManagementSources(_ context.Context, id string) (management.ApprovedSources, error) {
+	out := management.ApprovedSources{Origins: []management.ApprovedOrigin{}}
+	switch id {
+	case sample(0).ID, sample(1).ID:
+		out = h.Sources
+	case sample(4).ID:
+		out = h.Proxy
+	}
+	out.EnvironmentID = id
+	return out, nil
 }
 
 // The server-wide history: every sample site's releases, newest first.
@@ -309,7 +364,6 @@ const stageDomain = "stage.northline.test"
 
 func (h demoHost) ManagementStaging(_ context.Context, id string) (management.Staging, error) {
 	prod, stage := sample(0), sample(6)
-	stage.Domain, stage.Revision = stageDomain, 2
 	switch id {
 	case prod.ID:
 		return management.Staging{Environment: "production", Copy: &management.StageCopy{Summary: stage, ClonedFrom: prod.Revision, Database: "separate", Uploads: true}}, nil
@@ -336,6 +390,9 @@ func (h demoHost) ManagementSettings(_ context.Context, id string) (management.S
 				out.HealthPath = "/health"
 			default:
 				out.Port, out.HealthPath, out.MemoryMiB, out.Uploads = 8080, "/health", 512, v.Type == "php"
+				if v.Type == "php" {
+					out.LiveMemoryMiB = new(int64(256))
+				}
 				out.Variables = []management.Variable{{Name: "APP_ENV"}, {Name: "APP_KEY", Secret: true}}
 			}
 			return out, nil
@@ -390,12 +447,16 @@ func TestLocalDashboard(t *testing.T) {
 	l.authority = func() string { return "ks-388c207f-cc9b-4f8b-8ed4-b724185e6612.localhost:9443" }
 	l.now = time.Now
 	h.binding.Environment = sample(0).ID
-	l.queue.host = demoHost{h}
+	host := demoHost{readHost: h}
+	data, err := os.ReadFile("/lab/deployment-reads.json")
+	must(t, err)
+	must(t, json.Unmarshal(data, &host))
+	l.queue.host = host
 	var actor string
 	must(t, l.s.db.QueryRow("SELECT id FROM operator").Scan(&actor))
 	job := submit(t, l.queue, request("backup"))
 	binding, _ := json.Marshal(h.binding)
-	_, err := l.s.db.Exec("UPDATE requests SET actor=?,state=?,binding=? WHERE id=?", actor, Success, string(binding), job.ID)
+	_, err = l.s.db.Exec("UPDATE requests SET actor=?,state=?,binding=? WHERE id=?", actor, Success, string(binding), job.ID)
 	must(t, err)
 	// History rows for a terminal job on a removed site and a whole-server job.
 	for _, row := range [][3]string{{"deploy", "gone.example.test", Failed}, {"backup", "", Success}} {
@@ -431,4 +492,18 @@ func TestLocalDashboard(t *testing.T) {
 		}
 		return result
 	}, dashboard{files: files})))
+}
+
+func (h demoHost) ManagementDeployment(ctx context.Context, id, op string, in management.Selection) (management.DeploymentPlan, Binding, error) {
+	e, err := h.ManagementEnvironment(ctx, id)
+	b := h.binding
+	b.Environment = id
+	p := management.DeploymentPlan{Action: op, Type: e.Type, Domain: e.Domain, Revision: e.Revision, Health: "/ready", Config: 3, Memory: 256, Workers: 3, Scheduler: true, Visibility: "public", Candidate: in.Candidate, Repository: in.Repository, Origin: in.Origin, Release: in.Digest, Plan: strings.Repeat("c", 64)}
+	if e.Type == "proxy" && op == "activate" {
+		p.Publish = true
+		p.Origin = "http://127.0.0.1:12000"
+		p.Address = "127.0.0.1:12000"
+	}
+	p.Protected = p.Publish || strings.HasPrefix(op, "approve-")
+	return p, b, err
 }

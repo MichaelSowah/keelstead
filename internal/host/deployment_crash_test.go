@@ -1,0 +1,142 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package host
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+
+	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/inventory"
+	"github.com/keelstead/keelstead/internal/management"
+	"github.com/keelstead/keelstead/internal/site"
+)
+
+// Kill a disposable inventory writer before it can report a result. Reopen
+// twice to make sure the decision survives a second agent restart.
+func TestDashboardJournalCrash(t *testing.T) {
+	if root := os.Getenv("KS_ACTION_CHILD"); root != "" {
+		l := layout{root + "/etc", root + "/state", root + "/log", root + "/run", root + "/srv/sites"}
+		m := SiteManager{host: l, supported: func() error { return nil }, router: &testRoutes{}}
+		must(t, json.Unmarshal([]byte(os.Getenv("KS_ROUTES")), &m.router.(*testRoutes).file))
+		point, op := os.Getenv("KS_POINT"), os.Getenv("KS_ACTION")
+		kill := func() { must(t, syscall.Kill(os.Getpid(), syscall.SIGKILL)) }
+		must(t, m.withInventory(true, func(db *inventory.Store, h inventory.Server) error {
+			s, e := db.Site(stageSource)
+			must(t, e)
+			if point == "before" {
+				kill()
+			}
+			must(t, db.BeginRequest(os.Getenv("KS_JOB"), op, s.ID, [32]byte{}))
+			if point == "intent" {
+				kill()
+			}
+			switch op {
+			case "memory":
+				must(t, db.SetMemory(s, 512))
+			case "approve-repository":
+				must(t, db.Authorize(s, stageRepo))
+			case "stop":
+				must(t, db.RecordDrain(s.ID))
+			default:
+				var r agent.Request
+				must(t, json.Unmarshal([]byte(os.Getenv("KS_INPUT")), &r))
+				port, e := strconv.Atoi(os.Getenv("KS_PORT"))
+				must(t, e)
+				d := &testDocker{port: uint16(port), stopped: op == "start"}
+				m.connect = func() (candidateEngine, error) { return d, nil }
+				m.services = func() []Check { return nil }
+				ctx := context.WithValue(t.Context(), writerKey{}, queuedWriter{db, h})
+				// Die after durable effects but before FinishRequest.
+				if got := m.dispatch(ctx, db, r, site.Origin{}); got.State != agent.Success {
+					t.Fatal(got)
+				}
+			}
+			if point == "finished" {
+				must(t, db.FinishRequest(agent.Success, "complete"))
+			}
+			kill()
+			return nil
+		}))
+		t.Fatal("missed journal crash")
+	}
+	for _, tc := range []struct{ op, point, want string }{
+		{"memory", "before", agent.Failed}, {"memory", "intent", agent.Failed},
+		{"memory", "commit", agent.Success}, {"approve-repository", "commit", agent.Success},
+		{"approve-repository", "finished", agent.Success}, {"stop", "drain", agent.Review},
+		{"launch", "commit", agent.Success}, {"discard", "commit", agent.Success},
+		{"activate", "commit", agent.Switched}, {"start", "commit", agent.Review}, {"restart", "commit", agent.Switched},
+	} {
+		t.Run(tc.op+"/"+tc.point, func(t *testing.T) {
+			m, d := deploymentLab(t)
+			s, e := m.Create(site.Spec{Domain: stageSource, Type: "docker", Health: "/", Port: 8080})
+			must(t, e)
+			op := tc.op
+			in := management.Selection{Memory: 512}
+			if tc.op == "approve-repository" {
+				in = management.Selection{Repository: stageRepo}
+			}
+			switch op {
+			case "launch":
+				must(t, m.Authorize(s.Domain, stageRepo))
+				in = management.Selection{Digest: strings.TrimPrefix(sourceImage, stageRepo+"@")}
+			case "discard", "activate", "start", "restart", "stop":
+				must(t, m.Authorize(s.Domain, stageRepo))
+				c, err := m.Launch(t.Context(), s.Domain, sourceImage, 0)
+				must(t, err)
+				in = management.Selection{Candidate: c.ID}
+				if op == "activate" {
+					in.Visibility = "local"
+				} else if op != "discard" {
+					must(t, m.Activate(t.Context(), s.Domain, c.ID, "local", 0))
+					if op == "start" {
+						must(t, m.Lifecycle(t.Context(), s.Domain, "stop", 1))
+					}
+					in = management.Selection{}
+				}
+			}
+			j, r := reviewDeployment(t, m, s, op, in)
+			data, e := json.Marshal(r)
+			must(t, e)
+
+			routes, e := json.Marshal(m.router.(*testRoutes).file)
+			must(t, e)
+			child := exec.Command(os.Args[0], "-test.run=^TestDashboardJournalCrash$")
+			child.Env = append(os.Environ(), "KS_ACTION_CHILD="+filepath.Dir(m.host.data), "KS_POINT="+tc.point, "KS_ACTION="+tc.op, "KS_JOB="+j.ID, "KS_INPUT="+string(data), "KS_ROUTES="+string(routes), "KS_PORT="+strconv.Itoa(int(d.port)))
+			log, err := child.CombinedOutput()
+			if err == nil || child.ProcessState == nil || child.ProcessState.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
+				t.Fatalf("missing kill %v %s", err, log)
+			}
+			got := m.Recover(j)
+			if got.State != tc.want || m.Recover(j) != got {
+				t.Fatalf("recovered %+v, expected %s", got, tc.want)
+			}
+			records, e := m.JobJournal(j.ID)
+			if tc.point == "before" {
+				if e == nil || e.Error() != "no committed inventory request" {
+					t.Fatalf("unexpected journal: %v", e)
+				}
+				return
+			}
+			must(t, e)
+			want := 1
+			if op == "restart" {
+				want = 2
+			}
+			if tc.want == agent.Failed {
+				want = 0
+			}
+			if len(records.Jobs) != want {
+				t.Fatalf("expected %d linked effects: %+v", want, records)
+			}
+		})
+	}
+}

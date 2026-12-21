@@ -50,6 +50,7 @@ type Runtime struct {
 	State     string
 	Health    string
 	StartedAt time.Time
+	MemoryMiB int64 `json:"-"`
 }
 
 const MaxTail = 10000

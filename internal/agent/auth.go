@@ -11,6 +11,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"errors"
+	"strings"
 	"sync"
 	"time"
 
@@ -38,6 +39,8 @@ type authenticator struct {
 	hashing    sync.Mutex
 	mu         sync.Mutex
 	challenges []challenge
+	reviews    map[[32]byte]reviewedAction
+	grants     map[[32]byte]verificationGrant
 	// logReads admits one log read at a time across all sessions.
 	logReads sync.Mutex
 }
@@ -85,14 +88,14 @@ func (a *authenticator) consume(id, proof string) bool {
 }
 
 func (a *authenticator) deny(ctx context.Context, reason string) management.Response {
-	a.s.denied.add(reason)
+	a.s.denied.addAt(reason, a.now())
 	return management.Response{Code: reason}
 }
 
 func (a *authenticator) handle(ctx context.Context, r management.Request) management.Response {
 	id := uuid.NewString()
 	host := a.authority()
-	read := r.Action == "rollback_preview" || r.Action == "environments" || r.Action == "environment" || r.Action == "releases" || r.Action == "recent_releases" || r.Action == "domains" || r.Action == "databases" || r.Action == "backups" || r.Action == "settings" || r.Action == "staging" || r.Action == "server" || r.Action == "server_history" || r.Action == "services" || r.Action == "server_backups" || r.Action == "storage" || r.Action == "audit" || r.Action == "server_settings" || r.Action == "logs" || r.Action == "job" || r.Action == "jobs"
+	read := r.Action == "rollback_preview" || r.Action == "environments" || r.Action == "environment" || r.Action == "release" || r.Action == "sources" || r.Action == "candidate" || r.Action == "ci" || r.Action == "releases" || r.Action == "recent_releases" || r.Action == "domains" || r.Action == "databases" || r.Action == "backups" || r.Action == "settings" || r.Action == "staging" || r.Action == "server" || r.Action == "server_history" || r.Action == "services" || r.Action == "server_backups" || r.Action == "storage" || r.Action == "audit" || r.Action == "server_settings" || r.Action == "logs" || r.Action == "job" || r.Action == "jobs"
 	if host == "" || r.Host != host || ((!read && r.Action != "session" && r.Action != "invalid" || r.Origin != "") && r.Origin != "https://"+host) {
 		res := a.deny(ctx, "origin")
 		res.ID = id
@@ -100,33 +103,40 @@ func (a *authenticator) handle(ctx context.Context, r management.Request) manage
 	}
 	var res management.Response
 	var err error
-	action := r.Action == "register" || r.Action == "register_preview" || r.Action == "rollback" || r.Action == "rollback_preview"
-	if !action && (len(r.Body) != 0 || r.Action != "backup" && (r.Key != "" || r.Revision != nil || !read && (r.Target != "" || r.Cursor != ""))) || r.Action != "jobs" && r.Action != "server_history" && r.Action != "logs" && r.View != "" {
+	deploy := management.DeploymentAction(strings.TrimSuffix(r.Action, "_preview"))
+	action := r.Action == "reauth" || deploy || r.Action == "register" || r.Action == "register_preview" || r.Action == "rollback" || r.Action == "rollback_preview"
+	if !action && (len(r.Body) != 0 || r.Action != "backup" && (r.Key != "" || r.Action != "release" && r.Revision != nil || !read && (r.Target != "" || r.Cursor != ""))) || r.Action != "jobs" && r.Action != "server_history" && r.Action != "logs" && r.View != "" {
 		r.Action = "invalid"
 	}
-	switch r.Action {
-	case "invalid_post":
-		_, _, err = a.authenticated(ctx, digest(r.Session), false)
-		if errors.Is(err, sql.ErrNoRows) {
-			err = nil
-			res = a.deny(ctx, "session")
-		} else if err == nil {
+	if deploy {
+		res, err = a.handleDeployment(ctx, r)
+	} else {
+		switch r.Action {
+		case "invalid_post":
+			_, _, err = a.authenticated(ctx, digest(r.Session), false)
+			if errors.Is(err, sql.ErrNoRows) {
+				err = nil
+				res = a.deny(ctx, "session")
+			} else if err == nil {
+				res = a.deny(ctx, "invalid")
+			}
+		case "register", "register_preview", "rollback", "rollback_preview":
+			res, err = a.handleAction(ctx, r)
+		case "backup":
+			res, err = a.submitBackup(ctx, r)
+		case "environments", "environment", "release", "candidate", "ci", "sources", "releases", "recent_releases", "domains", "databases", "backups", "settings", "staging", "server", "server_history", "services", "server_backups", "storage", "audit", "server_settings", "logs", "job", "jobs":
+			res, err = a.read(ctx, r)
+		case "session":
+			res, err = a.session(ctx, r, false, id)
+		case "reauth":
+			res, err = a.reauth(ctx, r, id)
+		case "login":
+			res, err = a.login(ctx, r, id)
+		case "logout":
+			res, err = a.session(ctx, r, true, id)
+		default:
 			res = a.deny(ctx, "invalid")
 		}
-	case "register", "register_preview", "rollback", "rollback_preview":
-		res, err = a.handleAction(ctx, r)
-	case "backup":
-		res, err = a.submitBackup(ctx, r)
-	case "environments", "environment", "releases", "recent_releases", "domains", "databases", "backups", "settings", "staging", "server", "server_history", "services", "server_backups", "storage", "audit", "server_settings", "logs", "job", "jobs":
-		res, err = a.read(ctx, r)
-	case "session":
-		res, err = a.session(ctx, r, false, id)
-	case "login":
-		res, err = a.login(ctx, r, id)
-	case "logout":
-		res, err = a.session(ctx, r, true, id)
-	default:
-		res = a.deny(ctx, "invalid")
 	}
 	if err != nil {
 		res = a.deny(ctx, "unavailable")
@@ -137,14 +147,16 @@ func (a *authenticator) handle(ctx context.Context, r management.Request) manage
 
 func (a *authenticator) login(ctx context.Context, r management.Request, id string) (management.Response, error) {
 	var empty management.Response
-	if !a.consume(r.Challenge, r.Proof) {
+	if r.Action != "reauth" && !a.consume(r.Challenge, r.Proof) {
 		return a.deny(ctx, "csrf"), nil
 	}
 	if len(r.Password) == 0 || len(r.Password) > MaxPassword {
 		return a.deny(ctx, "invalid"), nil
 	}
 	if !a.hashing.TryLock() {
-		return a.deny(ctx, "busy"), nil
+		res := a.deny(ctx, "busy")
+		res.Retry = 1
+		return res, nil
 	}
 	defer a.hashing.Unlock()
 	var actor string
@@ -164,7 +176,12 @@ func (a *authenticator) login(ctx context.Context, r management.Request, id stri
 		}
 	}
 	if wait := retry - stamp; wait > 0 {
-		res := a.deny(ctx, "throttled")
+		reason := "throttled"
+		if r.Action == "reauth" {
+			reason = "reauth_throttled"
+		}
+		res := a.deny(ctx, reason)
+		res.Code = "throttled"
 		res.Retry = int(min(30, (wait+999)/1000))
 		return res, nil
 	}
@@ -202,10 +219,17 @@ func (a *authenticator) login(ctx context.Context, r management.Request, id stri
 		return empty, errors.New("credentials changed")
 	}
 	if !correct {
-		if err = denial(ctx, tx, "login"); err != nil {
+		code := "login"
+		if r.Action == "reauth" {
+			code = "reauth_denied"
+		}
+		if err = denialAt(ctx, tx, code, now); err != nil {
 			return empty, err
 		}
-		return management.Response{Code: "login", Retry: int((retry - last) / 1000)}, tx.Commit()
+		return management.Response{Code: code, Retry: int((retry - last) / 1000)}, tx.Commit()
+	}
+	if r.Action == "reauth" {
+		return a.authorize(ctx, tx, r, generation, actor, id, now)
 	}
 	value := token()
 	d := digest(value)
@@ -235,7 +259,7 @@ func (a *authenticator) session(ctx context.Context, r management.Request, logou
 		if logout {
 			return a.deny(ctx, "session"), nil
 		}
-		a.s.denied.add("anonymous")
+		a.s.denied.addAt("anonymous", a.now())
 		return a.issue(), nil
 	}
 	if err != nil {
@@ -261,6 +285,10 @@ func (a *authenticator) session(ctx context.Context, r management.Request, logou
 		if err = record(ctx, tx, actor, "session.logout", id); err != nil {
 			return empty, err
 		}
+		a.mu.Lock()
+		a.forgetGrantLocked(d, a.now())
+		delete(a.reviews, d)
+		a.mu.Unlock()
 		return management.Response{Code: "logout_ok"}, tx.Commit()
 	}
 	return management.Response{Code: "authenticated", Proof: proof, Expiry: expiry}, nil

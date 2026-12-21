@@ -113,7 +113,7 @@ test('backup lists carry no checksums and only fixed check codes', () => {
 })
 
 test('settings carry names of application settings, never values', () => {
-  const x = { port: 8080, healthPath: '/up', memoryMiB: 256, uploads: true, spa: false, variables: [{ name: 'APP_KEY', secret: true }], pending: false }
+  const x = { port: 8080, healthPath: '/up', memoryMiB: 256, liveMemoryMiB: null, uploads: true, spa: false, variables: [{ name: 'APP_KEY', secret: true }], pending: false }
   assert.equal(validSettings(x), true)
   assert.equal(validSettings({ ...x, port: 0, healthPath: '', memoryMiB: 0, variables: [] }), true)
   for (const bad of [{ port: 70000 }, { healthPath: 'up' }, { healthPath: '/a b' }, { memoryMiB: -1 }, { pending: 1 },

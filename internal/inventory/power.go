@@ -59,6 +59,9 @@ func (s *Store) BeginPower(item site.Site, stop bool) (Power, error) {
 	if err != nil {
 		return Power{}, err
 	}
+	if err = s.linkJob(tx, p.ID); err != nil {
+		return Power{}, err
+	}
 	return p, s.commitOperation(tx, p.ID)
 }
 

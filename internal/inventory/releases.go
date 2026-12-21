@@ -6,6 +6,8 @@ package inventory
 import (
 	"context"
 	"time"
+
+	"github.com/keelstead/keelstead/internal/site"
 )
 
 // Release is one published revision of a site. It deliberately omits the
@@ -22,6 +24,19 @@ type Release struct {
 // Releases lists the newest committed revisions of a site, newest first.
 func (s *Store) Releases(ctx context.Context, siteID string, limit int) ([]Release, error) {
 	return s.releases(ctx, "r.site_id=? ORDER BY r.revision DESC LIMIT ?", siteID, limit)
+}
+
+// PublishedRelease looks up a single committed revision, including those older
+// than the first page. Failed switches can share the same revision number.
+func (s *Store) PublishedRelease(ctx context.Context, siteID string, revision int64) (Release, error) {
+	rows, err := s.releases(ctx, "r.site_id=? AND r.revision=? LIMIT 1", siteID, revision)
+	if err != nil {
+		return Release{}, err
+	}
+	if len(rows) == 0 {
+		return Release{}, site.ErrMissing
+	}
+	return rows[0], nil
 }
 
 // RecentReleases lists the newest committed revisions of every active site,

@@ -94,6 +94,9 @@ func requestYield(ctx context.Context, path string) error {
 	// A promotion can cross its intent boundary while we inspect the
 	// inventory. Only act on the check if this exact copy can still yield.
 	checkErr := check()
+	if !agent.CanYieldToRollback(ctx) {
+		return errStaleBinding
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -133,7 +136,7 @@ func requestYield(ctx context.Context, path string) error {
 
 func (m SiteManager) rollbackWait(ctx context.Context, r agent.Request, bound *agent.Binding) context.Context {
 	return context.WithValue(asCaller(ctx, emergency), preflightKey{}, func() error {
-		_, err := m.bind(r, bound, requireSettled)
+		_, err := m.bindContext(ctx, r, bound, requireSettled)
 		return err
 	})
 }

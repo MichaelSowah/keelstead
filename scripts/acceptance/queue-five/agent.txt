@@ -1,0 +1,29 @@
+package agent
+
+import (
+	"os"
+	"testing"
+)
+
+const fixtureDB = "/var/lib/keelstead/queue.db"
+
+func TestSeedHistory(t *testing.T) {
+	if _, err := os.Stat("/run/.containerenv"); err != nil {
+		t.Skip()
+	}
+	if _, err := os.Stat("/work/upgraded"); err != nil {
+		t.Skip()
+	}
+	k, e := os.ReadFile("/etc/keelstead/key-v2")
+	must(t, e)
+	s, e := open(fixtureDB, k)
+	must(t, e)
+	for _, op := range []string{"register", "rollback"} {
+		assertCount(t, s.db, 1, "api_actions WHERE operation=? AND state='succeeded' AND environment IS NOT NULL", op)
+	}
+	for _, op := range []string{"launch", "approve-origin", "future-verb"} {
+		a := syntheticAction(t, s, op)
+		must(t, s.finish(a.Job, Result{Success, "complete"}))
+	}
+	must(t, s.db.Close())
+}

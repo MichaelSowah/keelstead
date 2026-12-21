@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"time"
 
+	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/site"
 )
@@ -179,13 +180,13 @@ func (m SiteManager) launchPrivate(ctx context.Context, db *inventory.Store, s s
 func checkReady(ctx context.Context, docker candidateEngine, s site.Site) error {
 	port, err := docker.Binding(ctx, s)
 	if err != nil || port != s.Candidate.Port {
-		return errors.New("candidate binding changed")
+		return errors.Join(errors.New("candidate binding changed"), err)
 	}
 	if err = s.WaitReady(ctx, port); err != nil {
 		return err
 	}
 	if current, err := docker.Binding(ctx, s); err != nil || current != port {
-		return errors.New("candidate changed during readiness check")
+		return errors.Join(errors.New("candidate changed during readiness check"), err)
 	}
 	// A fresh probe is recorded by launch. Recheck persisted candidates
 	// and active releases before relying on an earlier probe.
@@ -243,7 +244,7 @@ func (m SiteManager) launch(ctx context.Context, db *inventory.Store, docker can
 		return failed("port recording failed", err)
 	}
 	if err = checkReady(ctx, docker, s); err != nil {
-		return failed("readiness failed", err)
+		return failed("readiness failed", errors.Join(agent.Refusal("readiness_failed"), err))
 	}
 	if s.Type != "docker" {
 		c.Runtime, err = docker.Runtime(ctx, s)

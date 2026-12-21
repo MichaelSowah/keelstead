@@ -4,6 +4,7 @@
 package inventory
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"regexp"
@@ -106,7 +107,11 @@ func (s *Store) ApproveOrigin(item site.Site, o site.Origin) error {
 	if n, e := result.RowsAffected(); e != nil || n == 0 {
 		return e
 	}
-	if _, err = tx.Exec(`INSERT INTO jobs(id,operation,target,step,finished_at) VALUES(?,'site.authorize',?,'complete',CURRENT_TIMESTAMP)`, uuid.NewString(), item.ID); err != nil {
+	id := uuid.NewString()
+	if _, err = tx.Exec(`INSERT INTO jobs(id,operation,target,step,finished_at) VALUES(?,'site.authorize',?,'complete',CURRENT_TIMESTAMP)`, id, item.ID); err != nil {
+		return err
+	}
+	if err = s.linkJob(tx, id); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -232,4 +237,51 @@ func (s *Store) DiscardArtifact(item site.Site) error {
 		return err
 	}
 	return tx.Commit()
+}
+
+// OriginPage lists only current approvals for this active environment. Keep
+// old route pins and sibling environments out of the disclosure.
+func (s *Store) OriginPage(ctx context.Context, item site.Site) ([]site.Origin, bool, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT o.url,o.address FROM origins o
+ JOIN sites s ON s.id=o.site_id WHERE o.site_id=? AND s.domain=? AND s.server_id=?
+ AND s.type='proxy' AND s.domain NOT LIKE '@%' ORDER BY o.url LIMIT 26`, item.ID, item.Domain, item.ServerID)
+	if err != nil {
+		return nil, false, err
+	}
+	defer rows.Close()
+	out := []site.Origin{}
+	for rows.Next() {
+		if len(out) == 25 {
+			return out, true, nil
+		}
+		var o site.Origin
+		if err := rows.Scan(&o.URL, &o.Address); err != nil {
+			return nil, false, err
+		}
+		if err := o.Validate(item.Domain); err != nil {
+			return nil, false, err
+		}
+		out = append(out, o)
+	}
+	return out, false, rows.Err()
+}
+
+// ReviewOrigin checks the same staging exclusions as approval and binds
+// the previous value so a concurrent change requires a new confirmation.
+func (s *Store) ReviewOrigin(item site.Site, o site.Origin) error {
+	return s.checkOrigin(item, o, false)
+}
+
+func (s *Store) PreviousOriginAddress(item site.Site, url string) (string, error) {
+	var prior string
+	e := s.db.QueryRow("SELECT address FROM origins WHERE site_id=? AND url=?", item.ID, url).Scan(&prior)
+	if errors.Is(e, sql.ErrNoRows) {
+		return "", nil
+	}
+	return prior, e
+}
+func (s *Store) AssignedPort(ctx context.Context, port uint16) (bool, error) {
+	var held bool
+	err := s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM candidates WHERE port=?)", port).Scan(&held)
+	return held, err
 }

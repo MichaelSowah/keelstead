@@ -60,3 +60,35 @@ func TestSessionContract(t *testing.T) {
 		}
 	}
 }
+
+func TestSessionHTTPReauth(t *testing.T) {
+	const key = "ac676ae9-313d-4ee6-be44-277d3cc23054"
+	const body = `{"environmentId":"17d50b48-8983-429e-baeb-7ec122d43c75","operation":"rollback","planDigest":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","password":"example"}`
+	h := sessionHTTP(func(r *Request) Response {
+		if r.Action != "reauth" {
+			return Response{Code: "invalid"}
+		}
+		if r.Key != key || r.Session != "session" || r.Proof != "proof" || r.Verification.Operation != "rollback" || string(r.Password) != "example" {
+			t.Fatal("reauth fields")
+		}
+		return Response{Code: "verified"}
+	})
+	for _, tc := range []struct {
+		body         string
+		keys, status int
+	}{{body, 1, 204}, {body, 0, 400}, {body, 2, 400}, {body + "{}", 1, 400}, {strings.Replace(body, "password", "other", 1), 1, 400}} {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("POST", "https://host:9443/api/v1/reauth", strings.NewReader(tc.body))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Origin", "https://host:9443")
+		r.Header.Set("X-CSRF-Token", "proof")
+		r.AddCookie(&http.Cookie{Name: sessionCookie, Value: "session"})
+		for range tc.keys {
+			r.Header.Add("Idempotency-Key", key)
+		}
+		h.ServeHTTP(w, r)
+		if w.Code != tc.status || strings.Contains(w.Body.String(), "example") {
+			t.Fatal(w.Code, w.Body.String())
+		}
+	}
+}

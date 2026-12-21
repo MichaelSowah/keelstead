@@ -1,0 +1,148 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package management
+
+import (
+	"bytes"
+	"encoding/json"
+	"strings"
+
+	"github.com/keelstead/keelstead/internal/backup"
+	"github.com/keelstead/keelstead/internal/site"
+)
+
+// Only the per-verb inputs survive admission. No password or confirmation text.
+type Selection struct {
+	// Set internally for plan revalidation. Never part of the input or journal.
+	ReviewedPlan string `json:"-"`
+	Digest       string `json:"digest,omitempty"`
+	Candidate    string `json:"candidateId,omitempty"`
+	Visibility   string `json:"visibility,omitempty"`
+	Repository   string `json:"repository,omitempty"`
+	Origin       string `json:"origin,omitempty"`
+	Memory       int64  `json:"memoryMiB,omitempty"`
+}
+type Confirmation struct {
+	Selection
+	Expected        int64  `json:"expectedRevision"`
+	Plan            string `json:"planDigest"`
+	Domain          string `json:"typedDomain,omitempty"`
+	RepositoryCheck string `json:"typedRepository,omitempty"`
+	Publish         bool   `json:"publish,omitempty"`
+}
+type DeploymentPlan struct {
+	Action     string `json:"action"`
+	Domain     string `json:"domain"`
+	Type       string `json:"type"`
+	Revision   int64  `json:"revision"`
+	Config     int64  `json:"config"`
+	Health     string `json:"healthPath"`
+	Visibility string `json:"visibility"`
+	Candidate  string `json:"candidateId"`
+	Release    string `json:"release"`
+	Repository string `json:"repository"`
+	Origin     string `json:"origin"`
+	Address    string `json:"address"`
+	Previous   string `json:"previousAddress,omitempty"`
+	Memory     int64  `json:"memoryMiB"`
+	Workers    int    `json:"workers"`
+	Scheduler  bool   `json:"scheduler"`
+	Protected  bool   `json:"protected"`
+	Publish    bool   `json:"publish"`
+	Plan       string `json:"planDigest"`
+}
+
+func DeploymentAction(op string) bool {
+	switch op {
+	case "start", "stop", "restart", "memory", "approve-origin", "approve-repository", "launch", "discard", "activate":
+		return true
+	}
+	return false
+}
+func Typed(op string) bool {
+	return op == "activate" || op == "approve-origin" || op == "approve-repository" || op == "stop" || op == "restart"
+}
+
+// Reject duplicates, unknown keys (including case variants), nulls and
+// extra JSON values on both sides of the API socket.
+func exactObject(raw []byte, value any) map[string]bool {
+	if len(raw) > 4096 || json.Unmarshal(raw, value) != nil {
+		return nil
+	}
+	d := json.NewDecoder(bytes.NewReader(raw))
+	if first, e := d.Token(); e != nil || first != json.Delim('{') {
+		return nil
+	}
+	fields := map[string]bool{}
+	for d.More() {
+		k, e := d.Token()
+		name, ok := k.(string)
+		var v json.RawMessage
+		if e != nil || !ok || fields[name] || d.Decode(&v) != nil || string(v) == "null" {
+			return nil
+		}
+		fields[name] = true
+	}
+	return fields
+}
+func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
+	op, preview := strings.CutSuffix(action, "_preview")
+	f := exactObject(raw, &in)
+	if f == nil || !DeploymentAction(op) {
+		return in, false
+	}
+	take := func(key string) bool { found := f[key]; delete(f, key); return found }
+	if !preview {
+		if !take("expectedRevision") || in.Expected < 0 || !take("planDigest") || !PlanHash.MatchString(in.Plan) {
+			return in, false
+		}
+		if Typed(op) && (!take("typedDomain") || in.Domain == "") {
+			return in, false
+		}
+		if op == "approve-repository" && (!take("typedRepository") || in.RepositoryCheck != in.Repository) {
+			return in, false
+		}
+		if op == "activate" && take("publish") && !in.Publish {
+			return in, false
+		}
+	}
+	switch op {
+	case "stop", "start", "restart":
+		ok = true
+	case "memory":
+		ok = take("memoryMiB") && in.Memory >= 128 && in.Memory <= 65536
+	case "approve-origin":
+		_, err := site.OriginURL(in.Origin)
+		ok = take("origin") && err == nil
+	case "approve-repository":
+		ok = take("repository") && site.Repository(in.Repository) == nil
+	case "launch":
+		if take("digest") {
+			ok = strings.HasPrefix(in.Digest, "sha256:") && PlanHash.MatchString(strings.TrimPrefix(in.Digest, "sha256:"))
+		} else {
+			_, err := site.OriginURL(in.Origin)
+			ok = take("origin") && err == nil
+		}
+	case "discard", "activate":
+		ok = take("candidateId") && backup.ValidID(in.Candidate)
+		if op == "activate" {
+			ok = ok && take("visibility") && (in.Visibility == "public" || in.Visibility == "local")
+		}
+	}
+	return in, ok && len(f) == 0
+}
+
+type Verification struct {
+	Environment string `json:"environmentId"`
+	Operation   string `json:"operation"`
+	Plan        string `json:"planDigest"`
+}
+
+func (v Verification) Valid() bool {
+	switch v.Operation {
+	case "approve-repository", "approve-origin", "activate", "rollback":
+		return backup.ValidID(v.Environment) && PlanHash.MatchString(v.Plan)
+	}
+	return false
+}

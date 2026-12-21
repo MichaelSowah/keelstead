@@ -134,7 +134,7 @@ func (m SiteManager) ExportQueue(ctx context.Context, out string) error {
 			return e
 		}
 		defer os.RemoveAll(tmp)
-		if e = agent.ExportFour(ctx, filepath.Join(l.data, "queue.db"), tmp, h.ID, id, key); e != nil {
+		if e = agent.ExportFive(ctx, filepath.Join(l.data, "queue.db"), tmp, h.ID, id, key); e != nil {
 			return e
 		}
 		if e = syncFolder(tmp); e != nil {

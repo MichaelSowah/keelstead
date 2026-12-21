@@ -3,7 +3,10 @@
 
 package site
 
-import "testing"
+import (
+	"net/netip"
+	"testing"
+)
 
 func TestOrigins(t *testing.T) {
 	for _, raw := range []string{"http://example.org", "https://me@example.com", "http://127.0.0.1:2019", "https://127.0.0.1", "https://app.example/path", "https://app.example?query", "http://localhost:15000", "https://app.example:443", "http://127.0.0.1:10000/", "https://a.example\n"} {
@@ -27,5 +30,13 @@ func TestOrigins(t *testing.T) {
 	local.Address = "127.0.0.1:15001"
 	if local.Validate("proxy.test") == nil {
 		t.Fatal("changed target")
+	}
+}
+
+func TestValidateEveryDNSAnswer(t *testing.T) {
+	for _, ips := range [][]netip.Addr{{netip.MustParseAddr("8.8.8.8"), netip.MustParseAddr("10.0.0.1")}, {netip.MustParseAddr("127.0.0.1"), netip.MustParseAddr("8.8.8.8")}} {
+		if pins, e := validatedOrigins("proxy.test", "https://example.org", ips); e == nil || len(pins) > 0 {
+			t.Fatal(pins, e)
+		}
 	}
 }

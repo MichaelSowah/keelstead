@@ -1,0 +1,129 @@
+package host
+
+import (
+	"bytes"
+	"database/sql"
+	"github.com/keelstead/keelstead/internal/agent"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestFiveReturn(t *testing.T) {
+	ctx := t.Context()
+	if agent.Version != "v0.3.9" {
+		t.Fatal(agent.Version)
+	}
+	next := os.Getenv("KS_NEXT")
+	dir := filepath.Dir(next)
+	run := func(future, compare string) {
+		c := exec.Command(next, "-test.run=^TestReturnHelper$", "-test.v")
+		c.Env = append(os.Environ(), "KS_FUTURE="+future, "KS_COMPARE="+compare)
+		if b, e := c.CombinedOutput(); e != nil {
+			t.Fatal(string(b), e)
+		}
+	}
+	x, key := purgeLab(t)
+	m := x.manager
+	root := filepath.Dir(m.host.data)
+	must(t, os.Chmod(root, 0700))
+	must(t, os.MkdirAll(m.host.run, 0700))
+	old := retiredStatic(t, x)
+	archive, _, _ := openBackup(t, m, key, "")
+	a, stop := labAgent(t, m)
+	a.call("pause", "", nil)
+	stop()
+	queue := m.host.data + "/queue.db"
+	original := read(t, queue)
+	must(t, os.WriteFile(dir+"/fixture.key", read(t, m.host.key()), 0600))
+	write := func(p string, b []byte) { must(t, os.WriteFile(p, b, 0600)) }
+	for _, v := range []string{"no", "yes"} {
+		write(dir+"/working.db", original)
+		run(v, "no")
+		if _, err := agent.Open(dir+"/working.db", read(t, m.host.key()), m); err == nil || !strings.Contains(err.Error(), "unsupported queue.db schema 6") {
+			t.Fatal(err)
+		}
+		returned := read(t, dir+"/return-"+v+"/queue.db")
+		write(queue, returned)
+		if v == "no" {
+			must(t, m.ExportQueue(ctx, root+"/four"))
+			continue
+		}
+		write(queue, original)
+		preview, err := x.check(ctx, old.ID, archive.ID)
+		must(t, err)
+		write(queue, returned)
+		inv := read(t, m.host.database())
+		requireGuard := func(err error) {
+			t.Helper()
+			if err == nil || !strings.Contains(err.Error(), "inconsistent or unverified dashboard action history") {
+				t.Fatal("missed queue guard", err)
+			}
+		}
+		p, e := m.host.previewPurge(ctx, old.ID, x.readers)
+		must(t, e)
+		if !strings.Contains(strings.Join(p.Blockers, " "), "queue: inconsistent or unverified") {
+			t.Fatal(p.Blockers)
+		}
+		_, e = x.check(ctx, old.ID, archive.ID)
+		requireGuard(e)
+		_, e = x.confirm(ctx, old.ID, preview.Token, nilSafe(t))
+		requireGuard(e)
+		requireGuard(m.ExportQueue(ctx, root+"/rejected"))
+		if _, e = os.Stat(root + "/rejected"); !os.IsNotExist(e) {
+			t.Fatal(e)
+		}
+		_, e = m.Retired(ctx)
+		must(t, e)
+		_, e = m.host.recovery("status", "", io.Discard)
+		must(t, e)
+		_, e = m.ManagementServerSettings(ctx)
+		must(t, e)
+		b, e := m.ManagementServerBackups(ctx)
+		must(t, e)
+		if len(b.Retired) == 0 {
+			t.Fatal("lost retirement")
+		}
+		must(t, m.RecoverInventory(ctx, io.Discard))
+		if !bytes.Equal(read(t, queue), returned) || !bytes.Equal(read(t, m.host.database()), inv) {
+			t.Fatal("changed files")
+		}
+		bad, e := sql.Open("sqlite", queue)
+		must(t, e)
+		_, e = bad.Exec("CREATE TABLE extra(i)")
+		must(t, e)
+		must(t, bad.Close())
+		if e = m.RecoverInventory(ctx, io.Discard); e == nil || !strings.Contains(e.Error(), "layout") {
+			t.Fatal(e)
+		}
+		write(queue, returned)
+		t.Log("purge, export and recovery restrictions verified")
+		n, _, k := nodeHost(t)
+		n.host.data, e = filepath.EvalSymlinks(n.host.data)
+		must(t, e)
+		upgradeForNode(t, n, k)
+		r, _, _ := openBackup(t, n, k, "")
+		copyPath := n.host.data + "/queue.db"
+		write(copyPath, returned)
+		before := read(t, n.host.database())
+		_, e = n.UpgradeInventoryTo(ctx, 27, r.ID, nil, acceptUpgrade)
+		requireGuard(e)
+		if !bytes.Equal(read(t, copyPath), returned) || !bytes.Equal(before, read(t, n.host.database())) {
+			t.Fatal("changed upgrade files")
+		}
+		a, stop = labAgent(t, m)
+		if !a.call("status", "", nil).Status.Paused {
+			t.Fatal("not paused")
+		}
+		a.call("resume", "", nil)
+		a.success(agent.Request{Operation: "backup"})
+		a.call("pause", "", nil)
+		stop()
+		write(dir+"/working.db", read(t, queue))
+		run("yes", "yes")
+		t.Log("old host accepted one queued CLI backup, re-upgrade restored two retry keys")
+	}
+}

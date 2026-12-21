@@ -48,7 +48,7 @@ func DisableAccess(ctx context.Context, path string) error {
 		}
 		return nil
 	}
-	if v != 3 && v != 4 && v != queueSchemaVersion {
+	if v != 3 && v != 4 && v != 5 && v != queueSchemaVersion {
 		return errors.New("unsupported queue version")
 	}
 	return (&Admin{db}).Control(ctx, "api.disable")

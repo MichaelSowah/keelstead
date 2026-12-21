@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/keelstead/keelstead/internal/vault"
 )
@@ -77,7 +78,7 @@ func TestAuditFloodAndFailure(t *testing.T) {
 	tx, e := db.Begin()
 	must(t, e)
 	for i := range 10001 {
-		must(t, denial(ctx, tx, []string{"origin", "private password fixture", "csrf", "login", "throttled"}[i%5]))
+		must(t, denialAt(ctx, tx, []string{"origin", "private password fixture", "csrf", "login", "throttled"}[i%5], time.Now()))
 	}
 	must(t, tx.Commit())
 	var out bytes.Buffer

@@ -1,4 +1,5 @@
 <script setup>
+import PublishWarning from './PublishWarning.vue'
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { Failure, validID } from '../api'
 import { types, utc } from '../presentation'
@@ -10,12 +11,18 @@ const choices = Object.entries(types).map(([value, label]) => ({ value, label })
 const form = reactive({ domain: '', type: 'node', port: 3000, healthPath: '/', spa: false })
 const plan = ref(null)
 const typed = ref('')
+const password = ref('')
+const acknowledged = ref(false)
 const waiting = ref(false)
 const error = ref('')
 const uncertain = ref(false)
 const controller = new AbortController()
 const spec = computed(() => plan.value?.application)
 const refusals = {
+  reauth_denied: 'Incorrect password. Please try again.',
+  reauth_required: 'Confirm your password again.',
+  port_reserved: 'A managed container uses the destination port.',
+  port_range_overlap: 'The server’s temporary ports overlap the local service range.',
   stopped: 'Start this site before rolling back.',
   candidate_pending: 'Activate or discard the pending candidate before rolling back.',
   no_previous: 'No earlier distinct release is available.',
@@ -41,7 +48,7 @@ const facts = computed(() => {
   ]
   const a = p.application
   return [
-    ['Domain', a.domain], ['Application', types[a.type]],
+    ['Application', types[a.type]],
     ...(a.port ? [['Container port', a.port]] : []),
     ...(a.healthPath ? [['Health path', a.healthPath]] : [['SPA fallback', a.spa ? 'On' : 'Off']]),
     ['First deployment', p.bridge ? p.memoryMiB + ' MiB · private bridge · loopback port' : 'No application container']
@@ -66,15 +73,25 @@ async function send() {
   if (!preview && rollback && typed.value !== plan.value.domain) return
   waiting.value = true
   error.value = ''
+  let sent = false
   model.sending = !preview
   try {
     if (!preview && !key) {
       key = crypto.randomUUID()
       submitted = {
         ...(rollback ? { expectedRevision: plan.value.currentRevision, typedDomain: typed.value } : spec.value),
+        ...(plan.value.publish && { publish: true }),
         planDigest: plan.value.planDigest
       }
     }
+    if (!preview && plan.value.publish && !uncertain.value) {
+      if (!acknowledged.value || !password.value) return
+      const verify = model.send('reauth', model.site.id, controller.signal,
+        { environmentId: model.site.id, operation: 'rollback', planDigest: plan.value.planDigest, password: password.value }, key)
+      password.value = ''
+      await verify
+    }
+    sent = !preview
     const result = await model.send(model.action, model.site?.id || '', controller.signal,
       preview ? (rollback ? {} : application()) : submitted, key)
     controller.signal.throwIfAborted()
@@ -82,6 +99,7 @@ async function send() {
       if (!result || (rollback ? result.domain !== model.site.name || !Array.isArray(result.workers)
         : !result.application || result.application.type !== form.type)) throw new Failure()
       if ((result.eligible || result.available) && !/^[a-f0-9]{64}$/.test(result.planDigest)) throw new Failure()
+      if (result.publish) model.title = 'Publish local service'
       plan.value = result
       if (blocked.value) error.value = refusals[result.refusal || 'domain_taken'] || refusals.unavailable
     } else {
@@ -90,7 +108,8 @@ async function send() {
     }
   } catch (e) {
     if (controller.signal.aborted) return
-    if (!preview && (!e.status || e.status >= 500 || e.status < 400)) uncertain.value = true
+    if (e.code === 'reauth_required') uncertain.value = false
+    if (sent && (!e.status || e.status >= 500 || e.status < 400)) uncertain.value = true
     error.value = uncertain.value
       ? 'The server may have accepted this request. Retry with the same key, or check Activity before starting again.'
       : e.code === 'action_limit' ? 'Action limit reached. Try again in ' + e.delay + ' seconds.'
@@ -131,8 +150,18 @@ onUnmounted(() => controller.abort())
     <p v-else-if="!plan && waiting" role="status">Checking the previous release…</p>
     <template v-else-if="plan && !blocked">
       <p v-if="rollback">Traffic will switch to the earlier release. Database changes and uploads stay in place. Rolling back again can restore the failing release.</p>
-      <p v-else>Registration creates a site at revision 0. Nothing is deployed and no database is created. Capacity is checked at deployment.</p>
+      <template v-else>
+        <div class="registrationDomain">Check the domain<strong>{{ spec.domain }}</strong></div>
+        <p>Registration creates a site at revision 0. Nothing is deployed and no database is created. Capacity is checked at deployment.</p>
+      </template>
       <dl><div v-for="[label, value] in facts" :key="label"><dt>{{ label }}</dt><dd>{{ value }}</dd></div></dl>
+      <template v-if="plan.publish">
+        <strong>Public internet · {{ plan.origin }} · {{ plan.address }}</strong>
+        <PublishWarning v-model="acknowledged" />
+        <label v-if="!uncertain">Operator password
+          <UInput v-model="password" type="password" class="controlField" variant="none" autocomplete="off" required />
+        </label>
+      </template>
       <label v-if="rollback">Type {{ plan.domain }} to confirm
         <UInput variant="none" class="controlField" v-model="typed" :readonly="uncertain" required />
       </label>
@@ -142,7 +171,7 @@ onUnmounted(() => controller.abort())
       <UButton variant="link" color="neutral" class="btn" type="button" :disabled="model.sending" @click="$emit('cancel')">{{ uncertain ? 'Close' : 'Cancel' }}</UButton>
       <UButton v-if="plan && !rollback && !uncertain" variant="link" color="neutral" class="btn" type="button" :disabled="waiting" @click="edit">Edit</UButton>
       <UButton v-if="!blocked && (!rollback || plan)" variant="link" color="neutral" class="primary" type="submit"
-        :disabled="waiting || (rollback && typed !== plan.domain)">
+        :disabled="waiting || (rollback && typed !== plan.domain) || (plan?.publish && !uncertain && (!acknowledged || !password))">
         {{ waiting ? 'Working…' : uncertain ? 'Retry same request' : !plan ? 'Review application' : rollback ? 'Confirm rollback' : 'Register application' }}
       </UButton>
     </div>

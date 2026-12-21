@@ -1,0 +1,193 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package host
+
+import (
+	"context"
+	"strings"
+
+	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/inventory"
+	"github.com/keelstead/keelstead/internal/management"
+	"github.com/keelstead/keelstead/internal/routing"
+	"github.com/keelstead/keelstead/internal/site"
+)
+
+func (m SiteManager) ManagementDeployment(ctx context.Context, id, op string, in management.Selection) (p management.DeploymentPlan, b agent.Binding, err error) {
+	err = m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) error {
+		s, e := db.ActiveEnvironment(ctx, id)
+		if e != nil {
+			return e
+		}
+		if s.ServerID != h.ID {
+			return site.ErrMissing
+		}
+		inv, e := db.InventoryID()
+		if e != nil {
+			return e
+		}
+		b = agent.Binding{Server: h.ID, Inventory: inv, Environment: id, Config: s.Config}
+		p, e = m.deploymentPlan(ctx, db, s, b, op, in)
+		return e
+	})
+	return
+}
+func releaseDigest(c site.Candidate) string {
+	if c.Image != "" {
+		_, d, _ := strings.Cut(c.Image, "@")
+		return d
+	}
+	return c.Digest
+}
+func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s site.Site, b agent.Binding, op string, in management.Selection) (management.DeploymentPlan, error) {
+	var p management.DeploymentPlan
+	const invalid = agent.Refusal("invalid")
+	const stale = agent.Refusal("stale_plan")
+	if s.Recovery || s.EnvironmentName != "production" || !management.DeploymentAction(op) {
+		return p, invalid
+	}
+	if v, e := db.BackupSchema(); e != nil || v != inventory.PurgeSchemaVersion {
+		return p, stale
+	}
+	p = management.DeploymentPlan{Action: op, Domain: s.Domain, Type: s.Type, Revision: s.Revision, Health: s.Health, Config: s.Config, Repository: s.Repository, Visibility: s.Mode, Release: releaseDigest(s.Active)}
+	var procs []site.Process
+	if s.Container() {
+		p.Memory = s.MemoryLimit()
+		var err error
+		procs, err = db.Processes(s)
+		if err != nil {
+			return p, err
+		}
+		for _, pr := range procs {
+			if !pr.Enabled {
+				continue
+			}
+			if pr.Role == "scheduler" {
+				p.Scheduler = true
+			} else {
+				p.Workers++
+			}
+		}
+	}
+	b.Action = ""
+	digest := func(candidate management.DeploymentPlan) string {
+		return planHash("deployment/v1", b, candidate, in, s.Spec, s.Repository, s.Active, s.Candidate, s.Stopped, s.Mode, s.Uploads, procs)
+	}
+	var o site.Origin
+	switch op {
+	case "memory":
+		if s.ValidateMemory(in.Memory) != nil {
+			return p, invalid
+		}
+		if s.Candidate.Open() {
+			return p, stale
+		}
+	case "stop", "start", "restart":
+		if !s.Container() {
+			return p, invalid
+		}
+		if s.Revision == 0 || s.Stopped != (op == "start") || op == "restart" && (s.Candidate.Open() || s.Allows(s.Active.Image) != nil) {
+			return p, stale
+		}
+	case "approve-origin":
+		if s.Type != "proxy" || s.Candidate.Open() {
+			return p, invalid
+		}
+		origins, e := site.ResolveOrigins(ctx, s.Domain, in.Origin)
+		if e != nil {
+			return p, invalid
+		}
+		p.Previous, e = db.PreviousOriginAddress(s, in.Origin)
+		if e != nil {
+			return p, agent.Refusal("unavailable")
+		}
+		p.Protected = true
+		p, e = reviewedOriginPlan(p, origins, in.ReviewedPlan, digest)
+		if e != nil {
+			return p, e
+		}
+		o = site.Origin{URL: p.Origin, Address: p.Address}
+		if db.ReviewOrigin(s, o) != nil {
+			return p, stale
+		}
+		return p, m.checkLocalOrigin(ctx, db, o)
+	case "approve-repository":
+		if !s.Container() || site.Repository(in.Repository) != nil {
+			return p, invalid
+		}
+		if s.Repository != "" && s.Repository != in.Repository {
+			return p, agent.Refusal("repository_locked")
+		}
+		p.Protected = true
+		p.Repository = in.Repository
+	case "launch":
+		if s.Stopped || s.Candidate.Open() {
+			return p, stale
+		}
+		if s.Type == "proxy" {
+			if in.Origin == "" {
+				return p, invalid
+			}
+			var e error
+			o, e = db.Approved(s, in.Origin)
+			if e != nil {
+				return p, stale
+			}
+			p.Release = o.Digest(s.Health)
+		} else {
+			if !s.Container() || in.Digest == "" || s.Allows(s.Repository+"@"+in.Digest) != nil {
+				return p, invalid
+			}
+			p.Release = in.Digest
+		}
+	case "discard", "activate":
+		c := s.Candidate
+		if !c.Open() || c.ID != in.Candidate || c.ID == s.Active.ID {
+			return p, stale
+		}
+		p.Release, p.Candidate = releaseDigest(c), c.ID
+		if op == "activate" {
+			if s.Stopped || c.Step != "ready" || s.Revision > 0 && s.Mode != in.Visibility {
+				return p, stale
+			}
+			if routing.CheckMode(s.Domain, in.Visibility) != nil {
+				return p, invalid
+			}
+			p.Visibility = in.Visibility
+			if s.Type == "proxy" {
+				var e error
+				o, e = db.Approved(s, c.Origin.URL)
+				if e != nil || o != c.Origin {
+					return p, stale
+				}
+				if p.Visibility == "public" && strings.HasPrefix(o.URL, "http://") {
+					p.Publish = true
+					p.Protected = true
+				}
+			}
+		}
+	default:
+		return p, invalid
+	}
+	if e := m.checkLocalOrigin(ctx, db, o); e != nil {
+		return p, e
+	}
+	p.Origin, p.Address = o.URL, o.Address
+	p.Plan = digest(p)
+	return p, nil
+}
+
+// A preview chooses the first validated address. At admission and execution
+// only the exact previously reviewed plan may match, in any DNS order.
+func reviewedOriginPlan(p management.DeploymentPlan, origins []site.Origin, expected string, digest func(management.DeploymentPlan) string) (management.DeploymentPlan, error) {
+	for _, o := range origins {
+		p.Origin, p.Address = o.URL, o.Address
+		h := digest(p)
+		if expected == "" || expected == h {
+			p.Plan = h
+			return p, nil
+		}
+	}
+	return management.DeploymentPlan{}, agent.Refusal("stale_plan")
+}

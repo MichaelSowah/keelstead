@@ -1,0 +1,47 @@
+package agent
+
+import (
+	"context"
+	"os"
+	"testing"
+
+	"github.com/google/uuid"
+)
+
+// Built against c65b330 only. The backend simulates host effects, while
+// authentication, admission, execution and persistence all use v0.3.9.
+func TestSeedQueue(t *testing.T) {
+	if _, err := os.Stat("/run/.containerenv"); err != nil || Version != "v0.3.9" {
+		t.Fatal("expected disposable v0.3.9 lab")
+	}
+	l, h, r := actionLab(t)
+	key, e := os.ReadFile("/etc/keelstead/key-v2")
+	must(t, e)
+	l.s.key = key
+	r.Proof = l.proof("session", r.Session)
+	h.execute = func(_ context.Context, j Job, _ Request, start func() bool) Result {
+		if !start() {
+			t.Fatal("start refused")
+		}
+		if j.Operation == "register" {
+			return Result{Success, uuid.NewString()}
+		}
+		return Result{Success, "complete"}
+	}
+	for _, job := range []string{l.check(r, "accepted").Submission.JobID, l.check(registration(r, "other"), "accepted").Submission.JobID} {
+		run(t, l.queue)
+		state(t, l.queue, job, Success)
+	}
+	must(t, l.admin.Control(t.Context(), "api.disable"))
+	must(t, l.queue.pause(true))
+	var path string
+	must(t, l.s.db.QueryRow("SELECT file FROM pragma_database_list WHERE name='main'").Scan(&path))
+	must(t, l.s.db.Close())
+	data, e := os.ReadFile(path)
+	must(t, e)
+	f, e := os.OpenFile("/var/lib/keelstead/queue.db", os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	must(t, e)
+	_, e = f.Write(data)
+	must(t, e)
+	must(t, f.Close())
+}

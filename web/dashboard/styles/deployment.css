@@ -1,0 +1,123 @@
+.registrationDomain {
+  font-size: 13px;
+  color: var(--sub);
+}
+.registrationDomain strong {
+  display: block;
+  font-size: 22px;
+  letter-spacing: -.025em;
+  line-height: 1.35;
+  margin-top: 5px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.deploymentRead {
+  padding: 0;
+  margin-bottom: 18px;
+  font-size: 13px;
+  color: var(--sub);
+}
+.deploymentBar,
+.deploymentSummary,
+.deploymentTools,
+.deploymentPin,
+.deploymentAttempt > div {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+}
+.deploymentBar {
+  padding: 16px 20px;
+  justify-content: space-between;
+}
+.deploymentTools,
+.deploymentSummary {
+  gap: 8px;
+}
+.deploymentSummary > svg {
+  color: var(--blue);
+}
+.deploymentRead strong,
+.deploymentRead h3 {
+  color: var(--ink);
+  font-weight: 600;
+}
+.deploymentState,
+.deploymentWarning {
+  font-weight: 500;
+  border-radius: 5px;
+  padding: 3px 7px;
+  color: var(--blue);
+  background: var(--light);
+}
+.deploymentWarning {
+  color: var(--alert);
+  background: var(--amber);
+}
+.deploymentTools .btn[aria-expanded=true] {
+  background: var(--light);
+  color: var(--blue);
+  border-color: var(--blue);
+}
+.deploymentDetail {
+  border-top: 1px solid var(--line);
+  padding: 18px 20px;
+  display: grid;
+  gap: 10px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.deploymentDetail h3 {
+  margin: 0;
+}
+.deploymentDetail code {
+  margin: 0;
+  border-radius: 5px;
+  padding: 6px 10px;
+  background: var(--hover);
+}
+.deploymentDetail code,
+.dialog .deploymentDigest {
+  font: 13px/1.55 "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  white-space: normal;
+  min-width: 0;
+}
+.deploymentAttempt {
+  display: grid;
+  gap: 6px;
+  border-top: 1px solid var(--line);
+  padding: 12px 0 4px;
+}
+@media (max-width: 600px) {
+  .deploymentBar, .deploymentDetail { padding: 14px; }
+  .deploymentTools { margin-top: 4px; }
+}
+.runActions {
+  padding: 14px 20px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 12px;
+  border-top: 1px solid var(--line);
+}
+.runActions .deploymentTools {
+  display: flex;
+  flex-wrap: wrap;
+}
+.firstDeploy details { margin-top: 16px; }
+.firstDeploy summary { color: var(--sub); cursor: pointer; }
+.applicationFlow strong, .applicationFlow label { overflow-wrap: anywhere; }
+
+.deployFlow .caution {
+  border-left: 3px solid #d97706;
+  padding: 8px 12px;
+  background: rgb(245 158 11 / 9%);
+}
+@media (max-width: 520px) {
+  .deployFlow dl > div:has(dd) {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+}

@@ -1,3 +1,4 @@
+import { deploymentActions } from './api'
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Failure, request, validID, validBackupList, validDatabase, validSettings, validStaging, validServer, validServices, validServerBackups, validDiskUsage, validAudit, validServerSettings, validLogPage, validHistory, validDomain, validRelease, validSiteItem, validSiteRelease, validSummary, type Session, type Page, type Job, type JobPage, type JobView, type Environment, type Release, type SiteRelease, type Domain, type Database, type BackupList, type SiteSettings, type Staging, type ServerFacts, type MetricHistory, type HistoryRange, type ServiceList, type ServerBackups, type DiskUsage, type AuditList, type ServerSettings, type LogPage, type LogLine } from './api'
@@ -577,16 +578,16 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
     document.removeEventListener('pointerdown', activity)
   })
   // Keep the CSRF proof inside the console. No general-purpose POST handler.
-  async function applicationRequest(action: 'register' | 'rollback', id: string, signal: AbortSignal, body: object, key?: string) {
-    if (!session.value || !proof || (action === 'rollback' && !validID(id)) || (key && !validID(key))) throw new Failure(401)
-    const base = action === 'rollback' ? 'environments/' + id + '/rollback' : 'environments'
+  async function applicationRequest(action: string, id: string, signal: AbortSignal, body: object, key?: string) {
+    if (!session.value || !proof || (!['register', 'rollback', 'reauth', ...deploymentActions].includes(action) || action !== 'register' && !validID(id)) || (key && !validID(key))) throw new Failure(401)
+    const base = action === 'register' ? 'environments' : action === 'reauth' ? 'reauth' : 'environments/' + id + '/' + action
     try {
       const result = await request(base + (key ? '' : '/preview'), signal,
         action === 'rollback' && !key ? undefined : { proof, action: { body, key } })
       signal.throwIfAborted()
       return result
     } catch (error) {
-      if (!signal.aborted) lookupFailure(error)
+      if (!signal.aborted && !(error instanceof Failure && ['reauth_denied', 'reauth_required'].includes(error.code))) lookupFailure(error)
       throw error
     }
   }

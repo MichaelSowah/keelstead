@@ -1,0 +1,25 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package management
+
+import "testing"
+
+func TestDeploymentRequestShapes(t *testing.T) {
+	for _, tc := range []struct{ op, body string }{
+		{"start", "null"}, {"restart", "{} {}"}, {"stop", `{"typedDomain":"site.test"}`},
+		{"memory", `{"memoryMiB":128,"memoryMiB":256}`}, {"memory", `{"memoryMiB":null}`},
+		{"memory", `{"memoryMib":512}`}, {"memory", `{"memoryMiB":127}`}, {"memory", `{"memoryMiB":65537}`},
+		{"approve-repository", `{"repository":"ghcr.io/example/app:latest"}`},
+		{"launch", `{"origin":"http://127.0.0.1:15000","digest":""}`},
+		{"approve-origin", `{"origin":"http://127.0.0.1:9443"}`},
+		{"discard", `{"candidateId":"short"}`}, {"activate", `{"visibility":"public"}`},
+	} {
+		if _, ok := ParseDeployment(tc.op+"_preview", []byte(tc.body)); ok {
+			t.Errorf("accepted %s %s", tc.op, tc.body)
+		}
+		if _, ok := ParseDeployment(tc.op, []byte(tc.body)); ok {
+			t.Errorf("accepted unconfirmed %s", tc.op)
+		}
+	}
+}

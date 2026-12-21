@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -50,34 +51,63 @@ func (d *Docker) ImageBytes(ctx context.Context) (int64, error) {
 var target = ocispec.Platform{OS: "linux", Architecture: runtime.GOARCH}
 var loopback = netip.MustParseAddr("127.0.0.1")
 
+var ErrImagePull = errors.New("Docker image pull failed")
+var imageID = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+
 func (d *Docker) Pull(ctx context.Context, image string) (string, error) {
 	if err := site.Image(image); err != nil {
 		return "", err
 	}
 	response, err := d.api.ImagePull(ctx, image, client.ImagePullOptions{Platforms: []ocispec.Platform{target}})
 	if err != nil {
-		return "", errors.New("Docker image pull failed")
+		return "", ErrImagePull
 	}
 	defer response.Close()
 	if err = response.Wait(ctx); err != nil {
-		return "", errors.New("Docker image transfer failed")
+		return "", fmt.Errorf("Docker image transfer failed: %w", ErrImagePull)
 	}
-	result, err := d.api.ImageInspect(ctx, image, client.ImageInspectWithPlatform(&target))
+	// Docker 29.10.2 can resolve a platform-filtered inspection to a
+	// sibling in the same repository. Select the platform on pull only.
+	result, err := d.inspectPulled(ctx, image, image)
 	if err != nil {
-		return "", errors.New("cannot inspect pulled image")
-	}
-	if err = verifyImage(image, result); err != nil {
 		return "", err
 	}
+	// The classic store identifies an image by its config digest. When
+	// the ID differs, verify the reverse mapping before recording it.
+	_, digest, _ := strings.Cut(image, "@")
+	if result.ID != digest {
+		byID, err := d.inspectPulled(ctx, image, result.ID)
+		if err != nil {
+			return "", err
+		}
+		if byID.ID != result.ID {
+			return "", fmt.Errorf("%w: inconsistent local image ID", ErrImagePull)
+		}
+	}
 	return result.ID, nil
+}
+
+func (d *Docker) inspectPulled(ctx context.Context, image, ref string) (client.ImageInspectResult, error) {
+	result, err := d.api.ImageInspect(ctx, ref)
+	if err != nil {
+		return result, fmt.Errorf("%w: cannot inspect pulled image", ErrImagePull)
+	}
+	if err = verifyImage(image, result); err != nil {
+		return result, fmt.Errorf("%w: %w", ErrImagePull, err)
+	}
+	return result, nil
 }
 
 func verifyImage(image string, result client.ImageInspectResult) error {
 	if result.Os != target.OS || result.Architecture != target.Architecture {
 		return errors.New("image platform does not match this host")
 	}
-	if result.ID == "" || result.Config == nil || len(result.Config.Volumes) > 0 {
+	if !imageID.MatchString(result.ID) || result.Config == nil || len(result.Config.Volumes) > 0 {
 		return errors.New("missing image metadata or unsupported image volumes")
+	}
+	_, digest, _ := strings.Cut(image, "@")
+	if result.Descriptor != nil && result.Descriptor.Digest.String() != digest {
+		return errors.New("image descriptor does not match requested digest")
 	}
 	// Docker Hub can omit the registry and library namespace on inspection.
 	for _, value := range result.RepoDigests {
@@ -150,10 +180,6 @@ func (d *Docker) Create(ctx context.Context, s site.Site, env site.Environment) 
 	if err != nil {
 		return "", err
 	}
-	bridge, err := d.api.NetworkCreate(ctx, name(s), options)
-	if err != nil || bridge.ID == "" {
-		return "", containerError(err, "cannot create candidate bridge")
-	}
 	// Keep an explicit port in Docker's persistent HostConfig so a restart
 	// still agrees with Caddy. If another process claims it after Close,
 	// Docker start fails and only the new candidate is cleaned up.
@@ -161,11 +187,20 @@ func (d *Docker) Create(ctx context.Context, s site.Site, env site.Environment) 
 	if err != nil {
 		return "", errors.New("cannot allocate loopback port")
 	}
-	hostPort := strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)
+	port := listener.Addr().(*net.TCPAddr).Port
 	if err = listener.Close(); err != nil {
 		return "", err
 	}
-	opts := createOptions(s, bridge.ID, hostPort)
+	// Loopback proxy origins are never container endpoints, even if the
+	// kernel's ephemeral range changes after an origin was approved.
+	if !containerPortAllowed(port) {
+		return "", errors.New("allocated port reserved for loopback origins")
+	}
+	bridge, err := d.api.NetworkCreate(ctx, name(s), options)
+	if err != nil || bridge.ID == "" {
+		return "", containerError(err, "cannot create candidate bridge")
+	}
+	opts := createOptions(s, bridge.ID, strconv.Itoa(port))
 	applyEnvironment(&opts, env)
 	res, err := d.api.ContainerCreate(ctx, opts)
 	if err != nil || res.ID == "" {
@@ -263,9 +298,13 @@ func createdBinding(s site.Site, c container.InspectResponse) (uint16, error) {
 }
 
 func binding(s site.Site, c container.InspectResponse) (uint16, error) {
-	if c.Config == nil || c.ID != s.Candidate.ContainerID || !owned(s, c.Config.Labels) || c.Config.Image != s.Candidate.Image ||
-		c.Image == "" || c.Image != s.Candidate.ImageID ||
-		c.State == nil || !c.State.Running || c.State.Restarting || c.NetworkSettings == nil {
+	if c.Config == nil || c.ID != s.Candidate.ContainerID || !owned(s, c.Config.Labels) {
+		return 0, errors.New("candidate identity mismatch")
+	}
+	if c.Config.Image != s.Candidate.Image || c.Image == "" || c.Image != s.Candidate.ImageID {
+		return 0, fmt.Errorf("%w: candidate image identity mismatch", ErrImagePull)
+	}
+	if c.State == nil || !c.State.Running || c.State.Restarting || c.NetworkSettings == nil {
 		return 0, errors.New("candidate identity or running state mismatch")
 	}
 	port := backend(s)
@@ -344,3 +383,5 @@ func applyEnvironment(opts *client.ContainerCreateOptions, env site.Environment)
 		opts.HostConfig.Mounts = append(opts.HostConfig.Mounts, mount.Mount{Type: mount.TypeBind, Source: env.UploadDir, Target: "/uploads"})
 	}
 }
+
+func containerPortAllowed(port int) bool { return port < 10000 || port > 19999 }

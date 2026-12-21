@@ -113,9 +113,10 @@ type hello struct {
 	*Request
 }
 type Request struct {
-	Body                                            []byte `json:",omitempty"`
-	Revision                                        *int64 `json:",omitempty"`
-	Target, Cursor, Key, View                       string `json:",omitempty"`
+	Verification                                    *Verification `json:",omitempty"`
+	Body                                            []byte        `json:",omitempty"`
+	Revision                                        *int64        `json:",omitempty"`
+	Target, Cursor, Key, View                       string        `json:",omitempty"`
 	Action, Host, Origin, Session, Challenge, Proof string
 	Password                                        []byte
 }
@@ -124,12 +125,17 @@ type Submission struct {
 	State string `json:"state"`
 }
 type Response struct {
+	Deployment                  *DeploymentPlan   `json:",omitempty"`
 	Rollback                    *RollbackPlan     `json:",omitempty"`
 	Registration                *RegistrationPlan `json:",omitempty"`
 	Submission                  *Submission       `json:",omitempty"`
 	Page                        *Page             `json:",omitempty"`
 	Jobs                        *JobPage          `json:",omitempty"`
 	Environment                 *Environment      `json:",omitempty"`
+	Sources                     *ApprovedSources  `json:",omitempty"`
+	Release                     *ReleaseDetail    `json:",omitempty"`
+	Candidate                   *CandidateStatus  `json:",omitempty"`
+	CI                          *CIHistory        `json:",omitempty"`
 	Releases                    *ReleaseList      `json:",omitempty"`
 	Recent                      *RecentReleases   `json:",omitempty"`
 	Domains                     *DomainList       `json:",omitempty"`

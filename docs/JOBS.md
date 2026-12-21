@@ -2,7 +2,7 @@
 
 [CLI](CLI.md) · [Installation](INSTALLATION.md) · [v0.3.1 acceptance](milestones/v0.3.md#v031-queue-and-local-agent)
 
-**Development build · v0.3.4-rc.1.** One local root operator can queue work on an initialized Ubuntu test host. The agent has no network listener. Sites keep serving when it stops. Direct CLI commands, timers and restricted SSH deployments share the host writer lock with the agent. [Worker groups and the application scheduler](CLI.md#production-processes) are managed through the direct CLI. The agent never queues group changes or resumes suspended definitions.
+**Local agent.** One local root operator can queue work on an initialized Ubuntu test host. The agent has no network listener. Sites keep serving when it stops. Direct CLI commands, timers and restricted SSH deployments share the host writer lock with the agent. [Worker groups and the application scheduler](CLI.md#production-processes) are managed through the direct CLI. The agent never queues group changes or resumes suspended definitions.
 
 ## Waiting for the host writer
 
@@ -207,3 +207,21 @@ For dev.9 hosts, use the [candidate upgrade and rollback runbook](UPGRADE-v0.3.4
 5. Inspect job history and host health. Resume dispatch explicitly and restore the normal submission schedule.
 
 **Rollback before new work.** Disable the API, export audit, drain and pause the queue, then stop the agent, API and password units. Restore the complete matching schema 2 or 3 set saved in step 3, including prior units, Caddy configuration, application inventory, settings and binaries. Keep the password units when returning to dev.4. When returning to v0.3.3-dev.9 remove the password units and the optional management units and their dedicated runtime paths. Confirm ownership and dependencies before removing a dedicated account. Reload systemd and verify pause state, history, site health and agent version before resuming. Never replay an older queue against newer work. If anything changed since the snapshot, reconcile that state first.
+
+### Queue 6 on v0.3.10
+
+Follow the [queue 5 layout check](REHEARSAL-v0.3.10.md#a--read-only-baseline) before any swap.
+Upgrade from v0.3.9 with producers frozen, all requests settled, reviews acknowledged,
+dispatch paused, management disabled and an offline recovery set. Stop the old agent.
+Starting the matching new agent upgrades queue 5 transactionally and expires sessions.
+Inventory stays at 27. Compare all jobs and audit history before resuming.
+
+For an approved temporary return, repeat those precautions and use the v0.3.10 CLI
+offline with `keelstead queue export --to=5 --output=NEW_DIRECTORY`. Protect the copy
+and evidence as root-only. Install the checked copy with v0.3.9, keeping management off.
+v0.3.9 recognizes dashboard `discard` as **discard**. Unfamiliar finished actions
+appear as **Other**. Their signed records stay in the requests table.
+While those records exist, purge, export to queue 4 and an inventory upgrade requiring
+the queue check will refuse. Retired and recovery status reads and CLI backups still work.
+Re-upgrade the current queue to recover the action bindings. Never substitute a stale
+queue or feed the evidence file to the agent. See the [return matrix](milestones/v0.3.10-plan.md#what-v039-can-do-during-the-return).

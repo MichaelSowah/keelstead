@@ -62,8 +62,12 @@ func (s *Store) Authorize(item site.Site, repository string) error {
 	if _, err = tx.Exec("INSERT INTO site_policies(site_id,repository) VALUES(?,?)", item.ID, repository); err != nil {
 		return err
 	}
+	id := uuid.NewString()
 	if _, err = tx.Exec(`INSERT INTO jobs(id,operation,target,step,finished_at)
-        VALUES(?,'site.authorize',?,'complete',CURRENT_TIMESTAMP)`, uuid.NewString(), item.ID); err != nil {
+        VALUES(?,'site.authorize',?,'complete',CURRENT_TIMESTAMP)`, id, item.ID); err != nil {
+		return err
+	}
+	if err = s.linkJob(tx, id); err != nil {
 		return err
 	}
 	return tx.Commit()

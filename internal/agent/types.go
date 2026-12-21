@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/keelstead/keelstead/internal/backup"
+	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/site"
 )
 
@@ -21,15 +22,17 @@ import (
 // an exact match to a fixed code, never the result text.
 const BackupStorageFailure = "backup storage unavailable, check disk space and backup history"
 
-const Version = "v0.3.9"
+const Version = "v0.3.10"
 const Protocol = 1
 const Socket = "/run/keelstead/agent.sock"
 const MaxInput = 1 << 20
 
 // No generic command runner, restore keys, settings, paths or caller-provided actor.
 type Request struct {
-	PlanDigest       string     `json:",omitempty"`
-	Application      *site.Spec `json:",omitempty"`
+	Publish          bool                  `json:",omitempty"`
+	Selection        *management.Selection `json:",omitempty"`
+	PlanDigest       string                `json:",omitempty"`
+	Application      *site.Spec            `json:",omitempty"`
 	ID               string
 	Operation        string
 	Domain           string
@@ -59,7 +62,7 @@ func Decode(data []byte, value any) error {
 
 func (r Request) Validate() error {
 	bad := errors.New("invalid queue operation or parameters")
-	if r.Application != nil || r.PlanDigest != "" {
+	if r.Publish || r.Selection != nil || r.Application != nil || r.PlanDigest != "" {
 		return bad
 	}
 	if !backup.ValidID(r.ID) || r.ExpectedRevision < 0 {

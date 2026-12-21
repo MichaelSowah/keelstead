@@ -34,6 +34,22 @@ func validSealed(r Request, actor string) bool {
 		return false
 	}
 	r.PlanDigest = ""
+	if r.Publish && r.Operation != "activate" && r.Operation != "rollback" {
+		return false
+	}
+	r.Publish = false
+	if management.DeploymentAction(r.Operation) {
+		if r.Selection == nil || r.Domain == "" {
+			return false
+		}
+		data, _ := json.Marshal(r.Selection)
+		if _, ok := management.ParseDeployment(r.Operation+"_preview", data); !ok {
+			return false
+		}
+		r.Operation = "backup"
+		r.Selection = nil
+		return r.Validate() == nil
+	}
 	switch r.Operation {
 	case "rollback":
 		return r.Validate() == nil
@@ -115,9 +131,10 @@ func (a *authenticator) handleAction(ctx context.Context, r management.Request) 
 			p, b, err = h.ManagementRollback(ctx, r.Target)
 			res.Rollback = &p
 			input.Domain, input.ExpectedRevision = in.TypedDomain, in.Revision
+			input.Publish = p.Publish
 			if p.Domain != in.TypedDomain {
 				refusal = "invalid"
-			} else if !p.Eligible || p.CurrentRevision != in.Revision || p.Digest != in.Digest || b.Environment != r.Target {
+			} else if p.Publish != in.Publish || !p.Eligible || p.CurrentRevision != in.Revision || p.Digest != in.Digest || b.Environment != r.Target {
 				refusal = "stale_plan"
 			}
 		} else {
@@ -133,7 +150,10 @@ func (a *authenticator) handleAction(ctx context.Context, r management.Request) 
 			}
 		}
 		if err != nil {
+			var code Refusal
 			switch {
+			case errors.As(err, &code):
+				refusal = string(code)
 			case errors.Is(err, site.ErrMissing):
 				refusal = "not_found"
 			case errors.Is(err, ErrActionSchema):
@@ -145,6 +165,9 @@ func (a *authenticator) handleAction(ctx context.Context, r management.Request) 
 		if !submit {
 			if err != nil {
 				return check(a.deny(ctx, refusal), nil)
+			}
+			if rollback && res.Rollback.Eligible && res.Rollback.Publish {
+				a.reviewed(d, r.Target, "rollback", res.Rollback.Digest)
 			}
 			res.Code = r.Action
 			return check(res, nil)
@@ -175,7 +198,7 @@ func (a *authenticator) retryAction(ctx context.Context, q retryReader, v action
 		}
 		// A missing attribution row must not silently release an old key.
 		var orphan bool
-		err = q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM requests r WHERE actor=? AND operation IN ('rollback','register')
+		err = q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM requests r WHERE actor=? AND operation<>'backup'
  AND json_extract(json_extract(binding,'$.Action'),'$.KeyHash')=?)`, v.Actor, base64.StdEncoding.EncodeToString(v.KeyHash)).Scan(&orphan)
 		if err != nil || orphan {
 			return management.Response{}, errAction
@@ -203,6 +226,14 @@ func actionDelay(ctx context.Context, tx *sql.Tx, v actionRow) (int, error) {
 			return 5, nil
 		}
 		return 0, nil
+	}
+	if management.DeploymentAction(v.Operation) {
+		var full bool
+		err := tx.QueryRowContext(ctx, "SELECT count(*)>=2 OR count(*) FILTER(WHERE environment=?)>0 FROM api_actions WHERE operation NOT IN ('register','rollback') AND "+busy, v.Environment).Scan(&full)
+		if full {
+			return 5, nil
+		}
+		return 0, err
 	}
 	var active, same, count int
 	var first int64
@@ -247,6 +278,14 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 		return old, e
 	}
 	if refusal != "" {
+		if refusal == "stale_plan" || refusal == "not_found" {
+			a.mu.Lock()
+			if a.reviews[d].Environment == r.Target {
+				a.forgetGrantLocked(d, a.now())
+				delete(a.reviews, d)
+			}
+			a.mu.Unlock()
+		}
 		return a.deny(ctx, refusal), nil
 	}
 	if q.paused {
@@ -256,8 +295,17 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 		return a.deny(ctx, "dispatch_blocked"), nil
 	}
 	rollback := input.Operation == "rollback"
-	if rollback {
+	if input.Operation != "register" {
 		v.Environment = &r.Target
+	}
+	if management.DeploymentAction(input.Operation) {
+		var held bool
+		if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM review_holds WHERE environment IN ('',?) OR domain=?)", r.Target, input.Domain).Scan(&held); err != nil {
+			return empty, err
+		}
+		if held {
+			return a.deny(ctx, "review_hold"), nil
+		}
 	}
 	v.Server, v.Inventory, v.Job, v.State, v.Domain, v.Revision = b.Server, b.Inventory, input.ID, "queued", input.Domain, input.ExpectedRevision
 	if delay, e := actionDelay(ctx, tx, v); e != nil {
@@ -269,6 +317,16 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 	}
 	if !validSealed(input, v.Actor) || !backup.ValidID(b.Server) || !backup.ValidID(b.Inventory) || b.StageID != "" || b.Action != "" || input.Operation == "register" && b.Environment != "" {
 		return empty, errAction
+	}
+	protected := input.Operation == "approve-repository" || input.Operation == "approve-origin" || input.Publish
+	if protected {
+		// Keep the review stable until the job is durable. As in authorize,
+		// acquire the queue transaction before the in-memory grant lock.
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if !a.validGrantLocked(d, v.Generation, r.Key, input.Operation, r.Target, input.PlanDigest) {
+			return a.deny(ctx, "reauth_required"), nil
+		}
 	}
 	data, err := json.Marshal(input)
 	if err != nil {
@@ -282,6 +340,11 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 	if err = a.s.insert(ctx, tx, v.Actor, input, b, data); err != nil {
 		return empty, err
 	}
+	if input.Publish {
+		if _, err = tx.ExecContext(ctx, `INSERT INTO audit(actor,event,target,revision,request,job,outcome) VALUES(?,'loopback.publish',?,?,?,?, 'accepted')`, v.Actor, r.Target, v.Revision, v.Job, v.Job); err != nil {
+			return empty, err
+		}
+	}
 	reserved := rollback && q.priority == nil
 	if reserved {
 		q.priority, err = q.host.ReserveRollback()
@@ -294,6 +357,9 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 			q.releasePriority()
 		}
 		return empty, err
+	}
+	if protected {
+		delete(a.grants, d)
 	}
 	if rollback {
 		q.signalRollback()

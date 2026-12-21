@@ -320,6 +320,18 @@ func (s *Store) SetMemory(item site.Site, n int64) error {
 	if err := s.Upgrade(); err != nil {
 		return err
 	}
-	_, err := s.db.Exec("UPDATE environments SET memory_mib=? WHERE id=?", n, item.ID)
-	return err
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err = change(tx, "UPDATE environments SET memory_mib=? WHERE id=?", n, item.ID); err != nil {
+		return err
+	}
+	if s.request != "" {
+		if err = change(tx, `INSERT INTO jobs(id,operation,target,step,finished_at,request_id) VALUES(?,'site.memory',?,'complete',CURRENT_TIMESTAMP,?)`, uuid.NewString(), item.ID, s.request); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }

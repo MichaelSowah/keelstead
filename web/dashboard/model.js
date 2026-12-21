@@ -121,7 +121,7 @@ export function createModel(source) {
   }
   function closePanel() {
     const m = modal.value
-    if (m?.kind === 'application' && m.sending) return
+    if (['application', 'deployment'].includes(m?.kind) && m.sending) return
     if (m?.kind === 'inspect' && m.editing && m.file.body !== m.values.content) {
       m.exit = true
       return
@@ -311,7 +311,7 @@ export function createModel(source) {
                 pill(live ? 'Live' : 'Previous')
               ],
               act('Details', () =>
-                info(
+                s.live ? provided.releaseDetails(site, r) : info(
                   'Release r' + r.rev,
                   r.facts || [
                     ['Site', site.name],

@@ -21,7 +21,11 @@ import (
 // Copy in rowid order including holes. Hash both sides through the same
 // typed encoding (blobs are base64). Never install triggers until loaded.
 func transferRows(ctx context.Context, src inspect.Reader, to *sql.Tx, table string) (string, error) {
-	rows, err := src.QueryContext(ctx, "SELECT rowid,* FROM "+table+" ORDER BY rowid")
+	filter := ""
+	if table == "api_actions" {
+		filter = " WHERE operation IN ('register','rollback')"
+	}
+	rows, err := src.QueryContext(ctx, "SELECT rowid,* FROM "+table+filter+" ORDER BY rowid")
 	if err != nil {
 		return "", err
 	}
@@ -76,7 +80,7 @@ func checkedLayout(ctx context.Context, q inspect.Reader, want string) error {
 	return nil
 }
 
-func copyLegacy(ctx context.Context, src inspect.Reader, path string) error {
+func copyFive(ctx context.Context, src inspect.Reader, path string) error {
 	db, err := queueDB(path, true)
 	if err != nil {
 		return err
@@ -89,11 +93,12 @@ func copyLegacy(ctx context.Context, src inspect.Reader, path string) error {
 	defer tx.Rollback()
 	accounts, _, _ := strings.Cut(accountSchema, "CREATE TRIGGER")
 	backups, _, _ := strings.Cut(apiBackupSchema, "CREATE TRIGGER")
-	if _, err = tx.ExecContext(ctx, schema+accounts+backups+"DELETE FROM control;"); err != nil {
+	actions, _, _ := strings.Cut(fiveSchema, "CREATE TRIGGER")
+	if _, err = tx.ExecContext(ctx, schema+accounts+backups+actions+"DELETE FROM control;"); err != nil {
 		return err
 	}
 	sums := map[string]string{}
-	for _, table := range []string{"control", "operator", "requests", "acknowledgements", "api_backups", "dispatch_block", "audit", "denials", "sqlite_sequence"} {
+	for _, table := range []string{"control", "operator", "requests", "acknowledgements", "api_backups", "api_actions", "dispatch_block", "audit", "denials", "sqlite_sequence"} {
 		if table == "sqlite_sequence" {
 			if _, err = tx.ExecContext(ctx, "DELETE FROM sqlite_sequence"); err != nil {
 				return err
@@ -104,14 +109,14 @@ func copyLegacy(ctx context.Context, src inspect.Reader, path string) error {
 			return fmt.Errorf("copy %s: %w", table, err)
 		}
 	}
-	if _, err = tx.ExecContext(ctx, accountSchema+apiBackupSchema+"PRAGMA user_version=4;"); err != nil {
+	if _, err = tx.ExecContext(ctx, accountSchema+apiBackupSchema+fiveSchema+"PRAGMA user_version=5;"); err != nil {
 		return err
 	}
 	if err = tx.Commit(); err != nil {
 		return err
 	}
 	q := inspect.Queries(db)
-	if err = checkedLayout(ctx, q, legacyHash); err != nil {
+	if err = checkedLayout(ctx, q, fiveHash); err != nil {
 		return err
 	}
 	for table, sum := range sums {
@@ -141,9 +146,9 @@ func checksum(path string) (string, error) {
 	return fmt.Sprintf("%x", h.Sum(nil)), e
 }
 
-// ExportFour only writes inside a new private staging directory. The host
+// ExportFive only writes inside a new private staging directory. The host
 // holds both locks and publishes the entire directory with RENAME_NOREPLACE.
-func ExportFour(ctx context.Context, path, dir, server, inventory string, key []byte) error {
+func ExportFive(ctx context.Context, path, dir, server, inventory string, key []byte) error {
 	return inspect.Snapshot(ctx, path, func(q inspect.Reader, v int) error {
 		if err := checkedLayout(ctx, q, currentHash); err != nil {
 			return err
@@ -159,7 +164,7 @@ func ExportFour(ctx context.Context, path, dir, server, inventory string, key []
 			return errors.New("disable management, settle all work and pause dispatch before export")
 		}
 		db := filepath.Join(dir, "queue.db")
-		if err := copyLegacy(ctx, q, db); err != nil {
+		if err := copyFive(ctx, q, db); err != nil {
 			return err
 		}
 		evidence := filepath.Join(dir, "api_actions.jsonl")

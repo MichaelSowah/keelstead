@@ -30,7 +30,7 @@ The [job guide](JOBS.md) covers the optional `v0.3.4-rc.1` agent, request JSON a
 |---|---|
 | `keelstead agent status` | Inspect queue depth, incompatible jobs, manual pause, host checks and review holds. |
 | `keelstead agent pause` or `keelstead agent resume` | Suspend or restart dispatch. |
-| `keelstead queue export --to=4 --output=NEW_DIRECTORY` | v0.3.9 local root only. [Export a paused offline queue](JOBS.md#upgrade-order) for v0.3.8. Installation is separate. |
+| `keelstead queue export --to=5 --output=NEW_DIRECTORY` | v0.3.10 local root only. [Export a paused offline queue](JOBS.md#upgrade-order) for v0.3.9. Installation is separate. |
 | `keelstead job submit` | Read one typed request from stdin. Keep its UUID to recover a lost reply. |
 | `keelstead job list` or `keelstead job status ID` | Inspect recent requests or a specific outcome. |
 | `keelstead job cancel ID` | Withdraw pending work or request a safe stop for a standalone backup. |

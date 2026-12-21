@@ -39,7 +39,7 @@ func TestActionExportAndReturn(t *testing.T) {
 	ctx := t.Context()
 	out := filepath.Join(dir, "out")
 	must(t, os.Mkdir(out, 0700))
-	export := func() error { return ExportFour(ctx, path, out, "server", "inventory", key) }
+	export := func() error { return ExportFive(ctx, path, out, "server", "inventory", key) }
 	if export() == nil {
 		t.Fatal("unpaused export")
 	}
@@ -101,7 +101,7 @@ func TestActionExportAndReturn(t *testing.T) {
 	assertCount(t, db, 0, "sessions")
 	assertCount(t, db, 1, "api_backups WHERE job=? AND state='succeeded'", old.ID)
 	assertCount(t, db, 1, "sqlite_sequence WHERE name='audit' AND seq=199")
-	assertCount(t, db, 1, "pragma_user_version WHERE user_version=4")
+	assertCount(t, db, 1, "pragma_user_version WHERE user_version=5")
 	_, e = db.Exec("UPDATE requests SET state='queued' WHERE operation='rollback'")
 	must(t, e)
 	if prepareQueue(db, key) == nil {
@@ -112,13 +112,14 @@ func TestActionExportAndReturn(t *testing.T) {
 	if prepareQueue(db, vault.Generate()) == nil {
 		t.Fatal("accepted wrong key")
 	}
-	assertCount(t, db, 1, "pragma_user_version WHERE user_version=4")
+	assertCount(t, db, 1, "pragma_user_version WHERE user_version=5")
 	must(t, db.Close())
 	q, e := Open(copyPath, key, &fake{})
 	must(t, e)
 	defer q.Close()
 	assertCount(t, q.store.db, 2, "api_actions WHERE environment=? AND state='succeeded'", env)
-	assertCount(t, q.store.db, 6, "audit")
+	// The two state edits on the v5 copy also fire its audit trigger.
+	assertCount(t, q.store.db, 8, "audit")
 	_, e = q.store.db.Exec("UPDATE api_actions SET accepted=accepted+1")
 	must(t, e)
 	if _, _, e = InspectRetirement(ctx, copyPath, env); e == nil {
@@ -159,7 +160,7 @@ func TestUpgradeFourRequiresSettledHistory(t *testing.T) {
 			_, e = db.Exec("UPDATE requests SET state='switched',finished='now',payload=NULL; INSERT INTO acknowledgements VALUES('x','now'); DELETE FROM dispatch_block; UPDATE api_backups SET state='succeeded'")
 			must(t, e)
 			must(t, prepareQueue(db))
-			assertCount(t, db, 1, "pragma_user_version WHERE user_version=5")
+			assertCount(t, db, 1, "pragma_user_version WHERE user_version=6")
 			assertCount(t, db, 1, "acknowledgements")
 		})
 	}

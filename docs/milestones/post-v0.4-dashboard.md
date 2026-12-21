@@ -4,6 +4,16 @@
 
 This plan follows the reviewer's local click-through of `bin/dashboard-preview/Keelstead-Refined.html`, recorded in `bin/dashboard-preview/plan/dashboard-plan.md`. Both files are local. The tracked evidence is the [Interactions and Refined audit](v0.3.8-audit.md#inventory) at `a2b755c`, the [CLI reference](../CLI.md) and the [command list](../../cmd/keelstead/main.go) at `2e6ec68`. The [feature map](#feature-map-and-preview-labels) replaces the audit's planning labels for future work and preserves the historical record.
 
+## Everyday hosting
+
+**Owner decision.** Operators should be able to manage everyday hosting, configuration,
+source approval and public exposure entirely in the dashboard. Validate inputs, show the
+exact change and require explicit confirmation. The agent enforces server-side policy and
+requires additional authorization for sensitive infrastructure changes. Keep the CLI for
+automation and emergency recovery. Ordinary hosting should never require a terminal.
+Keep sites serving independently of the dashboard. Track any temporary CLI fallback under
+rule 1 as a gap in the everyday operator walkthrough.
+
 ## Rules for every release
 
 1. **Review each action first.** Review the target, operator permission, inputs, disclosure, effects and recovery before implementation. A failed action stays in the terminal. Omit its button, document the fallback and ship the independently accepted remainder. Where the engine lacks the capability, ship no control until it exists.
@@ -29,7 +39,12 @@ The [v0.3.8 and v0.3.9 contracts](v0.3.md#v038-read-only-dashboard) stand. The n
 
 ### v0.3.10 Deploy and run
 
-**First review** repository and origin approval separately from private launch, discard, activation, each lifecycle action and memory changes. A previously approved source remains usable if approval stays local.
+Follow the [four delivery steps](v0.3.10-plan.md#c--four-delivery-steps). Start with private
+deployment, discard and activation from approved sources. Then review repository approval,
+followed by origin approval and public exposure of a loopback service under separate contracts.
+Finish with lifecycle actions and memory. Source approvals and public loopback switches require
+fresh password verification by the agent. A previously approved source remains usable if an
+approval action misses review.
 
 - [Authorize and launch](../CLI.md#private-candidates) with `site authorize` and `site deploy`. Require a digest-pinned image in the approved repository for PHP, Go, Node.js or Docker. Recheck exact upstream approval and address pinning for a proxy. Explain that a dry run does not prove readiness. Show verified release identity and deployment history in the site and server views. Use `site discard` only for the selected private candidate. Show `ci history` for the site as a read-only list. Installing CI deploy keys needs new engine work and stays in v1.x.
 - [Go live](../CLI.md#routing-and-rollback) with `site activate`. Confirm candidate ID, expected revision and local or public visibility. First activation expects revision zero and fixes visibility. Preserve live service on readiness failure. Reject a changed artifact, domain identity or revision.

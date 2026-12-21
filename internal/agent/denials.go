@@ -25,7 +25,7 @@ type denialBuffer struct {
 
 func denialReason(reason string) string {
 	switch reason {
-	case "action_limit", "domain_taken", "dispatch_paused", "dispatch_blocked", "stale_plan", "origin", "csrf", "session", "login", "throttled", "invalid", "unavailable", "anonymous", "busy", "not_found", "backup_limit", "conflict", "stale_revision", "insufficient_storage":
+	case "reauth_expired", "reauth_throttled", "reauth_denied", "reauth_required", "port_reserved", "port_range_overlap", "repository_locked", "review_hold", "action_limit", "domain_taken", "dispatch_paused", "dispatch_blocked", "stale_plan", "origin", "csrf", "session", "login", "throttled", "invalid", "unavailable", "anonymous", "busy", "not_found", "backup_limit", "conflict", "stale_revision", "insufficient_storage":
 		return reason
 	default:
 		return "invalid"
@@ -39,10 +39,11 @@ func (b *denialBuffer) merge(k bucket, n int64) {
 		b.counts[k] += n
 	}
 }
-func (b *denialBuffer) add(reason string) {
+func (b *denialBuffer) add(reason string) { b.addAt(reason, time.Now()) }
+func (b *denialBuffer) addAt(reason string, now time.Time) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.merge(bucket{time.Now().Unix() / 60, denialReason(reason)}, 1)
+	b.merge(bucket{now.Unix() / 60, denialReason(reason)}, 1)
 }
 func (b *denialBuffer) flush(db *sql.DB) error {
 	b.mu.Lock()

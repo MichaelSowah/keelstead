@@ -5,6 +5,7 @@ package engine
 
 import (
 	"encoding/json"
+	"errors"
 	"net/netip"
 	"strings"
 	"testing"
@@ -19,10 +20,11 @@ func TestImageIdentity(t *testing.T) {
 	digest := "@sha256:" + strings.Repeat("a", 64)
 	image := "docker.io/team/demo" + digest
 	var res client.ImageInspectResult
-	if err := json.Unmarshal([]byte(`{"Id":"test","Config":{}}`), &res); err != nil {
+	if err := json.Unmarshal([]byte(`{"Config":{}}`), &res); err != nil {
 		t.Fatal(err)
 	}
 	res.Architecture = target.Architecture
+	res.ID = strings.TrimPrefix(digest, "@")
 	res.Os = "linux"
 	res.RepoDigests = []string{"team/demo" + digest}
 	if err := verifyImage(image, res); err != nil {
@@ -60,8 +62,18 @@ func TestPrivateBinding(t *testing.T) {
 		t.Fatal("missing persistent binding accepted")
 	}
 	c.HostConfig = h
+	c.Image = "sibling-id"
+	if _, err := binding(s, c); !errors.Is(err, ErrImagePull) {
+		t.Fatal("image mismatch lost its fixed failure", err)
+	}
+	c.Image = s.Candidate.ImageID
 	if port, err := binding(s, c); err != nil || port != 32768 {
 		t.Fatal(port, err)
+	}
+	s.Candidate.Port = 32768
+	c.HostConfig.Memory = 512 << 20
+	if state, err := runtimeState(s, c); err != nil || state.MemoryMiB != 512 {
+		t.Fatal(state, err)
 	}
 	b[0].HostIP = netip.MustParseAddr("0.0.0.0")
 	if _, err := binding(s, c); err == nil {
@@ -173,5 +185,13 @@ func TestReleaseBridgeLimits(t *testing.T) {
 	}
 	if CheckReleaseSize(60) != nil || CheckReleaseSize(61) == nil {
 		t.Fatal("expected room for web plus 60 processes")
+	}
+}
+
+func TestContainerPortReservation(t *testing.T) {
+	for _, p := range []int{9999, 10000, 15555, 19999, 20000, 32768} {
+		if containerPortAllowed(p) != (p < 10000 || p > 19999) {
+			t.Fatal(p)
+		}
 	}
 }

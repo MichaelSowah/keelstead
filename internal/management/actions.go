@@ -20,6 +20,9 @@ type RollbackGroup struct {
 	Replicas int    `json:"replicas"`
 }
 type RollbackPlan struct {
+	Origin          string          `json:"origin,omitempty"`
+	Address         string          `json:"address,omitempty"`
+	Publish         bool            `json:"publish,omitempty"`
 	Domain          string          `json:"domain"`
 	CurrentRevision int64           `json:"currentRevision"`
 	TargetRevision  int64           `json:"targetRevision"`
@@ -49,6 +52,7 @@ type RegistrationPlan struct {
 	Digest      string      `json:"planDigest"`
 }
 type ActionInput struct {
+	Publish bool `json:"publish,omitempty"`
 	Application
 	Revision    int64  `json:"expectedRevision,omitempty"`
 	TypedDomain string `json:"typedDomain,omitempty"`
@@ -109,6 +113,12 @@ func ParseAction(op string, data []byte) (in ActionInput, ok bool) {
 		delete(fields, "planDigest")
 	}
 	if op == "rollback" {
+		if fields["publish"] {
+			if !in.Publish {
+				return in, false
+			}
+			delete(fields, "publish")
+		}
 		name, e := site.Domain(in.TypedDomain)
 		return in, needs("typedDomain", "expectedRevision") && in.Revision >= 2 && e == nil && name == in.TypedDomain
 	}
@@ -145,15 +155,21 @@ func parseAction(r *http.Request, q *Request) {
 		op = "register_preview"
 	default:
 		tail, ok := strings.CutPrefix(r.URL.Path, root+"/")
-		target, route := strings.CutSuffix(tail, "/rollback")
+		target, name, route := strings.Cut(tail, "/")
+		verb, preview := strings.CutSuffix(name, "/preview")
+		if !DeploymentAction(verb) && (verb != "rollback" || preview) {
+			return
+		}
 		if !ok || !route || len(target) != 36 || strings.Contains(target, "/") {
 			return
 		}
-		id = target
-		op = "rollback"
+		id, op = target, verb
+		if preview {
+			op += "_preview"
+		}
 	}
 	key := r.Header.Get("Idempotency-Key")
-	if op == "register_preview" {
+	if strings.HasSuffix(op, "_preview") {
 		if len(r.Header.Values("Idempotency-Key")) != 0 {
 			return
 		}
@@ -168,7 +184,11 @@ func parseAction(r *http.Request, q *Request) {
 	if e != nil {
 		return
 	}
-	if _, ok := ParseAction(op, data); !ok {
+	if DeploymentAction(strings.TrimSuffix(op, "_preview")) {
+		if _, ok := ParseDeployment(op, data); !ok {
+			return
+		}
+	} else if _, ok := ParseAction(op, data); !ok {
 		return
 	}
 	q.Action, q.Target, q.Key, q.Body = op, id, key, data

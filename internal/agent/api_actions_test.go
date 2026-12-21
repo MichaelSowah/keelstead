@@ -17,7 +17,8 @@ import (
 
 type actionFixture struct {
 	*submissionHost
-	taken bool
+	taken   bool
+	publish bool
 }
 
 var testDigest = strings.Repeat("a", 64)
@@ -25,7 +26,7 @@ var testDigest = strings.Repeat("a", 64)
 func (f *actionFixture) ManagementRollback(ctx context.Context, id string) (management.RollbackPlan, Binding, error) {
 	b := f.binding
 	b.Environment = id
-	return management.RollbackPlan{Domain: "one.test", Eligible: true, CurrentRevision: 3, Digest: testDigest}, b, f.failure
+	return management.RollbackPlan{Publish: f.publish, Domain: "one.test", Eligible: true, CurrentRevision: 3, Digest: testDigest}, b, f.failure
 }
 func (f *actionFixture) ManagementRegistration(ctx context.Context, in management.Application) (management.RegistrationPlan, Binding, error) {
 	b := f.binding

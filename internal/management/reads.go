@@ -5,6 +5,7 @@ package management
 
 import (
 	"net/http"
+	"strconv"
 	"strings"
 )
 
@@ -164,13 +165,14 @@ type BackupList struct {
 // the latest settings revision; values, images and proxy addresses never
 // leave the agent. Pending means that revision is not live yet.
 type SiteSettings struct {
-	Port       int        `json:"port"`
-	HealthPath string     `json:"healthPath"`
-	MemoryMiB  int64      `json:"memoryMiB"`
-	Uploads    bool       `json:"uploads"`
-	SPA        bool       `json:"spa"`
-	Variables  []Variable `json:"variables"`
-	Pending    bool       `json:"pending"`
+	Port          int        `json:"port"`
+	HealthPath    string     `json:"healthPath"`
+	MemoryMiB     int64      `json:"memoryMiB"`
+	LiveMemoryMiB *int64     `json:"liveMemoryMiB"`
+	Uploads       bool       `json:"uploads"`
+	SPA           bool       `json:"spa"`
+	Variables     []Variable `json:"variables"`
+	Pending       bool       `json:"pending"`
 }
 
 // Variable is an application setting's name and whether it is secret.
@@ -279,6 +281,17 @@ type AuditEvent struct {
 
 // AuditEvents are the event codes the audit read returns.
 var AuditEvents = map[string]bool{
+	"reauth.verified": true, "loopback.publish": true,
+	"launch.accepted": true, "launch.transition": true,
+	"discard.accepted": true, "discard.transition": true,
+	"activate.accepted": true, "activate.transition": true,
+	"approve-repository.accepted": true, "approve-repository.transition": true,
+	"approve-origin.accepted": true, "approve-origin.transition": true,
+	"stop.accepted": true, "stop.transition": true,
+	"start.accepted": true, "start.transition": true,
+	"restart.accepted": true, "restart.transition": true,
+	"memory.accepted": true, "memory.transition": true,
+
 	"register.accepted": true, "register.transition": true, "rollback.accepted": true, "rollback.transition": true,
 	"session.login": true, "session.logout": true, "backup.accepted": true, "backup.transition": true,
 	"operator.create": true, "operator.reset": true, "operator.revoke": true, "sessions.revoke": true,
@@ -486,7 +499,14 @@ func parseRead(r *http.Request, req *Request) {
 		return
 	}
 	if rest, ok := strings.CutPrefix(r.URL.Path, list+"/"); ok {
-		for suffix, action := range map[string]string{"/rollback/preview": "rollback_preview", "/releases": "releases", "/domains": "domains", "/databases": "databases", "/backups": "backups", "/settings": "settings", "/staging": "staging"} {
+		if id, raw, ok := strings.Cut(rest, "/releases/"); ok {
+			n, err := strconv.ParseInt(raw, 10, 64)
+			if len(id) == 36 && !strings.Contains(id, "/") && err == nil && ValidRevision(n) && strconv.FormatInt(n, 10) == raw {
+				req.Action, req.Target, req.Revision = "release", id, &n
+			}
+			return
+		}
+		for suffix, action := range map[string]string{"/sources": "sources", "/candidate": "candidate", "/ci": "ci", "/rollback/preview": "rollback_preview", "/releases": "releases", "/domains": "domains", "/databases": "databases", "/backups": "backups", "/settings": "settings", "/staging": "staging"} {
 			if id, ok := strings.CutSuffix(rest, suffix); ok && len(id) == 36 && !strings.Contains(id, "/") {
 				req.Action, req.Target = action, id
 				return
