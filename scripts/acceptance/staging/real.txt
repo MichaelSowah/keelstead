@@ -263,3 +263,151 @@ func TestDashboardLiveLab(t *testing.T) {
 		t.Log(op, out)
 	}
 }
+
+func TestLaravelLifecycle(t *testing.T) {
+	if _, e := os.Stat("/run/.containerenv"); e != nil || os.Getenv("KS_ISOLATED_GUEST") != "1" {
+		t.Fatal("isolated guest required")
+	}
+	m, _ := deploymentLab(t)
+	m.router = Sites().router
+	m.connect = Sites().connect
+	command := func(args ...string) string {
+		t.Helper()
+		out, e := exec.Command(args[0], args[1:]...).CombinedOutput()
+		if e != nil {
+			t.Fatalf("%s %s %v", args, out, e)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	must(t, os.WriteFile(policyPath, []byte(bridgeRules), 0644))
+	must(t, os.WriteFile(unitPath, []byte(bridgeUnit), 0644))
+	command("systemctl", "daemon-reload")
+	command("systemctl", "enable", "--now", "keelstead-network")
+	must(t, networkReady())
+	m.services = func() []Check { return []Check{{"bridge", networkReady()}} }
+	for _, v := range []string{"pkg", "cli"} {
+		t.Run(v, func(t *testing.T) {
+			ctx := t.Context()
+			s, e := m.Create(site.Spec{Domain: v + ".test", Type: "docker", Health: "/", Port: 8080})
+			must(t, e)
+			change := func(op string, in management.Selection) {
+				t.Helper()
+				s = applyDeployment(t, m, s, op, in)
+				t.Log(op, s.Revision)
+			}
+			previous := func(mode string) {
+				h := m.host
+				t.Log(command("/tmp/previous.test", "-test.run=^TestSchedulerPrevious$", "-test.v", "--", h.config, h.data, h.logs, h.run, h.sites, s.Domain, mode))
+			}
+			check := func(want string) {
+				got := command("curl", "-fsS", "--max-time", "5", "--resolve", s.Domain+":8443:127.0.0.1", "--cacert", "/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt", "https://"+s.Domain+":8443/")
+				if got != want {
+					t.Fatal("wrong release", got)
+				}
+			}
+			launch := func(n string) { change("launch", management.Selection{Digest: string(read(t, "/tmp/digest"+v+n))}) }
+			activate := func() management.Selection {
+				return management.Selection{Candidate: s.Candidate.ID, Visibility: "local"}
+			}
+			change("approve-repository", management.Selection{Repository: "127.0.0.1:5015/demo/" + v})
+			launch("1")
+			change("activate", activate())
+			check("1")
+			change("uploads-enable", management.Selection{})
+			previous("create")
+			name := "keelstead-" + s.ID + "-scheduler"
+			id := command("docker", "inspect", "--format", "{{.Id}}", name)
+			if _, _, e = m.ForceScheduler(ctx, s.Domain, "bad"); e == nil {
+				t.Fatal("bad token accepted")
+			}
+			_, token, e := m.ForceScheduler(ctx, s.Domain, "")
+			must(t, e)
+			if e = m.SetProcess(ctx, s.Domain, site.Process{Role: "scheduler"}); e == nil {
+				t.Fatal("legacy drain accepted")
+			}
+			if _, _, e = m.ForceScheduler(ctx, s.Domain, token); e == nil {
+				t.Fatal("stale token accepted")
+			}
+			target, token, e := m.ForceScheduler(ctx, s.Domain, "")
+			must(t, e)
+			if target != id {
+				t.Fatal(target, id)
+			}
+			_, _, e = m.ForceScheduler(ctx, s.Domain, token)
+			must(t, e)
+			must(t, m.Reconcile(ctx))
+			t.Log("v0.3.11 legacy pending disable recovered", id)
+			dir, e := m.host.uploadDir(s, false, 65532)
+			must(t, e)
+			enable := func(seconds int) {
+				change("scheduler-enable", management.Selection{Definition: "laravel-scheduler-v1", Drain: seconds})
+			}
+			enable(3)
+			replacement := command("docker", "inspect", "--format", "{{.Id}} {{.State.StartedAt}} {{.HostConfig.Init}}", name)
+			previous("inspect")
+			if !strings.HasSuffix(replacement, " true") || replacement != command("docker", "inspect", "--format", "{{.Id}} {{.State.StartedAt}} {{.HostConfig.Init}}", name) {
+				t.Fatal("v0.3.11 did not preserve initialized scheduler")
+			}
+
+			if _, _, e = m.ForceScheduler(ctx, s.Domain, ""); e == nil {
+				t.Fatal("new scheduler force permitted")
+			}
+			launch("2")
+			touch := func(file string) { must(t, os.WriteFile(dir+"/"+file, nil, 0644)) }
+			wait := func(file string, limit time.Duration) {
+				until := time.Now().Add(limit)
+				for time.Now().Before(until) {
+					if _, e := os.Stat(dir + "/" + file); e == nil {
+						return
+					}
+					time.Sleep(100 * time.Millisecond)
+				}
+				t.Fatal("no", file, command("docker", "logs", "--tail", "20", name))
+			}
+			touch("background")
+			wait("started", 70*time.Second)
+			time.Sleep(time.Second)
+			before := command("docker", "inspect", "--format", "{{.Id}} {{.State.StartedAt}}", name)
+			top := command("docker", "top", name, "-o", "pid,ppid,args")
+			t.Log(top)
+			if !strings.Contains(top, "task.php") || strings.Contains(top, "schedule:run") {
+				t.Fatal("not detached")
+			}
+			j, r := reviewDeployment(t, m, s, "activate", activate())
+			got := m.Execute(ctx, j, r, func() bool { return true })
+			if got.State != agent.Failed || got.Info != "scheduler_drain_pending" || m.Recover(j) != got {
+				t.Fatal(got)
+			}
+			check("1")
+			if command("docker", "inspect", "--format", "{{.Id}} {{.State.StartedAt}}", name) != before {
+				t.Fatal("scheduler restarted")
+			}
+			touch("release")
+			wait("done", 5*time.Second)
+			for _, f := range []string{"background", "started", "release", "done"} {
+				must(t, os.Remove(dir+"/"+f))
+			}
+			t.Log("background task survived deadline, unchanged scheduler and original live release")
+			change("activate", activate())
+			check("2")
+			change("stop", management.Selection{})
+			change("start", management.Selection{})
+			check("2")
+			change("scheduler-disable", management.Selection{})
+			enable(20)
+			touch("foreground")
+			wait("started", 70*time.Second)
+			start := time.Now()
+			go func() { time.Sleep(3 * time.Second); _ = os.WriteFile(dir+"/release", nil, 0644) }()
+			change("scheduler-disable", management.Selection{})
+			if time.Since(start) < 3*time.Second || string(read(t, dir+"/done")) != "done" {
+				t.Fatal("foreground task interrupted")
+			}
+			t.Log("drained after foreground completion", time.Since(start))
+			must(t, os.Remove(dir+"/foreground"))
+			enable(6)
+			must(t, m.Delete(ctx, s.Domain, Confirmation(s)))
+			t.Log("retired with scheduler enabled")
+		})
+	}
+}

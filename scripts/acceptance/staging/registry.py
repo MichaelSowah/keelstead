@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-import json, hashlib, tarfile, io, gzip, http.server
+import os, json, hashlib, tarfile, io, gzip, http.server
 files = {}
 
 def item(media, data):
@@ -28,6 +28,10 @@ for v in [1, 2]:
     typ = base + 'distribution.manifest.v2+json'
     key = item(typ, {'schemaVersion': 2, 'mediaType': typ, 'config': config, 'layers': [layer]})['digest']
     open('/tmp/digest' + str(v), 'w').write(key)
+
+if os.path.isfile('/tmp/laravel_registry.py'):
+    import laravel_registry
+    laravel_registry.publish(item, base)
 
 class Registry(http.server.BaseHTTPRequestHandler):
 

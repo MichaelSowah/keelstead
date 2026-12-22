@@ -94,8 +94,8 @@ func TestLaravelCommands(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Log(variant, cmd, "SIGTERM", time.Since(start), "timeout", expired)
-			if pcntl == "1" && role == "worker" && expired {
-				t.Fatal("worker failed graceful drain")
+			if (role == "scheduler" || pcntl == "1") && expired {
+				t.Fatal(role, "failed graceful drain")
 			}
 			if expired {
 				docker("rm", "-f", c.ID)

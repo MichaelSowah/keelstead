@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Compiled only against the tagged v0.3.11 source.
+package host
+
+import (
+	"os"
+	"testing"
+
+	"github.com/keelstead/keelstead/internal/site"
+)
+
+func TestSchedulerPrevious(t *testing.T) {
+	if _, err := os.Stat("/run/.containerenv"); err != nil || len(os.Args) < 7 {
+		t.Fatal("guest only")
+	}
+	a := os.Args[len(os.Args)-7:]
+	m := Sites()
+	m.host = layout{a[0], a[1], a[2], a[3], a[4]}
+	m.supported = func() error { return nil }
+	m.services = func() []Check { return nil }
+	if a[6] == "create" {
+		must(t, m.SetProcess(t.Context(), a[5], site.Process{Role: "scheduler", Enabled: true, GraceSeconds: 3, Args: []string{"php", "artisan", "schedule:work"}}))
+	} else if a[6] == "inspect" {
+		must(t, m.Reconcile(t.Context()))
+	} else {
+		t.Fatal("unknown mode")
+	}
+	p, e := m.ProcessStatus(t.Context(), a[5], "scheduler")
+	if e != nil || p.State != "running" || !p.Enabled || p.Draining {
+		t.Fatal(p, e)
+	}
+	t.Log("v0.3.11", a[6], p)
+}

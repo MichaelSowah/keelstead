@@ -22,7 +22,23 @@ go test -c -overlay="$g/overlay.json" ./internal/host -o "$g/real.test"
 podman run -d --rm --network=none --systemd=always --privileged --pull=never localhost/keelstead-step-a:lab >"$g/cid"
 id=$(cat "$g/cid")
 for file in nft.deb service registry.py real.test;do podman cp "$g/$file" "$id:/tmp/$file";done
-podman exec -i "$id" bash -se <<'END'
+testname=TestDashboardLiveLab
+if [[ ${LARAVEL_LIFECYCLE:-0} = 1 ]]; then
+  base=$src/../processes
+  testname=TestLaravelLifecycle
+  test "$(git rev-parse 'v0.3.11^{}')" = f3e1b726c81bb9eb831b15f752a512efb6947e17
+  mkdir "$g/old"
+  git archive f3e1b72 | tar xf - -C "$g/old"
+  (cd "$g/old"
+   printf '{"Replace":{"%s/internal/host/legacy_test.go":"%s/laravel_previous.txt"}}\n' "$PWD" "$base" >"$g/old.json"
+   go test -c -overlay="$g/old.json" ./internal/host -o "$g/previous.test")
+  podman cp "$g/previous.test" "$id:/tmp/"
+  podman cp "$base/laravel_registry.py" "$id:/tmp/"
+  for variant in cli pkg; do
+    podman exec -i "$id" sh -c "cat >/tmp/$variant.tar" <"$LARAVEL_IMAGES/$variant.tar"
+  done
+fi
+podman exec -i -e TESTNAME="$testname" "$id" bash -se <<'END'
 test -f /run/.containerenv
 test "$(ls /sys/class/net)" = lo
 dpkg-deb -x /tmp/nft.deb /
@@ -41,7 +57,7 @@ printf 'http://127.0.0.1:8080 {\n    bind 127.0.0.1\n    respond "Keelstead" 200
 systemctl daemon-reload
 systemctl start caddy docker postgresql
 systemctl is-active caddy registry docker postgresql
-curl --retry 5 --retry-connrefused -fsS http://127.0.0.1:5015/v2/
+curl --retry 12 --retry-delay 2 --retry-connrefused -fsS http://127.0.0.1:5015/v2/
 test -s /tmp/digest1
 docker version --format '{{.Server.Version}}'
 caddy version
@@ -55,5 +71,5 @@ ip -n remote addr add 192.0.2.2/24 dev lab1
 ip -n remote link set lab1 up
 systemd-run --unit=egress /usr/sbin/ip netns exec remote /usr/bin/python3 -m http.server 8081
 curl --retry 4 --retry-connrefused -fsS -o /dev/null http://192.0.2.2:8081
-KS_ISOLATED_GUEST=1 /tmp/real.test -test.v -test.run '^TestDashboardLiveLab$'
+KS_ISOLATED_GUEST=1 /tmp/real.test -test.v -test.run "^${TESTNAME}$"
 END

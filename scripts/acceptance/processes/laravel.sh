@@ -27,4 +27,4 @@ systemctl start docker
 docker version --format '{{.Server.Version}}'
 END
 for t in cli pkg;do podman exec -i "$id" docker load <"${LARAVEL_IMAGES:?}/$t.tar";done
-podman exec -e KS_ISOLATED_GUEST=1 "$id" /tmp/lab -test.v -test.run '^TestLaravelCommands$'
+podman exec -e KS_ISOLATED_GUEST=1 "$id" /tmp/lab -test.v -test.run '^Test(LaravelCommands|SchedulerTickRace)$'
