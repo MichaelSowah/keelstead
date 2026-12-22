@@ -351,6 +351,9 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 		if err = q.store.db.QueryRowContext(ctx, "SELECT outcome FROM api_actions WHERE job=?", id).Scan(&result); err != nil {
 			return nil, err
 		}
+		if management.BackupAction(h.operation) && h.state == Success && backup.ValidID(result) {
+			out.Archive = result
+		}
 		if (h.operation == "stop" || h.operation == "activate") && (h.state == Review || h.state == Failed) && (result == "scheduler_drain_pending" || result == "scheduler_legacy") {
 			out.ResultCode = result
 		}
@@ -359,7 +362,7 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 		}
 		if h.state == Failed {
 			switch result {
-			case "database_incomplete", "retirement_pending", "domain_taken", "stale_plan", "image_pull_failed", "readiness_failed", "capacity", "storage", "start_failed", "settings_limit", "drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "unavailable":
+			case "transfer_failed", "verification_failed", "backup_failed", "partial_backup", "database_incomplete", "retirement_pending", "domain_taken", "stale_plan", "image_pull_failed", "readiness_failed", "capacity", "storage", "start_failed", "settings_limit", "drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "unavailable":
 				out.ResultCode = result
 			}
 		}

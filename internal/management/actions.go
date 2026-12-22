@@ -155,6 +155,9 @@ func parseAction(r *http.Request, q *Request) {
 		op = "register_preview"
 	default:
 		tail, ok := strings.CutPrefix(r.URL.Path, root+"/")
+		if !ok {
+			tail = strings.TrimPrefix(r.URL.Path, "/api/v1/")
+		}
 		target, name, route := strings.Cut(tail, "/")
 		verb, preview := strings.CutSuffix(name, "/preview")
 		if name == "env-set/lookup" || name == "env-set/cancel" {
@@ -162,7 +165,17 @@ func parseAction(r *http.Request, q *Request) {
 		} else if !DeploymentAction(verb) && (verb != "rollback" || preview) {
 			return
 		}
-		if !ok || !route || len(target) != 36 || strings.Contains(target, "/") {
+		if ServerAction(verb) {
+			name, allowed := strings.CutPrefix(r.URL.Path, "/api/v1/server/")
+			if !allowed {
+				return
+			}
+			verb, preview = strings.CutSuffix(name, "/preview")
+			if !ServerAction(verb) {
+				return
+			}
+			target = ""
+		} else if !ok || !route || len(target) != 36 || strings.Contains(target, "/") {
 			return
 		}
 		id, op = target, verb

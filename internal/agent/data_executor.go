@@ -7,14 +7,64 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"github.com/keelstead/keelstead/internal/management"
 	"time"
 )
+
+// ArchiveWork owns only archive pins, never an inventory writer or slot.
+type ArchiveWork interface {
+	Run(context.Context, func() bool) Result
+	Close()
+}
+type archiveHost interface {
+	ArchiveAction(context.Context, Job, Request, func() bool) (Result, ArchiveWork)
+	RecoverArchive(Job, Request) Result
+}
+type transfer struct {
+	id       string
+	deadline time.Time
+	work     ArchiveWork
+}
+
+func (q *Queue) runArchive(t transfer) Result {
+	defer t.work.Close()
+	ctx, cancel := context.WithDeadline(context.Background(), t.deadline)
+	defer cancel()
+	return t.work.Run(ctx, func() bool { return q.store.allowSend(ctx, t.id) })
+}
+
+// Only the I/O executor consumes handoffs. The two-action limit bounds
+// this list, with one pin per surviving archive. No second capture.
+func (q *Queue) resumeTransfer() (bool, error) {
+	q.mu.Lock()
+	if q.stopping || len(q.transfers) == 0 {
+		q.mu.Unlock()
+		return false, nil
+	}
+	t := q.transfers[0]
+	ok, e := q.store.claimTransfer(context.Background(), t.id)
+	if e != nil {
+		q.mu.Unlock()
+		return false, e
+	}
+	q.transfers = q.transfers[1:]
+	q.mu.Unlock()
+	result := Result{Failed, "transfer_failed"}
+	if ok {
+		result = q.runArchive(t)
+	} else {
+		t.work.Close()
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return true, q.store.finish(t.id, result)
+}
 
 // Only enable verbs with an installed host implementation. Unlike runOne,
 // leave a waiter cancellable in queued until the host has the writer and
 // validates the review. Poll in bounded attempts so pause, stop, withdraw
 // and earlier holds cannot leave a ticket behind.
-func (q *Queue) dataCandidate(ctx context.Context, reserved map[string]string) (Job, Request, error) {
+func (q *Queue) dataCandidate(ctx context.Context, reserved map[string]string, capture bool) (Job, Request, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if q.stopping || q.paused || q.reason != "" {
@@ -22,8 +72,12 @@ func (q *Queue) dataCandidate(ctx context.Context, reserved map[string]string) (
 	}
 	busy, _ := json.Marshal(reserved)
 	var id string
+	verbs := "'database-create'," + archiveOps
+	if capture {
+		verbs = captureOps
+	}
 	err := q.store.db.QueryRowContext(ctx, dispatchSQL+`SELECT id FROM candidates
- WHERE operation='database-create' AND executor IS NULL AND earlier IS NULL AND reserved IS NULL AND hold IS NULL
+ WHERE operation IN (`+verbs+`) AND executor IS NULL AND earlier IS NULL AND reserved IS NULL AND hold IS NULL
  ORDER BY position LIMIT 1`, string(busy)).Scan(&id)
 	if err != nil {
 		return Job{}, Request{}, err
@@ -44,7 +98,15 @@ func (q *Queue) dataCandidate(ctx context.Context, reserved map[string]string) (
 }
 
 func (q *Queue) runData(ctx context.Context) (bool, error) {
-	j, r, err := q.dataCandidate(ctx, q.reservations())
+	return q.runLane(ctx, false)
+}
+func (q *Queue) runLane(ctx context.Context, capture bool) (bool, error) {
+	if !capture {
+		if did, e := q.resumeTransfer(); did || e != nil {
+			return did, e
+		}
+	}
+	j, r, err := q.dataCandidate(ctx, q.reservations(), capture)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -55,7 +117,8 @@ func (q *Queue) runData(ctx context.Context) (bool, error) {
 	defer cancel()
 	var claimed bool
 	var claimErr error
-	result := q.host.Execute(wait, j, r, func() bool {
+	var deadline time.Time
+	claim := func() bool {
 		q.mu.Lock()
 		defer q.mu.Unlock()
 		if claimed || q.paused || q.stopping || q.reason != "" || wait.Err() != nil {
@@ -68,8 +131,46 @@ func (q *Queue) runData(ctx context.Context) (bool, error) {
 		if claimErr == nil && eligible {
 			claimed, claimErr = q.store.claimData(wait, j.ID, j.Operation)
 		}
+		if claimed {
+			limit := 6 * time.Hour
+			if j.Operation == "site-verify" || j.Operation == "host-verify" {
+				limit = time.Hour
+			}
+			deadline = time.Now().Add(limit)
+		}
 		return claimed
-	})
+	}
+	var result Result
+	if management.BackupAction(j.Operation) {
+		h, ok := q.host.(archiveHost)
+		if !ok {
+			return false, errors.New("missing archive executor")
+		}
+		var work ArchiveWork
+		result, work = h.ArchiveAction(wait, j, r, claim)
+		if work != nil {
+			if !claimed {
+				work.Close()
+				return false, errAction
+			}
+			t := transfer{j.ID, deadline, work}
+			if capture {
+				q.mu.Lock()
+				defer q.mu.Unlock()
+				ok, e := q.store.published(context.Background(), j.ID)
+				if !ok || e != nil {
+					work.Close()
+					return false, errors.Join(e, errAction)
+				}
+				q.transfers = append(q.transfers, t)
+				q.notify()
+				return true, nil
+			}
+			result = q.runArchive(t)
+		}
+	} else {
+		result = q.host.Execute(wait, j, r, claim)
+	}
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if claimErr != nil && !errors.Is(claimErr, context.DeadlineExceeded) && !errors.Is(claimErr, context.Canceled) {
@@ -82,16 +183,16 @@ func (q *Queue) runData(ctx context.Context) (bool, error) {
 		if result.State != Failed {
 			return false, nil
 		}
-	} else if result.State != Success && result.State != Failed && result.State != Review {
+	} else if result.State != Cancelled && result.State != Success && result.State != Failed && result.State != Review {
 		result = Result{Review, "interrupted background job"}
 	}
 	q.notify()
 	return true, q.store.finish(j.ID, result)
 }
 
-func (q *Queue) dataLoop(ctx context.Context) error {
+func (q *Queue) dataLoop(ctx context.Context, capture bool) error {
 	for ctx.Err() == nil {
-		did, e := q.runData(ctx)
+		did, e := q.runLane(ctx, capture)
 		if e != nil && ctx.Err() == nil {
 			return e
 		}

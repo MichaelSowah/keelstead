@@ -11,6 +11,8 @@ import (
 )
 
 type CatalogueRow struct {
+	Job       string `json:"jobId,omitempty"`
+	Skipped   string `json:"skipped,omitempty"`
 	Kind      string `json:"kind"`
 	ID        string `json:"id"`
 	Scope     string `json:"scope"`

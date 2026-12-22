@@ -52,7 +52,7 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 	}
 	op, preview := strings.CutSuffix(r.Action, "_preview")
 	in, ok := management.ParseDeployment(r.Action, r.Body)
-	if !ok || !backup.ValidID(r.Target) || !backup.ValidID(actor) || len(r.Password) != 0 || r.Cursor != "" || r.Revision != nil || preview && r.Key != "" || !preview && !backup.ValidID(r.Key) {
+	if !ok || (serverAction(op) && r.Target != "") || (!serverAction(op) && !backup.ValidID(r.Target)) || !backup.ValidID(actor) || len(r.Password) != 0 || r.Cursor != "" || r.Revision != nil || preview && r.Key != "" || !preview && !backup.ValidID(r.Key) {
 		return a.deny(ctx, "invalid"), nil
 	}
 	data, _ := json.Marshal(in)
@@ -88,6 +88,12 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 	}
 	in.Selection.ReviewedPlan = in.Plan
 	p, b, err := host.ManagementDeployment(ctx, r.Target, op, in.Selection)
+	if serverAction(op) && err == nil {
+		if p.ServerID != b.Server || !b.validScope(op, serverLabel(b.Server), p.Revision) || p.Domain != "SERVER" {
+			return a.deny(ctx, "unavailable"), nil
+		}
+		r.Target = b.Server
+	}
 	current, _, e := a.authenticated(ctx, d, false)
 	if errors.Is(e, sql.ErrNoRows) || current != actor || a.authority() != r.Host {
 		return a.deny(ctx, "session"), nil
@@ -121,6 +127,9 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 		return a.deny(ctx, refusal), nil
 	}
 	input := Request{ID: uuid.NewString(), Operation: op, Domain: p.Domain, ExpectedRevision: p.Revision, Selection: &in.Selection, Publish: p.Publish, PlanDigest: p.Plan}
+	if serverAction(op) {
+		input.Domain = serverLabel(b.Server)
+	}
 	if !q.lockForRead(ctx) {
 		return empty, errors.New("dispatcher busy")
 	}

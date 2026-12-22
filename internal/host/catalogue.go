@@ -184,6 +184,9 @@ func catalogueDestination(path string, b *metadataBudget) (string, error) {
 
 func catalogueAttempt(a Attempt, archives map[string]*management.CatalogueRow) (management.CatalogueRow, error) {
 	row := management.CatalogueRow{ID: a.ID, Kind: a.Kind, At: catalogueTime(a.Started), Finished: catalogueTime(a.Finished), State: a.State, Scope: "unassigned"}
+	if backup.ValidID(a.RequestID) {
+		row.Job = a.RequestID
+	}
 	switch a.State {
 	case "failed", "cancelled", "partial", "complete", "unfinished":
 	default:
@@ -310,7 +313,20 @@ func (m SiteManager) ManagementCatalogue(ctx context.Context, id string, keep in
 			if e != nil {
 				return nil, "", "", e
 			}
-			if visible(row.Scope) {
+			if id == "" && a.Scope == "host" {
+				for _, name := range a.Skipped {
+					if !backup.ValidID(strings.TrimPrefix(name, "retired/")) {
+						if clean, e := site.Domain(name); e != nil || clean != name {
+							return nil, "", "", errCatalogue
+						}
+					}
+					rows = append(rows, management.CatalogueRow{ID: a.ID, Kind: "skipped", Scope: "host", State: "skipped", At: row.At, Job: row.Job, Skipped: name})
+					if len(rows) > 3*catalogueEntries {
+						return nil, "", "", errCatalogue
+					}
+				}
+			}
+			if visible(row.Scope) || id == "" && a.Kind == "fallback" {
 				rows = append(rows, row)
 			}
 		}

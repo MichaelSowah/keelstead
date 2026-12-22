@@ -410,6 +410,8 @@ func deploymentRefusal(err error) agent.Result {
 	var code agent.Refusal
 	if errors.As(err, &code) {
 		switch code {
+		case "insufficient_storage":
+			return agent.Result{State: agent.Failed, Info: agent.BackupStorageFailure}
 		case "capacity", "drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "unavailable":
 			return agent.Result{State: agent.Failed, Info: string(code)}
 		}
@@ -718,7 +720,7 @@ func interruptedOutcome(db *inventory.Store, id string) (agent.Result, error) {
 		return interrupted, nil
 	}
 	// A copy or a promotion safety backup can precede the first linked job.
-	if op == "stage-seed" || op == "stage-promote" {
+	if management.BackupAction(op) || op == "stage-seed" || op == "stage-promote" {
 		return interrupted, nil
 	}
 	if op == "stage-prepare" || op == "stage-create" {

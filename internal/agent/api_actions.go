@@ -302,6 +302,13 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 	if old, e := a.retryAction(ctx, tx, v); old.Code != "" || e != nil {
 		return old, e
 	}
+	var reused bool
+	if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM api_backups WHERE actor=? AND key_hash=?)", v.Actor, a.s.mac("api/idempotency/"+v.Actor, []byte(r.Key))).Scan(&reused); err != nil {
+		return empty, err
+	}
+	if reused {
+		return a.deny(ctx, "conflict"), nil
+	}
 	if refusal != "" {
 		if refusal == "stale_plan" || refusal == "not_found" {
 			a.mu.Lock()
@@ -325,7 +332,7 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 	}
 	if management.DeploymentAction(input.Operation) {
 		var held bool
-		if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM (`+holdsSQL+`) WHERE whole OR (operation<>'register' AND (environment IN ('',?1,?2) OR stage IN (?1,?2))) OR domain=?3 OR claim=?3)`, r.Target, b.peer(), input.Domain).Scan(&held); err != nil {
+		if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM (`+holdsSQL+`) WHERE ?4 OR whole OR (operation<>'register' AND (environment IN ('',?1,?2) OR stage IN (?1,?2))) OR domain=?3 OR claim=?3)`, r.Target, b.peer(), input.Domain, serverAction(input.Operation)).Scan(&held); err != nil {
 			return empty, err
 		}
 		if held {
@@ -351,6 +358,11 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 			res := a.deny(ctx, "action_limit")
 			res.Retry = 5
 			return res, nil
+		}
+	}
+	if dataPhase(input.Operation) == "capture" {
+		if res, e := a.captureLimit(ctx, tx, r.Target, v.Accepted); e != nil || res.Code != "" {
+			return res, e
 		}
 	}
 	if delay, e := actionDelay(ctx, tx, v, b); e != nil {

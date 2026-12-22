@@ -16,6 +16,7 @@ import (
 
 // Only the per-verb inputs survive admission. No password or confirmation text.
 type Selection struct {
+	Archive     string  `json:"archiveId,omitempty"`
 	Name        string  `json:"name,omitempty"`
 	Kind        string  `json:"kind,omitempty"`
 	Mode        string  `json:"mode,omitempty"`
@@ -50,6 +51,7 @@ type Confirmation struct {
 	Publish         bool   `json:"publish,omitempty"`
 }
 type DeploymentPlan struct {
+	ServerID             string   `json:"serverId,omitempty"`
 	Draft                string   `json:"draftId,omitempty"`
 	Scope                string   `json:"scope,omitempty"`
 	OnlyStage            []string `json:"onlyStage,omitempty"`
@@ -111,11 +113,22 @@ func ProcessAction(op string) bool {
 func ConfigAction(op string) bool {
 	return op == "env-set" || op == "env-unset" || op == "uploads-enable"
 }
+func BackupAction(op string) bool {
+	switch op {
+	case "host-backup", "site-backup-offsite", "site-verify", "host-verify", "site-push", "host-push":
+		return true
+	}
+	return false
+}
+func ServerAction(op string) bool { return BackupAction(op) && strings.HasPrefix(op, "host-") }
 func RuntimeProtected(op string) bool {
+	if BackupAction(op) {
+		return op != "site-verify" && op != "host-verify"
+	}
 	return op == "database-create" || ConfigAction(op) || ProcessAction(op) && op != "worker-scale"
 }
 func DeploymentAction(op string) bool {
-	if op == "database-create" || ConfigAction(op) || ProcessAction(op) {
+	if BackupAction(op) || op == "database-create" || ConfigAction(op) || ProcessAction(op) {
 		return true
 	}
 	if StageVerb(op) != op {
@@ -128,6 +141,9 @@ func DeploymentAction(op string) bool {
 	return false
 }
 func Typed(op string) bool {
+	if BackupAction(op) {
+		return RuntimeProtected(op)
+	}
 	return op == "database-create" || ConfigAction(op) || ProcessAction(op) || op == "retire" || strings.HasPrefix(op, "stage-") || op == "activate" || op == "approve-origin" || op == "approve-repository" || op == "stop" || op == "restart"
 }
 
@@ -215,6 +231,12 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 	stage := StageVerb(op) != op
 	op = StageVerb(op)
 	switch op {
+	case "host-backup":
+		ok = take("mode") && (in.Mode == "local" || in.Mode == "offsite")
+	case "site-backup-offsite":
+		ok = true
+	case "site-verify", "host-verify", "site-push", "host-push":
+		ok = take("archiveId") && backup.ValidID(in.Archive)
 	case "database-create":
 		ok = take("name") && site.DatabaseName(in.Name) == nil
 	case "env-set", "env-unset":

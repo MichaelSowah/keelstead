@@ -282,7 +282,7 @@ func (s *store) remember(j Job, data []byte) error {
 	return err
 }
 
-func (s *store) load(j *Job) (Request, error) {
+func (s *store) decodeRequest(j *Job) (Request, error) {
 	var data, stored []byte
 	var rec vault.Record
 	var r Request
@@ -309,6 +309,15 @@ func (s *store) load(j *Job) (Request, error) {
 	if !validSealed(r, j.Actor) || r.ID != j.ID || r.Operation != j.Operation || r.Domain != j.Domain || r.ExpectedRevision != j.ExpectedRevision {
 		return r, errors.New("request metadata mismatch")
 	}
+	return r, nil
+}
+
+func (s *store) load(j *Job) (Request, error) {
+	r, err := s.decodeRequest(j)
+	if err != nil {
+		return r, err
+	}
+	fp := j.Fingerprint[:]
 	if j.Actor != localActor && j.Operation != "backup" {
 		var valid bool
 		err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM api_actions a JOIN operator o ON o.id=a.actor AND o.generation=a.generation AND o.enabled=1

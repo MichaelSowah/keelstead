@@ -62,6 +62,14 @@ func NewRemote(data []byte) (*Remote, error) {
 	return &Remote{base: strings.TrimSuffix(u.String(), "/"), token: config.Token, username: config.Username, client: client}, nil
 }
 
+type sendGuardKey struct{}
+
+// WithSendGuard rechecks authority before each network request, including
+// publication of the receipt after a potentially long object read-back.
+func WithSendGuard(ctx context.Context, allow func() bool) context.Context {
+	return context.WithValue(ctx, sendGuardKey{}, allow)
+}
+
 func (r *Remote) request(ctx context.Context, method, name string, src io.Reader, size int64) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, method, r.base+"/"+name, src)
 	if err != nil {
@@ -78,6 +86,9 @@ func (r *Remote) request(ctx context.Context, method, name string, src io.Reader
 		req.ContentLength = size
 	} else {
 		req.Header.Set("Cache-Control", "no-cache")
+	}
+	if allow, ok := ctx.Value(sendGuardKey{}).(func() bool); ok && !allow() {
+		return nil, errors.New("transfer authorization changed")
 	}
 	res, err := r.client.Do(req)
 	if err != nil {

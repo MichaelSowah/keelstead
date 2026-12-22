@@ -41,7 +41,10 @@ func (m SiteManager) pushBackup(ctx context.Context, id string) error {
 		return err
 	}
 	defer pin.Close()
-	receipt, err := m.VerifyBackup(id)
+	receipt, err := m.readReceipt(id)
+	if err == nil {
+		err = checkArchive(ctx, filepath.Join(m.host.backups(), id, backup.Archive), receipt)
+	}
 	if err != nil {
 		return err
 	}
@@ -57,6 +60,10 @@ func (m SiteManager) pushBackup(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
+	return m.sendChecked(ctx, remote, receipt)
+}
+func (m SiteManager) sendChecked(ctx context.Context, remote *backup.Remote, receipt Receipt) error {
+	id := receipt.ID
 	data, err := json.Marshal(receipt)
 	if err != nil {
 		return err

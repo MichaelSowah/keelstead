@@ -14,9 +14,11 @@ import (
 
 	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/inspect"
+	"github.com/keelstead/keelstead/internal/management"
 )
 
 type Queue struct {
+	transfers         []transfer
 	captureWait       string
 	mu                sync.Mutex
 	store             *store
@@ -105,6 +107,11 @@ func (q *Queue) recover() error {
 			// No replay after the claim. Until a verb can prove an exact
 			// result from its evidence it must retain a review hold.
 			result = Result{Review, "interrupted background job"}
+			if h, ok := q.host.(archiveHost); ok && management.BackupAction(job.Operation) {
+				if r, e := s.decodeRequest(&job); e == nil {
+					result = h.RecoverArchive(job, r)
+				}
+			}
 		} else {
 			result = q.host.Recover(job)
 		}
@@ -673,15 +680,21 @@ func (q *Queue) runOne() (bool, error) {
 func (q *Queue) run(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	done := make(chan error, 3)
-	go func() { done <- q.dataLoop(ctx) }()
+	done := make(chan error, 4)
+	go func() { done <- q.dataLoop(ctx, true) }()
+	go func() { done <- q.dataLoop(ctx, false) }()
 	for range 2 {
 		go func() { done <- q.dispatch(ctx) }()
 	}
 	first := <-done
 	cancel()
 	q.stop()
-	return errors.Join(first, <-done, <-done)
+	err := errors.Join(first, <-done, <-done, <-done)
+	for _, t := range q.transfers {
+		t.work.Close()
+	}
+	q.transfers = nil
+	return err
 }
 
 func (q *Queue) dispatch(ctx context.Context) error {
