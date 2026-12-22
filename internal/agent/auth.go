@@ -105,7 +105,7 @@ func (a *authenticator) handle(ctx context.Context, r management.Request) manage
 	var res management.Response
 	var err error
 	deploy := r.Action == "env-set_lookup" || r.Action == "env-set_cancel" || management.DeploymentAction(strings.TrimSuffix(r.Action, "_preview"))
-	action := r.Action == "job_cancel" || r.Action == "reauth" || deploy || r.Action == "register" || r.Action == "register_preview" || r.Action == "rollback" || r.Action == "rollback_preview"
+	action := r.Action == "export_preview" || r.Action == "export_start" || r.Action == "export_page" || r.Action == "job_cancel" || r.Action == "reauth" || deploy || r.Action == "register" || r.Action == "register_preview" || r.Action == "rollback" || r.Action == "rollback_preview"
 	if !action && (len(r.Body) != 0 || r.Action != "backup" && (r.Key != "" || r.Action != "release" && r.Revision != nil || !read && (r.Target != "" || r.Cursor != ""))) || r.Action != "retention" && r.Action != "jobs" && r.Action != "server_history" && r.Action != "logs" && r.Action != "staging" && r.Action != "settings" && r.Action != "processes" && r.View != "" {
 		r.Action = "invalid"
 	}
@@ -123,6 +123,8 @@ func (a *authenticator) handle(ctx context.Context, r management.Request) manage
 			}
 		case "register", "register_preview", "rollback", "rollback_preview":
 			res, err = a.handleAction(ctx, r)
+		case "export_preview", "export_start", "export_page":
+			res, err = a.dashboardExport(ctx, r)
 		case "job_cancel":
 			res, err = a.cancelJob(ctx, r)
 		case "backup":

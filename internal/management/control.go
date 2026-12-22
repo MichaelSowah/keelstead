@@ -124,7 +124,16 @@ type Submission struct {
 	JobID string `json:"jobId"`
 	State string `json:"state"`
 }
+type ExportChunk struct {
+	ID     string `json:"exportId,omitempty"`
+	Plan   string `json:"planDigest,omitempty"`
+	Text   string `json:"text"`
+	Cursor string `json:"cursor"`
+	Total  int64  `json:"total"`
+	Sent   int64  `json:"sent"`
+}
 type Response struct {
+	Export                      *ExportChunk      `json:",omitempty"`
 	Catalogue                   *CataloguePage    `json:",omitempty"`
 	BackupCapacity              *BackupCapacity   `json:",omitempty"`
 	Deployment                  *DeploymentPlan   `json:",omitempty"`

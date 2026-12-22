@@ -299,6 +299,17 @@ type AuditEvent struct {
 
 // AuditEvents are the event codes the audit read returns.
 var AuditEvents = map[string]bool{
+	"host-backup.accepted": true, "host-backup.transition": true,
+	"site-backup-offsite.accepted": true, "site-backup-offsite.transition": true,
+	"host-verify.accepted": true, "host-verify.transition": true,
+	"site-verify.accepted": true, "site-verify.transition": true,
+	"host-push.accepted": true, "host-push.transition": true,
+	"site-push.accepted": true, "site-push.transition": true,
+	"site-schedule.accepted": true, "site-schedule.transition": true,
+	"host-schedule.accepted": true, "host-schedule.transition": true,
+	"site-unschedule.accepted": true, "site-unschedule.transition": true,
+	"host-unschedule.accepted": true, "host-unschedule.transition": true,
+
 	"worker-scale.accepted": true, "worker-scale.transition": true,
 	"worker-disable.accepted": true, "worker-disable.transition": true,
 	"scheduler-disable.accepted": true, "scheduler-disable.transition": true,

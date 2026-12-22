@@ -203,6 +203,8 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 		switch res.Code {
 		case "verified", "job_cancelled":
 			w.WriteHeader(http.StatusNoContent)
+		case "audit_chunk":
+			_ = enc.Encode(res.Export)
 		case "deployment_preview":
 			_ = enc.Encode(res.Deployment)
 		case "rollback_preview":

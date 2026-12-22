@@ -1293,12 +1293,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
         send:c.applicationRequest,failure:c.lookupFailure,accepted:trackAction})
     },
     exportAudit() {
-      cli(
-        'Export audit log',
-        s.serverCard?.name || 'This server',
-        'keelstead audit export > audit.jsonl',
-        'Writes the full 90-day log as redacted JSON Lines. Keep the file private and off this server.'
-      )
+      open({kind:'auditExport',title:'Export audit history',read:c.auditRequest,send:c.applicationRequest})
     },
     // Rows for the approved log view, filtered by the search box.
     logs() {

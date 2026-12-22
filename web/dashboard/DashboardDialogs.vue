@@ -3,9 +3,10 @@ import Modal from '@nuxt/ui/components/Modal.vue'
 import Slideover from '@nuxt/ui/components/Slideover.vue'
 import { useDashboard } from './context.js'
 import ApplicationTypes from './ApplicationTypes.vue'
+import AuditExport from '../src/live/AuditExport.vue'
 import DeploymentDialog from '../src/live/DeploymentDialog.vue'
 import ApplicationDialog from '../src/live/ApplicationDialog.vue'
-export default { components: { ApplicationDialog, ApplicationTypes, DeploymentDialog }, setup: useDashboard,
+export default { components: { AuditExport, ApplicationDialog, ApplicationTypes, DeploymentDialog }, setup: useDashboard,
   computed: {
     longReview() {
       const m = this.modal
@@ -139,6 +140,7 @@ export default { components: { ApplicationDialog, ApplicationTypes, DeploymentDi
             <Icon name="arrow-right" />
           </UButton>
         </template>
+        <AuditExport v-if="modal.kind === 'auditExport'" :model="modal" @close="dismiss" />
         <DeploymentDialog v-if="modal.kind === 'deployment'" :key="modal.action" :model="modal" @cancel="closePanel" />
         <ApplicationDialog v-if="modal.kind === 'application'" :key="modal.action" :model="modal" @cancel="closePanel" />
         <template v-for="f in [modal.values]">

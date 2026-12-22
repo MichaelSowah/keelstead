@@ -604,6 +604,12 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
       throw error
     }
   }
-  return { applicationRequest, backup, confirmBackup, lookupFailure, session, canLogin, password, expires, login, logout, menu, refresh, notice, busy,
+  async function auditRequest(step: ''|'page'|'preview', signal: AbortSignal, body: object, key?: string) {
+    if (!session.value || !proof) throw new Failure(401)
+    try {
+      return await request('audit/export'+(step?'/'+step:''),signal,{proof,action:{body,key}})
+    }catch(e){if(!signal.aborted)lookupFailure(e);throw e}
+  }
+  return { auditRequest, applicationRequest, backup, confirmBackup, lookupFailure, session, canLogin, password, expires, login, logout, menu, refresh, notice, busy,
     page, pageMigrations, moreSites, site, releases, recent, domains, databases, backupList, settings, staging, server, metricHistory, services, serverBackups, storage, audit, serverSettings, logs, loadLogs, range, chooseRange, job, jobs, view, chooseView, pageJobs, jobCursors, jobSize, cursors, cooldown, now, paused }
 }

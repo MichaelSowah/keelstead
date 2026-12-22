@@ -339,7 +339,7 @@ type Verification struct {
 }
 
 func (v Verification) Valid() bool {
-	if RuntimeProtected(v.Operation) {
+	if v.Operation == "audit-export" || RuntimeProtected(v.Operation) {
 		return backup.ValidID(v.Environment) && PlanHash.MatchString(v.Plan)
 	}
 	switch v.Operation {

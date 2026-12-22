@@ -154,6 +154,37 @@ func parseAction(r *http.Request, q *Request) {
 		}
 		return
 	}
+	if strings.HasPrefix(r.URL.Path, "/api/v1/audit/export") {
+		raw, e := io.ReadAll(io.LimitReader(r.Body, 2049))
+		if e != nil || len(raw) > 2048 || r.Header.Get("Content-Type") != "application/json" {
+			return
+		}
+		var in struct {
+			ID     string `json:"exportId"`
+			Plan   string `json:"planDigest"`
+			Cursor string `json:"cursor"`
+		}
+		f := exactObject(raw, &in)
+		if f == nil {
+			return
+		}
+		keys := r.Header.Values("Idempotency-Key")
+		switch r.URL.Path {
+		case "/api/v1/audit/export/preview":
+			if len(f) == 0 && len(keys) == 0 {
+				q.Action = "export_preview"
+			}
+		case "/api/v1/audit/export":
+			if len(f) == 2 && f["exportId"] && f["planDigest"] && len(keys) == 1 {
+				q.Action, q.Target, q.Key, q.Cursor = "export_start", in.ID, keys[0], in.Plan
+			}
+		case "/api/v1/audit/export/page":
+			if len(f) == 1 && f["cursor"] && len(keys) == 0 {
+				q.Action, q.Cursor = "export_page", in.Cursor
+			}
+		}
+		return
+	}
 	const root = "/api/v1/environments"
 	var op, id string
 	switch r.URL.Path {
