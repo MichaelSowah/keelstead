@@ -65,6 +65,9 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 		return p, stale
 	}
 	p = management.DeploymentPlan{Action: op, Domain: s.Domain, Type: s.Type, Revision: s.Revision, Health: s.Health, Config: s.Config, Repository: s.Repository, Visibility: s.Mode, Release: releaseDigest(s.Active)}
+	if management.ProcessAction(op) {
+		return m.processPlan(ctx, db, s, b, p, in)
+	}
 	if retiringAction(op) {
 		return m.retirementPlan(ctx, db, s, b, p)
 	}

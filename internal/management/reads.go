@@ -292,6 +292,14 @@ type AuditEvent struct {
 
 // AuditEvents are the event codes the audit read returns.
 var AuditEvents = map[string]bool{
+	"worker-scale.accepted": true, "worker-scale.transition": true,
+	"worker-disable.accepted": true, "worker-disable.transition": true,
+	"scheduler-disable.accepted": true, "scheduler-disable.transition": true,
+	"worker-enable.accepted": true, "worker-enable.transition": true,
+	"scheduler-enable.accepted": true, "scheduler-enable.transition": true,
+	"env-set.accepted": true, "env-set.transition": true,
+	"env-unset.accepted": true, "env-unset.transition": true,
+	"uploads-enable.accepted": true, "uploads-enable.transition": true,
 	"stage-prepare.accepted": true, "stage-prepare.transition": true,
 	"stage-create.accepted": true, "stage-create.transition": true,
 	"stage-approve-repository.accepted": true, "stage-approve-repository.transition": true,

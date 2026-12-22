@@ -338,7 +338,7 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 	if !validSealed(input, v.Actor) || !backup.ValidID(b.Server) || !backup.ValidID(b.Inventory) || b.StageID != "" || b.Action != "" || input.Operation == "register" && b.Environment != "" {
 		return empty, errAction
 	}
-	protected := input.Operation == "retire" || input.Operation == "stage-retire" || input.Operation == "stage-promote" || input.Operation == "stage-seed" || management.StageVerb(input.Operation) == "approve-repository" || management.StageVerb(input.Operation) == "approve-origin" || input.Publish
+	protected := management.RuntimeProtected(input.Operation) || input.Operation == "retire" || input.Operation == "stage-retire" || input.Operation == "stage-promote" || input.Operation == "stage-seed" || management.StageVerb(input.Operation) == "approve-repository" || management.StageVerb(input.Operation) == "approve-origin" || input.Publish
 	if protected {
 		// Keep the review stable until the job is durable. As in authorize,
 		// acquire the queue transaction before the in-memory grant lock.

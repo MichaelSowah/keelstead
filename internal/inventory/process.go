@@ -139,6 +139,9 @@ func (s *Store) EnableProcess(item site.Site, p site.Process) error {
 		if err = insertProcess(tx, item, p, string(data)); err != nil {
 			return err
 		}
+		if err = s.processChange(tx, item.ID); err != nil {
+			return err
+		}
 		return tx.Commit()
 	}
 
@@ -196,6 +199,11 @@ func (s *Store) SetProcessState(item site.Site, p site.Process, enabled, drainin
 	if v >= workerGroupVersion {
 		if err = updateProcess(tx, item, p, enabled, draining); err != nil {
 			return err
+		}
+		if p.Role == "scheduler" && !enabled && draining {
+			if err = s.processChange(tx, item.ID); err != nil {
+				return err
+			}
 		}
 		return tx.Commit()
 	}

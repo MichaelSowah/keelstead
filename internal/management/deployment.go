@@ -14,6 +14,11 @@ import (
 
 // Only the per-verb inputs survive admission. No password or confirmation text.
 type Selection struct {
+	Group       string `json:"group,omitempty"`
+	Definition  string `json:"definitionId,omitempty"`
+	Replicas    int    `json:"replicas,omitempty"`
+	Drain       int    `json:"drainSeconds,omitempty"`
+	Queues      string `json:"queues,omitempty"`
 	StageDomain string `json:"stageDomain,omitempty"`
 	Baseline    string `json:"baselineId,omitempty"`
 	Policy      string `json:"policyId,omitempty"`
@@ -38,11 +43,18 @@ type Confirmation struct {
 	Publish         bool   `json:"publish,omitempty"`
 }
 type DeploymentPlan struct {
-	Continuing           bool   `json:"continuing,omitempty"`
-	StageRevision        int64  `json:"stageRevision,omitempty"`
-	Runtime              string `json:"runtime,omitempty"`
-	CheckedAt            string `json:"checkedAt,omitempty"`
-	InternalConfirmation string `json:"-"`
+	Current              int      `json:"currentReplicas,omitempty"`
+	Draining             int      `json:"draining,omitempty"`
+	Timeout              int      `json:"drainSeconds,omitempty"`
+	Definition           string   `json:"definitionId,omitempty"`
+	Command              []string `json:"command,omitempty"`
+	Headroom             *int     `json:"headroom,omitempty"`
+	Delta                int64    `json:"memoryDeltaMiB,omitempty"`
+	Continuing           bool     `json:"continuing,omitempty"`
+	StageRevision        int64    `json:"stageRevision,omitempty"`
+	Runtime              string   `json:"runtime,omitempty"`
+	CheckedAt            string   `json:"checkedAt,omitempty"`
+	InternalConfirmation string   `json:"-"`
 
 	StageDomain string `json:"stageDomain,omitempty"`
 	Baseline    string `json:"baselineId,omitempty"`
@@ -78,7 +90,18 @@ func StageVerb(op string) string {
 	}
 	return op
 }
+func ProcessAction(op string) bool {
+	switch op {
+	case "worker-scale", "worker-disable", "scheduler-disable", "worker-enable", "scheduler-enable":
+		return true
+	}
+	return false
+}
+func RuntimeProtected(op string) bool { return ProcessAction(op) && op != "worker-scale" }
 func DeploymentAction(op string) bool {
+	if ProcessAction(op) {
+		return true
+	}
 	if StageVerb(op) != op {
 		return true
 	}
@@ -89,7 +112,7 @@ func DeploymentAction(op string) bool {
 	return false
 }
 func Typed(op string) bool {
-	return op == "retire" || strings.HasPrefix(op, "stage-") || op == "activate" || op == "approve-origin" || op == "approve-repository" || op == "stop" || op == "restart"
+	return ProcessAction(op) || op == "retire" || strings.HasPrefix(op, "stage-") || op == "activate" || op == "approve-origin" || op == "approve-repository" || op == "stop" || op == "restart"
 }
 
 // Reject duplicates, unknown keys (including case variants), nulls and
@@ -138,6 +161,21 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 	stage := StageVerb(op) != op
 	op = StageVerb(op)
 	switch op {
+	case "worker-scale", "worker-disable", "scheduler-disable", "worker-enable", "scheduler-enable":
+		ok = true
+		role, _, _ := strings.Cut(op, "-")
+		if role == "worker" {
+			ok = take("group") && site.ValidGroup(in.Group)
+			if op != "worker-disable" {
+				ok = ok && take("replicas") && in.Replicas >= 1 && in.Replicas <= site.MaxReplicas
+			}
+		}
+		if strings.HasSuffix(op, "-enable") {
+			if in.Definition == "laravel-queue-v1" {
+				take("queues")
+			}
+			ok = ok && take("definitionId") && take("drainSeconds") && in.Drain >= 1 && in.Drain <= 60 && ResolveDefinition(role, in.Definition, in.Group, in.Queues) != nil
+		}
 	case "stage-retire", "retire":
 		ok = preview || take("consent") && in.Consent
 	case "stage-promote":
@@ -187,6 +225,9 @@ type Verification struct {
 }
 
 func (v Verification) Valid() bool {
+	if RuntimeProtected(v.Operation) {
+		return backup.ValidID(v.Environment) && PlanHash.MatchString(v.Plan)
+	}
 	switch v.Operation {
 	case "stage-retire", "retire", "stage-promote", "stage-approve-repository", "stage-approve-origin", "stage-seed", "approve-repository", "approve-origin", "activate", "rollback":
 		return backup.ValidID(v.Environment) && PlanHash.MatchString(v.Plan)

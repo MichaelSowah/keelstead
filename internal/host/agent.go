@@ -392,7 +392,7 @@ func deploymentRefusal(err error) agent.Result {
 	var code agent.Refusal
 	if errors.As(err, &code) {
 		switch code {
-		case "port_reserved", "port_range_overlap", "unavailable":
+		case "capacity", "drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "unavailable":
 			return agent.Result{State: agent.Failed, Info: string(code)}
 		}
 	}
@@ -401,6 +401,9 @@ func deploymentRefusal(err error) agent.Result {
 
 func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.Request, approved site.Origin) agent.Result {
 	var err error
+	if management.ProcessAction(r.Operation) {
+		return m.processRequest(ctx, db, r)
+	}
 	info := "complete"
 	switch management.StageVerb(r.Operation) {
 	case "retire", "stage-retire":
