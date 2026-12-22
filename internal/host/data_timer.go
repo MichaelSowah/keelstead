@@ -257,8 +257,10 @@ func (t timerTarget) apply(ctx context.Context, in management.Selection, prior t
 			if unchanged == *old && !prior.stale && prior.timer == prior.service {
 				return agent.Result{State: agent.Failed, Info: "stale_plan"}
 			}
-			// Once unlinked, finish stopping just the reviewed timer.
-			if in.Daily != "" || prior.Enabled {
+			// Once unlinked, finish stopping just the reviewed timer. An edit
+			// can continue after daemon-reload has started a missed run. The
+			// checks below still require an unchanged timer invocation.
+			if in.Daily == "" && prior.Enabled {
 				return interrupted
 			}
 		}
@@ -323,8 +325,10 @@ func (t timerTarget) apply(ctx context.Context, in management.Selection, prior t
 		if !prior.Enabled && t.control(ctx, "enable", t.name(".timer")) != nil {
 			return interrupted
 		}
+		// systemd recalculates an active persistent timer during
+		// daemon-reload and can start a missed run before our restart.
 		loaded, e := t.read(ctx)
-		if e != nil || loaded.stale || !loaded.Enabled || loaded.Daily != in.Daily || loaded.Offsite != offsite || timerFired(old, loaded) || loaded.Invocation != old.Invocation {
+		if e != nil || loaded.stale || !loaded.Enabled || loaded.Daily != in.Daily || loaded.Offsite != offsite || loaded.Invocation != old.Invocation {
 			return interrupted
 		}
 		if t.control(ctx, "restart", t.name(".timer")) != nil {

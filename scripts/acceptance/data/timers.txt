@@ -45,7 +45,7 @@ func TestPersistentSchedules(t *testing.T) {
 		must(t, e)
 		calls := count("start")
 		timerProbe = func(point string) {
-			if point == "restarted" {
+			if point == os.Getenv("KS_TIMER_POINT") {
 				await(t, "start", calls+1)
 				killCrashChild()
 			}
@@ -81,6 +81,21 @@ echo finish >> /run/test-backups
 				path := "/var/lib/systemd/timers/stamp-" + target.name(".timer")
 				must(t, os.Chtimes(path, at, at))
 			}
+			// Age the last run as systemd itself sees it. An active timer
+			// keeps it in memory and ignores a changed stamp on reload.
+			age := func(d time.Duration) {
+				must(t, target.control(ctx, "stop", target.name(".timer")))
+				stamp(time.Now().Add(-d))
+				n := count("start")
+				must(t, target.control(ctx, "start", target.name(".timer")))
+				// Days of edits and runs in seconds would reach systemd's
+				// default five starts per ten seconds for either unit.
+				must(t, target.control(ctx, "reset-failed", target.name(".service"), target.name(".timer")))
+				time.Sleep(200 * time.Millisecond)
+				if count("start") != n {
+					t.Fatal("run started before the edit")
+				}
+			}
 			hold := func() {
 				must(t, os.WriteFile("/run/hold", nil, 0600))
 				n := count("start")
@@ -110,7 +125,19 @@ echo finish >> /run/test-backups
 				j := agent.Job{ID: r.ID, Binding: b, Operation: op, Domain: domain, ExpectedRevision: p.Revision}
 				l.Claim(ctx, r.ID, op, "io")
 				n := count("start")
+				crashed := strings.HasSuffix(scenario, "crash")
+				reload := strings.HasPrefix(scenario, "reload")
+				once := reload || crashed || strings.HasPrefix(scenario, "catch-up")
 				switch scenario {
+				case "reload", "reload running":
+					if scenario == "reload running" {
+						must(t, os.WriteFile("/run/hold", nil, 0600))
+					}
+					timerProbe = func(p string) {
+						if p == "reloaded" {
+							await(t, "start", n+1)
+						}
+					}
 				case "stale":
 					hold()
 				case "during removal":
@@ -119,11 +146,15 @@ echo finish >> /run/test-backups
 							hold()
 						}
 					}
-				case "crash":
+				case "crash", "reload crash":
+					point := "restarted"
+					if reload {
+						point = "reloaded"
+					}
 					raw, e := json.Marshal(sel)
 					must(t, e)
 					child := exec.Command(os.Args[0], "-test.run=^TestPersistentSchedules$")
-					child.Env = append(os.Environ(), "KS_TIMER_CRASH="+string(raw), "KS_SERVER="+b.Server, "KS_SITE="+id)
+					child.Env = append(os.Environ(), "KS_TIMER_CRASH="+string(raw), "KS_TIMER_POINT="+point, "KS_SERVER="+b.Server, "KS_SITE="+id)
 					out, e := child.CombinedOutput()
 					if e == nil || child.ProcessState.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
 						t.Fatalf("not killed: %v %s", e, out)
@@ -134,7 +165,7 @@ echo finish >> /run/test-backups
 				act := func(recovering bool) agent.Result {
 					return m.TimerAction(ctx, j, r, func() bool { return true }, recovering)
 				}
-				got := l.SettleTimer(j.ID, func() agent.Result { return act(false) }, scenario == "crash")
+				got := l.SettleTimer(j.ID, func() agent.Result { return act(false) }, crashed)
 				after := live()
 				if scenario == "stale" {
 					if got.State != agent.Failed || got.Info != "stale_plan" || before.TimerIntent != after.TimerIntent {
@@ -154,17 +185,23 @@ echo finish >> /run/test-backups
 					must(t, os.Remove("/run/hold"))
 					await(t, "finish", finished+1)
 				}
-				if strings.HasPrefix(scenario, "catch-up") || scenario == "crash" {
+				if scenario == "reload crash" && before.Invocation == after.Invocation {
+					t.Fatal("restart skipped")
+				}
+				if once {
 					await(t, "start", n+1)
 				}
 				if again := act(true); again != got || live().Invocation != after.Invocation {
 					t.Fatal("replayed edit", again)
 				}
-				if (strings.HasPrefix(scenario, "catch-up") || scenario == "crash") && count("start") != n+1 {
+				if once && count("start") != n+1 {
 					t.Fatal("duplicate run")
 				}
 				must(t, m.SetMemory(other.Domain, memory))
 				memory++
+				if scenario == "reload running" {
+					release()
+				}
 			}
 			now := time.Now().UTC()
 			future := now.Add(time.Hour).Format("15:04")
@@ -207,6 +244,16 @@ echo finish >> /run/test-backups
 			edit(later, "edit failed")
 			fail()
 			edit("", "remove failed")
+			// daemon-reload starts the missed run before the restart.
+			// Each edit starts from a daily run due in an hour, last run
+			// 23 hours ago.
+			for _, c := range []struct{ to, scenario string }{
+				{past, "reload"}, {later, "reload"}, {past, "reload running"}, {past, "reload crash"},
+			} {
+				edit(future, "reset")
+				age(23 * time.Hour)
+				edit(c.to, c.scenario)
+			}
 		})
 	}
 }
