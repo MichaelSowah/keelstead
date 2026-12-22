@@ -106,6 +106,7 @@ type ticket struct {
 	kind    caller
 	active  bool
 	copying bool
+	working bool
 	scope   ticketScope
 }
 
@@ -144,7 +145,7 @@ func liveTickets(dir string) ([]ticket, error) {
 				return nil, err
 			}
 		case errors.Is(err, unix.EWOULDBLOCK):
-			t := ticket{name: e.Name(), number: n, kind: caller(fields[1]), active: strings.HasSuffix(fields[2], ".active"), copying: strings.HasSuffix(fields[2], ".copy")}
+			t := ticket{name: e.Name(), number: n, kind: caller(fields[1]), active: strings.HasSuffix(fields[2], ".active"), copying: strings.HasSuffix(fields[2], ".copy"), working: strings.HasSuffix(fields[2], ".work")}
 			if err := readScope(path, &t.scope); os.IsNotExist(err) {
 				continue
 			} else if err != nil {
@@ -198,11 +199,16 @@ func (a *admission) attempt(dir, data string, c caller) (string, error) {
 		}
 	}
 	name := filepath.Base(a.path)
-	var copy *ticket
+	var copy, work *ticket
 	for i := range tickets {
 		if tickets[i].copying {
 			copy = &tickets[i]
-			break
+		}
+		if tickets[i].working {
+			if work != nil {
+				return "", errors.New("multiple background reservations")
+			}
+			work = &tickets[i]
 		}
 	}
 	a.blockedCopy = ""
@@ -231,6 +237,15 @@ func (a *admission) attempt(dir, data string, c caller) (string, error) {
 		}
 	}
 
+	// A detached provisioning operation protects its own site. A whole
+	// capture must not snapshot a partially provisioned database. No
+	// other site has to wait for the PostgreSQL helper.
+	if work != nil && (work.scope.overlap(a.scope) || c == exclusive || c.backup() && len(a.scope.Domains) == 0 || a.purge) {
+		if c == agentWriter {
+			return "", errReserved
+		}
+		return "site reserved by background work", nil
+	}
 	if copy != nil && copy.blocks(c, a.scope) {
 		if c == emergency {
 			a.blockedCopy = filepath.Join(dir, copy.name)
@@ -248,7 +263,10 @@ func (a *admission) attempt(dir, data string, c caller) (string, error) {
 	// unrelated work through. Slot waiters have separate ordering above.
 	var blocked ticketScope
 	if copy != nil {
-		blocked.Domains = copy.scope.Domains
+		blocked.Domains = append(blocked.Domains, copy.scope.Domains...)
+	}
+	if work != nil {
+		blocked.Domains = append(blocked.Domains, work.scope.Domains...)
 	}
 	var ahead string
 	for _, t := range tickets {
@@ -260,7 +278,7 @@ func (a *admission) attempt(dir, data string, c caller) (string, error) {
 		if c == agentWriter && t.kind == agentCopy && !t.copying && (len(t.scope.Domains) == 0 || t.scope.overlap(a.scope)) {
 			return "earlier queued backup", nil
 		}
-		if t.copying || copy != nil && (t.kind.backup() || t.kind == exclusive) {
+		if t.working || t.copying || copy != nil && (t.kind.backup() || t.kind == exclusive) || work != nil && (t.kind == exclusive || t.kind.backup() && len(t.scope.Domains) == 0) {
 			continue
 		}
 		if blocked.overlap(t.scope) {

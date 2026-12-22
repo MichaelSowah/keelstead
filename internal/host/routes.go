@@ -343,7 +343,7 @@ func (m SiteManager) Reconcile(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		defer func() { err = errors.Join(err, reconcileRequests(db, busy.Request)) }()
+		defer func() { err = errors.Join(err, reconcileRequests(db, busy.Request, busy.WorkRequest)) }()
 		if p, e := db.PendingRetirement(); e != nil {
 			return e
 		} else if p.ID != "" {

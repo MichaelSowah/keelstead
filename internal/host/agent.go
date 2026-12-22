@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -734,13 +735,13 @@ func interruptedOutcome(db *inventory.Store, id string) (agent.Result, error) {
 
 // Reconcile also repairs journals left by older agents or a busy writer
 // during restart. Never infer success from individual completed steps.
-func reconcileRequests(db *inventory.Store, active string) error {
+func reconcileRequests(db *inventory.Store, active ...string) error {
 	ids, err := db.InterruptedRequests()
 	if err != nil {
 		return err
 	}
 	for _, id := range ids {
-		if id == active {
+		if slices.Contains(active, id) {
 			continue
 		}
 		result, err := interruptedOutcome(db, id)

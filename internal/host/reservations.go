@@ -38,6 +38,7 @@ type ticketScope struct {
 	Request     string
 	OperationID string `json:",omitempty"`
 	Safety      bool
+	WorkRequest string `json:",omitempty"`
 }
 
 func readScope(path string, s *ticketScope) error {
@@ -97,22 +98,43 @@ func (l layout) reservations(ctx context.Context) (ticketScope, error) {
 	if err != nil {
 		return ticketScope{}, err
 	}
+	var result ticketScope
 	for _, t := range live {
-		if t.copying {
-			return t.scope, nil
+		if t.copying || t.working {
+			result.Domains = append(result.Domains, t.scope.Domains...)
+			result.IDs = append(result.IDs, t.scope.IDs...)
+			if t.copying {
+				result.Request = t.scope.Request
+			} else {
+				result.WorkRequest = t.scope.Request
+			}
 		}
 	}
-	return ticketScope{}, nil
+	return result, nil
 }
 
 // Hand off from the single host writer to the standalone slot while the
 // complete set of environment reservations is visible under the same gate.
 func (a *admission) detach(ctx context.Context, items []site.Site) error {
+	return a.handoff(ctx, items, ".copy")
+}
+func (a *admission) handoff(ctx context.Context, items []site.Site, suffix string) error {
 	gate, err := gateLock(ctx, filepath.Dir(a.path))
 	if err != nil {
 		return err
 	}
 	defer gate.Close()
+	if suffix == ".work" {
+		tickets, err := liveTickets(filepath.Dir(a.path))
+		if err != nil {
+			return err
+		}
+		for _, t := range tickets {
+			if t.working {
+				return errReserved
+			}
+		}
+	}
 	a.scope.Domains = nil
 	for _, s := range items {
 		a.scope.Domains = append(a.scope.Domains, s.Domain)
@@ -121,7 +143,7 @@ func (a *admission) detach(ctx context.Context, items []site.Site) error {
 	if err = a.saveScope(); err != nil {
 		return err
 	}
-	path := strings.TrimSuffix(a.path, ".active") + ".copy"
+	path := strings.TrimSuffix(a.path, ".active") + suffix
 	if err = os.Rename(a.path, path); err != nil {
 		return err
 	}

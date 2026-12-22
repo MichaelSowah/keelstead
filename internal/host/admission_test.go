@@ -299,3 +299,47 @@ func TestAdmissionCloseWaitsForScan(t *testing.T) {
 	must(t, <-done)
 	ticketsAt(t, dir, 0)
 }
+
+func TestAdmissionWorkAndCapture(t *testing.T) {
+	dir := t.TempDir()
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	a := site.Site{Spec: site.Spec{Domain: "a.test"}, ID: "one"}
+	b := site.Site{Spec: site.Spec{Domain: "b.test"}, ID: "two"}
+	acquire := func(kind caller, domain string) *admission {
+		g, e := waitLock(asCaller(targets(ctx, domain), kind), dir)
+		must(t, e)
+		return g
+	}
+	g := acquire(agentWriter, a.Domain)
+	defer g.Close()
+	g.scope.Request = "work"
+	must(t, g.handoff(ctx, []site.Site{a}, ".work"))
+	copy := acquire(agentCopy, b.Domain)
+	defer copy.Close()
+	copy.scope.Request = "backup"
+	must(t, copy.detach(ctx, []site.Site{b}))
+	l := layout{data: dir}
+	v, e := l.reservations(ctx)
+	must(t, e)
+	if v.WorkRequest != "work" || v.Request != "backup" || !v.has(a.Domain) || !v.has(b.Domain) {
+		t.Fatal(v)
+	}
+	for _, d := range []string{a.Domain, b.Domain} {
+		if _, err := waitLock(asCaller(targets(ctx, d), agentWriter), dir); !errors.Is(err, errReserved) {
+			t.Fatal(err)
+		}
+	}
+	for _, k := range []caller{interactive, emergency, agentWriter} {
+		must(t, acquire(k, "unrelated.test").Close())
+	}
+	must(t, copy.Close())
+	if _, err := waitLock(scaledWait(asCaller(ctx, manualCopy)), dir); err == nil {
+		t.Fatal("whole capture admitted")
+	}
+	if _, err := waitLock(scaledWait(targets(ctx, a.Domain)), dir); err == nil {
+		t.Fatal("CLI changed reserved environment")
+	}
+	must(t, g.Close())
+	must(t, acquire(interactive, a.Domain).Close())
+}
