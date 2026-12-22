@@ -36,6 +36,8 @@ export function jobResult(state: string, result: string) {
   if (result === 'unavailable') return 'A required check was unavailable. Review the site before trying again.'
   if (result === 'capacity') return 'There is not enough memory for this change.'
   if (result === 'network_capacity') return 'There are not enough free addresses on the release network.'
+  if (result === 'scheduler_legacy') return 'The Laravel scheduler did not stop. This older container needs a reviewed replacement from the CLI.'
+  if (result === 'scheduler_drain_pending') return 'The scheduler did not stop. Check scheduled tasks and reconcile before retrying.'
   if (result === 'drain_pending') return 'Target saved. Some processes are still draining.'
   if (result === 'start_failed') return 'Target saved. One or more processes could not start or stay running.'
   if (result === 'settings_limit') return 'The combined environment would exceed 128 KiB. Reduce the settings and try again.'

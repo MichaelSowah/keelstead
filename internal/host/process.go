@@ -466,3 +466,52 @@ func (m SiteManager) forceWorker(ctx context.Context, domain, group, confirm str
 	})
 	return
 }
+
+// ForceScheduler is a CLI escape hatch only for pre-init Laravel
+// schedulers. Never drain, restart or change desired state during review.
+func (m SiteManager) ForceScheduler(ctx context.Context, domain, confirm string) (id, token string, err error) {
+	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	err = m.updateSite(ctx, domain, false, func(db *inventory.Store, s site.Site) error {
+		ps, e := db.Processes(s)
+		if e != nil {
+			return e
+		}
+		if !s.CanRunProcesses() || len(ps) == 0 || !ps[0].LaravelScheduler() {
+			return errors.New("expected an existing Laravel scheduler")
+		}
+		p := ps[0]
+		d, e := m.connect()
+		if e != nil {
+			return e
+		}
+		defer d.Close()
+		ops, ok := d.(interface {
+			LegacySchedulerID(context.Context, site.Site, site.Process) (string, error)
+			ForceScheduler(context.Context, site.Site, site.Process, string) error
+		})
+		if !ok {
+			return errors.New("scheduler recovery unavailable")
+		}
+		id, e = ops.LegacySchedulerID(ctx, s, p)
+		if e != nil {
+			return e
+		}
+		if id == "" {
+			return errors.New("missing scheduler identity")
+		}
+		binding := fmt.Sprintf("force-scheduler-v1/%s/%s/%s/%d/%s/%t/%t/%s", s.ServerID, s.ID, s.Active.ID, s.Revision, p.Generation, p.Enabled, p.Draining, id)
+		token = fmt.Sprintf("%x", sha256.Sum256([]byte(binding)))
+		if confirm == "" {
+			return nil
+		}
+		if token != confirm {
+			return errors.New("scheduler changed; repeat --check")
+		}
+		if e = ops.ForceScheduler(ctx, s, p, id); e != nil {
+			return e
+		}
+		return db.SetProcessState(s, p, p.Enabled, false)
+	})
+	return
+}

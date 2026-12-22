@@ -295,6 +295,8 @@ keelstead site scheduler orders.example.com --enable --drain-timeout=30 -- php a
 keelstead site scheduler orders.example.com --status
 ```
 
+The example assumes Laravel. Graceful worker drains need PHP's pcntl extension. v0.3.12 starts the exact `php artisan schedule:work` command under Docker init and waits for foreground and background tasks before stopping it. A busy scheduler remains running at the drain limit. Wait for tasks to finish and reconcile. On an in-place upgrade, [review older schedulers without init](CLI.md#replace-an-older-laravel-scheduler) before switching releases. A forced replacement can lose work. A fresh restore needs no force step.
+
 The default group accepts `--resume` without a group name. A capacity refusal keeps the saved command. A successful admission creates a fresh group and consumes its saved definition together. If the command disconnects or only some replicas start, check `--list` and `--suspended`. Run `keelstead site reconcile` for an active group. Retry resume only if the definition is still suspended and no group is active.
 
 A second whole-host restore preserves earlier suspended commands. A newer saved generation with the same name supersedes the older one, even when the newer group was being disabled. An unfinished scale-down restores the lower count. Single-site imports and staging copies inherit no worker or scheduler definitions.

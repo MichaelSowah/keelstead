@@ -242,3 +242,10 @@ test('accept restore state only with known codes and no commands', () => {
     assert.equal(validRecovery({ ...r, suspended: [{ ...mail, ...bad }] }), false, JSON.stringify(bad))
   assert.equal(validRecovery({ ...r, suspended: [{ ...cron, group: 'x' }] }), false)
 })
+
+test('explain scheduler drain failures even on a held stop', () => {
+  for (const state of ['failed', 'review']) {
+    assert.match(jobResult(state, 'scheduler_drain_pending'), /scheduler did not stop/)
+    assert.match(jobResult(state, 'scheduler_legacy'), /older container/)
+  }
+})

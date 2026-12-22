@@ -38,6 +38,7 @@ const definition=computed(()=>options.value.find(d=>d.id===props.fields.definiti
         <UInput v-model="fields.drainSeconds" class="controlField" variant="none" type="number" min="1" max="60" required/>
       </label>
       <small v-if="definition?.id==='laravel-queue-v1'">Graceful shutdown requires PHP’s pcntl extension. Without it, a drain may hit the timeout.</small>
+      <small v-if="definition?.id==='laravel-scheduler-v1'">Keelstead waits for scheduled tasks, including background tasks. If the limit expires, the scheduler keeps running and the change waits for a retry.</small>
     </template>
     <label v-if="worker">Replicas
       <UInput v-model="fields.replicas" class="controlField" variant="none" type="number" min="1" max="32" required/>

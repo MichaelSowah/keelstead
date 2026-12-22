@@ -30,6 +30,7 @@ type processControl interface {
 	ResumeWorker(context.Context, string, string) error
 	ScaleWorkers(context.Context, string, string, int) error
 	DisableWorkerGroup(context.Context, string, string) (bool, error)
+	ForceScheduler(context.Context, string, string) (string, string, error)
 	ForceWorker(context.Context, string, string) (string, error)
 	ForceWorkerGroup(context.Context, string, string, string) (string, error)
 }
@@ -58,14 +59,15 @@ func processCommand(role string, args []string, out, errs io.Writer, m processCo
 	var scale int
 	var resume, force, check, list, suspended bool
 	var confirm string
+	f.BoolVar(&force, "force", false, "force removal of a stuck process")
+	f.BoolVar(&check, "check", false, "preview forced removal")
+	f.StringVar(&confirm, "confirm", "", "confirm the reviewed container selection")
+
 	if role == "worker" {
 		f.StringVar(&req.Group, "group", "", "worker group name")
 		f.IntVar(&req.Replicas, "replicas", 0, "initial replica count")
 		f.IntVar(&scale, "scale", 0, "desired replica count")
 		f.BoolVar(&resume, "resume", false, "resume the suspended group")
-		f.BoolVar(&force, "force", false, "force removal after a failed drain")
-		f.BoolVar(&check, "check", false, "preview forced removal")
-		f.StringVar(&confirm, "confirm", "", "confirm the reviewed worker set")
 		f.BoolVar(&list, "list", false, "list worker groups")
 		f.BoolVar(&suspended, "suspended", false, "show saved process definitions")
 	}
@@ -144,6 +146,19 @@ func processCommand(role string, args []string, out, errs io.Writer, m processCo
 			return operationError(errs, e)
 		}
 		printWorkerGroups(out, groups)
+		return 0
+	case force && role == "scheduler":
+		id, token, e := m.ForceScheduler(ctx, domain, confirm)
+		if e != nil {
+			return operationError(errs, e)
+		}
+		if confirm == "" {
+			fmt.Fprintln(out, "Legacy Laravel scheduler:", id)
+			fmt.Fprintln(out, "Forced removal can lose a running scheduled task. Check that all scheduled tasks have finished before confirming.")
+			fmt.Fprintln(out, "Confirmation:", token)
+		} else {
+			fmt.Fprintln(out, "Legacy scheduler removed. Run site reconcile to restart it if enabled. Check scheduler status.")
+		}
 		return 0
 	case force:
 		var token string

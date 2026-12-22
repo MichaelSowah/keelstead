@@ -21,12 +21,14 @@ func processLabel(p site.Process) string {
 	return fmt.Sprintf("worker %s slot %d", p.Group, p.Slot)
 }
 
+var errSchedulerDrain = errors.New("scheduler drain incomplete")
+
 func drainSlot(ctx context.Context, ops processEngine, s site.Site, p site.Process) error {
 	wait, cancel := context.WithTimeout(ctx, time.Duration(p.GraceSeconds)*time.Second)
 	defer cancel()
 	p.Draining = true
 	err := ops.DrainProcess(wait, s, p)
-	if ctx.Err() == nil && (errors.Is(err, context.DeadlineExceeded) || err != nil && wait.Err() == context.DeadlineExceeded) {
+	if ctx.Err() == nil && (errors.Is(err, engine.ErrLegacyScheduler) || errors.Is(err, context.DeadlineExceeded) || err != nil && wait.Err() == context.DeadlineExceeded) {
 		return &processOutcome{"drain_pending", err}
 	}
 	return err
@@ -64,11 +66,11 @@ func drainAll(ctx context.Context, db *inventory.Store, ops processEngine, s sit
 	// Processes orders the single scheduler before all workers.
 	if p := ps[0]; p.Role == "scheduler" {
 		err := drainSlot(ctx, ops, s, p)
-		if err == nil {
-			err = db.SetProcessState(s, p, p.Enabled, false)
-		}
 		if err != nil {
-			return errors.Join(fmt.Errorf("scheduler drain incomplete: %w", err), db.SetDrainIntent(s, ps, false))
+			return errors.Join(fmt.Errorf("%w: %w", errSchedulerDrain, err), db.SetDrainIntent(s, ps, false))
+		}
+		if err = db.SetProcessState(s, p, p.Enabled, false); err != nil {
+			return errors.Join(fmt.Errorf("cannot record scheduler drain: %w", err), db.SetDrainIntent(s, ps, false))
 		}
 		ps = ps[1:]
 	}

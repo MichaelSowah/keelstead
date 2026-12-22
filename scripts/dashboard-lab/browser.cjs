@@ -1587,6 +1587,8 @@ async function run(engine) {
       await p.goto(base+site.slice(0,-1)+'1#workers-cron')
       await scheduler.locator('.panel-toggle').click()
       await scheduler.getByRole('button',{name:'Enable'}).click()
+      await pick('Command','Laravel scheduler')
+      await dialog().getByText(/including background tasks/).waitFor()
       await pick('Command','Generic scheduler')
       await button('Review').click()
       await dialog().getByText('/app/bin/scheduler',{exact:true}).waitFor()

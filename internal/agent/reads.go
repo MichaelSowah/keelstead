@@ -343,6 +343,9 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 		if err = q.store.db.QueryRowContext(ctx, "SELECT outcome FROM api_actions WHERE job=?", id).Scan(&result); err != nil {
 			return nil, err
 		}
+		if (h.operation == "stop" || h.operation == "activate") && (h.state == Review || h.state == Failed) && (result == "scheduler_drain_pending" || result == "scheduler_legacy") {
+			out.ResultCode = result
+		}
 		if h.state == Success && result == "drain_pending" {
 			out.ResultCode = result
 		}

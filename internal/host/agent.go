@@ -553,6 +553,13 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 				result.Info = "storage"
 			}
 		}
+		// Keep a stop's review hold and any committed switch intact.
+		if r.PlanDigest != "" && (r.Operation == "activate" || r.Operation == "stop") && (result.State == agent.Failed || result.State == agent.Review) && errors.Is(err, errSchedulerDrain) {
+			result.Info = "scheduler_drain_pending"
+			if errors.Is(err, engine.ErrLegacyScheduler) {
+				result.Info = "scheduler_legacy"
+			}
+		}
 		var timeout *postgres.TimeoutError
 		if errors.As(err, &timeout) {
 			result.Info = timeout.Error() + ". " + result.Info

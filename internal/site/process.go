@@ -5,6 +5,7 @@ package site
 
 import (
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -57,6 +58,12 @@ func ValidGroup(name string) bool {
 		}
 	}
 	return true
+}
+
+// LaravelScheduler is shared by exact CLI commands and the dashboard preset.
+// Wrappers and queue:work retain their own signal and shutdown semantics.
+func (p Process) LaravelScheduler() bool {
+	return p.Role == "scheduler" && slices.Equal(p.Args, []string{"php", "artisan", "schedule:work"})
 }
 
 func (p Process) ValidRole() bool {

@@ -77,6 +77,7 @@ const usage = `Keelstead — single-server host management
   keelstead site seed SOURCE TARGET --baseline=ID --mask=/absolute/mask.json (--check | --confirm=TOKEN)
   keelstead site clone SOURCE TARGET (--prepare --expected-revision=N | --check=BASELINE_ID | --allocate=BASELINE_ID | --launch=BASELINE_ID)
   keelstead site promote STAGE PRODUCTION --baseline=ID --stage-revision=N [--upstream=URL] (--check | --confirm=TOKEN [--schema=unchanged|expand] [--commands-stdin])
+  keelstead site scheduler DOMAIN --force (--check | --confirm=TOKEN)
   keelstead site scheduler DOMAIN (--status | --enable [--drain-timeout=30] -- COMMAND [ARG...] | --disable)
   keelstead site worker --upgrade
   keelstead site worker DOMAIN --list

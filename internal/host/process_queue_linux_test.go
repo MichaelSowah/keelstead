@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -151,5 +152,43 @@ func processQueue(t *testing.T, offline func(SiteManager, string, []string)) {
 	must(t, e)
 	if after.Config != s.Config || !after.Uploads || replicas(t, m)[0].Generation != before[0].Generation {
 		t.Fatal("return changed data")
+	}
+}
+
+// Follow the refusal through the request journal, queue and redacted read.
+// In particular a stop must keep its hold without losing the reason.
+func TestDashboardSchedulerResults(t *testing.T) {
+	requireBackupLab(t)
+	for _, op := range []string{"activate", "stop"} {
+		t.Run(op, func(t *testing.T) {
+			m, s, d := runtimeFixture(t)
+			s = applyDeployment(t, m, s, "scheduler-enable", management.Selection{Definition: "laravel-scheduler-v1", Drain: 1})
+			in := management.Selection{}
+			state := agent.Review
+			if op == "activate" {
+				s = applyDeployment(t, m, s, "launch", management.Selection{Digest: "sha256:" + strings.Repeat("b", 64)})
+				in = management.Selection{Candidate: s.Candidate.ID, Visibility: "local"}
+				state = agent.Failed
+			}
+			d.stuck["/0"] = true
+			q, call, token, submit := stageSession(t, m)
+			a := agentLab{t, filepath.Join(m.host.run, "scheduler.sock")}
+			ctx, cancel := context.WithCancel(t.Context())
+			done := make(chan error, 1)
+			go func() { done <- q.Serve(ctx, a.path) }()
+			defer func() { cancel(); must(t, <-done); must(t, q.Close()) }()
+			for range 200 {
+				if _, e := os.Stat(a.path); e == nil {
+					break
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			id, _ := submit(op, s, in)
+			a.wait(id, state)
+			got := call(ctx, management.Request{Host: stageAuthority, Action: "job", Session: token, Target: id})
+			if got.Job == nil || got.Job.ResultCode != "scheduler_drain_pending" || got.Job.State != state {
+				t.Fatal(got.Code, got.Job)
+			}
+		})
 	}
 }
