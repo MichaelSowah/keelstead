@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/keelstead/keelstead/internal/inspect"
 )
 
@@ -70,8 +71,8 @@ func TestQueueSixLanes(t *testing.T) {
 			if _, e := l.queue.Cancel(a.Job); e == nil {
 				t.Fatal("cancelled after claim")
 			}
-			if !l.delay("activate", l.first) {
-				t.Fatal("active quota missed")
+			if !serverAction(op) && !l.delay("site-verify", l.first) {
+				t.Fatal("long action quota missed")
 			}
 			if op == copyUploads && !l.delay("activate", l.stage) {
 				t.Fatal("stage quota missed")
@@ -339,4 +340,132 @@ func TestBackgroundCaptureLimits(t *testing.T) {
 			check(0)
 		})
 	}
+}
+
+// Execute the real admission and dispatcher queries against the same
+// signed fixture. No feature endpoint is needed to exercise the ordering.
+func TestDataAdmission(t *testing.T) {
+	for _, op := range strings.Split(strings.ReplaceAll(longOps, "'", ""), ",") {
+		phases := []string{"queued", dataPhase(op)}
+		if dataPhase(op) == "capture" {
+			phases = append(phases, "await-transfer", "transfer")
+		}
+		for _, phase := range phases {
+			t.Run(op+"/"+phase, func(t *testing.T) {
+				l := newScopes(t)
+				b := l.first
+				if serverAction(op) {
+					b = l.server
+				}
+				if op == copyUploads {
+					b = l.stage
+				}
+				a := l.add(op, b)
+				if phase != "queued" {
+					l.claim(a, true)
+				}
+				if phase == "await-transfer" || phase == "transfer" {
+					ok, e := l.s.published(t.Context(), a.Job)
+					must(t, e)
+					if !ok {
+						t.Fatal("handoff refused")
+					}
+					if phase == "transfer" {
+						ok, e = l.s.claimTransfer(t.Context(), a.Job)
+						must(t, e)
+						if !ok {
+							t.Fatal("transfer refused")
+						}
+					}
+				}
+				if !l.delay("retire", l.first) {
+					t.Fatal("lost retirement blocker")
+				}
+				for _, target := range []Binding{l.first, l.second} {
+					same := target.Environment == l.first.Environment
+					for _, change := range []string{"launch", "activate", "restart", "register", "stage-promote", "rollback"} {
+						dest := target
+						if change == "stage-promote" {
+							stage := l.stage.Environment
+							if !same {
+								stage = uuid.NewString()
+							}
+							dest.Pair = &Pair{Version: 1, Production: target.Environment, Stage: stage, Baseline: uuid.NewString(), ProductionRevision: 3}
+						}
+						siteChange := change != "rollback" && change != "register"
+						conflict := siteChange && same && (op == "database-create" || op == "site-schedule" || op == "site-unschedule" || op == copyUploads)
+						if l.delay(change, dest) != conflict {
+							t.Fatalf("wrong admission for %s same=%v", change, same)
+						}
+						next := l.add(change, dest)
+						want := "ready"
+						if conflict || phase == "queued" && (op == "host-backup" && change != "rollback" || op == "site-backup-offsite" && same && siteChange) {
+							want = a.Job
+						}
+						l.wait(next, nil, want)
+						if phase == "capture" && siteChange && (op == "host-backup" || same) {
+							l.wait(next, map[string]string{dest.Environment: "reserved.test"}, "reserved")
+							l.wait(next, map[string]string{}, "ready")
+						}
+						if want == "ready" {
+							got, e := l.s.next(nil)
+							must(t, e)
+							if got.ID != next.Job {
+								t.Fatal("wrong next job", got.Operation)
+							}
+						}
+						must(t, l.s.finish(next.Job, Result{Cancelled, "fixture"}))
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestIndependentLimits(t *testing.T) {
+	for _, first := range []string{"site-push", "host-verify", "host-push"} {
+		t.Run(first, func(t *testing.T) {
+			l := newScopes(t)
+			b := l.first
+			if serverAction(first) {
+				b = l.server
+			}
+			a := l.add(first, b)
+			l.claim(a, true)
+			if l.delay("site-verify", l.second) {
+				t.Fatal("second slot missing")
+			}
+			if !serverAction(first) && !l.delay("site-verify", l.first) {
+				t.Fatal("two jobs for one site")
+			}
+			second := l.add("site-verify", l.second)
+			l.wait(second, nil, "executor busy")
+			third := l.second
+			third.Environment = uuid.NewString()
+			if !l.delay("host-push", l.server) || !l.delay("site-verify", third) {
+				t.Fatal("third data job accepted")
+			}
+			for _, dest := range []Binding{third, l.second} {
+				if l.delay("restart", dest) {
+					t.Fatal("ordinary limit shared with data")
+				}
+				row := l.add("restart", dest)
+				l.wait(row, nil, "ready")
+				if !l.delay("launch", dest) {
+					t.Fatal("two ordinary changes on one site")
+				}
+			}
+			if !l.delay("activate", l.first) {
+				t.Fatal("third ordinary change accepted")
+			}
+		})
+	}
+	t.Run("ordinary-first", func(t *testing.T) {
+		l := newScopes(t)
+		l.add("launch", l.first)
+		l.add("activate", l.second)
+		if l.delay("site-verify", l.first) || l.delay("host-push", l.server) || !l.delay(copyUploads, l.stage) {
+			t.Fatal("asymmetric limits")
+		}
+	})
 }

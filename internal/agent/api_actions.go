@@ -240,7 +240,21 @@ func actionDelay(ctx context.Context, tx *sql.Tx, v actionRow, b Binding) (int, 
 	}
 	if management.DeploymentAction(v.Operation) || dataPhase(v.Operation) != "" {
 		var full bool
-		err := tx.QueryRowContext(ctx, `SELECT count(*)>=2 OR count(*) FILTER(WHERE ?3 OR `+serverSQL+` OR json_extract(binding,'$.Environment') IN (?1,?2) OR `+peerSQL+` IN (?1,?2))>0 FROM requests WHERE actor<>'local-root' AND operation NOT IN ('register','rollback','backup') AND `+busy, v.Environment, b.peer(), serverAction(v.Operation)).Scan(&full)
+		// Two independent budgets. A server action uses one host slot, with
+		// no customer environment. Only actual mutations conflict across
+		// budgets. Captures protect sites through their live reservations.
+		const admission = `WITH active AS (
+ SELECT operation, operation IN (` + longOps + `) AS data, ` + serverSQL + ` AS whole,
+ json_extract(binding,'$.Environment') IN (?1,?2) OR ` + peerSQL + ` IN (?1,?2) AS overlaps
+ FROM requests WHERE actor<>'local-root' AND operation NOT IN ('register','rollback','backup') AND ` + busy + `
+)
+SELECT count(*) FILTER(WHERE data=?3)>=2 OR count(*) FILTER(WHERE
+ (data=?3 AND NOT whole AND overlaps)
+ OR (data<>?3 AND (
+   ((operation IN (` + retireOps + `) OR ?4 IN (` + retireOps + `)) AND (whole OR ?5 OR overlaps))
+   OR ((operation IN (` + mutationOps + `) OR ?4 IN (` + mutationOps + `)) AND overlaps)
+ )))>0 FROM active`
+		err := tx.QueryRowContext(ctx, admission, v.Environment, b.peer(), dataPhase(v.Operation) != "", v.Operation, serverAction(v.Operation)).Scan(&full)
 		if full {
 			return 5, nil
 		}

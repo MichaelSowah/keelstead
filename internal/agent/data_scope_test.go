@@ -67,6 +67,11 @@ func (l *scopeLab) fixture(op string, b Binding, policy *expiryFacts) actionRow 
 		a.Inputs = policy.inputs(l.s, a)
 	}
 	b.Action = a.stamp(l.s)
+	if b.Pair != nil {
+		v := *b.Pair
+		v.Signature = v.seal(l.s, a)
+		b.Pair = &v
+	}
 	if b.Source != nil {
 		v := *b.Source
 		v.Signature = v.seal(l.s, a)
@@ -105,15 +110,23 @@ func TestServerScopeOrdering(t *testing.T) {
 			l := newScopes(t)
 			a := l.add(op, l.server)
 			l.wait(a, nil, "ready")
-			l.wait(a, map[string]string{l.second.Environment: "second.test"}, "reserved")
-			if !l.delay("activate", l.first) {
-				t.Fatal("host quota did not cover site")
+			wait := "ready"
+			if op == "host-backup" {
+				wait = "reserved"
+			}
+			l.wait(a, map[string]string{l.second.Environment: "second.test"}, wait)
+			if l.delay("activate", l.first) || l.delay("site-verify", l.second) {
+				t.Fatal("one server action consumed both slots")
 			}
 			r := l.add("register", l.first)
 			c := l.add(copyUploads, l.stage)
 			u := l.add("activate", l.second)
 			for _, later := range []actionRow{r, c, u} {
-				l.wait(later, nil, a.Job)
+				want := "ready"
+				if op == "host-backup" {
+					want = a.Job
+				}
+				l.wait(later, nil, want)
 			}
 			must(t, l.s.finish(a.Job, Result{Review, "held"}))
 			for _, later := range []actionRow{r, c, u} {
@@ -131,11 +144,11 @@ func TestServerScopeOrdering(t *testing.T) {
 				b = l.stage
 			}
 			a := l.add(op, b)
-			if op != "register" && !l.delay("host-verify", l.server) {
-				t.Fatal("host missed quota")
+			if l.delay("host-verify", l.server) {
+				t.Fatal("server archive inherited site quota")
 			}
 			h := l.add("host-verify", l.server)
-			l.wait(h, nil, a.Job)
+			l.wait(h, nil, "ready")
 			must(t, l.s.finish(a.Job, Result{Review, "held"}))
 			l.wait(h, nil, "review hold "+a.Job)
 		})

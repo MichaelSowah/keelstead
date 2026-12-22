@@ -19,7 +19,10 @@ const (
 	claimedStates    = "(" + claimedValues + ")"
 	indexedStates    = "('waiting','running')"
 	captureOps       = "'host-backup','site-backup-offsite'"
-	ioOps            = "'database-create','site-verify','host-verify','site-push','host-push','site-schedule','host-schedule','site-unschedule','host-unschedule','stage-copy-uploads'"
+	archiveOps       = "'site-verify','host-verify','site-push','host-push'"
+	mutationOps      = "'database-create','site-schedule','host-schedule','site-unschedule','host-unschedule','stage-copy-uploads'"
+	ioOps            = archiveOps + "," + mutationOps
+	retireOps        = "'retire','stage-retire'"
 	longOps          = captureOps + "," + ioOps
 	captureBusy      = `EXISTS(SELECT 1 FROM requests WHERE
  (operation='backup' AND state IN ` + indexedStates + `) OR (state='background' AND step='capture'))`

@@ -334,11 +334,16 @@ func (s *store) load(j *Job) (Request, error) {
 // the writer and reservations take over. Rollback needs a free change
 // executor. Materialize the
 // queue once in arrival order so a matching predecessor can stop the scan.
+// An archive-only job never owns an environment. A live capture's
+// remaining sites come from reservations, not the original target.
+// Preserve full scope for retirement and review holds.
 const dispatchSQL = `WITH pending AS MATERIALIZED (
  SELECT rowid AS position,id,operation,domain,state,priority,` + wholeSQL + ` AS whole,
+        operation IN (` + archiveOps + `) OR (state='background' AND operation IN (` + captureOps + `)) AS detached,
+        operation IN ('host-schedule','host-unschedule') AS hostTimer,
         json_extract(binding,'$.Environment') AS env,
         ` + peerSQL + ` AS stage, coalesce(json_extract(binding,'$.Pair.Claim'),domain) AS claim
- FROM requests WHERE state IN ('queued','waiting') ORDER BY rowid
+ FROM requests WHERE state IN ('queued','waiting','background') ORDER BY rowid
 ), candidates AS (
  SELECT r.*,
  (SELECT a.id FROM requests a WHERE a.state IN ('waiting',` + claimedValues + `) AND
@@ -348,11 +353,16 @@ const dispatchSQL = `WITH pending AS MATERIALIZED (
   ELSE a.state IN ` + indexedStates + ` AND a.operation<>'backup' END) AS executor,
  CASE WHEN r.operation!='rollback' THEN (
   SELECT older.id FROM pending older WHERE older.position < r.position
-  AND (older.whole OR r.whole
-       OR CASE WHEN older.operation='register' OR r.operation='register' THEN older.claim=r.claim
-               ELSE older.env IN (r.env,r.stage) OR older.stage IN (r.env,r.stage) END)
+  AND CASE
+   WHEN older.operation IN (` + retireOps + `) OR r.operation IN (` + retireOps + `) THEN
+    older.whole OR r.whole OR older.env IN (r.env,r.stage) OR older.stage IN (r.env,r.stage) OR older.claim=r.claim
+   WHEN older.detached OR r.detached THEN 0
+   WHEN older.hostTimer OR r.hostTimer THEN older.hostTimer AND r.hostTimer
+   WHEN older.whole OR r.whole THEN 1
+   WHEN older.operation='register' OR r.operation='register' THEN older.claim=r.claim
+   ELSE older.env IN (r.env,r.stage) OR older.stage IN (r.env,r.stage) END
   LIMIT 1) END AS earlier,
- CASE WHEN r.operation NOT IN ('rollback','backup') THEN (
+ CASE WHEN r.operation NOT IN ('rollback','backup') AND NOT r.detached AND NOT r.hostTimer THEN (
   SELECT b.value FROM json_each(?) b WHERE r.whole OR b.key IN (r.env,r.stage) LIMIT 1) END AS reserved,
  CASE WHEN r.operation!='rollback' THEN (
   SELECT h.id FROM (` + holdsSQL + `) h
