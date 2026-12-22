@@ -4,11 +4,16 @@ package host
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"github.com/keelstead/keelstead/internal/backup"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/management"
@@ -37,7 +42,7 @@ func TestPrivateUploads(t *testing.T) {
 		}
 		t.Fatal(m.Execute(t.Context(), input.J, input.R, func() bool { return true }))
 	}
-	for _, tc := range []string{"success", "rewrite", "late", "addition", "link", "copy", "publish", "published"} {
+	for _, tc := range []string{"success", "rewrite", "late", "addition", "link", "hardlink", "fifo", "oversize", "full", "deep", "copy", "publish", "published"} {
 		t.Run(tc, func(t *testing.T) {
 			ctx := t.Context()
 			m, d := deploymentLab(t)
@@ -71,9 +76,37 @@ func TestPrivateUploads(t *testing.T) {
 			if tc == "link" {
 				must(t, os.Symlink("file", src+"/link"))
 			}
+			switch tc {
+			case "hardlink":
+				must(t, os.Link(src+"/file", src+"/another"))
+			case "fifo":
+				must(t, syscall.Mkfifo(src+"/pipe", 0600))
+				must(t, os.Chown(src+"/pipe", uploadUID, uploadUID))
+			case "oversize":
+				must(t, os.Truncate(src+"/file", uploadBytes+1))
+			case "deep":
+				n := src
+				for range uploadDepth + 1 {
+					n += "/d"
+					must(t, os.Mkdir(n, 0700))
+					must(t, os.Chown(n, uploadUID, uploadUID))
+				}
+			}
 			j, r := reviewDeployment(t, m, st, copyAction, management.Selection{})
 			r.Selection.StageDomain = s.Domain
+			if tc == "full" {
+				ctx = backup.WithCapacityProbe(ctx, func(string) (backup.Capacity, error) {
+					return backup.Capacity{Total: 40 << 30, Available: 2 << 30}, nil
+				})
+			}
 			uploadCheckpoint = func(p string) {
+				if p == "copy" && tc == "success" {
+					race, cancel := context.WithTimeout(ctx, time.Second)
+					defer cancel()
+					if _, err := m.Launch(race, st.Domain, sourceImage, st.Revision); !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "site reserved by background work") {
+						t.Fatal("racing launch", err)
+					}
+				}
 				if tc == "late" && p == "publish" {
 					write(src+"/file", "edit")
 				}
@@ -114,6 +147,9 @@ func TestPrivateUploads(t *testing.T) {
 				}
 			} else {
 				res := m.Execute(ctx, j, r, func() bool { return true })
+				if tc == "full" && res.Info != "storage" {
+					t.Fatal(res)
+				}
 				if (tc == "success") != (res.State == agent.Success) || res.State == agent.Review {
 					t.Fatal(res)
 				}
@@ -144,5 +180,37 @@ func TestPrivateUploads(t *testing.T) {
 				t.Fatal(files, e)
 			}
 		})
+	}
+}
+
+func TestUploadWalkLimits(t *testing.T) {
+	if os.Getenv("KS_ISOLATED_GUEST") != "1" || os.Geteuid() != 0 {
+		t.Skip("disposable Linux guest only")
+	}
+	path := filepath.Join(t.TempDir(), "entry")
+	must(t, os.WriteFile(path, []byte("q"), 0600))
+	must(t, os.Chown(path, uploadUID, uploadUID))
+	f, e := os.Open(path)
+	must(t, e)
+	defer f.Close()
+	w := uploadWalk{ctx: t.Context(), files: map[string]uploadEntry{}, remaining: 1, buf: make([]byte, 1)}
+	// One root and 9,999 prior entries. Entry 10,000 is allowed.
+	for i := 0; i < uploadCount; i++ {
+		w.files[strconv.Itoa(i)] = uploadEntry{}
+	}
+	must(t, w.visit(f, nil, "last", uploadDepth))
+	if w.remaining != 0 {
+		t.Fatal("size")
+	}
+	w.remaining = 1
+	if !errors.Is(w.visit(f, nil, "extra", 1), errUpload) {
+		t.Fatal("entry limit")
+	}
+	w.files = map[string]uploadEntry{}
+	ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer cancel()
+	w.ctx = ctx
+	if !errors.Is(w.visit(f, nil, "late", 1), errUpload) {
+		t.Fatal("time limit")
 	}
 }

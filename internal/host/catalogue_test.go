@@ -3,10 +3,12 @@ package host
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/keelstead/keelstead/internal/backup"
@@ -126,5 +128,39 @@ func TestCatalogueBounds(t *testing.T) {
 	must(t, e)
 	if _, e = catalogueDir(dir, 0); !errors.Is(e, errCatalogue) {
 		t.Fatal("overflow")
+	}
+}
+
+func TestCatalogueMeasurement(t *testing.T) {
+	if os.Getenv("KS_MEASURE_HISTORY") != "1" {
+		t.Skip("large history lab only")
+	}
+	m, _ := backupFixture(t)
+	_, e := m.Create(site.Spec{Domain: "points.test", Type: "static", Health: "/"})
+	must(t, e)
+	sample, e := m.Backup(t.Context(), "", "test")
+	must(t, e)
+	dir := m.host.attempts()
+	files, e := os.ReadDir(dir)
+	must(t, e)
+	var bytes int
+	at := time.Now().UTC()
+	for i := len(files); i < catalogueEntries; i++ {
+		a := Attempt{ID: uuid.NewString(), Scope: "host", State: "complete", Kind: "manual", Started: at, Finished: at, Archive: sample.ID}
+		b, e := json.Marshal(a)
+		must(t, e)
+		must(t, os.WriteFile(filepath.Join(dir, a.ID+".json"), b, 0600))
+		bytes += len(b)
+	}
+	for range 3 {
+		start := time.Now()
+		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+		items, _, _, e := m.ManagementCatalogue(ctx, "", 0)
+		cancel()
+		must(t, e)
+		if len(items) != catalogueEntries+1 {
+			t.Fatal(len(items))
+		}
+		t.Logf("%d entries, %d added metadata bytes, archive %d bytes, read %v", len(items), bytes, sample.Size, time.Since(start))
 	}
 }
