@@ -731,7 +731,7 @@ Keep this terminal open in the foreground through block 22.
 cat >serve.py <<'PY'
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-import json, pathlib, re, tarfile
+import json, pathlib, re, socket, tarfile
 repo = '/v2/ks0312/marker/'
 routes = {'/v2/': ('application/json', b'{}')}
 pins = []
@@ -764,6 +764,17 @@ else:
     with path.open('x') as f: f.write(data)
 print('linux/amd64 r1 r2',*pins,flush=True)
 class ReadOnly(BaseHTTPRequestHandler):
+    def handle(self):
+        # Docker tries TLS first and falls back only on an HTTP status line.
+        self.connection.settimeout(10)
+        if self.rfile.peek(1)[:1]==b'\x16':
+            self.wfile.write(b'HTTP/1.0 400 Bad Request\r\nContent-Length: 0\r\n\r\n')
+            self.connection.shutdown(socket.SHUT_WR)
+            while self.connection.recv(65536): pass
+            return
+        self.connection.settimeout(None)
+        super().handle()
+
     def do_GET(self):
         if self.path not in routes:
             self.send_error(404)
@@ -885,6 +896,28 @@ registry_ok() {
   python3 -I -B "$W/check.py" "$first" "$second"
 }
 registry_ok
+```
+
+Before registering the site, have Docker pull both releases on the host.
+The checker alone cannot prove Docker can negotiate HTTP after its initial
+TLS probe. The first transfer is about 198 MB and counts against the
+five-minute private launch limit if left until Launch. Record the pull
+times and platforms privately. Stop before registration on any failure.
+
+```bash
+pull_fixture() {
+  local ref="$repo@$1" start elapsed platform
+  registry_ok
+  start=$(date +%s%3N)
+  docker pull "$ref"
+  elapsed=$(( $(date +%s%3N) - start ))
+  platform=$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$ref")
+  printf '%s %s %s %s ms\n' "$(date -u +%FT%TZ)" "$ref" "$platform" "$elapsed" |
+    tee -a "$W/registry-pulls"
+  test "$platform" = linux/amd64
+}
+pull_fixture "$first"
+pull_fixture "$second"
 ```
 
 **Mandatory before every Laravel action** in C and D, including each
@@ -1097,7 +1130,7 @@ start without submitting. Never delay a task to make this work.
 release_ok "$app" 1 "$first" 2
 owners
 watch_start() {
-  local t
+  local t sample
   t=$(date +%s)
   timeout 80 python3 - "$up/ticks" "$t" <<'PY'
 import sys,time
@@ -1116,19 +1149,22 @@ PY
   registry_ok
   date -u
   echo 'SUBMIT NOW'
-  for i in {1..40}; do
-    printf '%s ' "$(date -u +%s.%N)"
-    localget "$app"
+  for i in {1..90}; do
+    t=$(date -u +%s.%N)
+    sample=$(localget "$app") || sample=ERR
+    printf '%s %s\n' "$t" "$sample"
     sleep 1
   done | tee "$W/handoff"
 }
 watch_start
 ```
 
-While the owner confirms, the host watcher samples local HTTPS for
-40 seconds. Require the first task to finish before the new release
-serves, the scheduler to move to the new deployment and the next
-complete pair to show release 2. Record the activation ID once below.
+While the owner confirms, the host watcher takes 90 local HTTPS samples
+over at least 90 seconds. A failed request records `ERR` and sampling
+continues. Let the watcher finish even if a request fails. Require the
+first task to finish before the new release serves, the scheduler to move
+to the new deployment and the next complete pair to show release 2.
+Record the activation ID once below.
 A late submission, a failed sample or missing overlap leaves the gate
 open. Compare the samples with the job times.
 
@@ -1144,6 +1180,9 @@ ticks() {
 import datetime,pathlib,sqlite3,sys
 def require(ok,why):
     if not ok: raise SystemExit(why)
+samples=[s.split() for s in pathlib.Path(sys.argv[3]).read_text().splitlines()]
+require(not any('ERR' in row for row in samples),'ERR in activation HTTPS samples, gate remains open')
+require(len(samples)==90 and all(len(row)==2 for row in samples),'incomplete activation HTTPS samples')
 def ts(s):
     require(s.endswith("Z"),"expected UTC")
     base,_,fraction=s[:-1].partition(".")
@@ -1170,7 +1209,6 @@ for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
 require(not pending,'unfinished task')
 [(a,b)]=[(a,b) for r,a,b in pairs if r=='1' and a<ts(submitted)<=ts(started)<b<=ts(finished)]
 require(any(r=='2' and a2>b for r,a2,b2 in pairs),'missing new scheduler tick')
-samples=[s.split() for s in pathlib.Path(sys.argv[3]).read_text().splitlines()]
 require(any(a<float(t)<b and v=='ks0312-1' for t,v in samples),'missing old response')
 require(any(float(t)>b and v=='ks0312-2' for t,v in samples),'missing new response')
 require(all(v in ('ks0312-1','ks0312-2') and (float(t)>b or v=='ks0312-1') for t,v in samples),'early switch')
