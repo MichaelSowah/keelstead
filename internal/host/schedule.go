@@ -39,6 +39,9 @@ func (m SiteManager) UnscheduleBackup(id string, out io.Writer) error {
 		return errors.New("invalid schedule ID")
 	}
 	return m.withInventory(true, func(db *inventory.Store, _ inventory.Server) error {
+		if e := m.checkTimerReservation(id); e != nil {
+			return e
+		}
 		target, _, e := db.PendingPurge()
 		if e != nil {
 			return e
@@ -79,6 +82,9 @@ func (m SiteManager) schedule(domain, daily string, t scheduler) (string, error)
 			}
 			id = s.ID
 			scope = s.ID
+		}
+		if e := m.checkTimerReservation(id); e != nil {
+			return e
 		}
 		return t.install(id, h.ID, scope, daily)
 	})

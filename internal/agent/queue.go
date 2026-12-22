@@ -107,6 +107,16 @@ func (q *Queue) recover() error {
 			// No replay after the claim. Until a verb can prove an exact
 			// result from its evidence it must retain a review hold.
 			result = Result{Review, "interrupted background job"}
+			if h, ok := q.host.(timerHost); ok && management.ScheduleAction(job.Operation) {
+				if r, e := s.decodeRequest(&job); e == nil {
+					ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+					result = h.TimerAction(ctx, job, r, func() bool {
+						var yes bool
+						return s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM requests WHERE id=? AND state='background' AND step='io' AND `+authorizedData+`)`, id).Scan(&yes) == nil && yes
+					}, true)
+					cancel()
+				}
+			}
 			if h, ok := q.host.(archiveHost); ok && management.BackupAction(job.Operation) {
 				if r, e := s.decodeRequest(&job); e == nil {
 					result = h.RecoverArchive(job, r)

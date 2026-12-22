@@ -126,6 +126,9 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 	if preview {
 		return a.deny(ctx, refusal), nil
 	}
+	if management.ScheduleAction(op) {
+		in.Selection.Timer = p.Timer
+	}
 	input := Request{ID: uuid.NewString(), Operation: op, Domain: p.Domain, ExpectedRevision: p.Revision, Selection: &in.Selection, Publish: p.Publish, PlanDigest: p.Plan}
 	if serverAction(op) {
 		input.Domain = serverLabel(b.Server)

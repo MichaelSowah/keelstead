@@ -16,6 +16,11 @@ import (
 
 func (m SiteManager) ManagementDeployment(ctx context.Context, id, op string, in management.Selection) (p management.DeploymentPlan, b agent.Binding, err error) {
 	err = m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) error {
+		if management.ScheduleAction(op) {
+			var e error
+			p, b, e = m.scheduleReview(ctx, db, h, id, op, in)
+			return e
+		}
 		if management.BackupAction(op) {
 			review, e := m.archivePlan(ctx, db, h, id, op, in)
 			p, b = review.plan, review.binding

@@ -154,9 +154,14 @@ type RecoveryPoint struct {
 
 // BackupSchedule is a site's daily backup timer: Daily is HH:MM in UTC.
 type BackupSchedule struct {
-	Daily   string `json:"daily"`
-	Offsite bool   `json:"offsite"`
-	Active  bool   `json:"active"`
+	Installed    bool   `json:"installed"`
+	Enabled      bool   `json:"enabled"`
+	Inconsistent bool   `json:"inconsistent"`
+	Next         string `json:"next,omitempty"`
+	Last         string `json:"last,omitempty"`
+	Daily        string `json:"daily"`
+	Offsite      bool   `json:"offsite"`
+	Active       bool   `json:"active"`
 }
 
 // BackupList holds a site's newest recovery points and its schedule, or

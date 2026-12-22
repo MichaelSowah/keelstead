@@ -16,6 +16,9 @@ type ArchiveWork interface {
 	Run(context.Context, func() bool) Result
 	Close()
 }
+type timerHost interface {
+	TimerAction(context.Context, Job, Request, func() bool, bool) Result
+}
 type archiveHost interface {
 	ArchiveAction(context.Context, Job, Request, func() bool) (Result, ArchiveWork)
 	RecoverArchive(Job, Request) Result
@@ -72,7 +75,7 @@ func (q *Queue) dataCandidate(ctx context.Context, reserved map[string]string, c
 	}
 	busy, _ := json.Marshal(reserved)
 	var id string
-	verbs := "'database-create'," + archiveOps
+	verbs := "'database-create','site-schedule','host-schedule','site-unschedule','host-unschedule'," + archiveOps
 	if capture {
 		verbs = captureOps
 	}
@@ -168,6 +171,12 @@ func (q *Queue) runLane(ctx context.Context, capture bool) (bool, error) {
 			}
 			result = q.runArchive(t)
 		}
+	} else if management.ScheduleAction(j.Operation) {
+		h, ok := q.host.(timerHost)
+		if !ok {
+			return false, errors.New("missing timer executor")
+		}
+		result = h.TimerAction(wait, j, r, claim, false)
 	} else {
 		result = q.host.Execute(wait, j, r, claim)
 	}

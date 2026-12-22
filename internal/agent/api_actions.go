@@ -43,6 +43,12 @@ func validSealed(r Request, actor string) bool {
 			return false
 		}
 		sel := *r.Selection
+		if management.ScheduleAction(r.Operation) {
+			if sel.Timer == nil {
+				return false
+			}
+			sel.Timer = nil
+		}
 		if r.Operation == "env-set" {
 			if !backup.ValidID(sel.Draft) || !management.ValidSettingValue(sel.Value) {
 				return false

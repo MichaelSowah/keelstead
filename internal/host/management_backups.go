@@ -44,7 +44,7 @@ func (m SiteManager) ManagementBackups(ctx context.Context, id string) (out mana
 	if out.Items, err = m.listRecoveryPoints(ctx, server, id); err != nil {
 		return
 	}
-	out.Schedule = readSchedule(scheduleDir, server, id, id)
+	out.Schedule = m.scheduleStatus(ctx, server, id)
 	return out, nil
 }
 
