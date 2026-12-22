@@ -283,6 +283,8 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 
 func resultCodes(state string) (string, string) {
 	switch state {
+	case background:
+		return "running", "pending"
 	case "queued", "waiting", "running":
 		return state, "pending"
 	case Success:
@@ -390,7 +392,7 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 			}
 		}
 		q.mu.Unlock()
-	case "running":
+	case "running", background:
 		_, out.BlocksLaterChanges = q.reservations()[b.Environment]
 	case Review, Switched:
 		err = q.store.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM review_holds WHERE id=?)", id).Scan(&out.BlocksLaterChanges)

@@ -134,7 +134,7 @@ const settledHistory = `NOT EXISTS(SELECT 1 FROM requests WHERE finished='' OR p
  OR state NOT IN ('succeeded','failed','cancelled','review','switched'))
  AND NOT EXISTS(SELECT 1 FROM review_holds)
  AND NOT EXISTS(SELECT 1 FROM dispatch_block)
- AND NOT EXISTS(SELECT 1 FROM api_backups WHERE state IN ('queued','waiting','running','incompatible'))`
+ AND NOT EXISTS(SELECT 1 FROM api_backups WHERE state IN ` + unfinishedStates + `)`
 
 func upgradeQueue(tx *sql.Tx, version int, keys ...[]byte) error {
 	var err error
@@ -163,7 +163,7 @@ func upgradeQueue(tx *sql.Tx, version int, keys ...[]byte) error {
 	}
 	if version >= 2 && version <= 3 {
 		var n int
-		if err = tx.QueryRow("SELECT count(*) FROM requests WHERE state IN ('queued','waiting','running')").Scan(&n); err != nil {
+		if err = tx.QueryRow("SELECT count(*) FROM requests WHERE state IN " + activeStates).Scan(&n); err != nil {
 			return err
 		}
 		if n != 0 {
@@ -341,8 +341,11 @@ const dispatchSQL = `WITH pending AS MATERIALIZED (
  FROM requests WHERE state IN ('queued','waiting') ORDER BY rowid
 ), candidates AS (
  SELECT r.*,
- (SELECT a.id FROM requests a WHERE a.state IN ('running','waiting')
-  AND (a.operation='backup')=(r.operation='backup')) AS executor,
+ (SELECT a.id FROM requests a WHERE a.state IN ('waiting',` + claimedValues + `) AND
+  CASE WHEN r.operation IN ('backup',` + captureOps + `) THEN
+   (a.operation='backup' AND a.state IN ` + indexedStates + `) OR (a.state='background' AND a.step='capture')
+  WHEN r.operation IN (` + ioOps + `) THEN a.state='background' AND a.step IN ('io','transfer')
+  ELSE a.state IN ` + indexedStates + ` AND a.operation<>'backup' END) AS executor,
  CASE WHEN r.operation!='rollback' THEN (
   SELECT older.id FROM pending older WHERE older.position < r.position
   AND (older.whole OR r.whole
@@ -361,11 +364,13 @@ const dispatchSQL = `WITH pending AS MATERIALIZED (
 )
 `
 
+// The change/ordinary backup dispatcher cannot execute long data jobs.
+// They need a direct claim after writer admission, never a waiting row.
 func (s *store) next(reserved map[string]string) (Job, error) {
 	busy, _ := json.Marshal(reserved)
 	var id string
 	err := s.db.QueryRow(dispatchSQL+`SELECT id FROM candidates
- WHERE executor IS NULL AND earlier IS NULL AND reserved IS NULL AND hold IS NULL
+ WHERE operation NOT IN (`+longOps+`) AND executor IS NULL AND earlier IS NULL AND reserved IS NULL AND hold IS NULL
  ORDER BY priority DESC,position LIMIT 1`, string(busy)).Scan(&id)
 	if err != nil {
 		return Job{}, err

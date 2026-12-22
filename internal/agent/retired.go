@@ -93,10 +93,10 @@ func retirementQueue(ctx context.Context, q inspect.Reader, v int, id string, hi
  UNION SELECT job FROM api_backups WHERE environment=?1 UNION SELECT job FROM api_actions WHERE environment=?1)`, id).Scan(history); e != nil {
 		return e
 	}
-	rows, e := q.QueryContext(ctx, `SELECT id FROM requests WHERE state IN ('queued','waiting','running','incompatible')
+	rows, e := q.QueryContext(ctx, `SELECT id FROM requests WHERE state IN `+unfinishedStates+`
  UNION SELECT id FROM review_holds UNION SELECT request_id FROM dispatch_block
- UNION SELECT job FROM api_actions WHERE state IN ('queued','waiting','running','incompatible')
- UNION SELECT job FROM api_backups WHERE state IN ('queued','waiting','running','incompatible') ORDER BY 1`)
+ UNION SELECT job FROM api_actions WHERE state IN `+unfinishedStates+`
+ UNION SELECT job FROM api_backups WHERE state IN `+unfinishedStates+` ORDER BY 1`)
 	if e != nil {
 		return e
 	}

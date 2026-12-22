@@ -216,7 +216,10 @@ func checkPairs(ctx context.Context, q inspect.Reader, returning bool) error {
 	var mismatch bool
 	err := q.QueryRowContext(ctx, `SELECT EXISTS(
  SELECT 1 FROM requests WHERE
-  (operation IN (`+serverVerbs+`) AND actor='local-root')
+  (state='background' AND (operation NOT IN (`+longOps+`) OR actor='local-root' OR started='' OR finished<>'' OR payload IS NULL
+    OR CASE WHEN operation IN (`+captureOps+`) THEN step NOT IN ('capture','await-transfer','transfer') ELSE step<>'io' END))
+  OR (operation IN (`+longOps+`) AND (actor='local-root' OR state IN `+indexedStates+`))
+  OR (operation IN (`+serverVerbs+`) AND actor='local-root')
   OR (operation='stage-copy-uploads' AND (actor='local-root' OR json_type(binding,'$.Source') IS NOT 'object'))
   OR (operation<>'stage-copy-uploads' AND json_type(binding,'$.Source') IS NOT NULL)
  UNION ALL SELECT 1 FROM api_actions a LEFT JOIN requests r ON a.job=r.id WHERE
@@ -249,7 +252,11 @@ func checkPairs(ctx context.Context, q inspect.Reader, returning bool) error {
 		if err = rows.Scan(&encoded, &generation, &accepted, &key, &inputs, &op, &state, &finished, &payload); err != nil {
 			return err
 		}
-		if !runnableAction(op) && (!terminal(state) || finished == "" || payload) {
+		if dataPhase(op) != "" && !terminal(state) {
+			if (state != "queued" && state != "incompatible" && state != background) || finished != "" || !payload {
+				return errAction
+			}
+		} else if !runnableAction(op) && (!terminal(state) || finished == "" || payload) {
 			return errAction
 		}
 		if Decode([]byte(encoded), &stamp) != nil || !stamp.valid(op) || stamp.Generation != generation || stamp.Accepted != accepted || !hmac.Equal(stamp.KeyHash, key) || !hmac.Equal(stamp.Inputs, inputs) {

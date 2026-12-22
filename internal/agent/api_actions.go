@@ -227,7 +227,7 @@ func (a *authenticator) retryAction(ctx context.Context, q retryReader, v action
 }
 
 func actionDelay(ctx context.Context, tx *sql.Tx, v actionRow, b Binding) (int, error) {
-	const busy = "state IN ('queued','waiting','running','incompatible')"
+	const busy = "state IN " + unfinishedStates
 	if v.Operation == "rollback" {
 		var held bool
 		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM api_actions WHERE operation='rollback' AND environment=? AND "+busy+")", v.Environment).Scan(&held); err != nil {
@@ -238,7 +238,7 @@ func actionDelay(ctx context.Context, tx *sql.Tx, v actionRow, b Binding) (int, 
 		}
 		return 0, nil
 	}
-	if management.DeploymentAction(v.Operation) || v.Operation == copyUploads || serverAction(v.Operation) {
+	if management.DeploymentAction(v.Operation) || dataPhase(v.Operation) != "" {
 		var full bool
 		err := tx.QueryRowContext(ctx, `SELECT count(*)>=2 OR count(*) FILTER(WHERE ?3 OR `+serverSQL+` OR json_extract(binding,'$.Environment') IN (?1,?2) OR `+peerSQL+` IN (?1,?2))>0 FROM requests WHERE actor<>'local-root' AND operation NOT IN ('register','rollback','backup') AND `+busy, v.Environment, b.peer(), serverAction(v.Operation)).Scan(&full)
 		if full {
@@ -328,7 +328,7 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 	if claim != "" {
 		var busy bool
 		err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM requests WHERE
- state IN ('queued','waiting','running','incompatible')
+ state IN `+unfinishedStates+`
  AND (operation='register' AND domain=?1 OR json_extract(binding,'$.Pair.Claim')=?1))`, claim).Scan(&busy)
 		if err != nil {
 			return empty, err

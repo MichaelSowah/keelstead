@@ -28,6 +28,7 @@ func TestDataBindings(t *testing.T) {
 	defer s.db.Close()
 	must(t, checkedLayout(ctx, inspect.Queries(s.db), currentHash))
 	mode := os.Getenv("MODE")
+	verb, phase, probe := strings.Cut(mode, ":")
 	actor := uuid.NewString()
 	raw := token()
 	d := digest(raw)
@@ -53,7 +54,7 @@ func TestDataBindings(t *testing.T) {
 		// Only site work has a peer. Even the single-target copy signs
 		// both UUIDs and revisions in the input digest.
 		var peer *Pair
-		if mode != "server" {
+		if !serverAction(op) {
 			peer = &pair
 		}
 		data, err := json.Marshal([]any{r, peer})
@@ -83,6 +84,38 @@ func TestDataBindings(t *testing.T) {
 		must(t, a.insert(ctx, tx))
 		must(t, s.insert(ctx, tx, actor, r, target, data))
 		must(t, tx.Commit())
+		if probe {
+			_, e = s.db.Exec("UPDATE control SET paused=0")
+			must(t, e)
+			ok, e := s.claimData(ctx, r.ID, op)
+			must(t, e)
+			if !ok {
+				t.Fatal("claim")
+			}
+			if phase == "await-transfer" || phase == "transfer" {
+				ok, e = s.published(ctx, r.ID)
+				must(t, e)
+				if !ok {
+					t.Fatal("publish")
+				}
+			}
+			if phase == "transfer" {
+				ok, e = s.claimTransfer(ctx, r.ID)
+				must(t, e)
+				if !ok {
+					t.Fatal("transfer")
+				}
+			}
+			_, e = s.db.Exec("UPDATE control SET paused=1")
+			must(t, e)
+			must(t, checkActions(s))
+			assertCount(t, s.db, 1, "requests WHERE state='background' AND step='"+phase+"'")
+			if WithIdleQueue(ctx, os.Getenv("QUEUE"), func() error { return nil }) == nil {
+				t.Fatal("current reader permitted swap")
+			}
+			must(t, os.WriteFile("ids", []byte(r.ID+"\n"), 0600))
+			return
+		}
 		state := Success
 		if mode == "hold" {
 			state = Review
@@ -102,8 +135,6 @@ func TestDataBindings(t *testing.T) {
 		case "site-push":
 			state = Failed
 		case "site-verify":
-			_, e := s.db.Exec("UPDATE requests SET state='waiting' WHERE id=?", r.ID)
-			must(t, e)
 			state = Cancelled
 		case "site-schedule":
 			state = Review
@@ -118,6 +149,17 @@ func TestDataBindings(t *testing.T) {
 		if op != "stage-retire" {
 			ids = append(ids, r.ID)
 		}
+	}
+	if probe {
+		switch {
+		case serverAction(verb):
+			add(verb, b.Server, serverLabel(b.Server), 0, "server")
+		case verb == copyUploads:
+			add(verb, stage, os.Getenv("DOMAIN"), 0, "single")
+		default:
+			add(verb, parent, os.Getenv("SOURCE"), 1, "site")
+		}
+		return
 	}
 	if mode == "catalog" {
 		for _, op := range []string{"site-backup-offsite", "site-verify", "site-push", "site-schedule", "site-unschedule", "database-create"} {
@@ -283,4 +325,34 @@ func retained(t *testing.T, s *store) []byte {
 		must(t, rows.Close())
 	}
 	return sum.Sum(nil)
+}
+
+// The packaged CLI disabled access on an isolated copy. The background
+// action must survive withdrawal. Only the new reader may settle it.
+func TestSettleData(t *testing.T) {
+	path := os.Getenv("QUEUE")
+	key, e := os.ReadFile(os.Getenv("KEY"))
+	must(t, e)
+	q, e := Open(path, key, &fake{})
+	must(t, e)
+	defer q.Close()
+	s := q.store
+	assertCount(t, s.db, 1, "operator WHERE enabled=0 AND generation>1")
+	assertCount(t, s.db, 1, "requests WHERE state='review' AND payload IS NULL")
+	assertCount(t, s.db, 1, "audit WHERE outcome='review'")
+	if WithIdleQueue(t.Context(), path, func() error { return nil }) == nil {
+		t.Fatal("unresolved hold")
+	}
+	var id string
+	must(t, s.db.QueryRow("SELECT id FROM requests").Scan(&id))
+	_, e = q.acknowledge(id, false)
+	must(t, e)
+	must(t, WithIdleQueue(t.Context(), path, func() error { return nil }))
+	// Re-enable access for the packaged API probe on a settled lab copy.
+	raw := token()
+	d := digest(raw)
+	must(t, (&Admin{s.db}).Control(t.Context(), "api.enable"))
+	_, e = s.db.Exec("INSERT INTO sessions VALUES(?,unixepoch(),unixepoch())", d[:])
+	must(t, e)
+	must(t, os.WriteFile("session", []byte(raw), 0600))
 }

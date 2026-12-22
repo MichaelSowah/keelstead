@@ -92,7 +92,7 @@ func (s *store) expiry(ctx context.Context, tx *sql.Tx, f expiryFacts) (string, 
 	}
 	const filter = "operation GLOB 'stage-expire-*' AND json_extract(binding,'$.Environment')=?"
 	var pending bool
-	if e := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM requests WHERE "+filter+" AND state IN ('queued','waiting','running','incompatible'))", f.stage).Scan(&pending); e != nil {
+	if e := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM requests WHERE "+filter+" AND state IN "+unfinishedStates+")", f.stage).Scan(&pending); e != nil {
 		return "", 0, e
 	}
 	if pending {

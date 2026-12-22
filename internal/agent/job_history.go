@@ -102,7 +102,7 @@ func historyPredicate(view string) string {
 	case "all":
 		return "1"
 	case "active":
-		return `r.state IN ('queued','waiting','running')`
+		return `r.state IN ` + activeStates
 	case "review":
 		return held + " AND NOT " + acked
 	case "finished":

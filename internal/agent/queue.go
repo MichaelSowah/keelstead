@@ -89,7 +89,7 @@ func (q *Queue) recover() error {
 
 	for {
 		var id string
-		err := s.db.QueryRow("SELECT id FROM requests WHERE state='running' ORDER BY rowid LIMIT 1").Scan(&id)
+		err := s.db.QueryRow("SELECT id FROM requests WHERE state IN " + claimedStates + " ORDER BY rowid LIMIT 1").Scan(&id)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
@@ -100,7 +100,15 @@ func (q *Queue) recover() error {
 		if err != nil {
 			return err
 		}
-		if err = q.store.finish(id, q.host.Recover(job)); err != nil {
+		var result Result
+		if job.State == background {
+			// No replay after the claim. Until a verb can prove an exact
+			// result from its evidence it must retain a review hold.
+			result = Result{Review, "interrupted background job"}
+		} else {
+			result = q.host.Recover(job)
+		}
+		if err = q.store.finish(id, result); err != nil {
 			return err
 		}
 	}
@@ -112,7 +120,7 @@ func (q *Queue) acknowledge(id string, afterRestore bool) (Job, error) {
 	if err != nil {
 		return Job{}, err
 	}
-	if j.Actor != localActor && j.Operation != "backup" && !runnableAction(j.Operation) {
+	if j.Actor != localActor && j.Operation != "backup" && !runnableAction(j.Operation) && dataPhase(j.Operation) == "" {
 		return Job{}, errAction
 	}
 	if j.State != Review && j.State != Switched {
@@ -254,7 +262,7 @@ func (q *Queue) Cancel(id string) (Job, error) {
 	if j.Finished != "" {
 		return j, nil
 	}
-	if j.State == "running" {
+	if j.State == "running" || j.State == background {
 		if j.Operation != "backup" || q.capture == nil || q.capture.ID != id {
 			return j, errors.New("cannot cancel a running change")
 		}
@@ -298,7 +306,8 @@ type Status struct {
 	Paused, Stopping       bool
 	Holds                  []Hold
 	Active                 *Job
-	Backup                 *Job `json:",omitempty"`
+	Backup                 *Job  `json:",omitempty"`
+	Background             []Job `json:",omitempty"`
 	Queued                 int
 	Incompatible           int
 	OldestIncompatible     string
@@ -392,6 +401,17 @@ func (q *Queue) status() (Status, error) {
 		return s, err
 	}
 	s.Queued = len(s.Waits)
+	ids, e := q.store.backgroundIDs()
+	if e != nil {
+		return s, e
+	}
+	for _, id := range ids {
+		j, e := q.store.lookup(id)
+		if e != nil {
+			return s, e
+		}
+		s.Background = append(s.Background, j)
+	}
 	if err = q.store.db.QueryRow(`SELECT count(*),coalesce((SELECT id FROM requests WHERE state='incompatible' ORDER BY rowid LIMIT 1),'') FROM requests WHERE state='incompatible'`).Scan(&s.Incompatible, &s.OldestIncompatible); err != nil {
 		return s, err
 	}
@@ -502,7 +522,7 @@ func (q *Queue) runOne() (bool, error) {
 		q.mu.Unlock()
 		return true, err
 	}
-	waiting, err := s.db.Exec("UPDATE requests SET state='waiting',step='host writer' WHERE id=? AND state='queued'", j.ID)
+	waiting, err := s.db.Exec(claimWaiting, j.ID)
 	if err != nil {
 		q.mu.Unlock()
 		return false, err
