@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/keelstead/keelstead/internal/engine"
 	"github.com/keelstead/keelstead/internal/host"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/site"
@@ -170,9 +171,9 @@ func TestWorkerListShowsPartialResults(t *testing.T) {
 	}
 }
 
-func (m *cliProcesses) ForceScheduler(_ context.Context, _, confirm string) (string, string, error) {
+func (m *cliProcesses) ForceScheduler(_ context.Context, _, confirm string) (host.SchedulerReview, string, error) {
 	m.op, m.confirm = "scheduler-force", confirm
-	return "exact-container", "token", nil
+	return host.SchedulerReview{ID: "exact-container", Legacy: true, Draining: true, Processes: []engine.SchedulerProcess{{PID: 42, Executable: "php8.4"}}}, "token", nil
 }
 
 func TestSchedulerForceReview(t *testing.T) {
@@ -184,6 +185,11 @@ func TestSchedulerForceReview(t *testing.T) {
 			t.Fatal(arg)
 		}
 		if arg == "--check" {
+			for _, detail := range []string{"Legacy container without init", "Scheduler drain pending", "42\tphp8.4"} {
+				if !strings.Contains(out.String(), detail) {
+					t.Fatal(out.String())
+				}
+			}
 			if m.confirm != "" || !strings.Contains(out.String(), "exact-container") || !strings.Contains(out.String(), "lose a running scheduled task") || !strings.Contains(out.String(), "Confirmation: token") {
 				t.Fatal(out.String())
 			}

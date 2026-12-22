@@ -30,7 +30,7 @@ type processControl interface {
 	ResumeWorker(context.Context, string, string) error
 	ScaleWorkers(context.Context, string, string, int) error
 	DisableWorkerGroup(context.Context, string, string) (bool, error)
-	ForceScheduler(context.Context, string, string) (string, string, error)
+	ForceScheduler(context.Context, string, string) (host.SchedulerReview, string, error)
 	ForceWorker(context.Context, string, string) (string, error)
 	ForceWorkerGroup(context.Context, string, string, string) (string, error)
 }
@@ -148,16 +148,26 @@ func processCommand(role string, args []string, out, errs io.Writer, m processCo
 		printWorkerGroups(out, groups)
 		return 0
 	case force && role == "scheduler":
-		id, token, e := m.ForceScheduler(ctx, domain, confirm)
+		target, token, e := m.ForceScheduler(ctx, domain, confirm)
 		if e != nil {
 			return operationError(errs, e)
 		}
 		if confirm == "" {
-			fmt.Fprintln(out, "Legacy Laravel scheduler:", id)
-			fmt.Fprintln(out, "Forced removal can lose a running scheduled task. Check that all scheduled tasks have finished before confirming.")
+			fmt.Fprintln(out, "Laravel scheduler:", target.ID)
+			if target.Legacy {
+				fmt.Fprintln(out, "Legacy container without init.")
+			}
+			if target.Draining {
+				fmt.Fprintln(out, "Scheduler drain pending.")
+			}
+			fmt.Fprintln(out, "PID\tExecutable")
+			for _, proc := range target.Processes {
+				fmt.Fprintf(out, "%d\t%s\n", proc.PID, proc.Executable)
+			}
+			fmt.Fprintln(out, "Forced removal can lose a running scheduled task. Wait for completion first. Confirm only as a last resort.")
 			fmt.Fprintln(out, "Confirmation:", token)
 		} else {
-			fmt.Fprintln(out, "Legacy scheduler removed. Run site reconcile to restart it if enabled. Check scheduler status.")
+			fmt.Fprintln(out, "Scheduler removed. Run keelstead site reconcile to restart it if enabled. Check scheduler status.")
 		}
 		return 0
 	case force:

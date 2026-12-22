@@ -5,6 +5,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"regexp"
 	"slices"
 	"strconv"
 
@@ -70,35 +71,97 @@ func (d *Docker) idleScheduler(ctx context.Context, id string, init int) (int, e
 	return schedulerChild(top, init)
 }
 
-// Only schedulers created without the init are eligible for recovery.
-// Matching the labels or a reusable name alone is never sufficient.
-func (d *Docker) LegacySchedulerID(ctx context.Context, s site.Site, p site.Process) (string, error) {
+type SchedulerProcess struct {
+	PID        int
+	Executable string
+}
+
+type SchedulerReview struct {
+	ID               string
+	Legacy, Draining bool
+	Processes        []SchedulerProcess
+}
+
+var errSchedulerGone = errors.New("scheduler no longer running or changed; run keelstead site reconcile and check scheduler status")
+
+// Check ownership and eligibility again immediately before removal. A
+// pending drain may belong to a deployment or to a disable request.
+func (d *Docker) forceTarget(ctx context.Context, s site.Site, p site.Process) (SchedulerReview, error) {
 	if !p.LaravelScheduler() {
-		return "", errors.New("expected a legacy Laravel scheduler")
+		return SchedulerReview{}, errors.New("expected a Laravel scheduler")
 	}
 	id, state, err := d.process(ctx, s, p)
 	if err != nil {
-		return "", err
+		return SchedulerReview{}, err
 	}
-	if state != "running" {
-		return "", errors.New("no running scheduler to replace")
+	if id == "" || state != "running" {
+		return SchedulerReview{}, errSchedulerGone
 	}
-	if _, err = d.schedulerInit(ctx, id); !errors.Is(err, ErrLegacyScheduler) {
+	_, err = d.schedulerInit(ctx, id)
+	legacy := errors.Is(err, ErrLegacyScheduler)
+	if !legacy {
 		if err != nil {
-			return "", err
+			return SchedulerReview{}, errSchedulerGone
 		}
-		return "", errors.New("scheduler already has an init; wait for a graceful drain")
+		if !p.Draining {
+			return SchedulerReview{}, errors.New("no pending scheduler drain; disable the scheduler or retry the operation first")
+		}
 	}
-	return id, nil
+	return SchedulerReview{ID: id, Legacy: legacy, Draining: p.Draining}, nil
+}
+
+var safeExecutable = regexp.MustCompile(`^[a-zA-Z0-9_.+-]+$`)
+
+func schedulerProcesses(top client.ContainerTopResult) ([]SchedulerProcess, error) {
+	if !slices.Equal(top.Titles, []string{"PID", "COMMAND"}) || len(top.Processes) == 0 {
+		return nil, errSchedulerInspection
+	}
+	list := make([]SchedulerProcess, 0, len(top.Processes))
+	for _, row := range top.Processes {
+		if len(row) != 2 {
+			return nil, errSchedulerInspection
+		}
+		pid, err := strconv.Atoi(row[0])
+		if err != nil || pid <= 1 {
+			return nil, errSchedulerInspection
+		}
+		// Even comm is controlled by the process. Never pass terminal escapes through.
+		name := row[1]
+		if !safeExecutable.MatchString(name) {
+			name = "[unavailable]"
+		}
+		list = append(list, SchedulerProcess{pid, name})
+	}
+	return list, nil
+}
+
+func (d *Docker) ReviewScheduler(ctx context.Context, s site.Site, p site.Process) (SchedulerReview, error) {
+	target, err := d.forceTarget(ctx, s, p)
+	if err != nil {
+		return SchedulerReview{}, err
+	}
+	// Request only comm, never args. The process snapshot is informational.
+	top, err := d.api.ContainerTop(ctx, target.ID, client.ContainerTopOptions{Arguments: []string{"-eo", "pid,comm"}})
+	if err != nil {
+		return SchedulerReview{}, errors.New("cannot list scheduler processes; check status and run keelstead site reconcile")
+	}
+	target.Processes, err = schedulerProcesses(top)
+	if err != nil {
+		return SchedulerReview{}, errors.New("cannot verify scheduler process list")
+	}
+	return target, nil
 }
 
 func (d *Docker) ForceScheduler(ctx context.Context, s site.Site, p site.Process, expected string) error {
-	id, err := d.LegacySchedulerID(ctx, s, p)
-	if err != nil || id == "" || id != expected {
-		return errors.New("legacy scheduler identity changed")
+	target, err := d.forceTarget(ctx, s, p)
+	if err != nil {
+		return err
 	}
-	if _, err = d.api.ContainerRemove(ctx, id, client.ContainerRemoveOptions{Force: true}); err != nil {
-		return errors.New("forced scheduler removal incomplete; inspect status")
+	if target.ID != expected {
+		return errSchedulerGone
+	}
+	if _, err = d.api.ContainerRemove(ctx, target.ID, client.ContainerRemoveOptions{Force: true}); err != nil {
+		return errors.New("forced scheduler removal incomplete; inspect status and run keelstead site reconcile")
 	}
 	if _, state, e := d.process(ctx, s, p); e != nil || state != "missing" {
 		return errors.New("cannot confirm forced scheduler removal")

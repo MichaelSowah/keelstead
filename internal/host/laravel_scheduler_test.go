@@ -49,11 +49,11 @@ func TestDashboardSchedulerDrain(t *testing.T) {
 
 type legacySchedulerDocker struct{ *catalogueDocker }
 
-func (d *legacySchedulerDocker) LegacySchedulerID(_ context.Context, _ site.Site, p site.Process) (string, error) {
+func (d *legacySchedulerDocker) ReviewScheduler(_ context.Context, _ site.Site, p site.Process) (SchedulerReview, error) {
 	if !p.LaravelScheduler() {
-		return "", errors.New("wrong role")
+		return SchedulerReview{}, errors.New("wrong role")
 	}
-	return d.live["/0"], nil
+	return SchedulerReview{ID: d.live["/0"], Legacy: true, Draining: p.Draining}, nil
 }
 func (d *legacySchedulerDocker) ForceScheduler(_ context.Context, _ site.Site, p site.Process, id string) error {
 	if id == "" || id != d.live["/0"] {
@@ -76,9 +76,9 @@ func TestSchedulerRecovery(t *testing.T) {
 				t.Fatal("no pending drain")
 			}
 		}
-		id, token, e := m.ForceScheduler(ctx, s.Domain, "")
+		target, token, e := m.ForceScheduler(ctx, s.Domain, "")
 		must(t, e)
-		if id == "" || token == "" || d.live["/0"] != id {
+		if !target.Legacy || target.Draining != disable || target.ID == "" || token == "" || d.live["/0"] != target.ID {
 			t.Fatal("changed during review")
 		}
 		d.live["/0"] = "replacement"

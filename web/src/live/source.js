@@ -8,7 +8,7 @@ import { deploymentActions, Failure, historyRanges, request, validSummary } from
 import { environment } from '../useBackup'
 import { readSources, readRelease } from '../deployments'
 import { finished } from '../backups'
-import { human, jobName, jobResult, jobTarget, sourceName, statusLabel, utc, waitReasons } from '../presentation'
+import { human, jobName, jobResult, jobTarget, schedulerDrainAdvice, sourceName, statusLabel, utc, waitReasons } from '../presentation'
 import { typeIndex, types } from '../../dashboard/data.js'
 import { calendarDay, sl } from '../../dashboard/model.js'
 import { serviceSite, targetLabel } from '../../dashboard/serving.js'
@@ -645,8 +645,8 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
       return 'Traffic has moved. Check workers, scheduler and cleanup before acknowledging in the CLI. Rolling back again can restore the failing release.'
     if (job.resultCode === 'scheduler_legacy')
       return 'Run keelstead site scheduler DOMAIN --force --check to review the container. Forced removal can lose a running task.' + (job.state === 'review' ? ' Check the job before acknowledging it.' : '')
-    if (job.operation === 'scheduler-disable' && job.resultCode === 'drain_pending')
-      return 'The scheduler did not stop. Wait for tasks to finish and reconcile. Older Laravel schedulers may need CLI recovery.'
+    const advice = schedulerDrainAdvice(job.operation, job.resultCode)
+    if (advice) return advice + (job.state === 'review' ? ' Check the job before acknowledging it.' : '')
     if (['drain_pending','start_failed'].includes(job.resultCode))
       return 'Check Workers & Cron for outstanding slots. You can reduce the worker count without acknowledging this job.'
     if (job.operation === 'register' && job.state === 'succeeded' && job.siteActive) return 'Registered, not yet deployed.'

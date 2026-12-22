@@ -277,7 +277,7 @@ keelstead site scheduler orders.example.com --status
 keelstead site status orders.example.com
 ```
 
-Omitting `--group` selects `default`. The original `--status` keeps its single-worker output. An explicit `--group=NAME --status` reports a missing group and exits 1. For a named group, `--disable` prints `Worker group mail disabled.` when it removes `mail` and `No worker group named mail` when the name was already absent. Both exit 0 so retries are safe. An incomplete drain returns an error. Use `--group=default --status` to see every slot in that group. The scheduler has no group, replica or resume flags. Its [force option](#replace-an-older-laravel-scheduler) applies only to a legacy Laravel scheduler without an init.
+Omitting `--group` selects `default`. The original `--status` keeps its single-worker output. An explicit `--group=NAME --status` reports a missing group and exits 1. For a named group, `--disable` prints `Worker group mail disabled.` when it removes `mail` and `No worker group named mail` when the name was already absent. Both exit 0 so retries are safe. An incomplete drain returns an error. Use `--group=default --status` to see every slot in that group. The scheduler has no group, replica or resume flags. Its [force option](#recover-a-stuck-or-legacy-laravel-scheduler) is limited to the exact Laravel scheduler command. It requires a pending drain unless the container predates Docker init support.
 
 For separate application queues, choose group names of 1–32 lowercase ASCII letters, digits or hyphens, starting and ending with a letter or digit. On an upgraded host, use
 
@@ -328,16 +328,21 @@ keelstead site scheduler orders.example.com --disable
 keelstead site worker orders.example.com --disable
 ```
 
-### Replace an older Laravel scheduler
+### Recover a stuck or legacy Laravel scheduler
 
-Upgrading the programs leaves running containers alone. An older `php artisan schedule:work` running as PID 1 can ignore SIGTERM indefinitely, even with pcntl. Increasing the drain limit will not fix it. Before a switch, stop or retirement, plan a quiet interval and check the scheduler. The following CLI review also works during a pending drain.
+**Wait for scheduled tasks to finish first.** Run `keelstead site reconcile` and check scheduler status. If a task never finishes, it can block deployment, rollback or disable. Forced removal is a last resort and always needs a separate CLI confirmation.
+
+Only the exact command `php artisan schedule:work` qualifies.
+
+- **With Docker init**, a drain must already be pending. Otherwise retry the interrupted operation first, or disable the scheduler if you intend to keep it off.
+- **Legacy container without init**, with or without a pending drain. An upgrade leaves the original container in place. Laravel running as PID 1 can ignore SIGTERM indefinitely, even with pcntl. Plan a quiet window between ticks to replace it.
 
 ```bash
 keelstead site scheduler orders.example.com --status
 keelstead site scheduler orders.example.com --force --check
 ```
 
-Review the exact container ID and check the application's task logs, including background work. **Forced removal can lose a running task.** Wait until all tasks finish and avoid the next scheduled tick. If you cannot verify a safe window, stop here. The preview makes no changes. It refuses other commands and schedulers already running under init.
+The read-only preview identifies the container, reports legacy or pending drain status and lists host PIDs and executable names. It omits arguments because they can contain secrets. This is a snapshot. Check the application's task logs, including background work, before deciding. **Forced removal can lose a running task.** If the scheduler exits after review, run `keelstead site reconcile` and check status again.
 
 If you accept the risk, set `TOKEN` to the confirmation printed above and run the following commands.
 

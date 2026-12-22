@@ -467,9 +467,10 @@ func (m SiteManager) forceWorker(ctx context.Context, domain, group, confirm str
 	return
 }
 
-// ForceScheduler is a CLI escape hatch only for pre-init Laravel
-// schedulers. Never drain, restart or change desired state during review.
-func (m SiteManager) ForceScheduler(ctx context.Context, domain, confirm string) (id, token string, err error) {
+type SchedulerReview = engine.SchedulerReview
+
+// ForceScheduler is CLI-only. Review never changes the desired state.
+func (m SiteManager) ForceScheduler(ctx context.Context, domain, confirm string) (target SchedulerReview, token string, err error) {
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	err = m.updateSite(ctx, domain, false, func(db *inventory.Store, s site.Site) error {
@@ -487,20 +488,20 @@ func (m SiteManager) ForceScheduler(ctx context.Context, domain, confirm string)
 		}
 		defer d.Close()
 		ops, ok := d.(interface {
-			LegacySchedulerID(context.Context, site.Site, site.Process) (string, error)
+			ReviewScheduler(context.Context, site.Site, site.Process) (SchedulerReview, error)
 			ForceScheduler(context.Context, site.Site, site.Process, string) error
 		})
 		if !ok {
 			return errors.New("scheduler recovery unavailable")
 		}
-		id, e = ops.LegacySchedulerID(ctx, s, p)
+		target, e = ops.ReviewScheduler(ctx, s, p)
 		if e != nil {
 			return e
 		}
-		if id == "" {
+		if target.ID == "" {
 			return errors.New("missing scheduler identity")
 		}
-		binding := fmt.Sprintf("force-scheduler-v1/%s/%s/%s/%d/%s/%t/%t/%s", s.ServerID, s.ID, s.Active.ID, s.Revision, p.Generation, p.Enabled, p.Draining, id)
+		binding := fmt.Sprintf("force-scheduler-v1/%s/%s/%s/%d/%s/%t/%t/%s", s.ServerID, s.ID, s.Active.ID, s.Revision, p.Generation, p.Enabled, p.Draining, target.ID)
 		token = fmt.Sprintf("%x", sha256.Sum256([]byte(binding)))
 		if confirm == "" {
 			return nil
@@ -508,7 +509,7 @@ func (m SiteManager) ForceScheduler(ctx context.Context, domain, confirm string)
 		if token != confirm {
 			return errors.New("scheduler changed; repeat --check")
 		}
-		if e = ops.ForceScheduler(ctx, s, p, id); e != nil {
+		if e = ops.ForceScheduler(ctx, s, p, target.ID); e != nil {
 			return e
 		}
 		return db.SetProcessState(s, p, p.Enabled, false)
