@@ -98,7 +98,16 @@ func TestDataWriter(t *testing.T) {
 	}
 }
 func TestDataExpiryWriter(t *testing.T) {
-	m, _, base := stagingFixture(t, "docker", "")
+	for _, off := range []bool{false, true} {
+		t.Run(map[bool]string{true: "off", false: "retire"}[off], func(t *testing.T) { exerciseDeadline(t, off) })
+	}
+}
+func exerciseDeadline(t *testing.T, offFirst bool) {
+	m, _, base, key := stagingWithIdentity(t, "docker", "")
+	upgradeForNode(t, m, key)
+	saved, _, _ := openBackup(t, m, key, "")
+	_, upgradeErr := m.UpgradeInventoryTo(t.Context(), 27, saved.ID, nil, acceptUpgrade)
+	must(t, upgradeErr)
 	ctx := t.Context()
 	l, b := queueFixture(t, m)
 	readPair := func() agent.Pair {
@@ -151,6 +160,22 @@ func TestDataExpiryWriter(t *testing.T) {
 		}
 		return nil
 	}))
+	if !offFirst {
+		oldDir, oldUnit := scheduleDir, retirementUnit
+		t.Cleanup(func() { scheduleDir, retirementUnit = oldDir, oldUnit })
+		root, e := filepath.EvalSymlinks(t.TempDir())
+		must(t, e)
+		scheduleDir = filepath.Join(root, "systemd/system")
+		must(t, os.MkdirAll(scheduleDir, 0755))
+		retirementUnit = func(context.Context, string, bool) error { return nil }
+		l.RetireDue(ctx, at)
+		if _, e = m.recorded(stageTarget); e == nil {
+			t.Fatal("stage still active")
+		}
+		_, e = m.recorded(stageSource)
+		must(t, e)
+		return
+	}
 	off := l.Add("stage-expire-off", stageTarget, 2, b, current)
 	if l.Due(b, current, at) {
 		t.Fatal("pending off did not fence claim")

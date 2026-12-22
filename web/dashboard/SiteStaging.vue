@@ -1,7 +1,7 @@
 <script>
 import StagingPolicies from './StagingPolicies.vue'
 import { useDashboard } from './context.js'
-export default { setup: useDashboard, data: () => ({ maskedFor: '' }) }
+export default { components: { StagingPolicies }, setup: useDashboard, data: () => ({ maskedFor: '' }) }
 </script>
 <template>
   <div class="stack" v-if="s.page === 'Staging'">

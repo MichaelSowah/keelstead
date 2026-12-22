@@ -157,3 +157,49 @@ func (l *DataLab) Wait(ctx context.Context, id string) {
 	}
 	l.t.Fatal(ctx.Err())
 }
+
+// Keep the wall clock unchanged. Only deadline sampling and the final
+// decision's clock are supplied by the test. Use the production claim,
+// sealed request, writer, intent, journal and terminal transition.
+func (l *DataLab) RetireDue(ctx context.Context, at int64) {
+	q := l.Q
+	candidates, e := q.deadlines(ctx, at)
+	l.must(e)
+	if len(candidates) != 1 {
+		l.t.Fatal(candidates)
+	}
+	preview, b, e := q.host.(expiryHost).RetirementSnapshot(ctx, candidates[0].stage)
+	l.must(e)
+	l.t.Log("preview", preview.Revision, b.Pair)
+	q.checkDeadline(ctx, q.host.(expiryHost), candidates[0], time.Unix(at, 0), true)
+	var id, reason string
+	if q.store.db.QueryRow("SELECT outcome FROM audit WHERE event='stage-expiry.blocked'").Scan(&reason) == nil {
+		l.t.Fatal(reason, q.claimExpiry(ctx, candidates[0].policy, preview, b, at))
+	}
+	l.must(q.store.db.QueryRow("SELECT job FROM audit WHERE event='stage-expiry.claimed' AND request=?", candidates[0].policy).Scan(&id))
+	j, e := q.store.lookup(id)
+	l.must(e)
+	r, e := q.store.load(&j)
+	l.must(e)
+	_, e = q.store.db.Exec("UPDATE requests SET state='waiting' WHERE id=?", id)
+	l.must(e)
+	q.active = &j
+	defer func() { q.active = nil }()
+	ctx = context.WithValue(ctx, intentGateKey{}, intentGate(func(commit func() error) error { return q.expiryIntent(j, r, at, commit) }))
+	res := q.host.Execute(ctx, j, r, func() bool {
+		j.Started = now()
+		began, e := q.store.startJob(j)
+		l.must(e)
+		return began
+	})
+	if res.State != Success {
+		l.t.Fatal("automatic retirement", res)
+	}
+	l.must(q.store.finish(id, res))
+	c, e := q.deadlines(ctx, at+10)
+	l.must(e)
+	if len(c) != 0 {
+		l.t.Fatal("repeat", c)
+	}
+	l.t.Log("retired once", r.ExpectedRevision, j.Pair.ProductionRevision)
+}

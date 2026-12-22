@@ -405,7 +405,7 @@ async function run(engine) {
     await wait('.compare')
     const stage = p.locator('.card',{has:p.locator('.compare')})
     const stageText = squash(await stage.innerText())
-    for (const fact of ['Checks required','Production · r36','Private staging · s2','stage.northline.test','Cloned from r36','Database Separate','Uploads Fresh folder','Outbound traffic Blocked','Expiry Manual','Schema No pending migrations'])
+    for (const fact of ['Checks required','Production · r36','Private staging · s2','stage.northline.test','Cloned from r36','Database Separate','Uploads Separate directory','Outbound traffic Blocked','Expiry Manual','Schema No pending migrations'])
       assert(stageText.includes(fact), fact+' in '+stageText)
     for (const button of ['Edit release','Remove staging']) assert(await stage.getByRole('button',{name:button}).isEnabled())
     assert(await stage.getByRole('button',{name:'Review promotion'}).isDisabled())
