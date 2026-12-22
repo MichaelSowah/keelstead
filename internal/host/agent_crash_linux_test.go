@@ -33,9 +33,7 @@ type killDocker struct {
 
 func (d *killDocker) point(phase string) {
 	if d.phase == phase {
-		if err := syscall.Kill(os.Getpid(), syscall.SIGKILL); err != nil {
-			panic(err)
-		}
+		killCrashChild()
 	}
 }
 func (d *killDocker) Pull(ctx context.Context, image string) (string, error) {
@@ -259,12 +257,12 @@ func (b *boundaryBackend) Execute(ctx context.Context, j agent.Job, r agent.Requ
 			panic(err)
 		}
 		if step == "promotion intent committed" {
-			syscall.Kill(os.Getpid(), syscall.SIGKILL)
+			killCrashChild()
 		}
 	})
 	result := b.SiteManager.Execute(ctx, j, r, start)
 	if hit && result.State == agent.Cancelled {
-		syscall.Kill(os.Getpid(), syscall.SIGKILL)
+		killCrashChild()
 	}
 	panic("missed decision boundary")
 }

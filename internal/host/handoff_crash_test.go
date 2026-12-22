@@ -80,9 +80,7 @@ func (d *crashHandoff) kill(step string) {
 	if err = os.WriteFile(d.path, buf, 0600); err != nil {
 		panic(err)
 	}
-	if err = syscall.Kill(os.Getpid(), syscall.SIGKILL); err != nil {
-		panic(err)
-	}
+	killCrashChild()
 }
 func (d *crashHandoff) DrainProcess(ctx context.Context, s site.Site, p site.Process) error {
 	if p.Role == "scheduler" {

@@ -28,7 +28,7 @@ func TestDashboardJournalCrash(t *testing.T) {
 		m := SiteManager{host: l, supported: func() error { return nil }, router: &testRoutes{}}
 		must(t, json.Unmarshal([]byte(os.Getenv("KS_ROUTES")), &m.router.(*testRoutes).file))
 		point, op := os.Getenv("KS_POINT"), os.Getenv("KS_ACTION")
-		kill := func() { must(t, syscall.Kill(os.Getpid(), syscall.SIGKILL)) }
+		kill := killCrashChild
 		must(t, m.withInventory(true, func(db *inventory.Store, h inventory.Server) error {
 			s, e := db.Site(stageSource)
 			must(t, e)
@@ -208,4 +208,13 @@ func TestDashboardJournalCrash(t *testing.T) {
 			}
 		})
 	}
+}
+
+// SIGKILL delivery may lag the syscall on macOS. Never run deferred
+// cleanup, release the handoff mutex or cross the next crash boundary.
+func killCrashChild() {
+	if err := syscall.Kill(os.Getpid(), syscall.SIGKILL); err != nil {
+		panic(err)
+	}
+	select {}
 }

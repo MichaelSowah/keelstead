@@ -78,7 +78,7 @@ func TestDashboardStageData(t *testing.T) {
 					ctx = seedBoundary{ctx}
 				}
 				if got := m.Execute(ctx, j, r, func() bool { return true }); got.State == agent.Success && phase == "after" {
-					_ = syscall.Kill(os.Getpid(), syscall.SIGKILL)
+					killCrashChild()
 				} else {
 					t.Fatal("missed boundary", got)
 				}
@@ -138,7 +138,7 @@ func (c seedBoundary) Err() error {
 	for {
 		f, more := frames.Next()
 		if strings.HasSuffix(f.Function, ".publishInventory") {
-			_ = syscall.Kill(os.Getpid(), syscall.SIGKILL)
+			killCrashChild()
 		}
 		if !more {
 			break
