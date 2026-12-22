@@ -1,0 +1,100 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+package agent
+
+import (
+	"encoding/json"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/keelstead/keelstead/internal/inspect"
+	"github.com/keelstead/keelstead/internal/vault"
+)
+
+// Test-only future writer. No dispatch, handler or data operation.
+func TestDataBindings(t *testing.T) {
+	if _, err := os.Stat("/run/.containerenv"); err != nil {
+		t.Fatal("offline guest only")
+	}
+	ctx := t.Context()
+	key, e := os.ReadFile(os.Getenv("KEY"))
+	must(t, e)
+	s, e := open(os.Getenv("QUEUE"), key)
+	must(t, e)
+	defer s.db.Close()
+	must(t, checkedLayout(ctx, inspect.Queries(s.db), currentHash))
+	mode := os.Getenv("MODE")
+	actor := uuid.NewString()
+	raw := token()
+	d := digest(raw)
+	_, e = s.db.Exec("UPDATE control SET paused=1")
+	must(t, e)
+	_, e = s.db.Exec("INSERT INTO operator(singleton,id,salt,verifier,enabled) VALUES(1,?,randomblob(16),randomblob(32),1)", actor)
+	must(t, e)
+	_, e = s.db.Exec("INSERT INTO sessions VALUES(?,unixepoch(),unixepoch())", d[:])
+	must(t, e)
+	must(t, os.WriteFile("session", []byte(raw), 0600))
+	var ids []string
+	parent, stage := os.Getenv("PARENT"), os.Getenv("STAGE")
+	pair := Pair{Version: 1, Production: parent, Stage: stage, Baseline: os.Getenv("BASELINE"), ProductionRevision: 1, StageRevision: 0}
+	b := Binding{Server: os.Getenv("SERVER"), Inventory: os.Getenv("INV")}
+	add := func(op, env, domain string, rev int64, style string) {
+		target := b
+		target.Environment = env
+		r := request(op)
+		r.Domain = domain
+		r.ExpectedRevision = rev
+		// Only site work has a peer. Even the single-target copy signs
+		// both UUIDs and revisions in the input digest.
+		var peer *Pair
+		if mode != "server" {
+			peer = &pair
+		}
+		data, err := json.Marshal([]any{r, peer})
+		must(t, err)
+		a := actionRow{Actor: actor, Generation: 1, Job: r.ID, KeyHash: vault.Generate(), Inputs: s.mac("input", data), Operation: op,
+			Server: b.Server, Inventory: b.Inventory, Environment: &env, Domain: domain, Revision: rev,
+			Accepted: time.Now().Unix(), State: "queued", Fingerprint: s.fingerprint(actor, env, data)}
+		target.Action = a.stamp(s)
+		switch style {
+		case "pair":
+			p := pair
+			p.Signature = p.seal(s, a)
+			target.Pair = &p
+		case "legacy":
+			target.StageID = parent
+		}
+		tx, err := s.db.Begin()
+		must(t, err)
+		defer tx.Rollback()
+		must(t, a.insert(ctx, tx))
+		must(t, s.insert(ctx, tx, actor, r, target, data))
+		must(t, tx.Commit())
+		state := Success
+		if mode == "hold" {
+			state = Review
+		}
+		must(t, s.finish(r.ID, Result{state, "fixture-only"}))
+		if op != "stage-retire" {
+			ids = append(ids, r.ID)
+		}
+	}
+	if mode == "server" {
+		for _, op := range []string{"host-backup", "host-verify", "host-push", "host-schedule", "host-unschedule"} {
+			add(op, b.Server, "ks-"+b.Server+".localhost", 0, "single")
+		}
+	} else if mode == "reverse" {
+		add("stage-copy-uploads", parent, os.Getenv("SOURCE"), 1, mode)
+	} else {
+		op := "stage-copy-uploads"
+		if mode == "control" {
+			op = "stage-retire"
+			mode = "pair"
+		}
+		add(op, stage, os.Getenv("DOMAIN"), 0, mode)
+	}
+	must(t, os.WriteFile("ids", []byte(strings.Join(ids, "\n")+"\n"), 0600))
+	assertCount(t, s.db, 0, "requests WHERE payload IS NOT NULL OR finished=''")
+}

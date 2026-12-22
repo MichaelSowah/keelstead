@@ -1,0 +1,123 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+package host
+
+import (
+	"bytes"
+	"os"
+	"os/exec"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/inventory"
+	"github.com/keelstead/keelstead/internal/site"
+)
+
+// Compiled against the tagged reader. The Docker backend is the host test
+// double. The two environment records and clone baseline are real.
+func TestDataScopeReturn(t *testing.T) {
+	if _, err := os.Stat("/run/.containerenv"); err != nil || agent.Version != "v0.3.12" {
+		t.Fatal("wrong fixture")
+	}
+	m, _ := deploymentLab(t)
+	ctx := t.Context()
+	_, e := m.Create(site.Spec{Domain: stageSource, Type: "docker", Health: "/", Port: 8080})
+	must(t, e)
+	must(t, m.EnableUploads(stageSource))
+	must(t, m.Authorize(stageSource, stageRepo))
+	c, e := m.Launch(ctx, stageSource, sourceImage, 0)
+	must(t, e)
+	must(t, m.Activate(ctx, stageSource, c.ID, "local", 0))
+	base, e := m.CloneBaseline(stageSource, stageTarget, 1, "")
+	must(t, e)
+	stage, e := m.AllocateStaging(ctx, stageSource, stageTarget, base.ID)
+	must(t, e)
+	must(t, m.Lifecycle(ctx, stageSource, "stop", 1))
+	parent, e := m.recorded(stageSource)
+	must(t, e)
+	var inv string
+	must(t, m.withInventory(false, func(db *inventory.Store, h inventory.Server) error { inv, e = db.InventoryID(); return e }))
+	key := read(t, m.host.key())
+	valid := false
+	for _, mode := range []string{"server", "control", "pair", "legacy", "hold", "reverse", "single"} {
+		dir := t.TempDir()
+		must(t, os.Chmod(dir, 0700))
+		path := dir + "/queue.db"
+		cmd := exec.Command("/fixture/current", "-test.run=^TestDataBindings$", "-test.v")
+		cmd.Env = append(os.Environ(), "MODE="+mode, "QUEUE="+path, "KEY="+m.host.key(), "SERVER="+parent.ServerID,
+			"INV="+inv, "PARENT="+parent.ID, "STAGE="+stage.ID, "BASELINE="+base.ID, "DOMAIN="+stage.Domain, "SOURCE="+parent.Domain)
+		output, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s: %v %s", mode, err, output)
+		}
+		q, err := agent.Open(path, key, m)
+		if err != nil {
+			if (mode != "pair" && mode != "legacy") || !strings.Contains(err.Error(), "unverified dashboard action history") {
+				t.Fatal(mode, err)
+			}
+			t.Logf("%s: old reader refused stage-copy-uploads: %v", mode, err)
+			continue
+		}
+		must(t, q.Close())
+		if mode == "hold" {
+			if agent.WithIdleQueue(ctx, path, func() error { return nil }) == nil {
+				t.Fatal("unresolved review permitted return")
+			}
+			for _, id := range []string{parent.ID, stage.ID} {
+				_, blockers, err := agent.InspectRetirement(ctx, path, id)
+				must(t, err)
+				if len(blockers) != 1 || !strings.HasPrefix(blockers[0], "unsettled queue request ") {
+					t.Fatal(blockers)
+				}
+			}
+			t.Log("hold: refused idle return and blocked both purge previews")
+			continue
+		}
+		must(t, agent.WithIdleQueue(ctx, path, func() error { return nil }))
+		count := func(id string) int {
+			n, holds, err := agent.InspectRetirement(ctx, path, id)
+			must(t, err)
+			if len(holds) != 0 {
+				t.Fatal(holds)
+			}
+			return n
+		}
+		a, b, h := count(parent.ID), count(stage.ID), count(parent.ServerID)
+		t.Logf("%s: terminal history parent=%d stage=%d server=%d", mode, a, b, h)
+		switch mode {
+		case "server":
+			if a != 0 || b != 0 || h != 5 {
+				t.Fatal("incorrect server attribution")
+			}
+		case "control":
+			if a != 1 || b != 1 || h != 0 {
+				t.Fatal("known stage-retire pair not visible")
+			}
+			continue
+		default:
+			valid = valid || a == 1 && b == 1 && h == 0
+		}
+		if mode != "single" && mode != "server" {
+			continue
+		}
+		// Run the unmodified release CLI, API and agent on each settled copy.
+		for from, to := range map[string]string{m.host.database(): production.database(), m.host.key(): production.key(), m.host.settings(): production.settings(), path: production.data + "/queue.db"} {
+			must(t, os.WriteFile(to, read(t, from), 0600))
+		}
+		probe := exec.Command("bash", "/fixture/probe.sh")
+		probe.WaitDelay = 2 * time.Second
+		out, err := probe.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s: package probe: %v %s", mode, err, out)
+		}
+		t.Logf("%s: %s", mode, bytes.TrimSpace(out))
+		// The test activation socket (and PID file) outlive the lab helper.
+		// The probe waited for both packaged programs before returning.
+		must(t, os.Remove("/run/keelstead-http/api.sock"))
+		must(t, os.Remove("/work/api.pid"))
+	}
+	if !valid {
+		t.Fatal("A2.3: no tested stage-copy-uploads binding both opens and attributes the job to both environments under v0.3.12")
+	}
+}
