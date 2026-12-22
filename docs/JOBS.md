@@ -161,7 +161,7 @@ This option requires the same target server, its original initialization UUID, a
 
 ## Return from v0.3.13 to v0.3.12
 
-**Planned return, pending lab proof.** Cancel expiry policies, stop
+**[Lab return verified](milestones/v0.3.13.md#candidate-checks-at-703a67a).** The live return still needs approval. Cancel expiry policies, stop
 producers, drain work, resolve and acknowledge holds, pause dispatch
 and verify the recovery set before a swap. An unfinished upload copy or
 unresolved review blocks the return and purge of either site.
