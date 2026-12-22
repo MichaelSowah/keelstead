@@ -199,7 +199,7 @@ const facts = computed(() => {
     ['Runtime',p.runtime],['Upstream',p.origin],['Pinned address',p.address],['Schema','No pending migrations'],
     ['Only in staging',p.onlyStage?.join(', ')],['Only in production',p.onlyProduction?.join(', ')],['Production settings','r'+p.config], ['Memory',site.container ? p.memoryMiB+' MiB' : ''],
     ['Worker drain',site.container ? p.workers + ' workers · Scheduler ' + (p.scheduler ? 'enabled' : 'disabled') : '']].filter(([,v])=>v)
-  if (copying || policy) return [['Production',p.stageDomain],['Private copy',p.domain],['Baseline',p.baselineId],['Staging revision','r'+p.revision],...(copying ? [['Production revision','r'+p.stageRevision],['Maximum','1 GiB · 10,000 entries · 30 minutes']] : [['Retirement',manual?'Manual':verb.slice(13)+' days after acceptance'], ['Data','Retained until permanent removal']])]
+  if (copying || policy) return [['Production',p.stageDomain],['Private copy',p.domain],['Baseline',p.baselineId],['Staging revision','r'+p.revision],...(copying ? [['Production revision','r'+p.stageRevision],['Maximum','1 GiB · 10,000 entries · 30 minutes']] : [['Retirement',manual?'Manual':verb.slice(13)+' days after acceptance'], ...(!manual && p.ifAcceptedNow ? [['If accepted now',new Date(p.ifAcceptedNow*1000).toISOString().replace('T',' ').replace('.000Z',' UTC')]] : []), ['Data','Retained until permanent removal']])]
   if (retiring) return [['Environment ID',site.id],
     ['Traffic',p.visibility === 'local' ? 'Local only' : p.visibility === 'public' ? 'Public internet' : 'Not published'],
     ['Revision','r'+p.revision],['Dependencies','No dependent stage'],['Site backup timer','Inactive']]

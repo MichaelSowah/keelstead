@@ -59,6 +59,7 @@ type Confirmation struct {
 	Publish         bool   `json:"publish,omitempty"`
 }
 type DeploymentPlan struct {
+	IfAcceptedNow        int64        `json:"ifAcceptedNow,omitempty"`
 	Timer                *TimerIntent `json:"-"`
 	PriorDaily           string       `json:"priorDaily,omitempty"`
 	PriorOffsite         bool         `json:"priorOffsite,omitempty"`

@@ -446,7 +446,8 @@ async function run(engine) {
     await click('Set expiry')
     await dialog().getByText(/Turning the dashboard off/).waitFor()
     await dialog().getByLabel('Operator password').waitFor()
-    await confirmation('stage-lifetime','Retire after 14 days')
+    assert.match(await dialog().innerText(), /If accepted now[\s\S]* UTC/i)
+    await confirmation('stage-lifetime','Retire after 14 days',false)
     await click('Cancel')
     await dialog().waitFor({state:'detached'})
     await click('Overview','tab')
@@ -914,10 +915,11 @@ async function run(engine) {
     await dialog().getByText(/90 days of audit events/).waitFor()
     await dialog().locator('input[type=password]').waitFor()
     await check('server-audit')
-    const downloadAudit = p.waitForEvent('download')
     await dialog().getByLabel('Operator password').fill('fixture long password')
-    await actionButton('Download JSONL').click()
-    const download = await downloadAudit
+    const [download] = await Promise.all([
+      p.waitForEvent('download'),
+      dialog().getByRole('button',{name:'Download JSONL',exact:true}).click()
+    ])
     const entries = readFileSync(await download.path(),'utf8').trim().split('\n').map(line=>JSON.parse(line))
     assert(entries.length>0 && entries.every(x=>x.event && x.time))
     await dialog().getByText(/Download started/).waitFor()

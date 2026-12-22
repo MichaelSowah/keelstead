@@ -18,6 +18,15 @@ type expiryHost interface {
 	RetirementSnapshot(context.Context, string) (management.DeploymentPlan, Binding, error)
 }
 
+const expiryWindowSeconds = 300
+
+var expiryAnchor = time.Now()
+
+func stableExpiryClock(at time.Time) bool {
+	delta := at.UnixNano() - expiryAnchor.UnixNano() - int64(at.Sub(expiryAnchor))
+	return delta < int64(2*time.Second) && delta > -int64(2*time.Second)
+}
+
 const expiryOff = "stage-expire-off"
 const timedRetire = "stage-retire"
 
@@ -209,7 +218,9 @@ func (q *Queue) expiryIntent(j Job, r Request, at int64, commit func() error) er
 		return errAction
 	}
 	s := q.store
-	tx, e := s.db.BeginTx(ctx, nil)
+	// Keep the generation fence until BeginRetirement returns, even if
+	// the read budget expires while the inventory commit is syncing.
+	tx, e := s.db.Begin()
 	if e != nil {
 		return e
 	}
@@ -283,7 +294,7 @@ func (q *Queue) blockDeadline(ctx context.Context, c deadlineCandidate, reason s
 func (q *Queue) checkDeadline(ctx context.Context, h expiryHost, c deadlineCandidate, now time.Time, synced bool) {
 	// Do not resurrect an overdue authorization after losing audit continuity.
 	// A long outage requires explicit renewal. No catch-up batch after downtime.
-	if !synced || now.Unix() < c.due || now.Unix()-c.due > 300 {
+	if !synced || now.Unix() < c.due || now.Unix()-c.due > expiryWindowSeconds {
 		q.blockDeadline(ctx, c, "clock")
 		return
 	}
@@ -308,11 +319,9 @@ func (q *Queue) expiryLoop(ctx context.Context) error {
 		<-ctx.Done()
 		return nil
 	}
-	anchor := time.Now()
 	for ctx.Err() == nil {
 		at := time.Now()
-		delta := at.UnixNano() - anchor.UnixNano() - int64(at.Sub(anchor))
-		synced := clockSynced() && delta < int64(2*time.Second) && delta > -int64(2*time.Second)
+		synced := clockSynced() && stableExpiryClock(at)
 		items, e := q.deadlines(ctx, at.Unix())
 		if e == nil {
 			for _, c := range items {

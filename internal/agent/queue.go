@@ -632,10 +632,11 @@ func (q *Queue) runOne() (bool, error) {
 	}
 	if j.Operation == timedRetire && req.Selection != nil && req.Selection.Policy != "" {
 		ctx = context.WithValue(ctx, intentGateKey{}, intentGate(func(commit func() error) error {
-			if !clockSynced() {
+			at := time.Now()
+			if !clockSynced() || !stableExpiryClock(at) {
 				return errAction
 			}
-			return q.expiryIntent(j, req, time.Now().Unix(), commit)
+			return q.expiryIntent(j, req, at.Unix(), commit)
 		}))
 	}
 	var startErr error

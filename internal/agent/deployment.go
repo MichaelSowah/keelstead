@@ -111,6 +111,9 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 	case b.Environment != r.Target || p.Action != op || !management.PlanHash.MatchString(p.Plan):
 		refusal = "unavailable"
 	case preview:
+		if days := expiryDays[op]; days > 0 {
+			p.IfAcceptedNow = a.now().Unix() + days*86400
+		}
 		if op == "env-set" {
 			if !a.saveDraft(d, actor, r.Target, p, *in.Value) {
 				return a.deny(ctx, "unavailable"), nil

@@ -170,7 +170,7 @@ func (s *store) duePolicy(ctx context.Context, tx *sql.Tx, f expiryFacts, p Pair
 	if e != nil {
 		return "", nil, e
 	}
-	if deadline <= 0 || deadline > now {
+	if deadline <= 0 || deadline > now || now-deadline > expiryWindowSeconds {
 		return "", nil, errAction
 	}
 	var actor string

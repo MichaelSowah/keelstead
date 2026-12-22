@@ -236,6 +236,15 @@ func (m SiteManager) uploadRequest(parent context.Context, db *inventory.Store, 
 	}
 
 	abort := func() agent.Result {
+		// The two-site work ticket outlives cleanup. Never sweep a full
+		// scratch tree under the writer, even after a late publication veto.
+		if guard.writer != nil && strings.HasSuffix(guard.path, ".work") {
+			err := guard.writer.Close()
+			guard.writer = nil
+			if err != nil {
+				return finish(interrupted)
+			}
+		}
 		if tree.clean(roots.parent, name) != nil {
 			return finish(interrupted)
 		}

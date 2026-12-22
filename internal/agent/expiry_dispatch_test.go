@@ -11,7 +11,7 @@ import (
 )
 
 func TestExpiryRetirementIntent(t *testing.T) {
-	for _, scenario := range []string{"complete", "cancel", "revoke", "off", "late", "clock", "unrelated", "newer", "after-intent"} {
+	for _, scenario := range []string{"complete", "cancel", "revoke", "off", "late", "clock", "unrelated", "newer", "queued-too-long", "clock-back", "after-intent"} {
 		t.Run(scenario, func(t *testing.T) {
 			l := newScopes(t)
 			ctx := t.Context()
@@ -93,6 +93,10 @@ func TestExpiryRetirementIntent(t *testing.T) {
 			}
 			q.active = &j
 			switch scenario {
+			case "queued-too-long":
+				at += expiryWindowSeconds + 1
+			case "clock-back":
+				at--
 			case "revoke":
 				_, e = l.s.db.Exec("UPDATE operator SET generation=generation+1")
 				must(t, e)
@@ -148,7 +152,11 @@ func TestExpiryEnrollment(t *testing.T) {
 		preview.Action = op + "_preview"
 		preview.Body = []byte("{}")
 		preview.Key = ""
-		plan := l.check(preview, "deployment_preview").Deployment.Plan
+		shown := l.check(preview, "deployment_preview").Deployment
+		if (shown.IfAcceptedNow > 0) != (op != expiryOff) {
+			t.Fatal("incorrect retirement preview", shown.IfAcceptedNow)
+		}
+		plan := shown.Plan
 		r.Action = op
 		r.Key = uuid.NewString()
 		r.Body = []byte(fmt.Sprintf(`{"typedDomain":"one.test","expectedRevision":3,"planDigest":"%s"}`, plan))
