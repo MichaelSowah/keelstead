@@ -146,6 +146,20 @@ A **whole-host restore** requires an empty, freshly initialized target and exclu
 
 This option requires the same target server, its original initialization UUID, a subsequent host restore and no matching request in the restored inventory. It cannot release a site hold or skip a migration check. Review remaining holds, cancel stale waiters and resume separately. Never copy the source queue, delete the queue file or edit the journal to clear a hold.
 
+## Return from v0.3.13 to v0.3.12
+
+**Planned return, pending lab proof.** Cancel expiry policies, stop
+producers, drain work, resolve and acknowledge holds, pause dispatch
+and verify the recovery set before a swap. An unfinished upload copy or
+unresolved review blocks the return and purge of either site.
+
+On v0.3.12 a finished upload copy appears as **Other** under staging
+only. Its absence from the production count does not indicate a missing
+job. Keep the current queue intact. On v0.3.13 the signed source record
+links that same job to both IDs even after staging has been purged.
+This exception applies only to `stage-copy-uploads`. Never resubmit a
+copy to repair a count.
+
 ## Upgrade order
 
 **v0.3.8 to v0.3.9.** Perform the [read-only layout check](#queue-4-layout-check) before changing the host. Freeze producers and drain the queue, resolve reviews, disable management and pause dispatch. Protect the matching inventory, queue, configuration, key recovery material and programs off-host. Check the full backup separately. Start the matching v0.3.9 agent with a settled queue 4. It validates the layout and upgrades to queue 5 transactionally. Inventory stays at its existing version. Confirm paused state and job history before resuming.
