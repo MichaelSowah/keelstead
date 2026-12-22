@@ -52,6 +52,10 @@ func (l *DataLab) Add(op, domain string, rev int64, b Binding, payload any) stri
 	defer l.Q.mu.Unlock()
 	l.start++
 	r := Request{Operation: op, ID: uuid.NewString(), Domain: domain, ExpectedRevision: rev}
+	if request, ok := payload.(Request); ok {
+		request.ID = r.ID
+		payload = request
+	}
 	data, e := json.Marshal(payload)
 	l.must(e)
 	a := actionRow{Actor: l.actor, Generation: 1, Job: r.ID, Operation: op, Server: b.Server, Inventory: b.Inventory, Environment: &b.Environment, Domain: domain, Revision: rev, Accepted: l.start, State: "queued", Inputs: s.mac("input", data), KeyHash: vault.Generate(), Fingerprint: s.fingerprint(l.actor, b.Environment, data)}
@@ -202,4 +206,23 @@ func (l *DataLab) RetireDue(ctx context.Context, at int64) {
 		l.t.Fatal("repeat", c)
 	}
 	l.t.Log("retired once", r.ExpectedRevision, j.Pair.ProductionRevision)
+}
+
+func (l *DataLab) SettleTimer(id string, run func() Result, crashed bool) Result {
+	var result Result
+	if crashed {
+		l.must(l.Q.recover())
+		job, e := l.Q.store.lookup(id)
+		l.must(e)
+		result = Result{State: job.State, Info: job.Result}
+	} else {
+		result = run()
+		l.must(l.Q.store.finish(id, result))
+	}
+	status, e := l.Q.status()
+	l.must(e)
+	if len(status.Holds) != 0 {
+		l.t.Fatal("schedule held dispatch", status.Holds)
+	}
+	return result
 }

@@ -103,7 +103,7 @@ const recoveryFrom = (b, site) => ({
 })
 const scheduleFrom = (x, site) => ({
   Scope: site.name,
-  Status: x.inconsistent ? 'Needs attention' : x.active ? 'Active' : 'Disabled',
+  Status: (x.inconsistent ? 'Needs attention' : x.active ? 'Active' : 'Disabled') + (x.lastFailed ? ' · Last run failed' : ''),
   details: x,
   Frequency: 'Daily',
   Time: x.daily + ' UTC',

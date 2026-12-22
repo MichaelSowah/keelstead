@@ -376,7 +376,7 @@ onUnmounted(() => { discardDraft(); fields.value.value=''; password.value = ''; 
     <template v-if="timer">
       <p v-if="timer.remove">Disable the timer and keep its files, archives and any backup already running.</p>
       <template v-else>
-        <p>Daily in UTC. A missed run can start when the server comes back online, even if dispatch is paused.</p>
+        <p>Daily in UTC. Saving may start a missed backup immediately, even while dispatch is paused. Missed runs can also start when the server comes back online.</p>
         <template v-if="!review">
           <label>Daily time (UTC)<UInput type="time" v-model="daily" required class="controlField" /></label>
           <UCheckbox v-model="remote" label="Also send to the configured off-site collection" />
@@ -384,6 +384,7 @@ onUnmounted(() => { discardDraft(); fields.value.value=''; password.value = ''; 
         <p v-if="remote" class="caution">{{ transferNote }} Each run follows the destination configured at that time.</p>
       </template>
       <p v-if="timer.old">Installed {{ timer.old.installed?'yes':'no' }} · Enabled {{ timer.old.enabled?'yes':'no' }} · Active {{ timer.old.active?'yes':'no' }}</p>
+      <p v-if="timer.old?.lastFailed" class="caution">Last run failed. Check the backup service journal.</p>
       <p v-if="timer.old?.next">Next run {{ timer.old.next }}</p>
       <p v-if="timer.old?.last">Last attempt {{ timer.old.last }}</p>
     </template>

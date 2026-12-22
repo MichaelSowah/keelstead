@@ -1,0 +1,212 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+package host
+
+import (
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/management"
+	"github.com/keelstead/keelstead/internal/site"
+)
+
+var timerProbe = func(string) {}
+
+func TestPersistentSchedules(t *testing.T) {
+	if os.Getenv("KS_ISOLATED_GUEST") != "1" || os.Geteuid() != 0 {
+		t.Skip("isolated systemd guest only")
+	}
+	if _, e := os.Stat("/run/.containerenv"); e != nil {
+		t.Fatal(e)
+	}
+	ctx := t.Context()
+	const marker = "/run/test-backups"
+	count := func(kind string) int { data, _ := os.ReadFile(marker); return strings.Count(string(data), kind+"\n") }
+	await := func(t *testing.T, kind string, n int) {
+		t.Helper()
+		for until := time.Now().Add(5 * time.Second); time.Now().Before(until); time.Sleep(20 * time.Millisecond) {
+			if count(kind) == n {
+				return
+			}
+		}
+		t.Fatalf("want %d %s, got %d", n, kind, count(kind))
+	}
+	if data := os.Getenv("KS_TIMER_CRASH"); data != "" {
+		var in management.Selection
+		must(t, json.Unmarshal([]byte(data), &in))
+		target := timerFor(os.Getenv("KS_SERVER"), os.Getenv("KS_SITE"))
+		prior, e := target.read(ctx)
+		must(t, e)
+		calls := count("start")
+		timerProbe = func(point string) {
+			if point == "restarted" {
+				await(t, "start", calls+1)
+				killCrashChild()
+			}
+		}
+		t.Fatal(target.apply(ctx, in, prior, false))
+	}
+	f, e := os.OpenFile("/usr/local/bin/keelstead", os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0755)
+	must(t, e)
+	_, e = f.WriteString(`#!/bin/sh
+echo start >> /run/test-backups
+if test -e /run/fail; then exit 1; fi
+for i in $(seq 1 200); do test -e /run/hold || break; sleep .1; done
+echo finish >> /run/test-backups
+`)
+	must(t, e)
+	must(t, f.Close())
+	for _, scope := range []string{"host", "site"} {
+		t.Run(scope, func(t *testing.T) {
+			m, _ := deploymentLab(t)
+			other, e := m.Create(site.Spec{Domain: "other.example.test", Type: "docker", Port: 8080, Health: "/"})
+			must(t, e)
+			id := ""
+			if scope == "site" {
+				s, e := m.Create(site.Spec{Domain: "schedule.example.test", Type: "static", Health: "/"})
+				must(t, e)
+				id = s.ID
+			}
+			l := agent.LabQueue(t, filepath.Join(m.host.data, "queue.db"), read(t, m.host.key()), m)
+			var target timerTarget
+			var memory int64 = 320
+			live := func() timerState { s, e := target.read(ctx); must(t, e); return s }
+			stamp := func(at time.Time) {
+				path := "/var/lib/systemd/timers/stamp-" + target.name(".timer")
+				must(t, os.Chtimes(path, at, at))
+			}
+			hold := func() {
+				must(t, os.WriteFile("/run/hold", nil, 0600))
+				n := count("start")
+				must(t, target.control(ctx, "--no-block", "start", target.name(".service")))
+				await(t, "start", n+1)
+			}
+			release := func() { n := count("finish"); must(t, os.Remove("/run/hold")); await(t, "finish", n+1) }
+			edit := func(daily, scenario string) {
+				t.Helper()
+				t.Log(scope, scenario, daily)
+				op := scope + "-schedule"
+				sel := management.Selection{Daily: daily, Mode: "local"}
+				if daily == "" {
+					op = scope + "-unschedule"
+					sel.Mode = ""
+				}
+				p, b, e := m.ManagementDeployment(ctx, id, op, sel)
+				must(t, e)
+				target = timerFor(b.Server, id)
+				sel.Timer = p.Timer
+				domain := p.Domain
+				if id == "" {
+					domain = "ks-" + b.Server + ".localhost"
+				}
+				r := agent.Request{Operation: op, Domain: domain, Selection: &sel, PlanDigest: p.Plan, ExpectedRevision: p.Revision}
+				r.ID = l.Add(op, domain, p.Revision, b, r)
+				j := agent.Job{ID: r.ID, Binding: b, Operation: op, Domain: domain, ExpectedRevision: p.Revision}
+				l.Claim(ctx, r.ID, op, "io")
+				n := count("start")
+				switch scenario {
+				case "stale":
+					hold()
+				case "during removal":
+					timerProbe = func(p string) {
+						if p == "removing" {
+							hold()
+						}
+					}
+				case "crash":
+					raw, e := json.Marshal(sel)
+					must(t, e)
+					child := exec.Command(os.Args[0], "-test.run=^TestPersistentSchedules$")
+					child.Env = append(os.Environ(), "KS_TIMER_CRASH="+string(raw), "KS_SERVER="+b.Server, "KS_SITE="+id)
+					out, e := child.CombinedOutput()
+					if e == nil || child.ProcessState.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
+						t.Fatalf("not killed: %v %s", e, out)
+					}
+				}
+				defer func() { timerProbe = func(string) {} }()
+				before := live()
+				act := func(recovering bool) agent.Result {
+					return m.TimerAction(ctx, j, r, func() bool { return true }, recovering)
+				}
+				got := l.SettleTimer(j.ID, func() agent.Result { return act(false) }, scenario == "crash")
+				after := live()
+				if scenario == "stale" {
+					if got.State != agent.Failed || got.Info != "stale_plan" || before.TimerIntent != after.TimerIntent {
+						t.Fatal("stale preview", got, before, after)
+					}
+					release()
+					return
+				}
+				if got.State != agent.Success || !timerComplete(p.Timer, sel, after) {
+					t.Fatal(got, before, after)
+				}
+				if scenario == "crash" && before.Invocation != after.Invocation {
+					t.Fatal("restart replayed")
+				}
+				if scenario == "during removal" {
+					finished := count("finish")
+					must(t, os.Remove("/run/hold"))
+					await(t, "finish", finished+1)
+				}
+				if strings.HasPrefix(scenario, "catch-up") || scenario == "crash" {
+					await(t, "start", n+1)
+				}
+				if again := act(true); again != got || live().Invocation != after.Invocation {
+					t.Fatal("replayed edit", again)
+				}
+				if (strings.HasPrefix(scenario, "catch-up") || scenario == "crash") && count("start") != n+1 {
+					t.Fatal("duplicate run")
+				}
+				must(t, m.SetMemory(other.Domain, memory))
+				memory++
+			}
+			now := time.Now().UTC()
+			future := now.Add(time.Hour).Format("15:04")
+			past := now.Add(-time.Hour).Format("15:04")
+			later := now.Add(2 * time.Hour).Format("15:04")
+			edit(future, "install")
+			must(t, target.control(ctx, "start", target.name(".service")))
+			edit("", "disable")
+			stamp(now.Add(-72 * time.Hour))
+			edit(future, "catch-up re-enable")
+			stamp(now.Add(-24 * time.Hour))
+			edit(past, "catch-up past")
+			stamp(now.Add(-25 * time.Hour))
+			edit(later, "catch-up later")
+			stamp(now.Add(-48 * time.Hour))
+			edit(future, "crash")
+			// The fixture has just executed five daily jobs in seconds.
+			// Respect systemd's default five starts per ten seconds.
+			time.Sleep(11 * time.Second)
+			edit(later, "stale")
+			edit("", "stale")
+			edit("", "during removal")
+			edit(future, "enable")
+			fail := func() {
+				must(t, os.WriteFile("/run/fail", nil, 0600))
+				if target.control(ctx, "start", target.name(".service")) == nil {
+					t.Fatal("expected failed service")
+				}
+				must(t, os.Remove("/run/fail"))
+				if !live().failed {
+					t.Fatal("failed run not detected")
+				}
+				prod := SiteManager{host: production, supported: m.supported}
+				status := prod.scheduleStatus(ctx, target.server, id)
+				if status == nil || !status.LastFailed || status.Inconsistent || !status.Enabled || !status.Active {
+					t.Fatal("failure status", status)
+				}
+			}
+			fail()
+			edit(later, "edit failed")
+			fail()
+			edit("", "remove failed")
+		})
+	}
+}

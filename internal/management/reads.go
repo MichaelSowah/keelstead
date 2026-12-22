@@ -155,6 +155,7 @@ type RecoveryPoint struct {
 
 // BackupSchedule is a site's daily backup timer: Daily is HH:MM in UTC.
 type BackupSchedule struct {
+	LastFailed   bool   `json:"lastFailed,omitempty"`
 	Installed    bool   `json:"installed"`
 	Enabled      bool   `json:"enabled"`
 	Inconsistent bool   `json:"inconsistent"`

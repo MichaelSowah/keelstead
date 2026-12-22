@@ -37,8 +37,8 @@ var errTimer = errors.New("unrecognized schedule state")
 
 type timerState struct {
 	management.TimerIntent
-	service, timer, stale bool
-	next                  string
+	service, timer, stale, failed bool
+	next                          string
 }
 
 func (t timerTarget) disk() (s timerState, err error) {
@@ -125,7 +125,10 @@ func (t timerTarget) read(ctx context.Context) (s timerState, err error) {
 			s.stale = true
 		}
 		if ext == ".service" {
-			if (v["ActiveState"] != "inactive" && v["ActiveState"] != "activating" && v["ActiveState"] != "active") || v["UnitFileState"] != "static" {
+			// A failed oneshot is evidence about the last backup, not the
+			// integrity of the timer. Still check the loaded command below.
+			s.failed = v["ActiveState"] == "failed"
+			if (!s.failed && v["ActiveState"] != "inactive" && v["ActiveState"] != "activating" && v["ActiveState"] != "active") || v["UnitFileState"] != "static" {
 				return s, errTimer
 			}
 			_, argv, _ := strings.Cut(string(serviceFile(t.server, t.scope, s.Offsite)), "ExecStart=")
@@ -226,18 +229,39 @@ func timerFired(old *management.TimerIntent, got timerState) bool {
 func (t timerTarget) apply(ctx context.Context, in management.Selection, prior timerState, recovering bool) agent.Result {
 	old := in.Timer
 	offsite := in.Mode == "offsite"
-	if old == nil || timerFired(old, prior) {
+	if old == nil {
 		return interrupted
 	}
 	done := agent.Result{State: agent.Success, Info: "complete"}
 	unchanged := prior.TimerIntent
 	unchanged.Destination = old.Destination
 	same := unchanged == *old && !prior.stale && prior.timer == prior.service
-	if recovering && same {
-		return agent.Result{State: agent.Failed, Info: "schedule_unchanged"}
+	// Before touching a unit, a different run invalidates the preview but
+	// creates no ambiguous edit. During recovery first recognize a verified
+	// final state, even if Persistent=true has already started the service.
+	if !recovering && (prior.stale || prior.timer != prior.service || prior.Enabled != prior.Active) {
+		return interrupted
 	}
 	if !recovering && !same {
 		return agent.Result{State: agent.Failed, Info: "stale_plan"}
+	}
+	if recovering {
+		if timerComplete(old, in, prior) {
+			return done
+		}
+		if same {
+			return agent.Result{State: agent.Failed, Info: "schedule_unchanged"}
+		}
+		if timerFired(old, prior) {
+			unchanged.ServiceStart, unchanged.Trigger = old.ServiceStart, old.Trigger
+			if unchanged == *old && !prior.stale && prior.timer == prior.service {
+				return agent.Result{State: agent.Failed, Info: "stale_plan"}
+			}
+			// Once unlinked, finish stopping just the reviewed timer.
+			if in.Daily != "" || prior.Enabled {
+				return interrupted
+			}
+		}
 	}
 	if in.Daily == "" {
 		if !prior.timer || prior.Daily != old.Daily || prior.Offsite != old.Offsite || prior.stale {
@@ -277,9 +301,6 @@ func (t timerTarget) apply(ctx context.Context, in management.Selection, prior t
 				return interrupted
 			}
 			if prior.Active && prior.Invocation != old.Invocation {
-				if prior.Enabled && !prior.stale && prior.Daily == in.Daily {
-					return done
-				}
 				return interrupted
 			}
 			if old.Active != prior.Active || prior.Enabled && !old.Enabled && prior.Daily != in.Daily {
@@ -311,17 +332,25 @@ func (t timerTarget) apply(ctx context.Context, in management.Selection, prior t
 		}
 	}
 	end, e := t.read(ctx)
-	if e != nil || end.stale || timerFired(old, end) {
-		return interrupted
-	}
-	if in.Daily == "" {
-		if end.timer && !end.Active && !end.Enabled && end.Daily == old.Daily && end.Offsite == old.Offsite {
-			return done
-		}
-	} else if end.Enabled && end.Active && end.Daily == in.Daily && end.Offsite == offsite && end.Invocation != old.Invocation {
+	if e == nil && timerComplete(old, in, end) {
 		return done
 	}
 	return interrupted
+}
+
+// read has verified file contents, link target, loader and unit identity.
+// The invocation proves a switch. Never restart a second time to prove
+// that the service ran, or stop an independent backup during removal.
+func timerComplete(old *management.TimerIntent, in management.Selection, end timerState) bool {
+	if end.stale || !end.service || !end.timer {
+		return false
+	}
+	if in.Daily == "" {
+		return !end.Active && !end.Enabled && end.Link == "" && end.Daily == old.Daily && end.Offsite == old.Offsite
+	}
+	return end.Enabled && end.Active && end.Link != "" && (!old.Enabled || end.Link == old.Link) &&
+		end.Daily == in.Daily && end.Offsite == (in.Mode == "offsite") &&
+		end.Invocation != "" && end.Invocation != old.Invocation
 }
 
 // Retain the target ticket during all manager calls. The writer only
@@ -420,6 +449,7 @@ func (m SiteManager) scheduleStatus(ctx context.Context, server, id string) *man
 	s.Inconsistent = e != nil || live.stale || !s.Installed || live.Enabled != live.Active
 	if e == nil {
 		s.Active = live.Active
+		s.LastFailed = live.failed
 		s.Next = live.next
 	}
 	if rows, e := m.BackupHistory(); e == nil {

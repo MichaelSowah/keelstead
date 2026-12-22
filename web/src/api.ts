@@ -108,7 +108,15 @@ export interface RecoveryPoint {
   offsite: boolean
   check: 'passed' | 'failed' | 'unchecked'
 }
-export interface BackupSchedule { daily: string; offsite: boolean; active: boolean }
+export interface BackupSchedule {
+  daily: string
+  offsite: boolean
+  active: boolean
+  installed: boolean
+  enabled: boolean
+  inconsistent: boolean
+  lastFailed?: boolean
+}
 export interface BackupList { items: RecoveryPoint[]; schedule: BackupSchedule | null }
 export const validRecoveryPoint = (b: RecoveryPoint) => validID(b.id) &&
   typeof b.completedAt === 'string' && !Number.isNaN(Date.parse(b.completedAt)) &&
@@ -117,7 +125,9 @@ export const validRecoveryPoint = (b: RecoveryPoint) => validID(b.id) &&
 export const validBackupList = (l: BackupList) => Array.isArray(l.items) && l.items.length <= 50 &&
   l.items.every(validRecoveryPoint) && (l.schedule === null || typeof l.schedule === 'object' &&
   /^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(l.schedule.daily) && typeof l.schedule.offsite === 'boolean' &&
-  typeof l.schedule.active === 'boolean')
+  typeof l.schedule.active === 'boolean' && typeof l.schedule.installed === 'boolean' &&
+  typeof l.schedule.enabled === 'boolean' && typeof l.schedule.inconsistent === 'boolean' &&
+  (l.schedule.lastFailed === undefined || typeof l.schedule.lastFailed === 'boolean'))
 // One page of a site's redacted application output, oldest line first.
 export interface LogLine { time: string; stream: 'out' | 'err'; text: string }
 export interface LogPage { status: 'ok' | 'container_only' | 'not_deployed' | 'missing'; lines: LogLine[]; nextCursor: string; truncated: boolean }

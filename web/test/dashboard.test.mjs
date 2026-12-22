@@ -102,12 +102,12 @@ test('worker groups carry counts and a drain limit, never a command', () => {
 
 test('backup lists carry no checksums and only fixed check codes', () => {
   const b = { id: '3f2a9c1e-0000-4000-8000-000000000001', completedAt: '2026-12-19T03:30:00Z', sizeBytes: 4096, offsite: true, check: 'passed' }
-  const s = { daily: '03:30', offsite: false, active: true }
+  const s = { daily: '03:30', offsite: false, active: true, installed: true, enabled: true, inconsistent: false }
   assert.equal(validBackupList({ items: [b], schedule: s }), true)
   assert.equal(validBackupList({ items: [], schedule: null }), true)
   for (const bad of [{ id: 'x' }, { completedAt: 'soon' }, { sizeBytes: -1 }, { offsite: 'yes' }, { check: 'verified' }])
     assert.equal(validBackupList({ items: [{ ...b, ...bad }], schedule: null }), false, JSON.stringify(bad))
-  for (const bad of [{ daily: '3:30' }, { daily: '24:00' }, { active: 1 }])
+  for (const bad of [{ daily: '3:30' }, { daily: '24:00' }, { active: 1 }, { lastFailed: 'true' }, { enabled: 0 }])
     assert.equal(validBackupList({ items: [], schedule: { ...s, ...bad } }), false, JSON.stringify(bad))
   assert.equal(validBackupList({ items: Array(51).fill(b), schedule: null }), false)
 })
@@ -180,7 +180,7 @@ test('accept server backups and disk usage only with fixed codes', () => {
   const id = '7b0c9a64-4c51-4f5e-9d4a-2f1f3a5b6c7d'
   const x = {
     items: [{ id, completedAt: '2026-12-19T02:15:04Z', sizeBytes: 4096, offsite: false, check: 'passed' }],
-    schedule: { daily: '02:15', offsite: false, active: true },
+    schedule: { daily: '02:15', lastFailed: true, offsite: false, active: true, installed: true, enabled: true, inconsistent: false },
     offsite: 'missing',
     retired: [{ id, domain: 'old.test', type: 'static', environment: 'production', retiredAt: '2026-12-18T09:00:00Z', purgePending: false }]
   }

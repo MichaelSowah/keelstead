@@ -245,7 +245,7 @@ func (h demoHost) ManagementBackups(_ context.Context, id string) (management.Ba
 					{ID: "8c1d2e3f-5a6b-4c7d-8e9f-1a2b3c4d5e62", CompletedAt: at(26), SizeBytes: 356515840, Check: "unchecked"},
 					{ID: "b5e4d3c2-1a0f-4e9d-8c7b-6a5f4e3d2c13", CompletedAt: at(50), SizeBytes: 352321536, Check: "failed"},
 				}
-				list.Schedule = &management.BackupSchedule{Daily: "03:30", Offsite: true, Active: true}
+				list.Schedule = &management.BackupSchedule{Daily: "03:30", Offsite: true, Active: true, Installed: true, Enabled: true}
 			}
 			return list, nil
 		}
@@ -278,7 +278,7 @@ func (h demoHost) ManagementServerBackups(context.Context) (management.ServerBac
 			{ID: "5f0e2a0c-7d1e-4c2b-9a51-0d3c8e7b6a40", CompletedAt: "2026-12-19T02:15:09Z", SizeBytes: 3 << 30, Offsite: true, Check: "passed"},
 			{ID: "8c4b1d2e-3f5a-4b6c-8d7e-9f0a1b2c3d4e", CompletedAt: "2026-12-18T02:15:07Z", SizeBytes: 2900 << 20, Check: "unchecked"},
 		},
-		Schedule: &management.BackupSchedule{Daily: "02:15", Offsite: true, Active: true},
+		Schedule: &management.BackupSchedule{Daily: "02:15", Offsite: true, Active: true, Installed: true, Enabled: true, LastFailed: true},
 		Offsite:  "configured",
 		Retired: []management.RetiredSite{
 			{ID: "1d2e3f40-5a6b-4c7d-8e9f-0a1b2c3d4e5f", Domain: "old.example.test", Type: "static", Environment: "production", RetiredAt: "2026-12-10T09:00:00Z"},
@@ -507,7 +507,11 @@ func TestLocalDashboard(t *testing.T) {
 func (h demoHost) ManagementDeployment(ctx context.Context, id, op string, in management.Selection) (management.DeploymentPlan, Binding, error) {
 	if management.ServerAction(op) {
 		b := serverBinding(h.binding.Server, h.binding.Inventory)
-		return management.DeploymentPlan{Action: op, Domain: "SERVER", ServerID: b.Server, Protected: management.RuntimeProtected(op), Plan: strings.Repeat("c", 64)}, b, nil
+		p := management.DeploymentPlan{Action: op, Domain: "SERVER", ServerID: b.Server, Protected: management.RuntimeProtected(op), Plan: strings.Repeat("c", 64)}
+		if management.ScheduleAction(op) {
+			p.PriorDaily, p.PriorOffsite = "02:15", true
+		}
+		return p, b, nil
 	}
 	e, err := h.ManagementEnvironment(ctx, id)
 	b := h.binding
@@ -517,6 +521,9 @@ func (h demoHost) ManagementDeployment(ctx context.Context, id, op string, in ma
 		p.Publish = true
 		p.Origin = "http://127.0.0.1:12000"
 		p.Address = "127.0.0.1:12000"
+	}
+	if management.ScheduleAction(op) {
+		p.PriorDaily, p.PriorOffsite = "03:30", true
 	}
 	p.Draft = in.Draft
 	if op == "database-create" {
