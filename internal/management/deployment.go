@@ -141,14 +141,24 @@ func ScheduleAction(op string) bool {
 func ServerAction(op string) bool {
 	return (BackupAction(op) || ScheduleAction(op)) && strings.HasPrefix(op, "host-")
 }
+func ExpiryAction(op string) bool {
+	switch op {
+	case "stage-expire-7", "stage-expire-14", "stage-expire-30", "stage-expire-off":
+		return true
+	}
+	return false
+}
 func RuntimeProtected(op string) bool {
+	if ExpiryAction(op) {
+		return op != "stage-expire-off"
+	}
 	if BackupAction(op) {
 		return op != "site-verify" && op != "host-verify"
 	}
 	return op == "stage-copy-uploads" || ScheduleAction(op) || op == "database-create" || ConfigAction(op) || ProcessAction(op) && op != "worker-scale"
 }
 func DeploymentAction(op string) bool {
-	if ScheduleAction(op) || BackupAction(op) || op == "database-create" || ConfigAction(op) || ProcessAction(op) {
+	if ExpiryAction(op) || ScheduleAction(op) || BackupAction(op) || op == "database-create" || ConfigAction(op) || ProcessAction(op) {
 		return true
 	}
 	if StageVerb(op) != op {
@@ -261,6 +271,8 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 		ok = true
 	case "site-verify", "host-verify", "site-push", "host-push":
 		ok = take("archiveId") && backup.ValidID(in.Archive)
+	case "stage-expire-7", "stage-expire-14", "stage-expire-30", "stage-expire-off":
+		ok = true
 	case "stage-copy-uploads":
 		ok = preview || take("consent") && in.Consent
 	case "database-create":

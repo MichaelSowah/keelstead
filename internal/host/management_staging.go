@@ -42,9 +42,16 @@ func (m SiteManager) ManagementStagingPage(ctx context.Context, id string, page,
 			return e
 		}
 		out.Environment = environmentOf(s)
+		out.Server = h.ID
+		out.Inventory, e = db.InventoryID()
+		if e != nil {
+			return e
+		}
+
 		if out.Environment == "staging" {
 			prod, e := db.ActiveEnvironment(ctx, s.ApplicationID)
 			if e == nil && prod.ServerID == h.ID {
+				out.CopyID, out.ParentID, out.Clone = s.ID, prod.ID, s.BaselineID
 				p := summary(prod)
 				out.Production = &p
 				out.Facts = m.stageFacts(ctx, db, prod, s)
@@ -77,6 +84,7 @@ func (m SiteManager) ManagementStagingPage(ctx context.Context, id string, page,
 		if stage.Database.ID != "" {
 			c.Database = "separate"
 		}
+		out.CopyID, out.ParentID, out.Clone = stage.ID, s.ID, stage.BaselineID
 		out.Copy = &c
 		out.Facts = m.stageFacts(ctx, db, s, stage)
 		if ctx.Err() != nil {

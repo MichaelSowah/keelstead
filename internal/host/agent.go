@@ -333,6 +333,11 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 		if !start() {
 			return nil
 		}
+		if management.ExpiryAction(r.Operation) {
+			// Queue completion is the policy commit. No inventory write.
+			result = agent.Result{State: agent.Success, Info: "policy recorded"}
+			return nil
+		}
 		result = agent.Result{State: agent.Review, Info: "check request journal before proceeding"}
 		target := b.Environment
 		if target == "" {
@@ -441,7 +446,7 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 		if e != nil {
 			return interrupted
 		}
-		if e = m.Delete(ctx, r.Domain, Confirmation(s)); e != nil {
+		if e = m.retire(ctx, r.Domain, Confirmation(s), r.Operation == "stage-retire" && r.Selection != nil && r.Selection.Policy != ""); e != nil {
 			if pending, check := db.PendingRetirement(); check == nil && pending.SiteID == s.ID {
 				return agent.Result{State: agent.Failed, Info: "retirement_pending"}
 			}

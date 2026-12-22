@@ -333,7 +333,9 @@ func TestSettleData(t *testing.T) {
 	path := os.Getenv("QUEUE")
 	key, e := os.ReadFile(os.Getenv("KEY"))
 	must(t, e)
-	q, e := Open(path, key, &fake{})
+	// The interrupted fixture has no linked inventory outcome. The real
+	// database and upload recovery paths ask the host for that evidence.
+	q, e := Open(path, key, &fake{recovered: Result{Review, "interrupted background job"}})
 	must(t, e)
 	defer q.Close()
 	s := q.store

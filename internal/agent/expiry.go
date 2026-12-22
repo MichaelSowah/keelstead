@@ -5,9 +5,11 @@ package agent
 import (
 	"context"
 	"crypto/hmac"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"strings"
 
 	"github.com/keelstead/keelstead/internal/inspect"
@@ -77,7 +79,14 @@ type expiryFacts struct {
 }
 
 func (f expiryFacts) inputs(s *store, a actionRow) []byte {
+	return s.policyInputs(a.Operation, f.stage, a.Domain, a.Revision, policyDigest(f, a))
+}
+func policyDigest(f expiryFacts, a actionRow) string {
 	data, _ := json.Marshal([]any{a.Operation, a.Server, a.Inventory, f.parent, f.stage, f.baseline, a.Revision})
+	return fmt.Sprintf("%x", sha256.Sum256(data))
+}
+func (s *store) policyInputs(op, stage, domain string, rev int64, plan string) []byte {
+	data, _ := json.Marshal([]any{op, stage, domain, rev, plan})
 	return s.mac("expiry/inputs/v1", data)
 }
 

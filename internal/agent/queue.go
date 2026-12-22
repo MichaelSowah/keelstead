@@ -18,6 +18,7 @@ import (
 )
 
 type Queue struct {
+	intentID          string
 	transfers         []transfer
 	captureWait       string
 	mu                sync.Mutex
@@ -629,6 +630,14 @@ func (q *Queue) runOne() (bool, error) {
 		go func() { defer close(done); s.watchAdmission(ctx, j.ID, cancel) }()
 		defer func() { cancel(); <-done }()
 	}
+	if j.Operation == timedRetire && req.Selection != nil && req.Selection.Policy != "" {
+		ctx = context.WithValue(ctx, intentGateKey{}, intentGate(func(commit func() error) error {
+			if !clockSynced() {
+				return errAction
+			}
+			return q.expiryIntent(j, req, time.Now().Unix(), commit)
+		}))
+	}
 	var startErr error
 	result := q.host.Execute(ctx, j, req, func() bool {
 		q.mu.Lock()
@@ -698,7 +707,8 @@ func (q *Queue) runOne() (bool, error) {
 func (q *Queue) run(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	done := make(chan error, 4)
+	done := make(chan error, 5)
+	go func() { done <- q.expiryLoop(ctx) }()
 	go func() { done <- q.dataLoop(ctx, true) }()
 	go func() { done <- q.dataLoop(ctx, false) }()
 	for range 2 {
@@ -707,7 +717,7 @@ func (q *Queue) run(ctx context.Context) error {
 	first := <-done
 	cancel()
 	q.stop()
-	err := errors.Join(first, <-done, <-done, <-done)
+	err := errors.Join(first, <-done, <-done, <-done, <-done)
 	for _, t := range q.transfers {
 		t.work.Close()
 	}

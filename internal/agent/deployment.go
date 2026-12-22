@@ -58,6 +58,9 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 	data, _ := json.Marshal(in)
 	defer clear(data)
 	stamp := actionRow{Actor: actor, Operation: op, KeyHash: a.s.mac("actions/key/"+actor, []byte(r.Key)), Inputs: a.s.mac("actions/input/"+op+"/"+r.Target, data)}
+	if management.ExpiryAction(op) {
+		stamp.Inputs = a.s.policyInputs(op, r.Target, in.Domain, in.Expected, in.Plan)
+	}
 	if !preview {
 		if old, e := a.retryAction(ctx, a.s.db, stamp); old.Code != "" || e != nil {
 			return old, e

@@ -43,6 +43,12 @@ func validSealed(r Request, actor string) bool {
 			return false
 		}
 		sel := *r.Selection
+		if r.Operation == "stage-retire" && sel.Policy != "" {
+			if !backup.ValidID(sel.Policy) {
+				return false
+			}
+			sel.Policy = ""
+		}
 		if r.Operation == copyUploads {
 			if sel.StageDomain == "" {
 				return false
@@ -377,9 +383,21 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 			return res, e
 		}
 	}
+	var withdrawID string
+	if management.ExpiryAction(v.Operation) {
+		if expiryAdmission(ctx, tx, b.Environment, v.Accepted) != nil {
+			return a.deny(ctx, "stale_plan"), nil
+		}
+		if v.Operation == "stage-expire-off" {
+			withdrawID, err = q.fenceClaim(ctx, tx, v)
+			if err != nil {
+				return a.deny(ctx, "conflict"), nil
+			}
+		}
+	}
 	if delay, e := actionDelay(ctx, tx, v, b); e != nil {
 		return empty, e
-	} else if delay > 0 {
+	} else if delay > 0 && v.Operation != "stage-expire-off" {
 		res := a.deny(ctx, "action_limit")
 		res.Retry = delay
 		return res, nil
@@ -446,6 +464,11 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 			q.releasePriority()
 		}
 		return empty, err
+	}
+	if withdrawID != "" {
+		if _, e := q.withdraw(Job{ID: withdrawID, Operation: "stage-retire"}, func() error { return nil }); e != nil {
+			return empty, e
+		}
 	}
 	if protected {
 		delete(a.grants, d)

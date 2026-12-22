@@ -23,7 +23,8 @@ type Summary struct {
 // "below-target" or "unknown" when the container engine could not be
 // inspected in time; the list never waits for a busy engine.
 type SiteItem struct {
-	PHPVersion string `json:"phpVersion,omitempty"`
+	ExpiryAlert string `json:"expiryAlert,omitempty"`
+	PHPVersion  string `json:"phpVersion,omitempty"`
 	Summary
 	// Environment is "production" or "staging".
 	Environment  string  `json:"environment"`
@@ -330,6 +331,11 @@ var AuditEvents = map[string]bool{
 	"stage-retire.accepted": true, "stage-retire.transition": true, "retire.accepted": true, "retire.transition": true,
 	"stage-promote.accepted": true, "stage-promote.transition": true,
 	"stage-copy-uploads.accepted": true, "stage-copy-uploads.transition": true,
+	"stage-expire-7.accepted": true, "stage-expire-7.transition": true,
+	"stage-expire-14.accepted": true, "stage-expire-14.transition": true,
+	"stage-expire-30.accepted": true, "stage-expire-30.transition": true,
+	"stage-expire-off.accepted": true, "stage-expire-off.transition": true,
+	"stage-expiry.claimed": true, "stage-expiry.blocked": true,
 	"stage-seed.accepted": true, "stage-seed.transition": true,
 	"reauth.verified": true, "loopback.publish": true,
 	"launch.accepted": true, "launch.transition": true,
@@ -442,6 +448,14 @@ type StageFacts struct {
 	Egress    string            `json:"egress"`
 }
 type Staging struct {
+	Expiry    string `json:"expiry,omitempty"`
+	Deadline  int64  `json:"deadline,omitempty"`
+	CopyID    string `json:"-"`
+	ParentID  string `json:"-"`
+	Clone     string `json:"-"`
+	Server    string `json:"-"`
+	Inventory string `json:"-"`
+
 	Facts        *StageFacts     `json:"facts,omitempty"`
 	HistoryTotal int             `json:"historyTotal,omitempty"`
 	History      []MigrationFact `json:"history,omitempty"`

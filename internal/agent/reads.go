@@ -114,6 +114,9 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 		if page.Items == nil {
 			page.Items = []management.SiteItem{}
 		}
+		if err == nil {
+			err = a.s.policyAlerts(ctx, page.Items, a.now().Unix())
+		}
 		res.Page = &page
 	case "environment":
 		var env management.Environment
@@ -141,6 +144,9 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 			return a.deny(ctx, "invalid"), nil
 		}
 		staging, err = reader.ManagementStagingPage(ctx, r.Target, page, size)
+		if err == nil && staging.CopyID != "" {
+			err = a.s.describeExpiry(ctx, &staging, a.now().Unix())
+		}
 		res.Staging = &staging
 	case "processes":
 		reader, ok := a.queue.host.(interface {

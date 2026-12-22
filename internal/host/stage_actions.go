@@ -371,3 +371,30 @@ func (m SiteManager) retirementPlan(ctx context.Context, db *inventory.Store, s 
 	p.Plan = planHash("retire/v1", b, p, pending, s, preview.timer, preview.service)
 	return p, ctx.Err()
 }
+
+// Resolve both current revisions and blockers under the physical writer.
+// Return before the agent obtains the admission lock.
+func (m SiteManager) RetirementSnapshot(ctx context.Context, id string) (p management.DeploymentPlan, b agent.Binding, err error) {
+	err = m.inventoryContext(asCaller(ctx, agentWriter), true, func(db *inventory.Store, h inventory.Server) error {
+		s, e := db.ActiveEnvironment(ctx, id)
+		if e != nil || s.ServerID != h.ID {
+			return site.ErrMissing
+		}
+		prod, pair, e := stagePair(ctx, db, s, "stage-retire")
+		if e != nil {
+			return e
+		}
+		reserved, e := m.host.reservations(ctx)
+		if e != nil || reserved.has(prod.Domain) || reserved.has(s.Domain) {
+			return agent.Refusal("unavailable")
+		}
+		identity, e := db.InventoryID()
+		if e != nil {
+			return e
+		}
+		b = agent.Binding{Server: h.ID, Inventory: identity, Config: s.Config, Environment: id, Pair: pair}
+		p, e = m.deploymentPlan(ctx, db, s, b, "stage-retire", management.Selection{})
+		return e
+	})
+	return
+}
