@@ -129,7 +129,8 @@ type Binding struct {
 	Server, Environment, StageID string
 	Inventory                    string
 	Config                       int64
-	Pair                         *Pair `json:",omitempty"`
+	Pair                         *Pair         `json:",omitempty"`
+	Source                       *UploadSource `json:",omitempty"`
 }
 type Job struct {
 	Fingerprint                           [32]byte `json:"-"`

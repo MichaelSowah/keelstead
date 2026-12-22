@@ -20,9 +20,20 @@ func CheckRecoveryLayout(version int, hash string) error {
 
 // InspectRetirement never calls open/prepareQueue or asks the agent to
 // dispatch anything. Pending host-wide work blocks an exclusive operation.
-func InspectRetirement(ctx context.Context, path, id string) (history int, blockers []string, err error) {
+func InspectRetirement(ctx context.Context, path, id string) (int, []string, error) {
+	return InspectRetirementWithKey(ctx, path, id, "")
+}
+
+func InspectRetirementWithKey(ctx context.Context, path, id, keyPath string) (history int, blockers []string, err error) {
 	err = inspect.Snapshot(ctx, path, func(q inspect.Reader, v int) error {
-		return retirementQueue(ctx, q, v, id, &history, &blockers)
+		if e := retirementQueue(ctx, q, v, id, &history, &blockers); e != nil {
+			return e
+		}
+		if e := verifyCopyHistory(ctx, q, keyPath); e != nil {
+			history = 0
+			return e
+		}
+		return nil
 	})
 	return
 }

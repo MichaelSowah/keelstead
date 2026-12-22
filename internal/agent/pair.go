@@ -29,6 +29,9 @@ func (p Pair) seal(s *store, a actionRow) []byte {
 }
 
 func (b Binding) peer() string {
+	if b.Source != nil {
+		return b.Source.Production
+	}
 	if b.Pair == nil {
 		return b.StageID
 	}
@@ -71,8 +74,10 @@ func (b Binding) validPair(a actionRow, s *store) bool {
 
 // Render one consistent projection for CLI pairs and dashboard pairs.
 // The pinned review_holds view stays unchanged.
-const peerSQL = `CASE WHEN json_extract(binding,'$.Pair.Production')=json_extract(binding,'$.Environment')
+const peerSQL = `CASE WHEN operation='stage-copy-uploads' THEN json_extract(binding,'$.Source.Production')
+ WHEN json_extract(binding,'$.Pair.Production')=json_extract(binding,'$.Environment')
  THEN json_extract(binding,'$.Pair.Stage')
  ELSE coalesce(json_extract(binding,'$.Pair.Production'),nullif(json_extract(binding,'$.StageID'),'')) END`
 const holdsSQL = `SELECT h.id,h.domain,h.environment,` + peerSQL + ` AS stage,held.operation,
- json_extract(binding,'$.Pair.Claim') AS claim FROM review_holds h JOIN requests held ON held.id=h.id`
+ held.whole,
+ json_extract(binding,'$.Pair.Claim') AS claim FROM review_holds h JOIN (SELECT *,` + wholeSQL + ` AS whole FROM requests) held ON held.id=h.id`

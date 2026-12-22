@@ -335,7 +335,7 @@ func (s *store) load(j *Job) (Request, error) {
 // executor. Materialize the
 // queue once in arrival order so a matching predecessor can stop the scan.
 const dispatchSQL = `WITH pending AS MATERIALIZED (
- SELECT rowid AS position,id,operation,domain,state,priority,
+ SELECT rowid AS position,id,operation,domain,state,priority,` + wholeSQL + ` AS whole,
         json_extract(binding,'$.Environment') AS env,
         ` + peerSQL + ` AS stage, coalesce(json_extract(binding,'$.Pair.Claim'),domain) AS claim
  FROM requests WHERE state IN ('queued','waiting') ORDER BY rowid
@@ -345,15 +345,15 @@ const dispatchSQL = `WITH pending AS MATERIALIZED (
   AND (a.operation='backup')=(r.operation='backup')) AS executor,
  CASE WHEN r.operation!='rollback' THEN (
   SELECT older.id FROM pending older WHERE older.position < r.position
-  AND (older.operation='backup' AND older.env='' OR r.operation='backup' AND r.env=''
+  AND (older.whole OR r.whole
        OR CASE WHEN older.operation='register' OR r.operation='register' THEN older.claim=r.claim
                ELSE older.env IN (r.env,r.stage) OR older.stage IN (r.env,r.stage) END)
   LIMIT 1) END AS earlier,
  CASE WHEN r.operation NOT IN ('rollback','backup') THEN (
-  SELECT b.value FROM json_each(?) b WHERE b.key IN (r.env,r.stage) LIMIT 1) END AS reserved,
+  SELECT b.value FROM json_each(?) b WHERE r.whole OR b.key IN (r.env,r.stage) LIMIT 1) END AS reserved,
  CASE WHEN r.operation!='rollback' THEN (
   SELECT h.id FROM (` + holdsSQL + `) h
-  WHERE CASE WHEN h.operation='register' THEN h.domain=r.claim
+  WHERE r.whole OR h.whole OR CASE WHEN h.operation='register' THEN h.domain=r.claim
              WHEN r.operation='register' THEN h.environment='' OR coalesce(h.claim,h.domain)=r.domain
              ELSE h.environment='' OR r.env='' OR h.environment IN (r.env,r.stage) OR h.stage IN (r.env,r.stage) END
   ORDER BY h.id LIMIT 1) END AS hold

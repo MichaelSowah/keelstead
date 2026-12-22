@@ -238,9 +238,9 @@ func actionDelay(ctx context.Context, tx *sql.Tx, v actionRow, b Binding) (int, 
 		}
 		return 0, nil
 	}
-	if management.DeploymentAction(v.Operation) {
+	if management.DeploymentAction(v.Operation) || v.Operation == copyUploads || serverAction(v.Operation) {
 		var full bool
-		err := tx.QueryRowContext(ctx, `SELECT count(*)>=2 OR count(*) FILTER(WHERE json_extract(binding,'$.Environment') IN (?1,?2) OR `+peerSQL+` IN (?1,?2))>0 FROM requests WHERE actor<>'local-root' AND operation NOT IN ('register','rollback','backup') AND `+busy, v.Environment, b.peer()).Scan(&full)
+		err := tx.QueryRowContext(ctx, `SELECT count(*)>=2 OR count(*) FILTER(WHERE ?3 OR `+serverSQL+` OR json_extract(binding,'$.Environment') IN (?1,?2) OR `+peerSQL+` IN (?1,?2))>0 FROM requests WHERE actor<>'local-root' AND operation NOT IN ('register','rollback','backup') AND `+busy, v.Environment, b.peer(), serverAction(v.Operation)).Scan(&full)
 		if full {
 			return 5, nil
 		}
@@ -311,7 +311,7 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 	}
 	if management.DeploymentAction(input.Operation) {
 		var held bool
-		if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM (`+holdsSQL+`) WHERE (operation<>'register' AND (environment IN ('',?1,?2) OR stage IN (?1,?2))) OR domain=?3 OR claim=?3)`, r.Target, b.peer(), input.Domain).Scan(&held); err != nil {
+		if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM (`+holdsSQL+`) WHERE whole OR (operation<>'register' AND (environment IN ('',?1,?2) OR stage IN (?1,?2))) OR domain=?3 OR claim=?3)`, r.Target, b.peer(), input.Domain).Scan(&held); err != nil {
 			return empty, err
 		}
 		if held {

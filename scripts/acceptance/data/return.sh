@@ -22,6 +22,7 @@ build(){
   go test -c -overlay="$tmp/$2.json" -o "$tmp/$2" "./internal/$1"
 }
 build agent current
+go test -c -o "$tmp/host" ./internal/host
 (cd "$tmp/old"; build host previous)
 podman run --rm -i --pull=never --network=none -v "$tmp:/fixture:ro" --entrypoint bash localhost/keelstead-dashboard-lab -seu <<'LAB'
 test -f /run/.containerenv
@@ -38,5 +39,6 @@ sha256sum -c SHA256SUMS >/dev/null
 for p in keelstead keelstead-agent keelstead-api;do install "$p" /usr/local/bin; "$p" version;done
 install /fixture/lab /usr/local/bin
 cd /work
+/fixture/host -test.run '^TestAgentRestoreExcludesQueue$' -test.v -test.timeout 60s
 /fixture/previous -test.run '^TestDataScopeReturn$' -test.v -test.timeout 90s
 LAB

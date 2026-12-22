@@ -73,7 +73,7 @@ func (l layout) previewPurge(ctx context.Context, id string, r retirementReaders
 	if err != nil {
 		return p, err
 	}
-	count, waiting, e := agent.InspectRetirement(ctx, filepath.Join(l.data, "queue.db"), id)
+	count, waiting, e := agent.InspectRetirementWithKey(ctx, filepath.Join(l.data, "queue.db"), id, l.key())
 	p.check("queue", e)
 	if e == nil {
 		p.History = append(p.History, fmt.Sprintf("queue jobs=%d", count))

@@ -142,7 +142,7 @@ func (a actionRow) insert(ctx context.Context, tx *sql.Tx) error {
 	return err
 }
 
-const actionJobs = `SELECT actor,id,operation,domain,revision,fingerprint,state,result,binding FROM requests WHERE (actor<>'local-root' AND operation<>'backup') OR json_extract(binding,'$.Action')<>''`
+const actionJobs = `SELECT actor,id,operation,domain,revision,fingerprint,state,result,binding FROM requests WHERE ((actor<>'local-root' AND operation<>'backup') OR json_extract(binding,'$.Action')<>'')`
 
 var errAction = errors.New("inconsistent or unverified dashboard action history")
 
@@ -180,7 +180,7 @@ func verifiedRow(rows *sql.Rows, s *store) (actionRow, error) {
 		a.Environment = &a.Outcome
 	}
 	domain, e := site.Domain(a.Domain)
-	if !b.validPair(a, s) || len(s.key) != 32 || !stamp.valid(a.Operation) || e != nil || domain != a.Domain || b.StageID != "" || a.Operation == "register" && b.Environment != "" || !backup.ValidID(a.Actor) || !backup.ValidID(a.Job) || !backup.ValidID(a.Server) || !backup.ValidID(a.Inventory) || a.Environment != nil && !backup.ValidID(*a.Environment) || !hmac.Equal(stamp.Signature, a.signature(s)) {
+	if !b.validScope(a.Operation, a.Domain, a.Revision) || !b.validSource(a, s, binding) || !b.validPair(a, s) || len(s.key) != 32 || !stamp.valid(a.Operation) || e != nil || domain != a.Domain || b.StageID != "" || a.Operation == "register" && b.Environment != "" || !backup.ValidID(a.Actor) || !backup.ValidID(a.Job) || !backup.ValidID(a.Server) || !backup.ValidID(a.Inventory) || a.Environment != nil && !backup.ValidID(*a.Environment) || !hmac.Equal(stamp.Signature, a.signature(s)) {
 		return a, errAction
 	}
 	return a, nil
@@ -215,7 +215,11 @@ func actionPairs(ctx context.Context, q inspect.Reader) error {
 func checkPairs(ctx context.Context, q inspect.Reader, returning bool) error {
 	var mismatch bool
 	err := q.QueryRowContext(ctx, `SELECT EXISTS(
- SELECT 1 FROM api_actions a LEFT JOIN requests r ON a.job=r.id WHERE
+ SELECT 1 FROM requests WHERE
+  (operation IN (`+serverVerbs+`) AND actor='local-root')
+  OR (operation='stage-copy-uploads' AND (actor='local-root' OR json_type(binding,'$.Source') IS NOT 'object'))
+  OR (operation<>'stage-copy-uploads' AND json_type(binding,'$.Source') IS NOT NULL)
+ UNION ALL SELECT 1 FROM api_actions a LEFT JOIN requests r ON a.job=r.id WHERE
  r.id IS NULL OR r.actor<>a.actor OR r.operation<>a.operation OR r.state<>a.state OR r.result<>a.outcome OR
  r.revision<>a.revision OR r.domain<>a.domain OR r.fingerprint<>a.fingerprint OR
  json_extract(r.binding,'$.Server') IS NOT a.server OR json_extract(r.binding,'$.Inventory') IS NOT a.inventory OR

@@ -39,8 +39,9 @@ func TestDataScopeReturn(t *testing.T) {
 	var inv string
 	must(t, m.withInventory(false, func(db *inventory.Store, h inventory.Server) error { inv, e = db.InventoryID(); return e }))
 	key := read(t, m.host.key())
-	valid := false
-	for _, mode := range []string{"server", "control", "pair", "legacy", "hold", "reverse", "single"} {
+
+	var paired, held []byte
+	for _, mode := range []string{"server", "catalog", "control", "pair", "legacy", "hold", "pending", "single"} {
 		dir := t.TempDir()
 		must(t, os.Chmod(dir, 0700))
 		path := dir + "/queue.db"
@@ -51,6 +52,21 @@ func TestDataScopeReturn(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v %s", mode, err, output)
 		}
+		if mode == "pending" {
+			if agent.WithIdleQueue(ctx, path, func() error { return nil }) == nil {
+				t.Fatal("pending swap")
+			}
+			for _, id := range []string{parent.ID, stage.ID} {
+				if _, h, e := agent.InspectRetirement(ctx, path, id); e == nil && len(h) == 0 {
+					t.Fatal("unprotected pending copy")
+				}
+			}
+			if q, e := agent.Open(path, key, m); e == nil {
+				q.Close()
+				t.Fatal("unknown runnable copy")
+			}
+			continue
+		}
 		q, err := agent.Open(path, key, m)
 		if err != nil {
 			if (mode != "pair" && mode != "legacy") || !strings.Contains(err.Error(), "unverified dashboard action history") {
@@ -58,6 +74,9 @@ func TestDataScopeReturn(t *testing.T) {
 			}
 			t.Logf("%s: old reader refused stage-copy-uploads: %v", mode, err)
 			continue
+		}
+		if mode == "pair" || mode == "legacy" {
+			t.Fatal("accepted incompatible pairing", mode)
 		}
 		must(t, q.Close())
 		if mode == "hold" {
@@ -71,6 +90,7 @@ func TestDataScopeReturn(t *testing.T) {
 					t.Fatal(blockers)
 				}
 			}
+			held = read(t, path)
 			t.Log("hold: refused idle return and blocked both purge previews")
 			continue
 		}
@@ -90,17 +110,22 @@ func TestDataScopeReturn(t *testing.T) {
 			if a != 0 || b != 0 || h != 5 {
 				t.Fatal("incorrect server attribution")
 			}
+		case "catalog":
+			if a != 6 || b != 4 || h != 0 {
+				t.Fatal("wrong site attribution")
+			}
 		case "control":
 			if a != 1 || b != 1 || h != 0 {
 				t.Fatal("known stage-retire pair not visible")
 			}
+			paired = read(t, path)
 			continue
 		default:
-			valid = valid || a == 1 && b == 1 && h == 0
+			if mode != "single" || a != 0 || b != 1 || h != 0 {
+				t.Fatal("unexpected return attribution")
+			}
 		}
-		if mode != "single" && mode != "server" {
-			continue
-		}
+
 		// Run the unmodified release CLI, API and agent on each settled copy.
 		for from, to := range map[string]string{m.host.database(): production.database(), m.host.key(): production.key(), m.host.settings(): production.settings(), path: production.data + "/queue.db"} {
 			must(t, os.WriteFile(to, read(t, from), 0600))
@@ -116,8 +141,78 @@ func TestDataScopeReturn(t *testing.T) {
 		// The probe waited for both packaged programs before returning.
 		must(t, os.Remove("/run/keelstead-http/api.sock"))
 		must(t, os.Remove("/work/api.pid"))
-	}
-	if !valid {
-		t.Fatal("A2.3: no tested stage-copy-uploads binding both opens and attributes the job to both environments under v0.3.12")
+		queue := m.host.data + "/queue.db"
+		must(t, os.WriteFile(queue, read(t, production.data+"/queue.db"), 0600))
+		recheck := func() {
+			t.Helper()
+			back := exec.Command("/fixture/current", "-test.run=^TestReopenData$", "-test.v")
+			back.Env = append(os.Environ(), "MODE="+mode, "SERVER="+parent.ServerID, "INV="+inv, "BASELINE="+base.ID, "KEY="+m.host.key(), "QUEUE="+queue, "PARENT="+parent.ID, "STAGE="+stage.ID)
+			out, e := back.CombinedOutput()
+			t.Log(string(out))
+			must(t, e)
+		}
+		if mode != "single" {
+			must(t, m.withInventory(false, func(db *inventory.Store, _ inventory.Server) error {
+				_, err := recoveryState(ctx, db, parent)
+				return err
+			}))
+			recheck()
+			continue
+		}
+		old, stop := labAgent(t, m)
+		old.call("resume", "", nil)
+		backup := old.success(agent.Request{Operation: "backup"})
+		old.call("pause", "", nil)
+		stop()
+		_, e = m.VerifyBackup(backup.Result)
+		must(t, e)
+		must(t, agent.WithIdleQueue(ctx, queue, func() error { return nil }))
+		t.Log("tagged agent created and verified a queued full backup")
+
+		recheck()
+		x := crashPurger(m)
+		x.readers.uploadUID = 65532
+		must(t, m.Delete(ctx, stage.Domain, Confirmation(stage)))
+		check, e := x.check(ctx, stage.ID, "waive")
+		must(t, e)
+		purged, e := x.confirm(ctx, stage.ID, check.Token, approvePurge)
+		must(t, e)
+		if purged.Finished == "" {
+			t.Fatal("purge incomplete")
+		}
+		recheck()
+		replacement, e := m.Create(stage.Spec)
+		must(t, e)
+		if replacement.ID == stage.ID {
+			t.Fatal("retired name reused the old UUID")
+		}
+		if n, wait, e := agent.InspectRetirement(ctx, queue, replacement.ID); e != nil || n != 0 || len(wait) != 0 {
+			t.Fatal("history inherited by replacement", n, wait, e)
+		}
+		recheck()
+		must(t, m.Delete(ctx, parent.Domain, Confirmation(parent)))
+		// The tagged purge planner must still inspect all holds even
+		// when the completed job is absent from the parent's count.
+		check, e = x.check(ctx, parent.ID, "waive")
+		must(t, e)
+		if check.Token == "" {
+			t.Fatal("unrelated blocker at production")
+		}
+		// Change only the queue on this disposable guest. The same
+		// retired production target must stay eligible with a positive
+		// count and be refused with the unresolved copy.
+		saved := read(t, queue)
+		must(t, os.WriteFile(queue, paired, 0600))
+		check, e = x.check(ctx, parent.ID, "waive")
+		must(t, e)
+		if check.Token == "" {
+			t.Fatal("finished count blocked production")
+		}
+		must(t, os.WriteFile(queue, held, 0600))
+		if _, e = x.check(ctx, parent.ID, "waive"); e == nil || !strings.Contains(e.Error(), "unsettled queue request") {
+			t.Fatal("missing production hold", e)
+		}
+		must(t, os.WriteFile(queue, saved, 0600))
+		t.Log("tagged production purge eligible with counts 0 and 1, blocked by unresolved copy")
 	}
 }
