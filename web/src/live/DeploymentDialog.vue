@@ -85,7 +85,7 @@ const errors = {
   setting_conflict:'Check the current names, variable type and settings limits. A secret cannot become a plain setting.',
   draft_expired:'This value expired. Edit the variable and re-enter it.',
   network_capacity:'The site network has too few free addresses. Redeploy a site on an old bridge before adding workers.',
-  drain_pending:'Wait for the draining slots to finish before adding workers.',
+  drain_pending:'A previous drain is still pending. Check Workers & Cron before enabling or disabling again. You can still reduce the worker count.',
   definition_missing:'The selected program is missing or cannot be executed in the active image.',
   image_unverified:'Could not verify the active image. Check the deployment.',
   php_missing:'PHP is missing from the executable search path.',
@@ -292,10 +292,12 @@ async function submit() {
     if (!validID(result?.jobId)) throw new Failure()
     accepted = true
     if (setting) forgetSetting(site.id,key)
-    model.accepted(result.jobId)
+    const processTarget = verb.startsWith('worker-') ? {group:selection.group, count:selection.replicas || 0}
+      : verb.startsWith('scheduler-') ? {count:verb==='scheduler-enable' ? 1 : 0} : undefined
+    model.accepted(result.jobId, undefined, processTarget)
   } catch (e) {
     if (signal.aborted) return
-    if (sent && (!e.status || e.status >= 500 || e.status < 400)) uncertain.value = true
+    if (sent) uncertain.value = !e.status || e.status >= 500 || e.status < 400
     if (setting && sent && !uncertain.value) forgetSetting(site.id,key)
     if (e.code === 'reauth_required') uncertain.value = false
     problem.value = uncertain.value ? 'This may have been accepted. Retry safely with the same request or check Activity.'

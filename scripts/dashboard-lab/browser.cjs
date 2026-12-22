@@ -1619,6 +1619,38 @@ async function run(engine) {
       await close('Cancel')
       await env.getByRole('button',{name:'Remove'}).last().click()
       await confirmRuntime('Remove variable')
+      // Lose a request before transport. A lookup miss permits removing only
+      // the local reminder. A definite refusal on retry clears it directly.
+      for (const retry of [false,true]) {
+        await click('Add variable')
+        await dialog().getByLabel('Name',{exact:true}).fill('NEVER_SENT')
+        await input.fill(marker)
+        await button('Review').click()
+        await dialog().getByLabel('Type northline.app to confirm').fill('northline.app')
+        await dialog().getByLabel('Operator password').fill('fixture long password')
+        await p.evaluate(({url,retry})=>{
+          const send=window.fetch
+          let first=true
+          window.fetch=async (...args)=>{
+            if (new URL(args[0],location.href).href!==url) return send(...args)
+            if (!retry || !first) window.fetch=send
+            if (first) { first=false; throw new TypeError('Simulated loss before transmission') }
+            return new Response(JSON.stringify({code:'draft_expired'}),{status:409,headers:{'Content-Type':'application/json'}})
+          }
+        },{url:base+'/api/v1'+site+'/env-set',retry})
+        await button('Save variable').click()
+        await button('Retry same request').waitFor()
+        if (retry) {
+          await button('Retry same request').click()
+          await close('Cancel')
+        } else {
+          await close('Close')
+          await click('Find original job')
+          await click('Dismiss reminder')
+        }
+        assert.equal(await p.evaluate(()=>sessionStorage.getItem('keelstead.setting-request')),null)
+        await check(retry?'variable-retry-refused':'variable-miss-dismissed')
+      }
       await click('Add variable')
       await dialog().getByLabel('Name',{exact:true}).fill('LOST_REPLY')
       await input.fill(marker)

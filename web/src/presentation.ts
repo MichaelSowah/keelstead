@@ -34,9 +34,13 @@ export function jobResult(state: string, result: string) {
   if (result === 'port_reserved') return 'This port is reserved or in use by a managed container.'
   if (result === 'port_range_overlap') return 'The server’s temporary ports overlap the local service range.'
   if (result === 'unavailable') return 'A required check was unavailable. Review the site before trying again.'
-  if (result === 'capacity') return 'Insufficient capacity for a new deployment.'
+  if (result === 'capacity') return 'There is not enough memory for this change.'
+  if (result === 'network_capacity') return 'There are not enough free addresses on the release network.'
+  if (result === 'drain_pending') return 'Target saved. Some processes are still draining.'
+  if (result === 'start_failed') return 'Target saved. One or more processes could not start or stay running.'
+  if (result === 'settings_limit') return 'The combined environment would exceed 128 KiB. Reduce the settings and try again.'
   if (result === 'domain_taken') return 'Another site claimed the domain.'
-  if (result === 'storage') return 'Storage failure after acceptance. Run keelstead doctor and keelstead backup history.'
+  if (result === 'storage') return 'Storage failure after acceptance. Check free space and run keelstead doctor.'
   if (pending(state) && (!result || result === 'pending' || result === 'unknown')) return 'Not finished yet'
   return human(result)
 }

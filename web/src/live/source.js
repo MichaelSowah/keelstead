@@ -643,6 +643,8 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
       return 'Traffic switched to revision ' + job.committedRevision + '. Check workers, scheduler and cleanup before acknowledging.'
     if (job.state === 'switched' && job.operation === 'rollback')
       return 'Traffic has moved. Check workers, scheduler and cleanup before acknowledging in the CLI. Rolling back again can restore the failing release.'
+    if (['drain_pending','start_failed'].includes(job.resultCode))
+      return 'Check Workers & Cron for outstanding slots. You can reduce the worker count without acknowledging this job.'
     if (job.operation === 'register' && job.state === 'succeeded' && job.siteActive) return 'Registered, not yet deployed.'
     if (job.state === 'review' && /^(worker|scheduler)-/.test(job.operation))
       return 'Check the saved target and outstanding drains in Workers & Cron. Draining slots can still hold memory and network addresses. Reconcile before acknowledging.'
@@ -656,7 +658,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
   const registered = job => job.operation === 'register' && job.state === 'succeeded' && job.siteActive ? job.environmentId : ''
   // Follow the receipt independently of the current route. Never submit again
   // on a polling error or replace a dialog belonging to another operation.
-  function trackAction(id, recoveredSite) {
+  function trackAction(id, recoveredSite, processTarget) {
     const target = recoveredSite || modal.value?.site
     const replacing = modal.value?.replacing
     const origin = route.fullPath
@@ -705,6 +707,22 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
           panel.registered = registered(job)
           if (!panel.tracking) {
             document.removeEventListener('visibilitychange', visibility)
+            if (processTarget && ['drain_pending','start_failed'].includes(job.resultCode)) {
+              const { group, count } = processTarget
+              panel.facts.push(['Saved target', group ? group + ' · ' + count : count ? 'Scheduler enabled' : 'Scheduler disabled'])
+              if (group) {
+                try {
+                  const data = await request('environments/' + target.id + '/processes?group=' + encodeURIComponent(group), signal)
+                  if (signal.aborted) return
+                  const slots = data.groups.find(g => g.group === group)?.slots || []
+                  const pending = slots.filter(s => s.state !== 'running').map(s => '#' + s.slot + ' ' + s.state)
+                  if (pending.length) panel.facts.push(['Outstanding now', pending.join(', ')])
+                } catch (error) {
+                  if (signal.aborted) return
+                  c.lookupFailure(error)
+                }
+              }
+            }
             if (job.resultCode === 'retirement_pending') panel.text = 'Retirement is incomplete. Open the same retirement action again to review and continue.'
             if (job.state === 'succeeded' && ['retire','stage-retire'].includes(job.operation)) {
               panel.text = replacing ? 'Private copy retired. Prepare a new baseline and confirm a new copy separately.' : 'Retired. The name is available again. Backups and history are retained.'

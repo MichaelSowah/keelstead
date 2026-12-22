@@ -12,12 +12,14 @@ const failure = inject('deploymentFailure')
 const vars = props.title === 'Environment'
 const scheduler = props.title === 'Scheduler'
 const page = ref(1), size = ref(25), data = ref(), problem = ref(''), detail = ref()
+const missing = ref('')
 const uncertain = computed(() => pendingSettings(props.site.id))
 let signal
 watch([() => props.site, page, size], async ([s,n,count], _, cleanup) => {
   const controller = new AbortController()
   cleanup(() => controller.abort())
   const current = signal = controller.signal
+  missing.value = ''
   data.value = detail.value = undefined
   problem.value = ''
   try {
@@ -38,8 +40,10 @@ async function recover(key) {
   try {
     await lookup(s,key,current)
     forgetSetting(s.id,key)
-  } catch {
-    if (!current.aborted) problem.value = 'No confirmed job yet. The original request may still be in flight. Check Activity before submitting again.'
+  } catch (e) {
+    if (current.aborted) return
+    if (e.status === 404) missing.value = key
+    else problem.value = 'Cannot check the original request right now. Try again later.'
   }
 }
 async function inspect(group) {
@@ -112,6 +116,10 @@ const records = computed(() => {
     <div v-for="entry in vars ? uncertain : []" :key="entry.key" class="banner caution">
       Unconfirmed setting change · {{ entry.key.slice(0,8) }}
       <UButton class="link" variant="link" @click="recover(entry.key)">Find original job</UButton>
+      <template v-if="missing===entry.key">
+        No job found yet. Check Activity before submitting again. Dismissing this reminder does not cancel work in flight.
+        <UButton class="link" variant="link" @click="forgetSetting(site.id,entry.key)">Dismiss reminder</UButton>
+      </template>
     </div>
     <RecordTable :records="records" @action="a=>a.fn()" />
     <div v-if="detail" class="pad">
