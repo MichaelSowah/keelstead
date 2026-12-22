@@ -53,10 +53,13 @@ const setting=verb==='env-set'
 const fields=ref({group:row?.group||'',name:row?.name||'',value:'',empty:false,kind:row && !row.secret?'setting':'secret',replicas:row?.desired||1,drainSeconds:30,definitionId:'',queues:''})
 const database = verb==='database-create'
 const runtimeEdit=runtime && ['database-create','worker-scale','worker-enable','scheduler-enable','env-set'].includes(verb)
+const timer = model.timer
+const daily=ref(timer?.old?.daily || '03:30')
+const remote=ref(!!timer?.old?.offsite)
 const archive = model.archive
 const verifyOnly = archive && verb.endsWith('-verify')
-const typed = archive ? !verifyOnly : !!runtime || promotion || retiring || stage || clone || ['approve-repository', 'approve-origin', 'stop', 'restart', 'activate'].includes(action)
-const editable = runtimeEdit || chooseOrigin || ['stage-prepare', 'launch', 'memory', 'approve-origin', 'approve-repository', 'activate'].includes(action)
+const typed = timer ? true : archive ? !verifyOnly : !!runtime || promotion || retiring || stage || clone || ['approve-repository', 'approve-origin', 'stop', 'restart', 'activate'].includes(action)
+const editable = (timer && !timer.remove) || runtimeEdit || chooseOrigin || ['stage-prepare', 'launch', 'memory', 'approve-origin', 'approve-repository', 'activate'].includes(action)
 const apply='Restart or deploy to apply changes to the web app and processes. The current release stays on its saved settings. Changing settings may prevent rollback.'
 const transferNote = 'The server sends the encrypted archive and an unencrypted metadata receipt to the configured destination. It reads both back to verify them. Local sets remain available if sending fails.'
 const advice = {
@@ -127,6 +130,7 @@ const errors = {
 }
 const input = computed(() => {
   const f=fields.value
+  if (timer) return timer.remove ? {} : {daily:daily.value,mode:remote.value?'offsite':'local'}
   if (archive) return archive.archiveId ? {archiveId:archive.archiveId} : verb==='host-backup' ? {mode:model.offsite?'offsite':'local'} : {}
   switch (action) {
     case 'database-create':return {name:runtime.reserved || f.name}
@@ -169,6 +173,7 @@ const invalidRuntime=computed(()=>{
 })
 const facts = computed(() => {
   const p = review.value
+  if (timer) return [['Scope',timer.server?'Entire server':site.name],['Current',p.priorDaily ? p.priorDaily+' UTC · '+(p.priorOffsite?'Local + off-site':'Local'):'No schedule'],['After confirmation', timer.remove?'Disabled':selection.daily+' UTC · '+(selection.mode==='local'?'Local':'Local + off-site')]]
   if (archive) return [['Scope',archive.server?'Entire server':site.name],['Archive',selection.archiveId],['Destination',verifyOnly || selection.mode==='local'?'Local':'Configured off-site collection']].filter(([,v])=>v)
   if (database) return [['Environment ID',site.id],['Database',p.database],['Engine','PostgreSQL 16'],['Owner','Managed migration role'],['Action',p.continuing?'Continue existing setup':'Create private database']]
   if (runtime) return [
@@ -251,6 +256,7 @@ async function submit() {
         if(!validID(result?.draftId)) throw new Failure()
         selection.draftId=result.draftId
       }
+      if (timer && (!result?.protected || timer.server && !validID(result.serverId))) throw new Failure()
       if (archive && (result.protected!==!verifyOnly || (archive.server && !validID(result.serverId)))) throw new Failure()
       if(database && result?.database !== selection.name) throw new Failure()
       if(runtime && verb!=='worker-scale' && !result?.protected) throw new Failure()
@@ -300,7 +306,7 @@ async function submit() {
       ...(typed && { typedDomain: domain.value }), ...(action === 'approve-repository' && { typedRepository: repository.value }),
       ...(p.publish && { publish: true }) }
     if (p.protected && !uncertain.value) {
-      const target = archive?.server ? p.serverId : site.id
+      const target = (archive?.server || timer?.server) ? p.serverId : site.id
       const verify = model.send('reauth', target, signal, { environmentId: target, operation: verb, planDigest: p.planDigest, password: password.value }, key)
       password.value = ''
       await verify
@@ -350,10 +356,24 @@ onUnmounted(() => { discardDraft(); fields.value.value=''; password.value = ''; 
 <template>
   <form class="applicationFlow deployFlow" @submit.prevent="submit" autocomplete="off">
     <div class="reviewBody">
-    <div class="registrationDomain">{{ archive?.server ? 'Whole server' : stage ? 'Staging' : 'Production' }}<strong>{{ site.name }}</strong></div>
+    <div class="registrationDomain">{{ (archive?.server || timer?.server) ? 'Whole server' : stage ? 'Staging' : 'Production' }}<strong>{{ site.name }}</strong></div>
     <p v-if="stage && !retiring">Private staging · {{ site.name }}. Changes here do not update production settings.</p>
     <p :class="{ caution: ['approve-repository', 'stop'].includes(action) }">{{ advice[action] }}</p>
     <p v-if="archive && !verifyOnly && (verb!=='host-backup' || model.offsite)" class="caution">{{ transferNote }} {{ verb==='host-backup' ? 'This includes any fallback sets.' : '' }}</p>
+    <template v-if="timer">
+      <p v-if="timer.remove">Disable the timer and keep its files, archives and any backup already running.</p>
+      <template v-else>
+        <p>Daily in UTC. A missed run can start when the server comes back online, even if dispatch is paused.</p>
+        <template v-if="!review">
+          <label>Daily time (UTC)<UInput type="time" v-model="daily" required class="controlField" /></label>
+          <UCheckbox v-model="remote" label="Also send to the configured off-site collection" />
+        </template>
+        <p v-if="remote" class="caution">{{ transferNote }} Each run follows the destination configured at that time.</p>
+      </template>
+      <p v-if="timer.old">Installed {{ timer.old.installed?'yes':'no' }} · Enabled {{ timer.old.enabled?'yes':'no' }} · Active {{ timer.old.active?'yes':'no' }}</p>
+      <p v-if="timer.old?.next">Next run {{ timer.old.next }}</p>
+      <p v-if="timer.old?.last">Last attempt {{ timer.old.last }}</p>
+    </template>
     <template v-if="!review">
       <template v-if="database">
         <label>Database name<UInput class="controlField" variant="none" :model-value="runtime.reserved || fields.name" @update:model-value="fields.name=$event" :readonly="!!runtime.reserved" required /></label>

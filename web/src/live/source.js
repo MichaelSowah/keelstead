@@ -103,7 +103,8 @@ const recoveryFrom = (b, site) => ({
 })
 const scheduleFrom = (x, site) => ({
   Scope: site.name,
-  Status: x.active ? 'Active' : 'Disabled',
+  Status: x.inconsistent ? 'Needs attention' : x.active ? 'Active' : 'Disabled',
+  details: x,
   Frequency: 'Daily',
   Time: x.daily + ' UTC',
   Destination: x.offsite ? 'Local + off-site' : 'Local',
@@ -1263,15 +1264,12 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
     },
     switchAuth() {},
     backup, archiveAction,
-    // Schedules and the off-site destination are set on the server.
-    scheduleBackup(a, x) {
-      const scope = a ? ' ' + a.name : ''
-      cli(
-        x ? 'Edit backup schedule' : 'New backup schedule',
-        a ? a.name : s.serverCard?.name || 'This server',
-        'keelstead backup schedule' + scope + ' --daily=' + (x ? x.Time.slice(0, 5) : '03:30') + (x?.Destination === 'Local' ? '' : ' --offsite'),
-        'Use HH:MM in UTC. Leave out --offsite for local-only backups. Running it again replaces the schedule.'
-      )
+    scheduleBackup(a, row, remove=false) {
+      if (a && (curr.value?.id!==a.id || a.privateRecovery)) return
+      const action=(a?'site-':'host-')+(remove?'unschedule':'schedule')
+      open({kind:'deployment', action, site:a || { name:'SERVER', id:'', rev:0 },
+        title:jobName({operation:action}), timer:{server:!a,remove,old:row?.details},
+        send:c.applicationRequest,failure:c.lookupFailure,accepted:trackAction})
     },
     exportAudit() {
       cli(

@@ -447,7 +447,7 @@ export function createModel(source) {
               row(
                 [label(x.Scope, x.Status), x.Frequency + ' · ' + x.Time, x.Destination, x.Retention],
                 act('Edit', () => scheduleBackup(a, x), '', 'scheduleBackup'),
-                del('schedule', s.schedules, x)
+                s.live ? act('Remove', () => scheduleBackup(a,x,true), '', 'scheduleBackup') : del('schedule', s.schedules, x)
               )
             ),
           act('New schedule', () => scheduleBackup(a), 'plus', 'scheduleBackup')
