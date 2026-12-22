@@ -1,3 +1,4 @@
+import { forgetSetting } from './live/runtime'
 import { deploymentActions } from './api'
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -234,7 +235,10 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
     logs.value = undefined
   }
   function lock(message: string, end = true) {
-    if (end) backup.endSession()
+    if (end) {
+      backup.endSession()
+      forgetSetting()
+    }
     cancel()
     clearData()
     proof = expires.value = password.value = ''
@@ -584,10 +588,10 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
   })
   // Keep the CSRF proof inside the console. No general-purpose POST handler.
   async function applicationRequest(action: string, id: string, signal: AbortSignal, body: object, key?: string) {
-    if (!session.value || !proof || (!['register', 'rollback', 'reauth', ...deploymentActions].includes(action) || action !== 'register' && !validID(id)) || (key && !validID(key))) throw new Failure(401)
+    if (!session.value || !proof || (!['register', 'rollback', 'reauth', 'env-set/cancel','env-set/lookup', ...deploymentActions].includes(action) || action !== 'register' && !validID(id)) || (key && !validID(key))) throw new Failure(401)
     const base = action === 'register' ? 'environments' : action === 'reauth' ? 'reauth' : 'environments/' + id + '/' + action
     try {
-      const result = await request(base + (key ? '' : '/preview'), signal,
+      const result = await request(base + (key || action === 'env-set/cancel' ? '' : '/preview'), signal,
         action === 'rollback' && !key ? undefined : { proof, action: { body, key } })
       signal.throwIfAborted()
       return result

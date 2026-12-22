@@ -133,7 +133,7 @@ export interface AuditEvent {
   revision: number; job: string; outcome: string; count: number
 }
 export interface AuditList { items: AuditEvent[] }
-export const deploymentActions = ['retire','stage-retire','stage-promote','stage-approve-repository','stage-approve-origin','stage-memory','stage-launch','stage-discard','stage-activate', 'stage-prepare', 'stage-create', 'stage-seed', 'approve-repository','approve-origin','launch','activate','discard','start','stop','restart','memory']
+export const deploymentActions = ['worker-scale','worker-disable','worker-enable','scheduler-enable','scheduler-disable','env-set','env-unset','uploads-enable','retire','stage-retire','stage-promote','stage-approve-repository','stage-approve-origin','stage-memory','stage-launch','stage-discard','stage-activate', 'stage-prepare', 'stage-create', 'stage-seed', 'approve-repository','approve-origin','launch','activate','discard','start','stop','restart','memory']
 export const auditEvents = ['reauth.verified', 'loopback.publish', ...deploymentActions.flatMap(a => [a + '.accepted', a + '.transition']), 'session.login', 'session.logout', 'register.accepted', 'register.transition', 'rollback.accepted', 'rollback.transition', 'backup.accepted', 'backup.transition', 'operator.create',
   'operator.reset', 'operator.revoke', 'sessions.revoke', 'api.enable', 'api.disable', 'denial']
 export const validAudit = (x: AuditList) => !!x && Array.isArray(x.items) && x.items.length <= 100 &&
@@ -363,7 +363,7 @@ export async function request<T>(path: string, signal: AbortSignal, auth?: Mutat
       ...(auth.password !== undefined || auth.backup || action ? { 'Content-Type': 'application/json' } : {}) } : {},
     body: action ? JSON.stringify(action.body) : auth?.backup ? JSON.stringify({ revision: auth.backup.revision }) : auth?.password !== undefined ? JSON.stringify({ password: auth.password }) : undefined
   })
-  if ((path === 'logout' || path === 'reauth') && response.status === 204) return undefined as T
+  if ((path === 'logout' || path === 'reauth' || path.endsWith('/env-set/cancel')) && response.status === 204) return undefined as T
   const data = response.headers.get('Content-Type')?.startsWith('application/json') ? await response.json().catch(() => null) : null
   if (!response.ok || !data || ((auth?.backup || action?.key) && ![200, 202].includes(response.status))) throw new Failure(response.status, data?.code, delaySeconds(data?.retryAfterSeconds, response.headers.get('Retry-After')))
   return data

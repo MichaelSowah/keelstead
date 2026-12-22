@@ -9,7 +9,7 @@ export default { components: { ApplicationDialog, ApplicationTypes, DeploymentDi
   computed: {
     longReview() {
       const m = this.modal
-      return m?.kind === 'deployment' && (m.action.startsWith('stage-') ||
+      return m?.kind === 'deployment' && (m.runtime || m.action.startsWith('stage-') ||
         ['launch', 'activate', 'approve-repository', 'approve-origin'].includes(m.action))
     },
     overlayComponent() { return this.longReview ? Slideover : Modal }

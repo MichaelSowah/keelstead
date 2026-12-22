@@ -114,7 +114,9 @@ export default { setup: useDashboard }
           </span>
         </UButton>
         <div class="card">
-          <div class="boxhead"><h2>Worker groups</h2></div>
+          <div class="boxhead between"><h2>Worker groups</h2>
+            <UButton v-if="s.live" class="link" variant="link" @click="go('Workers & Cron',curr)">Workers &amp; Cron</UButton>
+          </div>
           <UTable
             class="records"
             v-if="curr.workers.length"

@@ -111,13 +111,14 @@ const scheduleFrom = (x, site) => ({
 function settingsInto(site, x) {
   const onOff = (v) => (v ? 'Enabled' : 'Disabled')
   const pending = x.liveMemoryMiB !== null && x.liveMemoryMiB !== x.memoryMiB
+  site.stored = x
   site.memoryMiB = x.memoryMiB
   site.settings = {
     'HTTP port': x.port ? String(x.port) : '',
     'Health path': x.healthPath,
     'Configured memory': x.memoryMiB ? x.memoryMiB + ' MiB' + (pending ? ' · Pending' : '') : '',
     'Live limit': x.liveMemoryMiB === null ? 'Unknown' : x.liveMemoryMiB + ' MiB',
-    Uploads: onOff(x.uploads),
+    Uploads: onOff(x.uploads) + (x.uploads ? ' · ' + ({ mounted:'Mounted', pending:'Restart or deploy to apply' }[x.mount] || 'Mount unknown') + (x.processMount ? ' · Processes ' + x.processMount : '') : ''),
     'SPA fallback': onOff(x.spa)
   }
   site.runtimeFields = site.type === 2 ? ['Index file', 'SPA fallback'] :
@@ -529,6 +530,18 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
     })
   }
   provide('deploymentAction', deployment)
+  provide('settingLookup', async (site, key, signal) => {
+    const result = await c.applicationRequest('env-set/lookup',site.id,signal,{},key)
+    signal.throwIfAborted()
+    if (curr.value?.id !== site.id || !result?.jobId) throw new Error()
+    trackAction(result.jobId, site)
+  })
+  provide('runtimeAction', (site, action, runtime={}) => {
+    if (curr.value?.id !== site.id || site.privateRecovery) return
+    if (action === 'force') return cli('Force worker removal', site.name, 'keelstead site worker --help')
+    open({ kind:'deployment', action, site, runtime, title:jobName({operation:action}),
+      send:c.applicationRequest, failure:c.lookupFailure, accepted:trackAction })
+  })
   async function releaseDetails(site, release) {
     const controller = new AbortController()
     open({ kind: 'confirm', label: 'Done', title: 'Release r' + release.rev, text: 'Reading release…' })
@@ -631,6 +644,10 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
     if (job.state === 'switched' && job.operation === 'rollback')
       return 'Traffic has moved. Check workers, scheduler and cleanup before acknowledging in the CLI. Rolling back again can restore the failing release.'
     if (job.operation === 'register' && job.state === 'succeeded' && job.siteActive) return 'Registered, not yet deployed.'
+    if (job.state === 'review' && /^(worker|scheduler)-/.test(job.operation))
+      return 'Check the saved target and outstanding drains in Workers & Cron. Draining slots can still hold memory and network addresses. Reconcile before acknowledging.'
+    if (job.state === 'succeeded' && ['env-set', 'env-unset', 'uploads-enable'].includes(job.operation))
+      return 'Saved. Check Settings for pending changes. Restart or deploy to apply them.'
     if (['review', 'switched', 'incompatible'].includes(job.state))
       return 'Operator review required. Check keelstead agent status on the server.'
     // The title and Result already say how a finished job ended.
@@ -639,8 +656,8 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
   const registered = job => job.operation === 'register' && job.state === 'succeeded' && job.siteActive ? job.environmentId : ''
   // Follow the receipt independently of the current route. Never submit again
   // on a polling error or replace a dialog belonging to another operation.
-  function trackAction(id) {
-    const target = modal.value?.site
+  function trackAction(id, recoveredSite) {
+    const target = recoveredSite || modal.value?.site
     const replacing = modal.value?.replacing
     const origin = route.fullPath
     const flight = new AbortController()
@@ -829,7 +846,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
     if (!detail) return
     const site = siteFrom({ ...detail, workers: 'none' })
     // Worker commands stay on the server: the group shows without one.
-    site.workers = detail.workers.map((w) => ({ Group: w.group, Replicas: w.desired, Running: w.running, Timeout: w.drainSeconds }))
+    site.workers = detail.workers.map((w) => ({ Group: w.group, Replicas: w.desired, Running: w.unknown ? "Unknown" : w.running, Timeout: w.drainSeconds }))
     site.scheduler = detail.schedulerState !== 'disabled'
     site.schedulerLabel = statusLabelOf(detail.schedulerState)
     Object.assign(site, restoreFrom(site.name, detail.recovery))

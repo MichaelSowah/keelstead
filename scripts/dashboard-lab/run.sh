@@ -33,5 +33,9 @@ OUTPUT="$base/Caddyfile" go test -overlay="$base/overlay.json" -run '^TestLabCon
   tar xzf playwright-core-1.66.0.tgz
 )
 podman build -t localhost/keelstead-dashboard-lab "$lab"
-podman run --rm --network=none --shm-size=512m -v "$base:/lab:ro" -v "$out:/results" \
+# Each browser creates more than a page of jobs. Give both the same
+# initial database so the mixed CLI and dashboard history stays testable.
+for browser in chromium firefox; do
+  podman run --rm --network=none -e KS_BROWSER="$browser" --shm-size=512m -v "$base:/lab:ro" -v "$out:/results" \
   -v "$PWD/cmd/keelstead-api/dist:/web:ro" localhost/keelstead-dashboard-lab bash /lab/start.sh
+done

@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 
 const props = defineProps<{
-  kind: 'Job' | 'Site' | 'Migration'
+  kind: 'Job' | 'Site' | 'Migration' | 'Variable' | 'Group'
   number: number
   size: number
   total: number

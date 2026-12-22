@@ -54,6 +54,14 @@ export function age(value: string | null, now: number) {
 }
 // Job names follow the Refined preview.
 const operations: Record<string, string> = {
+  'worker-scale': 'Scale workers',
+  'worker-disable': 'Disable worker group',
+  'worker-enable': 'Enable worker group',
+  'scheduler-enable': 'Enable scheduler',
+  'scheduler-disable': 'Disable scheduler',
+  'env-set': 'Save variable',
+  'env-unset': 'Remove variable',
+  'uploads-enable': 'Enable persistent uploads',
   'stage-approve-repository': 'Staging · Approve repository',
   'stage-approve-origin': 'Staging · Approve origin',
   'stage-memory': 'Staging · Change memory',
