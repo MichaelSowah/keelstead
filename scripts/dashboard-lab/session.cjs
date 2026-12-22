@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+const assert = require('node:assert/strict')
+
+module.exports = async function session({ctx,base,site,report}) {
+  const p = await ctx.newPage()
+  p.setDefaultTimeout(6000)
+  const endpoint = '**/api/v1/session'
+  const deep = base + site + '?from=refresh#routing'
+  // Install before Vue. Looking only at the final screenshot misses a
+  // password form that mounted and disappeared during the same frame.
+  await p.addInitScript(() => {
+    const auth = '#auth-password,#auth-title,.login'
+    const shell = '.topbar,.ksRail,.workSpace,.dialog'
+    const seen = window.startup = { auth:false, focus:false, shell:false, frames:0 }
+    function sample(node) {
+      if (node.nodeType !== 1) return
+      if (node.matches(auth) || node.querySelector(auth)) seen.auth = true
+      if (node.matches(shell) || node.querySelector(shell)) seen.shell = true
+    }
+    new MutationObserver(records => {
+      for (const record of records) record.addedNodes.forEach(sample)
+    }).observe(document,{childList:true,subtree:true})
+    document.addEventListener('focusin',e => {
+      if (e.target.closest(auth)) seen.focus = true
+    },true)
+    requestAnimationFrame(function frame() {
+      sample(document.documentElement)
+      seen.frames++
+      requestAnimationFrame(frame)
+    })
+  })
+  const neutral = async () => {
+    await p.getByText('Checking session…',{exact:true}).waitFor()
+    await p.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))))
+    const seen = await p.evaluate(()=>window.startup)
+    assert(seen.frames >= 2 && !seen.auth && !seen.focus && !seen.shell, JSON.stringify(seen))
+    assert.equal(await p.title(),'Keelstead · Operator console')
+  }
+  const hold = async action => {
+    let release
+    const blocked = new Promise(resolve=>{ release=resolve })
+    await p.route(endpoint, async route => {
+      await blocked
+      await route.continue()
+    }, {times:1})
+    try {
+      await action()
+      await neutral()
+    } finally { release() }
+  }
+  const verified = async selector => {
+    await p.locator(selector).first().waitFor()
+    const seen = await p.evaluate(()=>window.startup)
+    assert(!seen.auth && !seen.focus && seen.shell, JSON.stringify(seen))
+  }
+  try {
+    for (const width of [1366,390]) {
+      await p.setViewportSize({width,height:850})
+      await hold(()=>p.goto(base+'/environments'))
+      await verified('.siteItem')
+      await hold(()=>p.reload())
+      await verified('.siteItem')
+      await hold(()=>p.goto(deep))
+      await verified('.workSpace')
+      assert.equal(p.url(), deep)
+      await hold(()=>p.reload())
+      await verified('.workSpace')
+      assert.equal(p.url(), deep)
+      await p.goBack()
+      await verified('.siteItem')
+      report.routes.push('session-reload-'+width)
+    }
+    const invalid = {csrfToken:'fixture',expiresAt:new Date(Date.now()+60000).toISOString()}
+    for (const [status,body] of [[0],[503,{}],[401,{}],[429,{retryAfterSeconds:2}],
+      [200,invalid],[200,{...invalid,authenticated:'false'}],[200,{...invalid,authenticated:false,csrfToken:''}]]) {
+      await p.route(endpoint,r=>status ? r.fulfill({status,json:body}) : r.abort(), {times:1})
+      await p.goto(deep)
+      const retry = p.locator('.sessionGate button')
+      await retry.waitFor()
+      const seen = await p.evaluate(()=>window.startup)
+      assert(!seen.auth && !seen.focus && !seen.shell, JSON.stringify(seen))
+      if (status===429) assert(await retry.isDisabled())
+      await retry.click()
+      await verified('.workSpace')
+      assert.equal(p.url(), deep)
+    }
+    report.routes.push('session-failures-and-retry')
+    // A cached page must lock immediately and recheck even in dark mode.
+    await p.setViewportSize({width:1366,height:886})
+    await p.goto(base+site)
+    await verified('.overview')
+    await p.getByRole('button',{name:'Account',exact:true}).click()
+    await p.getByRole('button',{name:'Dark mode',exact:true}).click()
+    await p.keyboard.press('Escape')
+    await p.locator('html.night').waitFor()
+    await hold(()=>p.evaluate(async()=>{
+      dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true}))
+      await new Promise(resolve=>requestAnimationFrame(resolve))
+      window.startup.shell = false
+      dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}))
+    }))
+    await verified('.overview')
+    report.routes.push('session-restored-dark')
+    // Deliver a delayed success after a sibling tab locks this page.
+    await p.route(endpoint, async r=>{
+      await p.evaluate(async()=>{
+        const other = new BroadcastChannel('keelstead-operator')
+        other.postMessage('logout')
+        other.close()
+      })
+      await p.getByText('Signed out in another tab.').waitFor()
+      await r.continue()
+    },{times:1})
+    await p.reload()
+    await p.getByText('Signed out in another tab.').waitFor()
+    await p.waitForTimeout(150)
+    const seen = await p.evaluate(()=>window.startup)
+    assert(!seen.auth && !seen.focus && !seen.shell)
+    report.routes.push('session-lock-wins')
+  } finally { await p.close() }
+}

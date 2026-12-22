@@ -402,6 +402,7 @@ function siteFrom(x) {
 
 const s = reactive({
   live: true,
+  sessionView: 'checking',
   authFailure: '',
   authBusy: false,
   jobPage: null,
@@ -568,16 +569,31 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
   const shown = (id) => s.sites.find((a) => a.id === id)
 
   watch(
-    () => [c.session.value, c.busy.value, c.cooldown.value, c.notice.value, c.page.value],
+    () => [c.session.value, c.canLogin.value, c.busy.value, c.cooldown.value, c.notice.value, c.page.value],
     () => {
       s.login = !c.session.value
+      // A locked view need not have a challenge. Never mount a password
+      // form until the server has explicitly returned one.
+      s.sessionView = c.session.value ? 'workspace' : c.canLogin.value ? 'challenge'
+        : c.busy.value || !c.notice.value ? 'checking' : 'locked'
+      s.retrySeconds = c.cooldown.value
       s.authBusy = c.busy.value || c.cooldown.value > 0
       s.loading = c.busy.value && !c.page.value
       s.authFailure = s.login ? c.notice.value : ''
+      if (!s.login && document.title === 'Keelstead · Operator console') sync()
       if (!s.login && c.notice.value) note(c.notice.value)
       // Signed out: no dialog or record stays on screen behind the sign-in form.
       if (s.login) {
+        document.title = 'Keelstead · Operator console'
         dismiss()
+        s.mobile = s.account = false
+        s.settings.Hostname = 'Reading…'
+        s.backups = []
+        s.schedules = []
+        s.destinations = []
+        s.retired = []
+        s.activity = []
+        s.recovery = s.release = undefined
         s.sites = []
         s.releaseSites = null
         s.jobPage = null
@@ -798,9 +814,9 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
   // Logs: read when the tab opens and whenever the site, day or line count changes.
   const logDay = () => (s.day === 'Yesterday' ? 'yesterday' : 'today')
   watch(
-    () => [s.area, s.page, s.sid, s.day, s.limit],
+    () => [s.login, s.area, s.page, s.sid, s.day, s.limit],
     () => {
-      if (s.area === 'site' && s.page === 'Logs' && s.sid) c.loadLogs(s.sid, logDay(), +s.limit)
+      if (!s.login && s.area === 'site' && s.page === 'Logs' && s.sid) c.loadLogs(s.sid, logDay(), +s.limit)
     },
     { immediate: true }
   )
@@ -1127,7 +1143,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
     s.log = 'Application'
     s.search = ''
     const site = active.value.find((a) => a.id === s.sid)
-    document.title = (site ? site.name + ' · ' + s.page : s.page) + ' · Keelstead'
+    document.title = s.login ? 'Keelstead · Operator console' : (site ? site.name + ' · ' + s.page : s.page) + ' · Keelstead'
     dismiss()
     nextTick(centerActiveTab)
   }
@@ -1148,11 +1164,8 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
     if (page === 'Activity') return router.push({ path: '/server/activity', hash: tab ? '#' + sl(tab) : '' })
     return router.push({ path: '/server', hash: '#' + sl(page) + (tab ? '/' + sl(tab) : '') })
   }
-  async function login({ password }) {
-    // After a lost or expired session, check it first: that fetches a fresh
-    // sign-in token, or restores the page if this browser is still signed in.
-    if (!c.canLogin.value && !c.busy.value) await c.refresh()
-    if (c.session.value) return
+  function login({ password }) {
+    if (!c.canLogin.value || c.busy.value || c.session.value) return
     c.password.value = password || ''
     c.login()
   }

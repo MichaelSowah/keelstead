@@ -15,6 +15,7 @@ import ServerView from './ServerView.vue'
 import SettingsPanels from './SettingsPanels.vue'
 import DashboardDialogs from './DashboardDialogs.vue'
 import AuthPage from './AuthPage.vue'
+import KeelsteadLogo from './KeelsteadLogo.vue'
 import NotConnected from './NotConnected.vue'
 export default {
   components: {
@@ -33,6 +34,7 @@ export default {
     ServerView,
     SettingsPanels,
     DashboardDialogs,
+    KeelsteadLogo,
     AuthPage
   },
   setup: provideDashboard
@@ -49,10 +51,23 @@ export default {
         dark: s.mode
       }"
     >
-      <DashboardHeader />
-      <ServerRail />
+      <DashboardHeader v-if="!s.login" />
+      <ServerRail v-if="!s.login" />
+      <main v-if="s.live && s.login && s.sessionView !== 'challenge'" class="sessionGate">
+        <div class="authPanel">
+          <div class="brand"><KeelsteadLogo /></div>
+          <p v-if="s.sessionView === 'checking'" role="status">Checking session…</p>
+          <template v-else>
+            <p class="authError" role="alert">{{ s.authFailure }}</p>
+            <UButton
+              class="primary" variant="link" :disabled="s.authBusy"
+              @click="checkConnection()"
+            >{{ s.retrySeconds ? 'Retry in ' + s.retrySeconds + 's' : 'Retry' }}</UButton>
+          </template>
+        </div>
+      </main>
       <AuthPage
-        v-if="s.login"
+        v-else-if="s.login"
         :key="s.register"
         :register="s.register"
         :expired="s.expired"
@@ -108,7 +123,7 @@ export default {
           </div>
         </main>
       </div>
-      <DashboardDialogs />
+      <DashboardDialogs v-if="!s.live || !s.login" />
       <div id="notice" v-if="s.notice && !modal && !s.login" role="status">
         <Icon name="circle-check" />
         {{ s.notice }}

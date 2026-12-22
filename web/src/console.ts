@@ -241,6 +241,7 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
     }
     cancel()
     clearData()
+    server.value = metricHistory.value = services.value = serverBackups.value = storage.value = audit.value = serverSettings.value = undefined
     proof = expires.value = password.value = ''
     session.value = canLogin.value = false
     notice.value = message
@@ -280,7 +281,8 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
     }
   }
   function accept(data: Session, authenticated: boolean) {
-    if (!data.csrfToken || !(Date.parse(data.expiresAt) > Date.now())) throw new Failure()
+    if (typeof data.csrfToken !== 'string' || !data.csrfToken.trim() ||
+        typeof data.expiresAt !== 'string' || !(Date.parse(data.expiresAt) > Date.now())) throw new Failure()
     proof = data.csrfToken
     expires.value = data.expiresAt
     session.value = authenticated
@@ -293,6 +295,7 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
   async function check(signal: AbortSignal) {
     const data = await request<Session>('session', signal)
     signal.throwIfAborted()
+    if (typeof data.authenticated !== 'boolean') throw new Failure()
     const lost = session.value && !data.authenticated
     accept(data, data.authenticated === true)
     if (lost) notice.value = 'Your session ended. Sign in again.'
@@ -363,7 +366,7 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
       serverBackups.value = kept
       serverSettings.value = release
       // Disk usage arrives on its own so a slow measurement never holds the page.
-      void readStorage(signal).then((usage) => { storage.value = usage }, () => {})
+      void readStorage(signal).then((usage) => { if (!signal.aborted) storage.value = usage }, () => {})
       page.value = result
     } else if (!validID(id)) {
       throw new Failure(404)

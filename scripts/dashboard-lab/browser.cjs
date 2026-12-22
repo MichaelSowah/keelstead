@@ -127,14 +127,22 @@ async function run(engine) {
     if (origin !== base || (ref && ref !== base+'/')) report.errors.push('Unexpected POST origin or referring path')
   })
   const signIn = async () => {
+    // A protected request may have failed while the browser still has
+    // a valid session. Retry must check it before collecting a password.
+    const retry = p.locator('.sessionGate button')
+    if (await retry.count()) {
+      await retry.click()
+      await wait('.workSpace,#auth-password')
+      if (await p.locator('.workSpace').count()) return
+    }
     await password().fill('fixture long password')
     await click('Sign in')
     await wait('.workSpace')
   }
-  // A reloaded page shows sign-in until the session check: pass the reason.
   const signedOut = async text => {
     if (text) await p.locator('.authError').filter({hasText:text}).waitFor()
-    await password().waitFor()
+    await wait('.sessionGate button')
+    assert.equal(await password().count(),0)
     assert.equal(await p.locator('.workSpace').count(),0)
     if (text) assert.match(await p.locator('.authError').innerText(),text)
   }
@@ -166,6 +174,10 @@ async function run(engine) {
     assert.equal(await current(),'Sites')
     assert.match(squash(await p.locator('.overview').innerText()), /Configured memory 512 MiB · Pending Live limit 256 MiB/)
     await check('overview')
+    await require('./session.cjs')({ctx,base,site,report})
+    // The broadcast locked every tab. Recheck the still-valid lab session.
+    await p.reload()
+    await wait('.overview')
     // Pages the API does not serve yet say so instead of showing sample data.
     await click('Routing','tab')
     await wait('text=Not connected yet')
