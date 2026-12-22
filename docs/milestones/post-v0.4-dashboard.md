@@ -80,6 +80,14 @@ Never inherit production secrets or deployment grants.
 
 ### v0.3.12 Processes and settings
 
+The [approved delivery plan](v0.3.12-plan.md) maps the live controls and
+defines the Laravel and generic process options, password checks and
+write-only submission. Promotion compares setting names unique to each
+side and keeps production settings.
+The [v0.3.11 follow-ups](v0.3.11.md#follow-ups-for-v0312) include promotion-first
+slideovers, investigation of the TLS reset, optional public proxy checks and
+an owner decision on retained data.
+
 **First review** count changes independently of new process definitions. Review scheduler ownership, drain limits, secret entry and storage separately.
 
 - [Production processes](../CLI.md#production-processes) use `site worker` to list, enable, scale or disable groups. Use 1–32 replicas and a 1–60 second drain timeout, subject to capacity. Disable removes a group. [Resume](../BACKUP-RECOVERY.md#resume-suspended-workers) applies to suspended groups after recovery and stays in Part C. An ordinary pause/resume pair requires new persisted state and separate review here.
@@ -353,7 +361,7 @@ The tables reproduce each feature name from the [audit](v0.3.8-audit.md#inventor
 | Remove role | v1.x |  |
 | Workers & Cron tab, Worker groups, missing-worker warning | v0.3.12 | Operator view first. Team scope in v0.4. |
 | Command and Drain limit | v0.3.12 | Definition ID and drain time only. No editable command. |
-| New group | v0.3.12 | Reviewed definition, 1–32 replicas, 1–60 seconds. |
+| New group | v0.3.12 | Explicit definition, 1–32 replicas, 1–60 seconds. Optional priority list for Laravel workers only. |
 | Scale, Save changes | v0.3.12 | Scale only. Changes to definitions require disable and re-enable. |
 | Disable, Remove worker group | v0.3.12 | Disable removes the group. |
 | Force | Part C |  |
@@ -454,7 +462,8 @@ The tables reproduce each feature name from the [audit](v0.3.8-audit.md#inventor
 | Retire site, Retire application | v0.3.11 | Retirement only. No permanent removal. |
 | Environment panel | v0.3.12 |  |
 | Add variable / Edit, Name, Value, Type | v0.3.12 | Write-only secrets after separate review. |
-| Remove variable | v0.3.12 |  |
+| Remove variable | v0.3.12 | Confirm the environment and name. Apply on restart or deployment. |
+| Runtime settings › Uploads, Enable persistent uploads | v0.3.12 | Enable once per environment. Show configured and observed mount state separately. No copying or deletion. |
 | Cache, Cache policy, Edit | v1.x |  |
 | Purge cache, Scope and Target | v1.x | Cache invalidation only. |
 | Security, Traffic restrictions, Edit | v0.4.4 |  |
