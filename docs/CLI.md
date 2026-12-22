@@ -449,6 +449,41 @@ Resolve any open candidate first. These policies apply to newly created PHP, Go,
 
 Uploads are opt-in. Configure the application to write to `/uploads` and [back up the directory](BACKUP-RECOVERY.md#persistent-uploads). Keelstead retains it through retirement. The mount is shared by active and candidate containers in one environment. Use read-only readiness checks. A failed candidate's writes survive, as do uploads made after a release. Rollback changes code only.
 
+### Interrupted upload allocation
+
+A failed first directory creation leaves uploads disabled. Correct the
+storage problem and retry. If a job needs review, pause dispatch with
+`keelstead agent pause` and stop other writers before inspecting anything. Use the request journal
+and its linked `site.uploads.intent` job to identify the application
+and environment UUIDs. Match both to the current inventory. A hostname
+alone is insufficient, especially after retirement or reuse.
+
+If the agent stopped between creating the directory and assigning its
+owner, the expected leaf is
+`/srv/keelstead/sites/<application UUID>/<environment UUID>/uploads`.
+Keep all data in place. Have a host administrator check the following
+while the site has no running processes using that directory.
+
+1. Confirm the intent belongs to this job and uploads are still disabled.
+   Verify the protected sites root and both UUID directories are owned by
+   root with mode `0700`. Inspect components without following symlinks.
+   Stop on any unexpected identity, mount, bind mount or path change.
+2. If the leaf is missing, retry allocation after reviewing the job.
+   If already owned by UID 65532 with mode `0700`, leave it alone.
+   For a newly created **empty** root-owned directory with mode `0700`,
+   open each component relative to its parent with `O_DIRECTORY` and
+   `O_NOFOLLOW`. Check the open leaf with `fstat`, verify emptiness on
+   that descriptor and use `fchown(fd, 65532, -1)` on that descriptor only.
+   Recheck the inode, owner and permissions. Never apply recursive changes
+   or remove a directory. Stop if there is any doubt about its contents
+   or origin.
+3. With the checks complete, acknowledge the reviewed job with
+   `keelstead job ack ID` while dispatch is paused. Retry the existing
+   `keelstead site uploads DOMAIN --enable` command for the verified
+   environment if needed. Confirm the saved flag and directory, then
+   restore the previous dispatch state. A restart or deploy applies the
+   mount to a new web container.
+
 ## Operate a site
 
 These commands work with all three container types. Status and list observe the active container, or a ready private candidate before the first activation. `unknown` means Docker inspection failed. `missing` means Docker could not find the recorded ID. Readiness is one direct HTTP check on the verified loopback binding. It does not check public DNS or TLS.
