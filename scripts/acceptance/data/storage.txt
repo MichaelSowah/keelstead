@@ -114,8 +114,18 @@ func TestDataStorage(t *testing.T) {
 						// capture uses the real host writer, slot and archive code.
 						loop, stop := context.WithCancel(ctx)
 						exited := make(chan error, 1)
-						go func() { exited <- l.Run(loop) }()
 						ready, release, writer := make(chan struct{}), make(chan struct{}), make(chan time.Time, 1)
+						// The fixture drives this capture itself. Start the full dispatcher
+						// only after the capture is claimed, otherwise the real capture
+						// worker can consume the synthetic input before the hook runs.
+						go func() {
+							select {
+							case <-ready:
+								exited <- l.Run(loop)
+							case <-loop.Done():
+								exited <- nil
+							}
+						}()
 						resume := sync.OnceFunc(func() { close(release) })
 						defer func() { resume(); stop(); must(t, <-exited); labIO = func(context.Context, string) {} }()
 						requested := make(chan struct{})
