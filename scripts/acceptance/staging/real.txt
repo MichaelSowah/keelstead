@@ -2,10 +2,13 @@
 package host
 
 import (
+	"fmt"
+	"github.com/google/uuid"
 	"os"
 	"os/exec"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/management"
@@ -66,6 +69,63 @@ func TestDashboardLiveLab(t *testing.T) {
 	prod = activate(change(prod, "launch", image("1")), "")
 	check(prod, "", "release-1")
 	check(prod, "egress", "reachable")
+	stamp := func() string { return command("stat", "-c", "%y", "/run/last-reload") }
+	last := stamp()
+	start := time.Now()
+	prod = change(prod, "uploads-enable", management.Selection{})
+	secret := uuid.NewString()
+	prod = change(prod, "env-set", management.Selection{Name: "ONLY_PROD", Value: &secret, Mode: "add", Kind: "secret", Draft: uuid.NewString()})
+	check(prod, "", "release-1")
+	if stamp() != last {
+		t.Fatal("configuration reloaded Caddy")
+	}
+	prod = change(prod, "restart", management.Selection{})
+	if stamp() != last {
+		t.Fatal("restart reloaded Caddy")
+	}
+	dir, e := m.host.uploadDir(prod, false, 65532)
+	must(t, e)
+	must(t, os.Mkdir(dir+"/jobs", 0700))
+	must(t, os.Chown(dir+"/jobs", 65532, -1))
+	for i := 1; i <= 150; i++ {
+		must(t, os.WriteFile(fmt.Sprintf("%s/jobs/%d", dir, i), nil, 0600))
+	}
+	for _, id := range []string{"app-scheduler-v1", "laravel-scheduler-v1"} {
+		prod = change(prod, "scheduler-enable", management.Selection{Definition: id, Drain: 5})
+		if id == "app-scheduler-v1" {
+			prod = change(prod, "scheduler-disable", management.Selection{})
+		}
+	}
+	for _, name := range []string{"default", "mail", "imports"} {
+		def := "app-worker-v1"
+		queues := ""
+		if name == "imports" {
+			def, queues = "laravel-queue-v1", "high,default"
+		}
+		prod = change(prod, "worker-enable", management.Selection{Group: name, Replicas: 1, Definition: def, Drain: 5, Queues: queues})
+	}
+	for _, count := range []int{4, 2} {
+		prod = change(prod, "worker-scale", management.Selection{Group: "mail", Replicas: count})
+	}
+	ps, e := m.ManagementProcesses(ctx, prod.ID, 1, 25, "")
+	must(t, e)
+	if ps.Total != 3 || ps.Scheduler.State != "running" || ps.Owner != "active" {
+		t.Fatal(ps)
+	}
+	for _, g := range ps.Groups {
+		if g.Running != g.Desired || g.Definition == "" {
+			t.Fatal(g)
+		}
+	}
+	settings, e := m.ManagementSettings(ctx, prod.ID)
+	must(t, e)
+	if settings.Pending || settings.Mount != "mounted" || settings.ProcessMount != "mounted" {
+		t.Fatal(settings)
+	}
+	if last != stamp() {
+		t.Fatal("process writes reloaded Caddy")
+	}
+	t.Log("runtime actions", time.Since(start), "Caddy reloads 0")
 	in := management.Selection{StageDomain: "private.test"}
 	prod = change(prod, "stage-prepare", in)
 	facts, e := m.ManagementStaging(ctx, prod.ID)
@@ -77,9 +137,15 @@ func TestDashboardLiveLab(t *testing.T) {
 	st = change(st, "stage-approve-repository", repo)
 	st = activate(change(st, "stage-launch", image("1")), "stage-")
 	check(st, "egress", "blocked")
+	st = change(st, "env-set", management.Selection{Name: "ONLY_STAGE", Kind: "setting", Mode: "add", Value: &secret, Draft: uuid.NewString()})
 	st = activate(change(st, "stage-launch", image("2")), "stage-")
 	check(st, "", "release-2")
 	check(prod, "", "release-1")
+	plan, _, e := m.ManagementDeployment(ctx, prod.ID, "stage-promote", management.Selection{})
+	must(t, e)
+	if strings.Join(plan.OnlyStage, "") != "ONLY_STAGE" || strings.Join(plan.OnlyProduction, "") != "ONLY_PROD" {
+		t.Fatal("comparison failed")
+	}
 	j, r := reviewDeployment(t, m, prod, "stage-promote", management.Selection{})
 	must(t, exec.Command("systemctl", "stop", "registry").Run())
 	out := m.Execute(ctx, j, r, func() bool { return true })
@@ -93,6 +159,31 @@ func TestDashboardLiveLab(t *testing.T) {
 	must(t, m.Reconcile(ctx))
 	prod = change(prod, "stage-promote", management.Selection{})
 	check(prod, "", "release-2")
+	ps, e = m.ManagementProcesses(ctx, prod.ID, 1, 25, "")
+	must(t, e)
+	if ps.Total != 3 || ps.Scheduler.State != "running" || ps.Owner != "active" {
+		t.Fatal(ps)
+	}
+	time.Sleep(time.Second)
+	for _, role := range []string{"worker", "scheduler"} {
+		data, e := os.ReadFile(dir + "/" + role)
+		must(t, e)
+		seen := map[string]bool{}
+		for _, id := range strings.Fields(string(data)) {
+			if seen[id] {
+				t.Fatal("duplicate", role, id)
+			}
+			seen[id] = true
+		}
+		t.Log(role, len(seen), "unique, no duplicates")
+		if len(seen) == 0 || role == "worker" && len(seen) != 150 {
+			t.Fatal("missing work")
+		}
+	}
+	prod = change(prod, "scheduler-disable", management.Selection{})
+	for _, name := range []string{"default", "mail", "imports"} {
+		prod = change(prod, "worker-disable", management.Selection{Group: name})
+	}
 	for _, v := range []site.Site{st, prod} {
 		op := "retire"
 		if v.ID == st.ID {

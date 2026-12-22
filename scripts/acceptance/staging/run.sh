@@ -34,6 +34,7 @@ cat >/etc/systemd/system/caddy.service <<'UNIT'
 [Service]
 User=caddy
 ExecStart=/usr/bin/caddy run --config /etc/caddy/Caddyfile
+ExecReload=+/usr/bin/touch /run/last-reload
 ExecReload=/usr/bin/caddy reload --config /etc/caddy/Caddyfile
 UNIT
 printf 'http://127.0.0.1:8080 {\n    bind 127.0.0.1\n    respond "Keelstead" 200\n}\n' > /etc/caddy/Caddyfile
