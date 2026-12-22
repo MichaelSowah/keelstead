@@ -32,6 +32,10 @@ export function schedulerDrainAdvice(operation: string, result: string) {
   return 'Wait for tasks to finish, then run keelstead site reconcile. For a stuck Laravel task, use keelstead site scheduler DOMAIN --force --check only as a last resort. Forced removal can lose work.'
 }
 export function jobResult(state: string, result: string) {
+  if (result === 'transfer_failed') return 'The transfer failed. Check the local archive and send it again without taking a new backup.'
+  if (result === 'verification_failed') return 'Could not verify the local ciphertext. Check the archive before using it.'
+  if (result === 'partial_backup') return 'Full server backup failed. Review the individual sets and skipped sites in Archives and attempts.'
+  if (result === 'backup_failed') return 'Capture failed. Review the attempt history.'
   if (result === 'stale_plan') return 'The reviewed plan changed. Preview again.'
   if (result === 'image_pull_failed') return 'Could not pull or verify the requested image. Check registry access, the digest and the server architecture.'
   if (result === 'readiness_failed') return 'The container or upstream did not pass readiness checks.'
@@ -71,6 +75,12 @@ const operations: Record<string, string> = {
   'scheduler-disable': 'Disable scheduler',
   'env-set': 'Save variable',
   'env-unset': 'Remove variable',
+  'host-backup': 'Start server backup',
+  'site-backup-offsite': 'Back up and send off-site',
+  'host-verify': 'Verify server archive',
+  'site-verify': 'Verify site archive',
+  'host-push': 'Send server archive off-site',
+  'site-push': 'Send site archive off-site',
   'database-create': 'Create private database',
   'uploads-enable': 'Enable persistent uploads',
   'stage-approve-repository': 'Staging · Approve repository',

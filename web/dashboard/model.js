@@ -488,11 +488,12 @@ export function createModel(source) {
             act(
               'Verify',
               () => {
+                if (s.live) return x.archiveAction(a, a ? "site-verify" : "host-verify", b.id)
                 b.verified = true
                 job('Backup verified', b.name)
               },
               '',
-              'job'
+              s.live ? 'archiveAction' : 'job'
             )
           )
         ),

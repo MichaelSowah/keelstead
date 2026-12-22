@@ -591,8 +591,9 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
   })
   // Keep the CSRF proof inside the console. No general-purpose POST handler.
   async function applicationRequest(action: string, id: string, signal: AbortSignal, body: object, key?: string) {
-    if (!session.value || !proof || (!['register', 'rollback', 'reauth', 'env-set/cancel','env-set/lookup', ...deploymentActions].includes(action) || action !== 'register' && !validID(id)) || (key && !validID(key))) throw new Failure(401)
-    const base = action === 'register' ? 'environments' : action === 'reauth' ? 'reauth' : 'environments/' + id + '/' + action
+    const server = action.startsWith('host-')
+    if (!session.value || !proof || (!['register', 'rollback', 'reauth', 'env-set/cancel','env-set/lookup', ...deploymentActions].includes(action) || action !== 'register' && !(server ? id === '' : validID(id))) || (key && !validID(key))) throw new Failure(401)
+    const base = action === 'register' ? 'environments' : action === 'reauth' ? 'reauth' : server ? 'server/' + action : 'environments/' + id + '/' + action
     try {
       const result = await request(base + (key || action === 'env-set/cancel' ? '' : '/preview'), signal,
         action === 'rollback' && !key ? undefined : { proof, action: { body, key } })

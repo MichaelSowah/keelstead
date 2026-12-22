@@ -503,10 +503,14 @@ func TestLocalDashboard(t *testing.T) {
 }
 
 func (h demoHost) ManagementDeployment(ctx context.Context, id, op string, in management.Selection) (management.DeploymentPlan, Binding, error) {
-	e, err := h.ManagementEnvironment(ctx, id)
-	b := h.binding
-	b.Environment = id
-	p := management.DeploymentPlan{Action: op, Type: e.Type, Domain: e.Domain, Revision: e.Revision, Health: "/ready", Config: 3, Memory: 256, Workers: 3, Scheduler: true, Visibility: "public", Candidate: in.Candidate, Repository: in.Repository, Origin: in.Origin, Release: in.Digest, Plan: strings.Repeat("c", 64)}
+	if management.ServerAction(op) {
+        b:=serverBinding(h.binding.Server,h.binding.Inventory)
+        return management.DeploymentPlan{Action:op,Domain:"SERVER",ServerID:b.Server,Protected:management.RuntimeProtected(op),Plan:strings.Repeat("c",64)},b,nil
+    }
+    e, err := h.ManagementEnvironment(ctx, id)
+    b := h.binding
+    b.Environment = id
+    p := management.DeploymentPlan{Action: op, Type: e.Type, Domain: e.Domain, Revision: e.Revision, Health: "/ready", Config: 3, Memory: 256, Workers: 3, Scheduler: true, Visibility: "public", Candidate: in.Candidate, Repository: in.Repository, Origin: in.Origin, Release: in.Digest, Plan: strings.Repeat("c", 64)}
 	if e.Type == "proxy" && op == "activate" {
 		p.Publish = true
 		p.Origin = "http://127.0.0.1:12000"

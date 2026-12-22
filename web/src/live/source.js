@@ -684,7 +684,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
   const registered = job => job.operation === 'register' && job.state === 'succeeded' && job.siteActive ? job.environmentId : ''
   // Follow the receipt independently of the current route. Never submit again
   // on a polling error or replace a dialog belonging to another operation.
-  function trackAction(id, recoveredSite, processTarget) {
+  function trackAction(id, recoveredSite, processTarget, changed) {
     const target = recoveredSite || modal.value?.site
     const replacing = modal.value?.replacing
     const origin = route.fullPath
@@ -728,6 +728,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
           if (job.id !== id || !validSummary(job)) throw new Failure()
           panel.title = jobName(job) + ' · ' + statusLabel(job.state)
           panel.facts = jobFacts(job)
+          if (job.archiveId) panel.facts.push(['Archive',job.archiveId])
           panel.tracking = !finished(job) && job.state !== 'incompatible'
           panel.text = panel.tracking ? 'Closing this dialog leaves the job running. Find it in Activity.' : jobText(job)
           panel.registered = registered(job)
@@ -759,6 +760,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
               }
             }
             await refreshView()
+            if (!signal.aborted) changed?.()
             return
           }
           await sleep(delay, signal)
@@ -957,14 +959,15 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
   // Backups use the console's flow: one saved request per site in this tab,
   // the same request ID on retry, and the live revision checked on the server.
   let asking = ''
+  function archiveAction(a, action, archiveId, changed, offsite=false) {
+    if (a && (a.id!==curr.value?.id || a.privateRecovery)) return
+    const site = a || { name: 'SERVER', id: '', rev: 0 }
+    open({kind:'deployment',action,site,offsite,archive:{archiveId,server:!a},title:jobName({operation:action}),
+      send:c.applicationRequest, failure:c.lookupFailure, accepted:id=>trackAction(id, a, undefined, changed) })
+  }
+  provide('archiveAction', archiveAction)
   function backup(a) {
-    if (!a)
-      return cli(
-        'Back up server',
-        s.serverCard?.name || 'This server',
-        'keelstead backup create',
-        'Creates one encrypted whole-server recovery point. Add --offsite to also send it to the off-site collection.'
-      )
+    if (!a) return archiveAction(null,'host-backup')
     if (a.all) return note('Not connected yet')
     asking = a.id
     // Changing tab closes open dialogs: ask once the Backups tab is showing.
@@ -988,7 +991,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
           ['Domain', d.domain],
           ['Environment ID', d.id],
           ['Live revision', 'r' + d.revision],
-          ['Scope', 'This site only']
+          ['Scope', 'This site only'], ['Includes','Database and uploads when configured']
         ]
       }
     )
@@ -1122,7 +1125,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
             ['Domain', d.domain],
             ['Environment ID', d.id],
             ['Requested revision', 'r' + intent.revision],
-            ['Scope', 'This site only']
+            ['Scope', 'This site only'], ['Includes','Database and uploads when configured']
           ]
         }
       )
@@ -1259,7 +1262,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
       })
     },
     switchAuth() {},
-    backup,
+    backup, archiveAction,
     // Schedules and the off-site destination are set on the server.
     scheduleBackup(a, x) {
       const scope = a ? ' ' + a.name : ''

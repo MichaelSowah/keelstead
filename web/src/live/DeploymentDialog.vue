@@ -53,10 +53,17 @@ const setting=verb==='env-set'
 const fields=ref({group:row?.group||'',name:row?.name||'',value:'',empty:false,kind:row && !row.secret?'setting':'secret',replicas:row?.desired||1,drainSeconds:30,definitionId:'',queues:''})
 const database = verb==='database-create'
 const runtimeEdit=runtime && ['database-create','worker-scale','worker-enable','scheduler-enable','env-set'].includes(verb)
-const typed = !!runtime || promotion || retiring || stage || clone || ['approve-repository', 'approve-origin', 'stop', 'restart', 'activate'].includes(action)
+const archive = model.archive
+const verifyOnly = archive && verb.endsWith('-verify')
+const typed = archive ? !verifyOnly : !!runtime || promotion || retiring || stage || clone || ['approve-repository', 'approve-origin', 'stop', 'restart', 'activate'].includes(action)
 const editable = runtimeEdit || chooseOrigin || ['stage-prepare', 'launch', 'memory', 'approve-origin', 'approve-repository', 'activate'].includes(action)
 const apply='Restart or deploy to apply changes to the web app and processes. The current release stays on its saved settings. Changing settings may prevent rollback.'
+const transferNote = 'The server sends the encrypted archive and an unencrypted metadata receipt to the configured destination. It reads both back to verify them. Local sets remain available if sending fails.'
 const advice = {
+  'host-backup':'Includes all sites, retired data and inventory. If the full capture fails, separate site sets may still be saved.',
+  'site-backup-offsite':'Includes this site’s database and uploads when configured.',
+  'site-verify':'Check the size and checksum of the local ciphertext. This does not test a restore.',
+  'host-verify':'Check the size and checksum of the local ciphertext. This does not test a restore.',
   'database-create':'Use a private socket with credentials supplied by Keelstead. Deploy or restart separately to apply the connection settings.',
   'env-set': 'The previous value cannot be read. '+apply,
   'env-unset': 'Remove this name from the next configuration. '+apply,
@@ -120,6 +127,7 @@ const errors = {
 }
 const input = computed(() => {
   const f=fields.value
+  if (archive) return archive.archiveId ? {archiveId:archive.archiveId} : verb==='host-backup' ? {mode:model.offsite?'offsite':'local'} : {}
   switch (action) {
     case 'database-create':return {name:runtime.reserved || f.name}
     case 'env-set':return {name:f.name,mode:row?'replace':'add',kind:f.kind,value:f.value}
@@ -161,6 +169,7 @@ const invalidRuntime=computed(()=>{
 })
 const facts = computed(() => {
   const p = review.value
+  if (archive) return [['Scope',archive.server?'Entire server':site.name],['Archive',selection.archiveId],['Destination',verifyOnly || selection.mode==='local'?'Local':'Configured off-site collection']].filter(([,v])=>v)
   if (database) return [['Environment ID',site.id],['Database',p.database],['Engine','PostgreSQL 16'],['Owner','Managed migration role'],['Action',p.continuing?'Continue existing setup':'Create private database']]
   if (runtime) return [
     ['Environment',stage?'Staging':'Production'],['Variable',selection.name],['Type',selection.kind],['Change',selection.mode],
@@ -242,6 +251,7 @@ async function submit() {
         if(!validID(result?.draftId)) throw new Failure()
         selection.draftId=result.draftId
       }
+      if (archive && (result.protected!==!verifyOnly || (archive.server && !validID(result.serverId)))) throw new Failure()
       if(database && result?.database !== selection.name) throw new Failure()
       if(runtime && verb!=='worker-scale' && !result?.protected) throw new Failure()
       if (result?.action !== verb || result.domain !== site.name || result.revision !== site.rev ||
@@ -290,7 +300,8 @@ async function submit() {
       ...(typed && { typedDomain: domain.value }), ...(action === 'approve-repository' && { typedRepository: repository.value }),
       ...(p.publish && { publish: true }) }
     if (p.protected && !uncertain.value) {
-      const verify = model.send('reauth', site.id, signal, { environmentId: site.id, operation: verb, planDigest: p.planDigest, password: password.value }, key)
+      const target = archive?.server ? p.serverId : site.id
+      const verify = model.send('reauth', target, signal, { environmentId: target, operation: verb, planDigest: p.planDigest, password: password.value }, key)
       password.value = ''
       await verify
     }
@@ -339,9 +350,10 @@ onUnmounted(() => { discardDraft(); fields.value.value=''; password.value = ''; 
 <template>
   <form class="applicationFlow deployFlow" @submit.prevent="submit" autocomplete="off">
     <div class="reviewBody">
-    <div class="registrationDomain">{{ stage ? 'Staging' : 'Production' }}<strong>{{ site.name }}</strong></div>
+    <div class="registrationDomain">{{ archive?.server ? 'Whole server' : stage ? 'Staging' : 'Production' }}<strong>{{ site.name }}</strong></div>
     <p v-if="stage && !retiring">Private staging · {{ site.name }}. Changes here do not update production settings.</p>
     <p :class="{ caution: ['approve-repository', 'stop'].includes(action) }">{{ advice[action] }}</p>
+    <p v-if="archive && !verifyOnly && (verb!=='host-backup' || model.offsite)" class="caution">{{ transferNote }} {{ verb==='host-backup' ? 'This includes any fallback sets.' : '' }}</p>
     <template v-if="!review">
       <template v-if="database">
         <label>Database name<UInput class="controlField" variant="none" :model-value="runtime.reserved || fields.name" @update:model-value="fields.name=$event" :readonly="!!runtime.reserved" required /></label>
