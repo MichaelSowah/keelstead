@@ -153,6 +153,15 @@ producers, drain work, resolve and acknowledge holds, pause dispatch
 and verify the recovery set before a swap. An unfinished upload copy or
 unresolved review blocks the return and purge of either site.
 
+Finish or settle every long job in v0.3.13 first. A job shown as
+**Running** can be in queue 6 state `background`, even between capture
+and transfer. Disabling management revokes access but does not withdraw
+a claimed job. If interrupted, inspect the evidence and resolve any
+review before acknowledging it. The v0.3.12 agent refuses to open a
+queue containing this state. If that happens, reinstall v0.3.13 with
+the same queue and settle the work there before trying again. Never
+edit the rows, substitute an older queue or resubmit a claimed job.
+
 On v0.3.12 a finished upload copy appears as **Other** under staging
 only. Its absence from the production count does not indicate a missing
 job. Keep the current queue intact. On v0.3.13 the signed source record
