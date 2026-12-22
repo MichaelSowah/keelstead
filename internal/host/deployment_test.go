@@ -232,4 +232,21 @@ func TestDashboardLaunchImageIdentity(t *testing.T) {
 	if s.Revision != 2 || s.Active.ImageID != second.Digest {
 		t.Fatal(s)
 	}
+	// The failed launch already inserted a releases row with the sibling
+	// ID. Neither restart nor rollback may use that for the binding.
+	m.connect = func() (candidateEngine, error) { return d, nil }
+	s = applyDeployment(t, m, s, "restart", management.Selection{})
+	if s.Active.ImageID != second.Digest {
+		t.Fatal(s)
+	}
+	d.imageID = first.Digest
+	s = applyDeployment(t, m, s, "launch", first)
+	s = applyDeployment(t, m, s, "activate", management.Selection{Candidate: s.Candidate.ID, Visibility: "local"})
+	d.imageID = second.Digest
+	must(t, m.Rollback(t.Context(), s.Domain, s.Revision))
+	s, e = m.recorded(s.Domain)
+	must(t, e)
+	if s.Active.ImageID != second.Digest || s.Active.Image != stageRepo+"@"+second.Digest {
+		t.Fatal(s)
+	}
 }

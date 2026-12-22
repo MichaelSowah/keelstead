@@ -28,11 +28,6 @@
 .logFilters .find input:focus {
   outline: none;
 }
-.logFilters .ksSelect {
-  min-width: 0;
-  padding-inline: 12px;
-  gap: 12px;
-}
 .siteSearch input {
   padding-left: 22px;
 }
@@ -616,7 +611,6 @@
 .activity-jobs .ks-select svg {width:16px;height:16px;color:var(--sub)}
 /* The padding above replaces the room Nuxt UI keeps for its absolute icons:
    lay the icons out in the row instead, as the Sites filters do. */
-.logFilters .ksSelect [data-slot='trailing'],
 .activity-jobs .ks-select [data-slot='leading'],
 .activity-jobs .ks-select [data-slot='trailing'] {
   position: static;
@@ -645,8 +639,53 @@
 .firstDeploy code {
   overflow-wrap: anywhere;
 }
-.applicationFlow .end {
+/* Keep actions in the modal scrollport even when review facts wrap. */
+.ksModal {
+  scroll-padding-bottom: 7rem;
+}
+.ksModal .dialog {
+  flex: none;
+}
+.ksModal .dialog > form > .end {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
   flex-wrap: wrap;
+  padding-block: 14px;
+  margin-bottom: -14px;
+  background: var(--paper);
+}
+.ksModal:has(.applicationFlow) {
+  max-width: min(600px, 94vw);
+}
+.ksModal:has(.types) {
+  max-width: min(704px, 94vw);
+}
+.stageCopyActions {
+  justify-content: center;
+}
+.stageAllocation {
+  align-items: end;
+  justify-content: center;
+}
+.stageAllocation label {
+  display: grid;
+  text-align: left;
+  gap: 6px;
+  margin: 0;
+}
+.stageAllocation .ksSelect {
+  width: 100%;
+}
+@media (max-width: 480px) {
+  .stageAllocation {
+    gap: 6px;
+  }
+  .stageAllocation .ksSelect,
+  .stageAllocation .primary {
+    padding-inline: 8px;
+    font-size: 12px;
+  }
 }
 .firstDeploy {
   margin-bottom: 18px;

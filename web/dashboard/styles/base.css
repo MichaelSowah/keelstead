@@ -1018,6 +1018,11 @@ label {
   color: var(--nav);
   margin-top: 15px;
 }
+/* Nuxt UI places the checkbox and its internal label in the same row. */
+label[data-slot='label'] {
+  margin-top: 0;
+  line-height: 20px;
+}
 .end {
   justify-content: flex-end;
   margin-top: 24px;
@@ -1056,6 +1061,12 @@ label {
   gap: 11px;
   justify-content: start;
   border-radius: 10px;
+}
+.types button:disabled {
+  color: var(--sub);
+  background: var(--bg);
+  opacity: 0.85;
+  cursor: not-allowed;
 }
 .types .selected {
   border-color: var(--blue);

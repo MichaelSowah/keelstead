@@ -6,6 +6,7 @@ package host
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
@@ -20,8 +21,13 @@ func environmentOf(s site.Site) string {
 }
 
 // ManagementStaging reads a current site's staging copy, or for a staging
-// copy its production source. Baselines, digests and grants stay here.
-func (m SiteManager) ManagementStaging(ctx context.Context, id string) (out management.Staging, err error) {
+// copy its production source. Never return credentials or mask contents.
+func (m SiteManager) ManagementStaging(ctx context.Context, id string) (management.Staging, error) {
+	return m.ManagementStagingPage(ctx, id, 1, 25)
+}
+func (m SiteManager) ManagementStagingPage(ctx context.Context, id string, page, size int) (out management.Staging, err error) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
 	err = m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) error {
 		s, e := db.ActiveEnvironment(ctx, id)
 		if e != nil {
@@ -30,16 +36,37 @@ func (m SiteManager) ManagementStaging(ctx context.Context, id string) (out mana
 		if s.ServerID != h.ID {
 			return site.ErrMissing
 		}
+		if out.HistoryTotal, e = db.MigrationFacts(ctx, s.ID, page, size, func(id string, ok bool) {
+			out.History = append(out.History, management.MigrationFact{ID: id, Applied: ok})
+		}); e != nil {
+			return e
+		}
 		out.Environment = environmentOf(s)
 		if out.Environment == "staging" {
 			prod, e := db.ActiveEnvironment(ctx, s.ApplicationID)
 			if e == nil && prod.ServerID == h.ID {
 				p := summary(prod)
 				out.Production = &p
+				out.Facts = m.stageFacts(ctx, db, prod, s)
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				if s.Container() {
+					out.SourceDigest = releaseDigest(prod.Active)
+				}
 			} else if e != nil && !errors.Is(e, site.ErrMissing) {
 				return e
 			}
 			return nil
+		}
+		if !s.Recovery && s.Revision > 0 {
+			out.BaselineID, out.StageDomain, e = db.PreparedStage(ctx, s, "")
+			if e != nil {
+				return e
+			}
+			if s.Database.State == "complete" {
+				out.PolicyID, _, _ = m.host.stagePolicy(s.ID)
+			}
 		}
 		stage, from, ok, e := db.StagingCopy(ctx, s)
 		if e != nil || !ok || stage.ServerID != h.ID {
@@ -51,7 +78,54 @@ func (m SiteManager) ManagementStaging(ctx context.Context, id string) (out mana
 			c.Database = "separate"
 		}
 		out.Copy = &c
+		out.Facts = m.stageFacts(ctx, db, s, stage)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if !c.ProductionChanged && s.Container() {
+			out.SourceDigest = releaseDigest(s.Active)
+		}
 		return nil
 	})
 	return
+}
+
+func (m SiteManager) stageFacts(ctx context.Context, db *inventory.Store, prod, stage site.Site) *management.StageFacts {
+	f := &management.StageFacts{Revision: stage.Revision, Config: stage.Config, Ledger: "unknown", Egress: "unknown"}
+	if stage.Revision > 0 {
+		if a, e := deploymentArtifact(stage, stage.Active); e == nil {
+			f.Release = &a
+		}
+	}
+	if c := stage.Candidate; c.Open() && c.Step == "ready" && c.Config == stage.Config {
+		if a, e := deploymentArtifact(stage, c); e == nil {
+			f.Candidate = &management.PrivateCandidate{ID: c.ID, Step: c.Step, Artifact: a}
+		}
+	}
+	if p, e := db.ReconcileMigrationsContext(ctx, prod, stage); e == nil {
+		f.Ledger = "aligned"
+		if len(p.Pending) > 0 {
+			f.Ledger = "pending"
+		}
+	}
+	if stage.Direct() {
+		f.Egress = "no-container"
+		return f
+	}
+	f.Memory = stage.MemoryLimit()
+	if stage.Revision > 0 {
+		stage.Candidate = stage.Active
+	}
+	if stage.Candidate.ID == "" || m.requireServices() != nil {
+		return f
+	}
+	ctx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	defer cancel()
+	if d, e := m.connect(); e == nil {
+		defer d.Close()
+		if port, e := d.Binding(ctx, stage); e == nil && port == stage.Candidate.Port && port != 0 {
+			f.Egress = "blocked"
+		}
+	}
+	return f
 }

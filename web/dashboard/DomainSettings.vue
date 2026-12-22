@@ -6,13 +6,14 @@ export default { setup: useDashboard }
   <form
     v-if="s.page === 'Settings'"
     class="card domainSettings bottom"
-    @submit.prevent="directory.save()"
+    @submit.prevent="!directory.locked && directory.save()"
     autocomplete="off"
   >
     <div class="domainHeading row">
       <Icon name="globe" :size="17" />
       <h2>Domain settings</h2>
     </div>
+    <UButton v-if="s.live && curr.rev && curr.type === 4" class="link" variant="link" @click="showDestination(curr)">Show live destination</UButton>
     <div class="domainFields" :class="{ withPort: directory.service }">
       <div>
         <label for="siteDomain">Domain name</label>
@@ -48,7 +49,7 @@ export default { setup: useDashboard }
             class="btn"
             :disabled="!!editing"
             v-bind="directory.attrs || {}"
-            @click="directory.browse()"
+            @click="!directory.locked && directory.browse()"
           >
             <Icon name="folder-open" :size="16" />
             Browse directory
@@ -111,14 +112,28 @@ export default { setup: useDashboard }
           type="submit"
           class="primary"
           v-bind="directory.attrs || {}"
-          :disabled="!!editing || !directory.changed || !!directory.error || !!directory.portError"
+          :disabled="directory.locked || !!editing || !directory.changed || !!directory.error || !!directory.portError"
         >
           Save changes
         </UButton>
       </div>
     </div>
   </form>
-  <div v-if="s.page === 'Settings' && curr.pending" class="banner bottom wrap">
+  <div v-if="s.page === 'Settings' && directory.locked" class="row wrap bottom">
+    <template v-if="!curr.privateRecovery">
+      <template v-if="curr.stageFacts?.candidate">
+        <strong>Candidate saved</strong>
+        <small>{{ curr.stageFacts.candidate.id }} · settings r{{ curr.stageFacts.config }} {{ curr.stageFacts.memoryMiB ? '· ' + curr.stageFacts.memoryMiB + ' MiB' : '' }}</small>
+        <UButton class="primary" @click="changeStage(curr,true)">Test in staging</UButton>
+      </template>
+      <template v-else>
+        <UButton class="btn" @click="changeStage(curr,'save')">Save candidate</UButton>
+        <small>{{ curr.staging || curr.stage ? 'Review a private staging release. Production memory stays separate.' : 'Create a staging copy first.' }}</small>
+        <UButton disabled title="Save a private candidate first">Test in staging</UButton>
+      </template>
+    </template>
+  </div>
+  <div v-else-if="s.page === 'Settings' && curr.pending" class="banner bottom wrap">
     <span>
       Candidate saved.
       <template v-if="directory.pending">
@@ -133,6 +148,7 @@ export default { setup: useDashboard }
       color="neutral"
       class="link"
       :disabled="!!editing || directory.changed"
+      v-bind="off('drafts')"
       @click="drafts(curr)"
     >
       Test in staging

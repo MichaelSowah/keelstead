@@ -188,6 +188,9 @@ func (s *Store) register(serverID string, spec site.Spec, parent string) (site.S
 }
 
 func registerTx(tx *sql.Tx, version int, serverID string, spec site.Spec, parent string) (site.Site, error) {
+	return registerWithID(tx, version, serverID, spec, parent, uuid.NewString())
+}
+func registerWithID(tx *sql.Tx, version int, serverID string, spec site.Spec, parent, id string) (site.Site, error) {
 	if spec.Type == "node" && version < NodeSchemaVersion {
 		return site.Site{}, ErrNodeSchema
 	}
@@ -235,7 +238,6 @@ func registerTx(tx *sql.Tx, version int, serverID string, spec site.Spec, parent
 			return empty, errors.New("domain reserved by a staging upstream")
 		}
 	}
-	id := uuid.NewString()
 	if version >= 10 {
 		if _, err = tx.Exec(`INSERT INTO sites(id,server_id,domain,type,port,health,spa) VALUES(?,?,?,?,NULLIF(?,0),?,?)`, id, serverID, spec.Domain, spec.Type, spec.Port, spec.Health, spec.SPA); err != nil {
 			return empty, err

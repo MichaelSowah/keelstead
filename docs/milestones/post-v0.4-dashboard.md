@@ -16,7 +16,7 @@ rule 1 as a gap in the everyday operator walkthrough.
 
 ## Rules for every release
 
-1. **Review each action first.** Review the target, operator permission, inputs, disclosure, effects and recovery before implementation. A failed action stays in the terminal. Omit its button, document the fallback and ship the independently accepted remainder. Where the engine lacks the capability, ship no control until it exists.
+1. **Review each action first.** Review the target, operator permission, inputs, disclosure, effects and recovery before implementation. **Owner decision.** Keep approved controls visible. Disable unconnected controls with **Not connected yet** and prevent all activation paths in the live console. Fix controls missed by their promised release. Document any temporary CLI fallback and ship independently accepted actions. Keep local simulation confined to the sample review build.
 2. **Use a typed agent and management API contract.** CLI support establishes behavior only. Specify a bounded read or a named operation, its permission and its result. Review agent, API and schema changes explicitly. Never accept arbitrary commands, argument arrays or host file paths. **One reviewed exception:** worker, scheduler and scheduled-task commands for a site. Each is a versioned definition saved through the same preview, confirmation and audit, shown in full before saving, run only inside that site's active release container as its unprivileged user, with no host paths, mounts, extra privileges or network access beyond the site's own, and never on the host or as root. Secrets belong in environment settings, not in commands. No other command input exists. Keep the SSH tunnel until 2FA, an access review and the [live expiry check](../ROADMAP.md#public-release-checks) pass. Permanent removal stays CLI only forever.
 3. **Preview and confirm.** Show the exact environment, revision, change, impact and recovery path. Bind confirmation to the reviewed inputs and recheck authority and state under the writer lock. Reject a stale plan. Require fresh confirmation for a different target or change.
 4. **Reuse the [v0.3.9 queue design](v0.3.8-audit.md#planning-decisions).** Bind operator, generation, operation and request ID to the reviewed plan, job and outcome. An identical retry returns the original job after a lost reply or restart. Reject changed inputs. Preserve a redacted audit entry and operator-owned progress in Activity. Distinguish committed changes with failed follow-up checks from failures before commit. Keep secrets out of preview, replay records, responses and logs.
@@ -24,16 +24,17 @@ rule 1 as a gap in the everyday operator walkthrough.
 
 ## Part A — Everyday work with existing CLI operations
 
-The [v0.3.8 and v0.3.9 contracts](v0.3.md#v038-read-only-dashboard) stand. The next four releases bring the relevant views and actions together. Each starts with rule 1. Command names below omit the `keelstead` prefix and arguments unless they clarify a limit.
+The [v0.3.8 and v0.3.9 contracts](v0.3.md#v038-read-only-dashboard) stand. The releases through v0.3.14 bring the relevant views and actions together. Each starts with rule 1. Command names below omit the `keelstead` prefix and arguments unless they clarify a limit.
 
 | Release | Operator outcome | Server impact |
 |---|---|---|
 | **v0.3.8 · Reads** · Accepted | Start with job history. Add paged application logs capped by bytes, lines and time, 1h/6h/24h host charts in memory, status and backup age, Needs attention, promotion baselines and restore blockers. Finish search, single-host navigation, guide, local theme, grid/list and filters started in `2e6ec68`. Add a read-only retired-site list and recovery status. | Bounded agent and API reads, local presentation, no new writes. Retain shipped sign-in and site backup. |
 | **v0.3.9 · Create and undo** · Accepted | Register PHP, Go, Docker, static, reverse proxy or Node.js. [Managed PostgreSQL creation moves to v0.3.13](v0.3.9-plan.md#scope-decisions). End at **registered, not yet deployed**. Roll back only to the eligible preceding distinct release. | Two typed actions share one queue migration. No inventory migration expected. |
 | **v0.3.10 · Deploy and run** | Approve a source, deploy privately, activate, start, stop, restart and set memory. | Review each source type, traffic switch and lifecycle verb separately. Add scoped release history. |
-| **v0.3.11 · Staging and promotion** | Prepare, refresh, check, promote and retire a private stage. | Review isolation, seed policy, test evidence, safety backup, switch and retirement. New policy records require schema review. |
+| **v0.3.11 · Staging and promotion** | Prepare, refresh, check, promote and manually retire a private stage with initially empty uploads. | Prove compatibility with v0.3.10 before building staging writes. Preserve queue 6 and inventory 27. |
 | **v0.3.12 · Processes and settings** | Manage worker groups, one application scheduler, environment values, write-only secrets and persistent uploads. | Review process definitions, counts, capacity, secret handling and configuration revisions separately. |
-| **v0.3.13 · Data and backups** | Create a managed database, maintain daily timers, capture and verify backups, transfer off-site, preview retention, cancel waiting work and download the redacted audit export. | Separate site and host authority, scoped database and archive reads, timer operations and queue cancellation. |
+| **v0.3.13 · Data and backups** | Create a managed database, maintain daily timers, capture and verify backups, transfer off-site, preview retention, cancel waiting work and download the redacted audit export. | Separate site and host authority, scoped database and archive reads, timer operations and queue cancellation. Add opt-in private staging upload copies and automatic stage expiry. |
+| **v0.3.14 · Root folder for every site type** | Choose the document root, working directory or optional proxy file folder in Domain settings. | Bind the validated folder to the release through staging, promotion and rollback. |
 
 **CLI check for the accepted releases.** [Job history](../CLI.md#local-job-controls) uses `job list` and `job status`. [Site inspection](../CLI.md#operate-a-site) uses `site status` and `site logs`. `backup history` and `site migrations` supply evidence. None supplies a host chart history or general browser permission. The CLI tails container logs, so paging, redaction and caps need a separate reader. [Registration](../CLI.md#site-registration-and-preview) uses `site create`. Move `site authorize` to deploy because source permission is separate. [Rollback](../CLI.md#routing-and-rollback) uses `site rollback` with an expected revision. A second rollback can reintroduce the failing release.
 
@@ -48,17 +49,34 @@ approval action misses review.
 
 - [Authorize and launch](../CLI.md#private-candidates) with `site authorize` and `site deploy`. Require a digest-pinned image in the approved repository for PHP, Go, Node.js or Docker. Recheck exact upstream approval and address pinning for a proxy. Explain that a dry run does not prove readiness. Show verified release identity and deployment history in the site and server views. Use `site discard` only for the selected private candidate. Show `ci history` for the site as a read-only list. Installing CI deploy keys needs new engine work and stays in v1.x.
 - [Go live](../CLI.md#routing-and-rollback) with `site activate`. Confirm candidate ID, expected revision and local or public visibility. First activation expects revision zero and fixes visibility. Preserve live service on readiness failure. Reject a changed artifact, domain identity or revision.
-- `site stop` drains and verifies HTTPS 503. `site start` reuses the stopped container. `site restart` launches a fresh instance at the active digest and advances the revision. Hide all three on static and proxy sites. [Site memory](../CLI.md#persistent-uploads-and-memory) uses `site memory` for new containers. Show pending changes and confirm replacement separately.
+- `site stop` drains and verifies HTTPS 503. `site start` reuses the stopped container. `site restart` launches a fresh instance at the active digest and advances the revision. These container actions are inapplicable to static and proxy sites. [Site memory](../CLI.md#persistent-uploads-and-memory) uses `site memory` for new containers. Show pending changes and confirm replacement separately.
 - **Static exception.** [Static deployment](../CLI.md#static-and-proxy-candidates) uses `site deploy --dir` on the server. CI can build files, but the [restricted CI deploy key](../CI-CD.md#ssh-protocol-and-recovery) accepts images only. Keep bundle submission in Part C. The dashboard may activate an already verified candidate. The v0.4.6 uploads area does not authorize release uploads.
 
 ### v0.3.11 Staging and promotion
 
-**First review** allocation, private launch, masking, optional data copying, expiry, checks, promotion and retirement separately. Never inherit production secrets or deployment grants.
+Start with the [plan and placement audit](v0.3.11-plan.md#feature-map-comparison).
+Carry all five [v0.3.10 findings](v0.3.10.md#follow-ups-for-v0311) into acceptance.
+
+1. **Fix live Runtime settings first.** Keep Edit visible and route Memory limit
+   through the existing **Change memory** review and audit. Disable later fields
+   with **Not connected yet**. Block all local effects from dimmed controls.
+   Preserve the sample build. Connect **Save candidate**, **Candidate saved**
+   and **Test in staging** only for verified, supported staging operations.
+2. Keep operators on their current page and refresh affected data after site actions.
+3. Keep progress, final results and any follow-up work inside confirmations.
+4. Show mismatches on blur or attempted submit and clear them during editing.
+5. Preserve historical `releases.image_id` values after failed launches and
+   prove the verified per-job binding takes precedence.
+
+Prove the return to v0.3.10 at the start of Step C, before building any staging write.
+Test each operation during development and submit the complete milestone for one
+independent review at the end. Follow the [early stop rules](v0.3.11-plan.md#delivery-and-review).
+Never inherit production secrets or deployment grants.
 
 - [Prepare a copy](../CLI.md#prepare-a-staging-copy) with `site clone`. Preparation records a baseline. Check it before allocation to a new `.test` name. Authorize the exact repository separately for staging and launch the recorded container digest. For static sites use the allocated snapshot. For proxies select a separately approved test upstream. Activate locally. For subsequent updates reuse private deployment.
-- [Masked seed](../CLI.md#seed-staging-with-masked-postgresql-data) uses `site seed` **instead of** ordinary allocation. Select a reviewed host policy by ID. Both paths start with empty uploads. Private upload copying and automatic expiry are **new engine work** in this release. Review isolation, copy limits and retirement separately. Keep the empty default and manual retirement if either capability fails review.
+- [Masked seed](../CLI.md#seed-staging-with-masked-postgresql-data) uses `site seed` **instead of** ordinary allocation. Select a reviewed host policy by ID. Both paths start with empty uploads. Retirement is manual. Keep private copying and automatic expiry visible and disabled with **Not connected yet** until [v0.3.13](#staging-data-and-retirement-policies).
 - Check the exact tested stage revision, run bounded readiness checks, compare `site migrations` and show worker, scheduler and backup impact. [Promote](../CLI.md#promote-a-tested-release) with `site promote`, stage first, current baseline and tested revision. Require the CLI's fresh check and confirmation plus a typed production domain in the UI. Support unchanged-schema containers, static and approved proxies. Keep supplied migration commands in Part C.
-- [Refresh](../CLI.md#refresh-a-preview) requires confirmed `site delete` retirement and a new baseline. Label it **Retire**, preserve history and data and never offer purge. Review production retirement separately under the same contract with staging dependencies checked first. Prove stale baselines, failed safety backups and interrupted switches cannot cause a second promotion.
+- [Refresh](../CLI.md#refresh-a-preview) requires confirmed `site delete` retirement and a new baseline. Label it **Retire**, preserve history and data and never offer purge. Confirm production retirement separately under the same contract with staging dependencies checked first. Prove stale baselines, failed safety backups and interrupted switches cannot cause a second promotion.
 
 ### v0.3.12 Processes and settings
 
@@ -77,6 +95,38 @@ approval action misses review.
 - [Daily timers](../BACKUP-RECOVERY.md#scheduled-backups) use `backup schedule` and `backup unschedule`. One UTC timer per host or environment. Repeating updates the time. Removing the timer leaves running work and archives intact. Add a scoped timer inventory. The preview's hourly, weekly and per-timer retention options require new scheduling policy in v0.4.5.
 - `backup prune --keep=N --check` previews local retention only. Limit the dashboard's `job cancel` action to authorized waiting work. Check the waiting state atomically with cancellation. Offer the single operator's redacted `audit export` as a download with the same redaction as the CLI. Team-scoped export follows in v0.4. The CLI can also request a safe stop for an eligible running standalone backup. Keep that separate from this button.
 
+#### Staging data and retirement policies
+
+These two capabilities moved from v0.3.11 Step F. Both require new engine work.
+Retain empty uploads and manual retirement as defaults. Require fresh password
+verification for data copying and automatic retirement enrollment. Keep each
+option disabled with **Not connected yet** until its safeguards pass.
+
+- **Private upload copying.** Require explicit data consent, an isolated consistent source
+  snapshot, available capacity and reviewed file, byte and time limits. Refuse unsafe
+  paths, links, special files, changing sources and shared writable mounts. Stage
+  privately, verify the copy, publish once and clean interrupted copies safely.
+  No reverse synchronization. Exercise concurrent production writes, low space,
+  insufficient isolation and recovery. If consistency cannot be guaranteed, refuse.
+- **Automatic expiry.** Offer 7, 14 or 30 days alongside Manual. For opt-in retirement propose an explicit,
+  separately confirmed policy job after allocation. Bind a UTC deadline, stage UUID,
+  parent, revision, authorizing generation and cancellation to durable authenticated
+  evidence. Prove that queue 6 retains and restores the latest policy without ambiguity
+  before relying on it. Show deadline and cancellation. Drain or cancel policies
+  before downgrade. A paused queue, hold, changed identity or revision, revocation,
+  missing proof or conflicting activity prevents unattended retirement. Surface overdue
+  work. Execute only the ordinary idempotent stage retirement. Never purge. Test cancellation races,
+  clock jumps, restart, restore, reuse of the name and exactly one outcome. If robust
+  persistence needs a new schema, return for design review before implementing it.
+
+### v0.3.14 Root folder for every site type
+
+Use Domain settings to select a release-relative document root for PHP and static
+sites, a working directory for Go, Node.js and Docker, or an optional folder for
+files served before proxying. Verify confinement and existence, test the staging
+candidate, promote the selected folder with its release and restore the previous
+folder on rollback. The file browser follows in v0.4.6 and HTTP port edits in v0.4.7.
+
 ## Part B — New engine features and dashboard controls
 
 Release numbers express order. Each new capability needs engine support and its own review before the corresponding button ships.
@@ -90,7 +140,7 @@ Release numbers express order. Each new capability needs engine support and its 
 | **v0.4.4 · Site protection** | Site basic authentication, IP allow/deny, bot filtering and Cloudflare-only access. | Review trusted proxies, secret handling and lockout recovery. Test that protection stays site-scoped. |
 | **v0.4.5 · Server panel** | Service health, restart of Keelstead-owned services only, host facts and region, disk attribution, quotas, typed firewall presets, panel access, email and Slack settings, extra backup policies, scoped log sources and exports, seven-day charts. | Review each authority separately. Enforce session policy server-side. Require a retention, cost and schema decision before extending 24-hour charts. Leave core services and the management listener under host control. |
 | **v0.4.6 · Files and SFTP** | Browse uploads and read-only releases. Create, upload, download, edit, rename, move, copy, archive, extract, change permissions, trash and restore within uploads. Public-key SFTP accounts. | Verify confinement, size limits, ownership and revocation. Release files remain immutable. Directory selection grants no editing or shell access. |
-| **v0.4.7 · Runtime settings** | PHP limits (memory, threads, execution and input time, input vars, upload and POST size), allow-listed PHP directives, page optimization, grace period, root or public directory, application directory and HTTP port, health path. | Save each change as a staging candidate and change production only by promotion. Allow-list every directive. PHP-FPM, engine selection and build presets stay in v0.5. |
+| **v0.4.7 · Runtime settings** | PHP limits (memory, threads, execution and input time, input vars, upload and POST size), allow-listed PHP directives, page optimization, grace period, HTTP port and health path. Root folders belong to v0.3.14. | Save each change as a staging candidate and change production only by promotion. Allow-list every directive. PHP-FPM, engine selection and build presets stay in v0.5. |
 | **v0.5 · Updates and PHP-FPM** | Version and upgrade plan, signed releases, automated rebuilds, affected-site reports, PHP-FPM and engine selection, runtime installs and qualified build presets. | Rehearse interrupted upgrades and a patch on each PHP engine. Review WordPress setup as staged configuration. Platform upgrades remain local. |
 | **v0.6 · Docker Compose** | Multi-service sites, dependencies, storage and recovery. | Verify coordinated deployment, rollback and restore against the compatibility matrix. |
 | **v1.0 · Stable public release** | Independent single-server installs, supported upgrades, diagnostics and migration by restore. | Retain the [public release checks](../ROADMAP.md#public-release-checks), including a second operator using the guides. |
@@ -145,7 +195,7 @@ Use the tables below as the label change list for `bin/dashboard-preview/Keelste
 | `App.vue` top bar, account, guide, search, Sites, type cards and dialogs | Change Add site and Roll back from v0.3.8 to v0.3.9. Split the six registration types from their deploy inputs. Mark Python v0.4, PHP-FPM and WordPress setup v0.5, MySQL v1.x. |
 | `App.vue` site and server tabs, `workspace.js` quick actions | Keep baseline, logs, Jobs and attention in v0.3.8. Move release history and Deploy to v0.3.10, stage writes to v0.3.11, single-operator process controls to v0.3.12 and data operations to v0.3.13. Use the same action label on cards, rows and search results. |
 | Server controls and charts | Split 7d from the short ranges, team permissions from operator controls, runtime Install from the catalog, and core service stops from approved restarts. Split existing site backup from new host backup and Verify. |
-| Site tabs Workers & Cron, Domains & SSL and Settings | Mark Cron jobs v0.4.2, certificate import v0.4.1 and runtime field edits v0.4.7. Keep engine selection, PHP version and build presets v0.5. |
+| Site tabs Workers & Cron, Domains & SSL and Settings | Mark root folders v0.3.14, Cron jobs v0.4.2, certificate import v0.4.1 and other runtime field edits v0.4.7. Keep engine selection, PHP version and build presets v0.5. |
 | `Routing.vue`, file controls and `AuthPage.vue` | Distinguish typed rules, read-only generated output and excluded editor controls. Mark uploads-only writes and SFTP v0.4.6. Label the Create account page v0.4 (setup code) and email sign-in v0.4. Keep the mock sign-in separate from the installed password-only form. |
 
 The tables reproduce each feature name from the [audit](v0.3.8-audit.md#inventory) once under its source section. Of the 364 rows, 340 have a release, 12 belong to Part C and 12 are marked Won't build. The Refined Create account page postdates the audit and is placed in v0.4 above. **Both** means both prototype modes. **Full** means Full design. Notes split mixed controls, including mock choices that will never ship. Existing v0.3.5 functions shown under v0.3.8 are regression coverage. A shortcut cannot grant more authority than its destination.
@@ -228,11 +278,11 @@ The tables reproduce each feature name from the [audit](v0.3.8-audit.md#inventor
 | Staging tab, Release comparison, Cloned from | v0.3.8 |  |
 | Production changed, Schema, migration warning | v0.3.8 | Read baseline. No execution. |
 | Ready to promote, Checks required, testing | v0.3.11 |  |
-| Database, Uploads, Outbound traffic and Expiry facts | v0.3.11 |  |
+| Database, Uploads, Outbound traffic and Expiry facts | v0.3.11 | Show actual isolation, fresh empty uploads where enabled and Manual expiry. |
 | Clone to staging, Staging domain, Create private copy | v0.3.11 |  |
 | Database dropdown, Masked copy / Empty database | v0.3.11 | Approved mask policy or empty database. |
-| Uploads dropdown, Private copy / Empty directory | v0.3.11 | Empty today. Private copy needs engine support. |
-| Expiry dropdown | v0.3.11 | New retirement policy. No automatic purge. |
+| Uploads dropdown, Private copy / Empty directory | v0.3.13 | Empty directory in v0.3.11. Private copy stays visible and disabled with **Not connected yet** until v0.3.13. |
+| Expiry dropdown | v0.3.13 | Manual in v0.3.11. Timed options stay visible and disabled with **Not connected yet** until v0.3.13. Never purge. |
 | Separate upstream | v0.3.11 |  |
 | Refresh copy, Replace private copy | v0.3.11 | Separate retirement and fresh allocation. |
 | Remove staging, trash icon, Remove private copy | v0.3.11 |  |
@@ -389,9 +439,9 @@ The tables reproduce each feature name from the [audit](v0.3.8-audit.md#inventor
 | Feature | Placement | Scope where narrower than the preview |
 |---|---|---|
 | Settings tab, Runtime, Runtime settings | v0.3.10 | Inspect live settings. Field edits follow their own release. |
-| Runtime Edit, Engine, PHP version and Build preset | v0.5 |  |
-| Document root | v0.4.7 | Use Domain settings only. No duplicate Runtime control. |
-| Memory limit | v0.3.10 |  |
+| Runtime Edit, Engine, PHP version and Build preset | v0.5 | Engine, PHP version and Build preset selection only. Runtime Edit follows the release of each field, starting with Memory limit in v0.3.10. |
+| Document root | v0.3.14 | Use Domain settings only. No duplicate Runtime control. |
+| Memory limit | v0.3.10 | Runtime Edit must reuse Change memory. Missed on this page, first fix in v0.3.11. |
 | PHP threads, Max execution time, Max input time, Max input vars, Upload limit, POST limit | v0.4.7 |  |
 | PHP directives, Page optimization Enabled / Disabled | v0.4.7 | Allowlisted settings only. |
 | Grace period | v0.4.7 |  |
@@ -596,14 +646,14 @@ The tables reproduce each feature name from the [audit](v0.3.8-audit.md#inventor
 | Feature | Placement | Scope where narrower than the preview |
 |---|---|---|
 | Overview → live destination, Settings → Domain name | v0.3.10 | Show only approved destination facts. |
-| Domain settings → Root directory, Serves files from | v0.4.7 |  |
-| Public directory | v0.4.7 |  |
-| Application directory, Starts in, HTTP port | v0.4.7 |  |
+| Domain settings → Root directory, Serves files from | v0.3.14 | Save with the release. |
+| Public directory | v0.3.14 | Document root within the release. |
+| Application directory, Starts in, HTTP port | v0.3.14 | Working directory only. HTTP port edits remain in v0.4.7. |
 | Upstream URL | v0.3.10 | Whole-site approved origin only. |
-| Browse directory → Release, folder tree, search, Parent folder | v0.4.6 | Read-only browsing. Runtime selection applies in v0.4.7. |
+| Browse directory → Release, folder tree, search, Parent folder | v0.4.6 | Read-only browsing. The browser assists the root folder setting introduced in v0.3.14. |
 | Use this directory / Cancel | v0.4.6 | Select a reference only. No release mutation. |
-| Save changes / Cancel / Escape | v0.4.7 |  |
-| Candidate saved → Test in staging, destination after promotion | v0.3.11 | Existing candidate flow first. Editable directory candidates in v0.4.7. |
+| Save changes / Cancel / Escape | v0.3.14 | Folder changes only. Other runtime edits follow their field release. |
+| Candidate saved → Test in staging, destination after promotion | v0.3.11 | Existing candidate flow first. Editable directory candidates in v0.3.14. |
 
 ### Site Routing editor and Caddyfile
 

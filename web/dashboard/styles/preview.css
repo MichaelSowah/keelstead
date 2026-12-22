@@ -17,17 +17,26 @@
   height: 38px;
 }
 .ksSelect {
-  min-width: 108px;
-  padding-right: 34px;
-  justify-content: start;
+  min-width: 0;
+  max-width: 100%;
+  gap: 12px;
+  justify-content: space-between;
+}
+.ksSelect [data-slot='value'],
+.ksSelect [data-slot='placeholder'] {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .ksSelect:hover,
 .ksSelect[data-state='open'] {
   border-color: var(--blue);
 }
 .ksSelect [data-slot='trailing'] {
-  right: 10px;
-  position: absolute;
+  position: static;
+  padding: 0;
+  flex: none;
   display: flex;
   align-items: center;
   color: var(--sub);

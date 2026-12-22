@@ -128,7 +128,13 @@ func (s *Store) clone(prod site.Site, target string, expected int64, checkID str
 			return b, site.ErrConflict
 		}
 		if allocate && bound == "" {
-			if err = bindStaging(tx, v, prod, b); err != nil {
+			if err = s.bindStaging(tx, v, prod, b); err != nil {
+				return b, err
+			}
+			return b, tx.Commit()
+		}
+		if s.request != "" && checkID == "" {
+			if err = change(tx, "INSERT INTO jobs(id,operation,target,step,finished_at,request_id) VALUES(?,'site.clone.prepare',?,'complete',CURRENT_TIMESTAMP,?)", uuid.NewString(), prod.ID, s.request); err != nil {
 				return b, err
 			}
 			return b, tx.Commit()
@@ -147,6 +153,9 @@ func (s *Store) clone(prod site.Site, target string, expected int64, checkID str
 	b.ID = uuid.NewString()
 	if _, err = tx.Exec(`INSERT INTO jobs(id,operation,target,step,finished_at)
  VALUES(?,'site.clone.prepare',?,'complete',CURRENT_TIMESTAMP)`, b.ID, b.SourceID); err != nil {
+		return b, err
+	}
+	if err = s.linkJob(tx, b.ID); err != nil {
 		return b, err
 	}
 	if _, err = tx.Exec(`INSERT INTO clone_baselines(job_id,production_id,target,revision,deployment_id,release_id,digest,config)

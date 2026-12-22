@@ -5,15 +5,15 @@ import { reactive, watch, nextTick, provide } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useConsole } from '../console'
 import { deploymentActions, Failure, historyRanges, request, validSummary } from '../api'
-import { readRelease } from '../deployments'
+import { environment } from '../useBackup'
+import { readSources, readRelease } from '../deployments'
 import { finished } from '../backups'
 import { human, jobName, jobResult, jobTarget, sourceName, statusLabel, utc, waitReasons } from '../presentation'
-import { types } from '../../dashboard/data.js'
+import { typeIndex, types } from '../../dashboard/data.js'
 import { calendarDay, sl } from '../../dashboard/model.js'
 import { serviceSite, targetLabel } from '../../dashboard/serving.js'
 
 const host = location.hostname
-const typeIndex = { php: 0, go: 1, static: 2, docker: 3, proxy: 4, node: 5 }
 const stateLabel = (state) =>
   state === 'stopped'
     ? 'Stopped'
@@ -120,12 +120,12 @@ function settingsInto(site, x) {
     Uploads: onOff(x.uploads),
     'SPA fallback': onOff(x.spa)
   }
-  site.runtimeFields =
-    site.type === 2
-      ? ['SPA fallback']
-      : site.type === 4
-        ? ['Health path']
-        : [...(site.php ? ['HTTP port'] : []), 'Health path', 'Configured memory', 'Live limit', 'Uploads']
+  site.runtimeFields = site.type === 2 ? ['Index file', 'SPA fallback'] :
+    site.type === 4 ? ['Pinned address', 'Health path'] : [
+      'HTTP port', 'Health path', 'Configured memory', 'Live limit', 'Uploads', 'Grace period',
+      ...(site.type === 0 ? ['PHP threads', 'Max execution time', 'Max input time',
+        'Max input vars', 'Upload limit', 'POST limit', 'PHP directives', 'Page optimization'] : [])
+    ]
   const value = x.pending ? 'Hidden · not live yet' : 'Hidden'
   site.vars = x.variables.map((v) => ({ Name: v.name, Value: value, Type: v.secret ? 'Secret' : 'Setting' }))
 }
@@ -318,11 +318,18 @@ function chartArea(runs) {
     .join(' ')
 }
 
-// Staging: the copy's facts; checks and promotion run in the CLI, so the
-// card never claims a copy is ready to promote.
+// Never infer readiness from a revision or a successful private launch.
 function stagingInto(site, x) {
+  site.prepared = x?.baselineId ? { id:x.baselineId, domain:x.stageDomain, policy:x.policyId } : null
+  site.migrationPage = 1
+  site.migrationSize = 25
+  site.migrationTotal = x?.historyTotal || 0
+  site.migrationFacts = x?.history || []
+  site.sourceDigest = x?.sourceDigest
+  site.stageFacts = x?.facts
   site.stage = undefined
   site.stagingOf = undefined
+  if (x?.environment === 'staging') site.staging = true
   if (x?.production) site.stagingOf = { id: x.production.id, name: x.production.domain }
   const c = x?.copy
   if (!c) return
@@ -330,15 +337,15 @@ function stagingInto(site, x) {
     id: c.id,
     name: c.domain,
     revision: c.revision,
-    version: '',
+    version: [x.facts?.release?.runtime, x.facts?.release?.digest?.slice(7,19)].filter(Boolean).join(' · '),
     baseline: c.clonedFrom,
     checks: false,
     testing: false,
     mask: c.database === 'separate' ? 'Separate' : 'None',
     uploads: c.uploads ? 'Fresh folder' : 'None',
-    egress: 'Blocked',
-    expires: 'None',
-    migration: 'Compare in the CLI'
+    egress: ({ blocked:'Blocked', 'no-container':'No container' })[x.facts?.egress] || 'Unverified',
+    expires: 'Manual',
+    migration: ({aligned:'No pending migrations',pending:'Migrations pending'})[x.facts?.ledger] || 'Unverified'
   }
 }
 const minutesSince = (stamp) => (stamp ? Math.max(0, Math.floor((Date.now() - Date.parse(stamp)) / 60000)) : null)
@@ -355,7 +362,7 @@ function siteFrom(x) {
     type,
     kind,
     icon,
-    version: '',
+    version: x.type === 'php' && /^8\.\d+$/.test(x.phpVersion) ? x.phpVersion : '',
     hue: Math.max(0, type),
     rev: x.revision,
     visibility: x.state === 'public-active' ? 'public' : x.state === 'local-active' ? 'local' : '',
@@ -425,7 +432,7 @@ const s = reactive({
   filter: 'All',
   // Only the application's own output is connected; see the logs contract.
   log: 'Application',
-  logSources: ['Application'],
+  logSources: ['All', 'Application'],
   logNote: '',
   logOlder: false,
   limit: '100',
@@ -487,8 +494,12 @@ const jobLabel = (state) =>
   human(state)
 const sleep = (ms, signal) =>
   new Promise((done) => {
-    const timer = setTimeout(done, ms)
-    signal.addEventListener('abort', () => (clearTimeout(timer), done()), { once: true })
+    const cancel = () => { clearTimeout(timer); done() }
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', cancel)
+      done()
+    }, ms)
+    signal.addEventListener('abort', cancel, { once: true })
   })
 
 // The live jobs view reaches the console's job views and pages here.
@@ -503,16 +514,21 @@ const aliases = {
   Databases: 'Database'
 }
 
-function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, dismiss, note, jump, centerActiveTab, confirm, modal }) {
+function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, open, dismiss, note, jump, centerActiveTab, confirm, modal }) {
   const router = useRouter()
   const route = useRoute()
   const c = useConsole({ allSites: true, accepted: (id, jobId, revision) => follow(id, jobId, revision) })
   provide('deploymentFailure', c.lookupFailure)
-  provide('deploymentAction', (site, action, candidate) => open({
+  const deployment = (site, verb, candidate, memoryMiB) => {
+    const action = site.staging ? 'stage-' + verb : verb
+    open({
+    memoryMiB,
     kind: 'deployment', action, site, candidate, title: jobName({ operation: action }),
     send: c.applicationRequest, failure: c.lookupFailure,
-    accepted: id => router.push('/jobs/' + id)
-  }))
+    accepted: trackAction
+    })
+  }
+  provide('deploymentAction', deployment)
   async function releaseDetails(site, release) {
     const controller = new AbortController()
     open({ kind: 'confirm', label: 'Done', title: 'Release r' + release.rev, text: 'Reading release…' })
@@ -589,6 +605,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
   function jobFacts(job) {
     return [
       ['Job ID', job.id],
+      ...(job.safetyBackup ? [['Verified safety backup', job.safetyBackup]] : []),
       ...(job.committedRevision ? [['Committed revision', 'r' + job.committedRevision]] : []),
       ...(job.pendingFollowUps?.length ? [['Check next', job.pendingFollowUps.join(', ')]] : []),
       ['Site', jobTarget(job)],
@@ -609,7 +626,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
   function jobText(job) {
     if (['queued', 'waiting', 'running'].includes(job.state))
       return c.paused.value ? 'Updates paused. Open the job again to refresh it.' : 'Updating automatically.'
-    if (job.state === 'switched' && ['activate', 'restart'].includes(job.operation))
+    if (job.state === 'switched' && ['activate', 'stage-activate', 'stage-promote', 'restart'].includes(job.operation))
       return 'Traffic switched to revision ' + job.committedRevision + '. Check workers, scheduler and cleanup before acknowledging.'
     if (job.state === 'switched' && job.operation === 'rollback')
       return 'Traffic has moved. Check workers, scheduler and cleanup before acknowledging in the CLI. Rolling back again can restore the failing release.'
@@ -620,6 +637,90 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
     return ''
   }
   const registered = job => job.operation === 'register' && job.state === 'succeeded' && job.siteActive ? job.environmentId : ''
+  // Follow the receipt independently of the current route. Never submit again
+  // on a polling error or replace a dialog belonging to another operation.
+  function trackAction(id) {
+    const target = modal.value?.site
+    const replacing = modal.value?.replacing
+    const origin = route.fullPath
+    const flight = new AbortController()
+    const { signal } = flight
+    confirm('Request accepted', 'Waiting for job status…', 'Done', null, {
+      receipt: id, tracking: true, facts: [['Job ID', id]], viewJob: () => taskDetails({ id })
+    })
+    const panel = modal.value
+    // Each visible interval owns its reads and timer. An aborted response
+    // must not update a resumed dialog, even for the same job.
+    let cycle
+    const stop = watch(modal, () => {
+      flight.abort()
+      cycle?.abort()
+      stop()
+    }, { flush: 'sync' })
+    function visibility() {
+      cycle?.abort()
+      if (document.hidden) {
+        panel.tracking = false
+        panel.text = 'Updates paused while this tab is hidden.'
+        return
+      }
+      cycle = new AbortController()
+      panel.tracking = true
+      panel.text = 'Waiting for job status…'
+      void poll(cycle.signal)
+    }
+    function resume() {
+      if (signal.aborted) return
+      panel.retryRead = null
+      document.addEventListener('visibilitychange', visibility, { signal })
+      visibility()
+    }
+    async function poll(signal) {
+      try {
+        for (let delay = 1000; !signal.aborted; delay = Math.min(delay * 2, 10000)) {
+          const job = await request('jobs/' + id, signal)
+          if (signal.aborted || origin !== route.fullPath) return
+          if (job.id !== id || !validSummary(job)) throw new Failure()
+          panel.title = jobName(job) + ' · ' + statusLabel(job.state)
+          panel.facts = jobFacts(job)
+          panel.tracking = !finished(job) && job.state !== 'incompatible'
+          panel.text = panel.tracking ? 'Closing this dialog leaves the job running. Find it in Activity.' : jobText(job)
+          panel.registered = registered(job)
+          if (!panel.tracking) {
+            document.removeEventListener('visibilitychange', visibility)
+            if (job.resultCode === 'retirement_pending') panel.text = 'Retirement is incomplete. Open the same retirement action again to review and continue.'
+            if (job.state === 'succeeded' && ['retire','stage-retire'].includes(job.operation)) {
+              panel.text = replacing ? 'Private copy retired. Prepare a new baseline and confirm a new copy separately.' : 'Retired. The name is available again. Backups and history are retained.'
+              if (target?.id === curr.value?.id) {
+                const parent = curr.value.stagingOf
+                watch(modal, () => { if (!s.login && route.fullPath === origin && !modal.value) go(parent ? 'Staging' : 'Sites', parent) }, { once:true })
+                return
+              }
+            }
+            await refreshView()
+            return
+          }
+          await sleep(delay, signal)
+        }
+      } catch (err) {
+        if (signal.aborted) return
+        document.removeEventListener('visibilitychange', visibility)
+        panel.tracking = false
+        c.lookupFailure(err)
+        panel.text = 'Job accepted. Could not read its status. Check again or open Activity.'
+        panel.retryRead = resume
+      }
+    }
+    async function refreshView() {
+      if (signal.aborted || origin !== route.fullPath) return
+      panel.retryRead = null
+      await c.refresh()
+      if (signal.aborted) return
+      panel.refreshError = !!(c.notice.value || c.cooldown.value)
+      if (panel.refreshError) panel.retryRead = refreshView
+    }
+    resume()
+  }
   watch(c.job, (job) => {
     if (!job || route.name !== 'job') return
     const shown = modal.value?.jobId === job.id ? modal.value : null
@@ -994,7 +1095,9 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
   // The first sync waits for start: the model's dimmed-button check is not
   // ready while the source's actions are being created.
   watch(() => route.fullPath, sync)
-  watch(tabs, () => s.area === 'site' && sync())
+  // Replacing a site's details creates a fresh tab array. Only a real
+  // navigation or changed tab set should dismiss the result dialog.
+  watch(() => tabs.value.join('|'), () => s.area === 'site' && sync())
 
   function go(page = 'Sites', a = null, tab = '') {
     page = aliases[page] || (page === 'Backups' && !a ? 'Storage & backups' : page)
@@ -1014,20 +1117,89 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
     c.password.value = password || ''
     c.login()
   }
+  async function shortcut(summary, power) {
+    const flight = new AbortController()
+    const path = route.fullPath
+    const reset = watch([modal, () => route.fullPath, () => s.login], () => flight.abort(), {flush:'sync'})
+    try {
+      const data = await environment(summary.id, flight.signal)
+      if (s.login || path !== route.fullPath || data.domain !== summary.name || flight.signal.aborted) return
+      const site = siteFrom(data)
+      if (site.staging || data.recovery?.private || site.type === 2 || (power && !site.container))
+        return go('Deployments', site)
+      deployment(site, power ? (site.stopped ? 'start' : 'stop') : 'launch')
+    } catch (err) {
+      if (!flight.signal.aborted) { c.lookupFailure(err); note('Could not check this site. Refresh and try again.') }
+    } finally { reset() }
+  }
+  async function showDestination(site) {
+    if (curr.value?.id !== site.id || site.type !== 4) return
+    const flight = new AbortController()
+    confirm('Live destination', 'Reading approved destination…', 'Done', null)
+    const panel = modal.value
+    const reset = watch([modal, curr], () => flight.abort(), {flush:'sync'})
+    try {
+      const { active } = await readSources(site.id, flight.signal)
+      if (flight.signal.aborted) return
+      panel.text = active ? '' : 'No verified active destination.'
+      if (active) panel.facts = [['Domain', site.name], ['Upstream URL', active.url], ['Pinned address', active.address]]
+    } catch (err) {
+      if (!flight.signal.aborted) { panel.text = 'Could not verify this destination.'; c.lookupFailure(err) }
+    } finally { reset() }
+  }
   function application(action, site) {
     open({
       kind: 'application', title: site ? 'Roll back release' : 'Add Application',
       site, action, send: c.applicationRequest,
-      accepted: id => router.push('/jobs/' + id)
+      accepted: trackAction
     })
   }
   return {
+    deploy: site => shortcut(site, false),
+    stopSite: site => shortcut(site, true),
+    showDestination,
+    sourceSettings(site) {
+      const enabled = (!site.staging || site.stagingOf) && !site.privateRecovery && site.type !== 2
+      return { config: 'Release source', fields: [['Source', site.container ? 'Approved image repository' :
+        site.type === 2 ? 'Private static bundle' : 'Approved upstream']],
+        tip: site.type === 2 ? 'Prepare the static bundle in the CLI.' : 'Review approved sources in the deployment panel.',
+        attrs: enabled ? {} : { disabled:true, 'aria-disabled':'true', title:'Not connected yet' },
+        edit: () => enabled && deployment(site, site.container ? 'approve-repository' : 'approve-origin') }
+    },
+    checkCapture(site) {
+      if (site.id === followed && site.capture && !site.capture.done) follow(site.id, site.capture.id, site.capture.revision)
+    },
+    checkConnection: () => c.refresh(),
+    runtimeSettings(site, spec) {
+      const enabled = site.container && (!site.staging || site.stagingOf) && !site.privateRecovery && Number.isInteger(site.memoryMiB)
+      const locked = spec.fields.map(([key]) => key).filter(k => !['Configured memory', 'Live limit', 'Uploads'].includes(k))
+      return {
+        ...spec, locked, attrs: enabled ? {} : spec.attrs,
+        tip: enabled ? 'Memory changes apply on the next deployment or restart.' : 'Not connected yet',
+        edit() {
+          if (!enabled || curr.value?.id !== site.id) return
+          form('Runtime settings', [['Memory limit', 'number', site.type === 0 ? 256 : 128, 65536]],
+            { 'Memory limit': site.memoryMiB }, values => {
+              if (curr.value?.id === site.id) deployment(site, 'memory', null, Number(values['Memory limit']))
+            }, 'Review memory change', 'Limit in MiB. Review before saving. Restart or deploy separately to apply.')
+        }
+      }
+    },
     create: () => application('register'),
     rollback: site => application('rollback', site),
     go,
     login,
     logout: () => c.logout(),
     loadMoreSites: c.moreSites,
+    pageMigrations(a, n, size) {
+      c.pageMigrations(a.id, n, size, page => {
+        if (curr.value !== a || s.login) return
+        a.migrationFacts = page.history || []
+        a.migrationPage = n
+        a.migrationSize = size
+        a.migrationTotal = page.historyTotal || 0
+      })
+    },
     switchAuth() {},
     backup,
     // Schedules and the off-site destination are set on the server.
@@ -1082,42 +1254,47 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
     metricVal: (i) => s.metricValues[i],
     metricData: (i) => chartLine(chartRuns(c.metricHistory.value, i)),
     metricArea: (i) => chartArea(chartRuns(c.metricHistory.value, i)),
-    // Staging runs from the CLI: these show the exact commands.
-    clone(a) {
-      if (!a.stage)
-        return cli(
-          'Clone to staging',
-          a.name,
-          'keelstead site clone ' + a.name + ' STAGE.test --prepare --expected-revision=' + a.rev,
-          'Use an unused .test domain for STAGE. Then check and allocate with the printed baseline ID.'
-        )
-      cli(
-        'Refresh staging',
-        a.stage.name,
-        'keelstead site delete ' + a.stage.name + '\nkeelstead site clone ' + a.name + ' ' + a.stage.name +
-          ' --prepare --expected-revision=' + a.rev,
-        'Keep any staging work you need first. Deleting the copy keeps its history and retained files.'
-      )
+    changeStage(a, test = false) {
+      if (!a.staging && !a.stage) return go('Staging', a)
+      const st = a.staging ? a : { ...a, id:a.stage.id, name:a.stage.name, rev:a.stage.revision, staging:true, memoryMiB:a.stageFacts?.memoryMiB }
+      if (test === true && a.stageFacts?.candidate) return deployment(st, 'activate', a.stageFacts.candidate)
+      if (test === 'save' && a.type !== 2 && !a.stageFacts?.candidate) return deployment(st, 'launch')
+      return go('Deployments', st)
+    },
+    retire(a) { if (!a.privateRecovery) deployment(a,'retire') },
+    dropStage(a) {
+      deployment({ id:a.stage.id, name:a.stage.name, rev:a.stage.revision, staging:true },'retire')
+    },
+    clone(a, op = 'stage-prepare') {
+      if (!a.stage) return deployment(a, op)
+      deployment({ id:a.stage.id, name:a.stage.name, rev:a.stage.revision, staging:true },'retire')
+      modal.value.replacing = true
+      modal.value.title = 'Replace private copy'
+    },
+    promote(a) {
+      if (!a.stage?.checks) return
+      deployment(a,'stage-promote')
+      modal.value.promoting = true
+      modal.value.checkedPlan = a.stage.checkedPlan
     },
     testStage(a) {
-      const base = 'keelstead site promote ' + a.stage.name + ' ' + a.name + ' --baseline="$BASELINE_ID" --stage-revision=' + a.stage.revision
-      cli(
-        'Run promotion checks',
-        a.stage.name,
-        'keelstead site migrations ' + a.stage.name + ' --compare=' + a.name + '\n' + base + ' --check',
-        'The check returns a confirmation token for these exact inputs. Promote with ' + base.replace('keelstead ', '') + ' --confirm="$TOKEN" --schema=unchanged when no migration is pending.'
-      )
+      a.stage.checks = false
+      a.stage.testing = true
+      deployment(a,'stage-promote')
+      const dialog = modal.value
+      dialog.title = 'Run checks'
+      const stop = watch(modal, () => { a.stage.testing = false; stop() }, { flush:'sync' })
     },
     // Domain settings, read-only until custom root folders arrive in v0.3.14.
     directory: reactive({
       locked: true,
-      proxy: false,
+      get proxy() { return curr.value?.type === 4 },
       changed: false,
       pending: false,
       error: '',
       portError: '',
       resolved: '',
-      attrs: { 'aria-disabled': 'true', title: 'Not connected yet' },
+      attrs: { disabled: true, 'aria-disabled': 'true', title: 'Not connected yet' },
       get service() {
         return serviceSite(curr.value)
       },
@@ -1126,7 +1303,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
         return curr.value.type === 0 ? 'Root directory' : targetLabel(curr.value)
       },
       get draft() {
-        return 'Custom root folders are planned for v0.3.14'
+        return curr.value.type === 4 ? 'Use Show live destination' : 'Custom root folders are planned for v0.3.14'
       },
       set draft(_) {},
       get port() {
@@ -1142,9 +1319,9 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
             : 'The image sets the folder the application uses.'
       },
       reset() {},
-      browse: () => note('Not connected yet'),
+      browse() {},
       finish() {},
-      save: () => note('Not connected yet')
+      save() {}
     }),
     // The site itself, outside the console, without the console's address.
     openSite: (a) => window.open('https://' + a.name, '_blank', 'noopener,noreferrer'),
@@ -1165,7 +1342,7 @@ const connected = {
     'Storage & backups': ['Disk usage', 'Server recovery points', 'Schedules', 'Destinations', 'Restore', 'Retired sites'],
     Activity: ['Jobs', 'Audit trail', 'Deployments']
   },
-  panels: ['System services', 'Runtimes', 'Disk usage', 'Server recovery points', 'Destinations', 'Retired sites', 'Panel access', 'Users & roles', 'Audit trail', 'General', 'Recovery', 'Updates', 'Database servers', 'Release history', 'Deployments', 'Domains', 'Databases', 'Database users', 'Worker groups', 'Scheduler', 'Recovery points', 'Schedules', 'Restore', 'Runtime', 'Environment']
+  panels: ['System services', 'Runtimes', 'Disk usage', 'Server recovery points', 'Destinations', 'Retired sites', 'Panel access', 'Users & roles', 'Audit trail', 'General', 'Recovery', 'Updates', 'Database servers', 'Release history', 'Build settings', 'Migrations', 'Deployments', 'Domains', 'Databases', 'Database users', 'Worker groups', 'Scheduler', 'Recovery points', 'Schedules', 'Restore', 'Runtime', 'Environment']
 }
 
 export default { s, host, actions: liveActions, connected }

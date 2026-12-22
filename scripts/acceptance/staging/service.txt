@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+package main
+
+import (
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"time"
+)
+
+func main() {
+	panic(http.ListenAndServe(":8080", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/egress" {
+			c, e := net.DialTimeout("tcp", "192.0.2.2:8081", time.Second)
+			if e != nil {
+				io.WriteString(w, "blocked")
+				return
+			}
+			c.Close()
+			io.WriteString(w, "reachable")
+			return
+		}
+		io.WriteString(w, "release-"+os.Getenv("KS_REV"))
+	})))
+}

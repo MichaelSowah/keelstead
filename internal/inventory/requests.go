@@ -6,6 +6,7 @@ package inventory
 import (
 	"database/sql"
 	"errors"
+	"strings"
 
 	"github.com/google/uuid"
 )
@@ -117,6 +118,64 @@ func (s *Store) InterruptedRequests() ([]string, error) {
 }
 
 func (s *Store) FinishInterrupted(id, state, result string) error {
+	if id != s.request && (state == "succeeded" || state == "failed") {
+		op, e := s.RequestOperation(id)
+		if e != nil {
+			return e
+		}
+		if op == "retire" || op == "stage-retire" {
+			st, info := s.RetirementOutcome(id)
+			if st == state && info == result {
+				return s.finishRequest(id, state, result)
+			}
+		}
+		switch strings.TrimPrefix(op, "stage-") {
+		case "approve-repository", "approve-origin", "memory", "discard", "launch", "activate", "restart", "stop", "start":
+			jobs, e := s.RequestJobs(id)
+			if e != nil {
+				return e
+			}
+			if len(jobs) == 0 && state == "failed" && !strings.HasSuffix(op, "discard") && result == "refused before changes" {
+				return s.finishRequest(id, state, result)
+			}
+			if state == "succeeded" && len(jobs) == 1 {
+				j := jobs[0]
+				switch strings.TrimPrefix(op, "stage-") {
+				case "approve-repository", "approve-origin":
+					if j.Operation == "site.authorize" && j.Step == "complete" && result == "complete" {
+						return s.finishRequest(id, state, result)
+					}
+				case "memory":
+					if j.Operation == "site.memory" && j.Step == "complete" && result == "complete" {
+						return s.finishRequest(id, state, result)
+					}
+				case "discard":
+					if j.Operation == "site.discard" && j.Step == "discarded" && result == "complete" {
+						return s.finishRequest(id, state, result)
+					}
+				case "launch":
+					if j.Operation == "site.private" && j.Step == "ready" && j.ID == result {
+						return s.finishRequest(id, state, result)
+					}
+				}
+			}
+		}
+		if op == "stage-create" || op == "stage-prepare" {
+			jobs, e := s.RequestJobs(id)
+			if e != nil {
+				return e
+			}
+			if state == "failed" && len(jobs) == 0 {
+				return s.finishRequest(id, state, result)
+			}
+			if state == "succeeded" && len(jobs) > 0 && result == "complete" {
+				last := jobs[len(jobs)-1]
+				if last.Finished != "" && last.Step == "complete" && (op == "stage-create" && last.Operation == "site.clone.ready" || op == "stage-prepare" && last.Operation == "site.clone.prepare") {
+					return s.finishRequest(id, state, result)
+				}
+			}
+		}
+	}
 	if state == "succeeded" && id != s.request {
 		env, e := s.RegisteredRequest(id)
 		if e == nil && env == result {

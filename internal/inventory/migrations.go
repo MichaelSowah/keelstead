@@ -4,6 +4,7 @@
 package inventory
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"database/sql"
@@ -93,6 +94,9 @@ type Migration struct {
 }
 
 func (s *Store) Migrations(id string) ([]Migration, error) {
+	return s.migrationsContext(context.Background(), id)
+}
+func (s *Store) migrationsContext(ctx context.Context, id string) ([]Migration, error) {
 	v, err := s.schemaVersion()
 	if err != nil {
 		return nil, err
@@ -103,7 +107,7 @@ func (s *Store) Migrations(id string) ([]Migration, error) {
  FROM jobs j LEFT JOIN migrations m ON m.job_id=j.id`
 	}
 	query += " LEFT JOIN jobs r ON r.operation='site.migration.review' AND r.target=j.id"
-	rows, err := s.db.Query(query+" WHERE j.target=? AND j.operation='site.migrate' ORDER BY j.rowid DESC", id)
+	rows, err := s.db.QueryContext(ctx, query+" WHERE j.target=? AND j.operation='site.migrate' ORDER BY j.rowid DESC", id)
 	if err != nil {
 		return nil, err
 	}
@@ -117,4 +121,36 @@ func (s *Store) Migrations(id string) ([]Migration, error) {
 		history = append(history, r)
 	}
 	return history, rows.Err()
+}
+
+// MigrationFacts exposes opaque job IDs, never migration names, images,
+// command fingerprints or arguments. Count and page share the same snapshot.
+func (s *Store) MigrationFacts(ctx context.Context, id string, page, size int, visit func(string, bool)) (int, error) {
+	if page < 1 || page > 1000000 || (size != 25 && size != 50 && size != 100) {
+		return 0, site.ErrConflict
+	}
+	tx, e := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if e != nil {
+		return 0, e
+	}
+	defer tx.Rollback()
+	var total int
+	if e = tx.QueryRowContext(ctx, "SELECT count(*) FROM jobs WHERE operation='site.migrate' AND target=?", id).Scan(&total); e != nil {
+		return 0, e
+	}
+	rows, e := tx.QueryContext(ctx, `SELECT j.id, j.step='exit-0' OR EXISTS(SELECT 1 FROM jobs r WHERE r.operation='site.migration.review' AND r.target=j.id AND r.step='applied')
+ FROM (SELECT id,step,rowid AS seq FROM jobs WHERE operation='site.migrate' AND target=? ORDER BY rowid DESC LIMIT ? OFFSET ?) j ORDER BY j.seq DESC`, id, size, (page-1)*size)
+	if e != nil {
+		return 0, e
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var job string
+		var ok bool
+		if e = rows.Scan(&job, &ok); e != nil {
+			return 0, e
+		}
+		visit(job, ok)
+	}
+	return total, rows.Err()
 }

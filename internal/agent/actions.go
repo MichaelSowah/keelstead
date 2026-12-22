@@ -180,7 +180,7 @@ func verifiedRow(rows *sql.Rows, s *store) (actionRow, error) {
 		a.Environment = &a.Outcome
 	}
 	domain, e := site.Domain(a.Domain)
-	if len(s.key) != 32 || !stamp.valid(a.Operation) || e != nil || domain != a.Domain || b.StageID != "" || a.Operation == "register" && b.Environment != "" || !backup.ValidID(a.Actor) || !backup.ValidID(a.Job) || !backup.ValidID(a.Server) || !backup.ValidID(a.Inventory) || a.Environment != nil && !backup.ValidID(*a.Environment) || !hmac.Equal(stamp.Signature, a.signature(s)) {
+	if !b.validPair(a, s) || len(s.key) != 32 || !stamp.valid(a.Operation) || e != nil || domain != a.Domain || b.StageID != "" || a.Operation == "register" && b.Environment != "" || !backup.ValidID(a.Actor) || !backup.ValidID(a.Job) || !backup.ValidID(a.Server) || !backup.ValidID(a.Inventory) || a.Environment != nil && !backup.ValidID(*a.Environment) || !hmac.Equal(stamp.Signature, a.signature(s)) {
 		return a, errAction
 	}
 	return a, nil

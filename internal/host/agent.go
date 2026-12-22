@@ -150,6 +150,34 @@ func (m SiteManager) checkBinding(db *inventory.Store, h inventory.Server, r age
 			b.Inventory = expected.Inventory
 		}
 	}
+	if r.Selection != nil && err == nil {
+		if allocation(r.Operation) {
+			if expected.Pair == nil || expected.Pair.Stage != inventory.StageIdentity(r.Selection.Baseline) || expected.Pair.Production != b.Environment || expected.Pair.Claim != r.Selection.StageDomain || expected.Pair.Baseline != r.Selection.Baseline {
+				return b, errStaleBinding
+			}
+			b.Pair = expected.Pair
+		} else if r.Operation == "stage-promote" {
+			s, e := db.Site(r.Domain)
+			if e != nil {
+				return b, errStaleBinding
+			}
+			_, p, e := promotionPair(context.Background(), db, s)
+			if e != nil || !samePair(expected.Pair, p) {
+				return b, errStaleBinding
+			}
+			b.Pair = expected.Pair
+		} else if r.Operation == "stage-retire" || management.StageVerb(r.Operation) != r.Operation {
+			s, e := db.Site(r.Domain)
+			if e != nil {
+				return b, errStaleBinding
+			}
+			_, p, e := stagePair(context.Background(), db, s, r.Operation)
+			if e != nil || !samePair(expected.Pair, p) {
+				return b, errStaleBinding
+			}
+			b.Pair = expected.Pair
+		}
+	}
 	b.Action = expected.Action
 	if err != nil || b != *expected {
 		return b, errStaleBinding
@@ -214,10 +242,19 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 	parent := ctx
 	ctx = WithWaitReporter(ctx, func(reason string) error { return agent.Waiting(parent, reason) })
 	ctx = targets(asCaller(ctx, agentWriter), r.Domain, r.Stage)
+	if r.Selection != nil {
+		ctx = targets(ctx, r.Selection.StageDomain)
+		if j.Pair != nil {
+			ctx = targets(ctx, j.Pair.OtherDomain)
+		}
+	}
+	if r.Operation == "stage-seed" {
+		ctx = asCaller(ctx, exclusive)
+	}
 	if r.Operation == "backup" {
 		ctx = standalone(ctx, agentCopy)
 		ctx.Value(captureKey{}).(*captureOwner).request = j.ID
-	} else if r.Operation == "promote" {
+	} else if r.Operation == "promote" || r.Operation == "stage-promote" {
 		ctx = withPromotionOwner(ctx)
 	} else if r.Operation == "rollback" {
 		ctx = m.rollbackWait(ctx, r, &j.Binding)
@@ -228,13 +265,13 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 		if err != nil {
 			return err
 		}
-		if r.PlanDigest != "" && (r.Operation == "rollback" || r.Operation == "activate") {
+		if r.PlanDigest != "" && (r.Operation == "stage-promote" || r.Operation == "rollback" || management.StageVerb(r.Operation) == "activate") {
 			ctx = context.WithValue(ctx, publicationKey{}, r)
 		}
 		var approved site.Origin
 		if r.Selection != nil {
 			s, e := db.ActiveEnvironment(ctx, b.Environment)
-			if e != nil || registrationReady(db) != nil {
+			if e != nil || (!retiringAction(r.Operation) && registrationReady(db) != nil) {
 				result = agent.Result{State: agent.Failed, Info: "unavailable"}
 				return nil
 			}
@@ -242,6 +279,13 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 			selection.ReviewedPlan = r.PlanDigest
 			p, e := m.deploymentPlan(ctx, db, s, b, r.Operation, selection)
 			approved = site.Origin{URL: p.Origin, Address: p.Address}
+			if r.Operation == "stage-promote" {
+				r.Stage, r.StageRevision, r.Baseline = p.StageDomain, p.StageRevision, p.Baseline
+				r.Upstream, r.Confirm = p.Origin, p.InternalConfirmation
+				if s.Container() {
+					r.Schema = "unchanged"
+				}
+			}
 			if e != nil || p.Plan != r.PlanDigest || p.Publish != r.Publish {
 				result = deploymentRefusal(e)
 				return nil
@@ -260,7 +304,7 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 		}
 		// A failed prerequisite is not evidence of a failed operation. Keep
 		// the running boundary after these checks, including on a retry.
-		if r.Operation == "deploy" || r.Operation == "rollback" || r.Operation == "promote" || r.Operation == "migrate" {
+		if r.Operation == "deploy" || r.Operation == "rollback" || (r.Operation == "promote" || r.Operation == "stage-promote") || r.Operation == "migrate" {
 			s, e := db.Site(r.Domain)
 			if e != nil {
 				return e
@@ -292,9 +336,13 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 			return err
 		}
 		ctx = context.WithValue(ctx, writerKey{}, queuedWriter{db, h})
+		if r.Operation == "stage-seed" {
+			result = m.seedRequest(ctx, db, r)
+			return nil
+		}
 		outcome := m.dispatch(ctx, db, r, approved)
 		// Cancellation is already terminal in the journal under the decision gate.
-		if r.Operation == "promote" && outcome.State == agent.Cancelled {
+		if (r.Operation == "promote" || r.Operation == "stage-promote") && outcome.State == agent.Cancelled {
 			result = outcome
 			return nil
 		}
@@ -354,7 +402,20 @@ func deploymentRefusal(err error) agent.Result {
 func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.Request, approved site.Origin) agent.Result {
 	var err error
 	info := "complete"
-	switch r.Operation {
+	switch management.StageVerb(r.Operation) {
+	case "retire", "stage-retire":
+		s, e := db.Site(r.Domain)
+		if e != nil {
+			return interrupted
+		}
+		if e = m.Delete(ctx, r.Domain, Confirmation(s)); e != nil {
+			if pending, check := db.PendingRetirement(); check == nil && pending.SiteID == s.ID {
+				return agent.Result{State: agent.Failed, Info: "retirement_pending"}
+			}
+			return interrupted
+		}
+	case "stage-prepare", "stage-create":
+		return m.allocateRequest(ctx, db, r)
 	case "register":
 		var h inventory.Server
 		h, err = db.Server()
@@ -405,6 +466,13 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 			var c site.Candidate
 			if s.Type == "proxy" {
 				c, err = m.Prepare(ctx, r.Domain, s.Type, r.Selection.Origin, r.ExpectedRevision, false)
+			} else if r.Operation == "stage-launch" && s.Revision == 0 {
+				prod, e := db.StagingSource(s)
+				if e != nil {
+					err = e
+				} else {
+					c, err = m.LaunchStaging(ctx, prod.Domain, s.Domain, s.BaselineID)
+				}
 			} else {
 				c, err = m.Launch(ctx, r.Domain, s.Repository+"@"+r.Selection.Digest, r.ExpectedRevision)
 			}
@@ -434,7 +502,7 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 		if err == nil && code != 0 {
 			err = errors.New("nonzero migration exit")
 		}
-	case "promote":
+	case "promote", "stage-promote":
 		_, err = m.Promote(ctx, PromotionRequest{Stage: r.Stage, Production: r.Domain, Baseline: r.Baseline, Upstream: r.Upstream, StageRevision: r.StageRevision, Confirm: r.Confirm, Schema: r.Schema, Version: agent.Version, Commands: r.Commands}, io.Discard)
 	default:
 		return agent.Result{State: agent.Failed, Info: "unsupported operation"}
@@ -513,7 +581,7 @@ func (m SiteManager) changeError(db *inventory.Store, r agent.Request) agent.Res
 			return review
 		}
 	}
-	if r.Operation == "discard" || r.Operation == "launch" || r.Operation == "restart" {
+	if management.StageVerb(r.Operation) == "discard" || management.StageVerb(r.Operation) == "launch" || r.Operation == "restart" {
 		s, e := db.Site(r.Domain)
 		if e != nil || s.Candidate.Step == "removing" {
 			return review
@@ -538,7 +606,7 @@ func (m SiteManager) changeError(db *inventory.Store, r agent.Request) agent.Res
 		}
 		return agent.Result{State: agent.Failed, Info: "refused before changes"}
 	}
-	if r.Operation == "promote" || r.Operation == "migrate" || requireSettled(db) != nil {
+	if (r.Operation == "promote" || r.Operation == "stage-promote") || r.Operation == "migrate" || requireSettled(db) != nil {
 		return review
 	}
 	return agent.Result{State: agent.Failed, Info: "inspect site status and candidate"}
@@ -607,7 +675,21 @@ func interruptedOutcome(db *inventory.Store, id string) (agent.Result, error) {
 	if e != nil {
 		return interrupted, e
 	}
+	if retiringAction(op) {
+		if state, info := db.RetirementOutcome(id); state != "" {
+			return agent.Result{State: state, Info: info}, nil
+		}
+		return interrupted, nil
+	}
+	// A copy or a promotion safety backup can precede the first linked job.
+	if op == "stage-seed" || op == "stage-promote" {
+		return interrupted, nil
+	}
+	if op == "stage-prepare" || op == "stage-create" {
+		return cloneOutcome(db, id), nil
+	}
 	if management.DeploymentAction(op) {
+		op = management.StageVerb(op)
 		entries, e := db.RequestJobs(id)
 		if e != nil {
 			return interrupted, e

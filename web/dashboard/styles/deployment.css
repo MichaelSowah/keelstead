@@ -116,8 +116,13 @@
   background: rgb(245 158 11 / 9%);
 }
 @media (max-width: 520px) {
-  .deployFlow dl > div:has(dd) {
+  .deployFlow dl > div {
+    padding-block: 8px;
     grid-template-columns: 1fr;
     gap: 4px;
+  }
+  .deployFlow .retirementFacts > div:not(:first-child) {
+    grid-template-columns: 1fr 1.25fr;
+    gap: 10px;
   }
 }

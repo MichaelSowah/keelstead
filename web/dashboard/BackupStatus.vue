@@ -16,7 +16,10 @@ export default { setup: useDashboard }
       <strong v-if="s.error.key === '429'">
         Available in {{ Math.floor(s.remaining / 60) }}:{{ String(s.remaining % 60).padStart(2, '0') }}
       </strong>
-      <UButton variant="link" color="neutral" v-else class="btn gap" @click="resolveError">
+      <UButton v-if="s.live && ['retry','issue'].includes(s.error.key)" variant="link" class="btn" @click="checkConnection()">
+        {{ s.error.key === 'retry' ? 'Reconnect' : 'Check connection' }}
+      </UButton>
+      <UButton variant="link" color="neutral" v-if="s.error.key !== '429'" class="btn gap" @click="resolveError">
         {{ s.error.copy[2] }}
       </UButton>
     </div>
@@ -55,7 +58,7 @@ export default { setup: useDashboard }
         color="neutral"
         class="btn"
         v-if="!curr.capture.done"
-        @click="note('Latest job state · ' + curr.capture.state)"
+        @click="s.live ? checkCapture(curr) : note('Latest job state · ' + curr.capture.state)"
       >
         Check again
       </UButton>

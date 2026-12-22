@@ -34,7 +34,7 @@ func validSealed(r Request, actor string) bool {
 		return false
 	}
 	r.PlanDigest = ""
-	if r.Publish && r.Operation != "activate" && r.Operation != "rollback" {
+	if r.Publish && r.Operation != "stage-promote" && r.Operation != "activate" && r.Operation != "rollback" {
 		return false
 	}
 	r.Publish = false
@@ -215,7 +215,7 @@ func (a *authenticator) retryAction(ctx context.Context, q retryReader, v action
 	return management.Response{Code: "replayed", Submission: &management.Submission{JobID: id, State: state}}, nil
 }
 
-func actionDelay(ctx context.Context, tx *sql.Tx, v actionRow) (int, error) {
+func actionDelay(ctx context.Context, tx *sql.Tx, v actionRow, b Binding) (int, error) {
 	const busy = "state IN ('queued','waiting','running','incompatible')"
 	if v.Operation == "rollback" {
 		var held bool
@@ -229,7 +229,7 @@ func actionDelay(ctx context.Context, tx *sql.Tx, v actionRow) (int, error) {
 	}
 	if management.DeploymentAction(v.Operation) {
 		var full bool
-		err := tx.QueryRowContext(ctx, "SELECT count(*)>=2 OR count(*) FILTER(WHERE environment=?)>0 FROM api_actions WHERE operation NOT IN ('register','rollback') AND "+busy, v.Environment).Scan(&full)
+		err := tx.QueryRowContext(ctx, `SELECT count(*)>=2 OR count(*) FILTER(WHERE json_extract(binding,'$.Environment') IN (?1,?2) OR `+peerSQL+` IN (?1,?2))>0 FROM requests WHERE actor<>'local-root' AND operation NOT IN ('register','rollback','backup') AND `+busy, v.Environment, b.peer()).Scan(&full)
 		if full {
 			return 5, nil
 		}
@@ -300,7 +300,7 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 	}
 	if management.DeploymentAction(input.Operation) {
 		var held bool
-		if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM review_holds WHERE environment IN ('',?) OR domain=?)", r.Target, input.Domain).Scan(&held); err != nil {
+		if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM (`+holdsSQL+`) WHERE (operation<>'register' AND (environment IN ('',?1,?2) OR stage IN (?1,?2))) OR domain=?3 OR claim=?3)`, r.Target, b.peer(), input.Domain).Scan(&held); err != nil {
 			return empty, err
 		}
 		if held {
@@ -308,7 +308,27 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 		}
 	}
 	v.Server, v.Inventory, v.Job, v.State, v.Domain, v.Revision = b.Server, b.Inventory, input.ID, "queued", input.Domain, input.ExpectedRevision
-	if delay, e := actionDelay(ctx, tx, v); e != nil {
+	claim := ""
+	if input.Operation == "register" {
+		claim = input.Domain
+	} else if b.Pair != nil {
+		claim = b.Pair.Claim
+	}
+	if claim != "" {
+		var busy bool
+		err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM requests WHERE
+ state IN ('queued','waiting','running','incompatible')
+ AND (operation='register' AND domain=?1 OR json_extract(binding,'$.Pair.Claim')=?1))`, claim).Scan(&busy)
+		if err != nil {
+			return empty, err
+		}
+		if busy {
+			res := a.deny(ctx, "action_limit")
+			res.Retry = 5
+			return res, nil
+		}
+	}
+	if delay, e := actionDelay(ctx, tx, v, b); e != nil {
 		return empty, e
 	} else if delay > 0 {
 		res := a.deny(ctx, "action_limit")
@@ -318,7 +338,7 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 	if !validSealed(input, v.Actor) || !backup.ValidID(b.Server) || !backup.ValidID(b.Inventory) || b.StageID != "" || b.Action != "" || input.Operation == "register" && b.Environment != "" {
 		return empty, errAction
 	}
-	protected := input.Operation == "approve-repository" || input.Operation == "approve-origin" || input.Publish
+	protected := input.Operation == "retire" || input.Operation == "stage-retire" || input.Operation == "stage-promote" || input.Operation == "stage-seed" || management.StageVerb(input.Operation) == "approve-repository" || management.StageVerb(input.Operation) == "approve-origin" || input.Publish
 	if protected {
 		// Keep the review stable until the job is durable. As in authorize,
 		// acquire the queue transaction before the in-memory grant lock.
@@ -334,6 +354,12 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 	}
 	v.Fingerprint = a.s.fingerprint(v.Actor, b.Environment, data)
 	b.Action = v.stamp(a.s)
+	if b.Pair != nil {
+		b.Pair.Signature = b.Pair.seal(a.s, v)
+	}
+	if !b.validPair(v, a.s) {
+		return empty, errAction
+	}
 	if err = v.insert(ctx, tx); err != nil {
 		return empty, err
 	}

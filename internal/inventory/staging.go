@@ -5,6 +5,7 @@ package inventory
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"errors"
 	"strings"
@@ -72,7 +73,13 @@ func targetBinding(tx *sql.Tx, version int, source, target string) (string, erro
 	return bound, nil
 }
 
-func bindStaging(tx *sql.Tx, version int, prod site.Site, b site.CloneBaseline) error {
+// StageIdentity fixes the future UUID at review without a reservation or write.
+// CLI allocations keep their own random identity.
+func StageIdentity(baseline string) string {
+	return uuid.NewHash(sha256.New(), uuid.NameSpaceOID, []byte("keelstead/private-stage/"+baseline), 8).String()
+}
+
+func (s *Store) bindStaging(tx *sql.Tx, version int, prod site.Site, b site.CloneBaseline) error {
 	var occupied bool
 	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM environments WHERE application_id=? AND name='staging' AND retired=0)`, prod.ID).Scan(&occupied); err != nil {
 		return err
@@ -85,9 +92,18 @@ func bindStaging(tx *sql.Tx, version int, prod site.Site, b site.CloneBaseline) 
 	if err := spec.Validate(); err != nil {
 		return err
 	}
-	stage, err := registerTx(tx, version, prod.ServerID, spec, prod.ID)
+	id := uuid.NewString()
+	if s.request != "" {
+		id = StageIdentity(b.ID)
+	}
+	stage, err := registerWithID(tx, version, prod.ServerID, spec, prod.ID, id)
 	if err != nil {
 		return err
+	}
+	if s.request != "" {
+		if err = change(tx, "UPDATE jobs SET request_id=? WHERE target=? AND operation='site.create' AND request_id IS NULL", s.request, stage.ID); err != nil {
+			return err
+		}
 	}
 	return change(tx, `UPDATE environments SET baseline_id=? WHERE id=? AND application_id=? AND name='staging' AND baseline_id IS NULL`, b.ID, stage.ID, prod.ID)
 }
@@ -162,4 +178,46 @@ func (s *Store) StagingCopy(ctx context.Context, prod site.Site) (stage site.Sit
 		}
 	}
 	return stage, from, err == nil, err
+}
+
+// PreparedStage is a read, including before the first staging allocation.
+func (s *Store) PreparedStage(ctx context.Context, prod site.Site, name string) (id, target string, err error) {
+	v, e := s.schemaVersion()
+	if e != nil || v < stagingVersion || prod.Revision < 1 {
+		return "", "", e
+	}
+	err = s.db.QueryRowContext(ctx, `SELECT job_id,target FROM clone_baselines WHERE production_id=? AND revision=? AND deployment_id=? AND config=? AND retired=0 AND (?5='' OR target=?5) ORDER BY rowid DESC LIMIT 1`, prod.ID, prod.Revision, prod.Active.ID, prod.Config, name).Scan(&id, &target)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", nil
+	}
+	return
+}
+
+// Only attach a seed scratch copy to the exact started request that was
+// copied into it. Publishing also publishes the terminal receipt.
+func (s *Store) BindSeedCopy(id, source string) error {
+	var ok bool
+	if s.request != "" || s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM request_journal WHERE id=? AND operation='stage-seed' AND target=? AND state='started')", id, source).Scan(&ok) != nil || !ok {
+		return site.ErrConflict
+	}
+	s.request = id
+	return nil
+}
+
+func (s *Store) RecordStageReady(stage site.Site) error {
+	if s.request == "" || stage.EnvironmentName != "staging" {
+		return site.ErrConflict
+	}
+	_, err := s.db.Exec("INSERT INTO jobs(id,operation,target,step,finished_at,request_id) VALUES(?,'site.clone.ready',?,'complete',CURRENT_TIMESTAMP,?)", uuid.NewString(), stage.ID, s.request)
+	return err
+}
+
+// The live copy retains the generated database UUID if seeding is
+// interrupted before publication. The scratch copy replaces it on success.
+func (s *Store) RecordSeedIntent(stage site.Site) error {
+	if s.request == "" || stage.Database.Validate() != nil {
+		return site.ErrConflict
+	}
+	_, e := s.db.Exec("INSERT INTO jobs(id,operation,target,step,finished_at,request_id) VALUES(?,'site.seed',?,'intent',CURRENT_TIMESTAMP,?)", uuid.NewString(), stage.Database.ID, s.request)
+	return e
 }

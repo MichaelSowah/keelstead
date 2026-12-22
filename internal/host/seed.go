@@ -31,6 +31,10 @@ func (m SiteManager) SeedStage(ctx context.Context, source, target, baseline, ma
 	if err != nil {
 		return
 	}
+	return m.seed(ctx, source, target, baseline, raw, confirm, false)
+}
+
+func (m SiteManager) seed(ctx context.Context, source, target, baseline string, raw []byte, confirm string, queued bool) (token string, err error) {
 	rules, err := postgres.ParseMask(raw)
 	if err != nil {
 		return
@@ -63,6 +67,11 @@ func (m SiteManager) SeedStage(ctx context.Context, source, target, baseline, ma
 			return e
 		}
 		defer db.Close()
+		if queued {
+			if e = db.BindSeedCopy(live.RequestID(), prod.ID); e != nil {
+				return e
+			}
+		}
 		stage, e := db.AllocateStaging(prod, target, baseline)
 		if e != nil {
 			return e
@@ -97,10 +106,10 @@ func (m SiteManager) SeedStage(ctx context.Context, source, target, baseline, ma
 			return e
 		}
 		token = fmt.Sprintf("%x", sha256.Sum256(data))
-		if confirm == "" {
+		if !queued && confirm == "" {
 			return nil
 		}
-		if confirm != token {
+		if !queued && confirm != token {
 			return errors.New("baseline, migration history or masking plan changed")
 		}
 		dump, e := os.OpenFile(filepath.Join(tmp, "seed.dump"), os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
@@ -118,7 +127,16 @@ func (m SiteManager) SeedStage(ctx context.Context, source, target, baseline, ma
 		if e != nil {
 			return e
 		}
-		if e = restoreDB(ctx, db, stage, dump.Name(), key); e == nil {
+		if queued {
+			if e = live.RecordSeedIntent(stage); e != nil {
+				return e
+			}
+		}
+		e = restoreDB(ctx, db, stage, dump.Name(), key)
+		// A successful restore no longer needs the unmasked archive. Remove
+		// it before masking or publication, even if the restore failed.
+		e = errors.Join(e, dump.Close(), os.Remove(dump.Name()))
+		if e == nil {
 			e = rules.Apply(ctx, stage.Database, ddl)
 		}
 		if e != nil {
@@ -128,6 +146,17 @@ func (m SiteManager) SeedStage(ctx context.Context, source, target, baseline, ma
 		}
 		if prod.Uploads {
 			if e = m.ensureUploads(db, &stage, 65532); e != nil {
+				return e
+			}
+		}
+		if queued {
+			if _, e = db.ReconcileMigrations(prod, stage); e != nil {
+				return e
+			}
+			if e = db.RecordStageReady(stage); e != nil {
+				return e
+			}
+			if e = db.FinishRequest("succeeded", "complete"); e != nil {
 				return e
 			}
 		}

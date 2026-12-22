@@ -36,6 +36,26 @@ async function run(engine) {
   }
   const check = async (screen, capture = true) => {
     await p.waitForTimeout(200)
+    // Inventory every unavailable button on each loaded screen. Synthetic
+    // dispatch also exercises the guard when native disabled is bypassed.
+    const writes = report.writes.length
+    const disabled = await p.evaluate(async () => {
+      const snapshot = () => [location.href, ...[...document.querySelectorAll('.dialog,.editArea,#notice,input,form')]
+        .map(e => [e.outerHTML, e.value])]
+      const before = snapshot()
+      const controls = [...document.querySelectorAll('button[aria-disabled=true][title="Not connected yet"]')]
+      for (const button of controls) {
+        if (!button.disabled) throw Error('unguarded: ' + button.outerHTML)
+        button.click()
+        for (const key of ['Enter',' ']) button.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true}))
+        button.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true}))
+      }
+      await Promise.resolve()
+      if (JSON.stringify(before)!==JSON.stringify(snapshot())) throw Error('unavailable control changed the view')
+      return controls.map(b => b.innerText || b.title)
+    })
+    assert.equal(report.writes.length,writes)
+    ;(report.disabled ||= {})[screen] = disabled
     const data = await p.evaluate(() => ({
       names: Array.from(document.querySelectorAll('svg.iconify'), e=>e.outerHTML.match(/data-icon="([^"]+)/)?.[1] || e.getAttribute('class')),
       empty: document.querySelectorAll('span.iconify,svg.iconify:empty').length,
@@ -48,6 +68,51 @@ async function run(engine) {
     assert.equal(await p.getByText(/sample|Design review|Preview only/i).count(),0,screen+' sample content')
     report.routes.push(screen)
     report.icons.push(...data.names)
+  }
+  // Measure before any click can scroll an off-screen confirmation into view.
+  const sizes = async (screen, inspect) => {
+    const previous = p.viewportSize()
+    for (const width of [1366,390]) {
+      await p.setViewportSize({width,height:width===390 ? 844 : 886})
+      await inspect(width)
+      await check(screen+'-'+width)
+    }
+    await p.setViewportSize(previous)
+  }
+  const selectGap = async label => {
+    const gap = await p.getByRole('combobox',{name:label,exact:true}).evaluate(el=>{
+      const value=el.querySelector('[data-slot=value], [data-slot=placeholder]')
+      const arrow=el.querySelector('[data-slot=trailing] svg')
+      return arrow.getBoundingClientRect().left-value.getBoundingClientRect().right
+    })
+    assert(gap>=8,label+' gap: '+gap)
+  }
+  const confirmation = async (screen, button, checkbox=true) => {
+    await dialog().getByRole('button',{name:button,exact:true}).waitFor()
+    await sizes(screen, async width => {
+      const measured = await dialog().evaluate(el=>{
+        const panel=el.closest('.ksModal')
+        const box=panel.getBoundingClientRect()
+        const buttons=[...el.querySelectorAll('.end button')]
+        const visible=buttons.length>0 && buttons.every(b=>{
+          const r=b.getBoundingClientRect()
+          return r.width>0 && r.height>0 && r.top>=Math.max(0,box.top) && r.left>=Math.max(0,box.left)
+            && r.right<=Math.min(innerWidth,box.right) && r.bottom<=Math.min(innerHeight,box.bottom)
+        })
+        const aligned=[...el.querySelectorAll('[role=checkbox]')].map(c=>{
+          const tick=c.getBoundingClientRect()
+          const range=document.createRange()
+          range.selectNodeContents(el.querySelector('label[for="'+c.id+'"]'))
+          // Firefox includes zero-area rectangles for Vue fragment boundaries.
+          const line=[...range.getClientRects()].find(r=>r.width && r.height)
+          return !!line && line.left>tick.right && Math.abs((tick.top+tick.bottom-line.top-line.bottom)/2)<=4
+        })
+        return {visible,aligned,scroll:panel.scrollTop}
+      })
+      assert.equal(measured.scroll,0,screen+' already scrolled '+width)
+      assert(measured.visible,screen+' footer '+width)
+      assert.deepEqual(measured.aligned,checkbox ? [true] : [],screen+' checkbox '+width)
+    })
   }
   p.on('response', async response => {
     const req = response.request()
@@ -102,9 +167,7 @@ async function run(engine) {
     assert.match(p.url(),/#routing$/)
     await check('not-connected')
     await click('Overview','tab')
-    assert.equal(await p.getByRole('button',{name:'Deploy'}).getAttribute('aria-disabled'),'true')
-    await p.getByRole('button',{name:'Deploy'}).dispatchEvent('click')
-    await notice().filter({hasText:'Not connected yet'}).waitFor()
+    assert(await p.getByRole('button',{name:'Deploy',exact:true}).isEnabled())
     await click('Account')
     await wait('.userMenu')
     await check('account')
@@ -170,10 +233,28 @@ async function run(engine) {
       assert.equal(await p.locator('.domainSettings').getByRole('button',{name}).getAttribute('aria-disabled'),'true')
     const runtime = p.locator('#runtime')
     await runtime.locator('dl').first().waitFor()
-    assert.equal(squash(await runtime.locator('dl').first().innerText()),'Health path /health Configured memory 512 MiB · Pending Live limit 256 MiB Uploads Enabled')
-    assert.equal(await runtime.getByRole('button',{name:'Edit'}).getAttribute('aria-disabled'),'true')
-    for (const name of ['Stop site','Retire site'])
-      assert.equal(await runtime.getByRole('button',{name}).getAttribute('aria-disabled'),'true')
+    assert.match(squash(await runtime.locator('dl').first().innerText()),/Configured memory 512 MiB · Pending Live limit 256 MiB Uploads Enabled/)
+    const editMemory = runtime.getByRole('button',{name:'Edit',exact:true})
+    await editMemory.click()
+    const limit = runtime.getByLabel('Memory limit',{exact:true})
+    assert.equal(await limit.inputValue(),'512')
+    assert(await runtime.getByLabel('HTTP port').isDisabled())
+    await limit.fill('255')
+    await click('Review memory change')
+    assert.equal(await dialog().count(),0)
+    await limit.press('Escape')
+    await editMemory.click()
+    await limit.fill('640')
+    await click('Review memory change')
+    await dialog().getByText(/→ 640 MiB/).waitFor()
+    await click('Cancel')
+    await dialog().waitFor({state:'detached'})
+    assert(!report.writes.some(path=>path.endsWith('/memory')))
+    assert.doesNotMatch(await p.locator('body').innerText(),/Candidate saved/)
+    assert(await p.getByRole('button',{name:'Save candidate'}).isEnabled())
+    assert(await p.getByRole('button',{name:'Test in staging'}).isDisabled())
+    assert(await runtime.getByRole('button',{name:'Stop site'}).isEnabled())
+    assert(await runtime.getByRole('button',{name:'Retire site'}).isEnabled())
     const env = p.locator('#environment')
     await env.locator('.panel-toggle').click()
     await env.locator('tbody tr').first().waitFor()
@@ -206,7 +287,7 @@ async function run(engine) {
     }
     await checkLogArrows()
     await p.locator('main [role=combobox]').first().click()
-    assert.deepEqual(await p.getByRole('option').allInnerTexts(),['Application'])
+    assert.deepEqual(await p.getByRole('option').allInnerTexts(),['All','Application'])
     await p.keyboard.press('Escape')
     await choose(1,'Yesterday')
     await p.waitForFunction(()=>document.querySelectorAll('.logs > div').length===100)
@@ -287,33 +368,50 @@ async function run(engine) {
     assert.equal(await restoreNote(site),'Restores require the local CLI. Review a recovery point for next steps.')
     await p.goto(base+site+'#settings')
     await wait('.domainSettings')
-    // Staging: the copy's facts; checks and promotion run in the CLI.
+    // Bound staging review, no submission on cancel.
     await click('Staging','tab')
     assert.match(p.url(),/#staging$/)
     await wait('.compare')
     const stage = p.locator('.card',{has:p.locator('.compare')})
     const stageText = squash(await stage.innerText())
-    for (const fact of ['Checks required','Production · r36','Private staging · s2','stage.northline.test','Cloned from r36','Database Separate','Uploads Fresh folder','Outbound traffic Blocked','Expiry None','Schema Compare in the CLI'])
+    for (const fact of ['Checks required','Production · r36','Private staging · s2','stage.northline.test','Cloned from r36','Database Separate','Uploads Fresh folder','Outbound traffic Blocked','Expiry Manual','Schema No pending migrations'])
       assert(stageText.includes(fact), fact+' in '+stageText)
-    assert.equal(await stage.getByRole('button',{name:'Edit release'}).getAttribute('aria-disabled'),'true')
-    assert.equal(await stage.getByRole('button',{name:'Remove staging'}).getAttribute('aria-disabled'),'true')
+    for (const button of ['Edit release','Remove staging']) assert(await stage.getByRole('button',{name:button}).isEnabled())
     assert(await stage.getByRole('button',{name:'Review promotion'}).isDisabled())
     await stage.getByRole('button',{name:'Run checks'}).click()
-    const checks = await details()
-    assert(checks.includes('keelstead site migrations stage.northline.test --compare=northline.app'), checks)
-    assert(checks.includes('keelstead site promote stage.northline.test northline.app --baseline="$BASELINE_ID" --stage-revision=2 --check'), checks)
+    await dialog().getByText('Ready to promote').waitFor()
     await check('staging-checks')
-    await dialog().getByRole('button',{name:'Close',exact:true}).last().click()
+    await dialog().getByRole('button',{name:'Review promotion'}).click()
+    await dialog().getByText(/schema is unchanged/).waitFor()
+    assert(await dialog().getByRole('button',{name:'Promote release',exact:true}).isDisabled())
+    await click('Cancel')
     await dialog().waitFor({state:'detached'})
-    await stage.getByRole('button',{name:'Refresh copy'}).click()
-    assert.match(await details(),/keelstead site delete stage\.northline\.test[\s\S]*--prepare --expected-revision=36/)
-    await dialog().getByRole('button',{name:'Close',exact:true}).last().click()
-    await dialog().waitFor({state:'detached'})
+    for(const button of ['Refresh copy','Remove staging']){
+      await stage.getByRole('button',{name:button}).click()
+      await dialog().getByText('stage.northline.test',{exact:true}).first().waitFor()
+      await dialog().getByLabel('Operator password').waitFor()
+      if(button==='Refresh copy') await confirmation('replace-copy','Replace private copy')
+      await check('review-'+button.split(' ')[0].toLowerCase())
+      await click('Cancel')
+      await dialog().waitFor({state:'detached'})
+    }
     await check('staging')
     // The copy's own Staging tab points back to production.
     await p.goto(base+'/environments/11111111-1111-4111-8111-000000000006#staging')
     await p.getByText('This is the private staging copy of northline.app.').waitFor()
     await check('staging-copy')
+    const stageRetire=base+'/api/v1'+site.slice(0,-1)+'6/stage-retire'
+    const ownPreview=p.waitForResponse(stageRetire+'/preview')
+    await click('Remove staging')
+    assert.equal((await ownPreview).status(),200)
+    await dialog().getByRole('heading',{name:'Remove private copy'}).waitFor()
+    await dialog().getByText('11111111-1111-4111-8111-000000000006',{exact:true}).waitFor()
+    assert.deepEqual(await dialog().locator('dt').allTextContents(),
+      ['Environment ID','Traffic','Revision','Dependencies','Site backup timer'])
+    await confirmation('remove-on-copy','Remove private copy')
+    await click('Cancel')
+    await dialog().waitFor({state:'detached'})
+    assert.equal(report.writes.filter(path=>path.endsWith('/stage-retire')).length,0)
     await click('Overview','tab')
     const panel = p.locator('.deploymentRead')
     await panel.getByText('PHP 8.5.3').waitFor()
@@ -330,7 +428,7 @@ async function run(engine) {
     await p.reload()
     await panel.getByText(/Could not check/).waitFor()
     assert.equal(await panel.getByRole('button',{name:'Candidate details'}).count(),0)
-    assert.equal(await p.locator('#release-history').getByRole('button',{name:'Deploy release'}).getAttribute('aria-disabled'),'true')
+    assert(await p.locator('#release-history').getByRole('button',{name:'Deploy release'}).isEnabled())
     await check('candidate-unavailable',false)
     await click('Staging','tab')
     await click('Open northline.app')
@@ -382,7 +480,7 @@ async function run(engine) {
     await check('rollback-preview')
     await click('Cancel')
     assert(!report.writes.some(path=>path.endsWith('/rollback')))
-    assert.equal(await history.getByRole('button',{name:'Deploy release'}).getAttribute('aria-disabled'),'true')
+    assert(await history.getByRole('button',{name:'Deploy release'}).isEnabled())
     await history.getByRole('button',{name:'Details'}).nth(1).click()
     await dialog().getByText('sha256:'+'a'.repeat(64)).waitFor()
     const facts = await details()
@@ -392,10 +490,18 @@ async function run(engine) {
     await check('release-details')
     await click('Done')
     await dialog().waitFor({state:'detached'})
-    for (const panel of ['#build-settings','#migrations']) {
-      await p.locator(panel+' .panel-toggle').click()
-      await p.locator(panel).getByText('Not connected yet').waitFor()
-    }
+    await p.locator('#build-settings .panel-toggle').click()
+    await p.locator('#build-settings').getByText('Release source').waitFor()
+    const migrations=p.locator('#migrations')
+    await migrations.locator('.panel-toggle').click()
+    await migrations.getByText('Page 1 of 2 · 27 migrations').waitFor()
+    await migrations.getByRole('button',{name:/^(Page )?2$/i}).click()
+    await migrations.getByText('Page 2 of 2 · 27 migrations').waitFor()
+    await migrations.getByText('Inspect ledger').waitFor()
+    await migrations.getByLabel('Migrations per page').click()
+    await p.getByRole('option',{name:'50',exact:true}).click()
+    await migrations.getByText('Page 1 of 1 · 27 migrations').waitFor()
+    await check('migration-history')
     await check('deployments')
     const proxyID=site.slice(0,-1)+'4'
     await p.goto(base+proxyID+'#deployments')
@@ -416,9 +522,12 @@ async function run(engine) {
     await click('Overview','tab')
     await wait('.overview')
     assert.doesNotMatch(await p.locator('body').innerText(),/127\.0\.0\.1:12000|Live limit|Configured memory/)
+    await click('Show live destination')
+    await dialog().getByText('http://127.0.0.1:12000',{exact:true}).waitFor()
+    await click('Done')
     await p.goto(base+site+'#deployments')
     await wait('#release-history')
-    assert.equal(sourceReads.length,3)
+    assert.equal(sourceReads.length,4)
     assert.doesNotMatch(await p.locator('body').innerText(),/registry\.example|127\.0\.0\.1:12000/)
     // One read-only Domains panel: the certificate local Caddy presents.
     await click('Domains & SSL','tab')
@@ -432,7 +541,7 @@ async function run(engine) {
     const addDomain = domains.getByRole('button',{name:'Add domain'})
     assert.equal(await addDomain.getAttribute('aria-disabled'),'true')
     await addDomain.dispatchEvent('click')
-    await notice().filter({hasText:'Not connected yet'}).waitFor()
+    assert.equal(await notice().filter({hasText:'Not connected yet'}).count(),0)
     await check('domains')
     // The managed database with its live size; roles carry no generated names.
     await click('Database','tab')
@@ -530,7 +639,7 @@ async function run(engine) {
     await pick('Sort sites','Sort by')
     await click('Quick actions for northline.app')
     await p.getByRole('menu').waitFor()
-    assert(await menuitem('Deploy').isDisabled())
+    assert(await menuitem('Deploy').isEnabled())
     await menuitem('Create backup').click()
     await dialog().waitFor()
     assert.match(await dialog().innerText(),/northline.app/)
@@ -821,7 +930,7 @@ async function run(engine) {
       'Go 1.26 Build template In use by 1 site','Node.js 26 Build template Template ready','Node.js 24 Build template Template ready'])
     assert.equal(await p.locator('.records [aria-disabled=true]').count(),5)
     await p.locator('.records tbody tr button').first().dispatchEvent('click')
-    await notice().filter({hasText:'Not connected yet'}).waitFor()
+    assert.equal(await notice().filter({hasText:'Not connected yet'}).count(),0)
     assert.equal(await dialog().count(),0)
     await check('server-runtimes')
     // Storage & backups: measured disk, whole-server backups, schedule,
@@ -1030,11 +1139,36 @@ async function run(engine) {
     assert.match(squash(await copyRow.locator('.sType').innerText()),/PHP Staging$/)
     // Real API admission and replay. Only execution uses the simulated host.
     await click('Add site')
+    const picker=dialog().getByRole('group',{name:'Application type'})
+    const card=name=>picker.getByRole('button').filter({has:p.getByText(name,{exact:true})})
+    await picker.waitFor()
+    await sizes('application-types',async width=>{
+      const cards=await picker.locator('button').evaluateAll(list=>list.map(el=>{
+        const r=el.getBoundingClientRect(), css=getComputedStyle(el)
+        return {w:r.width,h:r.height,pad:parseFloat(css.paddingLeft),selected:el.ariaPressed==='true',
+          icons:el.querySelectorAll('svg').length,description:el.querySelector('small')?.innerText,
+          bg:css.backgroundColor,border:css.borderColor}
+      }))
+      assert.equal(cards.length,8)
+      assert(cards.every(c=>c.w>=250 && c.h>=(width===390?60:78) && c.pad>=8 && c.description && c.icons===(c.selected?2:1)))
+      assert.equal(cards.filter(c=>c.selected).length,1)
+      assert(cards[0].selected && cards[0].bg!==cards[1].bg && cards[0].border!==cards[1].border)
+      for(const label of ['Python','WordPress']){
+        assert(await card(label).isDisabled())
+        assert.match(await card(label).innerText(),/Not connected yet/)
+      }
+    })
     const domain = dialog().getByLabel('Domain',{exact:true})
+    assert.equal(await domain.count(),0)
+    await card('Docker').click()
+    const port=dialog().getByLabel('Container port')
+    const health=dialog().getByLabel('Health path')
+    await port.fill('8080')
+    await health.fill('/ready')
     await domain.fill('northline.app')
     await click('Review application')
     await dialog().getByText(/already in use/).waitFor()
-    await click('Edit')
+    await click('Back')
     await p.setViewportSize({width:390,height:844})
     const longName = 'x'.repeat(62)+'.east.example.tes'
     await domain.fill(longName.toUpperCase()+'.')
@@ -1044,22 +1178,29 @@ async function run(engine) {
     assert.equal(await reviewed.textContent(),longName)
     assert(await reviewed.evaluate(el => el.scrollWidth <= el.clientWidth))
     await check('registration-long-domain')
-    await click('Edit')
+    await click('Back')
     await domain.fill('fresh.tes')
     await click('Review application')
     await reviewed.waitFor()
     assert.equal(await reviewed.textContent(),'fresh.tes')
-    await click('Edit')
+    await click('Back')
     await domain.fill('fresh.test')
     await p.setViewportSize({width:1366,height:886})
     for(const choice of ['Go','PHP','Docker','Static','Reverse proxy','Node.js']) {
-      await pick('Application type',choice)
+      await click('Change type')
+      if(choice==='Go') assert.equal(await card('Docker').getAttribute('aria-pressed'),'true')
+      await card(choice).click()
+      assert.equal(await domain.inputValue(),'fresh.test')
+      if(choice==='Static') await sizes('spa-menu',()=>selectGap('SPA fallback'))
+      else assert.equal(await health.inputValue(),'/ready')
+      if(!['Static','Reverse proxy'].includes(choice)) assert.equal(await port.inputValue(),'8080')
       await click('Review application')
       await dialog().getByText(/Registration creates/).waitFor()
       assert.equal(await reviewed.textContent(),'fresh.test')
       assert((await details()).includes(choice))
-      if(choice!=='Node.js') await click('Edit')
+      if(choice!=='Node.js') await click('Back')
     }
+    assert.equal(await dialog().locator('dl div').filter({hasText:'Container port'}).locator('dd').innerText(),'8080')
     await check('registration-preview')
     await p.setViewportSize({width:390,height:844})
     await check('registration-phone')
@@ -1082,6 +1223,9 @@ async function run(engine) {
     await dialog().getByRole('button',{name:'Register application'}).evaluate(b=>{b.click();b.click()})
     const first=await accepted
     assert.equal(first.status(),202)
+    const registered=first.request().postDataJSON()
+    assert.equal(registered.port,8080)
+    assert.equal(registered.healthPath,'/ready')
     await dialog().getByText(/server may have accepted/).waitFor()
     const originalID=await p.evaluate(()=>window.labRegistrationID)
     assert(originalID)
@@ -1090,7 +1234,8 @@ async function run(engine) {
     await click('Retry same request')
     const repeated=await replay
     assert.equal(repeated.status(),200)
-    await p.waitForURL(base+'/jobs/'+originalID)
+    await dialog().getByText(originalID).waitFor()
+    assert.equal(new URL(p.url()).pathname,'/environments')
     assert.equal(report.writes.filter(path=>path===actionPath).length,2)
     await dialog().getByText(/Registered, not yet deployed/).waitFor({timeout:12000})
     await click('Open Overview')
@@ -1126,12 +1271,17 @@ async function run(engine) {
     }
     const actionButton=name=>dialog().getByRole('button',{name,exact:true})
     const finishAction=async name=>{
+      const origin=p.url()
       await actionButton(name).click()
       await dialog().getByText(/Succeeded/).first().waitFor({timeout:12000})
+      assert.equal(p.url(),origin)
+      await actionButton('View job').waitFor()
     }
     await deployPage(0)
     await click('Approve repository')
     await dialog().getByLabel('Image repository').fill(repo+'-other')
+    assert.equal(await dialog().getByText(/Changing the repository/).count(),0)
+    await dialog().getByLabel('Image repository').blur()
     await dialog().getByText(/Changing the repository/).waitFor()
     assert(await actionButton('Review').isDisabled())
     await check('repository-locked')
@@ -1141,6 +1291,7 @@ async function run(engine) {
     const confirmRepo=actionButton('Approve repository')
     const reenter=dialog().getByLabel('Operator password')
     await retype.fill(repo+'x')
+    assert.equal(await dialog().getByText(/The repository does not match/).count(),0)
     await reenter.fill('fixture long password')
     await typed.fill('northline.app')
     const repoMismatch=dialog().getByText(/The repository does not match/)
@@ -1152,6 +1303,8 @@ async function run(engine) {
     await check('repository-mismatch')
     await retype.fill(repo)
     await typed.fill('northline.ap')
+    assert.equal(await domainMismatch.count(),0)
+    await typed.blur()
     await domainMismatch.waitFor()
     assert((await domainMismatch.innerText()).includes('northline.app'))
     assert.equal(await typed.getAttribute('aria-invalid'),'true')
@@ -1192,7 +1345,8 @@ async function run(engine) {
     await actionButton('Deploy privately').click()
     await actionButton('Retry same request').click()
     await dialog().getByText(/Succeeded/).first().waitFor({timeout:12000})
-    assert(p.url().endsWith(await p.evaluate(()=>window.labLaunchID)))
+    await dialog().getByText(await p.evaluate(()=>window.labLaunchID)).waitFor()
+    assert(p.url().endsWith('#deployments'))
     await check('launch-replay',false)
     const readyCandidate=async (i,kind)=>{
       const path=site.slice(0,-1)+i
@@ -1206,6 +1360,15 @@ async function run(engine) {
     await check('static-discard')
     await finishAction('Discard candidate')
     await deployPage(3)
+    await click('Settings','tab')
+    await p.locator('#runtime').getByRole('button',{name:'Edit'}).click()
+    await p.locator('#runtime').getByLabel('Memory limit',{exact:true}).fill('384')
+    await click('Review memory change')
+    await dialog().getByText(/→ 384 MiB/).waitFor()
+    await finishAction('Change memory')
+    assert.equal(report.writes.filter(path=>path.endsWith('/memory')).length,1)
+    await click('Done')
+    await click('Deployments','tab')
     await click('Change memory')
     await dialog().getByLabel('New limit in MiB').fill('512')
     await actionButton('Review').click()
@@ -1220,6 +1383,7 @@ async function run(engine) {
     }}),{times:1})
     await click('Deploy privately')
     await dialog().getByText(/Only the first 25 approved origins/).waitFor()
+    await sizes('origin-menu',()=>selectGap('Approved origin'))
     await check('proxy-origins-truncated')
     await actionButton('Cancel').click()
     await click('Approve origin')
@@ -1229,12 +1393,16 @@ async function run(engine) {
     await proxyConfirm.fill('proxy.foundry.studio')
     await reenter.fill('fixture long password')
     await finishAction('Approve origin')
+    await actionButton('Done').click()
+    await p.goto('about:blank')
     await readyCandidate(4,'proxy')
     await click('Activate release')
     const visibility=dialog().getByRole('combobox',{name:'Visibility',exact:true})
     assert(await visibility.isDisabled())
+    await sizes('visibility-menu',()=>selectGap('Visibility'))
     assert.match(await visibility.innerText(),/Public internet/)
     await actionButton('Review').click()
+    await confirmation('publish-warning','Publish local service')
     await proxyConfirm.fill('proxy.foundry.studio')
     await reenter.fill('fixture long password')
     assert(await actionButton('Publish local service').isDisabled())
@@ -1250,11 +1418,147 @@ async function run(engine) {
       await typed.fill('northline.app')
       await check(verb.split(' ')[0].toLowerCase()+'-confirmation')
       await finishAction(verb)
+      await actionButton('Done').click()
     }
     assert(!await p.evaluate(() => JSON.stringify([localStorage,sessionStorage]).includes('fixture long password')))
     await check('deployment-outcomes',false)
+    const stagingPage = async i => p.goto(base+site.slice(0,-1)+i+'#staging')
+    await stagingPage(0)
+    await sizes('staging-evidence-spacing',async ()=>{
+      await stage.getByRole('combobox',{name:'Migration evidence'}).getByText('No pending migrations').waitFor()
+      await selectGap('Migration evidence')
+      await selectGap('Outbound traffic')
+    })
+    for(const [code,message] of Object.entries({
+      stage_candidate_pending:'Staging has a private candidate',
+      production_candidate_pending:'Production has a private candidate',
+      settings_pending:'Settings have not been applied',
+      site_stopped:'A site is stopped',
+      deployment_required:'An active release is required',
+      production_changed:'Production changed since this copy was made'
+    })){
+      await p.route('**/api/v1/environments/*/stage-promote/preview',r=>r.fulfill({status:409,json:{code}}),{times:1})
+      await stage.getByRole('button',{name:'Run checks'}).click()
+      await dialog().getByRole('alert').filter({hasText:message}).waitFor()
+      await click('Cancel')
+      await dialog().waitFor({state:'detached'})
+    }
+    await check('staging-blockers',false)
+    await stage.getByRole('button',{name:'Run checks'}).click()
+    await actionButton('Review promotion').click()
+    await confirmation('promotion-schema','Promote release')
+    await dialog().getByRole('checkbox').click()
+    await reenter.fill('fixture long password')
+    assert(await actionButton('Promote release').isDisabled())
+    await typed.fill('northline.app')
+    // Let the real submission finish, but hold its visible result as running
+    // past a minute. No resubmission on visibility changes or a failed read.
+    const jobPath='**/api/v1/jobs/*'
+    let reads=0, state='running'
+    const holdResult=r=>{
+      reads++
+      return r.fulfill({json:{
+        id:r.request().url().split('/').pop(),operation:'stage-promote',scope:'site',source:'dashboard',
+        environmentId:site.split('/').pop(),siteActive:true,domain:'northline.app',
+        state,resultCode:'pending',waitCode:'none'
+      }})
+    }
+    await p.route(jobPath,holdResult)
+    const beforeSubmit=report.writes.length
+    await actionButton('Promote release').click()
+    const spinner=dialog().locator('h2 .spin')
+    const running=dialog().locator('h2').filter({hasText:'Running'})
+    await running.waitFor()
+    await spinner.waitFor()
+    await p.evaluate(()=>{Object.defineProperty(document,'hidden',{value:true,configurable:true});document.dispatchEvent(new Event('visibilitychange'))})
+    await spinner.waitFor({state:'detached'})
+    await dialog().getByText(/Updates paused/).waitFor()
+    const pausedAt=reads
+    await p.clock.fastForward(15000)
+    assert.equal(reads,pausedAt)
+    await p.evaluate(()=>{delete document.hidden;document.dispatchEvent(new Event('visibilitychange'))})
+    await spinner.waitFor()
+    await dialog().getByText(/Closing this dialog/).waitFor()
+    assert.equal(reads,pausedAt+1)
+    await check('promotion-visible-again',false)
+    // Seven successive refreshes, each due within ten seconds.
+    for (let i=0;i<7;i++) {
+      state=i%2?'running':'waiting'
+      await p.clock.fastForward(10000)
+      await dialog().locator('h2').filter({hasText:i%2?'Running':'Waiting'}).waitFor()
+    }
+    await p.unroute(jobPath,holdResult)
+    await spinner.waitFor()
+    await check('promotion-over-one-minute',false)
+    await p.route(jobPath,r=>r.fulfill({status:503,json:{code:'unavailable'}}),{times:1})
+    await p.clock.fastForward(10000)
+    await dialog().getByText(/Could not read its status/).waitFor()
+    await spinner.waitFor({state:'detached'})
+    await actionButton('Check again').click()
+    await dialog().getByText(/Succeeded/).first().waitFor()
+    await spinner.waitFor({state:'detached'})
+    assert.equal(report.writes.slice(beforeSubmit).filter(path=>path.endsWith('/stage-promote')).length,1)
+    assert(p.url().endsWith('#staging'))
+    await p.clock.setSystemTime(new Date())
+    await check('promotion-result',false)
+    await p.goto(base+site.slice(0,-1)+'6#settings')
+    await p.getByText('Candidate saved',{exact:true}).waitFor()
+    await click('Test in staging')
+    assert(await dialog().getByLabel('Visibility').isDisabled())
+    await actionButton('Review').click()
+    await dialog().getByLabel('Type stage.northline.test to confirm').fill('stage.northline.test')
+    await finishAction('Staging · Activate locally')
+    await check('test-saved-candidate',false)
+    await stagingPage(1)
+    await click('Clone to staging')
+    await dialog().getByLabel('Staging domain').fill('try-api.test')
+    for(const label of ['Private copy','7 days','14 days','30 days']) assert(await actionButton(label).isDisabled())
+    await actionButton('Review').click()
+    await confirmation('prepare-staging','Prepare staging',false)
+    await dialog().getByLabel('Type api.northline.app to confirm').fill('api.northline.app')
+    await finishAction('Prepare staging')
+    await check('staging-preparation',false)
+    for (const masked of [false,true]) {
+      await stagingPage(3)
+      if(masked){
+        await p.getByLabel('Staging database').click()
+        await p.getByRole('option',{name:'Masked copy'}).click()
+      }
+      const label=masked?'Create masked copy':'Create private copy'
+      await sizes(masked?'masked-menu':'empty-menu',async width=>{
+        const menu=p.getByRole('combobox',{name:'Staging database'})
+        const button=p.getByRole('button',{name:label,exact:true})
+        await button.waitFor()
+        await selectGap('Staging database')
+        const [a,b]=await Promise.all([menu.boundingBox(),button.boundingBox()])
+        assert(Math.abs(a.y+a.height/2-b.y-b.height/2)<=2,'database row '+width+' '+JSON.stringify([a,b]))
+      })
+      await click(label)
+      await confirmation(masked?'masked-confirm':'empty-confirm',label,false)
+      await dialog().getByLabel('Type dispatch.io to confirm').fill('dispatch.io')
+      if(masked) await reenter.fill('fixture long password')
+      await finishAction(label)
+      await check(masked?'masked-allocation':'empty-allocation',false)
+      await actionButton('Done').click()
+      await dialog().waitFor({state:'detached'})
+    }
 
-    await p.goto(base+'/environments')
+    await stagingPage(0)
+    await stage.getByRole('button',{name:'Remove staging'}).click()
+    await dialog().getByRole('checkbox').click()
+    await reenter.fill('fixture long password')
+    await dialog().getByLabel('Type stage.northline.test to confirm').fill('stage.northline.test')
+    await finishAction('Remove private copy')
+    await check('remove-staging-result',false)
+    await p.goto(base+site.slice(0,-1)+'1#settings')
+    await click('Retire site')
+    await confirmation('retire-confirm','Retire application')
+    await dialog().getByRole('checkbox').click()
+    await reenter.fill('fixture long password')
+    await dialog().getByLabel('Type api.northline.app to confirm').fill('api.northline.app')
+    await finishAction('Retire application')
+    await check('retired-application',false)
+    await actionButton('Done').click()
     await wait('.siteItem')
     await p.route('**/api/v1/logout', r=>r.abort(),{times:1})
     await click('Account')
@@ -1265,7 +1569,7 @@ async function run(engine) {
     assert.deepEqual(report.errors,[])
     assert.deepEqual(report.external,[])
     assert.deepEqual(report.violations,[])
-    assert(report.writes.every(path=>/^\/api\/v1\/environments\/[a-f0-9-]{36}\/(launch|discard|activate|approve-origin|approve-repository|stop|start|restart|memory)(\/preview)?$/.test(path) || ['/api/v1/reauth','/api/v1/login','/api/v1/logout',actionPath,actionPath+'/preview', '/api/v1'+site+'/rollback'].includes(path) || /^\/api\/v1\/environments\/[a-f0-9-]{36}\/backups$/.test(path)))
+    assert(report.writes.every(path=>/^\/api\/v1\/environments\/[a-f0-9-]{36}\/(stage-(prepare|create|seed|launch|activate|discard|approve-origin|approve-repository|memory|promote|retire)|retire|launch|discard|activate|approve-origin|approve-repository|stop|start|restart|memory)(\/preview)?$/.test(path) || ['/api/v1/reauth','/api/v1/login','/api/v1/logout',actionPath,actionPath+'/preview', '/api/v1'+site+'/rollback'].includes(path) || /^\/api\/v1\/environments\/[a-f0-9-]{36}\/backups$/.test(path)))
     console.log(name,report.routes.join(' '),'passed')
   } catch(e) {
     console.log((await p.locator('body').innerText()).slice(0,280), report.errors.slice(0,3), report.violations.slice(0,2))

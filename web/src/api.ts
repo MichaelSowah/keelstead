@@ -133,7 +133,7 @@ export interface AuditEvent {
   revision: number; job: string; outcome: string; count: number
 }
 export interface AuditList { items: AuditEvent[] }
-export const deploymentActions = ['approve-repository','approve-origin','launch','activate','discard','start','stop','restart','memory']
+export const deploymentActions = ['retire','stage-retire','stage-promote','stage-approve-repository','stage-approve-origin','stage-memory','stage-launch','stage-discard','stage-activate', 'stage-prepare', 'stage-create', 'stage-seed', 'approve-repository','approve-origin','launch','activate','discard','start','stop','restart','memory']
 export const auditEvents = ['reauth.verified', 'loopback.publish', ...deploymentActions.flatMap(a => [a + '.accepted', a + '.transition']), 'session.login', 'session.logout', 'register.accepted', 'register.transition', 'rollback.accepted', 'rollback.transition', 'backup.accepted', 'backup.transition', 'operator.create',
   'operator.reset', 'operator.revoke', 'sessions.revoke', 'api.enable', 'api.disable', 'denial']
 export const validAudit = (x: AuditList) => !!x && Array.isArray(x.items) && x.items.length <= 100 &&
@@ -231,14 +231,49 @@ export interface StageCopy extends Summary {
   database: 'separate' | 'none'
   uploads: boolean
 }
+interface StageArtifact { kind:string; runtime:string; digest:string }
+interface StageFacts {
+  config:number
+  revision:number
+  egress:string
+  ledger:string
+  memoryMiB?: number
+  release?:StageArtifact
+  candidate?:StageArtifact & {id:string; step:string}
+}
+const stageDigest = (s:string) => typeof s === 'string' && /^sha256:[0-9a-f]{64}$/.test(s)
+const stageArtifact = (a:StageArtifact) => !!a && ['image','static','proxy'].includes(a.kind) &&
+  typeof a.runtime === 'string' && a.runtime.length <= 64 && stageDigest(a.digest)
+function validFacts(f:StageFacts) {
+  return !!f && Number.isSafeInteger(f.config) && f.config>=0 && Number.isSafeInteger(f.revision) && f.revision>=0 &&
+    ['blocked','unknown','no-container'].includes(f.egress) && ['aligned','pending','unknown'].includes(f.ledger) &&
+    (f.memoryMiB===undefined || Number.isSafeInteger(f.memoryMiB) && f.memoryMiB>0) &&
+    (f.release===undefined || stageArtifact(f.release)) &&
+    (f.candidate===undefined || stageArtifact(f.candidate) && validID(f.candidate.id) && f.candidate.step==='ready')
+}
 export interface Staging {
+  sourceDigest?:string
+  facts?:StageFacts
+  history?:{id:string;applied:boolean}[]
+  historyTotal?:number
+  stageDomain?: string
+  baselineId?: string
+  policyId?: string
   environment: 'production' | 'staging'
   copy: StageCopy | null
   production: Summary | null
 }
 const validSiteSummary = (x: Summary) => !!x && validID(x.id) && typeof x.domain === 'string' && !!x.domain &&
   typeof x.type === 'string' && Number.isSafeInteger(x.revision) && x.revision >= 0
-export const validStaging = (x: Staging) => !!x && (x.environment === 'production'
+export const validStaging = (x: Staging) => !!x &&
+  (x.sourceDigest === undefined || stageDigest(x.sourceDigest)) &&
+  (x.facts === undefined || validFacts(x.facts) && (!x.copy || x.copy.revision === x.facts.revision)) &&
+  (x.historyTotal === undefined || Number.isSafeInteger(x.historyTotal) && x.historyTotal >= 0) &&
+  (x.history === undefined || Array.isArray(x.history) && x.history.length <= Math.min(100,x.historyTotal || 0) &&
+    x.history.every(h => !!h && validID(h.id) && typeof h.applied === 'boolean')) &&
+  (x.policyId === undefined || validID(x.policyId)) &&
+  (x.baselineId === undefined ? x.stageDomain === undefined : validID(x.baselineId) &&
+    typeof x.stageDomain === 'string' && /^[a-z0-9.-]+\.test$/.test(x.stageDomain)) && (x.environment === 'production'
   ? x.production === null && (x.copy === null || validSiteSummary(x.copy) && Number.isSafeInteger(x.copy.clonedFrom) &&
     x.copy.clonedFrom >= 0 && typeof x.copy.productionChanged === 'boolean' &&
     ['separate', 'none'].includes(x.copy.database) && typeof x.copy.uploads === 'boolean')

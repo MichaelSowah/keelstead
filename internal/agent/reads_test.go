@@ -123,7 +123,7 @@ func (f *readHost) ManagementSettings(_ context.Context, id string) (management.
 	}
 	return management.SiteSettings{}, f.failure
 }
-func (f *readHost) ManagementStaging(_ context.Context, id string) (management.Staging, error) {
+func (f *readHost) ManagementStagingPage(_ context.Context, id string, page, size int) (management.Staging, error) {
 	if f.during != nil {
 		f.during()
 	}
@@ -658,5 +658,18 @@ func TestDeploymentReadDeadline(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("reader blocked the response past its budget")
+	}
+}
+
+func TestMigrationPageBounds(t *testing.T) {
+	l, h, r := readLab(t)
+	r.Action, r.Target = "staging", h.binding.Environment
+	for _, v := range []string{"", "2/25", "1/50", "3/100"} {
+		r.View = v
+		l.check(r, "staging")
+	}
+	for _, v := range []string{"1/101", "2/1", "0/25", "-1/25", "01/25", "9999999999999/100", "1/25/25"} {
+		r.View = v
+		l.check(r, "invalid")
 	}
 }

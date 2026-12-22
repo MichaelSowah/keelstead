@@ -1,8 +1,9 @@
 <script>
 import { useDashboard } from './context.js'
+import ApplicationTypes from './ApplicationTypes.vue'
 import DeploymentDialog from '../src/live/DeploymentDialog.vue'
 import ApplicationDialog from '../src/live/ApplicationDialog.vue'
-export default { components: { ApplicationDialog, DeploymentDialog }, setup: useDashboard }
+export default { components: { ApplicationDialog, ApplicationTypes, DeploymentDialog }, setup: useDashboard }
 </script>
 <template>
   <UModal
@@ -26,7 +27,10 @@ export default { components: { ApplicationDialog, DeploymentDialog }, setup: use
     <template #content>
       <div v-if="modal" class="dialog" role="document">
         <div class="between">
-          <h2>{{ modal.title }}</h2>
+          <h2 aria-live="polite">
+            <Icon v-if="modal.tracking || modal.sending" name="loader" class="spin" />
+            {{ modal.title }}
+          </h2>
           <UButton variant="link" color="neutral" class="ic" @click="closePanel" aria-label="Close">
             <Icon name="x" />
           </UButton>
@@ -44,12 +48,12 @@ export default { components: { ApplicationDialog, DeploymentDialog }, setup: use
           </UCommandPalette>
         </template>
         <template v-if="modal.kind === 'hosts'">
-          <p>This preview manages one server.</p>
+          <p>{{ s.live ? "Current server" : "This preview manages one server." }}</p>
           <UButton variant="link" color="neutral" class="guideLink" @click="go('Overview')">
             <Icon name="server" />
             <span>
               {{ s.settings.Hostname }}
-              <small>Ubuntu 24.04 LTS · {{ s.settings['Server region'] }}</small>
+              <small v-if="!s.live">Ubuntu 24.04 LTS · {{ s.settings['Server region'] }}</small>
             </span>
             <Icon name="arrow-right" />
           </UButton>
@@ -60,7 +64,8 @@ export default { components: { ApplicationDialog, DeploymentDialog }, setup: use
           </UButton>
         </template>
         <template v-if="modal.kind === 'guide'">
-          <p>Explore Keelstead with sample data. Changes made in the preview reset when you reload.</p>
+          <p v-if="s.live">Choose a site to check its status or review a change before submitting it.</p>
+          <p v-else>Explore Keelstead with sample data. Changes made in the preview reset when you reload.</p>
           <UButton variant="link" color="neutral" class="guideLink" @click="utility('palette')">
             <Icon name="search" />
             <span>
@@ -103,7 +108,7 @@ export default { components: { ApplicationDialog, DeploymentDialog }, setup: use
             </span>
             <Icon name="arrow-right" />
           </UButton>
-          <p>Use sample details only. This review is disconnected from your server.</p>
+          <p v-if="!s.live">Use sample details only. This review is disconnected from your server.</p>
         </template>
         <template v-if="modal.kind === 'alerts'">
           <p v-if="!issues.length">No outstanding worker or backup issues.</p>
@@ -126,7 +131,8 @@ export default { components: { ApplicationDialog, DeploymentDialog }, setup: use
         <ApplicationDialog v-if="modal.kind === 'application'" :key="modal.action" :model="modal" @cancel="closePanel" />
         <template v-for="f in [modal.values]">
           <form v-if="['form', 'confirm'].includes(modal.kind)" @submit.prevent="submit" autocomplete="off">
-            <p v-if="modal.text">{{ modal.text }}</p>
+            <p v-if="modal.text" role="status">{{ modal.text }}</p>
+            <p v-if="modal.refreshError" role="alert">The page could not refresh. The job result above is unchanged.</p>
             <dl v-if="modal.facts">
               <div v-for="[key, value] in modal.facts">
                 <dt>{{ key }}</dt>
@@ -168,6 +174,8 @@ export default { components: { ApplicationDialog, DeploymentDialog }, setup: use
             </label>
             <p class="red" role="alert" v-if="modal.error">{{ modal.error }}</p>
             <div class="end">
+              <UButton v-if="modal.retryRead" type="button" variant="link" @click="modal.retryRead()">Check again</UButton>
+              <UButton v-if="modal.receipt" type="button" variant="link" @click="modal.viewJob()">View job</UButton>
               <UButton v-if="modal.registered" variant="link" class="primary" type="button" @click="go('Overview', { id: modal.registered })">Open Overview</UButton>
               <UButton
                 variant="link"
@@ -186,35 +194,13 @@ export default { components: { ApplicationDialog, DeploymentDialog }, setup: use
                 class="primary"
                 :class="{ danger: modal.danger }"
               >
-                {{ modal.label }}
+                {{ modal.tracking ? 'Close' : modal.label }}
               </UButton>
             </div>
           </form>
           <form v-else-if="modal.kind === 'create'" @submit.prevent="advance">
             <template v-if="modal.step === 1">
-              <div class="types">
-                <UButton
-                  variant="link"
-                  color="neutral"
-                  type="button"
-                  v-for="([name, ic, desc], i) in types"
-                  @click="
-                    () => {
-                      setType(i)
-                      advance()
-                    }
-                  "
-                  :class="{ selected: f.type === i }"
-                  :aria-pressed="f.type === i"
-                >
-                  <span class="mark" :class="'mark' + i"><Icon :name="ic" :size="21" /></span>
-                  <span class="grow">
-                    <strong>{{ name }}</strong>
-                    <small>{{ desc }}</small>
-                  </span>
-                  <Icon v-if="f.type === i" name="circle-check" />
-                </UButton>
-              </div>
+              <ApplicationTypes :selected="f.type" @choose="setType($event); advance()" />
             </template>
             <template v-if="modal.step === 2">
               <p class="subform">{{ types[f.type][0] }} · Automatic HTTPS · Generated site user</p>

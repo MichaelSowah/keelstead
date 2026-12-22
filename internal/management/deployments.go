@@ -48,6 +48,7 @@ type CIHistory struct {
 // ApprovedSources is returned solely by a site-scoped sources request.
 // It is never embedded in a deployment, site summary, job or audit entry.
 type ApprovedSources struct {
+	Active        *ApprovedOrigin  `json:"active,omitempty"`
 	EnvironmentID string           `json:"environmentId"`
 	Repository    string           `json:"repository"`
 	Origins       []ApprovedOrigin `json:"origins"`

@@ -71,6 +71,7 @@ export const readCandidate = (id: string, signal: AbortSignal) => read(id, 'cand
 export const readCI = (id: string, signal: AbortSignal) => read(id, 'ci', signal, validCI)
 
 interface Sources {
+  active?: { url: string; address: string }
   environmentId: string
   repository: string
   origins: { url: string; address: string }[]
@@ -78,8 +79,9 @@ interface Sources {
 }
 // Display only. The agent validates and pins the destination. Never request
 // the returned URLs or use this list as an authorization for a deployment.
-export function validSources(x: Sources, id: string) {
-  if (!fields(x, ['environmentId', 'repository', 'origins', 'truncated']) ||
+export function validSources(x: Sources, id: string): boolean {
+  if (!fields(x, ['environmentId', 'repository', 'origins', 'truncated', ...(x?.active ? ['active'] : [])]) ||
+    (x.active && (x.repository !== '' || !validSources({environmentId:id, repository:'', origins:[x.active], truncated:false}, id))) ||
     !validID(id) || x.environmentId !== id || typeof x.repository !== 'string' ||
     !Array.isArray(x.origins) || x.origins.length > 25 || typeof x.truncated !== 'boolean' ||
     (x.truncated && x.origins.length !== 25)) return false

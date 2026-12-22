@@ -1,6 +1,6 @@
 <script>
 import { useDashboard } from './context.js'
-export default { setup: useDashboard }
+export default { setup: useDashboard, data: () => ({ maskedFor: '' }) }
 </script>
 <template>
   <div class="stack" v-if="s.page === 'Staging'">
@@ -27,6 +27,7 @@ export default { setup: useDashboard }
           }}
         </span>
       </div>
+      <p v-if="s.live && a.stage.checks" role="status">Checked {{ a.stage.checkedAt }} · Valid for two minutes. Promotion checks both sites again.</p>
       <div class="compare">
         <div>
           <span class="row">
@@ -65,6 +66,15 @@ export default { setup: useDashboard }
           <strong>{{ v }}</strong>
         </div>
       </div>
+      <div v-if="s.live" class="row wrap gap stageEvidence">
+        <label>Migration evidence
+          <USelect class="ksSelect" :items="[a.stage.migration]" :model-value="a.stage.migration" aria-label="Migration evidence" />
+        </label>
+        <label>Outbound traffic
+          <USelect class="ksSelect" :items="[{label:a.stage.egress,value:'current'}, {label:'Test services only · Not connected yet',value:'test',disabled:true}]" model-value="current" aria-label="Outbound traffic" />
+        </label>
+        <small v-if="a.type === 4">Approve a separate test upstream under Edit release.</small>
+      </div>
       <div class="banner" v-if="a.rev !== a.stage.baseline">
         A production hotfix landed after this copy was made. Refresh staging and rerun checks.
       </div>
@@ -101,15 +111,36 @@ export default { setup: useDashboard }
     <div class="card empty" v-if="curr?.stagingOf">
       <h2>Staging copy</h2>
       <p>This is the private staging copy of {{ curr.stagingOf.name }}.</p>
-      <UButton variant="link" color="neutral" class="primary gap" @click="go('Staging', curr.stagingOf)">
-        <Icon name="globe" />
-        Open {{ curr.stagingOf.name }}
-      </UButton>
+      <div class="row wrap gap stageCopyActions">
+        <UButton variant="link" color="neutral" class="primary gap" @click="go('Staging', curr.stagingOf)">
+          <Icon name="globe" />
+          Open {{ curr.stagingOf.name }}
+        </UButton>
+        <UButton v-if="s.live && curr.staging" variant="link" color="neutral" class="btn gap"
+          v-bind="off('dropStage')" @click="retire(curr)">
+          <Icon name="trash-2" />
+          Remove staging
+        </UButton>
+      </div>
     </div>
     <div class="card empty" v-else-if="curr ? !curr.stage : !stages.length">
       <h2>Test a release privately</h2>
       <p>Create a staging copy with isolated storage and credentials.</p>
-      <UButton variant="link" color="neutral" class="primary gap" @click="clone(curr)">
+      <template v-if="s.live && curr?.prepared">
+        <h3>{{ curr.prepared.domain }} · r{{ curr.rev }}</h3>
+        <p>Private .test route · Empty uploads · Manual retirement</p>
+        <div class="row wrap gap stageAllocation">
+          <label>Database
+            <USelect class="ksSelect" aria-label="Staging database"
+              :items="[{ label: 'Start empty', value: 'empty' }, { label: curr.prepared.policy ? 'Masked copy' : 'Masked copy · Requires an approved policy', value: 'masked', disabled: !curr.prepared.policy }]"
+              :model-value="maskedFor === curr.prepared.id && curr.prepared.policy ? 'masked' : 'empty'"
+              @update:model-value="maskedFor = $event === 'masked' ? curr.prepared.id : ''" />
+          </label>
+          <UButton v-if="curr.prepared.policy && maskedFor === curr.prepared.id" class="primary" @click="clone(curr, 'stage-seed')">Create masked copy</UButton>
+          <UButton v-else class="primary" @click="clone(curr, 'stage-create')">Create private copy</UButton>
+        </div>
+      </template>
+      <UButton variant="link" color="neutral" :class="curr?.prepared ? 'btn gap' : 'primary gap'" @click="clone(curr)">
         <Icon name="git-branch" />
         Clone to staging
       </UButton>

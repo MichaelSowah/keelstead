@@ -78,7 +78,7 @@ func retirementQueue(ctx context.Context, q inspect.Reader, v int, id string, hi
 	}
 	// Preserve terminal results and idempotency, even after a domain is reused.
 	if e = q.QueryRowContext(ctx, `SELECT count(*) FROM (
- SELECT id FROM requests WHERE json_extract(binding,'$.Environment')=?1 OR json_extract(binding,'$.StageID')=?1
+ SELECT id FROM requests WHERE json_extract(binding,'$.Environment')=?1 OR `+peerSQL+`=?1
  UNION SELECT job FROM api_backups WHERE environment=?1 UNION SELECT job FROM api_actions WHERE environment=?1)`, id).Scan(history); e != nil {
 		return e
 	}

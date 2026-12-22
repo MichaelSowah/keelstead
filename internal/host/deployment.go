@@ -28,6 +28,19 @@ func (m SiteManager) ManagementDeployment(ctx context.Context, id, op string, in
 			return e
 		}
 		b = agent.Binding{Server: h.ID, Inventory: inv, Environment: id, Config: s.Config}
+		b.Pair = assignment(s, op, in)
+		if op == "stage-promote" {
+			_, b.Pair, e = promotionPair(ctx, db, s)
+			if e != nil {
+				return e
+			}
+		}
+		if op == "stage-retire" || management.StageVerb(op) != op {
+			_, b.Pair, e = stagePair(ctx, db, s, op)
+			if e != nil {
+				return e
+			}
+		}
 		p, e = m.deploymentPlan(ctx, db, s, b, op, in)
 		return e
 	})
@@ -44,13 +57,38 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 	var p management.DeploymentPlan
 	const invalid = agent.Refusal("invalid")
 	const stale = agent.Refusal("stale_plan")
-	if s.Recovery || s.EnvironmentName != "production" || !management.DeploymentAction(op) {
+	stage := op == "stage-retire" || management.StageVerb(op) != op
+	if s.Recovery || (!stage && s.EnvironmentName != "production") || !management.DeploymentAction(op) {
 		return p, invalid
 	}
 	if v, e := db.BackupSchema(); e != nil || v != inventory.PurgeSchemaVersion {
 		return p, stale
 	}
 	p = management.DeploymentPlan{Action: op, Domain: s.Domain, Type: s.Type, Revision: s.Revision, Health: s.Health, Config: s.Config, Repository: s.Repository, Visibility: s.Mode, Release: releaseDigest(s.Active)}
+	if retiringAction(op) {
+		return m.retirementPlan(ctx, db, s, b, p)
+	}
+	if op == "stage-promote" {
+		return m.promotionReview(ctx, db, s, b, p, in)
+	}
+	if op == "stage-prepare" || allocation(op) {
+		return m.clonePlan(ctx, db, s, b, p, in)
+	}
+	var source site.Site
+	if stage {
+		var pair *agent.Pair
+		var e error
+		source, pair, e = stagePair(ctx, db, s, op)
+		if e != nil || !samePair(b.Pair, pair) {
+			return p, stale
+		}
+		b.Pair = pair
+		op = management.StageVerb(op)
+		if op == "activate" && in.Visibility != "local" || op == "approve-repository" && in.Repository != source.Repository || op == "launch" && s.Container() && (s.Repository != source.Repository || s.Revision == 0 && in.Digest != releaseDigest(source.Active)) {
+			return p, stale
+		}
+		p.Baseline = s.BaselineID
+	}
 	var procs []site.Process
 	if s.Container() {
 		p.Memory = s.MemoryLimit()
@@ -72,7 +110,7 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 	}
 	b.Action = ""
 	digest := func(candidate management.DeploymentPlan) string {
-		return planHash("deployment/v1", b, candidate, in, s.Spec, s.Repository, s.Active, s.Candidate, s.Stopped, s.Mode, s.Uploads, procs)
+		return planHash("deployment/v1", b, candidate, in, s.Spec, s.Repository, s.Active, s.Candidate, s.Stopped, s.Mode, s.Uploads, procs, source, s.MemoryLimit())
 	}
 	var o site.Origin
 	switch op {

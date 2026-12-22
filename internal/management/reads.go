@@ -22,6 +22,7 @@ type Summary struct {
 // "below-target" or "unknown" when the container engine could not be
 // inspected in time; the list never waits for a busy engine.
 type SiteItem struct {
+	PHPVersion string `json:"phpVersion,omitempty"`
 	Summary
 	// Environment is "production" or "staging".
 	Environment  string  `json:"environment"`
@@ -43,6 +44,8 @@ type Worker struct {
 	DrainSeconds int    `json:"drainSeconds"`
 }
 type Environment struct {
+	PHPVersion  string `json:"phpVersion,omitempty"`
+	Environment string `json:"environment,omitempty"`
 	Summary
 	State          string    `json:"state"`
 	SchedulerState string    `json:"schedulerState"`
@@ -281,6 +284,17 @@ type AuditEvent struct {
 
 // AuditEvents are the event codes the audit read returns.
 var AuditEvents = map[string]bool{
+	"stage-prepare.accepted": true, "stage-prepare.transition": true,
+	"stage-create.accepted": true, "stage-create.transition": true,
+	"stage-approve-repository.accepted": true, "stage-approve-repository.transition": true,
+	"stage-approve-origin.accepted": true, "stage-approve-origin.transition": true,
+	"stage-memory.accepted": true, "stage-memory.transition": true,
+	"stage-launch.accepted": true, "stage-launch.transition": true,
+	"stage-discard.accepted": true, "stage-discard.transition": true,
+	"stage-activate.accepted": true, "stage-activate.transition": true,
+	"stage-retire.accepted": true, "stage-retire.transition": true, "retire.accepted": true, "retire.transition": true,
+	"stage-promote.accepted": true, "stage-promote.transition": true,
+	"stage-seed.accepted": true, "stage-seed.transition": true,
 	"reauth.verified": true, "loopback.publish": true,
 	"launch.accepted": true, "launch.transition": true,
 	"discard.accepted": true, "discard.transition": true,
@@ -378,7 +392,29 @@ type StageCopy struct {
 
 // Staging describes a site's place in its application. A production site
 // has Copy or null; a staging copy has Production, its source.
+type MigrationFact struct {
+	ID      string `json:"id"`
+	Applied bool   `json:"applied"`
+}
+type StageFacts struct {
+	Revision  int64             `json:"revision"`
+	Release   *Artifact         `json:"release,omitempty"`
+	Candidate *PrivateCandidate `json:"candidate,omitempty"`
+	Memory    int64             `json:"memoryMiB,omitempty"`
+	Config    int64             `json:"config"`
+	Ledger    string            `json:"ledger"`
+	Egress    string            `json:"egress"`
+}
 type Staging struct {
+	Facts        *StageFacts     `json:"facts,omitempty"`
+	HistoryTotal int             `json:"historyTotal,omitempty"`
+	History      []MigrationFact `json:"history,omitempty"`
+	SourceDigest string          `json:"sourceDigest,omitempty"`
+
+	BaselineID  string `json:"baselineId,omitempty"`
+	StageDomain string `json:"stageDomain,omitempty"`
+	PolicyID    string `json:"policyId,omitempty"`
+
 	Environment string     `json:"environment"`
 	Copy        *StageCopy `json:"copy"`
 	Production  *Summary   `json:"production"`
@@ -421,6 +457,7 @@ type JobPage struct {
 	NextCursor string       `json:"nextCursor"`
 }
 type JobStatus struct {
+	SafetyBackup      string   `json:"safetyBackup,omitempty"`
 	CommittedRevision int64    `json:"committedRevision,omitempty"`
 	PendingFollowUps  []string `json:"pendingFollowUps,omitempty"`
 	JobSummary
@@ -434,6 +471,24 @@ type Target struct{ Server, Inventory, Environment, Domain string }
 
 // JobViews are the only job history filters.
 var JobViews = map[string]bool{"all": true, "active": true, "review": true, "finished": true}
+
+// MigrationPage accepts canonical one-based page numbers only.
+func MigrationPage(view string) (int, int, bool) {
+	if view == "" {
+		return 1, 25, true
+	}
+	n, s, ok := strings.Cut(view, "/")
+	page, err := strconv.Atoi(n)
+	if !ok || err != nil || page < 1 || page > 1000000 || strconv.Itoa(page) != n {
+		return 0, 0, false
+	}
+	switch s {
+	case "25", "50", "100":
+		size, _ := strconv.Atoi(s)
+		return page, size, true
+	}
+	return 0, 0, false
+}
 
 func parseRead(r *http.Request, req *Request) {
 	if r.Method != "GET" || r.ContentLength != 0 || r.URL.RawPath != "" || r.URL.ForceQuery {
@@ -456,6 +511,14 @@ func parseRead(r *http.Request, req *Request) {
 		return
 	}
 	if rest, ok := strings.CutPrefix(r.URL.Path, list+"/"); ok {
+		if id, ok := strings.CutSuffix(rest, "/staging"); ok && len(id) == 36 && !strings.Contains(id, "/") && r.URL.RawQuery != "" {
+			page, sz, both := strings.Cut(r.URL.RawQuery, "&size=")
+			view := strings.TrimPrefix(page, "page=") + "/" + sz
+			if _, _, valid := MigrationPage(view); both && strings.HasPrefix(page, "page=") && valid {
+				req.Action, req.Target, req.View = "staging", id, view
+			}
+			return
+		}
 		if id, ok := strings.CutSuffix(rest, "/logs"); ok && len(id) == 36 && !strings.Contains(id, "/") {
 			parseLogs(r.URL.RawQuery, id, req)
 			return

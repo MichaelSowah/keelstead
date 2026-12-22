@@ -37,7 +37,7 @@ type managementReader interface {
 	ManagementDatabases(context.Context, string) ([]management.Database, error)
 	ManagementBackups(context.Context, string) (management.BackupList, error)
 	ManagementSettings(context.Context, string) (management.SiteSettings, error)
-	ManagementStaging(context.Context, string) (management.Staging, error)
+	ManagementStagingPage(context.Context, string, int, int) (management.Staging, error)
 	ManagementServer(context.Context) (management.ServerFacts, error)
 	ManagementServerSettings(context.Context) (management.ServerSettings, error)
 	// ManagementLogs reads up to limit lines from since up to, not
@@ -78,7 +78,7 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 	bare := r.Action == "recent_releases" || r.Action == "server" || r.Action == "services" || r.Action == "server_backups" || r.Action == "storage" || r.Action == "audit" || r.Action == "server_settings" || history
 	logs := r.Action == "logs"
 	if len(r.Password) != 0 || !list && !logs && r.Cursor != "" || (list || bare) && r.Target != "" ||
-		(r.Action == "jobs" || history || logs) != (r.View != "") ||
+		(r.Action != "staging" && (r.Action == "jobs" || history || logs) != (r.View != "")) ||
 		history && management.HistoryRanges[r.View] == 0 {
 		return a.deny(ctx, "invalid"), nil
 	}
@@ -125,7 +125,11 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 		res.Releases = &list
 	case "staging":
 		var staging management.Staging
-		staging, err = reader.ManagementStaging(ctx, r.Target)
+		page, size, ok := management.MigrationPage(r.View)
+		if !ok {
+			return a.deny(ctx, "invalid"), nil
+		}
+		staging, err = reader.ManagementStagingPage(ctx, r.Target, page, size)
 		res.Staging = &staging
 	case "settings":
 		var settings management.SiteSettings
@@ -306,12 +310,21 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 		}
 		if h.state == Failed {
 			switch result {
-			case "domain_taken", "stale_plan", "image_pull_failed", "readiness_failed", "capacity", "storage", "port_reserved", "port_range_overlap", "unavailable":
+			case "retirement_pending", "domain_taken", "stale_plan", "image_pull_failed", "readiness_failed", "capacity", "storage", "port_reserved", "port_range_overlap", "unavailable":
 				out.ResultCode = result
 			}
 		}
-		if (h.operation == "rollback" || h.operation == "activate" || h.operation == "restart") && (h.state == Success || h.state == Switched) {
+		if (h.operation == "rollback" || h.operation == "activate" || h.operation == "stage-promote" || h.operation == "stage-activate" || h.operation == "restart") && (h.state == Success || h.state == Switched) {
 			out.CommittedRevision = h.revision + 1
+			if h.operation == "stage-promote" {
+				if lookup, ok := reader.(interface {
+					ManagementSafety(context.Context, string) (string, error)
+				}); ok {
+					if receipt, e := lookup.ManagementSafety(ctx, id); e == nil && backup.ValidID(receipt) {
+						out.SafetyBackup = receipt
+					}
+				}
+			}
 			if h.state == Switched {
 				out.PendingFollowUps = []string{"workers", "scheduler", "cleanup"}
 			}

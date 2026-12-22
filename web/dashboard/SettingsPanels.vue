@@ -1,8 +1,9 @@
 <script>
 import { useDashboard } from './context.js'
 import DashboardPanel from './DashboardPanel.vue'
+import ListPager from '../src/ListPager.vue'
 import RecordTable from './RecordTable.vue'
-export default { components: { DashboardPanel, RecordTable }, setup: useDashboard }
+export default { components: { DashboardPanel, RecordTable, ListPager }, setup: useDashboard }
 </script>
 <template>
   <DashboardPanel
@@ -10,7 +11,7 @@ export default { components: { DashboardPanel, RecordTable }, setup: useDashboar
     :key="s.area + s.sid + s.page + title"
     :id="sl(title)"
     :title="title"
-    :count="closed ? null : recs.rows?.length"
+    :count="closed ? null : s.live && title === 'Migrations' ? curr.migrationTotal : recs.rows?.length"
     :show-header="!recs.config"
     :collapsible="!!curr"
     :initial="i === 0 && !['Backups', 'Files & SSH'].includes(s.page)"
@@ -22,7 +23,7 @@ export default { components: { DashboardPanel, RecordTable }, setup: useDashboar
         v-if="recs.add && !editing && !closed"
         class="btn smallbtn"
         v-bind="recs.add.attrs"
-        @click.stop.prevent="recs.add.fn()"
+        @click.stop.prevent="!recs.add.attrs?.disabled && recs.add.fn()"
       >
         <Icon v-if="recs.add.icon" :name="recs.add.icon" :size="15" />
         {{ recs.add.name }}
@@ -101,7 +102,7 @@ export default { components: { DashboardPanel, RecordTable }, setup: useDashboar
           v-if="editing?.key !== title"
           class="btn"
           v-bind="recs.attrs"
-          @click="inlineAt(title, recs.edit)"
+          @click="!recs.attrs?.disabled && inlineAt(title, recs.edit)"
         >
           <Icon name="pencil" />
           Edit
@@ -148,6 +149,12 @@ export default { components: { DashboardPanel, RecordTable }, setup: useDashboar
               <dd><UInput class="ksInput" v-model="editing.values.Expression" required /></dd>
             </div>
           </dl>
+          <dl v-if="recs.locked">
+            <div v-for="[key, value] in recs.fields.filter(([k]) => recs.locked.includes(k))" :key="key">
+              <dt>{{ key }}<small>Not connected yet</small></dt>
+              <dd><UInput :aria-label="key" disabled :model-value="value" /></dd>
+            </div>
+          </dl>
           <p class="red" role="alert" v-if="editing.error">{{ editing.error }}</p>
           <div class="end">
             <UButton type="button" color="neutral" variant="outline" @click="editing = null">Cancel</UButton>
@@ -161,7 +168,8 @@ export default { components: { DashboardPanel, RecordTable }, setup: useDashboar
           <div v-for="[k, v] in recs.fields">
             <dt>
               {{ k }}
-              <small v-if="fieldHelp[k]">{{ fieldHelp[k] }}</small>
+              <small v-if="recs.locked?.includes(k)">Not connected yet</small>
+              <small v-else-if="fieldHelp[k]">{{ fieldHelp[k] }}</small>
             </dt>
             <dd>{{ v }}</dd>
           </div>
@@ -173,7 +181,7 @@ export default { components: { DashboardPanel, RecordTable }, setup: useDashboar
           <UButton variant="link" color="neutral" class="btn" v-bind="off('stopSite')" @click="stopSite(curr)">
             {{ curr.stopped ? 'Start site' : 'Stop site' }}
           </UButton>
-          <UButton variant="link" color="neutral" class="btn red" v-bind="off('retire')" @click="retire(curr)">Retire site</UButton>
+          <UButton variant="link" color="neutral" class="btn red" v-bind="off('retire')" :disabled="curr.privateRecovery || off('retire').disabled" @click="retire(curr)">Retire site</UButton>
         </div>
       </template>
     </div>
@@ -232,6 +240,9 @@ export default { components: { DashboardPanel, RecordTable }, setup: useDashboar
         </div>
       </form>
     </RecordTable>
+    <ListPager v-if="s.live && title === 'Migrations' && curr.migrationTotal" kind="Migration"
+      :total="curr.migrationTotal" :number="curr.migrationPage" :size="curr.migrationSize"
+      @go="pageMigrations(curr,$event,curr.migrationSize)" @resize="pageMigrations(curr,1,$event)" />
     </template>
   </DashboardPanel>
 </template>

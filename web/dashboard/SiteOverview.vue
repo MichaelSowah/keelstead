@@ -46,7 +46,14 @@ export default { setup: useDashboard }
               <dt>{{ field }}</dt><dd>{{ curr.settings[field] }}</dd>
             </div>
           </template>
-          <div v-if="destination(curr)">
+          <div v-if="s.live && curr.rev && curr.type === 4">
+            <dt>Upstream URL</dt>
+            <dd><UButton class="link" variant="link" @click="showDestination(curr)">Show live destination</UButton></dd>
+          </div>
+          <div v-else-if="s.live && curr.container && curr.settings['HTTP port']">
+            <dt>Application port</dt><dd>{{ curr.settings['HTTP port'] }}</dd>
+          </div>
+          <div v-else-if="destination(curr)">
             <dt>{{ directory.label }}</dt>
             <dd class="siteDestination">{{ destination(curr) }}</dd>
           </div>

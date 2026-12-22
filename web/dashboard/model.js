@@ -189,7 +189,7 @@ export function createModel(source) {
   const metricRows = computed(() => s.metricRows ?? metrics)
   const history = computed(() => s.history !== false)
   const rangeAttrs = computed(() =>
-    history.value ? {} : { 'aria-disabled': 'true', title: 'History arrives in v0.4.5' }
+    history.value ? {} : { disabled: true, 'aria-disabled': 'true', title: 'History arrives in v0.4.5' }
   )
   function pickRange(i) {
     if (history.value) s.range = i
@@ -225,7 +225,10 @@ export function createModel(source) {
   }
 
   // `need` names the source action behind the button: off when not provided.
-  const act = (name, fn, icon = '', need = '') => ({ name, fn, icon, attrs: need ? off(need) : {} })
+  const act = (name, fn, icon = '', need = '') => {
+    const attrs = need ? off(need) : {}
+    return { name, fn: attrs.disabled ? notConnected : fn, icon, attrs }
+  }
   const pill = (label) => ({ pill: label })
   const label = (name, sub, site) => ({ name, sub, site })
   const table = (headers, rows, add = null, empty = 'No entries yet.') => ({
@@ -270,7 +273,7 @@ export function createModel(source) {
       ls = focused.value,
       bs = s.backups.filter((x) => (a ? x.site === a.id : !x.site))
     if (p === 'Deployments' && t === 'Build settings')
-      return conf(
+      return s.live ? provided.sourceSettings(a) : conf(
         'Release source',
         a.repo,
         [
@@ -281,6 +284,11 @@ export function createModel(source) {
         ],
         'Release images stay immutable. Environment values are injected separately.'
       )
+    if (source.connected && p === 'Deployments' && t === 'Migrations')
+      return table('Migration job|Result', (a.migrationFacts || []).map(x =>
+        row([x.id, x.applied ? 'Applied' : 'Inspect ledger'])),
+        act('Reconcile', () => cli('Reconcile migrations', a.name, 'keelstead site reconcile')),
+        'No migration jobs recorded.')
     if (p === 'Deployments' && t === 'Migrations')
       return table(
         'Migration|Status|Runs',
@@ -332,6 +340,7 @@ export function createModel(source) {
                   r.note ?? r.title
                 )
               ),
+              s.live && live && act('Deploy', () => deploy(site), '', 'deploy'),
               s.live ? (live ? act('Roll back', () => rollback(site), '', 'rollback') : null)
                 : live ? act('Deploy', () => deploy(site), '', 'deploy') : act('Roll back', () => rollback(site, r), '', 'rollback')
             )
@@ -798,6 +807,8 @@ export function createModel(source) {
       const keys = fields.map((f) => (Array.isArray(f) ? f[0] : f))
       const values = Object.fromEntries(keys.map((k) => [k, current[k]]))
       const spec = conf('Runtime settings', values, fields, 'Test runtime changes in staging before promoting them.')
+      // Only the sample adapter may create simulated candidates.
+      if (source.connected) return provided.runtimeSettings(a, spec)
       spec.edit = () =>
         form(
           'Runtime settings',
@@ -1144,8 +1155,8 @@ export function createModel(source) {
       item('Settings', 'settings', () => go('Settings', a))
     ]
     const power = a.stopped
-      ? item('Start site', 'play', () => stopSite(a), { disabled: missing('stopSite') })
-      : item('Stop site', 'square', () => stopSite(a), { color: 'error', class: 'stopAction', disabled: missing('stopSite') })
+      ? item('Start site', 'play', () => stopSite(a), { disabled: missing('stopSite') || (s.live && (!a.container || a.staging || !a.rev)) })
+      : item('Stop site', 'square', () => stopSite(a), { color: 'error', class: 'stopAction', disabled: missing('stopSite') || (s.live && (!a.container || a.staging || !a.rev)) })
     return [access, changes, pages, [power]]
   }
   watch(
@@ -1166,16 +1177,13 @@ export function createModel(source) {
   })
 
 
-  function notConnected() {
-    note('Not connected yet')
-  }
+  function notConnected() {}
   const ctx = { act, active, add, centerActiveTab, checkmark, choose, cli, closePanel, collection, conf, confirm, copyDomain, curr, del, dialog, dismiss, download, editing, exists, filtered, focused, form, fsUI, hasChanges, health, host, info, inlineAt, jump, label, markStatus, modal, note, open, panels, pill, ranges, recordsFor, row, s, saveEdit, selectServerTab, serverNav, serverTabs, showMetric, shownPanels, siteActions, stages, submit, tab, tabDrafts, table, tabs, timer, update, validDomain }
   const provided = source.actions(ctx)
   const x = new Proxy(provided, { get: (t, k) => (k in t ? t[k] : notConnected) })
   const { accountEdit, activate, advance, backup, capture, changeStage, clone, cooldown, create, dbUser, deploy, directory, drafts, dropStage, edit, editDomains, editList, editWorker, expiry, fileActions, fileAdd, fileSet, fm, go, job, leaveAuth, login, logout, logs, exportLogs, olderLogs, makeBackup, manualSnapshot, metricData, metricVal, newDB, pause, problems, promote, purge, readAdminSetup, record, remove, resolveError, retire, rollback, rootPath, route, runCapture, runChecks, scheduleBackup, serverReload, service, setType, setupKey, simulate, startBackup, stopSite, switchAuth, syncAdminSetup, taskDetails, testStage, tick, uuid } = x
-  // Buttons for actions the source does not provide: Nuxt UI dims aria-disabled
-  // buttons, the title says why, and a click still reports it.
-  const off = (name) => (name in provided ? {} : { 'aria-disabled': 'true', title: 'Not connected yet' })
+  const off = (name) => (name in provided ? {} :
+    { disabled: true, 'aria-disabled': 'true', title: 'Not connected yet' })
   provided.start?.()
   return {
     ...workspace({
@@ -1198,6 +1206,9 @@ export function createModel(source) {
     serverTabs,
     selectServerTab,
     shownPanels,
+    showDestination: provided.showDestination,
+    checkCapture: provided.checkCapture,
+    checkConnection: provided.checkConnection,
     ready,
     off,
     editing,
@@ -1270,6 +1281,7 @@ export function createModel(source) {
     exportLogs,
     olderLogs,
     loadMoreSites: x.loadMoreSites,
+    pageMigrations: x.pageMigrations,
     reviewRestore,
     download,
     statuses,

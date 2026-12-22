@@ -4,6 +4,7 @@
 package inventory
 
 import (
+	"context"
 	"crypto/hmac"
 	"encoding/hex"
 	"errors"
@@ -84,6 +85,9 @@ func (p MigrationPlan) MatchCommands(key []byte, commands [][]string) error {
 }
 
 func (s *Store) ReconcileMigrations(prod, stage site.Site) (MigrationPlan, error) {
+	return s.ReconcileMigrationsContext(context.Background(), prod, stage)
+}
+func (s *Store) ReconcileMigrationsContext(ctx context.Context, prod, stage site.Site) (MigrationPlan, error) {
 	var p MigrationPlan
 	if prod.ID == stage.ID || stage.ApplicationID != prod.ID || stage.EnvironmentName != "staging" || prod.EnvironmentName != "production" || stage.ServerID != prod.ServerID {
 		return p, errors.New("expected a related production and staging pair")
@@ -92,11 +96,11 @@ func (s *Store) ReconcileMigrations(prod, stage site.Site) (MigrationPlan, error
 		return p, errors.New("expected matching, independent database assignments")
 	}
 	var err error
-	p.Production, err = s.Migrations(prod.ID)
+	p.Production, err = s.migrationsContext(ctx, prod.ID)
 	if err != nil {
 		return p, err
 	}
-	p.Staging, err = s.Migrations(stage.ID)
+	p.Staging, err = s.migrationsContext(ctx, stage.ID)
 	if err != nil {
 		return p, err
 	}
