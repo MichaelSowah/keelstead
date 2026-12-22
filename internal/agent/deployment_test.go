@@ -438,3 +438,58 @@ func TestSettingDraftWithdrawn(t *testing.T) {
 		}
 	}
 }
+
+func TestDatabaseAdmission(t *testing.T) {
+	for _, withdraw := range []bool{false, true} {
+		l, h, r := actionLab(t)
+		r.Action = "database-create"
+		r.Body = []byte(fmt.Sprintf(`{"name":"orders","typedDomain":"one.test","expectedRevision":3,"planDigest":"%s"}`, testDigest))
+		l.check(r, "reauth_required")
+		preview := r
+		preview.Action += "_preview"
+		preview.Key = ""
+		preview.Body = []byte(`{"name":"orders"}`)
+		l.check(preview, "deployment_preview")
+		v := r
+		v.Action = "reauth"
+		v.Body = nil
+		v.Target = ""
+		v.Verification = &management.Verification{Environment: r.Target, Operation: r.Action, Plan: testDigest}
+		v.Password = []byte(testPassword)
+		l.check(v, "verified")
+		id := l.check(r, "accepted").Submission.JobID
+		if l.check(r, "replayed").Submission.JobID != id {
+			t.Fatal("duplicate")
+		}
+		h.execute = func(_ context.Context, j Job, r Request, start func() bool) Result {
+			if r.Selection.Name != "orders" {
+				t.Fatal(r.Selection.Name)
+			}
+			state(t, l.queue, id, "queued")
+			if withdraw {
+				_, e := l.queue.Cancel(id)
+				must(t, e)
+				if start() {
+					t.Fatal("withdrawn job claimed")
+				}
+				return Result{State: Blocked}
+			}
+			if !start() {
+				t.Fatal("claim failed")
+			}
+			state(t, l.queue, id, background)
+			if _, err := l.queue.Cancel(id); err == nil {
+				t.Fatal("cancelled after claim")
+			}
+			return Result{Success, "complete"}
+		}
+		_, e := l.queue.runData(t.Context())
+		must(t, e)
+		if withdraw {
+			state(t, l.queue, id, Cancelled)
+		} else {
+			state(t, l.queue, id, Success)
+		}
+		assertCount(t, l.s.db, 1, "audit WHERE event='database-create.accepted'")
+	}
+}

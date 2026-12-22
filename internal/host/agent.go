@@ -252,7 +252,9 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 	if r.Operation == "stage-seed" {
 		ctx = asCaller(ctx, exclusive)
 	}
-	if r.Operation == "backup" {
+	if r.Operation == "database-create" {
+		ctx = context.WithValue(ctx, captureKey{}, &captureOwner{request: j.ID})
+	} else if r.Operation == "backup" {
 		ctx = standalone(ctx, agentCopy)
 		ctx.Value(captureKey{}).(*captureOwner).request = j.ID
 	} else if r.Operation == "promote" || r.Operation == "stage-promote" {
@@ -339,6 +341,21 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 		ctx = context.WithValue(ctx, writerKey{}, queuedWriter{db, h})
 		if r.Operation == "stage-seed" {
 			result = m.seedRequest(ctx, db, r)
+			return nil
+		}
+		if r.Operation == "database-create" {
+			outcome := m.databaseRequest(ctx, db, r)
+			if outcome.State == agent.Success {
+				result = outcome
+				return nil
+			}
+			if ctx.Value(captureKey{}).(*captureOwner).guard.writer == nil {
+				return nil
+			}
+			if err = db.FinishRequest(outcome.State, outcome.Info); err != nil {
+				return err
+			}
+			result = outcome
 			return nil
 		}
 		outcome := m.dispatch(ctx, db, r, approved)
@@ -688,6 +705,11 @@ func interruptedOutcome(db *inventory.Store, id string) (agent.Result, error) {
 	op, e := db.RequestOperation(id)
 	if e != nil {
 		return interrupted, e
+	}
+	if op == "database-create" {
+		// Completion and journal success commit together. No earlier
+		// provisioning steps prove that application grants are complete.
+		return agent.Result{State: agent.Failed, Info: "database_incomplete"}, nil
 	}
 	if retiringAction(op) {
 		if state, info := db.RetirementOutcome(id); state != "" {

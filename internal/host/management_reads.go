@@ -342,15 +342,25 @@ func (m SiteManager) ManagementDatabases(ctx context.Context, id string) ([]mana
 	d := management.Database{Name: s.Database.Name, Engine: "postgresql-16", Status: "incomplete"}
 	if s.Database.State == "complete" {
 		d.Status = "ready"
+		d.Applied = s.Active.ID != "" && !s.Stopped && s.Active.Config >= s.Database.Config
+		d.Access = "unknown"
 		select {
 		case databaseSlots <- struct{}{}:
 			defer func() { <-databaseSlots }()
 			ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 			defer cancel()
+			if postgres.InspectManaged(ctx, s.Database, true) == nil {
+				d.Access = "verified"
+			}
 			if size, e := databaseSize(ctx, s.Database); e == nil {
 				d.SizeBytes = &size
 			}
 		default:
+		}
+	}
+	if d.Status == "incomplete" {
+		if busy, e := m.host.reservations(ctx); e == nil && busy.WorkRequest != "" && busy.has(s.Domain) {
+			d.Status = "provisioning"
 		}
 	}
 	return append(out, d), nil

@@ -101,7 +101,7 @@ func (q *Queue) recover() error {
 			return err
 		}
 		var result Result
-		if job.State == background {
+		if job.State == background && job.Operation != "database-create" {
 			// No replay after the claim. Until a verb can prove an exact
 			// result from its evidence it must retain a review hold.
 			result = Result{Review, "interrupted background job"}
@@ -673,14 +673,15 @@ func (q *Queue) runOne() (bool, error) {
 func (q *Queue) run(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	done := make(chan error, 2)
+	done := make(chan error, 3)
+	go func() { done <- q.dataLoop(ctx) }()
 	for range 2 {
 		go func() { done <- q.dispatch(ctx) }()
 	}
 	first := <-done
 	cancel()
 	q.stop()
-	return errors.Join(first, <-done)
+	return errors.Join(first, <-done, <-done)
 }
 
 func (q *Queue) dispatch(ctx context.Context) error {

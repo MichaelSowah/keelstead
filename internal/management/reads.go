@@ -127,6 +127,8 @@ type DomainList struct {
 // the size could not be read in time or the database is incomplete. Physical
 // names, roles and credentials never leave the agent.
 type Database struct {
+	Access    string `json:"access,omitempty"`
+	Applied   bool   `json:"applied,omitempty"`
 	Name      string `json:"name"`
 	Engine    string `json:"engine"`
 	Status    string `json:"status"`
@@ -299,6 +301,7 @@ var AuditEvents = map[string]bool{
 	"scheduler-enable.accepted": true, "scheduler-enable.transition": true,
 	"env-set.accepted": true, "env-set.transition": true,
 	"env-unset.accepted": true, "env-unset.transition": true,
+	"database-create.accepted": true, "database-create.transition": true,
 	"uploads-enable.accepted": true, "uploads-enable.transition": true,
 	"stage-prepare.accepted": true, "stage-prepare.transition": true,
 	"stage-create.accepted": true, "stage-create.transition": true,

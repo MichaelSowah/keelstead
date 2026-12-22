@@ -100,6 +100,16 @@ func replaceHBA(before, after []byte) error {
 	if err = f.Close(); err != nil {
 		return err
 	}
+	// Provisioning may now run concurrently with CLI work on another
+	// site. Serialize compare-and-rename only, never a PostgreSQL call.
+	dir, err := os.Open(filepath.Dir(hba))
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	if err = syscall.Flock(int(dir.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		return errors.New("authentication file busy")
+	}
 	data, err := os.ReadFile(hba)
 	if err != nil || !bytes.Equal(before, data) {
 		return errors.New("PostgreSQL authentication settings changed")

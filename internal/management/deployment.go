@@ -112,10 +112,10 @@ func ConfigAction(op string) bool {
 	return op == "env-set" || op == "env-unset" || op == "uploads-enable"
 }
 func RuntimeProtected(op string) bool {
-	return ConfigAction(op) || ProcessAction(op) && op != "worker-scale"
+	return op == "database-create" || ConfigAction(op) || ProcessAction(op) && op != "worker-scale"
 }
 func DeploymentAction(op string) bool {
-	if ConfigAction(op) || ProcessAction(op) {
+	if op == "database-create" || ConfigAction(op) || ProcessAction(op) {
 		return true
 	}
 	if StageVerb(op) != op {
@@ -128,7 +128,7 @@ func DeploymentAction(op string) bool {
 	return false
 }
 func Typed(op string) bool {
-	return ConfigAction(op) || ProcessAction(op) || op == "retire" || strings.HasPrefix(op, "stage-") || op == "activate" || op == "approve-origin" || op == "approve-repository" || op == "stop" || op == "restart"
+	return op == "database-create" || ConfigAction(op) || ProcessAction(op) || op == "retire" || strings.HasPrefix(op, "stage-") || op == "activate" || op == "approve-origin" || op == "approve-repository" || op == "stop" || op == "restart"
 }
 
 // encoding/json substitutes U+FFFD for unpaired UTF-16 escapes.
@@ -215,6 +215,8 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 	stage := StageVerb(op) != op
 	op = StageVerb(op)
 	switch op {
+	case "database-create":
+		ok = take("name") && site.DatabaseName(in.Name) == nil
 	case "env-set", "env-unset":
 		ok = take("name") && site.ValidateChanges(map[string]site.Setting{in.Name: {}}) == nil
 		if op == "env-set" {
