@@ -367,7 +367,7 @@ async function run(engine) {
     await dialog().waitFor({state:'detached'})
     await p.goto(base+resumed+'#workers-cron')
     await keptGroups.locator('tbody tr').nth(2).waitFor()
-    assert.deepEqual((await keptGroups.locator('tbody tr').allInnerTexts()).map(squash).slice(2),['mail Custom command 0 / 0 60 s Suspended Slots Scale Disable Force'])
+    assert.deepEqual((await keptGroups.locator('tbody tr').allInnerTexts()).map(squash).slice(2),['mail Custom command 3 saved 60 s Suspended Slots Scale Disable Force'])
     // An ordinary site keeps the approved note.
     assert.equal(await restoreNote(site),'Restores require the local CLI. Review a recovery point for next steps.')
     await p.goto(base+site+'#settings')

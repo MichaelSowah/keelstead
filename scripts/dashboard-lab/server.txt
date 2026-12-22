@@ -564,7 +564,7 @@ func (h demoHost) ManagementProcesses(ctx context.Context, id string, page, size
 		out.Groups = append(out.Groups, g)
 	}
 	if id == sample(12).ID {
-		out.Groups = append(out.Groups, management.ProcessGroup{Group: "mail", Drain: 60, State: "suspended"})
+		out.Groups = append(out.Groups, management.ProcessGroup{Group: "mail", Saved: 3, Drain: 60, State: "suspended"})
 	}
 	out.Total = len(out.Groups)
 	return out, err
