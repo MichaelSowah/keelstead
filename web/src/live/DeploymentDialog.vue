@@ -247,6 +247,7 @@ onUnmounted(() => { password.value = ''; controller.abort() })
 
 <template>
   <form class="applicationFlow deployFlow" @submit.prevent="submit" autocomplete="off">
+    <div class="reviewBody">
     <div class="registrationDomain">{{ stage ? 'Staging' : 'Production' }}<strong>{{ site.name }}</strong></div>
     <p v-if="stage && !retiring">Private staging · {{ site.name }}. Changes here do not update production settings.</p>
     <p :class="{ caution: ['approve-repository', 'stop'].includes(action) }">{{ advice[action] }}</p>
@@ -315,6 +316,7 @@ onUnmounted(() => { password.value = ''; controller.abort() })
       <small>Upload copying and automatic expiry · Not connected yet</small>
     </div>
     <p v-if="problem" role="alert" :class="uncertain ? 'caution' : 'red'">{{ problem }}</p>
+    </div>
     <div class="end">
       <UButton variant="link" color="neutral" class="btn" type="button" :disabled="model.sending" @click="$emit('cancel')">{{ uncertain ? 'Close' : 'Cancel' }}</UButton>
       <UButton v-if="review && editable && !promotion && !uncertain" variant="link" color="neutral" class="btn" type="button" :disabled="busy" @click="edit">Edit</UButton>

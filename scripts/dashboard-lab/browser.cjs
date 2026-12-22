@@ -107,8 +107,13 @@ async function run(engine) {
           const line=[...range.getClientRects()].find(r=>r.width && r.height)
           return !!line && line.left>tick.right && Math.abs((tick.top+tick.bottom-line.top-line.bottom)/2)<=4
         })
-        return {visible,aligned,scroll:panel.scrollTop}
+        return {visible,aligned,scroll:panel.scrollTop,side:panel.classList.contains('reviewSide'),
+          width:box.width, right:box.right}
       })
+      if (screen==='promotion-schema') {
+        assert(measured.side && measured.width>=Math.min(width,680), 'promotion slideover width')
+        assert(Math.abs(measured.right-width)<=1, 'anchored right')
+      }
       assert.equal(measured.scroll,0,screen+' already scrolled '+width)
       assert(measured.visible,screen+' footer '+width)
       assert.deepEqual(measured.aligned,checkbox ? [true] : [],screen+' checkbox '+width)
