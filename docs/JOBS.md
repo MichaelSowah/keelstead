@@ -141,6 +141,16 @@ Once `site.promote.intent` appears in the journal, rollback waits for the promot
 
 `job ack` checks the inventory identity and refuses to release a hold with unfinished steps or an uncertain migration awaiting [review](CLI.md#reconcile-migration-history). Acknowledgement releases the queue hold and preserves the historical result. `doctor` skips intentionally stopped sites. On a running site it reports outstanding drains, missing or restarting processes, conflicting container IDs and workers without inventory records. For a missing or exited scheduler, `site scheduler DOMAIN --status` names worker slots blocking startup. Worker failures leave a running scheduler on the committed release in place.
 
+**Interrupted staging upload copy.** Leave production stopped during
+inspection. Check `keelstead job journal ID` and the files on both sides
+before accepting the result. If a failed cleanup still reserves both
+sites, correct the storage problem, then run `keelstead job ack ID` on
+v0.3.13. This retries cleanup for that interrupted request and clears
+the review hold only after settlement. If it refuses, inspect the cause
+and retry the same ID once resolved. Never remove the work ticket or
+scratch by hand. Recovery cannot replay the copy or replace live files.
+Check staging and start production explicitly when ready.
+
 A process can be running between crashes. For a process with at least two Docker restarts and less than two minutes of current uptime, `doctor` checks for two exits in the last two minutes. A container created within that window already has enough evidence in its restart count. For older containers it checks recent Docker events by container ID. Docker history can be incomplete. If the query fails or returns no matching exits, the warning says history is unavailable. After two minutes of continuous uptime the restart warning clears. This check never restarts a worker or changes scheduler ownership.
 
 **Recovery caution for `v0.3.1-dev.3`.** The [live drill](milestones/v0.3.1-review.md#live-vps-drill) showed that `job ack` can release a hold while a migration is still running. Wait for every linked operation to finish and [reconcile the migration](CLI.md#reconcile-migration-history) before acknowledging. The request journal can still show `started` after recovery. Compare the queue result, site revision and database effects before acting. Check `keelstead site worker DOMAIN --status` after a switch because `doctor` can report OK while a worker repeatedly restarts.

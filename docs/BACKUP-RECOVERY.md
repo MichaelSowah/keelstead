@@ -73,6 +73,14 @@ A scheduled capture stopped for rollback can retry **once** after the rollback c
 
 ## Attempts and local retention
 
+**Dashboard catalogue limit.** Keelstead keeps attempt records even
+after local archive pruning. The dashboard checks at most 4,096 entries
+per directory, across the host and all sites. At the next entry it
+refuses the catalogue rather than showing an incomplete list. Ten daily
+schedules alone can reach that point in about 410 days. Retries, manual
+runs and transfers can bring it forward. Use `keelstead backup history`
+to inspect attempts. Do not remove records by hand.
+
 `keelstead backup history` lists captures, scheduled runs, promotion backups, per-site fallback attempts and off-site transfers, newest first. A durable `unfinished` record also covers an interrupted command. Check whether it is still running before retrying. `doctor` reports the latest local whole-host backup age, or `never`, and warns on incomplete latest attempts or an age over 36 hours. Age uses receipt timestamps and file sizes. Run `backup verify` for the full checksum. Each run adds a `verify` record with its result, which the dashboard shows; `doctor` ignores those records.
 
 Starting in `v0.3.2-dev.3`, a subsequent capture or `keelstead site reconcile` with no pending route, power or command work reclaims abandoned `.capture-*` directories. Cleanup runs under the host writer lock and skips locked directories, links, nested directories and unfamiliar files. It preserves published backups and the original attempt history. Avoid deleting scratch directories by hand while a capture may be running.
@@ -116,7 +124,9 @@ journalctl -u "keelstead-backup-$SCHEDULE_ID.service"
 keelstead backup unschedule "$SCHEDULE_ID"
 ```
 
-Use the printed schedule UUID for `SCHEDULE_ID`. Each host or environment gets one persistent systemd timer. Repeat the command to update the time. A missed run can start when the timer becomes active again. Check the journal for a new backup ID and checksum. Check disk space and alert on failed or overdue runs externally. Timers queue behind other scheduled captures. Each service has a six-hour limit including queue time. Ordinary changes can still make capture fail, so check the result after a busy deployment window.
+Use the printed schedule UUID for `SCHEDULE_ID`. Each host or environment gets one persistent systemd timer. Repeat the command to update the time. Saving a schedule or turning it back on can start a missed backup immediately, even while dispatch is paused. A missed run can also start after downtime. If a run started before the change, refresh the stale preview. A verified catch-up after saving requires no second save. Check the journal for a new backup ID and checksum. Check disk space and alert on failed or overdue runs externally. Timers queue behind other scheduled captures. Each service has a six-hour limit including queue time. Ordinary changes can still make capture fail, so check the result after a busy deployment window.
+
+**Last run failed** describes the backup service. A recognized timer remains editable. Check the service journal for the failure. You can change the time or disable the timer without `systemctl reset-failed`. An inconsistent schedule still needs inspection.
 
 Unscheduling disables the timer and keeps its unit files, any running capture and all prior backups. Retiring a site leaves the timer bound to the retired UUID. Disable it explicitly. A new site at the same domain needs its own schedule. Recreate schedules deliberately after a restore.
 
