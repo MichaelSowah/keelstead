@@ -15,10 +15,11 @@ base = pathlib.Path.cwd() / 'scripts/acceptance/data'
 files[str(host.parent/'agent/data_lab.go')] = str(base/'bridge.txt')
 files[str(host/'a2_writer_test.go')] = str(base/'writer.txt')
 for source, hooks in [
-    ('snapshot.go', [('if err = live.Snapshot(ctx, p.path);', 'snapshot')]),
+    ('snapshot.go', [('// The live file and VACUUM INTO snapshot', 'snapshot')]),
     ('backup.go', [('capture, stop := watchCapture(ctx)', 'claim'),
                    ('if err = checkArchive(ctx, path, r);', 'verification'),
-                   ('if err = parent.Sync();', 'publish-sync')]),
+                   ('if err = parent.Sync();', 'publish-sync'),
+                   ('return r, l.recordArchiveCoverage(ctx, m, r)', 'records')]),
     ('routes.go', [('if s.Direct() && op == "site.restart" {', 'writer')]),
 ]:
     text = (host/source).read_text()
@@ -32,4 +33,14 @@ for source, hooks in [
     files[str(host/source)] = str(out/source)
 (out/'overlay.json').write_text(json.dumps({'Replace':files}))
 PY
-go test -count=1 -overlay="$tmp/overlay.json" -run '^TestDataStorage' -v ./internal/host
+GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go test -c -overlay="$tmp/overlay.json" -o "$tmp/storage" ./internal/host
+# Put the inventory, load file and backup root on the guest filesystem,
+# never in Podman's temporary memory filesystem or the Mac fixture mount.
+podman run --rm -i --pull=never --network=none -v "$tmp:/fixture:ro" --entrypoint bash localhost/keelstead-dashboard-lab -seu <<'LAB'
+mkdir -m700 /disk
+export TMPDIR=/disk
+uname -sm
+df -T "$TMPDIR"
+test "$(stat -f -c %T "$TMPDIR")" != tmpfs
+/fixture/storage -test.run '^TestDataStorage$' -test.v -test.timeout 20m
+LAB

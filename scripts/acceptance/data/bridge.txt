@@ -96,6 +96,9 @@ func (l *DataLab) Claim(ctx context.Context, id, op, phase string) {
 	}
 	l.must(checkActions(s))
 }
+func (l *DataLab) Yielded(id string) {
+	l.must(l.Q.store.finish(id, Result{Cancelled, "backup stopped for emergency rollback"}))
+}
 func (l *DataLab) Finish(id, result string) {
 	l.must(l.Q.store.finish(id, Result{Success, result}))
 }

@@ -3,7 +3,13 @@ package host
 
 import (
 	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -13,101 +19,233 @@ import (
 
 var labIO = func(context.Context, string) {}
 
+// Grow actual inventory pages that survive VACUUM INTO. A completed
+// synthetic journal record has no effect on site or queue admission.
+func storageInventory(t *testing.T, path string, mib int) float64 {
+	if mib > 0 {
+		db, e := sql.Open("sqlite", path)
+		must(t, e)
+		_, e = db.Exec(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<?)
+ INSERT INTO jobs(id,operation,target,step,finished_at)
+ SELECT printf('lab-%08d',i),'fixture','storage',printf('%0900d',i),CURRENT_TIMESTAMP FROM n`, mib*1024)
+		must(t, e)
+		must(t, db.Close())
+	}
+	st, e := os.Stat(path)
+	must(t, e)
+	size := float64(st.Size()) / (1 << 20)
+	if mib > 0 && (size < float64(mib)*0.9 || size > float64(mib)*1.2) {
+		t.Fatal("unexpected inventory size", size)
+	}
+	return size
+}
+
+// Sustain real writes and fsync on the same device, with bounded space.
+func storageLoad(t *testing.T, dir string) *atomic.Int64 {
+	f, e := os.CreateTemp(dir, "load-")
+	must(t, e)
+	var count atomic.Int64
+	stop, done := make(chan struct{}), make(chan error, 1)
+	go func() {
+		buf := make([]byte, 256<<10)
+		for {
+			select {
+			case <-stop:
+				done <- nil
+				return
+			default:
+			}
+			buf[0]++
+			_, err := f.WriteAt(buf, (count.Load()%64)*int64(len(buf)))
+			if err == nil {
+				err = f.Sync()
+			}
+			if err != nil {
+				done <- err
+				return
+			}
+			count.Add(1)
+		}
+	}()
+	t.Cleanup(func() {
+		close(stop)
+		err := <-done
+		must(t, f.Close())
+		must(t, os.Remove(f.Name()))
+		must(t, err)
+	})
+	limit := time.Now().Add(10 * time.Second)
+	for count.Load() < 4 {
+		if time.Now().After(limit) {
+			t.Fatal("load did not start")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	return &count
+}
+
 func TestDataStorage(t *testing.T) {
 	for _, caller := range []string{"queued", "direct"} {
 		for _, op := range []string{"site-backup-offsite", "host-backup"} {
-			for _, edge := range []string{"verification", "snapshot", "publish-sync"} {
-				t.Run(op+"/"+caller+"/"+edge, func(t *testing.T) {
-					m, _, _ := promotionFixture(t, "docker", "")
-					setupRescue(t, m)
-					ctx, cancel := context.WithTimeout(t.Context(), 14*time.Second)
-					defer cancel()
-					l, b := queueFixture(t, m)
-					s, e := m.recorded(stageSource)
-					must(t, e)
-					b.Environment = s.ID
-					scope, domain, rev := s.ID, s.Domain, s.Revision
-					if op == "host-backup" {
-						b.Environment = b.Server
-						scope, domain, rev = "host", "ks-"+b.Server+".localhost", 0
-					}
-					id := l.Add(op, domain, rev, b, scope)
-					// Dispatch ordinary queued rollback on the same queue while the
-					// capture uses the real host writer, slot and archive code.
-					loop, stop := context.WithCancel(ctx)
-					exited := make(chan error, 1)
-					go func() { exited <- l.Run(loop) }()
-					ready, release, writer := make(chan struct{}), make(chan struct{}), make(chan time.Time, 1)
-					resume := sync.OnceFunc(func() { close(release) })
-					defer func() { resume(); stop(); must(t, <-exited); labIO = func(context.Context, string) {} }()
-					operation := op
-					labIO = func(op context.Context, label string) {
-						if label == "claim" {
-							l.Claim(op, id, operation, "capture")
+			for _, edge := range []string{"verification", "snapshot", "publish-sync", "records"} {
+				run := func(size int, busy bool, delay time.Duration) {
+					name := fmt.Sprintf("%s/%s/%s/%dMiB/load=%t/delay=%s", op, caller, edge, size, busy, delay)
+					t.Run(name, func(t *testing.T) {
+						m, _, _ := promotionFixture(t, "docker", "")
+						setupRescue(t, m)
+						inventorySize := storageInventory(t, m.host.database(), size)
+						var load *atomic.Int64
+						if busy {
+							load = storageLoad(t, filepath.Dir(m.host.data))
 						}
-						if label == "writer" {
-							writer <- time.Now()
+						ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+						defer cancel()
+						l, b := queueFixture(t, m)
+						s, e := m.recorded(stageSource)
+						must(t, e)
+						b.Environment = s.ID
+						scope, domain, rev := s.ID, s.Domain, s.Revision
+						if op == "host-backup" {
+							b.Environment = b.Server
+							scope, domain, rev = "host", "ks-"+b.Server+".localhost", 0
 						}
-						if label == edge {
-							close(ready)
-							select {
-							case <-op.Done():
-							case <-release:
-							case <-ctx.Done():
+						id := l.Add(op, domain, rev, b, scope)
+						// Dispatch ordinary queued rollback on the same queue while the
+						// capture uses the real host writer, slot and archive code.
+						loop, stop := context.WithCancel(ctx)
+						exited := make(chan error, 1)
+						go func() { exited <- l.Run(loop) }()
+						ready, release, writer := make(chan struct{}), make(chan struct{}), make(chan time.Time, 1)
+						resume := sync.OnceFunc(func() { close(release) })
+						defer func() { resume(); stop(); must(t, <-exited); labIO = func(context.Context, string) {} }()
+						requested := make(chan struct{})
+						operation := op
+						labIO = func(op context.Context, label string) {
+							if label == "claim" {
+								l.Claim(op, id, operation, "capture")
+							}
+							if label == "writer" {
+								writer <- time.Now()
+							}
+							if label == edge {
+								close(ready)
+								if edge != "verification" {
+									select {
+									case <-requested:
+									case <-ctx.Done():
+										return
+									}
+									if delay > 0 {
+										time.Sleep(delay)
+									}
+									return
+								}
+								select {
+								case <-op.Done():
+								case <-release:
+								case <-ctx.Done():
+								}
 							}
 						}
-					}
-					saved := make(chan error, 1)
-					go func() {
-						capture := standalone(ctx, agentCopy)
-						r, e := m.backup(capture, "", "test", b.Server, scope)
-						if e == nil {
-							_, e = m.VerifyBackup(r.ID)
+						saved := make(chan error, 1)
+						go func() {
+							capture := standalone(ctx, agentCopy)
+							r, e := m.backup(capture, "", "test", b.Server, scope)
+							if e == nil {
+								_, e = m.VerifyBackup(r.ID)
+							}
+							saved <- e
+						}()
+						select {
+						case <-ready:
+						case e := <-saved:
+							t.Fatal("missed boundary", e)
+						case <-ctx.Done():
+							t.Fatal(ctx.Err())
 						}
-						saved <- e
-					}()
-					select {
-					case <-ready:
-					case e := <-saved:
-						t.Fatal("missed boundary", e)
-					case <-ctx.Done():
-						t.Fatal(ctx.Err())
-					}
-					done := make(chan error, 1)
-					start := time.Now()
-					rollbackID := uuid.NewString()
-					if caller == "queued" {
-						_, e = l.Q.Submit(agent.Request{ID: rollbackID, Operation: "rollback", Domain: rescue, ExpectedRevision: 2})
+						done := make(chan error, 1)
+						var count int64
+						if busy {
+							count = load.Load()
+						}
+						start := time.Now()
+						close(requested)
+						rollbackID := uuid.NewString()
+						if caller == "queued" {
+							_, e = l.Q.Submit(agent.Request{ID: rollbackID, Operation: "rollback", Domain: rescue, ExpectedRevision: 2})
+							must(t, e)
+						} else {
+							go func() { done <- m.Rollback(ctx, rescue, 2) }()
+						}
+						select {
+						case entered := <-writer:
+							if entered.Sub(start) > 5*time.Second {
+								t.Error("late acquisition")
+							}
+							if entered.Sub(start) < delay {
+								t.Error("writer entered during finite delay")
+							}
+							t.Logf("acquired_ms=%.3f size_MiB=%.2f busy=%t edge=%s op=%s caller=%s delay=%s", float64(entered.Sub(start))/1e6, inventorySize, busy, edge, op, caller, delay)
+						case <-time.After(time.Until(start.Add(5 * time.Second))):
+							t.Error("writer still blocked at five seconds")
+						case e := <-done:
+							t.Fatal("rollback stopped before writer", e)
+						}
+						resume()
+						backupErr := <-saved
+						yielded := errors.Is(backupErr, errYield) && op == "host-backup" && edge == "snapshot"
+						if !yielded {
+							must(t, backupErr)
+						}
+						if caller == "direct" {
+							must(t, <-done)
+						} else {
+							l.Wait(ctx, rollbackID)
+						}
+						if yielded {
+							// A host snapshot covers the rollback target. Once detached, the
+							// copy may yield before publication. Never retry the same request.
+							l.Yielded(id)
+							entries, err := os.ReadDir(m.host.backups())
+							if !os.IsNotExist(err) {
+								must(t, err)
+							}
+							for _, entry := range entries {
+								if entry.IsDir() {
+									t.Fatal("unexpected archive after yield", entry.Name())
+								}
+							}
+							labIO = func(context.Context, string) {}
+							next, err := m.Backup(ctx, "", "fresh")
+							must(t, err)
+							_, err = m.VerifyBackup(next.ID)
+							must(t, err)
+							t.Log("overlapping host capture yielded, fresh backup verified")
+						} else {
+							l.Finish(id, "fixture")
+						}
+						after, e := m.recorded(rescue)
 						must(t, e)
-					} else {
-						go func() { done <- m.Rollback(ctx, rescue, 2) }()
-					}
-					select {
-					case entered := <-writer:
-						if entered.Sub(start) > 5*time.Second {
-							t.Error("late acquisition")
+						if after.Revision != 3 || after.Active.Image != sourceImage {
+							t.Fatal("wrong release")
 						}
-						t.Log("writer acquired after", entered.Sub(start))
-					case <-time.After(time.Until(start.Add(5 * time.Second))):
-						t.Error("writer still blocked at five seconds")
-					case e := <-done:
-						t.Fatal("rollback stopped before writer", e)
-					}
-					resume()
-					must(t, <-saved)
-					if caller == "direct" {
-						must(t, <-done)
-					} else {
-						l.Wait(ctx, rollbackID)
-					}
-					l.Finish(id, "fixture")
-					after, e := m.recorded(rescue)
-					must(t, e)
-					if after.Revision != 3 || after.Active.Image != sourceImage {
-						t.Fatal("wrong release")
-					}
-					t.Log("archive verified and rollback complete")
-				})
+						if busy && load.Load() <= count {
+							t.Error("load stalled")
+						}
+						t.Log("archive verified and rollback complete")
+					})
+				}
+				if edge == "verification" {
+					run(0, false, 0)
+					continue
+				}
+				for _, size := range []int{0, 10, 100} {
+					run(size, false, 0)
+					run(size, true, 0)
+				}
+				if edge != "records" {
+					run(0, false, 250*time.Millisecond)
+				}
 			}
 		}
 	}
