@@ -5,6 +5,7 @@ import ListPager from '../src/ListPager.vue'
 import RuntimePanel from '../src/live/RuntimePanel.vue'
 import RecordTable from './RecordTable.vue'
 export default {
+  inject: { runtimeAction: { default: null } },
   components: { RuntimePanel, DashboardPanel, RecordTable, ListPager },
   setup: useDashboard,
   methods: {
