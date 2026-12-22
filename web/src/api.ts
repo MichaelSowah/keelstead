@@ -89,11 +89,15 @@ export const validDomain = (d: Domain) => typeof d.domain === 'string' && d.doma
 export interface Database {
   name: string
   engine: 'postgresql-16'
-  status: 'ready' | 'incomplete'
+  access?: 'unknown' | 'verified'
+  applied?: boolean
+  status: 'ready' | 'incomplete' | 'provisioning'
   sizeBytes: number | null
 }
 export const validDatabase = (d: Database) => typeof d.name === 'string' && /^[a-z][a-z0-9_]{0,30}$/.test(d.name) &&
-  d.engine === 'postgresql-16' && ['ready', 'incomplete'].includes(d.status) &&
+  d.engine === 'postgresql-16' && ['ready', 'incomplete', 'provisioning'].includes(d.status) &&
+  (d.access === undefined || ['unknown','verified'].includes(d.access)) &&
+  (d.applied === undefined || typeof d.applied === 'boolean') &&
   (d.sizeBytes === null || Number.isSafeInteger(d.sizeBytes) && d.sizeBytes >= 0)
 // A site's local backup and its last operator check. No checksum or contents.
 export interface RecoveryPoint {
@@ -133,7 +137,7 @@ export interface AuditEvent {
   revision: number; job: string; outcome: string; count: number
 }
 export interface AuditList { items: AuditEvent[] }
-export const deploymentActions = ['worker-scale','worker-disable','worker-enable','scheduler-enable','scheduler-disable','env-set','env-unset','uploads-enable','retire','stage-retire','stage-promote','stage-approve-repository','stage-approve-origin','stage-memory','stage-launch','stage-discard','stage-activate', 'stage-prepare', 'stage-create', 'stage-seed', 'approve-repository','approve-origin','launch','activate','discard','start','stop','restart','memory']
+export const deploymentActions = ['database-create','worker-scale','worker-disable','worker-enable','scheduler-enable','scheduler-disable','env-set','env-unset','uploads-enable','retire','stage-retire','stage-promote','stage-approve-repository','stage-approve-origin','stage-memory','stage-launch','stage-discard','stage-activate', 'stage-prepare', 'stage-create', 'stage-seed', 'approve-repository','approve-origin','launch','activate','discard','start','stop','restart','memory']
 export const auditEvents = ['reauth.verified', 'loopback.publish', ...deploymentActions.flatMap(a => [a + '.accepted', a + '.transition']), 'session.login', 'session.logout', 'register.accepted', 'register.transition', 'rollback.accepted', 'rollback.transition', 'backup.accepted', 'backup.transition', 'operator.create',
   'operator.reset', 'operator.revoke', 'sessions.revoke', 'api.enable', 'api.disable', 'denial']
 export const validAudit = (x: AuditList) => !!x && Array.isArray(x.items) && x.items.length <= 100 &&

@@ -72,7 +72,10 @@ const databaseFrom = (d) => ({
   Database: d.name,
   Engine: 'PostgreSQL 16',
   Size: d.sizeBytes !== null ? sizeLabel(d.sizeBytes) : d.status === 'ready' ? 'Unknown' : '—',
-  Status: d.status === 'ready' ? 'Ready' : 'Setup incomplete',
+  Status: d.status === 'ready' ? 'Ready' : d.status === 'provisioning' ? 'Provisioning' : 'Needs attention',
+  repair: d.status === 'incomplete',
+  access: d.access === 'verified' ? 'Verified' : 'Unknown',
+  applied: d.applied ? 'Serving' : 'Pending deployment or restart',
   roles: [
     { Role: 'Application', Permission: 'Read and write data' },
     { Role: 'Migration', Permission: 'Change tables during deploys' }
@@ -537,12 +540,13 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
     if (curr.value?.id !== site.id || !result?.jobId) throw new Error()
     trackAction(result.jobId, site)
   })
-  provide('runtimeAction', (site, action, runtime={}) => {
+  function runtimeAction(site, action, runtime={}) {
     if (curr.value?.id !== site.id || site.privateRecovery) return
     if (action === 'force') return cli('Force worker removal', site.name, 'keelstead site worker --help')
     open({ kind:'deployment', action, site, runtime, title:jobName({operation:action}),
       send:c.applicationRequest, failure:c.lookupFailure, accepted:trackAction })
-  })
+  }
+  provide('runtimeAction',runtimeAction)
   async function releaseDetails(site, release) {
     const controller = new AbortController()
     open({ kind: 'confirm', label: 'Done', title: 'Release r' + release.rev, text: 'Reading release…' })
@@ -665,6 +669,8 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
     if (advice) return advice + (job.state === 'review' ? ' Check the job before acknowledging it.' : '')
     if (['drain_pending','start_failed'].includes(job.resultCode))
       return 'Check Workers & Cron for outstanding slots. You can reduce the worker count without acknowledging this job.'
+    if (job.operation === 'database-create' && job.state === 'succeeded') return 'Private database ready. Deploy or restart to apply the connection settings.'
+    if (job.resultCode === 'database_incomplete') return 'Check the Database tab. Review the same reservation before continuing setup.'
     if (job.operation === 'register' && job.state === 'succeeded' && job.siteActive) return 'Registered, not yet deployed.'
     if (job.state === 'review' && /^(worker|scheduler)-/.test(job.operation))
       return 'Check the saved target and outstanding drains in Workers & Cron. Draining slots can still hold memory and network addresses. Reconcile before acknowledging.'
@@ -1289,6 +1295,10 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
         'keelstead operator reset\nkeelstead operator revoke',
         'reset replaces the password and signs out every session. revoke signs out every session and keeps the password.'
       )
+    },
+    newDB(site) {
+      if (!site?.container || site.staging || !site.detailLoaded || (site.db.length && !site.db[0].repair)) return
+      runtimeAction(site,'database-create',{reserved:site.db[0]?.Database})
     },
     setupDestination() {
       cli(

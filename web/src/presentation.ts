@@ -71,6 +71,7 @@ const operations: Record<string, string> = {
   'scheduler-disable': 'Disable scheduler',
   'env-set': 'Save variable',
   'env-unset': 'Remove variable',
+  'database-create': 'Create private database',
   'uploads-enable': 'Enable persistent uploads',
   'stage-approve-repository': 'Staging · Approve repository',
   'stage-approve-origin': 'Staging · Approve origin',

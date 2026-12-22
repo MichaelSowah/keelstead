@@ -208,6 +208,7 @@ func (h demoHost) ManagementDomains(_ context.Context, id string) ([]management.
 // Container sites have an app database: northline.app is 342 MB, the Go
 // site's size timed out and the node site's provisioning stopped.
 func (h demoHost) ManagementDatabases(_ context.Context, id string) ([]management.Database, error) {
+ if id==sample(26).ID {return []management.Database{},nil}
 	for i := 0; i <= 26; i++ {
 		if v := sample(i); v.ID == id {
 			d := management.Database{Name: "app", Engine: "postgresql-16", Status: "ready"}
@@ -512,6 +513,7 @@ func (h demoHost) ManagementDeployment(ctx context.Context, id, op string, in ma
 		p.Address = "127.0.0.1:12000"
 	}
 	p.Draft = in.Draft
+ if op=="database-create" {p.Database=in.Name}
 	if op == "worker-enable" {
 		p.Command = management.ResolveDefinition("worker", in.Definition, in.Group, in.Queues)
 	}

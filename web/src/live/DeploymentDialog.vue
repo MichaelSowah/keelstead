@@ -51,11 +51,13 @@ const runtime=model.runtime
 const row=runtime?.row
 const setting=verb==='env-set'
 const fields=ref({group:row?.group||'',name:row?.name||'',value:'',empty:false,kind:row && !row.secret?'setting':'secret',replicas:row?.desired||1,drainSeconds:30,definitionId:'',queues:''})
-const runtimeEdit=runtime && ['worker-scale','worker-enable','scheduler-enable','env-set'].includes(verb)
+const database = verb==='database-create'
+const runtimeEdit=runtime && ['database-create','worker-scale','worker-enable','scheduler-enable','env-set'].includes(verb)
 const typed = !!runtime || promotion || retiring || stage || clone || ['approve-repository', 'approve-origin', 'stop', 'restart', 'activate'].includes(action)
 const editable = runtimeEdit || chooseOrigin || ['stage-prepare', 'launch', 'memory', 'approve-origin', 'approve-repository', 'activate'].includes(action)
 const apply='Restart or deploy to apply changes to the web app and processes. The current release stays on its saved settings. Changing settings may prevent rollback.'
 const advice = {
+  'database-create':'Use a private socket with credentials supplied by Keelstead. Deploy or restart separately to apply the connection settings.',
   'env-set': 'The previous value cannot be read. '+apply,
   'env-unset': 'Remove this name from the next configuration. '+apply,
   'uploads-enable':'This cannot be undone. Deploy or restart to mount /uploads. Backups retain this data. Active and candidate containers share it, even when a candidate fails. Staging starts with separate, empty storage.',
@@ -81,6 +83,8 @@ const advice = {
   restart: 'Registry access is required. Keelstead will pull the exact active image, apply pending settings and switch after readiness checks.'
 }
 const errors = {
+  database_exists:'This site already has a database or a different name reserved. Refresh the Database tab.',
+  candidate_pending:'Activate or discard the private candidate before creating a database.',
   managed_setting:'This setting is managed or restricted in this environment.',
   setting_conflict:'Check the current names, variable type and settings limits. A secret cannot become a plain setting.',
   draft_expired:'This value expired. Edit the variable and re-enter it.',
@@ -117,6 +121,7 @@ const errors = {
 const input = computed(() => {
   const f=fields.value
   switch (action) {
+    case 'database-create':return {name:runtime.reserved || f.name}
     case 'env-set':return {name:f.name,mode:row?'replace':'add',kind:f.kind,value:f.value}
     case 'env-unset':return {name:row.name}
     case 'worker-scale':return {group:f.group,replicas:Number(f.replicas)}
@@ -139,6 +144,7 @@ const input = computed(() => {
 const invalidRuntime=computed(()=>{
   if (!runtimeEdit || review.value) return ''
   const v=input.value
+  if (database && !/^[a-z][a-z0-9_]{0,30}$/.test(v.name)) return 'Start with a lowercase letter. Use up to 31 lowercase letters, digits or underscores.'
   const valid=s=>/^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/.test(s)
   if (setting) {
     if(!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(v.name)) return 'Use a variable name of up to 128 letters, digits or underscores. Start with a letter or underscore.'
@@ -155,6 +161,7 @@ const invalidRuntime=computed(()=>{
 })
 const facts = computed(() => {
   const p = review.value
+  if (database) return [['Environment ID',site.id],['Database',p.database],['Engine','PostgreSQL 16'],['Owner','Managed migration role'],['Action',p.continuing?'Continue existing setup':'Create private database']]
   if (runtime) return [
     ['Environment',stage?'Staging':'Production'],['Variable',selection.name],['Type',selection.kind],['Change',selection.mode],
     ['Settings','r'+p.config],['Group',selection.group],['Active release',p.release],
@@ -235,6 +242,7 @@ async function submit() {
         if(!validID(result?.draftId)) throw new Failure()
         selection.draftId=result.draftId
       }
+      if(database && result?.database !== selection.name) throw new Failure()
       if(runtime && verb!=='worker-scale' && !result?.protected) throw new Failure()
       if (result?.action !== verb || result.domain !== site.name || result.revision !== site.rev ||
           (retiring && !result.protected) || (clone && result.stageDomain !== selection.stageDomain) || (action === 'stage-seed' && !result.protected) ||
@@ -335,7 +343,11 @@ onUnmounted(() => { discardDraft(); fields.value.value=''; password.value = ''; 
     <p v-if="stage && !retiring">Private staging · {{ site.name }}. Changes here do not update production settings.</p>
     <p :class="{ caution: ['approve-repository', 'stop'].includes(action) }">{{ advice[action] }}</p>
     <template v-if="!review">
-      <RuntimeFields v-if="runtimeEdit" :verb="verb" :fields="fields" :runtime="runtime"/>
+      <template v-if="database">
+        <label>Database name<UInput class="controlField" variant="none" :model-value="runtime.reserved || fields.name" @update:model-value="fields.name=$event" :readonly="!!runtime.reserved" required /></label>
+        <p>PostgreSQL 16 · Managed migration owner · Production only</p>
+      </template>
+      <RuntimeFields v-else-if="runtimeEdit" :verb="verb" :fields="fields" :runtime="runtime"/>
       <small v-if="invalidRuntime" role="status">{{ invalidRuntime }}</small>
       <label v-if="action === 'stage-prepare'">Staging domain
         <UInput v-model="stageName" class="controlField" variant="none" required placeholder="preview.example.test" />

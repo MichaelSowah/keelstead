@@ -1279,6 +1279,19 @@ async function run(engine) {
     assert.equal((await p.locator('.siteTitle .badge').innerText()).trim(),'Registered')
     assert.equal(await p.locator('.stageLink').count(),0)
     await check('registration-overview')
+    await click('Create a private PostgreSQL database')
+    await dialog().getByLabel('Database name').fill('Wrong!')
+    assert(await dialog().getByRole('button',{name:'Review'}).isDisabled())
+    await dialog().getByLabel('Database name').fill('orders')
+    await click('Review')
+    await dialog().getByText('orders',{exact:true}).waitFor()
+    await dialog().getByLabel(/Type fresh.test/).fill('fresh.test')
+    await dialog().getByLabel('Operator password').fill('fixture long password')
+    await check('database-provision')
+    await click('Create private database')
+    await dialog().getByText(/Private database ready/).waitFor()
+    await click('Done')
+    assert.equal(report.writes.filter(path=>path.endsWith('/database-create')).length,1)
     await p.goto(base+site)
     const rollbackURL=base+'/api/v1'+site+'/rollback'
     await p.route(rollbackURL+'/preview',r=>r.fulfill({status:200,json:{
@@ -1751,7 +1764,7 @@ async function run(engine) {
     assert.deepEqual(report.errors,[])
     assert.deepEqual(report.external,[])
     assert.deepEqual(report.violations,[])
-    assert(report.writes.every(path=>/^\/api\/v1\/environments\/[a-f0-9-]{36}\/(stage-(prepare|create|seed|launch|activate|discard|approve-origin|approve-repository|memory|promote|retire)|worker-(enable|scale|disable)|scheduler-(enable|disable)|uploads-enable|env-set(\/cancel|\/lookup)?|env-unset|retire|launch|discard|activate|approve-origin|approve-repository|stop|start|restart|memory)(\/preview)?$/.test(path) || ['/api/v1/reauth','/api/v1/login','/api/v1/logout',actionPath,actionPath+'/preview', '/api/v1'+site+'/rollback'].includes(path) || /^\/api\/v1\/environments\/[a-f0-9-]{36}\/backups$/.test(path)))
+    assert(report.writes.every(path=>/^\/api\/v1\/environments\/[a-f0-9-]{36}\/(stage-(prepare|create|seed|launch|activate|discard|approve-origin|approve-repository|memory|promote|retire)|worker-(enable|scale|disable)|scheduler-(enable|disable)|database-create|uploads-enable|env-set(\/cancel|\/lookup)?|env-unset|retire|launch|discard|activate|approve-origin|approve-repository|stop|start|restart|memory)(\/preview)?$/.test(path) || ['/api/v1/reauth','/api/v1/login','/api/v1/logout',actionPath,actionPath+'/preview', '/api/v1'+site+'/rollback'].includes(path) || /^\/api\/v1\/environments\/[a-f0-9-]{36}\/backups$/.test(path)))
     console.log(name,report.routes.join(' '),'passed')
   } catch(e) {
     console.log((await p.locator('body').innerText()).slice(0,280), report.errors.slice(0,3), report.violations.slice(0,2))

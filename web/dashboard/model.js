@@ -399,7 +399,8 @@ export function createModel(source) {
                     ['Database', db.Database],
                     ['Application', x.name],
                     ['Engine', db.Engine],
-                    ['Transport', 'Private socket']
+                    ['Transport', 'Private socket'],
+                    ...(s.live ? [['Environment ID', x.id],['Owner','Managed migration role'],['Role access',db.access],['Connection',db.applied]] : [])
                   ],
                   'The application receives PGHOST, PGPORT, PGDATABASE, PGUSER and PGPASSWORD. Passwords stay on the server.'
                 )
@@ -408,7 +409,9 @@ export function createModel(source) {
             )
           )
         ),
-        act('New database', () => newDB(a), 'plus', 'newDB')
+        s.live && (!a?.container || a.staging || a.privateRecovery || (a.db.length && !a.db[0].repair))
+          ? { name:'New database', attrs:{disabled:true,'aria-disabled':'true', title: a?.db.length ? 'One database per site' : 'Production sites only'} }
+          : act(s.live && a.db[0]?.repair ? 'Continue setup' : 'New database', () => newDB(a), 'plus', 'newDB')
       )
     }
     if (p === 'Backups') {
@@ -1206,6 +1209,7 @@ export function createModel(source) {
     serverTabs,
     selectServerTab,
     shownPanels,
+    newDB,
     showDestination: provided.showDestination,
     checkCapture: provided.checkCapture,
     checkConnection: provided.checkConnection,
