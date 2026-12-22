@@ -62,7 +62,10 @@ export default {
             <UButton
               class="primary" variant="link" :disabled="s.authBusy"
               @click="checkConnection()"
-            >{{ s.retrySeconds ? 'Retry in ' + s.retrySeconds + 's' : 'Retry' }}</UButton>
+            >
+              <Icon name="refresh-cw" :size="16" />
+              {{ s.retrySeconds ? 'Retry in ' + s.retrySeconds + 's' : 'Retry' }}
+            </UButton>
           </template>
         </div>
       </main>

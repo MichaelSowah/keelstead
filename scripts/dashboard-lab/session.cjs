@@ -71,10 +71,13 @@ module.exports = async function session({ctx,base,site,report}) {
       report.routes.push('session-reload-'+width)
     }
     const invalid = {csrfToken:'fixture',expiresAt:new Date(Date.now()+60000).toISOString()}
+    let attempt = 0
     for (const [status,body] of [[0],[503,{}],[401,{}],[429,{retryAfterSeconds:2}],
       [200,invalid],[200,{...invalid,authenticated:'false'}],[200,{...invalid,authenticated:false,csrfToken:''}]]) {
       await p.route(endpoint,r=>status ? r.fulfill({status,json:body}) : r.abort(), {times:1})
-      await p.goto(deep)
+      // Changing only the fragment would keep the existing document.
+      const target = base + site + '?attempt=' + (++attempt) + '#routing'
+      await p.goto(target)
       const retry = p.locator('.sessionGate button')
       await retry.waitFor()
       const seen = await p.evaluate(()=>window.startup)
@@ -82,7 +85,7 @@ module.exports = async function session({ctx,base,site,report}) {
       if (status===429) assert(await retry.isDisabled())
       await retry.click()
       await verified('.workSpace')
-      assert.equal(p.url(), deep)
+      assert.equal(p.url(), target)
     }
     report.routes.push('session-failures-and-retry')
     // A cached page must lock immediately and recheck even in dark mode.
