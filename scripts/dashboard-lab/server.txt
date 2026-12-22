@@ -569,3 +569,21 @@ func (h demoHost) ManagementProcesses(ctx context.Context, id string, page, size
 	out.Total = len(out.Groups)
 	return out, err
 }
+
+func (h demoHost) ManagementBackupCapacity(context.Context) (management.BackupCapacity, error) {
+	return management.BackupCapacity{Ready: true, Shared: true, DataFree: 8 << 30, BackupFree: 8 << 30, DataReserve: 4 << 30, BackupReserve: 1 << 30}, nil
+}
+
+func (h demoHost) ManagementCatalogue(_ context.Context, id string, keep int) ([]management.CatalogueRow, string, string, error) {
+	if id == "" {
+		id = "host"
+	}
+	var rows []management.CatalogueRow
+	if keep > 0 {
+		return []management.CatalogueRow{{ID: "5f0e2a0c-7d1e-4c2b-9a51-0d3c8e7b6a40", Kind: "archive", Scope: id, State: "present"}}, "lab", "", nil
+	}
+	for i := 0; i < 26; i++ {
+		rows = append(rows, management.CatalogueRow{ID: fmt.Sprintf("8c4b1d2e-3f5a-4b6c-8d7e-%012d", i), Kind: "scheduled", Scope: id, State: "partial", At: "2026-12-18T02:15:07Z"})
+	}
+	return rows, "lab", "configured", nil
+}
