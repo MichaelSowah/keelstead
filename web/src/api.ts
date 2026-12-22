@@ -7,6 +7,7 @@ export interface Summary { id: string; domain: string; type: string; revision: n
 export type WorkerHealth = 'none' | 'healthy' | 'below-target' | 'unknown'
 // One row of GET /environments. See docs/milestones/v0.3.8-site-list.md.
 export interface SiteItem extends Summary {
+  expiryAlert?: 'renew' | 'overdue'
   environment: 'production' | 'staging'
   state: string
   lastBackupAt: string | null
@@ -16,7 +17,7 @@ export interface Page { items: SiteItem[]; nextCursor: string }
 const workerHealth = ['none', 'healthy', 'below-target', 'unknown']
 export const validSiteItem = (item: SiteItem) => validID(item.id) && typeof item.domain === 'string' &&
   typeof item.state === 'string' && (item.lastBackupAt === null || typeof item.lastBackupAt === 'string') &&
-  workerHealth.includes(item.workers) && ['production', 'staging'].includes(item.environment)
+  (item.expiryAlert === undefined || ['renew','overdue'].includes(item.expiryAlert)) && workerHealth.includes(item.workers) && ['production', 'staging'].includes(item.environment)
 export interface Environment extends Summary {
   state: string
   lastBackupAt: string | null
@@ -137,7 +138,7 @@ export interface AuditEvent {
   revision: number; job: string; outcome: string; count: number
 }
 export interface AuditList { items: AuditEvent[] }
-export const deploymentActions = ['site-schedule','host-schedule','site-unschedule','host-unschedule','host-backup','site-backup-offsite','site-verify','host-verify','site-push','host-push','database-create','worker-scale','worker-disable','worker-enable','scheduler-enable','scheduler-disable','env-set','env-unset','uploads-enable','retire','stage-retire','stage-promote','stage-approve-repository','stage-approve-origin','stage-memory','stage-launch','stage-discard','stage-activate', 'stage-prepare', 'stage-create', 'stage-seed', 'approve-repository','approve-origin','launch','activate','discard','start','stop','restart','memory']
+export const deploymentActions = ['stage-copy-uploads','stage-expire-7','stage-expire-14','stage-expire-30','stage-expire-off','site-schedule','host-schedule','site-unschedule','host-unschedule','host-backup','site-backup-offsite','site-verify','host-verify','site-push','host-push','database-create','worker-scale','worker-disable','worker-enable','scheduler-enable','scheduler-disable','env-set','env-unset','uploads-enable','retire','stage-retire','stage-promote','stage-approve-repository','stage-approve-origin','stage-memory','stage-launch','stage-discard','stage-activate', 'stage-prepare', 'stage-create', 'stage-seed', 'approve-repository','approve-origin','launch','activate','discard','start','stop','restart','memory']
 export const auditEvents = ['reauth.verified', 'loopback.publish', ...deploymentActions.flatMap(a => [a + '.accepted', a + '.transition']), 'session.login', 'session.logout', 'register.accepted', 'register.transition', 'rollback.accepted', 'rollback.transition', 'backup.accepted', 'backup.transition', 'operator.create',
   'operator.reset', 'operator.revoke', 'sessions.revoke', 'api.enable', 'api.disable', 'denial']
 export const validAudit = (x: AuditList) => !!x && Array.isArray(x.items) && x.items.length <= 100 &&
@@ -256,6 +257,8 @@ function validFacts(f:StageFacts) {
     (f.candidate===undefined || stageArtifact(f.candidate) && validID(f.candidate.id) && f.candidate.step==='ready')
 }
 export interface Staging {
+  expiry?: string
+  deadline?: number
   sourceDigest?:string
   facts?:StageFacts
   history?:{id:string;applied:boolean}[]
@@ -270,6 +273,9 @@ export interface Staging {
 const validSiteSummary = (x: Summary) => !!x && validID(x.id) && typeof x.domain === 'string' && !!x.domain &&
   typeof x.type === 'string' && Number.isSafeInteger(x.revision) && x.revision >= 0
 export const validStaging = (x: Staging) => !!x &&
+  (x.expiry === undefined || ['renew','pending','scheduled','blocked','retiring','manual','overdue'].includes(x.expiry)) &&
+  (x.deadline === undefined || (Number.isSafeInteger(x.deadline) && x.deadline>0 && x.deadline<253402300800)) &&
+  (x.expiry !== 'scheduled' || x.deadline !== undefined) &&
   (x.sourceDigest === undefined || stageDigest(x.sourceDigest)) &&
   (x.facts === undefined || validFacts(x.facts) && (!x.copy || x.copy.revision === x.facts.revision)) &&
   (x.historyTotal === undefined || Number.isSafeInteger(x.historyTotal) && x.historyTotal >= 0) &&

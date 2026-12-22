@@ -107,7 +107,7 @@ export function workspace({
   const siteTypes = computed(() => ['All types', ...new Set(active.value.map((a) => a.kind).sort())])
   function match(a, f) {
     if (f === 'No backup') return a.age === null
-    if (f === 'Needs attention') return a.age === null || markStatus(a) === 'Attention'
+    if (f === 'Needs attention') return !!a.expiryAlert || a.age === null || markStatus(a) === 'Attention'
     return f === 'All sites' || markStatus(a) === f
   }
   const category = computed(() =>
@@ -144,6 +144,7 @@ export function workspace({
   }
   const issues = computed(() =>
     active.value.flatMap((a) => [
+      ...(a.expiryAlert ? [{a,message:a.expiryAlert==='renew'?'Staging expiry · Needs renewing':'Staging expiry · Review required',page:'Staging',icon:'clock'}] : []),
       ...(markStatus(a) === 'Attention'
         ? [{ a, message: statusText(a) + (a.workerHealth ? '' : ' running'), page: 'Workers & Cron', icon: 'cpu' }]
         : []),

@@ -208,7 +208,9 @@ func (h demoHost) ManagementDomains(_ context.Context, id string) ([]management.
 // Container sites have an app database: northline.app is 342 MB, the Go
 // site's size timed out and the node site's provisioning stopped.
 func (h demoHost) ManagementDatabases(_ context.Context, id string) ([]management.Database, error) {
- if id==sample(26).ID {return []management.Database{},nil}
+	if id == sample(26).ID {
+		return []management.Database{}, nil
+	}
 	for i := 0; i <= 26; i++ {
 		if v := sample(i); v.ID == id {
 			d := management.Database{Name: "app", Engine: "postgresql-16", Status: "ready"}
@@ -504,20 +506,22 @@ func TestLocalDashboard(t *testing.T) {
 
 func (h demoHost) ManagementDeployment(ctx context.Context, id, op string, in management.Selection) (management.DeploymentPlan, Binding, error) {
 	if management.ServerAction(op) {
-        b:=serverBinding(h.binding.Server,h.binding.Inventory)
-        return management.DeploymentPlan{Action:op,Domain:"SERVER",ServerID:b.Server,Protected:management.RuntimeProtected(op),Plan:strings.Repeat("c",64)},b,nil
-    }
-    e, err := h.ManagementEnvironment(ctx, id)
-    b := h.binding
-    b.Environment = id
-    p := management.DeploymentPlan{Action: op, Type: e.Type, Domain: e.Domain, Revision: e.Revision, Health: "/ready", Config: 3, Memory: 256, Workers: 3, Scheduler: true, Visibility: "public", Candidate: in.Candidate, Repository: in.Repository, Origin: in.Origin, Release: in.Digest, Plan: strings.Repeat("c", 64)}
+		b := serverBinding(h.binding.Server, h.binding.Inventory)
+		return management.DeploymentPlan{Action: op, Domain: "SERVER", ServerID: b.Server, Protected: management.RuntimeProtected(op), Plan: strings.Repeat("c", 64)}, b, nil
+	}
+	e, err := h.ManagementEnvironment(ctx, id)
+	b := h.binding
+	b.Environment = id
+	p := management.DeploymentPlan{Action: op, Type: e.Type, Domain: e.Domain, Revision: e.Revision, Health: "/ready", Config: 3, Memory: 256, Workers: 3, Scheduler: true, Visibility: "public", Candidate: in.Candidate, Repository: in.Repository, Origin: in.Origin, Release: in.Digest, Plan: strings.Repeat("c", 64)}
 	if e.Type == "proxy" && op == "activate" {
 		p.Publish = true
 		p.Origin = "http://127.0.0.1:12000"
 		p.Address = "127.0.0.1:12000"
 	}
 	p.Draft = in.Draft
- if op=="database-create" {p.Database=in.Name}
+	if op == "database-create" {
+		p.Database = in.Name
+	}
 	if op == "worker-enable" {
 		p.Command = management.ResolveDefinition("worker", in.Definition, in.Group, in.Queues)
 	}
@@ -536,7 +540,10 @@ func (h demoHost) ManagementDeployment(ctx context.Context, id, op string, in ma
 			p.CheckedAt = time.Now().UTC().Format(time.RFC3339)
 			p.Release = "sha256:" + strings.Repeat("a", 64)
 		}
-		if op == "stage-create" || op == "stage-seed" {
+		if management.ExpiryAction(op) {
+			p.StageDomain = sample(0).Domain
+			p.Baseline = "33333333-3333-4333-8333-333333333333"
+		} else if op == "stage-create" || op == "stage-seed" {
 			b.Pair = &Pair{Version: 1, Production: id, Stage: sample(6).ID, ProductionRevision: e.Revision, Baseline: in.Baseline, Claim: in.StageDomain}
 		} else if op != "stage-prepare" {
 			b.Pair = &Pair{Version: 1, Production: sample(0).ID, Stage: sample(6).ID, ProductionRevision: 36, StageRevision: 2, Baseline: "33333333-3333-4333-8333-333333333333"}

@@ -332,6 +332,10 @@ function stagingInto(site, x) {
   site.migrationFacts = x?.history || []
   site.sourceDigest = x?.sourceDigest
   site.stageFacts = x?.facts
+  const due = x?.deadline ? new Date(x.deadline*1000).toISOString().slice(0,19).replace('T',' ')+' UTC' : ''
+  site.expiryState = x?.expiry || 'manual'
+  site.lifetime = ({manual:'Manual',renew:'Needs renewing',pending:'Change pending',scheduled:due,blocked:'Blocked · Review required',retiring:'Retirement underway',overdue:'Overdue · Review required'})[site.expiryState]
+  site.expiryAlert = ({renew:'renew',blocked:'overdue',overdue:'overdue'})[site.expiryState]
   site.stage = undefined
   site.stagingOf = undefined
   if (x?.environment === 'staging') site.staging = true
@@ -347,9 +351,9 @@ function stagingInto(site, x) {
     checks: false,
     testing: false,
     mask: c.database === 'separate' ? 'Separate' : 'None',
-    uploads: c.uploads ? 'Fresh folder' : 'None',
+    uploads: c.uploads ? 'Separate directory' : 'None',
     egress: ({ blocked:'Blocked', 'no-container':'No container' })[x.facts?.egress] || 'Unverified',
-    expires: 'Manual',
+    expires: site.lifetime,
     migration: ({aligned:'No pending migrations',pending:'Migrations pending'})[x.facts?.ledger] || 'Unverified'
   }
 }
@@ -396,6 +400,7 @@ function siteFrom(x) {
     files: [],
     workers: [],
     workerHealth: x.workers,
+    expiryAlert: x.expiryAlert,
     scheduler: false,
     schedulerLabel: 'Unknown',
     releases: [],
@@ -688,6 +693,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
   function trackAction(id, recoveredSite, processTarget, changed) {
     const target = recoveredSite || modal.value?.site
     const replacing = modal.value?.replacing
+    const nextReview = modal.value?.nextReview
     const origin = route.fullPath
     const flight = new AbortController()
     const { signal } = flight
@@ -761,6 +767,11 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
               }
             }
             await refreshView()
+            if (!signal.aborted && job.state === 'succeeded') {
+              if (job.operation.startsWith('stage-expire-')) panel.text = 'Staging retirement · '+curr.value.lifetime
+              if (job.operation === 'stage-copy-uploads') panel.text = 'Private files copied. Production stays stopped until you start it again.'
+              if (nextReview) panel.text = 'Copy created. '+nextReview+' Review these separately on the Staging tab.'
+            }
             if (!signal.aborted) changed?.()
             return
           }
