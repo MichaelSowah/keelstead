@@ -230,6 +230,18 @@ func (s *store) fingerprint(actor, environment string, data []byte) []byte {
 	return s.mac("api/backup/"+actor+"/"+environment, data)
 }
 
+// The envelope authenticates the complete input. The durable attribution
+// shared with inventory and offline exports binds only the draft and metadata.
+func (s *store) requestFingerprint(actor, environment string, r Request, data []byte) []byte {
+	if r.Operation == "env-set" && r.Selection != nil {
+		selection := *r.Selection
+		selection.Value = nil
+		r.Selection = &selection
+		data, _ = json.Marshal(r)
+	}
+	return s.fingerprint(actor, environment, data)
+}
+
 func (s *store) insert(ctx context.Context, db executor, actor string, r Request, b Binding, data []byte) error {
 	binding, err := json.Marshal(b)
 	if err != nil {
@@ -248,7 +260,7 @@ func (s *store) insert(ctx context.Context, db executor, actor string, r Request
 		priority = 1
 	}
 	_, err = db.ExecContext(ctx, `INSERT INTO requests(id,operation,actor,domain,version,revision,binding,priority,state,step,submitted,fingerprint,payload)
- VALUES(?,?,?,?,?,?,?,?,'queued','dispatch',?,?,?)`, r.ID, r.Operation, actor, r.Domain, Version, r.ExpectedRevision, string(binding), priority, now(), s.fingerprint(actor, b.Environment, data), blob)
+ VALUES(?,?,?,?,?,?,?,?,'queued','dispatch',?,?,?)`, r.ID, r.Operation, actor, r.Domain, Version, r.ExpectedRevision, string(binding), priority, now(), s.requestFingerprint(actor, b.Environment, r, data), blob)
 	return err
 }
 
@@ -286,12 +298,15 @@ func (s *store) load(j *Job) (Request, error) {
 		return r, err
 	}
 	defer clear(raw)
-	fp := s.fingerprint(j.Actor, j.Environment, raw)
+	if Decode(raw, &r) != nil {
+		return r, errors.New("invalid request payload")
+	}
+	fp := s.requestFingerprint(j.Actor, j.Environment, r, raw)
 	if !hmac.Equal(stored, fp) {
 		return r, errors.New("request attribution changed")
 	}
 	copy(j.Fingerprint[:], fp)
-	if Decode(raw, &r) != nil || !validSealed(r, j.Actor) || r.ID != j.ID || r.Operation != j.Operation || r.Domain != j.Domain || r.ExpectedRevision != j.ExpectedRevision {
+	if !validSealed(r, j.Actor) || r.ID != j.ID || r.Operation != j.Operation || r.Domain != j.Domain || r.ExpectedRevision != j.ExpectedRevision {
 		return r, errors.New("request metadata mismatch")
 	}
 	if j.Actor != localActor && j.Operation != "backup" {

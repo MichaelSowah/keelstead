@@ -183,6 +183,11 @@ func parseAction(r *http.Request, q *Request) {
 		return
 	}
 	data, e := io.ReadAll(io.LimitReader(r.Body, 4097))
+	defer func() {
+		if q.Body == nil {
+			clear(data)
+		}
+	}()
 	if e != nil {
 		return
 	}

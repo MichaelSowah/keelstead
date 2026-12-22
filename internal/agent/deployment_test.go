@@ -4,7 +4,9 @@
 package agent
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -357,8 +359,48 @@ func TestFirstActionSettingDraft(t *testing.T) {
 		if req.Selection.Value == nil || *req.Selection.Value != value || !start() {
 			t.Fatal("setting changed")
 		}
+		// The same accepted request with a different value must produce
+		// the same permanent queue, export and inventory identity.
+		other := "another secret"
+		req.Selection.Value = &other
+		raw, e := json.Marshal(req)
+		must(t, e)
+		fp := l.s.requestFingerprint(j.Actor, j.Environment, req, raw)
+		var request, action []byte
+		must(t, l.s.db.QueryRow("SELECT r.fingerprint,a.fingerprint FROM requests r JOIN api_actions a ON a.job=r.id WHERE r.id=?", j.ID).Scan(&request, &action))
+		if !bytes.Equal(fp, j.Fingerprint[:]) || !bytes.Equal(fp, request) || !bytes.Equal(fp, action) {
+			t.Fatal("value affected permanent identity")
+		}
 		return Result{Success, "complete"}
 	}
 	run(t, l.queue)
 	state(t, l.queue, id, Success)
+}
+
+func TestSettingDraftWithdrawn(t *testing.T) {
+	for _, reset := range []bool{true, false} {
+		l, _, r := actionLab(t)
+		r.Key = ""
+		r.Action = "env-set_preview"
+		r.Body = []byte(`{"name":"VALUE","kind":"secret","mode":"add","value":"temporary"}`)
+		l.check(r, "deployment_preview")
+		if reset {
+			must(t, l.admin.password(t.Context(), true, []byte(testPassword), testHash))
+		} else {
+			must(t, l.admin.Control(t.Context(), "operator.revoke"))
+		}
+		deadline := time.Now().Add(4 * time.Second)
+		for {
+			l.mu.Lock()
+			n := len(l.reviews)
+			l.mu.Unlock()
+			if n == 0 {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("retained revoked draft")
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
 }

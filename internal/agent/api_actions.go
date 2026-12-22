@@ -369,7 +369,8 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 	if err != nil {
 		return empty, err
 	}
-	v.Fingerprint = a.s.fingerprint(v.Actor, b.Environment, data)
+	defer clear(data)
+	v.Fingerprint = a.s.requestFingerprint(v.Actor, b.Environment, input, data)
 	b.Action = v.stamp(a.s)
 	if b.Pair != nil {
 		b.Pair.Signature = b.Pair.seal(a.s, v)

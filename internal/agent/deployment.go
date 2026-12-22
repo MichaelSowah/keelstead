@@ -56,6 +56,7 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 		return a.deny(ctx, "invalid"), nil
 	}
 	data, _ := json.Marshal(in)
+	defer clear(data)
 	stamp := actionRow{Actor: actor, Operation: op, KeyHash: a.s.mac("actions/key/"+actor, []byte(r.Key)), Inputs: a.s.mac("actions/input/"+op+"/"+r.Target, data)}
 	if !preview {
 		if old, e := a.retryAction(ctx, a.s.db, stamp); old.Code != "" || e != nil {
@@ -70,6 +71,11 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 			review := a.reviews[d]
 			a.mu.Unlock()
 			if review.draft == nil || review.draft.id != in.Draft || review.draft.actor != actor || review.Environment != r.Target || review.Plan != in.Plan || !a.now().Before(review.until) {
+				// A concurrent acceptance can consume the draft between
+				// the first lookup and acquiring the review lock.
+				if old, e := a.retryAction(ctx, a.s.db, stamp); old.Code != "" || e != nil {
+					return old, e
+				}
 				return a.deny(ctx, "draft_expired"), nil
 			}
 			in.Value = &review.draft.value
@@ -145,6 +151,10 @@ func (a *authenticator) saveDraft(d [32]byte, actor, target string, p management
 	a.forgetGrantLocked(d, now)
 	life := 120 * time.Second
 	a.reviews[d] = reviewedAction{draft: &envDraft{p.Draft, actor, value}, Verification: management.Verification{Environment: target, Operation: "env-set", Plan: p.Plan}, until: now.Add(life)}
+	if !a.watchingDrafts {
+		a.watchingDrafts = true
+		time.AfterFunc(time.Second, a.sweepDrafts)
+	}
 	id := p.Draft
 	time.AfterFunc(life, func() {
 		a.mu.Lock()
@@ -154,6 +164,48 @@ func (a *authenticator) saveDraft(d [32]byte, actor, target string, p management
 		}
 	})
 	return true
+}
+
+// The CLI revokes sessions in a separate process. While drafts exist,
+// observe those commits without refreshing sessions or holding mu over SQL.
+func (a *authenticator) sweepDrafts() {
+	a.mu.Lock()
+	ids := make(map[[32]byte]string)
+	for d, r := range a.reviews {
+		if r.draft != nil {
+			ids[d] = r.draft.id
+		}
+	}
+	if len(ids) == 0 {
+		a.watchingDrafts = false
+		a.mu.Unlock()
+		return
+	}
+	a.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	var ok bool
+	rows, err := a.s.db.QueryContext(ctx, "SELECT digest FROM sessions")
+	if err == nil {
+		for rows.Next() {
+			var digest []byte
+			if err = rows.Scan(&digest); err != nil || len(digest) != 32 {
+				break
+			}
+			delete(ids, [32]byte(digest))
+		}
+		ok = err == nil && rows.Err() == nil
+		rows.Close()
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for d, r := range a.reviews {
+		if r.draft != nil && (!ok || ids[d] == r.draft.id) {
+			delete(a.reviews, d)
+			delete(a.grants, d)
+		}
+	}
+	time.AfterFunc(time.Second, a.sweepDrafts)
 }
 
 func (a *authenticator) draftRequest(ctx context.Context, d [32]byte, actor string, r management.Request) (management.Response, error) {

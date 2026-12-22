@@ -180,6 +180,7 @@ func respond(c *net.UnixConn, version string, handle Handler) {
 			result.Code = "inert"
 		} else if handle != nil {
 			defer clear(h.Password)
+			defer clear(h.Body)
 			result = handle(ctx, *h.Request)
 		}
 	}

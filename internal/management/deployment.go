@@ -6,6 +6,7 @@ package management
 import (
 	"bytes"
 	"encoding/json"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -130,10 +131,44 @@ func Typed(op string) bool {
 	return ConfigAction(op) || ProcessAction(op) || op == "retire" || strings.HasPrefix(op, "stage-") || op == "activate" || op == "approve-origin" || op == "approve-repository" || op == "stop" || op == "restart"
 }
 
+// encoding/json substitutes U+FFFD for unpaired UTF-16 escapes.
+// Reject those before decoding without banning a literal replacement character.
+func validEscapes(b []byte) bool {
+	for i := 0; i < len(b); i++ {
+		if b[i] != '\\' {
+			continue
+		}
+		i++
+		if i >= len(b) || b[i] != 'u' {
+			continue
+		}
+		if i+5 > len(b) {
+			return false
+		}
+		n, e := strconv.ParseUint(string(b[i+1:i+5]), 16, 16)
+		if e != nil {
+			return false
+		}
+		i += 4
+		if n < 0xd800 || n > 0xdfff {
+			continue
+		}
+		if n >= 0xdc00 || i+7 > len(b) || string(b[i+1:i+3]) != `\u` {
+			return false
+		}
+		low, e := strconv.ParseUint(string(b[i+3:i+7]), 16, 16)
+		if e != nil || low < 0xdc00 || low > 0xdfff {
+			return false
+		}
+		i += 6
+	}
+	return true
+}
+
 // Reject duplicates, unknown keys (including case variants), nulls and
 // extra JSON values on both sides of the API socket.
 func exactObject(raw []byte, value any) map[string]bool {
-	if !utf8.Valid(raw) || len(raw) > 4096 || json.Unmarshal(raw, value) != nil {
+	if !utf8.Valid(raw) || len(raw) > 4096 || !validEscapes(raw) || json.Unmarshal(raw, value) != nil {
 		return nil
 	}
 	d := json.NewDecoder(bytes.NewReader(raw))

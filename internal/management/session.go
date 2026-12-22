@@ -168,6 +168,7 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 				parseBackup(r, &req)
 				if req.Action == "" {
 					parseAction(r, &req)
+					defer clear(req.Body)
 				}
 			} else {
 				parseRead(r, &req)

@@ -42,7 +42,8 @@ type authenticator struct {
 	reviews    map[[32]byte]reviewedAction
 	grants     map[[32]byte]verificationGrant
 	// logReads admits one log read at a time across all sessions.
-	logReads sync.Mutex
+	logReads       sync.Mutex
+	watchingDrafts bool
 }
 
 func (q *Queue) Management(authority func() string) management.Handler {
