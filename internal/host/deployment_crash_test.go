@@ -45,7 +45,27 @@ func TestDashboardJournalCrash(t *testing.T) {
 				if point == "allocate" {
 					kill()
 				}
+				if point == "directory" {
+					must(t, os.MkdirAll(filepath.Join(l.sites, s.ApplicationID, s.ID, "uploads"), 0700))
+					kill()
+				}
+				if point == "ownership" {
+					_, e = m.host.uploadDir(s, true, os.Geteuid())
+					must(t, e)
+					kill()
+				}
 				must(t, m.ensureUploads(db, &s, os.Geteuid()))
+			case "worker-disable", "worker-scale", "scheduler-disable":
+				ps, e := db.Processes(s)
+				must(t, e)
+				switch op {
+				case "scheduler-disable":
+					must(t, db.SetProcessState(s, ps[0], false, true))
+				case "worker-disable":
+					must(t, db.ResizeWorker(s, ps[0], 0))
+				case "worker-scale":
+					must(t, db.ResizeWorker(s, ps[0], 2))
+				}
 			case "worker-enable", "scheduler-enable":
 				role, _, _ := strings.Cut(op, "-")
 				must(t, db.EnableProcess(s, site.Process{Role: role, Enabled: true, Args: []string{"/app/bin/" + role}, GraceSeconds: 30}))
@@ -78,6 +98,8 @@ func TestDashboardJournalCrash(t *testing.T) {
 		t.Fatal("missed journal crash")
 	}
 	for _, tc := range []struct{ op, point, want string }{
+		{"worker-disable", "commit", agent.Review}, {"worker-scale", "commit", agent.Review},
+		{"scheduler-disable", "commit", agent.Review}, {"uploads-enable", "directory", agent.Review}, {"uploads-enable", "ownership", agent.Review},
 		{"worker-enable", "commit", agent.Review}, {"scheduler-enable", "commit", agent.Review},
 		{"env-set", "commit", agent.Success}, {"env-unset", "commit", agent.Success},
 		{"uploads-enable", "allocate", agent.Review}, {"uploads-enable", "commit", agent.Success},
@@ -109,7 +131,7 @@ func TestDashboardJournalCrash(t *testing.T) {
 			case "launch":
 				must(t, m.Authorize(s.Domain, stageRepo))
 				in = management.Selection{Digest: strings.TrimPrefix(sourceImage, stageRepo+"@")}
-			case "discard", "activate", "start", "restart", "stop", "worker-enable", "scheduler-enable":
+			case "discard", "activate", "start", "restart", "stop", "worker-enable", "scheduler-enable", "worker-scale", "worker-disable", "scheduler-disable":
 				must(t, m.Authorize(s.Domain, stageRepo))
 				c, err := m.Launch(t.Context(), s.Domain, sourceImage, 0)
 				must(t, err)
@@ -135,6 +157,19 @@ func TestDashboardJournalCrash(t *testing.T) {
 					in.Definition = "app-worker-v1"
 					in.Group = "default"
 					in.Replicas = 1
+				}
+				if !strings.HasSuffix(op, "-enable") {
+					role, _, _ := strings.Cut(op, "-")
+					must(t, m.withInventory(true, func(db *inventory.Store, _ inventory.Server) error {
+						return db.EnableProcess(s, site.Process{Role: role, Enabled: true, Args: []string{"/custom"}, GraceSeconds: 30})
+					}))
+					in = management.Selection{}
+					if role == "worker" {
+						in.Group = "default"
+					}
+					if op == "worker-scale" {
+						in.Replicas = 2
+					}
 				}
 			}
 			j, r := reviewDeployment(t, m, s, op, in)

@@ -952,3 +952,57 @@ func TestManagementProcessDetail(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+
+func TestManagementFullSettingsRead(t *testing.T) {
+	m, prod, _ := runtimeFixture(t)
+	stage, err := m.Create(site.Spec{Domain: "other.test", Type: "docker", Port: 8080, Health: "/"})
+	must(t, err)
+	values := make(map[string]site.Setting)
+	for i := range 511 {
+		values[fmt.Sprintf("K%0127d", i)] = site.Setting{Secret: true, Value: "value-private"}
+	}
+	values["PRODUCTION_ONLY"] = site.Setting{Value: "another-private"}
+	prod.Config, err = m.ChangeSettings(prod.Domain, values)
+	must(t, err)
+	delete(values, "PRODUCTION_ONLY")
+	values["STAGING_ONLY"] = site.Setting{Secret: true, Value: "another-private"}
+	values[fmt.Sprintf("K%0127d", 1)] = site.Setting{Secret: true, Value: "different-private"}
+	stage.Config, err = m.ChangeSettings(stage.Domain, values)
+	must(t, err)
+	var p management.DeploymentPlan
+	must(t, m.withInventory(false, func(db *inventory.Store, _ inventory.Server) error {
+		return compareNames(db, prod, stage, &p)
+	}))
+	if !slices.Equal(p.OnlyProduction, []string{"PRODUCTION_ONLY"}) || !slices.Equal(p.OnlyStage, []string{"STAGING_ONLY"}) {
+		t.Fatal("expected only unique names")
+	}
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	wg.Go(func() {
+		<-start
+		now := time.Now()
+		_, e := m.ChangeSettings(prod.Domain, map[string]site.Setting{"PRODUCTION_ONLY": {Value: "rotated-private"}})
+		if e != nil {
+			t.Error(e)
+		}
+		t.Log("concurrent writer including settings commit", time.Since(now))
+	})
+	close(start)
+	defer wg.Wait()
+	for i := range 3 {
+		now := time.Now()
+		got, e := m.ManagementSettings(t.Context(), prod.ID)
+		must(t, e)
+		if len(got.Variables) != 512 || got.SavedConfig < prod.Config || got.SavedConfig > prod.Config+1 {
+			t.Fatal("inconsistent read")
+		}
+		got.Total = len(got.Variables)
+		got.Variables = got.Variables[:100]
+		b, e := json.Marshal(management.Response{Settings: &got})
+		must(t, e)
+		if len(b) > 64<<10 || bytes.Contains(b, []byte("-private")) {
+			t.Fatal("bad settings response")
+		}
+		t.Log("read", i, time.Since(now), "page bytes", len(b))
+	}
+}

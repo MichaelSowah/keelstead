@@ -81,7 +81,7 @@ func (m SiteManager) ManagementProcesses(ctx context.Context, id string, page, s
 			if p.Active || !p.Enabled {
 				continue
 			}
-			r := management.ProcessGroup{Group: p.Group, Definition: management.DefinitionID(p.Process), Drain: p.GraceSeconds, State: "suspended"}
+			r := management.ProcessGroup{Group: p.Group, Definition: management.DefinitionID(p.Process), Drain: p.GraceSeconds, Saved: p.Replicas, State: "suspended"}
 			if p.Role == "scheduler" {
 				out.Scheduler = r
 			} else {

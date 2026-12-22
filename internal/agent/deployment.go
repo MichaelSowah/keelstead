@@ -128,6 +128,9 @@ func (a *authenticator) saveDraft(d [32]byte, actor, target string, p management
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	now := a.now()
+	if a.reviews == nil {
+		a.reviews = make(map[[32]byte]reviewedAction)
+	}
 	count := 0
 	for k, r := range a.reviews {
 		if !now.Before(r.until) {

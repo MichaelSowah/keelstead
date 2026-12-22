@@ -6,6 +6,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,7 +17,7 @@ import (
 func (f *actionFixture) ManagementDeployment(ctx context.Context, id, op string, in management.Selection) (management.DeploymentPlan, Binding, error) {
 	b := f.binding
 	b.Environment = id
-	return management.DeploymentPlan{Domain: "one.test", Action: op, Protected: op == "approve-repository" || in.Visibility == "public", Publish: in.Visibility == "public", Revision: 3, Plan: testDigest}, b, f.failure
+	return management.DeploymentPlan{Domain: "one.test", Action: op, Draft: in.Draft, Protected: management.RuntimeProtected(op) || op == "approve-repository" || in.Visibility == "public", Publish: in.Visibility == "public", Revision: 3, Plan: testDigest}, b, f.failure
 }
 func TestDeploymentAdmission(t *testing.T) {
 	l, h, r := actionLab(t)
@@ -292,4 +293,72 @@ func TestDeploymentReauthThrottle(t *testing.T) {
 	assertCount(t, l.s.db, 2, "denials WHERE reason='reauth_expired' AND total=1")
 	assertCount(t, l.s.db, 2, "audit WHERE event='reauth.verified'")
 	assertCount(t, l.s.db, 0, "requests")
+}
+
+func TestFirstActionSettingDraft(t *testing.T) {
+	l, h, r := actionLab(t)
+	r.Action = "env-set"
+	value := strings.Repeat("<&", 1024)
+	preview := r
+	preview.Action += "_preview"
+	preview.Key = ""
+	preview.Body = []byte(fmt.Sprintf(`{"name":"VALUE","kind":"secret","mode":"add","value":"%s"}`, value))
+	begin := func() string {
+		p := l.check(preview, "deployment_preview").Deployment
+		if !p.Protected || p.Draft == "" {
+			t.Fatal("missing draft")
+		}
+		r.Body = []byte(fmt.Sprintf(`{"name":"VALUE","kind":"secret","mode":"add","draftId":"%s","typedDomain":"one.test","planDigest":"%s","expectedRevision":3}`, p.Draft, testDigest))
+		return p.Draft
+	}
+	verify := func() {
+		v := r
+		v.Action, v.Target, v.Body = "reauth", "", nil
+		v.Verification = &management.Verification{Environment: r.Target, Operation: r.Action, Plan: testDigest}
+		v.Password = []byte(testPassword)
+		l.check(v, "verified")
+	}
+	first := begin()
+	verify()
+	old := r
+	second := begin()
+	if first == second {
+		t.Fatal("reused reference")
+	}
+	l.check(old, "draft_expired")
+	l.check(r, "reauth_required")
+	cancel := preview
+	cancel.Action = "env-set_cancel"
+	cancel.Body = []byte(fmt.Sprintf(`{"draftId":"%s"}`, second))
+	l.check(cancel, "verified")
+	l.check(r, "draft_expired")
+	begin()
+	l.at = l.at.Add(120 * time.Second)
+	l.check(r, "draft_expired")
+	begin()
+	verify()
+	lookup := r
+	lookup.Action = "env-set_lookup"
+	lookup.Body = []byte("{}")
+	l.check(lookup, "not_found")
+	id := l.check(r, "accepted").Submission.JobID
+	if len(l.grants)+len(l.reviews) != 0 {
+		t.Fatal("kept draft or grant")
+	}
+	l.at = l.at.Add(3 * time.Minute)
+	for _, replay := range []management.Request{r, lookup} {
+		if l.check(replay, "replayed").Submission.JobID != id {
+			t.Fatal("lost original receipt")
+		}
+	}
+	lookup.Target = uuid.NewString()
+	l.check(lookup, "not_found")
+	h.execute = func(_ context.Context, j Job, req Request, start func() bool) Result {
+		if req.Selection.Value == nil || *req.Selection.Value != value || !start() {
+			t.Fatal("setting changed")
+		}
+		return Result{Success, "complete"}
+	}
+	run(t, l.queue)
+	state(t, l.queue, id, Success)
 }

@@ -2,10 +2,13 @@
 package host
 
 import (
+	"bytes"
+	"context"
 	"fmt"
 	"github.com/google/uuid"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -63,6 +66,43 @@ func TestDashboardLiveLab(t *testing.T) {
 		}
 		t.Log(s.Domain, path, out)
 	}
+	// A separate site exercises fresh TLS connections on an unchanged
+	// route during runtime changes and during a same-host promotion.
+	unrelated, e := m.Create(site.Spec{Domain: "neighbor.test", Type: "docker", Health: "/", Port: 8080})
+	must(t, e)
+	unrelated = change(unrelated, "approve-repository", repo)
+	unrelated = activate(change(unrelated, "launch", image("1")), "")
+	check(unrelated, "", "release-1")
+	monitor := func(phase string) func() {
+		done := make(chan struct{})
+		probe, cancel := context.WithCancel(ctx)
+		n, bad := 0, 0
+		var gap, worst time.Duration
+		go func() {
+			defer close(done)
+			last := time.Now()
+			for probe.Err() == nil {
+				start := time.Now()
+				gap = max(gap, start.Sub(last))
+				last = start
+				b, err := exec.Command("curl", "-fsS", "--max-time", "2", "--resolve", unrelated.Domain+":8443:127.0.0.1", "--cacert", "/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt", "https://"+unrelated.Domain+":8443/").Output()
+				worst = max(worst, time.Since(start))
+				if err != nil || string(b) != "release-1" {
+					bad++
+				}
+				n++
+				time.Sleep(50 * time.Millisecond)
+			}
+		}()
+		return func() {
+			cancel()
+			<-done
+			t.Log(phase, "fresh neighbor requests", n, "failed", bad, "slowest", worst, "max gap", gap)
+			if n == 0 || bad != 0 {
+				t.Fatal("unrelated site probe failed")
+			}
+		}
+	}
 	prod, e := m.Create(site.Spec{Domain: "fixture.test", Type: "docker", Health: "/", Port: 8080})
 	must(t, e)
 	prod = change(prod, "approve-repository", repo)
@@ -72,13 +112,23 @@ func TestDashboardLiveLab(t *testing.T) {
 	stamp := func() string { return command("stat", "-c", "%y", "/run/last-reload") }
 	last := stamp()
 	start := time.Now()
+	finish := monitor("settings, restart, processes")
 	prod = change(prod, "uploads-enable", management.Selection{})
 	secret := uuid.NewString()
+	old, deleted, private := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	write := func(s site.Site, name, value, mode string) site.Site {
+		return change(s, "env-set", management.Selection{Name: name, Value: &value, Kind: "secret", Mode: mode, Draft: uuid.NewString()})
+	}
+	prod = write(prod, "BOTH", old, "add")
+	prod = write(prod, "REMOVED", deleted, "add")
+	prod = change(prod, "env-unset", management.Selection{Name: "REMOVED"})
 	prod = change(prod, "env-set", management.Selection{Name: "ONLY_PROD", Value: &secret, Mode: "add", Kind: "secret", Draft: uuid.NewString()})
 	check(prod, "", "release-1")
 	if stamp() != last {
 		t.Fatal("configuration reloaded Caddy")
 	}
+	prod = change(prod, "restart", management.Selection{})
+	prod = write(prod, "BOTH", secret, "replace")
 	prod = change(prod, "restart", management.Selection{})
 	if stamp() != last {
 		t.Fatal("restart reloaded Caddy")
@@ -125,6 +175,7 @@ func TestDashboardLiveLab(t *testing.T) {
 	if last != stamp() {
 		t.Fatal("process writes reloaded Caddy")
 	}
+	finish()
 	t.Log("runtime actions", time.Since(start), "Caddy reloads 0")
 	in := management.Selection{StageDomain: "private.test"}
 	prod = change(prod, "stage-prepare", in)
@@ -137,7 +188,8 @@ func TestDashboardLiveLab(t *testing.T) {
 	st = change(st, "stage-approve-repository", repo)
 	st = activate(change(st, "stage-launch", image("1")), "stage-")
 	check(st, "egress", "blocked")
-	st = change(st, "env-set", management.Selection{Name: "ONLY_STAGE", Kind: "setting", Mode: "add", Value: &secret, Draft: uuid.NewString()})
+	st = write(st, "ONLY_STAGE", private, "add")
+	st = write(st, "BOTH", private, "add")
 	st = activate(change(st, "stage-launch", image("2")), "stage-")
 	check(st, "", "release-2")
 	check(prod, "", "release-1")
@@ -157,7 +209,13 @@ func TestDashboardLiveLab(t *testing.T) {
 	command("systemd-run", "--unit=registry-again", "/usr/bin/python3", "/tmp/registry.py")
 	command("curl", "-fsS", "--retry", "5", "--retry-connrefused", "http://127.0.0.1:5015/v2/")
 	must(t, m.Reconcile(ctx))
+	last = stamp()
+	finish = monitor("same-host promotion")
 	prod = change(prod, "stage-promote", management.Selection{})
+	finish()
+	if stamp() != last {
+		t.Fatal("promotion reloaded Caddy")
+	}
 	check(prod, "", "release-2")
 	ps, e = m.ManagementProcesses(ctx, prod.ID, 1, 25, "")
 	must(t, e)
@@ -184,7 +242,16 @@ func TestDashboardLiveLab(t *testing.T) {
 	for _, name := range []string{"default", "mail", "imports"} {
 		prod = change(prod, "worker-disable", management.Selection{Group: name})
 	}
-	for _, v := range []site.Site{st, prod} {
+	logs := command("journalctl", "-u", "caddy", "-u", "docker", "--no-pager")
+	for _, c := range strings.Fields(command("docker", "ps", "-q")) {
+		logs += command("docker", "logs", c)
+	}
+	for _, marker := range []string{secret, old, deleted, private} {
+		if strings.Contains(logs, marker) || bytes.Contains(read(t, filepath.Clean(m.host.database())), []byte(marker)) {
+			t.Fatal("setting disclosed")
+		}
+	}
+	for _, v := range []site.Site{st, prod, unrelated} {
 		op := "retire"
 		if v.ID == st.ID {
 			op = "stage-retire"

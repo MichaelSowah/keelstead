@@ -44,10 +44,14 @@ func validSealed(r Request, actor string) bool {
 		}
 		sel := *r.Selection
 		if r.Operation == "env-set" {
-			if !backup.ValidID(sel.Draft) {
+			if !backup.ValidID(sel.Draft) || !management.ValidSettingValue(sel.Value) {
 				return false
 			}
 			sel.Draft = ""
+			// The original wire body already met the HTTP limit. Validate
+			// metadata separately so HTML escaping can't expand a valid
+			// 2 KiB value past the 4 KiB request limit during replay.
+			sel.Value = new(string)
 		}
 		data, _ := json.Marshal(sel)
 		if _, ok := management.ParseDeployment(r.Operation+"_preview", data); !ok {

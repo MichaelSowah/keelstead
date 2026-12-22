@@ -84,6 +84,7 @@ type ProcessGroup struct {
 	Group      string        `json:"group"`
 	Definition string        `json:"definitionId"`
 	Drain      int           `json:"drainSeconds"`
+	Saved      int           `json:"savedReplicas,omitempty"`
 	Desired    int           `json:"desired"`
 	Running    int           `json:"running"`
 	Unknown    int           `json:"unknown"`

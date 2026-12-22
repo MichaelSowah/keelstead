@@ -152,6 +152,10 @@ func exactObject(raw []byte, value any) map[string]bool {
 	}
 	return fields
 }
+func ValidSettingValue(value *string) bool {
+	return value != nil && utf8.ValidString(*value) && len(*value) <= 2048 && !strings.ContainsAny(*value, "\x00\r\n")
+}
+
 func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 	op, preview := strings.CutSuffix(action, "_preview")
 	f := exactObject(raw, &in)
@@ -181,7 +185,7 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 		if op == "env-set" {
 			ok = ok && take("kind") && (in.Kind == "secret" || in.Kind == "setting") && take("mode") && (in.Mode == "add" || in.Mode == "replace")
 			if preview {
-				ok = ok && take("value") && in.Value != nil && len(*in.Value) <= 2048 && !strings.ContainsAny(*in.Value, "\x00\r\n")
+				ok = ok && take("value") && ValidSettingValue(in.Value)
 			} else {
 				ok = ok && take("draftId") && backup.ValidID(in.Draft)
 			}
