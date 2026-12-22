@@ -379,6 +379,15 @@ func (s *store) finish(id string, res Result) error {
 	default:
 		return errors.New("invalid queue outcome")
 	}
+	if res.State == Success {
+		var op string
+		if err := s.db.QueryRow("SELECT operation FROM requests WHERE id=?", id).Scan(&op); err != nil {
+			return err
+		}
+		if _, ok := expiryDays[op]; ok {
+			return s.finishExpiry(id, res)
+		}
+	}
 	r, err := s.db.Exec("UPDATE requests SET state=?,step='done',result=?,finished=?,payload=NULL WHERE id=? AND finished='' ", res.State, res.Info, now(), id)
 	if err != nil {
 		return err

@@ -130,7 +130,10 @@ option disabled with **Not connected yet** until its safeguards pass.
   deadline. At claim bind the current revision under the writer. Holds,
   paused dispatch, active work, changed identity or missing proof block
   retirement. Warn that disabling the dashboard, password reset or access
-  revocation stops expiry. Enabling it again cannot revive the timer. Show
+  revocation stops expiry. Enabling it again cannot revive the timer.
+  Only the newest accepted change counts. A pending change blocks
+  retirement. Warn that a failed or cancelled renewal also stops the
+  previous timer. Require proven success, including for Manual. Show
   **Needs renewing** on Staging and in Needs attention. Require fresh
   password verification, a new enrollment and deadline. Show cancellation.
   Drain or cancel before downgrade. Prove [queue 6 recovery and exactly

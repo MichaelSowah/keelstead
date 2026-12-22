@@ -17,7 +17,7 @@ func TestExpiryCompletionProof(t *testing.T) {
 			read := func() (string, int64, error) { return readExpiry(t, l.s, f) }
 			id, deadline, e := read()
 			must(t, e)
-			if id != "manual" || deadline != 0 {
+			if id != "renew" || deadline != 0 {
 				t.Fatal("inactive enrollment armed before test")
 			}
 			var binding string
@@ -38,11 +38,10 @@ func TestExpiryCompletionProof(t *testing.T) {
 			must(t, e)
 			must(t, record(t.Context(), l.s.db, localActor, "test", ""))
 			assertCount(t, l.s.db, 0, "audit WHERE job<>''")
-			if checkActions(l.s) != nil {
-				return
-			}
+			must(t, checkActions(l.s))
 			id, deadline, e = read()
-			if e == nil && id == policy.Job && deadline == policy.Accepted+7*86400 {
+			must(t, e)
+			if id != "renew" || deadline != 0 {
 				t.Fatal("A2.4: unchanged signed request, mirrored success after one result edit, inactive enrollment now armed")
 			}
 		})

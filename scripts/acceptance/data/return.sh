@@ -15,7 +15,9 @@ echo "2f1628165b1c46f2da52f0863afb1a925a6a9be8e6c2ef67c46b029237ed425a  $archive
 tar xzf "$archive" -C "$tmp/release"
 export GOOS=linux GOARCH=arm64 CGO_ENABLED=0
 cp "$base/../queue-six/socket.txt" "$tmp/socket.go"
-cp "$base/../queue-six/probe.sh" "$tmp/"
+awk '/^kill -TERM/ && !added++ { print "source /fixture/check-results.sh" } { print }' "$base/../queue-six/probe.sh" >"$tmp/probe.sh"
+cp "$base/check-results.sh" "$tmp/"
+go build -o "$tmp/cli" ./cmd/keelstead
 go build -o "$tmp/lab" "$tmp/socket.go"
 build(){
   printf '{"Replace":{"%s/internal/%s/six_return_test.go":"%s/%s.txt"}}\n' "$PWD" "$1" "$base" "$2" >"$tmp/$2.json"

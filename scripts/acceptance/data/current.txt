@@ -89,6 +89,13 @@ func TestDataBindings(t *testing.T) {
 		}
 		result := "fixture-only"
 		if _, ok := expiryDays[op]; ok {
+			_, err := s.db.Exec("UPDATE requests SET state='waiting' WHERE id=?", r.ID)
+			must(t, err)
+			started, err := s.startJob(Job{ID: r.ID, Operation: op, Started: now()})
+			must(t, err)
+			if !started {
+				t.Fatal("expiry not started")
+			}
 			result = "policy recorded"
 		}
 		switch op {
@@ -226,6 +233,22 @@ func TestReopenData(t *testing.T) {
 		checkCopy(t, s, false)
 	case "catalog":
 		f := expiryFacts{os.Getenv("SERVER"), os.Getenv("INV"), os.Getenv("PARENT"), os.Getenv("STAGE"), os.Getenv("BASELINE"), 0}
+		rows, e := s.db.Query(actionJobs + " AND operation GLOB 'stage-expire-*'")
+		must(t, e)
+		proofs := 0
+		for rows.Next() {
+			a, e := verifiedRow(rows, s)
+			must(t, e)
+			if !s.provenExpiry(a) {
+				t.Fatal("lost proof")
+			}
+			proofs++
+		}
+		must(t, rows.Err())
+		must(t, rows.Close())
+		if proofs != 4 {
+			t.Fatal(proofs)
+		}
 		job, deadline, e := readExpiry(t, s, f)
 		must(t, e)
 		if job != "manual" || deadline != 0 {
