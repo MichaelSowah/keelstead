@@ -346,6 +346,11 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 	}
 	b := Binding{Server: h.server, Inventory: h.inventory, Environment: h.environment}
 	out := management.JobStatus{JobSummary: h.summary(active), WaitCode: "none"}
+	if h.state == "queued" || h.state == "waiting" {
+		if e := q.store.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM requests WHERE id=? AND `+withdrawable+`)`, id).Scan(&out.CanCancel); e != nil {
+			return nil, e
+		}
+	}
 	if h.actor != localActor && runnableAction(h.operation) {
 		var result string
 		if err = q.store.db.QueryRowContext(ctx, "SELECT outcome FROM api_actions WHERE job=?", id).Scan(&result); err != nil {

@@ -146,6 +146,14 @@ func parseAction(r *http.Request, q *Request) {
 	if r.URL.RawQuery != "" || r.URL.RawPath != "" || r.URL.ForceQuery {
 		return
 	}
+	if path, ok := strings.CutPrefix(r.URL.Path, "/api/v1/jobs/"); ok && strings.HasSuffix(path, "/cancel") {
+		target := strings.TrimSuffix(path, "/cancel")
+		data, e := io.ReadAll(io.LimitReader(r.Body, 16))
+		if e == nil && len(data) < 16 && strings.TrimSpace(string(data)) == "{}" && len(target) == 36 && len(r.Header.Values("Idempotency-Key")) == 0 && r.Header.Get("Content-Type") == "application/json" {
+			q.Action, q.Target = "job_cancel", target
+		}
+		return
+	}
 	const root = "/api/v1/environments"
 	var op, id string
 	switch r.URL.Path {

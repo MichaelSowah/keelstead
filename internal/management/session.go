@@ -201,7 +201,7 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 		expiry := time.Unix(res.Expiry, 0).UTC().Format(time.RFC3339)
 		enc := json.NewEncoder(w)
 		switch res.Code {
-		case "verified":
+		case "verified", "job_cancelled":
 			w.WriteHeader(http.StatusNoContent)
 		case "deployment_preview":
 			_ = enc.Encode(res.Deployment)

@@ -187,6 +187,7 @@ export default { components: { ApplicationDialog, ApplicationTypes, DeploymentDi
             <p class="red" role="alert" v-if="modal.error">{{ modal.error }}</p>
             <div class="end">
               <UButton v-if="modal.retryRead" type="button" variant="link" @click="modal.retryRead()">Check again</UButton>
+              <UButton v-if="modal.cancelJob" type="button" variant="link" color="neutral" :loading="modal.cancelling" @click="modal.cancelJob(modal)">{{ modal.askCancel ? 'Confirm cancellation' : 'Cancel job' }}</UButton>
               <UButton v-if="modal.receipt" type="button" variant="link" @click="modal.viewJob()">View job</UButton>
               <UButton v-if="modal.registered" variant="link" class="primary" type="button" @click="go('Overview', { id: modal.registered })">Open Overview</UButton>
               <UButton

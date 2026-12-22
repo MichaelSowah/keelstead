@@ -313,6 +313,7 @@ export type JobView = typeof jobViews[number]
 export const validSummary = (job: JobSummary) => validID(job.id) &&
   (job.siteActive ? validID(job.environmentId) && typeof job.domain === 'string' && !!job.domain : job.environmentId === '' && job.domain === '')
 export interface Job extends JobSummary {
+  canCancel?: boolean
   waitCode: string
   blocksLaterChanges: boolean
   holdId?: string
@@ -367,7 +368,7 @@ export async function request<T>(path: string, signal: AbortSignal, auth?: Mutat
       ...(auth.password !== undefined || auth.backup || action ? { 'Content-Type': 'application/json' } : {}) } : {},
     body: action ? JSON.stringify(action.body) : auth?.backup ? JSON.stringify({ revision: auth.backup.revision }) : auth?.password !== undefined ? JSON.stringify({ password: auth.password }) : undefined
   })
-  if ((path === 'logout' || path === 'reauth' || path.endsWith('/env-set/cancel')) && response.status === 204) return undefined as T
+  if ((path === 'logout' || path === 'reauth' || path.endsWith('/cancel')) && response.status === 204) return undefined as T
   const data = response.headers.get('Content-Type')?.startsWith('application/json') ? await response.json().catch(() => null) : null
   if (!response.ok || !data || ((auth?.backup || action?.key) && ![200, 202].includes(response.status))) throw new Failure(response.status, data?.code, delaySeconds(data?.retryAfterSeconds, response.headers.get('Retry-After')))
   return data

@@ -481,6 +481,7 @@ type JobPage struct {
 	NextCursor string       `json:"nextCursor"`
 }
 type JobStatus struct {
+	CanCancel         bool     `json:"canCancel,omitempty"`
 	Archive           string   `json:"archiveId,omitempty"`
 	SafetyBackup      string   `json:"safetyBackup,omitempty"`
 	CommittedRevision int64    `json:"committedRevision,omitempty"`

@@ -785,11 +785,32 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
     }
     resume()
   }
+  function offerCancel(job) {
+    if (!job.canCancel || !['queued','waiting'].includes(job.state)) return
+    return async (panel) => {
+      if (!panel.askCancel) { panel.askCancel=true; return }
+      if (panel.cancelling) return
+      panel.cancelling=true
+      const flight=new AbortController()
+      const stop=watch(modal,()=>flight.abort(),{flush:'sync'})
+      try {
+        await c.applicationRequest('job-cancel',job.id,flight.signal,{})
+        if (!flight.signal.aborted) {
+          panel.cancelJob=null
+          panel.text='Job cancelled before execution.'
+          await c.refresh()
+        }
+      } catch(e) {
+        if (!flight.signal.aborted) panel.error=e.code==='conflict'?'The job can no longer be cancelled. Refresh to see its status.':'Cancellation unconfirmed. Check the job or retry.'
+      } finally { stop(); panel.cancelling=false }
+    }
+  }
   watch(c.job, (job) => {
     if (!job || route.name !== 'job') return
     const shown = modal.value?.jobId === job.id ? modal.value : null
     if (shown) {
       // Update in place so focus stays in the open dialog.
+      shown.cancelJob = offerCancel(job)
       shown.title = jobName(job) + ' · ' + statusLabel(job.state)
       shown.facts = jobFacts(job)
       shown.registered = registered(job)
@@ -797,7 +818,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
       return
     }
     confirm(jobName(job) + ' · ' + statusLabel(job.state), jobText(job), 'Done', () => {}, {
-      jobId: job.id, registered: registered(job),
+      jobId: job.id, cancelJob:offerCancel(job), registered: registered(job),
       facts: jobFacts(job)
     })
   })

@@ -287,7 +287,14 @@ func (q *Queue) Cancel(id string) (Job, error) {
 		j.Step = "cancellation requested"
 		return j, nil
 	}
-	if err = q.store.finish(id, Result{Cancelled, "cancelled before execution"}); err != nil {
+	return q.withdraw(j, func() error { return q.store.finish(id, Result{Cancelled, "cancelled before execution"}) })
+}
+
+// Caller owns q.mu. Complete the conditional state transition before
+// releasing shared waits or rollback priority.
+func (q *Queue) withdraw(j Job, finish func() error) (Job, error) {
+	id := j.ID
+	if err := finish(); err != nil {
 		return j, err
 	}
 	if q.capture != nil && q.capture.ID == id {
@@ -301,7 +308,7 @@ func (q *Queue) Cancel(id string) (Job, error) {
 	}
 	if j.Operation == "rollback" && q.priority != nil {
 		var pending bool
-		err = q.store.db.QueryRow("SELECT EXISTS(SELECT 1 FROM requests WHERE state='queued' AND operation='rollback')").Scan(&pending)
+		err := q.store.db.QueryRow("SELECT EXISTS(SELECT 1 FROM requests WHERE state='queued' AND operation='rollback')").Scan(&pending)
 		if err != nil || !pending {
 			q.releasePriority()
 		}
@@ -309,6 +316,7 @@ func (q *Queue) Cancel(id string) (Job, error) {
 			return j, err
 		}
 	}
+	q.notify()
 	return q.store.lookup(id)
 }
 
