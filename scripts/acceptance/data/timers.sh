@@ -17,7 +17,7 @@ base=root/'scripts/acceptance/data'
 out=pathlib.Path(sys.argv[1])
 timer=root/'internal/host/data_timer.go'
 src=timer.read_text()
-for needle,call in [('if t.control(ctx, "daemon-reload") != nil ||', 'removing'),('if t.control(ctx, "restart",', 'reloaded'),('end, e := t.read(ctx)','restarted')]:
+for needle,call in [('if t.control(ctx, "daemon-reload") != nil ||', 'removing'),('loaded, e := t.read(ctx)','reloaded'),('end, e := t.read(ctx)','restarted')]:
     assert src.count(needle)==1
     src=src.replace(needle, 'timerProbe("'+call+'")\n'+needle)
 (out/'timer.go').write_text(src)
