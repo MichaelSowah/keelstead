@@ -84,13 +84,25 @@ func (m SiteManager) configRequest(ctx context.Context, db *inventory.Store, r a
 		return agent.Result{State: agent.Success, Info: "complete"}
 	}
 	jobs, e := db.RequestJobs(r.ID)
-	if e != nil || len(jobs) > 0 {
+	var refused *allocationRefused
+	if e != nil || len(jobs) > 0 && !errors.As(err, &refused) {
 		return interrupted
 	}
-	if errors.Is(err, syscall.ENOSPC) {
-		return agent.Result{State: agent.Failed, Info: "storage"}
+	return agent.Result{State: agent.Failed, Info: settingFailure(err)}
+}
+
+func settingFailure(err error) string {
+	// SQLite extended codes keep the primary result in the low byte.
+	const sqliteFull = 13
+	var sqlite interface{ Code() int }
+	switch {
+	case errors.Is(err, syscall.ENOSPC), errors.Is(err, syscall.EDQUOT), errors.As(err, &sqlite) && sqlite.Code()&255 == sqliteFull:
+		return "storage"
+	case errors.Is(err, site.ErrSettingsLimit):
+		return "settings_limit"
+	default:
+		return "unavailable"
 	}
-	return agent.Result{State: agent.Failed, Info: "setting_conflict"}
 }
 
 // Read metadata only. The two revisions are bound separately even if

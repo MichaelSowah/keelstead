@@ -21,8 +21,12 @@ func TestDashboardProcessQueue(t *testing.T) {
 	requireBackupLab(t)
 	processQueue(t, func(SiteManager, string, []string) {})
 }
+func TestDashboardProcessOutcomes(t *testing.T) {
+	requireBackupLab(t)
+	processQueue(t, nil)
+}
 func processQueue(t *testing.T, offline func(SiteManager, string, []string)) {
-	m, s, _ := runtimeFixture(t)
+	m, s, d := runtimeFixture(t)
 	ctx := t.Context()
 	q, call, token, submit := stageSession(t, m)
 	a := agentLab{t, filepath.Join(m.host.run, "process.sock")}
@@ -35,6 +39,47 @@ func processQueue(t *testing.T, offline func(SiteManager, string, []string)) {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+	if offline == nil {
+		defer func() { cancel(); must(t, <-done); must(t, q.Close()) }()
+		perform := func(op string, in management.Selection, state, code string) {
+			t.Helper()
+			id, _ := submit(op, s, in)
+			a.wait(id, state)
+			job := call(ctx, management.Request{Host: stageAuthority, Action: "job", Session: token, Target: id})
+			if job.Job == nil || job.Job.ResultCode != code {
+				t.Fatal(op, job.Job, code)
+			}
+		}
+		in := management.Selection{Group: "imports", Definition: "app-worker-v1", Replicas: 4, Drain: 1}
+		id, _ := submit("worker-enable", s, in)
+		a.wait(id, agent.Success)
+		d.stuck["imports/4"] = true
+		for _, n := range []int{3, 1} {
+			want := agent.Failed
+			if n == 1 {
+				want = agent.Success
+			}
+			perform("worker-scale", management.Selection{Group: "imports", Replicas: n}, want, "drain_pending")
+			g, e := m.WorkerGroup(ctx, s.Domain, "imports")
+			must(t, e)
+			if g.Desired != n || g.Draining != 1 {
+				t.Fatal(g)
+			}
+		}
+		perform("worker-disable", management.Selection{Group: "imports"}, agent.Failed, "drain_pending")
+		for _, op := range []string{"worker-disable", "worker-enable"} {
+			if _, _, e := m.ManagementDeployment(ctx, s.ID, op, in); e != agent.Refusal("drain_pending") {
+				t.Fatal(op, e)
+			}
+		}
+		delete(d.stuck, "imports/4")
+		d.fail = "jobs/1"
+		in.Group = "jobs"
+		in.Replicas = 1
+		perform("worker-enable", in, agent.Failed, "start_failed")
+		perform("scheduler-enable", management.Selection{Definition: "app-scheduler-v1", Drain: 5}, agent.Failed, "start_failed")
+		return
 	}
 	var ids []string
 	var replay []management.Request

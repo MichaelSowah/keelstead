@@ -25,7 +25,11 @@ func drainSlot(ctx context.Context, ops processEngine, s site.Site, p site.Proce
 	wait, cancel := context.WithTimeout(ctx, time.Duration(p.GraceSeconds)*time.Second)
 	defer cancel()
 	p.Draining = true
-	return ops.DrainProcess(wait, s, p)
+	err := ops.DrainProcess(wait, s, p)
+	if ctx.Err() == nil && (errors.Is(err, context.DeadlineExceeded) || err != nil && wait.Err() == context.DeadlineExceeded) {
+		return &processOutcome{"drain_pending", err}
+	}
+	return err
 }
 
 // Inspect Docker concurrently, but commit each completed drain on the
@@ -150,7 +154,7 @@ func (m SiteManager) finishPending(ctx context.Context, db *inventory.Store, d c
 			continue
 		}
 		if pass.prior[p.Slot] {
-			failures = append(failures, fmt.Errorf("%s is still draining, wait or use --force", processLabel(p)))
+			failures = append(failures, &processOutcome{"prior_drain", fmt.Errorf("%s is still draining, wait or use --force", processLabel(p))})
 			continue
 		}
 		pending = append(pending, p)
@@ -255,7 +259,7 @@ func workerReadiness(ctx context.Context, ops processEngine, s site.Site, ps []s
 		if err != nil {
 			failures = append(failures, fmt.Errorf("%s: %w", label, err))
 		} else {
-			failures = append(failures, fmt.Errorf("%s %s", label, state))
+			failures = append(failures, &processOutcome{"start_failed", fmt.Errorf("%s %s", label, state)})
 		}
 	}
 	return pending, errors.Join(failures...)

@@ -66,6 +66,9 @@ func (m SiteManager) processPlan(ctx context.Context, db *inventory.Store, s sit
 	if req.Role == "scheduler" && req.Enabled {
 		target = 1
 	}
+	if p.Draining > 0 && (req.Enabled || p.Current == 0 || target == p.Current) {
+		return p, agent.Refusal("drain_pending")
+	}
 	if req.Enabled {
 		if found || req.Validate() != nil || s.Allows(s.Active.Image) != nil {
 			return p, stale
@@ -113,14 +116,7 @@ func (m SiteManager) processPlan(ctx context.Context, db *inventory.Store, s sit
 	}
 	if delta > 0 {
 		if e = m.admitProcesses(probe, db, s, ps, delta); e != nil {
-			var bridge *engine.BridgeCapacityError
-			if errors.As(e, &bridge) {
-				return p, agent.Refusal("network_capacity")
-			}
-			if errors.Is(e, engine.ErrOvercommit) {
-				return p, agent.Refusal("capacity")
-			}
-			return p, agent.Refusal("unavailable")
+			return p, processRefusal(e)
 		}
 	}
 	// Free endpoints are volatile. Recheck them rather than treating them as intent.
@@ -129,6 +125,52 @@ func (m SiteManager) processPlan(ctx context.Context, db *inventory.Store, s sit
 	b.Action = ""
 	p.Plan = planHash("process/v1", b, bound, in, s.Spec, s.Active, s.Candidate, s.Stopped, s.Uploads, ps)
 	return p, nil
+}
+
+func processRefusal(e error) agent.Refusal {
+	var bridge *engine.BridgeCapacityError
+	if errors.As(e, &bridge) {
+		return "network_capacity"
+	}
+	if errors.Is(e, engine.ErrOvercommit) || errors.Is(e, engine.ErrInsufficientMemory) {
+		return "capacity"
+	}
+	return "unavailable"
+}
+
+type processOutcome struct {
+	code  string
+	cause error
+}
+
+func (e *processOutcome) Error() string { return e.cause.Error() }
+func (e *processOutcome) Unwrap() error { return e.cause }
+
+// Every branch of a joined error must be known. An old drain is a
+// warning on a successful further reduction, not a new failed stop.
+func processCode(err error) string {
+	switch e := err.(type) {
+	case *processOutcome:
+		return e.code
+	case interface{ Unwrap() []error }:
+		code := "prior_drain"
+		for _, cause := range e.Unwrap() {
+			switch processCode(cause) {
+			case "":
+				return ""
+			case "drain_pending":
+				code = "drain_pending"
+			case "start_failed":
+				if code == "prior_drain" {
+					code = "start_failed"
+				}
+			}
+		}
+		return code
+	case interface{ Unwrap() error }:
+		return processCode(e.Unwrap())
+	}
+	return ""
 }
 
 func (m SiteManager) processRequest(ctx context.Context, db *inventory.Store, r agent.Request) agent.Result {
@@ -144,7 +186,15 @@ func (m SiteManager) processRequest(ctx context.Context, db *inventory.Store, r 
 		return interrupted
 	}
 	if len(jobs) == 0 {
-		return agent.Result{State: agent.Failed, Info: "refused before changes"}
+		return agent.Result{State: agent.Failed, Info: string(processRefusal(e))}
+	}
+	if e != nil && ctx.Err() == nil {
+		switch code := processCode(e); code {
+		case "prior_drain":
+			return agent.Result{State: agent.Success, Info: "drain_pending"}
+		case "drain_pending", "start_failed":
+			return agent.Result{State: agent.Failed, Info: code}
+		}
 	}
 	if e != nil {
 		return agent.Result{State: agent.Review, Info: "desired state saved, inspect processes and reconcile"}

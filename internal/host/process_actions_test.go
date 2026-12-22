@@ -5,11 +5,17 @@ package host
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"os"
+
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/engine"
 	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/site"
 )
@@ -101,5 +107,28 @@ func TestDashboardSettingsReview(t *testing.T) {
 	must(t, e)
 	if len(settings.Variables) != 0 || !settings.Pending {
 		t.Fatal(settings)
+	}
+}
+
+type fullDatabase struct{ error }
+
+func (fullDatabase) Code() int { return 13 }
+func TestDashboardRuntimeFailures(t *testing.T) {
+	for err, want := range map[error]string{fullDatabase{errors.New("full")}: "storage", syscall.ENOSPC: "storage", syscall.EDQUOT: "storage", site.ErrSettingsLimit: "settings_limit", os.ErrPermission: "unavailable"} {
+		if code := settingFailure(fmt.Errorf("change: %w", err)); code != want {
+			t.Fatal(code)
+		}
+	}
+	if processRefusal(engine.ErrOvercommit) != "capacity" || processRefusal(&engine.BridgeCapacityError{}) != "network_capacity" {
+		t.Fatal("late refusal")
+	}
+	if processCode(errors.Join(&processOutcome{"drain_pending", context.DeadlineExceeded}, os.ErrPermission)) != "" {
+		t.Fatal("lost unknown outcome")
+	}
+	m, s, _ := runtimeFixture(t)
+
+	j, r := reviewDeployment(t, m, s, "uploads-enable", management.Selection{})
+	if got := m.Execute(t.Context(), j, r, func() bool { must(t, os.Rename(m.host.sites, m.host.sites+".saved")); return true }); got.State != agent.Failed || got.Info != "unavailable" {
+		t.Fatal(got)
 	}
 }

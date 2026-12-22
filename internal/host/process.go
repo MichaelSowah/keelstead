@@ -259,7 +259,7 @@ func (m SiteManager) syncProcess(ctx context.Context, db *inventory.Store, d can
 		return bind()
 	}
 	if state != "missing" {
-		return errors.New("process not ready")
+		return &processOutcome{"start_failed", errors.New("process not ready")}
 	}
 	if err = m.requireServices(); err != nil {
 		return err
@@ -288,6 +288,13 @@ func (m SiteManager) syncProcess(ctx context.Context, db *inventory.Store, d can
 		err = ops.StartProcess(ctx, s, p, env)
 	}
 	if err != nil {
+		// Only a verified absence or a non-running process is conclusive.
+		// Keep inspection failures and ambiguous starts for review.
+		if ctx.Err() == nil {
+			if state, e := ops.InspectProcess(ctx, s, p); e == nil && (state == "missing" || state == "stopped" || state == "restarting") {
+				return &processOutcome{"start_failed", err}
+			}
+		}
 		return err
 	}
 	return bind()

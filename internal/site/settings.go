@@ -22,6 +22,8 @@ type Environment struct {
 
 var variableName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
 
+var ErrSettingsLimit = errors.New("environment exceeds 128 KiB")
+
 func ValidateChanges(batch map[string]Setting) error {
 	if len(batch) == 0 || len(batch) > 512 {
 		return errors.New("expected 1 to 512 settings")
@@ -34,7 +36,7 @@ func ValidateChanges(batch map[string]Setting) error {
 		size += len(k) + len(v.Value) + 2
 	}
 	if size > 128<<10 {
-		return errors.New("environment exceeds 128 KiB")
+		return ErrSettingsLimit
 	}
 	return nil
 }
