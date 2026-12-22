@@ -43,6 +43,12 @@ func validSealed(r Request, actor string) bool {
 			return false
 		}
 		sel := *r.Selection
+		if r.Operation == copyUploads {
+			if sel.StageDomain == "" {
+				return false
+			}
+			sel.StageDomain = ""
+		}
 		if management.ScheduleAction(r.Operation) {
 			if sel.Timer == nil {
 				return false
@@ -404,6 +410,13 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 	defer clear(data)
 	v.Fingerprint = a.s.requestFingerprint(v.Actor, b.Environment, input, data)
 	b.Action = v.stamp(a.s)
+	if b.Source != nil {
+		b.Source.Signature = b.Source.seal(a.s, v)
+	}
+	encoded, _ := json.Marshal(b)
+	if !b.validSource(v, a.s, string(encoded)) {
+		return empty, errAction
+	}
 	if b.Pair != nil {
 		b.Pair.Signature = b.Pair.seal(a.s, v)
 	}

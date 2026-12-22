@@ -128,6 +128,8 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 	}
 	if management.ScheduleAction(op) {
 		in.Selection.Timer = p.Timer
+	} else if op == copyUploads {
+		in.Selection.StageDomain = p.StageDomain
 	}
 	input := Request{ID: uuid.NewString(), Operation: op, Domain: p.Domain, ExpectedRevision: p.Revision, Selection: &in.Selection, Publish: p.Publish, PlanDigest: p.Plan}
 	if serverAction(op) {

@@ -145,7 +145,7 @@ func RuntimeProtected(op string) bool {
 	if BackupAction(op) {
 		return op != "site-verify" && op != "host-verify"
 	}
-	return ScheduleAction(op) || op == "database-create" || ConfigAction(op) || ProcessAction(op) && op != "worker-scale"
+	return op == "stage-copy-uploads" || ScheduleAction(op) || op == "database-create" || ConfigAction(op) || ProcessAction(op) && op != "worker-scale"
 }
 func DeploymentAction(op string) bool {
 	if ScheduleAction(op) || BackupAction(op) || op == "database-create" || ConfigAction(op) || ProcessAction(op) {
@@ -155,7 +155,7 @@ func DeploymentAction(op string) bool {
 		return true
 	}
 	switch op {
-	case "retire", "stage-retire", "stage-promote", "stage-prepare", "stage-create", "stage-seed", "start", "stop", "restart", "memory", "approve-origin", "approve-repository", "launch", "discard", "activate":
+	case "stage-copy-uploads", "retire", "stage-retire", "stage-promote", "stage-prepare", "stage-create", "stage-seed", "start", "stop", "restart", "memory", "approve-origin", "approve-repository", "launch", "discard", "activate":
 		return true
 	}
 	return false
@@ -261,6 +261,8 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 		ok = true
 	case "site-verify", "host-verify", "site-push", "host-push":
 		ok = take("archiveId") && backup.ValidID(in.Archive)
+	case "stage-copy-uploads":
+		ok = preview || take("consent") && in.Consent
 	case "database-create":
 		ok = take("name") && site.DatabaseName(in.Name) == nil
 	case "env-set", "env-unset":

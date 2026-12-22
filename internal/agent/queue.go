@@ -103,7 +103,7 @@ func (q *Queue) recover() error {
 			return err
 		}
 		var result Result
-		if job.State == background && job.Operation != "database-create" {
+		if job.State == background && job.Operation != "database-create" && job.Operation != copyUploads {
 			// No replay after the claim. Until a verb can prove an exact
 			// result from its evidence it must retain a review hold.
 			result = Result{Review, "interrupted background job"}

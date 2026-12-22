@@ -148,6 +148,14 @@ func (a *admission) handoff(ctx context.Context, items []site.Site, suffix strin
 		return err
 	}
 	a.path = path
+	if suffix == ".work" && len(a.scope.IDs) == 2 {
+		if err = a.owner.Sync(); err != nil {
+			return err
+		}
+		if err = gate.Sync(); err != nil {
+			return err
+		}
+	}
 	err = a.writer.Close()
 	a.writer = nil
 	return err

@@ -139,6 +139,19 @@ func liveTickets(dir string) ([]ticket, error) {
 		f, err := lock(path)
 		switch {
 		case err == nil:
+			if strings.HasSuffix(e.Name(), ".work") {
+				var s ticketScope
+				if err = readScope(path, &s); err != nil {
+					f.Close()
+					return nil, err
+				}
+				// A two-site work ticket protects an interrupted upload copy.
+				if len(s.IDs) == 2 {
+					tickets = append(tickets, ticket{name: e.Name(), number: n, kind: caller(fields[1]), working: true, scope: s})
+					f.Close()
+					continue
+				}
+			}
 			err = os.Remove(path)
 			f.Close()
 			if err != nil && !os.IsNotExist(err) {

@@ -329,6 +329,7 @@ var AuditEvents = map[string]bool{
 	"stage-activate.accepted": true, "stage-activate.transition": true,
 	"stage-retire.accepted": true, "stage-retire.transition": true, "retire.accepted": true, "retire.transition": true,
 	"stage-promote.accepted": true, "stage-promote.transition": true,
+	"stage-copy-uploads.accepted": true, "stage-copy-uploads.transition": true,
 	"stage-seed.accepted": true, "stage-seed.transition": true,
 	"reauth.verified": true, "loopback.publish": true,
 	"launch.accepted": true, "launch.transition": true,

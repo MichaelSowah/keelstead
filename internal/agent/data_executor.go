@@ -75,7 +75,7 @@ func (q *Queue) dataCandidate(ctx context.Context, reserved map[string]string, c
 	}
 	busy, _ := json.Marshal(reserved)
 	var id string
-	verbs := "'database-create','site-schedule','host-schedule','site-unschedule','host-unschedule'," + archiveOps
+	verbs := "'stage-copy-uploads','database-create','site-schedule','host-schedule','site-unschedule','host-unschedule'," + archiveOps
 	if capture {
 		verbs = captureOps
 	}

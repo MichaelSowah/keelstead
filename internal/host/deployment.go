@@ -39,6 +39,13 @@ func (m SiteManager) ManagementDeployment(ctx context.Context, id, op string, in
 		}
 		b = agent.Binding{Server: h.ID, Inventory: inv, Environment: id, Config: s.Config}
 		b.Pair = assignment(s, op, in)
+		if op == copyAction {
+			prod, _, err := stagePair(ctx, db, s, "stage-retire")
+			if err != nil {
+				return err
+			}
+			b.Source = &agent.UploadSource{Version: 1, Production: prod.ID, ProductionRevision: prod.Revision, Baseline: s.BaselineID}
+		}
 		if op == "stage-promote" {
 			_, b.Pair, e = promotionPair(ctx, db, s)
 			if e != nil {
@@ -67,7 +74,7 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 	var p management.DeploymentPlan
 	const invalid = agent.Refusal("invalid")
 	const stale = agent.Refusal("stale_plan")
-	stage := op == "stage-retire" || management.StageVerb(op) != op
+	stage := op == copyAction || op == "stage-retire" || management.StageVerb(op) != op
 	if s.Recovery || (!stage && s.EnvironmentName != "production" && !(management.ConfigAction(op) && s.EnvironmentName == "staging")) || !management.DeploymentAction(op) {
 		return p, invalid
 	}
@@ -75,6 +82,13 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 		return p, stale
 	}
 	p = management.DeploymentPlan{Action: op, Domain: s.Domain, Type: s.Type, Revision: s.Revision, Health: s.Health, Config: s.Config, Repository: s.Repository, Visibility: s.Mode, Release: releaseDigest(s.Active)}
+	if op == copyAction {
+		roots, e := m.uploadReview(ctx, db, s, b, &p)
+		if e == nil {
+			roots.close()
+		}
+		return p, e
+	}
 	if op == "database-create" {
 		return databaseReview(db, s, b, p, in.Name)
 	}

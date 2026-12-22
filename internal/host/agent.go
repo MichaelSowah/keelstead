@@ -179,6 +179,9 @@ func (m SiteManager) checkBinding(db *inventory.Store, h inventory.Server, r age
 			b.Pair = expected.Pair
 		}
 	}
+	if r.Operation == copyAction {
+		b.Source = expected.Source
+	}
 	b.Action = expected.Action
 	if err != nil || b != *expected {
 		return b, errStaleBinding
@@ -252,7 +255,7 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 	if r.Operation == "stage-seed" {
 		ctx = asCaller(ctx, exclusive)
 	}
-	if r.Operation == "database-create" {
+	if r.Operation == "database-create" || r.Operation == copyAction {
 		ctx = context.WithValue(ctx, captureKey{}, &captureOwner{request: j.ID})
 	} else if r.Operation == "backup" {
 		ctx = standalone(ctx, agentCopy)
@@ -339,6 +342,10 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 			return err
 		}
 		ctx = context.WithValue(ctx, writerKey{}, queuedWriter{db, h})
+		if r.Operation == copyAction {
+			result = m.uploadRequest(ctx, db, j, r)
+			return nil
+		}
 		if r.Operation == "stage-seed" {
 			result = m.seedRequest(ctx, db, r)
 			return nil
@@ -720,7 +727,7 @@ func interruptedOutcome(db *inventory.Store, id string) (agent.Result, error) {
 		return interrupted, nil
 	}
 	// A copy or a promotion safety backup can precede the first linked job.
-	if management.BackupAction(op) || op == "stage-seed" || op == "stage-promote" {
+	if op == copyAction || management.BackupAction(op) || op == "stage-seed" || op == "stage-promote" {
 		return interrupted, nil
 	}
 	if op == "stage-prepare" || op == "stage-create" {
@@ -780,6 +787,9 @@ func reconcileRequests(db *inventory.Store, active ...string) error {
 }
 
 func (m SiteManager) Recover(j agent.Job) agent.Result {
+	if j.Operation == copyAction && m.recoverUpload(j) != nil {
+		return interrupted
+	}
 	res := interrupted
 	// A direct CLI writer may be busy when the agent restarts. In that case
 	// read committed evidence immediately and let site reconcile persist it.
