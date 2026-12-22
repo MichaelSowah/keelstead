@@ -658,7 +658,8 @@ func (m SiteManager) changeError(db *inventory.Store, r agent.Request) agent.Res
 }
 
 func (m SiteManager) CanAcknowledge(j agent.Job) error {
-	return m.withInventory(false, func(db *inventory.Store, h inventory.Server) error {
+	retry := false
+	check := func(db *inventory.Store, h inventory.Server) error {
 		matches, err := db.MatchesInventory(j.Inventory)
 		if err != nil {
 			return err
@@ -666,8 +667,31 @@ func (m SiteManager) CanAcknowledge(j agent.Job) error {
 		if h.ID != j.Server || !matches {
 			return errors.New("cannot verify request against a different inventory. For a reviewed pre-restore hold see job ack ID --after-host-restore")
 		}
+		if j.Operation == copyAction {
+			p, err := db.PriorRequest(j.ID)
+			if err != nil {
+				return err
+			}
+			if p.State == "started" {
+				op, err := db.RequestOperation(j.ID)
+				if err != nil || op != copyAction || p.Target != j.Environment {
+					return errUpload
+				}
+				if retry {
+					return errors.New("upload recovery still pending, retry job ack after checking the request journal")
+				}
+				retry = true
+			}
+		}
 		return db.CheckRequestSettled(j.ID)
-	})
+	}
+	if err := m.withInventory(false, check); err != nil || !retry {
+		return err
+	}
+	// Reuse crash recovery outside the inventory read. It locks the exact
+	// two-site ticket and never publishes scratch or repeats the copy.
+	m.Recover(j)
+	return m.withInventory(false, check)
 }
 
 // A full restore requires a schema-1 target. Its original init job is

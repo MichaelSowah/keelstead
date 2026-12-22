@@ -33,11 +33,19 @@ type uploadEntry struct {
 }
 
 func uploadStat(f *os.File) (uploadEntry, error) {
+	return checkedUploadStat(f, false)
+}
+
+// Only descendants of a verified private scratch root can have an
+// unfinished create/chown. Live and scratch roots always require uploadUID.
+func checkedUploadStat(f *os.File, scratchChild bool) (uploadEntry, error) {
 	var st unix.Stat_t
 	if err := unix.Fstat(int(f.Fd()), &st); err != nil {
 		return uploadEntry{}, err
 	}
-	if st.Uid != uploadUID || (st.Mode&unix.S_IFMT == unix.S_IFREG && st.Nlink != 1) {
+	ownerOK := st.Uid == uploadUID || scratchChild && st.Uid == 0
+	kind := st.Mode & unix.S_IFMT
+	if !ownerOK || kind != unix.S_IFDIR && (kind != unix.S_IFREG || st.Nlink != 1) {
 		return uploadEntry{}, errUpload
 	}
 	return uploadEntry{Dev: uint64(st.Dev), Inode: st.Ino, Size: st.Size, Mtime: st.Mtim.Nano(), Ctime: st.Ctim.Nano(), Mode: uint32(st.Mode), UID: st.Uid, GID: st.Gid}, nil
@@ -155,6 +163,11 @@ func (w *uploadWalk) child(parent, out *os.File, rel, name string, depth int) er
 			return e
 		}
 		defer dst.Close()
+		if st.Mode&unix.S_IFMT == unix.S_IFDIR {
+			uploadCheckpoint("directory-created")
+		} else {
+			uploadCheckpoint("file-created")
+		}
 		if e = dst.Chown(uploadUID, uploadUID); e != nil {
 			return e
 		}

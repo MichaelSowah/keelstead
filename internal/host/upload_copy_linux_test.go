@@ -42,7 +42,7 @@ func TestPrivateUploads(t *testing.T) {
 		}
 		t.Fatal(m.Execute(t.Context(), input.J, input.R, func() bool { return true }))
 	}
-	for _, tc := range []string{"success", "rewrite", "late", "addition", "link", "hardlink", "fifo", "oversize", "full", "deep", "copy", "publish", "published"} {
+	for _, tc := range []string{"success", "rewrite", "late", "addition", "link", "hardlink", "fifo", "oversize", "full", "deep", "copy", "publish", "published", "file-created", "directory-created", "retry"} {
 		t.Run(tc, func(t *testing.T) {
 			ctx := t.Context()
 			m, d := deploymentLab(t)
@@ -77,6 +77,9 @@ func TestPrivateUploads(t *testing.T) {
 				must(t, os.Symlink("file", src+"/link"))
 			}
 			switch tc {
+			case "directory-created":
+				must(t, os.Mkdir(src+"/dir", 0700))
+				must(t, os.Chown(src+"/dir", uploadUID, uploadUID))
 			case "hardlink":
 				must(t, os.Link(src+"/file", src+"/another"))
 			case "fifo":
@@ -125,14 +128,19 @@ func TestPrivateUploads(t *testing.T) {
 					write(src+"/added", "edit")
 				}
 			}
-			if tc == "copy" || tc == "publish" || tc == "published" {
+			created := strings.HasSuffix(tc, "-created") || tc == "retry"
+			if created || tc == "copy" || tc == "publish" || tc == "published" {
 				data, e := json.Marshal(struct {
 					J agent.Job
 					R agent.Request
 				}{j, r})
 				must(t, e)
 				child := exec.Command(os.Args[0], "-test.run=^TestPrivateUploads$")
-				child.Env = append(os.Environ(), "KS_UPLOAD_CHILD="+filepath.Dir(m.host.data), "KS_POINT="+tc, "KS_INPUT="+string(data))
+				point := tc
+				if tc == "retry" {
+					point = "file-created"
+				}
+				child.Env = append(os.Environ(), "KS_UPLOAD_CHILD="+filepath.Dir(m.host.data), "KS_POINT="+point, "KS_INPUT="+string(data))
 				out, e := child.CombinedOutput()
 				if e == nil || child.ProcessState.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
 					t.Fatalf("not killed: %v %s", e, out)
@@ -141,6 +149,47 @@ func TestPrivateUploads(t *testing.T) {
 				must(t, e)
 				if !held.has(s.Domain) || !held.has(st.Domain) {
 					t.Fatal("lost reservations")
+				}
+				if created {
+					scratch, e := filepath.Glob(filepath.Dir(dst) + "/.upload-" + j.ID + "-*")
+					if e != nil || len(scratch) != 1 {
+						t.Fatal(scratch, e)
+					}
+					name := "file"
+					if tc == "directory-created" {
+						name = "dir"
+					}
+					path := filepath.Join(scratch[0], name)
+					info, e := os.Lstat(path)
+					must(t, e)
+					if info.Sys().(*syscall.Stat_t).Uid != 0 || info.IsDir() != (name == "dir") {
+						t.Fatal("missed pre-chown window")
+					}
+					f, e := os.Open(path)
+					must(t, e)
+					_, e = uploadStat(f)
+					f.Close()
+					if e == nil {
+						t.Fatal("live validation accepted root")
+					}
+					if tc == "retry" {
+						must(t, os.Chown(path, 123, 123))
+						if m.Recover(j).State != agent.Review || m.CanAcknowledge(j) == nil {
+							t.Fatal("foreign owner accepted")
+						}
+						must(t, os.Chown(path, 0, 0))
+						must(t, os.Link(path, path+"-alias"))
+						if m.CanAcknowledge(j) == nil {
+							t.Fatal("hardlink accepted")
+						}
+						must(t, os.Remove(path+"-alias"))
+						must(t, os.Symlink(src+"/file", path+"-alias"))
+						if m.CanAcknowledge(j) == nil {
+							t.Fatal("symlink accepted")
+						}
+						must(t, os.Remove(path+"-alias"))
+						must(t, m.CanAcknowledge(j))
+					}
 				}
 				if m.Recover(j).State != agent.Review || m.Recover(j).State != agent.Review {
 					t.Fatal("crash result")
@@ -163,6 +212,16 @@ func TestPrivateUploads(t *testing.T) {
 			must(t, e)
 			if len(matches) != 0 {
 				t.Fatal("scratch left")
+			}
+			if created {
+				if data, e := os.ReadFile(src + "/file"); e != nil || string(data) != "live" {
+					t.Fatal("source touched", e)
+				}
+				start, cancel := context.WithTimeout(ctx, 5*time.Second)
+				defer cancel()
+				current, e := m.recorded(s.Domain)
+				must(t, e)
+				must(t, m.Lifecycle(start, s.Domain, "start", current.Revision))
 			}
 			if tc == "success" || tc == "published" {
 				data, e := os.ReadFile(dst + "/file")

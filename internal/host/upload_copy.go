@@ -124,7 +124,7 @@ func eraseUpload(dir *os.File, depth int) error {
 		if err != nil {
 			return err
 		}
-		st, err := uploadStat(f)
+		st, err := checkedUploadStat(f, true)
 		flags := 0
 		if err == nil && st.Mode&unix.S_IFMT == unix.S_IFDIR {
 			flags = unix.AT_REMOVEDIR
