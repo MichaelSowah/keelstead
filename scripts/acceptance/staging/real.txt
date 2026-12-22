@@ -330,7 +330,7 @@ func TestLaravelLifecycle(t *testing.T) {
 			}
 			target, token, e := m.ForceScheduler(ctx, s.Domain, "")
 			must(t, e)
-			if target != id {
+			if target.ID != id || !target.Legacy || !target.Draining {
 				t.Fatal(target, id)
 			}
 			_, _, e = m.ForceScheduler(ctx, s.Domain, token)
@@ -349,8 +349,8 @@ func TestLaravelLifecycle(t *testing.T) {
 				t.Fatal("v0.3.11 did not preserve initialized scheduler")
 			}
 
-			if _, _, e = m.ForceScheduler(ctx, s.Domain, ""); e == nil {
-				t.Fatal("new scheduler force permitted")
+			if _, _, e = m.ForceScheduler(ctx, s.Domain, ""); e == nil || !strings.Contains(e.Error(), "no pending scheduler drain") {
+				t.Fatal("expected refusal without a pending drain", e)
 			}
 			launch("2")
 			touch := func(file string) { must(t, os.WriteFile(dir+"/"+file, nil, 0644)) }
@@ -404,7 +404,75 @@ func TestLaravelLifecycle(t *testing.T) {
 				t.Fatal("foreground task interrupted")
 			}
 			t.Log("drained after foreground completion", time.Since(start))
-			must(t, os.Remove(dir+"/foreground"))
+			for _, f := range []string{"foreground", "started", "release", "done"} {
+				must(t, os.Remove(dir+"/"+f))
+			}
+			enable(3)
+			launch("1")
+			for _, op := range []string{"activate", "scheduler-disable"} {
+				touch("hung")
+				wait("started", 70*time.Second)
+				// The running task has already latched the infinite loop. Avoid another tick.
+				must(t, os.Remove(dir+"/hung"))
+				time.Sleep(time.Second)
+				before := command("docker", "inspect", "--format", "{{.Id}}", name)
+				in := management.Selection{}
+				want := "drain_pending"
+				if op == "activate" {
+					in = activate()
+					want = "scheduler_drain_pending"
+				}
+				j, r := reviewDeployment(t, m, s, op, in)
+				got := m.Execute(ctx, j, r, func() bool { return true })
+				if got.State != agent.Failed || got.Info != want || m.Recover(j) != got {
+					t.Fatal(op, got)
+				}
+				if op == "activate" {
+					check("2")
+				} else {
+					check("1")
+				}
+				target, fresh, e := m.ForceScheduler(ctx, s.Domain, "")
+				must(t, e)
+				if target.Legacy || !target.Draining || target.ID != before || len(target.Processes) < 3 || strings.Contains(fmt.Sprint(target), "argument-marker") {
+					t.Fatal("bad hung task review", target)
+				}
+				php := 0
+				for _, proc := range target.Processes {
+					if strings.HasPrefix(proc.Executable, "php") {
+						php++
+					}
+				}
+				if php < 2 {
+					t.Fatal("expected scheduler and task", target)
+				}
+				if _, _, e = m.ForceScheduler(ctx, s.Domain, token); e == nil || command("docker", "inspect", "--format", "{{.Id}}", name) != before {
+					t.Fatal("stale token removed scheduler")
+				}
+				token = fresh
+				_, _, e = m.ForceScheduler(ctx, s.Domain, token)
+				must(t, e)
+				must(t, m.Reconcile(ctx))
+				status, e := m.ProcessStatus(ctx, s.Domain, "scheduler")
+				must(t, e)
+				if status.Draining || status.Enabled != (op == "activate") {
+					t.Fatal(status)
+				}
+				if op == "activate" {
+					if status.State != "running" {
+						t.Fatal(status)
+					}
+					change("activate", activate())
+					check("1")
+				} else if status.State != "disabled" && status.State != "missing" {
+					t.Fatal(status)
+				}
+				must(t, os.Remove(dir+"/started"))
+				if _, err := os.Stat(dir + "/done"); !os.IsNotExist(err) {
+					t.Fatal("hung task returned")
+				}
+				t.Log(op, "hung task, stale token refused, force confirmed, reconciled", status.State, target.Processes)
+			}
 			enable(6)
 			must(t, m.Delete(ctx, s.Domain, Confirmation(s)))
 			t.Log("retired with scheduler enabled")

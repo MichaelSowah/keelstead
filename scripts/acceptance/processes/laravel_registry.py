@@ -8,14 +8,16 @@ import tarfile
 
 routes = br"""<?php
 use Illuminate\Support\Facades\Schedule;
-foreach (['foreground','background'] as $mode) {
+foreach (['foreground','background','hung'] as $mode) {
     if (!is_file('/uploads/'.$mode)) continue;
-    $event = Schedule::exec('php /app/task.php')->everyMinute();
-    if ($mode === 'background') $event->runInBackground();
+    $event = Schedule::exec('php /app/task.php argument-marker')->everyMinute();
+    if ($mode !== 'foreground') $event->runInBackground();
 }
 """
 task = b"""<?php
+$hung = is_file('/uploads/hung');
 file_put_contents('/uploads/started', 'start', FILE_APPEND);
+if ($hung) { while (true) sleep(2); }
 for ($i=0; $i<400 && !file_exists('/uploads/release'); ++$i) usleep(100000);
 file_put_contents('/uploads/done', 'done', FILE_APPEND);
 """
