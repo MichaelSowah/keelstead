@@ -1,0 +1,156 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// Compiled only into the offline host test by its Go overlay.
+package agent
+
+import (
+	"context"
+	"crypto/hmac"
+	"encoding/json"
+	"github.com/google/uuid"
+	"github.com/keelstead/keelstead/internal/vault"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+type DataLab struct {
+	Q     *Queue
+	actor string
+	t     *testing.T
+	start int64
+}
+
+func LabQueue(t *testing.T, path string, key []byte, host Backend) *DataLab {
+	q, e := Open(path, key, host)
+	if e != nil {
+		t.Fatal(e)
+	}
+	t.Cleanup(func() {
+		if e := q.Close(); e != nil {
+			t.Error(e)
+		}
+	})
+	l := &DataLab{q, uuid.NewString(), t, time.Now().Unix() - 100}
+	_, e = q.store.db.Exec("INSERT INTO operator(singleton,id,salt,verifier,enabled) VALUES(1,?,randomblob(16),randomblob(32),1)", l.actor)
+	if e != nil {
+		t.Fatal(e)
+	}
+	return l
+}
+func (l *DataLab) must(e error) {
+	l.t.Helper()
+	if e != nil {
+		l.t.Fatal(e)
+	}
+}
+func (l *DataLab) Add(op, domain string, rev int64, b Binding, payload any) string {
+	t := l.t
+	s := l.Q.store
+	l.Q.mu.Lock()
+	defer l.Q.mu.Unlock()
+	l.start++
+	r := Request{Operation: op, ID: uuid.NewString(), Domain: domain, ExpectedRevision: rev}
+	data, e := json.Marshal(payload)
+	l.must(e)
+	a := actionRow{Actor: l.actor, Generation: 1, Job: r.ID, Operation: op, Server: b.Server, Inventory: b.Inventory, Environment: &b.Environment, Domain: domain, Revision: rev, Accepted: l.start, State: "queued", Inputs: s.mac("input", data), KeyHash: vault.Generate(), Fingerprint: s.fingerprint(l.actor, b.Environment, data)}
+	if _, ok := expiryDays[op]; ok {
+		p := payload.(Pair)
+		a.Inputs = (expiryFacts{b.Server, b.Inventory, p.Production, p.Stage, p.Baseline, rev}).inputs(s, a)
+	}
+	b.Action = a.stamp(s)
+	if b.Source != nil {
+		b.Source.Signature = b.Source.seal(s, a)
+	}
+	tx, e := s.db.Begin()
+	l.must(e)
+	defer tx.Rollback()
+	l.must(a.insert(t.Context(), tx))
+	l.must(s.insert(t.Context(), tx, a.Actor, r, b, data))
+	l.must(tx.Commit())
+	return a.Job
+}
+func (l *DataLab) Claim(ctx context.Context, id, op, phase string) {
+	q := l.Q
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	s := q.store
+	check := func(ok bool, e error) {
+		l.must(e)
+		if !ok {
+			l.t.Fatal("unavailable", op, phase)
+		}
+	}
+	if dataPhase(op) == "" {
+		check(changed(s.db.Exec(claimWaiting, id)))
+		check(s.startJob(Job{ID: id, Operation: op, Started: now()}))
+		return
+	}
+	check(s.claimData(ctx, id, op))
+	if phase == "transfer" || phase == "await-transfer" {
+		check(s.published(ctx, id))
+	}
+	if phase == "transfer" {
+		check(s.claimTransfer(ctx, id))
+	}
+	l.must(checkActions(s))
+}
+func (l *DataLab) Finish(id, result string) {
+	l.must(l.Q.store.finish(id, Result{Success, result}))
+}
+func (l *DataLab) Read(id string, value any) {
+	// Observe the committed queue without any process-local claim data.
+	var n int
+	var path, name string
+	l.must(l.Q.store.db.QueryRow("PRAGMA database_list").Scan(&n, &name, &path))
+	data, e := os.ReadFile(path)
+	l.must(e)
+	path = filepath.Join(l.t.TempDir(), "queue.db")
+	l.must(os.WriteFile(path, data, 0600))
+	s, e := open(path, l.Q.store.key)
+	l.must(e)
+	defer s.db.Close()
+	l.must(checkActions(s))
+	j, e := s.lookup(id)
+	l.must(e)
+	var b string
+	var raw []byte
+	l.must(s.db.QueryRow("SELECT binding,payload FROM requests WHERE id=? AND state='background'", id).Scan(&b, &raw))
+	var record vault.Record
+	l.must(json.Unmarshal(raw, &record))
+	plain, e := vault.Open(s.mac("encryption", nil), scope(id, j.Version, b), record)
+	l.must(e)
+	defer clear(plain)
+	var stamp actionStamp
+	l.must(Decode([]byte(j.Action), &stamp))
+	if !hmac.Equal(stamp.Inputs, s.mac("input", plain)) {
+		l.t.Fatal("wrong schedule intent")
+	}
+	l.must(Decode(plain, value))
+}
+func (l *DataLab) Due(b Binding, p Pair, now int64) bool {
+	s := l.Q.store
+	tx, e := s.db.Begin()
+	l.must(e)
+	defer tx.Rollback()
+	f := expiryFacts{b.Server, b.Inventory, p.Production, p.Stage, p.Baseline, p.StageRevision}
+	_, _, e = s.duePolicy(l.t.Context(), tx, f, p, now)
+	return e == nil
+}
+
+func (l *DataLab) Run(ctx context.Context) error { return l.Q.run(ctx) }
+func (l *DataLab) Wait(ctx context.Context, id string) {
+	for ctx.Err() == nil {
+		j, e := l.Q.lookup(id)
+		l.must(e)
+		if j.Finished != "" {
+			if j.State != Success {
+				l.t.Fatal("rollback outcome", j.State, j.Result)
+			}
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	l.t.Fatal(ctx.Err())
+}

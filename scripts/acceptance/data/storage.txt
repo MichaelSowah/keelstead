@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+package host
+
+import (
+	"context"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/keelstead/keelstead/internal/agent"
+)
+
+var labIO = func(context.Context, string) {}
+
+func TestDataStorage(t *testing.T) {
+	for _, caller := range []string{"queued", "direct"} {
+		for _, op := range []string{"site-backup-offsite", "host-backup"} {
+			for _, edge := range []string{"verification", "snapshot", "publish-sync"} {
+				t.Run(op+"/"+caller+"/"+edge, func(t *testing.T) {
+					m, _, _ := promotionFixture(t, "docker", "")
+					setupRescue(t, m)
+					ctx, cancel := context.WithTimeout(t.Context(), 14*time.Second)
+					defer cancel()
+					l, b := queueFixture(t, m)
+					s, e := m.recorded(stageSource)
+					must(t, e)
+					b.Environment = s.ID
+					scope, domain, rev := s.ID, s.Domain, s.Revision
+					if op == "host-backup" {
+						b.Environment = b.Server
+						scope, domain, rev = "host", "ks-"+b.Server+".localhost", 0
+					}
+					id := l.Add(op, domain, rev, b, scope)
+					// Dispatch ordinary queued rollback on the same queue while the
+					// capture uses the real host writer, slot and archive code.
+					loop, stop := context.WithCancel(ctx)
+					exited := make(chan error, 1)
+					go func() { exited <- l.Run(loop) }()
+					ready, release, writer := make(chan struct{}), make(chan struct{}), make(chan time.Time, 1)
+					resume := sync.OnceFunc(func() { close(release) })
+					defer func() { resume(); stop(); must(t, <-exited); labIO = func(context.Context, string) {} }()
+					operation := op
+					labIO = func(op context.Context, label string) {
+						if label == "claim" {
+							l.Claim(op, id, operation, "capture")
+						}
+						if label == "writer" {
+							writer <- time.Now()
+						}
+						if label == edge {
+							close(ready)
+							select {
+							case <-op.Done():
+							case <-release:
+							case <-ctx.Done():
+							}
+						}
+					}
+					saved := make(chan error, 1)
+					go func() {
+						capture := standalone(ctx, agentCopy)
+						r, e := m.backup(capture, "", "test", b.Server, scope)
+						if e == nil {
+							_, e = m.VerifyBackup(r.ID)
+						}
+						saved <- e
+					}()
+					select {
+					case <-ready:
+					case e := <-saved:
+						t.Fatal("missed boundary", e)
+					case <-ctx.Done():
+						t.Fatal(ctx.Err())
+					}
+					done := make(chan error, 1)
+					start := time.Now()
+					rollbackID := uuid.NewString()
+					if caller == "queued" {
+						_, e = l.Q.Submit(agent.Request{ID: rollbackID, Operation: "rollback", Domain: rescue, ExpectedRevision: 2})
+						must(t, e)
+					} else {
+						go func() { done <- m.Rollback(ctx, rescue, 2) }()
+					}
+					select {
+					case entered := <-writer:
+						if entered.Sub(start) > 5*time.Second {
+							t.Error("late acquisition")
+						}
+						t.Log("writer acquired after", entered.Sub(start))
+					case <-time.After(time.Until(start.Add(5 * time.Second))):
+						t.Error("writer still blocked at five seconds")
+					case e := <-done:
+						t.Fatal("rollback stopped before writer", e)
+					}
+					resume()
+					must(t, <-saved)
+					if caller == "direct" {
+						must(t, <-done)
+					} else {
+						l.Wait(ctx, rollbackID)
+					}
+					l.Finish(id, "fixture")
+					after, e := m.recorded(rescue)
+					must(t, e)
+					if after.Revision != 3 || after.Active.Image != sourceImage {
+						t.Fatal("wrong release")
+					}
+					t.Log("archive verified and rollback complete")
+				})
+			}
+		}
+	}
+}

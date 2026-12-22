@@ -163,7 +163,13 @@ func TestBackupPreemptionLab(t *testing.T) {
 				deferred := uuid.NewString()
 				a.call("submit", "", &agent.Request{ID: deferred, Operation: "deploy", Domain: stageSource, ExpectedRevision: 2, Mode: "local", Image: stageRepo + "@sha256:" + strings.Repeat("c", 64)})
 				a.success(agent.Request{Operation: "deploy", Domain: stageTarget, ExpectedRevision: 1, Image: stageRepo + "@sha256:" + strings.Repeat("e", 64), Mode: "local"})
+				began := time.Now()
 				a.success(agent.Request{Operation: "rollback", Domain: stageTarget, ExpectedRevision: 2})
+				elapsed := time.Since(began)
+				t.Logf("rollback with unrelated pg_dump completed in %d ms", elapsed.Milliseconds())
+				if elapsed > 5*time.Second {
+					t.Fatal("rollback exceeded five seconds")
+				}
 				if j := a.call("get", id, nil).Job; j.State != "running" {
 					t.Fatal("unrelated rollback stopped backup", j)
 				}
@@ -191,6 +197,7 @@ func TestBackupPreemptionLab(t *testing.T) {
 				}()
 			}
 			waitForDump()
+			began := time.Now()
 			if kind == "nightly" || kind == "same-agent" {
 				if kind == "nightly" {
 					a, _ = labAgent(t, m)
@@ -198,6 +205,11 @@ func TestBackupPreemptionLab(t *testing.T) {
 				a.success(agent.Request{Operation: "rollback", Domain: stageSource, ExpectedRevision: 2})
 			} else {
 				must(t, m.Rollback(ctx, stageSource, 2))
+			}
+			elapsed := time.Since(began)
+			t.Logf("rollback with overlapping pg_dump completed in %d ms", elapsed.Milliseconds())
+			if elapsed > 5*time.Second {
+				t.Fatal("rollback exceeded five seconds")
 			}
 			if queued {
 				a.wait(id, agent.Cancelled)
