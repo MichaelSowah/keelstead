@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Lab-only build stages. Use the isolated context described in the milestone.
+FROM docker.io/library/php:8.4-cli AS official
+FROM docker.io/library/debian:trixie-slim AS packaged
+RUN apt-get update && apt-get install -y --no-install-recommends php8.4-cli php8.4-xml php8.4-sqlite3 php8.4-mbstring && rm -rf /var/lib/apt/lists/*
+FROM official AS cli
+WORKDIR /app
+COPY app .
+ENV APP_ENV=testing LOG_CHANNEL=stderr CACHE_STORE=array SESSION_DRIVER=array QUEUE_CONNECTION=database DB_CONNECTION=sqlite DB_DATABASE=/tmp/jobs.sqlite
+RUN php artisan --version && php -m
+ENTRYPOINT []
+CMD ["php","-S","0.0.0.0:8080"]
+FROM packaged AS pkg
+WORKDIR /app
+COPY app .
+ENV APP_ENV=testing LOG_CHANNEL=stderr CACHE_STORE=array SESSION_DRIVER=array QUEUE_CONNECTION=database DB_CONNECTION=sqlite DB_DATABASE=/tmp/jobs.sqlite
+RUN php artisan --version && php -m
+CMD ["php","-S","0.0.0.0:8080"]
