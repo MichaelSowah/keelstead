@@ -301,6 +301,16 @@ func loadEnvironment(q interface{ QueryRow(string, ...any) *sql.Row }, s *site.S
 	return nil
 }
 
+// Record the allocation boundary before touching either directory. A
+// finished intent records evidence without creating replayable work.
+func (s *Store) UploadIntent(item site.Site) error {
+	if s.request == "" {
+		return errors.New("upload request required")
+	}
+	_, err := s.db.Exec(`INSERT INTO jobs(id,operation,target,step,finished_at,request_id) VALUES(?,'site.uploads.intent',?,'allocate',CURRENT_TIMESTAMP,?)`, uuid.NewString(), item.ID, s.request)
+	return err
+}
+
 func (s *Store) EnableUploads(item site.Site) error {
 	if item.Direct() || item.Candidate.Open() {
 		return errors.New("uploads require a container site without a pending candidate")
@@ -308,8 +318,20 @@ func (s *Store) EnableUploads(item site.Site) error {
 	if err := s.Upgrade(); err != nil {
 		return err
 	}
-	_, err := s.db.Exec("UPDATE environments SET uploads=1 WHERE id=?", item.ID)
-	return err
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err = change(tx, "UPDATE environments SET uploads=1 WHERE id=?", item.ID); err != nil {
+		return err
+	}
+	if s.request != "" {
+		if err = change(tx, `INSERT INTO jobs(id,operation,target,step,finished_at,request_id) VALUES(?,'site.uploads',?,'complete',CURRENT_TIMESTAMP,?)`, uuid.NewString(), item.ID, s.request); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func (s *Store) SetMemory(item site.Site, n int64) error {

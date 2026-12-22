@@ -1,0 +1,105 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Overlay for the network-isolated service guest only.
+package engine
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/keelstead/keelstead/internal/site"
+	"github.com/moby/moby/client"
+)
+
+func TestLaravelCommands(t *testing.T) {
+	if os.Getenv("KS_ISOLATED_GUEST") != "1" {
+		t.Fatal("lab only")
+	}
+	d, e := Local()
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer d.Close()
+	ctx := t.Context()
+	docker := func(args ...string) string {
+		b, e := exec.CommandContext(ctx, "docker", args...).CombinedOutput()
+		if e != nil {
+			t.Fatalf("%v: %s %v", args, b, e)
+		}
+		return strings.TrimSpace(string(b))
+	}
+	for i, variant := range []string{"cli", "pkg"} {
+		image := "localhost/ks-php-" + variant + ":latest"
+		port := 32001 + i
+		s := site.Site{Spec: site.Spec{Type: "docker", Domain: "laravel.test", Port: 8080}, ServerID: "lab", ID: variant, ApplicationID: variant, EnvironmentName: "production", Revision: 1, Active: site.Candidate{ID: "web-" + variant, Image: image, ImageID: docker("image", "inspect", "--format", "{{.Id}}", image), Port: uint16(port)}}
+		s.Candidate = s.Active
+		web, err := d.api.ContainerCreate(ctx, createOptions(s, "bridge", fmt.Sprint(port)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = d.api.ContainerStart(ctx, web.ID, client.ContainerStartOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		s.Active.ContainerID = web.ID
+		s.Candidate = s.Active
+		data := "/tmp/queue-" + variant
+		if err = os.Mkdir(data, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err = os.Chown(data, 65532, 65532); err != nil {
+			t.Fatal(err)
+		}
+		db := "DB_DATABASE=/uploads/jobs.sqlite"
+		docker("run", "--rm", "-u", "65532:65532", "-v", data+":/uploads", "-e", db, image, "php", "artisan", "migrate", "--force")
+		pcntl := docker("exec", web.ID, "php", "-r", `echo (int)extension_loaded("pcntl");`)
+		if (variant == "pkg") != (pcntl == "1") {
+			t.Fatal("unexpected pcntl", pcntl)
+		}
+		t.Log(variant, docker("exec", web.ID, "php", "artisan", "--version"), docker("exec", web.ID, "php", "-r", `echo PHP_VERSION;`), "pcntl", pcntl)
+		for role, cmd := range map[string]string{"worker": "queue:work", "scheduler": "schedule:work"} {
+			p := site.Process{Role: role, Args: []string{"php", "artisan", cmd}, Generation: "lab", GraceSeconds: 6, Enabled: true}
+			start := time.Now()
+			probe, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
+			result := d.CheckDefinition(probe, s, p.Args)
+			cancel()
+			t.Log(variant, role, "preflight", time.Since(start), result)
+			if result != "" {
+				t.Fatal(result)
+			}
+			opts := processOptions(s, p, site.Environment{UploadDir: data, Values: []string{db}}, "bridge")
+			c, err := d.api.ContainerCreate(ctx, opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = d.api.ContainerStart(ctx, c.ID, client.ContainerStartOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(4 * time.Second)
+			if state, e := d.InspectProcess(ctx, s, p); e != nil || state != "running" || docker("inspect", "--format", "{{.RestartCount}}", c.ID) != "0" {
+				t.Fatal(state, e, docker("logs", "--tail", "10", c.ID))
+			}
+			t.Log(docker("top", c.ID, "-o", "pid,args"))
+			// Test only SIGTERM. A timed-out container is left inside this
+			// disposable guest until its result is recorded.
+			start = time.Now()
+			stop, cancel := context.WithTimeout(ctx, 6*time.Second)
+			err = d.DrainProcess(stop, s, p)
+			expired := stop.Err() != nil
+			cancel()
+			if err != nil && !expired {
+				t.Fatal(err)
+			}
+			t.Log(variant, cmd, "SIGTERM", time.Since(start), "timeout", expired)
+			if (role == "scheduler" || pcntl == "1") && expired {
+				t.Fatal(role, "failed graceful drain")
+			}
+			if expired {
+				docker("rm", "-f", c.ID)
+			}
+		}
+	}
+}

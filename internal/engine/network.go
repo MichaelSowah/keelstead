@@ -169,9 +169,22 @@ func (d *Docker) usedSubnets(ctx context.Context) ([]netip.Prefix, error) {
 // still consume an address (e.g. a stuck scale-down or an external client).
 // The caller selects the release in s.Candidate, including for active sites.
 func (d *Docker) CheckBridge(ctx context.Context, s site.Site, wanted []site.Process, extra int) error {
-	n, err := d.productionBridge(ctx, s)
+	free, err := d.BridgeHeadroom(ctx, s, wanted)
 	if err != nil {
 		return err
+	}
+	if extra > free.Free {
+		return &BridgeCapacityError{free.Bits, free.Need + extra, free.Available}
+	}
+	return nil
+}
+
+type BridgeRoom struct{ Bits, Need, Available, Free int }
+
+func (d *Docker) BridgeHeadroom(ctx context.Context, s site.Site, wanted []site.Process) (room BridgeRoom, err error) {
+	n, err := d.productionBridge(ctx, s)
+	if err != nil {
+		return room, err
 	}
 	var subnet netip.Prefix
 	for _, cfg := range n.IPAM.Config {
@@ -179,12 +192,12 @@ func (d *Docker) CheckBridge(ctx context.Context, s site.Site, wanted []site.Pro
 			continue
 		}
 		if subnet.IsValid() || cfg.IPRange.IsValid() || len(cfg.AuxAddress) != 0 || cfg.Subnet.Bits() > 30 {
-			return errors.New("unsupported release bridge IPv4 address pool")
+			return room, errors.New("unsupported release bridge IPv4 address pool")
 		}
 		subnet = cfg.Subnet
 	}
 	if !subnet.IsValid() {
-		return errors.New("cannot determine release bridge IPv4 capacity")
+		return room, errors.New("cannot determine release bridge IPv4 capacity")
 	}
 	available := (1 << (32 - subnet.Bits())) - 3
 	names := map[string]bool{name(s): true}
@@ -198,10 +211,7 @@ func (d *Docker) CheckBridge(ctx context.Context, s site.Site, wanted []site.Pro
 			available--
 		}
 	}
-	if need := len(names) + extra; need > available {
-		return &BridgeCapacityError{subnet.Bits(), need, available}
-	}
-	return nil
+	return BridgeRoom{subnet.Bits(), len(names), available, available - len(names)}, nil
 }
 
 func (d *Docker) productionBridge(ctx context.Context, s site.Site) (network.Inspect, error) {

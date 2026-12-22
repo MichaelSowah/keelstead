@@ -42,7 +42,18 @@ func validSealed(r Request, actor string) bool {
 		if r.Selection == nil || r.Domain == "" {
 			return false
 		}
-		data, _ := json.Marshal(r.Selection)
+		sel := *r.Selection
+		if r.Operation == "env-set" {
+			if !backup.ValidID(sel.Draft) || !management.ValidSettingValue(sel.Value) {
+				return false
+			}
+			sel.Draft = ""
+			// The original wire body already met the HTTP limit. Validate
+			// metadata separately so HTML escaping can't expand a valid
+			// 2 KiB value past the 4 KiB request limit during replay.
+			sel.Value = new(string)
+		}
+		data, _ := json.Marshal(sel)
 		if _, ok := management.ParseDeployment(r.Operation+"_preview", data); !ok {
 			return false
 		}
@@ -338,12 +349,18 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 	if !validSealed(input, v.Actor) || !backup.ValidID(b.Server) || !backup.ValidID(b.Inventory) || b.StageID != "" || b.Action != "" || input.Operation == "register" && b.Environment != "" {
 		return empty, errAction
 	}
-	protected := input.Operation == "retire" || input.Operation == "stage-retire" || input.Operation == "stage-promote" || input.Operation == "stage-seed" || management.StageVerb(input.Operation) == "approve-repository" || management.StageVerb(input.Operation) == "approve-origin" || input.Publish
+	protected := management.RuntimeProtected(input.Operation) || input.Operation == "retire" || input.Operation == "stage-retire" || input.Operation == "stage-promote" || input.Operation == "stage-seed" || management.StageVerb(input.Operation) == "approve-repository" || management.StageVerb(input.Operation) == "approve-origin" || input.Publish
 	if protected {
 		// Keep the review stable until the job is durable. As in authorize,
 		// acquire the queue transaction before the in-memory grant lock.
 		a.mu.Lock()
 		defer a.mu.Unlock()
+		if input.Operation == "env-set" {
+			review := a.reviews[d]
+			if review.draft == nil || review.draft.id != input.Selection.Draft || !a.now().Before(review.until) {
+				return a.deny(ctx, "draft_expired"), nil
+			}
+		}
 		if !a.validGrantLocked(d, v.Generation, r.Key, input.Operation, r.Target, input.PlanDigest) {
 			return a.deny(ctx, "reauth_required"), nil
 		}
@@ -352,7 +369,8 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 	if err != nil {
 		return empty, err
 	}
-	v.Fingerprint = a.s.fingerprint(v.Actor, b.Environment, data)
+	defer clear(data)
+	v.Fingerprint = a.s.requestFingerprint(v.Actor, b.Environment, input, data)
 	b.Action = v.stamp(a.s)
 	if b.Pair != nil {
 		b.Pair.Signature = b.Pair.seal(a.s, v)
@@ -386,6 +404,7 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 	}
 	if protected {
 		delete(a.grants, d)
+		delete(a.reviews, d)
 	}
 	if rollback {
 		q.signalRollback()

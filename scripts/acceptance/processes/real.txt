@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+package host
+
+import (
+	"crypto/sha256"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"strings"
+	"testing"
+
+	"github.com/keelstead/keelstead/internal/agent"
+)
+
+func TestProcessReturn(t *testing.T) {
+	requireBackupLab(t)
+	if _, err := os.Stat("/run/.containerenv"); err != nil {
+		t.Fatal("disposable guest required")
+	}
+	processQueue(t, func(m SiteManager, session string, ids []string) {
+		queue := m.host.data + "/queue.db"
+		must(t, agent.WithIdleQueue(t.Context(), queue, func() error { return nil }))
+		for from, to := range map[string]string{m.host.database(): production.database(), m.host.key(): production.key(), m.host.settings(): production.settings(), queue: production.data + "/queue.db"} {
+			f, e := os.OpenFile(to, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+			must(t, e)
+			_, e = f.Write(read(t, from))
+			must(t, e)
+			must(t, f.Close())
+		}
+		must(t, os.WriteFile("ids", []byte(strings.Join(ids, "\n")+"\n"), 0600))
+		must(t, os.WriteFile("session", []byte(session), 0600))
+		snapshot := func() string {
+			db, e := sql.Open("sqlite", "file:/var/lib/keelstead/queue.db?mode=ro")
+			must(t, e)
+			defer db.Close()
+			h := sha256.New()
+			enc := json.NewEncoder(h)
+			for _, table := range []string{"api_actions", "audit", "requests"} {
+				rows, e := db.Query("SELECT * FROM " + table + " ORDER BY rowid")
+				must(t, e)
+				cols, e := rows.Columns()
+				must(t, e)
+				for rows.Next() {
+					values := make([]any, len(cols))
+					dst := make([]any, len(cols))
+					for i := range dst {
+						dst[i] = &values[i]
+					}
+					must(t, rows.Scan(dst...))
+					must(t, enc.Encode(values))
+				}
+				must(t, rows.Err())
+				must(t, rows.Close())
+			}
+			return fmt.Sprintf("%x", h.Sum(nil))
+
+		}
+		before := snapshot()
+		out, e := exec.Command("bash", "/fixture/probe.sh").CombinedOutput()
+		t.Log(string(out))
+		must(t, e)
+		if after := snapshot(); after != before {
+			t.Fatal("queue changed", before, after)
+		}
+		t.Log("requests, actions and audit", before)
+		must(t, os.WriteFile(queue, read(t, production.data+"/queue.db"), 0600))
+	})
+}

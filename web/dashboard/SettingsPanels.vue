@@ -2,8 +2,18 @@
 import { useDashboard } from './context.js'
 import DashboardPanel from './DashboardPanel.vue'
 import ListPager from '../src/ListPager.vue'
+import RuntimePanel from '../src/live/RuntimePanel.vue'
 import RecordTable from './RecordTable.vue'
-export default { components: { DashboardPanel, RecordTable, ListPager }, setup: useDashboard }
+export default {
+  inject: { runtimeAction: { default: null } },
+  components: { RuntimePanel, DashboardPanel, RecordTable, ListPager },
+  setup: useDashboard,
+  methods: {
+    liveRuntime(p) {
+      return this.s.live && !this.curr?.privateRecovery && ['Workers', 'Environment'].includes(p)
+    }
+  }
+}
 </script>
 <template>
   <DashboardPanel
@@ -11,7 +21,7 @@ export default { components: { DashboardPanel, RecordTable, ListPager }, setup: 
     :key="s.area + s.sid + s.page + title"
     :id="sl(title)"
     :title="title"
-    :count="closed ? null : s.live && title === 'Migrations' ? curr.migrationTotal : recs.rows?.length"
+    :count="closed || liveRuntime(p) ? null : s.live && title === 'Migrations' ? curr.migrationTotal : recs.rows?.length"
     :show-header="!recs.config"
     :collapsible="!!curr"
     :initial="i === 0 && !['Backups', 'Files & SSH'].includes(s.page)"
@@ -20,7 +30,7 @@ export default { components: { DashboardPanel, RecordTable, ListPager }, setup: 
       <UButton
         variant="link"
         color="neutral"
-        v-if="recs.add && !editing && !closed"
+        v-if="!liveRuntime(p) && recs.add && !editing && !closed"
         class="btn smallbtn"
         v-bind="recs.add.attrs"
         @click.stop.prevent="!recs.add.attrs?.disabled && recs.add.fn()"
@@ -30,6 +40,7 @@ export default { components: { DashboardPanel, RecordTable, ListPager }, setup: 
       </UButton>
     </template>
     <p v-if="closed" class="empty">Not connected yet</p>
+    <RuntimePanel v-else-if="liveRuntime(p)" :site="curr" :title="title" />
     <template v-else>
     <div class="banner" v-if="p === 'Workers' && t === 'Worker groups' && health(curr)">
       A worker is missing. The active scheduler can keep running.
@@ -178,6 +189,8 @@ export default { components: { DashboardPanel, RecordTable, ListPager }, setup: 
           Purge cache
         </UButton>
         <div class="row wrap" v-if="p === 'Settings' && curr">
+          <UButton variant="link" color="neutral" class="btn" v-if="s.live && curr.container && curr.stored"
+            :disabled="curr.stored.uploads || curr.privateRecovery" @click="runtimeAction(curr,'uploads-enable')">Enable persistent uploads</UButton>
           <UButton variant="link" color="neutral" class="btn" v-bind="off('stopSite')" @click="stopSite(curr)">
             {{ curr.stopped ? 'Start site' : 'Stop site' }}
           </UButton>

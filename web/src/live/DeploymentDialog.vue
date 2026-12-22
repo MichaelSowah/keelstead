@@ -1,4 +1,6 @@
 <script setup>
+import RuntimeFields from './RuntimeFields.vue'
+import { rememberSetting, forgetSetting } from './runtime'
 import PublishWarning from "./PublishWarning.vue"
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { Failure, validID } from '../api'
@@ -45,9 +47,23 @@ const signal = controller.signal
 let key, selection, submission
 const stageName = ref(site.prepared?.domain || '')
 const clone = ['stage-prepare', 'stage-create', 'stage-seed'].includes(action)
-const typed = promotion || retiring || stage || clone || ['approve-repository', 'approve-origin', 'stop', 'restart', 'activate'].includes(action)
-const editable = chooseOrigin || ['stage-prepare', 'launch', 'memory', 'approve-origin', 'approve-repository', 'activate'].includes(action)
+const runtime=model.runtime
+const row=runtime?.row
+const setting=verb==='env-set'
+const fields=ref({group:row?.group||'',name:row?.name||'',value:'',empty:false,kind:row && !row.secret?'setting':'secret',replicas:row?.desired||1,drainSeconds:30,definitionId:'',queues:''})
+const runtimeEdit=runtime && ['worker-scale','worker-enable','scheduler-enable','env-set'].includes(verb)
+const typed = !!runtime || promotion || retiring || stage || clone || ['approve-repository', 'approve-origin', 'stop', 'restart', 'activate'].includes(action)
+const editable = runtimeEdit || chooseOrigin || ['stage-prepare', 'launch', 'memory', 'approve-origin', 'approve-repository', 'activate'].includes(action)
+const apply='Restart or deploy to apply changes to the web app and processes. The current release stays on its saved settings. Changing settings may prevent rollback.'
 const advice = {
+  'env-set': 'The previous value cannot be read. '+apply,
+  'env-unset': 'Remove this name from the next configuration. '+apply,
+  'uploads-enable':'This cannot be undone. Deploy or restart to mount /uploads. Backups retain this data. Active and candidate containers share it, even when a candidate fails. Staging starts with separate, empty storage.',
+  'worker-scale':'Only the replica count changes. Excess workers drain in parallel. A stuck drain still uses resources and prevents growth.',
+  'worker-disable':'Drain all slots and remove the group. Recreating a custom command requires the CLI.',
+  'scheduler-disable':'Drain the scheduler. Scheduled tasks will stop.',
+  'worker-enable':'Runs as an unprivileged process with this site’s settings, database access and uploads. Future images must keep providing this command.',
+  'scheduler-enable':'Check for external schedulers to avoid duplicate runs. One unprivileged scheduler starts after the workers with this site’s settings, database access and uploads. Future images must keep providing this command.',
   retire: (model.replacing ? 'This removes the old copy first. If replacement fails, there will be no staging copy. ' : '') +
     'Traffic will stop for this domain. The name can be reused. Files, databases, history and backups remain. External services keep running.',
   'stage-promote': 'Check the two live routes, staged release, migration history, isolation and production capacity. These checks do not move traffic.',
@@ -65,6 +81,15 @@ const advice = {
   restart: 'Registry access is required. Keelstead will pull the exact active image, apply pending settings and switch after readiness checks.'
 }
 const errors = {
+  managed_setting:'This setting is managed or restricted in this environment.',
+  setting_conflict:'Check the current names, variable type and settings limits. A secret cannot become a plain setting.',
+  draft_expired:'This value expired. Edit the variable and re-enter it.',
+  network_capacity:'The site network has too few free addresses. Redeploy a site on an old bridge before adding workers.',
+  drain_pending:'A previous drain is still pending. Check Workers & Cron before enabling or disabling again. You can still reduce the worker count.',
+  definition_missing:'The selected program is missing or cannot be executed in the active image.',
+  image_unverified:'Could not verify the active image. Check the deployment.',
+  php_missing:'PHP is missing from the executable search path.',
+  artisan_missing:'The active image needs an artisan file in its working directory.',
   stage_candidate_pending: 'Staging has a private candidate. Activate it locally or discard it before running checks.',
   production_candidate_pending: 'Production has a private candidate. Activate or discard it before continuing.',
   site_stopped: 'A site is stopped. Start it before continuing.',
@@ -90,7 +115,14 @@ const errors = {
   reauth_required: 'Confirm your password again to continue.'
 }
 const input = computed(() => {
+  const f=fields.value
   switch (action) {
+    case 'env-set':return {name:f.name,mode:row?'replace':'add',kind:f.kind,value:f.value}
+    case 'env-unset':return {name:row.name}
+    case 'worker-scale':return {group:f.group,replicas:Number(f.replicas)}
+    case 'worker-disable':return {group:f.group}
+    case 'worker-enable':return {group:f.group,replicas:Number(f.replicas),definitionId:f.definitionId,drainSeconds:Number(f.drainSeconds),...(f.definitionId==='laravel-queue-v1' && f.queues && {queues:f.queues})}
+    case 'scheduler-enable':return {definitionId:f.definitionId,drainSeconds:Number(f.drainSeconds)}
     case 'stage-promote': return chooseOrigin ? { origin:value.value } : {}
     case 'stage-prepare': return { stageDomain: stageName.value.trim() }
     case 'stage-create': return { stageDomain: site.prepared.domain, baselineId: site.prepared.id }
@@ -104,12 +136,40 @@ const input = computed(() => {
     default: return {}
   }
 })
+const invalidRuntime=computed(()=>{
+  if (!runtimeEdit || review.value) return ''
+  const v=input.value
+  const valid=s=>/^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/.test(s)
+  if (setting) {
+    if(!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(v.name)) return 'Use a variable name of up to 128 letters, digits or underscores. Start with a letter or underscore.'
+    if (!v.value && !fields.value.empty) return 'Enter a replacement or confirm an empty value.'
+    const bytes=new TextEncoder()
+    if (bytes.encode(v.value).length>2048 || bytes.encode(JSON.stringify(v)).length>4096) return 'Value or encoded request is too large. Use the CLI.'
+  }
+  if (verb.startsWith('worker-') && !valid(v.group)) return 'Group names use 1–32 lowercase letters, digits or internal hyphens.'
+  if (v.queues && (v.queues.split(',').length>4 || !v.queues.split(',').every(valid))) return 'Use up to four valid queue names without spaces.'
+  if (verb.endsWith('-enable') && !v.definitionId) return 'Choose a command.'
+  if ('replicas' in v && (!Number.isInteger(v.replicas)||v.replicas<1||v.replicas>32))return 'Choose 1–32 replicas.'
+  if ('drainSeconds' in v && (!Number.isInteger(v.drainSeconds)||v.drainSeconds<1||v.drainSeconds>60))return 'Choose a drain limit of 1–60 seconds.'
+  return ''
+})
 const facts = computed(() => {
   const p = review.value
+  if (runtime) return [
+    ['Environment',stage?'Staging':'Production'],['Variable',selection.name],['Type',selection.kind],['Change',selection.mode],
+    ['Settings','r'+p.config],['Group',selection.group],['Active release',p.release],
+    ['Command',p.command?.join(' ') || p.definitionId || (row?.drainSeconds?'Custom command':'')],
+    ['Drain limit',p.drainSeconds && p.drainSeconds+' s'],
+    ['Replicas',selection.group && ((p.currentReplicas||0)+' → '+(selection.replicas||0))],
+    ['Workers',verb.startsWith('worker-') && (p.workers+' → '+(p.workers-(p.currentReplicas||0)+(selection.replicas||0)))],
+    ['Scheduler',verb.startsWith('worker-') && (p.scheduler?'Enabled':'Disabled')],
+    ['Draining',p.draining],['Target memory change',p.memoryDeltaMiB && p.memoryDeltaMiB+' MiB'],
+    ['Free network addresses',p.headroom!=null && String(p.headroom)]
+  ].filter(([,v])=>v)
   if (promotion) return [['Checked (UTC)', p.checkedAt], ['From staging', p.stageDomain + ' · r' + p.stageRevision],
     ['To production', site.name + ' · r' + p.revision], ['Visibility', p.visibility], ['Release',p.release],
     ['Runtime',p.runtime],['Upstream',p.origin],['Pinned address',p.address],['Schema','No pending migrations'],
-    ['Production settings','r'+p.config], ['Memory',site.container ? p.memoryMiB+' MiB' : ''],
+    ['Only in staging',p.onlyStage?.join(', ')],['Only in production',p.onlyProduction?.join(', ')],['Production settings','r'+p.config], ['Memory',site.container ? p.memoryMiB+' MiB' : ''],
     ['Worker drain',site.container ? p.workers + ' workers · Scheduler ' + (p.scheduler ? 'enabled' : 'disabled') : '']].filter(([,v])=>v)
   if (retiring) return [['Environment ID',site.id],
     ['Traffic',p.visibility === 'local' ? 'Local only' : p.visibility === 'public' ? 'Public internet' : 'Not published'],
@@ -128,7 +188,7 @@ const facts = computed(() => {
   ].filter(([,v]) => v)
 })
 const ready = computed(() => {
-  if (busy.value) return false
+  if (busy.value || invalidRuntime.value) return false
   const p = review.value
   if (promotion && !p && chooseOrigin && !value.value) return false
   if (promotion && p && !uncertain.value && (expired.value || (!checking.value && site.container && !schema.value))) return false
@@ -141,7 +201,13 @@ const ready = computed(() => {
   return (!typed || domain.value === p.domain) && (action !== 'approve-repository' || repository.value === p.repository) &&
     (!p.publish || acknowledged.value) && (!p.protected || password.value.length > 0)
 })
+let accepted = false
+function discardDraft() {
+  if (!accepted && setting && review.value?.draftId && !uncertain.value && !model.sending)
+    model.send('env-set/cancel',site.id,new AbortController().signal,{draftId:review.value.draftId}).catch(()=>{})
+}
 function edit() {
+  discardDraft()
   if (review.value?.publish) model.title = 'Activate release'
   domainBlur.value = repositoryBlur.value = sourceBlur.value = false
   review.value = null
@@ -158,7 +224,18 @@ async function submit() {
     const p = review.value
     if (!p) {
       selection = input.value
-      const result = await model.send(verb, site.id, signal, selection)
+      const pending = model.send(verb, site.id, signal, selection)
+      if(setting){
+        fields.value.value=''
+        fields.value.empty=false
+        selection={name:selection.name,kind:selection.kind,mode:selection.mode}
+      }
+      const result = await pending
+      if(setting){
+        if(!validID(result?.draftId)) throw new Failure()
+        selection.draftId=result.draftId
+      }
+      if(runtime && verb!=='worker-scale' && !result?.protected) throw new Failure()
       if (result?.action !== verb || result.domain !== site.name || result.revision !== site.rev ||
           (retiring && !result.protected) || (clone && result.stageDomain !== selection.stageDomain) || (action === 'stage-seed' && !result.protected) ||
           !/^[a-f0-9]{64}$/.test(result.planDigest) || typeof result.protected !== 'boolean' ||
@@ -209,13 +286,19 @@ async function submit() {
       password.value = ''
       await verify
     }
+    if (setting) rememberSetting(site.id,key)
     sent = true
     const result = await model.send(verb, site.id, signal, submission, key)
     if (!validID(result?.jobId)) throw new Failure()
-    model.accepted(result.jobId)
+    accepted = true
+    if (setting) forgetSetting(site.id,key)
+    const processTarget = verb.startsWith('worker-') ? {group:selection.group, count:selection.replicas || 0}
+      : verb.startsWith('scheduler-') ? {count:verb==='scheduler-enable' ? 1 : 0} : undefined
+    model.accepted(result.jobId, undefined, processTarget)
   } catch (e) {
     if (signal.aborted) return
-    if (sent && (!e.status || e.status >= 500 || e.status < 400)) uncertain.value = true
+    if (sent) uncertain.value = !e.status || e.status >= 500 || e.status < 400
+    if (setting && sent && !uncertain.value) forgetSetting(site.id,key)
     if (e.code === 'reauth_required') uncertain.value = false
     problem.value = uncertain.value ? 'This may have been accepted. Retry safely with the same request or check Activity.'
       : errors[e.code] || (e.status === 429 ? 'Please wait ' + e.delay + ' seconds before trying again.' : e.message || 'Check the site and try again.')
@@ -242,15 +325,18 @@ onMounted(async () => {
   } catch (e) { if (!signal.aborted) { problem.value = 'Could not read approved sources.'; model.failure(e) } }
   finally { busy.value = false }
 })
-onUnmounted(() => { password.value = ''; controller.abort() })
+onUnmounted(() => { discardDraft(); fields.value.value=''; password.value = ''; controller.abort() })
 </script>
 
 <template>
   <form class="applicationFlow deployFlow" @submit.prevent="submit" autocomplete="off">
+    <div class="reviewBody">
     <div class="registrationDomain">{{ stage ? 'Staging' : 'Production' }}<strong>{{ site.name }}</strong></div>
     <p v-if="stage && !retiring">Private staging · {{ site.name }}. Changes here do not update production settings.</p>
     <p :class="{ caution: ['approve-repository', 'stop'].includes(action) }">{{ advice[action] }}</p>
     <template v-if="!review">
+      <RuntimeFields v-if="runtimeEdit" :verb="verb" :fields="fields" :runtime="runtime"/>
+      <small v-if="invalidRuntime" role="status">{{ invalidRuntime }}</small>
       <label v-if="action === 'stage-prepare'">Staging domain
         <UInput v-model="stageName" class="controlField" variant="none" required placeholder="preview.example.test" />
       </label>
@@ -283,6 +369,7 @@ onUnmounted(() => { password.value = ''; controller.abort() })
     </template>
     <template v-else>
       <dl :class="{ retirementFacts: retiring }"><div v-for="[k,v] in facts" :key="k"><dt>{{ k }}</dt><dd>{{ v }}</dd></div></dl>
+      <p v-if="promotion && site.container">Production keeps its settings. Matching names may have different values. Staging-only settings could be required by this release.</p>
       <template v-if="retiring">
         <p v-if="review.continuing" class="caution">An earlier retirement stopped partway. Continue only after checking this environment ID.</p>
         <UCheckbox v-model="consent" :disabled="uncertain" label="I understand this site will stop serving and its name can be reused" />
@@ -315,6 +402,7 @@ onUnmounted(() => { password.value = ''; controller.abort() })
       <small>Upload copying and automatic expiry · Not connected yet</small>
     </div>
     <p v-if="problem" role="alert" :class="uncertain ? 'caution' : 'red'">{{ problem }}</p>
+    </div>
     <div class="end">
       <UButton variant="link" color="neutral" class="btn" type="button" :disabled="model.sending" @click="$emit('cancel')">{{ uncertain ? 'Close' : 'Cancel' }}</UButton>
       <UButton v-if="review && editable && !promotion && !uncertain" variant="link" color="neutral" class="btn" type="button" :disabled="busy" @click="edit">Edit</UButton>

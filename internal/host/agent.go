@@ -392,7 +392,7 @@ func deploymentRefusal(err error) agent.Result {
 	var code agent.Refusal
 	if errors.As(err, &code) {
 		switch code {
-		case "port_reserved", "port_range_overlap", "unavailable":
+		case "capacity", "drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "unavailable":
 			return agent.Result{State: agent.Failed, Info: string(code)}
 		}
 	}
@@ -401,6 +401,12 @@ func deploymentRefusal(err error) agent.Result {
 
 func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.Request, approved site.Origin) agent.Result {
 	var err error
+	if management.ConfigAction(r.Operation) {
+		return m.configRequest(ctx, db, r)
+	}
+	if management.ProcessAction(r.Operation) {
+		return m.processRequest(ctx, db, r)
+	}
 	info := "complete"
 	switch management.StageVerb(r.Operation) {
 	case "retire", "stage-retire":
@@ -545,6 +551,13 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 				result.Info = "capacity"
 			case storageError(err):
 				result.Info = "storage"
+			}
+		}
+		// Keep a stop's review hold and any committed switch intact.
+		if r.PlanDigest != "" && (r.Operation == "activate" || r.Operation == "stop") && (result.State == agent.Failed || result.State == agent.Review) && errors.Is(err, errSchedulerDrain) {
+			result.Info = "scheduler_drain_pending"
+			if errors.Is(err, engine.ErrLegacyScheduler) {
+				result.Info = "scheduler_legacy"
 			}
 		}
 		var timeout *postgres.TimeoutError
@@ -696,6 +709,14 @@ func interruptedOutcome(db *inventory.Store, id string) (agent.Result, error) {
 		}
 		if len(entries) == 0 && op != "discard" {
 			return agent.Result{State: agent.Failed, Info: "refused before changes"}, nil
+		}
+		if management.ConfigAction(op) && len(entries) > 0 {
+			for _, job := range entries {
+				if job.Operation == "site.env" || job.Operation == "site.uploads" && job.Step == "complete" {
+					return agent.Result{State: agent.Success, Info: "complete"}, nil
+				}
+			}
+			return interrupted, nil
 		}
 		if len(entries) == 1 {
 			entry := entries[0]

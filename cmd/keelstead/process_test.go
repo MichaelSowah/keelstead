@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/keelstead/keelstead/internal/engine"
 	"github.com/keelstead/keelstead/internal/host"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/site"
@@ -32,7 +33,7 @@ func TestInvalidWorker(t *testing.T) {
 			t.Fatal(args)
 		}
 	}
-	for _, args := range []string{"--group=mail --status", "--scale=1", "--resume", "--list", "--suspended", "--force --check", "--enable --replicas=1 -- task"} {
+	for _, args := range []string{"--group=mail --status", "--scale=1", "--resume", "--list", "--suspended", "--force", "--force --confirm=", "--check", "--force --check=false", "--force --check --confirm=token", "--force --check --disable", "--force --group=abc --check", "--enable --replicas=1 -- task"} {
 		if got := processCommand("scheduler", strings.Fields("app.test "+args), io.Discard, io.Discard, nil); got != 2 {
 			t.Fatal(args)
 		}
@@ -167,5 +168,33 @@ func TestWorkerListShowsPartialResults(t *testing.T) {
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
 	if len(lines) != 4 || !strings.Contains(lines[1], "slot=1 state=running") || !strings.Contains(lines[2], "slot=2 state=unknown") || !strings.Contains(lines[2], `error="conflicting worker container abc"`) || !strings.Contains(lines[3], "slot=3 state=running") {
 		t.Fatal(out.String())
+	}
+}
+
+func (m *cliProcesses) ForceScheduler(_ context.Context, _, confirm string) (host.SchedulerReview, string, error) {
+	m.op, m.confirm = "scheduler-force", confirm
+	return host.SchedulerReview{ID: "exact-container", Legacy: true, Draining: true, Processes: []engine.SchedulerProcess{{PID: 42, Executable: "php8.4"}}}, "token", nil
+}
+
+func TestSchedulerForceReview(t *testing.T) {
+	m := &cliProcesses{}
+	var out bytes.Buffer
+	for _, arg := range []string{"--check", "--confirm=token"} {
+		out.Reset()
+		if processCommand("scheduler", []string{"app.test", "--force", arg}, &out, io.Discard, m) != 0 || m.op != "scheduler-force" {
+			t.Fatal(arg)
+		}
+		if arg == "--check" {
+			for _, detail := range []string{"Legacy container without init", "Scheduler drain pending", "42\tphp8.4"} {
+				if !strings.Contains(out.String(), detail) {
+					t.Fatal(out.String())
+				}
+			}
+			if m.confirm != "" || !strings.Contains(out.String(), "exact-container") || !strings.Contains(out.String(), "lose a running scheduled task") || !strings.Contains(out.String(), "Confirmation: token") {
+				t.Fatal(out.String())
+			}
+		} else if m.confirm != "token" || !strings.Contains(out.String(), "reconcile") {
+			t.Fatal(out.String())
+		}
 	}
 }

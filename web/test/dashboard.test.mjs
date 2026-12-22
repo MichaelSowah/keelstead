@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { delaySeconds, Failure, validID, validBackupList, validDatabase, validSettings, validStaging, validServer, validServices, validServerBackups, validDiskUsage, validAudit, validServerSettings, validLogPage, validRecovery, validHistory, validDomain, validWorker, validRelease, validSiteRelease } from '../src/api.ts'
-import { age, utc, jobResult, statusLabel, pending, statusKind, typeName } from '../src/presentation.ts'
+import { age, utc, jobResult, schedulerDrainAdvice, statusLabel, pending, statusKind, typeName } from '../src/presentation.ts'
 import { bundledIcons } from '../src/icons.ts'
 import { icons } from '@iconify-json/lucide'
 
@@ -241,4 +241,20 @@ test('accept restore state only with known codes and no commands', () => {
   for (const bad of [{ group: 'Mail;rm' }, { replicas: 0 }, { replicas: 33 }, { state: 'inactive' }, { role: 'cron' }, { drainSeconds: -1 }])
     assert.equal(validRecovery({ ...r, suspended: [{ ...mail, ...bad }] }), false, JSON.stringify(bad))
   assert.equal(validRecovery({ ...r, suspended: [{ ...cron, group: 'x' }] }), false)
+})
+
+test('explain scheduler drain failures even on a held stop', () => {
+  for (const state of ['failed', 'review']) {
+    assert.match(jobResult(state, 'scheduler_drain_pending'), /scheduler did not stop/)
+    assert.match(jobResult(state, 'scheduler_legacy'), /older container/)
+  }
+})
+
+test('recommend CLI force review only as a last resort for a scheduler drain', () => {
+  for (const op of ['activate', 'stop', 'scheduler-disable']) {
+    const code = op === 'scheduler-disable' ? 'drain_pending' : 'scheduler_drain_pending'
+    assert.match(schedulerDrainAdvice(op, code), /Wait for tasks.*site reconcile.*scheduler DOMAIN --force --check.*last resort/)
+  }
+  assert.equal(schedulerDrainAdvice('worker-disable', 'drain_pending'), '')
+  assert.equal(schedulerDrainAdvice('scheduler-disable', 'start_failed'), '')
 })

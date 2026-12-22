@@ -28,7 +28,7 @@ func TestDashboardJournalCrash(t *testing.T) {
 		m := SiteManager{host: l, supported: func() error { return nil }, router: &testRoutes{}}
 		must(t, json.Unmarshal([]byte(os.Getenv("KS_ROUTES")), &m.router.(*testRoutes).file))
 		point, op := os.Getenv("KS_POINT"), os.Getenv("KS_ACTION")
-		kill := func() { must(t, syscall.Kill(os.Getpid(), syscall.SIGKILL)) }
+		kill := killCrashChild
 		must(t, m.withInventory(true, func(db *inventory.Store, h inventory.Server) error {
 			s, e := db.Site(stageSource)
 			must(t, e)
@@ -40,6 +40,35 @@ func TestDashboardJournalCrash(t *testing.T) {
 				kill()
 			}
 			switch op {
+			case "uploads-enable":
+				must(t, db.UploadIntent(s))
+				if point == "allocate" {
+					kill()
+				}
+				if point == "directory" {
+					must(t, os.MkdirAll(filepath.Join(l.sites, s.ApplicationID, s.ID, "uploads"), 0700))
+					kill()
+				}
+				if point == "ownership" {
+					_, e = m.host.uploadDir(s, true, os.Geteuid())
+					must(t, e)
+					kill()
+				}
+				must(t, m.ensureUploads(db, &s, os.Geteuid()))
+			case "worker-disable", "worker-scale", "scheduler-disable":
+				ps, e := db.Processes(s)
+				must(t, e)
+				switch op {
+				case "scheduler-disable":
+					must(t, db.SetProcessState(s, ps[0], false, true))
+				case "worker-disable":
+					must(t, db.ResizeWorker(s, ps[0], 0))
+				case "worker-scale":
+					must(t, db.ResizeWorker(s, ps[0], 2))
+				}
+			case "worker-enable", "scheduler-enable":
+				role, _, _ := strings.Cut(op, "-")
+				must(t, db.EnableProcess(s, site.Process{Role: role, Enabled: true, Args: []string{"/app/bin/" + role}, GraceSeconds: 30}))
 			case "memory":
 				must(t, db.SetMemory(s, 512))
 			case "approve-repository":
@@ -69,6 +98,11 @@ func TestDashboardJournalCrash(t *testing.T) {
 		t.Fatal("missed journal crash")
 	}
 	for _, tc := range []struct{ op, point, want string }{
+		{"worker-disable", "commit", agent.Review}, {"worker-scale", "commit", agent.Review},
+		{"scheduler-disable", "commit", agent.Review}, {"uploads-enable", "directory", agent.Review}, {"uploads-enable", "ownership", agent.Review},
+		{"worker-enable", "commit", agent.Review}, {"scheduler-enable", "commit", agent.Review},
+		{"env-set", "commit", agent.Success}, {"env-unset", "commit", agent.Success},
+		{"uploads-enable", "allocate", agent.Review}, {"uploads-enable", "commit", agent.Success},
 		{"memory", "before", agent.Failed}, {"memory", "intent", agent.Failed},
 		{"memory", "commit", agent.Success}, {"approve-repository", "commit", agent.Success},
 		{"approve-repository", "finished", agent.Success}, {"stop", "drain", agent.Review},
@@ -85,10 +119,19 @@ func TestDashboardJournalCrash(t *testing.T) {
 				in = management.Selection{Repository: stageRepo}
 			}
 			switch op {
+			case "env-set":
+				value := "fixture"
+				in = management.Selection{Name: "MARKER", Kind: "setting", Mode: "add", Value: &value, Draft: "test"}
+			case "env-unset":
+				_, e = m.ChangeSettings(s.Domain, map[string]site.Setting{"MARKER": {Value: "fixture"}})
+				must(t, e)
+				in = management.Selection{Name: "MARKER"}
+			case "uploads-enable":
+				in = management.Selection{}
 			case "launch":
 				must(t, m.Authorize(s.Domain, stageRepo))
 				in = management.Selection{Digest: strings.TrimPrefix(sourceImage, stageRepo+"@")}
-			case "discard", "activate", "start", "restart", "stop":
+			case "discard", "activate", "start", "restart", "stop", "worker-enable", "scheduler-enable", "worker-scale", "worker-disable", "scheduler-disable":
 				must(t, m.Authorize(s.Domain, stageRepo))
 				c, err := m.Launch(t.Context(), s.Domain, sourceImage, 0)
 				must(t, err)
@@ -101,6 +144,32 @@ func TestDashboardJournalCrash(t *testing.T) {
 						must(t, m.Lifecycle(t.Context(), s.Domain, "stop", 1))
 					}
 					in = management.Selection{}
+				}
+			}
+			if management.ProcessAction(op) {
+				s, e = m.recorded(s.Domain)
+				must(t, e)
+				m.connect = func() (candidateEngine, error) {
+					return &catalogueDocker{replicaDocker: &replicaDocker{processDocker: &processDocker{stageDocker: &stageDocker{testDocker: d}}}}, nil
+				}
+				in = management.Selection{Definition: "app-scheduler-v1", Drain: 30}
+				if op == "worker-enable" {
+					in.Definition = "app-worker-v1"
+					in.Group = "default"
+					in.Replicas = 1
+				}
+				if !strings.HasSuffix(op, "-enable") {
+					role, _, _ := strings.Cut(op, "-")
+					must(t, m.withInventory(true, func(db *inventory.Store, _ inventory.Server) error {
+						return db.EnableProcess(s, site.Process{Role: role, Enabled: true, Args: []string{"/custom"}, GraceSeconds: 30})
+					}))
+					in = management.Selection{}
+					if role == "worker" {
+						in.Group = "default"
+					}
+					if op == "worker-scale" {
+						in.Replicas = 2
+					}
 				}
 			}
 			j, r := reviewDeployment(t, m, s, op, in)
@@ -128,7 +197,7 @@ func TestDashboardJournalCrash(t *testing.T) {
 			}
 			must(t, e)
 			want := 1
-			if op == "restart" {
+			if op == "restart" || op == "uploads-enable" && tc.point == "commit" {
 				want = 2
 			}
 			if tc.want == agent.Failed {
@@ -139,4 +208,13 @@ func TestDashboardJournalCrash(t *testing.T) {
 			}
 		})
 	}
+}
+
+// SIGKILL delivery may lag the syscall on macOS. Never run deferred
+// cleanup, release the handoff mutex or cross the next crash boundary.
+func killCrashChild() {
+	if err := syscall.Kill(os.Getpid(), syscall.SIGKILL); err != nil {
+		panic(err)
+	}
+	select {}
 }

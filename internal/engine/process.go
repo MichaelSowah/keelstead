@@ -35,6 +35,9 @@ func processOptions(s site.Site, p site.Process, env site.Environment, bridge st
 		opts.Config.Labels["dev.keelstead.group"] = p.GroupID
 		opts.Config.Labels["dev.keelstead.slot"] = strconv.Itoa(p.Slot)
 	}
+	if p.LaravelScheduler() {
+		opts.HostConfig.Init = new(true)
+	}
 	opts.Config.StopSignal = "SIGTERM"
 	opts.Config.StopTimeout = &p.GraceSeconds
 	opts.HostConfig.NetworkMode = container.NetworkMode(bridge)
@@ -240,7 +243,11 @@ func (d *Docker) DrainProcess(ctx context.Context, s site.Site, p site.Process) 
 	if err != nil || state == "missing" {
 		return err
 	}
-	if state != "stopped" {
+	if p.LaravelScheduler() && state != "stopped" {
+		if err = d.drainLaravel(ctx, id); err != nil {
+			return err
+		}
+	} else if state != "stopped" {
 		forever := -1
 		if _, err = d.api.ContainerStop(ctx, id, client.ContainerStopOptions{Signal: "SIGTERM", Timeout: &forever}); err != nil && !errdefs.IsNotFound(err) {
 			return errors.New("graceful stop incomplete")
@@ -377,6 +384,10 @@ func (d *Docker) startProcess(ctx context.Context, s site.Site, p site.Process, 
 	id, state, err = d.process(ctx, s, p)
 	if err != nil || id != r.ID || state != "running" {
 		return errors.New("production process did not stay running")
+	}
+	if p.LaravelScheduler() {
+		_, err = d.schedulerInit(ctx, id)
+		return err
 	}
 	return nil
 }

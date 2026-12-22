@@ -42,7 +42,8 @@ type authenticator struct {
 	reviews    map[[32]byte]reviewedAction
 	grants     map[[32]byte]verificationGrant
 	// logReads admits one log read at a time across all sessions.
-	logReads sync.Mutex
+	logReads       sync.Mutex
+	watchingDrafts bool
 }
 
 func (q *Queue) Management(authority func() string) management.Handler {
@@ -95,7 +96,7 @@ func (a *authenticator) deny(ctx context.Context, reason string) management.Resp
 func (a *authenticator) handle(ctx context.Context, r management.Request) management.Response {
 	id := uuid.NewString()
 	host := a.authority()
-	read := r.Action == "rollback_preview" || r.Action == "environments" || r.Action == "environment" || r.Action == "release" || r.Action == "sources" || r.Action == "candidate" || r.Action == "ci" || r.Action == "releases" || r.Action == "recent_releases" || r.Action == "domains" || r.Action == "databases" || r.Action == "backups" || r.Action == "settings" || r.Action == "staging" || r.Action == "server" || r.Action == "server_history" || r.Action == "services" || r.Action == "server_backups" || r.Action == "storage" || r.Action == "audit" || r.Action == "server_settings" || r.Action == "logs" || r.Action == "job" || r.Action == "jobs"
+	read := r.Action == "rollback_preview" || r.Action == "environments" || r.Action == "environment" || r.Action == "release" || r.Action == "sources" || r.Action == "candidate" || r.Action == "ci" || r.Action == "releases" || r.Action == "recent_releases" || r.Action == "domains" || r.Action == "databases" || r.Action == "backups" || r.Action == "settings" || r.Action == "processes" || r.Action == "staging" || r.Action == "server" || r.Action == "server_history" || r.Action == "services" || r.Action == "server_backups" || r.Action == "storage" || r.Action == "audit" || r.Action == "server_settings" || r.Action == "logs" || r.Action == "job" || r.Action == "jobs"
 	if host == "" || r.Host != host || ((!read && r.Action != "session" && r.Action != "invalid" || r.Origin != "") && r.Origin != "https://"+host) {
 		res := a.deny(ctx, "origin")
 		res.ID = id
@@ -103,9 +104,9 @@ func (a *authenticator) handle(ctx context.Context, r management.Request) manage
 	}
 	var res management.Response
 	var err error
-	deploy := management.DeploymentAction(strings.TrimSuffix(r.Action, "_preview"))
+	deploy := r.Action == "env-set_lookup" || r.Action == "env-set_cancel" || management.DeploymentAction(strings.TrimSuffix(r.Action, "_preview"))
 	action := r.Action == "reauth" || deploy || r.Action == "register" || r.Action == "register_preview" || r.Action == "rollback" || r.Action == "rollback_preview"
-	if !action && (len(r.Body) != 0 || r.Action != "backup" && (r.Key != "" || r.Action != "release" && r.Revision != nil || !read && (r.Target != "" || r.Cursor != ""))) || r.Action != "jobs" && r.Action != "server_history" && r.Action != "logs" && r.Action != "staging" && r.View != "" {
+	if !action && (len(r.Body) != 0 || r.Action != "backup" && (r.Key != "" || r.Action != "release" && r.Revision != nil || !read && (r.Target != "" || r.Cursor != ""))) || r.Action != "jobs" && r.Action != "server_history" && r.Action != "logs" && r.Action != "staging" && r.Action != "settings" && r.Action != "processes" && r.View != "" {
 		r.Action = "invalid"
 	}
 	if deploy {
@@ -124,7 +125,7 @@ func (a *authenticator) handle(ctx context.Context, r management.Request) manage
 			res, err = a.handleAction(ctx, r)
 		case "backup":
 			res, err = a.submitBackup(ctx, r)
-		case "environments", "environment", "release", "candidate", "ci", "sources", "releases", "recent_releases", "domains", "databases", "backups", "settings", "staging", "server", "server_history", "services", "server_backups", "storage", "audit", "server_settings", "logs", "job", "jobs":
+		case "environments", "environment", "release", "candidate", "ci", "sources", "releases", "recent_releases", "domains", "databases", "backups", "settings", "processes", "staging", "server", "server_history", "services", "server_backups", "storage", "audit", "server_settings", "logs", "job", "jobs":
 			res, err = a.read(ctx, r)
 		case "session":
 			res, err = a.session(ctx, r, false, id)

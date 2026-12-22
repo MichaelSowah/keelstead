@@ -167,7 +167,22 @@ func (s *Store) ResizeWorker(item site.Site, p site.Process, n int) error {
 	if err != nil {
 		return err
 	}
+	if err = s.processChange(tx, item.ID); err != nil {
+		return err
+	}
 	return tx.Commit()
+}
+
+// A committed target is evidence of a change, not of Docker convergence.
+func (s *Store) processChange(tx *sql.Tx, id string) error {
+	if s.request == "" {
+		return nil
+	}
+	_, e := tx.Exec(`INSERT INTO jobs(id,operation,target,step,finished_at,request_id)
+ SELECT ?,'site.process',?,'saved',CURRENT_TIMESTAMP,id FROM request_journal
+ WHERE id=? AND operation IN ('worker-scale','worker-disable','scheduler-disable','worker-enable','scheduler-enable')
+ AND NOT EXISTS(SELECT 1 FROM jobs WHERE request_id=?)`, uuid.NewString(), id, s.request, s.request)
+	return e
 }
 
 func updateProcess(tx *sql.Tx, item site.Site, p site.Process, enabled, draining bool) error {

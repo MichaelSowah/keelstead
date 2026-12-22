@@ -1,0 +1,106 @@
+package host
+
+import (
+	"bytes"
+	"database/sql"
+	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/inventory"
+	"github.com/keelstead/keelstead/internal/site"
+	"io"
+	"os"
+	"os/exec"
+	"strings"
+	"testing"
+)
+
+func TestOldSix(t *testing.T) {
+	if _, err := os.Stat("/run/.containerenv"); err != nil || agent.Version != "v0.3.11" {
+		t.Fatal("offline fixture required")
+	}
+	x, _ := purgeLab(t)
+	m := x.manager
+	ctx := t.Context()
+	old, e := m.Create(site.Spec{Domain: "one.test", Type: "static", Health: "/"})
+	must(t, e)
+	must(t, m.Delete(ctx, old.Domain, Confirmation(old)))
+	var inv string
+	must(t, m.withInventory(false, func(db *inventory.Store, h inventory.Server) error { inv, e = db.InventoryID(); return e }))
+	path := m.host.data + "/queue.db"
+	run := func(mode string) {
+		c := exec.Command("/fixture/current", "-test.run=^TestFixtureSix$", "-test.v")
+		c.Env = append(os.Environ(), "MODE="+mode, "QUEUE="+path, "KEY="+m.host.key(), "PRIMARY="+old.ID, "SERVER="+old.ServerID, "INV="+inv)
+		out, err := c.CombinedOutput()
+		t.Log(string(out))
+		must(t, err)
+	}
+	run("seed")
+	guard := func() {
+		if agent.WithIdleQueue(ctx, path, func() error { return nil }) == nil {
+			t.Fatal("unsettled return")
+		}
+	}
+	guard()
+	if q, e := agent.Open(path, read(t, m.host.key()), m); e == nil {
+		q.Close()
+		t.Fatal("old agent accepted pending action")
+	}
+	run("finish")
+	guard()
+	run("settle")
+	run("block")
+	guard()
+	run("unblock")
+	// Corrupt disposable copies, never the control file.
+	for _, query := range []string{"UPDATE requests SET fingerprint=zeroblob(32) WHERE operation='worker-enable'", "UPDATE requests SET payload=x'01' WHERE operation='env-set'"} {
+		bad := t.TempDir() + "/queue.db"
+		must(t, os.WriteFile(bad, read(t, path), 0600))
+		db, e := sql.Open("sqlite", bad)
+		must(t, e)
+		_, e = db.Exec(query)
+		must(t, e)
+		must(t, db.Close())
+		if q, e := agent.Open(bad, read(t, m.host.key()), m); e == nil {
+			q.Close()
+			t.Fatal("accepted invalid row", query)
+		}
+	}
+	replacement, e := m.Create(site.Spec{Domain: old.Domain, Type: "static", Health: "/"})
+	must(t, e)
+	if n, _, e := agent.InspectRetirement(ctx, path, replacement.ID); e != nil || n != 0 {
+		t.Fatal(n, e)
+	}
+	must(t, agent.WithIdleQueue(ctx, path, func() error { return nil }))
+	before := read(t, path)
+	p, err := m.host.previewPurge(ctx, old.ID, x.readers)
+	must(t, err)
+	if len(p.Blockers) > 0 || !strings.Contains(strings.Join(p.History, " "), "queue jobs=9") {
+		t.Fatal(p.Blockers, p.History)
+	}
+	_, err = m.host.recovery("status", "", io.Discard)
+	must(t, err)
+	if !bytes.Equal(before, read(t, path)) {
+		t.Fatal("read changed queue")
+	}
+	// Exercise unmodified binaries on the settled copy, then import it here.
+	for from, to := range map[string]string{m.host.database(): production.database(), m.host.key(): production.key(), m.host.settings(): production.settings(), path: production.data + "/queue.db"} {
+		f, e := os.OpenFile(to, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		must(t, e)
+		_, e = f.Write(read(t, from))
+		must(t, e)
+		must(t, f.Close())
+	}
+	c := exec.Command("bash", "/fixture/probe.sh")
+	out, err := c.CombinedOutput()
+	t.Log(string(out))
+	must(t, err)
+	must(t, os.WriteFile(path, read(t, production.data+"/queue.db"), 0600))
+	a, stop := labAgent(t, m)
+	if !a.call("status", "", nil).Status.Paused {
+		t.Fatal("unpaused")
+	}
+	a.call("resume", "", nil)
+	a.success(agent.Request{Operation: "backup"})
+	a.call("pause", "", nil)
+	stop()
+	run("compare")
+}

@@ -259,7 +259,7 @@ func (m SiteManager) syncProcess(ctx context.Context, db *inventory.Store, d can
 		return bind()
 	}
 	if state != "missing" {
-		return errors.New("process not ready")
+		return &processOutcome{"start_failed", errors.New("process not ready")}
 	}
 	if err = m.requireServices(); err != nil {
 		return err
@@ -288,6 +288,13 @@ func (m SiteManager) syncProcess(ctx context.Context, db *inventory.Store, d can
 		err = ops.StartProcess(ctx, s, p, env)
 	}
 	if err != nil {
+		// Only a verified absence or a non-running process is conclusive.
+		// Keep inspection failures and ambiguous starts for review.
+		if ctx.Err() == nil {
+			if state, e := ops.InspectProcess(ctx, s, p); e == nil && (state == "missing" || state == "stopped" || state == "restarting") {
+				return &processOutcome{"start_failed", err}
+			}
+		}
 		return err
 	}
 	return bind()
@@ -456,6 +463,56 @@ func (m SiteManager) forceWorker(ctx context.Context, domain, group, confirm str
 			}
 		}
 		return nil
+	})
+	return
+}
+
+type SchedulerReview = engine.SchedulerReview
+
+// ForceScheduler is CLI-only. Review never changes the desired state.
+func (m SiteManager) ForceScheduler(ctx context.Context, domain, confirm string) (target SchedulerReview, token string, err error) {
+	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	err = m.updateSite(ctx, domain, false, func(db *inventory.Store, s site.Site) error {
+		ps, e := db.Processes(s)
+		if e != nil {
+			return e
+		}
+		if !s.CanRunProcesses() || len(ps) == 0 || !ps[0].LaravelScheduler() {
+			return errors.New("expected an existing Laravel scheduler")
+		}
+		p := ps[0]
+		d, e := m.connect()
+		if e != nil {
+			return e
+		}
+		defer d.Close()
+		ops, ok := d.(interface {
+			ReviewScheduler(context.Context, site.Site, site.Process) (SchedulerReview, error)
+			ForceScheduler(context.Context, site.Site, site.Process, string) error
+		})
+		if !ok {
+			return errors.New("scheduler recovery unavailable")
+		}
+		target, e = ops.ReviewScheduler(ctx, s, p)
+		if e != nil {
+			return e
+		}
+		if target.ID == "" {
+			return errors.New("missing scheduler identity")
+		}
+		binding := fmt.Sprintf("force-scheduler-v1/%s/%s/%s/%d/%s/%t/%t/%s", s.ServerID, s.ID, s.Active.ID, s.Revision, p.Generation, p.Enabled, p.Draining, target.ID)
+		token = fmt.Sprintf("%x", sha256.Sum256([]byte(binding)))
+		if confirm == "" {
+			return nil
+		}
+		if token != confirm {
+			return errors.New("scheduler changed; repeat --check")
+		}
+		if e = ops.ForceScheduler(ctx, s, p, target.ID); e != nil {
+			return e
+		}
+		return db.SetProcessState(s, p, p.Enabled, false)
 	})
 	return
 }

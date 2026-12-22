@@ -511,7 +511,17 @@ func (h demoHost) ManagementDeployment(ctx context.Context, id, op string, in ma
 		p.Origin = "http://127.0.0.1:12000"
 		p.Address = "127.0.0.1:12000"
 	}
-	p.Protected = p.Publish || strings.HasPrefix(management.StageVerb(op), "approve-") || op == "stage-promote" || op == "retire" || op == "stage-retire" || op == "stage-seed"
+	p.Draft = in.Draft
+	if op == "worker-enable" {
+		p.Command = management.ResolveDefinition("worker", in.Definition, in.Group, in.Queues)
+	}
+	if op == "scheduler-enable" {
+		p.Command = management.ResolveDefinition("scheduler", in.Definition, "", "")
+	}
+	if op == "worker-scale" {
+		p.Current = 1
+	}
+	p.Protected = management.RuntimeProtected(op) || p.Publish || strings.HasPrefix(management.StageVerb(op), "approve-") || op == "stage-promote" || op == "retire" || op == "stage-retire" || op == "stage-seed"
 	if strings.HasPrefix(op, "stage-") {
 		p.StageDomain = in.StageDomain
 		if op == "stage-promote" {
@@ -530,4 +540,32 @@ func (h demoHost) ManagementDeployment(ctx context.Context, id, op string, in ma
 		}
 	}
 	return p, b, err
+}
+
+func (h demoHost) ManagementProcesses(ctx context.Context, id string, page, size int, group string) (management.Processes, error) {
+	e, err := h.ManagementEnvironment(ctx, id)
+	out := management.Processes{Definitions: management.Catalogue(), Eligible: true, Owner: "active", Scheduler: management.ProcessGroup{State: "running", Definition: "app-scheduler-v1", Desired: 1, Running: 1, Drain: 30}}
+	if e.Domain == "api.northline.app" {
+		out.Scheduler = management.ProcessGroup{State: "disabled"}
+		out.Owner = "none"
+	}
+	for _, w := range e.Workers {
+		state := "running"
+		if w.Running < w.Desired {
+			state = "shortfall"
+		}
+		g := management.ProcessGroup{Group: w.Group, Desired: w.Desired, Running: w.Running, Drain: w.DrainSeconds, State: state}
+		if group != "" {
+			if w.Group != group {
+				continue
+			}
+			g.Slots = []management.ProcessSlot{{Slot: 1, State: "running"}, {Slot: 2, State: "missing"}}
+		}
+		out.Groups = append(out.Groups, g)
+	}
+	if id == sample(12).ID {
+		out.Groups = append(out.Groups, management.ProcessGroup{Group: "mail", Saved: 3, Drain: 60, State: "suspended"})
+	}
+	out.Total = len(out.Groups)
+	return out, err
 }

@@ -924,3 +924,85 @@ func TestManagementServerSettings(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 }
+
+func TestManagementProcessDetail(t *testing.T) {
+	ctx := t.Context()
+	m, d := replicaFixture(t)
+	p := groupRequest("mail", 32)
+	p.Args = []string{"not-for-display", "private-arg"}
+	must(t, m.SetProcess(ctx, stageSource, p))
+	s, _, e := m.Settings(stageSource)
+	must(t, e)
+	m.connect = func() (candidateEngine, error) { return workerInspectionFailure{d}, nil }
+	start := time.Now()
+	r, e := m.ManagementProcesses(ctx, s.ID, 1, 25, "mail")
+	must(t, e)
+	raw, _ := json.Marshal(r)
+	if r.Total != 1 || len(r.Groups) != 1 || r.Groups[0].Running != 31 || r.Groups[0].Slots[1].State != "conflict" || r.Groups[0].Definition != "" || bytes.Contains(raw, []byte("private-arg")) || bytes.Contains(raw, []byte("abc")) {
+		t.Fatal(string(raw))
+	}
+	t.Log("32 slots", time.Since(start), len(raw))
+	m.connect = func() (candidateEngine, error) { return nil, errors.New("unavailable") }
+	r, e = m.ManagementProcesses(ctx, s.ID, 1, 25, "")
+	must(t, e)
+	if r.Groups[0].Unknown != 32 || len(r.Groups[0].Slots) > 0 {
+		t.Fatal(r)
+	}
+	if _, e = m.ManagementProcesses(ctx, uuid.NewString(), 1, 25, ""); !errors.Is(e, site.ErrMissing) {
+		t.Fatal(e)
+	}
+}
+
+func TestManagementFullSettingsRead(t *testing.T) {
+	m, prod, _ := runtimeFixture(t)
+	stage, err := m.Create(site.Spec{Domain: "other.test", Type: "docker", Port: 8080, Health: "/"})
+	must(t, err)
+	values := make(map[string]site.Setting)
+	for i := range 511 {
+		values[fmt.Sprintf("K%0127d", i)] = site.Setting{Secret: true, Value: "value-private"}
+	}
+	values["PRODUCTION_ONLY"] = site.Setting{Value: "another-private"}
+	prod.Config, err = m.ChangeSettings(prod.Domain, values)
+	must(t, err)
+	delete(values, "PRODUCTION_ONLY")
+	values["STAGING_ONLY"] = site.Setting{Secret: true, Value: "another-private"}
+	values[fmt.Sprintf("K%0127d", 1)] = site.Setting{Secret: true, Value: "different-private"}
+	stage.Config, err = m.ChangeSettings(stage.Domain, values)
+	must(t, err)
+	var p management.DeploymentPlan
+	must(t, m.withInventory(false, func(db *inventory.Store, _ inventory.Server) error {
+		return compareNames(db, prod, stage, &p)
+	}))
+	if !slices.Equal(p.OnlyProduction, []string{"PRODUCTION_ONLY"}) || !slices.Equal(p.OnlyStage, []string{"STAGING_ONLY"}) {
+		t.Fatal("expected only unique names")
+	}
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	wg.Go(func() {
+		<-start
+		now := time.Now()
+		_, e := m.ChangeSettings(prod.Domain, map[string]site.Setting{"PRODUCTION_ONLY": {Value: "rotated-private"}})
+		if e != nil {
+			t.Error(e)
+		}
+		t.Log("concurrent writer including settings commit", time.Since(now))
+	})
+	close(start)
+	defer wg.Wait()
+	for i := range 3 {
+		now := time.Now()
+		got, e := m.ManagementSettings(t.Context(), prod.ID)
+		must(t, e)
+		if len(got.Variables) != 512 || got.SavedConfig < prod.Config || got.SavedConfig > prod.Config+1 {
+			t.Fatal("inconsistent read")
+		}
+		got.Total = len(got.Variables)
+		got.Variables = got.Variables[:100]
+		b, e := json.Marshal(management.Response{Settings: &got})
+		must(t, e)
+		if len(b) > 64<<10 || bytes.Contains(b, []byte("-private")) {
+			t.Fatal("bad settings response")
+		}
+		t.Log("read", i, time.Since(now), "page bytes", len(b))
+	}
+}

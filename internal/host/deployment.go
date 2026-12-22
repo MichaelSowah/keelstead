@@ -58,13 +58,19 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 	const invalid = agent.Refusal("invalid")
 	const stale = agent.Refusal("stale_plan")
 	stage := op == "stage-retire" || management.StageVerb(op) != op
-	if s.Recovery || (!stage && s.EnvironmentName != "production") || !management.DeploymentAction(op) {
+	if s.Recovery || (!stage && s.EnvironmentName != "production" && !(management.ConfigAction(op) && s.EnvironmentName == "staging")) || !management.DeploymentAction(op) {
 		return p, invalid
 	}
 	if v, e := db.BackupSchema(); e != nil || v != inventory.PurgeSchemaVersion {
 		return p, stale
 	}
 	p = management.DeploymentPlan{Action: op, Domain: s.Domain, Type: s.Type, Revision: s.Revision, Health: s.Health, Config: s.Config, Repository: s.Repository, Visibility: s.Mode, Release: releaseDigest(s.Active)}
+	if management.ConfigAction(op) {
+		return m.configPlan(db, s, b, p, in)
+	}
+	if management.ProcessAction(op) {
+		return m.processPlan(ctx, db, s, b, p, in)
+	}
 	if retiringAction(op) {
 		return m.retirementPlan(ctx, db, s, b, p)
 	}

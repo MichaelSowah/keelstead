@@ -27,6 +27,10 @@ const labels: Record<string, string> = {
   review: 'Needs review', switched: 'Follow-up needed', incompatible: 'Version mismatch'
 }
 export const statusLabel = (s: string) => Object.hasOwn(labels, s) ? labels[s] : human(s)
+export function schedulerDrainAdvice(operation: string, result: string) {
+  if (result !== 'scheduler_drain_pending' && !(operation === 'scheduler-disable' && result === 'drain_pending')) return ''
+  return 'Wait for tasks to finish, then run keelstead site reconcile. For a stuck Laravel task, use keelstead site scheduler DOMAIN --force --check only as a last resort. Forced removal can lose work.'
+}
 export function jobResult(state: string, result: string) {
   if (result === 'stale_plan') return 'The reviewed plan changed. Preview again.'
   if (result === 'image_pull_failed') return 'Could not pull or verify the requested image. Check registry access, the digest and the server architecture.'
@@ -34,9 +38,15 @@ export function jobResult(state: string, result: string) {
   if (result === 'port_reserved') return 'This port is reserved or in use by a managed container.'
   if (result === 'port_range_overlap') return 'The server’s temporary ports overlap the local service range.'
   if (result === 'unavailable') return 'A required check was unavailable. Review the site before trying again.'
-  if (result === 'capacity') return 'Insufficient capacity for a new deployment.'
+  if (result === 'capacity') return 'There is not enough memory for this change.'
+  if (result === 'network_capacity') return 'There are not enough free addresses on the release network.'
+  if (result === 'scheduler_legacy') return 'The Laravel scheduler did not stop. This older container needs a reviewed replacement from the CLI.'
+  if (result === 'scheduler_drain_pending') return 'The scheduler did not stop.'
+  if (result === 'drain_pending') return 'Target saved. Some processes are still draining.'
+  if (result === 'start_failed') return 'Target saved. One or more processes could not start or stay running.'
+  if (result === 'settings_limit') return 'The combined environment would exceed 128 KiB. Reduce the settings and try again.'
   if (result === 'domain_taken') return 'Another site claimed the domain.'
-  if (result === 'storage') return 'Storage failure after acceptance. Run keelstead doctor and keelstead backup history.'
+  if (result === 'storage') return 'Storage failure after acceptance. Check free space and run keelstead doctor.'
   if (pending(state) && (!result || result === 'pending' || result === 'unknown')) return 'Not finished yet'
   return human(result)
 }
@@ -54,6 +64,14 @@ export function age(value: string | null, now: number) {
 }
 // Job names follow the Refined preview.
 const operations: Record<string, string> = {
+  'worker-scale': 'Scale workers',
+  'worker-disable': 'Disable worker group',
+  'worker-enable': 'Enable worker group',
+  'scheduler-enable': 'Enable scheduler',
+  'scheduler-disable': 'Disable scheduler',
+  'env-set': 'Save variable',
+  'env-unset': 'Remove variable',
+  'uploads-enable': 'Enable persistent uploads',
   'stage-approve-repository': 'Staging · Approve repository',
   'stage-approve-origin': 'Staging · Approve origin',
   'stage-memory': 'Staging · Change memory',

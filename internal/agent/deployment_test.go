@@ -4,8 +4,11 @@
 package agent
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,7 +19,7 @@ import (
 func (f *actionFixture) ManagementDeployment(ctx context.Context, id, op string, in management.Selection) (management.DeploymentPlan, Binding, error) {
 	b := f.binding
 	b.Environment = id
-	return management.DeploymentPlan{Domain: "one.test", Action: op, Protected: op == "approve-repository" || in.Visibility == "public", Publish: in.Visibility == "public", Revision: 3, Plan: testDigest}, b, f.failure
+	return management.DeploymentPlan{Domain: "one.test", Action: op, Draft: in.Draft, Protected: management.RuntimeProtected(op) || op == "approve-repository" || in.Visibility == "public", Publish: in.Visibility == "public", Revision: 3, Plan: testDigest}, b, f.failure
 }
 func TestDeploymentAdmission(t *testing.T) {
 	l, h, r := actionLab(t)
@@ -292,4 +295,146 @@ func TestDeploymentReauthThrottle(t *testing.T) {
 	assertCount(t, l.s.db, 2, "denials WHERE reason='reauth_expired' AND total=1")
 	assertCount(t, l.s.db, 2, "audit WHERE event='reauth.verified'")
 	assertCount(t, l.s.db, 0, "requests")
+}
+
+func TestFirstActionSettingDraft(t *testing.T) {
+	l, h, r := actionLab(t)
+	r.Action = "env-set"
+	value := strings.Repeat("<&", 1024)
+	preview := r
+	preview.Action += "_preview"
+	preview.Key = ""
+	preview.Body = []byte(fmt.Sprintf(`{"name":"VALUE","kind":"secret","mode":"add","value":"%s"}`, value))
+	begin := func() string {
+		p := l.check(preview, "deployment_preview").Deployment
+		if !p.Protected || p.Draft == "" {
+			t.Fatal("missing draft")
+		}
+		r.Body = []byte(fmt.Sprintf(`{"name":"VALUE","kind":"secret","mode":"add","draftId":"%s","typedDomain":"one.test","planDigest":"%s","expectedRevision":3}`, p.Draft, testDigest))
+		return p.Draft
+	}
+	verify := func() {
+		v := r
+		v.Action, v.Target, v.Body = "reauth", "", nil
+		v.Verification = &management.Verification{Environment: r.Target, Operation: r.Action, Plan: testDigest}
+		v.Password = []byte(testPassword)
+		l.check(v, "verified")
+	}
+	first := begin()
+	verify()
+	old := r
+	second := begin()
+	if first == second {
+		t.Fatal("reused reference")
+	}
+	l.check(old, "draft_expired")
+	l.check(r, "reauth_required")
+	cancel := preview
+	cancel.Action = "env-set_cancel"
+	cancel.Body = []byte(fmt.Sprintf(`{"draftId":"%s"}`, second))
+	l.check(cancel, "verified")
+	l.check(r, "draft_expired")
+	begin()
+	l.at = l.at.Add(120 * time.Second)
+	l.check(r, "draft_expired")
+	begin()
+	verify()
+	lookup := r
+	lookup.Action = "env-set_lookup"
+	lookup.Body = []byte("{}")
+	l.check(lookup, "not_found")
+	replies := make(chan management.Response, 2)
+	for range 2 {
+		go func() { replies <- l.handle(t.Context(), r) }()
+	}
+	firstReply, secondReply := <-replies, <-replies
+	if firstReply.Code == "replayed" {
+		firstReply, secondReply = secondReply, firstReply
+	}
+	if firstReply.Code != "accepted" || secondReply.Code != "replayed" || firstReply.Submission.JobID != secondReply.Submission.JobID {
+		t.Fatal(firstReply.Code, secondReply.Code)
+	}
+	id := firstReply.Submission.JobID
+	if len(l.grants)+len(l.reviews) != 0 {
+		t.Fatal("kept draft or grant")
+	}
+	l.at = l.at.Add(3 * time.Minute)
+	for _, replay := range []management.Request{r, lookup} {
+		if l.check(replay, "replayed").Submission.JobID != id {
+			t.Fatal("lost original receipt")
+		}
+	}
+	lookup.Target = uuid.NewString()
+	l.check(lookup, "not_found")
+	h.execute = func(_ context.Context, j Job, req Request, start func() bool) Result {
+		if req.Selection.Value == nil || *req.Selection.Value != value || !start() {
+			t.Fatal("setting changed")
+		}
+		// The same accepted request with a different value must produce
+		// the same permanent queue, export and inventory identity.
+		other := "another secret"
+		req.Selection.Value = &other
+		raw, e := json.Marshal(req)
+		must(t, e)
+		fp := l.s.requestFingerprint(j.Actor, j.Environment, req, raw)
+		var request, action []byte
+		must(t, l.s.db.QueryRow("SELECT r.fingerprint,a.fingerprint FROM requests r JOIN api_actions a ON a.job=r.id WHERE r.id=?", j.ID).Scan(&request, &action))
+		if !bytes.Equal(fp, j.Fingerprint[:]) || !bytes.Equal(fp, request) || !bytes.Equal(fp, action) {
+			t.Fatal("value affected permanent identity")
+		}
+		rows, e := l.s.db.Query(actionJobs+" AND id=?", j.ID)
+		must(t, e)
+		defer rows.Close()
+		if !rows.Next() {
+			t.Fatal("missing export")
+		}
+		evidence, e := verifiedRow(rows, l.s)
+		must(t, e)
+		original, e := json.Marshal(evidence)
+		must(t, e)
+		public, ok := management.ParseDeployment(r.Action, r.Body)
+		if !ok || public.Value != nil {
+			t.Fatal("unexpected submission value")
+		}
+		wire, e := json.Marshal(public)
+		must(t, e)
+		evidence.Inputs = l.s.mac("actions/input/env-set/"+r.Target, wire)
+		evidence.Fingerprint = fp
+		revised, e := json.Marshal(evidence)
+		must(t, e)
+		if !bytes.Equal(original, revised) || evidence.stamp(l.s) != j.Action {
+			t.Fatal("changed exported row or binding")
+		}
+		return Result{Success, "complete"}
+	}
+	run(t, l.queue)
+	state(t, l.queue, id, Success)
+}
+
+func TestSettingDraftWithdrawn(t *testing.T) {
+	for _, reset := range []bool{true, false} {
+		l, _, r := actionLab(t)
+		r.Key = ""
+		r.Action = "env-set_preview"
+		r.Body = []byte(`{"name":"VALUE","kind":"secret","mode":"add","value":"temporary"}`)
+		l.check(r, "deployment_preview")
+		if reset {
+			must(t, l.admin.password(t.Context(), true, []byte(testPassword), testHash))
+		} else {
+			must(t, l.admin.Control(t.Context(), "operator.revoke"))
+		}
+		deadline := time.Now().Add(4 * time.Second)
+		for {
+			l.mu.Lock()
+			n := len(l.reviews)
+			l.mu.Unlock()
+			if n == 0 {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("retained revoked draft")
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
 }

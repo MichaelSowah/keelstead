@@ -4,7 +4,9 @@ Keelstead is a free, open-source, self-hosted platform for deploying, managing a
 
 Use Keelstead to rehearse a PHP upgrade. Clone a site into private staging, test a newer PHP version, promote the exact image that passed and roll back the code while keeping new orders and uploads. Go and Node.js services, static websites, prebuilt HTTP images and reverse proxies share the same release history and routing controls.
 
-**[v0.3.11 accepted for release](docs/milestones/v0.3.11.md#package-identity) · 22 December 2026 · Tag pending.** The dashboard can create a private staging copy, check it against production and promote the tested release with a safety backup.
+**[v0.3.12 accepted for release](docs/milestones/v0.3.12.md#package-identity) · 22 December 2026 · Tag pending.** The dashboard can manage worker groups and a production scheduler, update settings and write-only secrets, and enable persistent uploads.
+
+**[v0.3.11 released and tagged](docs/milestones/v0.3.11.md#package-identity) · 22 December 2026.** The dashboard can create a private staging copy, check it against production and promote the tested release with a safety backup.
 
 **[v0.3.7 released and tagged](docs/milestones/v0.3.7.md#vps-rehearsal) · 19 December 2026.** The local root CLI can [permanently remove](docs/CLI.md#inspect-retired-environments) a retired leaf environment after a verified backup. The [v0.3.8 dashboard](docs/milestones/v0.3.8.md) adds server and site views. [v0.3.9](docs/milestones/v0.3.9.md) adds Add Application and rollback. It is tagged. **[v0.3.10 released and tagged](docs/milestones/v0.3.10.md#package-identity) · 21 December 2026.** It adds deployment and lifecycle controls.
 

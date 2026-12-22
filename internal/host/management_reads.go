@@ -220,14 +220,11 @@ func (m SiteManager) ManagementEnvironment(ctx context.Context, id string) (out 
 		}
 		ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 		defer cancel()
+		var ops processEngine
 		d, e := m.connect()
-		if e != nil {
-			return out, e
-		}
-		defer d.Close()
-		ops, ok := d.(processEngine)
-		if !ok {
-			return out, errors.New("inspection unavailable")
+		if e == nil {
+			defer d.Close()
+			ops, _ = d.(processEngine)
 		}
 		if out.Workers, out.SchedulerState, e = projectProcesses(ctx, ops, s, ps); e != nil {
 			return out, e
@@ -437,9 +434,9 @@ func projectProcesses(ctx context.Context, ops processEngine, s site.Site, ps []
 		if e = ctx.Err(); e != nil {
 			return nil, "", e
 		}
-		state, e := ops.InspectProcessHealth(ctx, s, p)
-		if e != nil {
-			return nil, "", e
+		state := observedProcess(ctx, ops, s, p)
+		if ctx.Err() != nil {
+			return nil, "", ctx.Err()
 		}
 		if p.Role == "scheduler" {
 			switch state {
@@ -470,7 +467,10 @@ func projectProcesses(ctx context.Context, ops processEngine, s site.Site, ps []
 		} else if g.DrainSeconds == 0 {
 			g.DrainSeconds = p.GraceSeconds
 		}
-		if state == "running" {
+		if state == "unknown" || state == "conflict" {
+			g.Unknown++
+		}
+		if state == "running" && p.Enabled {
 			g.Running++
 		}
 	}

@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+package host
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/keelstead/keelstead/internal/inventory"
+	"github.com/keelstead/keelstead/internal/management"
+	"github.com/keelstead/keelstead/internal/site"
+)
+
+func TestDashboardSettingsArchive(t *testing.T) {
+	x, key := purgeLab(t)
+	m := x.manager
+	_, d, _ := workerHost(t)
+	m.connect = func() (candidateEngine, error) { return d, nil }
+	m.services = func() []Check { return nil }
+	ctx := t.Context()
+	s, err := m.Create(site.Spec{Domain: workerDomain, Type: "docker", Health: "/", Port: 8080})
+	must(t, err)
+	must(t, m.Authorize(s.Domain, stageRepo))
+	old, current, deleted, marker := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
+	set := func(name, mode, value string) {
+		s = applyDeployment(t, m, s, "env-set", management.Selection{Name: name, Mode: mode, Value: &value, Kind: "secret", Draft: uuid.NewString()})
+	}
+	set("KEY", "add", old)
+	s = applyDeployment(t, m, s, "uploads-enable", management.Selection{})
+	dir, err := m.host.uploadDir(s, false, 65532)
+	must(t, err)
+	must(t, os.WriteFile(dir+"/marker", []byte(marker), 0600))
+	c, err := m.Launch(ctx, s.Domain, sourceImage, 0)
+	must(t, err)
+	must(t, m.Activate(ctx, s.Domain, c.ID, "public", 0))
+	s, err = m.recorded(s.Domain)
+	must(t, err)
+	set("KEY", "replace", current)
+	set("TEMP", "add", deleted)
+	s = applyDeployment(t, m, s, "env-unset", management.Selection{Name: "TEMP"})
+	must(t, m.SetProcess(ctx, s.Domain, groupRequest("custom", 2)))
+	s = applyDeployment(t, m, s, "worker-scale", management.Selection{Group: "custom", Replicas: 1})
+	safe := func(data []byte) {
+		for _, v := range []string{old, current, deleted} {
+			if bytes.Contains(data, []byte(v)) {
+				t.Fatal("plaintext in retained data")
+			}
+		}
+	}
+	info, err := m.ManagementSettings(ctx, s.ID)
+	must(t, err)
+	b, err := json.Marshal(info)
+	must(t, err)
+	safe(b)
+	if !info.Pending {
+		t.Fatal("not pending")
+	}
+	r, _, plain := openBackup(t, m, key, "")
+	safe(plain)
+	target, _, _ := restoreWorkers(t, m, r.ID, plain)
+	restored, err := target.recorded(s.ID + ".restore.test")
+	must(t, err)
+	safe(read(t, target.host.database()))
+	dir, err = target.host.uploadDir(restored, false, 65532)
+	must(t, err)
+	if string(read(t, dir+"/marker")) != marker {
+		t.Fatal("lost upload")
+	}
+	must(t, target.withInventory(false, func(db *inventory.Store, _ inventory.Server) error {
+		for rev, want := range map[int64]string{s.Config: current, s.Active.Config: old} {
+			settings, e := db.Settings(restored, rev, read(t, target.host.key()))
+			if e != nil {
+				return e
+			}
+			if len(settings) != 1 || !settings["KEY"].Secret || settings["KEY"].Value != want {
+				t.Fatal("bad recovery revision")
+			}
+		}
+		return nil
+	}))
+}

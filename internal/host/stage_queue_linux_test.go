@@ -63,6 +63,10 @@ func stageSession(t *testing.T, m SiteManager) (*agent.Queue, management.Handler
 		p := preview.Deployment
 		r.Action = op
 		r.Key = uuid.NewString()
+		if op == "env-set" {
+			in.Value = nil
+			in.Draft = p.Draft
+		}
 		c := management.Confirmation{Selection: in, Plan: p.Plan, Expected: s.Revision, Domain: s.Domain, Consent: op == "stage-retire", SchemaUnchanged: op == "stage-promote" && s.Container()}
 		r.Body, e = json.Marshal(c)
 		must(t, e)

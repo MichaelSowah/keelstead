@@ -1,12 +1,24 @@
 <script>
+import Modal from '@nuxt/ui/components/Modal.vue'
+import Slideover from '@nuxt/ui/components/Slideover.vue'
 import { useDashboard } from './context.js'
 import ApplicationTypes from './ApplicationTypes.vue'
 import DeploymentDialog from '../src/live/DeploymentDialog.vue'
 import ApplicationDialog from '../src/live/ApplicationDialog.vue'
-export default { components: { ApplicationDialog, ApplicationTypes, DeploymentDialog }, setup: useDashboard }
+export default { components: { ApplicationDialog, ApplicationTypes, DeploymentDialog }, setup: useDashboard,
+  computed: {
+    longReview() {
+      const m = this.modal
+      return m?.kind === 'deployment' && (m.runtime || m.action.startsWith('stage-') ||
+        ['launch', 'activate', 'approve-repository', 'approve-origin'].includes(m.action))
+    },
+    overlayComponent() { return this.longReview ? Slideover : Modal }
+  }
+}
 </script>
 <template>
-  <UModal
+  <component
+    :is="overlayComponent"
     :close="false"
     :open="!!modal"
     @update:open="
@@ -19,7 +31,7 @@ export default { components: { ApplicationDialog, ApplicationTypes, DeploymentDi
     :ui="{
       overlay: 'ksShade',
       content: [
-        'ksModal',
+        'ksModal', longReview ? 'reviewSide' : '',
         modal?.kind === 'create' || ['metric', 'inspect', 'code', 'diff'].includes(modal?.kind) ? 'wide' : ''
       ]
     }"
@@ -530,5 +542,5 @@ export default { components: { ApplicationDialog, ApplicationTypes, DeploymentDi
         </template>
       </div>
     </template>
-  </UModal>
+  </component>
 </template>

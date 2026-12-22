@@ -18,6 +18,7 @@ import (
 func TestDashboardRecoveryBeforeFirstJob(t *testing.T) {
 	m, prod, stage := stagedStatic(t)
 	for _, op := range strings.Fields(`
+   worker-enable worker-scale worker-disable scheduler-enable scheduler-disable env-set env-unset uploads-enable
    start stop restart memory approve-origin approve-repository launch discard activate retire
    stage-prepare stage-create stage-seed stage-approve-repository stage-approve-origin
    stage-memory stage-launch stage-discard stage-activate stage-retire stage-promote`) {

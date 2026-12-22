@@ -44,8 +44,7 @@ func TestInventoryRecoveryCrash(t *testing.T) {
 		}
 		_, err = db.Exec(pragma + "; BEGIN IMMEDIATE; " + dirty + "; CREATE TABLE interrupted(value BLOB); INSERT INTO interrupted VALUES(zeroblob(65536))")
 		must(t, err)
-		must(t, syscall.Kill(os.Getpid(), syscall.SIGKILL))
-		select {}
+		killCrashChild()
 	}
 	crashChild(t, os.Geteuid())
 	ctx := t.Context()

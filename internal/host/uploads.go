@@ -38,11 +38,27 @@ func (m SiteManager) ensureUploads(db *inventory.Store, s *site.Site, uid int) e
 	return nil
 }
 
+// The allocation intent exists, but the first mkdir failed before
+// this request created anything. Later failures may need inspection.
+type allocationRefused struct{ error }
+
+func (e *allocationRefused) Unwrap() error { return e.error }
+
 // Only the leaf belongs to the application. Never recreate missing data
 // silently on a later deploy or let a symlink select another host path.
 func (l layout) uploadDir(s site.Site, create bool, uid int) (string, error) {
 	if s.EnvironmentName == "staging" && s.ApplicationID == s.ID {
 		return "", errors.New("staging storage requires a separate environment")
+	}
+	created := false
+	mkdir := func(name string) error {
+		err := os.Mkdir(name, 0700)
+		if err == nil {
+			created = true
+		} else if !created && !errors.Is(err, os.ErrExist) {
+			return &allocationRefused{err}
+		}
+		return err
 	}
 	dir := l.sites
 	for _, id := range []string{s.ApplicationID, s.ID} {
@@ -51,7 +67,7 @@ func (l layout) uploadDir(s site.Site, create bool, uid int) (string, error) {
 		}
 		dir = filepath.Join(dir, id)
 		if create {
-			if err := os.Mkdir(dir, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+			if err := mkdir(dir); err != nil && !errors.Is(err, os.ErrExist) {
 				return "", err
 			}
 		}
@@ -61,7 +77,7 @@ func (l layout) uploadDir(s site.Site, create bool, uid int) (string, error) {
 	}
 	dir = filepath.Join(dir, "uploads")
 	if create {
-		if err := os.Mkdir(dir, 0700); err == nil {
+		if err := mkdir(dir); err == nil {
 			if err = os.Chown(dir, uid, -1); err != nil {
 				return "", err
 			}

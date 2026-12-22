@@ -130,13 +130,20 @@ func (s *Store) FinishInterrupted(id, state, result string) error {
 			}
 		}
 		switch strings.TrimPrefix(op, "stage-") {
-		case "approve-repository", "approve-origin", "memory", "discard", "launch", "activate", "restart", "stop", "start":
+		case "worker-scale", "worker-disable", "scheduler-disable", "worker-enable", "scheduler-enable", "env-set", "env-unset", "uploads-enable", "approve-repository", "approve-origin", "memory", "discard", "launch", "activate", "restart", "stop", "start":
 			jobs, e := s.RequestJobs(id)
 			if e != nil {
 				return e
 			}
 			if len(jobs) == 0 && state == "failed" && !strings.HasSuffix(op, "discard") && result == "refused before changes" {
 				return s.finishRequest(id, state, result)
+			}
+			if state == "succeeded" && result == "complete" {
+				for _, j := range jobs {
+					if (op == "env-set" || op == "env-unset") && j.Operation == "site.env" || op == "uploads-enable" && j.Operation == "site.uploads" && j.Step == "complete" {
+						return s.finishRequest(id, state, result)
+					}
+				}
 			}
 			if state == "succeeded" && len(jobs) == 1 {
 				j := jobs[0]

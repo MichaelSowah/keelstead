@@ -277,7 +277,7 @@ keelstead site scheduler orders.example.com --status
 keelstead site status orders.example.com
 ```
 
-Omitting `--group` selects `default`. The original `--status` keeps its single-worker output. An explicit `--group=NAME --status` reports a missing group and exits 1. For a named group, `--disable` prints `Worker group mail disabled.` when it removes `mail` and `No worker group named mail` when the name was already absent. Both exit 0 so retries are safe. An incomplete drain returns an error. Use `--group=default --status` to see every slot in that group. The scheduler has no group, replica, resume or force flags.
+Omitting `--group` selects `default`. The original `--status` keeps its single-worker output. An explicit `--group=NAME --status` reports a missing group and exits 1. For a named group, `--disable` prints `Worker group mail disabled.` when it removes `mail` and `No worker group named mail` when the name was already absent. Both exit 0 so retries are safe. An incomplete drain returns an error. Use `--group=default --status` to see every slot in that group. The scheduler has no group, replica or resume flags. Its [force option](#recover-a-stuck-or-legacy-laravel-scheduler) is limited to the exact Laravel scheduler command. It requires a pending drain unless the container predates Docker init support.
 
 For separate application queues, choose group names of 1–32 lowercase ASCII letters, digits or hyphens, starting and ending with a letter or digit. On an upgraded host, use
 
@@ -307,11 +307,15 @@ The command after `--` replaces the image entrypoint and arguments. Keelstead st
 
 Handle SIGTERM by refusing new jobs, completing or safely returning the current job and exiting. The timeout is in seconds, with a default of 30 and a range of 1–60. A timeout stops the switch. Keelstead leaves the job to finish. Inspect `--status` and run `keelstead site reconcile` after it exits. A process that ignores SIGTERM needs operator intervention. Docker restarts the running service after a crash. A running state confirms process liveness only. Monitor queue progress separately.
 
+**Laravel**. Enable PHP's pcntl extension for graceful `queue:work` shutdown. Without it, the worker may ignore SIGTERM. Workers keep their existing entrypoint and stop behavior.
+
+From v0.3.12, the exact scheduler command `php artisan schedule:work` runs under Docker's init whether enabled here or from the dashboard. During a managed drain, Keelstead waits for all other processes in this container to exit, including detached `runInBackground()` tasks. It briefly holds the idle scheduler to check for a new tick before sending SIGTERM through init. A busy scheduler at the deadline stays running. The switch stops and the previous release stays live. After tasks finish, run `keelstead site reconcile`, inspect the scheduler and site, and retry the interrupted operation. Check any held job before acknowledging it. A pending disable stays disabled after reconciliation. A long task or overlapping ticks can require a quiet maintenance window. Custom commands and wrappers keep their own signal handling.
+
 During a switch Keelstead saves the drain state of all affected processes, stops the scheduler, then lets workers finish concurrently. If a worker times out before commit, Keelstead keeps the old release live and gives the other workers up to two minutes to resume. It preserves outstanding drains for reconciliation. A further reduction can succeed in lowering the target while reporting an earlier slot still draining. That slot continues to count against memory.
 
 If a committed switch leaves a worker broken and the scheduler missing, the direct command reports that scheduled tasks are off. Reconciliation repeats the warning when it confirms the scheduler is missing or exited, including when the scheduler itself fails to start. After a switch, read `site scheduler DOMAIN --status` for blocking worker slots and `doctor` for conflicts, including the container ID. If a job reports `switched`, check the active revision before taking action. Repair the worker problem and run `keelstead site reconcile`. A second rollback can switch traffic back to the release you just left.
 
-If a production worker remains stuck after a graceful drain times out, use `keelstead site worker DOMAIN --group=mail --force --check` for the mail group. Omit `--group` on both commands for the default group. Preview completes cleanup of any draining worker that has already exited. If no force is needed it returns no token. A changed set of workers invalidates an earlier token. Repeat `--check` before confirming. Inspect the queue and current deployment. Forced removal can lose or duplicate an in-flight job. Confirm with `keelstead site worker DOMAIN --group=mail --force --confirm="$TOKEN"` only after accepting that risk. Keelstead checks the worker generation, deployment and exact Docker container again. Retry the interrupted rollback immediately, or reconcile to resume an enabled worker. A worker disabled before forcing remains disabled. Schedulers have no force option.
+If a production worker remains stuck after a graceful drain times out, use `keelstead site worker DOMAIN --group=mail --force --check` for the mail group. Omit `--group` on both commands for the default group. Preview completes cleanup of any draining worker that has already exited. If no force is needed it returns no token. A changed set of workers invalidates an earlier token. Repeat `--check` before confirming. Inspect the queue and current deployment. Forced removal can lose or duplicate an in-flight job. Confirm with `keelstead site worker DOMAIN --group=mail --force --confirm="$TOKEN"` only after accepting that risk. Keelstead checks the worker generation, deployment and exact Docker container again. Retry the interrupted rollback immediately, or reconcile to resume an enabled worker. A worker disabled before forcing remains disabled.
 
 Use a foreground scheduler that handles timing itself. Disable any external cron entry or in-app copy first. `Scheduler owner` identifies the production deployment eligible to schedule jobs. Compare it with `Active deployment` in `site status` and the running scheduler’s `deployment=` field. During a drain the old process can still be finishing while the owner reads `none`. If the owner exists but the process is missing, run `keelstead site reconcile`. Investigate conflicting Docker containers before attempting recovery. Keelstead refuses to take over an unverified process.
 
@@ -323,6 +327,32 @@ Repeat an identical enable or disable command to retry it. A missing or exited s
 keelstead site scheduler orders.example.com --disable
 keelstead site worker orders.example.com --disable
 ```
+
+### Recover a stuck or legacy Laravel scheduler
+
+**Wait for scheduled tasks to finish first.** Run `keelstead site reconcile` and check scheduler status. If a task never finishes, it can block deployment, rollback or disable. Forced removal is a last resort and always needs a separate CLI confirmation.
+
+Only the exact command `php artisan schedule:work` qualifies.
+
+- **With Docker init**, a drain must already be pending. Otherwise retry the interrupted operation first, or disable the scheduler if you intend to keep it off.
+- **Legacy container without init**, with or without a pending drain. An upgrade leaves the original container in place. Laravel running as PID 1 can ignore SIGTERM indefinitely, even with pcntl. Plan a quiet window between ticks to replace it.
+
+```bash
+keelstead site scheduler orders.example.com --status
+keelstead site scheduler orders.example.com --force --check
+```
+
+The read-only preview identifies the container, reports legacy or pending drain status and lists host PIDs and executable names. It omits arguments because they can contain secrets. This is a snapshot. Check the application's task logs, including background work, before deciding. **Forced removal can lose a running task.** If the scheduler exits after review, run `keelstead site reconcile` and check status again.
+
+If you accept the risk, set `TOKEN` to the confirmation printed above and run the following commands.
+
+```bash
+keelstead site scheduler orders.example.com --force --confirm="$TOKEN"
+keelstead site reconcile
+keelstead site scheduler orders.example.com --status
+```
+
+A changed container, deployment, generation or drain state requires a new review. Removal never starts another scheduler itself. Reconciliation starts an enabled scheduler under init when its workers are ready. A pending disable stays off. Check the owner and active deployment before retrying any interrupted operation. To return to v0.3.11, first disable and drain Laravel scheduling during a quiet interval using the newer version. The older release can inspect an initialized scheduler but has no task-aware drain.
 
 ## Host setup
 
@@ -448,6 +478,41 @@ keelstead site restart orders.example.com
 Resolve any open candidate first. These policies apply to newly created PHP, Go, Node.js and Docker Image containers, including one-offs. Restarting a stopped container with `site start` reuses its existing settings. The default memory limit is 256 MiB. Set 128–65536 MiB, with a minimum of 256 MiB for PHP. Capacity checks can refuse a launch even when the configured number is valid.
 
 Uploads are opt-in. Configure the application to write to `/uploads` and [back up the directory](BACKUP-RECOVERY.md#persistent-uploads). Keelstead retains it through retirement. The mount is shared by active and candidate containers in one environment. Use read-only readiness checks. A failed candidate's writes survive, as do uploads made after a release. Rollback changes code only.
+
+### Interrupted upload allocation
+
+A failed first directory creation leaves uploads disabled. Correct the
+storage problem and retry. If a job needs review, pause dispatch with
+`keelstead agent pause` and stop other writers before inspecting anything. Use the request journal
+and its linked `site.uploads.intent` job to identify the application
+and environment UUIDs. Match both to the current inventory. A hostname
+alone is insufficient, especially after retirement or reuse.
+
+If the agent stopped between creating the directory and assigning its
+owner, the expected leaf is
+`/srv/keelstead/sites/<application UUID>/<environment UUID>/uploads`.
+Keep all data in place. Have a host administrator check the following
+while the site has no running processes using that directory.
+
+1. Confirm the intent belongs to this job and uploads are still disabled.
+   Verify the protected sites root and both UUID directories are owned by
+   root with mode `0700`. Inspect components without following symlinks.
+   Stop on any unexpected identity, mount, bind mount or path change.
+2. If the leaf is missing, retry allocation after reviewing the job.
+   If already owned by UID 65532 with mode `0700`, leave it alone.
+   For a newly created **empty** root-owned directory with mode `0700`,
+   open each component relative to its parent with `O_DIRECTORY` and
+   `O_NOFOLLOW`. Check the open leaf with `fstat`, verify emptiness on
+   that descriptor and use `fchown(fd, 65532, -1)` on that descriptor only.
+   Recheck the inode, owner and permissions. Never apply recursive changes
+   or remove a directory. Stop if there is any doubt about its contents
+   or origin.
+3. With the checks complete, acknowledge the reviewed job with
+   `keelstead job ack ID` while dispatch is paused. Retry the existing
+   `keelstead site uploads DOMAIN --enable` command for the verified
+   environment if needed. Confirm the saved flag and directory, then
+   restore the previous dispatch state. A restart or deploy applies the
+   mount to a new web container.
 
 ## Operate a site
 

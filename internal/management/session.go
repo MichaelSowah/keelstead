@@ -168,6 +168,7 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 				parseBackup(r, &req)
 				if req.Action == "" {
 					parseAction(r, &req)
+					defer clear(req.Body)
 				}
 			} else {
 				parseRead(r, &req)
@@ -251,6 +252,8 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			_ = enc.Encode(res.Databases)
 		case "backups":
 			_ = enc.Encode(res.Backups)
+		case "processes":
+			_ = enc.Encode(res.Processes)
 		case "settings":
 			_ = enc.Encode(res.Settings)
 		case "staging":
@@ -283,7 +286,7 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			case "reauth_denied", "reauth_required", "origin", "csrf":
 				status = http.StatusForbidden
 			case "review_hold", "loopback_public_cli_only", "stage_attached", "schedule_active", "stage_candidate_pending", "production_candidate_pending", "site_stopped", "settings_pending", "production_changed", "deployment_required",
-				"ledger_pending", "same_release", "checks_failed", "capacity", "repository_locked", "port_reserved", "port_range_overlap", "conflict", "stale_plan", "domain_taken", "dispatch_paused", "dispatch_blocked", "stale_revision":
+				"ledger_pending", "same_release", "checks_failed", "capacity", "repository_locked", "drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "conflict", "stale_plan", "domain_taken", "dispatch_paused", "dispatch_blocked", "stale_revision":
 				status = http.StatusConflict
 			case "insufficient_storage":
 				status = http.StatusInsufficientStorage

@@ -38,3 +38,11 @@ func TestCloneContract(t *testing.T) {
 		}
 	}
 }
+
+func TestSettingEscapes(t *testing.T) {
+	for value, want := range map[string]bool{`\ud800`: false, `\udfff`: false, `\ud800\ud800`: false, `\ud800x\udfff`: false, `\ud83d\ude00`: true, `\\ud800`: true, `\ufffd`: true} {
+		if _, ok := ParseDeployment("env-set_preview", []byte(`{"name":"VALUE","mode":"add","kind":"secret","value":"`+value+`"}`)); ok != want {
+			t.Errorf("%s: %t", value, ok)
+		}
+	}
+}

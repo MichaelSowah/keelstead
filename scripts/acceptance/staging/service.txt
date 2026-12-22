@@ -2,14 +2,54 @@
 package main
 
 import (
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"os"
+	"os/signal"
+	"strings"
+	"syscall"
 	"time"
 )
 
 func main() {
+	if os.Args[0] != "/service" {
+		stop := make(chan os.Signal, 1)
+		signal.Notify(stop, syscall.SIGTERM)
+		scheduler := strings.Contains(strings.Join(os.Args, " "), "schedul")
+		tick := time.NewTicker(100 * time.Millisecond)
+		for {
+			select {
+			case <-stop:
+				return
+			case ts := <-tick.C:
+				name := "worker"
+				if scheduler {
+					name = "scheduler"
+				}
+				// One scheduler tick per time bucket. Workers claim one queued file.
+				id := ts.UnixMilli() / 100
+				if !scheduler {
+					pending, _ := os.ReadDir("/uploads/jobs")
+					if len(pending) == 0 {
+						continue
+					}
+					src := "/uploads/jobs/" + pending[0].Name()
+					if os.Rename(src, "/uploads/done-"+pending[0].Name()) != nil {
+						continue
+					}
+					fmt.Sscan(pending[0].Name(), &id)
+				}
+				f, e := os.OpenFile("/uploads/"+name, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
+				if e == nil {
+					fmt.Fprintln(f, id)
+					f.Close()
+				}
+			}
+		}
+	}
+
 	panic(http.ListenAndServe(":8080", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/egress" {
 			c, e := net.DialTimeout("tcp", "192.0.2.2:8081", time.Second)

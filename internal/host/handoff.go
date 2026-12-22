@@ -21,11 +21,17 @@ func processLabel(p site.Process) string {
 	return fmt.Sprintf("worker %s slot %d", p.Group, p.Slot)
 }
 
+var errSchedulerDrain = errors.New("scheduler drain incomplete")
+
 func drainSlot(ctx context.Context, ops processEngine, s site.Site, p site.Process) error {
 	wait, cancel := context.WithTimeout(ctx, time.Duration(p.GraceSeconds)*time.Second)
 	defer cancel()
 	p.Draining = true
-	return ops.DrainProcess(wait, s, p)
+	err := ops.DrainProcess(wait, s, p)
+	if ctx.Err() == nil && (errors.Is(err, engine.ErrLegacyScheduler) || errors.Is(err, context.DeadlineExceeded) || err != nil && wait.Err() == context.DeadlineExceeded) {
+		return &processOutcome{"drain_pending", err}
+	}
+	return err
 }
 
 // Inspect Docker concurrently, but commit each completed drain on the
@@ -60,11 +66,11 @@ func drainAll(ctx context.Context, db *inventory.Store, ops processEngine, s sit
 	// Processes orders the single scheduler before all workers.
 	if p := ps[0]; p.Role == "scheduler" {
 		err := drainSlot(ctx, ops, s, p)
-		if err == nil {
-			err = db.SetProcessState(s, p, p.Enabled, false)
-		}
 		if err != nil {
-			return errors.Join(fmt.Errorf("scheduler drain incomplete: %w", err), db.SetDrainIntent(s, ps, false))
+			return errors.Join(fmt.Errorf("%w: %w", errSchedulerDrain, err), db.SetDrainIntent(s, ps, false))
+		}
+		if err = db.SetProcessState(s, p, p.Enabled, false); err != nil {
+			return errors.Join(fmt.Errorf("cannot record scheduler drain: %w", err), db.SetDrainIntent(s, ps, false))
 		}
 		ps = ps[1:]
 	}
@@ -150,7 +156,7 @@ func (m SiteManager) finishPending(ctx context.Context, db *inventory.Store, d c
 			continue
 		}
 		if pass.prior[p.Slot] {
-			failures = append(failures, fmt.Errorf("%s is still draining, wait or use --force", processLabel(p)))
+			failures = append(failures, &processOutcome{"prior_drain", fmt.Errorf("%s is still draining, wait or use --force", processLabel(p))})
 			continue
 		}
 		pending = append(pending, p)
@@ -255,7 +261,7 @@ func workerReadiness(ctx context.Context, ops processEngine, s site.Site, ps []s
 		if err != nil {
 			failures = append(failures, fmt.Errorf("%s: %w", label, err))
 		} else {
-			failures = append(failures, fmt.Errorf("%s %s", label, state))
+			failures = append(failures, &processOutcome{"start_failed", fmt.Errorf("%s %s", label, state)})
 		}
 	}
 	return pending, errors.Join(failures...)
