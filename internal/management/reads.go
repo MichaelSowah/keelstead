@@ -4,6 +4,7 @@
 package management
 
 import (
+	"github.com/keelstead/keelstead/internal/site"
 	"net/http"
 	"strconv"
 	"strings"
@@ -38,6 +39,7 @@ type Page struct {
 // Worker is one worker group. DrainSeconds is how long a stopping worker
 // may finish its current job. Commands never leave the agent.
 type Worker struct {
+	Unknown      int    `json:"unknown,omitempty"`
 	Group        string `json:"group"`
 	Desired      int    `json:"desired"`
 	Running      int    `json:"running"`
@@ -168,6 +170,12 @@ type BackupList struct {
 // the latest settings revision; values, images and proxy addresses never
 // leave the agent. Pending means that revision is not live yet.
 type SiteSettings struct {
+	SavedConfig   int64      `json:"savedConfig"`
+	ActiveConfig  int64      `json:"activeConfig"`
+	Mount         string     `json:"mount"`
+	ProcessMount  string     `json:"processMount"`
+	Managed       []string   `json:"managed,omitempty"`
+	Total         int        `json:"total"`
 	Port          int        `json:"port"`
 	HealthPath    string     `json:"healthPath"`
 	MemoryMiB     int64      `json:"memoryMiB"`
@@ -511,13 +519,19 @@ func parseRead(r *http.Request, req *Request) {
 		return
 	}
 	if rest, ok := strings.CutPrefix(r.URL.Path, list+"/"); ok {
-		if id, ok := strings.CutSuffix(rest, "/staging"); ok && len(id) == 36 && !strings.Contains(id, "/") && r.URL.RawQuery != "" {
-			page, sz, both := strings.Cut(r.URL.RawQuery, "&size=")
-			view := strings.TrimPrefix(page, "page=") + "/" + sz
-			if _, _, valid := MigrationPage(view); both && strings.HasPrefix(page, "page=") && valid {
-				req.Action, req.Target, req.View = "staging", id, view
+		for _, suffix := range []string{"staging", "settings", "processes"} {
+			if id, ok := strings.CutSuffix(rest, "/"+suffix); ok && len(id) == 36 && !strings.Contains(id, "/") && r.URL.RawQuery != "" {
+				if group, ok := strings.CutPrefix(r.URL.RawQuery, "group="); ok && suffix == "processes" && site.ValidGroup(group) {
+					req.Action, req.Target, req.View = suffix, id, "group:"+group
+					return
+				}
+				page, sz, both := strings.Cut(r.URL.RawQuery, "&size=")
+				view := strings.TrimPrefix(page, "page=") + "/" + sz
+				if _, _, valid := MigrationPage(view); both && strings.HasPrefix(page, "page=") && valid {
+					req.Action, req.Target, req.View = suffix, id, view
+				}
+				return
 			}
-			return
 		}
 		if id, ok := strings.CutSuffix(rest, "/logs"); ok && len(id) == 36 && !strings.Contains(id, "/") {
 			parseLogs(r.URL.RawQuery, id, req)
@@ -569,7 +583,7 @@ func parseRead(r *http.Request, req *Request) {
 			}
 			return
 		}
-		for suffix, action := range map[string]string{"/sources": "sources", "/candidate": "candidate", "/ci": "ci", "/rollback/preview": "rollback_preview", "/releases": "releases", "/domains": "domains", "/databases": "databases", "/backups": "backups", "/settings": "settings", "/staging": "staging"} {
+		for suffix, action := range map[string]string{"/sources": "sources", "/candidate": "candidate", "/ci": "ci", "/rollback/preview": "rollback_preview", "/releases": "releases", "/domains": "domains", "/databases": "databases", "/backups": "backups", "/processes": "processes", "/settings": "settings", "/staging": "staging"} {
 			if id, ok := strings.CutSuffix(rest, suffix); ok && len(id) == 36 && !strings.Contains(id, "/") {
 				req.Action, req.Target = action, id
 				return

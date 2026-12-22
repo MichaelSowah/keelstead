@@ -924,3 +924,31 @@ func TestManagementServerSettings(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 }
+
+func TestManagementProcessDetail(t *testing.T) {
+	ctx := t.Context()
+	m, d := replicaFixture(t)
+	p := groupRequest("mail", 32)
+	p.Args = []string{"not-for-display", "private-arg"}
+	must(t, m.SetProcess(ctx, stageSource, p))
+	s, _, e := m.Settings(stageSource)
+	must(t, e)
+	m.connect = func() (candidateEngine, error) { return workerInspectionFailure{d}, nil }
+	start := time.Now()
+	r, e := m.ManagementProcesses(ctx, s.ID, 1, 25, "mail")
+	must(t, e)
+	raw, _ := json.Marshal(r)
+	if r.Total != 1 || len(r.Groups) != 1 || r.Groups[0].Running != 31 || r.Groups[0].Slots[1].State != "conflict" || r.Groups[0].Definition != "" || bytes.Contains(raw, []byte("private-arg")) || bytes.Contains(raw, []byte("abc")) {
+		t.Fatal(string(raw))
+	}
+	t.Log("32 slots", time.Since(start), len(raw))
+	m.connect = func() (candidateEngine, error) { return nil, errors.New("unavailable") }
+	r, e = m.ManagementProcesses(ctx, s.ID, 1, 25, "")
+	must(t, e)
+	if r.Groups[0].Unknown != 32 || len(r.Groups[0].Slots) > 0 {
+		t.Fatal(r)
+	}
+	if _, e = m.ManagementProcesses(ctx, uuid.NewString(), 1, 25, ""); !errors.Is(e, site.ErrMissing) {
+		t.Fatal(e)
+	}
+}

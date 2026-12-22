@@ -141,6 +141,7 @@ type Response struct {
 	Domains                     *DomainList       `json:",omitempty"`
 	Databases                   *DatabaseList     `json:",omitempty"`
 	Backups                     *BackupList       `json:",omitempty"`
+	Processes                   *Processes        `json:",omitempty"`
 	Settings                    *SiteSettings     `json:",omitempty"`
 	Staging                     *Staging          `json:",omitempty"`
 	Server                      *ServerFacts      `json:",omitempty"`

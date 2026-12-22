@@ -18,6 +18,7 @@ import (
 // settings are listed by name without a key, so nothing is decrypted.
 func (m SiteManager) ManagementSettings(ctx context.Context, id string) (out management.SiteSettings, err error) {
 	var active site.Site
+	var ps []site.Process
 	out.Variables = []management.Variable{}
 	err = m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) error {
 		s, e := db.ActiveEnvironment(ctx, id)
@@ -35,6 +36,18 @@ func (m SiteManager) ManagementSettings(ctx context.Context, id string) (out man
 			return nil
 		}
 		out.Port, out.MemoryMiB, out.Uploads = s.Port, s.MemoryLimit(), s.Uploads
+		out.SavedConfig, out.ActiveConfig = s.Config, s.Active.Config
+		out.Managed = slices.Sorted(maps.Keys(s.StagingControls()))
+		if s.Uploads {
+			out.Mount = "pending"
+			ps, e = db.Processes(s)
+			if e != nil {
+				return e
+			}
+			if len(ps) > 0 {
+				out.ProcessMount = "unknown"
+			}
+		}
 		values, e := db.Settings(s, s.Config, nil)
 		if e != nil {
 			return e
@@ -50,7 +63,12 @@ func (m SiteManager) ManagementSettings(ctx context.Context, id string) (out man
 		return nil
 	})
 	if err == nil && active.ID != "" {
-		out.LiveMemoryMiB = m.liveMemory(ctx, active)
+		probe, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+		defer cancel()
+		out.LiveMemoryMiB = m.liveMemory(probe, active)
+		if active.Uploads {
+			out.Mount, out.ProcessMount = m.uploadMounts(probe, active, ps)
+		}
 	}
 	return
 }
@@ -75,4 +93,39 @@ func (m SiteManager) liveMemory(ctx context.Context, active site.Site) *int64 {
 		return nil
 	}
 	return &live.MemoryMiB
+}
+
+func (m SiteManager) uploadMounts(ctx context.Context, s site.Site, ps []site.Process) (string, string) {
+	select {
+	case inspectionSlots <- struct{}{}:
+		defer func() { <-inspectionSlots }()
+	default:
+		return "unknown", "unknown"
+	}
+	dir, e := m.host.uploadDir(s, false, 65532)
+	if e != nil {
+		return "unknown", "unknown"
+	}
+	d, e := m.connect()
+	if e != nil {
+		return "unknown", "unknown"
+	}
+	defer d.Close()
+	check, ok := d.(interface {
+		UploadMount(context.Context, site.Site, *site.Process, string) string
+	})
+	if !ok {
+		return "unknown", "unknown"
+	}
+	web, state := check.UploadMount(ctx, s, nil, dir), ""
+	for _, p := range ps {
+		got := check.UploadMount(ctx, s, &p, dir)
+		if got == "unknown" {
+			return web, got
+		}
+		if state != "pending" {
+			state = got
+		}
+	}
+	return web, state
 }

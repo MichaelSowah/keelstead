@@ -251,6 +251,8 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			_ = enc.Encode(res.Databases)
 		case "backups":
 			_ = enc.Encode(res.Backups)
+		case "processes":
+			_ = enc.Encode(res.Processes)
 		case "settings":
 			_ = enc.Encode(res.Settings)
 		case "staging":

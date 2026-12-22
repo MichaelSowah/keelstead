@@ -261,3 +261,33 @@ func (p *logPage) result() ([]LogLine, bool) {
 	}
 	return lines, p.more
 }
+
+// UploadMount verifies ownership before reading the effective bind, including
+// the case where a process was started more recently than the web release.
+func (d *Docker) UploadMount(ctx context.Context, s site.Site, p *site.Process, dir string) string {
+	s.Candidate = s.Active
+	id := s.Active.ContainerID
+	if p != nil {
+		id = processName(s, *p)
+	}
+	r, e := d.api.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
+	if e != nil {
+		return "unknown"
+	}
+	if p != nil {
+		if state, e := processState(s, *p, r.Container); e != nil || state != "running" {
+			return "unknown"
+		}
+	} else if live, e := runtimeState(s, r.Container); e != nil || live.State != "running" {
+		return "unknown"
+	}
+	for _, m := range r.Container.Mounts {
+		if m.Destination == "/uploads" {
+			if m.Source == dir && m.RW && m.Type == "bind" {
+				return "mounted"
+			}
+			return "unknown"
+		}
+	}
+	return "pending"
+}

@@ -78,12 +78,17 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 	bare := r.Action == "recent_releases" || r.Action == "server" || r.Action == "services" || r.Action == "server_backups" || r.Action == "storage" || r.Action == "audit" || r.Action == "server_settings" || history
 	logs := r.Action == "logs"
 	if len(r.Password) != 0 || !list && !logs && r.Cursor != "" || (list || bare) && r.Target != "" ||
-		(r.Action != "staging" && (r.Action == "jobs" || history || logs) != (r.View != "")) ||
+		(r.Action != "staging" && r.Action != "processes" && r.Action != "settings" && (r.Action == "jobs" || history || logs) != (r.View != "")) ||
 		history && management.HistoryRanges[r.View] == 0 {
 		return a.deny(ctx, "invalid"), nil
 	}
 	if !list && !bare && !backup.ValidID(r.Target) {
 		return a.deny(ctx, "invalid"), nil
+	}
+	if r.Action == "settings" || r.Action == "processes" {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
 	}
 	switch r.Action {
 	case "environments":
@@ -131,12 +136,37 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 		}
 		staging, err = reader.ManagementStagingPage(ctx, r.Target, page, size)
 		res.Staging = &staging
+	case "processes":
+		reader, ok := a.queue.host.(interface {
+			ManagementProcesses(context.Context, string, int, int, string) (management.Processes, error)
+		})
+		if !ok {
+			return res, errors.New("process inspection unavailable")
+		}
+		page, size, valid := management.MigrationPage(r.View)
+		group, detail := strings.CutPrefix(r.View, "group:")
+		if !valid && !(detail && site.ValidGroup(group)) {
+			return a.deny(ctx, "invalid"), nil
+		}
+		if !detail {
+			group = ""
+		}
+		var procs management.Processes
+		procs, err = reader.ManagementProcesses(ctx, r.Target, page, size, group)
+		res.Processes = &procs
 	case "settings":
+		page, size, valid := management.MigrationPage(r.View)
+		if !valid {
+			return a.deny(ctx, "invalid"), nil
+		}
 		var settings management.SiteSettings
 		settings, err = reader.ManagementSettings(ctx, r.Target)
 		if settings.Variables == nil {
 			settings.Variables = []management.Variable{}
 		}
+		settings.Total = len(settings.Variables)
+		offset := min((page-1)*size, settings.Total)
+		settings.Variables = settings.Variables[offset:min(offset+size, settings.Total)]
 		res.Settings = &settings
 	case "backups":
 		var list management.BackupList
@@ -232,6 +262,11 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 	}
 	if err != nil {
 		return management.Response{}, err
+	}
+	if res.Processes != nil || res.Settings != nil {
+		if raw, e := json.Marshal(res); e != nil || len(raw) > 64<<10 {
+			return management.Response{}, errors.New("runtime read exceeds budget")
+		}
 	}
 	// Drop a result if the operator logged out, reset access or disabled
 	// management while Docker or the inventory was being inspected.
