@@ -1644,7 +1644,8 @@ async function run(engine) {
           await button('Retry same request').click()
           await close('Cancel')
         } else {
-          await close('Close')
+          await dialog().getByText('Close',{exact:true}).click()
+          await dialog().waitFor({state:'detached'})
           await click('Find original job')
           await click('Dismiss reminder')
         }
