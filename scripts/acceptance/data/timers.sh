@@ -28,5 +28,12 @@ for needle,call in [('if t.control(ctx, "daemon-reload") != nil ||', 'removing')
 PYTHON
 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go test -overlay="$tmp/files.json" -c ./internal/host -o "$tmp/lab"
 guest=$(podman run -d --rm --network=none --systemd=always --pull=never localhost/keelstead-step-a:lab)
+# systemd mounts and cleans /tmp while it starts.
+for _ in {1..60}; do
+  state=$(podman exec "$guest" systemctl is-system-running 2>/dev/null || true)
+  [[ $state == running || $state == degraded ]] && break
+  sleep 1
+done
+[[ $state == running || $state == degraded ]]
 podman cp "$tmp/lab" "$guest:/tmp/lab"
 podman exec -e KS_ISOLATED_GUEST=1 "$guest" /tmp/lab -test.v -test.run '^Test(DashboardSystemTimer|PersistentSchedules|PrivateUploads|UploadWalkLimits)$' -test.timeout=2m
