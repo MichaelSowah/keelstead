@@ -598,5 +598,6 @@ func (h demoHost) ManagementCatalogue(_ context.Context, id string, keep int) ([
 	for i := 0; i < 26; i++ {
 		rows = append(rows, management.CatalogueRow{ID: fmt.Sprintf("8c4b1d2e-3f5a-4b6c-8d7e-%012d", i), Kind: "scheduled", Scope: id, State: "partial", At: "2026-12-18T02:15:07Z"})
 	}
+	rows[0].Kind, rows[0].State = "archive", "present"
 	return rows, "lab", "configured", nil
 }

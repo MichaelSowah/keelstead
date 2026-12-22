@@ -229,6 +229,19 @@ async function run(engine) {
     await attemptsPanel.getByText('Page 1 · 26 records').waitFor()
     assert.equal(await attemptsPanel.getByText('Preview retention').count(),0)
     await check('catalogue-attempts')
+    const transferReviews = async (catalogue,scope) => {
+      await catalogue.locator('summary').first().click()
+      for(const [button,verb] of [['Send off-site','push'],['Back up and send off-site','capture']]){
+        await catalogue.getByRole('button',{name:button,exact:true}).click()
+        await dialog().getByText(/unencrypted metadata receipt/).waitFor()
+        await dialog().getByLabel('Operator password').waitFor()
+        if(verb==='push') await dialog().getByText('8c4b1d2e-3f5a-4b6c-8d7e-000000000000',{exact:true}).waitFor()
+        await check(scope+'-offsite-'+verb)
+        await click('Cancel')
+        await dialog().waitFor({state:'detached'})
+      }
+    }
+    await transferReviews(attemptsPanel,'site')
     const schedules = p.locator('#schedules')
     await schedules.locator('.panel-toggle').click()
     await schedules.locator('tbody tr').first().waitFor()
@@ -1011,6 +1024,8 @@ async function run(engine) {
     await dialog().locator('input[type=password]').waitFor()
     await check('whole-server-backup-review')
     await click('Cancel')
+    await dialog().waitFor({state:'detached'})
+    await transferReviews(p.locator('.catalogue').filter({hasText:'Preview retention'}),'host')
     await click('Preview retention')
     await p.getByText(/Keeping 2 per scope would make 1 local/).waitFor()
     await click('Back to history')
@@ -1122,12 +1137,19 @@ async function run(engine) {
     const example={id:job.split('/').pop(),operation:'backup',scope:'site',environmentId:site.split('/').pop(),domain:'northline.app',siteActive:true,
       revision:3,source:'dashboard',acknowledged:false,submittedAt:'2026-12-18T10:00:00Z',startedAt:'',finishedAt:'',waitCode:'none',blocksLaterChanges:false}
     for(const state of ['failed','review','unknown','cancelled','running','waiting','queued']){
-      await simulate(path,200,{...example,state,resultCode:state==='failed'?'storage':'pending',waitCode:state==='review'?'review_hold':'none'})
+      await simulate(path,200,{...example,state,canCancel:state==='queued',resultCode:state==='failed'?'storage':'pending',waitCode:state==='review'?'review_hold':'none'})
       await p.goto(base+job)
       const text = await details()
       if(state==='failed') assert.match(text, /Storage failure after acceptance/)
       if(state==='review') assert.match(text, /Operator review required/)
       await check('job-'+state,false)
+      if(state==='queued'){
+        const before=report.writes.length
+        await dialog().getByRole('button',{name:'Cancel job',exact:true}).click()
+        await dialog().getByRole('button',{name:'Confirm cancellation',exact:true}).waitFor()
+        assert.equal(report.writes.length,before)
+        await check('job-cancel-confirm')
+      }
     }
     await simulate(path,200,{...example,operation:'rollback',state:'switched',resultCode:'switched',
       committedRevision:4,pendingFollowUps:['workers','scheduler','cleanup']})
@@ -1791,7 +1813,7 @@ async function run(engine) {
     assert.deepEqual(report.errors,[])
     assert.deepEqual(report.external,[])
     assert.deepEqual(report.violations,[])
-    assert(report.writes.every(path=>/^\/api\/v1\/environments\/[a-f0-9-]{36}\/(stage-(expire-14|prepare|create|seed|launch|activate|discard|approve-origin|approve-repository|memory|promote|retire)|worker-(enable|scale|disable)|scheduler-(enable|disable)|site-schedule|site-verify|database-create|uploads-enable|env-set(\/cancel|\/lookup)?|env-unset|retire|launch|discard|activate|approve-origin|approve-repository|stop|start|restart|memory)(\/preview)?$/.test(path) || ['/api/v1/audit/export','/api/v1/audit/export/preview','/api/v1/audit/export/page','/api/v1/server/host-unschedule/preview','/api/v1/server/host-backup/preview','/api/v1/reauth','/api/v1/login','/api/v1/logout',actionPath,actionPath+'/preview', '/api/v1'+site+'/rollback'].includes(path) || /^\/api\/v1\/environments\/[a-f0-9-]{36}\/backups$/.test(path)))
+    assert(report.writes.every(path=>/^\/api\/v1\/environments\/[a-f0-9-]{36}\/(stage-(expire-14|prepare|create|seed|launch|activate|discard|approve-origin|approve-repository|memory|promote|retire)|worker-(enable|scale|disable)|scheduler-(enable|disable)|site-schedule|site-verify|site-push|site-backup-offsite|database-create|uploads-enable|env-set(\/cancel|\/lookup)?|env-unset|retire|launch|discard|activate|approve-origin|approve-repository|stop|start|restart|memory)(\/preview)?$/.test(path) || ['/api/v1/audit/export','/api/v1/audit/export/preview','/api/v1/audit/export/page','/api/v1/server/host-unschedule/preview','/api/v1/server/host-push/preview','/api/v1/server/host-backup/preview','/api/v1/reauth','/api/v1/login','/api/v1/logout',actionPath,actionPath+'/preview', '/api/v1'+site+'/rollback'].includes(path) || /^\/api\/v1\/environments\/[a-f0-9-]{36}\/backups$/.test(path)))
     console.log(name,report.routes.join(' '),'passed')
   } catch(e) {
     console.log((await p.locator('body').innerText()).slice(0,280), report.errors.slice(0,3), report.violations.slice(0,2))
