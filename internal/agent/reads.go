@@ -72,17 +72,18 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 	if !ok {
 		return res, errors.New("inventory unavailable")
 	}
+	catalogue := management.CatalogueRead(r.Action)
 	list := r.Action == "environments" || r.Action == "jobs"
-	// Server-wide reads take neither a target nor a cursor.
+	// The catalogue validates its own scope, keep count and cursor.
 	history := r.Action == "server_history"
 	bare := r.Action == "recent_releases" || r.Action == "server" || r.Action == "services" || r.Action == "server_backups" || r.Action == "storage" || r.Action == "audit" || r.Action == "server_settings" || history
 	logs := r.Action == "logs"
-	if len(r.Password) != 0 || !list && !logs && r.Cursor != "" || (list || bare) && r.Target != "" ||
+	if len(r.Password) != 0 || !catalogue && (!list && !logs && r.Cursor != "" || (list || bare) && r.Target != "" ||
 		(r.Action != "staging" && r.Action != "processes" && r.Action != "settings" && (r.Action == "jobs" || history || logs) != (r.View != "")) ||
-		history && management.HistoryRanges[r.View] == 0 {
+		history && management.HistoryRanges[r.View] == 0) {
 		return a.deny(ctx, "invalid"), nil
 	}
-	if !list && !bare && !backup.ValidID(r.Target) {
+	if !catalogue && !list && !bare && !backup.ValidID(r.Target) {
 		return a.deny(ctx, "invalid"), nil
 	}
 	if r.Action == "settings" || r.Action == "processes" {
@@ -91,6 +92,11 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 		defer cancel()
 	}
 	switch r.Action {
+	case "catalogue", "host_catalogue", "retention", "backup_capacity":
+		res, err = a.catalogueRead(ctx, r, reader, d)
+		if errors.Is(err, errCatalogueInput) {
+			return a.deny(ctx, "invalid"), nil
+		}
 	case "environments":
 		var after string
 		if r.Cursor != "" {

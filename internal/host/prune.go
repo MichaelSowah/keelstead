@@ -45,13 +45,31 @@ func (m SiteManager) localReceipts(server string) ([]Receipt, error) {
 		}
 		sets = append(sets, r)
 	}
+	sortReceipts(sets)
+	return sets, nil
+}
+
+func sortReceipts(sets []Receipt) {
 	slices.SortFunc(sets, func(a, b Receipt) int {
 		if a.Completed.Equal(b.Completed) {
 			return strings.Compare(a.ID, b.ID)
 		}
 		return b.Completed.Compare(a.Completed)
 	})
-	return sets, nil
+}
+
+// Both previews use the same sorted set and pending purge pin.
+func removalCandidates(sets []Receipt, keep int, pin string) []Receipt {
+	var remove []Receipt
+	count := map[string]int{}
+	for _, r := range sets {
+		count[r.Scope]++
+		if count[r.Scope] <= keep || r.ID == pin {
+			continue
+		}
+		remove = append(remove, r)
+	}
+	return remove
 }
 
 type Retention struct {
@@ -74,12 +92,8 @@ func (m SiteManager) Prune(keep int, confirm string) (p Retention, err error) {
 		if e != nil {
 			return e
 		}
-		count := map[string]int{}
-		for _, r := range sets {
-			count[r.Scope]++
-			if count[r.Scope] <= keep || r.ID == pin {
-				continue
-			}
+		p.Remove = removalCandidates(sets, keep, pin)
+		for _, r := range p.Remove {
 			files, e := os.ReadDir(filepath.Join(m.host.backups(), r.ID))
 			if e != nil {
 				return e
@@ -87,7 +101,6 @@ func (m SiteManager) Prune(keep int, confirm string) (p Retention, err error) {
 			if len(files) != 2 {
 				return errors.New("unexpected files in backup " + r.ID)
 			}
-			p.Remove = append(p.Remove, r)
 		}
 		if len(p.Remove) == 0 {
 			if confirm != "" {

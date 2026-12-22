@@ -30,7 +30,13 @@ func WithCapacityProbe(ctx context.Context, probe func(string) (Capacity, error)
 	return context.WithValue(ctx, probeKey{}, probe)
 }
 
-func capacity(path string) (Capacity, error) {
+func (c Capacity) Reserve() uint64 {
+	if c.Total == 0 {
+		return 1 << 30
+	}
+	return max(uint64(1<<30), 1+(c.Total-1)/20)
+}
+func DiskCapacity(path string) (Capacity, error) {
 	info, err := os.Stat(path)
 	if err != nil {
 		return Capacity{}, err
@@ -51,7 +57,7 @@ func capacity(path string) (Capacity, error) {
 func CheckSpace(ctx context.Context, needs ...SpaceNeed) error {
 	probe, _ := ctx.Value(probeKey{}).(func(string) (Capacity, error))
 	if probe == nil {
-		probe = capacity
+		probe = DiskCapacity
 	}
 	booked := map[uint64]uint64{}
 	for _, n := range needs {
@@ -62,7 +68,7 @@ func CheckSpace(ctx context.Context, needs ...SpaceNeed) error {
 		if err != nil || c.Total == 0 || c.Available > c.Total {
 			return fmt.Errorf("%w: cannot determine capacity for %s", ErrSpace, n.Path)
 		}
-		reserve := max(uint64(1<<30), 1+(c.Total-1)/20)
+		reserve := c.Reserve()
 		used := booked[c.Device]
 		if c.Available < reserve || used > c.Available-reserve || n.Bytes > c.Available-reserve-used {
 			if n.Bytes > math.MaxUint64-reserve-used {

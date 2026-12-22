@@ -236,6 +236,10 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			_ = enc.Encode(res.History)
 		case "services":
 			_ = enc.Encode(res.Services)
+		case "host_catalogue", "catalogue", "retention":
+			_ = enc.Encode(res.Catalogue)
+		case "backup_capacity":
+			_ = enc.Encode(res.BackupCapacity)
 		case "server_backups":
 			_ = enc.Encode(res.ServerBackups)
 		case "storage":

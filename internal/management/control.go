@@ -125,6 +125,8 @@ type Submission struct {
 	State string `json:"state"`
 }
 type Response struct {
+	Catalogue                   *CataloguePage    `json:",omitempty"`
+	BackupCapacity              *BackupCapacity   `json:",omitempty"`
 	Deployment                  *DeploymentPlan   `json:",omitempty"`
 	Rollback                    *RollbackPlan     `json:",omitempty"`
 	Registration                *RegistrationPlan `json:",omitempty"`

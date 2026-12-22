@@ -510,6 +510,9 @@ func parseRead(r *http.Request, req *Request) {
 	if r.Method != "GET" || r.ContentLength != 0 || r.URL.RawPath != "" || r.URL.ForceQuery {
 		return
 	}
+	if parseCatalogue(r, req) {
+		return
+	}
 	const list = "/api/v1/environments"
 	if r.URL.Path == "/api/v1/jobs" {
 		parseJobs(r.URL.RawQuery, req)
