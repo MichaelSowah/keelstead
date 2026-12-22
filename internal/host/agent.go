@@ -401,6 +401,9 @@ func deploymentRefusal(err error) agent.Result {
 
 func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.Request, approved site.Origin) agent.Result {
 	var err error
+	if management.ConfigAction(r.Operation) {
+		return m.configRequest(ctx, db, r)
+	}
 	if management.ProcessAction(r.Operation) {
 		return m.processRequest(ctx, db, r)
 	}
@@ -699,6 +702,14 @@ func interruptedOutcome(db *inventory.Store, id string) (agent.Result, error) {
 		}
 		if len(entries) == 0 && op != "discard" {
 			return agent.Result{State: agent.Failed, Info: "refused before changes"}, nil
+		}
+		if management.ConfigAction(op) && len(entries) > 0 {
+			for _, job := range entries {
+				if job.Operation == "site.env" || job.Operation == "site.uploads" && job.Step == "complete" {
+					return agent.Result{State: agent.Success, Info: "complete"}, nil
+				}
+			}
+			return interrupted, nil
 		}
 		if len(entries) == 1 {
 			entry := entries[0]

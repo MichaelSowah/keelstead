@@ -1,0 +1,110 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package host
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/management"
+)
+
+func TestDashboardProcessQueue(t *testing.T) {
+	requireBackupLab(t)
+	processQueue(t, func(SiteManager, string, []string) {})
+}
+func processQueue(t *testing.T, offline func(SiteManager, string, []string)) {
+	m, s, _ := runtimeFixture(t)
+	ctx := t.Context()
+	q, call, token, submit := stageSession(t, m)
+	a := agentLab{t, filepath.Join(m.host.run, "process.sock")}
+	run, cancel := context.WithCancel(ctx)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- q.Serve(run, a.path) }()
+	for range 200 {
+		if _, e := os.Stat(a.path); e == nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	var ids []string
+	var replay []management.Request
+	secret := uuid.NewString()
+	perform := func(op string, in management.Selection) {
+		t.Helper()
+		id, r := submit(op, s, in)
+		if bytes.Contains(r.Body, []byte(secret)) {
+			t.Fatal("secret in submit")
+		}
+		a.wait(id, agent.Success)
+		ids = append(ids, id)
+		replay = append(replay, r)
+		job := call(ctx, management.Request{Host: stageAuthority, Action: "job", Session: token, Target: id})
+		if job.Job == nil || job.Job.Operation != op {
+			t.Fatal(op, job.Code, job.Job)
+		}
+		raw, _ := json.Marshal(job)
+		if bytes.Contains(raw, []byte(secret)) {
+			t.Fatal("secret in response")
+		}
+		var e error
+		s, e = m.recorded(s.Domain)
+		must(t, e)
+	}
+	perform("worker-enable", management.Selection{Group: "imports", Definition: "app-worker-v1", Replicas: 1, Drain: 30})
+	perform("scheduler-enable", management.Selection{Definition: "app-scheduler-v1", Drain: 30})
+	perform("worker-scale", management.Selection{Group: "imports", Replicas: 2})
+	perform("worker-disable", management.Selection{Group: "imports"})
+	perform("scheduler-disable", management.Selection{})
+	perform("env-set", management.Selection{Name: "PASSWORD", Value: &secret, Kind: "secret", Mode: "add"})
+	perform("env-unset", management.Selection{Name: "PASSWORD"})
+	perform("uploads-enable", management.Selection{})
+	perform("worker-enable", management.Selection{Group: "default", Definition: "laravel-queue-v1", Replicas: 2, Drain: 8, Queues: "high,default"})
+	before := replicas(t, m)
+	a.call("pause", "", nil)
+	cancel()
+	must(t, <-done)
+	must(t, q.Close())
+	queue := filepath.Join(m.host.data, "queue.db")
+	for _, file := range []string{queue, m.host.database()} {
+		if bytes.Contains(read(t, file), []byte(secret)) {
+			t.Fatal("plaintext persisted")
+		}
+	}
+	offline(m, token, ids)
+	q, e := agent.Open(queue, read(t, m.host.key()), m)
+	must(t, e)
+	defer q.Close()
+	call = q.Management(func() string { return stageAuthority })
+	for i, r := range replay {
+		out := call(ctx, r)
+		if out.Code != "replayed" || out.Submission.JobID != ids[i] {
+			t.Fatal(r.Action, out.Code)
+		}
+		if r.Action == "env-set" {
+			r.Action = "env-set_lookup"
+			r.Body = []byte("{}")
+			if out = call(ctx, r); out.Code != "replayed" || out.Submission.JobID != ids[i] {
+				t.Fatal("lookup", out.Code)
+			}
+			r.Target = uuid.NewString()
+			if out = call(ctx, r); out.Code != "not_found" {
+				t.Fatal("foreign lookup", out.Code)
+			}
+		}
+	}
+	after, e := m.recorded(s.Domain)
+	must(t, e)
+	if after.Config != s.Config || !after.Uploads || replicas(t, m)[0].Generation != before[0].Generation {
+		t.Fatal("return changed data")
+	}
+}

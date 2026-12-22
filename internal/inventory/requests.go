@@ -138,6 +138,13 @@ func (s *Store) FinishInterrupted(id, state, result string) error {
 			if len(jobs) == 0 && state == "failed" && !strings.HasSuffix(op, "discard") && result == "refused before changes" {
 				return s.finishRequest(id, state, result)
 			}
+			if state == "succeeded" && result == "complete" {
+				for _, j := range jobs {
+					if (op == "env-set" || op == "env-unset") && j.Operation == "site.env" || op == "uploads-enable" && j.Operation == "site.uploads" && j.Step == "complete" {
+						return s.finishRequest(id, state, result)
+					}
+				}
+			}
 			if state == "succeeded" && len(jobs) == 1 {
 				j := jobs[0]
 				switch strings.TrimPrefix(op, "stage-") {

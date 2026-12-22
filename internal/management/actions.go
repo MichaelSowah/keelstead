@@ -157,7 +157,9 @@ func parseAction(r *http.Request, q *Request) {
 		tail, ok := strings.CutPrefix(r.URL.Path, root+"/")
 		target, name, route := strings.Cut(tail, "/")
 		verb, preview := strings.CutSuffix(name, "/preview")
-		if !DeploymentAction(verb) && (verb != "rollback" || preview) {
+		if name == "env-set/lookup" || name == "env-set/cancel" {
+			verb = strings.Replace(name, "/", "_", 1)
+		} else if !DeploymentAction(verb) && (verb != "rollback" || preview) {
 			return
 		}
 		if !ok || !route || len(target) != 36 || strings.Contains(target, "/") {
@@ -169,7 +171,7 @@ func parseAction(r *http.Request, q *Request) {
 		}
 	}
 	key := r.Header.Get("Idempotency-Key")
-	if strings.HasSuffix(op, "_preview") {
+	if op == "env-set_cancel" || strings.HasSuffix(op, "_preview") {
 		if len(r.Header.Values("Idempotency-Key")) != 0 {
 			return
 		}
@@ -184,7 +186,11 @@ func parseAction(r *http.Request, q *Request) {
 	if e != nil {
 		return
 	}
-	if DeploymentAction(strings.TrimSuffix(op, "_preview")) {
+	if op == "env-set_lookup" || op == "env-set_cancel" {
+		if _, ok := DraftBody(op, data); !ok {
+			return
+		}
+	} else if DeploymentAction(strings.TrimSuffix(op, "_preview")) {
 		if _, ok := ParseDeployment(op, data); !ok {
 			return
 		}

@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/keelstead/keelstead/internal/backup"
@@ -46,6 +47,9 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 	if !hmac.Equal([]byte(r.Proof), []byte(a.proof("session", r.Session))) {
 		return a.deny(ctx, "csrf"), nil
 	}
+	if r.Action == "env-set_lookup" || r.Action == "env-set_cancel" {
+		return a.draftRequest(ctx, d, actor, r)
+	}
 	op, preview := strings.CutSuffix(r.Action, "_preview")
 	in, ok := management.ParseDeployment(r.Action, r.Body)
 	if !ok || !backup.ValidID(r.Target) || !backup.ValidID(actor) || len(r.Password) != 0 || r.Cursor != "" || r.Revision != nil || preview && r.Key != "" || !preview && !backup.ValidID(r.Key) {
@@ -56,6 +60,19 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 	if !preview {
 		if old, e := a.retryAction(ctx, a.s.db, stamp); old.Code != "" || e != nil {
 			return old, e
+		}
+	}
+	if op == "env-set" {
+		if preview {
+			in.Draft = uuid.NewString()
+		} else {
+			a.mu.Lock()
+			review := a.reviews[d]
+			a.mu.Unlock()
+			if review.draft == nil || review.draft.id != in.Draft || review.draft.actor != actor || review.Environment != r.Target || review.Plan != in.Plan || !a.now().Before(review.until) {
+				return a.deny(ctx, "draft_expired"), nil
+			}
+			in.Value = &review.draft.value
 		}
 	}
 	q := a.queue
@@ -79,7 +96,11 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 	case b.Environment != r.Target || p.Action != op || !management.PlanHash.MatchString(p.Plan):
 		refusal = "unavailable"
 	case preview:
-		if p.Protected {
+		if op == "env-set" {
+			if !a.saveDraft(d, actor, r.Target, p, *in.Value) {
+				return a.deny(ctx, "unavailable"), nil
+			}
+		} else if p.Protected {
 			a.reviewed(d, r.Target, op, p.Plan)
 		}
 		return management.Response{Code: "deployment_preview", Deployment: &p}, nil
@@ -99,4 +120,64 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 	}
 	defer q.mu.Unlock()
 	return a.acceptAction(ctx, r, d, stamp, input, b, refusal)
+}
+
+type envDraft struct{ id, actor, value string }
+
+func (a *authenticator) saveDraft(d [32]byte, actor, target string, p management.DeploymentPlan, value string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	now := a.now()
+	count := 0
+	for k, r := range a.reviews {
+		if !now.Before(r.until) {
+			delete(a.reviews, k)
+		} else if k != d && r.draft != nil {
+			count++
+		}
+	}
+	if count >= 32 {
+		return false
+	}
+	a.forgetGrantLocked(d, now)
+	life := 120 * time.Second
+	a.reviews[d] = reviewedAction{draft: &envDraft{p.Draft, actor, value}, Verification: management.Verification{Environment: target, Operation: "env-set", Plan: p.Plan}, until: now.Add(life)}
+	id := p.Draft
+	time.AfterFunc(life, func() {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if r := a.reviews[d]; r.draft != nil && r.draft.id == id {
+			delete(a.reviews, d)
+		}
+	})
+	return true
+}
+
+func (a *authenticator) draftRequest(ctx context.Context, d [32]byte, actor string, r management.Request) (management.Response, error) {
+	id, ok := management.DraftBody(r.Action, r.Body)
+	if !ok || !backup.ValidID(r.Target) || len(r.Password) != 0 || r.Cursor != "" || r.Revision != nil {
+		return a.deny(ctx, "invalid"), nil
+	}
+	if r.Action == "env-set_cancel" && r.Key == "" {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if old := a.reviews[d]; old.Environment == r.Target && old.draft != nil && old.draft.id == id {
+			a.forgetGrantLocked(d, a.now())
+			delete(a.reviews, d)
+		}
+		return management.Response{Code: "verified"}, nil
+	}
+	if r.Action != "env-set_lookup" || !backup.ValidID(r.Key) {
+		return a.deny(ctx, "invalid"), nil
+	}
+	var job, state string
+	e := a.s.db.QueryRowContext(ctx, "SELECT job,state FROM api_actions WHERE actor=? AND operation='env-set' AND environment=? AND key_hash=?", actor, r.Target, a.s.mac("actions/key/"+actor, []byte(r.Key))).Scan(&job, &state)
+	if errors.Is(e, sql.ErrNoRows) {
+		return a.deny(ctx, "not_found"), nil
+	}
+	if e != nil {
+		return management.Response{}, e
+	}
+	state, _ = resultCodes(state)
+	return management.Response{Code: "replayed", Submission: &management.Submission{JobID: job, State: state}}, nil
 }

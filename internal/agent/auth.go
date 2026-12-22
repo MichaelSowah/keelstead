@@ -103,7 +103,7 @@ func (a *authenticator) handle(ctx context.Context, r management.Request) manage
 	}
 	var res management.Response
 	var err error
-	deploy := management.DeploymentAction(strings.TrimSuffix(r.Action, "_preview"))
+	deploy := r.Action == "env-set_lookup" || r.Action == "env-set_cancel" || management.DeploymentAction(strings.TrimSuffix(r.Action, "_preview"))
 	action := r.Action == "reauth" || deploy || r.Action == "register" || r.Action == "register_preview" || r.Action == "rollback" || r.Action == "rollback_preview"
 	if !action && (len(r.Body) != 0 || r.Action != "backup" && (r.Key != "" || r.Action != "release" && r.Revision != nil || !read && (r.Target != "" || r.Cursor != ""))) || r.Action != "jobs" && r.Action != "server_history" && r.Action != "logs" && r.Action != "staging" && r.Action != "settings" && r.Action != "processes" && r.View != "" {
 		r.Action = "invalid"

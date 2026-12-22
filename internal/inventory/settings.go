@@ -148,7 +148,11 @@ func (s *Store) ChangeSettings(item site.Site, key []byte, batch map[string]site
 			return 0, err
 		}
 	}
-	if _, err = tx.Exec("INSERT INTO jobs(id,operation,target,step,finished_at) VALUES(?,'site.env',?,?,CURRENT_TIMESTAMP)", uuid.NewString(), item.ID, fmt.Sprintf("revision-%d", rev)); err != nil {
+	job := uuid.NewString()
+	if _, err = tx.Exec("INSERT INTO jobs(id,operation,target,step,finished_at) VALUES(?,'site.env',?,?,CURRENT_TIMESTAMP)", job, item.ID, fmt.Sprintf("revision-%d", rev)); err != nil {
+		return 0, err
+	}
+	if err = s.linkJob(tx, job); err != nil {
 		return 0, err
 	}
 	return rev, tx.Commit()

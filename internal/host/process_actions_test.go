@@ -71,3 +71,35 @@ func TestDashboardGroupActions(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestDashboardSettingsReview(t *testing.T) {
+	m, s, _ := runtimeFixture(t)
+	v := "private-marker"
+	in := management.Selection{Name: "APP_KEY", Mode: "add", Kind: "secret", Draft: "test-only", Value: &v}
+	p, _, e := m.ManagementDeployment(t.Context(), s.ID, "env-set", in)
+	must(t, e)
+	v = "different"
+	next, _, e := m.ManagementDeployment(t.Context(), s.ID, "env-set", in)
+	must(t, e)
+	if p.Plan != next.Plan || !p.Protected {
+		t.Fatal("digest must bind draft reference, never value")
+	}
+	s = applyDeployment(t, m, s, "env-set", in)
+	if s.Config == s.Active.Config {
+		t.Fatal("implicitly applied")
+	}
+	in.Mode, in.Kind = "replace", "setting"
+	if _, _, e = m.ManagementDeployment(t.Context(), s.ID, "env-set", in); e != agent.Refusal("setting_conflict") {
+		t.Fatal(e)
+	}
+	in.Name = "PGPASSWORD"
+	if _, _, e = m.ManagementDeployment(t.Context(), s.ID, "env-set", in); e != agent.Refusal("managed_setting") {
+		t.Fatal(e)
+	}
+	s = applyDeployment(t, m, s, "env-unset", management.Selection{Name: "APP_KEY"})
+	settings, e := m.ManagementSettings(t.Context(), s.ID)
+	must(t, e)
+	if len(settings.Variables) != 0 || !settings.Pending {
+		t.Fatal(settings)
+	}
+}

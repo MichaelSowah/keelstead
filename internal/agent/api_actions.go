@@ -42,7 +42,14 @@ func validSealed(r Request, actor string) bool {
 		if r.Selection == nil || r.Domain == "" {
 			return false
 		}
-		data, _ := json.Marshal(r.Selection)
+		sel := *r.Selection
+		if r.Operation == "env-set" {
+			if !backup.ValidID(sel.Draft) {
+				return false
+			}
+			sel.Draft = ""
+		}
+		data, _ := json.Marshal(sel)
 		if _, ok := management.ParseDeployment(r.Operation+"_preview", data); !ok {
 			return false
 		}
@@ -344,6 +351,12 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 		// acquire the queue transaction before the in-memory grant lock.
 		a.mu.Lock()
 		defer a.mu.Unlock()
+		if input.Operation == "env-set" {
+			review := a.reviews[d]
+			if review.draft == nil || review.draft.id != input.Selection.Draft || !a.now().Before(review.until) {
+				return a.deny(ctx, "draft_expired"), nil
+			}
+		}
 		if !a.validGrantLocked(d, v.Generation, r.Key, input.Operation, r.Target, input.PlanDigest) {
 			return a.deny(ctx, "reauth_required"), nil
 		}
@@ -386,6 +399,7 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 	}
 	if protected {
 		delete(a.grants, d)
+		delete(a.reviews, d)
 	}
 	if rollback {
 		q.signalRollback()

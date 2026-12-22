@@ -40,6 +40,15 @@ func TestDashboardJournalCrash(t *testing.T) {
 				kill()
 			}
 			switch op {
+			case "uploads-enable":
+				must(t, db.UploadIntent(s))
+				if point == "allocate" {
+					kill()
+				}
+				must(t, m.ensureUploads(db, &s, os.Geteuid()))
+			case "worker-enable", "scheduler-enable":
+				role, _, _ := strings.Cut(op, "-")
+				must(t, db.EnableProcess(s, site.Process{Role: role, Enabled: true, Args: []string{"/app/bin/" + role}, GraceSeconds: 30}))
 			case "memory":
 				must(t, db.SetMemory(s, 512))
 			case "approve-repository":
@@ -69,6 +78,9 @@ func TestDashboardJournalCrash(t *testing.T) {
 		t.Fatal("missed journal crash")
 	}
 	for _, tc := range []struct{ op, point, want string }{
+		{"worker-enable", "commit", agent.Review}, {"scheduler-enable", "commit", agent.Review},
+		{"env-set", "commit", agent.Success}, {"env-unset", "commit", agent.Success},
+		{"uploads-enable", "allocate", agent.Review}, {"uploads-enable", "commit", agent.Success},
 		{"memory", "before", agent.Failed}, {"memory", "intent", agent.Failed},
 		{"memory", "commit", agent.Success}, {"approve-repository", "commit", agent.Success},
 		{"approve-repository", "finished", agent.Success}, {"stop", "drain", agent.Review},
@@ -85,10 +97,19 @@ func TestDashboardJournalCrash(t *testing.T) {
 				in = management.Selection{Repository: stageRepo}
 			}
 			switch op {
+			case "env-set":
+				value := "fixture"
+				in = management.Selection{Name: "MARKER", Kind: "setting", Mode: "add", Value: &value, Draft: "test"}
+			case "env-unset":
+				_, e = m.ChangeSettings(s.Domain, map[string]site.Setting{"MARKER": {Value: "fixture"}})
+				must(t, e)
+				in = management.Selection{Name: "MARKER"}
+			case "uploads-enable":
+				in = management.Selection{}
 			case "launch":
 				must(t, m.Authorize(s.Domain, stageRepo))
 				in = management.Selection{Digest: strings.TrimPrefix(sourceImage, stageRepo+"@")}
-			case "discard", "activate", "start", "restart", "stop":
+			case "discard", "activate", "start", "restart", "stop", "worker-enable", "scheduler-enable":
 				must(t, m.Authorize(s.Domain, stageRepo))
 				c, err := m.Launch(t.Context(), s.Domain, sourceImage, 0)
 				must(t, err)
@@ -101,6 +122,19 @@ func TestDashboardJournalCrash(t *testing.T) {
 						must(t, m.Lifecycle(t.Context(), s.Domain, "stop", 1))
 					}
 					in = management.Selection{}
+				}
+			}
+			if management.ProcessAction(op) {
+				s, e = m.recorded(s.Domain)
+				must(t, e)
+				m.connect = func() (candidateEngine, error) {
+					return &catalogueDocker{replicaDocker: &replicaDocker{processDocker: &processDocker{stageDocker: &stageDocker{testDocker: d}}}}, nil
+				}
+				in = management.Selection{Definition: "app-scheduler-v1", Drain: 30}
+				if op == "worker-enable" {
+					in.Definition = "app-worker-v1"
+					in.Group = "default"
+					in.Replicas = 1
 				}
 			}
 			j, r := reviewDeployment(t, m, s, op, in)
@@ -128,7 +162,7 @@ func TestDashboardJournalCrash(t *testing.T) {
 			}
 			must(t, e)
 			want := 1
-			if op == "restart" {
+			if op == "restart" || op == "uploads-enable" && tc.point == "commit" {
 				want = 2
 			}
 			if tc.want == agent.Failed {

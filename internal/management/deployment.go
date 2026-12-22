@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/site"
@@ -14,14 +15,19 @@ import (
 
 // Only the per-verb inputs survive admission. No password or confirmation text.
 type Selection struct {
-	Group       string `json:"group,omitempty"`
-	Definition  string `json:"definitionId,omitempty"`
-	Replicas    int    `json:"replicas,omitempty"`
-	Drain       int    `json:"drainSeconds,omitempty"`
-	Queues      string `json:"queues,omitempty"`
-	StageDomain string `json:"stageDomain,omitempty"`
-	Baseline    string `json:"baselineId,omitempty"`
-	Policy      string `json:"policyId,omitempty"`
+	Name        string  `json:"name,omitempty"`
+	Kind        string  `json:"kind,omitempty"`
+	Mode        string  `json:"mode,omitempty"`
+	Value       *string `json:"value,omitempty"`
+	Draft       string  `json:"draftId,omitempty"`
+	Group       string  `json:"group,omitempty"`
+	Definition  string  `json:"definitionId,omitempty"`
+	Replicas    int     `json:"replicas,omitempty"`
+	Drain       int     `json:"drainSeconds,omitempty"`
+	Queues      string  `json:"queues,omitempty"`
+	StageDomain string  `json:"stageDomain,omitempty"`
+	Baseline    string  `json:"baselineId,omitempty"`
+	Policy      string  `json:"policyId,omitempty"`
 
 	// Set internally for plan revalidation. Never part of the input or journal.
 	ReviewedPlan string `json:"-"`
@@ -43,6 +49,10 @@ type Confirmation struct {
 	Publish         bool   `json:"publish,omitempty"`
 }
 type DeploymentPlan struct {
+	Draft                string   `json:"draftId,omitempty"`
+	Scope                string   `json:"scope,omitempty"`
+	OnlyStage            []string `json:"onlyStage,omitempty"`
+	OnlyProduction       []string `json:"onlyProduction,omitempty"`
 	Current              int      `json:"currentReplicas,omitempty"`
 	Draining             int      `json:"draining,omitempty"`
 	Timeout              int      `json:"drainSeconds,omitempty"`
@@ -97,9 +107,14 @@ func ProcessAction(op string) bool {
 	}
 	return false
 }
-func RuntimeProtected(op string) bool { return ProcessAction(op) && op != "worker-scale" }
+func ConfigAction(op string) bool {
+	return op == "env-set" || op == "env-unset" || op == "uploads-enable"
+}
+func RuntimeProtected(op string) bool {
+	return ConfigAction(op) || ProcessAction(op) && op != "worker-scale"
+}
 func DeploymentAction(op string) bool {
-	if ProcessAction(op) {
+	if ConfigAction(op) || ProcessAction(op) {
 		return true
 	}
 	if StageVerb(op) != op {
@@ -112,13 +127,13 @@ func DeploymentAction(op string) bool {
 	return false
 }
 func Typed(op string) bool {
-	return ProcessAction(op) || op == "retire" || strings.HasPrefix(op, "stage-") || op == "activate" || op == "approve-origin" || op == "approve-repository" || op == "stop" || op == "restart"
+	return ConfigAction(op) || ProcessAction(op) || op == "retire" || strings.HasPrefix(op, "stage-") || op == "activate" || op == "approve-origin" || op == "approve-repository" || op == "stop" || op == "restart"
 }
 
 // Reject duplicates, unknown keys (including case variants), nulls and
 // extra JSON values on both sides of the API socket.
 func exactObject(raw []byte, value any) map[string]bool {
-	if len(raw) > 4096 || json.Unmarshal(raw, value) != nil {
+	if !utf8.Valid(raw) || len(raw) > 4096 || json.Unmarshal(raw, value) != nil {
 		return nil
 	}
 	d := json.NewDecoder(bytes.NewReader(raw))
@@ -161,6 +176,18 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 	stage := StageVerb(op) != op
 	op = StageVerb(op)
 	switch op {
+	case "env-set", "env-unset":
+		ok = take("name") && site.ValidateChanges(map[string]site.Setting{in.Name: {}}) == nil
+		if op == "env-set" {
+			ok = ok && take("kind") && (in.Kind == "secret" || in.Kind == "setting") && take("mode") && (in.Mode == "add" || in.Mode == "replace")
+			if preview {
+				ok = ok && take("value") && in.Value != nil && len(*in.Value) <= 2048 && !strings.ContainsAny(*in.Value, "\x00\r\n")
+			} else {
+				ok = ok && take("draftId") && backup.ValidID(in.Draft)
+			}
+		}
+	case "uploads-enable":
+		ok = true
 	case "worker-scale", "worker-disable", "scheduler-disable", "worker-enable", "scheduler-enable":
 		ok = true
 		role, _, _ := strings.Cut(op, "-")
@@ -233,4 +260,12 @@ func (v Verification) Valid() bool {
 		return backup.ValidID(v.Environment) && PlanHash.MatchString(v.Plan)
 	}
 	return false
+}
+
+func DraftBody(op string, data []byte) (string, bool) {
+	var x struct {
+		Draft string `json:"draftId"`
+	}
+	fields := exactObject(data, &x)
+	return x.Draft, fields != nil && (op == "env-set_lookup" && len(fields) == 0 || op == "env-set_cancel" && len(fields) == 1 && fields["draftId"] && backup.ValidID(x.Draft))
 }

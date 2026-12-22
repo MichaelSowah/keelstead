@@ -303,7 +303,10 @@ func (m SiteManager) promotionReview(ctx context.Context, db *inventory.Store, p
 	p.Runtime = a.Runtime
 	p.StageDomain, p.StageRevision, p.Baseline, p.Release = st.Domain, st.Revision, st.BaselineID, releaseDigest(plan.Target)
 	p.Protected, p.InternalConfirmation = true, plan.Confirmation
-	p.Plan = planHash("promotion/v1", b.Server, b.Inventory, p, pair, plan.Confirmation)
+	if e = compareNames(db, prod, st, &p); e != nil {
+		return p, e
+	}
+	p.Plan = planHash("promotion/v1", b.Server, b.Inventory, p, pair, plan.Confirmation, st.Config, prod.Config, st.Uploads, prod.Uploads)
 	p.CheckedAt = time.Now().UTC().Format(time.RFC3339)
 	return p, ctx.Err()
 }
