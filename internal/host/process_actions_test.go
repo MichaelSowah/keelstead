@@ -132,3 +132,22 @@ func TestDashboardRuntimeFailures(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestDashboardCombinedSettingsLimit(t *testing.T) {
+	m, s, _ := runtimeFixture(t)
+	_, e := m.ChangeSettings(s.Domain, map[string]site.Setting{"ONE": {Value: strings.Repeat("a", 65520)}, "TWO": {Value: strings.Repeat("b", 65520)}})
+	must(t, e)
+	s, e = m.recorded(s.Domain)
+	must(t, e)
+	v := strings.Repeat("c", 64)
+	j, r := reviewDeployment(t, m, s, "env-set", management.Selection{Kind: "secret", Mode: "add", Draft: "fixture", Name: "THREE", Value: &v})
+	out := m.Execute(t.Context(), j, r, func() bool { return true })
+	if out.State != agent.Failed || out.Info != "settings_limit" {
+		t.Fatal(out)
+	}
+	latest, e := m.recorded(s.Domain)
+	must(t, e)
+	if latest.Config != s.Config {
+		t.Fatal("changed configuration")
+	}
+}

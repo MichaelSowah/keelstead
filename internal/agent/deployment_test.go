@@ -343,7 +343,18 @@ func TestFirstActionSettingDraft(t *testing.T) {
 	lookup.Action = "env-set_lookup"
 	lookup.Body = []byte("{}")
 	l.check(lookup, "not_found")
-	id := l.check(r, "accepted").Submission.JobID
+	replies := make(chan management.Response, 2)
+	for range 2 {
+		go func() { replies <- l.handle(t.Context(), r) }()
+	}
+	firstReply, secondReply := <-replies, <-replies
+	if firstReply.Code == "replayed" {
+		firstReply, secondReply = secondReply, firstReply
+	}
+	if firstReply.Code != "accepted" || secondReply.Code != "replayed" || firstReply.Submission.JobID != secondReply.Submission.JobID {
+		t.Fatal(firstReply.Code, secondReply.Code)
+	}
+	id := firstReply.Submission.JobID
 	if len(l.grants)+len(l.reviews) != 0 {
 		t.Fatal("kept draft or grant")
 	}
@@ -370,6 +381,29 @@ func TestFirstActionSettingDraft(t *testing.T) {
 		must(t, l.s.db.QueryRow("SELECT r.fingerprint,a.fingerprint FROM requests r JOIN api_actions a ON a.job=r.id WHERE r.id=?", j.ID).Scan(&request, &action))
 		if !bytes.Equal(fp, j.Fingerprint[:]) || !bytes.Equal(fp, request) || !bytes.Equal(fp, action) {
 			t.Fatal("value affected permanent identity")
+		}
+		rows, e := l.s.db.Query(actionJobs+" AND id=?", j.ID)
+		must(t, e)
+		defer rows.Close()
+		if !rows.Next() {
+			t.Fatal("missing export")
+		}
+		evidence, e := verifiedRow(rows, l.s)
+		must(t, e)
+		original, e := json.Marshal(evidence)
+		must(t, e)
+		public, ok := management.ParseDeployment(r.Action, r.Body)
+		if !ok || public.Value != nil {
+			t.Fatal("unexpected submission value")
+		}
+		wire, e := json.Marshal(public)
+		must(t, e)
+		evidence.Inputs = l.s.mac("actions/input/env-set/"+r.Target, wire)
+		evidence.Fingerprint = fp
+		revised, e := json.Marshal(evidence)
+		must(t, e)
+		if !bytes.Equal(original, revised) || evidence.stamp(l.s) != j.Action {
+			t.Fatal("changed exported row or binding")
 		}
 		return Result{Success, "complete"}
 	}
