@@ -101,7 +101,7 @@ func TestDashboardRollback(t *testing.T) {
 		t.Fatalf("%+v", p)
 	}
 	if p.CurrentFolder != nil || p.TargetFolder != nil {
-		t.Fatal("the digest no longer matches v0.3.13 on schema 27")
+		t.Fatal("schema 27 reviews must stay as in v0.3.13")
 	}
 	r := agent.Request{ID: uuid.NewString(), Operation: "rollback", Domain: s.Domain, ExpectedRevision: 2, PlanDigest: p.Digest}
 	j := agent.Job{ID: r.ID, Domain: s.Domain, Binding: b, Operation: "rollback", ExpectedRevision: 2}

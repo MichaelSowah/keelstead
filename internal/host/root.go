@@ -56,8 +56,8 @@ func (m SiteManager) served(owner site.Site, c site.Candidate) *management.Serve
 
 // reviewFolder describes the change from the active release to the next one.
 // The files of the next release may still belong to the other environment.
-// Before schema 28 it adds nothing, so a queued job survives a return to
-// v0.3.13 with the same plan digest.
+// Before schema 28 it adds nothing, so reviews and their digests stay as in
+// v0.3.13.
 func (m SiteManager) reviewFolder(p *management.DeploymentPlan, db *inventory.Store, s, owner site.Site, next site.Candidate) error {
 	if ready, err := db.FoldersReady(); err != nil || !ready {
 		return err

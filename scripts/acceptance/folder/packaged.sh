@@ -15,6 +15,8 @@ view(){
 sha256sum /var/lib/keelstead/keelstead.db >/work/before
 view /fixture/release old
 view /fixture/new new
+# The first line starts with the version of the program that answers.
+sed -i '1s/^{"Protocol":1,"Version":"[^"]*",/{/' /work/old.jobs /work/new.jobs
 cmp /work/old.jobs /work/new.jobs
 cmp /work/old.sites /work/new.sites
 sha256sum -c /work/before

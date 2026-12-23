@@ -182,7 +182,7 @@ func TestDashboardFolderNeedsUpgrade(t *testing.T) {
 	m := folderReviews{t, base}
 	m.refused(st, "stage-root", management.Selection{Folder: choose("web")}, "folder_upgrade")
 	if p := m.review(prod, "stage-promote", management.Selection{}); folders(p) != "absent>absent" {
-		t.Fatal(folders(p)) // A queued job keeps the digest v0.3.13 expects.
+		t.Fatal(folders(p)) // Reviews on schema 27 stay as in v0.3.13.
 	}
 }
 
