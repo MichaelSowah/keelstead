@@ -131,7 +131,7 @@ def evidence():
 
 def signature():
     seen = []
-    for name in ['keelstead.db', 'queue.db', 'keelstead.db-wal', 'queue.db-wal']:
+    for name in ['keelstead.db', 'queue.db', 'keelstead.db-journal']:
         try:
             st = os.stat('/var/lib/keelstead/' + name)
             seen.append((st.st_mtime_ns, st.st_size))
@@ -222,6 +222,62 @@ def odd_directory(web):
     ok('docker: a site in /app@v2 serves its folder and keeps its settings page')
 
 
+UNFINISHED = """
+import os, signal, sqlite3
+db = sqlite3.connect('/var/lib/keelstead/keelstead.db', isolation_level=None)
+db.execute('PRAGMA cache_size=2')
+db.execute('BEGIN IMMEDIATE')
+db.execute('CREATE TABLE interrupted(value BLOB)')
+db.execute('INSERT INTO interrupted VALUES(zeroblob(65536))')
+os.kill(os.getpid(), signal.SIGKILL)
+"""
+
+
+def leftovers(web):
+    """What a kill can leave behind must not keep the dashboard away."""
+    path = pathlib.Path('/run/keelstead-control/api.sock')
+    journal = pathlib.Path('/var/lib/keelstead/keelstead.db-journal')
+
+    def answers(what):
+        for _ in range(100):
+            status, body = web.call('GET', 'environments')
+            if status == 200:
+                return
+            time.sleep(.05)
+        raise SystemExit('FAIL dashboard stays away after ' + what + ': ' + str((status, body)))
+
+    def unfinished():
+        # The writer dies inside its transaction, with pages already on disk.
+        assert subprocess.run([sys.executable, '-c', UNFINISHED]).returncode == -signal.SIGKILL
+        with journal.open('rb') as f:
+            assert f.read(1) == b'\xd9'
+
+    failed = []
+    for what in ['a half-made socket', 'a killed command', 'a killed agent write']:
+        if what != 'a killed command':
+            run('systemctl', 'stop', 'keelstead-agent')
+        if what == 'a half-made socket':
+            path.unlink(missing_ok=True)
+            half = socket.socket(socket.AF_UNIX)
+            half.bind(str(path))
+            half.close()
+        else:
+            unfinished()
+        if what != 'a killed command':
+            run('systemctl', 'start', 'keelstead-agent')
+            web.ready()
+        try:
+            answers(what)
+        except SystemExit as e:
+            failed.append(str(e))
+            path.unlink(missing_ok=True)
+            ks('site', 'reconcile')
+            time.sleep(1.5)
+        assert not journal.exists(), what
+    assert not failed, failed
+    ok('dashboard returns after a half-made socket, a killed command and a killed agent write')
+
+
 def sweep(kind):
     one, two = ('dist', 'dist/en') if kind == 'static' else ('assets', 'other') if kind == 'proxy' else ('web', 'other')
     site = Site('kill-%s.test' % kind)
@@ -252,6 +308,7 @@ def sweep(kind):
     site.root(two)
     env = site.id()
     web = Browser()
+    leftovers(web)
     if kind == 'docker':
         odd_directory(web)
     neighbor = Visitor('before.test', ('/', {'before web'}))
