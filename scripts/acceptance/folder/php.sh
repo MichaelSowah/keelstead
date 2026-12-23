@@ -72,7 +72,7 @@ for item in \
   v=${item%%=*}
   docker build -q --platform linux/amd64 --build-arg "PHP_BASE=${item#*=}" -t "$tag:$v" "$tmp" >/dev/null
   docker run --rm "$tag:$v" frankenphp version
-  docker run --rm "$tag:$v" sh -c 'grep -RhnF "{$SERVER_ROOT:public/}" /etc/caddy/Caddyfile /etc/frankenphp/Caddyfile 2>/dev/null | head -1' | grep -q SERVER_ROOT || fail "php$v no longer uses SERVER_ROOT"
+  docker run --rm "$tag:$v" cat /etc/frankenphp/Caddyfile | grep -F 'root {$SERVER_ROOT:public/}' || fail "php$v no longer uses SERVER_ROOT"
 
   start "$v" || fail "php$v default start"
   page "php$v default" / 200 default-page
