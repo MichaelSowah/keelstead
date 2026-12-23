@@ -29,6 +29,9 @@ export function folderProblem(value: string) {
 const direct = (type: string) => type === 'static' || type === 'proxy'
 export const folderName = (folder: string, type: string) =>
   folder === '.' ? '. (release folder)' : folder || (direct(type) ? 'Whole bundle' : 'Set by the image')
+// A proxy without uploaded files has no folder at all.
+export const releaseFolder = (folder: string, files: ServedFiles | null | undefined, type: string) =>
+  type === 'proxy' && !files ? 'No files' : folderName(folder, type)
 export function folderPath(base: string, folder: string) {
   const top = base.replace(/\/+$/, '')
   if (folder === '' || folder === '.') return base || folder
@@ -97,7 +100,7 @@ export function folderReview(p: FolderPlan, type: string, action: string, stagin
   const folder = action === 'rollback' ? p.targetFolder : p.folder
   const served = action === 'rollback' ? p.targetServed : p.served
   if (p.currentFolder === undefined || folder === undefined) return { facts, warnings }
-  change('Folder', folderName(p.currentFolder, type), folderName(folder, type))
+  change('Folder', releaseFolder(p.currentFolder, p.currentServed, type), releaseFolder(folder, served, type))
   if (served || p.currentServed)
     change('Files served first', p.currentServed ? filesText(p.currentServed) : 'None', served ? filesText(served) : 'None')
   if (action.endsWith('discard')) return { facts, warnings }
@@ -133,6 +136,6 @@ export const folderRefusals: Record<string, string> = {
   folder_health: 'A file at the health path would hide the application’s own answer. Rename or remove it.',
   folder_link: 'That folder is a link. Choose the real folder.',
   folder_unreadable: 'The application cannot open that folder. Fix its permissions in the image.',
-  folder_unsupported: 'This image does not support choosing a folder. Rebuild it with a working directory such as /app.',
-  folder_setting: 'Remove SERVER_ROOT from the environment first.'
+  folder_unsupported: 'This image does not support choosing a folder. It needs a working directory such as /app and, for PHP, the standard FrankenPHP configuration.',
+  folder_setting: 'Remove SERVER_ROOT, SERVER_NAME, FRANKENPHP_CONFIG and Caddy settings from the environment first. The image sets them.'
 }

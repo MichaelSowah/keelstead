@@ -96,7 +96,7 @@ test('the folder control says why it is locked and where to go next', () => {
 test('a review warns before files bypass the application sign-in', () => {
   const p = { currentFolder: '', folder: 'public', served: files }
   const r = folderReview(p, 'proxy', 'activate', false)
-  assert.deepEqual(r.facts, [['Folder', 'Whole bundle → public'], ['Files served first', 'None → 12 files · 47.1 KiB']])
+  assert.deepEqual(r.facts, [['Folder', 'No files → public'], ['Files served first', 'None → 12 files · 47.1 KiB']])
   const [w] = r.warnings
   assert.equal(w.title, '12 files · 47.1 KiB skip the application’s sign-in')
   assert.match(w.text, /Anyone .* download them without signing in/)
@@ -113,7 +113,7 @@ test('a review warns before files bypass the application sign-in', () => {
 test('a promotion says which files production stops serving', () => {
   const p = { currentFolder: 'public', folder: '', currentServed: files }
   const r = folderReview(p, 'proxy', 'stage-promote', false)
-  assert.deepEqual(r.facts, [['Folder', 'public → Whole bundle'], ['Files served first', '12 files · 47.1 KiB → None']])
+  assert.deepEqual(r.facts, [['Folder', 'public → No files'], ['Files served first', '12 files · 47.1 KiB → None']])
   assert.equal(r.warnings.length, 1)
   assert.equal(r.warnings[0].title, 'This removes 12 files · 47.1 KiB from production')
   assert.match(r.warnings[0].text, /The application answers those addresses/)
@@ -121,6 +121,10 @@ test('a promotion says which files production stops serving', () => {
   const back = folderReview({ currentFolder: 'public', targetFolder: '', currentServed: files }, 'proxy', 'rollback', false)
   assert.deepEqual(back.facts, r.facts)
   assert.match(back.warnings[0].title, /^This removes 12 files/)
+  // Files without a chosen folder are still the whole bundle.
+  assert.deepEqual(folderReview({ ...p, served: files }, 'proxy', 'stage-promote', false).facts[0], ['Folder', 'public → Whole bundle'])
+  assert.deepEqual(folderReview({ currentFolder: '', folder: '' }, 'proxy', 'activate', false).facts, [['Folder', 'No files']])
+  assert.deepEqual(folderReview({ currentFolder: 'dist', folder: '' }, 'static', 'activate', false).facts, [['Folder', 'dist → Whole bundle']])
 })
 
 test('a review names an unchanged folder once and explains a first folder', () => {

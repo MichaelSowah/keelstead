@@ -21,7 +21,7 @@ export CGO_ENABLED=0 GOOS=linux GOARCH=arm64
 for name in keelstead keelstead-agent keelstead-api; do go build -trimpath -o "$g/lab/$name" "./cmd/$name"; done
 cp "$src/web.txt" "$g/web.go"
 go build -o "$g/lab/web" "$g/web.go"
-cp -R packaging "$src/sites.py" "$src/kill.py" "$g/lab/"
+cp -R packaging internal/engine/frankenphp.txt "$src/sites.py" "$src/kill.py" "$g/lab/"
 
 guest(){ # name, script and arguments
   local name=$1 id

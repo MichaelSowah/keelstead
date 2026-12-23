@@ -6,6 +6,7 @@ package engine
 import (
 	"archive/tar"
 	"context"
+	_ "embed"
 	"errors"
 	"io"
 	"os"
@@ -27,12 +28,22 @@ const (
 	phpServerRun = "/etc/frankenphp/Caddyfile"
 )
 
+// The active lines of the configuration in the official FrankenPHP images.
+//
+//go:embed frankenphp.txt
+var phpServer string
+
 var errFolderCheck = errors.New("cannot check the release folder")
-var phpRoot = regexp.MustCompile(`(?m)^\s*root\s+(\*\s+)?\{\$SERVER_ROOT(:[^{}]*)?\}\s*$`)
+var (
+	phpVariable = regexp.MustCompile(`\{\$([^:}]*)`)
+	phpAddress  = regexp.MustCompile(`^(https?://)?[A-Za-z0-9.*-]*:[0-9]{1,5}$`)
+	phpThreads  = regexp.MustCompile(`^(num_threads|max_threads|max_wait_time) [a-z0-9]+$`)
+)
 
 type imageFolder struct {
 	base string // The image's own working directory.
 	args []string
+	env  []string
 }
 
 func (d *Docker) imageFolder(ctx context.Context, s site.Site) (f imageFolder, err error) {
@@ -45,15 +56,16 @@ func (d *Docker) imageFolder(ctx context.Context, s site.Site) (f imageFolder, e
 		return f, site.FolderUnsupported
 	}
 	f.args = append(append(f.args, r.Config.Entrypoint...), r.Config.Cmd...)
+	f.env = r.Config.Env
 	return f, nil
 }
 
 // WorkingDir is the folder an active release's image starts in. It is only
-// shown to the operator, so an image without a usable one is empty.
+// shown to the operator, so one that cannot be used or displayed is empty.
 func (d *Docker) WorkingDir(ctx context.Context, s site.Site) string {
 	s.Candidate = s.Active
 	f, err := d.imageFolder(ctx, s)
-	if err != nil {
+	if err != nil || !site.PlainPath(f.base) {
 		return ""
 	}
 	return f.base
@@ -84,10 +96,8 @@ func (d *Docker) CheckFolder(ctx context.Context, s site.Site) (result string, e
 	if err != nil {
 		return "", err
 	}
-	if s.Type == "php" {
-		if i := slices.Index(image.args, "--config"); i < 0 || i+1 >= len(image.args) || image.args[i+1] != phpServerRun {
-			return "", site.FolderUnsupported
-		}
+	if s.Type == "php" && !image.standardPHP() {
+		return "", site.FolderUnsupported
 	}
 	name := "keelstead-check-" + s.ID
 	owner := map[string]string{"dev.keelstead.server": s.ServerID, "dev.keelstead.site": s.ID, "dev.keelstead.role": folderCheck}
@@ -125,7 +135,7 @@ func (d *Docker) CheckFolder(ctx context.Context, s site.Site) (result string, e
 		return "", err
 	}
 	if s.Type == "php" {
-		if err = d.checkPHPRoot(ctx, c.ID); err != nil {
+		if err = d.checkPHPServer(ctx, c); err != nil {
 			return "", err
 		}
 	}
@@ -171,10 +181,64 @@ func (d *Docker) imageDirectory(ctx context.Context, c container.InspectResponse
 	return nil
 }
 
-// Only the standard server configuration is known to use the variable.
-func (d *Docker) checkPHPRoot(ctx context.Context, id string) error {
+// standardPHP accepts only the standard server command, and image variables
+// which cannot add another website or document root. A working directory with
+// a space would turn the root directive into a rule for some paths only.
+func (f imageFolder) standardPHP() bool {
+	args := f.args
+	wrapped := len(args) > 0 && args[0] == "docker-php-entrypoint"
+	if wrapped {
+		args = args[1:]
+	}
+	if len(args) > 1 && slices.Contains([]string{"frankenphp", "/usr/local/bin/frankenphp"}, args[0]) && args[1] == "run" {
+		args = args[2:]
+	} else if !wrapped {
+		return false
+	}
+	standard := []string{"--config", phpServerRun, "--adapter", "caddyfile"}
+	return site.PlainPath(f.base) && (slices.Equal(args, standard) || slices.Equal(args, standard[:2])) &&
+		!slices.ContainsFunc(f.env, func(v string) bool { return !standardPHPVariable(v) })
+}
+
+func standardPHPVariable(v string) bool {
+	name, value, _ := strings.Cut(v, "=")
+	switch {
+	case name == site.FolderVariable: // The saved folder replaces it.
+		return true
+	case name == "SERVER_NAME":
+		names := strings.FieldsFunc(value, func(r rune) bool { return r == ' ' || r == ',' })
+		return len(names) > 0 && !slices.ContainsFunc(names, func(v string) bool { return !phpAddress.MatchString(v) })
+	case name == "FRANKENPHP_CONFIG":
+		for line := range strings.Lines(value) {
+			if line = strings.TrimSpace(line); line != "" && !phpThreads.MatchString(line) {
+				return false
+			}
+		}
+		return true
+	}
+	return !site.ServerVariable(name) || value == ""
+}
+
+// checkPHPServer compares the configuration with the official one. Finding
+// the variable is not enough: an unused snippet may name it while the active
+// website serves the whole project.
+func (d *Docker) checkPHPServer(ctx context.Context, c container.InspectResponse) error {
 	const limit = 64 << 10
-	src, err := d.api.CopyFromContainer(ctx, id, client.CopyFromContainerOptions{SourcePath: phpServerRun})
+	dir := path.Dir(phpServerRun)
+	for _, v := range []string{path.Dir(dir), dir, phpServerRun} {
+		if imageMount(c, v) {
+			return site.FolderUnsupported
+		}
+	}
+	// The official images have no such directory. Its files are imported.
+	_, err := d.api.ContainerStatPath(ctx, c.ID, client.ContainerStatPathOptions{Path: dir + "/Caddyfile.d"})
+	if err == nil {
+		return site.FolderUnsupported
+	}
+	if !errdefs.IsNotFound(err) || ctx.Err() != nil {
+		return errFolderCheck
+	}
+	src, err := d.api.CopyFromContainer(ctx, c.ID, client.CopyFromContainerOptions{SourcePath: phpServerRun})
 	if errdefs.IsNotFound(err) && ctx.Err() == nil {
 		return site.FolderUnsupported
 	}
@@ -194,10 +258,27 @@ func (d *Docker) checkPHPRoot(ctx context.Context, id string) error {
 	if err != nil {
 		return errFolderCheck
 	}
-	if !phpRoot.Match(data) {
+	if !standardPHPServer(string(data)) {
 		return site.FolderUnsupported
 	}
 	return nil
+}
+
+// standardPHPServer ignores comments and indentation. Caddy inserts variables
+// before it recognizes comments, so an unknown one there is refused too.
+func standardPHPServer(data string) bool {
+	for _, v := range phpVariable.FindAllStringSubmatch(data, -1) {
+		if !site.ServerVariable(v[1]) {
+			return false
+		}
+	}
+	var active strings.Builder
+	for line := range strings.Lines(data) {
+		if line = strings.TrimSpace(line); line != "" && line[0] != '#' {
+			active.WriteString(line + "\n")
+		}
+	}
+	return active.String() == phpServer
 }
 
 func (d *Docker) removeFolderCheck(ctx context.Context, id string, owner map[string]string) error {
@@ -247,7 +328,10 @@ func applyFolder(s site.Site, opts *client.ContainerCreateOptions, dir string) e
 		opts.Config.WorkingDir = dir
 		return nil
 	}
-	if slices.ContainsFunc(opts.Config.Env, func(v string) bool { return strings.HasPrefix(v, site.FolderVariable+"=") }) {
+	if slices.ContainsFunc(opts.Config.Env, func(v string) bool {
+		name, _, _ := strings.Cut(v, "=")
+		return site.ServerVariable(name)
+	}) {
 		return site.FolderSetting
 	}
 	opts.Config.Env = append(slices.Clone(opts.Config.Env), site.FolderVariable+"="+dir)

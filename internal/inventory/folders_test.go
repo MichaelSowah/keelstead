@@ -453,6 +453,30 @@ func TestFolderSettingConflict(t *testing.T) {
 	if _, err = s.ChangeSettings(served, key, root); !errors.Is(err, site.FolderSetting) {
 		t.Fatal(err)
 	}
+	// The standard server configuration inserts these too.
+	for _, name := range []string{"SERVER_NAME", "FRANKENPHP_CONFIG", "CADDY_GLOBAL_OPTIONS", "CADDY_EXTRA_CONFIG", "CADDY_SERVER_EXTRA_DIRECTIVES", "MERCURE_TRUSTED_ISSUERS", "MERCURE_EXTRA_DIRECTIVES"} {
+		value := map[string]site.Setting{name: {Value: "root /app"}}
+		if _, err = s.ChangeSettings(served, key, value); !errors.Is(err, site.FolderSetting) {
+			t.Fatal(name, err)
+		}
+		_, err = s.ChangeSettings(php, key, value)
+		workerCheck(t, err)
+		changed, err := s.Site(php.Domain)
+		workerCheck(t, err)
+		if err = s.CheckFolder(changed, site.Candidate{Folder: "public"}); !errors.Is(err, site.FolderSetting) {
+			t.Fatal(name, err)
+		}
+		_, err = s.ChangeSettings(changed, key, map[string]site.Setting{name: {Unset: true}})
+		workerCheck(t, err)
+		php, err = s.Site(php.Domain)
+		workerCheck(t, err)
+	}
+	served = php
+	served.Active.Folder = "public"
+	_, err = s.ChangeSettings(served, key, map[string]site.Setting{"MERCURE_URL": {Value: "https://example.com"}})
+	workerCheck(t, err)
+	php, err = s.Site(php.Domain)
+	workerCheck(t, err)
 	_, err = s.ChangeSettings(php, key, root)
 	workerCheck(t, err)
 	php, err = s.Site(php.Domain)

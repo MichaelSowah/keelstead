@@ -62,8 +62,10 @@ func (s *Store) CheckFolder(item site.Site, c site.Candidate) error {
 		if err != nil {
 			return err
 		}
-		if _, ok := vars[site.FolderVariable]; ok {
-			return site.FolderSetting
+		for name := range vars {
+			if site.ServerVariable(name) {
+				return site.FolderSetting
+			}
 		}
 	}
 	return nil

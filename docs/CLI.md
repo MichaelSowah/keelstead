@@ -439,7 +439,16 @@ Test the candidate, then [activate it](#routing-and-rollback) as usual. To try t
 
 A tested migration belongs to the folder it ran in. `site migrations` and the promotion check print it as `folder=`. If staging moved to another folder afterwards, promotion stops before the backup and names both folders. Put the tested folder back, promote, then change the folder as its own release.
 
-Keelstead checks the folder before the candidate starts and never corrects a name. A missing folder, a link, a folder that the application cannot open and an image without a usable working directory are refused. The live release keeps running. For PHP, remove `SERVER_ROOT` from the environment first. With `.` a PHP site can expose project files such as `composer.json`, so the command prints a warning.
+Keelstead checks the folder before the candidate starts and never corrects a name. A missing folder, a link, a folder that the application cannot open and an image without a usable working directory are refused. The live release keeps running. With `.` a PHP site can expose project files such as `composer.json`, so the command prints a warning.
+
+**PHP needs the standard FrankenPHP server.** A changed configuration can ignore the folder and serve the whole project. Keelstead therefore refuses an image unless all of this is true:
+
+- `/etc/frankenphp/Caddyfile` has the same active lines as the [official file](../internal/engine/frankenphp.txt). Comments and indentation may differ. There is no `Caddyfile.d` directory.
+- The image starts it with the official command, without other arguments.
+- The working directory uses only letters, digits, dots, dashes, underscores and slashes.
+- In the image, `SERVER_NAME` lists addresses with a port and `FRANKENPHP_CONFIG` sets only `num_threads`, `max_threads` or `max_wait_time`. The other variables of that file are empty. Worker mode is not supported together with a folder.
+
+Set those variables in the image, as the [PHP template](../templates/ci/php.Dockerfile) does. The site's environment cannot contain them while a release has a folder: `SERVER_ROOT`, `SERVER_NAME`, `FRANKENPHP_CONFIG`, `CADDY_GLOBAL_OPTIONS`, `CADDY_EXTRA_CONFIG`, `CADDY_SERVER_EXTRA_DIRECTIVES`, `MERCURE_TRUSTED_ISSUERS` and `MERCURE_EXTRA_DIRECTIVES`. Images with their own configuration keep working without a folder.
 
 A CI key cannot choose a folder. Its deployments keep the active one.
 

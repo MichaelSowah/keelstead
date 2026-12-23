@@ -25,7 +25,7 @@ A Go program often contains its own files, so the image has none by default. To 
 
 > **Images built before v0.3.14.** A Go image from the earlier template starts in `/` and does not support choosing a folder. It keeps deploying, restarting and rolling back unchanged. After copying the new template, a program that opens relative paths starts in `/app` instead of `/`. Check those paths in the image smoke test. Rolling back to an older image restores its own starting point.
 
-For PHP, provide `public/index.php`, `composer.json`, `composer.lock` and a Composer `test` script. The build installs development dependencies for tests, removes them for the release and checks platform requirements. Both PHP variants serve HTTP on port 8080. Adjust the Dockerfile for additional extensions. Keep production secrets, environment-specific caches, writable data and private files out of the image.
+For PHP, provide `public/index.php`, `composer.json`, `composer.lock` and a Composer `test` script. The build installs development dependencies for tests, removes them for the release and checks platform requirements. Both PHP variants serve HTTP on port 8080. Adjust the Dockerfile for additional extensions. Choosing a [folder](CLI.md#release-folders) needs the standard FrankenPHP configuration, so leave the server file and command unchanged. Keep production secrets, environment-specific caches, writable data and private files out of the image.
 
 ## Prepare the host
 

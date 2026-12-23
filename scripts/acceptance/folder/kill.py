@@ -199,6 +199,18 @@ def settle(job, counts):
         ks('job', 'ack', job['id'])
 
 
+def odd_directory(web):
+    """An unusual image path must not take the other settings away."""
+    site = Site('odd.test')
+    ks('site', 'create', site.domain, '--type=docker', '--port=8080', '--health=/')
+    ks('site', 'authorize', site.domain, '--repository=' + REPO)
+    site.deploy('--image=' + publish('docker', 8, '/app@v2'), '--root=web')
+    expect(site.domain, (200, '8|/app@v2/web|web'))
+    status, body = web.call('GET', 'environments/%s/settings' % site.id())
+    assert status == 200 and body['port'] == 8080 and body['folder'] == {'ready': True, 'active': 'web', 'base': '', 'files': None}, body
+    ok('docker: a site in /app@v2 serves its folder and keeps its settings page')
+
+
 def sweep(kind):
     one, two = ('dist', 'dist/en') if kind == 'static' else ('assets', 'other') if kind == 'proxy' else ('web', 'other')
     site = Site('kill-%s.test' % kind)
@@ -229,6 +241,8 @@ def sweep(kind):
     site.root(two)
     env = site.id()
     web = Browser()
+    if kind == 'docker':
+        odd_directory(web)
     neighbor = Visitor('before.test', ('/', {'before web'}))
     visitor = Visitor(site.domain, (pages[0], {pages[1][one], pages[1][two]}))
     counts, kills = {}, {}

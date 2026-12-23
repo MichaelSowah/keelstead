@@ -90,37 +90,41 @@ def item(media, data):
     return {'digest': key, 'mediaType': media, 'size': len(data)}
 
 
-def layer(folders):
+# The active lines of the official file, which the engine compares.
+SERVER = (LAB / 'frankenphp.txt').read_text()
+
+
+def layer(folders, server=SERVER, app='app'):
     out = io.BytesIO()
     with tarfile.open(mode='w', fileobj=out) as t:
         def add(name, data=b'', mode=0o644, typ=tarfile.REGTYPE, link=''):
             info = tarfile.TarInfo(name)
             info.size, info.mode, info.type, info.linkname = len(data), mode, typ, link
             t.addfile(info, io.BytesIO(data))
-        for name in ['app', 'app/bin', *('app/' + f.strip('/') for f in folders), 'app/bare', 'usr', 'usr/local', 'usr/local/bin', 'etc', 'etc/frankenphp']:
+        for name in [app, app + '/bin', *(app + '/' + f.strip('/') for f in folders), app + '/bare', 'usr', 'usr/local', 'usr/local/bin', 'etc', 'etc/frankenphp']:
             add(name, mode=0o755, typ=tarfile.DIRTYPE)
-        add('app/closed', mode=0o700, typ=tarfile.DIRTYPE)
+        add(app + '/closed', mode=0o700, typ=tarfile.DIRTYPE)
         add('service', (LAB / 'web').read_bytes(), 0o755)
-        for name in ['app/bin/worker', 'app/bin/scheduler', 'app/bin/where', 'usr/local/bin/php', 'usr/local/bin/node', 'usr/local/bin/frankenphp']:
+        for name in [app + '/bin/worker', app + '/bin/scheduler', app + '/bin/where', 'usr/local/bin/php', 'usr/local/bin/node', 'usr/local/bin/frankenphp']:
             add(name, mode=0o755, typ=tarfile.LNKTYPE, link='service')
-        add('app/link', typ=tarfile.SYMTYPE, link='web')
+        add(app + '/link', typ=tarfile.SYMTYPE, link='web')
         for name in ['', *folders]:
-            add('app/' + name + 'page.html', (name.strip('/') or 'top').encode())
-            add('app/' + name + 'server.js', b'// entry\n')
-        add('app/artisan', b'<?php\n')
-        add('etc/frankenphp/Caddyfile', b'{\n}\n:8080 {\n\troot {$SERVER_ROOT:public/}\n\tphp_server\n}\n')
+            add(app + '/' + name + 'page.html', (name.strip('/') or 'top').encode())
+            add(app + '/' + name + 'server.js', b'// entry\n')
+        add(app + '/artisan', b'<?php\n')
+        add('etc/frankenphp/Caddyfile', server.encode())
     return out.getvalue()
 
 
-def publish(kind, rev, workdir='/app', folders=('web/', 'other/', 'public/')):
+def publish(kind, rev, workdir='/app', folders=('web/', 'other/', 'public/'), server=SERVER, env=()):
     base = 'application/vnd.docker.'
-    raw = layer(folders)
+    raw = layer(folders, server, workdir.strip('/') or 'app')
     entry = {'node': ['/usr/local/bin/node', 'server.js'],
              'php': ['/usr/local/bin/frankenphp', 'run', '--config', '/etc/frankenphp/Caddyfile']}.get(kind, ['/service'])
     config = item(base + 'container.image.v1+json', {
         'architecture': 'arm64', 'os': 'linux',
         'rootfs': {'type': 'layers', 'diff_ids': ['sha256:' + hashlib.sha256(raw).hexdigest()]},
-        'config': {'Env': ['PATH=/usr/local/bin:/usr/bin:/bin', 'KS_REV=' + str(rev)], 'Entrypoint': entry, 'User': '65532:65532', 'WorkingDir': workdir}})
+        'config': {'Env': ['PATH=/usr/local/bin:/usr/bin:/bin', 'KS_REV=' + str(rev), *env], 'Entrypoint': entry, 'User': '65532:65532', 'WorkingDir': workdir}})
     typ = base + 'distribution.manifest.v2+json'
     return REPO + '@' + item(typ, {'schemaVersion': 2, 'mediaType': typ, 'config': config,
                                    'layers': [item(base + 'image.rootfs.diff.tar.gzip', gzip.compress(raw, 1, mtime=0))]})['digest']
@@ -451,7 +455,19 @@ def container(kind):
         ok('go: earlier image, new image with a folder and rollback to the earlier one')
     if php:
         ks('site', 'env', 'set', st.domain, 'OTHER=1')
-        refused('SERVER_ROOT', 'site', 'env', 'set', st.domain, 'SERVER_ROOT=/app')
+        for name in ['SERVER_ROOT=/app', 'CADDY_SERVER_EXTRA_DIRECTIVES=root /app']:
+            refused('SERVER_ROOT', 'site', 'env', 'set', st.domain, name)
+        # Each of these images would serve the whole project.
+        snippet = '(unused) {\nroot {$SERVER_ROOT:public/}\n}\n'
+        for n, change in enumerate([
+                {'server': snippet + ':8080 {\nroot /app\nphp_server\n}\n'},
+                {'server': SERVER.replace('php_server {', 'root /app\nphp_server {')},
+                {'env': ['CADDY_SERVER_EXTRA_DIRECTIVES=root /app']},
+                {'workdir': '/app data'}]):
+            custom = publish(kind, 10 + n, **change)
+            refused('standard FrankenPHP configuration', 'site', 'deploy', site.domain, '--image=' + custom, '--private', '--expected-revision=%d' % site.rev)
+            expect(site.domain, page(2, 'web'))
+        ok('php: an unused snippet, a second root, extra directives and a directory with a space are refused')
         out = ks('site', 'root', st.domain, '.', '--private', '--expected-revision=%d' % st.rev)
         assert 'composer.json' in out, out
         st.activate(out)

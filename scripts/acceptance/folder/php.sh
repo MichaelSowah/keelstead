@@ -5,6 +5,7 @@
 set -euo pipefail
 test "$(uname -sm)" = 'Linux x86_64' || { echo 'native Linux AMD64 required' >&2; exit 2; }
 docker version --format 'docker {{.Server.Version}} {{.Server.Arch}}'
+standard=$(cd "$(dirname "$0")/../../.." && pwd)/internal/engine/frankenphp.txt
 tmp=$(mktemp -d)
 tag=keelstead-folder-php
 c=keelstead-folder-php
@@ -72,7 +73,8 @@ for item in \
   v=${item%%=*}
   docker build -q --platform linux/amd64 --build-arg "PHP_BASE=${item#*=}" -t "$tag:$v" "$tmp" >/dev/null
   docker run --rm "$tag:$v" frankenphp version
-  docker run --rm "$tag:$v" cat /etc/frankenphp/Caddyfile | grep -F 'root {$SERVER_ROOT:public/}' || fail "php$v no longer uses SERVER_ROOT"
+  docker run --rm "$tag:$v" sh -c 'test ! -e /etc/frankenphp/Caddyfile.d && cat /etc/frankenphp/Caddyfile' |
+    sed 's/^[[:space:]]*//' | grep -vE '^(#|$)' | diff "$standard" - || fail "php$v has another server configuration"
 
   start "$v" || fail "php$v default start"
   page "php$v default" / 200 default-page

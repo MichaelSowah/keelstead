@@ -40,7 +40,7 @@ If the command is interrupted, the inventory is either complete at 27 or complet
 Use a staging copy. Choose the folder there, test it and promote the release. The first folder or files of a static or proxy site reload Caddy once, which can drop a connection that is just opening. Later folder changes and rollbacks do not reload it.
 
 - **Go images from before v0.3.14** have no working directory and refuse a folder. Rebuild them with the [current template](CI-CD.md). They keep running unchanged until then.
-- **PHP images** need the default FrankenPHP settings. Remove `SERVER_ROOT` from the site's environment first.
+- **PHP images** need the [standard FrankenPHP server](CLI.md#release-folders). An image with its own configuration keeps running but refuses a folder. Remove `SERVER_ROOT` and the other server variables from the site's environment first.
 - **Files before a proxied application are public.** Visitors receive them without signing in to the application.
 
 ## Restores

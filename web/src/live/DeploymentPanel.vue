@@ -3,7 +3,7 @@ import { inject, ref, watch } from 'vue'
 import { useDashboard } from '../../dashboard/context.js'
 import { readCandidate, readCI, readSources } from '../deployments'
 import { utc } from '../presentation'
-import { filesText, folderName } from '../folders'
+import { filesText, releaseFolder } from '../folders'
 import { typeIndex } from '../../dashboard/data.js'
 
 const props = defineProps({ site: { type: Object, required: true }, overview: Boolean })
@@ -120,7 +120,7 @@ function toggle(section) {
         <h3>{{ kind[candidate.kind] }} · {{ candidate.step === 'ready' ? 'Private' : 'Requested' }}</h3>
         <span>Candidate ID</span> <code>{{ candidate.id }}</code>
         <span>Digest</span> <code>{{ candidate.digest }}</code>
-        <span>Folder</span> <code>{{ folderName(candidate.folder, typeOf(site)) }}</code>
+        <span>Folder</span> <code>{{ releaseFolder(candidate.folder, candidate.files, typeOf(site)) }}</code>
         <template v-if="candidate.files"><span>Files served first</span> <code>{{ filesText(candidate.files) }}</code></template>
       </template>
       <p v-else-if="error" role="alert" class="deploymentWarning">{{ error }}</p>

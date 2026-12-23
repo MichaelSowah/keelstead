@@ -22,7 +22,8 @@ import (
 	"github.com/moby/moby/client"
 )
 
-const phpConfig = "{\n\tfrankenphp\n}\n:8080 {\n\troot {$SERVER_ROOT:public/}\n\tphp_server\n}\n"
+// The official file has the same lines with indentation and comments.
+var phpConfig = "# https://frankenphp.dev/docs/config\n\n\t" + strings.ReplaceAll(phpServer, "\n", "\r\n\n\t") + "#\t{$MERCURE_EXTRA_DIRECTIVES}\n"
 
 type imageEntry struct {
 	mode     os.FileMode
@@ -127,7 +128,8 @@ func newFolderDocker(t *testing.T) (*folderDocker, *Docker) {
 	t.Helper()
 	dir := func(perm os.FileMode) imageEntry { return imageEntry{mode: os.ModeDir | perm} }
 	f := &folderDocker{T: t, live: map[string]container.InspectResponse{},
-		image: map[string]any{"Id": "verified", "Config": map[string]any{"WorkingDir": "/app", "Cmd": []string{"--config", "/etc/frankenphp/Caddyfile", "--adapter", "caddyfile"}}},
+		image: map[string]any{"Id": "verified", "Config": map[string]any{"WorkingDir": "/app", "Env": []string{"PATH=/usr/bin", "SERVER_NAME=:8080", "FRANKENPHP_CONFIG=num_threads 2", "SERVER_ROOT=/elsewhere"},
+			"Entrypoint": []string{"docker-php-entrypoint"}, "Cmd": []string{"--config", "/etc/frankenphp/Caddyfile", "--adapter", "caddyfile"}}},
 		files: map[string]imageEntry{
 			"/app": dir(0755), "/app/web": dir(0755), "/app/web/en": dir(0755), "/app/file": {mode: 0644},
 			"/app/out":        {mode: os.ModeSymlink | 0777, link: "/etc"},
@@ -193,9 +195,59 @@ func TestCheckFolder(t *testing.T) {
 }
 
 func TestCheckFolderPHP(t *testing.T) {
+	config := func(body string) func(*folderDocker) {
+		return func(f *folderDocker) {
+			f.files["/etc/frankenphp/Caddyfile"] = imageEntry{mode: 0644, body: body}
+		}
+	}
+	env := func(v string) func(*folderDocker) {
+		return func(f *folderDocker) { f.image["Config"].(map[string]any)["Env"] = []string{v} }
+	}
+	for _, change := range []func(*folderDocker){
+		config(phpServer),
+		env("SERVER_NAME=http://:8080, https://shop.example.com:8443"),
+		env("FRANKENPHP_CONFIG=num_threads 2\n\tmax_threads auto"),
+		env("CADDY_EXTRA_CONFIG="),
+		func(f *folderDocker) {
+			f.image["Config"].(map[string]any)["Entrypoint"] = nil
+			f.image["Config"].(map[string]any)["Cmd"] = []string{"frankenphp", "run", "--config", "/etc/frankenphp/Caddyfile"}
+		},
+	} {
+		f, d := newFolderDocker(t)
+		change(f)
+		if got, err := d.CheckFolder(t.Context(), folderSite("php", "web")); err != nil || got != "/app/web" {
+			t.Fatal(got, err, f.image)
+		}
+	}
 	for name, change := range map[string]func(*folderDocker){
-		"own configuration": func(f *folderDocker) {
-			f.files["/etc/frankenphp/Caddyfile"] = imageEntry{mode: 0644, body: "# root {$SERVER_ROOT:public/}\n:8080 {\n\troot public/\n}\n"}
+		"own configuration": config("# root {$SERVER_ROOT:public/}\n:8080 {\n\troot public/\n}\n"),
+		// Each of these served the project instead of the folder on real Caddy.
+		"unused snippet":             config("(unused) {\n\troot {$SERVER_ROOT:public/}\n}\n:8080 {\n\troot /app\n\tphp_server\n}\n"),
+		"snippet added":              config("(unused) {\n\troot {$SERVER_ROOT:public/}\n}\n" + phpConfig),
+		"second root":                config(strings.Replace(phpConfig, "php_server {", "root /app\n\tphp_server {", 1)),
+		"root of some paths":         config(strings.Replace(phpConfig, "root {$", "root /files/* {$", 1)),
+		"root of the server":         config(strings.Replace(phpConfig, "php_server {", "php_server {\n\troot /app", 1)),
+		"second website":             config(phpConfig + "http://127.0.0.1:8080 {\n\troot /app\n\tphp_server\n}\n"),
+		"other import":               config(phpConfig + "import /app/Caddyfile\n"),
+		"setting inside a comment":   config(phpConfig + "# {$APP_NAME}\n"),
+		"extra website file":         func(f *folderDocker) { f.files["/etc/frankenphp/Caddyfile.d"] = imageEntry{mode: os.ModeDir | 0755} },
+		"extra directives":           env("CADDY_SERVER_EXTRA_DIRECTIVES=root /app"),
+		"extra website":              env("CADDY_EXTRA_CONFIG=http://127.0.0.1:8080 {\nroot /app\n}"),
+		"global options":             env("CADDY_GLOBAL_OPTIONS=order root after php_server"),
+		"website in the server name": env("SERVER_NAME=http://127.0.0.1:8080 {\nroot /app\n}\n:8080"),
+		"import in the server name":  env("SERVER_NAME=import /app/site"),
+		"website in the PHP options": env("FRANKENPHP_CONFIG=num_threads 2\n}\n}\n:8080 {\nroot /app"),
+		"worker":                     env("FRANKENPHP_CONFIG=worker /app/public/index.php"),
+		"directive in a comment":     env("MERCURE_EXTRA_DIRECTIVES=\nroot /app"),
+		"space in the application directory": func(f *folderDocker) {
+			f.image["Config"].(map[string]any)["WorkingDir"] = "/app data"
+			f.files["/app data"], f.files["/app data/web"] = f.files["/app"], f.files["/app/web"]
+		},
+		"shell command": func(f *folderDocker) {
+			f.image["Config"].(map[string]any)["Entrypoint"] = []string{"sh", "-c", "frankenphp php-server --root /app"}
+		},
+		"extra argument": func(f *folderDocker) {
+			f.image["Config"].(map[string]any)["Cmd"] = []string{"--config", "/etc/frankenphp/Caddyfile", "--config", "/app/Caddyfile"}
 		},
 		"no configuration": func(f *folderDocker) { delete(f.files, "/etc/frankenphp/Caddyfile") },
 		"large file": func(f *folderDocker) {
@@ -274,9 +326,11 @@ func TestFolderOptions(t *testing.T) {
 	}
 	s := folderSite("php", "web")
 	opts := createOptions(s, "bridge", "32768")
-	applyEnvironment(&opts, site.Environment{Values: []string{"SERVER_ROOT=/elsewhere"}})
-	if err := applyFolder(s, &opts, "/app/web"); !errors.Is(err, site.FolderSetting) {
-		t.Fatal(err)
+	for _, v := range []string{"SERVER_ROOT=/elsewhere", "CADDY_SERVER_EXTRA_DIRECTIVES=root /app", "SERVER_NAME=:8080"} {
+		applyEnvironment(&opts, site.Environment{Values: []string{v}})
+		if err := applyFolder(s, &opts, "/app/web"); !errors.Is(err, site.FolderSetting) {
+			t.Fatal(v, err)
+		}
 	}
 	// Workers and commands follow the application, not the document root.
 	for kind, want := range map[string]string{"php": "", "node": "/app/web"} {
@@ -326,7 +380,7 @@ func TestWorkerFolder(t *testing.T) {
 }
 
 func TestWorkingDir(t *testing.T) {
-	for dir, want := range map[string]string{"/app/": "/app", "/srv/site": "/srv/site", "/": "", "": "", "app": ""} {
+	for dir, want := range map[string]string{"/app/": "/app", "/srv/site": "/srv/site", "/": "", "": "", "app": "", "/app data": "", "/app@v2": "", "/" + strings.Repeat("a", 4096): ""} {
 		f := &folderDocker{T: t, image: map[string]any{"Id": "image", "Config": map[string]any{"WorkingDir": dir}}}
 		srv := httptest.NewServer(f)
 		api, err := client.New(client.WithHost(srv.URL), client.WithAPIVersion("1.52"))

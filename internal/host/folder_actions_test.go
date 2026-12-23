@@ -174,7 +174,9 @@ func TestDashboardFolderSetting(t *testing.T) {
 	must(t, err)
 	must(t, m.Activate(t.Context(), s.Domain, c.ID, "local", 0))
 	value := "/app/web"
-	m.refused(s, "env-set", management.Selection{Name: "SERVER_ROOT", Kind: "setting", Mode: "add", Value: &value, Draft: "test"}, "folder_setting")
+	for _, name := range []string{"SERVER_ROOT", "CADDY_SERVER_EXTRA_DIRECTIVES"} {
+		m.refused(s, "env-set", management.Selection{Name: name, Kind: "setting", Mode: "add", Value: &value, Draft: "test"}, "folder_setting")
+	}
 }
 
 func TestDashboardFolderNeedsUpgrade(t *testing.T) {

@@ -9,7 +9,7 @@ import { environment } from '../useBackup'
 import { readSources, readRelease } from '../deployments'
 import { finished } from '../backups'
 import { human, jobName, jobResult, jobTarget, schedulerDrainAdvice, sourceName, statusLabel, utc, waitReasons } from '../presentation'
-import { filesText, folderControl, folderName, folderPlace, folderProblem } from '../folders'
+import { filesText, folderControl, folderName, folderPlace, folderProblem, releaseFolder } from '../folders'
 import { typeIndex, types } from '../../dashboard/data.js'
 import { calendarDay, sl } from '../../dashboard/model.js'
 import { serviceSite, targetLabel } from '../../dashboard/serving.js'
@@ -48,7 +48,8 @@ function releaseFrom(r, domain, type) {
       ['Published by', actionNames[r.action]],
       ['Source', r.source === 'ci' ? 'CI' : 'Operator'],
       ['Visibility', r.visibility === 'public' ? 'Public' : 'Private'],
-      ['Folder', folderName(r.folder, type)],
+      // A proxy's record does not say whether it had files.
+      ...(type === 'proxy' && !r.folder ? [] : [['Folder', folderName(r.folder, type)]]),
       ['Published', utc(r.publishedAt)],
       ['Live now', r.live ? 'Yes' : 'No']
     ]
@@ -331,7 +332,7 @@ function chartArea(runs) {
 function stagedFolder(site, release) {
   const f = site.stored?.folder
   if (!f || !release) return ''
-  const text = (folder, files) => folderName(folder, typeOf(site)) + (site.type === 4 ? files ? ' · ' + filesText(files) : ' · No files' : '')
+  const text = (folder, files) => releaseFolder(folder, files, typeOf(site)) + (files ? ' · ' + filesText(files) : '')
   const next = text(release.folder, release.files)
   return next === text(f.active, f.files) ? '' : next
 }

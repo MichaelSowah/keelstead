@@ -104,9 +104,9 @@ func (e FolderError) Error() string {
 	case FolderUnreadable:
 		return "the application cannot open that folder; fix its permissions in the image"
 	case FolderUnsupported:
-		return "this image does not support choosing a folder; rebuild it with a working directory such as /app"
+		return "this image does not support choosing a folder; it needs a working directory such as /app and, for PHP, the standard FrankenPHP configuration"
 	case FolderSetting:
-		return "remove SERVER_ROOT from the environment first"
+		return "remove SERVER_ROOT, SERVER_NAME, FRANKENPHP_CONFIG and Caddy settings from the environment first; the image sets them"
 	case FolderIndex:
 		return "that folder needs an index.html file"
 	case FolderHealth:
@@ -129,8 +129,26 @@ func (e FolderError) Error() string {
 // known code has its own message.
 func FolderCode(code string) bool { return FolderError(code).Error() != code }
 
-// FolderVariable tells the pinned FrankenPHP configuration what to serve.
+// FolderVariable tells the standard FrankenPHP configuration what to serve.
 const FolderVariable = "SERVER_ROOT"
+
+// ServerVariable reports whether that configuration inserts the variable.
+// Each one can add a website or change its document root.
+func ServerVariable(name string) bool {
+	switch name {
+	case FolderVariable, "SERVER_NAME", "FRANKENPHP_CONFIG",
+		"CADDY_GLOBAL_OPTIONS", "CADDY_EXTRA_CONFIG", "CADDY_SERVER_EXTRA_DIRECTIVES",
+		"MERCURE_TRUSTED_ISSUERS", "MERCURE_EXTRA_DIRECTIVES":
+		return true
+	}
+	return false
+}
+
+var plainPath = regexp.MustCompile(`^/[A-Za-z0-9_./-]*$`)
+
+// PlainPath reports whether an image's directory can be displayed and is one
+// word in a server configuration. web/src/folders.ts has the same rule.
+func PlainPath(dir string) bool { return len(dir) <= 4096 && plainPath.MatchString(dir) }
 
 // FolderWarning explains a choice that is allowed but often unintended.
 func (s Spec) FolderWarning(folder string) string {
