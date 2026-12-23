@@ -16,7 +16,7 @@ import tempfile
 sys.dont_write_bytecode = True
 from dashboard import ROOT, digest, revision, verify
 
-VERSION = "v0.3.13"
+VERSION = "v0.3.14-rc.1"
 # Pre-dashboard archives have one-line metadata. Only accept known, reviewed
 # hashes for those builds. Current releases always require a dashboard.
 LEGACY = json.loads(Path(__file__).with_name("legacy_packages.json").read_text())
