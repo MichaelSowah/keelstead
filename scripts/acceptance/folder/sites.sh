@@ -36,7 +36,7 @@ part(){ # script and site types
   podman exec "$id" python3 -B "/root/lab/"$1
 }
 
-if [[ $# = 0 ]]; then set -- 'sites.py docker go' 'sites.py node php' 'sites.py static proxy' 'kill.py static' 'kill.py proxy' 'kill.py docker'; fi
+if [[ $# = 0 ]]; then set -- 'sites.py docker go' 'sites.py node php' 'sites.py static proxy' 'kill.py static' 'kill.py proxy' 'kill.py docker' 'kill.py php'; fi
 pids=()
 for p in "$@"; do part "$p" >"$g/${p//[^a-z]/-}.log" 2>&1 & pids+=($!); done
 failed=0 n=0

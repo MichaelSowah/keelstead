@@ -219,7 +219,9 @@ def sweep(kind):
         ks('site', 'authorize', site.domain, '--upstream=' + live)
     else:
         source = ['--image=' + publish(kind, 7)]
-        pages = ('/', {'': '7|/app|top', one: '7|/app/web|web', two: '7|/app/other|other'})
+        # PHP serves from the folder. Its process stays in the application directory.
+        start = (lambda f: '/app') if kind == 'php' else (lambda f: '/app/' + f)
+        pages = ('/', {'': '7|/app|top', one: '7|%s|web' % start(one), two: '7|%s|other' % start(two)})
         ks('site', 'create', site.domain, '--type=' + kind, '--port=8080', '--health=/')
         ks('site', 'authorize', site.domain, '--repository=' + REPO)
         launch = {}
