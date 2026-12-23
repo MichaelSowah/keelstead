@@ -1,7 +1,8 @@
 #!/bin/bash
 # SPDX-License-Identifier: AGPL-3.0-only
 # v0.3.14 Step C. Run the release folder check against a real Docker engine
-# in the disposable ARM64 guest used by mechanisms.sh. No host network.
+# in the disposable ARM64 guest used by mechanisms.sh. No host network. On a
+# native AMD64 host set ARCH=amd64 and GUEST_IMAGE.
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 src=$PWD/scripts/acceptance/folder
@@ -13,10 +14,10 @@ cleanup(){
 }
 trap cleanup EXIT
 cp "$src/service.txt" "$g/service.go"
-export CGO_ENABLED=0 GOOS=linux GOARCH=arm64
+export CGO_ENABLED=0 GOOS=linux GOARCH=${ARCH:-arm64}
 go build -o "$g/service" "$g/service.go"
 go test -c -o "$g/engine.test" ./internal/engine
-id=$(podman run -d --rm --network=none --systemd=always --privileged --pull=never localhost/keelstead-step-a:lab)
+id=$(podman run -d --rm --network=none --systemd=always --privileged --pull=never "${GUEST_IMAGE:-localhost/keelstead-step-a:lab}")
 for _ in {1..60}; do
   state=$(podman exec "$id" systemctl is-system-running 2>/dev/null || true)
   [[ $state == running || $state == degraded ]] && break

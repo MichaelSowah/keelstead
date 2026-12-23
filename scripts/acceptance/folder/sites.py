@@ -122,7 +122,7 @@ def publish(kind, rev, workdir='/app', folders=('web/', 'other/', 'public/'), se
     entry = {'node': ['/usr/local/bin/node', 'server.js'],
              'php': ['/usr/local/bin/frankenphp', 'run', '--config', '/etc/frankenphp/Caddyfile']}.get(kind, ['/service'])
     config = item(base + 'container.image.v1+json', {
-        'architecture': 'arm64', 'os': 'linux',
+        'architecture': {'x86_64': 'amd64', 'aarch64': 'arm64'}[os.uname().machine], 'os': 'linux',
         'rootfs': {'type': 'layers', 'diff_ids': ['sha256:' + hashlib.sha256(raw).hexdigest()]},
         'config': {'Env': ['PATH=/usr/local/bin:/usr/bin:/bin', 'KS_REV=' + str(rev), *env], 'Entrypoint': entry, 'User': '65532:65532', 'WorkingDir': workdir}})
     typ = base + 'distribution.manifest.v2+json'
@@ -195,6 +195,13 @@ def reloads():
     return run('journalctl', '-u', 'caddy', '-o', 'cat', '--no-pager').stdout.count('Reloaded caddy')
 
 
+def moments():
+    """When Caddy changed and when systemd saw the agent die, for a drop."""
+    text = run('journalctl', '-u', 'caddy', '-u', 'keelstead-agent', '-o', 'short-unix', '--no-pager').stdout
+    found = re.findall(r'^(\d+\.\d+) \S+ \S+: (.*(?:Reloading|Reloaded|Started|Stopped) caddy.*|.*caddy.service: .*|.*status=9/KILL.*)$', text, re.M)
+    return [(float(at), what.strip()) for at, what in found]
+
+
 def ok(text):
     print('ok   ' + text, flush=True)
 
@@ -204,24 +211,26 @@ class Visitor(threading.Thread):
 
     def __init__(self, domain, pages):
         super().__init__(daemon=True)
-        self.domain, self.pages, self.total, self.dropped, self.wrong, self.done = domain, pages, 0, 0, [], False
+        self.domain, self.pages, self.total, self.dropped, self.wrong, self.done = domain, pages, 0, [], [], False
         self.start()
 
     def run(self):
         context = ssl.create_default_context(cafile=CA)
         while not self.done:
+            begun, step = time.time(), 'connect'
             try:
                 s = context.wrap_socket(socket.create_connection(('127.0.0.1', 8443), timeout=5), server_hostname=self.domain)
                 c = http.client.HTTPConnection(self.domain, 8443)
                 c.sock = s
+                step = 'request'
                 c.request('GET', self.pages[0], headers={'Host': self.domain + ':8443'})
                 r = c.getresponse()
                 body = r.read().decode()
                 s.close()
                 if r.status != 200 or body not in self.pages[1]:
                     self.wrong.append((r.status, body[:80]))
-            except OSError:
-                self.dropped += 1
+            except (OSError, http.client.HTTPException) as e:
+                self.dropped.append((begun, time.time(), step, repr(e)))
             self.total += 1
             time.sleep(.01)
 
@@ -232,7 +241,12 @@ class Visitor(threading.Thread):
         self.done = True
         self.join()
         assert self.total > 20 and not self.wrong, (self.domain, self.total, self.wrong[:3])
-        return '%s %d requests, %d dropped' % (self.domain, self.total, self.dropped)
+        events = moments() if self.dropped else []
+        for begun, end, step, error in self.dropped:
+            near = min(events, key=lambda e: abs(e[0] - end), default=None)
+            print('     dropped %s at %.3f after %.3f s in %s: %s; nearest event %s' % (
+                self.domain, end, end - begun, step, error, '%+.3f s %s' % (near[0] - end, near[1]) if near else 'none'), flush=True)
+        return '%s %d requests, %d dropped' % (self.domain, self.total, len(self.dropped))
 
 
 class Site:
@@ -603,10 +617,11 @@ def upgrade():
     return site
 
 
-def install():
-    run('dpkg-deb', '-x', str(LAB / 'nft.deb'), '/')
+def install(storage='vfs'):
+    if (LAB / 'nft.deb').exists():
+        run('dpkg-deb', '-x', str(LAB / 'nft.deb'), '/')
     os.makedirs('/etc/docker', exist_ok=True)
-    pathlib.Path('/etc/docker/daemon.json').write_text('{"storage-driver":"vfs","features":{"containerd-snapshotter":false}}')
+    pathlib.Path('/etc/docker/daemon.json').write_text(json.dumps({'storage-driver': storage, 'features': {'containerd-snapshotter': False}}))
     pathlib.Path('/etc/caddy/Caddyfile').write_text('http://127.0.0.1:8080 {\n    bind 127.0.0.1\n    respond "Keelstead" 200\n}\n')
     run('systemctl', 'daemon-reload')
     run('systemctl', 'stop', 'docker', 'docker.socket', 'containerd')
