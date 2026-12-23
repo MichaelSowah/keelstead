@@ -1,6 +1,9 @@
 # v0.3.13 VPS rehearsal
 
-**Review copy · v0.3.13-rc.3 · source `b2dfae073667ad6675267b105a8eeecbfc5ee673`.**
+**Completed on v0.3.13-rc.3 · source `b2dfae073667ad6675267b105a8eeecbfc5ee673` ·
+[results](milestones/v0.3.13.md#v0313-rc3--vps-rehearsal-passed--23-december-2026).**
+Corrected after the run in the saved shell helpers and steps 16, 20, 23 and 25.
+The run itself used `5e82cf1`.
 No live permission is implied. Follow the [proposed live gates](milestones/v0.3.13-plan.md#proposed-live-gates).
 Read the [stop rules](#stop-and-recovery-rules) before starting.
 The reviewer is the sole executor on the host. The owner approves each gate
@@ -313,6 +316,7 @@ save_shell() {
       lost newjob archive probeID; do
       if test -n "${!v+x}"; then printf '%s=%q\n' "$v" "${!v}"; fi
     done
+    if declare -p bins >/dev/null 2>&1; then declare -p bins; fi
   } >"$W/shell.new"
   mv "$W/shell.new" "$W/shell.sh"
 }
@@ -1255,6 +1259,8 @@ reloads before-tests
 Open **Sites → Add site**, choose **Docker** and enter
 `data-ks0313.keelstead.test`, port **8080**, health path `/health`.
 Then **Register application**. The owner checks every confirmation from here on.
+Run the next block right after registration and before any other action. It
+expects revision 0, so it fails and closes the shell once a release is active.
 
 ```bash
 remember "$app"
@@ -1531,10 +1537,14 @@ date -u -d '+5 minutes' +%H:%M
 ```
 
 Do not run this block within 30 minutes of 00:00 UTC. All times are UTC.
+If that would mean waiting, run steps 21–25 first. They do not depend on it.
+The job totals after each step then shift by the jobs of this step.
 
-Every save and removal needs the typed site name and the password. The time
-field starts at 03:30. Before each save check that the review says **After
-confirmation** with the intended time and **UTC**.
+Every save and removal needs the typed site name and the password. On rc.3 the
+time field starts at 03:30, so set the hour as well as the minutes. From rc.4
+it starts empty and the review also shows **Next daily run**. Before each save
+check that the review says **After confirmation** with the intended time and
+**UTC**.
 
 1. **Backups → Schedules → New schedule**. Enter the printed time and leave
    off-site unticked. Choose **Review**, then **Save site schedule**.
@@ -1717,8 +1727,9 @@ be refused instead, because the copy and its production site count as one.
    Choose **Review application**. Do not register yet.
 2. First window, production **Workers & Cron**: **Disable** on `slow`, type
    the name, enter the password and press **Disable worker group**.
-3. Second window, within 20 seconds: **Register application**, **View job**
-   while it says **Queued**, then **Cancel job** and **Confirm cancellation**.
+3. Second window, within 20 seconds: **Register application**. While the job
+   waits, choose **Cancel job** and **Confirm cancellation**. From rc.4 the
+   button is in the same dialog. On rc.3 choose **View job** first.
 
 Expect *Cancelled* and no new site. The wait reason reads *Another backup is
 running* although a worker change holds the queue. That wording is a [known
@@ -1776,7 +1787,9 @@ reloads after-promotion
 ### 25. Browser and host · Retention preview and audit download
 
 Open **Server → Storage & backups → Server recovery points**. Set **Keep per
-scope** to 2 and choose **Preview retention**. Compare its total and listed
+scope** to 2 and choose **Preview retention**. From rc.4 both are under **Local
+backup clean-up**. On rc.3 they are further down, under **Archives and
+attempts**. Neither appears on the site's own page. Compare its total and listed
 IDs with the read-only command. Nothing is deleted by either.
 
 ```bash
