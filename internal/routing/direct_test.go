@@ -317,7 +317,7 @@ func exerciseFiles(t *testing.T, c Caddy, home string, reload func(context.Conte
 	for i, digest := range bundles {
 		for path, body := range map[string]string{
 			"secret.txt": "outside", "web/app.js": fmt.Sprint("asset", i), "web/index.html": "file index",
-			"web/assets/a b.css": "spaced", "web/we[i]rd.txt": "brackets", "web/admin/tool.js": "tool",
+			"web/assets/a b.css": "spaced", "web/we[i]rd.txt": "brackets", "web/admin/tool.js": "tool", "web/socket": "socket file",
 		} {
 			path = filepath.Join(home, proxy.ID, digest, "public", path)
 			require(t, os.MkdirAll(filepath.Dir(path), 0755))
@@ -327,7 +327,7 @@ func exerciseFiles(t *testing.T, c Caddy, home string, reload func(context.Conte
 	listener, err := net.Listen("tcp4", "127.0.0.1:17433")
 	require(t, err)
 	origin := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Upgrade") == "websocket" {
+		if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
 			conn, rw, err := w.(http.Hijacker).Hijack()
 			if err != nil {
 				return
@@ -417,17 +417,32 @@ func exerciseFiles(t *testing.T, c Caddy, home string, reload func(context.Conte
 		"/app%5C.js", "/.folder", "/web/app.js", "/app.js%00"} {
 		expect("GET", path, "app")
 	}
-	conn, err := tls.Dial("tcp", "127.0.0.1:8443", &tls.Config{RootCAs: pool, ServerName: proxy.Domain})
-	require(t, err)
-	defer conn.Close()
-	fmt.Fprintf(conn, "GET /socket HTTP/1.1\r\nHost: %s:8443\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n", proxy.Domain)
-	stream := bufio.NewReader(conn)
-	resp, err := http.ReadResponse(stream, nil)
-	require(t, err)
-	fmt.Fprint(conn, "hello\n")
-	line, err := stream.ReadString('\n')
-	if resp.StatusCode != 101 || line != "echo hello\n" {
-		t.Fatal("upgrade", resp.StatusCode, line, err)
+	// A file never takes over a WebSocket endpoint at the same path.
+	for _, headers := range []string{
+		"Connection: Upgrade\r\nUpgrade: websocket\r\n", "Connection: keep-alive, upgrade\r\nUpgrade: WebSocket\r\n",
+		"Connection: keep-alive\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n",
+	} {
+		for _, path := range []string{"/socket", "/stream"} { // Only the first is also a file.
+			conn, err := tls.Dial("tcp", "127.0.0.1:8443", &tls.Config{RootCAs: pool, ServerName: proxy.Domain})
+			require(t, err)
+			defer conn.Close()
+			fmt.Fprintf(conn, "GET %s HTTP/1.1\r\nHost: %s:8443\r\n%s\r\n", path, proxy.Domain, headers)
+			stream := bufio.NewReader(conn)
+			resp, err := http.ReadResponse(stream, nil)
+			require(t, err)
+			if resp.StatusCode != 101 {
+				t.Fatalf("upgrade %s with %q: %d", path, headers, resp.StatusCode)
+			}
+			fmt.Fprint(conn, "hello\n")
+			if line, err := stream.ReadString('\n'); line != "echo hello\n" {
+				t.Fatal("upgrade", path, line, err)
+			}
+		}
+	}
+	for _, headers := range []string{"", "Upgrade: websocket\r\n", "Connection: Upgrade\r\nUpgrade: h2c\r\n"} {
+		if resp, body := send("GET", "/socket", headers); resp.StatusCode != 200 || body != "socket file" {
+			t.Fatalf("ordinary request with %q: %d %s", headers, resp.StatusCode, body)
+		}
 	}
 	install(bundles[1], "web")
 	expect("GET", "/app.js", "asset1")

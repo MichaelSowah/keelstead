@@ -826,6 +826,28 @@ func TestProxyFiles(t *testing.T) {
 	st, err := m.AllocateStaging(ctx, name, stage, b.ID)
 	must(t, err)
 	test := l.upstream(stage, true)
+	// Staging must start from the exact files production recorded.
+	path, err := static.Directory(m.host.publicRoot(), prod.ID, prod.Active.Files)
+	must(t, err)
+	path += "/public/web/app.js"
+	must(t, os.Chmod(path, 0600))
+	must(t, os.WriteFile(path, []byte("two"), 0600))
+	hits := l.hits.Load()
+	for _, folder := range []*string{nil, choose("web"), choose("")} {
+		for _, dry := range []bool{true, false} {
+			_, err := m.PrepareRelease(ctx, stage, DirectRelease{Kind: "proxy", Input: test, Folder: folder, Dry: dry})
+			if err == nil {
+				t.Fatal("copied damaged production files", folder, dry)
+			}
+		}
+	}
+	st, err = m.recorded(stage)
+	must(t, err)
+	if _, e := os.Stat(filepath.Join(m.host.publicRoot(), st.ID)); st.Candidate.ID != "" || !os.IsNotExist(e) || l.hits.Load() != hits {
+		t.Fatal("refused copy changed staging", st.Candidate, e)
+	}
+	must(t, os.WriteFile(path, []byte("one"), 0600))
+	must(t, os.Chmod(path, 0644))
 	copied := l.deploy(stage, test, nil, nil, 0)
 	if copied.Active.Files != prod.Active.Files || copied.Active.Folder != "web" {
 		t.Fatal(copied.Active)
@@ -913,7 +935,7 @@ func TestProxyFiles(t *testing.T) {
 	}
 
 	// Damaged files stop a backup, a rollback and a kept deployment.
-	path := bundle(prod.ID, prod.Active.Files)
+	path = bundle(prod.ID, prod.Active.Files)
 	must(t, os.Chmod(path, 0600))
 	must(t, os.WriteFile(path, []byte("altered"), 0600))
 	if _, err = m.Backup(ctx, "", "test"); err == nil {

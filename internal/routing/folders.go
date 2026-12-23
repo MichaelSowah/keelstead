@@ -57,6 +57,8 @@ func folderBlock(root, id, content string) string {
 // filesBlock answers GET and HEAD for an exact regular file of the bundle
 // and forwards everything else unchanged. The path must be spelled exactly:
 // no empty, dot or backslash segment and no trailing slash. It never lists.
+// A WebSocket handshake is also a GET request and always reaches the
+// application, even at the path of a file.
 func filesBlock(root, id, forward string) string {
 	return fmt.Sprintf(`            @folder file {
                 root "%[1]s/{vars.ks_revision}"
@@ -71,6 +73,10 @@ func filesBlock(root, id, forward string) string {
                 vars ks_folder {folder}
                 @exact {
                     method GET HEAD
+                    not {
+                        header_regexp Connection (?i)(^|,)[[:space:]]*upgrade[[:space:]]*(,|$)
+                        header_regexp Upgrade (?i)(^|,)[[:space:]]*websocket[[:space:]]*(,|$)
+                    }
                     vars_regexp {path} ^(/[^/.\\][^/\\]*)+$
                     file {
                         root "%[3]s/{vars.ks_files}/public/{vars.ks_folder}"

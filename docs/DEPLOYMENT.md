@@ -178,9 +178,9 @@ keelstead site deploy "$SITE" --upstream="$ORIGIN" --files=/srv/build --root=pub
 
 **These files bypass the application, including its sign-in.** Anyone who knows an address can download the file. Publish only files that are safe for everyone. The [static file rules](#static-website) apply, but `index.html` is optional.
 
-Keelstead answers GET and HEAD requests whose path names a file exactly. The application receives everything else, including `/`, directories, missing files, other methods and WebSocket connections. Keelstead never lists a directory. It refuses a file at the health path, because that file would hide a stopped application. If the application is down, the files still work and other requests return HTTP 502.
+Keelstead answers GET and HEAD requests whose path names a file exactly. The application receives everything else, including `/`, directories, missing files, other methods and every WebSocket connection, even at the path of a file. Keelstead never lists a directory. It refuses a file at the health path, because that file would hide a stopped application. If the application is down, the files still work and other requests return HTTP 502.
 
-Later releases keep the files until you replace them or pass `--no-files`. Rollback restores the files of the earlier release. The first staging release starts with a separate copy of the production files.
+Later releases keep the files until you replace them or pass `--no-files`. Rollback restores the files of the earlier release. The first staging release starts with a separate copy of the production files. Keelstead verifies them against the recorded checksums first and refuses a damaged copy.
 
 ## v0.2 promotion workflow
 

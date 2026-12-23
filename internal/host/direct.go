@@ -6,6 +6,7 @@ package host
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"time"
@@ -145,7 +146,7 @@ func (m SiteManager) proxyFiles(ctx context.Context, db *inventory.Store, s site
 	if err != nil {
 		return err
 	}
-	src, kept := "", s.Active.Files
+	src, kept, copied := "", s.Active.Files, ""
 	switch {
 	case r.Files != nil && *r.Files != "":
 		if !ready {
@@ -166,15 +167,22 @@ func (m SiteManager) proxyFiles(ctx context.Context, db *inventory.Store, s site
 			if r.Folder == nil {
 				c.Folder = prod.Active.Folder
 			}
+			// Verify production first. The copy must then match its record.
+			if err = m.checkFiles(ctx, prod, prod.Active); err != nil {
+				return fmt.Errorf("production files: %w", err)
+			}
 			dir, err := static.Directory(root, prod.ID, prod.Active.Files)
 			if err != nil {
 				return err
 			}
-			src = filepath.Join(dir, "public")
+			src, copied = filepath.Join(dir, "public"), prod.Active.Files
 		}
 	}
 	check := func(b static.Manifest) error {
 		c.Files = b.Digest()
+		if copied != "" && c.Files != copied {
+			return errors.New("production files changed while copying")
+		}
 		if err := db.CheckFolder(s, *c); err != nil {
 			return err
 		}
