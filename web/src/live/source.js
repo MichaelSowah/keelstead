@@ -1431,12 +1431,15 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
       set draft(value) { if (!this.locked) this.drafts[curr.value.id] = value },
       get changed() { return !this.locked && this.draft !== this.control.value },
       get error() { return this.changed ? folderProblem(this.draft) : '' },
-      get resolved() {
+      get resolved() { return this.at(this.draft, this.changed) },
+      // The overview never shows a folder that is only typed.
+      get live() { return this.at(this.control.value, false) },
+      at(folder, changed) {
         const f = curr.value.stored?.folder
         if (!f || !curr.value.rev) return ''
         if (this.type === 'proxy' && !f.files) return 'Every request goes to the application.'
-        const place = folderPlace(this.type, f.base, this.draft)
-        return this.type === 'proxy' ? place + ' first' + (this.changed ? '' : ' · ' + filesText(f.files)) : place
+        const place = folderPlace(this.type, f.base, folder)
+        return this.type === 'proxy' ? place + ' first' + (changed ? '' : ' · ' + filesText(f.files)) : place
       },
       get advice() {
         if (this.type === 'proxy') return 'Choose the folder of files sent before the application. Leave it empty for the whole bundle.'

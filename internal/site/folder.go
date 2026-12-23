@@ -56,6 +56,15 @@ func (s Spec) CommandFolder(c Candidate) string {
 	return ""
 }
 
+// PlainFolder keeps one spelling of a choice. A dot is the default of every
+// type except PHP, where it moves the document root.
+func (s Spec) PlainFolder(folder string) string {
+	if folder == "." && s.Type != "php" {
+		return ""
+	}
+	return folder
+}
+
 // FolderName describes the saved choice for operators.
 func (s Spec) FolderName(folder string) string {
 	switch {

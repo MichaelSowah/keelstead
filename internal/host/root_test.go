@@ -31,6 +31,7 @@ func TestChangeContainerFolder(t *testing.T) {
 	ctx := t.Context()
 	m, d := folderLab(t, "docker", "")
 	refusedFolder(t, m, stageSource, "", 1, site.FolderSame)
+	refusedFolder(t, m, stageSource, ".", 1, site.FolderSame) // The same directory.
 	for _, revision := range []int64{0, 2} {
 		if _, err := m.ChangeFolder(ctx, stageSource, "web", revision); err == nil || !strings.Contains(err.Error(), "revision changed") {
 			t.Fatal(revision, err)

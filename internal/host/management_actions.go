@@ -151,8 +151,12 @@ func (m SiteManager) rollbackPlan(db *inventory.Store, s site.Site, b agent.Bind
 		}
 		p.Workers = append(p.Workers, management.RollbackGroup{Group: name, Replicas: n})
 	}
-	p.CurrentFolder, p.TargetFolder = s.Active.Folder, previous.Folder
-	p.CurrentServed, p.TargetServed = m.served(s, s.Active), m.served(s, previous)
+	if ready, e := db.FoldersReady(); e != nil {
+		return p, e
+	} else if ready { // As in reviewFolder.
+		p.CurrentFolder, p.TargetFolder = &s.Active.Folder, &previous.Folder
+		p.CurrentServed, p.TargetServed = m.served(s, s.Active), m.served(s, previous)
+	}
 	p.Eligible = true
 	p.Digest = planHash("rollback/v1", b, p, s.Mode, s.MemoryLimit(), s.Active, previous, procs)
 	return p, nil

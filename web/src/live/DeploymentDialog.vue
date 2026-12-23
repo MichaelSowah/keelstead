@@ -87,7 +87,7 @@ const transferNote = 'The server sends the encrypted archive and an unencrypted 
 const advice = {
   'copy-uploads':'Stop production in Keelstead before copying. It stays stopped until you start it again. Keelstead blocks managed writers. A host administrator can still change files directly. A detected change stops the copy. Database masking does not sanitize uploaded files.',
   'expire-off':'Keep this copy until you remove it. A change that fails or is cancelled also stops the previous timer.',
-  root: 'Prepare the active staged release again with another folder. The current staging release keeps running. Next, choose Test in staging to switch to it.',
+  root: 'Prepare the active staged release again with another folder. The current staging release keeps running. The new one also picks up saved settings that staging does not use yet. Next, choose Test in staging to switch to it.',
   'host-backup':'Includes all sites, retired data and inventory. If the full capture fails, separate site sets may still be saved.',
   'site-backup-offsite':'Includes this site’s database and uploads when configured.',
   'site-verify':'Check the size and checksum of the local ciphertext. This does not test a restore.',

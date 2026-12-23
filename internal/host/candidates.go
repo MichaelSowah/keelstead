@@ -131,11 +131,7 @@ func chosenFolder(s site.Site, folder *string) string {
 	if folder == nil {
 		return s.Active.Folder
 	}
-	// Without a folder a bundle is served from its top level.
-	if s.Direct() && *folder == "." {
-		return ""
-	}
-	return *folder
+	return s.PlainFolder(*folder)
 }
 
 func checkFolderChoice(db *inventory.Store, s site.Site, c site.Candidate) error {

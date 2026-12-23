@@ -373,6 +373,7 @@ func TestRunFolder(t *testing.T) {
 	for _, folder := range []string{"a", "b", ""} {
 		run(m, d, RunOptions{Image: sourceImage, Folder: choose(folder)}, folder)
 	}
+	run(m, d, RunOptions{Image: sourceImage, Folder: choose(".")}, "")
 	refuse(m, d, RunOptions{Image: sourceImage}, ambiguous)
 	d.folderErr = site.FolderMissing
 	refuse(m, d, RunOptions{Image: sourceImage, Folder: choose("gone")}, agent.Refusal("folder_missing"))

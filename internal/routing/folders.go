@@ -222,8 +222,8 @@ func folderStep(from, to Config) (Config, bool) {
 	needed := false
 	for domain, r := range to.roots {
 		current := from.Targets[domain]
-		if _, ok := from.roots[domain]; ok || current == "" {
-			continue
+		if _, ok := from.roots[domain]; ok || current == "" || current == to.Targets[domain] {
+			continue // A host restore loads rules for releases that do not move.
 		}
 		revision, err := strconv.ParseInt(markerRevision(current), 10, 64)
 		if err != nil {

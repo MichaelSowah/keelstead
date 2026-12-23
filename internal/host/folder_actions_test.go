@@ -181,8 +181,8 @@ func TestDashboardFolderNeedsUpgrade(t *testing.T) {
 	base, prod, st := stagedStatic(t)
 	m := folderReviews{t, base}
 	m.refused(st, "stage-root", management.Selection{Folder: choose("web")}, "folder_upgrade")
-	if p := m.review(prod, "stage-promote", management.Selection{}); folders(p) != ">" {
-		t.Fatal(folders(p))
+	if p := m.review(prod, "stage-promote", management.Selection{}); folders(p) != "absent>absent" {
+		t.Fatal(folders(p)) // A queued job keeps the digest v0.3.13 expects.
 	}
 }
 
@@ -232,7 +232,7 @@ func TestDashboardStaticFolder(t *testing.T) {
 	}
 	r, _, err := m.ManagementRollback(ctx, s.ID)
 	must(t, err)
-	if !r.Eligible || r.CurrentFolder != "dist" || r.TargetFolder != "" || r.CurrentServed != nil {
+	if !r.Eligible || folders(management.DeploymentPlan{CurrentFolder: r.CurrentFolder, Folder: r.TargetFolder}) != "dist>" || r.CurrentServed != nil {
 		t.Fatal(r)
 	}
 }
@@ -327,7 +327,7 @@ func TestDashboardProxyFiles(t *testing.T) {
 	must(t, err)
 	served("rollback", r.TargetServed, 2, 7)
 	served("rollback current", r.CurrentServed, 0, 0)
-	if r.TargetFolder != "web" || !r.Eligible {
+	if r.TargetFolder == nil || *r.TargetFolder != "web" || !r.Eligible {
 		t.Fatal(r)
 	}
 	// An unreadable manifest never hides that files are served.

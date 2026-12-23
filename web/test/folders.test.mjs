@@ -103,7 +103,11 @@ test('a review warns before files bypass the application sign-in', () => {
   // The unread count still warns.
   assert.match(folderReview({ ...p, served: { files: 0, bytes: 0 } }, 'proxy', 'activate', false).warnings[0].title, /skip the application’s sign-in/)
   // Discarding starts nothing.
-  assert.deepEqual(folderReview(p, 'proxy', 'discard', false).warnings, [])
+  for (const verb of ['discard', 'stage-discard']) {
+    assert.deepEqual(folderReview(p, 'proxy', verb, true).warnings, [])
+    assert.deepEqual(folderReview({ currentFolder: 'public', folder: '', currentServed: files }, 'proxy', verb, true).warnings, [])
+    assert.deepEqual(folderReview({ currentFolder: 'public', folder: '.' }, 'php', verb, true).warnings, [])
+  }
 })
 
 test('a promotion says which files production stops serving', () => {

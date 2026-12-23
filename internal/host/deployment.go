@@ -226,7 +226,9 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 		if e := checkFolderChoice(db, s, next); e != nil {
 			return p, e
 		}
-		m.reviewFolder(&p, s, owner, next)
+		if e := m.reviewFolder(&p, db, s, owner, next); e != nil {
+			return p, e
+		}
 		if s.Type == "proxy" {
 			if in.Origin == "" {
 				return p, invalid
@@ -264,14 +266,18 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 				return p, stale
 			}
 		}
-		m.reviewFolder(&p, s, s, next.Candidate)
+		if e := m.reviewFolder(&p, db, s, s, next.Candidate); e != nil {
+			return p, e
+		}
 	case "discard", "activate":
 		c := s.Candidate
 		if !c.Open() || c.ID != in.Candidate || c.ID == s.Active.ID {
 			return p, stale
 		}
 		p.Release, p.Candidate = releaseDigest(c), c.ID
-		m.reviewFolder(&p, s, s, c)
+		if e := m.reviewFolder(&p, db, s, s, c); e != nil {
+			return p, e
+		}
 		p.Reload = p.Reload && op == "activate"
 		if op == "activate" {
 			if s.Stopped || c.Step != "ready" || s.Revision > 0 && s.Mode != in.Visibility {

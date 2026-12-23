@@ -137,7 +137,8 @@ func runFolder(db *inventory.Store, s site.Site, o RunOptions) (string, error) {
 		}
 		return "", err
 	}
-	return *o.Folder, db.CheckFolder(s, site.Candidate{Folder: *o.Folder})
+	folder := s.PlainFolder(*o.Folder)
+	return folder, db.CheckFolder(s, site.Candidate{Folder: folder})
 }
 
 func finishCommand(db *inventory.Store, d candidateEngine, s site.Site, code int) (int, error) {

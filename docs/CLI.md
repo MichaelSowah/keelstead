@@ -420,7 +420,7 @@ Successful launches print a loopback URL reachable on the server. The current ro
 
 ## Release folders
 
-**New in v0.3.14. Requires [inventory schema 28](#inventory-schema-28).** Each release can serve or start from its own folder. Write it without a leading slash, such as `public` or `dist/en`. A single dot means the top of the release.
+**New in v0.3.14. Requires [inventory schema 28](#inventory-schema-28).** Each release can serve or start from its own folder. Write it without a leading slash, such as `public` or `dist/en`. For PHP a single dot serves the whole application directory. For every other type it means the same as no folder.
 
 | Site type | The folder is | Without a folder |
 |---|---|---|

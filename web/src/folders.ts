@@ -100,7 +100,7 @@ export function folderReview(p: FolderPlan, type: string, action: string, stagin
   change('Folder', folderName(p.currentFolder, type), folderName(folder, type))
   if (served || p.currentServed)
     change('Files served first', p.currentServed ? filesText(p.currentServed) : 'None', served ? filesText(served) : 'None')
-  if (action === 'discard') return { facts, warnings }
+  if (action.endsWith('discard')) return { facts, warnings }
   const amount = (s: ServedFiles) => s.files ? filesText(s) : 'files'
   if (served) warnings.push({
     title: (served.files ? filesText(served) : 'These files') + ' skip the application’s sign-in',

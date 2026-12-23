@@ -8,6 +8,7 @@ import io
 import json
 import os
 import pathlib
+import pickle
 import pty
 import re
 import select
@@ -221,6 +222,9 @@ class Visitor(threading.Thread):
             time.sleep(.01)
 
     def close(self):
+        end = time.time() + 20
+        while self.total <= 20 and time.time() < end:
+            time.sleep(.1)
         self.done = True
         self.join()
         assert self.total > 20 and not self.wrong, (self.domain, self.total, self.wrong[:3])
@@ -456,8 +460,9 @@ def container(kind):
     ok(kind + ': restart, stop, rollback and roll forward keep each release in its folder, no Caddy reload')
     restored(site, 'copy-%s.test' % kind, [('/', page(2, 'web'))])
     ok(kind + ': backup, verification and private restore keep the folder')
-    for domain in ['copy-%s.test' % kind, st.domain, site.domain]:
+    for domain in ['copy-%s.test' % kind, st.domain]:
         retire(domain)
+    return site
 
 
 def bundle(name, tree):
@@ -604,7 +609,55 @@ def install():
     print(run('caddy', 'version').stdout.strip(), '· Docker', run('docker', 'version', '--format', '{{.Server.Version}}').stdout.strip(), flush=True)
 
 
+PATHS = ['/', '/app.js', '/a.txt', '/top.txt', '/secret.txt', '/index.html']
+
+
+def pack(bid, kept):
+    """Leave what an operator carries to a replacement server."""
+    out = pathlib.Path('/root/out')
+    out.mkdir(mode=0o700)
+    [sealed] = [p for p in pathlib.Path('/var/lib/keelstead/backups', bid).iterdir() if p.suffix == '.age']
+    run('age', '-d', '-i', str(LAB / 'identity'), '-o', str(out / 'host.tar'), str(sealed))
+    (out / 'key').write_bytes(pathlib.Path(KEY).read_bytes())
+    answers = {s.domain: {p: get(s.domain, p) for p in PATHS} for s in kept}
+    (out / 'state').write_bytes(pickle.dumps((bid, files, answers)))
+
+
+def replacement():
+    """Restore the whole host on a clean server and compare every answer."""
+    out = pathlib.Path('/root/out')
+    for f in out.iterdir():
+        f.chmod(0o600)
+    bid, images, answers = pickle.loads((out / 'state').read_bytes())
+    files.update(images)
+    install()
+    for port, handler in [(5015, Registry), (18141, Application), (18142, Application)]:
+        listen(port, handler)
+    cmd = ['backup', 'restore', bid, '--archive=/root/out/host.tar']
+    with open(out / 'key', 'rb') as key:
+        token = re.search(r'(?:Confirmation:\s+|--confirm=)(\S+)', ks(*cmd, '--check', stdin=key))[1]
+    with open(out / 'key', 'rb') as key:
+        ks(*cmd, '--confirm=' + token, stdin=key)
+    for domain, pages in answers.items():
+        for path, want in pages.items():
+            expect(domain, want, path)
+    ks('doctor')
+    ks('site', 'reconcile')
+    before = reloads()
+    site = Site('before.test')
+    site.rev = int(field(ks('site', 'status', site.domain), 'Revision'))
+    site.root('--default')
+    expect(site.domain, (200, 'before'))
+    site.root('web')
+    expect(site.domain, (200, 'before web'))
+    assert reloads() == before, 'a restored folder reloaded Caddy'
+    ok('whole host restored: %s answer every path as before, folders still change' % ', '.join(answers))
+    print('SITES-FOLDER-OK')
+
+
 def main():
+    if sys.argv[1:] == ['replacement']:
+        return replacement()
     install()
     listen(5015, Registry)
     neighbor = upgrade()
@@ -624,6 +677,7 @@ def main():
     print(ks('doctor'))
     ok('full backup with %d sites, reconcile and doctor' % len(kept))
     ok('unrelated site: ' + visitor.close())
+    pack(bid, kept)
     print('SITES-FOLDER-OK')
 
 

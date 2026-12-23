@@ -468,7 +468,7 @@ func (h demoHost) ManagementRollback(ctx context.Context, id string) (management
 	b := h.binding
 	b.Environment = id
 	from := folders[id]
-	return management.RollbackPlan{CurrentFolder: from, CurrentServed: proxied(id), Domain: e.Domain, CurrentRevision: e.Revision, TargetRevision: e.Revision - 1, CurrentRelease: uuid.NewString(), TargetRelease: uuid.NewString(), CurrentAt: "2026-12-20T11:00:00Z", TargetAt: "2026-12-19T12:00:00Z", Workers: []management.RollbackGroup{{Group: "imports", Replicas: 2}}, Scheduler: true, Eligible: true, Digest: strings.Repeat("a", 64)}, b, err
+	return management.RollbackPlan{CurrentFolder: &from, TargetFolder: new(string), CurrentServed: proxied(id), Domain: e.Domain, CurrentRevision: e.Revision, TargetRevision: e.Revision - 1, CurrentRelease: uuid.NewString(), TargetRelease: uuid.NewString(), CurrentAt: "2026-12-20T11:00:00Z", TargetAt: "2026-12-19T12:00:00Z", Workers: []management.RollbackGroup{{Group: "imports", Replicas: 2}}, Scheduler: true, Eligible: true, Digest: strings.Repeat("a", 64)}, b, err
 }
 func (h demoHost) ManagementRegistration(_ context.Context, a management.Application) (management.RegistrationPlan, Binding, error) {
 	b := h.binding

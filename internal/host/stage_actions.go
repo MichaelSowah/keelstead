@@ -303,7 +303,9 @@ func (m SiteManager) promotionReview(ctx context.Context, db *inventory.Store, p
 	p.Runtime = a.Runtime
 	p.StageDomain, p.StageRevision, p.Baseline, p.Release = st.Domain, st.Revision, st.BaselineID, releaseDigest(plan.Target)
 	p.Protected, p.InternalConfirmation = true, plan.Confirmation
-	m.reviewFolder(&p, prod, st, plan.Target)
+	if e = m.reviewFolder(&p, db, prod, st, plan.Target); e != nil {
+		return p, e
+	}
 	if e = compareNames(db, prod, st, &p); e != nil {
 		return p, e
 	}

@@ -23,8 +23,8 @@ cp "$src/web.txt" "$g/web.go"
 go build -o "$g/lab/web" "$g/web.go"
 cp -R packaging "$src/sites.py" "$src/kill.py" "$g/lab/"
 
-part(){ # script and site types
-  local name=${1//[^a-z]/-} id
+guest(){ # name, script and arguments
+  local name=$1 id
   podman run -d --hostname lab --network=none --systemd=always --privileged --pull=never "$image" >"$g/$name.id"
   id=$(cat "$g/$name.id")
   for _ in {1..60}; do
@@ -32,8 +32,20 @@ part(){ # script and site types
     sleep 1
   done
   podman cp "$g/lab" "$id:/root/lab"
+  if [[ -f $g/$name.tar ]]; then podman exec -i "$id" tar xf - -C /root <"$g/$name.tar"; fi
   # shellcheck disable=SC2086
-  podman exec "$id" python3 -B "/root/lab/"$1
+  podman exec "$id" python3 -B "/root/lab/"$2
+}
+
+part(){ # Then restore the full backup of the sites on a replacement host.
+  local name=${1//[^a-z]/-}
+  guest "$name" "$1"
+  if [[ $1 = sites.py* ]]; then
+    podman exec "$(cat "$g/$name.id")" tar cf - -C /root out >"$g/$name-new.tar"
+    podman rm -f "$(cat "$g/$name.id")" >/dev/null
+    rm "$g/$name.id"
+    guest "$name-new" 'sites.py replacement'
+  fi
 }
 
 if [[ $# = 0 ]]; then set -- 'sites.py docker go' 'sites.py node php' 'sites.py static proxy' 'kill.py static' 'kill.py proxy' 'kill.py docker' 'kill.py php'; fi

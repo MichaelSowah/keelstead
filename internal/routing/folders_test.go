@@ -7,8 +7,10 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -213,5 +215,31 @@ func TestFolderRecovery(t *testing.T) {
 				require(t, l.Check(ctx, after, dist))
 			}
 		})
+	}
+}
+
+// A whole-host restore writes every live marker before it loads the rules.
+// Folders then belong to the live releases, not to a switch.
+func TestFolderHostRestore(t *testing.T) {
+	ctx := t.Context()
+	for _, folder := range []string{"", "dist"} {
+		l := newFolderLab(t)
+		s, proxy := filesSite(3, "b", folder), directSites()[2]
+		current, final := l.config(), l.config(s, proxy)
+		for _, domain := range slices.Sorted(maps.Keys(final.Targets)) {
+			next := current
+			next.Targets = maps.Clone(current.Targets)
+			next.Targets[domain] = final.Targets[domain]
+			require(t, l.Install(ctx, current, next, false))
+			current = next
+		}
+		before := l.loads
+		require(t, l.Install(ctx, current, final, false))
+		if l.loads != before+1 || folder != "" && (!l.folder("3", folder) || l.folder("3", "")) {
+			t.Fatal(folder, "reloads", l.loads-before, "marker", l.folder("3", folder), "whole bundle", l.folder("3", ""))
+		}
+		for _, live := range []site.Site{s, proxy} {
+			require(t, l.Check(ctx, final, live))
+		}
 	}
 }
