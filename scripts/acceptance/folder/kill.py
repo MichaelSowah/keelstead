@@ -112,10 +112,21 @@ class Browser:
                 break
             time.sleep(.05)
         else:
-            raise SystemExit('FAIL %s did not end: %s' % (op, job))
+            evidence()
+            raise SystemExit('FAIL %s did not end after a kill at write %d: %s, submission %s' % (op, at, job, answers))
         killed = killer.stop()
         self.ready()
         return killed, job
+
+
+def evidence():
+    """What a lasting failure needs: services, sockets, journals and reads."""
+    for c in ['date -u +%T.%N', 'systemctl status --no-pager -l keelstead-agent keelstead-api keelstead-api.socket',
+              'ls -la /run/keelstead /run/keelstead-control /run/keelstead-http /var/lib/keelstead /var/lib/keelstead/.admission',
+              'keelstead agent status', 'keelstead site list', 'ps axf',
+              'journalctl -u keelstead-agent -u keelstead-api -n 60 --no-pager -o short-precise']:
+        r = subprocess.run(c.split(), capture_output=True, text=True)
+        print('$ %s\n%s%s' % (c, r.stdout[-6000:], r.stderr[-1000:]), flush=True)
 
 
 def signature():

@@ -26,7 +26,8 @@ done
 podman cp "$g/service" "$id:/root/service"
 podman cp "$g/engine.test" "$id:/root/engine.test"
 podman exec -i "$id" bash -se <<'GUEST'
-[[ $(ls /sys/class/net) == lo ]]
+# Some guest images start Docker, which adds its own bridge.
+[[ $(ls /sys/class/net | grep -vx docker0) == lo ]] || { echo 'offline guest only' >&2; exit 1; }
 mkdir -p /etc/docker
 # Both image stores. New Docker 29 installations use containerd.
 for store in '"vfs","features":{"containerd-snapshotter":false}' '"native","features":{"containerd-snapshotter":true}'; do
