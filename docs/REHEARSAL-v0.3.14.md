@@ -712,11 +712,18 @@ page() {
   test "$got" = "$3"
 }
 hidden() {
-  local got
-  got=$(curl -sS --max-time 60 --noproxy '*' --cacert "$CA" \
+  local got status
+  got=$(curl -sS --max-time 60 --noproxy '*' --cacert "$CA" -w '\n%{http_code}' \
     --resolve "$1:8443:127.0.0.1" "https://$1:8443$2")
+  status=${got##*$'\n'}
+  got=${got%$'\n'*}
+  got=${got%$'\n'}
   if grep -F "$3" <<<"$got"; then echo "EXPOSED: $1$2"; return 1; fi
-  echo "$1$2 is not served"
+  if test "$status" != "$4" || test "$got" != "$5"; then
+    printf 'UNEXPECTED ANSWER: %s%s %s: %s\n' "$1" "$2" "$status" "$got"
+    return 1
+  fi
+  echo "$1$2 is not served, status $status"
 }
 refuse() {
   local text=$1 out rc=0
@@ -912,6 +919,19 @@ upgrade starts. Nothing may change the inventory after it. The sites keep
 running. `swap` starts the services again with the same programs.
 
 ```bash
+inventory_version() {
+  python3 - <<'PY'
+import os,sqlite3
+name="/var/lib/keelstead/keelstead.db"
+for ext in ("-wal","-shm","-journal"):
+    if os.path.lexists(name+ext): raise SystemExit("journal left: "+name+ext)
+db=sqlite3.connect("file:"+name+"?mode=ro",uri=True)
+db.execute("pragma query_only=on")
+version=db.execute("pragma user_version").fetchone()[0]
+if version not in (27,28): raise SystemExit("unexpected inventory %s"%version)
+print(version)
+PY
+}
 tables() {
   python3 - <<'PY'
 import hashlib,sqlite3
@@ -973,14 +993,38 @@ The question must name this server, the backup ID of `upgrade`, its time and
 other answer cancels and leaves 27. Expect
 *Inventory upgraded from schema 27 to 28.* Close that terminal.
 
-If the terminal is lost during the command, do nothing else. Run
-`keelstead site list` and `witness paused` first. The inventory is complete at
-27 or complete at 28. Follow the [upgrade guide](UPGRADE-v0.3.14.md#2-upgrade-the-inventory).
+If the terminal is lost during the command, do not run it again yet. The
+inventory is complete at 27 or complete at 28. The reviewer first reads which
+one it is. `witness` still expects 27 at this point, so it gets the version
+that was found. This block only reads.
+
+```bash
+if pgrep -x keelstead; then
+  echo 'STOP: the command is still running. Wait, then run this block again.'
+elif found=$(inventory_version); then
+  schema=$found
+  witness paused >"$W/interrupted.state"
+  keelstead site list
+  echo "The inventory is complete at $schema"
+else
+  echo 'STOP: the version is not known. Change nothing.'
+fi
+```
+
+- **28:** the upgrade is done. Go on with block 18.
+- **27:** nothing changed. The owner may run the same printed command again.
+- **STOP, journal left:** preserve the files. Follow
+  [Recover an interrupted SQLite write](CLI.md#recover-an-interrupted-sqlite-write)
+  with the owner, then run this block again.
+- **Any other stop:** do not go on. See the
+  [upgrade guide](UPGRADE-v0.3.14.md#2-upgrade-the-inventory) and the
+  [stop rules](#stop-and-recovery-rules).
 
 ### 18. Host · Reviewer proves that nothing else changed
 
 ```bash
-schema=28
+schema=$(inventory_version)
+test "$schema" = 28
 witness paused >"$W/upgraded.state"
 tables >"$W/tables.after"
 python3 - "$W/tables.before" "$W/tables.after" <<'PY'
@@ -1297,7 +1341,7 @@ keelstead site authorize "$php" --repository="${phpRef%@*}"
 keelstead site deploy "$php" --image="$phpRef" --private --expected-revision=0 | tee "$W/deploy"
 go_live "$php" "$W/deploy"
 page "$php" 1 'ks0314-php public 8'
-hidden "$php" /project.txt 'project file'
+hidden "$php" /project.txt 'project file' 200 'ks0314-php public 8'
 test "$(keelstead site run "$php" -- pwd | tail -n 1)" = /app
 registry_ok
 stage "$php" "$phpRef"
@@ -1307,6 +1351,11 @@ remember "$node"
 keelstead site authorize "$node" --repository="${nodeRef%@*}"
 reloads after-setup
 ```
+
+`hidden` checks the status and the whole answer, not only that the private text
+is absent. A redirect or a server error stops the gate. The PHP server gives every
+unknown path to `index.php`, so the expected answer for `/project.txt` is status
+200 with the text of the front page. A static site answers 404.
 
 Expect 6 reloads, one more for each new hostname. The Node.js site has no route yet.
 
@@ -1362,6 +1411,9 @@ Never resubmit in a new dialog.
 The owner opens `static-copy-ks0314.keelstead.test` → **Settings** → **Domain
 settings**.
 
+While a page loads, this card can briefly say *Could not read the folder. Refresh
+to try again.* Wait a few seconds. Stop only if it stays after one refresh.
+
 1. Type `missing` in **Public directory** and choose **Save changes**. The dialog
    **Staging · Change folder** checks the folder by itself. It must say *This
    release has no folder with that name.* Choose **Cancel**. No job.
@@ -1389,7 +1441,7 @@ settings**.
 ```bash
 test "$(awk 'END{print NR}' "$W/actions")" = 3
 page "$(copy_of "$static")" 2 'ks0314-static dist'
-hidden "$(copy_of "$static")" /extra.txt 'only in the whole bundle'
+hidden "$(copy_of "$static")" /extra.txt 'only in the whole bundle' 404 ''
 page "$static" 1 'ks0314-static whole'
 page "$static" 1 'only in the whole bundle' /extra.txt
 reloads static-copy
@@ -1397,7 +1449,7 @@ reloads static-copy
 
 ```bash
 page "$static" 2 'ks0314-static dist'
-hidden "$static" /extra.txt 'only in the whole bundle'
+hidden "$static" /extra.txt 'only in the whole bundle' 404 ''
 reloads static-live
 ```
 
@@ -1439,7 +1491,7 @@ Run `registry_ok` before each action. The owner opens
 
 ```bash
 page "$php" 3 'ks0314-php admin 8'
-hidden "$php" /project.txt 'project file'
+hidden "$php" /project.txt 'project file' 200 'ks0314-php admin 8'
 test "$(keelstead site run "$php" -- pwd | tail -n 1)" = /app
 test -z "$(docker ps -aq --filter label=dev.keelstead.role=folder-check)"
 reloads php
@@ -1673,6 +1725,7 @@ retired_id() {
 retire() {
   local confirm
   test "$(siteid "$1")" = "$2"
+  case "$1" in php-*|node-*) registry_ok ;; esac
   keelstead site delete "$1" >"$W/delete.plan"
   sed 's/--confirm=[^ ]*/--confirm=(masked)/' "$W/delete.plan"
   confirm=$(grep -oE -- '--confirm=[^ ]+' "$W/delete.plan" | head -n 1)
@@ -1681,7 +1734,9 @@ retire() {
   retired_id "$1"
   test -z "$(docker ps -aq --filter "label=dev.keelstead.site=$2")"
 }
-while read -r name id <&3; do retire "$name" "$id"; done 3<"$W/retire.list"
+while read -r name id <&3; do
+  if siteid "$name" >/dev/null 2>&1; then retire "$name" "$id"; else retired_id "$name"; fi
+done 3<"$W/retire.list"
 keelstead site retired >"$W/retired.end"
 { awk 'NR>1{print $1,$2}' "$W/retired.start"; awk '{print $2,$1}' "$W/targets"; } | sort >"$W/expected"
 awk 'NR>1{print $1,$2}' "$W/retired.end" | sort | cmp - "$W/expected"
@@ -1689,8 +1744,13 @@ idle running
 reloads after-retirement
 ```
 
-Expect 23 reloads: management off and one for each of the eight hostnames. Files, history and backups of
-the retired sites stay on the host.
+`registry_ok` runs before each of the four PHP and Node.js sites, as block 21
+requires. If it fails, that site and the ones after it stay as they are. Follow
+[tunnel loss](#tunnel-loss), then run only this second block again. It checks the
+sites that are already retired and goes on with the rest.
+
+Expect 23 reloads: management off and one for each of the eight hostnames.
+Files, history and backups of the retired sites stay on the host.
 
 ### 30. Mac and host · Close the registry, the origins and the ledger
 
@@ -1933,6 +1993,22 @@ Extra checks: *no* at the upgrade question left inventory 27 unchanged. The
 lost-shell block restored every helper. The registry restarted from the same
 files. The recovery swaps and a restore of `upgrade` were not tried with this
 guide.
+
+After the first review the interrupted-upgrade check, `hidden` and the retirement
+loop were corrected and the whole guide was run again in a fresh guest. The lab's
+click script stopped twice in block 25 and went on from the same step: once the
+page was still loading, once a status read failed after the job was accepted. That
+job had succeeded. The corrected checks were also given bad cases:
+
+| Check | Refused | Accepted |
+| --- | --- | --- |
+| Interrupted upgrade, block 17 | A command still running, a journal left, inventory 26 | Complete at 27 and complete at 28 |
+| `hidden` | The private text with 200 or 500, a redirect, 500, 502, a wrong 200, 404 where 200 is expected | The exact expected 200 and 404 |
+| Retirement, block 29 | No registry: nothing retired. Registry lost after one site: the other seven stayed | The second run finished the rest |
+
+The lab's PHP program is a stand-in. The 200 from `index.php` for an unknown path
+follows the [documented](https://frankenphp.dev/docs/config/) `php_server` rule and
+is first seen on the real image in block 22.
 
 The lab found and fixed these mistakes in the text: the preview comparison did
 not allow for the new schema number, the port check refused recently closed
