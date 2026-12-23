@@ -26,7 +26,7 @@ Keelstead checks the current target under the host writer lock and atomically re
 
 - **Containers** use `PORT-REVISION.live` to select a loopback port.
 - **Static sites** use `DIGEST-REVISION.live` to select the release's `public/` directory. SPA navigation stays within that release. Once a site has a release with a chosen folder, an empty file under `/etc/caddy/keelstead/.roots/SITE_ID/REVISION/` names the folder of each release. Only that folder is public. A release without its file returns HTTP 503. The first release with a folder reloads Caddy once, before the new release goes live. Later folder changes and rollbacks reload nothing.
-- **Reverse proxies** use `DIGEST-REVISION.live` to select a site-specific binding under `/etc/caddy/keelstead/.pins/`. Keelstead checks the approved URL and pinned address. Caddy dials that address and sends the approved Host header. HTTPS verifies the approved hostname and sends it as the TLS server name. Upstream HTTPS connection reuse is disabled so two names on the same IP cannot share a TLS session. Keelstead retains previous bindings for in-flight requests and rollback. A rollback requires current approval.
+- **Reverse proxies** use `DIGEST-REVISION.live` to select a site-specific binding under `/etc/caddy/keelstead/.pins/`. Keelstead checks the approved URL and pinned address. Caddy dials that address and sends the approved Host header. HTTPS verifies the approved hostname and sends it as the TLS server name. Upstream HTTPS connection reuse is disabled so two names on the same IP cannot share a TLS session. Keelstead retains previous bindings for in-flight requests and rollback. A rollback requires current approval. After a proxy's first release with files, the same kind of `.roots` file names the bundle and folder of each release. That first release reloads Caddy once. Later file changes, removals and rollbacks reload nothing.
 
 Keep these directories under Keelstead's control. When the listener configuration changes, the CLI checks the startup file, saves it at `/var/lib/keelstead/Caddyfile.previous`, validates the new configuration as the Caddy user, prepares the targets, atomically replaces the file and reloads Caddy.
 
@@ -166,6 +166,21 @@ Approve an exact origin without credentials, a trailing slash, path, query or fr
 For staging, `site authorize --test-upstream` checks the saved source and reserves a distinct URL and pinned address. The check includes approvals and previous route pins of all non-retired environments. Production cannot claim a reserved staging endpoint either. Use a separate test service with its own address if several HTTPS hostnames share one public IP. A managed site hostname cannot be a staging upstream.
 
 For a different destination, authorize it separately and repeat deployment and activation with the current revision. DNS changes require fresh approval and deployment. A previous address that no longer matches the approval cannot be rolled back automatically. A failed health check leaves the active route intact. Rolling back or retiring the proxy leaves its upstream service running.
+
+#### Files Before the Application
+
+Caddy can answer for images, scripts and other built files of a proxied application. This needs [inventory schema 28](CLI.md), and the upstream must be approved as above.
+
+```bash
+keelstead site deploy "$SITE" --upstream="$ORIGIN" --files=/srv/build --root=public --dry-run
+keelstead site deploy "$SITE" --upstream="$ORIGIN" --files=/srv/build --root=public --private --expected-revision=1
+```
+
+**These files bypass the application, including its sign-in.** Anyone who knows an address can download the file. Publish only files that are safe for everyone. The [static file rules](#static-website) apply, but `index.html` is optional.
+
+Keelstead answers GET and HEAD requests whose path names a file exactly. The application receives everything else, including `/`, directories, missing files, other methods and WebSocket connections. Keelstead never lists a directory. It refuses a file at the health path, because that file would hide a stopped application. If the application is down, the files still work and other requests return HTTP 502.
+
+Later releases keep the files until you replace them or pass `--no-files`. Rollback restores the files of the earlier release. The first staging release starts with a separate copy of the production files.
 
 ## v0.2 promotion workflow
 

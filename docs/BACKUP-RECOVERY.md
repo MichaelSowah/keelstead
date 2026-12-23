@@ -223,7 +223,7 @@ Use the [host layout](CONVENTIONS.md#host-paths) to distinguish shared Keelstead
 - **Files.** Capture persistent uploads and application-owned storage with a file backup tool such as Restic. If writes cannot be coordinated while the site stays available, report the limitation and schedule a consistent capture.
 - **Keelstead state.** Capture a consistent snapshot of the relevant deployment history, route definitions, encrypted settings and the versions needed to interpret them. Keep a [protected recovery copy](SECURITY.md#v01-secret-storage-and-recovery) for every required key version outside the server and backup set.
 - **Images.** Retain PHP, Go and generic image digests, target architecture, build metadata and a tested way to retrieve each image after losing the host. Check that registry cleanup cannot invalidate retained backups.
-- **Static bundles.** Save the complete published artifact and file hashes, index name, fallback policy and prior version needed for rollback. Restore without rebuilding from source.
+- **Static bundles and files served before a proxy.** Save the complete published artifact and file hashes, index name, fallback policy and prior version needed for rollback. Restore without rebuilding from source.
 - **Proxy routes.** Retain approved route revisions and destination references. Revalidate targets on the new host and document any external recovery dependencies.
 
 Store encrypted backups off the VPS. Verify the manifest and readability after transfer. Treat a successful restore drill as stronger evidence than a successful upload.

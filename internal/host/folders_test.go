@@ -10,9 +10,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"filippo.io/age"
@@ -20,6 +22,7 @@ import (
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/routing"
 	"github.com/keelstead/keelstead/internal/site"
+	"github.com/keelstead/keelstead/internal/static"
 	"github.com/keelstead/keelstead/internal/testutil"
 )
 
@@ -165,18 +168,18 @@ func TestReadyBundleIdentity(t *testing.T) {
 		must(t, os.MkdirAll(src+dir, 0700))
 		must(t, os.WriteFile(src+dir+"/index.html", []byte("page "+dir), 0600))
 	}
-	c, err := m.PrepareFolder(ctx, name, "static", src, choose("web"), 0, false)
+	c, err := m.PrepareRelease(ctx, name, DirectRelease{Kind: "static", Input: src, Folder: choose("web"), Expected: 0})
 	must(t, err)
 	before := read(t, m.host.database())
 	for _, folder := range []*string{choose("other"), choose(""), nil} {
-		if _, err = m.PrepareFolder(ctx, name, "static", src, folder, 0, false); err == nil || !strings.Contains(err.Error(), c.ID) || !strings.Contains(err.Error(), "web") {
+		if _, err = m.PrepareRelease(ctx, name, DirectRelease{Kind: "static", Input: src, Folder: folder, Expected: 0}); err == nil || !strings.Contains(err.Error(), c.ID) || !strings.Contains(err.Error(), "web") {
 			t.Fatal(err)
 		}
 	}
 	if !bytes.Equal(before, read(t, m.host.database())) {
 		t.Fatal("refusal changed the waiting candidate")
 	}
-	again, err := m.PrepareFolder(ctx, name, "static", src, choose("web"), 0, false)
+	again, err := m.PrepareRelease(ctx, name, DirectRelease{Kind: "static", Input: src, Folder: choose("web"), Expected: 0})
 	must(t, err)
 	if again.ID != c.ID {
 		t.Fatal("replaced an identical candidate")
@@ -493,7 +496,7 @@ func TestStaticFolders(t *testing.T) {
 	var digest string
 	deploy := func(folder *string, revision int64) site.Site {
 		t.Helper()
-		c, err := m.PrepareFolder(ctx, name, "static", src, folder, revision, false)
+		c, err := m.PrepareRelease(ctx, name, DirectRelease{Kind: "static", Input: src, Folder: folder, Expected: revision})
 		must(t, err)
 		must(t, m.Activate(ctx, name, c.ID, "local", revision))
 		s, err := m.recorded(name)
@@ -511,7 +514,7 @@ func TestStaticFolders(t *testing.T) {
 	}
 	before := read(t, m.host.database())
 	for folder, code := range map[string]error{"Dist": site.FolderMissing, "empty": site.FolderIndex} {
-		_, err := m.PrepareFolder(ctx, name, "static", src, &folder, 1, false)
+		_, err := m.PrepareRelease(ctx, name, DirectRelease{Kind: "static", Input: src, Folder: &folder, Expected: 1})
 		if !errors.Is(err, code) || !errors.Is(err, agent.Refusal(string(code.(site.FolderError)))) {
 			t.Fatal(folder, err)
 		}
@@ -520,7 +523,7 @@ func TestStaticFolders(t *testing.T) {
 		t.Fatal("refusal changed the inventory")
 	}
 	// Naming the top level is the same as no folder.
-	same, err := m.PrepareFolder(ctx, name, "static", src, choose("."), 1, true)
+	same, err := m.PrepareRelease(ctx, name, DirectRelease{Kind: "static", Input: src, Folder: choose("."), Expected: 1, Dry: true})
 	must(t, err)
 	if !same.SameRelease(first.Active) {
 		t.Fatal(same)
@@ -556,7 +559,7 @@ func TestStaticFolders(t *testing.T) {
 		t.Fatal(st.Candidate)
 	}
 	must(t, m.Activate(ctx, stage, st.Candidate.ID, "local", 0))
-	c, err := m.PrepareFolder(ctx, stage, "static", src, choose("dist/en"), 1, false)
+	c, err := m.PrepareRelease(ctx, stage, DirectRelease{Kind: "static", Input: src, Folder: choose("dist/en"), Expected: 1})
 	must(t, err)
 	must(t, m.Activate(ctx, stage, c.ID, "local", 1))
 	req := PromotionRequest{Stage: stage, Production: name, Baseline: b.ID, StageRevision: 2, Version: "test"}
@@ -631,20 +634,30 @@ func TestStaticFolders(t *testing.T) {
 
 // The first folder changes the route file. A crash must leave either the
 // previous rules and release or the new ones, never a mix.
-func TestStaticFolderJournal(t *testing.T) {
+func TestFolderJournal(t *testing.T) {
+	for _, kind := range []string{"static", "proxy"} {
+		t.Run(kind, func(t *testing.T) { testFolderJournal(t, kind) })
+	}
+}
+
+func testFolderJournal(t *testing.T, kind string) {
 	ctx := t.Context()
 	for _, phase := range []string{"before routes", "after routes", "committed"} {
 		t.Run(phase, func(t *testing.T) {
 			m, _, routes := staticFolderLab(t)
 			const name = "journal.test"
-			_, err := m.Create(site.Spec{Domain: name, Type: "static", Health: "/"})
+			_, err := m.Create(site.Spec{Domain: name, Type: kind, Health: map[string]string{"static": "/", "proxy": "/ready"}[kind]})
 			must(t, err)
 			src := folderBundle(t)
-			first, err := m.Prepare(ctx, name, "static", src, 0, false)
+			release := DirectRelease{Kind: kind, Input: src, Folder: choose("dist"), Expected: 1}
+			if kind == "proxy" {
+				release.Input, release.Files = (&fileLab{T: t, SiteManager: m}).upstream(name, false), &src
+			}
+			first, err := m.Prepare(ctx, name, kind, release.Input, 0, false)
 			must(t, err)
 			must(t, m.Activate(ctx, name, first.ID, "local", 0))
 			before := routes.file
-			second, err := m.PrepareFolder(ctx, name, "static", src, choose("dist"), 1, false)
+			second, err := m.PrepareRelease(ctx, name, release)
 			must(t, err)
 			must(t, m.writeSite(name, func(db *inventory.Store, s site.Site) error {
 				from, to, _, e := configs(db, s, "local")
@@ -681,9 +694,250 @@ func TestStaticFolderJournal(t *testing.T) {
 			must(t, m.Rollback(ctx, name, 2))
 			s, err = m.recorded(name)
 			must(t, err)
-			if s.Active.Folder != "" || s.Active.Digest != first.Digest || routes.reloads != 0 {
+			if s.Active.Folder != "" || s.Active.Files != "" || s.Active.Digest != first.Digest || routes.reloads != 0 {
 				t.Fatal(s.Active, routes.reloads)
 			}
 		})
+	}
+}
+
+type fileLab struct {
+	*testing.T
+	SiteManager
+	hits      atomic.Int32
+	restoring atomic.Bool
+	down      atomic.Bool
+}
+
+func (l *fileLab) upstream(domain string, test bool) string {
+	l.Helper()
+	url := localUpstream(l.T, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		l.hits.Add(1)
+		// A restored copy is isolated like staging.
+		if !l.restoring.Load() && (r.Header.Get("X-Keelstead-Environment") == "staging") != test {
+			l.Error("unexpected integration markers")
+		}
+		if r.URL.Path != "/ready" || l.down.Load() {
+			w.WriteHeader(404)
+		}
+	}))
+	_, err := l.AuthorizeOrigin(l.Context(), domain, url, test)
+	must(l.T, err)
+	return url
+}
+
+func (l *fileLab) deploy(domain, url string, files, folder *string, revision int64) site.Site {
+	l.Helper()
+	c, err := l.PrepareRelease(l.Context(), domain, DirectRelease{Kind: "proxy", Input: url, Files: files, Folder: folder, Expected: revision})
+	must(l.T, err)
+	must(l.T, l.Activate(l.Context(), domain, c.ID, "local", revision))
+	s, err := l.recorded(domain)
+	must(l.T, err)
+	return s
+}
+
+func assetBundle(t *testing.T, version string) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	must(t, err)
+	for name, body := range map[string]string{"web/app.js": version, "web/img/logo.svg": "logo", "admin/ready": "file", "notes.txt": "outside"} {
+		must(t, os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0700))
+		must(t, os.WriteFile(filepath.Join(dir, name), []byte(body), 0600))
+	}
+	return dir
+}
+
+func TestProxyFiles(t *testing.T) {
+	ctx := t.Context()
+	m, key, routes := staticFolderLab(t)
+	l := &fileLab{T: t, SiteManager: m}
+	const name, stage = "api.test", "preview.test"
+	_, err := m.Create(site.Spec{Domain: name, Type: "proxy", Health: "/ready"})
+	must(t, err)
+	live := l.upstream(name, false)
+	dir := assetBundle(t, "one")
+
+	// Every refusal comes before files, the upstream or the inventory change.
+	before := read(t, m.host.database())
+	empty, err := filepath.EvalSymlinks(t.TempDir())
+	must(t, err)
+	unsafe := assetBundle(t, "unsafe")
+	must(t, os.WriteFile(unsafe+"/web/.env", []byte("x"), 0600))
+	for _, v := range []struct {
+		files, folder *string
+		want          string
+	}{
+		{&dir, choose("admin"), site.FolderHealth.Error()},
+		{&dir, choose("missing"), site.FolderMissing.Error()},
+		{&empty, nil, "no files"},
+		{&unsafe, choose("web"), "unsupported static entry"},
+		{choose(""), choose("web"), "uploaded files"},
+		{nil, choose("web"), "uploaded files"},
+	} {
+		_, err := m.PrepareRelease(ctx, name, DirectRelease{Kind: "proxy", Input: live, Files: v.files, Folder: v.folder})
+		if err == nil || !strings.Contains(err.Error(), v.want) {
+			t.Fatal(v.want, err)
+		}
+	}
+	dry, err := m.PrepareRelease(ctx, name, DirectRelease{Kind: "proxy", Input: live, Files: &dir, Folder: choose("web"), Dry: true})
+	must(t, err)
+	if dry.Served != (static.Served{Files: 2, Bytes: 7}) || dry.Files == "" || dry.Folder != "web" {
+		t.Fatal(dry)
+	}
+	if _, err = os.Stat(m.host.publicRoot()); !os.IsNotExist(err) || l.hits.Load() != 0 || !bytes.Equal(before, read(t, m.host.database())) {
+		t.Fatal("refusal or preview changed something", err, l.hits.Load())
+	}
+
+	// Files of a release that never became a candidate would stay behind.
+	l.down.Store(true)
+	_, err = m.PrepareRelease(ctx, name, DirectRelease{Kind: "proxy", Input: live, Files: &dir})
+	if _, e := os.Stat(m.host.publicRoot()); err == nil || !os.IsNotExist(e) {
+		t.Fatal("failed readiness left files", err, e)
+	}
+	l.down.Store(false)
+
+	plain := l.deploy(name, live, nil, nil, 0)
+	if plain.Rooted || plain.Active.Files != "" {
+		t.Fatal(plain.Active)
+	}
+	routes.reloads = 0
+	first := l.deploy(name, live, &dir, choose("web"), 1)
+	if !first.Rooted || first.Active.Files != dry.Files || first.Active.Folder != "web" || routes.reloads != 1 {
+		t.Fatal(first.Active, routes.reloads)
+	}
+	// A later deployment keeps the files. Removing them also clears the folder.
+	second := l.deploy(name, l.upstream(name, false), nil, nil, 2)
+	if second.Active.Files != first.Active.Files || second.Active.Folder != "web" {
+		t.Fatal(second.Active)
+	}
+	if none := l.deploy(name, live, choose(""), nil, 3); none.Active.Files != "" || none.Active.Folder != "" || !none.Rooted {
+		t.Fatal(none.Active)
+	}
+	must(t, m.Rollback(ctx, name, 4))
+	prod, err := m.recorded(name)
+	must(t, err)
+	if prod.Active.Files != first.Active.Files || prod.Active.Folder != "web" || routes.reloads != 1 {
+		t.Fatal(prod.Active, routes.reloads)
+	}
+
+	// The first staging release starts from the files production serves.
+	b, err := m.CloneBaseline(name, stage, 5, "")
+	must(t, err)
+	st, err := m.AllocateStaging(ctx, name, stage, b.ID)
+	must(t, err)
+	test := l.upstream(stage, true)
+	copied := l.deploy(stage, test, nil, nil, 0)
+	if copied.Active.Files != prod.Active.Files || copied.Active.Folder != "web" {
+		t.Fatal(copied.Active)
+	}
+	bundle := func(id, digest string) string {
+		path, err := static.Directory(m.host.publicRoot(), id, digest)
+		must(t, err)
+		return path + "/public/web/app.js"
+	}
+	if string(read(t, bundle(st.ID, copied.Active.Files))) != "one" {
+		t.Fatal("staging shares production files")
+	}
+	newer := assetBundle(t, "second")
+	tested := l.deploy(stage, test, &newer, nil, 1)
+	req := PromotionRequest{Stage: stage, Production: name, Baseline: b.ID, StageRevision: 2, Version: "test", Upstream: live}
+	plan, err := m.Promote(ctx, previewPromotion(t, m, req), io.Discard)
+	must(t, err)
+	if plan.Served != (static.Served{Files: 2, Bytes: 10}) {
+		t.Fatal(plan.Served)
+	}
+	prod, err = m.recorded(name)
+	must(t, err)
+	if prod.Revision != 6 || prod.Active.Files != tested.Active.Files || prod.Active.Origin.URL != live || string(read(t, bundle(prod.ID, prod.Active.Files))) != "second" {
+		t.Fatal(prod.Active)
+	}
+
+	// Backups hold every bundle once, and a restore brings all of them back.
+	l.restoring.Store(true)
+	for _, scope := range []string{"", name} {
+		r, manifest, data := openBackup(t, m, key, scope)
+		seen := map[string]bool{}
+		for _, e := range manifest.Entries {
+			for _, digest := range []string{first.Active.Files, tested.Active.Files} {
+				if e.Name == "sites/"+prod.ID+"/static/"+digest+"/manifest.json" {
+					seen[digest] = true
+				}
+			}
+		}
+		if len(seen) != 2 {
+			t.Fatal(scope, seen)
+		}
+		check := func(target SiteManager, domain string) {
+			t.Helper()
+			s, err := target.recorded(domain)
+			must(t, err)
+			if s.Active.Files != tested.Active.Files || s.Active.Folder != "web" || !s.Rooted {
+				t.Fatal(s.Active)
+			}
+			_, err = static.Verify(ctx, target.host.publicRoot(), s.ID, s.Active.Files)
+			must(t, err)
+		}
+		if scope == "" {
+			target, try := restoreFixture(t, m, r.ID, data)
+			plan, err := try("")
+			must(t, err)
+			if _, err = os.Stat(target.host.publicRoot()); !os.IsNotExist(err) {
+				t.Fatal("restore preview wrote files")
+			}
+			_, err = try(plan.Confirmation)
+			must(t, err)
+			for _, s := range plan.Sites {
+				if s.ID == prod.ID {
+					check(target, s.Domain)
+				}
+			}
+			continue
+		}
+		path := filepath.Join(t.TempDir(), "site.tar")
+		must(t, os.WriteFile(path, data, 0600))
+		target, _, _ := staticFolderLab(t)
+		restore := func(confirm string) (ImportPlan, error) {
+			return target.RestoreSite(ctx, r.ID, path, "copy.test", confirm, bytes.NewReader(read(t, m.host.key())))
+		}
+		plan, err := restore("")
+		must(t, err)
+		l.down.Store(true)
+		_, err = restore(plan.Confirmation)
+		if _, e := os.Stat(target.host.publicRoot()); err == nil || !os.IsNotExist(e) {
+			t.Fatal("failed restore left files", err, e)
+		}
+		l.down.Store(false)
+		_, err = restore(plan.Confirmation)
+		must(t, err)
+		check(target, "copy.test")
+	}
+
+	// Damaged files stop a backup, a rollback and a kept deployment.
+	path := bundle(prod.ID, prod.Active.Files)
+	must(t, os.Chmod(path, 0600))
+	must(t, os.WriteFile(path, []byte("altered"), 0600))
+	if _, err = m.Backup(ctx, "", "test"); err == nil {
+		t.Fatal("backed up damaged files")
+	}
+	if _, err = m.PrepareRelease(ctx, name, DirectRelease{Kind: "proxy", Input: live, Expected: 6}); err == nil {
+		t.Fatal("kept damaged files")
+	}
+}
+
+func TestProxyFilesNeedUpgrade(t *testing.T) {
+	testutil.RequireInspector(t)
+	m, _ := backupFixture(t)
+	l := &fileLab{T: t, SiteManager: m}
+	_, err := m.Create(site.Spec{Domain: "api.test", Type: "proxy", Health: "/ready"})
+	must(t, err)
+	url := l.upstream("api.test", false)
+	dir := assetBundle(t, "one")
+	before := read(t, m.host.database())
+	_, err = m.PrepareRelease(t.Context(), "api.test", DirectRelease{Kind: "proxy", Input: url, Files: &dir})
+	if !errors.Is(err, agent.Refusal("folder_upgrade")) || !bytes.Equal(before, read(t, m.host.database())) {
+		t.Fatal(err)
+	}
+	if _, err = os.Stat(m.host.publicRoot()); !os.IsNotExist(err) {
+		t.Fatal("refusal published files")
 	}
 }

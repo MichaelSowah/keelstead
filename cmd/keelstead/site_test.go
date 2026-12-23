@@ -12,19 +12,28 @@ import (
 
 	"github.com/keelstead/keelstead/internal/host"
 	"github.com/keelstead/keelstead/internal/site"
+	"github.com/keelstead/keelstead/internal/static"
 )
 
 func (s *testSites) AuthorizeOrigin(_ context.Context, domain, url string, test bool) (site.Origin, error) {
 	return site.Origin{URL: url}, nil
 }
-func (s *testSites) Prepare(_ context.Context, domain, kind, input string, _ int64, _ bool) (site.Candidate, error) {
-	if kind != s.item.Type || input == "" {
-		return site.Candidate{}, site.ErrConflict
+func (s *testSites) PrepareRelease(_ context.Context, domain string, r host.DirectRelease) (p host.Prepared, err error) {
+	if r.Kind != s.item.Type || r.Input == "" {
+		return p, site.ErrConflict
 	}
-	return site.Candidate{Digest: "preview"}, nil
+	s.release, p.Digest = r, "preview"
+	if r.Folder != nil {
+		p.Folder = *r.Folder
+	}
+	if r.Files != nil && *r.Files != "" || r.Files == nil && r.Folder != nil {
+		p.Files, p.Served = "bundle", static.Served{Files: 2, Bytes: 1536}
+	}
+	return p, nil
 }
 
 type testSites struct {
+	release     host.DirectRelease
 	item        site.Site
 	databaseErr error
 }
@@ -167,6 +176,67 @@ func TestInvalidSitesRejectedBeforeHostAccess(t *testing.T) {
 		var output bytes.Buffer
 		if code := siteCommand(strings.Fields(args), &output, &output, nil); code != 2 || strings.Contains(output.String(), "private-input") {
 			t.Errorf("%s: %d %s", args, code, output.String())
+		}
+	}
+}
+
+func TestProxyFilesOptions(t *testing.T) {
+	m := new(testSites)
+	run := func(args string) (int, string) {
+		var output bytes.Buffer
+		return siteCommand(strings.Fields(args), &output, &output, m), output.String()
+	}
+	if code, out := run("create b.test --type=proxy"); code != 0 {
+		t.Fatal(out)
+	}
+	const deploy = "deploy b.test --upstream=https://example.org "
+	const warning = "Anyone can download these files without signing in to the application."
+	for _, tc := range []struct {
+		options       string
+		files, folder string // "-" leaves the choice to the active release.
+		want          []string
+	}{
+		{"--dry-run --files=dist --root=web", "dist", "web", []string{"Files served first: 2 files, 1536 bytes from folder web", warning, "No changes"}},
+		{"--private --files=dist", "dist", "-", []string{"Files served first: 2 files, 1536 bytes", warning, "Ready for activation"}},
+		{"--private --files=dist --default-root", "dist", "", []string{warning}},
+		{"--private --root=web", "-", "web", []string{warning}},
+		{"--private --no-files", "", "-", []string{"Files served first: none"}},
+		{"--private", "-", "-", []string{"Ready for activation"}},
+	} {
+		code, out := run(deploy + tc.options)
+		if code != 0 {
+			t.Fatal(tc.options, code, out)
+		}
+		for _, want := range tc.want {
+			if !strings.Contains(out, want) {
+				t.Errorf("%s: missing %q in %s", tc.options, want, out)
+			}
+		}
+		if tc.files == "" && strings.Contains(out, warning) {
+			t.Error("warned without files", out)
+		}
+		show := func(v *string) string {
+			if v == nil {
+				return "-"
+			}
+			return *v
+		}
+		if r := m.release; r.Kind != "proxy" || show(r.Files) != tc.files || show(r.Folder) != tc.folder {
+			t.Error(tc.options, r.Kind, show(r.Files), show(r.Folder))
+		}
+	}
+	for _, options := range []string{
+		"--private --files=", "--private --files=a --no-files", "--private --files=a --files=b", "--private --no-files --root=web",
+		"--private --no-files=false", "--private --root=web --default-root", "--private --root=",
+	} {
+		if code, out := run(deploy + options); code != 2 {
+			t.Error(options, code, out)
+		}
+	}
+	for _, args := range []string{"deploy a.test --dir=dist --files=x --private", "deploy a.test --dir=dist --no-files --private",
+		"deploy a.test --image=ghcr.io/example/app@sha256:" + strings.Repeat("a", 64) + " --files=x --private"} {
+		if code, out := run(args); code != 2 {
+			t.Error(args, code, out)
 		}
 	}
 }

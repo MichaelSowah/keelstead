@@ -43,13 +43,13 @@ type Site struct {
 	Mode                    string
 	Stopped                 bool
 	Live                    Runtime
-	// Rooted is set once any published release had its own folder. The
-	// route then reads the folder of each release, also after a rollback.
+	// Rooted is set once any published release had its own folder or files.
+	// The route then reads both for each release, also after a rollback.
 	Rooted bool `json:",omitzero"`
 }
 
-// HasFolders reports whether the route needs a folder for each release.
-func (s Site) HasFolders() bool { return s.Rooted || s.Active.Folder != "" }
+// HasFolders reports whether the route reads a folder for each release.
+func (s Site) HasFolders() bool { return s.Rooted || s.Active.Folder != "" || s.Active.Files != "" }
 
 // Runtime is observed from Docker and HTTP, never persisted in the inventory.
 type Runtime struct {

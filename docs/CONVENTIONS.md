@@ -70,7 +70,7 @@ The installer, CLI and optional [local agent](JOBS.md) use these paths on Ubuntu
 | Sites directory | `/srv/keelstead/sites/` | Private site data and future persistent uploads |
 | Active route | `/etc/caddy/keelstead/DOMAIN/` | `PORT-REVISION.live` for containers or `DIGEST-REVISION.live` for static and proxy sites |
 | Proxy bindings | `/etc/caddy/keelstead/.pins/SITE_ID/DIGEST/` | Immutable scheme, dial address and Host for an approved release |
-| Static folders | `/etc/caddy/keelstead/.roots/SITE_ID/REVISION/FOLDER/.folder` | Empty file naming the folder one release serves. Present only after a site's first release with a folder |
+| Served folders | `/etc/caddy/keelstead/.roots/SITE_ID/REVISION/FOLDER/.folder` | Empty file naming the folder one static release serves. A proxy release with files adds its bundle: `REVISION/DIGEST/FOLDER/.folder`. Present only after a site's first release with a folder or files |
 | Static releases | `/srv/keelstead-public/SITE_ID/DIGEST/` | `manifest.json` and the Caddy document root `public/` |
 
 Keep [encryption keys](SECURITY.md#v01-secret-storage-and-recovery) separate from the database and site files. The [recovery guide](BACKUP-RECOVERY.md#capture-a-recoverable-set) defines what to back up.

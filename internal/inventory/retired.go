@@ -34,17 +34,24 @@ type RetirementPreview struct {
 }
 
 // StaticIndexes holds the index digest of each used folder by bundle digest.
+// Files in front of a proxy have no index.
 type StaticIndexes map[string]map[string]string
 
 // Add refuses two different indexes for one folder of the same bundle.
-func (x StaticIndexes) Add(digest, folder, index string) error {
-	if old := x[digest][folder]; !sha.MatchString(digest) || !sha.MatchString(index) || old != "" && old != index {
+func (x StaticIndexes) Add(s site.Spec, c site.Candidate) error {
+	digest, folder, index := s.Bundle(c), c.Folder, c.IndexHash
+	if s.Type == "proxy" && digest == "" {
+		return nil
+	}
+	if old := x[digest][folder]; !sha.MatchString(digest) || (s.Type == "static") != sha.MatchString(index) || old != "" && old != index {
 		return errors.New("invalid static binding")
 	}
 	if x[digest] == nil {
 		x[digest] = make(map[string]string)
 	}
-	x[digest][folder] = index
+	if index != "" {
+		x[digest][folder] = index
+	}
 	return nil
 }
 
@@ -250,9 +257,9 @@ func (p *RetirementPreview) resources(ctx context.Context, r inspect.Reader) err
 	} else if err != nil || d.Validate() != nil || d.State != "complete" {
 		return errors.New("unsettled managed database")
 	}
-	folder, join := "''", ""
+	folder, join := "'',''", ""
 	if p.Schema >= FolderSchemaVersion {
-		folder, join = "coalesce(f.folder,'')", " LEFT JOIN release_folders f ON f.job_id=c.job_id"
+		folder, join = "coalesce(f.folder,''),coalesce(f.files,'')", " LEFT JOIN release_folders f ON f.job_id=c.job_id"
 	}
 	rows, err := r.QueryContext(ctx, `SELECT c.job_id,coalesce(c.release_id,''),coalesce(a.digest,''),coalesce(a.index_hash,''),`+folder+` FROM candidates c
  LEFT JOIN route_artifacts a ON a.job_id=c.job_id`+join+` WHERE c.site_id=? ORDER BY c.job_id`, p.ID)
@@ -262,8 +269,9 @@ func (p *RetirementPreview) resources(ctx context.Context, r inspect.Reader) err
 	defer rows.Close()
 	p.Static = make(StaticIndexes)
 	for rows.Next() {
-		var job, release, digest, index, folder string
-		if err = rows.Scan(&job, &release, &digest, &index, &folder); err != nil {
+		var job, release string
+		var c site.Candidate
+		if err = rows.Scan(&job, &release, &c.Digest, &c.IndexHash, &c.Folder, &c.Files); err != nil {
 			return err
 		}
 		if !canonicalID(job) {
@@ -278,8 +286,8 @@ func (p *RetirementPreview) resources(ctx context.Context, r inspect.Reader) err
 				p.Releases = append(p.Releases, release)
 			}
 		}
-		if p.Type == "static" {
-			if err = p.Static.Add(digest, folder, index); err != nil {
+		if spec := (site.Spec{Type: p.Type}); spec.Direct() {
+			if err = p.Static.Add(spec, c); err != nil {
 				return err
 			}
 		}

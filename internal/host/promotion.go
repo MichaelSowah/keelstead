@@ -16,6 +16,7 @@ import (
 	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/site"
+	"github.com/keelstead/keelstead/internal/static"
 )
 
 type PromotionRequest struct {
@@ -31,6 +32,8 @@ type PromotionPlan struct {
 	Migrations        inventory.MigrationPlan
 	Processes         []site.Process
 	Confirmation      string
+	// Served counts files that visitors receive without the application.
+	Served static.Served `json:",omitzero"`
 }
 
 // Promote previews when Confirm is empty. Each invocation independently
@@ -156,7 +159,7 @@ func (m SiteManager) checkPair(ctx context.Context, db *inventory.Store, p Promo
 		}
 	}
 	if p.Production.Type == "proxy" {
-		return m.checkArtifact(ctx, db, p.Production, p.Target)
+		return m.checkOrigin(ctx, db, p.Production, p.Target)
 	}
 	return ctx.Err()
 }
@@ -196,8 +199,8 @@ func (m SiteManager) applyPromotion(ctx context.Context, db *inventory.Store, p 
 	}
 	ctx, cancel := context.WithTimeout(ctx, 7*time.Minute)
 	defer cancel()
-	if prod.Type == "static" {
-		if err = m.copySnapshot(ctx, db, stage, prod); err != nil {
+	if stage.Bundle(stage.Active) != "" {
+		if err = m.copySnapshot(ctx, stage, prod); err != nil {
 			return err
 		}
 	}
@@ -268,6 +271,13 @@ func (m SiteManager) preparePromotion(ctx context.Context, db *inventory.Store, 
 	}
 	if e = plan.selectRelease(db, o.Upstream); e != nil {
 		return e
+	}
+	if plan.Target.Files != "" {
+		files, e := static.Read(m.host.publicRoot(), stage.ID, plan.Target.Files)
+		if e != nil {
+			return e
+		}
+		plan.Served = files.Serves(plan.Target.Folder)
 	}
 	data, e := json.Marshal(plan)
 	if e != nil {

@@ -21,6 +21,7 @@ import (
 
 	"github.com/keelstead/keelstead/internal/host"
 	"github.com/keelstead/keelstead/internal/site"
+	"github.com/keelstead/keelstead/internal/static"
 )
 
 type siteManager interface {
@@ -28,7 +29,7 @@ type siteManager interface {
 	AllocateStaging(context.Context, string, string, string) (site.Site, error)
 	CloneBaseline(string, string, int64, string) (site.CloneBaseline, error)
 	AuthorizeOrigin(context.Context, string, string, bool) (site.Origin, error)
-	Prepare(context.Context, string, string, string, int64, bool) (site.Candidate, error)
+	PrepareRelease(context.Context, string, host.DirectRelease) (host.Prepared, error)
 	Database(context.Context, string, string, bool) (site.Database, error)
 	Create(site.Spec) (site.Site, error)
 	List() ([]site.Site, error)
@@ -329,6 +330,9 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 				fmt.Fprintf(out, "Active image: %s\nActive backend: http://127.0.0.1:%d\n", item.Active.Image, item.Active.Port)
 			} else if item.Type == "proxy" {
 				fmt.Fprintln(out, "Active upstream:", item.Active.Origin.URL, item.Active.Origin.Address)
+				if item.Active.Files != "" {
+					fmt.Fprintf(out, "Active files: %s%s\n", item.Active.Files, fromFolder(item.Active))
+				}
 			}
 		}
 		if item.Active.Runtime != "" {
@@ -419,6 +423,7 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 	case "deploy":
 		dir := flags.String("dir", "", "static build directory")
 		origin := flags.String("upstream", "", "upstream URL")
+		folder, files := folderFlags(flags), fileFlags(flags)
 		image := flags.String("image", "", "digest-pinned image")
 		dry := flags.Bool("dry-run", false, "preview deployment")
 		private := flags.Bool("private", false, "start a private candidate")
@@ -434,30 +439,46 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 			if has("image") || has("dir") == has("upstream") {
 				return invalid()
 			}
-			kind, input := "static", *dir
+			release := host.DirectRelease{Kind: "static", Input: *dir, Expected: *expected, Dry: *dry}
 			if has("upstream") {
+				var known, valid bool
+				release.Files, known = files()
+				release.Folder, valid = folder()
+				if !known || !valid || has("no-files") && release.Folder != nil {
+					return invalid()
+				}
 				if _, e := site.OriginURL(*origin); e != nil {
 					return invalid()
 				}
-				kind, input = "proxy", *origin
+				release.Kind, release.Input = "proxy", *origin
+			} else if has("files") || has("no-files") || has("root") || has("default-root") {
+				return invalid()
 			}
-			if input == "" {
+			if release.Input == "" {
 				return invalid()
 			}
 			ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 			defer cancel()
-			c, e := manager.Prepare(ctx, domain, kind, input, *expected, *dry)
+			c, e := manager.PrepareRelease(ctx, domain, release)
 			if e != nil {
 				return failed(e)
 			}
 			if *dry {
 				fmt.Fprintln(out, "Preview digest:", c.Digest)
+				if c.Files != "" {
+					fmt.Fprintln(out, "Files digest:", c.Files)
+				}
+				showServed(out, c.Candidate, c.Served, has("no-files"))
 				fmt.Fprintln(out, "Dry run only. No changes or upstream requests made.")
 			} else {
-				showCandidate(out, c)
+				showCandidate(out, c.Candidate)
+				showServed(out, c.Candidate, c.Served, has("no-files"))
 				fmt.Fprintln(out, "Ready for activation. Routing unchanged.")
 			}
 			return 0
+		}
+		if has("files") || has("no-files") || has("root") || has("default-root") {
+			return invalid()
 		}
 		if err = site.Image(*image); err != nil {
 			fmt.Fprintln(errs, err)
@@ -500,12 +521,32 @@ func value(s string) string {
 	return s
 }
 
+func fromFolder(c site.Candidate) string {
+	if c.Folder == "" {
+		return ""
+	}
+	return " from folder " + c.Folder
+}
+
+// showServed states what a proxy answers without its application.
+func showServed(out io.Writer, c site.Candidate, n static.Served, removed bool) {
+	if c.Files != "" {
+		fmt.Fprintf(out, "Files served first: %d files, %d bytes%s\n", n.Files, n.Bytes, fromFolder(c))
+		fmt.Fprintln(out, "Anyone can download these files without signing in to the application.")
+	} else if removed {
+		fmt.Fprintln(out, "Files served first: none")
+	}
+}
+
 func showCandidate(out io.Writer, c site.Candidate) {
 	fmt.Fprintf(out, "Candidate: %s\nLast recorded step: %s\n", c.ID, c.Step)
 	if c.Digest != "" {
 		fmt.Fprintln(out, "Release:", c.Digest)
 		if c.Origin.URL != "" {
 			fmt.Fprintln(out, "Candidate upstream:", c.Origin.URL, c.Origin.Address)
+		}
+		if c.Files != "" {
+			fmt.Fprintf(out, "Candidate files: %s%s\n", c.Files, fromFolder(c))
 		}
 		return
 	}

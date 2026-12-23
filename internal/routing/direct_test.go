@@ -306,6 +306,159 @@ func exerciseDirect(t *testing.T, c Caddy, home, tlsAddr string, current Config,
 	if status, body := fetch("/"); status != 503 {
 		t.Fatal("missing marker", status, body)
 	}
+	exerciseFiles(t, c, home, reload, next, a, b, s, proxy, pool)
+}
+
+// Files in front of a proxy bypass the application. Everything that is not
+// an exact file must reach it unchanged.
+func exerciseFiles(t *testing.T, c Caddy, home string, reload func(context.Context) error, current Config, a, b, s, proxy site.Site, pool *x509.CertPool) {
+	ctx := t.Context()
+	bundles := []string{strings.Repeat("d", 64), strings.Repeat("e", 64)}
+	for i, digest := range bundles {
+		for path, body := range map[string]string{
+			"secret.txt": "outside", "web/app.js": fmt.Sprint("asset", i), "web/index.html": "file index",
+			"web/assets/a b.css": "spaced", "web/we[i]rd.txt": "brackets", "web/admin/tool.js": "tool",
+		} {
+			path = filepath.Join(home, proxy.ID, digest, "public", path)
+			require(t, os.MkdirAll(filepath.Dir(path), 0755))
+			require(t, os.WriteFile(path, []byte(body), 0644))
+		}
+	}
+	listener, err := net.Listen("tcp4", "127.0.0.1:17433")
+	require(t, err)
+	origin := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Upgrade") == "websocket" {
+			conn, rw, err := w.(http.Hijacker).Hijack()
+			if err != nil {
+				return
+			}
+			defer conn.Close()
+			fmt.Fprint(rw, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n")
+			rw.Flush()
+			line, _ := rw.ReadString('\n')
+			fmt.Fprint(rw, "echo "+line)
+			rw.Flush()
+			return
+		}
+		fmt.Fprintf(w, "app %s %s %s", r.Method, r.RequestURI, r.Host)
+	})}
+	go origin.Serve(listener)
+	defer origin.Close()
+	local := site.Origin{URL: "http://127.0.0.1:17433", Address: "127.0.0.1:17433"}
+	proxy.Active.Origin, proxy.Active.Digest = local, local.Digest(proxy.Health)
+	proxy.EnvironmentName = "staging"
+	config := func() Config {
+		cfg, err := render([]site.Site{a, b, s, proxy}, filepath.Join(home, "keelstead"))
+		require(t, err)
+		cfg.File = bytes.ReplaceAll(cfg.File, []byte(static.Root), []byte(home))
+		return cfg
+	}
+	reloads := 0
+	c.reload = func(ctx context.Context) error { reloads++; return reload(ctx) }
+	install := func(files, folder string) {
+		t.Helper()
+		proxy.Revision++
+		proxy.Active.Files, proxy.Active.Folder = files, folder
+		next := config()
+		require(t, c.Install(ctx, current, next, false))
+		require(t, c.Check(ctx, next, proxy))
+		current = next
+	}
+	send := func(method, path, extra string) (*http.Response, string) {
+		t.Helper()
+		conn, err := tls.Dial("tcp", "127.0.0.1:8443", &tls.Config{RootCAs: pool, ServerName: proxy.Domain})
+		require(t, err)
+		defer conn.Close()
+		_, err = fmt.Fprintf(conn, "%s %s HTTP/1.1\r\nHost: %s:8443\r\nConnection: close\r\n%s\r\n", method, path, proxy.Domain, extra)
+		require(t, err)
+		resp, err := http.ReadResponse(bufio.NewReader(conn), &http.Request{Method: method})
+		require(t, err)
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		require(t, err)
+		if resp.Header.Get("X-Keelstead-Revision") != strconv.FormatInt(proxy.Revision, 10) || resp.Header.Get("Content-Security-Policy") != stageCSP {
+			t.Fatal("missing revision or staging policy", method, path, resp.Header)
+		}
+		return resp, string(body)
+	}
+	expect := func(method, path, want string) {
+		t.Helper()
+		if want == "app" {
+			want = "app " + method + " " + path + " 127.0.0.1:17433"
+		}
+		if resp, body := send(method, path, ""); resp.StatusCode != 200 || body != want {
+			t.Fatalf("%s %s: %d %q, wanted %q", method, path, resp.StatusCode, body, want)
+		}
+	}
+	install("", "") // Back to a plain staging proxy. This changes the policy.
+	expect("GET", "/app.js", "app")
+	reloads = 0
+	proxy.Rooted = false
+	install(bundles[0], "web")
+	proxy.Rooted = true
+	if reloads != 1 {
+		t.Fatal("first files reloaded", reloads)
+	}
+	for path, body := range map[string]string{"/app.js": "asset0", "/index.html": "file index", "/assets/a%20b.css": "spaced", "/we%5Bi%5Drd.txt": "brackets",
+		"/admin/tool.js": "tool", "/app.js?v=2": "asset0"} {
+		expect("GET", path, body)
+	}
+	if resp, body := send("HEAD", "/app.js", ""); resp.StatusCode != 200 || resp.ContentLength != 6 || body != "" {
+		t.Fatal("HEAD", resp.StatusCode, resp.ContentLength)
+	}
+	if resp, body := send("GET", "/app.js", "Range: bytes=1-3\r\n"); resp.StatusCode != 206 || body != "sse" {
+		t.Fatal("range", resp.StatusCode, body)
+	}
+	for _, method := range []string{"POST", "PUT", "DELETE", "OPTIONS", "PATCH"} {
+		expect(method, "/app.js", "app")
+	}
+	for _, path := range []string{"/", "/assets", "/assets/", "/admin", "/admin/", "/missing.js", "/App.js", "/app.js/", "/secret.txt", "/../secret.txt",
+		"/%2e%2e/secret.txt", "/..%2fsecret.txt", "/assets/../app.js", "/assets/%2e%2e/app.js", "//app.js", "/./app.js", "/*.js", "/%2A.js", "/app.j%3F", "/%5Ba%5Dpp.js",
+		"/app%5C.js", "/.folder", "/web/app.js", "/app.js%00"} {
+		expect("GET", path, "app")
+	}
+	conn, err := tls.Dial("tcp", "127.0.0.1:8443", &tls.Config{RootCAs: pool, ServerName: proxy.Domain})
+	require(t, err)
+	defer conn.Close()
+	fmt.Fprintf(conn, "GET /socket HTTP/1.1\r\nHost: %s:8443\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n", proxy.Domain)
+	stream := bufio.NewReader(conn)
+	resp, err := http.ReadResponse(stream, nil)
+	require(t, err)
+	fmt.Fprint(conn, "hello\n")
+	line, err := stream.ReadString('\n')
+	if resp.StatusCode != 101 || line != "echo hello\n" {
+		t.Fatal("upgrade", resp.StatusCode, line, err)
+	}
+	install(bundles[1], "web")
+	expect("GET", "/app.js", "asset1")
+	install(bundles[1], "")
+	expect("GET", "/app.js", "app")
+	expect("GET", "/web/app.js", "asset1")
+	install("", "")
+	expect("GET", "/web/app.js", "app")
+	install(bundles[0], "web")
+	origin.Close()
+	expect("GET", "/app.js", "asset0")
+	client := http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{DisableKeepAlives: true, TLSClientConfig: &tls.Config{RootCAs: pool}, DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "tcp", "127.0.0.1:8443")
+	}}}
+	status := func(path string, want int) {
+		t.Helper()
+		resp, err := client.Get("https://" + proxy.Domain + ":8443" + path)
+		require(t, err)
+		resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Fatal(path, resp.StatusCode)
+		}
+	}
+	status("/", 502)
+	if reloads != 1 {
+		t.Fatal("later file changes reloaded", reloads)
+	}
+	// Without its marker a release answers nothing, files or application.
+	require(t, os.RemoveAll(filepath.Join(home, "keelstead/.roots", proxy.ID, strconv.FormatInt(proxy.Revision, 10))))
+	status("/app.js", 503)
+	status("/", 503)
 }
 
 func TestDirectMigrationAndRecovery(t *testing.T) {

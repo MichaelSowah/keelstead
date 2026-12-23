@@ -301,7 +301,8 @@ func Verify(src io.Reader, id string) (Manifest, error) {
 					if s.Type != "node" && strings.HasPrefix(r.Release.Runtime, "Node.js ") {
 						return m, errors.New("backup runtime and site type disagree")
 					}
-					if int64(i+1) != r.Number || s.Type == "static" && !seen[prefix+"static/"+r.Release.Digest+"/manifest.json"] {
+					digest := s.Bundle(r.Release)
+					if int64(i+1) != r.Number || digest != "" && !seen[prefix+"static/"+digest+"/manifest.json"] {
 						return m, errors.New("incomplete release history")
 					}
 				}

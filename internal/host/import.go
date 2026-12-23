@@ -232,14 +232,6 @@ func (m SiteManager) RestoreSite(ctx context.Context, id, path, domain, confirm 
 		if src.Revision > 0 {
 			switch src.Type {
 			case "static":
-				dir := filepath.Join(sitePayload(tmp, src), "static", src.Active.Digest, "public")
-				manifest, e := static.Publish(ctx, l.publicRoot(), s.ID, dir, src.Active.Folder, confirm == "")
-				if e != nil {
-					return e
-				}
-				if manifest.Digest() != src.Active.Digest || manifest.IndexAt(src.Active.Folder) != src.Active.IndexHash {
-					return errors.New("restored static release changed")
-				}
 			case "proxy":
 				if !strings.HasPrefix(src.Active.Origin.URL, "http://127.0.0.1:") {
 					return errors.New("private proxy restore requires a loopback origin")
@@ -247,7 +239,7 @@ func (m SiteManager) RestoreSite(ctx context.Context, id, path, domain, confirm 
 				if e = db.ApproveOrigin(s, src.Active.Origin); e != nil {
 					return e
 				}
-				if e = m.checkArtifact(ctx, db, s, src.Active); e != nil {
+				if e = m.checkOrigin(ctx, db, s, src.Active); e != nil {
 					return e
 				}
 			default:
@@ -255,6 +247,12 @@ func (m SiteManager) RestoreSite(ctx context.Context, id, path, domain, confirm 
 					return e
 				}
 				if e = s.Allows(src.Active.Image); e != nil {
+					return e
+				}
+			}
+			if digest := src.Bundle(src.Active); digest != "" {
+				dir := filepath.Join(sitePayload(tmp, src), "static", digest, "public")
+				if _, e = static.Publish(ctx, l.publicRoot(), s.ID, dir, bundleCheck(src, src.Active), confirm == ""); e != nil {
 					return e
 				}
 			}

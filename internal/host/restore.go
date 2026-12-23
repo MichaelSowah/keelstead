@@ -254,6 +254,9 @@ func (m SiteManager) checkPayload(ctx context.Context, db *inventory.Store, tmp 
 		}
 		return nil
 	}
+	if err := m.restoreStatic(ctx, tmp, s, env, true); err != nil {
+		return err
+	}
 	if s.Type == "proxy" {
 		if live && s.Revision > 0 {
 			o, err := db.RecoveryOrigin(s)
@@ -267,27 +270,29 @@ func (m SiteManager) checkPayload(ctx context.Context, db *inventory.Store, tmp 
 		}
 		return nil
 	}
-	return m.restoreStatic(ctx, tmp, s, env, true)
+	return nil
 }
 
 func (m SiteManager) restoreStatic(ctx context.Context, tmp string, s site.Site, env backup.Environment, preview bool) error {
 	bundles := map[string]static.Manifest{}
 	for _, r := range env.Revisions {
-		c := r.Release
-		manifest, ok := bundles[c.Digest]
-		if !ok {
-			var err error
-			src := filepath.Join(sitePayload(tmp, s), "static", c.Digest, "public")
-			manifest, err = static.Publish(ctx, m.host.publicRoot(), s.ID, src, c.Folder, preview)
-			if err != nil {
-				return err
-			}
-			bundles[c.Digest] = manifest
+		digest, check := s.Bundle(r.Release), bundleCheck(s, r.Release)
+		if digest == "" {
+			continue
 		}
 		// Releases can serve different folders of the same bundle.
-		if manifest.Digest() != c.Digest || manifest.IndexAt(c.Folder) != c.IndexHash {
-			return errors.New("static recovery digest mismatch")
+		if manifest, ok := bundles[digest]; ok {
+			if err := check(manifest); err != nil {
+				return err
+			}
+			continue
 		}
+		src := filepath.Join(sitePayload(tmp, s), "static", digest, "public")
+		manifest, err := static.Publish(ctx, m.host.publicRoot(), s.ID, src, check, preview)
+		if err != nil {
+			return err
+		}
+		bundles[digest] = manifest
 	}
 	return nil
 }
@@ -394,7 +399,7 @@ func (m SiteManager) installRestore(ctx context.Context, db *inventory.Store, sn
 				return err
 			}
 		}
-		if s.Type == "static" {
+		if s.Direct() {
 			if err = m.restoreStatic(ctx, tmp, s, env, false); err != nil {
 				return err
 			}

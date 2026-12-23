@@ -44,36 +44,53 @@ func (m SiteManager) AuthorizeOrigin(ctx context.Context, domain, url string, te
 }
 
 func (m SiteManager) Prepare(ctx context.Context, domain, kind, input string, expected int64, dry bool) (site.Candidate, error) {
-	return m.PrepareFolder(ctx, domain, kind, input, nil, expected, dry)
+	out, err := m.PrepareRelease(ctx, domain, DirectRelease{Kind: kind, Input: input, Expected: expected, Dry: dry})
+	return out.Candidate, err
 }
 
-// PrepareFolder resolves the folder before comparing with a waiting
-// candidate. Nil keeps the active choice and an empty value clears it.
-func (m SiteManager) PrepareFolder(ctx context.Context, domain, kind, input string, folder *string, expected int64, dry bool) (c site.Candidate, err error) {
+// DirectRelease selects a build directory or an approved upstream. Nil keeps
+// the active folder or files and an empty value clears them.
+type DirectRelease struct {
+	Kind, Input   string
+	Folder, Files *string
+	Expected      int64
+	Dry           bool
+}
+
+// Prepared adds what visitors can download without the application.
+type Prepared struct {
+	site.Candidate
+	Served static.Served
+}
+
+// PrepareRelease resolves the folder and files before comparing with a
+// waiting candidate.
+func (m SiteManager) PrepareRelease(ctx context.Context, domain string, r DirectRelease) (out Prepared, err error) {
 	prepare := func(db *inventory.Store, s site.Site) error {
-		if !s.Direct() || s.Type != kind {
+		if !s.Direct() || s.Type != r.Kind || r.Files != nil && s.Type != "proxy" {
 			return errors.New("deployment input does not match site type")
 		}
-		if !dry && expected != s.Revision {
+		if !r.Dry && r.Expected != s.Revision {
 			return errors.New("active revision changed")
 		}
-		c.Folder, c.Files = chosenFolder(s, folder), s.Active.Files
-		if e := checkFolderChoice(db, s, c); e != nil {
-			return e
-		}
-		if kind == "static" {
-			manifest, e := static.Publish(ctx, m.host.publicRoot(), s.ID, input, c.Folder, dry || s.Candidate.Open())
+		c, preview := &out.Candidate, r.Dry || s.Candidate.Open()
+		c.Folder = chosenFolder(s, r.Folder)
+		if s.Type == "static" {
+			if e := checkFolderChoice(db, s, *c); e != nil {
+				return e
+			}
+			manifest, e := static.Publish(ctx, m.host.publicRoot(), s.ID, r.Input, func(b static.Manifest) error { return b.CheckFolder(c.Folder) }, preview)
 			if e != nil {
 				return folderRefusal(e)
 			}
 			c.Digest, c.IndexHash = manifest.Digest(), manifest.IndexAt(c.Folder)
-			if !dry && s.Candidate.Open() && c.SameRelease(s.Candidate) {
+			if !r.Dry && s.Candidate.Open() && c.SameRelease(s.Candidate) {
 				if err := m.checkArtifact(ctx, db, s, s.Candidate); err != nil {
 					return err
 				}
 			}
 		} else {
-			o, e := db.Approved(s, input)
+			o, e := db.Approved(s, r.Input)
 			if e != nil {
 				return e
 			}
@@ -81,23 +98,28 @@ func (m SiteManager) PrepareFolder(ctx context.Context, domain, kind, input stri
 			if s.Recovery && !strings.HasPrefix(o.URL, "http://127.0.0.1:") {
 				return errors.New("private restore requires an approved loopback test origin")
 			}
-			if !dry {
-				if e = o.Probe(ctx, s); e != nil {
-					if _, ok := ctx.Value(writerKey{}).(queuedWriter); ok {
-						return errors.Join(agent.Refusal("readiness_failed"), e)
-					}
-					return e
+			probe := func() error {
+				if r.Dry {
+					return nil
 				}
+				e := o.Probe(ctx, s)
+				if _, ok := ctx.Value(writerKey{}).(queuedWriter); ok && e != nil {
+					return errors.Join(agent.Refusal("readiness_failed"), e)
+				}
+				return e
+			}
+			if e = m.proxyFiles(ctx, db, s, r, preview, &out, probe); e != nil {
+				return folderRefusal(e)
 			}
 		}
-		if dry {
+		if r.Dry {
 			return nil
 		}
 		var e error
-		c, e = db.StageArtifact(s, c)
+		out.Candidate, e = db.StageArtifact(s, *c)
 		return e
 	}
-	if !dry {
+	if !r.Dry {
 		err = m.updateSite(ctx, domain, false, prepare)
 		return
 	}
@@ -114,17 +136,103 @@ func (m SiteManager) PrepareFolder(ctx context.Context, domain, kind, input stri
 	return
 }
 
-func (m SiteManager) checkArtifact(ctx context.Context, db *inventory.Store, s site.Site, c site.Candidate) error {
-	if s.Type == "static" {
-		manifest, err := static.Verify(ctx, m.host.publicRoot(), s.ID, c.Digest)
+// proxyFiles publishes new files, or verifies the ones a release keeps. The
+// first staging release starts from a separate copy of production's files.
+// The application is probed after every refusal and before files are written.
+func (m SiteManager) proxyFiles(ctx context.Context, db *inventory.Store, s site.Site, r DirectRelease, preview bool, out *Prepared, probe func() error) error {
+	c, root := &out.Candidate, m.host.publicRoot()
+	ready, err := db.FoldersReady()
+	if err != nil {
+		return err
+	}
+	src, kept := "", s.Active.Files
+	switch {
+	case r.Files != nil && *r.Files != "":
+		if !ready {
+			return site.FolderUpgrade
+		}
+		src = *r.Files
+	case r.Files != nil:
+		kept = ""
+		if r.Folder == nil {
+			c.Folder = ""
+		}
+	case ready && s.Revision == 0 && s.EnvironmentName == "staging":
+		prod, err := db.StagingSource(s)
 		if err != nil {
 			return err
 		}
-		if manifest.IndexAt(c.Folder) != c.IndexHash {
-			return errors.New("static index changed")
+		if prod.Active.Files != "" {
+			if r.Folder == nil {
+				c.Folder = prod.Active.Folder
+			}
+			dir, err := static.Directory(root, prod.ID, prod.Active.Files)
+			if err != nil {
+				return err
+			}
+			src = filepath.Join(dir, "public")
+		}
+	}
+	check := func(b static.Manifest) error {
+		c.Files = b.Digest()
+		if err := db.CheckFolder(s, *c); err != nil {
+			return err
+		}
+		if err := b.CheckFiles(c.Folder, s.Health); err != nil {
+			return err
+		}
+		return probe()
+	}
+	var manifest static.Manifest
+	switch {
+	case src != "":
+		manifest, err = static.Publish(ctx, root, s.ID, src, check, preview)
+	case kept != "":
+		if manifest, err = static.Verify(ctx, root, s.ID, kept); err == nil {
+			err = check(manifest)
+		}
+	default:
+		if err = db.CheckFolder(s, *c); err != nil {
+			return err
+		}
+		return probe()
+	}
+	out.Served = manifest.Serves(c.Folder)
+	return err
+}
+
+// bundleCheck ties published files to the release that recorded them.
+func bundleCheck(s site.Site, c site.Candidate) func(static.Manifest) error {
+	return func(b static.Manifest) error {
+		if b.Digest() != s.Bundle(c) || s.Type == "static" && b.IndexAt(c.Folder) != c.IndexHash {
+			return errors.New("static release changed")
+		}
+		if s.Type == "proxy" {
+			return b.CheckFiles(c.Folder, s.Health)
 		}
 		return nil
 	}
+}
+
+func (m SiteManager) checkFiles(ctx context.Context, s site.Site, c site.Candidate) error {
+	if s.Bundle(c) == "" {
+		return nil
+	}
+	manifest, err := static.Verify(ctx, m.host.publicRoot(), s.ID, s.Bundle(c))
+	if err != nil {
+		return err
+	}
+	return bundleCheck(s, c)(manifest)
+}
+
+func (m SiteManager) checkArtifact(ctx context.Context, db *inventory.Store, s site.Site, c site.Candidate) error {
+	if err := m.checkFiles(ctx, s, c); err != nil || s.Type == "static" {
+		return err
+	}
+	return m.checkOrigin(ctx, db, s, c)
+}
+
+func (m SiteManager) checkOrigin(ctx context.Context, db *inventory.Store, s site.Site, c site.Candidate) error {
 	if s.Recovery && !strings.HasPrefix(c.Origin.URL, "http://127.0.0.1:") {
 		return errors.New("private restore requires an approved loopback test origin")
 	}

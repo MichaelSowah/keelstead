@@ -223,7 +223,7 @@ printf '%s\n' '[["php","artisan","migrate","--force"]]' |
 
 Keelstead verifies every argument array against the corresponding staged command fingerprint before it creates the backup. The input limit is 1 MiB. Never put a credential into a command argument. `expand` is your compatibility declaration. Keelstead cannot prove the effects of arbitrary migration code. Defer destructive changes to a separate maintenance window.
 
-For a **static site**, use the same check and confirmation commands without schema or command flags. Production receives an independent copy of the verified static bundle. For a **reverse proxy**, also supply `--upstream=URL` to both commands. Explicitly authorize the production URL first. The approval binds its pinned address. Staging keeps its dedicated test endpoint.
+For a **static site**, use the same check and confirmation commands without schema or command flags. Production receives an independent copy of the verified static bundle. For a **reverse proxy**, also supply `--upstream=URL` to both commands. Production also receives a copy of the files that staging tested, and `--check` prints their number and size. A staging release without files removes them from production. Explicitly authorize the production URL first. The approval binds its pinned address. Staging keeps its dedicated test endpoint.
 
 Promotion preview validates routes without reloading Caddy. Successful promotions, updates and rollbacks on an existing hostname with a current configuration also avoid a reload for all site types. Check [which operations can interrupt opening or idle connections](DEPLOYMENT.md#switching-traffic) before scheduling other changes.
 
@@ -437,6 +437,11 @@ Run `keelstead ci history DOMAIN` on the host to inspect the last 25 accepted CI
 | `site authorize DOMAIN --upstream=URL` | Approve an exact production destination and print the pinned address. Use only trusted application services. |
 | `site deploy DOMAIN --upstream=URL --dry-run` | Check approval and preview the digest without calling the upstream. |
 | `site deploy DOMAIN --upstream=URL --private` | Require HTTP 200 from the approved destination without following redirects. |
+| `site deploy DOMAIN --upstream=URL --files=DIR [--root=FOLDER]` | Serve matching files before the application, optionally from one folder of the bundle. See [files before the application](DEPLOYMENT.md#files-before-the-application). |
+| `site deploy DOMAIN --upstream=URL --default-root` | Keep the files and serve the whole bundle again. |
+| `site deploy DOMAIN --upstream=URL --no-files` | Leave the files out of the next release. |
+
+Combine the file options with `--dry-run` or `--private`. Both print the number and size of the files that anyone can download. Without a file option, a new release keeps the files and folder of the active one.
 
 Use one deployment input and one mode. `--private` records a candidate without publishing a URL. `site discard DOMAIN --candidate=ID` clears that candidate and retains copied files. Use `site list` or `site status DOMAIN` to check active HTTPS readiness. The port and container columns show `-`. Neither type accepts a database, environment commands, one-off processes, container logs or container lifecycle commands.
 

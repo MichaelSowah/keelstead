@@ -250,30 +250,31 @@ func (l layout) siteFiles(ctx context.Context, tmp string, w *backup.Writer, db 
 			return err
 		}
 		env.Revisions = append(env.Revisions, backup.Revision{Number: n, Mode: mode, Release: c})
-		if s.Type != "static" {
+		digest := s.Bundle(c)
+		if digest == "" {
 			continue
 		}
-		manifest, saved := bundles[c.Digest]
+		manifest, saved := bundles[digest]
 		if !saved {
-			if manifest, err = static.Verify(ctx, l.publicRoot(), s.ID, c.Digest); err != nil {
+			if manifest, err = static.Verify(ctx, l.publicRoot(), s.ID, digest); err != nil {
 				return err
 			}
 		}
 		// Releases can serve different folders of the same bundle.
-		if manifest.IndexAt(c.Folder) != c.IndexHash {
-			return errors.New("static index mismatch")
+		if err = bundleCheck(s, c)(manifest); err != nil {
+			return err
 		}
 		if saved {
 			continue
 		}
-		path, err := static.Directory(l.publicRoot(), s.ID, c.Digest)
+		path, err := static.Directory(l.publicRoot(), s.ID, digest)
 		if err != nil {
 			return err
 		}
-		if err = w.Path(prefix+"static/"+c.Digest, path); err != nil {
+		if err = w.Path(prefix+"static/"+digest, path); err != nil {
 			return err
 		}
-		bundles[c.Digest] = manifest
+		bundles[digest] = manifest
 	}
 	if s.Type == "node" {
 		if err := w.NodeRecord(*env); err != nil {

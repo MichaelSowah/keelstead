@@ -40,6 +40,27 @@ func folderFlags(flags *flag.FlagSet) func() (*string, bool) {
 	}
 }
 
+// fileFlags adds --files and --no-files with the same rules.
+func fileFlags(flags *flag.FlagSet) func() (*string, bool) {
+	var files *string
+	var none, invalid bool
+	flags.Func("files", "directory of files served before the upstream", func(v string) error {
+		invalid = invalid || files != nil || v == ""
+		files = &v
+		return nil
+	})
+	flags.BoolFunc("no-files", "serve no files before the upstream", func(v string) error {
+		none, invalid = true, invalid || v != "true"
+		return nil
+	})
+	return func() (*string, bool) {
+		if none && files == nil {
+			return new(string), !invalid
+		}
+		return files, !none && !invalid
+	}
+}
+
 func parseRun(args []string) (o host.RunOptions, ok bool) {
 	sep := slices.Index(args, "--")
 	if sep < 1 || sep+1 >= len(args) {

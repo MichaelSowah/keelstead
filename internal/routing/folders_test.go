@@ -156,7 +156,7 @@ func TestFolderMarkerConflicts(t *testing.T) {
 		t.Fatal("kept the aborted folder")
 	}
 	// Never change what a live revision serves.
-	if l.checkRoot(folderRoot{filesID, "files.test", 2, "other"}, true) == nil || !l.folder("2", "web/en") {
+	if l.checkRoot(folderRoot{filesID, "files.test", 2, "", "other"}, true) == nil || !l.folder("2", "web/en") {
 		t.Fatal("changed the folder of a live revision")
 	}
 	// Refuse content that Keelstead did not write.

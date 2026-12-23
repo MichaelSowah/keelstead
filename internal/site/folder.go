@@ -33,6 +33,18 @@ func (c Candidate) SameRelease(o Candidate) bool {
 	return c.Image == o.Image && c.Digest == o.Digest && c.Folder == o.Folder && c.Files == o.Files
 }
 
+// Bundle is the digest of the published files a release of a direct site
+// needs. Containers and proxies without files have none.
+func (s Spec) Bundle(c Candidate) string {
+	switch s.Type {
+	case "static":
+		return c.Digest
+	case "proxy":
+		return c.Files
+	}
+	return ""
+}
+
 // CommandFolder is where workers, schedulers and one-off commands start.
 // PHP commands stay in the application directory. Its folder is only the
 // document root. Direct sites have no commands.
@@ -66,6 +78,7 @@ const (
 	FolderUnsupported FolderError = "folder_unsupported"
 	FolderSetting     FolderError = "folder_setting"
 	FolderIndex       FolderError = "folder_index"
+	FolderHealth      FolderError = "folder_health"
 	FolderUpgrade     FolderError = "folder_upgrade"
 	FolderAmbiguous   FolderError = "folder_ambiguous"
 )
@@ -84,6 +97,8 @@ func (e FolderError) Error() string {
 		return "remove SERVER_ROOT from the environment first"
 	case FolderIndex:
 		return "that folder needs an index.html file"
+	case FolderHealth:
+		return "a file at the health check path would hide the application's own answer; remove or rename it"
 	case FolderUpgrade:
 		return "choosing a folder requires inventory schema 28; run keelstead inventory upgrade --to=28 first"
 	case FolderAmbiguous:

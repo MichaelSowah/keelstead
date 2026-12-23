@@ -67,6 +67,7 @@ const usage = `Keelstead — single-server host management
   keelstead site create DOMAIN --type=proxy [--health=/]
   keelstead site authorize DOMAIN (--upstream=URL | --test-upstream=URL)
   keelstead site deploy DOMAIN (--dir=PATH | --upstream=URL) (--dry-run | --private [--expected-revision=N])
+  keelstead site deploy DOMAIN --upstream=URL (--files=DIR [--root=FOLDER | --default-root] | --no-files) (--dry-run | --private [--expected-revision=N])
   keelstead site env list DOMAIN
   keelstead site env set DOMAIN KEY=value
   keelstead site env set DOMAIN KEY --secret

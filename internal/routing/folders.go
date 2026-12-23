@@ -13,9 +13,10 @@ import (
 	"strings"
 
 	"github.com/keelstead/keelstead/internal/site"
+	"github.com/keelstead/keelstead/internal/static"
 )
 
-// Each release of a site with folders has one empty file whose location
+// Each release of a direct site with folders has one empty file whose location
 // names the folder, such as .roots/SITE/REVISION/dist/en/.folder. Caddy reads
 // it once per request, so a switch between folders needs no reload.
 const folderMarker = ".folder"
@@ -23,13 +24,14 @@ const folderMarker = ".folder"
 type folderRoot struct {
 	site, domain string
 	revision     int64
+	files        string // Bundle served before a proxy, if any.
 	folder       string
 }
 
 // folderPatterns covers no folder and every depth a saved name may have.
-func folderPatterns() string {
-	patterns := make([]string, 0, site.FolderDepth+1)
-	for n := range site.FolderDepth + 1 {
+func folderPatterns(depth int) string {
+	patterns := make([]string, 0, depth+1)
+	for n := range depth + 1 {
 		patterns = append(patterns, strings.Repeat("*/", n)+folderMarker)
 	}
 	return strings.Join(patterns, " ")
@@ -49,7 +51,42 @@ func folderBlock(root, id, content string) string {
                 vars ks_folder {folder}
 %s            }
             respond 503
-`, filepath.Join(root, ".roots", id), folderPatterns(), content)
+`, filepath.Join(root, ".roots", id), folderPatterns(site.FolderDepth), content)
+}
+
+// filesBlock answers GET and HEAD for an exact regular file of the bundle
+// and forwards everything else unchanged. The path must be spelled exactly:
+// no empty, dot or backslash segment and no trailing slash. It never lists.
+func filesBlock(root, id, forward string) string {
+	return fmt.Sprintf(`            @folder file {
+                root "%[1]s/{vars.ks_revision}"
+                try_files %[2]s
+            }
+            handle @folder {
+                map {file_match.relative} {bundle} {folder} {
+                    ~^/?([a-f0-9]{64})/?(.*?)/?[.]folder$ "${1}" "${2}"
+                    default none ""
+                }
+                vars ks_files {bundle}
+                vars ks_folder {folder}
+                @exact {
+                    method GET HEAD
+                    vars_regexp {path} ^(/[^/.\\][^/\\]*)+$
+                    file {
+                        root "%[3]s/{vars.ks_files}/public/{vars.ks_folder}"
+                        try_files {path}
+                    }
+                }
+                handle @exact {
+                    root * "%[3]s/{vars.ks_files}/public/{vars.ks_folder}"
+                    header X-Keelstead-Revision {vars.ks_revision}
+                    file_server
+                }
+                handle {
+%[4]s                }
+            }
+            respond 503
+`, filepath.Join(root, ".roots", id), folderPatterns(site.FolderDepth+1), filepath.Join(static.Root, id), indent(indent(forward)))
 }
 
 func (c Caddy) liveRevision(domain string) (string, error) {
@@ -103,6 +140,12 @@ func (c Caddy) writeRoot(r folderRoot, revision string, create bool) error {
 	dir := filepath.Dir(c.path)
 	parts := []string{"keelstead", ".roots", r.site, revision}
 	fixed := len(parts)
+	if r.files != "" {
+		if _, err := static.Directory(static.Root, r.site, r.files); err != nil {
+			return err
+		}
+		parts = append(parts, r.files)
+	}
 	if r.folder != "" && r.folder != "." {
 		if err := site.ValidFolder(r.folder); err != nil {
 			return err
@@ -148,7 +191,7 @@ func (c Caddy) staleRoot(dir string, depth int) error {
 	if err != nil {
 		return err
 	}
-	if len(entries) > 1 || depth > site.FolderDepth {
+	if len(entries) > 1 || depth > site.FolderDepth+1 {
 		return errFolderMarker
 	}
 	for _, e := range entries {
@@ -183,7 +226,7 @@ func folderStep(from, to Config) (Config, bool) {
 		if step.roots == nil {
 			step.roots = map[string]folderRoot{}
 		}
-		step.roots[domain] = folderRoot{r.site, domain, revision, ""}
+		step.roots[domain] = folderRoot{r.site, domain, revision, "", ""}
 		needed = true
 	}
 	return step, needed

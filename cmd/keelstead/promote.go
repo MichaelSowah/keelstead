@@ -69,6 +69,7 @@ func promoteCommand(args []string, in io.Reader, out, errs io.Writer, m host.Sit
 			fmt.Fprintln(out, "Static digest:", plan.Target.Digest)
 		case "proxy":
 			fmt.Fprintln(out, "Production upstream:", plan.Target.Origin.URL, plan.Target.Origin.Address)
+			showServed(out, plan.Target, plan.Served, plan.Production.Active.Files != "")
 		default:
 			fmt.Fprintln(out, "Image:", plan.Target.Image)
 		}

@@ -106,7 +106,7 @@ https://%s {
 			return head + files + tail, nil
 		}
 		if !s.Stopped {
-			cfg.roots[s.Domain] = folderRoot{s.ID, s.Domain, s.Revision, s.Active.Folder}
+			cfg.roots[s.Domain] = folderRoot{s.ID, s.Domain, s.Revision, "", s.Active.Folder}
 		}
 		return head + folderBlock(root, s.ID, indent(files)) + tail, nil
 	}
@@ -119,8 +119,9 @@ https://%s {
 	}
 	// A pin is immutable even after the marker changes. A request that has
 	// already selected a release must be able to finish against that origin.
+	forward := ""
 	for _, scheme := range []string{"http", "https"} {
-		head += fmt.Sprintf(`            @%[1]sOrigin file {
+		forward += fmt.Sprintf(`            @%[1]sOrigin file {
                 root "%[2]s/{vars.ks_digest}/%[1]s"
                 try_files */*
             }
@@ -134,14 +135,21 @@ https://%s {
 `, scheme, filepath.Join(root, ".pins", s.ID))
 		if scheme == "https" {
 			// Never reuse TLS connections across names sharing an IP.
-			head += `                    transport http {
+			forward += `                    transport http {
                         tls
                         tls_server_name {authority}
                         keepalive off
                     }
 `
 		}
-		head += "                }\n            }\n"
+		forward += "                }\n            }\n"
 	}
-	return head + "            respond 503\n" + tail, nil
+	forward += "            respond 503\n"
+	if !s.HasFolders() {
+		return head + forward + tail, nil
+	}
+	if !s.Stopped {
+		cfg.roots[s.Domain] = folderRoot{s.ID, s.Domain, s.Revision, s.Active.Files, s.Active.Folder}
+	}
+	return head + filesBlock(root, s.ID, forward) + tail, nil
 }

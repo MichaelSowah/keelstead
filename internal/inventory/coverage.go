@@ -36,9 +36,17 @@ func (s *Store) RetirementBinding(ctx context.Context, id string) (RetiredSite, 
 		return zero, nil, errors.New("missing retirement binding")
 	}
 	var digests []string
-	if rows[0].Type == "static" {
-		items, e := s.db.QueryContext(ctx, `SELECT DISTINCT coalesce(a.digest,'') FROM candidates c
- LEFT JOIN route_artifacts a ON a.job_id=c.job_id WHERE c.site_id=? ORDER BY 1`, id)
+	bundles := ""
+	switch {
+	case rows[0].Type == "static":
+		bundles = `SELECT DISTINCT coalesce(a.digest,'') FROM candidates c
+ LEFT JOIN route_artifacts a ON a.job_id=c.job_id WHERE c.site_id=? ORDER BY 1`
+	case rows[0].Type == "proxy" && version >= FolderSchemaVersion:
+		bundles = `SELECT DISTINCT f.files FROM candidates c
+ JOIN release_folders f ON f.job_id=c.job_id WHERE c.site_id=? AND f.files<>'' ORDER BY 1`
+	}
+	if bundles != "" {
+		items, e := s.db.QueryContext(ctx, bundles, id)
 		if e != nil {
 			return zero, nil, e
 		}

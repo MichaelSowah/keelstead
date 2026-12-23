@@ -202,7 +202,7 @@ func inspectBundle(ctx context.Context, parent *os.File, digest string, indexes 
 	if err = tree.walk(ctx, public, "", 0); err != nil {
 		return 0, err
 	}
-	if tree.manifest.Digest() != digest || len(indexes) == 0 {
+	if tree.manifest.Digest() != digest {
 		return 0, errors.New("static content mismatch")
 	}
 	for folder, index := range indexes {
