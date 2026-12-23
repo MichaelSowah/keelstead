@@ -19,7 +19,7 @@ for source, hooks in [
     ('backup.go', [('capture, stop := watchCapture(ctx)', 'claim'),
                    ('if err = checkArchive(ctx, path, r);', 'verification'),
                    ('if err = parent.Sync();', 'publish-sync'),
-                   ('return r, l.recordArchiveCoverage(ctx, m, r)', 'records')]),
+                   ('return l.publishCoverage(ctx, m, published, r)', 'records')]),
     ('routes.go', [('if s.Direct() && op == "site.restart" {', 'writer')]),
 ]:
     text = (host/source).read_text()
