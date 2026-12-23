@@ -1,0 +1,201 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+package host
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/google/uuid"
+)
+
+// A2 feasibility fixture. File bytes come from the real renderers.
+// Link, loader and activation observations stand in for systemd in this lab.
+type unitPair struct{ Service, Timer string }
+type timerSnapshot struct {
+	Disk, Loaded    unitPair
+	Enabled, Active bool
+}
+type scheduleIntent struct {
+	Server, Target, Scope, Old, Daily             string
+	OldOffsite, Offsite, Enabled, Active, Disable bool
+}
+
+func (i scheduleIntent) boundaries() []timerSnapshot {
+	var s timerSnapshot
+	if i.Old != "" {
+		s.Disk = unitPair{string(serviceFile(i.Server, i.Scope, i.OldOffsite)), string(timerFile(i.Old))}
+		s.Loaded = s.Disk
+		s.Enabled = i.Enabled
+		s.Active = i.Active
+	}
+	steps := []timerSnapshot{s}
+	if i.Disable {
+		s.Enabled = false
+		steps = append(steps, s)
+		s.Active = false
+		return append(steps, s)
+	}
+	s.Disk.Service = string(serviceFile(i.Server, i.Scope, i.Offsite))
+	steps = append(steps, s)
+	s.Disk.Timer = string(timerFile(i.Daily))
+	steps = append(steps, s)
+	s.Loaded = s.Disk
+	steps = append(steps, s)
+	s.Enabled = true
+	steps = append(steps, s)
+	s.Active = true
+	return append(steps, s)
+}
+
+// Only a verified final state is a success. Never infer a restart from
+// enabled+active alone when an already active timer was edited.
+func (i scheduleIntent) recover(got timerSnapshot, fired, unknown bool) string {
+	if fired || unknown {
+		return "review"
+	}
+	steps := i.boundaries()
+	last := len(steps) - 1
+	match := -1
+	for n, s := range steps {
+		if got == s {
+			if match >= 0 {
+				return "review"
+			}
+			match = n
+		}
+	}
+	switch match {
+	case -1:
+		return "review"
+	case 0:
+		return "unchanged"
+	case last:
+		return "settled"
+	default:
+		return "partial"
+	}
+}
+
+func TestDataSchedule(t *testing.T) {
+	for _, kind := range []string{"new", "edit", "active", "disabled", "disable", "host"} {
+		t.Run(kind, func(t *testing.T) {
+			m, _ := deploymentLab(t)
+			l, b := queueFixture(t, m)
+			b.Environment = uuid.NewString()
+			i := scheduleIntent{Server: b.Server, Target: b.Environment, Scope: b.Environment, Old: "02:10", Daily: "04:30", Offsite: true}
+			op, domain := "site-schedule", "one.test"
+			if kind == "new" {
+				i.Old = ""
+			}
+			if kind == "active" || kind == "disable" {
+				i.Enabled = true
+				i.Active = true
+			}
+			if kind == "disable" {
+				i.Disable = true
+				op = "site-unschedule"
+			}
+			if kind == "disabled" {
+				i.Disable = true
+				op = "site-unschedule"
+			}
+			if kind == "host" {
+				i.Scope = "host"
+				i.Target = b.Server
+				b.Environment = b.Server
+				op, domain = "host-schedule", "ks-"+b.Server+".localhost"
+			}
+			id := l.Add(op, domain, 0, b, i)
+			l.Claim(t.Context(), id, op, "io")
+			steps := i.boundaries()
+			for at, expected := range steps {
+				// Supply only the authenticated unfinished payload and the observed
+				// filesystem/loader snapshot to the decision, never the step number.
+				var intent scheduleIntent
+				l.Read(id, &intent)
+				if intent != i {
+					t.Fatal("lost intent")
+				}
+				dir := t.TempDir()
+				service := filepath.Join(dir, "keelstead-backup-"+i.Target+".service")
+				timer := (scheduler{dir: dir}).timer(i.Target)
+				readFile := func(path, text string) string {
+					if text != "" {
+						must(t, replaceUnit(path, []byte(text)))
+					}
+					data, e := os.ReadFile(path)
+					if e != nil && !(os.IsNotExist(e) && text == "") {
+						t.Fatal(e)
+					}
+					return string(data)
+				}
+				actual := expected
+				actual.Disk = unitPair{readFile(service, expected.Disk.Service), readFile(timer, expected.Disk.Timer)}
+				verdict := intent.recover(actual, false, false)
+				want := "partial"
+				switch {
+				case kind == "disabled" || kind == "active" && at >= 3:
+					want = "review"
+				case at == 0:
+					want = "unchanged"
+				case at == len(steps)-1:
+					want = "settled"
+				}
+				if verdict != want {
+					t.Fatalf("boundary %d got %s want %s", at, verdict, want)
+				}
+				if verdict == "settled" && at < len(steps)-1 {
+					t.Fatal("early success")
+				}
+				if verdict == "unchanged" && at != 0 {
+					t.Fatal("missed effect")
+				}
+				if verdict == "partial" {
+					// A provable prefix can resume at the next distinct step only.
+					if at < 1 || at == len(steps)-1 || actual != steps[at] {
+						t.Fatal("bad prefix")
+					}
+					// Simulate reconciliation on an isolated copy. Never
+					// issue a second restart if several steps match.
+					next := actual
+					restarts := 0
+					for range len(steps) {
+						if intent.recover(next, false, false) != "partial" {
+							break
+						}
+						for n, s := range intent.boundaries() {
+							if next != s {
+								continue
+							}
+							next = steps[n+1]
+							if !s.Active && next.Active {
+								restarts++
+							}
+							break
+						}
+					}
+					if restarts > 1 || intent.recover(next, false, false) != intent.recover(steps[len(steps)-1], false, false) {
+						t.Fatal("incomplete recovery")
+					}
+
+				}
+				if intent.recover(actual, true, false) != "review" || intent.recover(actual, false, true) != "review" {
+					t.Fatal("ambiguous catch-up")
+				}
+				if actual.Disk.Service != "" {
+					if !bytes.Equal(read(t, service), []byte(actual.Disk.Service)) {
+						t.Fatal("service changed")
+					}
+					actual.Disk.Service += "foreign"
+					if intent.recover(actual, false, false) != "review" {
+						t.Fatal("foreign unit")
+					}
+				}
+				t.Log(kind, at, verdict)
+			}
+			// Each observation used a new disposable copy of the unfinished job.
+		})
+	}
+}

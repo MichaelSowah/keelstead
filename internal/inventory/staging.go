@@ -221,3 +221,9 @@ func (s *Store) RecordSeedIntent(stage site.Site) error {
 	_, e := s.db.Exec("INSERT INTO jobs(id,operation,target,step,finished_at,request_id) VALUES(?,'site.seed',?,'intent',CURRENT_TIMESTAMP,?)", uuid.NewString(), stage.Database.ID, s.request)
 	return e
 }
+
+// Never copy into an environment that ran even a discarded candidate.
+func (s *Store) UnusedStage(ctx context.Context, id string) bool {
+	var used bool
+	return s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM candidates WHERE site_id=?)", id).Scan(&used) == nil && !used
+}

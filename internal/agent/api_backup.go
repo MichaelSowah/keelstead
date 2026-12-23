@@ -161,6 +161,12 @@ func (a *authenticator) acceptBackup(ctx context.Context, r management.Request, 
 		}
 		return management.Response{}, errParallelRetry
 	}
+	if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM api_actions WHERE actor=? AND key_hash=?)", actor, a.s.mac("actions/key/"+actor, []byte(r.Key))).Scan(&duplicate); err != nil {
+		return empty, err
+	}
+	if duplicate {
+		return a.deny(ctx, "conflict"), nil
+	}
 	switch {
 	case errors.Is(bindErr, site.ErrMissing):
 		return a.deny(ctx, "not_found"), nil
@@ -174,21 +180,8 @@ func (a *authenticator) acceptBackup(ctx context.Context, r management.Request, 
 	if domain == "" || b.Environment != r.Target || !backup.ValidID(b.Server) || !backup.ValidID(b.Inventory) || b.StageID != "" {
 		return empty, errors.New("invalid backup binding")
 	}
-	var active, same int
-	var last sql.NullInt64
-	err = tx.QueryRowContext(ctx, `SELECT count(*),count(*) FILTER(WHERE environment=?),
- (SELECT max(accepted) FROM api_backups WHERE environment=?) FROM api_backups
- WHERE state IN ('queued','waiting','running','incompatible')`, r.Target, r.Target).Scan(&active, &same, &last)
-	if err != nil {
-		return empty, err
-	}
-	if active >= 2 || same > 0 {
-		return a.deny(ctx, "backup_limit"), nil
-	}
-	if last.Valid && last.Int64+900 > now {
-		res := a.deny(ctx, "backup_limit")
-		res.Retry = int(last.Int64 + 900 - now)
-		return res, nil
+	if res, e := a.captureLimit(ctx, tx, r.Target, now); e != nil || res.Code != "" {
+		return res, e
 	}
 	input := Request{ID: uuid.NewString(), Operation: "backup", Domain: domain, ExpectedRevision: *r.Revision}
 	if err = input.Validate(); err != nil {
@@ -268,4 +261,38 @@ func (s *store) waitingRollback(ctx context.Context, j Job) bool {
           AND a.fingerprint=r.fingerprint AND r.state='waiting' AND a.state='waiting'
           AND a.operation='rollback' AND r.operation=a.operation)`, j.ID, j.Actor).Scan(&allowed)
 	return err == nil && allowed
+}
+
+// Count both admission paths, including published sets still sending.
+// A host action uses the server UUID. It covers every live environment.
+func captureCounts(ctx context.Context, tx *sql.Tx, target string) (int, int, sql.NullInt64, error) {
+	var active, same int
+	var last sql.NullInt64
+	e := tx.QueryRowContext(ctx, `WITH captures AS (
+ SELECT environment,0 AS whole FROM api_backups WHERE state IN `+unfinishedStates+` UNION ALL
+ SELECT environment,operation='host-backup' FROM api_actions
+ WHERE state IN `+unfinishedStates+` AND operation IN (`+captureOps+`))
+ SELECT count(*), count(*) FILTER(WHERE whole OR environment=?1),
+ (SELECT max(last) FROM (
+  SELECT max(accepted) AS last FROM api_backups WHERE environment=?1
+  UNION ALL SELECT max(accepted) FROM api_actions WHERE environment=?1 AND operation IN (`+captureOps+`)))
+ FROM captures`, target).Scan(&active, &same, &last)
+	return active, same, last, e
+}
+
+func (a *authenticator) captureLimit(ctx context.Context, tx *sql.Tx, target string, now int64) (management.Response, error) {
+	var empty management.Response
+	active, same, last, err := captureCounts(ctx, tx, target)
+	if err != nil {
+		return empty, err
+	}
+	if active >= 2 || same > 0 {
+		return a.deny(ctx, "backup_limit"), nil
+	}
+	if last.Valid && last.Int64+900 > now {
+		res := a.deny(ctx, "backup_limit")
+		res.Retry = min(900, int(last.Int64+900-now))
+		return res, nil
+	}
+	return empty, nil
 }

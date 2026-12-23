@@ -303,7 +303,7 @@ func (x purgeRunner) plan(ctx context.Context, db *inventory.Store, id string, c
 	if !state.Waived && p.Database.ID != "" {
 		return out, errors.New(DatabaseWaiver)
 	}
-	if _, wait, e := agent.InspectRetirement(ctx, filepath.Join(l.data, "queue.db"), id); e != nil {
+	if _, wait, e := agent.InspectRetirementWithKey(ctx, filepath.Join(l.data, "queue.db"), id, l.key()); e != nil {
 		return out, e
 	} else if len(wait) > 0 {
 		return out, errors.New(wait[0])

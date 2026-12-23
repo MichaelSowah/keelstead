@@ -16,6 +16,16 @@ import (
 
 func (m SiteManager) ManagementDeployment(ctx context.Context, id, op string, in management.Selection) (p management.DeploymentPlan, b agent.Binding, err error) {
 	err = m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) error {
+		if management.ScheduleAction(op) {
+			var e error
+			p, b, e = m.scheduleReview(ctx, db, h, id, op, in)
+			return e
+		}
+		if management.BackupAction(op) {
+			review, e := m.archivePlan(ctx, db, h, id, op, in)
+			p, b = review.plan, review.binding
+			return e
+		}
 		s, e := db.ActiveEnvironment(ctx, id)
 		if e != nil {
 			return e
@@ -29,6 +39,13 @@ func (m SiteManager) ManagementDeployment(ctx context.Context, id, op string, in
 		}
 		b = agent.Binding{Server: h.ID, Inventory: inv, Environment: id, Config: s.Config}
 		b.Pair = assignment(s, op, in)
+		if op == copyAction {
+			prod, _, err := stagePair(ctx, db, s, "stage-retire")
+			if err != nil {
+				return err
+			}
+			b.Source = &agent.UploadSource{Version: 1, Production: prod.ID, ProductionRevision: prod.Revision, Baseline: s.BaselineID}
+		}
 		if op == "stage-promote" {
 			_, b.Pair, e = promotionPair(ctx, db, s)
 			if e != nil {
@@ -57,7 +74,7 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 	var p management.DeploymentPlan
 	const invalid = agent.Refusal("invalid")
 	const stale = agent.Refusal("stale_plan")
-	stage := op == "stage-retire" || management.StageVerb(op) != op
+	stage := management.ExpiryAction(op) || op == copyAction || op == "stage-retire" || management.StageVerb(op) != op
 	if s.Recovery || (!stage && s.EnvironmentName != "production" && !(management.ConfigAction(op) && s.EnvironmentName == "staging")) || !management.DeploymentAction(op) {
 		return p, invalid
 	}
@@ -65,6 +82,29 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 		return p, stale
 	}
 	p = management.DeploymentPlan{Action: op, Domain: s.Domain, Type: s.Type, Revision: s.Revision, Health: s.Health, Config: s.Config, Repository: s.Repository, Visibility: s.Mode, Release: releaseDigest(s.Active)}
+	if management.ExpiryAction(op) {
+		prod, pair, e := stagePair(ctx, db, s, "stage-retire")
+		if e != nil {
+			return p, e
+		}
+		pending, e := db.PendingRetirement()
+		if e != nil || pending.SiteID == s.ID {
+			return p, agent.Refusal("retirement_pending")
+		}
+		p.StageDomain, p.Baseline, p.Protected = prod.Domain, pair.Baseline, management.RuntimeProtected(op)
+		p.Plan = planHash(op, b.Server, b.Inventory, prod.ID, s.ID, pair.Baseline, s.Revision)
+		return p, nil
+	}
+	if op == copyAction {
+		roots, e := m.uploadReview(ctx, db, s, b, &p)
+		if e == nil {
+			roots.close()
+		}
+		return p, e
+	}
+	if op == "database-create" {
+		return databaseReview(db, s, b, p, in.Name)
+	}
 	if management.ConfigAction(op) {
 		return m.configPlan(db, s, b, p, in)
 	}

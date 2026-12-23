@@ -23,7 +23,8 @@ type Summary struct {
 // "below-target" or "unknown" when the container engine could not be
 // inspected in time; the list never waits for a busy engine.
 type SiteItem struct {
-	PHPVersion string `json:"phpVersion,omitempty"`
+	ExpiryAlert string `json:"expiryAlert,omitempty"`
+	PHPVersion  string `json:"phpVersion,omitempty"`
 	Summary
 	// Environment is "production" or "staging".
 	Environment  string  `json:"environment"`
@@ -127,6 +128,8 @@ type DomainList struct {
 // the size could not be read in time or the database is incomplete. Physical
 // names, roles and credentials never leave the agent.
 type Database struct {
+	Access    string `json:"access,omitempty"`
+	Applied   bool   `json:"applied,omitempty"`
 	Name      string `json:"name"`
 	Engine    string `json:"engine"`
 	Status    string `json:"status"`
@@ -152,9 +155,15 @@ type RecoveryPoint struct {
 
 // BackupSchedule is a site's daily backup timer: Daily is HH:MM in UTC.
 type BackupSchedule struct {
-	Daily   string `json:"daily"`
-	Offsite bool   `json:"offsite"`
-	Active  bool   `json:"active"`
+	LastFailed   bool   `json:"lastFailed,omitempty"`
+	Installed    bool   `json:"installed"`
+	Enabled      bool   `json:"enabled"`
+	Inconsistent bool   `json:"inconsistent"`
+	Next         string `json:"next,omitempty"`
+	Last         string `json:"last,omitempty"`
+	Daily        string `json:"daily"`
+	Offsite      bool   `json:"offsite"`
+	Active       bool   `json:"active"`
 }
 
 // BackupList holds a site's newest recovery points and its schedule, or
@@ -292,6 +301,17 @@ type AuditEvent struct {
 
 // AuditEvents are the event codes the audit read returns.
 var AuditEvents = map[string]bool{
+	"host-backup.accepted": true, "host-backup.transition": true,
+	"site-backup-offsite.accepted": true, "site-backup-offsite.transition": true,
+	"host-verify.accepted": true, "host-verify.transition": true,
+	"site-verify.accepted": true, "site-verify.transition": true,
+	"host-push.accepted": true, "host-push.transition": true,
+	"site-push.accepted": true, "site-push.transition": true,
+	"site-schedule.accepted": true, "site-schedule.transition": true,
+	"host-schedule.accepted": true, "host-schedule.transition": true,
+	"site-unschedule.accepted": true, "site-unschedule.transition": true,
+	"host-unschedule.accepted": true, "host-unschedule.transition": true,
+
 	"worker-scale.accepted": true, "worker-scale.transition": true,
 	"worker-disable.accepted": true, "worker-disable.transition": true,
 	"scheduler-disable.accepted": true, "scheduler-disable.transition": true,
@@ -299,6 +319,7 @@ var AuditEvents = map[string]bool{
 	"scheduler-enable.accepted": true, "scheduler-enable.transition": true,
 	"env-set.accepted": true, "env-set.transition": true,
 	"env-unset.accepted": true, "env-unset.transition": true,
+	"database-create.accepted": true, "database-create.transition": true,
 	"uploads-enable.accepted": true, "uploads-enable.transition": true,
 	"stage-prepare.accepted": true, "stage-prepare.transition": true,
 	"stage-create.accepted": true, "stage-create.transition": true,
@@ -310,6 +331,12 @@ var AuditEvents = map[string]bool{
 	"stage-activate.accepted": true, "stage-activate.transition": true,
 	"stage-retire.accepted": true, "stage-retire.transition": true, "retire.accepted": true, "retire.transition": true,
 	"stage-promote.accepted": true, "stage-promote.transition": true,
+	"stage-copy-uploads.accepted": true, "stage-copy-uploads.transition": true,
+	"stage-expire-7.accepted": true, "stage-expire-7.transition": true,
+	"stage-expire-14.accepted": true, "stage-expire-14.transition": true,
+	"stage-expire-30.accepted": true, "stage-expire-30.transition": true,
+	"stage-expire-off.accepted": true, "stage-expire-off.transition": true,
+	"stage-expiry.claimed": true, "stage-expiry.blocked": true,
 	"stage-seed.accepted": true, "stage-seed.transition": true,
 	"reauth.verified": true, "loopback.publish": true,
 	"launch.accepted": true, "launch.transition": true,
@@ -422,6 +449,14 @@ type StageFacts struct {
 	Egress    string            `json:"egress"`
 }
 type Staging struct {
+	Expiry    string `json:"expiry,omitempty"`
+	Deadline  int64  `json:"deadline,omitempty"`
+	CopyID    string `json:"-"`
+	ParentID  string `json:"-"`
+	Clone     string `json:"-"`
+	Server    string `json:"-"`
+	Inventory string `json:"-"`
+
 	Facts        *StageFacts     `json:"facts,omitempty"`
 	HistoryTotal int             `json:"historyTotal,omitempty"`
 	History      []MigrationFact `json:"history,omitempty"`
@@ -473,6 +508,8 @@ type JobPage struct {
 	NextCursor string       `json:"nextCursor"`
 }
 type JobStatus struct {
+	CanCancel         bool     `json:"canCancel,omitempty"`
+	Archive           string   `json:"archiveId,omitempty"`
 	SafetyBackup      string   `json:"safetyBackup,omitempty"`
 	CommittedRevision int64    `json:"committedRevision,omitempty"`
 	PendingFollowUps  []string `json:"pendingFollowUps,omitempty"`
@@ -508,6 +545,9 @@ func MigrationPage(view string) (int, int, bool) {
 
 func parseRead(r *http.Request, req *Request) {
 	if r.Method != "GET" || r.ContentLength != 0 || r.URL.RawPath != "" || r.URL.ForceQuery {
+		return
+	}
+	if parseCatalogue(r, req) {
 		return
 	}
 	const list = "/api/v1/environments"

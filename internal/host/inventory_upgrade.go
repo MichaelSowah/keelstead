@@ -48,7 +48,7 @@ func (l layout) checkUpgradeIdle(ctx context.Context, db *inventory.Store) error
 			return scanErr
 		}
 		for _, t := range tickets {
-			if t.active || t.copying {
+			if t.active || t.copying || t.working {
 				return fmt.Errorf("inventory upgrade refused: active %s operation", t.kind)
 			}
 		}

@@ -7,6 +7,7 @@ export interface Summary { id: string; domain: string; type: string; revision: n
 export type WorkerHealth = 'none' | 'healthy' | 'below-target' | 'unknown'
 // One row of GET /environments. See docs/milestones/v0.3.8-site-list.md.
 export interface SiteItem extends Summary {
+  expiryAlert?: 'renew' | 'overdue'
   environment: 'production' | 'staging'
   state: string
   lastBackupAt: string | null
@@ -16,7 +17,7 @@ export interface Page { items: SiteItem[]; nextCursor: string }
 const workerHealth = ['none', 'healthy', 'below-target', 'unknown']
 export const validSiteItem = (item: SiteItem) => validID(item.id) && typeof item.domain === 'string' &&
   typeof item.state === 'string' && (item.lastBackupAt === null || typeof item.lastBackupAt === 'string') &&
-  workerHealth.includes(item.workers) && ['production', 'staging'].includes(item.environment)
+  (item.expiryAlert === undefined || ['renew','overdue'].includes(item.expiryAlert)) && workerHealth.includes(item.workers) && ['production', 'staging'].includes(item.environment)
 export interface Environment extends Summary {
   state: string
   lastBackupAt: string | null
@@ -89,11 +90,15 @@ export const validDomain = (d: Domain) => typeof d.domain === 'string' && d.doma
 export interface Database {
   name: string
   engine: 'postgresql-16'
-  status: 'ready' | 'incomplete'
+  access?: 'unknown' | 'verified'
+  applied?: boolean
+  status: 'ready' | 'incomplete' | 'provisioning'
   sizeBytes: number | null
 }
 export const validDatabase = (d: Database) => typeof d.name === 'string' && /^[a-z][a-z0-9_]{0,30}$/.test(d.name) &&
-  d.engine === 'postgresql-16' && ['ready', 'incomplete'].includes(d.status) &&
+  d.engine === 'postgresql-16' && ['ready', 'incomplete', 'provisioning'].includes(d.status) &&
+  (d.access === undefined || ['unknown','verified'].includes(d.access)) &&
+  (d.applied === undefined || typeof d.applied === 'boolean') &&
   (d.sizeBytes === null || Number.isSafeInteger(d.sizeBytes) && d.sizeBytes >= 0)
 // A site's local backup and its last operator check. No checksum or contents.
 export interface RecoveryPoint {
@@ -103,7 +108,15 @@ export interface RecoveryPoint {
   offsite: boolean
   check: 'passed' | 'failed' | 'unchecked'
 }
-export interface BackupSchedule { daily: string; offsite: boolean; active: boolean }
+export interface BackupSchedule {
+  daily: string
+  offsite: boolean
+  active: boolean
+  installed: boolean
+  enabled: boolean
+  inconsistent: boolean
+  lastFailed?: boolean
+}
 export interface BackupList { items: RecoveryPoint[]; schedule: BackupSchedule | null }
 export const validRecoveryPoint = (b: RecoveryPoint) => validID(b.id) &&
   typeof b.completedAt === 'string' && !Number.isNaN(Date.parse(b.completedAt)) &&
@@ -112,7 +125,9 @@ export const validRecoveryPoint = (b: RecoveryPoint) => validID(b.id) &&
 export const validBackupList = (l: BackupList) => Array.isArray(l.items) && l.items.length <= 50 &&
   l.items.every(validRecoveryPoint) && (l.schedule === null || typeof l.schedule === 'object' &&
   /^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(l.schedule.daily) && typeof l.schedule.offsite === 'boolean' &&
-  typeof l.schedule.active === 'boolean')
+  typeof l.schedule.active === 'boolean' && typeof l.schedule.installed === 'boolean' &&
+  typeof l.schedule.enabled === 'boolean' && typeof l.schedule.inconsistent === 'boolean' &&
+  (l.schedule.lastFailed === undefined || typeof l.schedule.lastFailed === 'boolean'))
 // One page of a site's redacted application output, oldest line first.
 export interface LogLine { time: string; stream: 'out' | 'err'; text: string }
 export interface LogPage { status: 'ok' | 'container_only' | 'not_deployed' | 'missing'; lines: LogLine[]; nextCursor: string; truncated: boolean }
@@ -133,7 +148,7 @@ export interface AuditEvent {
   revision: number; job: string; outcome: string; count: number
 }
 export interface AuditList { items: AuditEvent[] }
-export const deploymentActions = ['worker-scale','worker-disable','worker-enable','scheduler-enable','scheduler-disable','env-set','env-unset','uploads-enable','retire','stage-retire','stage-promote','stage-approve-repository','stage-approve-origin','stage-memory','stage-launch','stage-discard','stage-activate', 'stage-prepare', 'stage-create', 'stage-seed', 'approve-repository','approve-origin','launch','activate','discard','start','stop','restart','memory']
+export const deploymentActions = ['stage-copy-uploads','stage-expire-7','stage-expire-14','stage-expire-30','stage-expire-off','site-schedule','host-schedule','site-unschedule','host-unschedule','host-backup','site-backup-offsite','site-verify','host-verify','site-push','host-push','database-create','worker-scale','worker-disable','worker-enable','scheduler-enable','scheduler-disable','env-set','env-unset','uploads-enable','retire','stage-retire','stage-promote','stage-approve-repository','stage-approve-origin','stage-memory','stage-launch','stage-discard','stage-activate', 'stage-prepare', 'stage-create', 'stage-seed', 'approve-repository','approve-origin','launch','activate','discard','start','stop','restart','memory']
 export const auditEvents = ['reauth.verified', 'loopback.publish', ...deploymentActions.flatMap(a => [a + '.accepted', a + '.transition']), 'session.login', 'session.logout', 'register.accepted', 'register.transition', 'rollback.accepted', 'rollback.transition', 'backup.accepted', 'backup.transition', 'operator.create',
   'operator.reset', 'operator.revoke', 'sessions.revoke', 'api.enable', 'api.disable', 'denial']
 export const validAudit = (x: AuditList) => !!x && Array.isArray(x.items) && x.items.length <= 100 &&
@@ -252,6 +267,8 @@ function validFacts(f:StageFacts) {
     (f.candidate===undefined || stageArtifact(f.candidate) && validID(f.candidate.id) && f.candidate.step==='ready')
 }
 export interface Staging {
+  expiry?: string
+  deadline?: number
   sourceDigest?:string
   facts?:StageFacts
   history?:{id:string;applied:boolean}[]
@@ -266,6 +283,9 @@ export interface Staging {
 const validSiteSummary = (x: Summary) => !!x && validID(x.id) && typeof x.domain === 'string' && !!x.domain &&
   typeof x.type === 'string' && Number.isSafeInteger(x.revision) && x.revision >= 0
 export const validStaging = (x: Staging) => !!x &&
+  (x.expiry === undefined || ['renew','pending','scheduled','blocked','retiring','manual','overdue'].includes(x.expiry)) &&
+  (x.deadline === undefined || (Number.isSafeInteger(x.deadline) && x.deadline>0 && x.deadline<253402300800)) &&
+  (x.expiry !== 'scheduled' || x.deadline !== undefined) &&
   (x.sourceDigest === undefined || stageDigest(x.sourceDigest)) &&
   (x.facts === undefined || validFacts(x.facts) && (!x.copy || x.copy.revision === x.facts.revision)) &&
   (x.historyTotal === undefined || Number.isSafeInteger(x.historyTotal) && x.historyTotal >= 0) &&
@@ -309,6 +329,7 @@ export type JobView = typeof jobViews[number]
 export const validSummary = (job: JobSummary) => validID(job.id) &&
   (job.siteActive ? validID(job.environmentId) && typeof job.domain === 'string' && !!job.domain : job.environmentId === '' && job.domain === '')
 export interface Job extends JobSummary {
+  canCancel?: boolean
   waitCode: string
   blocksLaterChanges: boolean
   holdId?: string
@@ -363,7 +384,7 @@ export async function request<T>(path: string, signal: AbortSignal, auth?: Mutat
       ...(auth.password !== undefined || auth.backup || action ? { 'Content-Type': 'application/json' } : {}) } : {},
     body: action ? JSON.stringify(action.body) : auth?.backup ? JSON.stringify({ revision: auth.backup.revision }) : auth?.password !== undefined ? JSON.stringify({ password: auth.password }) : undefined
   })
-  if ((path === 'logout' || path === 'reauth' || path.endsWith('/env-set/cancel')) && response.status === 204) return undefined as T
+  if ((path === 'logout' || path === 'reauth' || path.endsWith('/cancel')) && response.status === 204) return undefined as T
   const data = response.headers.get('Content-Type')?.startsWith('application/json') ? await response.json().catch(() => null) : null
   if (!response.ok || !data || ((auth?.backup || action?.key) && ![200, 202].includes(response.status))) throw new Failure(response.status, data?.code, delaySeconds(data?.retryAfterSeconds, response.headers.get('Retry-After')))
   return data

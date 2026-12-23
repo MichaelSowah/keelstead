@@ -146,6 +146,45 @@ func parseAction(r *http.Request, q *Request) {
 	if r.URL.RawQuery != "" || r.URL.RawPath != "" || r.URL.ForceQuery {
 		return
 	}
+	if path, ok := strings.CutPrefix(r.URL.Path, "/api/v1/jobs/"); ok && strings.HasSuffix(path, "/cancel") {
+		target := strings.TrimSuffix(path, "/cancel")
+		data, e := io.ReadAll(io.LimitReader(r.Body, 16))
+		if e == nil && len(data) < 16 && strings.TrimSpace(string(data)) == "{}" && len(target) == 36 && len(r.Header.Values("Idempotency-Key")) == 0 && r.Header.Get("Content-Type") == "application/json" {
+			q.Action, q.Target = "job_cancel", target
+		}
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/api/v1/audit/export") {
+		raw, e := io.ReadAll(io.LimitReader(r.Body, 2049))
+		if e != nil || len(raw) > 2048 || r.Header.Get("Content-Type") != "application/json" {
+			return
+		}
+		var in struct {
+			ID     string `json:"exportId"`
+			Plan   string `json:"planDigest"`
+			Cursor string `json:"cursor"`
+		}
+		f := exactObject(raw, &in)
+		if f == nil {
+			return
+		}
+		keys := r.Header.Values("Idempotency-Key")
+		switch r.URL.Path {
+		case "/api/v1/audit/export/preview":
+			if len(f) == 0 && len(keys) == 0 {
+				q.Action = "export_preview"
+			}
+		case "/api/v1/audit/export":
+			if len(f) == 2 && f["exportId"] && f["planDigest"] && len(keys) == 1 {
+				q.Action, q.Target, q.Key, q.Cursor = "export_start", in.ID, keys[0], in.Plan
+			}
+		case "/api/v1/audit/export/page":
+			if len(f) == 1 && f["cursor"] && len(keys) == 0 {
+				q.Action, q.Cursor = "export_page", in.Cursor
+			}
+		}
+		return
+	}
 	const root = "/api/v1/environments"
 	var op, id string
 	switch r.URL.Path {
@@ -155,6 +194,9 @@ func parseAction(r *http.Request, q *Request) {
 		op = "register_preview"
 	default:
 		tail, ok := strings.CutPrefix(r.URL.Path, root+"/")
+		if !ok {
+			tail = strings.TrimPrefix(r.URL.Path, "/api/v1/")
+		}
 		target, name, route := strings.Cut(tail, "/")
 		verb, preview := strings.CutSuffix(name, "/preview")
 		if name == "env-set/lookup" || name == "env-set/cancel" {
@@ -162,7 +204,17 @@ func parseAction(r *http.Request, q *Request) {
 		} else if !DeploymentAction(verb) && (verb != "rollback" || preview) {
 			return
 		}
-		if !ok || !route || len(target) != 36 || strings.Contains(target, "/") {
+		if ServerAction(verb) {
+			name, allowed := strings.CutPrefix(r.URL.Path, "/api/v1/server/")
+			if !allowed {
+				return
+			}
+			verb, preview = strings.CutSuffix(name, "/preview")
+			if !ServerAction(verb) {
+				return
+			}
+			target = ""
+		} else if !ok || !route || len(target) != 36 || strings.Contains(target, "/") {
 			return
 		}
 		id, op = target, verb

@@ -241,6 +241,7 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
     }
     cancel()
     clearData()
+    server.value = metricHistory.value = services.value = serverBackups.value = storage.value = audit.value = serverSettings.value = undefined
     proof = expires.value = password.value = ''
     session.value = canLogin.value = false
     notice.value = message
@@ -280,7 +281,8 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
     }
   }
   function accept(data: Session, authenticated: boolean) {
-    if (!data.csrfToken || !(Date.parse(data.expiresAt) > Date.now())) throw new Failure()
+    if (typeof data.csrfToken !== 'string' || !data.csrfToken.trim() ||
+        typeof data.expiresAt !== 'string' || !(Date.parse(data.expiresAt) > Date.now())) throw new Failure()
     proof = data.csrfToken
     expires.value = data.expiresAt
     session.value = authenticated
@@ -293,6 +295,7 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
   async function check(signal: AbortSignal) {
     const data = await request<Session>('session', signal)
     signal.throwIfAborted()
+    if (typeof data.authenticated !== 'boolean') throw new Failure()
     const lost = session.value && !data.authenticated
     accept(data, data.authenticated === true)
     if (lost) notice.value = 'Your session ended. Sign in again.'
@@ -363,7 +366,7 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
       serverBackups.value = kept
       serverSettings.value = release
       // Disk usage arrives on its own so a slow measurement never holds the page.
-      void readStorage(signal).then((usage) => { storage.value = usage }, () => {})
+      void readStorage(signal).then((usage) => { if (!signal.aborted) storage.value = usage }, () => {})
       page.value = result
     } else if (!validID(id)) {
       throw new Failure(404)
@@ -588,10 +591,11 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
   })
   // Keep the CSRF proof inside the console. No general-purpose POST handler.
   async function applicationRequest(action: string, id: string, signal: AbortSignal, body: object, key?: string) {
-    if (!session.value || !proof || (!['register', 'rollback', 'reauth', 'env-set/cancel','env-set/lookup', ...deploymentActions].includes(action) || action !== 'register' && !validID(id)) || (key && !validID(key))) throw new Failure(401)
-    const base = action === 'register' ? 'environments' : action === 'reauth' ? 'reauth' : 'environments/' + id + '/' + action
+    const server = action.startsWith('host-')
+    if (!session.value || !proof || (!['register', 'rollback', 'job-cancel', 'reauth', 'env-set/cancel','env-set/lookup', ...deploymentActions].includes(action) || action !== 'register' && !(server ? id === '' : validID(id))) || (key && !validID(key))) throw new Failure(401)
+    const base = action === 'job-cancel' ? 'jobs/'+id+'/cancel' : action === 'register' ? 'environments' : action === 'reauth' ? 'reauth' : server ? 'server/' + action : 'environments/' + id + '/' + action
     try {
-      const result = await request(base + (key || action === 'env-set/cancel' ? '' : '/preview'), signal,
+      const result = await request(base + (key || action === 'job-cancel' || action === 'env-set/cancel' ? '' : '/preview'), signal,
         action === 'rollback' && !key ? undefined : { proof, action: { body, key } })
       signal.throwIfAborted()
       return result
@@ -600,6 +604,12 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
       throw error
     }
   }
-  return { applicationRequest, backup, confirmBackup, lookupFailure, session, canLogin, password, expires, login, logout, menu, refresh, notice, busy,
+  async function auditRequest(step: ''|'page'|'preview', signal: AbortSignal, body: object, key?: string) {
+    if (!session.value || !proof) throw new Failure(401)
+    try {
+      return await request('audit/export'+(step?'/'+step:''),signal,{proof,action:{body,key}})
+    }catch(e){if(!signal.aborted)lookupFailure(e);throw e}
+  }
+  return { auditRequest, applicationRequest, backup, confirmBackup, lookupFailure, session, canLogin, password, expires, login, logout, menu, refresh, notice, busy,
     page, pageMigrations, moreSites, site, releases, recent, domains, databases, backupList, settings, staging, server, metricHistory, services, serverBackups, storage, audit, serverSettings, logs, loadLogs, range, chooseRange, job, jobs, view, chooseView, pageJobs, jobCursors, jobSize, cursors, cooldown, now, paused }
 }

@@ -2,11 +2,12 @@
 import { useDashboard } from './context.js'
 import DashboardPanel from './DashboardPanel.vue'
 import ListPager from '../src/ListPager.vue'
+import CataloguePanel from '../src/live/CataloguePanel.vue'
 import RuntimePanel from '../src/live/RuntimePanel.vue'
 import RecordTable from './RecordTable.vue'
 export default {
   inject: { runtimeAction: { default: null } },
-  components: { RuntimePanel, DashboardPanel, RecordTable, ListPager },
+  components: { CataloguePanel, RuntimePanel, DashboardPanel, RecordTable, ListPager },
   setup: useDashboard,
   methods: {
     liveRuntime(p) {
@@ -253,6 +254,9 @@ export default {
         </div>
       </form>
     </RecordTable>
+    <CataloguePanel v-if="s.live && !curr?.privateRecovery && (t==='Recovery points' || t==='Disk usage')"
+      :site="curr" :disk="t==='Disk usage'"
+      @retention="go('Storage & backups', null, 'Server recovery points')" />
     <ListPager v-if="s.live && title === 'Migrations' && curr.migrationTotal" kind="Migration"
       :total="curr.migrationTotal" :number="curr.migrationPage" :size="curr.migrationSize"
       @go="pageMigrations(curr,$event,curr.migrationSize)" @resize="pageMigrations(curr,1,$event)" />

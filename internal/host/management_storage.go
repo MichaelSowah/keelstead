@@ -35,7 +35,7 @@ func (m SiteManager) ManagementServerBackups(ctx context.Context) (out managemen
 		return
 	}
 	// The server's timer is named for the server ID and backs up "host".
-	out.Schedule = readSchedule(scheduleDir, server, server, "host")
+	out.Schedule = m.scheduleStatus(ctx, server, "")
 	switch _, e := m.host.remote(); {
 	case e == nil:
 		out.Offsite = "configured"

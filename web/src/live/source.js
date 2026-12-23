@@ -72,7 +72,10 @@ const databaseFrom = (d) => ({
   Database: d.name,
   Engine: 'PostgreSQL 16',
   Size: d.sizeBytes !== null ? sizeLabel(d.sizeBytes) : d.status === 'ready' ? 'Unknown' : '—',
-  Status: d.status === 'ready' ? 'Ready' : 'Setup incomplete',
+  Status: d.status === 'ready' ? 'Ready' : d.status === 'provisioning' ? 'Provisioning' : 'Needs attention',
+  repair: d.status === 'incomplete',
+  access: d.access === 'verified' ? 'Verified' : 'Unknown',
+  applied: d.applied ? 'Serving' : 'Pending deployment or restart',
   roles: [
     { Role: 'Application', Permission: 'Read and write data' },
     { Role: 'Migration', Permission: 'Change tables during deploys' }
@@ -100,7 +103,8 @@ const recoveryFrom = (b, site) => ({
 })
 const scheduleFrom = (x, site) => ({
   Scope: site.name,
-  Status: x.active ? 'Active' : 'Disabled',
+  Status: (x.inconsistent ? 'Needs attention' : x.active ? 'Active' : 'Disabled') + (x.lastFailed ? ' · Last run failed' : ''),
+  details: x,
   Frequency: 'Daily',
   Time: x.daily + ' UTC',
   Destination: x.offsite ? 'Local + off-site' : 'Local',
@@ -328,6 +332,10 @@ function stagingInto(site, x) {
   site.migrationFacts = x?.history || []
   site.sourceDigest = x?.sourceDigest
   site.stageFacts = x?.facts
+  const due = x?.deadline ? new Date(x.deadline*1000).toISOString().slice(0,19).replace('T',' ')+' UTC' : ''
+  site.expiryState = x?.expiry || 'manual'
+  site.lifetime = ({manual:'Manual',renew:'Needs renewing',pending:'Change pending',scheduled:due,blocked:'Blocked · Review required',retiring:'Retirement underway',overdue:'Overdue · Review required'})[site.expiryState]
+  site.expiryAlert = ({renew:'renew',blocked:'overdue',overdue:'overdue'})[site.expiryState]
   site.stage = undefined
   site.stagingOf = undefined
   if (x?.environment === 'staging') site.staging = true
@@ -343,9 +351,9 @@ function stagingInto(site, x) {
     checks: false,
     testing: false,
     mask: c.database === 'separate' ? 'Separate' : 'None',
-    uploads: c.uploads ? 'Fresh folder' : 'None',
+    uploads: c.uploads ? 'Separate directory' : 'None',
     egress: ({ blocked:'Blocked', 'no-container':'No container' })[x.facts?.egress] || 'Unverified',
-    expires: 'Manual',
+    expires: site.lifetime,
     migration: ({aligned:'No pending migrations',pending:'Migrations pending'})[x.facts?.ledger] || 'Unverified'
   }
 }
@@ -392,6 +400,7 @@ function siteFrom(x) {
     files: [],
     workers: [],
     workerHealth: x.workers,
+    expiryAlert: x.expiryAlert,
     scheduler: false,
     schedulerLabel: 'Unknown',
     releases: [],
@@ -402,6 +411,7 @@ function siteFrom(x) {
 
 const s = reactive({
   live: true,
+  sessionView: 'checking',
   authFailure: '',
   authBusy: false,
   jobPage: null,
@@ -536,12 +546,13 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
     if (curr.value?.id !== site.id || !result?.jobId) throw new Error()
     trackAction(result.jobId, site)
   })
-  provide('runtimeAction', (site, action, runtime={}) => {
+  function runtimeAction(site, action, runtime={}) {
     if (curr.value?.id !== site.id || site.privateRecovery) return
     if (action === 'force') return cli('Force worker removal', site.name, 'keelstead site worker --help')
     open({ kind:'deployment', action, site, runtime, title:jobName({operation:action}),
       send:c.applicationRequest, failure:c.lookupFailure, accepted:trackAction })
-  })
+  }
+  provide('runtimeAction',runtimeAction)
   async function releaseDetails(site, release) {
     const controller = new AbortController()
     open({ kind: 'confirm', label: 'Done', title: 'Release r' + release.rev, text: 'Reading release…' })
@@ -568,16 +579,31 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
   const shown = (id) => s.sites.find((a) => a.id === id)
 
   watch(
-    () => [c.session.value, c.busy.value, c.cooldown.value, c.notice.value, c.page.value],
+    () => [c.session.value, c.canLogin.value, c.busy.value, c.cooldown.value, c.notice.value, c.page.value],
     () => {
       s.login = !c.session.value
+      // A locked view need not have a challenge. Never mount a password
+      // form until the server has explicitly returned one.
+      s.sessionView = c.session.value ? 'workspace' : c.canLogin.value ? 'challenge'
+        : c.busy.value || !c.notice.value ? 'checking' : 'locked'
+      s.retrySeconds = c.cooldown.value
       s.authBusy = c.busy.value || c.cooldown.value > 0
       s.loading = c.busy.value && !c.page.value
       s.authFailure = s.login ? c.notice.value : ''
+      if (!s.login && document.title === 'Keelstead · Operator console') sync()
       if (!s.login && c.notice.value) note(c.notice.value)
       // Signed out: no dialog or record stays on screen behind the sign-in form.
       if (s.login) {
+        document.title = 'Keelstead · Operator console'
         dismiss()
+        s.mobile = s.account = false
+        s.settings.Hostname = 'Reading…'
+        s.backups = []
+        s.schedules = []
+        s.destinations = []
+        s.retired = []
+        s.activity = []
+        s.recovery = s.release = undefined
         s.sites = []
         s.releaseSites = null
         s.jobPage = null
@@ -649,6 +675,8 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
     if (advice) return advice + (job.state === 'review' ? ' Check the job before acknowledging it.' : '')
     if (['drain_pending','start_failed'].includes(job.resultCode))
       return 'Check Workers & Cron for outstanding slots. You can reduce the worker count without acknowledging this job.'
+    if (job.operation === 'database-create' && job.state === 'succeeded') return 'Private database ready. Deploy or restart to apply the connection settings.'
+    if (job.resultCode === 'database_incomplete') return 'Check the Database tab. Review the same reservation before continuing setup.'
     if (job.operation === 'register' && job.state === 'succeeded' && job.siteActive) return 'Registered, not yet deployed.'
     if (job.state === 'review' && /^(worker|scheduler)-/.test(job.operation))
       return 'Check the saved target and outstanding drains in Workers & Cron. Draining slots can still hold memory and network addresses. Reconcile before acknowledging.'
@@ -656,15 +684,17 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
       return 'Saved. Check Settings for pending changes. Restart or deploy to apply them.'
     if (['review', 'switched', 'incompatible'].includes(job.state))
       return 'Operator review required. Check keelstead agent status on the server.'
+    if (job.state === 'cancelled') return 'Job cancelled before execution.'
     // The title and Result already say how a finished job ended.
     return ''
   }
   const registered = job => job.operation === 'register' && job.state === 'succeeded' && job.siteActive ? job.environmentId : ''
   // Follow the receipt independently of the current route. Never submit again
   // on a polling error or replace a dialog belonging to another operation.
-  function trackAction(id, recoveredSite, processTarget) {
+  function trackAction(id, recoveredSite, processTarget, changed) {
     const target = recoveredSite || modal.value?.site
     const replacing = modal.value?.replacing
+    const nextReview = modal.value?.nextReview
     const origin = route.fullPath
     const flight = new AbortController()
     const { signal } = flight
@@ -706,10 +736,16 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
           if (job.id !== id || !validSummary(job)) throw new Failure()
           panel.title = jobName(job) + ' · ' + statusLabel(job.state)
           panel.facts = jobFacts(job)
+          if (job.archiveId) panel.facts.push(['Archive',job.archiveId])
           panel.tracking = !finished(job) && job.state !== 'incompatible'
           panel.text = panel.tracking ? 'Closing this dialog leaves the job running. Find it in Activity.' : jobText(job)
           panel.registered = registered(job)
+          // Check again at once after a cancellation, so the dialog reports
+          // the recorded result.
+          panel.cancelJob = offerCancel(job, visibility)
+          if (!panel.cancelJob) panel.askCancel = false
           if (!panel.tracking) {
+            panel.error = ''
             document.removeEventListener('visibilitychange', visibility)
             if (processTarget && ['drain_pending','start_failed'].includes(job.resultCode)) {
               const { group, count } = processTarget
@@ -737,6 +773,12 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
               }
             }
             await refreshView()
+            if (!signal.aborted && job.state === 'succeeded') {
+              if (job.operation.startsWith('stage-expire-')) panel.text = 'Staging retirement · '+curr.value.lifetime
+              if (job.operation === 'stage-copy-uploads') panel.text = 'Private files copied. Production stays stopped until you start it again.'
+              if (nextReview) panel.text = 'Copy created. '+nextReview+' Review these separately on the Staging tab.'
+            }
+            if (!signal.aborted) changed?.()
             return
           }
           await sleep(delay, signal)
@@ -745,6 +787,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
         if (signal.aborted) return
         document.removeEventListener('visibilitychange', visibility)
         panel.tracking = false
+        panel.cancelJob = null
         c.lookupFailure(err)
         panel.text = 'Job accepted. Could not read its status. Check again or open Activity.'
         panel.retryRead = resume
@@ -760,11 +803,34 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
     }
     resume()
   }
+  function offerCancel(job, recheck) {
+    if (!job.canCancel || !['queued','waiting'].includes(job.state)) return
+    return async (panel) => {
+      if (!panel.askCancel) { panel.askCancel=true; return }
+      if (panel.cancelling) return
+      panel.cancelling=true
+      panel.error=''
+      const flight=new AbortController()
+      const stop=watch(modal,()=>flight.abort(),{flush:'sync'})
+      try {
+        await c.applicationRequest('job-cancel',job.id,flight.signal,{})
+        if (!flight.signal.aborted) {
+          panel.cancelJob=null
+          panel.text='Job cancelled before execution.'
+          if (recheck) recheck()
+          else await c.refresh()
+        }
+      } catch(e) {
+        if (!flight.signal.aborted) panel.error=e.code==='conflict'?'The job can no longer be cancelled. Refresh to see its status.':'Cancellation unconfirmed. Check the job or retry.'
+      } finally { stop(); panel.cancelling=false }
+    }
+  }
   watch(c.job, (job) => {
     if (!job || route.name !== 'job') return
     const shown = modal.value?.jobId === job.id ? modal.value : null
     if (shown) {
       // Update in place so focus stays in the open dialog.
+      shown.cancelJob = offerCancel(job)
       shown.title = jobName(job) + ' · ' + statusLabel(job.state)
       shown.facts = jobFacts(job)
       shown.registered = registered(job)
@@ -772,7 +838,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
       return
     }
     confirm(jobName(job) + ' · ' + statusLabel(job.state), jobText(job), 'Done', () => {}, {
-      jobId: job.id, registered: registered(job),
+      jobId: job.id, cancelJob:offerCancel(job), registered: registered(job),
       facts: jobFacts(job)
     })
   })
@@ -798,9 +864,9 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
   // Logs: read when the tab opens and whenever the site, day or line count changes.
   const logDay = () => (s.day === 'Yesterday' ? 'yesterday' : 'today')
   watch(
-    () => [s.area, s.page, s.sid, s.day, s.limit],
+    () => [s.login, s.area, s.page, s.sid, s.day, s.limit],
     () => {
-      if (s.area === 'site' && s.page === 'Logs' && s.sid) c.loadLogs(s.sid, logDay(), +s.limit)
+      if (!s.login && s.area === 'site' && s.page === 'Logs' && s.sid) c.loadLogs(s.sid, logDay(), +s.limit)
     },
     { immediate: true }
   )
@@ -935,14 +1001,15 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
   // Backups use the console's flow: one saved request per site in this tab,
   // the same request ID on retry, and the live revision checked on the server.
   let asking = ''
+  function archiveAction(a, action, archiveId, changed, offsite=false) {
+    if (a && (a.id!==curr.value?.id || a.privateRecovery)) return
+    const site = a || { name: 'SERVER', id: '', rev: 0 }
+    open({kind:'deployment',action,site,offsite,archive:{archiveId,server:!a},title:jobName({operation:action}),
+      send:c.applicationRequest, failure:c.lookupFailure, accepted:id=>trackAction(id, a, undefined, changed) })
+  }
+  provide('archiveAction', archiveAction)
   function backup(a) {
-    if (!a)
-      return cli(
-        'Back up server',
-        s.serverCard?.name || 'This server',
-        'keelstead backup create',
-        'Creates one encrypted whole-server recovery point. Add --offsite to also send it to the off-site collection.'
-      )
+    if (!a) return archiveAction(null,'host-backup')
     if (a.all) return note('Not connected yet')
     asking = a.id
     // Changing tab closes open dialogs: ask once the Backups tab is showing.
@@ -966,7 +1033,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
           ['Domain', d.domain],
           ['Environment ID', d.id],
           ['Live revision', 'r' + d.revision],
-          ['Scope', 'This site only']
+          ['Scope', 'This site only'], ['Includes','Database and uploads when configured']
         ]
       }
     )
@@ -1100,7 +1167,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
             ['Domain', d.domain],
             ['Environment ID', d.id],
             ['Requested revision', 'r' + intent.revision],
-            ['Scope', 'This site only']
+            ['Scope', 'This site only'], ['Includes','Database and uploads when configured']
           ]
         }
       )
@@ -1127,7 +1194,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
     s.log = 'Application'
     s.search = ''
     const site = active.value.find((a) => a.id === s.sid)
-    document.title = (site ? site.name + ' · ' + s.page : s.page) + ' · Keelstead'
+    document.title = s.login ? 'Keelstead · Operator console' : (site ? site.name + ' · ' + s.page : s.page) + ' · Keelstead'
     dismiss()
     nextTick(centerActiveTab)
   }
@@ -1148,11 +1215,8 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
     if (page === 'Activity') return router.push({ path: '/server/activity', hash: tab ? '#' + sl(tab) : '' })
     return router.push({ path: '/server', hash: '#' + sl(page) + (tab ? '/' + sl(tab) : '') })
   }
-  async function login({ password }) {
-    // After a lost or expired session, check it first: that fetches a fresh
-    // sign-in token, or restores the page if this browser is still signed in.
-    if (!c.canLogin.value && !c.busy.value) await c.refresh()
-    if (c.session.value) return
+  function login({ password }) {
+    if (!c.canLogin.value || c.busy.value || c.session.value) return
     c.password.value = password || ''
     c.login()
   }
@@ -1240,24 +1304,16 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
       })
     },
     switchAuth() {},
-    backup,
-    // Schedules and the off-site destination are set on the server.
-    scheduleBackup(a, x) {
-      const scope = a ? ' ' + a.name : ''
-      cli(
-        x ? 'Edit backup schedule' : 'New backup schedule',
-        a ? a.name : s.serverCard?.name || 'This server',
-        'keelstead backup schedule' + scope + ' --daily=' + (x ? x.Time.slice(0, 5) : '03:30') + (x?.Destination === 'Local' ? '' : ' --offsite'),
-        'Use HH:MM in UTC. Leave out --offsite for local-only backups. Running it again replaces the schedule.'
-      )
+    backup, archiveAction,
+    scheduleBackup(a, row, remove=false) {
+      if (a && (curr.value?.id!==a.id || a.privateRecovery)) return
+      const action=(a?'site-':'host-')+(remove?'unschedule':'schedule')
+      open({kind:'deployment', action, site:a || { name:'SERVER', id:'', rev:0 },
+        title:jobName({operation:action}), timer:{server:!a,remove,old:row?.details},
+        send:c.applicationRequest,failure:c.lookupFailure,accepted:trackAction})
     },
     exportAudit() {
-      cli(
-        'Export audit log',
-        s.serverCard?.name || 'This server',
-        'keelstead audit export > audit.jsonl',
-        'Writes the full 90-day log as redacted JSON Lines. Keep the file private and off this server.'
-      )
+      open({kind:'auditExport',title:'Export audit history',read:c.auditRequest,send:c.applicationRequest})
     },
     // Rows for the approved log view, filtered by the search box.
     logs() {
@@ -1276,6 +1332,10 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
         'keelstead operator reset\nkeelstead operator revoke',
         'reset replaces the password and signs out every session. revoke signs out every session and keeps the password.'
       )
+    },
+    newDB(site) {
+      if (!site?.container || site.staging || !site.detailLoaded || (site.db.length && !site.db[0].repair)) return
+      runtimeAction(site,'database-create',{reserved:site.db[0]?.Database})
     },
     setupDestination() {
       cli(

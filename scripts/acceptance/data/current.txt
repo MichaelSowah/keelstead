@@ -1,0 +1,360 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+package agent
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/json"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/keelstead/keelstead/internal/inspect"
+	"github.com/keelstead/keelstead/internal/vault"
+)
+
+// Test-only future writer. No dispatch, handler or data operation.
+func TestDataBindings(t *testing.T) {
+	if _, err := os.Stat("/run/.containerenv"); err != nil {
+		t.Fatal("offline guest only")
+	}
+	ctx := t.Context()
+	key, e := os.ReadFile(os.Getenv("KEY"))
+	must(t, e)
+	s, e := open(os.Getenv("QUEUE"), key)
+	must(t, e)
+	defer s.db.Close()
+	must(t, checkedLayout(ctx, inspect.Queries(s.db), currentHash))
+	mode := os.Getenv("MODE")
+	verb, phase, probe := strings.Cut(mode, ":")
+	actor := uuid.NewString()
+	raw := token()
+	d := digest(raw)
+	_, e = s.db.Exec("UPDATE control SET paused=1")
+	must(t, e)
+	_, e = s.db.Exec("INSERT INTO operator(singleton,id,salt,verifier,enabled) VALUES(1,?,randomblob(16),randomblob(32),1)", actor)
+	must(t, e)
+	_, e = s.db.Exec("INSERT INTO sessions VALUES(?,unixepoch(),unixepoch())", d[:])
+	must(t, e)
+	must(t, os.WriteFile("session", []byte(raw), 0600))
+	var ids []string
+	parent, stage := os.Getenv("PARENT"), os.Getenv("STAGE")
+	pair := Pair{Version: 1, Production: parent, Stage: stage, Baseline: os.Getenv("BASELINE"), ProductionRevision: 1, StageRevision: 0}
+	b := Binding{Server: os.Getenv("SERVER"), Inventory: os.Getenv("INV")}
+	facts := expiryFacts{b.Server, b.Inventory, parent, stage, pair.Baseline, 0}
+	accepted := time.Now().Unix() - 60
+	add := func(op, env, domain string, rev int64, style string) {
+		target := b
+		target.Environment = env
+		r := request(op)
+		r.Domain = domain
+		r.ExpectedRevision = rev
+		// Only site work has a peer. Even the single-target copy signs
+		// both UUIDs and revisions in the input digest.
+		var peer *Pair
+		if !serverAction(op) {
+			peer = &pair
+		}
+		data, err := json.Marshal([]any{r, peer})
+		must(t, err)
+		a := actionRow{Actor: actor, Generation: 1, Job: r.ID, KeyHash: vault.Generate(), Inputs: s.mac("input", data), Operation: op,
+			Server: b.Server, Inventory: b.Inventory, Environment: &env, Domain: domain, Revision: rev,
+			Accepted: accepted, State: "queued", Fingerprint: s.fingerprint(actor, env, data)}
+		accepted++
+		if _, ok := expiryDays[op]; ok {
+			a.Inputs = facts.inputs(s, a)
+		}
+		target.Action = a.stamp(s)
+		switch style {
+		case "pair":
+			p := pair
+			p.Signature = p.seal(s, a)
+			target.Pair = &p
+		case "single", "hold", "pending":
+			target.Source = &UploadSource{Version: 1, Production: parent, ProductionRevision: 1, Baseline: pair.Baseline}
+			target.Source.Signature = target.Source.seal(s, a)
+		case "legacy":
+			target.StageID = parent
+		}
+		tx, err := s.db.Begin()
+		must(t, err)
+		defer tx.Rollback()
+		must(t, a.insert(ctx, tx))
+		must(t, s.insert(ctx, tx, actor, r, target, data))
+		must(t, tx.Commit())
+		if probe {
+			_, e = s.db.Exec("UPDATE control SET paused=0")
+			must(t, e)
+			ok, e := s.claimData(ctx, r.ID, op)
+			must(t, e)
+			if !ok {
+				t.Fatal("claim")
+			}
+			if phase == "await-transfer" || phase == "transfer" {
+				ok, e = s.published(ctx, r.ID)
+				must(t, e)
+				if !ok {
+					t.Fatal("publish")
+				}
+			}
+			if phase == "transfer" {
+				ok, e = s.claimTransfer(ctx, r.ID)
+				must(t, e)
+				if !ok {
+					t.Fatal("transfer")
+				}
+			}
+			_, e = s.db.Exec("UPDATE control SET paused=1")
+			must(t, e)
+			must(t, checkActions(s))
+			assertCount(t, s.db, 1, "requests WHERE state='background' AND step='"+phase+"'")
+			if WithIdleQueue(ctx, os.Getenv("QUEUE"), func() error { return nil }) == nil {
+				t.Fatal("current reader permitted swap")
+			}
+			must(t, os.WriteFile("ids", []byte(r.ID+"\n"), 0600))
+			return
+		}
+		state := Success
+		if mode == "hold" {
+			state = Review
+		}
+		result := "fixture-only"
+		if _, ok := expiryDays[op]; ok {
+			_, err := s.db.Exec("UPDATE requests SET state='waiting' WHERE id=?", r.ID)
+			must(t, err)
+			started, err := s.startJob(Job{ID: r.ID, Operation: op, Started: now()})
+			must(t, err)
+			if !started {
+				t.Fatal("expiry not started")
+			}
+			result = "policy recorded"
+		}
+		switch op {
+		case "site-push":
+			state = Failed
+		case "site-verify":
+			state = Cancelled
+		case "site-schedule":
+			state = Review
+		}
+		if mode != "pending" {
+			must(t, s.finish(r.ID, Result{state, result}))
+		}
+		if op == "site-schedule" {
+			_, e := s.db.Exec("INSERT INTO acknowledgements VALUES(?,?)", r.ID, now())
+			must(t, e)
+		}
+		if op != "stage-retire" {
+			ids = append(ids, r.ID)
+		}
+	}
+	if probe {
+		switch {
+		case serverAction(verb):
+			add(verb, b.Server, serverLabel(b.Server), 0, "server")
+		case verb == copyUploads:
+			add(verb, stage, os.Getenv("DOMAIN"), 0, "single")
+		default:
+			add(verb, parent, os.Getenv("SOURCE"), 1, "site")
+		}
+		return
+	}
+	if mode == "catalog" {
+		for _, op := range []string{"site-backup-offsite", "site-verify", "site-push", "site-schedule", "site-unschedule", "database-create"} {
+			add(op, parent, os.Getenv("SOURCE"), 1, "site")
+		}
+		for _, op := range []string{"stage-expire-7", "stage-expire-14", "stage-expire-30", "stage-expire-off"} {
+			add(op, stage, os.Getenv("DOMAIN"), 0, "policy")
+		}
+	} else if mode == "server" {
+		for _, op := range []string{"host-backup", "host-verify", "host-push", "host-schedule", "host-unschedule"} {
+			add(op, b.Server, "ks-"+b.Server+".localhost", 0, "server")
+		}
+
+	} else {
+		op := "stage-copy-uploads"
+		if mode == "control" {
+			op = "stage-retire"
+			mode = "pair"
+		}
+		add(op, stage, os.Getenv("DOMAIN"), 0, mode)
+	}
+	must(t, os.WriteFile("ids", []byte(strings.Join(ids, "\n")+"\n"), 0600))
+	if mode != "pending" {
+		assertCount(t, s.db, 0, "requests WHERE payload IS NOT NULL OR finished=''")
+	}
+	if mode == "pair" || mode == "legacy" {
+		return
+	}
+	if mode == "pending" || mode == "hold" {
+		if WithIdleQueue(ctx, os.Getenv("QUEUE"), func() error { return nil }) == nil {
+			t.Fatal("unsafe return")
+		}
+		for _, id := range []string{parent, stage} {
+			_, blocks, err := InspectRetirementWithKey(ctx, os.Getenv("QUEUE"), id, os.Getenv("KEY"))
+			if err == nil && len(blocks) == 0 {
+				t.Fatal("unprotected copy")
+			}
+		}
+		return
+	}
+	must(t, checkActions(s))
+	if mode == "single" {
+		checkCopy(t, s, true)
+	}
+	if mode == "single" || mode == "server" || mode == "catalog" {
+		must(t, os.WriteFile("ledger."+mode, retained(t, s), 0600))
+	}
+}
+
+func checkCopy(t *testing.T, s *store, before bool) {
+	t.Helper()
+	ctx := t.Context()
+	for _, k := range []string{"PARENT", "STAGE"} {
+		n, holds, e := InspectRetirementWithKey(ctx, os.Getenv("QUEUE"), os.Getenv(k), os.Getenv("KEY"))
+		must(t, e)
+		if n != 1 || len(holds) != 0 {
+			t.Fatal(k, n, holds)
+		}
+	}
+	var binding, job, result, state string
+	var a actionRow
+	must(t, s.db.QueryRow("SELECT binding,id,result,state,actor FROM requests WHERE operation='stage-copy-uploads'").Scan(&binding, &job, &result, &state, &a.Actor))
+	if state != Success || result != "fixture-only" {
+		t.Fatal(state, result)
+	}
+	stamp := []byte(job + binding + state + result)
+	if before {
+		must(t, os.WriteFile("copy.before", stamp, 0600))
+		return
+	}
+	old, e := os.ReadFile("copy.before")
+	must(t, e)
+	if string(old) != string(stamp) {
+		t.Fatal("copy, signature or outcome changed")
+	}
+	var b Binding
+	var sig actionStamp
+	must(t, json.Unmarshal([]byte(binding), &b))
+	must(t, Decode([]byte(b.Action), &sig))
+	a.Inputs, a.KeyHash = sig.Inputs, sig.KeyHash
+	replay, e := (&authenticator{s: s}).retryAction(ctx, s.db, a)
+	must(t, e)
+	if replay.Code != "replayed" || replay.Submission.JobID != job {
+		t.Fatal(replay)
+	}
+	assertCount(t, s.db, 1, "requests WHERE operation='backup' AND state='succeeded'")
+	var id, archive string
+	must(t, s.db.QueryRow("SELECT id,result FROM requests WHERE operation='backup'").Scan(&id, &archive))
+	q := &Queue{store: s, host: &fake{}}
+	previous, e := q.Submit(Request{ID: id, Operation: "backup"})
+	must(t, e)
+	if previous.ID != id || previous.State != Success || previous.Result != archive {
+		t.Fatal("old backup replay changed")
+	}
+	assertCount(t, s.db, 1, "requests WHERE operation='backup'")
+	t.Log("production=1 staging=1, original signed binding, outcome and replay ID intact")
+}
+func TestReopenData(t *testing.T) {
+	key, e := os.ReadFile(os.Getenv("KEY"))
+	must(t, e)
+	s, e := open(os.Getenv("QUEUE"), key)
+	must(t, e)
+	defer s.db.Close()
+	must(t, checkActions(s))
+	mode := os.Getenv("MODE")
+	previous, e := os.ReadFile("ledger." + mode)
+	must(t, e)
+	if !bytes.Equal(previous, retained(t, s)) {
+		t.Fatal("requests, actions or audit sequence changed")
+	}
+	switch mode {
+	case "single":
+		checkCopy(t, s, false)
+	case "catalog":
+		f := expiryFacts{os.Getenv("SERVER"), os.Getenv("INV"), os.Getenv("PARENT"), os.Getenv("STAGE"), os.Getenv("BASELINE"), 0}
+		rows, e := s.db.Query(actionJobs + " AND operation GLOB 'stage-expire-*'")
+		must(t, e)
+		proofs := 0
+		for rows.Next() {
+			a, e := verifiedRow(rows, s)
+			must(t, e)
+			if !s.provenExpiry(a) {
+				t.Fatal("lost proof")
+			}
+			proofs++
+		}
+		must(t, rows.Err())
+		must(t, rows.Close())
+		if proofs != 4 {
+			t.Fatal(proofs)
+		}
+		job, deadline, e := readExpiry(t, s, f)
+		must(t, e)
+		if job != "manual" || deadline != 0 {
+			t.Fatal("cancelled policy rearmed")
+		}
+	case "server":
+	default:
+		t.Fatal("missing mode")
+	}
+}
+
+// The probe reads through the packaged API. Ignore session activity and
+// the later CLI backup while comparing every original action and event.
+func retained(t *testing.T, s *store) []byte {
+	t.Helper()
+	sum := sha256.New()
+	for _, query := range []string{"SELECT * FROM requests WHERE actor<>'local-root' ORDER BY rowid", "SELECT * FROM api_actions ORDER BY rowid", "SELECT * FROM audit WHERE job IN (SELECT job FROM api_actions) ORDER BY seq", "SELECT * FROM acknowledgements ORDER BY rowid"} {
+		rows, e := s.db.Query(query)
+		must(t, e)
+		cols, e := rows.Columns()
+		must(t, e)
+		for rows.Next() {
+			fields := make([]any, len(cols))
+			values := make([]any, len(cols))
+			for i := range fields {
+				fields[i] = &values[i]
+			}
+			must(t, rows.Scan(fields...))
+			must(t, json.NewEncoder(sum).Encode(values))
+		}
+		must(t, rows.Err())
+		must(t, rows.Close())
+	}
+	return sum.Sum(nil)
+}
+
+// The packaged CLI disabled access on an isolated copy. The background
+// action must survive withdrawal. Only the new reader may settle it.
+func TestSettleData(t *testing.T) {
+	path := os.Getenv("QUEUE")
+	key, e := os.ReadFile(os.Getenv("KEY"))
+	must(t, e)
+	// The interrupted fixture has no linked inventory outcome. The real
+	// database and upload recovery paths ask the host for that evidence.
+	q, e := Open(path, key, &fake{recovered: Result{Review, "interrupted background job"}})
+	must(t, e)
+	defer q.Close()
+	s := q.store
+	assertCount(t, s.db, 1, "operator WHERE enabled=0 AND generation>1")
+	assertCount(t, s.db, 1, "requests WHERE state='review' AND payload IS NULL")
+	assertCount(t, s.db, 1, "audit WHERE outcome='review'")
+	if WithIdleQueue(t.Context(), path, func() error { return nil }) == nil {
+		t.Fatal("unresolved hold")
+	}
+	var id string
+	must(t, s.db.QueryRow("SELECT id FROM requests").Scan(&id))
+	_, e = q.acknowledge(id, false)
+	must(t, e)
+	must(t, WithIdleQueue(t.Context(), path, func() error { return nil }))
+	// Re-enable access for the packaged API probe on a settled lab copy.
+	raw := token()
+	d := digest(raw)
+	must(t, (&Admin{s.db}).Control(t.Context(), "api.enable"))
+	_, e = s.db.Exec("INSERT INTO sessions VALUES(?,unixepoch(),unixepoch())", d[:])
+	must(t, e)
+	must(t, os.WriteFile("session", []byte(raw), 0600))
+}

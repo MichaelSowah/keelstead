@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -178,6 +179,9 @@ func (m SiteManager) checkBinding(db *inventory.Store, h inventory.Server, r age
 			b.Pair = expected.Pair
 		}
 	}
+	if r.Operation == copyAction {
+		b.Source = expected.Source
+	}
 	b.Action = expected.Action
 	if err != nil || b != *expected {
 		return b, errStaleBinding
@@ -251,7 +255,9 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 	if r.Operation == "stage-seed" {
 		ctx = asCaller(ctx, exclusive)
 	}
-	if r.Operation == "backup" {
+	if r.Operation == "database-create" || r.Operation == copyAction {
+		ctx = context.WithValue(ctx, captureKey{}, &captureOwner{request: j.ID})
+	} else if r.Operation == "backup" {
 		ctx = standalone(ctx, agentCopy)
 		ctx.Value(captureKey{}).(*captureOwner).request = j.ID
 	} else if r.Operation == "promote" || r.Operation == "stage-promote" {
@@ -327,6 +333,11 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 		if !start() {
 			return nil
 		}
+		if management.ExpiryAction(r.Operation) {
+			// Queue completion is the policy commit. No inventory write.
+			result = agent.Result{State: agent.Success, Info: "policy recorded"}
+			return nil
+		}
 		result = agent.Result{State: agent.Review, Info: "check request journal before proceeding"}
 		target := b.Environment
 		if target == "" {
@@ -336,8 +347,27 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 			return err
 		}
 		ctx = context.WithValue(ctx, writerKey{}, queuedWriter{db, h})
+		if r.Operation == copyAction {
+			result = m.uploadRequest(ctx, db, j, r)
+			return nil
+		}
 		if r.Operation == "stage-seed" {
 			result = m.seedRequest(ctx, db, r)
+			return nil
+		}
+		if r.Operation == "database-create" {
+			outcome := m.databaseRequest(ctx, db, r)
+			if outcome.State == agent.Success {
+				result = outcome
+				return nil
+			}
+			if ctx.Value(captureKey{}).(*captureOwner).guard.writer == nil {
+				return nil
+			}
+			if err = db.FinishRequest(outcome.State, outcome.Info); err != nil {
+				return err
+			}
+			result = outcome
 			return nil
 		}
 		outcome := m.dispatch(ctx, db, r, approved)
@@ -392,6 +422,8 @@ func deploymentRefusal(err error) agent.Result {
 	var code agent.Refusal
 	if errors.As(err, &code) {
 		switch code {
+		case "insufficient_storage":
+			return agent.Result{State: agent.Failed, Info: agent.BackupStorageFailure}
 		case "capacity", "drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "unavailable":
 			return agent.Result{State: agent.Failed, Info: string(code)}
 		}
@@ -414,7 +446,7 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 		if e != nil {
 			return interrupted
 		}
-		if e = m.Delete(ctx, r.Domain, Confirmation(s)); e != nil {
+		if e = m.retire(ctx, r.Domain, Confirmation(s), r.Operation == "stage-retire" && r.Selection != nil && r.Selection.Policy != ""); e != nil {
 			if pending, check := db.PendingRetirement(); check == nil && pending.SiteID == s.ID {
 				return agent.Result{State: agent.Failed, Info: "retirement_pending"}
 			}
@@ -626,7 +658,8 @@ func (m SiteManager) changeError(db *inventory.Store, r agent.Request) agent.Res
 }
 
 func (m SiteManager) CanAcknowledge(j agent.Job) error {
-	return m.withInventory(false, func(db *inventory.Store, h inventory.Server) error {
+	retry := false
+	check := func(db *inventory.Store, h inventory.Server) error {
 		matches, err := db.MatchesInventory(j.Inventory)
 		if err != nil {
 			return err
@@ -634,8 +667,31 @@ func (m SiteManager) CanAcknowledge(j agent.Job) error {
 		if h.ID != j.Server || !matches {
 			return errors.New("cannot verify request against a different inventory. For a reviewed pre-restore hold see job ack ID --after-host-restore")
 		}
+		if j.Operation == copyAction {
+			p, err := db.PriorRequest(j.ID)
+			if err != nil {
+				return err
+			}
+			if p.State == "started" {
+				op, err := db.RequestOperation(j.ID)
+				if err != nil || op != copyAction || p.Target != j.Environment {
+					return errUpload
+				}
+				if retry {
+					return errors.New("upload recovery still pending, retry job ack after checking the request journal")
+				}
+				retry = true
+			}
+		}
 		return db.CheckRequestSettled(j.ID)
-	})
+	}
+	if err := m.withInventory(false, check); err != nil || !retry {
+		return err
+	}
+	// Reuse crash recovery outside the inventory read. It locks the exact
+	// two-site ticket and never publishes scratch or repeats the copy.
+	m.Recover(j)
+	return m.withInventory(false, check)
 }
 
 // A full restore requires a schema-1 target. Its original init job is
@@ -688,6 +744,11 @@ func interruptedOutcome(db *inventory.Store, id string) (agent.Result, error) {
 	if e != nil {
 		return interrupted, e
 	}
+	if op == "database-create" {
+		// Completion and journal success commit together. No earlier
+		// provisioning steps prove that application grants are complete.
+		return agent.Result{State: agent.Failed, Info: "database_incomplete"}, nil
+	}
 	if retiringAction(op) {
 		if state, info := db.RetirementOutcome(id); state != "" {
 			return agent.Result{State: state, Info: info}, nil
@@ -695,7 +756,7 @@ func interruptedOutcome(db *inventory.Store, id string) (agent.Result, error) {
 		return interrupted, nil
 	}
 	// A copy or a promotion safety backup can precede the first linked job.
-	if op == "stage-seed" || op == "stage-promote" {
+	if op == copyAction || management.BackupAction(op) || op == "stage-seed" || op == "stage-promote" {
 		return interrupted, nil
 	}
 	if op == "stage-prepare" || op == "stage-create" {
@@ -734,13 +795,13 @@ func interruptedOutcome(db *inventory.Store, id string) (agent.Result, error) {
 
 // Reconcile also repairs journals left by older agents or a busy writer
 // during restart. Never infer success from individual completed steps.
-func reconcileRequests(db *inventory.Store, active string) error {
+func reconcileRequests(db *inventory.Store, active ...string) error {
 	ids, err := db.InterruptedRequests()
 	if err != nil {
 		return err
 	}
 	for _, id := range ids {
-		if id == active {
+		if slices.Contains(active, id) {
 			continue
 		}
 		result, err := interruptedOutcome(db, id)
@@ -755,6 +816,9 @@ func reconcileRequests(db *inventory.Store, active string) error {
 }
 
 func (m SiteManager) Recover(j agent.Job) agent.Result {
+	if j.Operation == copyAction && m.recoverUpload(j) != nil {
+		return interrupted
+	}
 	res := interrupted
 	// A direct CLI writer may be busy when the agent restarts. In that case
 	// read committed evidence immediately and let site reconcile persist it.

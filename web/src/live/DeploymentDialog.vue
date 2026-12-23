@@ -5,12 +5,18 @@ import PublishWarning from "./PublishWarning.vue"
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { Failure, validID } from '../api'
 import { readSources } from '../deployments'
+import { nextDaily } from '../presentation'
 
 const { model } = defineProps({ model: { type: Object, required: true } })
 defineEmits(['cancel'])
 const { action:verb, site, candidate } = model
 const retiring = ['stage-retire', 'retire'].includes(verb)
 const consent = ref(false)
+const copying = verb === 'stage-copy-uploads'
+const policy = verb.startsWith('stage-expire-')
+const manual = verb === 'stage-expire-off'
+const files = ref('Empty directory')
+const lifetime = ref('Manual')
 const promotion = verb === 'stage-promote'
 const checking = computed(() => promotion && !model.promoting)
 const schema = ref(false)
@@ -51,11 +57,27 @@ const runtime=model.runtime
 const row=runtime?.row
 const setting=verb==='env-set'
 const fields=ref({group:row?.group||'',name:row?.name||'',value:'',empty:false,kind:row && !row.secret?'setting':'secret',replicas:row?.desired||1,drainSeconds:30,definitionId:'',queues:''})
-const runtimeEdit=runtime && ['worker-scale','worker-enable','scheduler-enable','env-set'].includes(verb)
-const typed = !!runtime || promotion || retiring || stage || clone || ['approve-repository', 'approve-origin', 'stop', 'restart', 'activate'].includes(action)
-const editable = runtimeEdit || chooseOrigin || ['stage-prepare', 'launch', 'memory', 'approve-origin', 'approve-repository', 'activate'].includes(action)
+const database = verb==='database-create'
+const runtimeEdit=runtime && ['database-create','worker-scale','worker-enable','scheduler-enable','env-set'].includes(verb)
+const timer = model.timer
+// A new schedule starts empty. A suggested time is easy to save by mistake
+// after changing only the minutes.
+const daily=ref(timer?.old?.daily || '')
+const remote=ref(!!timer?.old?.offsite)
+const archive = model.archive
+const verifyOnly = archive && verb.endsWith('-verify')
+const typed = timer ? true : archive ? !verifyOnly : !!runtime || promotion || retiring || stage || clone || ['approve-repository', 'approve-origin', 'stop', 'restart', 'activate'].includes(action)
+const editable = (timer && !timer.remove) || runtimeEdit || chooseOrigin || ['stage-prepare', 'launch', 'memory', 'approve-origin', 'approve-repository', 'activate'].includes(action)
 const apply='Restart or deploy to apply changes to the web app and processes. The current release stays on its saved settings. Changing settings may prevent rollback.'
+const transferNote = 'The server sends the encrypted archive and an unencrypted metadata receipt to the configured destination. It reads both back to verify them. Local sets remain available if sending fails.'
 const advice = {
+  'copy-uploads':'Stop production in Keelstead before copying. It stays stopped until you start it again. Keelstead blocks managed writers. A host administrator can still change files directly. A detected change stops the copy. Database masking does not sanitize uploaded files.',
+  'expire-off':'Keep this copy until you remove it. A change that fails or is cancelled also stops the previous timer.',
+  'host-backup':'Includes all sites, retired data and inventory. If the full capture fails, separate site sets may still be saved.',
+  'site-backup-offsite':'Includes this site’s database and uploads when configured.',
+  'site-verify':'Check the size and checksum of the local ciphertext. This does not test a restore.',
+  'host-verify':'Check the size and checksum of the local ciphertext. This does not test a restore.',
+  'database-create':'Use a private socket with credentials supplied by Keelstead. Deploy or restart separately to apply the connection settings.',
   'env-set': 'The previous value cannot be read. '+apply,
   'env-unset': 'Remove this name from the next configuration. '+apply,
   'uploads-enable':'This cannot be undone. Deploy or restart to mount /uploads. Backups retain this data. Active and candidate containers share it, even when a candidate fails. Staging starts with separate, empty storage.',
@@ -81,6 +103,8 @@ const advice = {
   restart: 'Registry access is required. Keelstead will pull the exact active image, apply pending settings and switch after readiness checks.'
 }
 const errors = {
+  database_exists:'This site already has a database or a different name reserved. Refresh the Database tab.',
+  candidate_pending:'Activate or discard the private candidate before creating a database.',
   managed_setting:'This setting is managed or restricted in this environment.',
   setting_conflict:'Check the current names, variable type and settings limits. A secret cannot become a plain setting.',
   draft_expired:'This value expired. Edit the variable and re-enter it.',
@@ -116,7 +140,10 @@ const errors = {
 }
 const input = computed(() => {
   const f=fields.value
+  if (timer) return timer.remove ? {} : {daily:daily.value,mode:remote.value?'offsite':'local'}
+  if (archive) return archive.archiveId ? {archiveId:archive.archiveId} : verb==='host-backup' ? {mode:model.offsite?'offsite':'local'} : {}
   switch (action) {
+    case 'database-create':return {name:runtime.reserved || f.name}
     case 'env-set':return {name:f.name,mode:row?'replace':'add',kind:f.kind,value:f.value}
     case 'env-unset':return {name:row.name}
     case 'worker-scale':return {group:f.group,replicas:Number(f.replicas)}
@@ -139,6 +166,7 @@ const input = computed(() => {
 const invalidRuntime=computed(()=>{
   if (!runtimeEdit || review.value) return ''
   const v=input.value
+  if (database && !/^[a-z][a-z0-9_]{0,30}$/.test(v.name)) return 'Start with a lowercase letter. Use up to 31 lowercase letters, digits or underscores.'
   const valid=s=>/^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/.test(s)
   if (setting) {
     if(!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(v.name)) return 'Use a variable name of up to 128 letters, digits or underscores. Start with a letter or underscore.'
@@ -155,6 +183,10 @@ const invalidRuntime=computed(()=>{
 })
 const facts = computed(() => {
   const p = review.value
+  if (timer) return [['Scope',timer.server?'Entire server':site.name],['Current',p.priorDaily ? p.priorDaily+' UTC · '+(p.priorOffsite?'Local + off-site':'Local'):'No schedule'],['After confirmation', timer.remove?'Disabled':selection.daily+' UTC · '+(selection.mode==='local'?'Local':'Local + off-site')],
+    ...(timer.remove ? [] : [['Next daily run',nextDaily(selection.daily)]])]
+  if (archive) return [['Scope',archive.server?'Entire server':site.name],['Archive',selection.archiveId],['Destination',verifyOnly || selection.mode==='local'?'Local':'Configured off-site collection']].filter(([,v])=>v)
+  if (database) return [['Environment ID',site.id],['Database',p.database],['Engine','PostgreSQL 16'],['Owner','Managed migration role'],['Action',p.continuing?'Continue existing setup':'Create private database']]
   if (runtime) return [
     ['Environment',stage?'Staging':'Production'],['Variable',selection.name],['Type',selection.kind],['Change',selection.mode],
     ['Settings','r'+p.config],['Group',selection.group],['Active release',p.release],
@@ -171,6 +203,7 @@ const facts = computed(() => {
     ['Runtime',p.runtime],['Upstream',p.origin],['Pinned address',p.address],['Schema','No pending migrations'],
     ['Only in staging',p.onlyStage?.join(', ')],['Only in production',p.onlyProduction?.join(', ')],['Production settings','r'+p.config], ['Memory',site.container ? p.memoryMiB+' MiB' : ''],
     ['Worker drain',site.container ? p.workers + ' workers · Scheduler ' + (p.scheduler ? 'enabled' : 'disabled') : '']].filter(([,v])=>v)
+  if (copying || policy) return [['Production',p.stageDomain],['Private copy',p.domain],['Baseline',p.baselineId],['Staging revision','r'+p.revision],...(copying ? [['Production revision','r'+p.stageRevision],['Maximum','1 GiB · 10,000 entries · 30 minutes']] : [['Retirement',manual?'Manual':verb.slice(13)+' days after acceptance'], ...(!manual && p.ifAcceptedNow ? [['If accepted now',new Date(p.ifAcceptedNow*1000).toISOString().replace('T',' ').replace('.000Z',' UTC')]] : []), ['Data','Retained until permanent removal']])]
   if (retiring) return [['Environment ID',site.id],
     ['Traffic',p.visibility === 'local' ? 'Local only' : p.visibility === 'public' ? 'Public internet' : 'Not published'],
     ['Revision','r'+p.revision],['Dependencies','No dependent stage'],['Site backup timer','Inactive']]
@@ -197,7 +230,7 @@ const ready = computed(() => {
       (!sourcesReady.value || different.value || !value.value.trim() || (action === 'launch' && site.container && !approved.value))) return false
   if (!p) return action === 'activate' ? !!visibility.value : action !== 'launch' || !!value.value
   if (uncertain.value) return true
-  if (retiring && !consent.value) return false
+  if ((retiring || copying) && !consent.value) return false
   return (!typed || domain.value === p.domain) && (action !== 'approve-repository' || repository.value === p.repository) &&
     (!p.publish || acknowledged.value) && (!p.protected || password.value.length > 0)
 })
@@ -235,9 +268,12 @@ async function submit() {
         if(!validID(result?.draftId)) throw new Failure()
         selection.draftId=result.draftId
       }
+      if (timer && (!result?.protected || timer.server && !validID(result.serverId))) throw new Failure()
+      if (archive && (result.protected!==!verifyOnly || (archive.server && !validID(result.serverId)))) throw new Failure()
+      if(database && result?.database !== selection.name) throw new Failure()
       if(runtime && verb!=='worker-scale' && !result?.protected) throw new Failure()
       if (result?.action !== verb || result.domain !== site.name || result.revision !== site.rev ||
-          (retiring && !result.protected) || (clone && result.stageDomain !== selection.stageDomain) || (action === 'stage-seed' && !result.protected) ||
+          ((retiring || copying || policy && !manual) && !result.protected) || (clone && result.stageDomain !== selection.stageDomain) || (action === 'stage-seed' && !result.protected) ||
           !/^[a-f0-9]{64}$/.test(result.planDigest) || typeof result.protected !== 'boolean' ||
           typeof result.publish !== 'boolean' || (result.publish || action.startsWith('approve-')) && !result.protected ||
           candidate && result.candidateId !== candidate.id) throw new Failure(409, 'stale_plan')
@@ -277,12 +313,13 @@ async function submit() {
     model.sending = true
     key ||= crypto.randomUUID()
     submission ||= { ...selection, expectedRevision: p.revision, planDigest: p.planDigest,
-      ...(retiring && { consent:true }),
+      ...((retiring || copying) && { consent:true }),
       ...(promotion && site.container && { schemaUnchanged:true }),
       ...(typed && { typedDomain: domain.value }), ...(action === 'approve-repository' && { typedRepository: repository.value }),
       ...(p.publish && { publish: true }) }
     if (p.protected && !uncertain.value) {
-      const verify = model.send('reauth', site.id, signal, { environmentId: site.id, operation: verb, planDigest: p.planDigest, password: password.value }, key)
+      const target = (archive?.server || timer?.server) ? p.serverId : site.id
+      const verify = model.send('reauth', target, signal, { environmentId: target, operation: verb, planDigest: p.planDigest, password: password.value }, key)
       password.value = ''
       await verify
     }
@@ -294,6 +331,10 @@ async function submit() {
     if (setting) forgetSetting(site.id,key)
     const processTarget = verb.startsWith('worker-') ? {group:selection.group, count:selection.replicas || 0}
       : verb.startsWith('scheduler-') ? {count:verb==='scheduler-enable' ? 1 : 0} : undefined
+    if (['stage-create','stage-seed'].includes(verb)) model.nextReview = [
+      ...(files.value==='Private copy' ? ['Uploads are still empty. Stop production before copying.'] : []),
+      ...(lifetime.value!=='Manual' ? ['Retirement is still manual. Choose '+lifetime.value+' to enroll.'] : [])
+    ].join(' ')
     model.accepted(result.jobId, undefined, processTarget)
   } catch (e) {
     if (signal.aborted) return
@@ -331,11 +372,34 @@ onUnmounted(() => { discardDraft(); fields.value.value=''; password.value = ''; 
 <template>
   <form class="applicationFlow deployFlow" @submit.prevent="submit" autocomplete="off">
     <div class="reviewBody">
-    <div class="registrationDomain">{{ stage ? 'Staging' : 'Production' }}<strong>{{ site.name }}</strong></div>
+    <div class="registrationDomain">{{ (archive?.server || timer?.server) ? 'Whole server' : stage ? 'Staging' : 'Production' }}<strong>{{ site.name }}</strong></div>
+    <p v-if="policy && !manual" class="caution">Turning the dashboard off, resetting your password or revoking access stops the timer. A failed or cancelled change stops the previous timer too. Deployments and promotion keep the same deadline.</p>
     <p v-if="stage && !retiring">Private staging · {{ site.name }}. Changes here do not update production settings.</p>
     <p :class="{ caution: ['approve-repository', 'stop'].includes(action) }">{{ advice[action] }}</p>
+    <p v-if="archive && !verifyOnly && (verb!=='host-backup' || model.offsite)" class="caution">{{ transferNote }} {{ verb==='host-backup' ? 'This includes any fallback sets.' : '' }}</p>
+    <template v-if="timer">
+      <p v-if="timer.remove">Disable the timer and keep its files, archives and any backup already running.</p>
+      <template v-else>
+        <p>Daily in UTC. Saving may start a missed backup immediately, even while dispatch is paused. Missed runs can also start when the server comes back online.</p>
+        <template v-if="!review">
+          <label>Daily time (UTC)<UInput type="time" v-model="daily" required class="controlField" />
+            <small v-if="timer.old">Saved time {{ timer.old.daily }} UTC</small>
+          </label>
+          <UCheckbox class="choice" v-model="remote" label="Also send to the configured off-site collection" />
+        </template>
+        <p v-if="remote" class="caution">{{ transferNote }} Each run follows the destination configured at that time.</p>
+      </template>
+      <p v-if="timer.old">Installed {{ timer.old.installed?'yes':'no' }} · Enabled {{ timer.old.enabled?'yes':'no' }} · Active {{ timer.old.active?'yes':'no' }}</p>
+      <p v-if="timer.old?.lastFailed" class="caution">Last run failed. Check the backup service journal.</p>
+      <p v-if="timer.old?.next">Next run {{ timer.old.next }}</p>
+      <p v-if="timer.old?.last">Last attempt {{ timer.old.last }}</p>
+    </template>
     <template v-if="!review">
-      <RuntimeFields v-if="runtimeEdit" :verb="verb" :fields="fields" :runtime="runtime"/>
+      <template v-if="database">
+        <label>Database name<UInput class="controlField" variant="none" :model-value="runtime.reserved || fields.name" @update:model-value="fields.name=$event" :readonly="!!runtime.reserved" required /></label>
+        <p>PostgreSQL 16 · Managed migration owner · Production only</p>
+      </template>
+      <RuntimeFields v-else-if="runtimeEdit" :verb="verb" :fields="fields" :runtime="runtime"/>
       <small v-if="invalidRuntime" role="status">{{ invalidRuntime }}</small>
       <label v-if="action === 'stage-prepare'">Staging domain
         <UInput v-model="stageName" class="controlField" variant="none" required placeholder="preview.example.test" />
@@ -370,14 +434,15 @@ onUnmounted(() => { discardDraft(); fields.value.value=''; password.value = ''; 
     <template v-else>
       <dl :class="{ retirementFacts: retiring }"><div v-for="[k,v] in facts" :key="k"><dt>{{ k }}</dt><dd>{{ v }}</dd></div></dl>
       <p v-if="promotion && site.container">Production keeps its settings. Matching names may have different values. Staging-only settings could be required by this release.</p>
+      <UCheckbox class="choice" v-if="copying" v-model="consent" :disabled="uncertain" label="I agree to copy these files, which may include personal data, into staging" />
       <template v-if="retiring">
         <p v-if="review.continuing" class="caution">An earlier retirement stopped partway. Continue only after checking this environment ID.</p>
-        <UCheckbox v-model="consent" :disabled="uncertain" label="I understand this site will stop serving and its name can be reused" />
+        <UCheckbox class="choice" v-model="consent" :disabled="uncertain" label="I understand this site will stop serving and its name can be reused" />
       </template>
       <p v-if="expired" role="alert">Checks expired. Close and run checks again.</p>
       <template v-if="promotion && !checking">
         <p class="caution">Keelstead will verify a production backup, drain workers and switch traffic. Production data, settings, uploads and scheduler ownership stay in production. Rollback changes the release only.</p>
-        <UCheckbox v-if="site.container" v-model="schema" :disabled="uncertain" label="I confirm the database schema is unchanged" />
+        <UCheckbox class="choice" v-if="site.container" v-model="schema" :disabled="uncertain" label="I confirm the database schema is unchanged" />
       </template>
       <PublishWarning v-if="!checking && review.publish" v-model="acknowledged" />
       <label v-if="typed && !checking">Type {{ site.name }} to confirm
@@ -394,12 +459,11 @@ onUnmounted(() => { discardDraft(); fields.value.value=''; password.value = ''; 
         <UInput v-model="password" type="password" variant="none" class="controlField" autocomplete="off" required />
       </label>
     </template>
-    <div v-if="clone">
-      <p>Uploads · Empty directory where enabled</p>
-      <UButton disabled title="Not connected yet" class="btn">Private copy</UButton>
-      <p>Expiry · Manual</p>
-      <UButton v-for="days in [7,14,30]" :key="days" disabled title="Not connected yet" class="btn">{{ days }} days</UButton>
-      <small>Upload copying and automatic expiry · Not connected yet</small>
+    <div v-if="clone && action !== 'stage-prepare' && review">
+      <h3>After creation</h3>
+      <p>The new copy starts with empty uploads and manual retirement. Each change needs a separate review.</p>
+      <label v-if="review.uploads">Uploads<USelect class="ksSelect" aria-label="Uploads after creation" :disabled="busy || uncertain" v-model="files" :items="['Empty directory','Private copy']" /></label>
+      <label>Expiry<USelect class="ksSelect" aria-label="Expiry after creation" :disabled="busy || uncertain" v-model="lifetime" :items="['Manual','7 days','14 days','30 days']" /></label>
     </div>
     <p v-if="problem" role="alert" :class="uncertain ? 'caution' : 'red'">{{ problem }}</p>
     </div>

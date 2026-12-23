@@ -31,7 +31,21 @@ export function schedulerDrainAdvice(operation: string, result: string) {
   if (result !== 'scheduler_drain_pending' && !(operation === 'scheduler-disable' && result === 'drain_pending')) return ''
   return 'Wait for tasks to finish, then run keelstead site reconcile. For a stuck Laravel task, use keelstead site scheduler DOMAIN --force --check only as a last resort. Forced removal can lose work.'
 }
+// The operator reviews an hour they may have mistyped, so say how far away it is.
+export function nextDaily(daily: string, now = Date.now()) {
+  const [hour, minute] = daily.split(':').map(Number)
+  const next = new Date(now)
+  next.setUTCHours(hour, minute, 0, 0)
+  if (next.getTime() <= now) next.setUTCDate(next.getUTCDate() + 1)
+  const mins = Math.ceil((next.getTime() - now) / 60000)
+  const wait = [Math.floor(mins / 60) && Math.floor(mins / 60) + ' h', mins % 60 && mins % 60 + ' min'].filter(Boolean).join(' ')
+  return next.toISOString().slice(0, 16).replace('T', ' ') + ' UTC · in ' + wait
+}
 export function jobResult(state: string, result: string) {
+  if (result === 'transfer_failed') return 'The transfer failed. Check the local archive and send it again without taking a new backup.'
+  if (result === 'verification_failed') return 'Could not verify the local ciphertext. Check the archive before using it.'
+  if (result === 'partial_backup') return 'Full server backup failed. Review the individual sets and skipped sites in Archives and attempts.'
+  if (result === 'backup_failed') return 'Capture failed. Review the attempt history.'
   if (result === 'stale_plan') return 'The reviewed plan changed. Preview again.'
   if (result === 'image_pull_failed') return 'Could not pull or verify the requested image. Check registry access, the digest and the server architecture.'
   if (result === 'readiness_failed') return 'The container or upstream did not pass readiness checks.'
@@ -71,6 +85,17 @@ const operations: Record<string, string> = {
   'scheduler-disable': 'Disable scheduler',
   'env-set': 'Save variable',
   'env-unset': 'Remove variable',
+  'site-schedule':'Save site schedule',
+  'host-schedule':'Save server schedule',
+  'site-unschedule':'Remove site schedule',
+  'host-unschedule':'Remove server schedule',
+  'host-backup': 'Start server backup',
+  'site-backup-offsite': 'Back up and send off-site',
+  'host-verify': 'Verify server archive',
+  'site-verify': 'Verify site archive',
+  'host-push': 'Send server archive off-site',
+  'site-push': 'Send site archive off-site',
+  'database-create': 'Create private database',
   'uploads-enable': 'Enable persistent uploads',
   'stage-approve-repository': 'Staging · Approve repository',
   'stage-approve-origin': 'Staging · Approve origin',
@@ -78,7 +103,10 @@ const operations: Record<string, string> = {
   'stage-launch': 'Staging · Deploy privately',
   'stage-discard': 'Staging · Discard candidate',
   'stage-activate': 'Staging · Activate locally',
-  'retire': 'Retire application', 'stage-retire': 'Remove private copy', 'stage-promote': 'Promote release', 'stage-prepare': 'Prepare staging', 'stage-create': 'Create private copy', 'stage-seed': 'Create masked copy',
+  'retire': 'Retire application', 'stage-copy-uploads': 'Copy private uploads',
+  'stage-expire-7':'Retire after 7 days', 'stage-expire-14':'Retire after 14 days',
+  'stage-expire-30':'Retire after 30 days', 'stage-expire-off':'Switch to manual retirement',
+  'stage-retire': 'Remove private copy', 'stage-promote': 'Promote release', 'stage-prepare': 'Prepare staging', 'stage-create': 'Create private copy', 'stage-seed': 'Create masked copy',
   register: 'Register application', backup: 'Capture backup', deploy: 'Deploy release', rollback: 'Roll back release', promote: 'Promote release',
   migrate: 'Run migration', discard: 'Discard candidate', launch: 'Deploy privately', activate: 'Activate release',
   'approve-repository': 'Approve repository', 'approve-origin': 'Approve origin',

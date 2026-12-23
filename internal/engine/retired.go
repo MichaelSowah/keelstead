@@ -70,3 +70,37 @@ func (d *Docker) inspectRetired(ctx context.Context, id string, candidates, targ
 	}
 	return blockers, nil
 }
+
+// UploadsIdle accepts only the known stopped web container. Any additional
+// matching process, unknown mount owner or ambiguous runtime state vetoes a copy.
+func UploadsIdle(ctx context.Context, production, stage, web, source, destination string) error {
+	d, err := Local()
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	list, err := d.api.ContainerList(ctx, client.ContainerListOptions{All: true})
+	if err != nil {
+		return err
+	}
+	found := false
+	for _, c := range list.Items {
+		id := c.Labels["dev.keelstead.site"]
+		known := c.ID == web && web != "" && id == production && string(c.State) == "exited"
+		if !known && (id == production || id == stage || c.ID == web) {
+			return fmt.Errorf("site process not drained")
+		}
+		for _, mount := range c.Mounts {
+			if overlapsTarget(mount.Source, []string{source, destination}) {
+				if !known || mount.Source != source {
+					return fmt.Errorf("unexpected upload mount")
+				}
+				found = true
+			}
+		}
+	}
+	if !found {
+		return fmt.Errorf("stopped web container missing")
+	}
+	return nil
+}

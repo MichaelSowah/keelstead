@@ -14,9 +14,12 @@ import (
 
 	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/inspect"
+	"github.com/keelstead/keelstead/internal/management"
 )
 
 type Queue struct {
+	intentID          string
+	transfers         []transfer
 	captureWait       string
 	mu                sync.Mutex
 	store             *store
@@ -89,7 +92,7 @@ func (q *Queue) recover() error {
 
 	for {
 		var id string
-		err := s.db.QueryRow("SELECT id FROM requests WHERE state='running' ORDER BY rowid LIMIT 1").Scan(&id)
+		err := s.db.QueryRow("SELECT id FROM requests WHERE state IN " + claimedStates + " ORDER BY rowid LIMIT 1").Scan(&id)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
@@ -100,7 +103,30 @@ func (q *Queue) recover() error {
 		if err != nil {
 			return err
 		}
-		if err = q.store.finish(id, q.host.Recover(job)); err != nil {
+		var result Result
+		if job.State == background && job.Operation != "database-create" && job.Operation != copyUploads {
+			// No replay after the claim. Until a verb can prove an exact
+			// result from its evidence it must retain a review hold.
+			result = Result{Review, "interrupted background job"}
+			if h, ok := q.host.(timerHost); ok && management.ScheduleAction(job.Operation) {
+				if r, e := s.decodeRequest(&job); e == nil {
+					ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+					result = h.TimerAction(ctx, job, r, func() bool {
+						var yes bool
+						return s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM requests WHERE id=? AND state='background' AND step='io' AND `+authorizedData+`)`, id).Scan(&yes) == nil && yes
+					}, true)
+					cancel()
+				}
+			}
+			if h, ok := q.host.(archiveHost); ok && management.BackupAction(job.Operation) {
+				if r, e := s.decodeRequest(&job); e == nil {
+					result = h.RecoverArchive(job, r)
+				}
+			}
+		} else {
+			result = q.host.Recover(job)
+		}
+		if err = q.store.finish(id, result); err != nil {
 			return err
 		}
 	}
@@ -112,7 +138,7 @@ func (q *Queue) acknowledge(id string, afterRestore bool) (Job, error) {
 	if err != nil {
 		return Job{}, err
 	}
-	if j.Actor != localActor && j.Operation != "backup" && !runnableAction(j.Operation) {
+	if j.Actor != localActor && j.Operation != "backup" && !runnableAction(j.Operation) && dataPhase(j.Operation) == "" {
 		return Job{}, errAction
 	}
 	if j.State != Review && j.State != Switched {
@@ -254,7 +280,7 @@ func (q *Queue) Cancel(id string) (Job, error) {
 	if j.Finished != "" {
 		return j, nil
 	}
-	if j.State == "running" {
+	if j.State == "running" || j.State == background {
 		if j.Operation != "backup" || q.capture == nil || q.capture.ID != id {
 			return j, errors.New("cannot cancel a running change")
 		}
@@ -262,7 +288,14 @@ func (q *Queue) Cancel(id string) (Job, error) {
 		j.Step = "cancellation requested"
 		return j, nil
 	}
-	if err = q.store.finish(id, Result{Cancelled, "cancelled before execution"}); err != nil {
+	return q.withdraw(j, func() error { return q.store.finish(id, Result{Cancelled, "cancelled before execution"}) })
+}
+
+// Caller owns q.mu. Complete the conditional state transition before
+// releasing shared waits or rollback priority.
+func (q *Queue) withdraw(j Job, finish func() error) (Job, error) {
+	id := j.ID
+	if err := finish(); err != nil {
 		return j, err
 	}
 	if q.capture != nil && q.capture.ID == id {
@@ -276,7 +309,7 @@ func (q *Queue) Cancel(id string) (Job, error) {
 	}
 	if j.Operation == "rollback" && q.priority != nil {
 		var pending bool
-		err = q.store.db.QueryRow("SELECT EXISTS(SELECT 1 FROM requests WHERE state='queued' AND operation='rollback')").Scan(&pending)
+		err := q.store.db.QueryRow("SELECT EXISTS(SELECT 1 FROM requests WHERE state='queued' AND operation='rollback')").Scan(&pending)
 		if err != nil || !pending {
 			q.releasePriority()
 		}
@@ -284,6 +317,7 @@ func (q *Queue) Cancel(id string) (Job, error) {
 			return j, err
 		}
 	}
+	q.notify()
 	return q.store.lookup(id)
 }
 
@@ -298,7 +332,8 @@ type Status struct {
 	Paused, Stopping       bool
 	Holds                  []Hold
 	Active                 *Job
-	Backup                 *Job `json:",omitempty"`
+	Backup                 *Job  `json:",omitempty"`
+	Background             []Job `json:",omitempty"`
 	Queued                 int
 	Incompatible           int
 	OldestIncompatible     string
@@ -392,6 +427,17 @@ func (q *Queue) status() (Status, error) {
 		return s, err
 	}
 	s.Queued = len(s.Waits)
+	ids, e := q.store.backgroundIDs()
+	if e != nil {
+		return s, e
+	}
+	for _, id := range ids {
+		j, e := q.store.lookup(id)
+		if e != nil {
+			return s, e
+		}
+		s.Background = append(s.Background, j)
+	}
 	if err = q.store.db.QueryRow(`SELECT count(*),coalesce((SELECT id FROM requests WHERE state='incompatible' ORDER BY rowid LIMIT 1),'') FROM requests WHERE state='incompatible'`).Scan(&s.Incompatible, &s.OldestIncompatible); err != nil {
 		return s, err
 	}
@@ -502,7 +548,7 @@ func (q *Queue) runOne() (bool, error) {
 		q.mu.Unlock()
 		return true, err
 	}
-	waiting, err := s.db.Exec("UPDATE requests SET state='waiting',step='host writer' WHERE id=? AND state='queued'", j.ID)
+	waiting, err := s.db.Exec(claimWaiting, j.ID)
 	if err != nil {
 		q.mu.Unlock()
 		return false, err
@@ -584,6 +630,15 @@ func (q *Queue) runOne() (bool, error) {
 		go func() { defer close(done); s.watchAdmission(ctx, j.ID, cancel) }()
 		defer func() { cancel(); <-done }()
 	}
+	if j.Operation == timedRetire && req.Selection != nil && req.Selection.Policy != "" {
+		ctx = context.WithValue(ctx, intentGateKey{}, intentGate(func(commit func() error) error {
+			at := time.Now()
+			if !clockSynced() || !stableExpiryClock(at) {
+				return errAction
+			}
+			return q.expiryIntent(j, req, at.Unix(), commit)
+		}))
+	}
 	var startErr error
 	result := q.host.Execute(ctx, j, req, func() bool {
 		q.mu.Lock()
@@ -653,14 +708,22 @@ func (q *Queue) runOne() (bool, error) {
 func (q *Queue) run(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	done := make(chan error, 2)
+	done := make(chan error, 5)
+	go func() { done <- q.expiryLoop(ctx) }()
+	go func() { done <- q.dataLoop(ctx, true) }()
+	go func() { done <- q.dataLoop(ctx, false) }()
 	for range 2 {
 		go func() { done <- q.dispatch(ctx) }()
 	}
 	first := <-done
 	cancel()
 	q.stop()
-	return errors.Join(first, <-done)
+	err := errors.Join(first, <-done, <-done, <-done, <-done)
+	for _, t := range q.transfers {
+		t.work.Close()
+	}
+	q.transfers = nil
+	return err
 }
 
 func (q *Queue) dispatch(ctx context.Context) error {

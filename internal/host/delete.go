@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/postgres"
 	"github.com/keelstead/keelstead/internal/site"
@@ -20,6 +21,9 @@ func Confirmation(s site.Site) string {
 }
 
 func (m SiteManager) Delete(ctx context.Context, domain, confirmation string) error {
+	return m.retire(ctx, domain, confirmation, false)
+}
+func (m SiteManager) retire(ctx context.Context, domain, confirmation string, timed bool) error {
 	return m.updateSite(ctx, domain, true, func(db *inventory.Store, s site.Site) error {
 		if Confirmation(s) != confirmation {
 			return errors.New("site changed or confirmation incorrect; preview deletion again")
@@ -46,9 +50,15 @@ func (m SiteManager) Delete(ctx context.Context, domain, confirmation string) er
 			}
 			return err
 		}
+		if timed && recovering {
+			return errors.New("pending retirement")
+		}
 		if !recovering {
-			p, err = db.BeginRetirement(s)
+			err = agent.CommitRetirement(ctx, timed, func() error { var begin error; p, begin = db.BeginRetirement(s); return begin })
 			if err != nil {
+				if timed && !s.Stopped {
+					return errors.Join(err, m.resumeProcesses(db, s, true))
+				}
 				return err
 			}
 		}

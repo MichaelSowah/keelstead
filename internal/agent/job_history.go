@@ -46,7 +46,7 @@ func (h *historyRow) dest() []any {
 
 func (h historyRow) target() (management.Target, bool) {
 	t := management.Target{Server: h.server, Inventory: h.inventory, Environment: h.environment, Domain: h.domain}
-	return t, h.domain != "" && backup.ValidID(t.Server) && backup.ValidID(t.Inventory) && backup.ValidID(t.Environment)
+	return t, !serverAction(h.operation) && h.domain != "" && backup.ValidID(t.Server) && backup.ValidID(t.Inventory) && backup.ValidID(t.Environment)
 }
 
 func stamp(v string) string {
@@ -70,7 +70,7 @@ func (h historyRow) summary(active bool) management.JobSummary {
 	if management.DeploymentAction(h.operation) {
 		s.Operation = h.operation
 	}
-	if h.domain == "" {
+	if h.domain == "" || serverAction(h.operation) {
 		s.Scope = "server"
 	}
 	if h.actor == localActor {
@@ -102,7 +102,7 @@ func historyPredicate(view string) string {
 	case "all":
 		return "1"
 	case "active":
-		return `r.state IN ('queued','waiting','running')`
+		return `r.state IN ` + activeStates
 	case "review":
 		return held + " AND NOT " + acked
 	case "finished":

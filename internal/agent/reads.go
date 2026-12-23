@@ -72,17 +72,18 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 	if !ok {
 		return res, errors.New("inventory unavailable")
 	}
+	catalogue := management.CatalogueRead(r.Action)
 	list := r.Action == "environments" || r.Action == "jobs"
-	// Server-wide reads take neither a target nor a cursor.
+	// The catalogue validates its own scope, keep count and cursor.
 	history := r.Action == "server_history"
 	bare := r.Action == "recent_releases" || r.Action == "server" || r.Action == "services" || r.Action == "server_backups" || r.Action == "storage" || r.Action == "audit" || r.Action == "server_settings" || history
 	logs := r.Action == "logs"
-	if len(r.Password) != 0 || !list && !logs && r.Cursor != "" || (list || bare) && r.Target != "" ||
+	if len(r.Password) != 0 || !catalogue && (!list && !logs && r.Cursor != "" || (list || bare) && r.Target != "" ||
 		(r.Action != "staging" && r.Action != "processes" && r.Action != "settings" && (r.Action == "jobs" || history || logs) != (r.View != "")) ||
-		history && management.HistoryRanges[r.View] == 0 {
+		history && management.HistoryRanges[r.View] == 0) {
 		return a.deny(ctx, "invalid"), nil
 	}
-	if !list && !bare && !backup.ValidID(r.Target) {
+	if !catalogue && !list && !bare && !backup.ValidID(r.Target) {
 		return a.deny(ctx, "invalid"), nil
 	}
 	if r.Action == "settings" || r.Action == "processes" {
@@ -91,6 +92,11 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 		defer cancel()
 	}
 	switch r.Action {
+	case "catalogue", "host_catalogue", "retention", "backup_capacity":
+		res, err = a.catalogueRead(ctx, r, reader, d)
+		if errors.Is(err, errCatalogueInput) {
+			return a.deny(ctx, "invalid"), nil
+		}
 	case "environments":
 		var after string
 		if r.Cursor != "" {
@@ -107,6 +113,9 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 		}
 		if page.Items == nil {
 			page.Items = []management.SiteItem{}
+		}
+		if err == nil {
+			err = a.s.policyAlerts(ctx, page.Items, a.now().Unix())
 		}
 		res.Page = &page
 	case "environment":
@@ -135,6 +144,9 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 			return a.deny(ctx, "invalid"), nil
 		}
 		staging, err = reader.ManagementStagingPage(ctx, r.Target, page, size)
+		if err == nil && staging.CopyID != "" {
+			err = a.s.describeExpiry(ctx, &staging, a.now().Unix())
+		}
 		res.Staging = &staging
 	case "processes":
 		reader, ok := a.queue.host.(interface {
@@ -283,6 +295,8 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 
 func resultCodes(state string) (string, string) {
 	switch state {
+	case background:
+		return "running", "pending"
 	case "queued", "waiting", "running":
 		return state, "pending"
 	case Success:
@@ -338,10 +352,18 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 	}
 	b := Binding{Server: h.server, Inventory: h.inventory, Environment: h.environment}
 	out := management.JobStatus{JobSummary: h.summary(active), WaitCode: "none"}
+	if h.state == "queued" || h.state == "waiting" {
+		if e := q.store.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM requests WHERE id=? AND `+withdrawable+`)`, id).Scan(&out.CanCancel); e != nil {
+			return nil, e
+		}
+	}
 	if h.actor != localActor && runnableAction(h.operation) {
 		var result string
 		if err = q.store.db.QueryRowContext(ctx, "SELECT outcome FROM api_actions WHERE job=?", id).Scan(&result); err != nil {
 			return nil, err
+		}
+		if management.BackupAction(h.operation) && h.state == Success && backup.ValidID(result) {
+			out.Archive = result
 		}
 		if (h.operation == "stop" || h.operation == "activate") && (h.state == Review || h.state == Failed) && (result == "scheduler_drain_pending" || result == "scheduler_legacy") {
 			out.ResultCode = result
@@ -351,7 +373,7 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 		}
 		if h.state == Failed {
 			switch result {
-			case "retirement_pending", "domain_taken", "stale_plan", "image_pull_failed", "readiness_failed", "capacity", "storage", "start_failed", "settings_limit", "drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "unavailable":
+			case "transfer_failed", "verification_failed", "backup_failed", "partial_backup", "database_incomplete", "retirement_pending", "domain_taken", "stale_plan", "image_pull_failed", "readiness_failed", "capacity", "storage", "start_failed", "settings_limit", "drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "unavailable":
 				out.ResultCode = result
 			}
 		}
@@ -390,7 +412,7 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 			}
 		}
 		q.mu.Unlock()
-	case "running":
+	case "running", background:
 		_, out.BlocksLaterChanges = q.reservations()[b.Environment]
 	case Review, Switched:
 		err = q.store.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM review_holds WHERE id=?)", id).Scan(&out.BlocksLaterChanges)

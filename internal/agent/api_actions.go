@@ -43,6 +43,24 @@ func validSealed(r Request, actor string) bool {
 			return false
 		}
 		sel := *r.Selection
+		if r.Operation == "stage-retire" && sel.Policy != "" {
+			if !backup.ValidID(sel.Policy) {
+				return false
+			}
+			sel.Policy = ""
+		}
+		if r.Operation == copyUploads {
+			if sel.StageDomain == "" {
+				return false
+			}
+			sel.StageDomain = ""
+		}
+		if management.ScheduleAction(r.Operation) {
+			if sel.Timer == nil {
+				return false
+			}
+			sel.Timer = nil
+		}
 		if r.Operation == "env-set" {
 			if !backup.ValidID(sel.Draft) || !management.ValidSettingValue(sel.Value) {
 				return false
@@ -227,7 +245,7 @@ func (a *authenticator) retryAction(ctx context.Context, q retryReader, v action
 }
 
 func actionDelay(ctx context.Context, tx *sql.Tx, v actionRow, b Binding) (int, error) {
-	const busy = "state IN ('queued','waiting','running','incompatible')"
+	const busy = "state IN " + unfinishedStates
 	if v.Operation == "rollback" {
 		var held bool
 		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM api_actions WHERE operation='rollback' AND environment=? AND "+busy+")", v.Environment).Scan(&held); err != nil {
@@ -238,9 +256,23 @@ func actionDelay(ctx context.Context, tx *sql.Tx, v actionRow, b Binding) (int, 
 		}
 		return 0, nil
 	}
-	if management.DeploymentAction(v.Operation) {
+	if management.DeploymentAction(v.Operation) || dataPhase(v.Operation) != "" {
 		var full bool
-		err := tx.QueryRowContext(ctx, `SELECT count(*)>=2 OR count(*) FILTER(WHERE json_extract(binding,'$.Environment') IN (?1,?2) OR `+peerSQL+` IN (?1,?2))>0 FROM requests WHERE actor<>'local-root' AND operation NOT IN ('register','rollback','backup') AND `+busy, v.Environment, b.peer()).Scan(&full)
+		// Two independent budgets. A server action uses one host slot, with
+		// no customer environment. Only actual mutations conflict across
+		// budgets. Captures protect sites through their live reservations.
+		const admission = `WITH active AS (
+ SELECT operation, operation IN (` + longOps + `) AS data, ` + serverSQL + ` AS whole,
+ json_extract(binding,'$.Environment') IN (?1,?2) OR ` + peerSQL + ` IN (?1,?2) AS overlaps
+ FROM requests WHERE actor<>'local-root' AND operation NOT IN ('register','rollback','backup') AND ` + busy + `
+)
+SELECT count(*) FILTER(WHERE data=?3)>=2 OR count(*) FILTER(WHERE
+ (data=?3 AND NOT whole AND overlaps)
+ OR (data<>?3 AND (
+   ((operation IN (` + retireOps + `) OR ?4 IN (` + retireOps + `)) AND (whole OR ?5 OR overlaps))
+   OR ((operation IN (` + mutationOps + `) OR ?4 IN (` + mutationOps + `)) AND overlaps)
+ )))>0 FROM active`
+		err := tx.QueryRowContext(ctx, admission, v.Environment, b.peer(), dataPhase(v.Operation) != "", v.Operation, serverAction(v.Operation)).Scan(&full)
 		if full {
 			return 5, nil
 		}
@@ -288,6 +320,13 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 	if old, e := a.retryAction(ctx, tx, v); old.Code != "" || e != nil {
 		return old, e
 	}
+	var reused bool
+	if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM api_backups WHERE actor=? AND key_hash=?)", v.Actor, a.s.mac("api/idempotency/"+v.Actor, []byte(r.Key))).Scan(&reused); err != nil {
+		return empty, err
+	}
+	if reused {
+		return a.deny(ctx, "conflict"), nil
+	}
 	if refusal != "" {
 		if refusal == "stale_plan" || refusal == "not_found" {
 			a.mu.Lock()
@@ -311,7 +350,7 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 	}
 	if management.DeploymentAction(input.Operation) {
 		var held bool
-		if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM (`+holdsSQL+`) WHERE (operation<>'register' AND (environment IN ('',?1,?2) OR stage IN (?1,?2))) OR domain=?3 OR claim=?3)`, r.Target, b.peer(), input.Domain).Scan(&held); err != nil {
+		if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM (`+holdsSQL+`) WHERE ?4 OR whole OR (operation<>'register' AND (environment IN ('',?1,?2) OR stage IN (?1,?2))) OR domain=?3 OR claim=?3)`, r.Target, b.peer(), input.Domain, serverAction(input.Operation)).Scan(&held); err != nil {
 			return empty, err
 		}
 		if held {
@@ -328,7 +367,7 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 	if claim != "" {
 		var busy bool
 		err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM requests WHERE
- state IN ('queued','waiting','running','incompatible')
+ state IN `+unfinishedStates+`
  AND (operation='register' AND domain=?1 OR json_extract(binding,'$.Pair.Claim')=?1))`, claim).Scan(&busy)
 		if err != nil {
 			return empty, err
@@ -339,9 +378,26 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 			return res, nil
 		}
 	}
+	if dataPhase(input.Operation) == "capture" {
+		if res, e := a.captureLimit(ctx, tx, r.Target, v.Accepted); e != nil || res.Code != "" {
+			return res, e
+		}
+	}
+	var withdrawID string
+	if management.ExpiryAction(v.Operation) {
+		if expiryAdmission(ctx, tx, b.Environment, v.Accepted) != nil {
+			return a.deny(ctx, "stale_plan"), nil
+		}
+		if v.Operation == "stage-expire-off" {
+			withdrawID, err = q.fenceClaim(ctx, tx, v)
+			if err != nil {
+				return a.deny(ctx, "conflict"), nil
+			}
+		}
+	}
 	if delay, e := actionDelay(ctx, tx, v, b); e != nil {
 		return empty, e
-	} else if delay > 0 {
+	} else if delay > 0 && v.Operation != "stage-expire-off" {
 		res := a.deny(ctx, "action_limit")
 		res.Retry = delay
 		return res, nil
@@ -372,6 +428,13 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 	defer clear(data)
 	v.Fingerprint = a.s.requestFingerprint(v.Actor, b.Environment, input, data)
 	b.Action = v.stamp(a.s)
+	if b.Source != nil {
+		b.Source.Signature = b.Source.seal(a.s, v)
+	}
+	encoded, _ := json.Marshal(b)
+	if !b.validSource(v, a.s, string(encoded)) {
+		return empty, errAction
+	}
 	if b.Pair != nil {
 		b.Pair.Signature = b.Pair.seal(a.s, v)
 	}
@@ -401,6 +464,11 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 			q.releasePriority()
 		}
 		return empty, err
+	}
+	if withdrawID != "" {
+		if _, e := q.withdraw(Job{ID: withdrawID, Operation: "stage-retire"}, func() error { return nil }); e != nil {
+			return empty, e
+		}
 	}
 	if protected {
 		delete(a.grants, d)

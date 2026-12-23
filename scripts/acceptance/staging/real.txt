@@ -185,6 +185,25 @@ func TestDashboardLiveLab(t *testing.T) {
 	prod = change(prod, "stage-create", in)
 	st, e := m.recorded(in.StageDomain)
 	must(t, e)
+	// Exercise a real stopped web container and drained worker/scheduler
+	// group. The fixture producer writes jobs as root, unlike the application.
+	prod = change(prod, "stop", management.Selection{})
+	command("chown", "-R", "65532:65532", dir)
+	must(t, os.WriteFile(dir+"/fixture", []byte("production"), 0600))
+	must(t, os.Chown(dir+"/fixture", 65532, 65532))
+	uploadJob, uploadRequest := reviewDeployment(t, m, st, "stage-copy-uploads", management.Selection{})
+	uploadRequest.Selection.StageDomain = prod.Domain
+	if result := m.Execute(ctx, uploadJob, uploadRequest, func() bool { return true }); result.State != agent.Success {
+		t.Fatal("private uploads", result)
+	}
+	dst, e := m.host.uploadDir(st, false, 65532)
+	must(t, e)
+	if string(read(t, dst+"/fixture")) != "production" {
+		t.Fatal("missing copy")
+	}
+	must(t, os.WriteFile(dst+"/fixture", []byte("private"), 0600))
+	prod = change(prod, "start", management.Selection{})
+	t.Log("copied stopped uploads, production restarted")
 	st = change(st, "stage-approve-repository", repo)
 	st = activate(change(st, "stage-launch", image("1")), "stage-")
 	check(st, "egress", "blocked")
@@ -212,6 +231,9 @@ func TestDashboardLiveLab(t *testing.T) {
 	last = stamp()
 	finish = monitor("same-host promotion")
 	prod = change(prod, "stage-promote", management.Selection{})
+	if string(read(t, dir+"/fixture")) != "production" {
+		t.Fatal("promotion replaced production files")
+	}
 	finish()
 	if stamp() != last {
 		t.Fatal("promotion reloaded Caddy")

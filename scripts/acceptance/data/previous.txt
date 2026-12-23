@@ -1,0 +1,281 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+package host
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"os/exec"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/inventory"
+	"github.com/keelstead/keelstead/internal/site"
+)
+
+// Compiled against the tagged reader. The Docker backend is the host test
+// double. The two environment records and clone baseline are real.
+func TestDataScopeReturn(t *testing.T) {
+	if _, err := os.Stat("/run/.containerenv"); err != nil || agent.Version != "v0.3.12" {
+		t.Fatal("wrong fixture")
+	}
+	m, _ := deploymentLab(t)
+	ctx := t.Context()
+	_, e := m.Create(site.Spec{Domain: stageSource, Type: "docker", Health: "/", Port: 8080})
+	must(t, e)
+	must(t, m.EnableUploads(stageSource))
+	must(t, m.Authorize(stageSource, stageRepo))
+	c, e := m.Launch(ctx, stageSource, sourceImage, 0)
+	must(t, e)
+	must(t, m.Activate(ctx, stageSource, c.ID, "local", 0))
+	base, e := m.CloneBaseline(stageSource, stageTarget, 1, "")
+	must(t, e)
+	stage, e := m.AllocateStaging(ctx, stageSource, stageTarget, base.ID)
+	must(t, e)
+	must(t, m.Lifecycle(ctx, stageSource, "stop", 1))
+	parent, e := m.recorded(stageSource)
+	must(t, e)
+	var inv string
+	must(t, m.withInventory(false, func(db *inventory.Store, h inventory.Server) error { inv, e = db.InventoryID(); return e }))
+	key := read(t, m.host.key())
+
+	var paired, held []byte
+	modes := []string{}
+	for _, op := range []string{"database-create", "host-verify", "site-verify", "host-push", "site-push", "host-schedule", "site-schedule", "host-unschedule", "site-unschedule", "stage-copy-uploads"} {
+		modes = append(modes, op+":io")
+	}
+	for _, op := range []string{"host-backup", "site-backup-offsite"} {
+		for _, step := range []string{"capture", "await-transfer", "transfer"} {
+			modes = append(modes, op+":"+step)
+		}
+	}
+	for _, mode := range append(modes, "server", "catalog", "control", "pair", "legacy", "hold", "pending", "single") {
+		dir := t.TempDir()
+		must(t, os.Chmod(dir, 0700))
+		path := dir + "/queue.db"
+		cmd := exec.Command("/fixture/current", "-test.run=^TestDataBindings$", "-test.v")
+		cmd.Env = append(os.Environ(), "MODE="+mode, "QUEUE="+path, "KEY="+m.host.key(), "SERVER="+parent.ServerID,
+			"INV="+inv, "PARENT="+parent.ID, "STAGE="+stage.ID, "BASELINE="+base.ID, "DOMAIN="+stage.Domain, "SOURCE="+parent.Domain)
+		output, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s: %v %s", mode, err, output)
+		}
+		if strings.Contains(mode, ":") {
+			if q, e := agent.Open(path, key, m); e == nil {
+				q.Close()
+				t.Fatal("unknown active operation opened")
+			} else if !strings.Contains(e.Error(), "unverified dashboard action history") {
+				t.Fatal(e)
+			}
+			if agent.WithIdleQueue(ctx, path, func() error { return nil }) == nil {
+				t.Fatal("old reader accepted unfinished return")
+			}
+			if _, _, e := agent.InspectRetirement(ctx, path, parent.ID); e == nil {
+				t.Fatal("old retirement reader accepted unfinished return")
+			}
+			live := production.data + "/queue.db"
+			for from, to := range map[string]string{m.host.database(): production.database(), m.host.key(): production.key(), m.host.settings(): production.settings(), path: live} {
+				must(t, os.WriteFile(to, read(t, from), 0600))
+			}
+			deadline, cancel := context.WithTimeout(ctx, 5*time.Second)
+			out, e := exec.CommandContext(deadline, "keelstead-agent").CombinedOutput()
+			cancel()
+			if e == nil || !bytes.Contains(out, []byte("unverified dashboard action history")) {
+				t.Fatalf("%s old agent %v %s", mode, e, out)
+			}
+			if e = exec.Command("keelstead", "job", "list").Run(); e == nil {
+				t.Fatal("CLI connected to refused queue")
+			}
+			// There is no systemd in this guest. Test the real revoke side
+			// effect independently of socket shutdown and route cleanup.
+			disable, off := exec.Command("keelstead", "api", "disable").CombinedOutput()
+			if off != nil && !bytes.Contains(disable, []byte("cannot stop API units")) {
+				t.Fatalf("disable: %s", disable)
+			}
+			if q, e := agent.Open(live, key, m); e == nil {
+				q.Close()
+				t.Fatal("old withdrawal lost background job")
+			}
+			settle := exec.Command("/fixture/current", "-test.run=^TestSettleData$", "-test.v")
+			settle.Env = append(os.Environ(), "QUEUE="+live, "KEY="+m.host.key())
+			if out, e = settle.CombinedOutput(); e != nil {
+				t.Fatalf("%s settle %v %s disable %s", mode, e, out, disable)
+			}
+			must(t, agent.WithIdleQueue(ctx, live, func() error { return nil }))
+			if _, blocks, e := agent.InspectRetirement(ctx, live, parent.ID); e != nil || len(blocks) > 0 {
+				t.Fatal(e, blocks)
+			}
+			if out, e = exec.Command("bash", "/fixture/probe.sh").CombinedOutput(); e != nil {
+				t.Fatalf("settled %s %v %s", mode, e, out)
+			}
+			must(t, os.Remove("/run/keelstead-http/api.sock"))
+			must(t, os.Remove("/work/api.pid"))
+			t.Logf("%s refused while active, revoked, recovered to review, acknowledged, packaged readers accepted", mode)
+			continue
+		}
+		if mode == "pending" {
+			if agent.WithIdleQueue(ctx, path, func() error { return nil }) == nil {
+				t.Fatal("pending swap")
+			}
+			for _, id := range []string{parent.ID, stage.ID} {
+				if _, h, e := agent.InspectRetirement(ctx, path, id); e == nil && len(h) == 0 {
+					t.Fatal("unprotected pending copy")
+				}
+			}
+			if q, e := agent.Open(path, key, m); e == nil {
+				q.Close()
+				t.Fatal("unknown runnable copy")
+			}
+			continue
+		}
+		q, err := agent.Open(path, key, m)
+		if err != nil {
+			if (mode != "pair" && mode != "legacy") || !strings.Contains(err.Error(), "unverified dashboard action history") {
+				t.Fatal(mode, err)
+			}
+			t.Logf("%s: old reader refused stage-copy-uploads: %v", mode, err)
+			continue
+		}
+		if mode == "pair" || mode == "legacy" {
+			t.Fatal("accepted incompatible pairing", mode)
+		}
+		must(t, q.Close())
+		if mode == "hold" {
+			if agent.WithIdleQueue(ctx, path, func() error { return nil }) == nil {
+				t.Fatal("unresolved review permitted return")
+			}
+			for _, id := range []string{parent.ID, stage.ID} {
+				_, blockers, err := agent.InspectRetirement(ctx, path, id)
+				must(t, err)
+				if len(blockers) != 1 || !strings.HasPrefix(blockers[0], "unsettled queue request ") {
+					t.Fatal(blockers)
+				}
+			}
+			held = read(t, path)
+			t.Log("hold: refused idle return and blocked both purge previews")
+			continue
+		}
+		must(t, agent.WithIdleQueue(ctx, path, func() error { return nil }))
+		count := func(id string) int {
+			n, holds, err := agent.InspectRetirement(ctx, path, id)
+			must(t, err)
+			if len(holds) != 0 {
+				t.Fatal(holds)
+			}
+			return n
+		}
+		a, b, h := count(parent.ID), count(stage.ID), count(parent.ServerID)
+		t.Logf("%s: terminal history parent=%d stage=%d server=%d", mode, a, b, h)
+		switch mode {
+		case "server":
+			if a != 0 || b != 0 || h != 5 {
+				t.Fatal("incorrect server attribution")
+			}
+		case "catalog":
+			if a != 6 || b != 4 || h != 0 {
+				t.Fatal("wrong site attribution")
+			}
+		case "control":
+			if a != 1 || b != 1 || h != 0 {
+				t.Fatal("known stage-retire pair not visible")
+			}
+			paired = read(t, path)
+			continue
+		default:
+			if mode != "single" || a != 0 || b != 1 || h != 0 {
+				t.Fatal("unexpected return attribution")
+			}
+		}
+
+		// Run the unmodified release CLI, API and agent on each settled copy.
+		for from, to := range map[string]string{m.host.database(): production.database(), m.host.key(): production.key(), m.host.settings(): production.settings(), path: production.data + "/queue.db"} {
+			must(t, os.WriteFile(to, read(t, from), 0600))
+		}
+		probe := exec.Command("bash", "/fixture/probe.sh")
+		probe.WaitDelay = 2 * time.Second
+		out, err := probe.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s: package probe: %v %s", mode, err, out)
+		}
+		t.Logf("%s: %s", mode, bytes.TrimSpace(out))
+		// The test activation socket (and PID file) outlive the lab helper.
+		// The probe waited for both packaged programs before returning.
+		must(t, os.Remove("/run/keelstead-http/api.sock"))
+		must(t, os.Remove("/work/api.pid"))
+		queue := m.host.data + "/queue.db"
+		must(t, os.WriteFile(queue, read(t, production.data+"/queue.db"), 0600))
+		recheck := func() {
+			t.Helper()
+			back := exec.Command("/fixture/current", "-test.run=^TestReopenData$", "-test.v")
+			back.Env = append(os.Environ(), "MODE="+mode, "SERVER="+parent.ServerID, "INV="+inv, "BASELINE="+base.ID, "KEY="+m.host.key(), "QUEUE="+queue, "PARENT="+parent.ID, "STAGE="+stage.ID)
+			out, e := back.CombinedOutput()
+			t.Log(string(out))
+			must(t, e)
+		}
+		if mode != "single" {
+			must(t, m.withInventory(false, func(db *inventory.Store, _ inventory.Server) error {
+				_, err := recoveryState(ctx, db, parent)
+				return err
+			}))
+			recheck()
+			continue
+		}
+		old, stop := labAgent(t, m)
+		old.call("resume", "", nil)
+		backup := old.success(agent.Request{Operation: "backup"})
+		old.call("pause", "", nil)
+		stop()
+		_, e = m.VerifyBackup(backup.Result)
+		must(t, e)
+		must(t, agent.WithIdleQueue(ctx, queue, func() error { return nil }))
+		t.Log("tagged agent created and verified a queued full backup")
+
+		recheck()
+		x := crashPurger(m)
+		x.readers.uploadUID = 65532
+		must(t, m.Delete(ctx, stage.Domain, Confirmation(stage)))
+		check, e := x.check(ctx, stage.ID, "waive")
+		must(t, e)
+		purged, e := x.confirm(ctx, stage.ID, check.Token, approvePurge)
+		must(t, e)
+		if purged.Finished == "" {
+			t.Fatal("purge incomplete")
+		}
+		recheck()
+		replacement, e := m.Create(stage.Spec)
+		must(t, e)
+		if replacement.ID == stage.ID {
+			t.Fatal("retired name reused the old UUID")
+		}
+		if n, wait, e := agent.InspectRetirement(ctx, queue, replacement.ID); e != nil || n != 0 || len(wait) != 0 {
+			t.Fatal("history inherited by replacement", n, wait, e)
+		}
+		recheck()
+		must(t, m.Delete(ctx, parent.Domain, Confirmation(parent)))
+		// The tagged purge planner must still inspect all holds even
+		// when the completed job is absent from the parent's count.
+		check, e = x.check(ctx, parent.ID, "waive")
+		must(t, e)
+		if check.Token == "" {
+			t.Fatal("unrelated blocker at production")
+		}
+		// Change only the queue on this disposable guest. The same
+		// retired production target must stay eligible with a positive
+		// count and be refused with the unresolved copy.
+		saved := read(t, queue)
+		must(t, os.WriteFile(queue, paired, 0600))
+		check, e = x.check(ctx, parent.ID, "waive")
+		must(t, e)
+		if check.Token == "" {
+			t.Fatal("finished count blocked production")
+		}
+		must(t, os.WriteFile(queue, held, 0600))
+		if _, e = x.check(ctx, parent.ID, "waive"); e == nil || !strings.Contains(e.Error(), "unsettled queue request") {
+			t.Fatal("missing production hold", e)
+		}
+		must(t, os.WriteFile(queue, saved, 0600))
+		t.Log("tagged production purge eligible with counts 0 and 1, blocked by unresolved copy")
+	}
+}

@@ -1,0 +1,128 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// Compiled only by helpers.sh. Hold the helper at its real I/O boundary
+// until an unrelated site completes a rollback, including its switch.
+package host
+
+import (
+	"context"
+	"encoding/pem"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/management"
+)
+
+var stalled = func(string) {}
+
+func prepareHelper(t *testing.T, m SiteManager) {
+	setupRescue(t, m)
+	a, stop := labAgent(t, m)
+	t.Cleanup(stop)
+	fired := false
+	stalled = func(phase string) {
+		if fired || phase != os.Getenv("KS_PHASE") {
+			return
+		}
+		fired = true
+		begin := time.Now()
+		if os.Getenv("KS_CALLER") == "queued" {
+			a.success(agent.Request{Operation: "rollback", Domain: rescue, ExpectedRevision: 2})
+		} else {
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			must(t, m.Rollback(ctx, rescue, 2))
+		}
+		elapsed := time.Since(begin)
+		if elapsed > 5*time.Second {
+			t.Fatal("late rollback", elapsed)
+		}
+		s, e := m.recorded(rescue)
+		must(t, e)
+		if s.Revision != 3 || s.Active.Image != sourceImage {
+			t.Fatal("wrong switch")
+		}
+		t.Logf("rollback %s during %s in %v", os.Getenv("KS_CALLER"), phase, elapsed)
+	}
+	t.Cleanup(func() { stalled = func(string) {} })
+}
+
+func TestTransferWriter(t *testing.T) {
+	m, _ := deploymentLab(t)
+	prepareHelper(t, m)
+	ctx := t.Context()
+	receipt, e := m.Backup(ctx, "", "test")
+	must(t, e)
+	objects := map[string][]byte{}
+	pause := make(chan bool)
+	release := make(chan struct{})
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		name := r.URL.Path
+		data, exists := objects[name]
+		put := r.Method == "PUT"
+		if strings.HasSuffix(name, ".tar.age") && (put && os.Getenv("KS_PHASE") == "send" || !put && exists && os.Getenv("KS_PHASE") == "readback") {
+			select {
+			case pause <- true:
+			case <-release:
+				return
+			}
+			<-release
+		}
+		if put {
+			if exists || r.Header.Get("If-None-Match") != "*" {
+				w.WriteHeader(412)
+				return
+			}
+			b, err := io.ReadAll(r.Body)
+			if err != nil {
+				w.WriteHeader(500)
+				return
+			}
+			objects[name] = b
+			w.WriteHeader(201)
+		} else if exists {
+			w.Write(data)
+		} else {
+			w.WriteHeader(404)
+		}
+	}))
+	defer srv.Close()
+	ca := filepath.Join(t.TempDir(), "ca.pem")
+	must(t, os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0600))
+	t.Setenv("SSL_CERT_FILE", ca)
+	must(t, os.WriteFile(filepath.Join(m.host.config, "offsite.json"), fmt.Appendf(nil, `{"url":"%s/sets","token":"synthetic-test"}`, srv.URL), 0600))
+	sel := management.Selection{Archive: receipt.ID}
+	p, b, e := m.ManagementDeployment(ctx, "", "host-push", sel)
+	must(t, e)
+	j := agent.Job{ID: uuid.NewString(), Binding: b, Operation: p.Action, Domain: p.Domain}
+	r := agent.Request{ID: j.ID, Operation: j.Operation, Domain: j.Domain, PlanDigest: p.Plan, Selection: &sel}
+	out, work := m.ArchiveAction(ctx, j, r, func() bool { return true })
+	if work == nil {
+		t.Fatal(out)
+	}
+	defer work.Close()
+	done := make(chan agent.Result, 1)
+	go func() { done <- work.Run(ctx, func() bool { return true }) }()
+	select {
+	case <-pause:
+		func() { defer close(release); stalled(os.Getenv("KS_PHASE")) }()
+	case result := <-done:
+		close(release)
+		t.Fatal("no transfer pause", result)
+	case <-time.After(10 * time.Second):
+		close(release)
+		t.Fatal("transfer timeout")
+	}
+	if result := <-done; result.State != agent.Success || len(objects) != 2 {
+		t.Fatal("transfer", result, len(objects))
+	}
+}

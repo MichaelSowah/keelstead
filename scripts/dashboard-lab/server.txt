@@ -208,6 +208,9 @@ func (h demoHost) ManagementDomains(_ context.Context, id string) ([]management.
 // Container sites have an app database: northline.app is 342 MB, the Go
 // site's size timed out and the node site's provisioning stopped.
 func (h demoHost) ManagementDatabases(_ context.Context, id string) ([]management.Database, error) {
+	if id == sample(26).ID {
+		return []management.Database{}, nil
+	}
 	for i := 0; i <= 26; i++ {
 		if v := sample(i); v.ID == id {
 			d := management.Database{Name: "app", Engine: "postgresql-16", Status: "ready"}
@@ -242,7 +245,7 @@ func (h demoHost) ManagementBackups(_ context.Context, id string) (management.Ba
 					{ID: "8c1d2e3f-5a6b-4c7d-8e9f-1a2b3c4d5e62", CompletedAt: at(26), SizeBytes: 356515840, Check: "unchecked"},
 					{ID: "b5e4d3c2-1a0f-4e9d-8c7b-6a5f4e3d2c13", CompletedAt: at(50), SizeBytes: 352321536, Check: "failed"},
 				}
-				list.Schedule = &management.BackupSchedule{Daily: "03:30", Offsite: true, Active: true}
+				list.Schedule = &management.BackupSchedule{Daily: "03:30", Offsite: true, Active: true, Installed: true, Enabled: true}
 			}
 			return list, nil
 		}
@@ -275,7 +278,7 @@ func (h demoHost) ManagementServerBackups(context.Context) (management.ServerBac
 			{ID: "5f0e2a0c-7d1e-4c2b-9a51-0d3c8e7b6a40", CompletedAt: "2026-12-19T02:15:09Z", SizeBytes: 3 << 30, Offsite: true, Check: "passed"},
 			{ID: "8c4b1d2e-3f5a-4b6c-8d7e-9f0a1b2c3d4e", CompletedAt: "2026-12-18T02:15:07Z", SizeBytes: 2900 << 20, Check: "unchecked"},
 		},
-		Schedule: &management.BackupSchedule{Daily: "02:15", Offsite: true, Active: true},
+		Schedule: &management.BackupSchedule{Daily: "02:15", Offsite: true, Active: true, Installed: true, Enabled: true, LastFailed: true},
 		Offsite:  "configured",
 		Retired: []management.RetiredSite{
 			{ID: "1d2e3f40-5a6b-4c7d-8e9f-0a1b2c3d4e5f", Domain: "old.example.test", Type: "static", Environment: "production", RetiredAt: "2026-12-10T09:00:00Z"},
@@ -488,7 +491,8 @@ func TestLocalDashboard(t *testing.T) {
 		result := l.handle(context.Background(), *r)
 		// Real acceptance, replay and authorized job reads. Simulate the executor
 		// finishing after the first status read, without running an archive.
-		if result.Job != nil && result.Job.State == "queued" {
+		_, held := os.Stat("/tmp/hold") // the browser is testing a waiting job
+		if result.Job != nil && result.Job.State == "queued" && held != nil {
 			out := Result{State: Success}
 			if result.Job.Operation == "register" {
 				out.Info = sample(26).ID
@@ -502,6 +506,14 @@ func TestLocalDashboard(t *testing.T) {
 }
 
 func (h demoHost) ManagementDeployment(ctx context.Context, id, op string, in management.Selection) (management.DeploymentPlan, Binding, error) {
+	if management.ServerAction(op) {
+		b := serverBinding(h.binding.Server, h.binding.Inventory)
+		p := management.DeploymentPlan{Action: op, Domain: "SERVER", ServerID: b.Server, Protected: management.RuntimeProtected(op), Plan: strings.Repeat("c", 64)}
+		if management.ScheduleAction(op) {
+			p.PriorDaily, p.PriorOffsite = "02:15", true
+		}
+		return p, b, nil
+	}
 	e, err := h.ManagementEnvironment(ctx, id)
 	b := h.binding
 	b.Environment = id
@@ -511,7 +523,13 @@ func (h demoHost) ManagementDeployment(ctx context.Context, id, op string, in ma
 		p.Origin = "http://127.0.0.1:12000"
 		p.Address = "127.0.0.1:12000"
 	}
+	if management.ScheduleAction(op) {
+		p.PriorDaily, p.PriorOffsite = "03:30", true
+	}
 	p.Draft = in.Draft
+	if op == "database-create" {
+		p.Database = in.Name
+	}
 	if op == "worker-enable" {
 		p.Command = management.ResolveDefinition("worker", in.Definition, in.Group, in.Queues)
 	}
@@ -530,7 +548,10 @@ func (h demoHost) ManagementDeployment(ctx context.Context, id, op string, in ma
 			p.CheckedAt = time.Now().UTC().Format(time.RFC3339)
 			p.Release = "sha256:" + strings.Repeat("a", 64)
 		}
-		if op == "stage-create" || op == "stage-seed" {
+		if management.ExpiryAction(op) {
+			p.StageDomain = sample(0).Domain
+			p.Baseline = "33333333-3333-4333-8333-333333333333"
+		} else if op == "stage-create" || op == "stage-seed" {
 			b.Pair = &Pair{Version: 1, Production: id, Stage: sample(6).ID, ProductionRevision: e.Revision, Baseline: in.Baseline, Claim: in.StageDomain}
 		} else if op != "stage-prepare" {
 			b.Pair = &Pair{Version: 1, Production: sample(0).ID, Stage: sample(6).ID, ProductionRevision: 36, StageRevision: 2, Baseline: "33333333-3333-4333-8333-333333333333"}
@@ -568,4 +589,23 @@ func (h demoHost) ManagementProcesses(ctx context.Context, id string, page, size
 	}
 	out.Total = len(out.Groups)
 	return out, err
+}
+
+func (h demoHost) ManagementBackupCapacity(context.Context) (management.BackupCapacity, error) {
+	return management.BackupCapacity{Ready: true, Shared: true, DataFree: 8 << 30, BackupFree: 8 << 30, DataReserve: 4 << 30, BackupReserve: 1 << 30}, nil
+}
+
+func (h demoHost) ManagementCatalogue(_ context.Context, id string, keep int) ([]management.CatalogueRow, string, string, error) {
+	if id == "" {
+		id = "host"
+	}
+	var rows []management.CatalogueRow
+	if keep > 0 {
+		return []management.CatalogueRow{{ID: "5f0e2a0c-7d1e-4c2b-9a51-0d3c8e7b6a40", Kind: "archive", Scope: id, State: "present"}}, "lab", "", nil
+	}
+	for i := 0; i < 26; i++ {
+		rows = append(rows, management.CatalogueRow{ID: fmt.Sprintf("8c4b1d2e-3f5a-4b6c-8d7e-%012d", i), Kind: "scheduled", Scope: id, State: "partial", At: "2026-12-18T02:15:07Z"})
+	}
+	rows[0].Kind, rows[0].State = "archive", "present"
+	return rows, "lab", "configured", nil
 }

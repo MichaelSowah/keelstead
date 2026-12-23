@@ -201,8 +201,10 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 		expiry := time.Unix(res.Expiry, 0).UTC().Format(time.RFC3339)
 		enc := json.NewEncoder(w)
 		switch res.Code {
-		case "verified":
+		case "verified", "job_cancelled":
 			w.WriteHeader(http.StatusNoContent)
+		case "audit_chunk":
+			_ = enc.Encode(res.Export)
 		case "deployment_preview":
 			_ = enc.Encode(res.Deployment)
 		case "rollback_preview":
@@ -236,6 +238,10 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			_ = enc.Encode(res.History)
 		case "services":
 			_ = enc.Encode(res.Services)
+		case "host_catalogue", "catalogue", "retention":
+			_ = enc.Encode(res.Catalogue)
+		case "backup_capacity":
+			_ = enc.Encode(res.BackupCapacity)
 		case "server_backups":
 			_ = enc.Encode(res.ServerBackups)
 		case "storage":
@@ -285,7 +291,7 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 				status = http.StatusUnauthorized
 			case "reauth_denied", "reauth_required", "origin", "csrf":
 				status = http.StatusForbidden
-			case "review_hold", "loopback_public_cli_only", "stage_attached", "schedule_active", "stage_candidate_pending", "production_candidate_pending", "site_stopped", "settings_pending", "production_changed", "deployment_required",
+			case "review_hold", "loopback_public_cli_only", "stage_attached", "schedule_active", "candidate_pending", "database_exists", "stage_candidate_pending", "production_candidate_pending", "site_stopped", "settings_pending", "production_changed", "deployment_required",
 				"ledger_pending", "same_release", "checks_failed", "capacity", "repository_locked", "drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "conflict", "stale_plan", "domain_taken", "dispatch_paused", "dispatch_blocked", "stale_revision":
 				status = http.StatusConflict
 			case "insufficient_storage":

@@ -80,6 +80,9 @@ func (s *Store) PlanDatabase(item site.Site, name string, key []byte) (site.Data
 	if _, err = tx.Exec("INSERT INTO jobs(id,operation,target,step) VALUES(?,'database.create',?,'provisioning')", d.ID, item.ID); err != nil {
 		return site.Database{}, err
 	}
+	if err = s.linkJob(tx, d.ID); err != nil {
+		return site.Database{}, err
+	}
 	if _, err = tx.Exec("INSERT INTO databases(id,site_id,name,config) VALUES(?,?,?,?)", d.ID, item.ID, name, d.Config); err != nil {
 		return site.Database{}, err
 	}
@@ -99,6 +102,17 @@ func (s *Store) PlanDatabase(item site.Site, name string, key []byte) (site.Data
 }
 
 func (s *Store) FinishDatabase(item site.Site) error {
+	return s.finishDatabase(item, false)
+}
+
+func (s *Store) FinishProvisioning(item site.Site) error {
+	if s.request == "" {
+		return errors.New("missing database request")
+	}
+	return s.finishDatabase(item, true)
+}
+
+func (s *Store) finishDatabase(item site.Site, queued bool) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -109,6 +123,11 @@ func (s *Store) FinishDatabase(item site.Site) error {
 	}
 	if err = change(tx, "UPDATE jobs SET step='complete',finished_at=CURRENT_TIMESTAMP WHERE id=? AND step='provisioning'", item.Database.ID); err != nil {
 		return err
+	}
+	if queued {
+		if err = change(tx, "UPDATE request_journal SET state='succeeded',result='complete',finished_at=CURRENT_TIMESTAMP WHERE id=? AND target=? AND state='started' AND operation='database-create'", s.request, item.ID); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }

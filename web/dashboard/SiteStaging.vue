@@ -1,6 +1,7 @@
 <script>
+import StagingPolicies from './StagingPolicies.vue'
 import { useDashboard } from './context.js'
-export default { setup: useDashboard, data: () => ({ maskedFor: '' }) }
+export default { components: { StagingPolicies }, setup: useDashboard, data: () => ({ maskedFor: '' }) }
 </script>
 <template>
   <div class="stack" v-if="s.page === 'Staging'">
@@ -108,6 +109,7 @@ export default { setup: useDashboard, data: () => ({ maskedFor: '' }) }
         </div>
       </div>
     </div>
+    <StagingPolicies v-if="s.live && (curr?.stage || curr?.stagingOf)" :key="curr.id" :site="curr" />
     <div class="card empty" v-if="curr?.stagingOf">
       <h2>Staging copy</h2>
       <p>This is the private staging copy of {{ curr.stagingOf.name }}.</p>

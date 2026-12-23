@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Compare new, partially opened and established TLS connections across reloads."""
 import collections
+import datetime
 import http.client
 import os
 import socket
@@ -46,16 +47,30 @@ def run(case, change):
     done = threading.Event()
     counts = collections.Counter()
     times, latencies = [], []
+    offsets = (-30, -15, -5, 0, 5, 10, 15, 20, 25, 30, 40, 50, 70, 100)
+    def fresh(label):
+        phase = 'tcp'
+        try:
+            with socket.create_connection(address, 2) as raw:
+                phase = 'tls'
+                with tls.wrap_socket(raw, server_hostname='stable.test') as sock:
+                    phase = 'http'
+                    read(sock)
+                    phase = 'keepalive'
+                    read(sock)
+            counts[label+'-ok'] += 1
+        except (OSError, EOFError, http.client.HTTPException) as err:
+            counts[label+'-'+phase+'-'+type(err).__name__] += 1
+            print('failure', case, label, phase, type(err).__name__, time.time_ns(), flush=True)
+
+    def timed(offset, base):
+        time.sleep(max(0, base+offset/1000-time.monotonic()))
+        fresh('offset')
 
     def sample():
         while not done.is_set():
             times.append(time.monotonic())
-            try:
-                with connect() as sock:
-                    read(sock)
-                counts['fresh-ok'] += 1
-            except OSError as err:
-                counts['fresh-' + type(err).__name__] += 1
+            fresh('fresh')
             latencies.append(time.monotonic() - times[-1])
             done.wait(.005)
 
@@ -73,7 +88,11 @@ def run(case, change):
         read(live)
         t.start()
         try:
-            time.sleep(.1)
+            base = time.monotonic()+.12
+            group = [threading.Thread(target=timed,args=(off,base)) for off in offsets]
+            for th in group:
+                th.start()
+            time.sleep(max(0,base-time.monotonic()))
             start = time.time()
             change()
             end = time.time()
@@ -97,11 +116,14 @@ def run(case, change):
                     counts[kind+'-ok'] += 1
                 except (OSError, EOFError, http.client.HTTPException) as err:
                     counts[kind+'-'+type(err).__name__] += 1
-            time.sleep(.1)
+            for th in group:
+                th.join()
+            time.sleep(.05)
         finally:
             done.set()
             t.join()
-    print(case, round(start, 3), round(end, 3), dict(counts),
+    assert sum(n for k,n in counts.items() if k.startswith('offset-')) == len(offsets)
+    print(case, datetime.datetime.fromtimestamp(start,datetime.timezone.utc).isoformat(), round(end-start, 4), dict(counts),
           'median_ms', round(statistics.median(latencies)*1000, 2),
           'gap_ms', round(max(b-a for a,b in zip(times, times[1:]))*1000, 2), flush=True)
 
@@ -114,5 +136,6 @@ for i in range(5):
     for name, text in [('add', stable+other), ('remove', stable)]:
         config.write_text(text)
         run(name, lambda: service('reload'))
+    run('unchanged', lambda: service('reload'))
     run('forced recovery reload', lambda: subprocess.run(
         ['caddy', 'reload', '--force', '--config', str(config)], check=True))

@@ -1,0 +1,188 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+package host
+
+import (
+	"context"
+	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/inventory"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func queueFixture(t *testing.T, m SiteManager) (*agent.DataLab, agent.Binding) {
+	l := agent.LabQueue(t, filepath.Join(m.host.data, "queue.db"), read(t, m.host.key()), m)
+	var b agent.Binding
+	must(t, m.withInventory(false, func(db *inventory.Store, h inventory.Server) error {
+		b.Server = h.ID
+		var e error
+		b.Inventory, e = db.InventoryID()
+		return e
+	}))
+	return l, b
+}
+func TestDataWriter(t *testing.T) {
+	for _, caller := range []string{"queued", "direct"} {
+		for _, name := range []string{"database-create", "site-verify", "host-verify", "site-push", "host-push", "site-schedule", "host-schedule", "site-unschedule", "host-unschedule", "stage-copy-uploads", "site-backup-offsite/capture", "host-backup/capture", "site-backup-offsite/await-transfer", "host-backup/await-transfer", "host-backup/transfer", "site-backup-offsite/transfer"} {
+			t.Run(caller+"/"+name, func(t *testing.T) {
+				m, _, o := promotionFixture(t, "docker", "")
+				setupRescue(t, m)
+				l, b := queueFixture(t, m)
+				parent, e := m.recorded(stageSource)
+				must(t, e)
+				op, phase, _ := strings.Cut(name, "/")
+				b.Environment = parent.ID
+				domain := stageSource
+				rev := parent.Revision
+				if strings.HasPrefix(op, "host-") {
+					b.Environment = b.Server
+					domain = "ks-" + b.Server + ".localhost"
+					rev = 0
+				}
+				if op == "stage-copy-uploads" {
+					stage, e := m.recorded(stageTarget)
+					must(t, e)
+					b.Environment = stage.ID
+					domain = stage.Domain
+					rev = 0
+					b.Source = &agent.UploadSource{Version: 1, Production: parent.ID, ProductionRevision: parent.Revision, Baseline: o.Baseline}
+				}
+				id := l.Add(op, domain, rev, b, name)
+				ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+				defer cancel()
+				// As in a paused helper, leave the signed claim in its current
+				// phase until after the rollback has acquired the writer and switched.
+				must(t, m.inventoryContext(ctx, true, func(_ *inventory.Store, _ inventory.Server) error {
+					l.Claim(ctx, id, op, phase)
+					return nil
+				}))
+				begin := time.Now()
+				if caller == "queued" {
+					dir, e := os.MkdirTemp("/tmp", "ks-data-")
+					must(t, e)
+					defer os.RemoveAll(dir)
+					a := agentLab{t, filepath.Join(dir, "data.sock")}
+					done := make(chan error, 1)
+					go func() { done <- l.Q.Serve(ctx, a.path) }()
+					defer func() { cancel(); must(t, <-done) }()
+					for i := 0; i < 200; i++ {
+						if _, e := agent.Call(a.path, agent.Message{Version: agent.Version, Action: "status"}); e == nil {
+							break
+						}
+						time.Sleep(5 * time.Millisecond)
+					}
+					begin = time.Now()
+					a.success(agent.Request{Operation: "rollback", Domain: rescue, ExpectedRevision: 2})
+				} else {
+					must(t, m.Rollback(ctx, rescue, 2))
+				}
+				elapsed := time.Since(begin)
+				if elapsed > 5*time.Second {
+					t.Fatal("late rollback", elapsed)
+				}
+				after, e := m.recorded(rescue)
+				must(t, e)
+				if after.Revision != 3 || after.Active.Image != sourceImage {
+					t.Fatal("rollback mismatch")
+				}
+				if _, e = l.Q.Cancel(id); e == nil {
+					t.Fatal("claim no longer protected")
+				}
+				l.Finish(id, "fixture")
+				t.Logf("switch completed in %d ms before release", elapsed.Milliseconds())
+			})
+		}
+	}
+}
+func TestDataExpiryWriter(t *testing.T) {
+	for _, off := range []bool{false, true} {
+		t.Run(map[bool]string{true: "off", false: "retire"}[off], func(t *testing.T) { exerciseDeadline(t, off) })
+	}
+}
+func exerciseDeadline(t *testing.T, offFirst bool) {
+	m, _, base, key := stagingWithIdentity(t, "docker", "")
+	upgradeForNode(t, m, key)
+	saved, _, _ := openBackup(t, m, key, "")
+	_, upgradeErr := m.UpgradeInventoryTo(t.Context(), 27, saved.ID, nil, acceptUpgrade)
+	must(t, upgradeErr)
+	ctx := t.Context()
+	l, b := queueFixture(t, m)
+	readPair := func() agent.Pair {
+		var p *agent.Pair
+		must(t, m.inventoryContext(ctx, true, func(db *inventory.Store, h inventory.Server) error {
+			stage, e := db.Site(stageTarget)
+			if e != nil {
+				return e
+			}
+			_, p, e = stagePair(ctx, db, stage, "stage-retire")
+			return e
+		}))
+		return *p
+	}
+	old := readPair()
+	b.Environment = old.Stage
+	id := l.Add("stage-expire-7", stageTarget, old.StageRevision, b, old)
+	l.Claim(ctx, id, "stage-expire-7", "")
+	l.Finish(id, "policy recorded")
+	must(t, m.Authorize(stageTarget, stageRepo))
+	for i := range 2 {
+		c, e := m.Launch(ctx, stageTarget, stageRepo+"@sha256:"+strings.Repeat([]string{"b", "c"}[i], 64), int64(i))
+		must(t, e)
+		must(t, m.Activate(ctx, stageTarget, c.ID, "local", int64(i)))
+	}
+	before := readPair()
+	req := PromotionRequest{Stage: stageTarget, Production: stageSource, Baseline: base.ID, StageRevision: 2, Version: "test"}
+	_, e := m.Promote(ctx, previewPromotion(t, m, req), io.Discard)
+	must(t, e)
+	current := readPair()
+	if old.StageRevision != 0 || current.StageRevision != 2 || before.ProductionRevision == current.ProductionRevision || current.Baseline != old.Baseline {
+		t.Fatal("fixture", old, current)
+	}
+	at := time.Now().Unix() + 7*86400
+	if !l.Due(b, current, at) {
+		t.Fatal("deadline lost")
+	}
+	// Simulate a stale sample and an off request racing the last check.
+	must(t, m.inventoryContext(ctx, true, func(db *inventory.Store, h inventory.Server) error {
+		stage, e := db.Site(stageTarget)
+		if e != nil {
+			return e
+		}
+		_, p, e := stagePair(ctx, db, stage, "stage-retire")
+		if e != nil {
+			return e
+		}
+		if samePair(p, &before) || samePair(p, &old) || !samePair(p, &current) {
+			t.Fatal("stale admission")
+		}
+		return nil
+	}))
+	if !offFirst {
+		oldDir, oldUnit := scheduleDir, retirementUnit
+		t.Cleanup(func() { scheduleDir, retirementUnit = oldDir, oldUnit })
+		root, e := filepath.EvalSymlinks(t.TempDir())
+		must(t, e)
+		scheduleDir = filepath.Join(root, "systemd/system")
+		must(t, os.MkdirAll(scheduleDir, 0755))
+		retirementUnit = func(context.Context, string, bool) error { return nil }
+		l.RetireDue(ctx, at)
+		if _, e = m.recorded(stageTarget); e == nil {
+			t.Fatal("stage still active")
+		}
+		_, e = m.recorded(stageSource)
+		must(t, e)
+		return
+	}
+	off := l.Add("stage-expire-off", stageTarget, 2, b, current)
+	if l.Due(b, current, at) {
+		t.Fatal("pending off did not fence claim")
+	}
+	_, e = l.Q.Cancel(off)
+	must(t, e)
+	if l.Due(b, current, at) {
+		t.Fatal("earlier enrollment revived")
+	}
+}

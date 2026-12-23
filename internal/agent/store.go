@@ -134,7 +134,7 @@ const settledHistory = `NOT EXISTS(SELECT 1 FROM requests WHERE finished='' OR p
  OR state NOT IN ('succeeded','failed','cancelled','review','switched'))
  AND NOT EXISTS(SELECT 1 FROM review_holds)
  AND NOT EXISTS(SELECT 1 FROM dispatch_block)
- AND NOT EXISTS(SELECT 1 FROM api_backups WHERE state IN ('queued','waiting','running','incompatible'))`
+ AND NOT EXISTS(SELECT 1 FROM api_backups WHERE state IN ` + unfinishedStates + `)`
 
 func upgradeQueue(tx *sql.Tx, version int, keys ...[]byte) error {
 	var err error
@@ -163,7 +163,7 @@ func upgradeQueue(tx *sql.Tx, version int, keys ...[]byte) error {
 	}
 	if version >= 2 && version <= 3 {
 		var n int
-		if err = tx.QueryRow("SELECT count(*) FROM requests WHERE state IN ('queued','waiting','running')").Scan(&n); err != nil {
+		if err = tx.QueryRow("SELECT count(*) FROM requests WHERE state IN " + activeStates).Scan(&n); err != nil {
 			return err
 		}
 		if n != 0 {
@@ -282,7 +282,7 @@ func (s *store) remember(j Job, data []byte) error {
 	return err
 }
 
-func (s *store) load(j *Job) (Request, error) {
+func (s *store) decodeRequest(j *Job) (Request, error) {
 	var data, stored []byte
 	var rec vault.Record
 	var r Request
@@ -309,6 +309,15 @@ func (s *store) load(j *Job) (Request, error) {
 	if !validSealed(r, j.Actor) || r.ID != j.ID || r.Operation != j.Operation || r.Domain != j.Domain || r.ExpectedRevision != j.ExpectedRevision {
 		return r, errors.New("request metadata mismatch")
 	}
+	return r, nil
+}
+
+func (s *store) load(j *Job) (Request, error) {
+	r, err := s.decodeRequest(j)
+	if err != nil {
+		return r, err
+	}
+	fp := j.Fingerprint[:]
 	if j.Actor != localActor && j.Operation != "backup" {
 		var valid bool
 		err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM api_actions a JOIN operator o ON o.id=a.actor AND o.generation=a.generation AND o.enabled=1
@@ -334,26 +343,39 @@ func (s *store) load(j *Job) (Request, error) {
 // the writer and reservations take over. Rollback needs a free change
 // executor. Materialize the
 // queue once in arrival order so a matching predecessor can stop the scan.
+// An archive-only job never owns an environment. A live capture's
+// remaining sites come from reservations, not the original target.
+// Preserve full scope for retirement and review holds.
 const dispatchSQL = `WITH pending AS MATERIALIZED (
- SELECT rowid AS position,id,operation,domain,state,priority,
+ SELECT rowid AS position,id,operation,domain,state,priority,` + wholeSQL + ` AS whole,
+        operation IN (` + archiveOps + `) OR (state='background' AND operation IN (` + captureOps + `)) AS detached,
+        operation IN ('host-schedule','host-unschedule') AS hostTimer,
         json_extract(binding,'$.Environment') AS env,
         ` + peerSQL + ` AS stage, coalesce(json_extract(binding,'$.Pair.Claim'),domain) AS claim
- FROM requests WHERE state IN ('queued','waiting') ORDER BY rowid
+ FROM requests WHERE state IN ('queued','waiting','background') ORDER BY rowid
 ), candidates AS (
  SELECT r.*,
- (SELECT a.id FROM requests a WHERE a.state IN ('running','waiting')
-  AND (a.operation='backup')=(r.operation='backup')) AS executor,
+ (SELECT a.id FROM requests a WHERE a.state IN ('waiting',` + claimedValues + `) AND
+  CASE WHEN r.operation IN ('backup',` + captureOps + `) THEN
+   (a.operation='backup' AND a.state IN ` + indexedStates + `) OR (a.state='background' AND a.step='capture')
+  WHEN r.operation IN (` + ioOps + `) THEN a.state='background' AND a.step IN ('io','transfer')
+  ELSE a.state IN ` + indexedStates + ` AND a.operation<>'backup' END) AS executor,
  CASE WHEN r.operation!='rollback' THEN (
   SELECT older.id FROM pending older WHERE older.position < r.position
-  AND (older.operation='backup' AND older.env='' OR r.operation='backup' AND r.env=''
-       OR CASE WHEN older.operation='register' OR r.operation='register' THEN older.claim=r.claim
-               ELSE older.env IN (r.env,r.stage) OR older.stage IN (r.env,r.stage) END)
+  AND CASE
+   WHEN older.operation IN (` + retireOps + `) OR r.operation IN (` + retireOps + `) THEN
+    older.whole OR r.whole OR older.env IN (r.env,r.stage) OR older.stage IN (r.env,r.stage) OR older.claim=r.claim
+   WHEN older.detached OR r.detached THEN 0
+   WHEN older.hostTimer OR r.hostTimer THEN older.hostTimer AND r.hostTimer
+   WHEN older.whole OR r.whole THEN 1
+   WHEN older.operation='register' OR r.operation='register' THEN older.claim=r.claim
+   ELSE older.env IN (r.env,r.stage) OR older.stage IN (r.env,r.stage) END
   LIMIT 1) END AS earlier,
- CASE WHEN r.operation NOT IN ('rollback','backup') THEN (
-  SELECT b.value FROM json_each(?) b WHERE b.key IN (r.env,r.stage) LIMIT 1) END AS reserved,
+ CASE WHEN r.operation NOT IN ('rollback','backup') AND NOT r.detached AND NOT r.hostTimer THEN (
+  SELECT b.value FROM json_each(?) b WHERE r.whole OR b.key IN (r.env,r.stage) LIMIT 1) END AS reserved,
  CASE WHEN r.operation!='rollback' THEN (
   SELECT h.id FROM (` + holdsSQL + `) h
-  WHERE CASE WHEN h.operation='register' THEN h.domain=r.claim
+  WHERE r.whole OR h.whole OR CASE WHEN h.operation='register' THEN h.domain=r.claim
              WHEN r.operation='register' THEN h.environment='' OR coalesce(h.claim,h.domain)=r.domain
              ELSE h.environment='' OR r.env='' OR h.environment IN (r.env,r.stage) OR h.stage IN (r.env,r.stage) END
   ORDER BY h.id LIMIT 1) END AS hold
@@ -361,11 +383,13 @@ const dispatchSQL = `WITH pending AS MATERIALIZED (
 )
 `
 
+// The change/ordinary backup dispatcher cannot execute long data jobs.
+// They need a direct claim after writer admission, never a waiting row.
 func (s *store) next(reserved map[string]string) (Job, error) {
 	busy, _ := json.Marshal(reserved)
 	var id string
 	err := s.db.QueryRow(dispatchSQL+`SELECT id FROM candidates
- WHERE executor IS NULL AND earlier IS NULL AND reserved IS NULL AND hold IS NULL
+ WHERE operation NOT IN (`+longOps+`) AND executor IS NULL AND earlier IS NULL AND reserved IS NULL AND hold IS NULL
  ORDER BY priority DESC,position LIMIT 1`, string(busy)).Scan(&id)
 	if err != nil {
 		return Job{}, err
@@ -378,6 +402,15 @@ func (s *store) finish(id string, res Result) error {
 	case Success, Cancelled, Failed, Review, Switched:
 	default:
 		return errors.New("invalid queue outcome")
+	}
+	if res.State == Success {
+		var op string
+		if err := s.db.QueryRow("SELECT operation FROM requests WHERE id=?", id).Scan(&op); err != nil {
+			return err
+		}
+		if _, ok := expiryDays[op]; ok {
+			return s.finishExpiry(id, res)
+		}
 	}
 	r, err := s.db.Exec("UPDATE requests SET state=?,step='done',result=?,finished=?,payload=NULL WHERE id=? AND finished='' ", res.State, res.Info, now(), id)
 	if err != nil {

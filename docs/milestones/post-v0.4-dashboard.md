@@ -33,7 +33,7 @@ The [v0.3.8 and v0.3.9 contracts](v0.3.md#v038-read-only-dashboard) stand. The r
 | **v0.3.10 · Deploy and run** | Approve a source, deploy privately, activate, start, stop, restart and set memory. | Review each source type, traffic switch and lifecycle verb separately. Add scoped release history. |
 | **v0.3.11 · Staging and promotion** | Prepare, refresh, check, promote and manually retire a private stage with initially empty uploads. | Prove compatibility with v0.3.10 before building staging writes. Preserve queue 6 and inventory 27. |
 | **v0.3.12 · Processes and settings** | Manage worker groups, one application scheduler, environment values, write-only secrets and persistent uploads. | Review process definitions, counts, capacity, secret handling and configuration revisions separately. |
-| **v0.3.13 · Data and backups** | Create a managed database, maintain daily timers, capture and verify backups, transfer off-site, preview retention, cancel waiting work and download the redacted audit export. | Separate site and host authority, scoped database and archive reads, timer operations and queue cancellation. Add opt-in private staging upload copies and automatic stage expiry. |
+| **v0.3.13 · Data and backups** · Approved | Create a managed database, maintain daily timers, capture and verify backups, transfer off-site, preview retention, cancel waiting work and download the redacted audit export. | Separate site and host authority, scoped database and archive reads, timer operations and queue cancellation. Add opt-in private staging upload copies and automatic stage expiry. |
 | **v0.3.14 · Root folder for every site type** | Choose the document root, working directory or optional proxy file folder in Domain settings. | Bind the validated folder to the release through staging, promotion and rollback. |
 
 **CLI check for the accepted releases.** [Job history](../CLI.md#local-job-controls) uses `job list` and `job status`. [Site inspection](../CLI.md#operate-a-site) uses `site status` and `site logs`. `backup history` and `site migrations` supply evidence. None supplies a host chart history or general browser permission. The CLI tails container logs, so paging, redaction and caps need a separate reader. [Registration](../CLI.md#site-registration-and-preview) uses `site create`. Move `site authorize` to deploy because source permission is separate. [Rollback](../CLI.md#routing-and-rollback) uses `site rollback` with an expected revision. A second rollback can reintroduce the failing release.
@@ -96,6 +96,12 @@ an owner decision on retained data.
 
 ### v0.3.13 Data and backups
 
+[Approved plan and control checklist](v0.3.13-plan.md#coverage-and-boundaries).
+Start with the [session check on reload](v0.3.13-plan.md#a1-fix-the-sign-in-flash-first).
+Show a neutral progress message until the session is known. A signed-in
+reload must never mount the password form or reveal protected data early.
+Preserve the requested page. If the check fails, stay locked and offer a retry.
+
 **First review** database provisioning, site versus host authority, timer changes, transfer, verification, retention reads and cancellation independently.
 
 - [Managed PostgreSQL](../CLI.md#database-commands) uses `database create`, `database list` and `database status`. Allow one database per eligible container site. Resume partial provisioning without duplication. Add scoped size and owner reporting where verified. Never reveal connection credentials. Confirm a deployment or rolling restart to apply pending settings.
@@ -110,22 +116,29 @@ Retain empty uploads and manual retirement as defaults. Require fresh password
 verification for data copying and automatic retirement enrollment. Keep each
 option disabled with **Not connected yet** until its safeguards pass.
 
-- **Private upload copying.** Require explicit data consent, an isolated consistent source
-  snapshot, available capacity and reviewed file, byte and time limits. Refuse unsafe
+- **Private upload copying.** Require explicit data consent, a source stopped through
+  Keelstead with managed writers drained and starts blocked, available capacity and reviewed file, byte and time limits. Refuse unsafe
   paths, links, special files, changing sources and shared writable mounts. Stage
   privately, verify the copy, publish once and clean interrupted copies safely.
   No reverse synchronization. Exercise concurrent production writes, low space,
   insufficient isolation and recovery. If consistency cannot be guaranteed, refuse.
-- **Automatic expiry.** Offer 7, 14 or 30 days alongside Manual. For opt-in retirement propose an explicit,
-  separately confirmed policy job after allocation. Bind a UTC deadline, stage UUID,
-  parent, revision, authorizing generation and cancellation to durable authenticated
-  evidence. Prove that queue 6 retains and restores the latest policy without ambiguity
-  before relying on it. Show deadline and cancellation. Drain or cancel policies
-  before downgrade. A paused queue, hold, changed identity or revision, revocation,
-  missing proof or conflicting activity prevents unattended retirement. Surface overdue
-  work. Execute only the ordinary idempotent stage retirement. Never purge. Test cancellation races,
-  clock jumps, restart, restore, reuse of the name and exactly one outcome. If robust
-  persistence needs a new schema, return for design review before implementing it.
+- **Automatic expiry · Owner decision, 22 December 2026.** Offer 7, 14 or
+  30 days alongside Manual. Confirm after allocation. Bind the UTC deadline,
+  stage UUID, parent, baseline, server, inventory, operator generation and
+  cancellation to durable signed evidence. The enrollment revision is for
+  evidence only. Deploys, settings changes, restarts and promotion keep the
+  deadline. At claim bind the current revision under the writer. Holds,
+  paused dispatch, active work, changed identity or missing proof block
+  retirement. Warn that disabling the dashboard, password reset or access
+  revocation stops expiry. Enabling it again cannot revive the timer.
+  Only the newest accepted change counts. A pending change blocks
+  retirement. Warn that a failed or cancelled renewal also stops the
+  previous timer. Require proven success, including for Manual. Show
+  **Needs renewing** on Staging and in Needs attention. Require fresh
+  password verification, a new enrollment and deadline. Show cancellation.
+  Drain or cancel before downgrade. Prove [queue 6 recovery and exactly
+  one retirement](v0.3.13-plan.md#f2-timed-retirement). Never purge.
+  Stop for design review if a schema change is needed.
 
 ### v0.3.14 Root folder for every site type
 

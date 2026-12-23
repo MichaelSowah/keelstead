@@ -10,6 +10,19 @@ The CLI, restricted CI, systemd timers and active agent requests share host-loca
 
 Ordinary CLI changes wait five seconds. Restricted CI waits up to ten minutes, shortened by an earlier caller deadline. A timeout before admission leaves no hidden deployment. Standalone backups acquire their slot before the writer. Once the inventory snapshot and reservations are ready, the copy releases the writer. Each site becomes available for changes once its files have been captured. A later ordinary change can pass a reservation-blocked change only if they share no site. A promotion covers both staging and production. Host restore, site import, masked seed, initialization and recovery wait for the entire copy. Reconcile can still repair unreserved sites.
 
+**v0.3.13.** Ordinary changes and long data jobs have separate
+limits of one per environment and two per host. A server job counts
+once. An archive verification or transfer, even waiting for I/O, does
+not reserve sites. Database creation, schedule changes and private
+upload copies protect their own targets. Review holds still apply.
+
+The rollback target is writer acquisition within five seconds while
+long work is stalled. Short snapshot, publication sync and final record
+sections are measured under load. A frozen or failing disk can delay
+rollback beyond five seconds, including when the backup directory is
+on a separate mount. Rollback also needs to commit to the data disk.
+The live rehearsal ran normal timing only, without injecting faults.
+
 Within the queue, a pending site backup precedes later changes to that site, even while waiting for the backup slot. A pending host backup covers every site. After the snapshot, individual reservations decide which sites can change. Emergency rollbacks retain priority. A timer waiting for the slot does not reserve sites.
 
 The agent runs at most one change and one standalone backup concurrently. `keelstead agent status` shows a single job under `Active`. When both executors are occupied, `Active` shows the change and `Backup` shows the capture. Once an executor takes a request, follow its `WaitReason` there until it starts. Pausing or stopping withdraws waiters and lets running jobs finish. Use matching builds throughout the host, including timers and restricted SSH commands. Older binaries cannot see the reservations.
@@ -128,6 +141,16 @@ Once `site.promote.intent` appears in the journal, rollback waits for the promot
 
 `job ack` checks the inventory identity and refuses to release a hold with unfinished steps or an uncertain migration awaiting [review](CLI.md#reconcile-migration-history). Acknowledgement releases the queue hold and preserves the historical result. `doctor` skips intentionally stopped sites. On a running site it reports outstanding drains, missing or restarting processes, conflicting container IDs and workers without inventory records. For a missing or exited scheduler, `site scheduler DOMAIN --status` names worker slots blocking startup. Worker failures leave a running scheduler on the committed release in place.
 
+**Interrupted staging upload copy.** Leave production stopped during
+inspection. Check `keelstead job journal ID` and the files on both sides
+before accepting the result. If a failed cleanup still reserves both
+sites, correct the storage problem, then run `keelstead job ack ID` on
+v0.3.13. This retries cleanup for that interrupted request and clears
+the review hold only after settlement. If it refuses, inspect the cause
+and retry the same ID once resolved. Never remove the work ticket or
+scratch by hand. Recovery cannot replay the copy or replace live files.
+Check staging and start production explicitly when ready.
+
 A process can be running between crashes. For a process with at least two Docker restarts and less than two minutes of current uptime, `doctor` checks for two exits in the last two minutes. A container created within that window already has enough evidence in its restart count. For older containers it checks recent Docker events by container ID. Docker history can be incomplete. If the query fails or returns no matching exits, the warning says history is unavailable. After two minutes of continuous uptime the restart warning clears. This check never restarts a worker or changes scheduler ownership.
 
 **Recovery caution for `v0.3.1-dev.3`.** The [live drill](milestones/v0.3.1-review.md#live-vps-drill) showed that `job ack` can release a hold while a migration is still running. Wait for every linked operation to finish and [reconcile the migration](CLI.md#reconcile-migration-history) before acknowledging. The request journal can still show `started` after recovery. Compare the queue result, site revision and database effects before acting. Check `keelstead site worker DOMAIN --status` after a switch because `doctor` can report OK while a worker repeatedly restarts.
@@ -145,6 +168,29 @@ After a **single-site restore**, use the ordinary `keelstead job ack ID` after v
 A **whole-host restore** requires an empty, freshly initialized target and excludes the source queue. In rare cases the target agent may have stopped after marking a full backup running but before writing any inventory intent. Its local review hold can outlive the restore. Keep dispatch paused, inspect `keelstead agent status`, `keelstead job status ID` and `keelstead backup history`, and confirm that the old backup was requested on the empty target. Then run `keelstead job ack ID --after-host-restore` with that single request ID.
 
 This option requires the same target server, its original initialization UUID, a subsequent host restore and no matching request in the restored inventory. It cannot release a site hold or skip a migration check. Review remaining holds, cancel stale waiters and resume separately. Never copy the source queue, delete the queue file or edit the journal to clear a hold.
+
+## Return from v0.3.13 to v0.3.12
+
+**Verified in the [lab](milestones/v0.3.13.md#candidate-checks-at-703a67a) and [live](milestones/v0.3.13.md#f--return-replay-and-final-state).** Cancel expiry policies, stop
+producers, drain work, resolve and acknowledge holds, pause dispatch
+and verify the recovery set before a swap. An unfinished upload copy or
+unresolved review blocks the return and purge of either site.
+
+Finish or settle every long job in v0.3.13 first. A job shown as
+**Running** can be in queue 6 state `background`, even between capture
+and transfer. Disabling management revokes access but does not withdraw
+a claimed job. If interrupted, inspect the evidence and resolve any
+review before acknowledging it. The v0.3.12 agent refuses to open a
+queue containing this state. If that happens, reinstall v0.3.13 with
+the same queue and settle the work there before trying again. Never
+edit the rows, substitute an older queue or resubmit a claimed job.
+
+On v0.3.12 a finished upload copy appears as **Other** under staging
+only. Its absence from the production count does not indicate a missing
+job. Keep the current queue intact. On v0.3.13 the signed source record
+links that same job to both IDs even after staging has been purged.
+This exception applies only to `stage-copy-uploads`. Never resubmit a
+copy to repair a count.
 
 ## Upgrade order
 

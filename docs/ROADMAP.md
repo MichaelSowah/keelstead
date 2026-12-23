@@ -1,6 +1,6 @@
 # Keelstead roadmap
 
-**Development status · 22 December 2026 · v0.1, v0.2, v0.2.1, v0.2.2, v0.3.1, v0.3.2, v0.3.3 and v0.3.4 closed · [v0.3.5 released and tagged](milestones/v0.3.5.md#release-notes) · [v0.3.6 released and tagged](milestones/v0.3.6.md#release-notes) · [v0.3.7](milestones/v0.3.7.md) and [v0.3.8](milestones/v0.3.8.md) tagged · [v0.3.9 tagged](milestones/v0.3.9.md#package-identity) · [v0.3.10 released and tagged](milestones/v0.3.10.md#package-identity) · [v0.3.11 released and tagged](milestones/v0.3.11.md#package-identity) · [v0.3.12 accepted for release, tag pending](milestones/v0.3.12.md#package-identity)**
+**Development status · 23 December 2026 · v0.1, v0.2, v0.2.1, v0.2.2, v0.3.1, v0.3.2, v0.3.3 and v0.3.4 closed · [v0.3.5 released and tagged](milestones/v0.3.5.md#release-notes) · [v0.3.6 released and tagged](milestones/v0.3.6.md#release-notes) · [v0.3.7](milestones/v0.3.7.md) and [v0.3.8](milestones/v0.3.8.md) tagged · [v0.3.9 tagged](milestones/v0.3.9.md#package-identity) · [v0.3.10 released and tagged](milestones/v0.3.10.md#package-identity) · [v0.3.11 released and tagged](milestones/v0.3.11.md#package-identity) · [v0.3.12 released and tagged](milestones/v0.3.12.md#package-identity) · [v0.3.13 accepted for release, tag pending](milestones/v0.3.13.md#package-identity)**
 
 | Recent checkpoint | Status | Evidence or remaining work |
 |---|---|---|
@@ -110,10 +110,31 @@ The operator confirmed the [v0.3.5 starting baseline](milestones/v0.3.5.md#vps-s
 | [v0.3.9 · Typed actions](milestones/v0.3.md#v039-typed-actions) · Released and tagged | Add Application for six types ends at **registered, not yet deployed**. Rollback targets the eligible previous release. Both actions share one queue database migration for safe retries. | [Tagged at `c65b330`](milestones/v0.3.9.md#package-identity). All seven [VPS rehearsal gates](milestones/v0.3.9.md#vps-rehearsal) passed, including the return to v0.3.8 with current history. |
 | [v0.3.10 · Deploy and run](milestones/v0.3.10.md) · Released and tagged | Inspect release history, authorize sources, prepare or discard a private candidate, activate, start, stop, restart and set memory. Keep static bundle preparation local. | [Tagged at `d0b8c89`](milestones/v0.3.10.md#package-identity). All seven [VPS rehearsal gates](milestones/v0.3.10.md#vps-rehearsal) passed on local `.test` sites, including the return to v0.3.9 with current history. Public activation (D5–D6) was skipped. |
 | [v0.3.11 · Staging and promotion](milestones/v0.3.11.md) · Released and tagged | Prepare a private copy, seed masked data, check migrations, promote with a safety backup and retire staging. Uploads start empty and retirement is manual. | [Tagged at `f3e1b72`](milestones/v0.3.11.md#package-identity). The rehearsal included a return to v0.3.10 with current history and a reinstall of rc.3. |
-| [v0.3.12 · Processes and settings](milestones/v0.3.12.md) · Accepted for release, tag pending | Manage worker groups, one scheduler, environment settings, write-only secrets and uploads. | [Release source `c179012`](milestones/v0.3.12.md#package-identity). The rc.4 rehearsal passed the live scheduler handoff and return to v0.3.11 with current history. [D5, D6, F-1 and cleanup](milestones/v0.3.12.md#acceptance-checklist) remain open. |
-| [v0.3.13 · Data and backups](milestones/post-v0.4-dashboard.md#v0313-data-and-backups) | Create managed PostgreSQL, schedule daily backups, capture and verify archives, transfer off-site, preview retention, cancel waiting jobs and download the redacted audit export. Add [private upload copying and automatic staging expiry](milestones/post-v0.4-dashboard.md#staging-data-and-retirement-policies). | Complete the [everyday operator walkthrough](milestones/post-v0.4-dashboard.md#done-means) and record any remaining terminal handoffs. |
+| [v0.3.12 · Processes and settings](milestones/v0.3.12.md) · Released and tagged | Manage worker groups, one scheduler, environment settings, write-only secrets and uploads. | [Tagged at `c179012`](milestones/v0.3.12.md#package-identity). The rc.4 rehearsal passed the live scheduler handoff and return to v0.3.11 with current history. [D5, D6, F-1 and cleanup](milestones/v0.3.12.md#acceptance-checklist) remain open. |
+| [v0.3.13 · Data and backups](milestones/v0.3.13.md) · Accepted for release, tag pending | Fix the sign-in flash on reload. Create managed PostgreSQL, schedule daily backups, capture and verify archives, transfer off-site, preview retention, cancel waiting jobs and download the redacted audit export. Add [private upload copying and automatic staging expiry](milestones/post-v0.4-dashboard.md#staging-data-and-retirement-policies). | The [packaged return](JOBS.md#return-from-v0313-to-v0312) passed in the lab and [live on rc.3](milestones/v0.3.13.md#v0313-rc3--vps-rehearsal-passed--23-december-2026). The [rc.4 live check](milestones/v0.3.13.md#rc4-live-check) included cancelling a waiting job. [Release source `0aa4e3b`](milestones/v0.3.13.md#package-identity). [Off-site transfer, F-1, D5, D6 and cleanup](milestones/v0.3.13.md#acceptance-checklist) remain open. |
 | [v0.3.14 · Root folder for every site type](milestones/post-v0.4-dashboard.md#v0314-root-folder-for-every-site-type) | A root folder setting for all six types, saved with each release, as other hosting panels offer: the document root for PHP (`SERVER_ROOT`) and static sites, the working directory for Go, Node.js and Docker, and optional uploaded files for reverse proxies that Caddy serves before forwarding. Set it from the CLI and the dashboard's Domain settings, as a staging candidate. | The folder stays inside the release, exists and passes the health check before going live. Promote a change, roll it back to the previous folder and reject `..`, links and missing folders. |
 | [v0.3 closing acceptance](#rehearsals-and-closing-acceptance) · One rented server | After v0.3.14 and before v0.4 work starts, rent one clean Ubuntu 24.04 server once for a clean installation, full-server restoration and final independent acceptance. Destroy it afterwards. | A clean installation and a full-server restore pass. |
+
+### Backup history follow-up
+
+- [ ] Design bounded retention for backup attempts and test long-running
+  hosts across upgrades. Preserve recovery and audit evidence. Archive
+  pruning leaves attempt records in place. The [dashboard catalogue](BACKUP-RECOVERY.md#attempts-and-local-retention)
+  currently refuses more than 4,096 entries per directory. No attempt
+  pruning ships in v0.3.13.
+
+### Schedule recovery after a reboot
+
+- [ ] Return `stale_plan` when a schedule job is recovered after a reboot
+  and nothing was changed. Today it can ask for review because the old
+  timer has a new invocation. See the [rc.3 notes](milestones/v0.3.13.md#rc3-lab-evidence).
+
+### Wait reason for a queued change
+
+- [ ] A queued change that waits behind another change shows *Another backup
+  is running* in the dashboard. It should say *Another change is in
+  progress*. Found in the v0.3.13 lab rehearsal. v0.3.12 picks the text the
+  same way. Only the wording is wrong. Order, waiting and cancellation work.
 
 ### v0.3.11 dashboard follow-ups
 

@@ -78,6 +78,15 @@ Keep the host restriction for v0.2 staging. Use in-process test doubles for call
 
 The optional [local job agent](JOBS.md) runs as root. Filesystem access to its `0600` Unix socket inside a private `0700` directory is the local trust boundary. The agent sets the root CLI actor to `local-root`. Keep the socket private. Remote operators and applications have no direct access.
 
+Only root can read and write `queue.db` and the host signing key.
+Signatures detect corruption, mismatched files and program faults.
+Root can delete rows, sign new records or retire a site directly. Under
+the [v0.3.13 decision](milestones/v0.3.13-plan.md#a2-prove-the-return-to-v0312-before-any-new-write)
+of 22 December 2026, record findings that require direct root edits to
+the queue or key. Stop if normal dashboard, API or CLI use, a crash,
+restore or version change can produce the same result. This exception
+leaves the other release checks unchanged.
+
 The queue encrypts the typed payload with XChaCha20-Poly1305 under a key derived from the host key. Associated data binds the request ID, version and inventory target. A separate keyed fingerprint detects conflicting ID reuse. The agent stores it in the local queue and in the schema 24 inventory. The journal contains no queued command arguments. Terminal transitions clear the payload, including on cancellation or review. SQLite uses [secure deletion](https://www.sqlite.org/pragma.html#pragma_secure_delete) and a delete-mode journal. This cannot erase earlier disk snapshots. Protect offline copies separately. Status exposes operational metadata and coarse results. Never submit secret settings, recovery keys or restore keys.
 
 ## Step A isolation

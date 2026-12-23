@@ -123,6 +123,9 @@ func (s *Store) FinishInterrupted(id, state, result string) error {
 		if e != nil {
 			return e
 		}
+		if op == "database-create" && state == "failed" && result == "database_incomplete" {
+			return s.finishRequest(id, state, result)
+		}
 		if op == "retire" || op == "stage-retire" {
 			st, info := s.RetirementOutcome(id)
 			if st == state && info == result {

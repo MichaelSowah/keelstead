@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+package agent
+
+import "testing"
+
+// Test the proposed policy reader against the actual queue 6 triggers.
+// This only changes a disposable test database. No retirement is dispatched.
+func TestExpiryCompletionProof(t *testing.T) {
+	for _, state := range []string{Cancelled, Failed} {
+		t.Run(state, func(t *testing.T) {
+			l := newScopes(t)
+			f := l.facts()
+			policy := l.policy(f, "stage-expire-7", state)
+			if state == Failed {
+				assertCount(t, l.s.db, 1, "requests WHERE started<>'' AND finished<>''")
+			}
+			read := func() (string, int64, error) { return readExpiry(t, l.s, f) }
+			id, deadline, e := read()
+			must(t, e)
+			if id != "renew" || deadline != 0 {
+				t.Fatal("inactive enrollment armed before test")
+			}
+			var binding string
+			must(t, l.s.db.QueryRow("SELECT binding FROM requests WHERE id=?", policy.Job).Scan(&binding))
+			// Simulate a wrong terminal result in the request. Do not edit
+			// api_actions, re-sign the request or use the signing key.
+			_, e = l.s.db.Exec("UPDATE requests SET state='succeeded',result='policy recorded' WHERE id=?", policy.Job)
+			must(t, e)
+			assertCount(t, l.s.db, 1, "api_actions WHERE state='succeeded' AND outcome='policy recorded'")
+			var unchanged bool
+			must(t, l.s.db.QueryRow("SELECT binding=? FROM requests WHERE id=?", binding, policy.Job).Scan(&unchanged))
+			if !unchanged {
+				t.Fatal("test changed signed binding")
+			}
+			// The policy may outlive individual audit events. Checking them
+			// cannot replace the durable signed evidence.
+			_, e = l.s.db.Exec("UPDATE audit SET at=1")
+			must(t, e)
+			must(t, record(t.Context(), l.s.db, localActor, "test", ""))
+			assertCount(t, l.s.db, 0, "audit WHERE job<>''")
+			must(t, checkActions(l.s))
+			id, deadline, e = read()
+			must(t, e)
+			if id != "renew" || deadline != 0 {
+				t.Fatal("A2.4: unchanged signed request, mirrored success after one result edit, inactive enrollment now armed")
+			}
+		})
+	}
+}

@@ -22,7 +22,7 @@ import (
 // an exact match to a fixed code, never the result text.
 const BackupStorageFailure = "backup storage unavailable, check disk space and backup history"
 
-const Version = "v0.3.12"
+const Version = "v0.3.13"
 const Protocol = 1
 const Socket = "/run/keelstead/agent.sock"
 const MaxInput = 1 << 20
@@ -129,7 +129,8 @@ type Binding struct {
 	Server, Environment, StageID string
 	Inventory                    string
 	Config                       int64
-	Pair                         *Pair `json:",omitempty"`
+	Pair                         *Pair         `json:",omitempty"`
+	Source                       *UploadSource `json:",omitempty"`
 }
 type Job struct {
 	Fingerprint                           [32]byte `json:"-"`

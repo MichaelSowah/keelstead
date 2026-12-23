@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package agent
+
+import (
+	"context"
+	"database/sql"
+	"strings"
+)
+
+// Queue 6 indexes only waiting and running. A background claim is
+// irreversible. Phase changes never requeue a published capture.
+const (
+	background       = "background"
+	claimedValues    = "'running','" + background + "'"
+	activeValues     = "'queued','waiting'," + claimedValues
+	activeStates     = "(" + activeValues + ")"
+	unfinishedStates = "(" + activeValues + ",'incompatible')"
+	claimedStates    = "(" + claimedValues + ")"
+	indexedStates    = "('waiting','running')"
+	captureOps       = "'host-backup','site-backup-offsite'"
+	archiveOps       = "'site-verify','host-verify','site-push','host-push'"
+	mutationOps      = "'database-create','site-schedule','host-schedule','site-unschedule','host-unschedule','stage-copy-uploads'"
+	ioOps            = archiveOps + "," + mutationOps
+	retireOps        = "'retire','stage-retire'"
+	longOps          = captureOps + "," + ioOps
+	captureBusy      = `EXISTS(SELECT 1 FROM requests WHERE
+ (operation='backup' AND state IN ` + indexedStates + `) OR (state='background' AND step='capture'))`
+	ioBusy         = `EXISTS(SELECT 1 FROM requests WHERE state='background' AND step IN ('io','transfer'))`
+	authorizedData = `actor<>'local-root' AND finished='' AND payload IS NOT NULL AND EXISTS(
+ SELECT 1 FROM api_actions a JOIN operator o ON o.id=a.actor AND o.enabled=1 AND o.generation=a.generation
+ WHERE a.job=requests.id AND a.actor=requests.actor AND a.operation=requests.operation
+ AND a.fingerprint=requests.fingerprint AND a.state=requests.state)`
+	claimAllowed = `(SELECT paused=0 FROM control WHERE singleton=1) AND NOT EXISTS(SELECT 1 FROM dispatch_block)`
+)
+
+func dataPhase(op string) string {
+	if !verbPattern.MatchString(op) {
+		return ""
+	}
+	if strings.Contains(captureOps, "'"+op+"'") {
+		return "capture"
+	}
+	if strings.Contains(ioOps, "'"+op+"'") {
+		return "io"
+	}
+	return ""
+}
+
+// Same rules for dispatch and the conditional writer transition. The
+// ordinary backup also takes the capture lane, starting at waiting.
+const claimWaiting = `UPDATE requests SET state='waiting',step='host writer' WHERE id=? AND state='queued'
+ AND operation NOT IN (` + longOps + `) AND (operation<>'backup' OR NOT ` + captureBusy + `)`
+
+func changed(r sql.Result, err error) (bool, error) {
+	if err != nil {
+		return false, err
+	}
+	n, err := r.RowsAffected()
+	return n == 1, err
+}
+
+// The caller holds the admission lock and has revalidated the signed
+// request, scope and reservations. No side effect may precede this update.
+func (s *store) claimData(ctx context.Context, id, op string) (bool, error) {
+	phase := dataPhase(op)
+	if phase == "" {
+		return false, errAction
+	}
+	return changed(s.db.ExecContext(ctx, `UPDATE requests SET state='background',step=?1,started=?2
+ WHERE id=?3 AND operation=?4 AND version=?5 AND state='queued' AND started='' AND `+claimAllowed+`
+ AND `+authorizedData+` AND ((?1='capture' AND NOT `+captureBusy+`) OR (?1='io' AND NOT `+ioBusy+`))`, phase, now(), id, op, Version))
+}
+
+// Only after local publication. This releases capture even with all I/O
+// occupied. Keep the same ID, started time and sealed request.
+func (s *store) published(ctx context.Context, id string) (bool, error) {
+	return changed(s.db.ExecContext(ctx, `UPDATE requests SET step='await-transfer' WHERE id=? AND state='background'
+ AND operation IN (`+captureOps+`) AND step='capture' AND finished=''`, id))
+}
+
+func (s *store) claimTransfer(ctx context.Context, id string) (bool, error) {
+	return changed(s.db.ExecContext(ctx, `UPDATE requests SET step='transfer' WHERE id=? AND state='background'
+ AND operation IN (`+captureOps+`) AND step='await-transfer' AND `+authorizedData+` AND NOT `+ioBusy, id))
+}
+
+// Recheck immediately before sending, including after a wait for I/O.
+func (s *store) allowSend(ctx context.Context, id string) bool {
+	var ok bool
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM requests WHERE id=? AND state='background'
+ AND ((operation IN ('host-push','site-push') AND step='io') OR (operation IN (`+captureOps+`) AND step='transfer'))
+ AND `+authorizedData+`)`, id).Scan(&ok)
+	return err == nil && ok
+}
+
+func (s *store) backgroundIDs() ([]string, error) {
+	rows, e := s.db.Query("SELECT id FROM requests WHERE state='background' ORDER BY rowid")
+	if e != nil {
+		return nil, e
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if e = rows.Scan(&id); e != nil {
+			return nil, e
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}

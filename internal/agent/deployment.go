@@ -52,12 +52,15 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 	}
 	op, preview := strings.CutSuffix(r.Action, "_preview")
 	in, ok := management.ParseDeployment(r.Action, r.Body)
-	if !ok || !backup.ValidID(r.Target) || !backup.ValidID(actor) || len(r.Password) != 0 || r.Cursor != "" || r.Revision != nil || preview && r.Key != "" || !preview && !backup.ValidID(r.Key) {
+	if !ok || (serverAction(op) && r.Target != "") || (!serverAction(op) && !backup.ValidID(r.Target)) || !backup.ValidID(actor) || len(r.Password) != 0 || r.Cursor != "" || r.Revision != nil || preview && r.Key != "" || !preview && !backup.ValidID(r.Key) {
 		return a.deny(ctx, "invalid"), nil
 	}
 	data, _ := json.Marshal(in)
 	defer clear(data)
 	stamp := actionRow{Actor: actor, Operation: op, KeyHash: a.s.mac("actions/key/"+actor, []byte(r.Key)), Inputs: a.s.mac("actions/input/"+op+"/"+r.Target, data)}
+	if management.ExpiryAction(op) {
+		stamp.Inputs = a.s.policyInputs(op, r.Target, in.Domain, in.Expected, in.Plan)
+	}
 	if !preview {
 		if old, e := a.retryAction(ctx, a.s.db, stamp); old.Code != "" || e != nil {
 			return old, e
@@ -88,6 +91,12 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 	}
 	in.Selection.ReviewedPlan = in.Plan
 	p, b, err := host.ManagementDeployment(ctx, r.Target, op, in.Selection)
+	if serverAction(op) && err == nil {
+		if p.ServerID != b.Server || !b.validScope(op, serverLabel(b.Server), p.Revision) || p.Domain != "SERVER" {
+			return a.deny(ctx, "unavailable"), nil
+		}
+		r.Target = b.Server
+	}
 	current, _, e := a.authenticated(ctx, d, false)
 	if errors.Is(e, sql.ErrNoRows) || current != actor || a.authority() != r.Host {
 		return a.deny(ctx, "session"), nil
@@ -102,6 +111,9 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 	case b.Environment != r.Target || p.Action != op || !management.PlanHash.MatchString(p.Plan):
 		refusal = "unavailable"
 	case preview:
+		if days := expiryDays[op]; days > 0 {
+			p.IfAcceptedNow = a.now().Unix() + days*86400
+		}
 		if op == "env-set" {
 			if !a.saveDraft(d, actor, r.Target, p, *in.Value) {
 				return a.deny(ctx, "unavailable"), nil
@@ -120,7 +132,15 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 	if preview {
 		return a.deny(ctx, refusal), nil
 	}
+	if management.ScheduleAction(op) {
+		in.Selection.Timer = p.Timer
+	} else if op == copyUploads {
+		in.Selection.StageDomain = p.StageDomain
+	}
 	input := Request{ID: uuid.NewString(), Operation: op, Domain: p.Domain, ExpectedRevision: p.Revision, Selection: &in.Selection, Publish: p.Publish, PlanDigest: p.Plan}
+	if serverAction(op) {
+		input.Domain = serverLabel(b.Server)
+	}
 	if !q.lockForRead(ctx) {
 		return empty, errors.New("dispatcher busy")
 	}
