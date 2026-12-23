@@ -3,7 +3,8 @@
 **Completed on v0.3.13-rc.3 · source `b2dfae073667ad6675267b105a8eeecbfc5ee673` ·
 [results](milestones/v0.3.13.md#v0313-rc3--vps-rehearsal-passed--23-december-2026).**
 Corrected after the run in the saved shell helpers and steps 16, 20, 23 and 25.
-The run itself used `5e82cf1`. [Gate G](#g--short-check-of-rc4) was added for v0.3.13-rc.4.
+The run itself used `5e82cf1`. [Gate G](#g--short-check-of-rc4) was added for v0.3.13-rc.4
+and [passed](milestones/v0.3.13.md#rc4-live-check).
 No live permission is implied. Follow the [proposed live gates](milestones/v0.3.13-plan.md#proposed-live-gates).
 Read the [stop rules](#stop-and-recovery-rules) before starting.
 The reviewer is the sole executor on the host. The owner approves each gate
