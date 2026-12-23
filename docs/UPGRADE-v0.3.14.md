@@ -19,7 +19,7 @@
 
 Stop here if you do not need folders yet. Resume dispatch and turn management back on only if they were on before.
 
-**To return to v0.3.13** while the inventory is still at 27, repeat steps 2 to 6 with the v0.3.13 package. Jobs that folders need exist only on 28, so nothing in the queue blocks the return.
+**To return to v0.3.13** while the inventory is still at 27, repeat steps 2 to 6 with the v0.3.13 package. Cancel waiting jobs first. As after every version change, a job that has not started is shown as incompatible and must be submitted again.
 
 ## 2. Upgrade the inventory
 
