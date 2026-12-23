@@ -252,11 +252,13 @@ func (t timerTarget) apply(ctx context.Context, in management.Selection, prior t
 		if same {
 			return agent.Result{State: agent.Failed, Info: "schedule_unchanged"}
 		}
+		// A reboot or a timer run renews only the runtime facts. Every edit
+		// changes a unit file or the link first, so nothing was applied.
+		unchanged.Invocation, unchanged.ServiceStart, unchanged.Trigger = old.Invocation, old.ServiceStart, old.Trigger
+		if unchanged == *old && !prior.stale && prior.timer == prior.service {
+			return agent.Result{State: agent.Failed, Info: "stale_plan"}
+		}
 		if timerFired(old, prior) {
-			unchanged.ServiceStart, unchanged.Trigger = old.ServiceStart, old.Trigger
-			if unchanged == *old && !prior.stale && prior.timer == prior.service {
-				return agent.Result{State: agent.Failed, Info: "stale_plan"}
-			}
 			// Once unlinked, finish stopping just the reviewed timer. An edit
 			// can continue after daemon-reload has started a missed run. The
 			// checks below still require an unchanged timer invocation.

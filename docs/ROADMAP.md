@@ -125,16 +125,16 @@ The operator confirmed the [v0.3.5 starting baseline](milestones/v0.3.5.md#vps-s
 
 ### Schedule recovery after a reboot
 
-- [ ] Return `stale_plan` when a schedule job is recovered after a reboot
-  and nothing was changed. Today it can ask for review because the old
-  timer has a new invocation. See the [rc.3 notes](milestones/v0.3.13.md#rc3-lab-evidence).
+- [x] Return `stale_plan` when a schedule job is recovered after a reboot
+  and nothing was changed. Fixed in v0.3.14. Before, it could ask for
+  review because the old timer had a new invocation. See the [rc.3 notes](milestones/v0.3.13.md#rc3-lab-evidence).
 
 ### Wait reason for a queued change
 
-- [ ] A queued change that waits behind another change shows *Another backup
+- [x] A queued change that waits behind another change shows *Another backup
   is running* in the dashboard. It should say *Another change is in
   progress*. Found in the v0.3.13 lab rehearsal. v0.3.12 picks the text the
-  same way. Only the wording is wrong. Order, waiting and cancellation work.
+  same way. Only the wording was wrong. Fixed in v0.3.14.
 
 ### v0.3.11 dashboard follow-ups
 

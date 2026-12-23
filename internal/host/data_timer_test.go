@@ -67,3 +67,39 @@ func TestDashboardSystemTimer(t *testing.T) {
 		t.Fatal("accepted foreign timer")
 	}
 }
+
+// A reboot renews every runtime fact of an untouched timer. Recovery must
+// not ask for review when no unit file or link was edited.
+func TestTimerRecoveryAfterReboot(t *testing.T) {
+	old := management.TimerIntent{Daily: "02:00", Enabled: true, Active: true, Link: "inode-1", Invocation: "before", ServiceStart: "9000", Trigger: "Mon"}
+	state := func(edit func(*timerState)) timerState {
+		s := timerState{TimerIntent: old, service: true, timer: true}
+		s.Invocation, s.ServiceStart = "after", ""
+		if edit != nil {
+			edit(&s)
+		}
+		return s
+	}
+	change := management.Selection{Daily: "03:00", Mode: "local", Timer: &old}
+	remove := management.Selection{Timer: &old}
+	stale := agent.Result{State: agent.Failed, Info: "stale_plan"}
+	for name, c := range map[string]struct {
+		in    management.Selection
+		prior timerState
+		want  agent.Result
+	}{
+		"change":             {change, state(nil), stale},
+		"removal":            {remove, state(nil), stale},
+		"change, run missed": {change, state(func(s *timerState) { s.ServiceStart, s.Trigger = "40", "Tue" }), stale},
+		"service edited":     {change, state(func(s *timerState) { s.Offsite = true }), interrupted},
+		"timer edited":       {change, state(func(s *timerState) { s.Daily = "02:30" }), interrupted},
+		"link replaced":      {change, state(func(s *timerState) { s.Link = "inode-2" }), interrupted},
+		"not loaded":         {change, state(func(s *timerState) { s.stale = true }), interrupted},
+		"removal finished":   {remove, state(func(s *timerState) { s.Enabled, s.Active, s.Link = false, false, "" }), agent.Result{State: agent.Success, Info: "complete"}},
+		"change finished":    {change, state(func(s *timerState) { s.Daily = "03:00" }), agent.Result{State: agent.Success, Info: "complete"}},
+	} {
+		if got := (timerTarget{dir: t.TempDir()}).apply(t.Context(), c.in, c.prior, true); got != c.want {
+			t.Errorf("%s: got %+v, want %+v", name, got, c.want)
+		}
+	}
+}

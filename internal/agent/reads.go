@@ -437,13 +437,15 @@ func (q *Queue) queuedRead(ctx context.Context, b Binding, out *management.JobSt
 		return err
 	}
 	var hold string
-	var own, earlier, siteBusy, executor bool
+	var own, earlier, siteBusy, executor, change bool
 	// The main administrator may see any hold on the same binding.
 	err = q.store.db.QueryRowContext(ctx, dispatchSQL+`SELECT coalesce(hold,''),
  EXISTS(SELECT 1 FROM requests h WHERE h.id=c.hold
  AND json_extract(h.binding,'$.Server')=? AND json_extract(h.binding,'$.Inventory')=?
  AND json_extract(h.binding,'$.Environment')=? AND h.domain=(SELECT domain FROM requests WHERE id=c.id)),
- earlier IS NOT NULL,reserved IS NOT NULL,executor IS NOT NULL FROM candidates c WHERE id=?`, string(busy), b.Server, b.Inventory, b.Environment, out.ID).Scan(&hold, &own, &earlier, &siteBusy, &executor)
+ earlier IS NOT NULL,reserved IS NOT NULL,executor IS NOT NULL,
+ EXISTS(SELECT 1 FROM requests e WHERE e.id=c.executor AND e.operation NOT IN ('backup',`+captureOps+`,`+ioOps+`))
+ FROM candidates c WHERE id=?`, string(busy), b.Server, b.Inventory, b.Environment, out.ID).Scan(&hold, &own, &earlier, &siteBusy, &executor, &change)
 	if errors.Is(err, sql.ErrNoRows) {
 		out.WaitCode = "unknown"
 		return nil
@@ -465,6 +467,8 @@ func (q *Queue) queuedRead(ctx context.Context, b Binding, out *management.JobSt
 		out.WaitCode = "older_job"
 	case siteBusy:
 		out.WaitCode = "site_reserved"
+	case change:
+		out.WaitCode = "writer"
 	case executor:
 		out.WaitCode = "backup_slot"
 	case q.stopping:
