@@ -71,13 +71,14 @@ func TestFolderDocker(t *testing.T) {
 		docker(&data, append(args, "-", tag)...)
 		return docker(nil, "image", "inspect", "--format", "{{.Id}}", tag)
 	}
+	const entry = `ENTRYPOINT ["docker-php-entrypoint"]`
 	const run = `CMD ["--config","/etc/frankenphp/Caddyfile","--adapter","caddyfile"]`
 	ids := map[string]string{
 		"new:1":   image("new:1", "", "WORKDIR /app", `ENTRYPOINT ["/service"]`),
 		"old:1":   image("old:1", "", `ENTRYPOINT ["/service"]`),
 		"link:1":  image("link:1", "", "WORKDIR /app/in"),
-		"php:1":   image("php:1", phpConfig, "WORKDIR /app", run),
-		"php:own": image("php:own", ":8080 {\n\troot public/\n}\n", "WORKDIR /app", run),
+		"php:1":   image("php:1", phpConfig, "WORKDIR /app", entry, run),
+		"php:own": image("php:own", ":8080 {\n\troot public/\n}\n", "WORKDIR /app", entry, run),
 	}
 	d, err := Local()
 	if err != nil {
