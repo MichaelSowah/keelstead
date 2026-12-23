@@ -243,22 +243,28 @@ func (l layout) siteFiles(ctx context.Context, tmp string, w *backup.Writer, db 
 	if err = w.JSON(prefix+"records.json", rows); err != nil {
 		return err
 	}
-	saved := map[string]bool{}
+	bundles := map[string]static.Manifest{}
 	for n := int64(1); n <= s.Revision; n++ {
 		c, mode, err := db.Deployment(s, n)
 		if err != nil {
 			return err
 		}
 		env.Revisions = append(env.Revisions, backup.Revision{Number: n, Mode: mode, Release: c})
-		if s.Type != "static" || saved[c.Digest] {
+		if s.Type != "static" {
 			continue
 		}
-		manifest, err := static.Verify(ctx, l.publicRoot(), s.ID, c.Digest)
-		if err != nil {
-			return err
+		manifest, saved := bundles[c.Digest]
+		if !saved {
+			if manifest, err = static.Verify(ctx, l.publicRoot(), s.ID, c.Digest); err != nil {
+				return err
+			}
 		}
-		if manifest.Index() != c.IndexHash {
+		// Releases can serve different folders of the same bundle.
+		if manifest.IndexAt(c.Folder) != c.IndexHash {
 			return errors.New("static index mismatch")
+		}
+		if saved {
+			continue
 		}
 		path, err := static.Directory(l.publicRoot(), s.ID, c.Digest)
 		if err != nil {
@@ -267,7 +273,7 @@ func (l layout) siteFiles(ctx context.Context, tmp string, w *backup.Writer, db 
 		if err = w.Path(prefix+"static/"+c.Digest, path); err != nil {
 			return err
 		}
-		saved[c.Digest] = true
+		bundles[c.Digest] = manifest
 	}
 	if s.Type == "node" {
 		if err := w.NodeRecord(*env); err != nil {

@@ -131,6 +131,10 @@ func chosenFolder(s site.Site, folder *string) string {
 	if folder == nil {
 		return s.Active.Folder
 	}
+	// The top of a static bundle is what a site without a folder serves.
+	if s.Type == "static" && *folder == "." {
+		return ""
+	}
 	return *folder
 }
 

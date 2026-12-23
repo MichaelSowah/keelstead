@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -21,6 +22,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"github.com/keelstead/keelstead/internal/site"
 	"golang.org/x/sys/unix"
 )
 
@@ -44,13 +46,33 @@ func (m Manifest) encode() []byte {
 }
 
 func (m Manifest) Digest() string { return fmt.Sprintf("%x", sha256.Sum256(m.encode())) }
-func (m Manifest) Index() string {
+func (m Manifest) Index() string  { return m.IndexAt(".") }
+
+// IndexAt returns the digest of the nonempty index file a folder serves.
+func (m Manifest) IndexAt(folder string) string {
+	name := path.Join(folder, "index.html")
 	for _, e := range m.Files {
-		if e.Path == "index.html" && e.Bytes > 0 {
+		if e.Path == name && e.Bytes > 0 {
 			return e.SHA256
 		}
 	}
 	return ""
+}
+
+// CheckFolder explains why a folder of this bundle cannot be served.
+func (m Manifest) CheckFolder(folder string) error {
+	if m.IndexAt(folder) != "" {
+		return nil
+	}
+	if folder == "" || folder == "." {
+		return errors.New("a nonempty index.html is required")
+	}
+	for _, e := range m.Files {
+		if strings.HasPrefix(e.Path, folder+"/") {
+			return site.FolderIndex
+		}
+	}
+	return site.FolderMissing
 }
 
 func Directory(root, id, digest string) (string, error) {
@@ -143,10 +165,7 @@ func scan(ctx context.Context, src, dest string) (Manifest, error) {
 		}
 		return nil
 	}
-	if err = walk(root, "", 0); err == nil && m.Index() == "" {
-		err = errors.New("a nonempty index.html is required")
-	}
-	return m, err
+	return m, walk(root, "", 0)
 }
 
 func open(parent *os.File, name string, flags int) (*os.File, error) {
@@ -247,8 +266,12 @@ func verifyTree(ctx context.Context, dir, digest string) (Manifest, error) {
 
 // Publish snapshots the source and re-reads the copy. A digest is never
 // replaced, even when an operator reuses the original source directory.
-func Publish(ctx context.Context, root, id, src string, preview bool) (Manifest, error) {
+// The folder must hold a nonempty index file. It never changes the digest.
+func Publish(ctx context.Context, root, id, src, folder string, preview bool) (Manifest, error) {
 	m, err := scan(ctx, src, "")
+	if err == nil {
+		err = m.CheckFolder(folder)
+	}
 	if err != nil || preview {
 		return m, err
 	}

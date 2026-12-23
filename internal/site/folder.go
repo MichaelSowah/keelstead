@@ -11,6 +11,10 @@ import (
 
 var folderPath = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}(/[A-Za-z0-9_][A-Za-z0-9._-]{0,63}){0,7}$`)
 
+// FolderDepth is the number of levels ValidFolder accepts. Routes contain
+// one lookup pattern per level.
+const FolderDepth = 8
+
 // ValidFolder checks a folder inside a release. A dot selects its top level.
 // Never trim or correct the value: the operator must see what is saved.
 func ValidFolder(value string) error {

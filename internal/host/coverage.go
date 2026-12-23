@@ -28,9 +28,11 @@ func (l layout) coverageTarget(ctx context.Context, db *inventory.Store, env bac
 		var p PurgePreview
 		p.RetiredSite = a
 		if s.Type == "static" {
-			p.Static = make(map[string]string)
+			p.Static = make(inventory.StaticIndexes)
 			for _, rev := range env.Revisions {
-				p.Static[rev.Release.Digest] = rev.Release.IndexHash
+				if p.Static.Add(rev.Release.Digest, rev.Release.Folder, rev.Release.IndexHash) != nil {
+					t.Incomplete = true
+				}
 			}
 			if p.inspectStatic(ctx, l.publicRoot()) != nil {
 				t.Incomplete = true

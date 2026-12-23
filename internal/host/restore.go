@@ -271,19 +271,21 @@ func (m SiteManager) checkPayload(ctx context.Context, db *inventory.Store, tmp 
 }
 
 func (m SiteManager) restoreStatic(ctx context.Context, tmp string, s site.Site, env backup.Environment, preview bool) error {
-	seen := map[string]bool{}
+	bundles := map[string]static.Manifest{}
 	for _, r := range env.Revisions {
 		c := r.Release
-		if seen[c.Digest] {
-			continue
+		manifest, ok := bundles[c.Digest]
+		if !ok {
+			var err error
+			src := filepath.Join(sitePayload(tmp, s), "static", c.Digest, "public")
+			manifest, err = static.Publish(ctx, m.host.publicRoot(), s.ID, src, c.Folder, preview)
+			if err != nil {
+				return err
+			}
+			bundles[c.Digest] = manifest
 		}
-		seen[c.Digest] = true
-		src := filepath.Join(sitePayload(tmp, s), "static", c.Digest, "public")
-		manifest, err := static.Publish(ctx, m.host.publicRoot(), s.ID, src, preview)
-		if err != nil {
-			return err
-		}
-		if manifest.Digest() != c.Digest || manifest.Index() != c.IndexHash {
+		// Releases can serve different folders of the same bundle.
+		if manifest.Digest() != c.Digest || manifest.IndexAt(c.Folder) != c.IndexHash {
 			return errors.New("static recovery digest mismatch")
 		}
 	}

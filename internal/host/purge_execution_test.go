@@ -69,6 +69,12 @@ func retiredFolder(t *testing.T, x purgeRunner, folder *string) site.Site {
 	c, err := m.PrepareFolder(ctx, s.Domain, "static", dir, folder, 0, false)
 	must(t, err)
 	must(t, m.Activate(ctx, s.Domain, c.ID, "local", 0))
+	if folder != nil {
+		// The same bundle now has two different index files on record.
+		c, err = m.PrepareFolder(ctx, s.Domain, "static", dir, choose(""), 1, false)
+		must(t, err)
+		must(t, m.Activate(ctx, s.Domain, c.ID, "local", 1))
+	}
 	s, err = m.recorded(s.Domain)
 	must(t, err)
 	// Production can retire after clone prepare without allocating a stage.

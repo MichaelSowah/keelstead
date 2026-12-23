@@ -159,7 +159,7 @@ func (p *PurgePreview) inspectStaticFiles(ctx context.Context, path string, file
 	return nil
 }
 
-func inspectBundle(ctx context.Context, parent *os.File, digest, index string, files purgeDigests) (int64, error) {
+func inspectBundle(ctx context.Context, parent *os.File, digest string, indexes map[string]string, files purgeDigests) (int64, error) {
 	dir, err := inspect.Child(parent, digest)
 	if err != nil {
 		return 0, err
@@ -202,8 +202,13 @@ func inspectBundle(ctx context.Context, parent *os.File, digest, index string, f
 	if err = tree.walk(ctx, public, "", 0); err != nil {
 		return 0, err
 	}
-	if tree.manifest.Digest() != digest || tree.manifest.Index() != index {
+	if tree.manifest.Digest() != digest || len(indexes) == 0 {
 		return 0, errors.New("static content mismatch")
+	}
+	for folder, index := range indexes {
+		if tree.manifest.IndexAt(folder) != index {
+			return 0, errors.New("static content mismatch")
+		}
 	}
 	return tree.manifest.Bytes + info.Size(), nil
 }

@@ -62,11 +62,11 @@ func (m SiteManager) PrepareFolder(ctx context.Context, domain, kind, input stri
 			return e
 		}
 		if kind == "static" {
-			manifest, e := static.Publish(ctx, m.host.publicRoot(), s.ID, input, dry || s.Candidate.Open())
+			manifest, e := static.Publish(ctx, m.host.publicRoot(), s.ID, input, c.Folder, dry || s.Candidate.Open())
 			if e != nil {
-				return e
+				return folderRefusal(e)
 			}
-			c.Digest, c.IndexHash = manifest.Digest(), manifest.Index()
+			c.Digest, c.IndexHash = manifest.Digest(), manifest.IndexAt(c.Folder)
 			if !dry && s.Candidate.Open() && c.SameRelease(s.Candidate) {
 				if err := m.checkArtifact(ctx, db, s, s.Candidate); err != nil {
 					return err
@@ -120,7 +120,7 @@ func (m SiteManager) checkArtifact(ctx context.Context, db *inventory.Store, s s
 		if err != nil {
 			return err
 		}
-		if manifest.Index() != c.IndexHash {
+		if manifest.IndexAt(c.Folder) != c.IndexHash {
 			return errors.New("static index changed")
 		}
 		return nil

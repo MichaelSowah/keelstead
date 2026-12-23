@@ -85,11 +85,15 @@ https://%s {
 }
 `
 	if s.Type == "static" {
-		head += fmt.Sprintf(`            root * "%s/{vars.ks_digest}/public"
+		folder := ""
+		if s.HasFolders() {
+			folder = "/{vars.ks_folder}"
+		}
+		files := fmt.Sprintf(`            root * "%s/{vars.ks_digest}/public%s"
             header X-Keelstead-Revision {vars.ks_revision}
-`, filepath.Join(static.Root, s.ID))
+`, filepath.Join(static.Root, s.ID), folder)
 		if s.SPA {
-			head += `            @navigation {
+			files += `            @navigation {
                 method GET HEAD
                 not path_regexp asset [.]|^/(assets|static|_next|_nuxt)(/|$)
                 file {path} {path}/ /index.html
@@ -97,7 +101,14 @@ https://%s {
             rewrite @navigation {file_match.relative}
 `
 		}
-		return head + "            file_server\n" + tail, nil
+		files += "            file_server\n"
+		if !s.HasFolders() {
+			return head + files + tail, nil
+		}
+		if !s.Stopped {
+			cfg.roots[s.Domain] = folderRoot{s.ID, s.Domain, s.Revision, s.Active.Folder}
+		}
+		return head + folderBlock(root, s.ID, indent(files)) + tail, nil
 	}
 	if !s.Stopped {
 		u, err := site.OriginURL(s.Active.Origin.URL)

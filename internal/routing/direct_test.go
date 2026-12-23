@@ -4,6 +4,7 @@
 package routing
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/ecdsa"
@@ -23,6 +24,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -188,6 +190,121 @@ func exerciseDirect(t *testing.T, c Caddy, home, tlsAddr string, current Config,
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusBadGateway {
 		t.Fatalf("wrong-certificate origin returned %d", resp.StatusCode)
+	}
+	current = config()
+
+	// Give the live SPA its first folder under traffic, then keep switching.
+	bundle, err := static.Directory(home, s.ID, strings.Repeat("c", 64))
+	require(t, err)
+	for path, content := range map[string]string{
+		"index.html": "whole", "secret.txt": "outside", "dist/index.html": "dist", "dist/app.js": "script",
+		"dist/en/index.html": "english", "dist/en/only.txt": "english only",
+	} {
+		path = filepath.Join(bundle, "public", path)
+		require(t, os.MkdirAll(filepath.Dir(path), 0755))
+		require(t, os.WriteFile(path, []byte(content), 0644))
+	}
+	folders := 0
+	var phase atomic.Int32 // Before, during and after the one reload.
+	c.reload = func(ctx context.Context) error {
+		folders++
+		// The old release must still answer while the new rules load.
+		require(t, check(s.Domain, bodies, s.Revision-1))
+		phase.Store(1)
+		defer phase.Store(2)
+		return reload(ctx)
+	}
+	fetch := func(path string) (int, string) {
+		t.Helper()
+		// Send the path as written. Go's client would clean or reinterpret it.
+		conn, err := tls.Dial("tcp", "127.0.0.1:8443", &tls.Config{RootCAs: pool, ServerName: s.Domain})
+		require(t, err)
+		defer conn.Close()
+		_, err = fmt.Fprintf(conn, "GET %s HTTP/1.1\r\nHost: %s:8443\r\nConnection: close\r\n\r\n", path, s.Domain)
+		require(t, err)
+		resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+		require(t, err)
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		require(t, err)
+		return resp.StatusCode, string(body)
+	}
+	spa := s.Domain
+	stop, seen := make(chan struct{}), make(chan int, 1)
+	go func() {
+		n := 0
+		defer func() { seen <- n }()
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			started := phase.Load()
+			resp, err := client.Get("https://" + spa + ":8443/secret.txt")
+			// Any Caddy reload can close a connection it has just accepted.
+			if err != nil && started < 2 && phase.Load() > 0 {
+				continue
+			}
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			body, err := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			if err != nil || resp.StatusCode != 404 || string(body) == "outside" {
+				t.Error("file outside the folder during the switch:", resp.StatusCode, string(body), err)
+				return
+			}
+			n++
+		}
+	}()
+	previous := s.Active
+	s.Active.Digest = strings.Repeat("c", 64)
+	for i, folder := range []string{"dist", "dist/en", "dist", "dist/en", "dist"} {
+		s.Revision++
+		s.Active.Folder, s.Rooted = folder, i > 0
+		want := map[string]string{"dist": "dist", "dist/en": "english"}[folder]
+		next := config()
+		require(t, c.Install(ctx, current, next, false))
+		current = next
+		require(t, check(s.Domain, [2]string{want, want}, s.Revision))
+		// Browser navigation falls back inside the folder only.
+		if status, body := fetch("/deep/page"); status != 200 || body != want {
+			t.Fatal("fallback", folder, status, body)
+		}
+		for _, path := range []string{"/secret.txt", "/../secret.txt", "/%2e%2e/secret.txt", "/..%2fsecret.txt", "/%2e%2e%2fsecret.txt", "/..%5csecret.txt",
+			"/en/../../secret.txt", "//secret.txt", "/..%252fsecret.txt", "/.folder"} {
+			if status, body := fetch(path); status != 404 && status != 400 && body != want || body == "outside" || body == "whole" {
+				t.Fatal("left the folder", folder, path, status, body)
+			}
+		}
+		if status, body := fetch("/only.txt"); (status == 200) != (folder == "dist/en") {
+			t.Fatal(folder, status, body)
+		}
+	}
+	close(stop)
+	if n := <-seen; n == 0 || folders != 1 {
+		t.Fatal("expected traffic and one reload", n, folders)
+	}
+	// A rollback to a release without a folder, and forward again.
+	s.Revision, s.Active = s.Revision+1, previous
+	next = config()
+	require(t, c.Install(ctx, current, next, false))
+	current = next
+	if status, body := fetch("/"); status != 200 || body != "SPA index" && body != "second" {
+		t.Fatal(status, body)
+	}
+	s.Revision, s.Active.Digest, s.Active.Folder = s.Revision+1, strings.Repeat("c", 64), "dist"
+	next = config()
+	require(t, c.Install(ctx, current, next, false))
+	require(t, check(s.Domain, [2]string{"dist", "dist"}, s.Revision))
+	if folders != 1 {
+		t.Fatal("rollback reloaded")
+	}
+	require(t, os.Remove(filepath.Join(home, "keelstead/.roots", s.ID, strconv.FormatInt(s.Revision, 10), "dist/.folder")))
+	if status, body := fetch("/"); status != 503 {
+		t.Fatal("missing marker", status, body)
 	}
 }
 

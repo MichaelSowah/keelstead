@@ -66,3 +66,39 @@ func TestNodeRecordV1(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A saved folder needs a new record. Releases without one keep version 1.
+func TestNodeRecordFolder(t *testing.T) {
+	const repo = "registry.example.org/team/app"
+	s := site.Site{ID: "22222222-2222-4222-8222-222222222222", Repository: repo,
+		Spec: site.Spec{Domain: "node.example.org", Type: "node", Port: 8080, Health: "/"}, Mode: "local"}
+	release := func(n int64, folder string) Revision {
+		return Revision{Number: n, Mode: "local", Release: site.Candidate{
+			ID: "33333333-3333-4333-8333-333333333333", ReleaseID: "44444444-4444-4444-8444-444444444444",
+			Image: repo + "@sha256:" + strings.Repeat("a", 64), ImageID: "sha256:" + strings.Repeat("b", 64),
+			Runtime: "Node.js v26.1.0", ContainerID: "container-1", Port: 20001, Folder: folder}}
+	}
+	record := func(folders ...string) string {
+		t.Helper()
+		env := Environment{Site: s}
+		for i, folder := range folders {
+			env.Revisions = append(env.Revisions, release(int64(i+1), folder))
+		}
+		env.Site.Revision, env.Site.Active = int64(len(folders)), env.Revisions[len(folders)-1].Release
+		raw, err := env.nodeRecord()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	if v := record("", ""); strings.Contains(v, "Version") || strings.Contains(v, "Folder") {
+		t.Fatal(v)
+	}
+	first := record("web", "")
+	if !strings.HasPrefix(first, `{"Version":2,`) || strings.Count(first, `"Folder":"web"`) != 1 || strings.Count(first, `"Folder":""`) != 1 {
+		t.Fatal(first)
+	}
+	if record("web", "") != first || record("api", "") == first || record("", "web") == first {
+		t.Fatal("the record does not bind the folder")
+	}
+}

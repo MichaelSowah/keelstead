@@ -125,11 +125,11 @@ func (m SiteManager) copySnapshot(ctx context.Context, db *inventory.Store, sour
 	if err != nil {
 		return err
 	}
-	manifest, err := static.Publish(ctx, root, target.ID, filepath.Join(dir, "public"), false)
+	manifest, err := static.Publish(ctx, root, target.ID, filepath.Join(dir, "public"), source.Active.Folder, false)
 	if err != nil {
 		return err
 	}
-	if manifest.Digest() != source.Active.Digest || manifest.Index() != source.Active.IndexHash {
+	if manifest.Digest() != source.Active.Digest || manifest.IndexAt(source.Active.Folder) != source.Active.IndexHash {
 		return errors.New("static clone differs from its source")
 	}
 	return nil

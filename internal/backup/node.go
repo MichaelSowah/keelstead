@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/keelstead/keelstead/internal/site"
 )
@@ -24,6 +25,20 @@ type nodeRecordV1 struct {
 		SPA          bool
 	}
 	Revisions []nodeRevisionV1
+}
+
+// Format 2 adds the folder of each release. Write it only for a site with a
+// saved folder, so every other archive keeps its format 1 bytes.
+type nodeRecordV2 struct {
+	Version   int
+	ID        string
+	Spec      any
+	Revisions []nodeRevisionV2
+}
+
+type nodeRevisionV2 struct {
+	nodeRevisionV1
+	Folder string
 }
 
 type nodeRevisionV1 struct {
@@ -79,7 +94,17 @@ func (env Environment) nodeRecord() ([]byte, error) {
 		out.ID, out.Image, out.Step, out.Failure = c.ID, c.Image, c.Step, c.Failure
 		out.ContainerID, out.ReleaseID, out.ImageID, out.Port = c.ContainerID, c.ReleaseID, c.ImageID, c.Port
 	}
-	return json.Marshal(record)
+	if !slices.ContainsFunc(env.Revisions, func(r Revision) bool { return r.Release.Folder != "" }) {
+		return json.Marshal(record)
+	}
+	next := nodeRecordV2{Version: 2, ID: record.ID, Spec: record.Spec}
+	for i, r := range env.Revisions {
+		if r.Release.Folder != "" && site.ValidFolder(r.Release.Folder) != nil {
+			return nil, errors.New("invalid Node.js release folder")
+		}
+		next.Revisions = append(next.Revisions, nodeRevisionV2{record.Revisions[i], r.Release.Folder})
+	}
+	return json.Marshal(next)
 }
 
 func (w *Writer) NodeRecord(env Environment) error {

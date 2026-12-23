@@ -233,11 +233,11 @@ func (m SiteManager) RestoreSite(ctx context.Context, id, path, domain, confirm 
 			switch src.Type {
 			case "static":
 				dir := filepath.Join(sitePayload(tmp, src), "static", src.Active.Digest, "public")
-				manifest, e := static.Publish(ctx, l.publicRoot(), s.ID, dir, confirm == "")
+				manifest, e := static.Publish(ctx, l.publicRoot(), s.ID, dir, src.Active.Folder, confirm == "")
 				if e != nil {
 					return e
 				}
-				if manifest.Digest() != src.Active.Digest || manifest.Index() != src.Active.IndexHash {
+				if manifest.Digest() != src.Active.Digest || manifest.IndexAt(src.Active.Folder) != src.Active.IndexHash {
 					return errors.New("restored static release changed")
 				}
 			case "proxy":

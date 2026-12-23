@@ -6,7 +6,10 @@ package host
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -454,5 +457,233 @@ func TestRunMigrationFolder(t *testing.T) {
 	must(t, err)
 	if len(history) != 1 || history[0].Folder != "a" {
 		t.Fatal(history)
+	}
+}
+
+// folderBundle has three different index files and a file outside each folder.
+func folderBundle(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	must(t, err)
+	for name, body := range map[string]string{"index.html": "whole", "outside.txt": "outside", "dist/index.html": "dist", "dist/en/index.html": "english", "empty/note.txt": "x"} {
+		must(t, os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0700))
+		must(t, os.WriteFile(filepath.Join(dir, name), []byte(body), 0600))
+	}
+	return dir
+}
+
+func staticFolderLab(t *testing.T) (SiteManager, age.Identity, *testRoutes) {
+	t.Helper()
+	testutil.RequireInspector(t)
+	m, key := backupFixture(t)
+	var err error
+	m.host.data, err = filepath.EvalSymlinks(m.host.data)
+	must(t, err)
+	upgradeFolders(t, m, key)
+	return m, key, m.router.(*testRoutes)
+}
+
+func TestStaticFolders(t *testing.T) {
+	ctx := t.Context()
+	m, key, routes := staticFolderLab(t)
+	const name = "web.test"
+	s, err := m.Create(site.Spec{Domain: name, Type: "static", Health: "/", SPA: true})
+	must(t, err)
+	src := folderBundle(t)
+	var digest string
+	deploy := func(folder *string, revision int64) site.Site {
+		t.Helper()
+		c, err := m.PrepareFolder(ctx, name, "static", src, folder, revision, false)
+		must(t, err)
+		must(t, m.Activate(ctx, name, c.ID, "local", revision))
+		s, err := m.recorded(name)
+		must(t, err)
+		if digest != "" && s.Active.Digest != digest {
+			t.Fatal("the folder changed the bundle")
+		}
+		digest = s.Active.Digest
+		return s
+	}
+	index := func(body string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(body))) }
+	first := deploy(nil, 0)
+	if first.Rooted || first.Active.IndexHash != index("whole") {
+		t.Fatal(first.Active)
+	}
+	before := read(t, m.host.database())
+	for folder, code := range map[string]error{"Dist": site.FolderMissing, "empty": site.FolderIndex} {
+		_, err := m.PrepareFolder(ctx, name, "static", src, &folder, 1, false)
+		if !errors.Is(err, code) || !errors.Is(err, agent.Refusal(string(code.(site.FolderError)))) {
+			t.Fatal(folder, err)
+		}
+	}
+	if !bytes.Equal(before, read(t, m.host.database())) {
+		t.Fatal("refusal changed the inventory")
+	}
+	// Naming the top level is the same as no folder.
+	same, err := m.PrepareFolder(ctx, name, "static", src, choose("."), 1, true)
+	must(t, err)
+	if !same.SameRelease(first.Active) {
+		t.Fatal(same)
+	}
+
+	routes.reloads = 0
+	dist := deploy(choose("dist"), 1)
+	if !dist.Rooted || dist.Active.Folder != "dist" || dist.Active.IndexHash != index("dist") || routes.reloads != 1 {
+		t.Fatal(dist.Active, routes.reloads)
+	}
+	english := deploy(choose("dist/en"), 2)
+	if english.Active.IndexHash != index("english") {
+		t.Fatal(english.Active)
+	}
+	must(t, m.Rollback(ctx, name, 3)) // dist
+	if whole := deploy(choose(""), 4); whole.Active.Folder != "" || !whole.Rooted || whole.Active.IndexHash != index("whole") {
+		t.Fatal(whole.Active)
+	}
+	must(t, m.Rollback(ctx, name, 5)) // dist again
+	s, err = m.recorded(name)
+	must(t, err)
+	if s.Revision != 6 || s.Active.Folder != "dist" || s.Active.IndexHash != index("dist") || routes.reloads != 1 {
+		t.Fatal(s.Active, routes.reloads)
+	}
+
+	// Staging, promotion and an import keep the folder of the one bundle.
+	const stage = "stage.test"
+	b, err := m.CloneBaseline(name, stage, 6, "")
+	must(t, err)
+	st, err := m.AllocateStaging(ctx, name, stage, b.ID)
+	must(t, err)
+	if st.Candidate.Folder != "dist" || st.Candidate.IndexHash != index("dist") || st.Candidate.Digest != digest {
+		t.Fatal(st.Candidate)
+	}
+	must(t, m.Activate(ctx, stage, st.Candidate.ID, "local", 0))
+	c, err := m.PrepareFolder(ctx, stage, "static", src, choose("dist/en"), 1, false)
+	must(t, err)
+	must(t, m.Activate(ctx, stage, c.ID, "local", 1))
+	req := PromotionRequest{Stage: stage, Production: name, Baseline: b.ID, StageRevision: 2, Version: "test"}
+	_, err = m.Promote(ctx, previewPromotion(t, m, req), io.Discard)
+	must(t, err)
+	s, err = m.recorded(name)
+	must(t, err)
+	if s.Revision != 7 || s.Active.Folder != "dist/en" || s.Active.IndexHash != index("english") || s.Active.Digest != digest {
+		t.Fatal(s.Active)
+	}
+
+	// A host backup holds one copy of the bundle and every folder.
+	r, manifest, data := openBackup(t, m, key, "")
+	folders := map[string]bool{}
+	for _, env := range manifest.Environments {
+		if env.Site.ID == s.ID {
+			for _, rev := range env.Revisions {
+				folders[rev.Release.Folder] = true
+			}
+		}
+	}
+	if len(folders) != 3 {
+		t.Fatal(folders)
+	}
+	target, try := restoreFixture(t, m, r.ID, data)
+	plan, err := try("")
+	must(t, err)
+	_, err = try(plan.Confirmation)
+	must(t, err)
+	private := ""
+	for _, v := range plan.Sites {
+		if v.ID == s.ID {
+			private = v.Domain
+		}
+	}
+	restored, err := target.recorded(private)
+	must(t, err)
+	if !restored.Rooted || restored.Active.Folder != "dist/en" {
+		t.Fatal(restored.Active)
+	}
+	restoredRoutes := target.router.(*testRoutes)
+	restoredRoutes.reloads = 0
+	must(t, target.Rollback(ctx, private, 7))
+	restored, err = target.recorded(private)
+	must(t, err)
+	if restored.Active.Folder != "dist" || restored.Active.IndexHash != index("dist") || restoredRoutes.reloads != 0 {
+		t.Fatal(restored.Active, restoredRoutes.reloads)
+	}
+
+	// One site restored on another host needs a schema that can save it.
+	r, _, data = openBackup(t, m, key, name)
+	path := filepath.Join(t.TempDir(), "site.tar")
+	must(t, os.WriteFile(path, data, 0600))
+	restore := func(to SiteManager, confirm string) (ImportPlan, error) {
+		return to.RestoreSite(ctx, r.ID, path, "copy.test", confirm, bytes.NewReader(read(t, m.host.key())))
+	}
+	old, _ := backupFixture(t)
+	if _, err = restore(old, ""); !errors.Is(err, site.FolderUpgrade) {
+		t.Fatal("imported a folder into an older inventory", err)
+	}
+	ready, _, _ := staticFolderLab(t)
+	copied, err := restore(ready, "")
+	must(t, err)
+	_, err = restore(ready, copied.Confirmation)
+	must(t, err)
+	s, err = ready.recorded("copy.test")
+	must(t, err)
+	if s.Active.Folder != "dist/en" || s.Active.IndexHash != index("english") || !s.Rooted {
+		t.Fatal(s.Active)
+	}
+}
+
+// The first folder changes the route file. A crash must leave either the
+// previous rules and release or the new ones, never a mix.
+func TestStaticFolderJournal(t *testing.T) {
+	ctx := t.Context()
+	for _, phase := range []string{"before routes", "after routes", "committed"} {
+		t.Run(phase, func(t *testing.T) {
+			m, _, routes := staticFolderLab(t)
+			const name = "journal.test"
+			_, err := m.Create(site.Spec{Domain: name, Type: "static", Health: "/"})
+			must(t, err)
+			src := folderBundle(t)
+			first, err := m.Prepare(ctx, name, "static", src, 0, false)
+			must(t, err)
+			must(t, m.Activate(ctx, name, first.ID, "local", 0))
+			before := routes.file
+			second, err := m.PrepareFolder(ctx, name, "static", src, choose("dist"), 1, false)
+			must(t, err)
+			must(t, m.writeSite(name, func(db *inventory.Store, s site.Site) error {
+				from, to, _, e := configs(db, s, "local")
+				if e != nil {
+					return e
+				}
+				pending, e := db.BeginRoute(s, "local", "site.activate")
+				if e != nil || phase == "before routes" {
+					return e
+				}
+				if e = routes.Install(ctx, from, to, false); e != nil {
+					return e
+				}
+				if phase == "committed" {
+					return db.CommitRoute(pending)
+				}
+				return nil
+			}))
+			must(t, m.Reconcile(ctx))
+			must(t, m.Reconcile(ctx))
+			s, err := m.recorded(name)
+			must(t, err)
+			if phase == "committed" {
+				if s.Active.ID != second.ID || !s.Rooted || bytes.Equal(before.File, routes.file.File) {
+					t.Fatal(s)
+				}
+			} else {
+				if s.Active.ID != first.ID || s.Rooted || !equal(before, routes.file) {
+					t.Fatal(s)
+				}
+				must(t, m.Activate(ctx, name, second.ID, "local", 1))
+			}
+			routes.reloads = 0
+			must(t, m.Rollback(ctx, name, 2))
+			s, err = m.recorded(name)
+			must(t, err)
+			if s.Active.Folder != "" || s.Active.Digest != first.Digest || routes.reloads != 0 {
+				t.Fatal(s.Active, routes.reloads)
+			}
+		})
 	}
 }

@@ -1,0 +1,195 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package routing
+
+import (
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"github.com/keelstead/keelstead/internal/site"
+)
+
+// Each release of a site with folders has one empty file whose location
+// names the folder, such as .roots/SITE/REVISION/dist/en/.folder. Caddy reads
+// it once per request, so a switch between folders needs no reload.
+const folderMarker = ".folder"
+
+type folderRoot struct {
+	site, domain string
+	revision     int64
+	folder       string
+}
+
+// folderPatterns covers no folder and every depth a saved name may have.
+func folderPatterns() string {
+	patterns := make([]string, 0, site.FolderDepth+1)
+	for n := range site.FolderDepth + 1 {
+		patterns = append(patterns, strings.Repeat("*/", n)+folderMarker)
+	}
+	return strings.Join(patterns, " ")
+}
+
+// folderBlock selects the folder of the release chosen by the live marker.
+// Without a marker the request ends in 503, never in the whole bundle.
+func folderBlock(root, id, content string) string {
+	return fmt.Sprintf(`            @folder file {
+                root "%s/{vars.ks_revision}"
+                try_files %s
+            }
+            handle @folder {
+                map {file_match.relative} {folder} {
+                    ~^/?(.*?)/?[.]folder$ "${1}"
+                }
+                vars ks_folder {folder}
+%s            }
+            respond 503
+`, filepath.Join(root, ".roots", id), folderPatterns(), content)
+}
+
+func (c Caddy) liveRevision(domain string) (string, error) {
+	entries, err := os.ReadDir(filepath.Join(filepath.Dir(c.path), "keelstead", domain))
+	if os.IsNotExist(err) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if len(entries) > 1 {
+		return "", errors.New("unexpected route directory contents")
+	}
+	if len(entries) == 0 {
+		return "", nil
+	}
+	return markerRevision(entries[0].Name()), nil
+}
+
+func markerRevision(name string) string {
+	name = strings.TrimSuffix(name, ".live")
+	return name[strings.LastIndex(name, "-")+1:]
+}
+
+var errFolderMarker = errors.New("unexpected folder marker")
+
+// checkRoot verifies or prepares the marker of one revision. An aborted
+// switch can leave another folder under a revision number that is used
+// again. Replace that only while the revision is not live.
+func (c Caddy) checkRoot(r folderRoot, create bool) error {
+	revision := strconv.FormatInt(r.revision, 10)
+	err := c.writeRoot(r, revision, create)
+	if !create || !errors.Is(err, errFolderMarker) {
+		return err
+	}
+	live, e := c.liveRevision(r.domain)
+	if e != nil || live == revision {
+		return errors.Join(err, e)
+	}
+	dir := filepath.Join(filepath.Dir(c.path), "keelstead", ".roots", r.site, revision)
+	if e = c.staleRoot(dir, 0); e != nil {
+		return errors.Join(err, e)
+	}
+	if e = os.RemoveAll(dir); e != nil {
+		return e
+	}
+	return c.writeRoot(r, revision, true)
+}
+
+func (c Caddy) writeRoot(r folderRoot, revision string, create bool) error {
+	dir := filepath.Dir(c.path)
+	parts := []string{"keelstead", ".roots", r.site, revision}
+	fixed := len(parts)
+	if r.folder != "" && r.folder != "." {
+		if err := site.ValidFolder(r.folder); err != nil {
+			return err
+		}
+		parts = append(parts, strings.Split(r.folder, "/")...)
+	}
+	parts = append(parts, folderMarker)
+	for i, part := range parts {
+		if i >= fixed {
+			entries, err := os.ReadDir(dir)
+			if err != nil {
+				return err
+			}
+			if len(entries) > 1 || len(entries) == 1 && entries[0].Name() != part {
+				return errFolderMarker
+			}
+		}
+		dir = filepath.Join(dir, part)
+		if i < len(parts)-1 {
+			if err := c.targetDir(dir, create); err != nil {
+				return err
+			}
+			continue
+		}
+		if create {
+			if err := c.createMarker(dir); err != nil && !os.IsExist(err) {
+				return err
+			}
+		}
+		if b, err := checked(dir); err != nil || len(b) != 0 {
+			return errors.New("invalid folder marker")
+		}
+	}
+	return nil
+}
+
+// staleRoot accepts only what writeRoot creates, complete or not.
+func (c Caddy) staleRoot(dir string, depth int) error {
+	if err := c.targetDir(dir, false); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	if len(entries) > 1 || depth > site.FolderDepth {
+		return errFolderMarker
+	}
+	for _, e := range entries {
+		path := filepath.Join(dir, e.Name())
+		if e.IsDir() {
+			return c.staleRoot(path, depth+1)
+		}
+		if b, err := checked(path); err != nil || len(b) != 0 || e.Name() != folderMarker {
+			return errFolderMarker
+		}
+	}
+	return nil
+}
+
+// folderStep returns the state between two configurations when a live site
+// gets its first folder: the new rules with every current target. Moving the
+// marker first would let the old rules publish the whole new bundle.
+func folderStep(from, to Config) (Config, bool) {
+	step := to
+	step.Targets, step.pins = from.Targets, from.pins
+	step.roots = maps.Clone(from.roots)
+	needed := false
+	for domain, r := range to.roots {
+		current := from.Targets[domain]
+		if _, ok := from.roots[domain]; ok || current == "" {
+			continue
+		}
+		revision, err := strconv.ParseInt(markerRevision(current), 10, 64)
+		if err != nil {
+			continue
+		}
+		if step.roots == nil {
+			step.roots = map[string]folderRoot{}
+		}
+		step.roots[domain] = folderRoot{r.site, domain, revision, ""}
+		needed = true
+	}
+	return step, needed
+}
+
+func indent(block string) string {
+	lines := strings.SplitAfter(strings.TrimSuffix(block, "\n"), "\n")
+	return "    " + strings.Join(lines, "    ") + "\n"
+}
