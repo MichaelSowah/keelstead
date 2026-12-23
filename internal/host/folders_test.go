@@ -5,6 +5,7 @@ package host
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -59,7 +60,7 @@ func TestFolderInventoryUpgrade(t *testing.T) {
 	_, err = m.UpgradeInventoryTo(ctx, 27, r.ID, nil, acceptUpgrade)
 	must(t, err)
 	before := read(t, m.host.database())
-	if _, err = m.LaunchFolder(ctx, stageSource, sourceImage, choose("web"), 1); !errors.Is(err, agent.Refusal("folder_upgrade")) || !errors.Is(err, inventory.ErrFolderSchema) {
+	if _, err = m.LaunchFolder(ctx, stageSource, sourceImage, choose("web"), 1); !errors.Is(err, agent.Refusal("folder_upgrade")) || !errors.Is(err, site.FolderUpgrade) {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(before, read(t, m.host.database())) {
@@ -271,5 +272,187 @@ func TestFolderSchemaKeepsRoutes(t *testing.T) {
 		if f, p := view(); f != file || p != plan {
 			t.Fatal("changed at", target)
 		}
+	}
+}
+
+// Every refusal leaves the previous release serving and nothing behind.
+func TestFolderRefusals(t *testing.T) {
+	ctx := t.Context()
+	m, d := folderLab(t, "php", "test")
+	next := stageRepo + "@sha256:" + strings.Repeat("b", 64)
+	for _, code := range []site.FolderError{site.FolderMissing, site.FolderLink, site.FolderUnreadable, site.FolderUnsupported} {
+		d.folderErr = code
+		creates := d.creates
+		_, err := m.LaunchFolder(ctx, stageSource, next, choose("public"), 1)
+		if !errors.Is(err, code) || !errors.Is(err, agent.Refusal(code)) || !strings.Contains(err.Error(), code.Error()) || d.creates != creates {
+			t.Fatal(code, err)
+		}
+		s, err := m.recorded(stageSource)
+		must(t, err)
+		if s.Revision != 1 || s.Active.Image != sourceImage || s.Candidate.Open() || s.Candidate.Failure != "folder check failed" {
+			t.Fatal(s.Candidate)
+		}
+	}
+	d.folderErr = nil
+	for _, bad := range []string{"/public", "..", "public/"} {
+		if _, err := m.LaunchFolder(ctx, stageSource, next, choose(bad), 1); err == nil {
+			t.Fatal(bad)
+		}
+	}
+	_, err := m.ChangeSettings(stageSource, map[string]site.Setting{"SERVER_ROOT": {Value: "/app/web"}})
+	must(t, err)
+	if _, err = m.LaunchFolder(ctx, stageSource, next, choose("public"), 1); !errors.Is(err, agent.Refusal("folder_setting")) {
+		t.Fatal(err)
+	}
+	_, err = m.ChangeSettings(stageSource, map[string]site.Setting{"SERVER_ROOT": {Unset: true}})
+	must(t, err)
+	d.checked = nil
+	c, err := m.LaunchFolder(ctx, stageSource, next, choose("public"), 1)
+	must(t, err)
+	if len(d.checked) != 1 || d.checked[0] != "public" || d.last.Candidate.Folder != "public" {
+		t.Fatal(d.checked, d.last.Candidate)
+	}
+	must(t, m.Activate(ctx, stageSource, c.ID, "local", 1))
+	if _, err = m.ChangeSettings(stageSource, map[string]site.Setting{"SERVER_ROOT": {Value: "/app/web"}}); !errors.Is(err, site.FolderSetting) {
+		t.Fatal(err)
+	}
+	// PHP commands stay in the application directory.
+	d.checked = nil
+	_, err = m.Run(ctx, stageSource, RunOptions{Args: []string{"php", "artisan"}}, &bytes.Buffer{})
+	must(t, err)
+	_, err = m.Run(ctx, stageSource, RunOptions{Image: next, Args: []string{"php", "artisan"}}, &bytes.Buffer{})
+	must(t, err)
+	if d.command.Candidate.Folder != "" || len(d.checked) != 0 {
+		t.Fatal(d.command.Candidate, d.checked)
+	}
+	if _, err = m.Run(ctx, stageSource, RunOptions{Image: next, Folder: choose("public"), Args: []string{"php"}}, &bytes.Buffer{}); err == nil {
+		t.Fatal("accepted a folder with no effect")
+	}
+}
+
+func TestRunFolder(t *testing.T) {
+	ctx := t.Context()
+	run := func(m SiteManager, d *stageDocker, o RunOptions, want string) {
+		t.Helper()
+		o.Args = []string{"work"}
+		d.command = site.Site{}
+		_, err := m.Run(ctx, stageSource, o, &bytes.Buffer{})
+		must(t, err)
+		if got := d.command.Candidate.Folder; got != want {
+			t.Fatalf("started in %q, want %q", got, want)
+		}
+	}
+	refuse := func(m SiteManager, d *stageDocker, o RunOptions, want error) {
+		t.Helper()
+		o.Args = []string{"work"}
+		d.command = site.Site{}
+		if _, err := m.Run(ctx, stageSource, o, &bytes.Buffer{}); err == nil || want != nil && !errors.Is(err, want) || d.command.ID != "" {
+			t.Fatal(err)
+		}
+	}
+	m, d := folderLab(t, "docker", "")
+	ambiguous := agent.Refusal("folder_ambiguous")
+	run(m, d, RunOptions{}, "")
+	run(m, d, RunOptions{Image: sourceImage}, "")
+	refuse(m, d, RunOptions{Folder: choose("a")}, nil)
+	refuse(m, d, RunOptions{Folder: choose("")}, nil)
+	c, err := m.LaunchFolder(ctx, stageSource, sourceImage, choose("a"), 1)
+	must(t, err)
+	refuse(m, d, RunOptions{Image: sourceImage}, ambiguous) // Open candidate.
+	must(t, m.Activate(ctx, stageSource, c.ID, "local", 1))
+	c, err = m.LaunchFolder(ctx, stageSource, sourceImage, choose("b"), 2)
+	must(t, err)
+	must(t, m.Activate(ctx, stageSource, c.ID, "local", 2))
+	run(m, d, RunOptions{}, "b")
+	for _, folder := range []string{"a", "b", ""} {
+		run(m, d, RunOptions{Image: sourceImage, Folder: choose(folder)}, folder)
+	}
+	refuse(m, d, RunOptions{Image: sourceImage}, ambiguous)
+	d.folderErr = site.FolderMissing
+	refuse(m, d, RunOptions{Image: sourceImage, Folder: choose("gone")}, agent.Refusal("folder_missing"))
+	d.folderErr = nil
+	must(t, m.Rollback(ctx, stageSource, 3))
+	run(m, d, RunOptions{}, "a")
+	c, err = m.LaunchFolder(ctx, stageSource, sourceImage, choose(""), 4)
+	must(t, err)
+	must(t, m.Activate(ctx, stageSource, c.ID, "local", 4))
+	run(m, d, RunOptions{}, "")
+	refuse(m, d, RunOptions{Image: sourceImage}, ambiguous) // Earlier releases remain.
+	m.connect = func() (candidateEngine, error) { return idleDocker{stageDocker: d}, nil }
+	must(t, m.Reconcile(ctx))
+	if len(d.swept) != 1 {
+		t.Fatal(d.swept)
+	}
+}
+
+// The candidate of a site that never served counts too.
+func TestRunFolderFirstDeployment(t *testing.T) {
+	ctx := t.Context()
+	m, d := folderLab(t, "docker", "")
+	const name = "first.test"
+	_, err := m.Create(site.Spec{Domain: name, Type: "node", Port: 8080, Health: "/"})
+	must(t, err)
+	must(t, m.Authorize(name, stageRepo))
+	d.runtime = node24
+	c, err := m.LaunchFolder(ctx, name, sourceImage, choose("web"), 0)
+	must(t, err)
+	o := RunOptions{Image: sourceImage, Args: []string{"work"}}
+	if _, err = m.Run(ctx, name, o, &bytes.Buffer{}); !errors.Is(err, site.FolderAmbiguous) {
+		t.Fatal(err)
+	}
+	must(t, m.Discard(name, c.ID))
+	_, err = m.Run(ctx, name, o, &bytes.Buffer{})
+	must(t, err)
+}
+
+// idleDocker runs no workers.
+type idleDocker struct {
+	*stageDocker
+	processEngine
+}
+
+func (idleDocker) CheckNoWorker(context.Context, site.Site) error { return nil }
+
+func TestRunMigrationFolder(t *testing.T) {
+	ctx := t.Context()
+	m, d := folderLab(t, "docker", "")
+	must(t, m.writeSite(stageSource, func(db *inventory.Store, s site.Site) error {
+		key, err := os.ReadFile(m.host.key())
+		if err != nil {
+			return err
+		}
+		if s.Database, err = db.PlanDatabase(s, "app", key); err != nil {
+			return err
+		}
+		return db.FinishDatabase(s)
+	}))
+	run := func(name, folder string) error {
+		_, err := m.Run(ctx, stageSource, RunOptions{Image: sourceImage, Folder: choose(folder), Migration: true, MigrationID: name, BackupConfirmed: true, Args: []string{"migrate"}}, &bytes.Buffer{})
+		return err
+	}
+	// A refused folder never uses up the migration ID.
+	d.folderErr = site.FolderMissing
+	if err := run("one", "gone"); !errors.Is(err, agent.Refusal("folder_missing")) {
+		t.Fatal(err)
+	}
+	d.folderErr = nil
+	history, err := m.Migrations(stageSource)
+	must(t, err)
+	if len(history) != 0 {
+		t.Fatal(history)
+	}
+	must(t, run("one", "a"))
+	if d.command.Candidate.Folder != "a" {
+		t.Fatal(d.command.Candidate)
+	}
+	must(t, run("one", "a")) // Already applied.
+	d.command = site.Site{}
+	if err = run("one", "b"); err == nil || !strings.Contains(err.Error(), "in a") || d.command.ID != "" {
+		t.Fatal(err)
+	}
+	history, err = m.Migrations(stageSource)
+	must(t, err)
+	if len(history) != 1 || history[0].Folder != "a" {
+		t.Fatal(history)
 	}
 }

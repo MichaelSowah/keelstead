@@ -77,6 +77,23 @@ case "$runtime" in
   go)
     main=${GO_MAIN:-./cmd/api}
     [[ $main == . || $main == ./* ]]
+    # Copy the committed folders before tests can write into them. The checks
+    # above already refused links and private files in the whole tree.
+    mkdir "$tmp/image/files"
+    files=()
+    read -r -d '' -a files <<< "${GO_FILES:-}" || true
+    for dir in ${files[@]+"${files[@]}"}; do
+      if [[ ! $dir =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*(/[A-Za-z0-9_][A-Za-z0-9_.-]*)*$ ]]; then
+        echo "GO_FILES accepts names of folders inside the application, such as: web templates" >&2
+        exit 1
+      fi
+      if [[ ! -d $tmp/app/$dir ]]; then
+        echo "GO_FILES folder is missing from the commit: $dir" >&2
+        exit 1
+      fi
+      mkdir -p "$tmp/image/files/$dir"
+      cp -R "$tmp/app/$dir/." "$tmp/image/files/$dir"
+    done
     (
       cd "$tmp/app"
       test -f go.mod
@@ -91,7 +108,8 @@ case "$runtime" in
     install -m 0444 "${CA_BUNDLE:-/etc/ssl/certs/ca-certificates.crt}" "$tmp/image/ca-certificates.crt"
     "$engine" "${build[@]}" --label "dev.keelstead.compiler=$(cat "$tmp/compiler")" -f "$here/go.Dockerfile" "$tmp/image"
     jq -n --arg compiler "$(cat "$tmp/compiler")" --arg main "$main" --rawfile modules "$tmp/modules" \
-      '{compiler:$compiler,main:$main,modules:$modules,cgo:false}' > "$tmp/meta"
+      '{compiler:$compiler,main:$main,modules:$modules,cgo:false,files:$ARGS.positional}' \
+      --args ${files[@]+"${files[@]}"} > "$tmp/meta"
     ;;
   php84|php85)
     [[ $arch == amd64 && $port == 8080 ]] || { echo "Bundled PHP parents require linux/amd64 and port 8080" >&2; exit 1; }

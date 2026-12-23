@@ -32,9 +32,12 @@ func fingerprint(key []byte, args []string) []byte {
 
 // Reserve the logical name and create its job atomically, before Docker runs.
 // A reused name can never launch another process, even after a lost exit.
-func (s *Store) BeginMigration(item site.Site, name, image string, config int64, key []byte, args []string, reviewed bool) (string, error) {
+func (s *Store) BeginMigration(item site.Site, name, image, folder string, config int64, key []byte, args []string, reviewed bool) (string, error) {
 	if !migrationName.MatchString(name) || len(key) == 0 || len(args) == 0 || item.Allows(image) != nil || item.Database.State != "complete" || config < item.Database.Config {
 		return "", errors.New("invalid migration identity or target")
+	}
+	if err := commandFolder(item, folder); err != nil {
+		return "", err
 	}
 	if err := s.Upgrade(); err != nil {
 		return "", err
@@ -52,6 +55,13 @@ func (s *Store) BeginMigration(item site.Site, name, image string, config int64,
  LEFT JOIN jobs r ON r.operation='site.migration.review' AND r.target=j.id
  WHERE m.environment_id=? AND m.database_id=? AND m.name=?`, item.ID, item.Database.ID, name).Scan(&id, &digest, &rev, &prev, &step, &review)
 	if err == nil {
+		started, e := migrationFolder(tx, id)
+		if e != nil {
+			return "", e
+		}
+		if started != folder {
+			return "", fmt.Errorf("migration ID already reserved in %s; it cannot run in %s", item.FolderName(started), item.FolderName(folder))
+		}
 		if digest != image || rev != config || !hmac.Equal(fp, prev) {
 			return "", errors.New("migration ID already reserved with different inputs; review history")
 		}
@@ -84,13 +94,31 @@ func (s *Store) BeginMigration(item site.Site, name, image string, config int64,
  SELECT ?,site_id,id,?,?,?,? FROM databases WHERE site_id=? AND id=?`, id, name, image, config, fp, item.ID, item.Database.ID); err != nil {
 		return "", err
 	}
+	if err = saveMigrationFolder(tx, item, id, folder); err != nil {
+		return "", err
+	}
 	return id, s.commitOperation(tx, id)
+}
+
+func migrationFolder(tx *sql.Tx, id string) (folder string, err error) {
+	var v int
+	if err = tx.QueryRow("PRAGMA user_version").Scan(&v); err != nil || v < FolderSchemaVersion {
+		return "", err
+	}
+	err = tx.QueryRow("SELECT folder FROM migration_folders WHERE job_id=?", id).Scan(&folder)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
+	return
 }
 
 type Migration struct {
 	Job, Name, Image, Database, Step, Started, Finished, Review string
 	command                                                     string
 	Config                                                      int64
+	// Folder is where the command started. Omit an empty value so existing
+	// promotion confirmations keep their hash.
+	Folder string `json:",omitzero"`
 }
 
 func (s *Store) Migrations(id string) ([]Migration, error) {
@@ -101,10 +129,14 @@ func (s *Store) migrationsContext(ctx context.Context, id string) ([]Migration, 
 	if err != nil {
 		return nil, err
 	}
-	query := `SELECT j.id,j.step,j.started_at,COALESCE(j.finished_at,''),'legacy','','',0,'',COALESCE(r.step,'') FROM jobs j`
+	query := `SELECT j.id,j.step,j.started_at,COALESCE(j.finished_at,''),'legacy','','',0,'',COALESCE(r.step,''),'' FROM jobs j`
+	folder, join := "''", ""
+	if v >= FolderSchemaVersion {
+		folder, join = "COALESCE(f.folder,'')", " LEFT JOIN migration_folders f ON f.job_id=j.id"
+	}
 	if v >= 15 {
-		query = `SELECT j.id,j.step,j.started_at,COALESCE(j.finished_at,''),COALESCE(m.name,'legacy'),COALESCE(m.image,''),COALESCE(m.database_id,''),COALESCE(m.config,0),hex(m.fingerprint),COALESCE(r.step,'')
- FROM jobs j LEFT JOIN migrations m ON m.job_id=j.id`
+		query = `SELECT j.id,j.step,j.started_at,COALESCE(j.finished_at,''),COALESCE(m.name,'legacy'),COALESCE(m.image,''),COALESCE(m.database_id,''),COALESCE(m.config,0),hex(m.fingerprint),COALESCE(r.step,''),` + folder + `
+ FROM jobs j LEFT JOIN migrations m ON m.job_id=j.id` + join
 	}
 	query += " LEFT JOIN jobs r ON r.operation='site.migration.review' AND r.target=j.id"
 	rows, err := s.db.QueryContext(ctx, query+" WHERE j.target=? AND j.operation='site.migrate' ORDER BY j.rowid DESC", id)
@@ -115,7 +147,7 @@ func (s *Store) migrationsContext(ctx context.Context, id string) ([]Migration, 
 	var history []Migration
 	for rows.Next() {
 		var r Migration
-		if err := rows.Scan(&r.Job, &r.Step, &r.Started, &r.Finished, &r.Name, &r.Image, &r.Database, &r.Config, &r.command, &r.Review); err != nil {
+		if err := rows.Scan(&r.Job, &r.Step, &r.Started, &r.Finished, &r.Name, &r.Image, &r.Database, &r.Config, &r.command, &r.Review, &r.Folder); err != nil {
 			return nil, err
 		}
 		history = append(history, r)

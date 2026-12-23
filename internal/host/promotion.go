@@ -105,7 +105,7 @@ func (p *PromotionPlan) selectRelease(db *inventory.Store, upstream string) erro
 	if p.Target.SameRelease(prod.Active) {
 		return errSameRelease
 	}
-	return nil
+	return checkFolderChoice(db, prod, p.Target)
 }
 
 func (p PromotionPlan) validateCommands(l layout, o PromotionRequest) error {
@@ -175,7 +175,7 @@ func (m SiteManager) applyPromotion(ctx context.Context, db *inventory.Store, p 
 		return err
 	}
 	for i, change := range p.Migrations.Pending {
-		opt := RunOptions{Migration: true, BackupConfirmed: true, MigrationID: change.Name, Image: stage.Active.Image, Args: o.Commands[i]}
+		opt := RunOptions{Migration: true, BackupConfirmed: true, MigrationID: change.Name, Image: stage.Active.Image, Folder: &change.Folder, Args: o.Commands[i]}
 		code, e := m.runLocked(ctx, db, prod, opt, io.Discard)
 		if e != nil {
 			return fmt.Errorf("migration %s: %w", change.Name, e)

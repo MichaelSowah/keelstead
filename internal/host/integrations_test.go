@@ -13,7 +13,7 @@ import (
 )
 
 func (d *stageDocker) Command(_ context.Context, s site.Site, env site.Environment, _ []string, _ io.Writer) (int, error) {
-	d.last = s
+	d.last, d.command = s, s
 	d.env = env
 	return 0, nil
 }

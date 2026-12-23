@@ -384,7 +384,7 @@ func (m SiteManager) Reconcile(ctx context.Context) error {
 			return err
 		}
 		if p.ID == "" {
-			return errors.Join(m.reconcileCandidates(db, h, busy), m.reconcileProcesses(ctx, db, h, busy), m.host.cleanCaptures())
+			return errors.Join(m.reconcileCandidates(db, h, busy), m.reconcileProcesses(ctx, db, h, busy), m.sweepFolderChecks(ctx, db, h, busy), m.host.cleanCaptures())
 		}
 		if busy.has(p.Domain) {
 			return errors.New("route reserved for capture")

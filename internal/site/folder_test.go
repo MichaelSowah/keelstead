@@ -62,3 +62,14 @@ func TestCommandFolder(t *testing.T) {
 		}
 	}
 }
+
+func TestFolderWarning(t *testing.T) {
+	if (Spec{Type: "php"}).FolderWarning(".") == "" {
+		t.Error("no warning for the whole PHP project")
+	}
+	for _, s := range []Spec{{Type: "php"}, {Type: "node"}, {Type: "static"}} {
+		if s.FolderWarning("public") != "" || s.Type != "php" && s.FolderWarning(".") != "" {
+			t.Error("unexpected warning", s.Type)
+		}
+	}
+}

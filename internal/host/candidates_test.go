@@ -33,6 +33,18 @@ type testDocker struct {
 	logLines                []engine.LogLine
 	logMore                 bool
 	logCall                 []any
+	folderErr               error
+	checked, swept          []string
+	command                 site.Site
+}
+
+func (d *testDocker) CheckFolder(_ context.Context, s site.Site) (string, error) {
+	d.checked = append(d.checked, s.Candidate.Folder)
+	return "/app/" + s.Candidate.Folder, d.folderErr
+}
+func (d *testDocker) SweepFolderChecks(_ context.Context, server string, _ func(string) bool) error {
+	d.swept = append(d.swept, server)
+	return nil
 }
 
 func (d *testDocker) LogPage(_ context.Context, s site.Site, since, until time.Time, limit, budget int, mask []string) ([]engine.LogLine, bool, error) {
@@ -68,7 +80,8 @@ func (d *testDocker) Logs(ctx context.Context, s site.Site, tail int, follow boo
 }
 
 func (d *testDocker) Runtime(context.Context, site.Site) (string, error) { return "test", nil }
-func (d *testDocker) Command(context.Context, site.Site, site.Environment, []string, io.Writer) (int, error) {
+func (d *testDocker) Command(_ context.Context, s site.Site, _ site.Environment, _ []string, _ io.Writer) (int, error) {
+	d.command = s
 	return 17, nil
 }
 func (d *testDocker) Close() error { return nil }

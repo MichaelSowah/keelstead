@@ -1,0 +1,305 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package engine
+
+import (
+	"archive/tar"
+	"context"
+	"errors"
+	"io"
+	"os"
+	"path"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/containerd/errdefs"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/client"
+
+	"github.com/keelstead/keelstead/internal/site"
+)
+
+const (
+	folderCheck  = "folder-check"
+	phpServerRun = "/etc/frankenphp/Caddyfile"
+)
+
+var errFolderCheck = errors.New("cannot check the release folder")
+var phpRoot = regexp.MustCompile(`(?m)^\s*root\s+(\*\s+)?\{\$SERVER_ROOT(:[^{}]*)?\}\s*$`)
+
+type imageFolder struct {
+	base string // The image's own working directory.
+	args []string
+}
+
+func (d *Docker) imageFolder(ctx context.Context, s site.Site) (f imageFolder, err error) {
+	r, err := d.api.ImageInspect(ctx, s.Candidate.ImageID)
+	if err != nil || r.ID == "" || r.ID != s.Candidate.ImageID || r.Config == nil {
+		return f, errFolderCheck
+	}
+	f.base = path.Clean(r.Config.WorkingDir)
+	if !path.IsAbs(r.Config.WorkingDir) || f.base == "/" {
+		return f, site.FolderUnsupported
+	}
+	f.args = append(append(f.args, r.Config.Entrypoint...), r.Config.Cmd...)
+	return f, nil
+}
+
+// folderPath returns the absolute path of a folder which was already
+// checked for this immutable image. No folder returns an empty path.
+func (d *Docker) folderPath(ctx context.Context, s site.Site) (string, error) {
+	if s.Candidate.Folder == "" {
+		return "", nil
+	}
+	if err := site.ValidFolder(s.Candidate.Folder); err != nil {
+		return "", err
+	}
+	f, err := d.imageFolder(ctx, s)
+	return path.Join(f.base, s.Candidate.Folder), err
+}
+
+// CheckFolder verifies the chosen folder inside the pulled image. Docker
+// creates a missing working directory and follows links, so inspect a
+// container which has no folder set. It has no network or mounts and never
+// starts. Its fixed name keeps at most one per site after a crash.
+func (d *Docker) CheckFolder(ctx context.Context, s site.Site) (result string, err error) {
+	if err = site.ValidFolder(s.Candidate.Folder); err != nil {
+		return "", err
+	}
+	image, err := d.imageFolder(ctx, s)
+	if err != nil {
+		return "", err
+	}
+	if s.Type == "php" {
+		if i := slices.Index(image.args, "--config"); i < 0 || i+1 >= len(image.args) || image.args[i+1] != phpServerRun {
+			return "", site.FolderUnsupported
+		}
+	}
+	name := "keelstead-check-" + s.ID
+	owner := map[string]string{"dev.keelstead.server": s.ServerID, "dev.keelstead.site": s.ID, "dev.keelstead.role": folderCheck}
+	if err = d.removeFolderCheck(ctx, name, owner); err != nil {
+		return "", err
+	}
+	// An image without a command cannot be created. This one never runs.
+	r, err := d.api.ContainerCreate(ctx, client.ContainerCreateOptions{
+		Name: name, Platform: &target,
+		Config: &container.Config{Image: s.Candidate.Image, User: "65532:65532", Labels: owner, Entrypoint: []string{"/never-started"},
+			Healthcheck: &container.HealthConfig{Test: []string{"NONE"}}},
+		HostConfig: &container.HostConfig{NetworkMode: "none", ReadonlyRootfs: true, CapDrop: []string{"ALL"},
+			SecurityOpt: []string{"no-new-privileges=true"}, Resources: container.Resources{Memory: 16 << 20, MemorySwap: 16 << 20}},
+	})
+	defer func() {
+		// Clean up after cancellation, a timeout or a lost reply too.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+		if e := d.removeFolderCheck(ctx, name, owner); e != nil {
+			result, err = "", errors.Join(err, e)
+		}
+	}()
+	if err != nil || r.ID == "" {
+		return "", errFolderCheck
+	}
+	inspected, err := d.api.ContainerInspect(ctx, r.ID, client.ContainerInspectOptions{})
+	c := inspected.Container
+	if err != nil || c.HostConfig == nil || c.Image != s.Candidate.ImageID {
+		return "", errFolderCheck
+	}
+	if err = d.imageDirectory(ctx, c, "/", image.base, 1); err != nil {
+		if errors.Is(err, site.FolderMissing) || errors.Is(err, site.FolderLink) {
+			err = site.FolderUnsupported
+		}
+		return "", err
+	}
+	if s.Type == "php" {
+		if err = d.checkPHPRoot(ctx, c.ID); err != nil {
+			return "", err
+		}
+	}
+	if err = d.imageDirectory(ctx, c, image.base, s.Candidate.Folder, 5); err != nil {
+		return "", err
+	}
+	return path.Join(image.base, s.Candidate.Folder), nil
+}
+
+// imageDirectory walks real directories only. Unlike imageFile it never
+// follows a link. Every parent needs search permission for the application.
+func (d *Docker) imageDirectory(ctx context.Context, c container.InspectResponse, dir, relative string, perm os.FileMode) error {
+	parts := strings.Split(strings.Trim(relative, "/"), "/")
+	for i, part := range parts {
+		dir = path.Join(dir, part)
+		if imageMount(c, dir) {
+			return site.FolderMissing
+		}
+		st, err := d.api.ContainerStatPath(ctx, c.ID, client.ContainerStatPathOptions{Path: dir})
+		if errdefs.IsNotFound(err) && ctx.Err() == nil {
+			return site.FolderMissing
+		}
+		if err != nil {
+			return errFolderCheck
+		}
+		mode := st.Stat.Mode
+		if mode&os.ModeSymlink != 0 || st.Stat.LinkTarget != "" {
+			return site.FolderLink
+		}
+		if !mode.IsDir() {
+			return site.FolderMissing
+		}
+		need := os.FileMode(1)
+		if i == len(parts)-1 {
+			need = perm
+		}
+		for _, bit := range []os.FileMode{1, 4} {
+			if need&bit != 0 && !d.imagePermission(ctx, c.ID, dir, mode, bit) {
+				return errors.Join(site.FolderUnreadable, ctx.Err())
+			}
+		}
+	}
+	return nil
+}
+
+// Only the standard server configuration is known to use the variable.
+func (d *Docker) checkPHPRoot(ctx context.Context, id string) error {
+	const limit = 64 << 10
+	src, err := d.api.CopyFromContainer(ctx, id, client.CopyFromContainerOptions{SourcePath: phpServerRun})
+	if errdefs.IsNotFound(err) && ctx.Err() == nil {
+		return site.FolderUnsupported
+	}
+	if err != nil {
+		return errFolderCheck
+	}
+	defer src.Content.Close()
+	tr := tar.NewReader(src.Content)
+	h, err := tr.Next()
+	if err != nil {
+		return errFolderCheck
+	}
+	if h.Typeflag != tar.TypeReg || h.Size > limit {
+		return site.FolderUnsupported
+	}
+	data, err := io.ReadAll(io.LimitReader(tr, limit))
+	if err != nil {
+		return errFolderCheck
+	}
+	if !phpRoot.Match(data) {
+		return site.FolderUnsupported
+	}
+	return nil
+}
+
+func (d *Docker) removeFolderCheck(ctx context.Context, id string, owner map[string]string) error {
+	r, err := d.api.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
+	if errdefs.IsNotFound(err) {
+		return nil
+	}
+	c := r.Container
+	if err != nil || c.ID == "" || c.Config == nil || c.State == nil || c.State.Running {
+		return errors.New("cannot verify the folder check container; run keelstead site reconcile")
+	}
+	for k, v := range owner {
+		if v == "" || c.Config.Labels[k] != v {
+			return errors.New("folder check container belongs to another owner; inspect it before retrying")
+		}
+	}
+	if _, err = d.api.ContainerRemove(ctx, c.ID, client.ContainerRemoveOptions{}); err != nil && !errdefs.IsNotFound(err) {
+		return errors.New("cannot remove the folder check container; run keelstead site reconcile")
+	}
+	return nil
+}
+
+// SweepFolderChecks removes check containers left by a killed process. The
+// caller holds the writer. Sites reserved by another operation are skipped.
+func (d *Docker) SweepFolderChecks(ctx context.Context, server string, busy func(string) bool) error {
+	owner := map[string]string{"dev.keelstead.server": server, "dev.keelstead.role": folderCheck}
+	filters := make(client.Filters).Add("label", "dev.keelstead.server="+server).Add("label", "dev.keelstead.role="+folderCheck)
+	list, err := d.api.ContainerList(ctx, client.ContainerListOptions{All: true, Filters: filters})
+	if err != nil {
+		return errors.New("cannot list folder check containers")
+	}
+	for _, c := range list.Items {
+		if c.Labels["dev.keelstead.server"] != server || c.Labels["dev.keelstead.role"] != folderCheck || busy(c.Labels["dev.keelstead.site"]) {
+			continue
+		}
+		err = errors.Join(err, d.removeFolderCheck(ctx, c.ID, owner))
+	}
+	return err
+}
+
+// applyFolder sets the folder of a web container after its environment.
+func applyFolder(s site.Site, opts *client.ContainerCreateOptions, dir string) error {
+	if dir == "" {
+		return nil
+	}
+	if s.Type != "php" {
+		opts.Config.WorkingDir = dir
+		return nil
+	}
+	if slices.ContainsFunc(opts.Config.Env, func(v string) bool { return strings.HasPrefix(v, site.FolderVariable+"=") }) {
+		return site.FolderSetting
+	}
+	opts.Config.Env = append(slices.Clone(opts.Config.Env), site.FolderVariable+"="+dir)
+	return nil
+}
+
+// Workers, schedulers and one-off commands of a PHP site stay in the
+// application directory.
+func applyCommandFolder(s site.Site, opts *client.ContainerCreateOptions, dir string) {
+	if s.CommandFolder(s.Candidate) != "" {
+		opts.Config.WorkingDir = dir
+	}
+}
+
+// workerOptions also returns the working directory it chose, if any.
+func (d *Docker) workerOptions(ctx context.Context, s site.Site, p site.Process, env site.Environment, bridge string) (client.ContainerCreateOptions, string, error) {
+	s.Candidate = s.Active
+	opts := processOptions(s, p, env, bridge)
+	dir, err := d.folderPath(ctx, s)
+	if err != nil {
+		return opts, "", err
+	}
+	applyCommandFolder(s, &opts, dir)
+	return opts, opts.Config.WorkingDir, nil
+}
+
+// verifyCommandFolder checks a created command or worker before it starts.
+func (d *Docker) verifyCommandFolder(ctx context.Context, id, dir string) error {
+	if dir == "" {
+		return nil
+	}
+	r, err := d.api.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
+	if err != nil || r.Container.Config == nil || r.Container.Config.WorkingDir != dir {
+		return errors.New("command container does not use the saved folder")
+	}
+	return nil
+}
+
+func verifyFolder(s site.Site, c container.InspectResponse, dir string) error {
+	if dir == "" {
+		return nil
+	}
+	mismatch := errors.New("container does not use the saved folder; recreate the private candidate")
+	if c.Config == nil {
+		return mismatch
+	}
+	if s.Type != "php" {
+		if c.Config.WorkingDir != dir {
+			return mismatch
+		}
+		return nil
+	}
+	found := 0
+	for _, v := range c.Config.Env {
+		if value, ok := strings.CutPrefix(v, site.FolderVariable+"="); ok {
+			if value != dir {
+				return mismatch
+			}
+			found++
+		}
+	}
+	if found != 1 {
+		return mismatch
+	}
+	return nil
+}

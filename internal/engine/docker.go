@@ -176,6 +176,10 @@ func (d *Docker) Create(ctx context.Context, s site.Site, env site.Environment) 
 	if err := d.checkMemory(ctx, s); err != nil {
 		return "", err
 	}
+	dir, err := d.folderPath(ctx, s)
+	if err != nil {
+		return "", err
+	}
 	options, err := d.bridgeOptions(ctx, s)
 	if err != nil {
 		return "", err
@@ -202,12 +206,24 @@ func (d *Docker) Create(ctx context.Context, s site.Site, env site.Environment) 
 	}
 	opts := createOptions(s, bridge.ID, strconv.Itoa(port))
 	applyEnvironment(&opts, env)
+	if err = applyFolder(s, &opts, dir); err != nil {
+		return "", err
+	}
 	res, err := d.api.ContainerCreate(ctx, opts)
 	if err != nil || res.ID == "" {
 		return "", containerError(err, "cannot create candidate container")
 	}
 	if len(res.Warnings) != 0 {
 		return res.ID, errors.New("Docker reported warnings for candidate settings")
+	}
+	if dir != "" {
+		r, err := d.api.ContainerInspect(ctx, res.ID, client.ContainerInspectOptions{})
+		if err != nil {
+			return res.ID, errors.New("cannot inspect candidate before start")
+		}
+		if err = verifyFolder(s, r.Container, dir); err != nil {
+			return res.ID, err
+		}
 	}
 	return res.ID, nil
 }
@@ -268,6 +284,13 @@ func (d *Docker) Binding(ctx context.Context, s site.Site) (uint16, error) {
 		if err = d.verifyStageNetwork(ctx, s, res.Container); err != nil {
 			return 0, err
 		}
+	}
+	dir, err := d.folderPath(ctx, s)
+	if err != nil {
+		return 0, err
+	}
+	if err = verifyFolder(s, res.Container, dir); err != nil {
+		return 0, err
 	}
 	// A stopped recovery site needs its saved port for a future explicit
 	// start. No process has run yet and there is no live binding to probe.

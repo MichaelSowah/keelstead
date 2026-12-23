@@ -39,6 +39,10 @@ type siteRecords struct {
 		Name, Image string
 		Fingerprint []byte
 	}
+	Folders []struct {
+		ID     string `json:"job_id"`
+		Folder string
+	} `json:"migration_folders"`
 }
 
 // The caller owns an unpublished inventory. Credentials for managed
@@ -98,6 +102,14 @@ func (s *Store) ImportRecords(item, source site.Site, raw, oldKey, newKey []byte
 		}
 		details[m.ID] = Migration{Name: m.Name, Image: m.Image, command: hex.EncodeToString(m.Fingerprint)}
 	}
+	for _, f := range records.Folders {
+		m, ok := details[f.ID]
+		if !ok || m.Folder != "" || f.Folder == "" {
+			return errors.New("foreign migration folder")
+		}
+		m.Folder = f.Folder
+		details[f.ID] = m
+	}
 	var history []Migration
 	for _, j := range records.Jobs {
 		if j.Target != source.ID {
@@ -154,6 +166,9 @@ func (s *Store) importHistory(item site.Site, history []Migration) error {
 			return err
 		}
 		if err = change(tx, "INSERT INTO migrations(job_id,environment_id,database_id,name,image,config,fingerprint) VALUES(?,?,?,?,?,?,?)", job, item.ID, item.Database.ID, m.Name, m.Image, item.Config, fp); err != nil {
+			return err
+		}
+		if err = saveMigrationFolder(tx, item, job, m.Folder); err != nil {
 			return err
 		}
 		if m.Review != "" {

@@ -98,6 +98,9 @@ func (s *Store) ChangeSettings(item site.Site, key []byte, batch map[string]site
 	if err := item.CheckIntegrations(batch); err != nil {
 		return 0, err
 	}
+	if v, ok := batch[site.FolderVariable]; ok && !v.Unset && item.Type == "php" && item.Active.Folder != "" {
+		return 0, site.FolderSetting
+	}
 	existing, err := s.Settings(item, item.Config, key)
 	if err != nil {
 		return 0, err

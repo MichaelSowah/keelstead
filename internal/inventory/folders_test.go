@@ -18,6 +18,7 @@ import (
 	"github.com/keelstead/keelstead/internal/inspect"
 	"github.com/keelstead/keelstead/internal/site"
 	"github.com/keelstead/keelstead/internal/testutil"
+	"github.com/keelstead/keelstead/internal/vault"
 )
 
 func folderFixture(t *testing.T, version int) (*Store, string, site.Site) {
@@ -175,7 +176,7 @@ func TestReleaseFolderRecord(t *testing.T) {
 		chosen.Folder = "dist/en"
 		before := inventoryRows(t, s.db)
 		if version == 27 {
-			if _, err = s.StageArtifact(item, chosen); !errors.Is(err, ErrFolderSchema) || !reflect.DeepEqual(before, inventoryRows(t, s.db)) {
+			if _, err = s.StageArtifact(item, chosen); !errors.Is(err, site.FolderUpgrade) || !reflect.DeepEqual(before, inventoryRows(t, s.db)) {
 				t.Fatal(err)
 			}
 			c, err := s.StageArtifact(item, bundle)
@@ -312,4 +313,195 @@ func TestPurgeFolderRows(t *testing.T) {
 		t.Fatal("wrong rows removed")
 	}
 	checkNodeVersion(t, s.db, 28)
+}
+
+// Settings and database credentials need the host key check on record.
+func hostKey(t *testing.T, s *Store) []byte {
+	t.Helper()
+	key := vault.Generate()
+	h, err := s.Server()
+	workerCheck(t, err)
+	r, err := vault.SealVersion(key, Proof(h.ID), []byte(h.ID), vault.Version)
+	workerCheck(t, err)
+	tx, err := s.db.Begin()
+	workerCheck(t, err)
+	defer tx.Rollback()
+	workerCheck(t, put(tx, Proof(h.ID), r))
+	workerCheck(t, tx.Commit())
+	return key
+}
+
+func TestMigrationFolder(t *testing.T) {
+	var key []byte
+	const repo = "ghcr.io/example/app"
+	image := repo + "@sha256:" + strings.Repeat("b", 64)
+	args := []string{"app", "migrate"}
+	setup := func(t *testing.T, version int, kind string) (*Store, site.Site, site.Site) {
+		s, _, old := folderFixture(t, version)
+		key = hostKey(t, s)
+		ready := func(item site.Site, err error) site.Site {
+			t.Helper()
+			workerCheck(t, err)
+			workerCheck(t, s.Authorize(item, repo))
+			item.Database, err = s.PlanDatabase(item, "app", key)
+			workerCheck(t, err)
+			workerCheck(t, s.FinishDatabase(item))
+			item, err = s.Site(item.Domain)
+			workerCheck(t, err)
+			item.Active = site.Candidate{Image: image, Config: item.Config}
+			return item
+		}
+		prod := ready(s.Register(old.ServerID, site.Spec{Type: kind, Domain: "live.test", Health: "/", Port: 8080}))
+		return s, prod, ready(s.RegisterStaging(prod, "stage.test"))
+	}
+	t.Run("identity", func(t *testing.T) {
+		s, prod, stage := setup(t, 28, "node")
+		stage.Active.Folder = "a"
+		begin := func(item site.Site, folder string) (string, error) {
+			return s.BeginMigration(item, "one", image, folder, item.Config, key, args, false)
+		}
+		if _, err := begin(stage, "../a"); err == nil {
+			t.Fatal("accepted an invalid folder")
+		}
+		job, err := begin(stage, "a")
+		workerCheck(t, err)
+		workerCheck(t, s.FinishCommand(job, 0))
+		if again, err := begin(stage, "a"); !errors.Is(err, ErrApplied) || again != job {
+			t.Fatal(again, err)
+		}
+		for _, folder := range []string{"", "b", "."} {
+			if _, err = begin(stage, folder); err == nil || errors.Is(err, ErrApplied) {
+				t.Fatal("reused the ID in another folder", folder, err)
+			}
+		}
+		p, err := s.ReconcileMigrations(prod, stage)
+		workerCheck(t, err)
+		if len(p.Pending) != 1 || p.Pending[0].Folder != "a" {
+			t.Fatal(p.Pending)
+		}
+		// Staging moved on without testing the migration there.
+		moved := stage
+		moved.Active.Folder = "b"
+		if _, err = s.ReconcileMigrations(prod, moved); err == nil || !strings.Contains(err.Error(), "in a") || !strings.Contains(err.Error(), "in b") {
+			t.Fatal(err)
+		}
+		// The same command applied elsewhere is not the same migration.
+		other, err := begin(prod, "b")
+		workerCheck(t, err)
+		workerCheck(t, s.FinishCommand(other, 0))
+		if _, err = s.ReconcileMigrations(prod, stage); err == nil || !strings.Contains(err.Error(), "conflicting") {
+			t.Fatal(err)
+		}
+	})
+	t.Run("document root", func(t *testing.T) {
+		s, prod, stage := setup(t, 28, "php")
+		job, err := s.BeginMigration(stage, "one", image, "", stage.Config, key, args, false)
+		workerCheck(t, err)
+		workerCheck(t, s.FinishCommand(job, 0))
+		stage.Active.Folder = "public"
+		if p, err := s.ReconcileMigrations(prod, stage); err != nil || len(p.Pending) != 1 {
+			t.Fatal("a PHP document root changed the migration", err)
+		}
+		if _, err = s.BeginMigration(stage, "two", image, "public", stage.Config, key, args, false); err == nil {
+			t.Fatal("PHP migration left the application folder")
+		}
+	})
+	t.Run("copies", func(t *testing.T) {
+		s, prod, stage := setup(t, 28, "node")
+		for _, name := range []string{"one", "two"} {
+			job, err := s.BeginMigration(prod, name, image, map[string]string{"one": "a"}[name], prod.Config, key, args, false)
+			workerCheck(t, err)
+			workerCheck(t, s.FinishCommand(job, 0))
+		}
+		workerCheck(t, s.CopyHistory(prod, stage))
+		history, err := s.Migrations(stage.ID)
+		workerCheck(t, err)
+		if len(history) != 2 || history[1].Folder != "a" || history[0].Folder != "" {
+			t.Fatal(history)
+		}
+		records, err := s.BackupRecords(t.Context(), prod)
+		workerCheck(t, err)
+		if rows := records["migration_folders"]; len(rows) != 1 || rows[0]["folder"] != "a" {
+			t.Fatal(rows)
+		}
+	})
+	t.Run("27", func(t *testing.T) {
+		s, prod, stage := setup(t, 27, "node")
+		if _, err := s.BeginMigration(stage, "one", image, "a", stage.Config, key, args, false); !errors.Is(err, site.FolderUpgrade) {
+			t.Fatal(err)
+		}
+		job, err := s.BeginMigration(stage, "one", image, "", stage.Config, key, args, false)
+		workerCheck(t, err)
+		workerCheck(t, s.FinishCommand(job, 0))
+		if p, err := s.ReconcileMigrations(prod, stage); err != nil || len(p.Pending) != 1 {
+			t.Fatal(err)
+		}
+		if records, err := s.BackupRecords(t.Context(), stage); err != nil || records["migration_folders"] != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestFolderSettingConflict(t *testing.T) {
+	s, _, old := folderFixture(t, 28)
+	key := hostKey(t, s)
+	php, err := s.Register(old.ServerID, site.Spec{Type: "php", Domain: "php.test", Health: "/", Port: 8080})
+	workerCheck(t, err)
+	root := map[string]site.Setting{"SERVER_ROOT": {Value: "/app/private-value", Secret: true}}
+	served := php
+	served.Active.Folder = "public"
+	if _, err = s.ChangeSettings(served, key, root); !errors.Is(err, site.FolderSetting) {
+		t.Fatal(err)
+	}
+	_, err = s.ChangeSettings(php, key, root)
+	workerCheck(t, err)
+	php, err = s.Site(php.Domain)
+	workerCheck(t, err)
+	if err = s.CheckFolder(php, site.Candidate{Folder: "public"}); !errors.Is(err, site.FolderSetting) || strings.Contains(err.Error(), "private-value") {
+		t.Fatal(err)
+	}
+	workerCheck(t, s.CheckFolder(php, site.Candidate{}))
+	// Removing the setting always works.
+	served = php
+	served.Active.Folder = "public"
+	_, err = s.ChangeSettings(served, key, map[string]site.Setting{"SERVER_ROOT": {Unset: true}})
+	workerCheck(t, err)
+	// The name means nothing special to other types.
+	node, err := s.Register(old.ServerID, site.Spec{Type: "node", Domain: "node.test", Health: "/", Port: 8080})
+	workerCheck(t, err)
+	node.Active.Folder = "web"
+	_, err = s.ChangeSettings(node, key, root)
+	workerCheck(t, err)
+}
+
+func TestAmbiguousFolder(t *testing.T) {
+	s, _, old := folderFixture(t, 28)
+	item, err := s.Register(old.ServerID, site.Spec{Type: "static", Domain: "files.test", Health: "/"})
+	workerCheck(t, err)
+	want := func(expected bool) {
+		t.Helper()
+		if got, err := s.UsesFolder(item); err != nil || got != expected {
+			t.Fatal(got, err)
+		}
+	}
+	want(false)
+	c, err := s.StageArtifact(item, site.Candidate{Digest: strings.Repeat("a", 64), IndexHash: strings.Repeat("b", 64), Folder: "web"})
+	workerCheck(t, err)
+	item, err = s.Site(item.Domain)
+	workerCheck(t, err)
+	want(true) // Never activated, but open.
+	workerCheck(t, s.DiscardArtifact(item))
+	item, err = s.Site(item.Domain)
+	workerCheck(t, err)
+	want(false)
+	// A retained release counts after the site moved back to the default.
+	route := uuid.NewString()
+	_, err = s.db.Exec("INSERT INTO jobs(id,operation,target,step) VALUES(?,'site.activate',?,'complete')", route, item.ID)
+	workerCheck(t, err)
+	_, err = s.db.Exec("INSERT INTO route_changes(job_id,site_id,candidate_id,revision,mode,committed) VALUES(?,?,?,1,'local',1)", route, item.ID, c.ID)
+	workerCheck(t, err)
+	want(true)
+	s, _, old = folderFixture(t, 27)
+	item = old
+	want(false)
 }

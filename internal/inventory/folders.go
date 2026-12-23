@@ -18,8 +18,6 @@ const FolderSchemaVersion = 28
 // newestVersion is the last schema this build can read or write.
 const newestVersion = FolderSchemaVersion
 
-var ErrFolderSchema = errors.New("choosing a folder requires inventory schema 28; run keelstead inventory upgrade --to=28 first")
-
 // A missing row keeps the behavior of releases recorded before schema 28.
 // Never backfill one: the image or bundle alone decides for those releases.
 const folderSchema = `
@@ -40,6 +38,12 @@ func (s *Store) UpgradeFolderSchema(ctx context.Context, archive string) error {
 	return s.upgradeAdditive(ctx, FolderSchemaVersion, archive, nil)
 }
 
+// FoldersReady reports whether this inventory can save a folder.
+func (s *Store) FoldersReady() (bool, error) {
+	v, err := s.schemaVersion()
+	return v >= FolderSchemaVersion, err
+}
+
 // CheckFolder refuses a choice this inventory cannot save, before any
 // image, file or service is touched.
 func (s *Store) CheckFolder(item site.Site, c site.Candidate) error {
@@ -47,10 +51,66 @@ func (s *Store) CheckFolder(item site.Site, c site.Candidate) error {
 		return err
 	}
 	v, err := s.schemaVersion()
-	if err == nil && v < FolderSchemaVersion {
-		return ErrFolderSchema
+	if err != nil {
+		return err
 	}
-	return err
+	if v < FolderSchemaVersion {
+		return site.FolderUpgrade
+	}
+	if item.Type == "php" && c.Folder != "" {
+		vars, err := s.Settings(item, item.Config, nil)
+		if err != nil {
+			return err
+		}
+		if _, ok := vars[site.FolderVariable]; ok {
+			return site.FolderSetting
+		}
+	}
+	return nil
+}
+
+// UsesFolder reports whether a kept release or the open candidate has a
+// saved folder. An image alone then no longer says where a command starts.
+func (s *Store) UsesFolder(item site.Site) (found bool, err error) {
+	if item.Candidate.Open() && item.Candidate.Folder != "" || item.Active.Folder != "" {
+		return true, nil
+	}
+	v, err := s.schemaVersion()
+	if err != nil || v < FolderSchemaVersion {
+		return false, err
+	}
+	err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM release_folders f JOIN candidates c ON c.job_id=f.job_id
+ JOIN route_changes r ON r.candidate_id=c.job_id AND r.committed=1 WHERE c.site_id=? AND f.folder<>'')`, item.ID).Scan(&found)
+	return
+}
+
+// Migrations record where they started. PHP commands never leave the
+// application directory, so their document root is not part of the record.
+func saveMigrationFolder(tx *sql.Tx, item site.Site, job, folder string) error {
+	if folder == "" {
+		return nil
+	}
+	if err := commandFolder(item, folder); err != nil {
+		return err
+	}
+	var v int
+	if err := tx.QueryRow("PRAGMA user_version").Scan(&v); err != nil {
+		return err
+	}
+	if v < FolderSchemaVersion {
+		return site.FolderUpgrade
+	}
+	return change(tx, "INSERT INTO migration_folders(job_id,folder) VALUES(?,?)", job, folder)
+}
+
+func commandFolder(item site.Site, folder string) error {
+	if folder == "" {
+		return nil
+	}
+	if item.CommandFolder(site.Candidate{Folder: folder}) == "" {
+		return errors.New("commands of this site type always start in the application directory")
+	}
+	return site.ValidFolder(folder)
 }
 
 func folderChoice(item site.Site, c site.Candidate) error {
@@ -76,7 +136,7 @@ func saveFolder(tx *sql.Tx, item site.Site, id string, c site.Candidate) error {
 		return err
 	}
 	if v < FolderSchemaVersion {
-		return ErrFolderSchema
+		return site.FolderUpgrade
 	}
 	return change(tx, "INSERT INTO release_folders(job_id,folder,files) VALUES(?,?,?)", id, c.Folder, c.Files)
 }

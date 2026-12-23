@@ -225,6 +225,10 @@ func (m SiteManager) RestoreSite(ctx context.Context, id, path, domain, confirm 
 			}
 			s.Uploads = true
 		}
+		// Refuse before anything on this host changes.
+		if e = checkFolderChoice(db, s, src.Active); e != nil {
+			return e
+		}
 		if src.Revision > 0 {
 			switch src.Type {
 			case "static":

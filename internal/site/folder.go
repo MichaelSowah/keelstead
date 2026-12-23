@@ -50,3 +50,51 @@ func (s Spec) FolderName(folder string) string {
 	}
 	return "the image default"
 }
+
+// FolderError is a refusal code shared by the engine, the static files and
+// the agent. The message tells an operator what to change.
+type FolderError string
+
+const (
+	FolderMissing     FolderError = "folder_missing"
+	FolderLink        FolderError = "folder_link"
+	FolderUnreadable  FolderError = "folder_unreadable"
+	FolderUnsupported FolderError = "folder_unsupported"
+	FolderSetting     FolderError = "folder_setting"
+	FolderIndex       FolderError = "folder_index"
+	FolderUpgrade     FolderError = "folder_upgrade"
+	FolderAmbiguous   FolderError = "folder_ambiguous"
+)
+
+func (e FolderError) Error() string {
+	switch e {
+	case FolderMissing:
+		return "this release has no folder with that name"
+	case FolderLink:
+		return "that folder is a link; choose the real folder"
+	case FolderUnreadable:
+		return "the application cannot open that folder; fix its permissions in the image"
+	case FolderUnsupported:
+		return "this image does not support choosing a folder; rebuild it with a working directory such as /app"
+	case FolderSetting:
+		return "remove SERVER_ROOT from the environment first"
+	case FolderIndex:
+		return "that folder needs an index.html file"
+	case FolderUpgrade:
+		return "choosing a folder requires inventory schema 28; run keelstead inventory upgrade --to=28 first"
+	case FolderAmbiguous:
+		return "a kept release or open candidate of this site uses a folder; add --root=FOLDER or --default-root"
+	}
+	return string(e)
+}
+
+// FolderVariable tells the pinned FrankenPHP configuration what to serve.
+const FolderVariable = "SERVER_ROOT"
+
+// FolderWarning explains a choice that is allowed but often unintended.
+func (s Spec) FolderWarning(folder string) string {
+	if s.Type == "php" && folder == "." {
+		return "Visitors may be able to download project files such as composer.json. Use the public folder if your application has one."
+	}
+	return ""
+}

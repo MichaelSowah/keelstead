@@ -69,7 +69,7 @@ func TestMigrationIdentity(t *testing.T) {
 		s, err = db.Site(s.Domain)
 		must(err)
 		begin := func(name string, argv []string) (string, error) {
-			return db.BeginMigration(s, name, image, s.Config, key, argv, false)
+			return db.BeginMigration(s, name, image, "", s.Config, key, argv, false)
 		}
 		id, err := begin("first", args)
 		must(err)
@@ -80,7 +80,7 @@ func TestMigrationIdentity(t *testing.T) {
 		if _, err = begin("first", []string{"changed"}); err == nil || errors.Is(err, ErrApplied) {
 			t.Fatal("missed conflict")
 		}
-		if _, err = db.BeginMigration(s, "first", repo+"@sha256:"+strings.Repeat("b", 64), s.Config, key, args, false); err == nil || errors.Is(err, ErrApplied) {
+		if _, err = db.BeginMigration(s, "first", repo+"@sha256:"+strings.Repeat("b", 64), "", s.Config, key, args, false); err == nil || errors.Is(err, ErrApplied) {
 			t.Fatal("changed digest accepted")
 		}
 		id, err = begin("second", args)
@@ -100,10 +100,10 @@ func TestMigrationIdentity(t *testing.T) {
 		if _, err = begin("legacy-review", args); err == nil {
 			t.Fatal("legacy state treated as verified")
 		}
-		reviewed, e := db.BeginMigration(s, "new-reviewed", image, s.Config, key, args, true)
+		reviewed, e := db.BeginMigration(s, "new-reviewed", image, "", s.Config, key, args, true)
 		must(e)
 		must(db.FinishCommand(reviewed, 23))
-		if _, e = db.BeginMigration(s, "new-reviewed", image, s.Config, key, args, true); e == nil {
+		if _, e = db.BeginMigration(s, "new-reviewed", image, "", s.Config, key, args, true); e == nil {
 			t.Fatal("replayed previous failure")
 		}
 	}
@@ -142,7 +142,7 @@ func TestMigrationIdentity(t *testing.T) {
 			_, e = db.Password(key, current, migration)
 			must(e)
 		}
-		if _, e = db.BeginMigration(current, "first", image, current.Config, key, args, false); !errors.Is(e, ErrApplied) {
+		if _, e = db.BeginMigration(current, "first", image, "", current.Config, key, args, false); !errors.Is(e, ErrApplied) {
 			t.Fatal("lost completed migration", e)
 		}
 	}

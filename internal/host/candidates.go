@@ -23,6 +23,8 @@ type candidateEngine interface {
 	Command(context.Context, site.Site, site.Environment, []string, io.Writer) (int, error)
 	Runtime(context.Context, site.Site) (string, error)
 	Pull(context.Context, string) (string, error)
+	CheckFolder(context.Context, site.Site) (string, error)
+	SweepFolderChecks(context.Context, string, func(string) bool) error
 	Create(context.Context, site.Site, site.Environment) (string, error)
 	Start(context.Context, site.Site) error
 	Binding(context.Context, site.Site) (uint16, error)
@@ -133,9 +135,14 @@ func chosenFolder(s site.Site, folder *string) string {
 }
 
 func checkFolderChoice(db *inventory.Store, s site.Site, c site.Candidate) error {
-	err := db.CheckFolder(s, c)
-	if errors.Is(err, inventory.ErrFolderSchema) {
-		return errors.Join(agent.Refusal("folder_upgrade"), err)
+	return folderRefusal(db.CheckFolder(s, c))
+}
+
+// folderRefusal keeps the reason for the agent and dashboard.
+func folderRefusal(err error) error {
+	var code site.FolderError
+	if errors.As(err, &code) {
+		return errors.Join(agent.Refusal(code), err)
 	}
 	return err
 }
@@ -240,6 +247,11 @@ func (m SiteManager) launch(ctx context.Context, db *inventory.Store, docker can
 	}
 	if err = db.AdvanceCandidate(c, "creating", "linux/"+runtime.GOARCH, id); err != nil {
 		return failed("release recording failed", err)
+	}
+	if c.Folder != "" {
+		if _, err = docker.CheckFolder(ctx, s); err != nil {
+			return failed("folder check failed", folderRefusal(err))
+		}
 	}
 	env, err := m.environment(db, s, c.Config)
 	if err != nil {
@@ -385,4 +397,31 @@ func (m SiteManager) reconcileCandidates(db *inventory.Store, h inventory.Server
 		}
 	}
 	return nil
+}
+
+// Only a killed folder check leaves its container behind. It never started
+// and has no journal of its own because it changes nothing.
+func (m SiteManager) sweepFolderChecks(ctx context.Context, db *inventory.Store, h inventory.Server, busy ticketScope) error {
+	if ready, err := db.FoldersReady(); err != nil || !ready {
+		return err
+	}
+	items, err := db.Sites()
+	if err != nil {
+		return err
+	}
+	skip := map[string]bool{}
+	containers := false
+	for _, s := range items {
+		containers = containers || s.Container()
+		skip[s.ID] = busy.has(s.Domain)
+	}
+	if !containers {
+		return nil
+	}
+	docker, err := m.connect()
+	if err != nil {
+		return err
+	}
+	defer docker.Close()
+	return docker.SweepFolderChecks(ctx, h.ID, func(id string) bool { return skip[id] })
 }

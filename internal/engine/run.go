@@ -56,7 +56,13 @@ func (d *Docker) Command(ctx context.Context, s site.Site, env site.Environment,
 	if err := d.checkMemory(ctx, s); err != nil {
 		return -1, err
 	}
-	result, err := d.api.ContainerCreate(ctx, commandOptions(s, env, args))
+	dir, err := d.folderPath(ctx, s)
+	if err != nil {
+		return -1, err
+	}
+	opts := commandOptions(s, env, args)
+	applyCommandFolder(s, &opts, dir)
+	result, err := d.api.ContainerCreate(ctx, opts)
 	if err != nil || result.ID == "" || len(result.Warnings) != 0 {
 		return -1, errors.New("cannot create one-off container")
 	}
@@ -67,6 +73,9 @@ func (d *Docker) Command(ctx context.Context, s site.Site, env site.Environment,
 		return -1, errors.New("cannot inspect one-off container")
 	}
 	if err = verifyCommand(s, c); err != nil {
+		return -1, err
+	}
+	if err = d.verifyCommandFolder(ctx, c.ID, opts.Config.WorkingDir); err != nil {
 		return -1, err
 	}
 	if err := checkAvailable(s); err != nil {
