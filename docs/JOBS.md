@@ -10,7 +10,7 @@ The CLI, restricted CI, systemd timers and active agent requests share host-loca
 
 Ordinary CLI changes wait five seconds. Restricted CI waits up to ten minutes, shortened by an earlier caller deadline. A timeout before admission leaves no hidden deployment. Standalone backups acquire their slot before the writer. Once the inventory snapshot and reservations are ready, the copy releases the writer. Each site becomes available for changes once its files have been captured. A later ordinary change can pass a reservation-blocked change only if they share no site. A promotion covers both staging and production. Host restore, site import, masked seed, initialization and recovery wait for the entire copy. Reconcile can still repair unreserved sites.
 
-**v0.3.13 lab rule.** Ordinary changes and long data jobs have separate
+**v0.3.13.** Ordinary changes and long data jobs have separate
 limits of one per environment and two per host. A server job counts
 once. An archive verification or transfer, even waiting for I/O, does
 not reserve sites. Database creation, schedule changes and private
@@ -21,7 +21,7 @@ long work is stalled. Short snapshot, publication sync and final record
 sections are measured under load. A frozen or failing disk can delay
 rollback beyond five seconds, including when the backup directory is
 on a separate mount. Rollback also needs to commit to the data disk.
-The live rehearsal measures normal timing without injecting faults.
+The live rehearsal ran normal timing only, without injecting faults.
 
 Within the queue, a pending site backup precedes later changes to that site, even while waiting for the backup slot. A pending host backup covers every site. After the snapshot, individual reservations decide which sites can change. Emergency rollbacks retain priority. A timer waiting for the slot does not reserve sites.
 
@@ -171,7 +171,7 @@ This option requires the same target server, its original initialization UUID, a
 
 ## Return from v0.3.13 to v0.3.12
 
-**[Lab return verified](milestones/v0.3.13.md#candidate-checks-at-703a67a).** The live return still needs approval. Cancel expiry policies, stop
+**Verified in the [lab](milestones/v0.3.13.md#candidate-checks-at-703a67a) and [live](milestones/v0.3.13.md#f--return-replay-and-final-state).** Cancel expiry policies, stop
 producers, drain work, resolve and acknowledge holds, pause dispatch
 and verify the recovery set before a swap. An unfinished upload copy or
 unresolved review blocks the return and purge of either site.
