@@ -171,7 +171,9 @@ func (m SiteManager) recorded(domain string) (item site.Site, err error) {
 }
 
 // Preview never pulls an image, binds a port or changes the inventory.
-func (m SiteManager) Preview(domain, image string) (site.Plan, error) {
+// Preview reports a container deployment without contacting Docker. The image
+// itself and a folder inside it are checked by the private launch.
+func (m SiteManager) Preview(domain, image string, folder *string) (site.Plan, error) {
 	if err := site.Image(image); err != nil {
 		return site.Plan{}, err
 	}
@@ -187,12 +189,16 @@ func (m SiteManager) Preview(domain, image string) (site.Plan, error) {
 			return site.Plan{}, err
 		}
 	}
+	next := site.Candidate{Image: image, Folder: chosenFolder(item, folder)}
+	if err = m.withInventory(false, func(db *inventory.Store, _ inventory.Server) error { return checkFolderChoice(db, item, next) }); err != nil {
+		return site.Plan{}, err
+	}
 	for _, check := range m.services() {
 		if check.Err != nil {
 			return site.Plan{}, fmt.Errorf("%s: %w", check.Name, check.Err)
 		}
 	}
-	return site.Plan{Site: item, Image: image, Platform: "linux/" + runtime.GOARCH}, nil
+	return site.Plan{Site: item, Image: image, Platform: "linux/" + runtime.GOARCH, Folder: next.Folder}, nil
 }
 
 func (m SiteManager) SetMemory(domain string, n int64) error {

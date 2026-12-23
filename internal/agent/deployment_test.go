@@ -53,6 +53,36 @@ func TestDeploymentAdmission(t *testing.T) {
 	assertCount(t, l.s.db, 1, "audit WHERE event='activate.accepted'")
 }
 
+func TestFolderCodes(t *testing.T) {
+	const digest = `{"digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","folder":null`
+	for _, code := range []string{"folder_missing", "folder_link", "folder_unreadable", "folder_unsupported", "folder_setting", "folder_index", "folder_health", "folder_upgrade", "folder_files", "folder_same", "folder_staging"} {
+		l, h, r := actionLab(t)
+		r.Action, r.Key, r.Body = "launch_preview", "", []byte(digest+"}")
+		h.failure = fmt.Errorf("reason: %w", Refusal(code))
+		l.check(r, code)
+		if got := denialReason(code); got != code {
+			t.Error("denial", got)
+		}
+		h.failure = nil
+		r.Action, r.Key = "launch", uuid.NewString()
+		r.Body = []byte(digest + `,"expectedRevision":3,"planDigest":"` + testDigest + `"}`)
+		id := l.check(r, "accepted").Submission.JobID
+		h.execute = func(_ context.Context, _ Job, r Request, start func() bool) Result {
+			if r.Selection.Folder == nil || *r.Selection.Folder != "" {
+				t.Error("lost the default folder")
+			}
+			start()
+			return Result{Failed, code}
+		}
+		run(t, l.queue)
+		view := req("job")
+		view.Session, view.Target = r.Session, id
+		if got := l.check(view, "job").Job.ResultCode; got != code {
+			t.Error("result", got)
+		}
+	}
+}
+
 func TestDeploymentVerification(t *testing.T) {
 	for _, revoke := range []bool{false, true} {
 		l, h, r := actionLab(t)

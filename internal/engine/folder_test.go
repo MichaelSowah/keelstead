@@ -324,3 +324,22 @@ func TestWorkerFolder(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkingDir(t *testing.T) {
+	for dir, want := range map[string]string{"/app/": "/app", "/srv/site": "/srv/site", "/": "", "": "", "app": ""} {
+		f := &folderDocker{T: t, image: map[string]any{"Id": "image", "Config": map[string]any{"WorkingDir": dir}}}
+		srv := httptest.NewServer(f)
+		api, err := client.New(client.WithHost(srv.URL), client.WithAPIVersion("1.52"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := &Docker{api: api}
+		if got := d.WorkingDir(t.Context(), site.Site{Active: site.Candidate{ImageID: "image"}}); got != want {
+			t.Errorf("%q: %q", dir, got)
+		}
+		if got := d.WorkingDir(t.Context(), site.Site{Active: site.Candidate{ImageID: "other"}}); got != "" {
+			t.Errorf("reported another image: %q", got)
+		}
+		srv.Close()
+	}
+}

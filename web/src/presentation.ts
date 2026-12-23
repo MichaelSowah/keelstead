@@ -1,3 +1,4 @@
+import { folderRefusals } from './folders.ts'
 import { sectionIcons, siteIcons, stateIcons } from './icons.ts'
 
 export const types = { go: 'Go', node: 'Node.js', php: 'PHP', docker: 'Docker', static: 'Static', proxy: 'Reverse proxy' }
@@ -61,6 +62,7 @@ export function jobResult(state: string, result: string) {
   if (result === 'settings_limit') return 'The combined environment would exceed 128 KiB. Reduce the settings and try again.'
   if (result === 'domain_taken') return 'Another site claimed the domain.'
   if (result === 'storage') return 'Storage failure after acceptance. Check free space and run keelstead doctor.'
+  if (Object.hasOwn(folderRefusals, result)) return folderRefusals[result]
   if (pending(state) && (!result || result === 'pending' || result === 'unknown')) return 'Not finished yet'
   return human(result)
 }
@@ -101,6 +103,7 @@ const operations: Record<string, string> = {
   'stage-approve-origin': 'Staging · Approve origin',
   'stage-memory': 'Staging · Change memory',
   'stage-launch': 'Staging · Deploy privately',
+  'stage-root': 'Staging · Change folder',
   'stage-discard': 'Staging · Discard candidate',
   'stage-activate': 'Staging · Activate locally',
   'retire': 'Retire application', 'stage-copy-uploads': 'Copy private uploads',

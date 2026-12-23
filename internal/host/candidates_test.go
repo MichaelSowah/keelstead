@@ -42,6 +42,7 @@ func (d *testDocker) CheckFolder(_ context.Context, s site.Site) (string, error)
 	d.checked = append(d.checked, s.Candidate.Folder)
 	return "/app/" + s.Candidate.Folder, d.folderErr
 }
+func (d *testDocker) WorkingDir(context.Context, site.Site) string { return "/app" }
 func (d *testDocker) SweepFolderChecks(_ context.Context, server string, _ func(string) bool) error {
 	d.swept = append(d.swept, server)
 	return nil

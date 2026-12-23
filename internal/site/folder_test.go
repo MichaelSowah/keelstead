@@ -73,3 +73,16 @@ func TestFolderWarning(t *testing.T) {
 		}
 	}
 }
+
+func TestFolderCodes(t *testing.T) {
+	for _, code := range []FolderError{FolderMissing, FolderLink, FolderUnreadable, FolderUnsupported, FolderSetting, FolderIndex, FolderHealth, FolderUpgrade, FolderAmbiguous, FolderFiles, FolderSame, FolderStaging} {
+		if !FolderCode(string(code)) {
+			t.Error("no message for", code)
+		}
+	}
+	for _, code := range []string{"", "folder", "folder_other", "stale_plan"} {
+		if FolderCode(code) {
+			t.Error("unexpected folder code", code)
+		}
+	}
+}

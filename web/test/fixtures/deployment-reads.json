@@ -3,14 +3,14 @@
     "environmentId": "11111111-1111-4111-8111-111111111111",
     "revision": 3, "publishedAt": "2026-12-20T12:00:00Z",
     "action": "deploy", "visibility": "local", "source": "operator", "live": true,
-    "kind": "image", "runtime": "PHP 8.5.2",
+    "kind": "image", "runtime": "PHP 8.5.2", "folder": "public", "files": null,
     "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
   },
   "candidate": {
     "environmentId": "11111111-1111-4111-8111-111111111111",
     "candidate": {
       "id": "22222222-2222-4222-8222-222222222222", "step": "ready",
-      "kind": "image", "runtime": "PHP 8.5.3",
+      "kind": "image", "runtime": "PHP 8.5.3", "folder": "", "files": {"files": 12, "bytes": 48210},
       "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
     }
   },
@@ -48,6 +48,7 @@
   "settings": {
     "savedConfig": 3, "activeConfig": 3, "mount": "mounted", "processMount": "", "total": 1,
     "port": 8080, "healthPath": "/up", "memoryMiB": 512, "liveMemoryMiB": 256,
-    "uploads": true, "spa": false, "variables": [{"name": "APP_KEY", "secret": true}], "pending": false
+    "uploads": true, "spa": false, "variables": [{"name": "APP_KEY", "secret": true}], "pending": false,
+    "folder": {"ready": true, "active": "public", "base": "/app", "files": null}
   }
 }

@@ -411,6 +411,7 @@ func release(r inventory.Release, live int64) management.Release {
 		Visibility:  "local",
 		Source:      "operator",
 		Live:        r.Revision == live,
+		Folder:      r.Folder,
 	}
 	if v.Action == "" {
 		v.Action = "other"

@@ -17,7 +17,10 @@ import (
 	"github.com/keelstead/keelstead/internal/static"
 )
 
-var errContainerOnly = errors.New("operation requires a PHP, Go or Docker Image site")
+var (
+	errContainerOnly = errors.New("operation requires a PHP, Go or Docker Image site")
+	errOriginChanged = errors.New("approved address changed; deploy the upstream again")
+)
 
 func (l layout) publicRoot() string {
 	return filepath.Join(filepath.Dir(filepath.Dir(l.sites)), filepath.Base(static.Root))
@@ -61,6 +64,7 @@ type DirectRelease struct {
 // Prepared adds what visitors can download without the application.
 type Prepared struct {
 	site.Candidate
+	Site   site.Site // As it was before this candidate.
 	Served static.Served
 }
 
@@ -74,6 +78,7 @@ func (m SiteManager) PrepareRelease(ctx context.Context, domain string, r Direct
 		if !r.Dry && r.Expected != s.Revision {
 			return errors.New("active revision changed")
 		}
+		out.Site = s
 		c, preview := &out.Candidate, r.Dry || s.Candidate.Open()
 		c.Folder = chosenFolder(s, r.Folder)
 		if s.Type == "static" {
@@ -103,11 +108,7 @@ func (m SiteManager) PrepareRelease(ctx context.Context, domain string, r Direct
 				if r.Dry {
 					return nil
 				}
-				e := o.Probe(ctx, s)
-				if _, ok := ctx.Value(writerKey{}).(queuedWriter); ok && e != nil {
-					return errors.Join(agent.Refusal("readiness_failed"), e)
-				}
-				return e
+				return probeOrigin(ctx, s, o)
 			}
 			if e = m.proxyFiles(ctx, db, s, r, preview, &out, probe); e != nil {
 				return folderRefusal(e)
@@ -209,6 +210,15 @@ func (m SiteManager) proxyFiles(ctx context.Context, db *inventory.Store, s site
 	return err
 }
 
+// probeOrigin gives a dashboard job the reason for a failed probe.
+func probeOrigin(ctx context.Context, s site.Site, o site.Origin) error {
+	err := o.Probe(ctx, s)
+	if _, ok := ctx.Value(writerKey{}).(queuedWriter); ok && err != nil {
+		return errors.Join(agent.Refusal("readiness_failed"), err)
+	}
+	return err
+}
+
 // bundleCheck ties published files to the release that recorded them.
 func bundleCheck(s site.Site, c site.Candidate) func(static.Manifest) error {
 	return func(b static.Manifest) error {
@@ -249,7 +259,7 @@ func (m SiteManager) checkOrigin(ctx context.Context, db *inventory.Store, s sit
 		return err
 	}
 	if o != c.Origin {
-		return errors.New("approved address changed; deploy the upstream again")
+		return errOriginChanged
 	}
 	return o.Probe(ctx, s)
 }

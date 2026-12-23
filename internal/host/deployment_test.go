@@ -19,7 +19,10 @@ import (
 )
 
 func deploymentLab(t *testing.T) (SiteManager, *testDocker) {
-	x, _ := purgeLab(t)
+	return deploymentLabAt(t, 27)
+}
+func deploymentLabAt(t *testing.T, schema int) (SiteManager, *testDocker) {
+	x, _ := purgeLabAt(t, schema)
 	m := x.manager
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) }))
 	t.Cleanup(srv.Close)

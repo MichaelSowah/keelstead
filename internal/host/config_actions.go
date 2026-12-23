@@ -41,6 +41,9 @@ func (m SiteManager) configPlan(db *inventory.Store, s site.Site, b agent.Bindin
 		if _, managed := s.StagingControls()[strings.ToUpper(in.Name)]; managed || site.Reserved(in.Name) {
 			return p, agent.Refusal("managed_setting")
 		}
+		if p.Action == "env-set" && in.Name == site.FolderVariable && s.Type == "php" && s.Active.Folder != "" {
+			return p, folderRefusal(site.FolderSetting)
+		}
 		batch := settingChange(in)
 		if site.ValidateChanges(batch) != nil || s.CheckIntegrations(batch) != nil {
 			return p, agent.Refusal("managed_setting")

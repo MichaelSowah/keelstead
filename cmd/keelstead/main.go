@@ -66,7 +66,8 @@ const usage = `Keelstead — single-server host management
   keelstead site create DOMAIN --type=static [--spa]
   keelstead site create DOMAIN --type=proxy [--health=/]
   keelstead site authorize DOMAIN (--upstream=URL | --test-upstream=URL)
-  keelstead site deploy DOMAIN (--dir=PATH | --upstream=URL) (--dry-run | --private [--expected-revision=N])
+  keelstead site deploy DOMAIN --dir=PATH [--root=FOLDER | --default-root] (--dry-run | --private [--expected-revision=N])
+  keelstead site deploy DOMAIN --upstream=URL (--dry-run | --private [--expected-revision=N])
   keelstead site deploy DOMAIN --upstream=URL (--files=DIR [--root=FOLDER | --default-root] | --no-files) (--dry-run | --private [--expected-revision=N])
   keelstead site env list DOMAIN
   keelstead site env set DOMAIN KEY=value
@@ -100,8 +101,9 @@ const usage = `Keelstead — single-server host management
   keelstead site stop DOMAIN [--expected-revision=N]
   keelstead site restart DOMAIN [--expected-revision=N]
   keelstead site authorize DOMAIN --repository=REGISTRY/PATH
-  keelstead site deploy DOMAIN --image=REGISTRY/PATH@sha256:DIGEST --dry-run
-  keelstead site deploy DOMAIN --image=REGISTRY/PATH@sha256:DIGEST --private [--expected-revision=0]
+  keelstead site deploy DOMAIN --image=REGISTRY/PATH@sha256:DIGEST [--root=FOLDER | --default-root] --dry-run
+  keelstead site deploy DOMAIN --image=REGISTRY/PATH@sha256:DIGEST [--root=FOLDER | --default-root] --private [--expected-revision=0]
+  keelstead site root DOMAIN (FOLDER | --default) --private --expected-revision=N
   keelstead site discard DOMAIN --candidate=ID
   keelstead site activate DOMAIN --candidate=ID (--local|--public) [--expected-revision=0]
   keelstead site rollback DOMAIN --expected-revision=N

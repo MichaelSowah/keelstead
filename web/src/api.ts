@@ -1,3 +1,4 @@
+import { validFolder, validServed, validSiteFolder, type ServedFiles, type SiteFolder } from './folders.ts'
 export interface Session {
   authenticated: boolean
   csrfToken: string
@@ -70,11 +71,12 @@ export interface Release {
   visibility: 'public' | 'local'
   source: 'ci' | 'operator'
   live: boolean
+  folder: string
 }
 export const validRelease = (r: Release) => Number.isSafeInteger(r.revision) && r.revision > 0 &&
   typeof r.publishedAt === 'string' && !Number.isNaN(Date.parse(r.publishedAt)) &&
   ['deploy', 'rollback', 'promote', 'cutover', 'restart', 'other'].includes(r.action) &&
-  ['public', 'local'].includes(r.visibility) && ['ci', 'operator'].includes(r.source) && typeof r.live === 'boolean'
+  ['public', 'local'].includes(r.visibility) && ['ci', 'operator'].includes(r.source) && typeof r.live === 'boolean' && validFolder(r.folder)
 // A site address and the certificate local Caddy presents for it.
 export interface Domain {
   domain: string
@@ -148,7 +150,7 @@ export interface AuditEvent {
   revision: number; job: string; outcome: string; count: number
 }
 export interface AuditList { items: AuditEvent[] }
-export const deploymentActions = ['stage-copy-uploads','stage-expire-7','stage-expire-14','stage-expire-30','stage-expire-off','site-schedule','host-schedule','site-unschedule','host-unschedule','host-backup','site-backup-offsite','site-verify','host-verify','site-push','host-push','database-create','worker-scale','worker-disable','worker-enable','scheduler-enable','scheduler-disable','env-set','env-unset','uploads-enable','retire','stage-retire','stage-promote','stage-approve-repository','stage-approve-origin','stage-memory','stage-launch','stage-discard','stage-activate', 'stage-prepare', 'stage-create', 'stage-seed', 'approve-repository','approve-origin','launch','activate','discard','start','stop','restart','memory']
+export const deploymentActions = ['stage-copy-uploads','stage-expire-7','stage-expire-14','stage-expire-30','stage-expire-off','site-schedule','host-schedule','site-unschedule','host-unschedule','host-backup','site-backup-offsite','site-verify','host-verify','site-push','host-push','database-create','worker-scale','worker-disable','worker-enable','scheduler-enable','scheduler-disable','env-set','env-unset','uploads-enable','retire','stage-retire','stage-promote','stage-approve-repository','stage-approve-origin','stage-memory','stage-launch','stage-root','stage-discard','stage-activate', 'stage-prepare', 'stage-create', 'stage-seed', 'approve-repository','approve-origin','launch','activate','discard','start','stop','restart','memory']
 export const auditEvents = ['reauth.verified', 'loopback.publish', ...deploymentActions.flatMap(a => [a + '.accepted', a + '.transition']), 'session.login', 'session.logout', 'register.accepted', 'register.transition', 'rollback.accepted', 'rollback.transition', 'backup.accepted', 'backup.transition', 'operator.create',
   'operator.reset', 'operator.revoke', 'sessions.revoke', 'api.enable', 'api.disable', 'denial']
 export const validAudit = (x: AuditList) => !!x && Array.isArray(x.items) && x.items.length <= 100 &&
@@ -186,6 +188,7 @@ export interface SiteSettings {
   spa: boolean
   variables: Variable[]
   pending: boolean
+  folder: SiteFolder
 }
 const settingName = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/
 export const validSettings = (x: SiteSettings) => Number.isSafeInteger(x.port) && x.port >= 0 && x.port <= 65535 &&
@@ -193,7 +196,7 @@ export const validSettings = (x: SiteSettings) => Number.isSafeInteger(x.port) &
   Number.isSafeInteger(x.memoryMiB) && x.memoryMiB >= 0 &&
   (x.liveMemoryMiB === null || (x.memoryMiB > 0 && Number.isSafeInteger(x.liveMemoryMiB) && x.liveMemoryMiB > 0)) &&
   typeof x.uploads === 'boolean' &&
-  typeof x.spa === 'boolean' && typeof x.pending === 'boolean' && Array.isArray(x.variables) && x.variables.length <= 500 &&
+  typeof x.spa === 'boolean' && typeof x.pending === 'boolean' && validSiteFolder(x.folder) && Array.isArray(x.variables) && x.variables.length <= 500 &&
   x.variables.every((v) => typeof v.name === 'string' && settingName.test(v.name) && typeof v.secret === 'boolean')
 // The host's facts and current readings; null when not taken.
 export interface Usage { usedBytes: number; totalBytes: number }
@@ -246,7 +249,7 @@ export interface StageCopy extends Summary {
   database: 'separate' | 'none'
   uploads: boolean
 }
-interface StageArtifact { kind:string; runtime:string; digest:string }
+interface StageArtifact { kind:string; runtime:string; digest:string; folder:string; files:ServedFiles | null }
 interface StageFacts {
   config:number
   revision:number
@@ -258,7 +261,7 @@ interface StageFacts {
 }
 const stageDigest = (s:string) => typeof s === 'string' && /^sha256:[0-9a-f]{64}$/.test(s)
 const stageArtifact = (a:StageArtifact) => !!a && ['image','static','proxy'].includes(a.kind) &&
-  typeof a.runtime === 'string' && a.runtime.length <= 64 && stageDigest(a.digest)
+  typeof a.runtime === 'string' && a.runtime.length <= 64 && stageDigest(a.digest) && validFolder(a.folder) && validServed(a.files)
 function validFacts(f:StageFacts) {
   return !!f && Number.isSafeInteger(f.config) && f.config>=0 && Number.isSafeInteger(f.revision) && f.revision>=0 &&
     ['blocked','unknown','no-container'].includes(f.egress) && ['aligned','pending','unknown'].includes(f.ledger) &&

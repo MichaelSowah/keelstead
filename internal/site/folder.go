@@ -81,6 +81,9 @@ const (
 	FolderHealth      FolderError = "folder_health"
 	FolderUpgrade     FolderError = "folder_upgrade"
 	FolderAmbiguous   FolderError = "folder_ambiguous"
+	FolderFiles       FolderError = "folder_files"
+	FolderSame        FolderError = "folder_same"
+	FolderStaging     FolderError = "folder_staging"
 )
 
 func (e FolderError) Error() string {
@@ -103,9 +106,19 @@ func (e FolderError) Error() string {
 		return "choosing a folder requires inventory schema 28; run keelstead inventory upgrade --to=28 first"
 	case FolderAmbiguous:
 		return "a kept release or open candidate of this site uses a folder; add --root=FOLDER or --default-root"
+	case FolderFiles:
+		return "a reverse proxy needs uploaded files before choosing a folder"
+	case FolderSame:
+		return "the active release already uses that folder"
+	case FolderStaging:
+		return "change the folder on the staging copy, then promote it"
 	}
 	return string(e)
 }
+
+// FolderCode reports whether a refusal code belongs to this file. Every
+// known code has its own message.
+func FolderCode(code string) bool { return FolderError(code).Error() != code }
 
 // FolderVariable tells the pinned FrankenPHP configuration what to serve.
 const FolderVariable = "SERVER_ROOT"

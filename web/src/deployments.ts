@@ -1,11 +1,14 @@
 // Site-scoped deployment reads. Only the artifact digest and version cross
 // this boundary, even when Details is opened from server-wide Activity.
 import { Failure, request, validID, validRelease, type Release } from './api.ts'
+import { validFolder, validServed, type ServedFiles } from './folders.ts'
 
 interface Artifact {
   kind: 'image' | 'static' | 'proxy'
   runtime: string
   digest: string
+  folder: string
+  files: ServedFiles | null
 }
 interface ReleaseDetail extends Release, Artifact { environmentId: string }
 const steps = ['pulling', 'creating', 'starting', 'probing', 'ready', 'removing'] as const
@@ -32,8 +35,8 @@ const digest = (x: string) => typeof x === 'string' && /^sha256:[a-f0-9]{64}$/.t
 const timestamp = (x: string) => typeof x === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(x) &&
   Number.isFinite(Date.parse(x)) && new Date(x).toISOString() === x.replace('Z', '.000Z')
 const version = /^(PHP 8\.[45]\.\d+|Go \d+\.\d+(\.\d+)?(rc\d+)?|Node\.js v(24|26)\.\d+\.\d+)$/
-const artifactFields = ['kind', 'digest', 'runtime']
-const artifact = (x: Artifact) => ['image', 'static', 'proxy'].includes(x.kind) && digest(x.digest) &&
+const artifactFields = ['kind', 'digest', 'runtime', 'folder', 'files']
+const artifact = (x: Artifact) => ['image', 'static', 'proxy'].includes(x.kind) && digest(x.digest) && validFolder(x.folder) && validServed(x.files) &&
   (x.runtime === '' || (x.kind === 'image' && typeof x.runtime === 'string' && x.runtime.length <= 64 && version.test(x.runtime)))
 
 export function validDetail(x: ReleaseDetail, id: string, revision: number) {

@@ -6,6 +6,7 @@ package management
 import (
 	"bytes"
 	"encoding/json"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -47,6 +48,29 @@ type Selection struct {
 	Repository   string `json:"repository,omitempty"`
 	Origin       string `json:"origin,omitempty"`
 	Memory       int64  `json:"memoryMiB,omitempty"`
+	// Nil keeps the active folder and an empty value selects the default. The
+	// wire format writes the default as null and never as an empty string.
+	Folder *string `json:"folder,omitempty"`
+}
+
+// Body is the preview body for this selection.
+func (s Selection) Body() []byte {
+	var value any = s
+	if s.Folder != nil && *s.Folder == "" {
+		value = struct {
+			Selection
+			Folder *string `json:"folder"`
+		}{Selection: s}
+	}
+	data, _ := json.Marshal(value)
+	return data
+}
+
+// Served counts files visitors receive without the application. Zero files
+// means the list on the server could not be read.
+type Served struct {
+	Files int   `json:"files"`
+	Bytes int64 `json:"bytes"`
 }
 type Confirmation struct {
 	Consent         bool `json:"consent,omitempty"`
@@ -105,12 +129,19 @@ type DeploymentPlan struct {
 	Protected  bool   `json:"protected"`
 	Publish    bool   `json:"publish"`
 	Plan       string `json:"planDigest"`
+
+	// Present in every review that starts, publishes or drops a release.
+	CurrentFolder *string `json:"currentFolder,omitempty"`
+	Folder        *string `json:"folder,omitempty"`
+	CurrentServed *Served `json:"currentServed,omitempty"`
+	Served        *Served `json:"served,omitempty"`
+	Reload        bool    `json:"reload,omitempty"`
 }
 
 // StageVerb maps only explicitly permitted staging operations.
 func StageVerb(op string) string {
 	switch op {
-	case "stage-approve-repository", "stage-approve-origin", "stage-memory", "stage-launch", "stage-discard", "stage-activate":
+	case "stage-approve-repository", "stage-approve-origin", "stage-memory", "stage-launch", "stage-root", "stage-discard", "stage-activate":
 		return strings.TrimPrefix(op, "stage-")
 	}
 	return op
@@ -213,8 +244,9 @@ func validEscapes(b []byte) bool {
 }
 
 // Reject duplicates, unknown keys (including case variants), nulls and
-// extra JSON values on both sides of the API socket.
-func exactObject(raw []byte, value any) map[string]bool {
+// extra JSON values on both sides of the API socket. A nullable key uses
+// null for its default.
+func exactObject(raw []byte, value any, nullable ...string) map[string]bool {
 	if !utf8.Valid(raw) || len(raw) > 4096 || !validEscapes(raw) || json.Unmarshal(raw, value) != nil {
 		return nil
 	}
@@ -227,7 +259,7 @@ func exactObject(raw []byte, value any) map[string]bool {
 		k, e := d.Token()
 		name, ok := k.(string)
 		var v json.RawMessage
-		if e != nil || !ok || fields[name] || d.Decode(&v) != nil || string(v) == "null" {
+		if e != nil || !ok || fields[name] || d.Decode(&v) != nil || string(v) == "null" && !slices.Contains(nullable, name) {
 			return nil
 		}
 		fields[name] = true
@@ -240,7 +272,7 @@ func ValidSettingValue(value *string) bool {
 
 func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 	op, preview := strings.CutSuffix(action, "_preview")
-	f := exactObject(raw, &in)
+	f := exactObject(raw, &in, "folder")
 	if f == nil || !DeploymentAction(op) {
 		return in, false
 	}
@@ -258,6 +290,16 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 		if (op == "stage-promote" || op == "activate") && take("publish") && !in.Publish {
 			return in, false
 		}
+	}
+	folder := func() bool {
+		if !take("folder") {
+			return false
+		}
+		if in.Folder == nil {
+			in.Folder = new(string)
+			return true
+		}
+		return site.ValidFolder(*in.Folder) == nil
 	}
 	stage := StageVerb(op) != op
 	op = StageVerb(op)
@@ -334,10 +376,15 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 	case "launch":
 		if take("digest") {
 			ok = strings.HasPrefix(in.Digest, "sha256:") && PlanHash.MatchString(strings.TrimPrefix(in.Digest, "sha256:"))
+			if f["folder"] {
+				ok = folder() && ok
+			}
 		} else {
 			_, err := site.OriginURL(in.Origin)
 			ok = take("origin") && err == nil
 		}
+	case "root":
+		ok = folder()
 	case "discard", "activate":
 		ok = take("candidateId") && backup.ValidID(in.Candidate)
 		if op == "activate" {

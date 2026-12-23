@@ -32,6 +32,10 @@ type RollbackPlan struct {
 	TargetAt        string          `json:"targetAt"`
 	Workers         []RollbackGroup `json:"workers"`
 	Scheduler       bool            `json:"scheduler"`
+	CurrentFolder   string          `json:"currentFolder"`
+	TargetFolder    string          `json:"targetFolder"`
+	CurrentServed   *Served         `json:"currentServed,omitempty"`
+	TargetServed    *Served         `json:"targetServed,omitempty"`
 	Eligible        bool            `json:"eligible"`
 	Refusal         string          `json:"refusal"`
 	Digest          string          `json:"planDigest"`

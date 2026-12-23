@@ -372,6 +372,9 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 			out.ResultCode = result
 		}
 		if h.state == Failed {
+			if site.FolderCode(result) {
+				out.ResultCode = result
+			}
 			switch result {
 			case "transfer_failed", "verification_failed", "backup_failed", "partial_backup", "database_incomplete", "retirement_pending", "domain_taken", "stale_plan", "image_pull_failed", "readiness_failed", "capacity", "storage", "start_failed", "settings_limit", "drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "unavailable":
 				out.ResultCode = result

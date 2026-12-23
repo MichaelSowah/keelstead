@@ -17,7 +17,7 @@ import (
 // ManagementSettings reads a current site's stored settings. Application
 // settings are listed by name without a key, so nothing is decrypted.
 func (m SiteManager) ManagementSettings(ctx context.Context, id string) (out management.SiteSettings, err error) {
-	var active site.Site
+	var active, started site.Site
 	var ps []site.Process
 	out.Variables = []management.Variable{}
 	err = m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) error {
@@ -31,6 +31,10 @@ func (m SiteManager) ManagementSettings(ctx context.Context, id string) (out man
 		out.HealthPath = s.Health
 		if s.Type == "static" {
 			out.HealthPath, out.SPA = "", s.SPA
+		}
+		out.Folder.Active, out.Folder.Files = s.Active.Folder, m.served(s, s.Active)
+		if out.Folder.Ready, e = db.FoldersReady(); e != nil {
+			return e
 		}
 		if s.Direct() {
 			return nil
@@ -56,6 +60,9 @@ func (m SiteManager) ManagementSettings(ctx context.Context, id string) (out man
 			out.Variables = append(out.Variables, management.Variable{Name: name, Secret: values[name].Secret})
 		}
 		out.Pending = s.Config != s.Active.Config
+		if s.Revision > 0 {
+			started = s
+		}
 		if s.Revision > 0 && !s.Stopped {
 			active = s
 			active.Candidate = s.Active
@@ -70,7 +77,32 @@ func (m SiteManager) ManagementSettings(ctx context.Context, id string) (out man
 			out.Mount, out.ProcessMount = m.uploadMounts(probe, active, ps)
 		}
 	}
+	if err == nil && started.ID != "" {
+		out.Folder.Base = m.workingDir(ctx, started)
+	}
 	return
+}
+
+func (m SiteManager) workingDir(ctx context.Context, s site.Site) string {
+	select {
+	case inspectionSlots <- struct{}{}:
+		defer func() { <-inspectionSlots }()
+	default:
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	d, err := m.connect()
+	if err != nil {
+		return ""
+	}
+	defer d.Close()
+	if v, ok := d.(interface {
+		WorkingDir(context.Context, site.Site) string
+	}); ok {
+		return v.WorkingDir(ctx, s)
+	}
+	return ""
 }
 
 // Never wait for an inspection slot or infer a live limit from the desired one.

@@ -476,6 +476,9 @@ func TestManagementSettings(t *testing.T) {
 	must(t, err)
 	got, err := m.ManagementSettings(ctx, app.ID)
 	must(t, err)
+	if got.Folder.Ready || got.Folder.Active != "" {
+		t.Fatal("schema 27 cannot save folders", got.Folder)
+	}
 	if got.Port != 8080 || got.HealthPath != "/up" || got.MemoryMiB != 256 || got.Uploads || got.SPA || got.Variables == nil || len(got.Variables) != 0 || got.Pending {
 		t.Fatal(got)
 	}

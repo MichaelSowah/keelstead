@@ -114,6 +114,7 @@ func (s Site) Allows(image string) error {
 type Plan struct {
 	Site            Site
 	Image, Platform string
+	Folder          string
 }
 
 var (

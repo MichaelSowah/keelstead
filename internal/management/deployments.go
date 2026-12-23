@@ -11,10 +11,15 @@ type Artifact struct {
 	Kind    string `json:"kind"`
 	Runtime string `json:"runtime"`
 	Digest  string `json:"digest"`
+	// Files is null unless a proxy answers these files itself.
+	Folder string  `json:"folder"`
+	Files  *Served `json:"files"`
 }
 
 type ReleaseDetail struct {
 	EnvironmentID string `json:"environmentId"`
+	// Both embedded types have a folder. JSON would then send neither.
+	Folder string `json:"folder"`
 	Release
 	Artifact
 }

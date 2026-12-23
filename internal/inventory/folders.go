@@ -121,7 +121,7 @@ func folderChoice(item site.Site, c site.Candidate) error {
 		return nil
 	}
 	if item.Type == "proxy" && c.Files == "" {
-		return errors.New("a reverse proxy needs uploaded files before choosing a folder")
+		return site.FolderFiles
 	}
 	return site.ValidFolder(c.Folder)
 }

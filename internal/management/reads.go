@@ -101,6 +101,7 @@ type Release struct {
 	Visibility  string `json:"visibility"`
 	Source      string `json:"source"`
 	Live        bool   `json:"live"`
+	Folder      string `json:"folder"`
 }
 
 // ReleaseList holds the newest published revisions, newest first.
@@ -193,6 +194,17 @@ type SiteSettings struct {
 	SPA           bool       `json:"spa"`
 	Variables     []Variable `json:"variables"`
 	Pending       bool       `json:"pending"`
+	Folder        SiteFolder `json:"folder"`
+}
+
+// SiteFolder is what the active release serves from or starts in. Active is
+// empty for the default. Base is the image's own working directory, empty
+// when unknown. Ready is false until the inventory can save a choice.
+type SiteFolder struct {
+	Ready  bool    `json:"ready"`
+	Active string  `json:"active"`
+	Base   string  `json:"base"`
+	Files  *Served `json:"files"`
 }
 
 // Variable is an application setting's name and whether it is secret.
@@ -327,6 +339,7 @@ var AuditEvents = map[string]bool{
 	"stage-approve-origin.accepted": true, "stage-approve-origin.transition": true,
 	"stage-memory.accepted": true, "stage-memory.transition": true,
 	"stage-launch.accepted": true, "stage-launch.transition": true,
+	"stage-root.accepted": true, "stage-root.transition": true,
 	"stage-discard.accepted": true, "stage-discard.transition": true,
 	"stage-activate.accepted": true, "stage-activate.transition": true,
 	"stage-retire.accepted": true, "stage-retire.transition": true, "retire.accepted": true, "retire.transition": true,

@@ -39,7 +39,7 @@ func TestSiteLifecycleAndPreview(t *testing.T) {
 	if _, err = m.Create(spec); !errors.Is(err, ErrPending) {
 		t.Fatal("registered before recovery", err)
 	}
-	if _, err = m.Preview(spec.Domain, image); !errors.Is(err, ErrPending) {
+	if _, err = m.Preview(spec.Domain, image, nil); !errors.Is(err, ErrPending) {
 		t.Fatal("preview before recovery", err)
 	}
 	if probes != 0 || !bytes.Equal(before, read(t, l.database())) {
@@ -79,15 +79,15 @@ func TestSiteLifecycleAndPreview(t *testing.T) {
 	if got != item {
 		t.Fatal("registration changed")
 	}
-	if _, err = m.Preview(spec.Domain, "ghcr.io/example/hello:main"); err == nil || probes != 0 {
+	if _, err = m.Preview(spec.Domain, "ghcr.io/example/hello:main", nil); err == nil || probes != 0 {
 		t.Fatal("invalid reference probed")
 	}
 	failure = io.ErrUnexpectedEOF
-	if _, err = m.Preview(spec.Domain, image); !errors.Is(err, failure) {
+	if _, err = m.Preview(spec.Domain, image, nil); !errors.Is(err, failure) {
 		t.Fatal("ignored service failure", err)
 	}
 	failure = nil
-	plan, err := m.Preview(spec.Domain, image)
+	plan, err := m.Preview(spec.Domain, image, nil)
 	must(t, err)
 	if probes != 2 || plan.Site != item || plan.Platform != "linux/"+runtime.GOARCH || plan.Image != image {
 		t.Fatal("unexpected preview")

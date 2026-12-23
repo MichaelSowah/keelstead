@@ -30,7 +30,11 @@ func TestDashboardJournalCrash(t *testing.T) {
 		point, op := os.Getenv("KS_POINT"), os.Getenv("KS_ACTION")
 		kill := killCrashChild
 		must(t, m.withInventory(true, func(db *inventory.Store, h inventory.Server) error {
-			s, e := db.Site(stageSource)
+			name := stageSource
+			if op == "stage-root" {
+				name = stageTarget
+			}
+			s, e := db.Site(name)
 			must(t, e)
 			if point == "before" {
 				kill()
@@ -106,11 +110,14 @@ func TestDashboardJournalCrash(t *testing.T) {
 		{"memory", "before", agent.Failed}, {"memory", "intent", agent.Failed},
 		{"memory", "commit", agent.Success}, {"approve-repository", "commit", agent.Success},
 		{"approve-repository", "finished", agent.Success}, {"stop", "drain", agent.Review},
-		{"launch", "commit", agent.Success}, {"discard", "commit", agent.Success},
+		{"launch", "commit", agent.Success}, {"stage-root", "commit", agent.Success}, {"stage-root", "intent", agent.Failed}, {"discard", "commit", agent.Success},
 		{"activate", "commit", agent.Switched}, {"start", "commit", agent.Review}, {"restart", "commit", agent.Switched},
 	} {
 		t.Run(tc.op+"/"+tc.point, func(t *testing.T) {
 			m, d := deploymentLab(t)
+			if tc.op == "stage-root" {
+				m, d = deploymentLabAt(t, 28)
+			}
 			s, e := m.Create(site.Spec{Domain: stageSource, Type: "docker", Health: "/", Port: 8080})
 			must(t, e)
 			op := tc.op
@@ -131,6 +138,9 @@ func TestDashboardJournalCrash(t *testing.T) {
 			case "launch":
 				must(t, m.Authorize(s.Domain, stageRepo))
 				in = management.Selection{Digest: strings.TrimPrefix(sourceImage, stageRepo+"@")}
+			case "stage-root":
+				s = stagedFolder(t, m, s)
+				in = management.Selection{Folder: choose("web")}
 			case "discard", "activate", "start", "restart", "stop", "worker-enable", "scheduler-enable", "worker-scale", "worker-disable", "scheduler-disable":
 				must(t, m.Authorize(s.Domain, stageRepo))
 				c, err := m.Launch(t.Context(), s.Domain, sourceImage, 0)

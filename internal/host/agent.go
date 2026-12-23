@@ -72,7 +72,7 @@ func (m SiteManager) binding(db *inventory.Store, h inventory.Server, r agent.Re
 		}
 	}
 	if r.Operation == "rollback" && r.PlanDigest != "" {
-		plan, e := rollbackPlan(db, s, b)
+		plan, e := m.rollbackPlan(db, s, b)
 		if e != nil || !plan.Eligible || plan.Digest != r.PlanDigest || plan.Publish != r.Publish {
 			return b, errStaleBinding
 		}
@@ -421,6 +421,9 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 func deploymentRefusal(err error) agent.Result {
 	var code agent.Refusal
 	if errors.As(err, &code) {
+		if site.FolderCode(string(code)) {
+			return agent.Result{State: agent.Failed, Info: string(code)}
+		}
 		switch code {
 		case "insufficient_storage":
 			return agent.Result{State: agent.Failed, Info: agent.BackupStorageFailure}
@@ -512,11 +515,16 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 					c, err = m.LaunchStaging(ctx, prod.Domain, s.Domain, s.BaselineID)
 				}
 			} else {
-				c, err = m.Launch(ctx, r.Domain, s.Repository+"@"+r.Selection.Digest, r.ExpectedRevision)
+				c, err = m.LaunchFolder(ctx, r.Domain, s.Repository+"@"+r.Selection.Digest, r.Selection.Folder, r.ExpectedRevision)
 			}
 			if err == nil {
 				info = c.ID
 			}
+		}
+	case "root":
+		var c Prepared
+		if c, err = m.ChangeFolder(ctx, r.Domain, *r.Selection.Folder, r.ExpectedRevision); err == nil {
+			info = c.ID
 		}
 	case "activate":
 		err = m.Activate(ctx, r.Domain, r.Selection.Candidate, r.Selection.Visibility, r.ExpectedRevision)
@@ -626,7 +634,7 @@ func (m SiteManager) changeError(db *inventory.Store, r agent.Request) agent.Res
 			return review
 		}
 	}
-	if management.StageVerb(r.Operation) == "discard" || management.StageVerb(r.Operation) == "launch" || r.Operation == "restart" {
+	if verb := management.StageVerb(r.Operation); verb == "discard" || verb == "launch" || verb == "root" || verb == "restart" {
 		s, e := db.Site(r.Domain)
 		if e != nil || s.Candidate.Step == "removing" {
 			return review
@@ -785,7 +793,7 @@ func interruptedOutcome(db *inventory.Store, id string) (agent.Result, error) {
 			case (op == "memory" && entry.Operation == "site.memory" || (op == "approve-origin" || op == "approve-repository") && entry.Operation == "site.authorize") && entry.Step == "complete",
 				op == "discard" && entry.Operation == "site.discard" && entry.Step == "discarded":
 				return agent.Result{State: agent.Success, Info: "complete"}, nil
-			case op == "launch" && entry.Operation == "site.private" && entry.Step == "ready":
+			case (op == "launch" || op == "root") && entry.Operation == "site.private" && entry.Step == "ready":
 				return agent.Result{State: agent.Success, Info: entry.ID}, nil
 			}
 		}

@@ -48,6 +48,17 @@ func (d *Docker) imageFolder(ctx context.Context, s site.Site) (f imageFolder, e
 	return f, nil
 }
 
+// WorkingDir is the folder an active release's image starts in. It is only
+// shown to the operator, so an image without a usable one is empty.
+func (d *Docker) WorkingDir(ctx context.Context, s site.Site) string {
+	s.Candidate = s.Active
+	f, err := d.imageFolder(ctx, s)
+	if err != nil {
+		return ""
+	}
+	return f.base
+}
+
 // folderPath returns the absolute path of a folder which was already
 // checked for this immutable image. No folder returns an empty path.
 func (d *Docker) folderPath(ctx context.Context, s site.Site) (string, error) {

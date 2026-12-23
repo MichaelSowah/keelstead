@@ -133,7 +133,7 @@ func (s *Store) FinishInterrupted(id, state, result string) error {
 			}
 		}
 		switch strings.TrimPrefix(op, "stage-") {
-		case "worker-scale", "worker-disable", "scheduler-disable", "worker-enable", "scheduler-enable", "env-set", "env-unset", "uploads-enable", "approve-repository", "approve-origin", "memory", "discard", "launch", "activate", "restart", "stop", "start":
+		case "worker-scale", "worker-disable", "scheduler-disable", "worker-enable", "scheduler-enable", "env-set", "env-unset", "uploads-enable", "approve-repository", "approve-origin", "memory", "discard", "launch", "root", "activate", "restart", "stop", "start":
 			jobs, e := s.RequestJobs(id)
 			if e != nil {
 				return e
@@ -163,7 +163,7 @@ func (s *Store) FinishInterrupted(id, state, result string) error {
 					if j.Operation == "site.discard" && j.Step == "discarded" && result == "complete" {
 						return s.finishRequest(id, state, result)
 					}
-				case "launch":
+				case "launch", "root":
 					if j.Operation == "site.private" && j.Step == "ready" && j.ID == result {
 						return s.finishRequest(id, state, result)
 					}
