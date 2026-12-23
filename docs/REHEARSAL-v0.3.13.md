@@ -3,7 +3,7 @@
 **Completed on v0.3.13-rc.3 · source `b2dfae073667ad6675267b105a8eeecbfc5ee673` ·
 [results](milestones/v0.3.13.md#v0313-rc3--vps-rehearsal-passed--23-december-2026).**
 Corrected after the run in the saved shell helpers and steps 16, 20, 23 and 25.
-The run itself used `5e82cf1`.
+The run itself used `5e82cf1`. [Gate G](#g--short-check-of-rc4) was added for v0.3.13-rc.4.
 No live permission is implied. Follow the [proposed live gates](milestones/v0.3.13-plan.md#proposed-live-gates).
 Read the [stop rules](#stop-and-recovery-rules) before starting.
 The reviewer is the sole executor on the host. The owner approves each gate
@@ -20,6 +20,7 @@ Keep the reviewed checkout fixed. Record UTC and IDs privately throughout.
 | D | 19–28 | Backups, a real daily run, private copy, uploads, cancellation, promotion, audit download, retirement |
 | E | none | D5 and D6 skipped unless the owner asks for them |
 | F | 29–34 | Protect `returned`, run v0.3.12 with current data, queue one backup, protect `reinstall`, return to rc.3, verify `final` |
+| G | 35–39 | Install rc.4, look at the fixed pages and cancel one waiting job |
 
 **Owner decisions before starting.** Plan about four hours, mostly waiting
 for copies and drains. Gates can be on different days only between A and B
@@ -539,7 +540,7 @@ encrypted archives, receipts and checksums leave the host.
 
 ```bash
 fetch_set() (
-  local p="$M/$1" src="/root/ks0313/$1" id files
+  local p="$M/$1" src="${from:-/root/ks0313}/$1" id files
   mkdir -p -m 700 "$p"
   files=(id SHA256SUMS)
   if test "$1" != final; then files+=(CONTROL.sha256); fi
@@ -2217,6 +2218,297 @@ all backup IDs, ciphertext hashes and verification locations. List retained
 test data, databases, images and recovery sets. Keep private evidence and
 keys under owner control until separate cleanup approval. Report observed
 availability only. Sampling cannot exclude a shorter interruption.
+
+## G · Short check of rc.4
+
+**Owner approval G** covers baseline reads, monitors, one freeze, two server
+backups, the rc.4 install, one temporary test site and one cancelled
+registration. Plan about 45 minutes, mostly for copying two sets.
+
+rc.4 changes the dashboard and the version only. Queue 6, inventory 27 and
+all service files stay the same. The gate therefore repeats neither C and D
+nor the return to v0.3.12. It answers what rc.3 left open: can the owner
+cancel a waiting job from the dialog that submitted it?
+
+The host must still hold `/root/ks0313` and its saved helpers from A–F. All
+new evidence goes to `/root/ks0313-rc4` and `~/ks0313-rc4`. Nothing in the old
+directories changes. The [stop rules](#stop-and-recovery-rules) apply. Load
+`/root/ks0313-rc4/shell.sh` after a lost shell. After a failed swap use
+label `pre` with payload `rc`.
+
+### 35. Host and Mac · Reviewer checks the baseline and freezes
+
+Confirm that no earlier monitor, tunnel, relay or registry is running, as in
+block 1. Then open the host shell.
+
+```bash
+set -euo pipefail
+umask 077
+export LC_ALL=C TZ=UTC
+prev=/root/ks0313
+test "$(stat -c '%u:%a' "$prev/shell.sh")" = 0:600
+. "$prev/shell.sh"
+unset copy pid sid up stUp T lost newjob archive probeID
+W=/root/ks0313-rc4
+test ! -e "$W" && test ! -L "$W" || exit 1
+mkdir -m 700 "$W"
+bins=(keelstead keelstead-agent keelstead-api)
+eval "$(declare -f protect | sed 's#root/ks0313/#root/ks0313-rc4/#')"
+declare -f protect | grep -F 'root/ks0313-rc4/$1/audit.jsonl'
+began=$(date -u "+%Y-%m-%d %H:%M:%S UTC")
+app=hold-rc4.keelstead.test
+PROMPT_COMMAND=save_shell
+cp "$prev"/{pins,check.py,expected.timers} "$W/"
+touch "$W/actions" "$W/cancelled" "$W/targets"
+date -u
+room
+services
+closed
+quiet
+idle running
+keelstead recovery status
+keelstead doctor
+```
+
+Mac, at the reviewed checkout with `H` set.
+
+```bash
+set -euo pipefail
+umask 077
+export PYTHONDONTWRITEBYTECODE=1
+: "${H:?set the approved SSH destination privately}"
+old="$HOME/ks0313-live"
+M="$HOME/ks0313-rc4"
+from=/root/ks0313-rc4
+test ! -L "$M"
+mkdir -m 700 "$M"
+rev=a106d5f63c9f8ebfed1ee9b86e905783afa51f4f
+git diff --exit-code "$rev" HEAD -- ':!docs' ':!README.md' ':!scripts/acceptance'
+remote=$(git ls-remote --exit-code https://github.com/MichaelSowah/keelstead.git refs/heads/dev | awk '{print $1}')
+git merge-base --is-ancestor "$rev" "$remote"
+curl -qfsSL "https://github.com/MichaelSowah/keelstead/tree/$rev" -o /dev/null
+cat >"$M/packages" <<'LIST'
+rc v0.3.13-rc.3 b2dfae073667ad6675267b105a8eeecbfc5ee673 668d22bdd2b0654bc1fa3e9564ae0a45db6ce2f84d01e11109311e9339b12bfe 5d6ad1ae0d20418c9fd4f9acf753d2d594456676e0bb9e38a609275cda709075
+next v0.3.13-rc.4 a106d5f63c9f8ebfed1ee9b86e905783afa51f4f 22a9d092d448d7220a9f95ed6623a817269af16a5c6b7ba9733aaf50deda49b1 a700d83d5462ca6d5cb915f2ea684e0deb2f8dc7375e4f2f0932bab97fafcf34
+LIST
+next=bin/v0.3.13-rc.4/keelstead-v0.3.13-rc.4-linux-amd64.tar.gz
+python3 scripts/package_release.py amd64 verify "$next" "$rev" \
+  22a9d092d448d7220a9f95ed6623a817269af16a5c6b7ba9733aaf50deda49b1
+cp "$next" "$M/next.tgz"
+cp "$old/rc.tgz" "$old/monitor" "$old/review.crt" "$old/relay.py" "$M/"
+GOPROXY=off CGO_ENABLED=0 go build -trimpath -o "$M/keelstead-mac" ./cmd/keelstead
+"$M/keelstead-mac" version
+shasum -a 256 "$M/packages"
+scp "$M"/{monitor,packages,rc.tgz,next.tgz} "root@$H:$from/"
+```
+
+Compare the packages hash on both sides. Start both monitors as in block 4,
+with this gate's `M` on the Mac and `/root/ks0313-rc4` on the host.
+
+```bash
+sha256sum "$W/packages"
+payload rc
+payload next
+installed rc
+survivors initial
+sleep 5
+survivors recheck
+for f in "$prev"/initial.*.body "$prev"/initial.{routes,ids,containers,caddy}; do
+  cmp "$f" "$W/${f##*/}"
+done
+witness running >"$W/initial.state"
+cmp "$prev/final.state" "$W/initial.state"
+```
+
+The last comparison proves that nothing changed since the end of F. If it
+differs, stop and explain the difference before the freeze.
+
+```bash
+freeze
+protect pre rc
+```
+
+### 36. Mac owner → host reviewer · Verify the set, then install rc.4
+
+Define `fetch_set` and `verify_set` from block 7 in this gate's Mac shells.
+Set `from` as in block 35 and `M` to `~/ks0313-rc4` in both. Compare the
+digests with the host before the swap.
+
+```bash
+fetch_set pre
+```
+
+```bash
+verify_set pre
+```
+
+```bash
+swap pre next
+resume
+witness running >"$W/before-console"
+keelstead api enable
+test "$(ss -H -ltn 'sport = :9443' | awk '{print $4}')" = '127.0.0.1:9443'
+openssl x509 -in "$CA" -outform DER | sha256sum
+keelstead doctor
+```
+
+Expect v0.3.13-rc.4, dashboard `a700d83d…`, identical state and no job replay.
+
+### 37. Browser · Owner looks at the fixed pages
+
+Open the tunnel, relay and dedicated Firefox profile as in block 11, after
+comparing the certificate fingerprint. Look before signing in:
+
+- The sign-in card is centred, the page does not scroll and nothing says
+  *Reading…*. Repeat in a narrow window.
+- In dark mode a page that scrolls has a dark scrollbar.
+
+Sign in, then open these without saving anything:
+
+- **Server → Storage & backups → Server recovery points**. **Local backup
+  clean-up** comes before **Archives and attempts**. Set **Keep per scope** to 2
+  and choose **Preview retention**. Nothing is deleted.
+- Reload once. The same page returns signed in, and the session check screen
+  is centred.
+
+These must create no job.
+
+```bash
+jobs >"$W/jobs.looked"
+awk '{print $1}' "$W/jobs.looked" | sort |
+  comm -23 - <(awk '$1=="job"{print $2}' "$W/before-console" | sort) >"$W/jobs.extra"
+test ! -s "$W/jobs.extra"
+```
+
+### 38. Host and browser · Cancel one waiting job
+
+The reviewer sets up a small site from the command line, so the owner only
+does the part under test. It reuses the pinned r1 image from C. On the Mac
+start the registry with the unchanged files, check it, then open the tunnel
+of block 15.
+
+```bash
+cd "$HOME/ks0313-registry"
+shasum -a 256 -c SHA256SUMS
+python3 -I -B serve.py
+```
+
+Run `free_port` on the host **before** opening the tunnel.
+
+```bash
+free_port
+```
+
+```bash
+registry_ok
+unused "$app"
+unused cancel-rc4.keelstead.test
+keelstead site create "$app" --type=docker --port=8080 --health=/health
+remember "$app"
+pid=$(siteid "$app")
+keelstead site authorize "$app" --repository="$repo"
+keelstead site deploy "$app" --image="$repo@$first" --private --expected-revision=0 | tee "$W/deploy"
+candidate=$(awk '/^Candidate: /{print $2}' "$W/deploy")
+keelstead site activate "$app" --candidate="$candidate" --local --expected-revision=0
+keelstead site worker "$app" --group=slow --enable --drain-timeout=60 -- /app/bin/worker slow
+release_ok "$app" 1 "$first" 1
+workers
+grep -Fx 'slow desired=1 running=1 draining=0' "$W/current.groups"
+idle running
+```
+
+The owner opens the new site and looks at two dialogs without saving:
+
+- **Backups → Schedules → New schedule** starts with an empty time. Enter any
+  time and choose **Review**. It shows **Next daily run**. Close it.
+- **Settings → Add variable**. **Save an empty value** has clear space above it. Close it.
+
+Then the test. The `slow` worker needs 40 seconds to stop. A registration
+has to wait behind it.
+
+1. Second window: **Sites → Add site**, **Docker**, domain
+   `cancel-rc4.keelstead.test`, port **8080**, health path `/health`. Choose
+   **Review application**. Do not register yet.
+2. First window: **Workers & Cron** on `hold-rc4.keelstead.test`. **Disable** on
+   `slow`, type the name, enter the password and press **Disable worker group**.
+3. Second window, at once: **Register application**. The same dialog shows that
+   the job is waiting and offers **Cancel job**. Choose it, then **Confirm
+   cancellation**. It must say *Job cancelled before execution.*
+
+Run `note ID` for the worker and `note ID cancelled` for the registration.
+If the registration ran first, use `note` normally, `remember` it and retire it
+in block 39. Enable `slow` again and repeat once with the owner's agreement.
+
+```bash
+unused cancel-rc4.keelstead.test
+python3 -c 'import json,sys
+j=json.load(open(sys.argv[1]))["Job"]
+if j["State"]!="cancelled" or j["Started"] or j["Result"]!="cancelled before execution": raise SystemExit("it ran")
+print("never started")' "$W/job-$(tail -n 1 "$W/cancelled")"
+jobs | awk '{print $1}' | sort | comm -13 <(awk '{print $1}' "$W/jobs.looked" | sort) - |
+  cmp - <(sort "$W/actions")
+wc -l <"$W/actions"
+workers
+if grep -q '^slow ' "$W/current.groups"; then exit 1; fi
+test -z "$(containers worker)"
+release_ok "$app" 1 "$first" 1
+idle running
+```
+
+Expect exactly two new jobs, one succeeded and one cancelled.
+
+### 39. Host → Mac owner · Retire the test site and close
+
+The owner approves the exact ID of `hold-rc4.keelstead.test`.
+
+```bash
+review_id "$app"
+keelstead site delete "$app" >"$W/delete.plan"
+sed 's/--confirm=[^ ]*/--confirm=(masked)/' "$W/delete.plan"
+```
+
+```bash
+confirm=$(grep -oE -- '--confirm=[^ ]+' "$W/delete.plan" | head -n 1)
+keelstead site delete "$app" "$confirm"
+unset confirm
+retired_id "$app"
+test -z "$(docker ps -aq --filter "label=dev.keelstead.site=$pid")"
+idle running
+```
+
+Stop the registry tunnel and the registry on the Mac. The owner signs out.
+Stop the relay and dashboard tunnel.
+
+```bash
+registry_closed
+keelstead api disable
+services
+closed
+quiet
+installed next
+survivors final-state
+keelstead recovery status
+keelstead doctor
+capture final
+idle running
+witness running >"$W/final.state"
+grep -E '^(requests|api_actions|audit |operator|server|keelstead |queue )' "$W/final.state"
+date -u
+```
+
+```bash
+fetch_set final
+```
+
+```bash
+verify_set final
+```
+
+Expect rc.4, two more requests and two more actions than at the start, no
+replayed job, a clean doctor, dispatch running, management off and all
+original sites unchanged. Close the monitors as in block 34 with this gate's
+paths. Record the result with the retained site ID, its image pin, both sets
+and the monitor counts. No purge or cleanup.
 
 ## Stop and recovery rules
 
