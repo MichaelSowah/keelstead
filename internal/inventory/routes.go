@@ -70,6 +70,9 @@ func (s *Store) Deployment(item site.Site, revision int64) (site.Candidate, stri
 	if err = s.candidateDetails(&c); err != nil {
 		return c, "", err
 	}
+	if err = s.loadFolder(item, &c); err != nil {
+		return c, "", err
+	}
 	if item.Type == "node" && !site.ValidNodeRuntime(c.Runtime) {
 		return c, "", errors.New("invalid Node.js deployment runtime")
 	}
@@ -108,6 +111,11 @@ func (s *Store) loadActive(item *site.Site) error {
 	}
 	if err := s.candidateDetails(&item.Candidate); err != nil {
 		return err
+	}
+	if !item.Direct() && item.Candidate.ID != "" {
+		if err := s.loadFolder(*item, &item.Candidate); err != nil {
+			return err
+		}
 	}
 	if item.Revision == 0 {
 		return nil

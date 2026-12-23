@@ -46,17 +46,11 @@ func previousRevision(db *inventory.Store, s site.Site) (site.Candidate, int64, 
 		if err != nil {
 			return prior, rev, err
 		}
-		if s.Direct() {
-			if prior.Digest == s.Active.Digest {
-				continue
-			}
-		} else {
-			if prior.Image == s.Active.Image {
-				continue
-			}
-			if prior.Config != s.Active.Config {
-				return prior, rev, errConfigChanged
-			}
+		if prior.SameRelease(s.Active) {
+			continue
+		}
+		if !s.Direct() && prior.Config != s.Active.Config {
+			return prior, rev, errConfigChanged
 		}
 		return prior, rev, nil
 	}
@@ -141,7 +135,7 @@ func (m SiteManager) switchSite(ctx context.Context, domain, id, mode string, ex
 			if err := checkNewRelease(ctx, db, docker, s); err != nil {
 				return err
 			}
-			s.Candidate, err = db.BeginCandidate(s, target.Image, expected)
+			s.Candidate, err = db.BeginCandidate(s, target.Image, target.Folder, expected)
 			if err != nil {
 				return err
 			}

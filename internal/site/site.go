@@ -63,6 +63,11 @@ type Candidate struct {
 	Runtime                                                   string
 	ID, Image, Step, Failure, ContainerID, ReleaseID, ImageID string
 	Port                                                      uint16
+	// Folder is what the release serves from or starts in. Files is the
+	// digest of a proxy bundle. Omit empty values: plan hashes and backup
+	// manifests without a folder must stay identical to earlier releases.
+	Folder string `json:",omitzero"`
+	Files  string `json:",omitzero"`
 }
 
 func (c Candidate) Open() bool {

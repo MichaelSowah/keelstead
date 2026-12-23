@@ -23,7 +23,12 @@ func (s *Store) RetirementBinding(ctx context.Context, id string) (RetiredSite, 
 	if !canonicalID(id) {
 		return zero, nil, errors.New("invalid retirement identity")
 	}
-	rows, err := retiredRows(ctx, inspect.Queries(s.db), PurgeSchemaVersion, id)
+	q := inspect.Queries(s.db)
+	version, err := purgeVersion(ctx, q)
+	if err != nil {
+		return zero, nil, err
+	}
+	rows, err := retiredRows(ctx, q, version, id)
 	if err != nil {
 		return zero, nil, err
 	}

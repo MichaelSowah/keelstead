@@ -124,7 +124,7 @@ func TestLifecycle(t *testing.T) {
 		t.Fatal("rolled back to identical image")
 	}
 	must(t, m.writeSite(domain, func(db *inventory.Store, s site.Site) error {
-		c, err := db.BeginCandidate(s, image, 2)
+		c, err := db.BeginCandidate(s, image, "", 2)
 		if err != nil {
 			return err
 		}

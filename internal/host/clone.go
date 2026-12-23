@@ -101,7 +101,7 @@ func (m SiteManager) LaunchStaging(ctx context.Context, source, target, id strin
 		if prod.Domain != source {
 			return site.ErrConflict
 		}
-		result, e = m.launchPrivate(ctx, db, stage, prod.Active.Image, 0, prod.Active.Runtime)
+		result, e = m.launchPrivate(ctx, db, stage, prod.Active.Image, prod.Active.Folder, 0, prod.Active.Runtime)
 		return e
 	})
 	return
@@ -112,7 +112,7 @@ func (m SiteManager) copyStatic(ctx context.Context, db *inventory.Store, prod s
 		return err
 	}
 	var err error
-	stage.Candidate, err = db.StageArtifact(*stage, site.Candidate{Digest: prod.Active.Digest, IndexHash: prod.Active.IndexHash})
+	stage.Candidate, err = db.StageArtifact(*stage, site.Candidate{Digest: prod.Active.Digest, IndexHash: prod.Active.IndexHash, Folder: prod.Active.Folder})
 	return err
 }
 

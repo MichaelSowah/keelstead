@@ -36,12 +36,17 @@ func (s *Store) BeginPromotion(prod site.Site, target site.Candidate, p Promotio
 		return site.Candidate{}, errors.New("invalid promotion binding")
 	}
 	if prod.Direct() {
-		if prod.Type == "static" && target.Digest != stage.Active.Digest {
+		tested := stage.Active
+		if prod.Type == "proxy" {
+			// Production has its own origin. Its files come from staging.
+			tested.Digest = target.Digest
+		}
+		if !target.SameRelease(tested) {
 			return site.Candidate{}, errors.New("untested snapshot")
 		}
 		return s.stageArtifact(prod, target, &p)
 	}
-	return s.beginCandidate(prod, stage.Active.Image, prod.Revision, "", "", &p)
+	return s.beginCandidate(prod, stage.Active.Image, stage.Active.Folder, prod.Revision, "", "", &p)
 }
 
 // Mark the private candidate in the transaction that creates it. A crash

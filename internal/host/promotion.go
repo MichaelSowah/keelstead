@@ -100,7 +100,9 @@ func (p *PromotionPlan) selectRelease(db *inventory.Store, upstream string) erro
 		}
 		p.Target = site.Candidate{Image: st.Active.Image, ReleaseID: st.Active.ReleaseID, Runtime: st.Active.Runtime}
 	}
-	if prod.Direct() && p.Target.Digest == prod.Active.Digest || !prod.Direct() && p.Target.Image == prod.Active.Image {
+	// Production receives the folder and files that staging tested.
+	p.Target.Folder, p.Target.Files = st.Active.Folder, st.Active.Files
+	if p.Target.SameRelease(prod.Active) {
 		return errSameRelease
 	}
 	return nil

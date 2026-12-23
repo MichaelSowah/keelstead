@@ -110,13 +110,34 @@ func (m SiteManager) Authorize(domain, repo string) error {
 }
 
 func (m SiteManager) Launch(ctx context.Context, domain, image string, expected int64) (site.Candidate, error) {
+	return m.LaunchFolder(ctx, domain, image, nil, expected)
+}
+
+// LaunchFolder prepares a release that starts in, or serves, the chosen
+// folder. Nil keeps the active choice and an empty value clears it.
+func (m SiteManager) LaunchFolder(ctx context.Context, domain, image string, folder *string, expected int64) (site.Candidate, error) {
 	var result site.Candidate
 	err := m.updateSite(ctx, domain, false, func(db *inventory.Store, s site.Site) error {
 		var e error
-		result, e = m.launchPrivate(ctx, db, s, image, expected, "")
+		result, e = m.launchPrivate(ctx, db, s, image, chosenFolder(s, folder), expected, "")
 		return e
 	})
 	return result, err
+}
+
+func chosenFolder(s site.Site, folder *string) string {
+	if folder == nil {
+		return s.Active.Folder
+	}
+	return *folder
+}
+
+func checkFolderChoice(db *inventory.Store, s site.Site, c site.Candidate) error {
+	err := db.CheckFolder(s, c)
+	if errors.Is(err, inventory.ErrFolderSchema) {
+		return errors.Join(agent.Refusal("folder_upgrade"), err)
+	}
+	return err
 }
 
 func (m SiteManager) requireServices() error {
@@ -128,7 +149,7 @@ func (m SiteManager) requireServices() error {
 	return nil
 }
 
-func (m SiteManager) launchPrivate(ctx context.Context, db *inventory.Store, s site.Site, image string, expected int64, tested string) (site.Candidate, error) {
+func (m SiteManager) launchPrivate(ctx context.Context, db *inventory.Store, s site.Site, image, folder string, expected int64, tested string) (site.Candidate, error) {
 	if s.Direct() {
 		return site.Candidate{}, errContainerOnly
 	}
@@ -138,9 +159,13 @@ func (m SiteManager) launchPrivate(ctx context.Context, db *inventory.Store, s s
 	if expected != s.Revision {
 		return site.Candidate{}, errors.New("active revision changed")
 	}
+	next := site.Candidate{Image: image, Folder: folder}
+	if err := checkFolderChoice(db, s, next); err != nil {
+		return site.Candidate{}, err
+	}
 	c := s.Candidate
-	if c.Open() && (c.Step != "ready" || c.Image != image) {
-		return site.Candidate{}, errors.New("a private candidate already exists; inspect site status and discard it before replacing")
+	if c.Open() && (c.Step != "ready" || !c.SameRelease(next)) {
+		return site.Candidate{}, inventory.Waiting(s)
 	}
 	if err := m.requireServices(); err != nil {
 		return site.Candidate{}, err
@@ -170,7 +195,7 @@ func (m SiteManager) launchPrivate(ctx context.Context, db *inventory.Store, s s
 	if err = checkNewRelease(ctx, db, docker, s); err != nil {
 		return site.Candidate{}, err
 	}
-	s.Candidate, err = db.BeginCandidate(s, image, expected)
+	s.Candidate, err = db.BeginCandidate(s, image, folder, expected)
 	if err != nil {
 		return site.Candidate{}, err
 	}

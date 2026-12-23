@@ -143,15 +143,19 @@ func (r *recoveryFile) recoveryState(ctx context.Context, q inspect.Reader, vers
 		return zero, errors.New("foreign_key_check failed")
 	}
 	p := recoveryProof{version: version, layout: layout}
-	if version == inventory.PurgeSchemaVersion {
+	if version >= inventory.PurgeSchemaVersion {
 		h := sha256.New()
-		for _, order := range []string{
+		orders := []string{
 			"purge_intents ORDER BY id",
 			"purge_resources ORDER BY operation_id,ordinal",
 			"purge_audit ORDER BY sequence",
 			"purge_completions ORDER BY operation_id",
 			"purge_coverage ORDER BY inventory_id,archive_id,environment_id",
-		} {
+		}
+		if version >= inventory.FolderSchemaVersion {
+			orders = append(orders, "release_folders ORDER BY job_id", "migration_folders ORDER BY job_id")
+		}
+		for _, order := range orders {
 			if err = digestPurgeRows(ctx, q, h, order); err != nil {
 				return zero, err
 			}

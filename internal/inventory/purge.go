@@ -33,7 +33,7 @@ func (s *Store) PurgeStatus(ctx context.Context, target string) (p PurgeState, e
 	if !canonicalID(target) {
 		return p, errors.New("invalid retired UUID")
 	}
-	if v, e := s.schemaVersion(); e != nil || v != PurgeSchemaVersion {
+	if v, e := s.schemaVersion(); e != nil || v < PurgeSchemaVersion {
 		return p, errors.New("requires keelstead inventory upgrade --to=27")
 	}
 	p.Target = target
@@ -127,8 +127,12 @@ func (s *Store) PurgeDigest(ctx context.Context, id string) (string, error) {
 // Include the exact typed values and row boundaries, even for encrypted
 // settings. No values leave this process.
 func payloadDigest(ctx context.Context, q inspect.Reader, id string) (string, error) {
-	rules := retirementRules(PurgeSchemaVersion)
-	tables, err := retirementSchema(ctx, q, PurgeSchemaVersion)
+	version, err := purgeVersion(ctx, q)
+	if err != nil {
+		return "", err
+	}
+	rules := retirementRules(version)
+	tables, err := retirementSchema(ctx, q, version)
 	if err != nil {
 		return "", err
 	}
@@ -271,14 +275,18 @@ func (p PurgeState) validate(ctx context.Context, tx *sql.Tx) error {
 	if host.server != p.Server || host.lineage != p.Lineage || len(p.Steps) == 0 {
 		return errors.New("foreign or empty purge")
 	}
-	rows, err := retiredRows(ctx, q, PurgeSchemaVersion, p.Target)
+	version, err := purgeVersion(ctx, q)
+	if err != nil {
+		return err
+	}
+	rows, err := retiredRows(ctx, q, version, p.Target)
 	if err != nil {
 		return err
 	}
 	if len(rows) != 1 || rows[0].Job != p.Retirement {
 		return errors.New("retirement changed")
 	}
-	x := RetirementPreview{RetiredSite: rows[0], Schema: PurgeSchemaVersion}
+	x := RetirementPreview{RetiredSite: rows[0], Schema: version}
 	if err = x.dependencies(ctx, q); err != nil {
 		return err
 	}
@@ -365,7 +373,11 @@ func (s *Store) progressPurge(ctx context.Context, p *PurgeState, phase string, 
 		if _, err = tx.Exec("DELETE FROM purge_intents WHERE id=?", p.ID); err != nil {
 			return err
 		}
-		if err = validatePurgeSchema(ctx, inspect.Queries(tx)); err != nil {
+		v, err := purgeVersion(ctx, inspect.Queries(tx))
+		if err != nil {
+			return err
+		}
+		if err = validateUpgrade(ctx, inspect.Queries(tx), v); err != nil {
 			return err
 		}
 	}
@@ -394,14 +406,21 @@ func retirePayload(ctx context.Context, tx *sql.Tx, id string) error {
 	if err := tx.QueryRow("SELECT coalesce(baseline_id,'') FROM environments WHERE id=?", id).Scan(&baseline); err != nil {
 		return err
 	}
-	rules := retirementRules(PurgeSchemaVersion)
-	order := []string{"worker_replicas", "worker_groups", "schedulers", "suspended_processes", "migrations", "databases", "promotions", "ci_requests", "route_artifacts", "local_images", "route_changes", "site_policies", "secrets", "settings", "origins", "restored_sites", "environments", "clone_baselines", "candidates", "releases", "archived_sites", "sites"}
+	version, err := purgeVersion(ctx, q)
+	if err != nil {
+		return err
+	}
+	rules := retirementRules(version)
+	order := []string{"worker_replicas", "worker_groups", "schedulers", "suspended_processes", "migration_folders", "migrations", "databases", "promotions", "ci_requests", "release_folders", "route_artifacts", "local_images", "route_changes", "site_policies", "secrets", "settings", "origins", "restored_sites", "environments", "clone_baselines", "candidates", "releases", "archived_sites", "sites"}
 	for name, rule := range rules {
 		if rule.action == "delete" && !slices.Contains(order, name) {
 			return fmt.Errorf("unhandled payload table %s", name)
 		}
 	}
 	for _, name := range order {
+		if _, ok := rules[name]; !ok {
+			continue // Not part of this schema.
+		}
 		switch name {
 		case "releases":
 			for _, rid := range x.Releases {
@@ -476,7 +495,12 @@ func (s *Store) AbandonPurge(ctx context.Context, p PurgeState, cleanup func() e
 	if count == 0 || count != p.Count || untouched != count {
 		return errors.New("cannot abandon after any step has started")
 	}
-	if err = checkPurgeLayout(ctx, inspect.Queries(tx), PurgeSchemaVersion); err != nil {
+	q := inspect.Queries(tx)
+	version, err := purgeVersion(ctx, q)
+	if err != nil {
+		return err
+	}
+	if err = checkPurgeLayout(ctx, q, version); err != nil {
 		return err
 	}
 	if err = p.record().event(tx, "abandoned", "recorded", nil); err != nil {

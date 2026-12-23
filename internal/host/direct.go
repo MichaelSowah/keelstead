@@ -43,7 +43,13 @@ func (m SiteManager) AuthorizeOrigin(ctx context.Context, domain, url string, te
 	return
 }
 
-func (m SiteManager) Prepare(ctx context.Context, domain, kind, input string, expected int64, dry bool) (c site.Candidate, err error) {
+func (m SiteManager) Prepare(ctx context.Context, domain, kind, input string, expected int64, dry bool) (site.Candidate, error) {
+	return m.PrepareFolder(ctx, domain, kind, input, nil, expected, dry)
+}
+
+// PrepareFolder resolves the folder before comparing with a waiting
+// candidate. Nil keeps the active choice and an empty value clears it.
+func (m SiteManager) PrepareFolder(ctx context.Context, domain, kind, input string, folder *string, expected int64, dry bool) (c site.Candidate, err error) {
 	prepare := func(db *inventory.Store, s site.Site) error {
 		if !s.Direct() || s.Type != kind {
 			return errors.New("deployment input does not match site type")
@@ -51,13 +57,17 @@ func (m SiteManager) Prepare(ctx context.Context, domain, kind, input string, ex
 		if !dry && expected != s.Revision {
 			return errors.New("active revision changed")
 		}
+		c.Folder, c.Files = chosenFolder(s, folder), s.Active.Files
+		if e := checkFolderChoice(db, s, c); e != nil {
+			return e
+		}
 		if kind == "static" {
 			manifest, e := static.Publish(ctx, m.host.publicRoot(), s.ID, input, dry || s.Candidate.Open())
 			if e != nil {
 				return e
 			}
 			c.Digest, c.IndexHash = manifest.Digest(), manifest.Index()
-			if !dry && s.Candidate.Open() && c.Digest == s.Candidate.Digest {
+			if !dry && s.Candidate.Open() && c.SameRelease(s.Candidate) {
 				if err := m.checkArtifact(ctx, db, s, s.Candidate); err != nil {
 					return err
 				}

@@ -78,7 +78,7 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 	if s.Recovery || (!stage && s.EnvironmentName != "production" && !(management.ConfigAction(op) && s.EnvironmentName == "staging")) || !management.DeploymentAction(op) {
 		return p, invalid
 	}
-	if v, e := db.BackupSchema(); e != nil || v != inventory.PurgeSchemaVersion {
+	if v, e := db.BackupSchema(); e != nil || v < inventory.PurgeSchemaVersion {
 		return p, stale
 	}
 	p = management.DeploymentPlan{Action: op, Domain: s.Domain, Type: s.Type, Revision: s.Revision, Health: s.Health, Config: s.Config, Repository: s.Repository, Visibility: s.Mode, Release: releaseDigest(s.Active)}

@@ -66,32 +66,30 @@ PRAGMA user_version=27;`
 // Do not accept a database merely because user_version was set by hand.
 const schema26Hash = "420b08d4f64bef2c2843fc3814437350f0d0cf856dd30fa3d0db9364e81c20bc"
 const schema27Hash = "64a73d42fbd5cd527525fbb98b17dcd63295ba1a3f5f88b8fc037eef314c8e4e"
+const schema28Hash = "bb715c9285a7e56b4397d7e8ef985e5f9d02c50ccde6cd3c18ccb2956ec89e0b"
 
 func checkPurgeLayout(ctx context.Context, q inspect.Reader, v int) error {
 	got, err := inspect.LayoutHash(ctx, q)
 	if err != nil {
 		return err
 	}
-	if v != NodeSchemaVersion && v != PurgeSchemaVersion {
+	if v < NodeSchemaVersion || v > newestVersion {
 		return fmt.Errorf("expected schema 26 before upgrading to 27, found %d", v)
 	}
 	return checkLayoutHash(v, got)
 }
 
-// CheckRecoveryLayout accepts only the two reviewed upgrade-boundary layouts.
+// CheckRecoveryLayout accepts only the reviewed upgrade-boundary layouts.
 func CheckRecoveryLayout(v int, got string) error {
-	if v != NodeSchemaVersion && v != PurgeSchemaVersion {
+	if v < NodeSchemaVersion || v > newestVersion {
 		return fmt.Errorf("unsupported inventory schema %d for recovery", v)
 	}
 	return checkLayoutHash(v, got)
 }
 
 func checkLayoutHash(v int, got string) error {
-	want := schema26Hash
-	if v == PurgeSchemaVersion {
-		want = schema27Hash
-	}
-	if got != want {
+	want := map[int]string{NodeSchemaVersion: schema26Hash, PurgeSchemaVersion: schema27Hash, FolderSchemaVersion: schema28Hash}[v]
+	if want == "" || got != want {
 		return fmt.Errorf("unrecognized inventory schema %d layout (%s)", v, got)
 	}
 	return nil
@@ -107,10 +105,16 @@ func (s *Store) PurgeUpgradeState(ctx context.Context) (int, error) {
 
 // The caller holds exclusive admission after rechecking the recovery set.
 func (s *Store) UpgradePurgeSchema(ctx context.Context, archive string) error {
-	return s.upgradePurge(ctx, archive, nil)
+	return s.upgradeAdditive(ctx, PurgeSchemaVersion, archive, nil)
 }
 
-func (s *Store) upgradePurge(ctx context.Context, archive string, checkpoint func(*sql.Tx, string) error) error {
+// Both opt-in upgrades only add tables, then record the archive that can
+// undo them. Each accepts exactly the schema before it.
+func (s *Store) upgradeAdditive(ctx context.Context, target int, archive string, checkpoint func(*sql.Tx, string) error) error {
+	ddl := map[int]string{PurgeSchemaVersion: purgeSchema, FolderSchemaVersion: folderSchema}[target]
+	if ddl == "" {
+		return errors.New("unsupported inventory upgrade")
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -121,8 +125,11 @@ func (s *Store) upgradePurge(ctx context.Context, archive string, checkpoint fun
 		return err
 	}
 	q := inspect.Queries(tx)
-	if err = checkPurgeLayout(ctx, q, v); err != nil || v == PurgeSchemaVersion {
+	if err = checkPurgeLayout(ctx, q, v); err != nil || v == target {
 		return err
+	}
+	if v != target-1 {
+		return fmt.Errorf("expected schema %d before upgrading to %d, found %d", target-1, target, v)
 	}
 	if !canonicalID(archive) {
 		return errors.New("verified host archive ID required")
@@ -139,7 +146,7 @@ func (s *Store) upgradePurge(ctx context.Context, archive string, checkpoint fun
 	if _, err = retirementSchema(ctx, q, v); err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, purgeSchema); err != nil {
+	if _, err = tx.ExecContext(ctx, ddl); err != nil {
 		return err
 	}
 	if checkpoint != nil {
@@ -147,10 +154,10 @@ func (s *Store) upgradePurge(ctx context.Context, archive string, checkpoint fun
 			return err
 		}
 	}
-	if err = recordUpgrade(tx, archive); err != nil {
+	if err = recordUpgrade(tx, target, archive); err != nil {
 		return err
 	}
-	if err = validatePurgeSchema(ctx, q); err != nil {
+	if err = validateUpgrade(ctx, q, target); err != nil {
 		return err
 	}
 	if checkpoint != nil {
@@ -166,13 +173,13 @@ func (s *Store) upgradePurge(ctx context.Context, archive string, checkpoint fun
 			return err
 		}
 	}
-	return validatePurgeSchema(ctx, inspect.Queries(s.db))
+	return validateUpgrade(ctx, inspect.Queries(s.db), target)
 }
 
-func validatePurgeSchema(ctx context.Context, q inspect.Reader) error {
+func validateUpgrade(ctx context.Context, q inspect.Reader, target int) error {
 	var v int
-	if err := q.QueryRowContext(ctx, "PRAGMA user_version").Scan(&v); err != nil || v != PurgeSchemaVersion {
-		return errors.New("schema 27 not installed")
+	if err := q.QueryRowContext(ctx, "PRAGMA user_version").Scan(&v); err != nil || v != target {
+		return fmt.Errorf("schema %d not installed", target)
 	}
 	if err := checkPurgeLayout(ctx, q, v); err != nil {
 		return err
@@ -185,7 +192,7 @@ func validatePurgeSchema(ctx context.Context, q inspect.Reader) error {
 		return err
 	}
 	if result != "ok" {
-		return errors.New("schema 27 integrity check failed")
+		return fmt.Errorf("schema %d integrity check failed", target)
 	}
 	return nil
 }

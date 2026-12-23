@@ -24,6 +24,8 @@ func retirementRules(version int) map[string]retirementRule {
 	const site = "site_id=?1"
 	const env = "environment_id=?1"
 	rules := map[string]retirementRule{
+		"release_folders":     {28, "delete", "job_id=candidates.job_id", candidate},
+		"migration_folders":   {28, "delete", "job_id=migrations.job_id", "job_id IN (SELECT job_id FROM migrations WHERE environment_id=?1)"},
 		"purge_coverage":      {27, "keep", "", env},
 		"purge_intents":       {27, "block", "inventory_id+archive_id+environment_id=purge_coverage.inventory_id+archive_id+environment_id", ""},
 		"purge_resources":     {27, "block", "operation_id=purge_intents.id", ""},
@@ -74,10 +76,10 @@ func retirementRules(version int) map[string]retirementRule {
 }
 
 func retirementSchema(ctx context.Context, r inspect.Reader, version int) ([]string, error) {
-	if version < 1 || version > PurgeSchemaVersion {
+	if version < 1 || version > newestVersion {
 		return nil, fmt.Errorf("unsupported inventory schema %d", version)
 	}
-	if version == PurgeSchemaVersion {
+	if version >= PurgeSchemaVersion {
 		if err := checkPurgeLayout(ctx, r, version); err != nil {
 			return nil, err
 		}

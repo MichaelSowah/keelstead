@@ -136,7 +136,7 @@ func (c *CoverageV1) project(m *Manifest, entries []Entry) error {
 }
 
 func (w *Writer) WriteCoverage(m *Manifest, lineage string, targets []TargetV1) error {
-	if m.Schema != inventory.PurgeSchemaVersion || m.Scope != "host" {
+	if m.Schema < inventory.PurgeSchemaVersion || m.Scope != "host" {
 		return errors.New("invalid coverage scope")
 	}
 	c := &CoverageV1{Format: 1, Schema: m.Schema, Archive: m.ID, Server: m.ServerID, Inventory: lineage, Started: m.Started.UTC().Format(time.RFC3339Nano), Targets: targets}

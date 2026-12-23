@@ -32,7 +32,7 @@ func registrationBinding(db *inventory.Store, h inventory.Server, spec site.Spec
 	if e != nil {
 		return b, "", e
 	}
-	if v != inventory.PurgeSchemaVersion {
+	if v < inventory.PurgeSchemaVersion {
 		return b, "", agent.ErrActionSchema
 	}
 	b.Inventory, e = db.InventoryID()

@@ -301,7 +301,7 @@ func (m SiteManager) RestoreSite(ctx context.Context, id, path, domain, confirm 
 				return e
 			}
 			defer docker.Close()
-			s.Candidate, e = current.BeginCandidate(s, src.Active.Image, 0)
+			s.Candidate, e = current.BeginCandidate(s, src.Active.Image, src.Active.Folder, 0)
 			if e == nil {
 				s.Candidate, e = m.launch(ctx, current, docker, s, src.Active.Runtime)
 			}

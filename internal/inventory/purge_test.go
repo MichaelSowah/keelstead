@@ -92,13 +92,13 @@ func TestPurgeMigrationFailure(t *testing.T) {
 	for _, mode := range []string{"wrong layout", "foreign keys", "audit", "newer", "old", "unfinished"} {
 		t.Run(mode, func(t *testing.T) {
 			s, _, _ := retiredFixture(t, 26)
-			q := map[string]string{"wrong layout": "ALTER TABLE worker_groups ADD COLUMN experimental TEXT", "foreign keys": "PRAGMA foreign_keys=OFF", "newer": "PRAGMA user_version=28", "old": "PRAGMA user_version=25", "unfinished": "UPDATE jobs SET finished_at=NULL"}[mode]
+			q := map[string]string{"wrong layout": "ALTER TABLE worker_groups ADD COLUMN experimental TEXT", "foreign keys": "PRAGMA foreign_keys=OFF", "newer": "PRAGMA user_version=29", "old": "PRAGMA user_version=25", "unfinished": "UPDATE jobs SET finished_at=NULL"}[mode]
 			if q != "" {
 				_, err := s.db.Exec(q)
 				workerCheck(t, err)
 			}
 			before := inventoryRows(t, s.db)
-			err := s.upgradePurge(t.Context(), uuid.NewString(), func(tx *sql.Tx, phase string) error {
+			err := s.upgradeAdditive(t.Context(), PurgeSchemaVersion, uuid.NewString(), func(tx *sql.Tx, phase string) error {
 				if mode == "audit" && phase == "schema" {
 					_, err := tx.Exec("CREATE TEMP TRIGGER audit_failure BEFORE INSERT ON purge_audit BEGIN SELECT RAISE(ABORT,'audit unavailable'); END")
 					return err
@@ -119,7 +119,7 @@ func TestPurgeMigrationCrash(t *testing.T) {
 	if path := os.Getenv("KS_TEST_PURGE_MIGRATION"); path != "" {
 		db, err := Open(path, false)
 		workerCheck(t, err)
-		workerCheck(t, db.upgradePurge(t.Context(), uuid.NewString(), func(tx *sql.Tx, phase string) error {
+		workerCheck(t, db.upgradeAdditive(t.Context(), PurgeSchemaVersion, uuid.NewString(), func(tx *sql.Tx, phase string) error {
 			if phase == os.Getenv("KS_TEST_PURGE_PHASE") {
 				return syscall.Kill(os.Getpid(), syscall.SIGKILL)
 			}

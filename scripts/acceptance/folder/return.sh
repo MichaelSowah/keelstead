@@ -16,7 +16,6 @@ archive=bin/v0.3.13/keelstead-v0.3.13-linux-arm64.tar.gz
 echo "3dfb4f91229641be4913d91549c77ff4e18cc91382e6f2043cd926f491937a63  $archive" | shasum -a 256 -c -
 tar xzf "$archive" -C "$tmp/release"
 current=$(sed -n 's/^const Version = "\(.*\)"/\1/p' internal/agent/types.go)
-upgrade=${FOLDER_UPGRADE:-upgrade_marker}
 export GOOS=linux GOARCH=arm64 CGO_ENABLED=0
 go build -o "$tmp/new/" ./cmd/keelstead ./cmd/keelstead-agent
 overlay(){
@@ -26,7 +25,7 @@ root, base, *names = sys.argv[1:]
 print(json.dumps({'Replace': {f'{root}/internal/host/zz_{n}_test.go': f'{base}/{n}.txt' for n in names}}))
 PYTHON
 }
-overlay facts current "$upgrade" >"$tmp/current.json"
+overlay facts current upgrade >"$tmp/current.json"
 go test -c -overlay="$tmp/current.json" -o "$tmp/current" ./internal/host
 (cd "$tmp/old"; overlay facts previous >"$tmp/previous.json"; go test -c -overlay="$tmp/previous.json" -o "$tmp/previous" ./internal/host)
 cp "$base/packaged.sh" "$tmp/"

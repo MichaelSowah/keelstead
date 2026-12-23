@@ -87,7 +87,7 @@ func Open(path string, readOnly bool) (*Store, error) {
 	v, err := s.readVersion()
 	if err == nil && v >= NodeSchemaVersion {
 		err = checkNodeLayout(db, v)
-		if err == nil && v == PurgeSchemaVersion {
+		if err == nil && v >= PurgeSchemaVersion {
 			err = checkPurgeLayout(context.Background(), inspect.Queries(db), v)
 		}
 	}
@@ -133,8 +133,8 @@ func (s *Store) readVersion() (int, error) {
 	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return 0, err
 	}
-	if version > PurgeSchemaVersion {
-		return 0, fmt.Errorf("unsupported inventory schema %d (this build supports up to %d)", version, PurgeSchemaVersion)
+	if version > newestVersion {
+		return 0, fmt.Errorf("unsupported inventory schema %d (this build supports up to %d)", version, newestVersion)
 	}
 	return version, nil
 }

@@ -165,7 +165,7 @@ func (m SiteManager) captureLocked(ctx context.Context, db *inventory.Store, h i
 			if err := m.host.siteFiles(ctx, tmp, w, db, &env); err != nil {
 				return fmt.Errorf("%s: %w", s.Domain, err)
 			}
-			if env.Retired && v == inventory.PurgeSchemaVersion {
+			if env.Retired && v >= inventory.PurgeSchemaVersion {
 				target, e := m.host.coverageTarget(ctx, db, env)
 				if e != nil {
 					return e
@@ -179,7 +179,7 @@ func (m SiteManager) captureLocked(ctx context.Context, db *inventory.Store, h i
 				}
 			}
 		}
-		if domain == "" && v == inventory.PurgeSchemaVersion {
+		if domain == "" && v >= inventory.PurgeSchemaVersion {
 			id, e := db.InventoryID()
 			if e != nil {
 				return e

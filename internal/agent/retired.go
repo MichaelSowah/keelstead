@@ -63,7 +63,7 @@ func withQueue(ctx context.Context, path string, requirePause bool, fn func() er
 			return err
 		}
 		if requirePause && !paused {
-			return errors.New("pause agent dispatch before the schema 27 upgrade")
+			return errors.New("pause agent dispatch before the inventory upgrade")
 		}
 		return fn()
 	})
