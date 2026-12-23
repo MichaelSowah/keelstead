@@ -17,7 +17,7 @@ Keep the reviewed checkout fixed. Record UTC and IDs privately throughout.
 | --- | --- | --- |
 | A | 1–8 | Confirm the actual baseline, monitor both sites, protect `pre`, install tagged v0.3.13 paused |
 | B | 9–15 | Install rc.3 on inventory 27, look at the locked folder control, return to v0.3.13, queue one backup, reinstall. **Last point with a simple return** |
-| R | R1–R3 | Replace rc.3 with rc.4 on inventory 27. Still a simple return |
+| R | R0–R3 | Restore the shells, start new monitors, replace rc.3 with rc.4 on inventory 27. Still a simple return |
 | C | 16–18 | Protect `schema28`, then the owner upgrades the inventory to 28. **One way** |
 | D | 19–25 | Folders on one static, one PHP and one Node.js site: change on staging, promote, roll back, restart |
 | E | 26–27 | Files before one private proxy: promote and roll back |
@@ -917,10 +917,130 @@ asked. Inventory 27, all tables and all sites stayed as they were, and the owner
 approved resuming dispatch. The set `upgrade` of that attempt stays as evidence
 and is not used again. [rc.4 fixes this](milestones/v0.3.14.md#fix-in-rc4).
 
-**Owner approval R** covers the rc.4 transfer, one protected set and the
-install on inventory 27. Confirm the separate owner-approved push of `dev`
+**Owner approval R** covers new shells and monitors, the rc.4 transfer, one
+protected set and the install on inventory 27. Confirm the separate owner-approved push of `dev`
 first. Gate C needs a new approval afterwards. The return to v0.3.13 was
 proven with rc.3 and is not repeated: rc.4 changes no stored format.
+
+### R0. Mac and host · Reviewer restores the shells and starts new monitors
+
+The Mac restarted after the stop. Its shells and the public monitor ended with
+it. Do not repeat Gate A: it creates the evidence directories and refuses
+existing ones. Use the same reviewed checkout and new terminals.
+
+In a new `/bin/bash` at the repo root, with `H` set, restore the Mac helpers.
+They are read from blocks 3 and 7 of this file. The three package files must
+still match.
+
+```bash
+set -euo pipefail
+umask 077
+export PYTHONDONTWRITEBYTECODE=1
+: "${H:?set the approved SSH destination privately}"
+M="$HOME/ks0314-live"
+test ! -L "$M"
+test "$(stat -f '%u:%Lp' "$M")" = "$(id -u):700"
+test -z "$(git status --porcelain)"
+awk '/^(package|fetch_set|verify_set)\(\) [{(]$/{on=1} on{print} /^[)}]$/{on=0}' \
+  docs/REHEARSAL-v0.3.14.md >"$M/mac.sh"
+. "$M/mac.sh"
+declare -F package fetch_set verify_set
+for key in old base rc; do
+  echo "$(awk -v k="$key" '$1==k{print $4}' "$M/packages")  $M/$key.tgz" | shasum -a 256 -c -
+done
+"$M/keelstead-mac" version
+```
+
+Expect three names, three times `OK` and v0.3.14-rc.3, the version that block 3
+built. In a new owner shell the owner restores `verify_set`:
+
+```bash
+set -euo pipefail
+umask 077
+M="$HOME/ks0314-live"
+. "$M/mac.sh"
+declare -F verify_set
+```
+
+Open a new host shell as in the introduction. Reload the saved helpers and
+check the state that the stopped attempt left. The block writes only its own
+evidence files.
+
+```bash
+set -euo pipefail
+umask 077
+export LC_ALL=C TZ=UTC
+test "$(stat -c '%u:%a' /root/ks0314/shell.sh)" = 0:600
+. /root/ks0314/shell.sh
+PROMPT_COMMAND=save_shell
+declare -F witness survivors installed freeze protect swap resume page fresh reloads inventory_version
+test "$W" = /root/ks0314
+test "$schema" = 27
+test "$(inventory_version)" = 27
+installed rc
+closed
+quiet
+idle running
+witness running | cmp "$W/upgrade/after" -
+survivors restored
+page "$static" 1 'ks0314-static whole'
+date -u
+```
+
+Expect v0.3.14-rc.3, dispatch running and no output from `cmp`. The comparison
+covers every site, job and audit row. A difference is a stop.
+
+Now stop every earlier monitor on both machines, with Ctrl-C or by the exact
+process ID after reading its command. Nothing changes on the server until the new
+ones answer. On the host confirm that none is left:
+
+```bash
+test -z "$(pgrep -f 'bash .*monitor ')"
+test ! -e "$W/local-rc4.log"
+sha256sum "$W/local.log"
+```
+
+In the primary Mac shell keep the earlier logs as they are. A public log from
+between the restart and now belongs to them, for example `public-2.log`.
+
+```bash
+test -z "$(pgrep -f "bash $M/monitor ")"
+test ! -e "$M/public-rc4.log"
+test ! -e "$M/earlier.sha256"
+scp "root@$H:/root/ks0314/local.log" "$M/local.log"
+(cd "$M"; shasum -a 256 public*.log local.log) | tee "$M/earlier.sha256"
+```
+
+Compare the hash of `local.log` with the host. Then start the new public monitor
+in its own Mac terminal.
+
+```bash
+set -euo pipefail
+umask 077
+M="$HOME/ks0314-live"
+caffeinate -ims bash "$M/monitor" "$M/public-rc4.log" https://hello.keelstead.dev/
+```
+
+Start the new host monitor in another Mac terminal with `H` set.
+
+```bash
+ssh -t "root@$H" 'umask 077; cd /root/ks0314 && bash monitor local-rc4.log --cacert /var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt --resolve hello.keelstead.test:8443:127.0.0.1 https://hello.keelstead.test:8443/'
+```
+
+Wait 20 seconds. Both must answer before R1. First in the primary Mac shell, then
+on the host:
+
+```bash
+tail -n 3 "$M/public-rc4.log" | awk -v now="$(date -u +%s)" '$2!=200{bad=1} {n++;t=$1}
+  END{print n,"checks, last",now-t,"s ago"; exit !(n==3 && !bad && now-t<=15)}'
+```
+
+```bash
+tail -n 3 "$W/local-rc4.log" | awk -v now="$(date -u +%s)" '$2!=200{bad=1} {n++;t=$1}
+  END{print n,"checks, last",now-t,"s ago"; exit !(n==3 && !bad && now-t<=15)}'
+```
+
+Leave both running until block 32. The rules of block 4 apply.
 
 ### R1. Mac · Reviewer checks and sends rc.4
 
@@ -998,9 +1118,9 @@ running. `swap` starts the services again with the same programs.
 
 After `protect`, the upgrade command runs once **without a terminal**. It
 checks this backup against the inventory and then stops, because only a person
-at a terminal can confirm. This is where rc.3 failed. Expect 45 covered retired
-sites and *inventory upgrade requires an interactive terminal*. Anything else
-is a stop, before the long copy.
+at a terminal can confirm. This is where rc.3 failed. The block requires exactly
+45 covered retired sites, as in the stopped attempt, and *inventory upgrade
+requires an interactive terminal*. Anything else is a stop, before the long copy.
 
 ```bash
 inventory_version() {
@@ -1041,7 +1161,9 @@ installed rc4
 survivors before-upgrade
 freeze
 protect schema28 rc4
-grep -c . "$W/schema28/coverage.new"
+covered=$(grep -c . "$W/schema28/coverage.new")
+echo "$covered covered retired sites"
+test "$covered" = 45
 out=$(setsid --wait keelstead inventory upgrade --to=28 --backup="$(cat "$W/schema28/id")" 2>&1 </dev/null) || true
 printf '%s\n' "$out"
 grep -Fx 'inventory upgrade requires an interactive terminal' <<<"$out"
@@ -1170,6 +1292,11 @@ nodeBase=docker.io/library/node@sha256:987aaf3d2df4ec9686fff519d7a4f88b30843b1ee
 test "$(podman image inspect --format '{{.Digest}} {{.Architecture}}' "$phpBase")" = \
   'sha256:ab4e5f64a751867c1d838512c0db402bbae9a0b9355281c280a0c129736f26c9 amd64'
 test "$(podman image inspect --format '{{.Architecture}}' "$nodeBase")" = amd64
+```
+
+Paste the next block after the first one has ended.
+
+```bash
 cat >php/public/index.php <<'PHP'
 <?php
 echo 'ks0314-php ', basename(__DIR__), ' ', PHP_MAJOR_VERSION, "\n";
@@ -1935,29 +2062,61 @@ The final set contains a full backup and receipt only.
 
 ### 32. Mac · Reviewer closes monitoring and reports
 
-After final owner verification stop both foreground monitors with Ctrl-C.
-Confirm no monitor remains on the host. In the primary Mac shell run the
-following and review both the raw logs and summary.
+Wait 15 seconds after the final owner verification. Then stop both monitors with
+Ctrl-C and confirm that none remains on the host. In the primary Mac shell run
+both blocks and review both the raw logs and the summary.
 
 ```bash
-scp "root@$H:/root/ks0314/local.log" "$M/local.log"
+scp "root@$H:/root/ks0314/local-rc4.log" "$M/local-rc4.log"
+(cd "$M"; shasum -a 256 -c earlier.sha256)
+```
+
+Paste the report only after the first block has ended. While a command runs, a Mac
+terminal keeps about 1,000 typed characters and drops the rest.
+
+```bash
 python3 - "$M" <<'PY'
 import datetime,pathlib,sys
+M=pathlib.Path(sys.argv[1])
 def utc(t): return datetime.datetime.fromtimestamp(t,datetime.timezone.utc).isoformat()
-for name in ("public","local"):
-    data=[line.split() for line in (pathlib.Path(sys.argv[1])/(name+".log")).read_text().splitlines()]
+def report(window,name):
+    data=[line.split() for line in (M/name).read_text().splitlines()]
     times=[int(t) for t,_ in data]
     gaps=[b-a for a,b in zip(times,times[1:])]
     bad=[(utc(int(t)),code) for t,code in data if code!="200"]
-    print(name,utc(times[0]),utc(times[-1]),len(data),"checks",len(bad),"failures",
+    print(window,name,utc(times[0]),utc(times[-1]),len(data),"checks",len(bad),"failures",
           max(gaps),"s max gap",bad)
-    if min(gaps)<=0 or max(gaps)>10 or bad: raise SystemExit("investigate monitor")
+    return times[0],times[-1],min(gaps)>0 and max(gaps)<=10 and not bad
+swap=(M/"candidate/manifest").stat().st_mtime
+end=(M/"final/manifest").stat().st_mtime
+earlier=[line.split()[1] for line in (M/"earlier.sha256").read_text().splitlines()]
+stop=[]
+for kind in ("public","local"):
+    old=sorted(report("EARLIER",name) for name in earlier if name.startswith(kind))
+    first,last,clean=report("RC4",kind+"-rc4.log")
+    windows=old+[(first,last,clean)]
+    for a,b in zip(windows,windows[1:]):
+        print("NOT MONITORED",kind,utc(a[1]),utc(b[0]),b[0]-a[1],"s")
+    if not clean: stop.append(kind+": failure or gap since rc.4")
+    if first>swap: stop.append(kind+": started after the check before the rc.4 swap")
+    if last<end-10: stop.append(kind+": ended before the final verification")
+    if kind=="local" and not all(w[2] for w in old): stop.append("local: failure or gap before rc.4")
+if stop: raise SystemExit("investigate monitor: "+"; ".join(stop))
 PY
 ```
 
-Keep the original logs untouched. Record owner decisions and skipped coverage, handoffs, UTC gate and pause
-times, job and audit deltas, every reload count, both monitor counts and gaps, site revisions,
-all backup IDs, ciphertext hashes and verification locations. List retained
+The two windows are separate results and are never added up. `RC4` must be
+without a failure and must reach from before the swap to after the final
+verification. `EARLIER` covers A, B and the stopped attempt. Its public
+failures and gaps do not stop this block, because the owner decided on them
+during those gates. Compare each one with the private record. A failure that is
+not in the record is a stop. Nothing is known about public availability in a
+`NOT MONITORED` interval.
+
+Keep all original logs untouched. Record owner decisions and skipped coverage,
+handoffs, UTC gate and pause times, job and audit deltas, every reload count,
+the counts, failures and gaps of both windows, the unmonitored intervals, site
+revisions, all backup IDs, ciphertext hashes and verification locations. List retained
 test data, images and recovery sets. Keep private evidence and
 keys under owner control until separate cleanup approval. Report observed
 availability only. Sampling cannot exclude a shorter interruption.
@@ -2009,6 +2168,12 @@ test "$(stat -c '%u:%a' /root/ks0314/shell.sh)" = 0:600
 PROMPT_COMMAND=save_shell
 keelstead agent status
 ```
+
+### A lost Mac shell
+
+From R0 on, run the first block of R0 again in a new `/bin/bash`. It changes
+nothing but `mac.sh`. If a monitor was lost too, stop. A third window needs new
+log names and a changed block 32, agreed with the owner.
 
 ### A lost dashboard tunnel
 
@@ -2115,6 +2280,28 @@ job had succeeded. The corrected checks were also given bad cases:
 The lab's PHP program is a stand-in. The 200 from `index.php` for an unknown path
 follows the [documented](https://frankenphp.dev/docs/config/) `php_server` rule and
 is first seen on the real image in block 22.
+
+After the review of rc.4 the continuation was run from fresh terminals. A new
+guest with 45 covered retired sites went through blocks 1–16 of the earlier guide
+with rc.3 up to the refused upgrade. Then every shell and the public monitor were
+closed. R0–R3, 16–18, a last full backup, the fetch and check of that set and
+block 32 followed in new interactive shells, pasted as text. Nothing of Gate A was
+repeated. D, E and the retirement were not part of this run. Without R0 the first
+command of R1 failed with *command not found*, as the reviewer saw. The new
+checks were also given bad cases:
+
+| Check | Refused | Accepted |
+| --- | --- | --- |
+| Earlier monitor stopped, R0 | The earlier host monitor still running | None running |
+| Covered retired sites, block 16 | 0, 1, 44 and 46 | 45 |
+| Monitor report, block 32 | A new log missing or empty, started after the swap or stopped before the final check. No final set. A failure or gap since rc.4. An earlier failure on the host | Two clean new logs, with an earlier public failure listed |
+
+The first tries stopped in the lab's own typing script, which answered the key
+prompt too early and could not type and read at the same time. One stop was a fault
+of the guide: a Mac terminal drops text pasted while a command runs, and the long
+report of block 32 arrived damaged. Blocks 19 and 32 are now in two parts. The
+two parts of block 32 passed a paste at full speed, and the undivided block failed
+again. The second part of block 19 was not run again.
 
 The lab found and fixed these mistakes in the text: the preview comparison did
 not allow for the new schema number, the port check refused recently closed
