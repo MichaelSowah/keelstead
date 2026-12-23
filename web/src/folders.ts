@@ -34,6 +34,13 @@ export function folderPath(base: string, folder: string) {
   if (folder === '' || folder === '.') return base || folder
   return base ? top + '/' + folder : folder
 }
+export function folderPlace(type: string, base: string, folder: string) {
+  const verb = ['php', 'static', 'proxy'].includes(type) ? 'Serves files from ' : 'Starts in '
+  if (direct(type)) return verb + (folder && folder !== '.' ? folder + ', inside the uploaded bundle' : 'the whole bundle')
+  if (!folder) return verb + (type !== 'php' && base ? base : 'the folder set by the image')
+  if (base) return verb + folderPath(base, folder)
+  return verb + (folder === '.' ? 'the image’s working directory' : folder + ', inside the image’s working directory')
+}
 export function filesText({ files, bytes }: ServedFiles) {
   if (!files) return 'File list unavailable'
   const units = ['B', 'KiB', 'MiB', 'GiB']
@@ -69,7 +76,7 @@ export function folderControl(site: FolderSite) {
   if (!site.staging) return site.copy ? locked('Production changes when you promote a tested release.', 'staging')
     : locked('Folders are changed on a staging copy, then promoted.', 'copy')
   if (site.stopped) return locked('Start this staging copy before choosing another folder.')
-  if (site.candidate) return locked('Test or discard the private candidate before choosing another folder.')
+  if (site.candidate) return locked('Test the private candidate, or discard it in Deployments, before choosing another folder.')
   return { editable: true, value: f.active, note: '', next: '' as const, command: '' }
 }
 

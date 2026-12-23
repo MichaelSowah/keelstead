@@ -66,6 +66,8 @@ Specify the internal HTTP port and readiness path when creating any container si
 
 Changes to site settings stay pending until the next deployment or restart. For one-off commands, migration privileges, rollback and data retention, see the [CLI contract](CLI.md).
 
+To serve or start from another folder of a release, such as `public`, see [release folders](CLI.md#release-folders). In the dashboard, open the staging site, then **Settings → Domain settings**. Saving prepares a private candidate. Choose **Test in staging**, then promote it. Production changes only by promotion.
+
 ### PHP with FrankenPHP
 
 ```bash
@@ -169,18 +171,18 @@ For a different destination, authorize it separately and repeat deployment and a
 
 #### Files Before the Application
 
-Caddy can answer for images, scripts and other built files of a proxied application. This needs [inventory schema 28](CLI.md), and the upstream must be approved as above.
+Caddy can answer for images, scripts and other built files of a proxied application. This needs [inventory schema 28](CLI.md#inventory-schema-28), and the upstream must be approved as above.
 
 ```bash
 keelstead site deploy "$SITE" --upstream="$ORIGIN" --files=/srv/build --root=public --dry-run
 keelstead site deploy "$SITE" --upstream="$ORIGIN" --files=/srv/build --root=public --private --expected-revision=1
 ```
 
-**These files bypass the application, including its sign-in.** Anyone who knows an address can download the file. Publish only files that are safe for everyone. The [static file rules](#static-website) apply, but `index.html` is optional.
+**These files bypass the application, including its sign-in.** Anyone who knows an address can download the file. Publish only files that are safe for everyone. The dashboard repeats this warning in every review, with the number and total size of the files. The [static file rules](#static-website) apply, but `index.html` is optional.
 
 Keelstead answers GET and HEAD requests whose path names a file exactly. The application receives everything else, including `/`, directories, missing files, other methods and every WebSocket connection, even at the path of a file. Keelstead never lists a directory. It refuses a file at the health path, because that file would hide a stopped application. If the application is down, the files still work and other requests return HTTP 502.
 
-Later releases keep the files until you replace them or pass `--no-files`. Rollback restores the files of the earlier release. The first staging release starts with a separate copy of the production files. Keelstead verifies them against the recorded checksums first and refuses a damaged copy.
+Later releases keep the files until you replace them or pass `--no-files`. Promoting a staging release without files removes them from production. The promotion review says how many files stop being served. Rollback restores the files of the earlier release. The first staging release starts with a separate copy of the production files. Keelstead verifies them against the recorded checksums first and refuses a damaged copy.
 
 ## v0.2 promotion workflow
 

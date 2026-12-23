@@ -59,6 +59,10 @@ export default { setup: useDashboard }
             <dt>{{ directory.label }}</dt>
             <dd class="siteDestination">{{ destination(curr) }}</dd>
           </div>
+          <div v-if="s.live && directory.resolved">
+            <dt>{{ directory.label }}</dt>
+            <dd class="siteDestination">{{ directory.resolved }}</dd>
+          </div>
           <div>
             <dt>Scheduler</dt>
             <dd>

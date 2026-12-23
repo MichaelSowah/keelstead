@@ -10,6 +10,8 @@ The [restricted deployment entry](CI-CD.md#prepare-the-host) uses an OpenSSH for
 
 Treat every static build file as public. Keep private data outside the build directory. Keelstead copies regular files into a release directory, rejects links and keeps the manifest outside Caddy's document root. Retained releases remain on disk after retirement.
 
+**Files before a proxied application are public too.** Caddy answers for them, so they skip the sign-in and every other check of the application. Reviews show their number and total size before you confirm. A [release folder](CLI.md#release-folders) limits what visitors receive, but it does not protect a secret inside that folder. For PHP, serve `public` or its equivalent. The project folder (`.`) can expose files such as `composer.json`.
+
 Approve only a dedicated application origin. The [proxy policy](DEPLOYMENT.md#reverse-proxy) pins a destination per site. A local port may be reused after its service stops. Retire or replace the proxy before reassigning that port. Never authorize an administrative endpoint.
 
 The current operator has root access. SQLite stores encrypted setting values and database credentials. Docker receives plaintext at runtime and privileged users can read container metadata. CLI output filtering covers known secret values on a best-effort basis. Keep secrets out of logs, command arguments and images.

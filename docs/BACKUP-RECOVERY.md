@@ -91,7 +91,7 @@ Preview local retention with `keelstead backup prune --keep=7 --check`. Review e
 
 ## Schema 27 retirement coverage
 
-The [v0.3.7 development build](CLI.md#inventory-27-and-the-retirement-audit) reads through schema 27. Node.js still requires at least 26. A schema 27 **full host backup** includes a frozen `host/coverage-v1.json` inside the encrypted archive. A decrypted `keelstead backup verify ID --stdin` checks the record against the manifest and captured members, then prints its SHA-256 and the status and fingerprint of each retired UUID. Older archives, fallback copies and single-site captures supply no such proof.
+The [v0.3.7 development build](CLI.md#inventory-27-and-the-retirement-audit) reads through schema 27, and v0.3.14 through [schema 28](CLI.md#inventory-schema-28). Node.js still requires at least 26. A **full host backup** from schema 27 or later includes a frozen `host/coverage-v1.json` inside the encrypted archive. A decrypted `keelstead backup verify ID --stdin` checks the record against the manifest and captured members, then prints its SHA-256 and the status and fingerprint of each retired UUID. Older archives, fallback copies and single-site captures supply no such proof.
 
 `captured` describes a historical snapshot only. Verify the local encrypted archive separately. The host records authenticated fingerprints after publication. A failed evidence transaction leaves the archive available for ordinary verification and recovery without partial proof rows. Restoring a host changes its identity, so old evidence stays historical. A schema 27 inventory digest describes the original snapshot even when publishing proofs subsequently changed the inventory.
 

@@ -53,6 +53,10 @@ export default { components: { StagingPolicies }, setup: useDashboard, data: () 
           <small>{{ directory.label }} after promotion</small>
           <strong>{{ destination(a, a.stage.pending, a.stage.baseline + 1) }}</strong>
         </div>
+        <div v-if="a.stage.folder" class="siteDestination">
+          <small>{{ directory.label }} after promotion</small>
+          <strong>{{ a.stage.folder }}</strong>
+        </div>
         <div
           v-for="[k, v] in [
             ['Cloned from', 'r' + a.stage.baseline],

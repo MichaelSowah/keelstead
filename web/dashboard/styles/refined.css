@@ -1810,6 +1810,7 @@ body {
 .domainSettings {
   --domain-pad: 24px;
 }
+.domainSettings .liveDestination { margin: 14px var(--domain-pad) 0; }
 .domainHeading {
   padding: 18px var(--domain-pad);
   border-bottom: 1px solid var(--line);
@@ -1901,6 +1902,7 @@ body {
 }
 .releaseField .icon {
   position: absolute;
+  z-index: 1;
   left: 11px;
   top: 10px;
   color: var(--sub);

@@ -413,9 +413,33 @@ Use the [working AMD64 example](../README.md#launch-a-private-docker-site) or a 
 |---|---|
 | `site authorize DOMAIN --repository=REGISTRY/PATH` | Bind the site to one exact repository as the host administrator. Repeating it is safe. Changing repositories is unsupported. |
 | `site deploy DOMAIN --image=IMAGE --private` | Verify the repository, pull and inspect the pinned image, start one private instance and require HTTP 200. The optional `--expected-revision=0` guard defaults to zero. |
+| `site deploy DOMAIN --image=IMAGE --root=FOLDER --private` | Launch the image in a [folder of the release](#release-folders). |
 | `site discard DOMAIN --candidate=ID` | Remove the named current private container and bridge after verifying ownership. Keep the registration, cached image and history. |
 
 Successful launches print a loopback URL reachable on the server. The current route and revision stay unchanged. Repeating a launch checks the existing candidate. Discard unfinished candidates by their exact ID before trying a different digest. Retry an interrupted cleanup at `removing` with `site discard`.
+
+## Release folders
+
+**New in v0.3.14. Requires [inventory schema 28](#inventory-schema-28).** Each release can serve or start from its own folder. Write it without a leading slash, such as `public` or `dist/en`. A single dot means the top of the release.
+
+| Site type | The folder is | Without a folder |
+|---|---|---|
+| PHP | The document root inside the image, such as `public` for Laravel. Workers, the scheduler, `site run` and Artisan stay in the application directory. | Set by the image |
+| Static | The part of the bundle that visitors receive. It needs an `index.html`. | Whole bundle |
+| Go, Node.js, Docker | The directory where the web process, workers, scheduler and one-off commands start. | Set by the image |
+| Reverse proxy | The part of the [uploaded files](DEPLOYMENT.md#files-before-the-application) served before the application. | Whole bundle |
+
+| Command | Result |
+|---|---|
+| `site root DOMAIN FOLDER --private --expected-revision=N` | Prepare the active release again as a private candidate in another folder. Image, bundle and upstream stay the same. |
+| `site root DOMAIN --default --private --expected-revision=N` | Prepare it without a folder. |
+| `site deploy DOMAIN … --root=FOLDER` | Choose the folder with a new image, bundle or set of proxy files. `--default-root` clears it. Without either option the active folder is kept. |
+
+Test the candidate, then [activate it](#routing-and-rollback) as usual. To try the folder on staging first, run the same command on the staging domain and [promote the release](#promote-a-tested-release). Rollback restores the folder of the earlier release, even when only the folder changed.
+
+Keelstead checks the folder before the candidate starts and never corrects a name. A missing folder, a link, a folder that the application cannot open and an image without a usable working directory are refused. The live release keeps running. For PHP, remove `SERVER_ROOT` from the environment first. With `.` a PHP site can expose project files such as `composer.json`, so the command prints a warning.
+
+A CI key cannot choose a folder. Its deployments keep the active one.
 
 ## Restricted CI deployment
 
@@ -585,7 +609,7 @@ keelstead site run orders.example.com --image="$ORDERS_IMAGE" --migration --migr
 keelstead site migrations orders.example.com
 ```
 
-By default the command uses the active digest and configuration. An explicit digest from the approved repository uses the latest settings, which allows an initial migration before the first healthy deployment. Both modes pull the image. Supply the executable and arguments after `--`. Keelstead uses a separate container with networking disabled, a 15-minute deadline and the managed database socket when applicable. It filters output after completion and returns the command exit status. Keep secrets out of arguments and output.
+By default the command uses the active digest and configuration. An explicit digest from the approved repository uses the latest settings, which allows an initial migration before the first healthy deployment. If a kept release or open candidate of a Go, Node.js or Docker site has a [folder](#release-folders), add `--root=FOLDER` or `--default-root` to `--image` so the command starts in the intended place. Both modes pull the image. Supply the executable and arguments after `--`. Keelstead uses a separate container with networking disabled, a 15-minute deadline and the managed database socket when applicable. It filters output after completion and returns the command exit status. Keep secrets out of arguments and output.
 
 For schema changes take and verify a backup first. Supply `--migration`, a stable `--migration-id` and `--backup-confirmed` to use the managed migration role. The operator confirms the backup. The migration command does not create or validate it. Use 1–96 ASCII letters, digits, dots, underscores or hyphens, starting with a letter or digit. Use a non-sensitive ID for each logical change.
 
@@ -658,6 +682,24 @@ Read the host, backup ID and date at the terminal before confirming. No unattend
 
 The export writes structured inventory events as JSON lines to standard output. Protect them as operator evidence. The existing `audit export` continues to read the management audit. Verify the new inventory, job history, unchanged routes and a new full backup before resuming only the producers that were previously active. **v0.3.6 cannot open schema 27.** Prefer forward repair. A downgrade requires offline restoration of the approved matching pre-upgrade set.
 
+## Inventory schema 28
+
+**New in v0.3.14.** Installing v0.3.14 changes no data. A server on schema 27 keeps every earlier feature and can still return to v0.3.13. Schema 28 adds [release folders](#release-folders) and [files before a proxied application](DEPLOYMENT.md#files-before-the-application).
+
+**This upgrade is one-way. v0.3.13 cannot open schema 28.** Returning needs an offline restore of the set taken before the upgrade, which loses all later work.
+
+1. Finish the [schema 27 upgrade](#inventory-27-and-the-retirement-audit) first. The command refuses to skip a step.
+2. Let running work finish, resolve holds and pause agent dispatch. An existing queue must be idle and paused.
+3. Take a full host backup, [verify it off the server](BACKUP-RECOVERY.md#check-a-downloaded-archive) and save the matching programs, inventory, queue and settings. The backup must be less than 24 hours old, and nothing may change the inventory after it.
+4. Run the upgrade with the UUID of that backup. Read the server, backup and date at the terminal, then type `yes`.
+
+```bash
+keelstead inventory upgrade --to=28 --backup="$ID"
+keelstead doctor
+```
+
+Check your sites, take a new full backup and resume dispatch. Existing releases keep their current behavior and show **Set by the image** or **Whole bundle**. An interrupted upgrade leaves 27 or 28 complete. Repeat the command to see which.
+
 ### Recover an interrupted SQLite write
 
 Read-only inspection refuses rollback journals, WAL and shared-memory files. Let active writers settle before diagnosing a crash. Freeze submissions and timers, preserve the evidence and use the matching reviewed v0.3.7 CLI as local root on the affected host. An already-current `inventory upgrade` can leave an inactive journal in place.
@@ -666,13 +708,13 @@ Read-only inspection refuses rollback journals, WAL and shared-memory files. Let
 keelstead inventory recover
 ```
 
-The command takes exclusive host admission and SQLite writer reservations. It accepts the known inventory layouts 26 and 27 and the matching queue layout (5 on v0.3.9, 4 on v0.3.8). A CLI-only installation can have no queue. On a managed host investigate a missing queue. Never initialize a replacement to get past recovery.
+The command takes exclusive host admission and SQLite writer reservations. It accepts the known inventory layouts 26 to 28 and the matching queue layout (5 on v0.3.9, 4 on v0.3.8). A CLI-only installation can have no queue. On a managed host investigate a missing queue. Never initialize a replacement to get past recovery.
 
 - SQLite rolls back a hot journal as it opens the committed state. For an empty or zero-prefixed journal the command writes the existing `user_version` back unchanged in one transaction. SQLite removes its own journal. A clean database needs no write.
 - The command checks the committed schema version, layout, integrity and foreign keys and compares the exact purge intent, resource, audit, completion and coverage rows with the state after cleanup. It requires no remaining sidecars. It reports each database separately. The two files commit independently, so a failure can follow successful recovery of one database.
 - Stop on refusal, an unexpected schema, a missing expected database or an incomplete report. Preserve the files and investigate failed checks, active writers or an interrupted restore before another attempt. Never unlink a sidecar, change journal mode, edit a version number or make an unrelated write to clear a journal.
 
-Recovery neither migrates the schema nor resumes jobs or removals. Recheck host identity, both schemas and the original operation before deciding what to do next. If a migration was interrupted, first establish whether the committed inventory is still 26 or already 27. Never downgrade on an unknown outcome.
+Recovery neither migrates the schema nor resumes jobs or removals. Recheck host identity, both schemas and the original operation before deciding what to do next. If a migration was interrupted, first establish which schema the inventory was committed at. Never downgrade on an unknown outcome.
 
 ## Permanently remove a retired environment
 

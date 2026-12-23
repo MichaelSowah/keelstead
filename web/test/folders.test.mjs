@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { validFolder, validServed, folderProblem, folderName, folderPath, folderControl, folderReview, folderRefusals, filesText } from '../src/folders.ts'
+import { validFolder, validServed, folderProblem, folderName, folderPath, folderPlace, folderControl, folderReview, folderRefusals, filesText } from '../src/folders.ts'
 import { validSettings, validStaging, validRelease, deploymentActions } from '../src/api.ts'
 import { validDetail, validCandidate } from '../src/deployments.ts'
 import { jobName, jobResult } from '../src/presentation.ts'
@@ -137,4 +137,16 @@ test('every folder refusal has words, in a dialog and as a job result', () => {
   for (const code of codes) assert.equal(jobResult('failed', code), folderRefusals[code])
   assert(deploymentActions.includes('stage-root'))
   assert.equal(jobName({ operation: 'stage-root', scope: 'site' }), 'Staging · Change folder')
+})
+
+test('the resolved folder reads as an image path, and never as a server path', () => {
+  assert.equal(folderPlace('php', '/app', 'public'), 'Serves files from /app/public')
+  // The base is not the document root, so an unchosen PHP folder has no path.
+  assert.equal(folderPlace('php', '/app', ''), 'Serves files from the folder set by the image')
+  assert.equal(folderPlace('go', '/app', ''), 'Starts in /app')
+  assert.equal(folderPlace('go', '', ''), 'Starts in the folder set by the image')
+  assert.equal(folderPlace('docker', '', 'web'), 'Starts in web, inside the image’s working directory')
+  assert.equal(folderPlace('static', '', ''), 'Serves files from the whole bundle')
+  assert.equal(folderPlace('static', '', '.'), 'Serves files from the whole bundle')
+  assert.equal(folderPlace('proxy', '', 'assets'), 'Serves files from assets, inside the uploaded bundle')
 })

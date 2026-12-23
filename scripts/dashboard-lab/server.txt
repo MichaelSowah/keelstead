@@ -53,6 +53,39 @@ func item(v management.Summary, i int) management.SiteItem {
 	}
 	return out
 }
+// Folder scenarios: sites 13 to 16 are private staging copies of a Go, a
+// static, a Docker and a proxy site. Site 22 is a proxy with copy 16.
+// The server is still on schema 27 for site 3.
+var folders = map[string]string{sample(0).ID: "public", sample(6).ID: "public", sample(14).ID: "dist", sample(16).ID: "assets", sample(22).ID: "assets"}
+var chosen, candidates = map[string]string{}, map[string]string{}
+var assets = &management.Served{Files: 12, Bytes: 48210}
+
+func scenario(i int) management.Summary {
+	v := sample(i)
+	if i > 6 && i < 25 {
+		v.Domain = fmt.Sprintf("site-%d.example.test", i)
+	}
+	return v
+}
+
+// Site 10 is a proxy whose application answers every request.
+func proxied(id string) *management.Served {
+	if id == sample(16).ID || id == sample(22).ID {
+		return assets
+	}
+	return nil
+}
+func staged(id string) *management.PrivateCandidate {
+	folder, ok := candidates[id]
+	if !ok {
+		return nil
+	}
+	kind := map[string]string{sample(14).ID: "static", sample(16).ID: "proxy"}[id]
+	if kind == "" {
+		kind = "image"
+	}
+	return &management.PrivateCandidate{ID: "22222222-2222-4222-8222-000000000014", Step: "ready", Artifact: management.Artifact{Kind: kind, Digest: "sha256:" + strings.Repeat("d", 64), Folder: folder, Files: proxied(id)}}
+}
 func (h demoHost) ManagementList(_ context.Context, after string, limit int) (out []management.SiteItem, err error) {
 	if after != "" {
 		return []management.SiteItem{item(sample(25), 25)}, nil
@@ -146,6 +179,8 @@ func (h demoHost) ManagementCandidate(_ context.Context, id string) (management.
 	out := management.CandidateStatus{EnvironmentID: id}
 	if id == sample(6).ID {
 		out.Candidate = h.Candidate.Candidate
+	} else {
+		out.Candidate = staged(id)
 	}
 	return out, nil
 }
@@ -163,6 +198,10 @@ func (h demoHost) ManagementSources(_ context.Context, id string) (management.Ap
 	switch id {
 	case sample(0).ID, sample(1).ID:
 		out = h.Sources
+	case sample(13).ID, sample(26).ID:
+		out = h.Sources
+	case sample(22).ID:
+		out = h.Proxy
 	case sample(4).ID:
 		out = h.Proxy
 		out.Active = &out.Origins[0]
@@ -377,6 +416,16 @@ func (h demoHost) ManagementStagingPage(_ context.Context, id string, page, size
 			rows = append(rows, management.MigrationFact{ID: sample(i).ID, Applied: i < 26})
 		}
 		return management.Staging{Environment: "production", HistoryTotal: 27, History: rows, Facts: &management.StageFacts{Revision: 2, Ledger: "aligned", Egress: "blocked"}, Copy: &management.StageCopy{Summary: stage, ClonedFrom: prod.Revision, Database: "separate", Uploads: true}}, nil
+	case sample(13).ID, sample(14).ID, sample(15).ID, sample(16).ID, sample(10).ID:
+		var i int
+		fmt.Sscanf(id[24:], "%d", &i)
+		copied := scenario(i)
+		parent := scenario(i + 6)
+		return management.Staging{Environment: "staging", Production: &parent, Facts: &management.StageFacts{Revision: copied.Revision, Config: 3, Memory: 256, Ledger: "aligned", Egress: "blocked", Candidate: staged(id)}}, nil
+	case sample(22).ID:
+		copied := scenario(16)
+		return management.Staging{Environment: "production", Facts: &management.StageFacts{Revision: copied.Revision, Ledger: "aligned", Egress: "no-container",
+			Release: &management.Artifact{Kind: "proxy", Digest: "sha256:" + strings.Repeat("e", 64)}}, Copy: &management.StageCopy{Summary: copied, ClonedFrom: scenario(22).Revision, Database: "none"}}, nil
 	case stage.ID:
 		return management.Staging{Environment: "staging", Production: &prod, Facts: &management.StageFacts{Revision: 2, Config: 3, Memory: 256, Ledger: "aligned", Egress: "blocked", Candidate: h.Candidate.Candidate}}, nil
 	}
@@ -393,6 +442,10 @@ func (h demoHost) ManagementSettings(_ context.Context, id string) (management.S
 	for i := 0; i <= 26; i++ {
 		if v := sample(i); v.ID == id {
 			out := management.SiteSettings{Variables: []management.Variable{}}
+			out.Folder = management.SiteFolder{Ready: i != 3, Active: folders[id], Files: proxied(id)}
+			if v.Type != "static" && v.Type != "proxy" && v.Revision > 0 {
+				out.Folder.Base = "/app"
+			}
 			switch v.Type {
 			case "static":
 				out.SPA = true
@@ -414,7 +467,8 @@ func (h demoHost) ManagementRollback(ctx context.Context, id string) (management
 	e, err := h.ManagementEnvironment(ctx, id)
 	b := h.binding
 	b.Environment = id
-	return management.RollbackPlan{Domain: e.Domain, CurrentRevision: e.Revision, TargetRevision: e.Revision - 1, CurrentRelease: uuid.NewString(), TargetRelease: uuid.NewString(), CurrentAt: "2026-12-20T11:00:00Z", TargetAt: "2026-12-19T12:00:00Z", Workers: []management.RollbackGroup{{Group: "imports", Replicas: 2}}, Scheduler: true, Eligible: true, Digest: strings.Repeat("a", 64)}, b, err
+	from := folders[id]
+	return management.RollbackPlan{CurrentFolder: from, CurrentServed: proxied(id), Domain: e.Domain, CurrentRevision: e.Revision, TargetRevision: e.Revision - 1, CurrentRelease: uuid.NewString(), TargetRelease: uuid.NewString(), CurrentAt: "2026-12-20T11:00:00Z", TargetAt: "2026-12-19T12:00:00Z", Workers: []management.RollbackGroup{{Group: "imports", Replicas: 2}}, Scheduler: true, Eligible: true, Digest: strings.Repeat("a", 64)}, b, err
 }
 func (h demoHost) ManagementRegistration(_ context.Context, a management.Application) (management.RegistrationPlan, Binding, error) {
 	b := h.binding
@@ -497,6 +551,11 @@ func TestLocalDashboard(t *testing.T) {
 			if result.Job.Operation == "register" {
 				out.Info = sample(26).ID
 			}
+			if id := result.Job.EnvironmentID; result.Job.Operation == "stage-root" {
+				candidates[id] = chosen[id]
+			} else if result.Job.Operation == "stage-discard" {
+				delete(candidates, id)
+			}
 			if err := l.s.finish(result.Job.ID, out); err != nil {
 				t.Error(err)
 			}
@@ -518,6 +577,32 @@ func (h demoHost) ManagementDeployment(ctx context.Context, id, op string, in ma
 	b := h.binding
 	b.Environment = id
 	p := management.DeploymentPlan{Action: op, Type: e.Type, Domain: e.Domain, Revision: e.Revision, Health: "/ready", Config: 3, Memory: 256, Workers: 3, Scheduler: true, Visibility: "public", Candidate: in.Candidate, Repository: in.Repository, Origin: in.Origin, Release: in.Digest, Plan: strings.Repeat("c", 64)}
+	switch op {
+	case "launch", "activate", "discard", "stage-launch", "stage-activate", "stage-discard", "stage-root", "stage-promote":
+		from := folders[id]
+		next := from
+		if op != "launch" && op != "stage-launch" {
+			if v, ok := candidates[id]; ok {
+				next = v
+			}
+		}
+		if in.Folder != nil {
+			next = *in.Folder
+		}
+		p.CurrentFolder, p.Folder, p.CurrentServed, p.Served = &from, &next, proxied(id), proxied(id)
+		if op == "stage-promote" && id == sample(22).ID {
+			p.Folder, p.Served = new(string), nil
+		}
+		if op == "stage-root" {
+			switch next {
+			case "missing":
+				return p, b, Refusal(site.FolderMissing)
+			case "private":
+				return p, b, Refusal(site.FolderUnreadable)
+			}
+			chosen[id] = next
+		}
+	}
 	if e.Type == "proxy" && op == "activate" {
 		p.Publish = true
 		p.Origin = "http://127.0.0.1:12000"
@@ -547,6 +632,9 @@ func (h demoHost) ManagementDeployment(ctx context.Context, id, op string, in ma
 			p.StageRevision = 2
 			p.CheckedAt = time.Now().UTC().Format(time.RFC3339)
 			p.Release = "sha256:" + strings.Repeat("a", 64)
+			if id == sample(22).ID {
+				p.StageDomain, p.StageRevision = scenario(16).Domain, scenario(16).Revision
+			}
 		}
 		if management.ExpiryAction(op) {
 			p.StageDomain = sample(0).Domain
@@ -555,6 +643,15 @@ func (h demoHost) ManagementDeployment(ctx context.Context, id, op string, in ma
 			b.Pair = &Pair{Version: 1, Production: id, Stage: sample(6).ID, ProductionRevision: e.Revision, Baseline: in.Baseline, Claim: in.StageDomain}
 		} else if op != "stage-prepare" {
 			b.Pair = &Pair{Version: 1, Production: sample(0).ID, Stage: sample(6).ID, ProductionRevision: 36, StageRevision: 2, Baseline: "33333333-3333-4333-8333-333333333333"}
+		}
+		var i int
+		fmt.Sscanf(id[24:], "%d", &i)
+		if i >= 10 && i <= 16 && op != "stage-prepare" {
+			b.Pair = &Pair{Version: 1, Production: sample(i + 6).ID, Stage: id, ProductionRevision: sample(i + 6).Revision, StageRevision: e.Revision, Baseline: "33333333-3333-4333-8333-333333333333"}
+			p.Visibility = "local"
+		}
+		if id == sample(22).ID && op == "stage-promote" {
+			b.Pair = &Pair{Version: 1, Production: id, Stage: sample(16).ID, ProductionRevision: e.Revision, StageRevision: sample(16).Revision, Baseline: "33333333-3333-4333-8333-333333333333"}
 		}
 		if id == sample(6).ID {
 			p.Visibility = "local"
