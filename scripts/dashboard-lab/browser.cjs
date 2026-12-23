@@ -1,6 +1,6 @@
 const { chromium, firefox } = require('./package')
 const assert = require('node:assert/strict')
-const { readFileSync, writeFileSync } = require('node:fs')
+const { readFileSync, unlinkSync, writeFileSync } = require('node:fs')
 const base = 'https://ks-388c207f-cc9b-4f8b-8ed4-b724185e6612.localhost:9443'
 const job = '/jobs/' + readFileSync('/tmp/job', 'utf8')
 const version = readFileSync('/lab/version', 'utf8').trim()
@@ -87,6 +87,15 @@ async function run(engine) {
     })
     assert(gap>=8,label+' gap: '+gap)
   }
+  const choiceGaps = async screen => {
+    const gaps = await dialog().evaluate(el=>[...el.querySelectorAll('[role=checkbox]')].map(c=>{
+      const box=c.closest('.choice')
+      if (!box) return null
+      const at=box.getBoundingClientRect(), before=box.previousElementSibling, after=box.nextElementSibling
+      return [before ? at.top-before.getBoundingClientRect().bottom : 99, after ? after.getBoundingClientRect().top-at.bottom : 99]
+    }))
+    assert(gaps.length>0 && gaps.every(g=>g && g[0]>=12 && g[1]>=10),screen+' checkbox spacing '+JSON.stringify(gaps))
+  }
   const confirmation = async (screen, button, checkbox=true) => {
     await dialog().getByRole('button',{name:button,exact:true}).waitFor()
     await sizes(screen, async width => {
@@ -117,6 +126,7 @@ async function run(engine) {
       assert.equal(measured.scroll,0,screen+' already scrolled '+width)
       assert(measured.visible,screen+' footer '+width)
       assert.deepEqual(measured.aligned,checkbox ? [true] : [],screen+' checkbox '+width)
+      if (checkbox) await choiceGaps(screen+' '+width)
     })
   }
   p.on('response', async response => {
@@ -159,6 +169,7 @@ async function run(engine) {
     await password().waitFor()
     assert.equal(await password().inputValue(),'')
     assert.equal(await password().getAttribute('autocomplete'),'current-password')
+    await require('./session.cjs').centered(p)
     await check('login')
     await click('Show password')
     assert.equal(await password().getAttribute('type'),'text')
@@ -190,6 +201,7 @@ async function run(engine) {
     await check('account')
     await click('Dark mode')
     await wait('html.night')
+    assert.equal(await p.evaluate(()=>getComputedStyle(document.documentElement).colorScheme),'dark')
     await check('dark')
     await click('Light mode')
     await p.keyboard.press('Escape')
@@ -242,6 +254,11 @@ async function run(engine) {
       }
     }
     await transferReviews(attemptsPanel,'site')
+    // The clean-up preview covers the whole server. A site page links to it.
+    await attemptsPanel.getByRole('button',{name:'Server recovery points',exact:true}).click()
+    await p.getByRole('heading',{name:'Local backup clean-up'}).waitFor()
+    await p.getByRole('button',{name:'Preview retention',exact:true}).waitFor()
+    await p.goBack()
     const schedules = p.locator('#schedules')
     await schedules.locator('.panel-toggle').click()
     await schedules.locator('tbody tr').first().waitFor()
@@ -249,7 +266,11 @@ async function run(engine) {
     await schedules.getByRole('button',{name:'Edit'}).click()
     assert.equal(await dialog().locator('input[type=time]').inputValue(),'03:30')
     assert(await dialog().getByRole('checkbox').isChecked())
+    await dialog().getByText('Saved time 03:30 UTC',{exact:true}).waitFor()
+    await choiceGaps('daily-edit')
+    await check('daily-edit')
     await click('Review')
+    await dialog().getByText(/^\d{4}-\d\d-\d\d 03:30 UTC · in \d/).waitFor()
     const currentDaily = dialog().getByText('03:30 UTC · Local + off-site',{exact:true})
     await currentDaily.nth(1).waitFor()
     await dialog().getByText('Installed yes · Enabled yes · Active yes').waitFor()
@@ -1044,6 +1065,18 @@ async function run(engine) {
     await dialog().getByText(/Last run failed/).waitFor()
     await check('disable-server-timer')
     await click('Cancel')
+    await dialog().waitFor({state:'detached'})
+    // A new schedule has no suggested time to accept by mistake.
+    await click('New schedule')
+    assert.equal(await dialog().locator('input[type=time]').inputValue(),'')
+    const unsent=report.writes.length
+    await click('Review')
+    await p.waitForTimeout(200)
+    assert(await dialog().locator('input[type=time]').isVisible())
+    assert.equal(report.writes.length,unsent)
+    await check('new-schedule')
+    await click('Cancel')
+    await dialog().waitFor({state:'detached'})
     await click('Destinations', 'tab')
     await p.locator('.records').getByText('Off-site collection').waitFor()
     assert.deepEqual(await tableRows(), ['Off-site collection HTTPS — Configured Edit'])
@@ -1678,6 +1711,43 @@ async function run(engine) {
       await dialog().getByText('1 → 4').waitFor()
       assert.equal(await dialog().getByLabel('Operator password').count(),0)
       await confirmRuntime('Scale workers')
+      // Keep the accepted job queued. Cancel it from the dialog that follows
+      // the submission, without opening Activity or leaving the page.
+      const scale=async()=>{
+        await groups.getByRole('button',{name:'Scale'}).first().click()
+        await dialog().getByLabel('Replicas').fill('4')
+        await button('Review').click()
+        await dialog().getByLabel('Type northline.app to confirm').fill('northline.app')
+        await button('Scale workers').click()
+        await button('Cancel job').click()
+        await button('Confirm cancellation').waitFor()
+      }
+      const cancels=()=>report.writes.filter(path=>path.endsWith('/cancel') && path.includes('/jobs/')).length
+      writeFileSync('/tmp/hold','')
+      const here=p.url()
+      await scale()
+      assert.equal(cancels(),0)
+      await check('waiting-job-cancel')
+      // Another status read must not undo the first click.
+      await p.waitForResponse(r=>/\/jobs\/[a-f0-9-]{36}$/.test(r.url()),{timeout:12000})
+      await button('Confirm cancellation').click()
+      await dialog().locator('h2').filter({hasText:'Cancelled'}).waitFor()
+      await dialog().getByText('Job cancelled before execution.',{exact:true}).waitFor()
+      assert.equal(await button('Cancel job').count()+await button('Confirm cancellation').count(),0)
+      assert.equal(cancels(),1)
+      assert.equal(p.url(),here)
+      await check('waiting-job-cancelled')
+      await close('Done')
+      // The job can start between the two clicks. Say so, then follow it.
+      await scale()
+      await p.route('**/api/v1/jobs/*/cancel',r=>r.fulfill({status:409,json:{code:'conflict'}}),{times:1})
+      await button('Confirm cancellation').click()
+      await dialog().getByText(/can no longer be cancelled/).waitFor()
+      unlinkSync('/tmp/hold')
+      await dialog().locator('h2').filter({hasText:'Succeeded'}).waitFor({timeout:25000})
+      assert.equal(await button('Cancel job').count()+await button('Confirm cancellation').count(),0)
+      assert.equal(await dialog().getByText(/can no longer be cancelled/).count(),0)
+      await close('Done')
       await groups.getByRole('button',{name:'Disable'}).first().click()
       await confirmRuntime('Disable worker group')
       const scheduler=panel('scheduler')
@@ -1703,7 +1773,11 @@ async function run(engine) {
       await input.fill('é'.repeat(1025))
       assert(await button('Review').isDisabled())
       await input.fill(marker)
-      await sizes('add-variable',()=>selectGap('Variable type'))
+      await sizes('add-variable',async width=>{
+        await selectGap('Variable type')
+        const hint=await dialog().getByText(/^One line, up to/).evaluate(el=>el.getBoundingClientRect().top-el.previousElementSibling.getBoundingClientRect().bottom)
+        assert(hint>=6,'value hint '+width+' '+hint)
+      })
       await button('Review').click()
       await confirmation('secret-review','Save variable',false)
       assert(!(await details()).includes(marker))
@@ -1713,6 +1787,8 @@ async function run(engine) {
       await env.getByRole('button',{name:'Edit'}).last().click()
       assert.equal(await input.inputValue(),'')
       assert(await button('Review').isDisabled())
+      await choiceGaps('empty-value')
+      await check('empty-value')
       await dialog().getByRole('checkbox').click()
       assert(await button('Review').isEnabled())
       await input.fill('temporary')
@@ -1819,7 +1895,7 @@ async function run(engine) {
     assert.deepEqual(report.errors,[])
     assert.deepEqual(report.external,[])
     assert.deepEqual(report.violations,[])
-    assert(report.writes.every(path=>/^\/api\/v1\/environments\/[a-f0-9-]{36}\/(stage-(expire-14|prepare|create|seed|launch|activate|discard|approve-origin|approve-repository|memory|promote|retire)|worker-(enable|scale|disable)|scheduler-(enable|disable)|site-schedule|site-verify|site-push|site-backup-offsite|database-create|uploads-enable|env-set(\/cancel|\/lookup)?|env-unset|retire|launch|discard|activate|approve-origin|approve-repository|stop|start|restart|memory)(\/preview)?$/.test(path) || ['/api/v1/audit/export','/api/v1/audit/export/preview','/api/v1/audit/export/page','/api/v1/server/host-unschedule/preview','/api/v1/server/host-push/preview','/api/v1/server/host-backup/preview','/api/v1/reauth','/api/v1/login','/api/v1/logout',actionPath,actionPath+'/preview', '/api/v1'+site+'/rollback'].includes(path) || /^\/api\/v1\/environments\/[a-f0-9-]{36}\/backups$/.test(path)))
+    assert(report.writes.every(path=>/^\/api\/v1\/environments\/[a-f0-9-]{36}\/(stage-(expire-14|prepare|create|seed|launch|activate|discard|approve-origin|approve-repository|memory|promote|retire)|worker-(enable|scale|disable)|scheduler-(enable|disable)|site-schedule|site-verify|site-push|site-backup-offsite|database-create|uploads-enable|env-set(\/cancel|\/lookup)?|env-unset|retire|launch|discard|activate|approve-origin|approve-repository|stop|start|restart|memory)(\/preview)?$/.test(path) || ['/api/v1/audit/export','/api/v1/audit/export/preview','/api/v1/audit/export/page','/api/v1/server/host-unschedule/preview','/api/v1/server/host-push/preview','/api/v1/server/host-backup/preview','/api/v1/reauth','/api/v1/login','/api/v1/logout',actionPath,actionPath+'/preview', '/api/v1'+site+'/rollback'].includes(path) || /^\/api\/v1\/(environments\/[a-f0-9-]{36}\/backups|jobs\/[a-f0-9-]{36}\/cancel)$/.test(path)))
     console.log(name,report.routes.join(' '),'passed')
   } catch(e) {
     console.log((await p.locator('body').innerText()).slice(0,280), report.errors.slice(0,3), report.violations.slice(0,2))

@@ -491,7 +491,8 @@ func TestLocalDashboard(t *testing.T) {
 		result := l.handle(context.Background(), *r)
 		// Real acceptance, replay and authorized job reads. Simulate the executor
 		// finishing after the first status read, without running an archive.
-		if result.Job != nil && result.Job.State == "queued" {
+		_, held := os.Stat("/tmp/hold") // the browser is testing a waiting job
+		if result.Job != nil && result.Job.State == "queued" && held != nil {
 			out := Result{State: Success}
 			if result.Job.Operation == "register" {
 				out.Info = sample(26).ID

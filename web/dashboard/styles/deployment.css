@@ -110,6 +110,14 @@
 .firstDeploy summary { color: var(--sub); cursor: pointer; }
 .applicationFlow strong, .applicationFlow label { overflow-wrap: anywhere; }
 
+.deployFlow .choice {
+  margin: 16px 0;
+}
+.deployFlow label > small,
+.deployFlow label + small {
+  display: block;
+  margin-top: 8px;
+}
 .deployFlow .caution {
   border-left: 3px solid #d97706;
   padding: 8px 12px;

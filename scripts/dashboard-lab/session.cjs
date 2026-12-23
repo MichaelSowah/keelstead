@@ -1,6 +1,30 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 const assert = require('node:assert/strict')
 
+// The access panel sits in the middle and the page fits the window. Both
+// broke on wide windows when the signed-in layout's rail margin applied.
+async function centered(p) {
+  const size = p.viewportSize()
+  for (const [width,height] of [[1920,1080],[1366,886],[1050,800],[390,844]]) {
+    await p.setViewportSize({width,height})
+    const seen = await p.evaluate(()=>{
+      const middle = (...list) => {
+        const boxes = list.map(e=>e.getBoundingClientRect())
+        return (Math.min(...boxes.map(b=>b.left)) + Math.max(...boxes.map(b=>b.right))) / 2
+      }
+      const panel = document.querySelector('.authPanel'), page = document.documentElement
+      return {
+        panel:middle(panel)-page.clientWidth/2, brand:middle(...panel.querySelector('.brand').children)-page.clientWidth/2,
+        scroll:page.scrollHeight-innerHeight, source:!!document.querySelector('.review-mark'), text:document.body.innerText
+      }
+    })
+    assert(Math.abs(seen.panel)<=1 && Math.abs(seen.brand)<=2, width+' off centre '+JSON.stringify(seen))
+    assert(seen.scroll<=0 && seen.source, width+' scrolls '+JSON.stringify(seen))
+    assert.doesNotMatch(seen.text,/Reading…/)
+  }
+  await p.setViewportSize(size)
+}
+
 module.exports = async function session({ctx,base,site,report}) {
   const p = await ctx.newPage()
   p.setDefaultTimeout(6000)
@@ -36,7 +60,7 @@ module.exports = async function session({ctx,base,site,report}) {
     assert(seen.frames >= 2 && !seen.auth && !seen.focus && !seen.shell, JSON.stringify(seen))
     assert.equal(await p.title(),'Keelstead · Operator console')
   }
-  const hold = async action => {
+  const hold = async (action, layout) => {
     let release
     const blocked = new Promise(resolve=>{ release=resolve })
     await p.route(endpoint, async route => {
@@ -46,6 +70,10 @@ module.exports = async function session({ctx,base,site,report}) {
     try {
       await action()
       await neutral()
+      if (layout) {
+        await centered(p)
+        await p.screenshot({path:'/results/'+report.browser+'-checking.png'})
+      }
     } finally { release() }
   }
   const verified = async selector => {
@@ -56,7 +84,7 @@ module.exports = async function session({ctx,base,site,report}) {
   try {
     for (const width of [1366,390]) {
       await p.setViewportSize({width,height:850})
-      await hold(()=>p.goto(base+'/environments'))
+      await hold(()=>p.goto(base+'/environments'),width===1366)
       await verified('.siteItem')
       await hold(()=>p.reload())
       await verified('.siteItem')
@@ -122,3 +150,4 @@ module.exports = async function session({ctx,base,site,report}) {
     report.routes.push('session-lock-wins')
   } finally { await p.close() }
 }
+module.exports.centered = centered

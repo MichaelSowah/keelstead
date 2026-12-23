@@ -46,7 +46,7 @@ function submit(event) {
       <div class="card">
         <form autocomplete="off" aria-labelledby="auth-title" @submit.prevent="submit" @input="error = ''">
           <h1 id="auth-title">{{ register ? 'Create account' : 'Sign in' }}</h1>
-          <p class="authContext">{{ register ? 'Main administrator setup' : 'Operator access' }} · {{ host }}</p>
+          <p class="authContext">{{ register ? 'Main administrator setup' : 'Operator access' }}<template v-if="!live"> · {{ host }}</template></p>
           <p v-if="expired && !register" role="alert" class="banner">
             Your session expired. Sign in again to return to your last page.
           </p>

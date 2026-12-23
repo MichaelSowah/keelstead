@@ -684,6 +684,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
       return 'Saved. Check Settings for pending changes. Restart or deploy to apply them.'
     if (['review', 'switched', 'incompatible'].includes(job.state))
       return 'Operator review required. Check keelstead agent status on the server.'
+    if (job.state === 'cancelled') return 'Job cancelled before execution.'
     // The title and Result already say how a finished job ended.
     return ''
   }
@@ -739,7 +740,12 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
           panel.tracking = !finished(job) && job.state !== 'incompatible'
           panel.text = panel.tracking ? 'Closing this dialog leaves the job running. Find it in Activity.' : jobText(job)
           panel.registered = registered(job)
+          // Check again at once after a cancellation, so the dialog reports
+          // the recorded result.
+          panel.cancelJob = offerCancel(job, visibility)
+          if (!panel.cancelJob) panel.askCancel = false
           if (!panel.tracking) {
+            panel.error = ''
             document.removeEventListener('visibilitychange', visibility)
             if (processTarget && ['drain_pending','start_failed'].includes(job.resultCode)) {
               const { group, count } = processTarget
@@ -781,6 +787,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
         if (signal.aborted) return
         document.removeEventListener('visibilitychange', visibility)
         panel.tracking = false
+        panel.cancelJob = null
         c.lookupFailure(err)
         panel.text = 'Job accepted. Could not read its status. Check again or open Activity.'
         panel.retryRead = resume
@@ -796,12 +803,13 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
     }
     resume()
   }
-  function offerCancel(job) {
+  function offerCancel(job, recheck) {
     if (!job.canCancel || !['queued','waiting'].includes(job.state)) return
     return async (panel) => {
       if (!panel.askCancel) { panel.askCancel=true; return }
       if (panel.cancelling) return
       panel.cancelling=true
+      panel.error=''
       const flight=new AbortController()
       const stop=watch(modal,()=>flight.abort(),{flush:'sync'})
       try {
@@ -809,7 +817,8 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
         if (!flight.signal.aborted) {
           panel.cancelJob=null
           panel.text='Job cancelled before execution.'
-          await c.refresh()
+          if (recheck) recheck()
+          else await c.refresh()
         }
       } catch(e) {
         if (!flight.signal.aborted) panel.error=e.code==='conflict'?'The job can no longer be cancelled. Refresh to see its status.':'Cancellation unconfirmed. Check the job or retry.'

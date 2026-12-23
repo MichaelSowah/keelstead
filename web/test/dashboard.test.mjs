@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { delaySeconds, Failure, validID, validBackupList, validDatabase, validSettings, validStaging, validServer, validServices, validServerBackups, validDiskUsage, validAudit, validServerSettings, validLogPage, validRecovery, validHistory, validDomain, validWorker, validRelease, validSiteRelease } from '../src/api.ts'
-import { age, utc, jobResult, schedulerDrainAdvice, statusLabel, pending, statusKind, typeName } from '../src/presentation.ts'
+import { age, utc, nextDaily, jobResult, schedulerDrainAdvice, statusLabel, pending, statusKind, typeName } from '../src/presentation.ts'
 import { bundledIcons } from '../src/icons.ts'
 import { icons } from '@iconify-json/lucide'
 
@@ -26,6 +26,15 @@ test('distinguish missing receipts, invalid times and exact UTC', () => {
   assert.equal(utc(value), '2026-12-18 01:00:00 UTC')
   assert.equal(age(value, Date.parse(value)+3600000), '1 hour ago')
   assert.notEqual(age(null, 0), age('invalid', 0))
+})
+
+test('a daily time says how far away the next run is', () => {
+  const now = Date.parse('2026-12-23T00:29:30Z')
+  assert.equal(nextDaily('00:35', now), '2026-12-23 00:35 UTC · in 6 min')
+  // The rehearsal saved this hour by mistake.
+  assert.equal(nextDaily('03:35', now), '2026-12-23 03:35 UTC · in 3 h 6 min')
+  assert.equal(nextDaily('00:29', now), '2026-12-24 00:29 UTC · in 24 h')
+  assert.equal(nextDaily('23:59', Date.parse('2026-12-31T23:59:00Z')), '2027-01-01 23:59 UTC · in 24 h')
 })
 
 test('only active jobs poll and all runtime glyphs exist locally', () => {

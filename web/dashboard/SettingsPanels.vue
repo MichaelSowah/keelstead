@@ -255,7 +255,8 @@ export default {
       </form>
     </RecordTable>
     <CataloguePanel v-if="s.live && !curr?.privateRecovery && (t==='Recovery points' || t==='Disk usage')"
-      :site="curr" :disk="t==='Disk usage'" />
+      :site="curr" :disk="t==='Disk usage'"
+      @retention="go('Storage & backups', null, 'Server recovery points')" />
     <ListPager v-if="s.live && title === 'Migrations' && curr.migrationTotal" kind="Migration"
       :total="curr.migrationTotal" :number="curr.migrationPage" :size="curr.migrationSize"
       @go="pageMigrations(curr,$event,curr.migrationSize)" @resize="pageMigrations(curr,1,$event)" />

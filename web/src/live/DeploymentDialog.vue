@@ -5,6 +5,7 @@ import PublishWarning from "./PublishWarning.vue"
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { Failure, validID } from '../api'
 import { readSources } from '../deployments'
+import { nextDaily } from '../presentation'
 
 const { model } = defineProps({ model: { type: Object, required: true } })
 defineEmits(['cancel'])
@@ -59,7 +60,9 @@ const fields=ref({group:row?.group||'',name:row?.name||'',value:'',empty:false,k
 const database = verb==='database-create'
 const runtimeEdit=runtime && ['database-create','worker-scale','worker-enable','scheduler-enable','env-set'].includes(verb)
 const timer = model.timer
-const daily=ref(timer?.old?.daily || '03:30')
+// A new schedule starts empty. A suggested time is easy to save by mistake
+// after changing only the minutes.
+const daily=ref(timer?.old?.daily || '')
 const remote=ref(!!timer?.old?.offsite)
 const archive = model.archive
 const verifyOnly = archive && verb.endsWith('-verify')
@@ -180,7 +183,8 @@ const invalidRuntime=computed(()=>{
 })
 const facts = computed(() => {
   const p = review.value
-  if (timer) return [['Scope',timer.server?'Entire server':site.name],['Current',p.priorDaily ? p.priorDaily+' UTC · '+(p.priorOffsite?'Local + off-site':'Local'):'No schedule'],['After confirmation', timer.remove?'Disabled':selection.daily+' UTC · '+(selection.mode==='local'?'Local':'Local + off-site')]]
+  if (timer) return [['Scope',timer.server?'Entire server':site.name],['Current',p.priorDaily ? p.priorDaily+' UTC · '+(p.priorOffsite?'Local + off-site':'Local'):'No schedule'],['After confirmation', timer.remove?'Disabled':selection.daily+' UTC · '+(selection.mode==='local'?'Local':'Local + off-site')],
+    ...(timer.remove ? [] : [['Next daily run',nextDaily(selection.daily)]])]
   if (archive) return [['Scope',archive.server?'Entire server':site.name],['Archive',selection.archiveId],['Destination',verifyOnly || selection.mode==='local'?'Local':'Configured off-site collection']].filter(([,v])=>v)
   if (database) return [['Environment ID',site.id],['Database',p.database],['Engine','PostgreSQL 16'],['Owner','Managed migration role'],['Action',p.continuing?'Continue existing setup':'Create private database']]
   if (runtime) return [
@@ -378,8 +382,10 @@ onUnmounted(() => { discardDraft(); fields.value.value=''; password.value = ''; 
       <template v-else>
         <p>Daily in UTC. Saving may start a missed backup immediately, even while dispatch is paused. Missed runs can also start when the server comes back online.</p>
         <template v-if="!review">
-          <label>Daily time (UTC)<UInput type="time" v-model="daily" required class="controlField" /></label>
-          <UCheckbox v-model="remote" label="Also send to the configured off-site collection" />
+          <label>Daily time (UTC)<UInput type="time" v-model="daily" required class="controlField" />
+            <small v-if="timer.old">Saved time {{ timer.old.daily }} UTC</small>
+          </label>
+          <UCheckbox class="choice" v-model="remote" label="Also send to the configured off-site collection" />
         </template>
         <p v-if="remote" class="caution">{{ transferNote }} Each run follows the destination configured at that time.</p>
       </template>
@@ -428,15 +434,15 @@ onUnmounted(() => { discardDraft(); fields.value.value=''; password.value = ''; 
     <template v-else>
       <dl :class="{ retirementFacts: retiring }"><div v-for="[k,v] in facts" :key="k"><dt>{{ k }}</dt><dd>{{ v }}</dd></div></dl>
       <p v-if="promotion && site.container">Production keeps its settings. Matching names may have different values. Staging-only settings could be required by this release.</p>
-      <UCheckbox v-if="copying" v-model="consent" :disabled="uncertain" label="I agree to copy these files, which may include personal data, into staging" />
+      <UCheckbox class="choice" v-if="copying" v-model="consent" :disabled="uncertain" label="I agree to copy these files, which may include personal data, into staging" />
       <template v-if="retiring">
         <p v-if="review.continuing" class="caution">An earlier retirement stopped partway. Continue only after checking this environment ID.</p>
-        <UCheckbox v-model="consent" :disabled="uncertain" label="I understand this site will stop serving and its name can be reused" />
+        <UCheckbox class="choice" v-model="consent" :disabled="uncertain" label="I understand this site will stop serving and its name can be reused" />
       </template>
       <p v-if="expired" role="alert">Checks expired. Close and run checks again.</p>
       <template v-if="promotion && !checking">
         <p class="caution">Keelstead will verify a production backup, drain workers and switch traffic. Production data, settings, uploads and scheduler ownership stay in production. Rollback changes the release only.</p>
-        <UCheckbox v-if="site.container" v-model="schema" :disabled="uncertain" label="I confirm the database schema is unchanged" />
+        <UCheckbox class="choice" v-if="site.container" v-model="schema" :disabled="uncertain" label="I confirm the database schema is unchanged" />
       </template>
       <PublishWarning v-if="!checking && review.publish" v-model="acknowledged" />
       <label v-if="typed && !checking">Type {{ site.name }} to confirm

@@ -31,6 +31,16 @@ export function schedulerDrainAdvice(operation: string, result: string) {
   if (result !== 'scheduler_drain_pending' && !(operation === 'scheduler-disable' && result === 'drain_pending')) return ''
   return 'Wait for tasks to finish, then run keelstead site reconcile. For a stuck Laravel task, use keelstead site scheduler DOMAIN --force --check only as a last resort. Forced removal can lose work.'
 }
+// The operator reviews an hour they may have mistyped, so say how far away it is.
+export function nextDaily(daily: string, now = Date.now()) {
+  const [hour, minute] = daily.split(':').map(Number)
+  const next = new Date(now)
+  next.setUTCHours(hour, minute, 0, 0)
+  if (next.getTime() <= now) next.setUTCDate(next.getUTCDate() + 1)
+  const mins = Math.ceil((next.getTime() - now) / 60000)
+  const wait = [Math.floor(mins / 60) && Math.floor(mins / 60) + ' h', mins % 60 && mins % 60 + ' min'].filter(Boolean).join(' ')
+  return next.toISOString().slice(0, 16).replace('T', ' ') + ' UTC · in ' + wait
+}
 export function jobResult(state: string, result: string) {
   if (result === 'transfer_failed') return 'The transfer failed. Check the local archive and send it again without taking a new backup.'
   if (result === 'verification_failed') return 'Could not verify the local ciphertext. Check the archive before using it.'

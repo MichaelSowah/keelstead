@@ -3,6 +3,7 @@ import { computed, inject, onBeforeUnmount, ref, watch } from 'vue'
 import { request, validID } from '../api'
 
 const props = defineProps({ site: Object, disk: Boolean })
+defineEmits(['retention'])
 const failure = inject('deploymentFailure')
 const archiveAction = inject('archiveAction')
 function act(op,id,offsite=false) {
@@ -61,6 +62,16 @@ const bytes = n => n.toLocaleString()+' bytes'
 </script>
 <template>
   <section class="catalogue">
+    <!-- Above the archive list, which can run to a full page. -->
+    <form v-if="!site && !disk" class="retention" @submit.prevent="load([''], Number(keep))">
+      <h3>Local backup clean-up</h3>
+      <p>See which older local archives could be removed on this server. This is a preview. Nothing is deleted.</p>
+      <div class="row wrap">
+        <label for="keep-local">Keep per scope</label>
+        <UInput id="keep-local" type="number" required min="2" max="999" step="1" v-model="keep" />
+        <UButton class="btn" color="neutral" type="submit" :disabled="pending">Preview retention</UButton>
+      </div>
+    </form>
     <div class="between wrap">
       <h3>{{ disk ? 'Capture capacity' : retention ? 'Local retention' : 'Archives and attempts' }}</h3>
       <UButton class="btn smallbtn" variant="outline" color="neutral" :loading="pending" @click="load()">
@@ -77,17 +88,15 @@ const bytes = n => n.toLocaleString()+' bytes'
       </template>
     </template>
     <template v-else>
-      <form v-if="!site" class="row wrap" @submit.prevent="load([''], Number(keep))">
-        <label for="keep-local">Keep per scope</label>
-        <UInput id="keep-local" type="number" required min="2" max="999" step="1" v-model="keep" />
-        <UButton class="btn" color="neutral" type="submit" :disabled="pending">Preview retention</UButton>
-      </form>
       <template v-if="data">
         <p v-if="retention">Keeping {{ retention }} per scope would make {{ data.total }} local archives eligible for removal. Nothing is deleted here. Remote objects and private recovery sets have independent lifetimes.</p>
         <p v-else>Off-site destination {{ data.destination }}. Past transfers do not prove current availability. Checking ciphertext does not prove a restore.</p>
         <div v-if="!retention && data.destination==='configured'" class="row">
           <UButton class="btn" color="neutral" @click="act(site?'site-backup-offsite':'host-backup',undefined,true)">Back up and send off-site</UButton>
         </div>
+        <p v-if="site">To see which older archives could be removed, open
+          <UButton class="link" variant="link" color="neutral" @click="$emit('retention')">Server recovery points</UButton>.
+        </p>
         <template v-for="(rows,key) in groups" :key="key">
           <h4 v-if="key">{{ key==='host' ? 'Full server' : key }}</h4>
           <details v-for="r in rows" :key="r.kind+r.id+(r.skipped||'')">
@@ -120,6 +129,7 @@ const bytes = n => n.toLocaleString()+' bytes'
 </template>
 <style scoped>
 .catalogue { margin-top: 1.5rem; display: grid; gap: .8rem; overflow-wrap: anywhere; }
+.catalogue .retention { display: grid; gap: .6rem; padding-bottom: 1.2rem; border-bottom: 1px solid var(--line); }
 .catalogue label { margin: 0; }
 .catalogue summary { cursor: pointer; padding-block: .6rem; }
 .catalogue details { border-bottom: 1px solid currentColor; border-color: color-mix(in srgb,currentColor 14%,transparent); }
