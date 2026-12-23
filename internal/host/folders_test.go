@@ -865,8 +865,8 @@ func TestProxyFiles(t *testing.T) {
 	req := PromotionRequest{Stage: stage, Production: name, Baseline: b.ID, StageRevision: 2, Version: "test", Upstream: live}
 	plan, err := m.Promote(ctx, previewPromotion(t, m, req), io.Discard)
 	must(t, err)
-	if plan.Served != (static.Served{Files: 2, Bytes: 10}) {
-		t.Fatal(plan.Served)
+	if plan.Served != (static.Served{Files: 2, Bytes: 10}) || plan.Removed != nil {
+		t.Fatal(plan.Served, plan.Removed)
 	}
 	prod, err = m.recorded(name)
 	must(t, err)

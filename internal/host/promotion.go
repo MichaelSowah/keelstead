@@ -15,6 +15,7 @@ import (
 
 	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/inventory"
+	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/site"
 	"github.com/keelstead/keelstead/internal/static"
 )
@@ -34,6 +35,8 @@ type PromotionPlan struct {
 	Confirmation      string
 	// Served counts files that visitors receive without the application.
 	Served static.Served `json:",omitzero"`
+	// Removed counts the production files that the tested release lacks.
+	Removed *management.Served `json:",omitempty"`
 }
 
 // Promote previews when Confirm is empty. Each invocation independently
@@ -278,6 +281,8 @@ func (m SiteManager) preparePromotion(ctx context.Context, db *inventory.Store, 
 			return e
 		}
 		plan.Served = files.Serves(plan.Target.Folder)
+	} else {
+		plan.Removed = m.served(prod, prod.Active)
 	}
 	data, e := json.Marshal(plan)
 	if e != nil {

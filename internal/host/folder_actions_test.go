@@ -6,6 +6,7 @@ package host
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"strings"
 	"testing"
@@ -315,6 +316,9 @@ func TestDashboardProxyFiles(t *testing.T) {
 	p = m.review(s, "stage-promote", promote)
 	served("removed", p.Served, 0, 0)
 	served("still live", p.CurrentServed, 2, 7)
+	plan, err := m.Promote(t.Context(), PromotionRequest{Stage: stageTarget, Production: s.Domain, Baseline: st.BaselineID, StageRevision: st.Revision, Upstream: live, Version: "test"}, io.Discard)
+	must(t, err)
+	served("removed by the command line", plan.Removed, 2, 7)
 	s = applyDeployment(t, base, s, "stage-promote", promote)
 	if s.Active.Files != "" {
 		t.Fatal(s.Active)
