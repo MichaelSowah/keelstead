@@ -1,7 +1,9 @@
 # v0.3.14 VPS rehearsal
 
-**Candidate v0.3.14-rc.3 · source `8a239d27f5d89b35ce02f02452f99cfec207ab0f`.**
-Not run yet. No live permission is implied. Follow the
+**Candidate v0.3.14-rc.4 · source `70952f1afb33f7654c14485cfbbb20181a35a31f`.**
+Gates A and B passed live with rc.3 on 23 December 2026. Gate C stopped at
+block 17: rc.3 refused its own fresh backup, and nothing changed. Go on at the
+[continuation on rc.4](#continuation-on-rc4). No live permission is implied. Follow the
 [proposed live gates](milestones/v0.3.14-plan.md#proposed-live-gates) and read the
 [stop rules](#stop-and-recovery-rules) before starting. The
 [lab check](#lab-check-of-this-guide) lists what was tried locally and what was not.
@@ -15,13 +17,14 @@ Keep the reviewed checkout fixed. Record UTC and IDs privately throughout.
 | --- | --- | --- |
 | A | 1–8 | Confirm the actual baseline, monitor both sites, protect `pre`, install tagged v0.3.13 paused |
 | B | 9–15 | Install rc.3 on inventory 27, look at the locked folder control, return to v0.3.13, queue one backup, reinstall. **Last point with a simple return** |
-| C | 16–18 | Protect `upgrade`, then the owner upgrades the inventory to 28. **One way** |
+| R | R1–R3 | Replace rc.3 with rc.4 on inventory 27. Still a simple return |
+| C | 16–18 | Protect `schema28`, then the owner upgrades the inventory to 28. **One way** |
 | D | 19–25 | Folders on one static, one PHP and one Node.js site: change on staging, promote, roll back, restart |
 | E | 26–27 | Files before one private proxy: promote and roll back |
 | F | 28–32 | Verify a backup that contains folders, retire the test sites, management off, monitor totals |
 
 **Owner decisions before starting.** Plan about four hours, mostly waiting
-for copies. A break is possible after A, before C and before F.
+for copies. A break is possible after A, after R, before C and before F.
 
 1. The approval for C is separate and is asked for again right before it.
    Stopping after B leaves a working server on inventory 27.
@@ -903,12 +906,87 @@ with no new work. **This is the last point with a simple return.** The owner
 decides here whether to go on to C. To stop here, run the sites part of block 29 for the
 one static site, then blocks 31 and 32 on inventory 27.
 
+## Continuation on rc.4
+
+**What happened.** On 23 December 2026 block 17 answered *inventory changed
+since backup … was captured, take a new full backup*. A full backup on
+inventory 27 records removal evidence for every fully covered retired site
+after its own snapshot. rc.3 kept the earlier inventory digest in the receipt,
+so it refused every backup of a server with such a site. The question was never
+asked. Inventory 27, all tables and all sites stayed as they were, and the owner
+approved resuming dispatch. The set `upgrade` of that attempt stays as evidence
+and is not used again. [rc.4 fixes this](milestones/v0.3.14.md#fix-in-rc4).
+
+**Owner approval R** covers the rc.4 transfer, one protected set and the
+install on inventory 27. Confirm the separate owner-approved push of `dev`
+first. Gate C needs a new approval afterwards. The return to v0.3.13 was
+proven with rc.3 and is not repeated: rc.4 changes no stored format.
+
+### R1. Mac · Reviewer checks and sends rc.4
+
+```bash
+rev=70952f1afb33f7654c14485cfbbb20181a35a31f
+git diff --exit-code "$rev" HEAD -- ':!docs' ':!README.md' ':!scripts/acceptance'
+test -z "$(git status --porcelain)"
+remote=$(git ls-remote --exit-code https://github.com/MichaelSowah/keelstead.git refs/heads/dev | awk '{print $1}')
+git merge-base --is-ancestor "$rev" "$remote"
+curl -qfsSL "https://github.com/MichaelSowah/keelstead/tree/$rev" -o /dev/null
+if ! grep -q '^rc4 ' "$M/packages"; then cat >>"$M/packages" <<'LIST'
+rc4 v0.3.14-rc.4 70952f1afb33f7654c14485cfbbb20181a35a31f 0cc4fb0cc5260c8aa18bff019743f0bb050d23e9026bb880eaca5eb44c7ba600 512d4935d826ba6e1053806ec7e6f9889acf1633cb3f3c550c3abf8e2c9d66c4
+LIST
+fi
+package rc4
+python3 scripts/package_release.py arm64 verify \
+  bin/v0.3.14-rc.4/keelstead-v0.3.14-rc.4-linux-arm64.tar.gz "$rev" \
+  3c7548cfcddb397d2dbf570e4b3f71e1eb51981ff1f9009326327642945a8db9
+scp "$M/rc4.tgz" "$M/packages" "root@$H:/root/ks0314/"
+```
+
+### R2. Host → Mac · Reviewer protects, owner verifies the current state
+
+Wait until the transfer of R1 has ended. The first lines keep the notes of the
+stopped attempt, so that block 16 can write its own.
+
+```bash
+installed rc
+schema=27
+mkdir -m 700 "$W/first-try"
+mv "$W"/before-upgrade.* "$W"/before.preview "$W"/tables.* "$W/containers.before" "$W/first-try/"
+payload rc4
+survivors before-rc4
+page "$static" 1 'ks0314-static whole'
+freeze
+witness paused | cmp "$W/upgrade/after" -
+protect candidate rc
+```
+
+The comparison proves that nothing changed since the stopped attempt.
+
+```bash
+fetch_set candidate
+```
+
+```bash
+verify_set candidate
+```
+
+### R3. Host · Reviewer installs rc.4
+
+```bash
+swap candidate rc4
+page "$static" 1 'ks0314-static whole'
+resume
+```
+
+Expect v0.3.14-rc.4, dashboard `512d4935…`, identical state after the swap,
+inventory 27 and no job replay. **This is still a point with a simple return.**
+
 ## C · Upgrade the inventory to 28
 
 **Owner approval C, asked for separately.** Before asking, the reviewer reports
-that A and B passed and says this in plain words: after this gate the server
+that A, B and R passed and says this in plain words: after this gate the server
 cannot simply go back to v0.3.13. Going back needs an offline restore of the
-`upgrade` set, which loses all later work. The upgrade only adds two tables.
+`schema28` set, which loses all later work. The upgrade only adds two tables.
 The approval covers the fresh protected set, the owner's own typed confirmation
 and the checks after it.
 
@@ -917,6 +995,12 @@ and the checks after it.
 The backup is made by v0.3.14 and must be less than 24 hours old when the
 upgrade starts. Nothing may change the inventory after it. The sites keep
 running. `swap` starts the services again with the same programs.
+
+After `protect`, the upgrade command runs once **without a terminal**. It
+checks this backup against the inventory and then stops, because only a person
+at a terminal can confirm. This is where rc.3 failed. Expect 45 covered retired
+sites and *inventory upgrade requires an interactive terminal*. Anything else
+is a stop, before the long copy.
 
 ```bash
 inventory_version() {
@@ -953,27 +1037,33 @@ preview() {
   echo "result $rc" >>"$W/$1.preview"
   grep -E '^(Blocked: |Recovery coverage|result )' "$W/$1.preview"
 }
-installed rc
+installed rc4
 survivors before-upgrade
 freeze
-protect upgrade rc
+protect schema28 rc4
+grep -c . "$W/schema28/coverage.new"
+out=$(setsid --wait keelstead inventory upgrade --to=28 --backup="$(cat "$W/schema28/id")" 2>&1 </dev/null) || true
+printf '%s\n' "$out"
+grep -Fx 'inventory upgrade requires an interactive terminal' <<<"$out"
+test "$(inventory_version)" = 27
+sha256sum -c "$W/schema28/live.sha256"
 ```
 
 ```bash
-fetch_set upgrade
+fetch_set schema28
 ```
 
 ```bash
-verify_set upgrade
+verify_set schema28
 ```
 
 ```bash
-swap upgrade rc
+swap schema28 rc4
 preview before
 tables >"$W/tables.before"
 docker ps -a --no-trunc --format '{{.ID}} {{.Names}} {{.State}}' | sort >"$W/containers.before"
 reloads before-upgrade
-printf '\nkeelstead inventory upgrade --to=28 --backup=%s\n' "$(cat "$W/upgrade/id")"
+printf '\nkeelstead inventory upgrade --to=28 --backup=%s\n' "$(cat "$W/schema28/id")"
 ```
 
 `preview` only reads. It shows what permanent removal of an earlier retired site
@@ -988,7 +1078,7 @@ The owner opens a separate terminal and runs the exact printed command there.
 ssh -t "root@$H"
 ```
 
-The question must name this server, the backup ID of `upgrade`, its time and
+The question must name this server, the backup ID of `schema28`, its time and
 *from schema 27 to 28*. Compare them with block 16, then type `yes`. Any
 other answer cancels and leaves 27. Expect
 *Inventory upgraded from schema 27 to 28.* Close that terminal.
@@ -1815,7 +1905,7 @@ job. A dialog that was opened and closed creates none either.
 services
 closed
 quiet
-installed rc
+installed rc4
 cp "$W/initial.caddy" "$W/caddy.ref"
 survivors final-state
 keelstead recovery status
@@ -1837,7 +1927,7 @@ fetch_set final
 verify_set final
 ```
 
-Expect v0.3.14-rc.3 and dashboard `e0f9c94e…`, inventory 28, queue 6,
+Expect v0.3.14-rc.4 and dashboard `512d4935…`, inventory 28, queue 6,
 22 new requests, no replay or lost jobs, clean doctor, dispatch running,
 management off, 9443 closed, only the one disabled test timer and all original
 sites, routes, containers and the Caddy file as in block 5.
@@ -1884,12 +1974,13 @@ availability only. Sampling cannot exclude a shorter interruption.
   installed bytes and databases first. With explicit recovery approval,
   if services are stopped and `live.sha256` still matches, use `swap`
   with the **same** protected label and its **original** payload
-  (`pre old`, `baseline base`, `returned rc`, `reinstall base` or `upgrade rc`).
+  (`pre old`, `baseline base`, `returned rc`, `reinstall base`,
+  `candidate rc` or `schema28 rc4`).
   Recheck every witness before resuming. Never start mixed versions.
 - **Before block 17** a return to v0.3.13 needs a newly drained, protected
   current pair as in block 13. Do not rewind to an earlier queue.
 - **After block 17 never install v0.3.13.** It cannot open inventory 28. Prefer
-  forward repair. Going back means an offline restore of `upgrade` with its
+  forward repair. Going back means an offline restore of `schema28` with its
   control set, which loses all later jobs, audit and data. That needs a
   separate owner-approved recovery plan. Never edit schema versions or repair
   rows by hand.
@@ -1949,7 +2040,8 @@ publish the registry, or rely on a cached local image for recovery.
 
 ### Image dependencies and separate cleanup decision
 
-- `pre`, `baseline`, `returned`, `reinstall`, `upgrade` and `upgraded` contain no
+- `pre`, `baseline`, `returned`, `reinstall`, `upgrade`, `candidate`, `schema28` and
+  `upgraded` contain no
   site that needs a test image. `final` follows retirement.
 - `folders` and the promotion safety archives of D contain live sites that need
   one of the two images, and the proxy archives need its origins. Record their
@@ -1965,7 +2057,7 @@ publish the registry, or rely on a cached local image for recovery.
 
 The finished guide was run in order on 23 December 2026 in a fresh disposable
 Ubuntu 24.04 guest on ARM64, except for the parts in the table below. It ran
-with real Docker, Caddy, systemd and the ARM64 packages of the same three
+with real Docker, Caddy, systemd and the ARM64 packages of the same
 revisions. A real browser made every dashboard change of blocks 23–27 in the
 packaged dashboard. The guest began on v0.3.13-rc.4 with inventory 27 and queue
 6, two original sites, one retired site and one disabled timer. The reload
@@ -1993,6 +2085,20 @@ Extra checks: *no* at the upgrade question left inventory 27 unchanged. The
 lost-shell block restored every helper. The registry restarted from the same
 files. The recovery swaps and a restore of `upgrade` were not tried with this
 guide.
+
+The guide was run again for rc.4 on the same day in a fresh guest, now with one
+fully covered retired site. Blocks 16 and 17 of the earlier guide came first:
+rc.3 refused the upgrade with the message seen on the VPS, block 17 reported
+inventory 27 and dispatch was resumed. Then gate R and every later block ran in
+order with rc.4 and reached 28. The reload totals were the same. Both monitors
+made 170 checks without a failure.
+
+That run stopped four times and went on from the same step. None was a fault in
+Keelstead or in a block. Block R1 refused a checkout with an uncommitted file. A
+lab image was missing in block 19. The registry started too slowly for the lab
+script before block 20. The click script stopped watching a promotion in block 24
+that had succeeded. Block 3 ran without its checkout comparison, because the
+checkout is now at rc.4.
 
 After the first review the interrupted-upgrade check, `hidden` and the retirement
 loop were corrected and the whole guide was run again in a fresh guest. The lab's
