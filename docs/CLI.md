@@ -223,7 +223,7 @@ printf '%s\n' '[["php","artisan","migrate","--force"]]' |
 
 Keelstead verifies every argument array against the corresponding staged command fingerprint before it creates the backup. The input limit is 1 MiB. Never put a credential into a command argument. `expand` is your compatibility declaration. Keelstead cannot prove the effects of arbitrary migration code. Defer destructive changes to a separate maintenance window.
 
-For a **static site**, use the same check and confirmation commands without schema or command flags. Production receives an independent copy of the verified static bundle. For a **reverse proxy**, also supply `--upstream=URL` to both commands. Production also receives a copy of the files that staging tested, and `--check` prints their number and size. A staging release without files removes them from production. Explicitly authorize the production URL first. The approval binds its pinned address. Staging keeps its dedicated test endpoint.
+For a **static site**, use the same check and confirmation commands without schema or command flags. Production receives an independent copy of the verified static bundle. For a **reverse proxy**, also supply `--upstream=URL` to both commands. Production also receives a copy of the files that staging tested, and `--check` prints their number and size. A staging release without files removes them from production. The check then warns with the number of files and their size. Explicitly authorize the production URL first. The approval binds its pinned address. Staging keeps its dedicated test endpoint.
 
 Promotion preview validates routes without reloading Caddy. Successful promotions, updates and rollbacks on an existing hostname with a current configuration also avoid a reload for all site types. Check [which operations can interrupt opening or idle connections](DEPLOYMENT.md#switching-traffic) before scheduling other changes.
 
@@ -436,6 +436,8 @@ Successful launches print a loopback URL reachable on the server. The current ro
 | `site deploy DOMAIN … --root=FOLDER` | Choose the folder with a new image, bundle or set of proxy files. `--default-root` clears it. Without either option the active folder is kept. |
 
 Test the candidate, then [activate it](#routing-and-rollback) as usual. To try the folder on staging first, run the same command on the staging domain and [promote the release](#promote-a-tested-release). Rollback restores the folder of the earlier release, even when only the folder changed.
+
+A tested migration belongs to the folder it ran in. `site migrations` and the promotion check print it as `folder=`. If staging moved to another folder afterwards, promotion stops before the backup and names both folders. Put the tested folder back, promote, then change the folder as its own release.
 
 Keelstead checks the folder before the candidate starts and never corrects a name. A missing folder, a link, a folder that the application cannot open and an image without a usable working directory are refused. The live release keeps running. For PHP, remove `SERVER_ROOT` from the environment first. With `.` a PHP site can expose project files such as `composer.json`, so the command prints a warning.
 
@@ -684,7 +686,7 @@ The export writes structured inventory events as JSON lines to standard output. 
 
 ## Inventory schema 28
 
-**New in v0.3.14.** Installing v0.3.14 changes no data. A server on schema 27 keeps every earlier feature and can still return to v0.3.13. Schema 28 adds [release folders](#release-folders) and [files before a proxied application](DEPLOYMENT.md#files-before-the-application).
+**New in v0.3.14.** See the [upgrade guide](UPGRADE-v0.3.14.md) for the whole procedure. Installing v0.3.14 changes no data. A server on schema 27 keeps every earlier feature and can still return to v0.3.13. Schema 28 adds [release folders](#release-folders) and [files before a proxied application](DEPLOYMENT.md#files-before-the-application).
 
 **This upgrade is one-way. v0.3.13 cannot open schema 28.** Returning needs an offline restore of the set taken before the upgrade, which loses all later work.
 
