@@ -202,7 +202,12 @@ func listen(path string, api Identity) (*net.UnixListener, error) {
 	if e := checkNode(filepath.Dir(path), os.ModeDir|0710, api.GID); e != nil {
 		return nil, e
 	}
-	if e := checkNode(path, os.ModeSocket|0660, api.GID); e == nil {
+	// The agent lock is held and only root can write here. A root socket is a
+	// leftover, even if a kill came before its group and mode were set.
+	if st, e := os.Lstat(path); e == nil {
+		if st.Mode().Type() != os.ModeSocket || st.Sys().(*syscall.Stat_t).Uid != 0 {
+			return nil, errors.New("unexpected file at " + path)
+		}
 		if e = os.Remove(path); e != nil {
 			return nil, e
 		}

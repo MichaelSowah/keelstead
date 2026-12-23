@@ -715,6 +715,8 @@ Check your sites, take a new full backup and resume dispatch. Existing releases 
 
 Read-only inspection refuses rollback journals, WAL and shared-memory files. Let active writers settle before diagnosing a crash. Freeze submissions and timers, preserve the evidence and use the matching reviewed v0.3.7 CLI as local root on the affected host. An already-current `inventory upgrade` can leave an inactive journal in place.
 
+A running agent rolls back an unfinished inventory write itself before its next read. To preserve such a journal as evidence, stop the agent first.
+
 ```bash
 keelstead inventory recover
 ```

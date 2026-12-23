@@ -25,7 +25,7 @@ func TestCIScopeAndLostReply(t *testing.T) {
 	defer srv.Close()
 	d := &testDocker{port: uint16(srv.Listener.Addr().(*net.TCPAddr).Port)}
 	r := &testRoutes{file: routing.Config{File: []byte(routing.Bootstrap)}}
-	m := SiteManager{l, func() []Check { return nil }, func() error { return nil }, func() (candidateEngine, error) { return d, nil }, r}
+	m := SiteManager{l, func() []Check { return nil }, func() error { return nil }, func() (candidateEngine, error) { return d, nil }, r, false}
 	const domain = "ci.test"
 	const repo = "ghcr.io/demo/api"
 	spec := site.Spec{Domain: domain, Type: "go", Port: 8080, Health: "/health"}

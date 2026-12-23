@@ -876,6 +876,7 @@ func (m SiteManager) Recover(j agent.Job) agent.Result {
 }
 
 func (m SiteManager) ServeAgent(ctx context.Context) error {
+	m = m.forAgent()
 	if err := m.supported(); err != nil {
 		return err
 	}

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"time"
 
 	"github.com/keelstead/keelstead/internal/engine"
 	"github.com/keelstead/keelstead/internal/inventory"
@@ -22,14 +23,47 @@ type SiteManager struct {
 	supported func() error
 	connect   func() (candidateEngine, error)
 	router    router
+	settles   bool
 }
 
 func Sites() SiteManager {
-	return SiteManager{production, Services, Supported, func() (candidateEngine, error) { return engine.Local() }, routing.System()}
+	return SiteManager{production, Services, Supported, func() (candidateEngine, error) { return engine.Local() }, routing.System(), false}
 }
 
 func (m SiteManager) withInventory(write bool, fn func(*inventory.Store, inventory.Server) error) error {
 	return m.inventoryContext(context.Background(), write, fn)
+}
+
+// forAgent returns the manager of the running agent. Its reads first undo a
+// write that a killed program left unfinished. Other commands only report it.
+func (m SiteManager) forAgent() SiteManager {
+	m.settles = true
+	return m
+}
+
+// settle lets SQLite roll back an unfinished write under the writer lock. A
+// busy lock is an error. Its holder may still be writing, so try again later.
+func (l layout) settle(ctx context.Context) error {
+	// Keep the caller's own admission out of this separate, short one.
+	clean, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	defer context.AfterFunc(ctx, cancel)()
+	guard, err := l.admitWriter(clean)
+	if err != nil {
+		return err
+	}
+	defer guard.Close()
+	if err = l.checkRestore(); err != nil {
+		return err
+	}
+	if err = private(l.database(), false); err != nil {
+		return err
+	}
+	s, err := inventory.Open(l.database(), false)
+	if err != nil {
+		return err
+	}
+	return s.Close()
 }
 
 func (l layout) admitWriter(ctx context.Context) (*admission, error) {
@@ -83,6 +117,11 @@ func (m SiteManager) inventoryContext(ctx context.Context, write bool, fn func(*
 		return err
 	}
 	s, err := inventory.Open(l.database(), !write)
+	if m.settles && !write && inventory.NeedsRollback(err) {
+		if err = l.settle(ctx); err == nil {
+			s, err = inventory.Open(l.database(), true)
+		}
+	}
 	if err != nil {
 		return err
 	}
