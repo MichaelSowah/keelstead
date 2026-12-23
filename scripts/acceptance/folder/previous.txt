@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+package host
+
+import (
+	"encoding/json"
+	"os"
+	"os/exec"
+	"strings"
+	"testing"
+
+	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/inventory"
+)
+
+func TestFolderReader(t *testing.T) {
+	requireVersion(t, "v0.3.13")
+	m, l := openLab(t)
+	writeFacts(t, "/work/previous.json", collectFacts(t, m, l))
+	a, stop := labAgent(t, m)
+	b := a.success(agent.Request{Operation: "backup"})
+	stop()
+	_, e := m.VerifyBackup(b.Result)
+	must(t, e)
+	l.Jobs, l.Backups = append(l.Jobs, b.ID), append(l.Backups, b.Result)
+	raw, e := json.Marshal(l)
+	must(t, e)
+	must(t, os.WriteFile(os.Getenv("KS_LAB"), raw, 0600))
+	t.Log("tagged release read everything and added a verified full backup")
+}
+
+func TestFolderRefusal(t *testing.T) {
+	requireVersion(t, "v0.3.13")
+	m, _ := openLab(t)
+	want := "unsupported inventory schema 28 (this build supports up to 27)"
+	before := fileHash(t, m.host.database())
+	for _, write := range []bool{false, true} {
+		if e := m.withInventory(write, func(*inventory.Store, inventory.Server) error { t.Fatal("opened"); return nil }); e == nil || !strings.Contains(e.Error(), want) {
+			t.Fatal(write, e)
+		}
+	}
+	if _, e := m.Backup(t.Context(), "", "test"); e == nil {
+		t.Fatal("backed up a newer inventory")
+	}
+	live := fileHash(t, production.database())
+	for _, args := range [][]string{{"site", "list"}, {"doctor"}, {"backup", "create"}, {"site", "stop", "static.test"}} {
+		out, e := exec.Command("keelstead", args...).CombinedOutput()
+		if e == nil {
+			t.Fatalf("%v accepted: %s", args, out)
+		}
+		t.Logf("%v refused: %s", args, strings.TrimSpace(string(out)))
+	}
+	if fileHash(t, m.host.database()) != before || fileHash(t, production.database()) != live {
+		t.Fatal("a refused command changed the inventory")
+	}
+	t.Log("schema 28 refused for reading and writing with an unchanged file")
+}

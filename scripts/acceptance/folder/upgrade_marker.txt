@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+package host
+
+import (
+	"database/sql"
+	"testing"
+
+	"filippo.io/age"
+)
+
+const folderSchemaReady = false
+
+// Step A only: schema 28 does not exist yet, so set the version by hand.
+func folderUpgrade(t *testing.T, m SiteManager, _ age.Identity) error {
+	db, e := sql.Open("sqlite", m.host.database())
+	if e != nil {
+		return e
+	}
+	defer db.Close()
+	_, e = db.Exec("PRAGMA user_version=28")
+	return e
+}
