@@ -701,7 +701,7 @@ The export writes structured inventory events as JSON lines to standard output. 
 
 1. Finish the [schema 27 upgrade](#inventory-27-and-the-retirement-audit) first. The command refuses to skip a step.
 2. Let running work finish, resolve holds and pause agent dispatch. An existing queue must be idle and paused.
-3. Take a full host backup, [verify it off the server](BACKUP-RECOVERY.md#check-a-downloaded-archive) and save the matching programs, inventory, queue and settings. The backup must be less than 24 hours old, and nothing may change the inventory after it.
+3. Take a full host backup, [verify it off the server](BACKUP-RECOVERY.md#check-a-downloaded-archive) and save the matching programs, inventory, queue and settings. Take it with v0.3.14. The upgrade refuses a v0.3.13 backup that covers retired sites. The backup must be less than 24 hours old, and nothing may change the inventory after it.
 4. Run the upgrade with the UUID of that backup. Read the server, backup and date at the terminal, then type `yes`.
 
 ```bash

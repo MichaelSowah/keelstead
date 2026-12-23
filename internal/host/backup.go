@@ -402,6 +402,7 @@ func (l layout) capture(ctx context.Context, m *backup.Manifest, fn func(string,
 	if err = renameNew(tmp, filepath.Join(root, r.ID)); err != nil {
 		return Receipt{}, err
 	}
+	published := guard
 	if p != nil {
 		// Keep each published fallback locked through the rest of this capture.
 		p.pins = append(p.pins, guard)
@@ -410,7 +411,7 @@ func (l layout) capture(ctx context.Context, m *backup.Manifest, fn func(string,
 	if err = parent.Sync(); err != nil {
 		return r, err
 	}
-	return r, l.recordArchiveCoverage(ctx, m, r)
+	return l.publishCoverage(ctx, m, published, r)
 }
 
 // Bound rollback latency during the final ciphertext verification to

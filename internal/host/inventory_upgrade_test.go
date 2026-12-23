@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"testing"
 
+	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/backup"
@@ -402,6 +403,127 @@ func TestInventoryUpgradeChangeDuringCapture(t *testing.T) {
 			checkInventoryVersion(t, m, 25)
 			fresh, _, _ := openBackup(t, m, key, "")
 			changed, err = m.UpgradeInventory(t.Context(), fresh.ID, nil, acceptUpgrade)
+			must(t, err)
+			if !changed {
+				t.Fatal("fresh backup didn't allow retry")
+			}
+		})
+	}
+}
+
+// A retired site makes the backup publish coverage after its own snapshot.
+// That write must not make the recovery point look out of date.
+func purgeSchemaFixture(t *testing.T) (SiteManager, age.Identity, site.Site) {
+	t.Helper()
+	m, key := backupFixture(t)
+	var err error
+	m.host.data, err = filepath.EvalSymlinks(m.host.data)
+	must(t, err)
+	upgradeForNode(t, m, key)
+	r, _, _ := openBackup(t, m, key, "")
+	_, err = m.UpgradeInventoryTo(t.Context(), 27, r.ID, nil, acceptUpgrade)
+	must(t, err)
+	first, err := m.Create(site.Spec{Domain: "a.test", Type: "docker", Port: 80, Health: "/"})
+	must(t, err)
+	_, err = m.Create(site.Spec{Domain: "z.test", Type: "static", Health: "/"})
+	must(t, err)
+	gone, err := m.Create(site.Spec{Domain: "gone.test", Type: "static", Health: "/"})
+	must(t, err)
+	must(t, m.Delete(t.Context(), gone.Domain, Confirmation(gone)))
+	return m, key, first
+}
+
+func TestInventoryUpgradeRetiredSite(t *testing.T) {
+	for _, mode := range []string{"direct", "scheduled", "queued"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := t.Context()
+			m, key, first := purgeSchemaFixture(t)
+			var r Receipt
+			var err error
+			switch mode {
+			case "direct":
+				r, err = m.Backup(ctx, "", "test")
+			case "scheduled":
+				r, err = m.ScheduledBackup(ctx, first.ServerID, "host", "test")
+			case "queued":
+				a, stop := labAgent(t, m)
+				j := a.success(agent.Request{Operation: "backup"})
+				a.call("pause", "", nil)
+				stop()
+				r.ID = j.Result
+			}
+			must(t, err)
+			saved, err := m.VerifyBackup(r.ID)
+			must(t, err)
+			if mode != "queued" && saved != r {
+				t.Fatal("returned an outdated receipt", r, saved)
+			}
+			b, err := backup.Verify(bytes.NewReader(plaintext(t, m, key, saved)), r.ID)
+			must(t, err)
+			if b.Coverage == nil || len(b.Coverage.Targets) != 1 || b.Coverage.Targets[0].Incomplete {
+				t.Fatal("retired site isn't covered", b.Coverage)
+			}
+			db, err := inventory.Open(m.host.database(), true)
+			must(t, err)
+			must(t, db.VerifyCoverage(ctx, read(t, m.host.key()), archiveProof(&b, saved, b.Coverage.Targets[0], b.Coverage.Digest())))
+			must(t, db.Close())
+			changed, err := m.UpgradeInventoryTo(ctx, 28, r.ID, nil, acceptUpgrade)
+			must(t, err)
+			if !changed {
+				t.Fatal("refused current backup")
+			}
+			checkInventoryVersion(t, m, 28)
+		})
+	}
+}
+
+func TestInventoryUpgradeRetiredSiteStale(t *testing.T) {
+	for _, mode := range []string{"during direct", "during scheduled", "during queued", "after"} {
+		t.Run(mode, func(t *testing.T) {
+			m, _, first := purgeSchemaFixture(t)
+			edited := false
+			edit := func() {
+				_, err := m.ChangeSettings(first.Domain, map[string]site.Setting{"X": {Value: "after"}})
+				must(t, err)
+				edited = true
+			}
+			ctx := agent.WithProgress(t.Context(), func(step string) {
+				if step == "copying z.test" && !edited && mode != "after" {
+					edit()
+				}
+			})
+			var r Receipt
+			var err error
+			switch mode {
+			case "during scheduled":
+				r, err = m.ScheduledBackup(ctx, first.ServerID, "host", "test")
+			case "during queued":
+				req := agent.Request{Operation: "backup", ID: uuid.NewString()}
+				binding, e := m.Bind(req)
+				must(t, e)
+				outcome := m.Execute(ctx, agent.Job{Binding: binding, ID: req.ID}, req, func() bool { return true })
+				if outcome.State != agent.Success {
+					t.Fatal(outcome)
+				}
+				r.ID = outcome.Info
+			default:
+				r, err = m.Backup(ctx, "", "test")
+			}
+			must(t, err)
+			if mode == "after" {
+				edit()
+			}
+			if !edited {
+				t.Fatal("inventory didn't change")
+			}
+			changed, err := m.UpgradeInventoryTo(t.Context(), 28, r.ID, nil, acceptUpgrade)
+			if changed || err == nil || !strings.Contains(err.Error(), "new full backup") {
+				t.Fatal("accepted stale backup", err)
+			}
+			checkInventoryVersion(t, m, 27)
+			fresh, err := m.Backup(t.Context(), "", "test")
+			must(t, err)
+			changed, err = m.UpgradeInventoryTo(t.Context(), 28, fresh.ID, nil, acceptUpgrade)
 			must(t, err)
 			if !changed {
 				t.Fatal("fresh backup didn't allow retry")

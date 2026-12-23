@@ -14,6 +14,7 @@ import re
 import select
 import signal
 import socket
+import sqlite3
 import ssl
 import subprocess
 import sys
@@ -595,6 +596,14 @@ def proxy():
     return site
 
 
+def evidence(bid):
+    db = sqlite3.connect('file:/var/lib/keelstead/keelstead.db?mode=ro', uri=True)
+    try:
+        return db.execute('select count(*) from purge_coverage where archive_id=?', (bid,)).fetchone()[0]
+    finally:
+        db.close()
+
+
 def upgrade():
     def full():
         bid = field(ks('backup', 'create'), 'Backup')
@@ -608,12 +617,23 @@ def upgrade():
             ks('site', 'create', site.domain, '--type=static')
             site.deploy('--dir=' + bundle('before', {'index.html': 'before', 'web/index.html': 'before web'}))
             refused('--to=28', 'site', 'root', site.domain, 'web', '--private', '--expected-revision=1')
-        out = confirm('inventory', 'upgrade', '--to=%d' % to, '--backup=' + full())
+            # The backup of a retired site adds removal evidence to the
+            # inventory after its own snapshot. It still allows the upgrade.
+            old = Site('retired.test')
+            ks('site', 'create', old.domain, '--type=static')
+            old.deploy('--dir=' + str(LAB / 'before'))
+            stale = full()
+            retire(old.domain)
+            refused('inventory changed since backup', 'inventory', 'upgrade', '--to=28', '--backup=' + stale)
+        bid = full()
+        if to == 28:
+            assert evidence(bid) == 1, 'the lab needs a fully covered retired site'
+        out = confirm('inventory', 'upgrade', '--to=%d' % to, '--backup=' + bid)
         assert 'schema %d' % to in out, out
     expect('before.test', (200, 'before'))
     site.root('web')
     expect('before.test', (200, 'before web'))
-    ok('schema 27 refuses folders and keeps serving; schema 28 keeps the site and allows them')
+    ok('schema 27 refuses folders and keeps serving; schema 28 keeps the site and allows them, also with a retired site')
     return site
 
 
