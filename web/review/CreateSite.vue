@@ -12,7 +12,13 @@ const container = computed(() => ![2, 4].includes(f.value.type))
 const kind = computed(() => types[f.value.type]?.[0])
 const laravel = computed(() => f.value.type === 0 && f.value.preset === 'Laravel')
 const repositories = ['northline/shop', 'northline/customer-portal', 'northline/docs']
-watch(f, () => { flow.error = '' }, { deep: true, flush: 'sync' })
+watch(
+  f,
+  () => {
+    flow.error = ''
+  },
+  { deep: true, flush: 'sync' }
+)
 function fileSelected(e) {
   f.value.file = e.target.files[0]?.name || ''
   e.target.value = ''
@@ -86,13 +92,7 @@ function submit() {
             </div>
             <div class="row flowHint wrap">
               GitHub samples
-              <UButton
-                v-for="repo in repositories"
-                :key="repo"
-                class="link"
-                variant="link"
-                @click="f.repo = repo"
-              >
+              <UButton v-for="repo in repositories" :key="repo" class="link" variant="link" @click="f.repo = repo">
                 {{ repo.split('/')[1] }}
               </UButton>
             </div>
@@ -121,18 +121,12 @@ function submit() {
         </section>
 
         <section class="card">
-          <h2>Domain &amp; access</h2>
-          <label
-            >Domain
-            <UInput v-model="f.domain" variant="none" class="controlField" placeholder="shop.example.com" />
-          </label>
-          <small v-if="!f.private">Point the domain to this server. Keelstead sets up HTTPS automatically.</small>
-          <small v-else>You can check the site privately before pointing your domain here.</small>
+          <h2>Who can open this site?</h2>
           <div class="flowAccess" role="group" aria-label="Who can open this site?">
             <UButton
               v-for="[privateSite, icon, title, caption] in [
                 [false, 'globe', 'Everyone', 'Put it online after checks'],
-                [true, 'lock-keyhole', 'Only me for now', 'Start with a private preview']
+                [true, 'lock-keyhole', 'Only me for now', 'No domain needed']
               ]"
               :key="title"
               variant="link"
@@ -147,6 +141,18 @@ function submit() {
               <Icon :name="f.private === privateSite ? 'circle-check' : 'circle'" :size="16" />
             </UButton>
           </div>
+          <div v-if="f.private" class="previewAddress" role="status">
+            <span>Temporary address</span>
+            <strong>{{ f.previewAddress }}</strong>
+            <small>Only you can open this preview. Add your domain when you choose <b>Put online</b>.</small>
+          </div>
+          <template v-else>
+            <label
+              >Domain
+              <UInput v-model="f.domain" variant="none" class="controlField" placeholder="shop.example.com" />
+            </label>
+            <small>Point the domain to this server. Keelstead sets up HTTPS automatically.</small>
+          </template>
         </section>
 
         <section v-if="container" class="card">
@@ -265,7 +271,7 @@ function submit() {
 
       <section class="card flowSummary">
         <h2>Site summary</h2>
-        <strong class="flowDomain">{{ f.domain.trim() || 'Your domain' }}</strong>
+        <strong class="flowDomain">{{ f.private ? f.previewAddress : f.domain.trim() || 'Your domain' }}</strong>
         <dl>
           <div>
             <dt>{{ sources[f.source] }}</dt>

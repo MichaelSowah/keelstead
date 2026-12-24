@@ -333,4 +333,4 @@ Object.assign(s, {
   login: false
 })
 
-export { s, site, makeStage, host, newID }
+export { s, site, makeStage, host, newID, certificate }

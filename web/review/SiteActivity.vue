@@ -2,7 +2,9 @@
 import { computed } from 'vue'
 import { useDashboard } from '../dashboard/context.js'
 const { curr, s, when, taskDetails } = useDashboard()
-const recent = computed(() => s.jobs.filter((j) => j.target === curr.value.name).slice(0, 4))
+const recent = computed(() =>
+  s.jobs.filter((j) => j.target === curr.value.name || j.target === curr.value.previewAddress).slice(0, 4)
+)
 </script>
 <template>
   <div class="card flowActivity" v-if="recent.length">

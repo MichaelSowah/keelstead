@@ -122,6 +122,17 @@
 .flowAccess button span {
   flex: 1;
 }
+.previewAddress {
+  margin-top: 16px;
+  color: var(--nav);
+  font-size: 13px;
+}
+.previewAddress strong {
+  display: block;
+  margin-top: 4px;
+  color: var(--ink);
+  font-size: 15px;
+}
 .flowAccess button[aria-pressed='true'] {
   background: var(--light);
   border-color: var(--blue);

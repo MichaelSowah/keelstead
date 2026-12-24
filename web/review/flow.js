@@ -3,7 +3,7 @@
 import { reactive } from 'vue'
 import { types } from '../dashboard/data.js'
 import { upstreamError } from '../dashboard/serving.js'
-import { site } from './fixture.js'
+import { site, newID, certificate } from './fixture.js'
 
 export const choices = [
   ['Laravel', 0, 'PHP with queues and schedules', 'layers'],
@@ -21,6 +21,7 @@ export const sources = { git: 'Repository', files: 'Upload files', image: 'Docke
 function defaults() {
   return {
     domain: '',
+    previewAddress: 'site-' + newID() + '.preview.test',
     type: null,
     source: 'git',
     repo: '',
@@ -60,8 +61,12 @@ export function sourceName(f) {
 }
 
 function buildSite(f) {
-  const a = site(f.domain, f.type, 1, null, 0, 'First version')
+  const a = site(f.private ? f.previewAddress : f.domain, f.type, 1, null, 0, 'First version')
   a.privatePreview = f.private
+  if (f.private) {
+    a.previewAddress = f.previewAddress
+    a.domains = [{ Domain: a.name, Issuer: '—', Expires: '—', Status: 'Private preview' }]
+  }
   a.sourceKind = f.source
   a.version = a.releases[0].version = f.version
   a.settings.Source = sourceName(f)
@@ -121,13 +126,13 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
   function localService(a, origin = a.settings.Upstream) {
     return a.type === 4 && /^(127\.|localhost$|\[::1\]$)/.test(new URL(origin).hostname)
   }
-  function expose(a, origin, proceed) {
+  function expose(a, origin, proceed, domain = a.name) {
     confirm(
       'Publish local service?',
-      'Anyone visiting ' + a.name + ' will reach this service on your server.',
+      'Anyone visiting ' + domain + ' will reach this service on your server.',
       'Put online',
       proceed,
-      { facts: [['Destination', origin]], match: a.name }
+      { facts: [['Destination', origin]], match: domain }
     )
   }
   function resolve(page, id) {
@@ -173,14 +178,20 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
     flow.error = ''
     show('configure')
   }
+  function domainError(domain) {
+    if (!validDomain(domain)) return 'Enter a domain like shop.example.com, without https:// or a path.'
+    if (domain === 'preview.test' || domain.endsWith('.preview.test'))
+      return 'Choose a domain outside the temporary preview addresses.'
+    if (exists(domain) || flow.runs.some((r) => r.creating && r.status === 'running' && r.a.name === domain))
+      return 'This domain is already in use. Choose another one.'
+    return ''
+  }
   function validate(f) {
-    f.domain = f.domain.trim().toLowerCase()
-    if (
-      !validDomain(f.domain) ||
-      exists(f.domain) ||
-      flow.runs.some((r) => r.creating && r.status === 'running' && r.a.name === f.domain)
-    )
-      return 'Choose a valid, unused domain.'
+    if (!f.private) {
+      f.domain = f.domain.trim().toLowerCase()
+      const error = domainError(f.domain)
+      if (error) return error
+    }
     if (!sourceName(f)) return 'Choose a source for your site.'
     if (f.source === 'proxy') return upstreamError(f.upstream)
     if (f.source === 'files' && !/\.zip$/i.test(f.file)) return 'Choose a ZIP archive.'
@@ -216,7 +227,7 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
       ['Checking the site', 'GET ' + (a.container ? f.health : a.settings.Upstream || '/')],
       [
         f.private ? 'Opening your private preview' : 'Putting the site online',
-        f.private ? 'Private route' : 'HTTPS · ' + f.domain
+        f.private ? a.name : 'HTTPS · ' + f.domain
       ]
     )
     const daily = f.daily
@@ -382,20 +393,48 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
   }
   function publish(a) {
     const revision = a.rev
-    function putOnline() {
-      if (a.rev !== revision || a.stopped || a.retired)
+    const temporary = a.name
+    const local = localService(a)
+    function putOnline(domain) {
+      if (!a.privatePreview || a.name !== temporary || a.rev !== revision || a.stopped || a.retired || pending(a))
         return result(a, 'The site changed. Review it again before publishing.')
+      const error = domainError(domain)
+      if (error) return result(a, error)
+      a.name = domain
+      a.domains[0] = { Domain: domain, ...certificate(74) }
+      for (const schedule of s.schedules) {
+        if (schedule.Scope === temporary) schedule.Scope = domain
+      }
+      if (a.routing) {
+        for (const config of [a.routing.draft, a.routing.history[0].data]) {
+          if (config.primary === temporary) config.primary = domain
+          delete config['alias:' + temporary]
+        }
+      }
       a.privatePreview = false
       job('Site published', a.name)
       result(a, a.name + ' is online over HTTPS.')
     }
-    if (localService(a)) return expose(a, a.settings.Upstream, putOnline)
     confirm(
-      'Put ' + a.name + ' online?',
-      'Anyone with the address will be able to open this site over HTTPS.',
-      'Put online',
-      putOnline,
-      { facts: [['Release', 'r' + a.rev]] }
+      'Put site online?',
+      'Point your domain to this server. It will replace the temporary address and anyone can visit over HTTPS.',
+      local ? 'Review public access' : 'Put online',
+      ({ Domain }) => {
+        if (local) expose(a, a.settings.Upstream, () => putOnline(Domain), Domain)
+        else putOnline(Domain)
+      },
+      {
+        facts: [
+          ['Private preview', temporary],
+          ['Release', 'r' + revision]
+        ],
+        fields: [['Domain']],
+        values: { Domain: '' },
+        validate(values) {
+          values.Domain = values.Domain.trim().toLowerCase()
+          return domainError(values.Domain)
+        }
+      }
     )
   }
   function restart(a) {
