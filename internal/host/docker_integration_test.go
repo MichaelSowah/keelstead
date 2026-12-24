@@ -97,7 +97,7 @@ func TestDockerReplacementFailure(t *testing.T) {
 			return err
 		}
 		defer d.Close()
-		s.Candidate, err = db.BeginCandidate(s, third, 1)
+		s.Candidate, err = db.BeginCandidate(s, third, "", 1)
 		if err != nil {
 			return err
 		}

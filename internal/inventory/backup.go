@@ -131,6 +131,7 @@ func (s *Store) BackupRecords(ctx context.Context, item site.Site) (map[string][
 		{10, "origins", "SELECT * FROM origins WHERE site_id=? ORDER BY url"},
 		{1, "migration_jobs", "SELECT j.*,r.id AS review_id,r.step AS review,r.finished_at AS reviewed_at FROM jobs j LEFT JOIN jobs r ON r.operation='site.migration.review' AND r.target=j.id WHERE j.target=? AND j.operation='site.migrate' ORDER BY j.rowid"},
 		{15, "migrations", "SELECT m.*,j.step,j.started_at,j.finished_at FROM migrations m JOIN jobs j ON j.id=m.job_id WHERE environment_id=? ORDER BY job_id"},
+		{FolderSchemaVersion, "migration_folders", "SELECT f.* FROM migration_folders f JOIN migrations m ON m.job_id=f.job_id WHERE m.environment_id=? ORDER BY f.job_id"},
 		{processVersion, "processes", processes},
 		{workerGroupVersion, "suspended_processes", "SELECT " + definitionColumns + " FROM suspended_processes WHERE environment_id=? ORDER BY role,group_name,generation"},
 		{19, "promotions", "SELECT p.* FROM promotions p JOIN candidates c ON c.job_id=p.candidate_id WHERE c.site_id=? ORDER BY p.rowid"},

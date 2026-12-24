@@ -181,6 +181,12 @@ async function run(engine) {
     assert.match(await p.locator('[role=alert]').innerText(), /Sign-in failed/)
     await signIn()
     await wait('.overview')
+    // Shorter local loop while working on one screen.
+    if (process.env.KS_ONLY === 'folders') {
+      await require('./folders.cjs')({p,base,click,report,check,sizes,confirmation,dialog,signIn})
+      assert.deepEqual([report.errors,report.external,report.violations],[[],[],[]])
+      return console.log(name,'folders passed')
+    }
     assert.equal(new URL(p.url()).pathname,site)
     assert.equal(await current(),'Sites')
     assert.match(squash(await p.locator('.overview').innerText()), /Configured memory 512 MiB · Pending Live limit 256 MiB/)
@@ -293,13 +299,13 @@ async function run(engine) {
     assert.match(p.url(),/#settings$/)
     await wait('.domainSettings')
     assert.equal(await p.locator('#siteDomain').inputValue(),'northline.app')
-    assert.equal(await p.locator('#siteRoot').inputValue(),'Custom root folders are planned for v0.3.14')
+    assert.equal(await p.locator('#siteRoot').inputValue(),'public')
     assert.equal(await p.locator('#siteRoot').getAttribute('readonly'),'')
     assert.equal(await p.locator('#sitePort').inputValue(),'8080')
     assert.equal(await p.locator('#sitePort').getAttribute('readonly'),'')
-    assert.match(await p.locator('.domainSettings').innerText(),/Root directory[\s\S]*The image sets the folder[\s\S]*Change the domain and port with the CLI/)
-    for (const name of ['Browse directory','Save changes'])
-      assert.equal(await p.locator('.domainSettings').getByRole('button',{name}).getAttribute('aria-disabled'),'true')
+    assert.match(await p.locator('.domainSettings').innerText(),/Root directory[\s\S]*Serves files from \/app\/public[\s\S]*Production changes when you promote a tested release[\s\S]*Change on staging/)
+    assert.equal(await p.locator('.domainSettings').getByRole('button',{name:'Browse directory'}).getAttribute('aria-disabled'),'true')
+    assert(await p.locator('.domainSettings').getByRole('button',{name:'Save changes'}).isDisabled())
     const runtime = p.locator('#runtime')
     await runtime.locator('dl').first().waitFor()
     assert.match(squash(await runtime.locator('dl').first().innerText()),/Configured memory 512 MiB · Pending Live limit 256 MiB Uploads Enabled/)
@@ -1155,6 +1161,7 @@ async function run(engine) {
     const simulate = async (url,status,body,headers={})=>{
       await p.route(url, r=>r.fulfill({status,json:body,headers}),{times:1})
     }
+    await require('./folders.cjs')({p,base,click,report,check,sizes,confirmation,dialog,signIn})
     await require('./backups.cjs')({p,name,base,site,click,wait,report,check,simulate,signIn,signedOut,dialog,notice})
     for (const state of ['stopped','registered','unknown']) {
       await simulate('**/api/v1'+site,200,{id:site.split('/').pop(),domain:'states.test',type:'go',state,revision:2,workers:[],lastBackupAt:null,schedulerState:'disabled'})
@@ -1486,7 +1493,7 @@ async function run(engine) {
     const readyCandidate=async (i,kind)=>{
       const path=site.slice(0,-1)+i
       await p.route('**/api/v1'+path+'/candidate',r=>r.fulfill({json:{environmentId:path.split('/').pop(),candidate:{
-        id:'22222222-2222-4222-8222-222222222222',step:'ready',digest:'sha256:'+'d'.repeat(64),kind,runtime:''}}}),{times:1})
+        id:'22222222-2222-4222-8222-222222222222',step:'ready',digest:'sha256:'+'d'.repeat(64),kind,runtime:'',folder:'',files:null}}}),{times:1})
       await deployPage(i)
     }
     await readyCandidate(2,'static')
@@ -1895,7 +1902,7 @@ async function run(engine) {
     assert.deepEqual(report.errors,[])
     assert.deepEqual(report.external,[])
     assert.deepEqual(report.violations,[])
-    assert(report.writes.every(path=>/^\/api\/v1\/environments\/[a-f0-9-]{36}\/(stage-(expire-14|prepare|create|seed|launch|activate|discard|approve-origin|approve-repository|memory|promote|retire)|worker-(enable|scale|disable)|scheduler-(enable|disable)|site-schedule|site-verify|site-push|site-backup-offsite|database-create|uploads-enable|env-set(\/cancel|\/lookup)?|env-unset|retire|launch|discard|activate|approve-origin|approve-repository|stop|start|restart|memory)(\/preview)?$/.test(path) || ['/api/v1/audit/export','/api/v1/audit/export/preview','/api/v1/audit/export/page','/api/v1/server/host-unschedule/preview','/api/v1/server/host-push/preview','/api/v1/server/host-backup/preview','/api/v1/reauth','/api/v1/login','/api/v1/logout',actionPath,actionPath+'/preview', '/api/v1'+site+'/rollback'].includes(path) || /^\/api\/v1\/(environments\/[a-f0-9-]{36}\/backups|jobs\/[a-f0-9-]{36}\/cancel)$/.test(path)))
+    assert(report.writes.every(path=>/^\/api\/v1\/environments\/[a-f0-9-]{36}\/(stage-(expire-14|prepare|create|seed|launch|root|activate|discard|approve-origin|approve-repository|memory|promote|retire)|worker-(enable|scale|disable)|scheduler-(enable|disable)|site-schedule|site-verify|site-push|site-backup-offsite|database-create|uploads-enable|env-set(\/cancel|\/lookup)?|env-unset|retire|launch|discard|activate|approve-origin|approve-repository|stop|start|restart|memory)(\/preview)?$/.test(path) || ['/api/v1/audit/export','/api/v1/audit/export/preview','/api/v1/audit/export/page','/api/v1/server/host-unschedule/preview','/api/v1/server/host-push/preview','/api/v1/server/host-backup/preview','/api/v1/reauth','/api/v1/login','/api/v1/logout',actionPath,actionPath+'/preview', '/api/v1'+site+'/rollback'].includes(path) || /^\/api\/v1\/(environments\/[a-f0-9-]{36}\/backups|jobs\/[a-f0-9-]{36}\/cancel)$/.test(path)))
     console.log(name,report.routes.join(' '),'passed')
   } catch(e) {
     console.log((await p.locator('body').innerText()).slice(0,280), report.errors.slice(0,3), report.violations.slice(0,2))

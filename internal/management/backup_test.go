@@ -32,7 +32,7 @@ func TestBackupHTTP(t *testing.T) {
 			return Response{Code: "invalid"}
 		}).ServeHTTP(httptest.NewRecorder(), r)
 	}
-	for code, status := range map[string]int{"accepted": 202, "replayed": 200, "conflict": 409, "stale_revision": 409, "backup_limit": 429, "insufficient_storage": 507, "invalid": 400, "origin": 403, "csrf": 403, "session": 401, "not_found": 404, "unavailable": 503} {
+	for code, status := range map[string]int{"accepted": 202, "replayed": 200, "conflict": 409, "stale_revision": 409, "folder_missing": 409, "folder_staging": 409, "backup_limit": 429, "insufficient_storage": 507, "invalid": 400, "origin": 403, "csrf": 403, "session": 401, "not_found": 404, "unavailable": 503} {
 		r := httptest.NewRequest("POST", path, strings.NewReader(body))
 		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set("Idempotency-Key", key)

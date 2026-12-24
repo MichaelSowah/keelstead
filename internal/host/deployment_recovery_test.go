@@ -21,7 +21,7 @@ func TestDashboardRecoveryBeforeFirstJob(t *testing.T) {
    database-create worker-enable worker-scale worker-disable scheduler-enable scheduler-disable env-set env-unset uploads-enable
    start stop restart memory approve-origin approve-repository launch discard activate retire
    stage-prepare stage-create stage-seed stage-approve-repository stage-approve-origin
-   stage-memory stage-launch stage-discard stage-activate stage-retire stage-promote`) {
+   stage-memory stage-launch stage-root stage-discard stage-activate stage-retire stage-promote`) {
 		t.Run(op, func(t *testing.T) {
 			if !management.DeploymentAction(op) {
 				t.Fatal("unknown action")

@@ -12,19 +12,28 @@ import (
 
 	"github.com/keelstead/keelstead/internal/host"
 	"github.com/keelstead/keelstead/internal/site"
+	"github.com/keelstead/keelstead/internal/static"
 )
 
 func (s *testSites) AuthorizeOrigin(_ context.Context, domain, url string, test bool) (site.Origin, error) {
 	return site.Origin{URL: url}, nil
 }
-func (s *testSites) Prepare(_ context.Context, domain, kind, input string, _ int64, _ bool) (site.Candidate, error) {
-	if kind != s.item.Type || input == "" {
-		return site.Candidate{}, site.ErrConflict
+func (s *testSites) PrepareRelease(_ context.Context, domain string, r host.DirectRelease) (p host.Prepared, err error) {
+	if r.Kind != s.item.Type || r.Input == "" {
+		return p, site.ErrConflict
 	}
-	return site.Candidate{Digest: "preview"}, nil
+	s.release, p.Digest = r, "preview"
+	if r.Folder != nil {
+		p.Folder = *r.Folder
+	}
+	if r.Files != nil && *r.Files != "" || r.Kind == "proxy" && r.Files == nil && r.Folder != nil {
+		p.Files, p.Served = "bundle", static.Served{Files: 2, Bytes: 1536}
+	}
+	return p, nil
 }
 
 type testSites struct {
+	release     host.DirectRelease
 	item        site.Site
 	databaseErr error
 }
@@ -68,12 +77,31 @@ func (s *testSites) Authorize(domain, repo string) error {
 	return nil
 }
 
-func (s *testSites) Launch(ctx context.Context, domain, image string, expected int64) (site.Candidate, error) {
+func (s *testSites) LaunchFolder(ctx context.Context, domain, image string, folder *string, expected int64) (site.Candidate, error) {
 	if err := s.item.Allows(image); err != nil {
 		return site.Candidate{}, err
 	}
+	s.release = host.DirectRelease{Folder: folder}
 	s.item.Candidate = site.Candidate{ID: "00000000-0000-4000-8000-000000000001", Image: image, Step: "ready", Port: 32768}
+	if folder != nil {
+		s.item.Candidate.Folder = *folder
+	}
 	return s.item.Candidate, nil
+}
+func (s *testSites) ChangeFolder(_ context.Context, domain, folder string, expected int64) (p host.Prepared, err error) {
+	if domain != s.item.Domain || expected != 3 {
+		return p, site.ErrMissing
+	}
+	p.ID, p.Step, p.Folder, p.Site = "changed", "ready", folder, s.item
+	switch s.item.Type {
+	case "proxy":
+		p.Digest, p.Files, p.Served = "origin", "bundle", static.Served{Files: 2, Bytes: 1536}
+	case "static":
+		p.Digest = "bundle"
+	default:
+		p.Image = "image"
+	}
+	return p, nil
 }
 
 func (s *testSites) Discard(domain, id string) error {
@@ -95,11 +123,15 @@ func (s *testSites) Status(domain string) (site.Site, error) {
 	}
 	return s.item, nil
 }
-func (s *testSites) Preview(domain, image string) (site.Plan, error) {
+func (s *testSites) Preview(domain, image string, folder *string) (site.Plan, error) {
 	if domain != s.item.Domain {
 		return site.Plan{}, host.ErrPending
 	}
-	return site.Plan{Site: s.item, Platform: "linux/amd64", Image: image}, nil
+	p := site.Plan{Site: s.item, Platform: "linux/amd64", Image: image}
+	if folder != nil {
+		p.Folder = *folder
+	}
+	return p, nil
 }
 
 func TestSiteCommands(t *testing.T) {
@@ -167,6 +199,130 @@ func TestInvalidSitesRejectedBeforeHostAccess(t *testing.T) {
 		var output bytes.Buffer
 		if code := siteCommand(strings.Fields(args), &output, &output, nil); code != 2 || strings.Contains(output.String(), "private-input") {
 			t.Errorf("%s: %d %s", args, code, output.String())
+		}
+	}
+}
+
+func TestProxyFilesOptions(t *testing.T) {
+	m := new(testSites)
+	run := func(args string) (int, string) {
+		var output bytes.Buffer
+		return siteCommand(strings.Fields(args), &output, &output, m), output.String()
+	}
+	if code, out := run("create b.test --type=proxy"); code != 0 {
+		t.Fatal(out)
+	}
+	const deploy = "deploy b.test --upstream=https://example.org "
+	const warning = "Anyone can download these files without signing in to the application."
+	for _, tc := range []struct {
+		options       string
+		files, folder string // "-" leaves the choice to the active release.
+		want          []string
+	}{
+		{"--dry-run --files=dist --root=web", "dist", "web", []string{"Files served first: 2 files, 1536 bytes from folder web", warning, "No changes"}},
+		{"--private --files=dist", "dist", "-", []string{"Files served first: 2 files, 1536 bytes", warning, "Ready for activation"}},
+		{"--private --files=dist --default-root", "dist", "", []string{warning}},
+		{"--private --root=web", "-", "web", []string{warning}},
+		{"--private --no-files", "", "-", []string{"Files served first: none"}},
+		{"--private", "-", "-", []string{"Ready for activation"}},
+	} {
+		code, out := run(deploy + tc.options)
+		if code != 0 {
+			t.Fatal(tc.options, code, out)
+		}
+		for _, want := range tc.want {
+			if !strings.Contains(out, want) {
+				t.Errorf("%s: missing %q in %s", tc.options, want, out)
+			}
+		}
+		if tc.files == "" && strings.Contains(out, warning) {
+			t.Error("warned without files", out)
+		}
+		show := func(v *string) string {
+			if v == nil {
+				return "-"
+			}
+			return *v
+		}
+		if r := m.release; r.Kind != "proxy" || show(r.Files) != tc.files || show(r.Folder) != tc.folder {
+			t.Error(tc.options, r.Kind, show(r.Files), show(r.Folder))
+		}
+	}
+	for _, options := range []string{
+		"--private --files=", "--private --files=a --no-files", "--private --files=a --files=b", "--private --no-files --root=web",
+		"--private --no-files=false", "--private --root=web --default-root", "--private --root=",
+	} {
+		if code, out := run(deploy + options); code != 2 {
+			t.Error(options, code, out)
+		}
+	}
+	for _, args := range []string{"deploy a.test --dir=dist --files=x --private", "deploy a.test --dir=dist --no-files --private",
+		"deploy a.test --image=ghcr.io/example/app@sha256:" + strings.Repeat("a", 64) + " --files=x --private"} {
+		if code, out := run(args); code != 2 {
+			t.Error(args, code, out)
+		}
+	}
+}
+
+func TestFolderOptions(t *testing.T) {
+	m := new(testSites)
+	run := func(args string) (int, string) {
+		var output bytes.Buffer
+		return siteCommand(strings.Fields(args), &output, &output, m), output.String()
+	}
+	want := func(args string, parts ...string) {
+		t.Helper()
+		code, out := run(args)
+		if code != 0 {
+			t.Fatal(args, code, out)
+		}
+		for _, part := range parts {
+			if !strings.Contains(out, part) {
+				t.Errorf("%s: missing %q in %s", args, part, out)
+			}
+		}
+	}
+	image := " --image=ghcr.io/example/app@sha256:" + strings.Repeat("a", 64)
+	const project = "Visitors may be able to download project files"
+	want("create a.test --type=php --port=8080 --health=/")
+	want("authorize a.test --repository=ghcr.io/example/app")
+	want("deploy a.test --dry-run --root=public"+image, "Folder: public", "Dry run only")
+	want("deploy a.test --dry-run --root=."+image, "Folder: .", project)
+	want("deploy a.test --dry-run --default-root"+image, "Folder: the image default")
+	if _, out := run("deploy a.test --dry-run" + image); strings.Contains(out, "Folder:") {
+		t.Error("showed a folder nobody chose", out)
+	}
+	want("deploy a.test --private --root=public"+image, "Folder: public", "Private readiness passed")
+	if m.release.Folder == nil || *m.release.Folder != "public" {
+		t.Error("lost the folder")
+	}
+	want("deploy a.test --private --default-root" + image)
+	if m.release.Folder == nil || *m.release.Folder != "" {
+		t.Error("lost the default")
+	}
+	want("deploy a.test --private" + image)
+	if m.release.Folder != nil {
+		t.Error("chose a folder")
+	}
+	want("root a.test . --private --expected-revision=3", "Candidate: changed", "Folder: .", project, "Routing unchanged")
+	want("root a.test --default --private --expected-revision=3", "Folder: the image default")
+	m.item.Active.Folder, m.item.Revision = "web", 3
+	want("status a.test", "Active folder: web")
+
+	want("create b.test --type=static")
+	want("deploy b.test --private --dir=dist --root=dist/en", "Folder: dist/en", "Ready for activation")
+	want("root b.test --private --default --expected-revision=3", "Folder: the whole bundle")
+	want("create c.test --type=proxy")
+	want("root c.test web --private --expected-revision=3", "Files served first: 2 files, 1536 bytes from folder web", "without signing in")
+	for _, args := range []string{
+		"root c.test", "root c.test web", "root c.test web --private", "root c.test web --expected-revision=3", "root c.test --private --expected-revision=3",
+		"root c.test web --default --private --expected-revision=3", "root c.test web extra --private --expected-revision=3",
+		"root c.test web --private --expected-revision=0", "root c.test --default=false --private --expected-revision=3",
+		"deploy a.test --private --root=a --root=b" + image, "deploy a.test --private --root=a --default-root" + image,
+		"deploy b.test --private --dir=dist --root=a --default-root", "deploy b.test --private --dir=dist --root=",
+	} {
+		if code, out := run(args); code != 2 {
+			t.Error(args, code, out)
 		}
 	}
 }

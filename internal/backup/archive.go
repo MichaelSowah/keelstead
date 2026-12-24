@@ -269,7 +269,7 @@ func Verify(src io.Reader, id string) (Manifest, error) {
 			if m.Format != 1 || !ValidID(m.ID) || !ValidID(m.ServerID) || m.ID != id || m.Schema < 1 || m.KeyVersion < 1 || m.Started.IsZero() || m.Completed.Before(m.Started) || !slices.Equal(entries, m.Entries) {
 				return m, errors.New("backup identity, format or member mismatch")
 			}
-			if m.Schema > inventory.PurgeSchemaVersion {
+			if m.Schema > inventory.FolderSchemaVersion {
 				return m, fmt.Errorf("unsupported backup inventory schema %d", m.Schema)
 			}
 			if m.Scope == "host" {
@@ -301,7 +301,8 @@ func Verify(src io.Reader, id string) (Manifest, error) {
 					if s.Type != "node" && strings.HasPrefix(r.Release.Runtime, "Node.js ") {
 						return m, errors.New("backup runtime and site type disagree")
 					}
-					if int64(i+1) != r.Number || s.Type == "static" && !seen[prefix+"static/"+r.Release.Digest+"/manifest.json"] {
+					digest := s.Bundle(r.Release)
+					if int64(i+1) != r.Number || digest != "" && !seen[prefix+"static/"+digest+"/manifest.json"] {
 						return m, errors.New("incomplete release history")
 					}
 				}

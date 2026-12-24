@@ -134,3 +134,19 @@
     gap: 10px;
   }
 }
+.folderNote {
+  display: flex;
+  gap: 11px;
+  margin: 16px 0;
+  padding: 13px 14px;
+  border: 1px solid color-mix(in srgb, var(--alert) 35%, var(--amber));
+  border-radius: 8px;
+  background: var(--amber);
+  color: var(--alert);
+}
+.folderNote .icon { flex: none; margin-top: 2px; }
+.folderNote strong { display: block; color: var(--alert); font-size: 14px; line-height: 1.4; }
+.folderNote p { margin: 4px 0 0; color: var(--ink); }
+.folderAdvice { min-width: 0; flex: 1 1 260px; }
+.folderAdvice p { margin: 0; }
+.folderAdvice code { display: inline-block; margin-top: 7px; }

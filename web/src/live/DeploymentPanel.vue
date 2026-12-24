@@ -3,6 +3,8 @@ import { inject, ref, watch } from 'vue'
 import { useDashboard } from '../../dashboard/context.js'
 import { readCandidate, readCI, readSources } from '../deployments'
 import { utc } from '../presentation'
+import { filesText, releaseFolder } from '../folders'
+import { typeIndex } from '../../dashboard/data.js'
 
 const props = defineProps({ site: { type: Object, required: true }, overview: Boolean })
 const { go } = useDashboard()
@@ -21,6 +23,7 @@ const steps = {
   ready: 'Ready', removing: 'Removing', failed: 'Failed', discarded: 'Discarded', other: 'Unknown',
   none: 'No switch', switching: 'Switching', draining: 'Draining', complete: 'Complete'
 }
+const typeOf = site => Object.keys(typeIndex).find(key => typeIndex[key] === site.type) || ''
 const kind = { image: 'Container image', static: 'Static snapshot', proxy: 'Proxy' }
 
 watch(() => props.site, async (site, _, cleanup) => {
@@ -117,6 +120,8 @@ function toggle(section) {
         <h3>{{ kind[candidate.kind] }} · {{ candidate.step === 'ready' ? 'Private' : 'Requested' }}</h3>
         <span>Candidate ID</span> <code>{{ candidate.id }}</code>
         <span>Digest</span> <code>{{ candidate.digest }}</code>
+        <span>Folder</span> <code>{{ releaseFolder(candidate.folder, candidate.files, typeOf(site)) }}</code>
+        <template v-if="candidate.files"><span>Files served first</span> <code>{{ filesText(candidate.files) }}</code></template>
       </template>
       <p v-else-if="error" role="alert" class="deploymentWarning">{{ error }}</p>
       <p v-else-if="!detail" role="status">Loading…</p>

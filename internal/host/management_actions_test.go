@@ -100,6 +100,9 @@ func TestDashboardRollback(t *testing.T) {
 	if !p.Eligible || p.TargetRevision != 1 || p.CurrentRevision != 2 || len(p.Workers) != 1 || p.CurrentRelease == p.TargetRelease {
 		t.Fatalf("%+v", p)
 	}
+	if p.CurrentFolder != nil || p.TargetFolder != nil {
+		t.Fatal("schema 27 reviews must stay as in v0.3.13")
+	}
 	r := agent.Request{ID: uuid.NewString(), Operation: "rollback", Domain: s.Domain, ExpectedRevision: 2, PlanDigest: p.Digest}
 	j := agent.Job{ID: r.ID, Domain: s.Domain, Binding: b, Operation: "rollback", ExpectedRevision: 2}
 	j.Action = "stamp"

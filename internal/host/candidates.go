@@ -23,6 +23,8 @@ type candidateEngine interface {
 	Command(context.Context, site.Site, site.Environment, []string, io.Writer) (int, error)
 	Runtime(context.Context, site.Site) (string, error)
 	Pull(context.Context, string) (string, error)
+	CheckFolder(context.Context, site.Site) (string, error)
+	SweepFolderChecks(context.Context, string, func(string) bool) error
 	Create(context.Context, site.Site, site.Environment) (string, error)
 	Start(context.Context, site.Site) error
 	Binding(context.Context, site.Site) (uint16, error)
@@ -110,13 +112,39 @@ func (m SiteManager) Authorize(domain, repo string) error {
 }
 
 func (m SiteManager) Launch(ctx context.Context, domain, image string, expected int64) (site.Candidate, error) {
+	return m.LaunchFolder(ctx, domain, image, nil, expected)
+}
+
+// LaunchFolder prepares a release that starts in, or serves, the chosen
+// folder. Nil keeps the active choice and an empty value clears it.
+func (m SiteManager) LaunchFolder(ctx context.Context, domain, image string, folder *string, expected int64) (site.Candidate, error) {
 	var result site.Candidate
 	err := m.updateSite(ctx, domain, false, func(db *inventory.Store, s site.Site) error {
 		var e error
-		result, e = m.launchPrivate(ctx, db, s, image, expected, "")
+		result, e = m.launchPrivate(ctx, db, s, image, chosenFolder(s, folder), expected, "")
 		return e
 	})
 	return result, err
+}
+
+func chosenFolder(s site.Site, folder *string) string {
+	if folder == nil {
+		return s.Active.Folder
+	}
+	return s.PlainFolder(*folder)
+}
+
+func checkFolderChoice(db *inventory.Store, s site.Site, c site.Candidate) error {
+	return folderRefusal(db.CheckFolder(s, c))
+}
+
+// folderRefusal keeps the reason for the agent and dashboard.
+func folderRefusal(err error) error {
+	var code site.FolderError
+	if errors.As(err, &code) {
+		return errors.Join(agent.Refusal(code), err)
+	}
+	return err
 }
 
 func (m SiteManager) requireServices() error {
@@ -128,7 +156,7 @@ func (m SiteManager) requireServices() error {
 	return nil
 }
 
-func (m SiteManager) launchPrivate(ctx context.Context, db *inventory.Store, s site.Site, image string, expected int64, tested string) (site.Candidate, error) {
+func (m SiteManager) launchPrivate(ctx context.Context, db *inventory.Store, s site.Site, image, folder string, expected int64, tested string) (site.Candidate, error) {
 	if s.Direct() {
 		return site.Candidate{}, errContainerOnly
 	}
@@ -138,9 +166,13 @@ func (m SiteManager) launchPrivate(ctx context.Context, db *inventory.Store, s s
 	if expected != s.Revision {
 		return site.Candidate{}, errors.New("active revision changed")
 	}
+	next := site.Candidate{Image: image, Folder: folder}
+	if err := checkFolderChoice(db, s, next); err != nil {
+		return site.Candidate{}, err
+	}
 	c := s.Candidate
-	if c.Open() && (c.Step != "ready" || c.Image != image) {
-		return site.Candidate{}, errors.New("a private candidate already exists; inspect site status and discard it before replacing")
+	if c.Open() && (c.Step != "ready" || !c.SameRelease(next)) {
+		return site.Candidate{}, inventory.Waiting(s)
 	}
 	if err := m.requireServices(); err != nil {
 		return site.Candidate{}, err
@@ -170,7 +202,7 @@ func (m SiteManager) launchPrivate(ctx context.Context, db *inventory.Store, s s
 	if err = checkNewRelease(ctx, db, docker, s); err != nil {
 		return site.Candidate{}, err
 	}
-	s.Candidate, err = db.BeginCandidate(s, image, expected)
+	s.Candidate, err = db.BeginCandidate(s, image, folder, expected)
 	if err != nil {
 		return site.Candidate{}, err
 	}
@@ -215,6 +247,11 @@ func (m SiteManager) launch(ctx context.Context, db *inventory.Store, docker can
 	}
 	if err = db.AdvanceCandidate(c, "creating", "linux/"+runtime.GOARCH, id); err != nil {
 		return failed("release recording failed", err)
+	}
+	if c.Folder != "" {
+		if _, err = docker.CheckFolder(ctx, s); err != nil {
+			return failed("folder check failed", folderRefusal(err))
+		}
 	}
 	env, err := m.environment(db, s, c.Config)
 	if err != nil {
@@ -360,4 +397,31 @@ func (m SiteManager) reconcileCandidates(db *inventory.Store, h inventory.Server
 		}
 	}
 	return nil
+}
+
+// Only a killed folder check leaves its container behind. It never started
+// and has no journal of its own because it changes nothing.
+func (m SiteManager) sweepFolderChecks(ctx context.Context, db *inventory.Store, h inventory.Server, busy ticketScope) error {
+	if ready, err := db.FoldersReady(); err != nil || !ready {
+		return err
+	}
+	items, err := db.Sites()
+	if err != nil {
+		return err
+	}
+	skip := map[string]bool{}
+	containers := false
+	for _, s := range items {
+		containers = containers || s.Container()
+		skip[s.ID] = busy.has(s.Domain)
+	}
+	if !containers {
+		return nil
+	}
+	docker, err := m.connect()
+	if err != nil {
+		return err
+	}
+	defer docker.Close()
+	return docker.SweepFolderChecks(ctx, h.ID, func(id string) bool { return skip[id] })
 }

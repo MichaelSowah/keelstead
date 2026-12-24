@@ -2,9 +2,11 @@
 import ApplicationTypes from '../../dashboard/ApplicationTypes.vue'
 import { typeIndex } from '../../dashboard/data.js'
 import PublishWarning from './PublishWarning.vue'
+import FolderNotes from './FolderNotes.vue'
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { Failure, validID } from '../api'
 import { types, utc } from '../presentation'
+import { folderReview } from '../folders'
 
 const { model } = defineProps({ model: { type: Object, required: true } })
 defineEmits(['cancel'])
@@ -38,6 +40,9 @@ const refusals = {
   invalid: 'Check the domain, application type and HTTP settings.'
 }
 const blocked = computed(() => plan.value && (rollback ? !plan.value.eligible : !plan.value.available))
+const folder = computed(() => rollback && plan.value
+  ? folderReview(plan.value, Object.keys(typeIndex).find(key => typeIndex[key] === model.site.type) || '', 'rollback', !!model.site.staging)
+  : { facts: [], warnings: [] })
 const facts = computed(() => {
   const p = plan.value
   if (rollback) return [
@@ -46,6 +51,7 @@ const facts = computed(() => {
     ['Current release', p.currentRelease],
     ['Restore', 'r' + p.targetRevision + ' · ' + utc(p.targetAt)],
     ['Target release', p.targetRelease],
+    ...folder.value.facts,
     ['Workers', p.workers.map(w => w.group + ' × ' + w.replicas).join(', ') || 'None'],
     ['Scheduler', p.scheduler ? 'Drain and restart' : 'Disabled']
   ]
@@ -122,7 +128,7 @@ async function send() {
     error.value = uncertain.value
       ? 'The server may have accepted this request. Retry with the same key, or check Activity before starting again.'
       : e.code === 'action_limit' ? 'Action limit reached. Try again in ' + e.delay + ' seconds.'
-      : preview && !rollback && e.code === 'stale_plan' ? 'Registration requires inventory schema 27. Upgrade in the CLI first.'
+      : preview && !rollback && e.code === 'stale_plan' ? 'Registration requires inventory schema 27 or later. Upgrade in the CLI first.'
       : refusals[e.code] || (e instanceof Failure ? e.message : refusals.unavailable)
   } finally {
     waiting.value = model.sending = false
@@ -166,6 +172,7 @@ onUnmounted(() => controller.abort())
         <p>Registration creates a site at revision 0. Nothing is deployed and no database is created. Capacity is checked at deployment.</p>
       </template>
       <dl><div v-for="[label, value] in facts" :key="label"><dt>{{ label }}</dt><dd>{{ value }}</dd></div></dl>
+      <FolderNotes :notes="folder.warnings" />
       <template v-if="plan.publish">
         <strong>Public internet · {{ plan.origin }} · {{ plan.address }}</strong>
         <PublishWarning v-model="acknowledged" />

@@ -37,13 +37,19 @@ func (r purgeRecord) event(tx *sql.Tx, phase, reason string, ordinal *int) error
  VALUES(?,?,?,?,?,nullif(?,''),?,?,nullif(?,''),?,?)`, time.Now().UTC().Format(time.RFC3339Nano), os.Geteuid(), r.server, r.lineage, r.id, r.environment, phase, ordinal, r.archive, r.waived, reason)
 }
 
-func recordUpgrade(tx *sql.Tx, archive string) error {
+func recordUpgrade(tx *sql.Tx, target int, archive string) error {
 	r, err := recordHost(tx)
 	if err != nil {
 		return err
 	}
 	r.id, r.archive = uuid.NewString(), archive
-	return r.event(tx, "upgrade", "schema27", nil)
+	// The released audit table fixes its list of reasons. The event order
+	// and archive identify the later upgrade.
+	reason := "schema27"
+	if target > PurgeSchemaVersion {
+		reason = "recorded"
+	}
+	return r.event(tx, "upgrade", reason, nil)
 }
 
 func recordIntent(tx *sql.Tx, id, environment, retirement, plan, archive string, waived bool, resources []resourceRecord) (purgeRecord, error) {
@@ -137,7 +143,7 @@ type PurgeEvent struct {
 
 func ExportPurgeAudit(ctx context.Context, path string, w io.Writer) error {
 	return inspect.Snapshot(ctx, path, func(q inspect.Reader, v int) error {
-		if v != PurgeSchemaVersion {
+		if v < PurgeSchemaVersion {
 			return errors.New("purge audit requires schema 27")
 		}
 		if err := checkPurgeLayout(ctx, q, v); err != nil {

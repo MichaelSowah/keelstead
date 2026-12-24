@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+package main
+
+import (
+	"fmt"
+	"os"
+)
+
+// Print the starting folder and what it holds, then exit.
+func main() {
+	dir, err := os.Getwd()
+	if err != nil {
+		fmt.Println(err)
+		os.Exit(1)
+	}
+	page, _ := os.ReadFile("page.html")
+	fmt.Printf("%s|%s", dir, page)
+}

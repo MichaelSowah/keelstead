@@ -226,7 +226,7 @@ func (s *Store) BeginCutover(item site.Site) (site.Candidate, error) {
 	if _, err := s.CutoverTarget(item); err != nil {
 		return site.Candidate{}, err
 	}
-	return s.beginCandidate(item, item.Active.Image, item.Revision, "", "public", nil)
+	return s.beginCandidate(item, item.Active.Image, item.Active.Folder, item.Revision, "", "public", nil)
 }
 func (s *Store) IsCutover(id string) (bool, error) {
 	var found bool

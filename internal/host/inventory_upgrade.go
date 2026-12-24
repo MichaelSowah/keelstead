@@ -79,22 +79,26 @@ func (m SiteManager) UpgradeInventory(ctx context.Context, id string, askID func
 }
 
 func (m SiteManager) UpgradeInventoryTo(ctx context.Context, target int, id string, askID func() (string, error), confirm func(Receipt) error) (bool, error) {
-	if target != inventory.NodeSchemaVersion && target != inventory.PurgeSchemaVersion {
+	if target < inventory.NodeSchemaVersion || target > inventory.FolderSchemaVersion {
 		return false, errors.New("unsupported inventory upgrade")
 	}
 	state := func(db *inventory.Store) (int, error) {
-		if target == inventory.PurgeSchemaVersion {
-			return db.PurgeUpgradeState(ctx)
+		check := db.NodeUpgradeState
+		if target > inventory.NodeSchemaVersion {
+			check = func() (int, error) { return db.PurgeUpgradeState(ctx) }
 		}
-		v, e := db.NodeUpgradeState()
+		v, e := check()
 		if e == nil && v > target {
 			return 0, errors.New("inventory downgrade requires offline recovery")
+		}
+		if e == nil && target == inventory.FolderSchemaVersion && v < inventory.PurgeSchemaVersion {
+			return 0, fmt.Errorf("inventory schema %d: run keelstead inventory upgrade --to=27 first", v)
 		}
 		return v, e
 	}
 	var queuePresent bool
 	checkQueue := func(fn func() error) error {
-		if target != inventory.PurgeSchemaVersion {
+		if target == inventory.NodeSchemaVersion {
 			return fn()
 		}
 		path := filepath.Join(m.host.data, "queue.db")
@@ -109,10 +113,10 @@ func (m SiteManager) UpgradeInventoryTo(ctx context.Context, target int, id stri
 		return agent.WithIdleQueue(ctx, path, fn)
 	}
 	fresh := func(r Receipt) error {
-		if target == inventory.PurgeSchemaVersion {
+		if target > inventory.NodeSchemaVersion {
 			age := time.Since(r.Completed)
 			if age < 0 || age > 24*time.Hour {
-				return errors.New("schema 27 requires a verified full backup from the last 24 hours")
+				return fmt.Errorf("schema %d requires a verified full backup from the last 24 hours", target)
 			}
 		}
 		return nil
@@ -237,20 +241,24 @@ func (m SiteManager) UpgradeInventoryTo(ctx context.Context, target int, id stri
 		if receipt != r || file != archive {
 			return errors.New("verified backup changed during confirmation")
 		}
-		if target == inventory.PurgeSchemaVersion {
+		if target > inventory.NodeSchemaVersion {
 			if err = fresh(r); err != nil {
 				return err
 			}
 			committed := false
 			err = checkQueue(func() error {
-				if e := db.UpgradePurgeSchema(ctx, id); e != nil {
+				upgrade := db.UpgradePurgeSchema
+				if target == inventory.FolderSchemaVersion {
+					upgrade = db.UpgradeFolderSchema
+				}
+				if e := upgrade(ctx, id); e != nil {
 					return e
 				}
 				committed = true
 				return nil
 			})
 			if err != nil && committed {
-				return fmt.Errorf("schema 27 committed, verify agent queue before resuming: %w", err)
+				return fmt.Errorf("schema %d committed, verify agent queue before resuming: %w", target, err)
 			}
 			return err
 		}

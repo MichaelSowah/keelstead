@@ -129,7 +129,7 @@ func TestInventoryRecoverUsage(t *testing.T) {
 }
 
 func TestInventoryUpgradeUsage(t *testing.T) {
-	for _, suffix := range []string{"", "upgrade", "upgrade --to=25", "upgrade --to=28", "upgrade --to=26 --yes", "upgrade --to=26 --backup=", "upgrade --to=26 --backup=bad", "upgrade --to=26 --to=26", "upgrade --to=26 extra", "upgrade --to=26 --backup=" + upgradeID + " --backup=" + upgradeID} {
+	for _, suffix := range []string{"", "upgrade", "upgrade --to=25", "upgrade --to=29", "upgrade --to=26 --yes", "upgrade --to=26 --backup=", "upgrade --to=26 --backup=bad", "upgrade --to=26 --to=26", "upgrade --to=26 extra", "upgrade --to=26 --backup=" + upgradeID + " --backup=" + upgradeID} {
 		var buf bytes.Buffer
 		if run(append([]string{"inventory"}, strings.Fields(suffix)...), &buf, &buf) != 2 || !strings.Contains(buf.String(), inventoryUsage) {
 			t.Fatal(suffix, buf.String())
@@ -137,11 +137,13 @@ func TestInventoryUpgradeUsage(t *testing.T) {
 	}
 }
 
-func TestPurgeUpgradePrompt(t *testing.T) {
-	var tty, out bytes.Buffer
-	open := func() (io.ReadWriteCloser, error) { return upgradeTerminal{strings.NewReader("yes\n"), &tty}, nil }
-	code := inventoryCommand([]string{"upgrade", "--to=27", "--backup=" + upgradeID}, &out, &out, upgradeStub{}, open)
-	if code != 0 || !strings.Contains(tty.String(), "26 to 27") || !strings.Contains(out.String(), "26 to 27") {
-		t.Fatal(tty.String(), out.String())
+func TestAdditiveUpgradePrompt(t *testing.T) {
+	for to, want := range map[string]string{"27": "26 to 27", "28": "27 to 28"} {
+		var tty, out bytes.Buffer
+		open := func() (io.ReadWriteCloser, error) { return upgradeTerminal{strings.NewReader("yes\n"), &tty}, nil }
+		code := inventoryCommand([]string{"upgrade", "--to=" + to, "--backup=" + upgradeID}, &out, &out, upgradeStub{}, open)
+		if code != 0 || !strings.Contains(tty.String(), want) || !strings.Contains(out.String(), want) {
+			t.Fatal(tty.String(), out.String())
+		}
 	}
 }

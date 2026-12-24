@@ -165,7 +165,7 @@ func (m SiteManager) captureLocked(ctx context.Context, db *inventory.Store, h i
 			if err := m.host.siteFiles(ctx, tmp, w, db, &env); err != nil {
 				return fmt.Errorf("%s: %w", s.Domain, err)
 			}
-			if env.Retired && v == inventory.PurgeSchemaVersion {
+			if env.Retired && v >= inventory.PurgeSchemaVersion {
 				target, e := m.host.coverageTarget(ctx, db, env)
 				if e != nil {
 					return e
@@ -179,7 +179,7 @@ func (m SiteManager) captureLocked(ctx context.Context, db *inventory.Store, h i
 				}
 			}
 		}
-		if domain == "" && v == inventory.PurgeSchemaVersion {
+		if domain == "" && v >= inventory.PurgeSchemaVersion {
 			id, e := db.InventoryID()
 			if e != nil {
 				return e
@@ -243,31 +243,38 @@ func (l layout) siteFiles(ctx context.Context, tmp string, w *backup.Writer, db 
 	if err = w.JSON(prefix+"records.json", rows); err != nil {
 		return err
 	}
-	saved := map[string]bool{}
+	bundles := map[string]static.Manifest{}
 	for n := int64(1); n <= s.Revision; n++ {
 		c, mode, err := db.Deployment(s, n)
 		if err != nil {
 			return err
 		}
 		env.Revisions = append(env.Revisions, backup.Revision{Number: n, Mode: mode, Release: c})
-		if s.Type != "static" || saved[c.Digest] {
+		digest := s.Bundle(c)
+		if digest == "" {
 			continue
 		}
-		manifest, err := static.Verify(ctx, l.publicRoot(), s.ID, c.Digest)
+		manifest, saved := bundles[digest]
+		if !saved {
+			if manifest, err = static.Verify(ctx, l.publicRoot(), s.ID, digest); err != nil {
+				return err
+			}
+		}
+		// Releases can serve different folders of the same bundle.
+		if err = bundleCheck(s, c)(manifest); err != nil {
+			return err
+		}
+		if saved {
+			continue
+		}
+		path, err := static.Directory(l.publicRoot(), s.ID, digest)
 		if err != nil {
 			return err
 		}
-		if manifest.Index() != c.IndexHash {
-			return errors.New("static index mismatch")
-		}
-		path, err := static.Directory(l.publicRoot(), s.ID, c.Digest)
-		if err != nil {
+		if err = w.Path(prefix+"static/"+digest, path); err != nil {
 			return err
 		}
-		if err = w.Path(prefix+"static/"+c.Digest, path); err != nil {
-			return err
-		}
-		saved[c.Digest] = true
+		bundles[digest] = manifest
 	}
 	if s.Type == "node" {
 		if err := w.NodeRecord(*env); err != nil {
@@ -395,6 +402,7 @@ func (l layout) capture(ctx context.Context, m *backup.Manifest, fn func(string,
 	if err = renameNew(tmp, filepath.Join(root, r.ID)); err != nil {
 		return Receipt{}, err
 	}
+	published := guard
 	if p != nil {
 		// Keep each published fallback locked through the rest of this capture.
 		p.pins = append(p.pins, guard)
@@ -403,7 +411,7 @@ func (l layout) capture(ctx context.Context, m *backup.Manifest, fn func(string,
 	if err = parent.Sync(); err != nil {
 		return r, err
 	}
-	return r, l.recordArchiveCoverage(ctx, m, r)
+	return l.publishCoverage(ctx, m, published, r)
 }
 
 // Bound rollback latency during the final ciphertext verification to

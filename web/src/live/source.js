@@ -9,6 +9,7 @@ import { environment } from '../useBackup'
 import { readSources, readRelease } from '../deployments'
 import { finished } from '../backups'
 import { human, jobName, jobResult, jobTarget, schedulerDrainAdvice, sourceName, statusLabel, utc, waitReasons } from '../presentation'
+import { filesText, folderControl, folderName, folderPlace, folderProblem, releaseFolder } from '../folders'
 import { typeIndex, types } from '../../dashboard/data.js'
 import { calendarDay, sl } from '../../dashboard/model.js'
 import { serviceSite, targetLabel } from '../../dashboard/serving.js'
@@ -32,7 +33,8 @@ const cutoverNotes = {
   not_eligible: 'This copy cannot be cut over: staging copies and sites without a release stay private.'
 }
 const actionNames = { deploy: 'Deploy', rollback: 'Rollback', promote: 'Promotion from staging', cutover: 'Cutover', restart: 'Restart', other: 'Other change' }
-function releaseFrom(r, domain) {
+const typeOf = site => Object.keys(typeIndex).find(key => typeIndex[key] === site.type) || ''
+function releaseFrom(r, domain, type) {
   const title = actionNames[r.action] + (r.source === 'ci' ? ' (CI)' : '')
   return {
     rev: r.revision,
@@ -46,6 +48,8 @@ function releaseFrom(r, domain) {
       ['Published by', actionNames[r.action]],
       ['Source', r.source === 'ci' ? 'CI' : 'Operator'],
       ['Visibility', r.visibility === 'public' ? 'Public' : 'Private'],
+      // A proxy's record does not say whether it had files.
+      ...(type === 'proxy' && !r.folder ? [] : [['Folder', folderName(r.folder, type)]]),
       ['Published', utc(r.publishedAt)],
       ['Live now', r.live ? 'Yes' : 'No']
     ]
@@ -118,6 +122,7 @@ function settingsInto(site, x) {
   site.stored = x
   site.memoryMiB = x.memoryMiB
   site.settings = {
+    'Document root': folderName(x.folder.active, 'php') + ' · Change it in Domain settings',
     'HTTP port': x.port ? String(x.port) : '',
     'Health path': x.healthPath,
     'Configured memory': x.memoryMiB ? x.memoryMiB + ' MiB' + (pending ? ' · Pending' : '') : '',
@@ -127,7 +132,7 @@ function settingsInto(site, x) {
   }
   site.runtimeFields = site.type === 2 ? ['Index file', 'SPA fallback'] :
     site.type === 4 ? ['Pinned address', 'Health path'] : [
-      'HTTP port', 'Health path', 'Configured memory', 'Live limit', 'Uploads', 'Grace period',
+      ...(site.type === 0 ? ['Document root'] : []), 'HTTP port', 'Health path', 'Configured memory', 'Live limit', 'Uploads', 'Grace period',
       ...(site.type === 0 ? ['PHP threads', 'Max execution time', 'Max input time',
         'Max input vars', 'Upload limit', 'POST limit', 'PHP directives', 'Page optimization'] : [])
     ]
@@ -323,6 +328,14 @@ function chartArea(runs) {
     .join(' ')
 }
 
+// What promotion changes, when the staged release uses another folder.
+function stagedFolder(site, release) {
+  const f = site.stored?.folder
+  if (!f || !release) return ''
+  const text = (folder, files) => releaseFolder(folder, files, typeOf(site)) + (files ? ' · ' + filesText(files) : '')
+  const next = text(release.folder, release.files)
+  return next === text(f.active, f.files) ? '' : next
+}
 // Never infer readiness from a revision or a successful private launch.
 function stagingInto(site, x) {
   site.prepared = x?.baselineId ? { id:x.baselineId, domain:x.stageDomain, policy:x.policyId } : null
@@ -354,6 +367,7 @@ function stagingInto(site, x) {
     uploads: c.uploads ? 'Separate directory' : 'None',
     egress: ({ blocked:'Blocked', 'no-container':'No container' })[x.facts?.egress] || 'Unverified',
     expires: site.lifetime,
+    folder: stagedFolder(site, x.facts?.release),
     migration: ({aligned:'No pending migrations',pending:'Migrations pending'})[x.facts?.ledger] || 'Unverified'
   }
 }
@@ -563,9 +577,10 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
       if (controller.signal.aborted || s.login) return
       dialog.text = ''
       dialog.facts = [
-        ...releaseFrom(r, site.name).facts,
+        ...releaseFrom(r, site.name, typeOf(site)).facts,
         ['Artifact', { image: 'Container image', proxy: 'Proxy', static: 'Static snapshot' }[r.kind]],
         ...(r.kind === 'image' ? [['Verified runtime', r.runtime || 'Unknown']] : []),
+        ...(r.files ? [['Files served first', filesText(r.files)]] : []),
         ['Digest', r.digest]
       ]
     } catch (error) {
@@ -635,7 +650,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
     for (const r of items) {
       if (!owners.has(r.environmentId))
         owners.set(r.environmentId, { ...siteFrom({ id: r.environmentId, domain: r.domain, type: r.type, revision: 0, state: '', workers: 'none', lastBackupAt: null }), releases: [] })
-      owners.get(r.environmentId).releases.push(releaseFrom(r, r.domain))
+      owners.get(r.environmentId).releases.push(releaseFrom(r, r.domain, r.type))
     }
     s.releaseSites = [...owners.values()]
   })
@@ -675,6 +690,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
     if (advice) return advice + (job.state === 'review' ? ' Check the job before acknowledging it.' : '')
     if (['drain_pending','start_failed'].includes(job.resultCode))
       return 'Check Workers & Cron for outstanding slots. You can reduce the worker count without acknowledging this job.'
+    if (job.operation === 'stage-root' && job.state === 'succeeded') return 'The private candidate is ready. Close this and choose Test in staging to switch to the new folder.'
     if (job.operation === 'database-create' && job.state === 'succeeded') return 'Private database ready. Deploy or restart to apply the connection settings.'
     if (job.resultCode === 'database_incomplete') return 'Check the Database tab. Review the same reservation before continuing setup.'
     if (job.operation === 'register' && job.state === 'succeeded' && job.siteActive) return 'Registered, not yet deployed.'
@@ -939,7 +955,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
     site.schedulerLabel = statusLabelOf(detail.schedulerState)
     Object.assign(site, restoreFrom(site.name, detail.recovery))
     if (detail.recovery?.suspended?.some((g) => g.role === 'scheduler') && !site.scheduler) site.schedulerLabel = 'Suspended'
-    site.releases = (c.releases.value || []).map((r) => releaseFrom(r, detail.domain))
+    site.releases = (c.releases.value || []).map((r) => releaseFrom(r, detail.domain, detail.type))
     if (c.domains.value) site.domains = c.domains.value.map(domainFrom)
     site.db = (c.databases.value || []).map(databaseFrom)
     const kept = c.backupList.value
@@ -1275,7 +1291,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
     checkConnection: () => c.refresh(),
     runtimeSettings(site, spec) {
       const enabled = site.container && (!site.staging || site.stagingOf) && !site.privateRecovery && Number.isInteger(site.memoryMiB)
-      const locked = spec.fields.map(([key]) => key).filter(k => !['Configured memory', 'Live limit', 'Uploads'].includes(k))
+      const locked = spec.fields.map(([key]) => key).filter(k => !['Document root', 'Configured memory', 'Live limit', 'Uploads'].includes(k))
       return {
         ...spec, locked, attrs: enabled ? {} : spec.attrs,
         tip: enabled ? 'Memory changes apply on the next deployment or restart.' : 'Not connected yet',
@@ -1384,43 +1400,67 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
       dialog.title = 'Run checks'
       const stop = watch(modal, () => { a.stage.testing = false; stop() }, { flush:'sync' })
     },
-    // Domain settings, read-only until custom root folders arrive in v0.3.14.
+    // Domain settings: a folder is saved as a private staging candidate.
     directory: reactive({
-      locked: true,
-      get proxy() { return curr.value?.type === 4 },
-      changed: false,
-      pending: false,
-      error: '',
-      portError: '',
-      resolved: '',
-      attrs: { disabled: true, 'aria-disabled': 'true', title: 'Not connected yet' },
-      get service() {
-        return serviceSite(curr.value)
+      drafts: {},
+      get type() { return typeOf(curr.value) },
+      get control() {
+        const a = curr.value
+        return folderControl({ type: this.type, revision: a.rev, staging: !!a.staging, private: !!a.privateRecovery, stopped: a.stopped,
+          copy: !!a.stage, candidate: a.staging ? a.stageFacts?.candidate || null : null, folder: a.stored?.folder || null })
       },
+      get locked() { return !this.control.editable },
+      get note() { return this.control.note },
+      get command() { return this.control.command.replace('DOMAIN', curr.value.name).replace('=N', '=' + curr.value.rev) },
+      get next() {
+        const label = { staging: 'Change on staging', copy: 'Create a staging copy' }[this.control.next]
+        return label && { label, go: () => this.control.next === 'copy' ? go('Staging', curr.value) : go('Settings', { id: curr.value.stage.id }) }
+      },
+      proxy: false,
+      pending: false,
+      portError: '',
+      portLocked: true,
+      browseAttrs: { disabled: true, 'aria-disabled': 'true', title: 'Not connected yet' },
+      get service() { return serviceSite(curr.value) },
       // Live sites leave php unset (no version to show); PHP is type 0.
       get label() {
-        return curr.value.type === 0 ? 'Root directory' : targetLabel(curr.value)
+        return { 0: 'Root directory', 4: 'Files directory' }[curr.value.type] ?? targetLabel(curr.value)
       },
-      get draft() {
-        return curr.value.type === 4 ? 'Use Show live destination' : 'Custom root folders are planned for v0.3.14'
+      get candidate() { return folderName(curr.value.stageFacts?.candidate?.folder || '', this.type) },
+      get placeholder() { return folderName('', this.type) },
+      get draft() { return this.locked ? this.control.value : this.drafts[curr.value.id] ?? this.control.value },
+      set draft(value) { if (!this.locked) this.drafts[curr.value.id] = value },
+      get changed() { return !this.locked && this.draft !== this.control.value },
+      get error() { return this.changed ? folderProblem(this.draft) : '' },
+      get resolved() { return this.at(this.draft, this.changed) },
+      // The overview never shows a folder that is only typed.
+      get live() { return this.at(this.control.value, false) },
+      at(folder, changed) {
+        const f = curr.value.stored?.folder
+        if (!f || !curr.value.rev) return ''
+        if (this.type === 'proxy' && !f.files) return 'Every request goes to the application.'
+        const place = folderPlace(this.type, f.base, folder)
+        return this.type === 'proxy' ? place + ' first' + (changed ? '' : ' · ' + filesText(f.files)) : place
       },
-      set draft(_) {},
-      get port() {
-        return curr.value.settings['HTTP port'] || ''
+      get advice() {
+        if (this.type === 'proxy') return 'Choose the folder of files sent before the application. Leave it empty for the whole bundle.'
+        return (!['php', 'static'].includes(this.type) ? 'Choose the folder the application starts in, such as web.' : 'Choose the folder visitors should access, such as public.') +
+          (this.type === 'static' ? ' Leave it empty for the whole bundle.' : ' Leave it empty for the image’s own folder.')
       },
+      get port() { return curr.value.settings['HTTP port'] || '' },
       set port(_) {},
-      get hint() {
-        const a = curr.value
-        return a.type === 2
-          ? 'Visitors see the folder chosen at deploy (--dir).'
-          : a.type === 4
-            ? 'The origin is kept on the server.'
-            : 'The image sets the folder the application uses.'
-      },
-      reset() {},
+      reset() { delete this.drafts[curr.value.id] },
       browse() {},
       finish() {},
-      save() {}
+      save() {
+        const a = curr.value
+        if (!this.changed || this.error) return
+        // Keep the typed folder until a candidate exists, so a refusal or a
+        // failed job can be corrected.
+        open({ kind: 'deployment', action: 'stage-root', site: a, folder: this.draft, title: jobName({ operation: 'stage-root' }),
+          send: c.applicationRequest, failure: c.lookupFailure,
+          accepted: id => trackAction(id, a, undefined, () => { if (curr.value?.id === a.id && a.id && curr.value.stageFacts?.candidate) delete this.drafts[a.id] }) })
+      }
     }),
     // The site itself, outside the console, without the console's address.
     openSite: (a) => window.open('https://' + a.name, '_blank', 'noopener,noreferrer'),

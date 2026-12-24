@@ -46,7 +46,7 @@ func TestMigrationReconciliation(t *testing.T) {
 	stage := setup(db.RegisterStaging(prod, "stage.test"))
 	args := []string{"app", "migrate", "one"}
 	begin := func(s site.Site, id string, argv []string) string {
-		job, e := db.BeginMigration(s, id, image, s.Config, key, argv, false)
+		job, e := db.BeginMigration(s, id, image, "", s.Config, key, argv, false)
 		must(e)
 		return job
 	}
@@ -77,7 +77,7 @@ func TestMigrationReconciliation(t *testing.T) {
 	if db.ReviewMigration(prod, prodJob, "not-applied") == nil {
 		t.Fatal("changed decision")
 	}
-	if _, err = db.BeginMigration(prod, "one", image, prod.Config, key, args, false); !errors.Is(err, ErrApplied) {
+	if _, err = db.BeginMigration(prod, "one", image, "", prod.Config, key, args, false); !errors.Is(err, ErrApplied) {
 		t.Fatal(err)
 	}
 	p, err = db.ReconcileMigrations(prod, stage)
@@ -95,7 +95,7 @@ func TestMigrationReconciliation(t *testing.T) {
 	fail := begin(prod, "bad", args)
 	must(db.FinishCommand(fail, 5))
 	must(db.ReviewMigration(prod, fail, "not-applied"))
-	if _, err = db.BeginMigration(prod, "bad", image, prod.Config, key, args, true); err == nil {
+	if _, err = db.BeginMigration(prod, "bad", image, "", prod.Config, key, args, true); err == nil {
 		t.Fatal("reused ID")
 	}
 	args2 := []string{"app", "migrate", "two"}

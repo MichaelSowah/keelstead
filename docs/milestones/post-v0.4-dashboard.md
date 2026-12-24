@@ -34,7 +34,7 @@ The [v0.3.8 and v0.3.9 contracts](v0.3.md#v038-read-only-dashboard) stand. The r
 | **v0.3.11 · Staging and promotion** | Prepare, refresh, check, promote and manually retire a private stage with initially empty uploads. | Prove compatibility with v0.3.10 before building staging writes. Preserve queue 6 and inventory 27. |
 | **v0.3.12 · Processes and settings** | Manage worker groups, one application scheduler, environment values, write-only secrets and persistent uploads. | Review process definitions, counts, capacity, secret handling and configuration revisions separately. |
 | **v0.3.13 · Data and backups** · Approved | Create a managed database, maintain daily timers, capture and verify backups, transfer off-site, preview retention, cancel waiting work and download the redacted audit export. | Separate site and host authority, scoped database and archive reads, timer operations and queue cancellation. Add opt-in private staging upload copies and automatic stage expiry. |
-| **v0.3.14 · Root folder for every site type** | Choose the document root, working directory or optional proxy file folder in Domain settings. | Bind the validated folder to the release through staging, promotion and rollback. |
+| **[v0.3.14 · Root folder for every site type](v0.3.14.md)** · rc.4 accepted in review | Choose the document root, working directory or optional proxy file folder in Domain settings. | Bind the validated folder to the release through staging, promotion and rollback. |
 
 **CLI check for the accepted releases.** [Job history](../CLI.md#local-job-controls) uses `job list` and `job status`. [Site inspection](../CLI.md#operate-a-site) uses `site status` and `site logs`. `backup history` and `site migrations` supply evidence. None supplies a host chart history or general browser permission. The CLI tails container logs, so paging, redaction and caps need a separate reader. [Registration](../CLI.md#site-registration-and-preview) uses `site create`. Move `site authorize` to deploy because source permission is separate. [Rollback](../CLI.md#routing-and-rollback) uses `site rollback` with an expected revision. A second rollback can reintroduce the failing release.
 
@@ -142,6 +142,7 @@ option disabled with **Not connected yet** until its safeguards pass.
 
 ### v0.3.14 Root folder for every site type
 
+[Milestone record](v0.3.14.md) and [control checklist](v0.3.14-plan.md#coverage-and-boundaries).
 Use Domain settings to select a release-relative document root for PHP and static
 sites, a working directory for Go, Node.js and Docker, or an optional folder for
 files served before proxying. Verify confinement and existence, test the staging
@@ -196,7 +197,7 @@ Show scoped status and recovery guidance only. Do not expose local inputs, key m
 | [`backup restore`](../CLI.md#private-host-restore) for whole hosts and private sites, [`backup cutover`](../CLI.md#restore-one-site-and-return-it-to-service), post-restore process resume | Require independent verification of the isolated destination, traffic and suspended work. |
 | `site run`, command-bearing migrations, forced worker removal, `site reconcile` and migration repair | An operator must inspect execution history and uncertain effects before intervening. |
 | `agent pause`, `agent resume`, `job ack` and incident recovery | Dispatch can restart immediately and affect other sites. |
-| Static bundle submission, masking files, environment imports and actual backup pruning | Keep host paths, protected files, large transfers and irreversible archive deletion outside the panel. |
+| Static bundle and proxy file submission, masking files, environment imports and actual backup pruning | Keep host paths, protected files, large transfers and irreversible archive deletion outside the panel. |
 | Host reboot and core service administration | Use the host or provider administrator channel. Reboot is not a Keelstead command. |
 
 ## Won't build
@@ -461,7 +462,7 @@ The tables reproduce each feature name from the [audit](v0.3.8-audit.md#inventor
 |---|---|---|
 | Settings tab, Runtime, Runtime settings | v0.3.10 | Inspect live settings. Field edits follow their own release. |
 | Runtime Edit, Engine, PHP version and Build preset | v0.5 | Engine, PHP version and Build preset selection only. Runtime Edit follows the release of each field, starting with Memory limit in v0.3.10. |
-| Document root | v0.3.14 | Use Domain settings only. No duplicate Runtime control. |
+| Document root | v0.3.14 | Set it in Domain settings. Runtime shows the active folder read-only. |
 | Memory limit | v0.3.10 | Runtime Edit must reuse Change memory. Missed on this page, first fix in v0.3.11. |
 | PHP threads, Max execution time, Max input time, Max input vars, Upload limit, POST limit | v0.4.7 |  |
 | PHP directives, Page optimization Enabled / Disabled | v0.4.7 | Allowlisted settings only. |
@@ -668,13 +669,13 @@ The tables reproduce each feature name from the [audit](v0.3.8-audit.md#inventor
 | Feature | Placement | Scope where narrower than the preview |
 |---|---|---|
 | Overview → live destination, Settings → Domain name | v0.3.10 | Show only approved destination facts. |
-| Domain settings → Root directory, Serves files from | v0.3.14 | Save with the release. |
+| Domain settings → Root directory, Serves files from | v0.3.14 | Prepares a private candidate on the staging copy. Before the first deployment the folder belongs to the first launch. |
 | Public directory | v0.3.14 | Document root within the release. |
-| Application directory, Starts in, HTTP port | v0.3.14 | Working directory only. HTTP port edits remain in v0.4.7. |
+| Application directory, Starts in, HTTP port | v0.3.14 | Working directory only. The port stays visible and read-only until v0.4.7. |
 | Upstream URL | v0.3.10 | Whole-site approved origin only. |
-| Browse directory → Release, folder tree, search, Parent folder | v0.4.6 | Read-only browsing. The browser assists the root folder setting introduced in v0.3.14. |
+| Browse directory → Release, folder tree, search, Parent folder | v0.4.6 | Read-only browsing. In v0.3.14 the operator types the folder and Keelstead checks it. |
 | Use this directory / Cancel | v0.4.6 | Select a reference only. No release mutation. |
-| Save changes / Cancel / Escape | v0.3.14 | Folder changes only. Other runtime edits follow their field release. |
+| Save changes / Cancel / Escape | v0.3.14 | Folder changes only, after a review. Other runtime edits follow their field release. |
 | Candidate saved → Test in staging, destination after promotion | v0.3.11 | Existing candidate flow first. Editable directory candidates in v0.3.14. |
 
 ### Site Routing editor and Caddyfile

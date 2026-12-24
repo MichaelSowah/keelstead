@@ -12,6 +12,7 @@ import (
 	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/routing"
 	"github.com/keelstead/keelstead/internal/site"
+	"github.com/keelstead/keelstead/internal/static"
 )
 
 func (m SiteManager) ManagementDeployment(ctx context.Context, id, op string, in management.Selection) (p management.DeploymentPlan, b agent.Binding, err error) {
@@ -78,7 +79,7 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 	if s.Recovery || (!stage && s.EnvironmentName != "production" && !(management.ConfigAction(op) && s.EnvironmentName == "staging")) || !management.DeploymentAction(op) {
 		return p, invalid
 	}
-	if v, e := db.BackupSchema(); e != nil || v != inventory.PurgeSchemaVersion {
+	if v, e := db.BackupSchema(); e != nil || v < inventory.PurgeSchemaVersion {
 		return p, stale
 	}
 	p = management.DeploymentPlan{Action: op, Domain: s.Domain, Type: s.Type, Revision: s.Revision, Health: s.Health, Config: s.Config, Repository: s.Repository, Visibility: s.Mode, Release: releaseDigest(s.Active)}
@@ -209,6 +210,25 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 		if s.Stopped || s.Candidate.Open() {
 			return p, stale
 		}
+		if in.Folder != nil && (!s.Container() || *in.Folder != "" && site.ValidFolder(*in.Folder) != nil) {
+			return p, invalid
+		}
+		owner, next := s, site.Candidate{Folder: chosenFolder(s, in.Folder), Files: s.Active.Files}
+		if stage && s.Revision == 0 {
+			// The first staging release repeats production.
+			if in.Folder != nil {
+				return p, invalid
+			}
+			owner, next.Folder, next.Files = source, source.Active.Folder, source.Active.Files
+		} else if !stage && s.Revision > 0 && next.Folder != s.Active.Folder {
+			return p, folderRefusal(site.FolderStaging)
+		}
+		if e := checkFolderChoice(db, s, next); e != nil {
+			return p, e
+		}
+		if e := m.reviewFolder(&p, db, s, owner, next); e != nil {
+			return p, e
+		}
 		if s.Type == "proxy" {
 			if in.Origin == "" {
 				return p, invalid
@@ -225,12 +245,40 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 			}
 			p.Release = in.Digest
 		}
+	case "root":
+		if in.Folder == nil || *in.Folder != "" && site.ValidFolder(*in.Folder) != nil {
+			return p, invalid
+		}
+		// A new release also picks up changed settings.
+		if e := stagingBlocker(s); e != nil && e != agent.Refusal("settings_pending") {
+			return p, e
+		}
+		if s.Container() && (s.Repository != source.Repository || s.Allows(s.Active.Image) != nil) {
+			return p, stale
+		}
+		next, e := m.changedFolder(db, s, *in.Folder, static.Read)
+		if e != nil {
+			return p, e
+		}
+		if s.Type == "proxy" {
+			o, e = db.Approved(s, next.Origin.URL)
+			if e != nil || o != next.Origin {
+				return p, stale
+			}
+		}
+		if e := m.reviewFolder(&p, db, s, s, next.Candidate); e != nil {
+			return p, e
+		}
 	case "discard", "activate":
 		c := s.Candidate
 		if !c.Open() || c.ID != in.Candidate || c.ID == s.Active.ID {
 			return p, stale
 		}
 		p.Release, p.Candidate = releaseDigest(c), c.ID
+		if e := m.reviewFolder(&p, db, s, s, c); e != nil {
+			return p, e
+		}
+		p.Reload = p.Reload && op == "activate"
 		if op == "activate" {
 			if s.Stopped || c.Step != "ready" || s.Revision > 0 && s.Mode != in.Visibility {
 				return p, stale

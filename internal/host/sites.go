@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"time"
 
 	"github.com/keelstead/keelstead/internal/engine"
 	"github.com/keelstead/keelstead/internal/inventory"
@@ -22,14 +23,47 @@ type SiteManager struct {
 	supported func() error
 	connect   func() (candidateEngine, error)
 	router    router
+	settles   bool
 }
 
 func Sites() SiteManager {
-	return SiteManager{production, Services, Supported, func() (candidateEngine, error) { return engine.Local() }, routing.System()}
+	return SiteManager{production, Services, Supported, func() (candidateEngine, error) { return engine.Local() }, routing.System(), false}
 }
 
 func (m SiteManager) withInventory(write bool, fn func(*inventory.Store, inventory.Server) error) error {
 	return m.inventoryContext(context.Background(), write, fn)
+}
+
+// forAgent returns the manager of the running agent. Its reads first undo a
+// write that a killed program left unfinished. Other commands only report it.
+func (m SiteManager) forAgent() SiteManager {
+	m.settles = true
+	return m
+}
+
+// settle lets SQLite roll back an unfinished write under the writer lock. A
+// busy lock is an error. Its holder may still be writing, so try again later.
+func (l layout) settle(ctx context.Context) error {
+	// Keep the caller's own admission out of this separate, short one.
+	clean, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	defer context.AfterFunc(ctx, cancel)()
+	guard, err := l.admitWriter(clean)
+	if err != nil {
+		return err
+	}
+	defer guard.Close()
+	if err = l.checkRestore(); err != nil {
+		return err
+	}
+	if err = private(l.database(), false); err != nil {
+		return err
+	}
+	s, err := inventory.Open(l.database(), false)
+	if err != nil {
+		return err
+	}
+	return s.Close()
 }
 
 func (l layout) admitWriter(ctx context.Context) (*admission, error) {
@@ -83,6 +117,11 @@ func (m SiteManager) inventoryContext(ctx context.Context, write bool, fn func(*
 		return err
 	}
 	s, err := inventory.Open(l.database(), !write)
+	if m.settles && !write && inventory.NeedsRollback(err) {
+		if err = l.settle(ctx); err == nil {
+			s, err = inventory.Open(l.database(), true)
+		}
+	}
 	if err != nil {
 		return err
 	}
@@ -171,7 +210,9 @@ func (m SiteManager) recorded(domain string) (item site.Site, err error) {
 }
 
 // Preview never pulls an image, binds a port or changes the inventory.
-func (m SiteManager) Preview(domain, image string) (site.Plan, error) {
+// Preview reports a container deployment without contacting Docker. The image
+// itself and a folder inside it are checked by the private launch.
+func (m SiteManager) Preview(domain, image string, folder *string) (site.Plan, error) {
 	if err := site.Image(image); err != nil {
 		return site.Plan{}, err
 	}
@@ -187,12 +228,16 @@ func (m SiteManager) Preview(domain, image string) (site.Plan, error) {
 			return site.Plan{}, err
 		}
 	}
+	next := site.Candidate{Image: image, Folder: chosenFolder(item, folder)}
+	if err = m.withInventory(false, func(db *inventory.Store, _ inventory.Server) error { return checkFolderChoice(db, item, next) }); err != nil {
+		return site.Plan{}, err
+	}
 	for _, check := range m.services() {
 		if check.Err != nil {
 			return site.Plan{}, fmt.Errorf("%s: %w", check.Name, check.Err)
 		}
 	}
-	return site.Plan{Site: item, Image: image, Platform: "linux/" + runtime.GOARCH}, nil
+	return site.Plan{Site: item, Image: image, Platform: "linux/" + runtime.GOARCH, Folder: next.Folder}, nil
 }
 
 func (m SiteManager) SetMemory(domain string, n int64) error {

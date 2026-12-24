@@ -43,7 +43,7 @@ func (b Binding) peer() string {
 
 func paired(op string) bool {
 	switch op {
-	case "stage-create", "stage-seed", "stage-launch", "stage-activate", "stage-discard", "stage-memory", "stage-approve-origin", "stage-approve-repository", "stage-promote", "stage-retire":
+	case "stage-create", "stage-seed", "stage-launch", "stage-root", "stage-activate", "stage-discard", "stage-memory", "stage-approve-origin", "stage-approve-repository", "stage-promote", "stage-retire":
 		return true
 	}
 	return false

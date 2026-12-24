@@ -144,7 +144,7 @@ func (x purgeRunner) preview(ctx context.Context, id string, c purgeChoice) (pla
 	// Measure it separately from payload and archive hashing.
 	planStart := time.Now()
 	err = inspect.Snapshot(ctx, m.host.database(), func(_ inspect.Reader, v int) error {
-		if v != inventory.PurgeSchemaVersion {
+		if v < inventory.PurgeSchemaVersion {
 			return errors.New("requires keelstead inventory upgrade --to=27")
 		}
 		return m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) error {

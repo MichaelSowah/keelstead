@@ -67,10 +67,13 @@ func promoteCommand(args []string, in io.Reader, out, errs io.Writer, m host.Sit
 		switch plan.Production.Type {
 		case "static":
 			fmt.Fprintln(out, "Static digest:", plan.Target.Digest)
+			showPromotedFolder(out, plan)
 		case "proxy":
 			fmt.Fprintln(out, "Production upstream:", plan.Target.Origin.URL, plan.Target.Origin.Address)
+			showPromotedFiles(out, plan)
 		default:
 			fmt.Fprintln(out, "Image:", plan.Target.Image)
+			showPromotedFolder(out, plan)
 		}
 		for _, p := range plan.Processes {
 			fmt.Fprintf(out, "%s: generation=%s drain=%ds\n", p.Role, p.Generation, p.GraceSeconds)
@@ -81,4 +84,23 @@ func promoteCommand(args []string, in io.Reader, out, errs io.Writer, m host.Sit
 		fmt.Fprintf(out, "Promoted %s revision %d to %s revision %d. Verified HTTPS.\n", plan.Stage.Domain, plan.Stage.Revision, plan.Production.Domain, plan.Production.Revision+1)
 	}
 	return 0
+}
+
+// showPromotedFolder stays silent for a site that never used folders.
+func showPromotedFolder(out io.Writer, plan host.PromotionPlan) {
+	if plan.Target.Folder != "" || plan.Production.Active.Folder != "" {
+		showFolder(out, plan.Production.Spec, plan.Target.Folder)
+	}
+}
+
+func showPromotedFiles(out io.Writer, plan host.PromotionPlan) {
+	showServed(out, plan.Target, plan.Served, plan.Removed != nil)
+	if plan.Removed == nil {
+		return
+	}
+	amount := "the uploaded files"
+	if n := *plan.Removed; n.Files > 0 {
+		amount = fmt.Sprintf("%d files, %d bytes", n.Files, n.Bytes)
+	}
+	fmt.Fprintf(out, "Warning: this removes %s from production. The application answers those addresses instead and may return 404.\n", amount)
 }

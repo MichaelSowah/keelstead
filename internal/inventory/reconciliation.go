@@ -142,7 +142,7 @@ func compareMigrations(p MigrationPlan, prod, stage site.Site) (MigrationPlan, e
 		}
 		if i, ok := byName[m.Name]; ok {
 			prior := p.Production[i]
-			if !prior.applied() || prior.Image != m.Image || prior.command != m.command {
+			if !prior.applied() || prior.Image != m.Image || prior.Folder != m.Folder || prior.command != m.command {
 				return p, fmt.Errorf("conflicting production migration %s; review both ledgers", m.Name)
 			}
 			if i <= last || len(p.Pending) > 0 {
@@ -155,6 +155,9 @@ func compareMigrations(p MigrationPlan, prod, stage site.Site) (MigrationPlan, e
 		}
 		if m.Image != stage.Active.Image || m.Config != stage.Active.Config {
 			return p, fmt.Errorf("pending migration %s was not tested with the current staging image and settings", m.Name)
+		}
+		if now := stage.CommandFolder(stage.Active); m.Folder != now {
+			return p, fmt.Errorf("pending migration %s was tested in %s, but staging now starts in %s; put the tested folder back on staging and promote, then change the folder as its own release", m.Name, stage.FolderName(m.Folder), stage.FolderName(now))
 		}
 		p.Pending = append(p.Pending, m)
 	}

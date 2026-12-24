@@ -193,7 +193,7 @@ module.exports = async function backups({p,name,base,site,click,wait,report,chec
   await simulate(base+'/api/v1/environments/'+replacement+'/releases',200,{items:[]})
   await simulate(base+'/api/v1/environments/'+replacement+'/databases',200,{items:[]})
   await simulate(base+'/api/v1/environments/'+replacement+'/backups',200,{items:[],schedule:null})
-  await simulate(base+'/api/v1/environments/'+replacement+'/settings',200,{port:0,healthPath:'',memoryMiB:0,liveMemoryMiB:null,uploads:false,spa:true,variables:[],pending:false})
+  await simulate(base+'/api/v1/environments/'+replacement+'/settings',200,{port:0,healthPath:'',memoryMiB:0,liveMemoryMiB:null,uploads:false,spa:true,variables:[],pending:false,folder:{ready:false,active:'',base:'',files:null}})
   await simulate(base+'/api/v1/environments/'+replacement+'/staging',200,{environment:'production',copy:null,production:null})
   await simulate(base+'/api/v1/environments/'+replacement+'/domains',200,{items:[{domain:suffix?'api.northline.app':'northline.app',status:'none',issuer:'',expiresAt:null}]})
   await p.goto(base+'/environments/'+replacement+'#backups')

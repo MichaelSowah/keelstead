@@ -62,7 +62,7 @@ func TestCloneBaseline(t *testing.T) {
 					_, e = db.StageArtifact(prod, site.Candidate{Digest: digest, IndexHash: strings.Repeat("c", 64)})
 					must(e)
 				default:
-					c, e := db.BeginCandidate(prod, repo+"@sha256:"+digest, prod.Revision)
+					c, e := db.BeginCandidate(prod, repo+"@sha256:"+digest, "", prod.Revision)
 					must(e)
 					must(db.AdvanceCandidate(&c, "creating", "linux/amd64", "local-image"))
 					c.ContainerID = "test"

@@ -1,0 +1,122 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+package host
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/inventory"
+	"github.com/keelstead/keelstead/internal/site"
+)
+
+// Write real sites and signed jobs with this build at inventory 27. Hand the
+// same directory to the tagged release, then continue here.
+func TestFolderReturn(t *testing.T) {
+	requireVersion(t, os.Getenv("KS_CURRENT"))
+	ctx := t.Context()
+	m, d, base, key := stagingWithIdentity(t, "docker", "")
+	upgradeForNode(t, m, key)
+	r, _, _ := openBackup(t, m, key, "")
+	_, err := m.UpgradeInventoryTo(ctx, 27, r.ID, nil, acceptUpgrade)
+	must(t, err)
+	must(t, m.Authorize(stageTarget, stageRepo))
+	c, err := m.Launch(ctx, stageTarget, stageRepo+"@sha256:"+strings.Repeat("b", 64), 0)
+	must(t, err)
+	must(t, m.Activate(ctx, stageTarget, c.ID, "local", 0))
+	for _, kind := range []string{"static", "proxy"} {
+		name := kind + ".test"
+		_, err = m.Create(site.Spec{Domain: name, Type: kind, Health: "/"})
+		must(t, err)
+		for rev := range int64(2) {
+			src, e := filepath.EvalSymlinks(t.TempDir())
+			must(t, e)
+			body := fmt.Sprint(kind, rev)
+			if kind == "static" {
+				must(t, os.MkdirAll(src+"/web", 0700))
+				must(t, os.WriteFile(src+"/index.html", []byte(body), 0600))
+				must(t, os.WriteFile(src+"/web/index.html", []byte("web "+body), 0600))
+			} else {
+				src = localUpstream(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, body) }))
+				_, e = m.AuthorizeOrigin(ctx, name, src, false)
+				must(t, e)
+			}
+			c, e := m.Prepare(ctx, name, kind, src, rev, false)
+			must(t, e)
+			must(t, m.Activate(ctx, name, c.ID, "local", rev))
+		}
+	}
+	a, stop := labAgent(t, m)
+	o := previewPromotion(t, m, PromotionRequest{Stage: stageTarget, Production: stageSource, Baseline: base.ID, StageRevision: 1, Version: "test"})
+	lab := savedLab{Config: m.host.config, Data: m.host.data, Logs: m.host.logs, Run: m.host.run, Sites: m.host.sites}
+	job := func(r agent.Request) {
+		t.Helper()
+		j := a.success(r)
+		lab.Jobs = append(lab.Jobs, j.ID)
+		if r.Operation == "backup" {
+			lab.Backups = append(lab.Backups, j.Result)
+		}
+	}
+	job(agent.Request{Operation: "promote", Domain: o.Production, Stage: o.Stage, Baseline: o.Baseline, Confirm: o.Confirm, Schema: o.Schema, StageRevision: 1, ExpectedRevision: 1})
+	job(agent.Request{Operation: "rollback", Domain: stageSource, ExpectedRevision: 2})
+	job(agent.Request{Operation: "deploy", Domain: stageSource, ExpectedRevision: 3, Image: stageRepo + "@sha256:" + strings.Repeat("c", 64), Mode: "local"})
+	for _, name := range []string{"static.test", "proxy.test"} {
+		job(agent.Request{Operation: "rollback", Domain: name, ExpectedRevision: 2})
+	}
+	job(agent.Request{Operation: "backup", Domain: stageSource, ExpectedRevision: 4})
+	job(agent.Request{Operation: "backup"})
+	stop()
+	_ = d
+
+	raw, err := json.Marshal(lab)
+	must(t, err)
+	must(t, os.WriteFile("/work/lab.json", raw, 0600))
+	t.Setenv("KS_LAB", "/work/lab.json")
+	mine := collectFacts(t, m, lab)
+	if mine.Schema != 27 || len(mine.Sites) != 4 || len(mine.QueueRows) < len(lab.Jobs) {
+		t.Fatalf("incomplete fixture %+v", mine)
+	}
+	writeFacts(t, "/work/current.json", mine)
+
+	// The packaged programs read the same history from the production paths.
+	for from, to := range map[string]string{m.host.database(): production.database(), m.host.key(): production.key(), m.host.settings(): production.settings(), m.host.data + "/queue.db": production.data + "/queue.db"} {
+		must(t, os.WriteFile(to, read(t, from), 0600))
+	}
+	out, err := exec.Command("bash", "/fixture/packaged.sh").CombinedOutput()
+	t.Logf("%s", out)
+	must(t, err)
+
+	old := func(name string) {
+		t.Helper()
+		out, err := exec.Command("/fixture/previous", "-test.run=^"+name+"$", "-test.v", "-test.timeout=90s").CombinedOutput()
+		t.Logf("%s", out)
+		must(t, err)
+	}
+	old("TestFolderReader")
+	if a, b := read(t, "/work/current.json"), read(t, "/work/previous.json"); string(a) != string(b) {
+		t.Fatalf("the tagged release understood different data\n%s", b)
+	}
+	// Continue after the old release added its own backup job.
+	raw = read(t, "/work/lab.json")
+	must(t, json.Unmarshal(raw, &lab))
+	after := collectFacts(t, m, lab)
+	if len(after.Jobs) != 0 || len(after.Journals) != len(lab.Jobs) || !reflect.DeepEqual(after.Targets, mine.Targets) || after.File != mine.File {
+		t.Fatal("history or routes changed after the return")
+	}
+	t.Logf("%d jobs, %d backups and %d route bytes identical on both releases", len(lab.Jobs), len(lab.Backups), len(mine.File))
+
+	// A one-way upgrade must stop the tagged release before any read.
+	must(t, folderUpgrade(t, m, key))
+	must(t, os.WriteFile(production.database(), read(t, m.host.database()), 0600))
+	old("TestFolderRefusal")
+	if folderSchemaReady {
+		must(t, m.withInventory(false, func(*inventory.Store, inventory.Server) error { return nil }))
+	}
+}

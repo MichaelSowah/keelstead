@@ -23,6 +23,11 @@ import (
 
 func purgeLab(t *testing.T) (purgeRunner, age.Identity) {
 	t.Helper()
+	return purgeLabAt(t, 27)
+}
+
+func purgeLabAt(t *testing.T, target int) (purgeRunner, age.Identity) {
+	t.Helper()
 	testutil.RequireInspector(t)
 	m, key := backupFixture(t)
 	var err error
@@ -31,9 +36,11 @@ func purgeLab(t *testing.T) (purgeRunner, age.Identity) {
 		must(t, err)
 	}
 	upgradeForNode(t, m, key)
-	r, _, _ := openBackup(t, m, key, "")
-	_, err = m.UpgradeInventoryTo(t.Context(), 27, r.ID, nil, acceptUpgrade)
-	must(t, err)
+	for v := 27; v <= target; v++ {
+		r, _, _ := openBackup(t, m, key, "")
+		_, err = m.UpgradeInventoryTo(t.Context(), v, r.ID, nil, acceptUpgrade)
+		must(t, err)
+	}
 	_, stop := labAgent(t, m)
 	stop()
 	etc := filepath.Join(filepath.Dir(m.host.data), "etc")
@@ -45,6 +52,11 @@ func purgeLab(t *testing.T) (purgeRunner, age.Identity) {
 func approvePurge(PurgeCheck) error { return nil }
 func retiredStatic(t *testing.T, x purgeRunner) site.Site {
 	t.Helper()
+	return retiredFolder(t, x, nil)
+}
+
+func retiredFolder(t *testing.T, x purgeRunner, folder *string) site.Site {
+	t.Helper()
 	m := x.manager
 	ctx := t.Context()
 	s, err := m.Create(site.Spec{Domain: "old.test", Type: "static", Health: "/"})
@@ -52,9 +64,17 @@ func retiredStatic(t *testing.T, x purgeRunner) site.Site {
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	must(t, err)
 	must(t, os.WriteFile(dir+"/index.html", []byte("retired"), 0600))
-	c, err := m.Prepare(ctx, s.Domain, "static", dir, 0, false)
+	must(t, os.Mkdir(dir+"/web", 0700))
+	must(t, os.WriteFile(dir+"/web/index.html", []byte("retired folder"), 0600))
+	c, err := m.PrepareRelease(ctx, s.Domain, DirectRelease{Kind: "static", Input: dir, Folder: folder, Expected: 0})
 	must(t, err)
 	must(t, m.Activate(ctx, s.Domain, c.ID, "local", 0))
+	if folder != nil {
+		// The same bundle now has two different index files on record.
+		c, err = m.PrepareRelease(ctx, s.Domain, DirectRelease{Kind: "static", Input: dir, Folder: choose(""), Expected: 1})
+		must(t, err)
+		must(t, m.Activate(ctx, s.Domain, c.ID, "local", 1))
+	}
 	s, err = m.recorded(s.Domain)
 	must(t, err)
 	// Production can retire after clone prepare without allocating a stage.
@@ -65,10 +85,32 @@ func retiredStatic(t *testing.T, x purgeRunner) site.Site {
 }
 
 func TestPurgeExecution(t *testing.T) {
+	t.Run("27", func(t *testing.T) {
+		x, key := purgeLab(t)
+		purgeRetired(t, x, key, retiredStatic(t, x))
+	})
+	t.Run("proxy files", func(t *testing.T) {
+		x, key := purgeLabAt(t, 28)
+		l := &fileLab{T: t, SiteManager: x.manager}
+		_, err := l.Create(site.Spec{Domain: "old.test", Type: "proxy", Health: "/ready"})
+		must(t, err)
+		url := l.upstream("old.test", false)
+		one, two := assetBundle(t, "one"), assetBundle(t, "two")
+		l.deploy("old.test", url, &one, choose("web"), 0)
+		l.deploy("old.test", url, &two, nil, 1)
+		s := l.deploy("old.test", url, choose(""), nil, 2)
+		must(t, l.Delete(t.Context(), s.Domain, Confirmation(s)))
+		purgeRetired(t, x, key, s)
+	})
+	t.Run("28 with a folder", func(t *testing.T) {
+		x, key := purgeLabAt(t, 28)
+		purgeRetired(t, x, key, retiredFolder(t, x, choose("web")))
+	})
+}
+
+func purgeRetired(t *testing.T, x purgeRunner, key age.Identity, old site.Site) {
 	ctx := t.Context()
-	x, key := purgeLab(t)
 	m := x.manager
-	old := retiredStatic(t, x)
 	rep, err := m.Create(old.Spec)
 	must(t, err)
 	r, _, pre := openBackup(t, m, key, "")

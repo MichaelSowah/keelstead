@@ -44,7 +44,7 @@ func (s *Store) RegisterRequest(server string, spec site.Spec) (string, error) {
 	}
 	defer tx.Rollback()
 	var v int
-	if e = tx.QueryRow("PRAGMA user_version").Scan(&v); e != nil || v != PurgeSchemaVersion || s.request == "" {
+	if e = tx.QueryRow("PRAGMA user_version").Scan(&v); e != nil || v < PurgeSchemaVersion || s.request == "" {
 		return "", errors.New("expected a schema 27 registration request")
 	}
 	var taken bool

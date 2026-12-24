@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+package host
+
+import (
+	"testing"
+
+	"filippo.io/age"
+	"github.com/keelstead/keelstead/internal/site"
+)
+
+const folderSchemaReady = true
+
+// Upgrade through the released path, then save one folder. The tagged
+// release must refuse this inventory rather than ignore the folder.
+func folderUpgrade(t *testing.T, m SiteManager, key age.Identity) error {
+	r, _, _ := openBackup(t, m, key, "")
+	a, stop := labAgent(t, m)
+	a.call("pause", "", nil)
+	stop()
+	if _, e := m.UpgradeInventoryTo(t.Context(), 28, r.ID, nil, acceptUpgrade); e != nil {
+		return e
+	}
+	s, e := m.recorded(stageSource)
+	if e != nil {
+		return e
+	}
+	folder := "web"
+	c, e := m.LaunchFolder(t.Context(), s.Domain, s.Active.Image, &folder, s.Revision)
+	if e == nil && c.Folder != folder {
+		return site.ErrConflict
+	}
+	return e
+}

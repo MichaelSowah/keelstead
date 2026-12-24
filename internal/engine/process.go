@@ -357,13 +357,20 @@ func (d *Docker) startProcess(ctx context.Context, s site.Site, p site.Process, 
 	if err != nil {
 		return err
 	}
-	r, err := d.api.ContainerCreate(ctx, processOptions(s, p, env, n.ID))
+	opts, dir, err := d.workerOptions(ctx, s, p, env, n.ID)
+	if err != nil {
+		return err
+	}
+	r, err := d.api.ContainerCreate(ctx, opts)
 	if err != nil || r.ID == "" || len(r.Warnings) != 0 {
 		return containerError(err, "cannot create production process")
 	}
 	id, state, err := d.process(ctx, s, p)
 	if err != nil || id != r.ID || state != "stopped" {
 		return errors.New("cannot verify new process")
+	}
+	if err = d.verifyCommandFolder(ctx, id, dir); err != nil {
+		return err
 	}
 	if err := b.admit(ctx, s); err != nil {
 		return err

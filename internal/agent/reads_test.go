@@ -379,6 +379,12 @@ func TestManagementJobVisibilityAndCodes(t *testing.T) {
 	check("older_job", "pending", "", true)
 	set(cli.ID, cli.Actor, "running", h.binding)
 	check("backup_slot", "pending", "", true)
+	// The lane a queued change waits for belongs to another change.
+	_, err := l.s.db.Exec("UPDATE requests SET operation='deploy' WHERE id IN (?,?)", cli.ID, job.ID)
+	must(t, err)
+	check("writer", "pending", "", true)
+	_, err = l.s.db.Exec("UPDATE requests SET operation='backup' WHERE id IN (?,?)", cli.ID, job.ID)
+	must(t, err)
 	set(cli.ID, cli.Actor, Success, h.binding)
 	q.paused = true
 	check("paused", "pending", "", true)
@@ -402,7 +408,7 @@ func TestManagementJobVisibilityAndCodes(t *testing.T) {
 	}
 	set(job.ID, actor, "secret text", h.binding)
 	check("unknown", "unknown", "", true)
-	_, err := l.s.db.Exec("UPDATE requests SET operation='deploy' WHERE id=?", job.ID)
+	_, err = l.s.db.Exec("UPDATE requests SET operation='deploy' WHERE id=?", job.ID)
 	must(t, err)
 	if v = l.check(r, "job").Job; v.Operation != "deploy" {
 		t.Fatalf("operation %+v", v)

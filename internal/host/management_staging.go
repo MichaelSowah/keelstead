@@ -101,12 +101,12 @@ func (m SiteManager) ManagementStagingPage(ctx context.Context, id string, page,
 func (m SiteManager) stageFacts(ctx context.Context, db *inventory.Store, prod, stage site.Site) *management.StageFacts {
 	f := &management.StageFacts{Revision: stage.Revision, Config: stage.Config, Ledger: "unknown", Egress: "unknown"}
 	if stage.Revision > 0 {
-		if a, e := deploymentArtifact(stage, stage.Active); e == nil {
+		if a, e := m.artifact(stage, stage.Active); e == nil {
 			f.Release = &a
 		}
 	}
 	if c := stage.Candidate; c.Open() && c.Step == "ready" && c.Config == stage.Config {
-		if a, e := deploymentArtifact(stage, c); e == nil {
+		if a, e := m.artifact(stage, c); e == nil {
 			f.Candidate = &management.PrivateCandidate{ID: c.ID, Step: c.Step, Artifact: a}
 		}
 	}

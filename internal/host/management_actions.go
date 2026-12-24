@@ -32,7 +32,7 @@ func registrationBinding(db *inventory.Store, h inventory.Server, spec site.Spec
 	if e != nil {
 		return b, "", e
 	}
-	if v != inventory.PurgeSchemaVersion {
+	if v < inventory.PurgeSchemaVersion {
 		return b, "", agent.ErrActionSchema
 	}
 	b.Inventory, e = db.InventoryID()
@@ -88,7 +88,7 @@ func (m SiteManager) ManagementRegistration(ctx context.Context, a management.Ap
 	return
 }
 
-func rollbackPlan(db *inventory.Store, s site.Site, b agent.Binding) (management.RollbackPlan, error) {
+func (m SiteManager) rollbackPlan(db *inventory.Store, s site.Site, b agent.Binding) (management.RollbackPlan, error) {
 	p := management.RollbackPlan{Domain: s.Domain, CurrentRevision: s.Revision, CurrentRelease: s.Active.ReleaseID, Workers: []management.RollbackGroup{}}
 	var e error
 	if s.Revision > 0 {
@@ -151,6 +151,12 @@ func rollbackPlan(db *inventory.Store, s site.Site, b agent.Binding) (management
 		}
 		p.Workers = append(p.Workers, management.RollbackGroup{Group: name, Replicas: n})
 	}
+	if ready, e := db.FoldersReady(); e != nil {
+		return p, e
+	} else if ready { // As in reviewFolder.
+		p.CurrentFolder, p.TargetFolder = &s.Active.Folder, &previous.Folder
+		p.CurrentServed, p.TargetServed = m.served(s, s.Active), m.served(s, previous)
+	}
 	p.Eligible = true
 	p.Digest = planHash("rollback/v1", b, p, s.Mode, s.MemoryLimit(), s.Active, previous, procs)
 	return p, nil
@@ -170,7 +176,7 @@ func (m SiteManager) ManagementRollback(ctx context.Context, id string) (p manag
 			return e
 		}
 		b = agent.Binding{Server: h.ID, Inventory: identity, Environment: id, Config: s.Config}
-		p, e = rollbackPlan(db, s, b)
+		p, e = m.rollbackPlan(db, s, b)
 		return e
 	})
 	if err == nil && p.Eligible {

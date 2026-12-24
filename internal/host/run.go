@@ -18,9 +18,12 @@ import (
 )
 
 type RunOptions struct {
-	MigrationID                string
-	HistoryReviewed            bool
-	Image                      string
+	MigrationID     string
+	HistoryReviewed bool
+	Image           string
+	// Folder needs an image. Nil leaves the choice open, an empty value
+	// selects the image's own working directory.
+	Folder                     *string
 	Migration, BackupConfirmed bool
 	Args                       []string
 }
@@ -54,6 +57,10 @@ func (m SiteManager) runLocked(ctx context.Context, db *inventory.Store, s site.
 	if err := s.Allows(image); err != nil {
 		return code, err
 	}
+	folder, err := runFolder(db, s, o)
+	if err != nil {
+		return code, folderRefusal(err)
+	}
 	if o.Migration && (s.Database.State != "complete" || revision < s.Database.Config) {
 		return code, errors.New("migration requires a managed database in the selected configuration")
 	}
@@ -77,13 +84,19 @@ func (m SiteManager) runLocked(ctx context.Context, db *inventory.Store, s site.
 	if err = ctx.Err(); err != nil {
 		return code, err
 	}
+	s.Candidate = site.Candidate{Image: image, ImageID: imageID, Folder: folder}
+	if folder != "" {
+		if _, err = d.CheckFolder(ctx, s); err != nil {
+			return code, folderRefusal(err)
+		}
+	}
 	var id string
 	if o.Migration {
 		key, e := os.ReadFile(m.host.key())
 		if e != nil {
 			return code, e
 		}
-		id, err = db.BeginMigration(s, o.MigrationID, image, revision, key, o.Args, o.HistoryReviewed)
+		id, err = db.BeginMigration(s, o.MigrationID, image, folder, revision, key, o.Args, o.HistoryReviewed)
 		if errors.Is(err, inventory.ErrApplied) {
 			code = 0
 			fmt.Fprintln(out, "Migration already applied in job", id)
@@ -95,11 +108,37 @@ func (m SiteManager) runLocked(ctx context.Context, db *inventory.Store, s site.
 	if err != nil {
 		return code, err
 	}
-	s.Candidate = site.Candidate{ID: id, Image: image, ImageID: imageID}
+	s.Candidate.ID = id
 	code, err = d.Command(ctx, s, env, o.Args, out)
 	var cleanupErr error
 	code, cleanupErr = finishCommand(db, d, s, code)
 	return code, errors.Join(err, cleanupErr)
+}
+
+// runFolder decides where a command starts. An image alone is ambiguous once
+// any kept release or the open candidate uses a folder, so never guess.
+func runFolder(db *inventory.Store, s site.Site, o RunOptions) (string, error) {
+	if o.Image == "" {
+		if o.Folder != nil {
+			return "", errors.New("a command of the active release starts in its own folder; use --root or --default-root together with --image")
+		}
+		return s.CommandFolder(s.Active), nil
+	}
+	if s.Type == "php" {
+		if o.Folder != nil && *o.Folder != "" {
+			return "", errors.New("PHP commands always start in the application directory; remove --root")
+		}
+		return "", nil
+	}
+	if o.Folder == nil {
+		used, err := db.UsesFolder(s)
+		if err == nil && used {
+			err = site.FolderAmbiguous
+		}
+		return "", err
+	}
+	folder := s.PlainFolder(*o.Folder)
+	return folder, db.CheckFolder(s, site.Candidate{Folder: folder})
 }
 
 func finishCommand(db *inventory.Store, d candidateEngine, s site.Site, code int) (int, error) {

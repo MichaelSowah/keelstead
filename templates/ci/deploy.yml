@@ -41,6 +41,7 @@ jobs:
         env:
           RUNTIME: ${{ inputs.runtime }}
           GO_MAIN: ${{ vars.GO_MAIN || './cmd/api' }}
+          GO_FILES: ${{ vars.GO_FILES }}
           HEALTH: ${{ vars.HEALTH || '/health' }}
           PORT: ${{ vars.PORT || '8080' }}
         run: |

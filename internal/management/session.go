@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"github.com/keelstead/keelstead/internal/site"
 )
 
 const (
@@ -286,7 +287,11 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			w.WriteHeader(http.StatusNoContent)
 		default:
 			status := http.StatusServiceUnavailable
-			switch res.Code {
+			code := res.Code
+			if site.FolderCode(code) {
+				code = "conflict"
+			}
+			switch code {
 			case "login", "session":
 				status = http.StatusUnauthorized
 			case "reauth_denied", "reauth_required", "origin", "csrf":

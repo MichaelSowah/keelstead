@@ -33,6 +33,13 @@ var (
 	goRelease  = regexp.MustCompile(`^go([0-9]{1,9}\.[0-9]{1,9}(?:\.[0-9]{1,9})?(?:rc[0-9]{1,9})?)$`)
 )
 
+// artifact adds the folder and files a visitor or operator should know of.
+func (m SiteManager) artifact(s site.Site, c site.Candidate) (management.Artifact, error) {
+	a, err := deploymentArtifact(s, c)
+	a.Folder, a.Files = c.Folder, m.served(s, c)
+	return a, err
+}
+
 // Never project raw runtime output, registry paths or origin addresses.
 func deploymentArtifact(s site.Site, c site.Candidate) (management.Artifact, error) {
 	if s.Direct() {
@@ -73,7 +80,8 @@ func (m SiteManager) ManagementRelease(ctx context.Context, id string, revision 
 		}
 		out.EnvironmentID = id
 		out.Release = release(r, s.Revision)
-		out.Artifact, e = deploymentArtifact(s, c)
+		out.Artifact, e = m.artifact(s, c)
+		out.Folder = out.Artifact.Folder
 		return e
 	})
 	return
@@ -97,7 +105,7 @@ func (m SiteManager) ManagementCandidate(ctx context.Context, id string) (out ma
 		if candidateCode(c.Step) == "other" {
 			return errors.New("invalid private candidate state")
 		}
-		a, e := deploymentArtifact(s, c)
+		a, e := m.artifact(s, c)
 		if e != nil {
 			return e
 		}

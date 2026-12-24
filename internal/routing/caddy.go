@@ -77,6 +77,7 @@ type Config struct {
 	priorAPI *Config // dev.1 management overlay before the fallback 421
 	previous *Config // literal static and proxy routes before marker support
 	pins     map[string]pin
+	roots    map[string]folderRoot
 	legacy   []byte // exact previous render for the first switch after an upgrade
 	File     []byte
 	Targets  map[string]string
@@ -105,7 +106,7 @@ func render(sites []site.Site, root string) (Config, error) {
 }
 
 func renderVersion(sites []site.Site, root string, literal bool) (Config, error) {
-	cfg := Config{File: []byte(Bootstrap), Targets: map[string]string{}, pins: map[string]pin{}}
+	cfg := Config{File: []byte(Bootstrap), Targets: map[string]string{}, pins: map[string]pin{}, roots: map[string]folderRoot{}}
 	blocks := make([]string, 0, len(sites))
 	var redirects []string
 	for _, s := range sites {
@@ -276,6 +277,16 @@ func replace(path string, content []byte, mode os.FileMode, validate func(string
 // Install accepts only the expected startup file and target. Recovery can
 // also resume a change between the marker update, file swap and reload.
 func (c Caddy) Install(ctx context.Context, from, to Config, recovering bool) error {
+	if step, needed := folderStep(from, to); needed && !recovering {
+		if err := c.install(ctx, from, step, false, false); err != nil {
+			return err
+		}
+		if err := c.install(ctx, step, to, false, false); err != nil {
+			// The rules already changed. Never report an untouched file.
+			return fmt.Errorf("folder switch incomplete: %v", err)
+		}
+		return nil
+	}
 	return c.install(ctx, from, to, recovering, false)
 }
 
@@ -317,6 +328,13 @@ func (c Caddy) install(ctx context.Context, from, to Config, recovering, deferRe
 		for domain, p := range to.pins {
 			if upgrading || recovering || from.Targets[domain] != to.Targets[domain] || !bytes.Equal(from.File, to.File) {
 				if err := c.checkPin(p, true); err != nil {
+					return errors.Join(ErrUntouched, err)
+				}
+			}
+		}
+		for domain, r := range to.roots {
+			if upgrading || recovering || from.Targets[domain] != to.Targets[domain] || !bytes.Equal(from.File, to.File) {
+				if err := c.checkRoot(r, true); err != nil {
 					return errors.Join(ErrUntouched, err)
 				}
 			}
@@ -417,6 +435,11 @@ func (c Caddy) Check(ctx context.Context, expected Config, s site.Site) error {
 	if !s.Direct() || expected.previous == nil || !expected.previous.matches(b) {
 		if pin, ok := expected.pins[s.Domain]; ok {
 			if err := c.checkPin(pin, false); err != nil {
+				return err
+			}
+		}
+		if r, ok := expected.roots[s.Domain]; ok {
+			if err := c.checkRoot(r, false); err != nil {
 				return err
 			}
 		}

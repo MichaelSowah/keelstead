@@ -2,9 +2,13 @@
 import RuntimeFields from './RuntimeFields.vue'
 import { rememberSetting, forgetSetting } from './runtime'
 import PublishWarning from "./PublishWarning.vue"
+import FolderNotes from './FolderNotes.vue'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { Failure, validID } from '../api'
 import { readSources } from '../deployments'
+import { readSettings } from '../console'
+import { folderName, folderProblem, folderRefusals, folderReview, upgradeCommand } from '../folders'
+import { typeIndex } from '../../dashboard/data.js'
 import { nextDaily } from '../presentation'
 
 const { model } = defineProps({ model: { type: Object, required: true } })
@@ -47,6 +51,16 @@ const different = computed(() => action === 'approve-repository' && approved.val
 const value = ref(action === 'memory' ? model.memoryMiB ?? site.memoryMiB : '')
 const visibility = ref(stage ? 'local' : site.rev ? site.visibility : '')
 const truncated = ref(false)
+// A container release can choose its folder at launch, except where the
+// active release or production already decides it.
+const type = Object.keys(typeIndex).find(key => typeIndex[key] === site.type) || ''
+const places = action === 'launch' && site.container && (!stage || site.rev > 0)
+const folder = ref('')
+const saved = ref(null)
+const folderLock = computed(() => !saved.value ? 'Could not read the folder. This release keeps the current one.'
+  : !saved.value.ready ? 'Upgrade the saved data on the server to choose a folder: ' + upgradeCommand
+    : !stage && site.rev ? 'Production keeps this folder. Change it on staging, then promote it.' : '')
+const folderError = computed(() => places && !folderLock.value ? folderProblem(folder.value) : '')
 const choices = [{ label: 'Local only', value: 'local' }, { label: 'Public internet', value: 'public' }]
 const controller = new AbortController()
 const signal = controller.signal
@@ -73,6 +87,7 @@ const transferNote = 'The server sends the encrypted archive and an unencrypted 
 const advice = {
   'copy-uploads':'Stop production in Keelstead before copying. It stays stopped until you start it again. Keelstead blocks managed writers. A host administrator can still change files directly. A detected change stops the copy. Database masking does not sanitize uploaded files.',
   'expire-off':'Keep this copy until you remove it. A change that fails or is cancelled also stops the previous timer.',
+  root: 'Prepare the active staged release again with another folder. The current staging release keeps running. The new one also picks up saved settings that staging does not use yet. Next, choose Test in staging to switch to it.',
   'host-backup':'Includes all sites, retired data and inventory. If the full capture fails, separate site sets may still be saved.',
   'site-backup-offsite':'Includes this site’s database and uploads when configured.',
   'site-verify':'Check the size and checksum of the local ciphertext. This does not test a restore.',
@@ -103,6 +118,7 @@ const advice = {
   restart: 'Registry access is required. Keelstead will pull the exact active image, apply pending settings and switch after readiness checks.'
 }
 const errors = {
+  ...folderRefusals,
   database_exists:'This site already has a database or a different name reserved. Refresh the Database tab.',
   candidate_pending:'Activate or discard the private candidate before creating a database.',
   managed_setting:'This setting is managed or restricted in this environment.',
@@ -156,7 +172,9 @@ const input = computed(() => {
     case 'stage-seed': return { stageDomain: site.prepared.domain, baselineId: site.prepared.id, policyId: site.prepared.policy }
     case 'activate': return { candidateId: candidate.id, visibility: visibility.value }
     case 'discard': return { candidateId: candidate.id }
-    case 'launch': return site.container ? { digest: value.value.trim() } : { origin: value.value }
+    case 'root': return { folder: model.folder || null }
+    case 'launch': return site.container ? { digest: value.value.trim(),
+      ...(places && !folderLock.value && folder.value !== saved.value.active && { folder: folder.value || null }) } : { origin: value.value }
     case 'approve-origin': return { origin: value.value.trim() }
     case 'approve-repository': return { repository: value.value.trim() }
     case 'memory': return { memoryMiB: Number(value.value) }
@@ -181,6 +199,7 @@ const invalidRuntime=computed(()=>{
   if ('drainSeconds' in v && (!Number.isInteger(v.drainSeconds)||v.drainSeconds<1||v.drainSeconds>60))return 'Choose a drain limit of 1–60 seconds.'
   return ''
 })
+const placed = computed(() => review.value ? folderReview(review.value, type, verb, stage) : { facts: [], warnings: [] })
 const facts = computed(() => {
   const p = review.value
   if (timer) return [['Scope',timer.server?'Entire server':site.name],['Current',p.priorDaily ? p.priorDaily+' UTC · '+(p.priorOffsite?'Local + off-site':'Local'):'No schedule'],['After confirmation', timer.remove?'Disabled':selection.daily+' UTC · '+(selection.mode==='local'?'Local':'Local + off-site')],
@@ -200,7 +219,7 @@ const facts = computed(() => {
   ].filter(([,v])=>v)
   if (promotion) return [['Checked (UTC)', p.checkedAt], ['From staging', p.stageDomain + ' · r' + p.stageRevision],
     ['To production', site.name + ' · r' + p.revision], ['Visibility', p.visibility], ['Release',p.release],
-    ['Runtime',p.runtime],['Upstream',p.origin],['Pinned address',p.address],['Schema','No pending migrations'],
+    ['Runtime',p.runtime],['Upstream',p.origin],['Pinned address',p.address],...placed.value.facts,['Schema','No pending migrations'],
     ['Only in staging',p.onlyStage?.join(', ')],['Only in production',p.onlyProduction?.join(', ')],['Production settings','r'+p.config], ['Memory',site.container ? p.memoryMiB+' MiB' : ''],
     ['Worker drain',site.container ? p.workers + ' workers · Scheduler ' + (p.scheduler ? 'enabled' : 'disabled') : '']].filter(([,v])=>v)
   if (copying || policy) return [['Production',p.stageDomain],['Private copy',p.domain],['Baseline',p.baselineId],['Staging revision','r'+p.revision],...(copying ? [['Production revision','r'+p.stageRevision],['Maximum','1 GiB · 10,000 entries · 30 minutes']] : [['Retirement',manual?'Manual':verb.slice(13)+' days after acceptance'], ...(!manual && p.ifAcceptedNow ? [['If accepted now',new Date(p.ifAcceptedNow*1000).toISOString().replace('T',' ').replace('.000Z',' UTC')]] : []), ['Data','Retained until permanent removal']])]
@@ -214,14 +233,14 @@ const facts = computed(() => {
     ['Environment', (stage ? 'Staging · r' : 'Production · r') + p.revision],
     ['Visibility', p.visibility === 'public' ? 'Public internet' : p.visibility === 'local' ? 'Local only' : 'Not published'],
     ['Candidate', p.candidateId], ['Repository', p.repository], ['Destination', p.origin], ['Previous pin', p.previousAddress],
-    ['Pinned address', p.address], ['Digest', p.release], ['Health path', p.healthPath],
+    ['Pinned address', p.address], ['Digest', p.release], ...placed.value.facts, ['Health path', p.healthPath],
     ['Settings revision', site.container ? String(p.config) : ''],
     ['Memory', site.container ? p.memoryMiB + ' MiB' + (action === 'memory' ? ' → ' + selection.memoryMiB + ' MiB' : '') : ''],
     ['Processes', site.container ? p.workers + ' workers · Scheduler ' + (p.scheduler ? 'enabled' : 'disabled') : '']
   ].filter(([,v]) => v)
 })
 const ready = computed(() => {
-  if (busy.value || invalidRuntime.value) return false
+  if (busy.value || invalidRuntime.value || !review.value && folderError.value) return false
   const p = review.value
   if (promotion && !p && chooseOrigin && !value.value) return false
   if (promotion && p && !uncertain.value && (expired.value || (!checking.value && site.container && !schema.value))) return false
@@ -353,7 +372,11 @@ onMounted(async () => {
   if (!chooseOrigin && !['launch', 'approve-repository'].includes(action)) return
   busy.value = true
   try {
-    const sources = await readSources(site.id, signal)
+    const [sources, settings] = await Promise.all([readSources(site.id, signal),
+      places ? readSettings(site.id, signal).catch(() => null) : null])
+    signal.throwIfAborted()
+    saved.value = settings?.folder || null
+    folder.value = saved.value?.active || ''
     approved.value = sources.repository
     truncated.value = sources.truncated
     origins.value = sources.origins.map(o => o.url)
@@ -419,6 +442,13 @@ onUnmounted(() => { discardDraft(); fields.value.value=''; password.value = ''; 
       <label v-if="action === 'launch' && site.container">Image digest
         <UInput v-model="value" variant="none" class="controlField" placeholder="sha256:…" :readonly="stage && !site.rev && !!site.sourceDigest" required />
       </label>
+      <label v-if="places">Folder
+        <UInput v-model="folder" variant="none" class="controlField" spellcheck="false" autocapitalize="none"
+          :placeholder="folderName('', type)" :readonly="busy || !!folderLock" :aria-invalid="!!folderError || undefined" aria-describedby="folderNote" />
+      </label>
+      <small v-if="places" id="folderNote" :class="{ red: folderError }" aria-live="polite">{{ busy ? 'Reading the current folder…' : folderError || folderLock ||
+          (type === 'php' ? 'Where files are served from, such as public.' : 'Where the application starts, such as web.') + ' Leave it empty for the image’s own folder.' }}</small>
+      <small v-else-if="action === 'launch' && site.container">The first staging release repeats production, including its folder.</small>
       <label v-if="chooseOrigin || action === 'launch' && !site.container">Approved origin
         <USelect v-model="value" aria-label="Approved origin" class="ksSelect" :items="origins" placeholder="Choose origin" :ui="{content:'ksChoices'}" />
         <small v-if="truncated" role="status">Only the first 25 approved origins are shown. Use the CLI if yours is missing.</small>
@@ -433,6 +463,7 @@ onUnmounted(() => { discardDraft(); fields.value.value=''; password.value = ''; 
     </template>
     <template v-else>
       <dl :class="{ retirementFacts: retiring }"><div v-for="[k,v] in facts" :key="k"><dt>{{ k }}</dt><dd>{{ v }}</dd></div></dl>
+      <FolderNotes :notes="placed.warnings" />
       <p v-if="promotion && site.container">Production keeps its settings. Matching names may have different values. Staging-only settings could be required by this release.</p>
       <UCheckbox class="choice" v-if="copying" v-model="consent" :disabled="uncertain" label="I agree to copy these files, which may include personal data, into staging" />
       <template v-if="retiring">

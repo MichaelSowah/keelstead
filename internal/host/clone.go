@@ -101,36 +101,30 @@ func (m SiteManager) LaunchStaging(ctx context.Context, source, target, id strin
 		if prod.Domain != source {
 			return site.ErrConflict
 		}
-		result, e = m.launchPrivate(ctx, db, stage, prod.Active.Image, 0, prod.Active.Runtime)
+		result, e = m.launchPrivate(ctx, db, stage, prod.Active.Image, prod.Active.Folder, 0, prod.Active.Runtime)
 		return e
 	})
 	return
 }
 
 func (m SiteManager) copyStatic(ctx context.Context, db *inventory.Store, prod site.Site, stage *site.Site) error {
-	if err := m.copySnapshot(ctx, db, prod, *stage); err != nil {
+	if err := m.copySnapshot(ctx, prod, *stage); err != nil {
 		return err
 	}
 	var err error
-	stage.Candidate, err = db.StageArtifact(*stage, site.Candidate{Digest: prod.Active.Digest, IndexHash: prod.Active.IndexHash})
+	stage.Candidate, err = db.StageArtifact(*stage, site.Candidate{Digest: prod.Active.Digest, IndexHash: prod.Active.IndexHash, Folder: prod.Active.Folder})
 	return err
 }
 
-func (m SiteManager) copySnapshot(ctx context.Context, db *inventory.Store, source, target site.Site) error {
-	if err := m.checkArtifact(ctx, db, source, source.Active); err != nil {
+func (m SiteManager) copySnapshot(ctx context.Context, source, target site.Site) error {
+	if err := m.checkFiles(ctx, source, source.Active); err != nil {
 		return err
 	}
 	root := m.host.publicRoot()
-	dir, err := static.Directory(root, source.ID, source.Active.Digest)
+	dir, err := static.Directory(root, source.ID, source.Bundle(source.Active))
 	if err != nil {
 		return err
 	}
-	manifest, err := static.Publish(ctx, root, target.ID, filepath.Join(dir, "public"), false)
-	if err != nil {
-		return err
-	}
-	if manifest.Digest() != source.Active.Digest || manifest.Index() != source.Active.IndexHash {
-		return errors.New("static clone differs from its source")
-	}
-	return nil
+	_, err = static.Publish(ctx, root, target.ID, filepath.Join(dir, "public"), bundleCheck(source, source.Active), false)
+	return err
 }

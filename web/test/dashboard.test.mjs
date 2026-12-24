@@ -76,7 +76,7 @@ test('job history rows disclose a site only while it is active', async () => {
 })
 
 test('releases carry only fixed codes', () => {
-  const r = { revision: 3, publishedAt: '2026-12-19T10:00:00Z', action: 'rollback', visibility: 'public', source: 'ci', live: true }
+  const r = { revision: 3, publishedAt: '2026-12-19T10:00:00Z', action: 'rollback', visibility: 'public', source: 'ci', live: true, folder: '' }
   assert.equal(validRelease(r), true)
   for (const bad of [{ revision: 0 }, { revision: 1.5 }, { publishedAt: 'soon' }, { action: 'push' }, { visibility: 'private' }, { source: 'actor-1' }, { live: 'yes' }])
     assert.equal(validRelease({ ...r, ...bad }), false, JSON.stringify(bad))
@@ -122,7 +122,8 @@ test('backup lists carry no checksums and only fixed check codes', () => {
 })
 
 test('settings carry names of application settings, never values', () => {
-  const x = { port: 8080, healthPath: '/up', memoryMiB: 256, liveMemoryMiB: null, uploads: true, spa: false, variables: [{ name: 'APP_KEY', secret: true }], pending: false }
+  const x = { port: 8080, healthPath: '/up', memoryMiB: 256, liveMemoryMiB: null, uploads: true, spa: false, variables: [{ name: 'APP_KEY', secret: true }], pending: false,
+    folder: { ready: false, active: '', base: '', files: null } }
   assert.equal(validSettings(x), true)
   assert.equal(validSettings({ ...x, port: 0, healthPath: '', memoryMiB: 0, variables: [] }), true)
   for (const bad of [{ port: 70000 }, { healthPath: 'up' }, { healthPath: '/a b' }, { memoryMiB: -1 }, { pending: 1 },

@@ -26,11 +26,33 @@ type RetirementPreview struct {
 	RetiredSite
 	Schema               int
 	Database             site.Database
-	Static               map[string]string // manifest digest -> index digest
+	Static               StaticIndexes
 	Blockers             []string
 	Payload, History     []string
 	Candidates, Releases []string
 	ReplacementRouted    bool
+}
+
+// StaticIndexes holds the index digest of each used folder by bundle digest.
+// Files in front of a proxy have no index.
+type StaticIndexes map[string]map[string]string
+
+// Add refuses two different indexes for one folder of the same bundle.
+func (x StaticIndexes) Add(s site.Spec, c site.Candidate) error {
+	digest, folder, index := s.Bundle(c), c.Folder, c.IndexHash
+	if s.Type == "proxy" && digest == "" {
+		return nil
+	}
+	if old := x[digest][folder]; !sha.MatchString(digest) || (s.Type == "static") != sha.MatchString(index) || old != "" && old != index {
+		return errors.New("invalid static binding")
+	}
+	if x[digest] == nil {
+		x[digest] = make(map[string]string)
+	}
+	if index != "" {
+		x[digest][folder] = index
+	}
+	return nil
 }
 
 func canonicalID(s string) bool {
@@ -90,7 +112,7 @@ func ListRetired(ctx context.Context, path string) (result []RetiredSite, err er
 		}
 		var e error
 		result, e = retiredRows(ctx, r, v, "")
-		if e == nil && v == PurgeSchemaVersion {
+		if e == nil && v >= PurgeSchemaVersion {
 			for i, s := range result {
 				if e = r.QueryRowContext(ctx, "SELECT coalesce(("+outstandingPurge+" AND i.environment_id=?),'')", s.ID).Scan(&result[i].Pending); e != nil {
 					return e
@@ -235,16 +257,21 @@ func (p *RetirementPreview) resources(ctx context.Context, r inspect.Reader) err
 	} else if err != nil || d.Validate() != nil || d.State != "complete" {
 		return errors.New("unsettled managed database")
 	}
-	rows, err := r.QueryContext(ctx, `SELECT c.job_id,coalesce(c.release_id,''),coalesce(a.digest,''),coalesce(a.index_hash,'') FROM candidates c
- LEFT JOIN route_artifacts a ON a.job_id=c.job_id WHERE c.site_id=? ORDER BY c.job_id`, p.ID)
+	folder, join := "'',''", ""
+	if p.Schema >= FolderSchemaVersion {
+		folder, join = "coalesce(f.folder,''),coalesce(f.files,'')", " LEFT JOIN release_folders f ON f.job_id=c.job_id"
+	}
+	rows, err := r.QueryContext(ctx, `SELECT c.job_id,coalesce(c.release_id,''),coalesce(a.digest,''),coalesce(a.index_hash,''),`+folder+` FROM candidates c
+ LEFT JOIN route_artifacts a ON a.job_id=c.job_id`+join+` WHERE c.site_id=? ORDER BY c.job_id`, p.ID)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
-	p.Static = make(map[string]string)
+	p.Static = make(StaticIndexes)
 	for rows.Next() {
-		var job, release, digest, index string
-		if err = rows.Scan(&job, &release, &digest, &index); err != nil {
+		var job, release string
+		var c site.Candidate
+		if err = rows.Scan(&job, &release, &c.Digest, &c.IndexHash, &c.Folder, &c.Files); err != nil {
 			return err
 		}
 		if !canonicalID(job) {
@@ -259,11 +286,10 @@ func (p *RetirementPreview) resources(ctx context.Context, r inspect.Reader) err
 				p.Releases = append(p.Releases, release)
 			}
 		}
-		if p.Type == "static" {
-			if !sha.MatchString(digest) || !sha.MatchString(index) || p.Static[digest] != "" && p.Static[digest] != index {
-				return errors.New("invalid static binding")
+		if spec := (site.Spec{Type: p.Type}); spec.Direct() {
+			if err = p.Static.Add(spec, c); err != nil {
+				return err
 			}
-			p.Static[digest] = index
 		}
 	}
 	return rows.Err()

@@ -99,16 +99,16 @@ func (c *CoverageV1) project(m *Manifest, entries []Entry) error {
 			return bad
 		}
 		for j, d := range t.Static {
-			if s.Type != "static" || len(d) != 64 || strings.Trim(d, "0123456789abcdef") != "" || j > 0 && t.Static[j-1] >= d {
+			if !s.Direct() || len(d) != 64 || strings.Trim(d, "0123456789abcdef") != "" || j > 0 && t.Static[j-1] >= d {
 				return bad
 			}
 			if index[prefix+"static/"+d+"/manifest.json"].Size == 0 {
 				t.Incomplete = true
 			}
 		}
-		if s.Type == "static" {
-			for _, r := range e.Revisions {
-				if _, ok := slices.BinarySearch(t.Static, r.Release.Digest); !ok {
+		for _, r := range e.Revisions {
+			if digest := s.Bundle(r.Release); digest != "" {
+				if _, ok := slices.BinarySearch(t.Static, digest); !ok {
 					return bad
 				}
 			}
@@ -136,7 +136,7 @@ func (c *CoverageV1) project(m *Manifest, entries []Entry) error {
 }
 
 func (w *Writer) WriteCoverage(m *Manifest, lineage string, targets []TargetV1) error {
-	if m.Schema != inventory.PurgeSchemaVersion || m.Scope != "host" {
+	if m.Schema < inventory.PurgeSchemaVersion || m.Scope != "host" {
 		return errors.New("invalid coverage scope")
 	}
 	c := &CoverageV1{Format: 1, Schema: m.Schema, Archive: m.ID, Server: m.ServerID, Inventory: lineage, Started: m.Started.UTC().Format(time.RFC3339Nano), Targets: targets}

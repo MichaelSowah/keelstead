@@ -71,8 +71,7 @@ func validSealed(r Request, actor string) bool {
 			// 2 KiB value past the 4 KiB request limit during replay.
 			sel.Value = new(string)
 		}
-		data, _ := json.Marshal(sel)
-		if _, ok := management.ParseDeployment(r.Operation+"_preview", data); !ok {
+		if _, ok := management.ParseDeployment(r.Operation+"_preview", sel.Body()); !ok {
 			return false
 		}
 		r.Operation = "backup"

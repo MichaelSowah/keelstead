@@ -166,7 +166,7 @@ func (s *Store) loadArtifact(item site.Site, c *site.Candidate) error {
 		return errors.New("invalid route artifact")
 	}
 	c.ReleaseID = c.Digest
-	return nil
+	return s.loadFolder(item, c)
 }
 
 // A snapshot or probe completes before any route is touched. Publish the
@@ -179,6 +179,9 @@ func (s *Store) stageArtifact(item site.Site, c site.Candidate, promotion *Promo
 	if !validArtifact(item, c) {
 		return c, errors.New("invalid release")
 	}
+	if err := s.CheckFolder(item, c); err != nil {
+		return c, err
+	}
 	if item.Type == "proxy" {
 		origin, err := s.Approved(item, c.Origin.URL)
 		if err != nil {
@@ -189,10 +192,10 @@ func (s *Store) stageArtifact(item site.Site, c site.Candidate, promotion *Promo
 		}
 	}
 	if item.Candidate.Open() {
-		if item.Candidate.Step == "ready" && item.Candidate.Digest == c.Digest {
+		if item.Candidate.Step == "ready" && item.Candidate.SameRelease(c) {
 			return item.Candidate, nil
 		}
-		return c, errors.New("discard or activate the current candidate first")
+		return c, Waiting(item)
 	}
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -210,6 +213,9 @@ func (s *Store) stageArtifact(item site.Site, c site.Candidate, promotion *Promo
 		return c, err
 	}
 	if _, err = tx.Exec(`INSERT INTO route_artifacts VALUES(?,?,?,?,?)`, c.ID, c.Digest, c.IndexHash, c.Origin.URL, c.Origin.Address); err != nil {
+		return c, err
+	}
+	if err = saveFolder(tx, item, c.ID, c); err != nil {
 		return c, err
 	}
 	if err = change(tx, `UPDATE site_policies SET latest_job=? WHERE site_id=? AND active_revision=? AND COALESCE(latest_job,'')=?`, c.ID, item.ID, item.Revision, item.Candidate.ID); err != nil {

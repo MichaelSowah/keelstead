@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+package host
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"os"
+	"testing"
+
+	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/inventory"
+	"github.com/keelstead/keelstead/internal/routing"
+	"github.com/keelstead/keelstead/internal/site"
+)
+
+// Compiled into both the tagged and the current programs. Each reads the same
+// host directory through its own code and writes what it understood.
+type returnFacts struct {
+	Schema         int
+	Sites          []site.Site
+	Releases       map[string][]string
+	File           string
+	Targets        map[string]string
+	Jobs           []string
+	Journals       map[string]string
+	Backups        []string
+	QueueRows      []string
+	InventorySites int
+}
+
+type savedLab struct {
+	Config, Data, Logs, Run, Sites string
+	Jobs, Backups                  []string
+}
+
+func openLab(t *testing.T) (SiteManager, savedLab) {
+	t.Helper()
+	var l savedLab
+	b, err := os.ReadFile(os.Getenv("KS_LAB"))
+	must(t, err)
+	must(t, json.Unmarshal(b, &l))
+	m := SiteManager{host: layout{l.Config, l.Data, l.Logs, l.Run, l.Sites}, supported: func() error { return nil }, services: func() []Check { return nil }, router: &testRoutes{}}
+	return m, l
+}
+
+func collectFacts(t *testing.T, m SiteManager, l savedLab) returnFacts {
+	t.Helper()
+	ctx := t.Context()
+	f := returnFacts{Releases: map[string][]string{}, Journals: map[string]string{}}
+	must(t, m.withInventory(false, func(db *inventory.Store, _ inventory.Server) error {
+		var e error
+		if f.Schema, e = db.BackupSchema(); e != nil {
+			return e
+		}
+		if f.Sites, e = db.Sites(); e != nil {
+			return e
+		}
+		f.InventorySites = len(f.Sites)
+		route, e := routing.Render(f.Sites)
+		f.File, f.Targets = string(route.File), route.Targets
+		return e
+	}))
+	for _, id := range l.Jobs {
+		j, e := m.JobJournal(id)
+		must(t, e)
+		raw, e := json.Marshal(j)
+		must(t, e)
+		f.Journals[id] = string(raw)
+	}
+	for _, id := range l.Backups {
+		r, e := m.VerifyBackup(id)
+		must(t, e)
+		f.Backups = append(f.Backups, r.ID+" "+r.Scope)
+	}
+	// Row order, bindings and signatures exactly as stored.
+	db, e := sql.Open("sqlite", "file:"+m.host.data+"/queue.db?mode=ro&_pragma=query_only(1)")
+	must(t, e)
+	defer db.Close()
+	for _, q := range []string{"SELECT id||'|'||operation||'|'||actor||'|'||state||'|'||coalesce(binding,'')||'|'||coalesce(result,'') FROM requests ORDER BY rowid",
+		"SELECT at||'|'||actor||'|'||event||'|'||target||'|'||outcome FROM audit ORDER BY rowid"} {
+		rows, e := db.QueryContext(ctx, q)
+		must(t, e)
+		for rows.Next() {
+			var v string
+			must(t, rows.Scan(&v))
+			f.QueueRows = append(f.QueueRows, v)
+		}
+		must(t, rows.Err())
+		must(t, rows.Close())
+	}
+	return f
+}
+
+func fileHash(t *testing.T, path string) string {
+	t.Helper()
+	b, e := os.ReadFile(path)
+	must(t, e)
+	return fmt.Sprintf("%x", sha256.Sum256(b))
+}
+
+func writeFacts(t *testing.T, path string, f returnFacts) {
+	t.Helper()
+	raw, e := json.MarshalIndent(f, "", " ")
+	must(t, e)
+	must(t, os.WriteFile(path, append(bytes.TrimSpace(raw), '\n'), 0600))
+}
+
+func requireVersion(t *testing.T, want string) {
+	t.Helper()
+	if _, e := os.Stat("/run/.containerenv"); e != nil || agent.Version != want {
+		t.Fatalf("wrong fixture: %q", agent.Version)
+	}
+}
