@@ -33,6 +33,9 @@ watch(
                 : 'Update stopped. Review the failed check.'
           }}
         </p>
+        <p v-if="curr && curr.releases.length > 1 && ['Overview', 'Deployments'].includes(s.page) && r.status !== 'done'">
+          {{ flow.rollbackReason(curr) }}
+        </p>
       </div>
       <UButton variant="link" class="link" @click="r.status === 'done' ? flow.openResult(r) : flow.progress(r)">
         {{ r.status === 'running' ? 'View progress' : r.status === 'done' ? 'Open result' : 'Review problem' }}

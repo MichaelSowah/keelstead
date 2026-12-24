@@ -229,6 +229,12 @@ export function createModel(source) {
     const attrs = need ? off(need) : {}
     return { name, fn: attrs.disabled ? notConnected : fn, icon, attrs }
   }
+  function reviewRollback(site, release) {
+    const action = act('Roll back', () => rollback(site, release), '', 'rollback')
+    const reason = s.flow?.rollbackReason(site)
+    if (reason) action.attrs = { disabled: true, title: reason, 'aria-description': reason }
+    return action
+  }
   const pill = (label) => ({ pill: label })
   const label = (name, sub, site) => ({ name, sub, site })
   const table = (headers, rows, add = null, empty = 'No entries yet.') => ({
@@ -342,7 +348,7 @@ export function createModel(source) {
               ),
               s.live && live && act('Deploy', () => deploy(site), '', 'deploy'),
               s.live ? (live ? act('Roll back', () => rollback(site), '', 'rollback') : null)
-                : live ? act('Deploy', () => deploy(site), '', 'deploy') : act('Roll back', () => rollback(site, r), '', 'rollback')
+                : live ? act('Deploy', () => deploy(site), '', 'deploy') : reviewRollback(site, r)
             )
           ),
         a ? act('Deploy release', () => deploy(a), 'rocket', 'deploy') : null

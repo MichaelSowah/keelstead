@@ -523,12 +523,15 @@ export function reviewActions(ctx) {
     )
   }
   function rollback(a, r = a.releases[1]) {
-    if (!r) return
+    if (!r || flow.pending(a)) return
+    const revision = a.rev
     confirm(
       'Roll back ' + a.name + '?',
       'Traffic will switch to the selected release. Database changes and uploads will stay as they are.',
       'Roll back',
       () => {
+        if (flow.pending(a)) return flow.result(a, flow.rollbackReason(a))
+        if (a.rev !== revision) return flow.result(a, 'The release changed. Review it again before rolling back.')
         activate(a, 'Rollback to r' + r.rev, r.version)
         flow.result(a, 'Rolled back to r' + r.rev + ' as r' + a.rev + '. Database and uploads were kept.')
       },

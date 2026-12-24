@@ -8,6 +8,7 @@ const { curr, s, deploy, backup, rollback } = useDashboard()
 const flow = s.flow
 const update = computed(() => curr.value.sourceKind === 'git' && !curr.value.updated && !curr.value.stopped)
 const pending = computed(() => flow.pending(curr.value))
+const rollbackReason = computed(() => flow.rollbackReason(curr.value))
 </script>
 <template>
   <template v-if="overview">
@@ -42,7 +43,9 @@ const pending = computed(() => flow.pending(curr.value))
         v-if="s.page === 'Overview' && curr.releases.length > 1"
         variant="link"
         class="btn"
-        :disabled="!!pending"
+        :disabled="!!rollbackReason"
+        :title="rollbackReason || undefined"
+        :aria-description="rollbackReason || undefined"
         @click="rollback(curr)"
         >Roll back</UButton
       >

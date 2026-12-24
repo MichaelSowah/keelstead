@@ -233,6 +233,13 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
   function deploying(a) {
     return pending(a)?.status === 'running'
   }
+  function rollbackReason(a) {
+    const run = pending(a)
+    if (!run) return ''
+    return run.status === 'running'
+      ? 'Wait for this deployment to finish before rolling back.'
+      : 'Resolve the stopped update before rolling back.'
+  }
 
   function update(a) {
     const existing = pending(a)
@@ -426,6 +433,7 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
     progress,
     pending,
     deploying,
+    rollbackReason,
     result,
     restart,
     job
