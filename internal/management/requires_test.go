@@ -16,6 +16,7 @@ import (
 var approvedRequirements = map[string]string{
 	"start": "", "stop": "", "restart": "", "update": "", "memory": "", "launch": "", "discard": "", "activate": "", "rollback": "",
 	"approve-repository": "", "database-create": "", "uploads-enable": "",
+	"setup": "", "setup-continue": "",
 	"env-set": "password", "env-unset": "password",
 	"worker-enable": "", "worker-disable": "", "worker-scale": "", "scheduler-enable": "", "scheduler-disable": "",
 	"site-schedule": "", "host-schedule": "", "site-unschedule": "password", "host-unschedule": "password",
@@ -41,7 +42,7 @@ func TestApprovedRequirements(t *testing.T) {
 			t.Errorf("%s has no audit events", op)
 		}
 		v := Verification{Environment: uuid.NewString(), Operation: op, Plan: strings.Repeat("a", 64)}
-		conditional := []string{"activate", "rollback", "stage-promote", "site-schedule", "host-schedule"}
+		conditional := []string{"activate", "rollback", "stage-promote", "site-schedule", "host-schedule", "update", "setup-continue"}
 		if want := strings.Contains(want, "password") || slices.Contains(conditional, op); v.Valid() != want {
 			t.Errorf("%s password check: %t", op, !want)
 		}
@@ -55,6 +56,12 @@ func TestApprovedRequirements(t *testing.T) {
 	for _, op := range []string{"site-schedule", "host-schedule"} {
 		if got := strings.Join(Requires(DeploymentPlan{Action: op, EndsOffsite: true}), " "); got != "password" {
 			t.Errorf("%s to local only asks for %q", op, got)
+		}
+	}
+	// A migration on a database that already holds something.
+	for _, op := range []string{"update", "setup-continue"} {
+		if got := strings.Join(Requires(DeploymentPlan{Action: op, Migrate: true}), " "); got != "password" {
+			t.Errorf("%s with migrations asks for %q", op, got)
 		}
 	}
 	// An action missing from the table must never become the easiest one.

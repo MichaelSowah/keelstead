@@ -8,11 +8,12 @@ import { deploymentActions, Failure, historyRanges, request, validSummary } from
 import { environment } from '../useBackup'
 import { readSources, readRelease } from '../deployments'
 import { finished } from '../backups'
-import { human, jobName, jobResult, jobTarget, schedulerDrainAdvice, sourceName, statusLabel, utc, waitReasons } from '../presentation'
+import { actionNames, human, jobName, jobResult, jobTarget, releaseTitle, schedulerDrainAdvice, sourceName, statusLabel, utc, waitReasons } from '../presentation'
 import { filesText, folderControl, folderName, folderPlace, folderProblem, releaseFolder } from '../folders'
 import { typeIndex, types } from '../../dashboard/data.js'
 import { calendarDay, sl } from '../../dashboard/model.js'
 import { serviceSite, targetLabel } from '../../dashboard/serving.js'
+import { siteSetup } from './setup.js'
 import { siteUpdates, sleep } from './updates.js'
 
 const host = location.hostname
@@ -33,19 +34,18 @@ const cutoverNotes = {
   name_taken: 'Another site uses the public name. Retire it before cutover.',
   not_eligible: 'This copy cannot be cut over: staging copies and sites without a release stay private.'
 }
-const actionNames = { deploy: 'Deploy', rollback: 'Rollback', promote: 'Promotion from staging', cutover: 'Cutover', restart: 'Restarted', other: 'Other change' }
 const typeOf = site => Object.keys(typeIndex).find(key => typeIndex[key] === site.type) || ''
 function releaseFrom(r, domain, type) {
-  const title = actionNames[r.action] + (r.source === 'ci' ? ' (CI)' : '')
   return {
     rev: r.revision,
     version: '',
-    title,
+    title: releaseTitle(r),
     age: minutesSince(r.publishedAt),
     live: r.live,
     facts: [
       ['Site', domain],
       ['Revision', 'r' + r.revision],
+      ...(r.label ? [['Label', r.label]] : []),
       ['Published by', actionNames[r.action]],
       ['Source', r.source === 'ci' ? 'CI' : 'Operator'],
       ['Visibility', r.visibility === 'public' ? 'Public' : 'Private'],
@@ -81,6 +81,7 @@ const databaseFrom = (d) => ({
   repair: d.status === 'incomplete',
   access: d.access === 'verified' ? 'Verified' : 'Unknown',
   applied: d.applied ? 'Serving' : 'Pending deployment or restart',
+  migrations: d.migrations || '',
   roles: [
     { Role: 'Application', Permission: 'Read and write data' },
     { Role: 'Migration', Permission: 'Change tables during deploys' }
@@ -537,6 +538,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
   const c = useConsole({ allSites: true, accepted: (id, jobId, revision) => follow(id, jobId, revision) })
   provide('deploymentFailure', c.lookupFailure)
   const updates = siteUpdates({ s, c, curr, note, go: (...args) => go(...args), openDialog: (site, action) => review(site, action) })
+  siteSetup({ s, c, go: (...args) => go(...args) })
   const oneClick = site => site.container && !site.staging && !site.privateRecovery && site.rev > 0
   const deployment = (site, verb, ...rest) => ['restart', 'start'].includes(verb) && oneClick(site) ? updates.act(site, verb) : review(site, verb, ...rest)
   const review = (site, verb, candidate, memoryMiB) => {
@@ -1280,7 +1282,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
     deploy: site => shortcut(site, 'launch'),
     stopSite: site => shortcut(site, 'power'),
     restartSite: site => shortcut(site, 'restart'),
-    siteProgress: (site, result) => result.update ? router.push({ name: 'site', params: { id: site.id }, hash: '#deploy-update/' + result.job }) : taskDetails({ id: result.job }),
+    siteProgress: (site, result) => result.setup ? router.push('/environments#add-site/progress/' + result.job) : result.update ? router.push({ name: 'site', params: { id: site.id }, hash: '#deploy-update/' + result.job }) : taskDetails({ id: result.job }),
     showDestination,
     sourceSettings(site) {
       const enabled = (!site.staging || site.stagingOf) && !site.privateRecovery && site.type !== 2

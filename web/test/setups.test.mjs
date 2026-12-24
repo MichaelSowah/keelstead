@@ -1,0 +1,246 @@
+// Creating a site from the form, run as the console runs it. Only the API and
+// the page around it are stand-ins.
+import test, { after } from 'node:test'
+import assert from 'node:assert/strict'
+import { createServer } from 'vite'
+import { createSSRApp, nextTick, reactive } from 'vue'
+import { createMemoryHistory, createRouter } from 'vue-router'
+
+const vite = await createServer({ configFile: false, logLevel: 'error', appType: 'custom',
+  server: { middlewareMode: true, ws: false, watch: null }, optimizeDeps: { noDiscovery: true } })
+after(() => vite.close())
+const { siteSetup } = await vite.ssrLoadModule('/src/live/setup.js')
+const { siteUpdates } = await vite.ssrLoadModule('/src/live/updates.js')
+const { Failure } = await vite.ssrLoadModule('/src/api.ts')
+const { siteDraft, selectType, suppliedNames } = await vite.ssrLoadModule('/dashboard/siteDraft.js')
+globalThis.document = { hidden: false }
+
+const uuid = (n) => String(n).repeat(8) + '-1111-4111-8111-' + String(n).repeat(12)
+const [site, first, second, draft] = [1, 2, 3, 4].map(uuid)
+const digest = 'sha256:' + 'a'.repeat(64)
+const stage = (id, state) => ({ id, state })
+const until = async (check, what) => {
+  for (let i = 0; i < 300; i++) {
+    if (check()) return
+    await new Promise((done) => setTimeout(done, 10))
+  }
+  assert.fail(what)
+}
+function form() {
+  const f = siteDraft('site-3f9a1c20.localhost:9443')
+  selectType(f, 'Laravel')
+  return Object.assign(f, { source: 'image', image: 'ghcr.io/team/shop:1.0', domain: 'shop.test',
+    vars: [{ name: 'MAIL_PASSWORD', value: 'typed-value' }] })
+}
+
+async function openConsole(t, { schema = 29, area = 'add-site' } = {}) {
+  const f = form()
+  const server = {
+    jobs: {}, activity: [], sent: [], lookups: 0, image: { repository: 'ghcr.io/team/shop', digest, platform: 'linux/arm64', checkedAt: '2026-12-24T10:00:00Z' },
+    plan: { action: 'setup', draftId: draft, environmentId: site, domain: 'shop.test', release: digest, repository: 'ghcr.io/team/shop',
+      supplied: suppliedNames(f).toReversed(), requires: [], publish: false, planDigest: 'd'.repeat(64) },
+    fail: null
+  }
+  const job = (id, state, more) => server.jobs[id] = { id, operation: 'setup', state, environmentId: site, siteActive: true, domain: 'shop.test',
+    revision: 0, resultCode: 'pending', waitCode: 'none', scope: 'site', ...more }
+  globalThis.fetch = async (url) => {
+    const path = url.replace('/api/v1/', '')
+    const body = path === 'server/settings' ? { version: 'v0.4.1', inventorySchema: schema, queueSchema: 6, recovery: 'confirmed' }
+      : path.startsWith('jobs/') ? server.jobs[path.slice(5)] : { items: server.activity }
+    return new Response(JSON.stringify(body || { code: 'not_found' }), { status: body ? 200 : 404, headers: { 'Content-Type': 'application/json' } })
+  }
+  const s = reactive({ login: false, area, sid: 0, page: '' })
+  t.after(async () => { s.login = true; await nextTick() })
+  const went = []
+  const shop = reactive({ id: site, name: 'shop.test', rev: 0, visibility: '', container: true, db: '', detailLoaded: true })
+  const curr = { get value() { return s.sid === site ? shop : undefined } }
+  const c = {
+    site: { get value() { return { id: s.sid } } }, refreshed: 0, lookupFailure() {}, async refresh() { this.refreshed++ },
+    async applicationRequest(action, id, signal, body, key) {
+      if (action === 'images/lookup') {
+        server.lookups++
+        if (!server.image) throw new Failure(409, server.refuses)
+        return server.image
+      }
+      server.sent.push({ action, id, body, key })
+      const fail = server.fail?.(action, body, key)
+      if (fail) throw fail
+      if (action === 'reauth') return
+      if (!key) return typeof server.plan === 'function' ? server.plan(body) : server.plan
+      const jobId = action === 'setup' ? first : second
+      job(jobId, 'running', { operation: action.replace('/', '-'), stages: [stage('register', 'running')] })
+      return { jobId, environmentId: site }
+    }
+  }
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/environments', name: 'sites', component: {} }, { path: '/sites/:id', name: 'site', component: {} }] })
+  await router.push('/environments#add-site/configure')
+  const app = createSSRApp({}).use(router)
+  app.runWithContext(() => {
+    const go = async (...args) => { went.push(args) }
+    siteUpdates({ s, c, curr, go, note() {}, openDialog() {} })
+    siteSetup({ s, c, go })
+  })
+  await until(() => s.setup.ready !== null || area !== 'add-site', 'schema never read')
+  return { s, c, f, server, job, router, went, setup: s.setup, shop, hash: () => router.currentRoute.value.hash }
+}
+const failed = (more) => ({ resultCode: 'readiness_failed', next: 'continue',
+  stages: [stage('register', 'done'), stage('check', 'failed'), stage('online', 'skipped')], ...more })
+
+test('one click looks up the image, creates the site and follows it to the end', async (t) => {
+  const x = await openConsole(t)
+  await x.setup.create(x.f)
+  assert.equal(x.setup.problem, '')
+  assert.equal(x.hash(), '#add-site/progress/' + first)
+  assert.deepEqual(x.server.sent.map((q) => [q.action, q.id, !!q.key]), [['setup', '', false], ['setup', '', true]])
+  assert.equal(x.server.sent[0].body.digest, digest)
+  assert.deepEqual(x.server.sent[1].body, { draftId: draft, planDigest: 'd'.repeat(64) })
+  await until(() => x.setup.view?.kind === 'working', 'no progress')
+  assert.equal(x.setup.view.title, 'Creating shop.test')
+  x.job(first, 'succeeded', { resultCode: 'complete', stages: [stage('register', 'done')], committedRevision: 1 })
+  await until(() => x.went.length, 'never opened the site')
+  assert.deepEqual([x.went[0][0], x.went[0][1].id], ['Overview', site])
+  assert.equal(x.s.update.results[site].text, 'Your site is online.')
+  assert(x.c.refreshed)
+})
+
+test('the digest shown under the image is the one that is deployed', async (t) => {
+  const x = await openConsole(t)
+  x.setup.image.type(x.f.image)
+  await until(() => x.setup.image.found, 'not looked up')
+  assert.match(x.setup.image.text, /linux\/arm64/)
+  // The tag moves before the form is sent.
+  x.server.image = { ...x.server.image, digest: 'sha256:' + 'b'.repeat(64) }
+  await x.setup.create(x.f)
+  assert.equal(x.server.lookups, 1)
+  assert.equal(x.server.sent[0].body.digest, digest)
+})
+
+test('an image whose platform the registry does not name can be used', async (t) => {
+  const x = await openConsole(t)
+  x.server.image = { ...x.server.image, platform: '' }
+  x.setup.image.type(x.f.image)
+  await until(() => x.setup.image.found, 'not looked up')
+  assert.equal(x.setup.image.text, 'Found · ' + digest.slice(0, 19) + '…')
+  await x.setup.create(x.f)
+  assert.equal(x.hash(), '#add-site/progress/' + first)
+})
+
+test('an image that cannot be used stops before anything is sent', async (t) => {
+  const x = await openConsole(t)
+  x.server.image = null
+  x.server.refuses = 'image_private'
+  await x.setup.create(x.f)
+  assert.match(x.setup.problem, /does not exist or is private/)
+  assert.deepEqual(x.server.sent, [])
+  assert.equal(x.hash(), '#add-site/configure')
+})
+
+test('a review of anything else than the form is not submitted', async (t) => {
+  const x = await openConsole(t)
+  const plan = x.server.plan
+  for (const other of [{ domain: 'other.test' }, { release: 'sha256:' + 'b'.repeat(64) }, { supplied: [...plan.supplied, 'DB_EXTRA'] }, { draftId: '' }, { environmentId: '' }]) {
+    x.server.sent.length = 0
+    x.server.plan = { ...plan, ...other }
+    await x.setup.create(x.f)
+    assert.equal(x.server.sent.length, 1, JSON.stringify(other))
+    assert.match(x.setup.problem, /something else/)
+  }
+})
+
+test('a lost reply repeats the same request, and an edit starts a new one', async (t) => {
+  const x = await openConsole(t)
+  let lose = true
+  x.server.fail = (action, body, key) => key && lose && new Failure(0)
+  await x.setup.create(x.f)
+  assert(x.setup.retry)
+  assert.match(x.setup.problem, /may have accepted/)
+  await x.setup.create(x.f)
+  assert.equal(x.server.sent.length, 3)
+  assert.deepEqual(x.server.sent[2], x.server.sent[1])
+  x.setup.edited()
+  assert(!x.setup.retry)
+  lose = false
+  await x.setup.create(x.f)
+  assert.notEqual(x.server.sent.at(-1).key, x.server.sent[1].key)
+  assert.equal(x.hash(), '#add-site/progress/' + first)
+})
+
+test('schema 28 keeps the button locked and names the command', async (t) => {
+  const x = await openConsole(t, { schema: 28 })
+  assert.equal(x.setup.ready, false)
+  await x.setup.create(x.f)
+  assert.match(x.setup.problem, /inventory upgrade --to=29/)
+  assert.deepEqual(x.server.sent, [])
+})
+
+test('a reload finds the same creation again', async (t) => {
+  const x = await openConsole(t)
+  x.job(first, 'running', { stages: [stage('register', 'running')], siteActive: false, environmentId: '', domain: '' })
+  await x.router.push('/environments#add-site/progress/' + first)
+  await until(() => x.setup.view, 'no progress')
+  assert.equal(x.setup.view.title, 'Creating your site')
+  assert.deepEqual(x.server.sent, [])
+  // Any other job must not be shown as a creation.
+  x.job(second, 'running', { operation: 'backup' })
+  await x.router.push('/environments#add-site/progress/' + second)
+  await until(() => x.setup.problem, 'no problem shown')
+  assert.equal(x.setup.view, null)
+})
+
+test('continue is one click when nothing is missing', async (t) => {
+  const x = await openConsole(t)
+  x.job(first, 'failed', failed())
+  await x.router.push('/environments#add-site/progress/' + first)
+  await until(() => x.setup.view?.actions.includes('continue'), 'no way to continue')
+  x.server.plan = { action: 'setup-continue', draftId: draft, environmentId: site, domain: 'shop.test', requires: [], publish: false, planDigest: 'e'.repeat(64) }
+  await x.setup.choose('continue')
+  assert.deepEqual(x.server.sent.map((q) => [q.action, q.id, q.body]), [
+    ['setup/continue', site, {}], ['setup/continue', site, { draftId: draft, planDigest: 'e'.repeat(64) }]])
+  assert.equal(x.hash(), '#add-site/progress/' + second)
+})
+
+test('continue asks for exactly what was never saved, and for the password', async (t) => {
+  const x = await openConsole(t)
+  x.job(first, 'failed', failed())
+  await x.router.push('/environments#add-site/progress/' + first)
+  await until(() => x.setup.view?.actions.includes('continue'), 'no way to continue')
+  const plan = { action: 'setup-continue', draftId: draft, environmentId: site, domain: 'shop.test', publish: false, planDigest: 'e'.repeat(64) }
+  x.server.plan = (body) => body.variables ? { ...plan, requires: ['password'] } : { ...plan, requires: ['password'], missing: ['MAIL_PASSWORD'], missingKey: true }
+  await x.setup.choose('continue')
+  assert.deepEqual({ ...x.setup.needs }, { variables: ['MAIL_PASSWORD'], key: true, password: true })
+  assert.equal(x.server.sent.length, 1)
+
+  x.server.fail = (action) => action === 'reauth' && new Failure(403, 'reauth_denied')
+  const given = { values: { MAIL_PASSWORD: 'again' }, key: 'base64:' + Buffer.alloc(32, 1).toString('base64'), password: 'typed' }
+  await x.setup.proceed(given)
+  assert.match(x.setup.problem, /Password incorrect/)
+  assert(x.setup.needs, 'the fields must stay')
+
+  x.server.fail = null
+  x.server.sent.length = 0
+  await x.setup.proceed(given)
+  assert.deepEqual(x.server.sent[0].body, { variables: [{ name: 'MAIL_PASSWORD', value: 'again', secret: true }], encryptionKey: { mode: 'existing', value: given.key } })
+  assert.equal(x.server.sent[1].body.operation, 'setup-continue')
+  assert.deepEqual(x.server.sent[2].body, { draftId: draft, planDigest: 'e'.repeat(64) })
+  assert.equal(x.setup.needs, null)
+  assert(!JSON.stringify(x.setup).includes('again') && !JSON.stringify(x.setup).includes('typed'))
+  assert.equal(x.hash(), '#add-site/progress/' + second)
+})
+
+test('an unfinished setup is found again from its site', async (t) => {
+  const x = await openConsole(t, { area: 'site' })
+  x.job(first, 'failed', failed())
+  x.server.activity = [x.server.jobs[first]]
+  x.s.sid = site
+  await until(() => x.s.update.results[site]?.kind === 'stopped', 'not shown on the site')
+  const { job, setup } = x.s.update.results[site]
+  assert.deepEqual([job, setup], [first, true])
+  // Once it cannot be continued there is nothing to show.
+  x.job(first, 'failed', failed({ next: '' }))
+  delete x.s.update.results[site]
+  x.s.sid = 0
+  await nextTick()
+  x.s.sid = site
+  await new Promise((done) => setTimeout(done, 60))
+  assert.equal(x.s.update.results[site], undefined)
+})

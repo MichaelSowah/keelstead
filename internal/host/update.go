@@ -4,14 +4,20 @@
 package host
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	_ "embed"
+	"encoding/hex"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
@@ -44,6 +50,26 @@ func (m SiteManager) updateStages(ctx context.Context, db *inventory.Store, r ag
 	if err != nil {
 		return err
 	}
+	image := first.Repository + "@" + r.Selection.Digest
+	// Only a migration leaves no record of its own that proves its place in
+	// the update. Every other update is read back from its steps.
+	stage := func(name string, run func() error) error { return run() }
+	if r.Selection.Migrate {
+		c := inventory.PlannedChange{SiteID: first.ID, Kind: "update", Image: image, Options: "{}", Digest: r.PlanDigest,
+			Stages: []inventory.PlannedStage{{Name: "backup"}, {Name: "check"}, {Name: "migrate"}, {Name: "online"}}}
+		if err = db.PlanChange(c); err != nil {
+			return err
+		}
+		stage = func(name string, run func() error) error {
+			if e := db.AdvanceStage(r.ID, name, "started"); e != nil {
+				return e
+			}
+			if e := run(); e != nil {
+				return e
+			}
+			return db.AdvanceStage(r.ID, name, "done")
+		}
+	}
 	// Another change may have used the gap between two stages.
 	next := func(candidate string) error {
 		if e := guard.takeTurn(ctx, m.host.data); e != nil {
@@ -63,8 +89,11 @@ func (m SiteManager) updateStages(ctx context.Context, db *inventory.Store, r ag
 		return nil
 	}
 	if r.Selection.Backup {
-		_, err = m.trackRequest(db.RequestID(), "manual", r.Domain, func() (Receipt, error) {
-			return m.backup(ctx, r.Domain, agent.Version, "", "")
+		err = stage("backup", func() error {
+			_, e := m.trackRequest(db.RequestID(), "manual", r.Domain, func() (Receipt, error) {
+				return m.backup(ctx, r.Domain, agent.Version, "", "")
+			})
+			return e
 		})
 		if err != nil {
 			if !storageError(err) {
@@ -76,14 +105,136 @@ func (m SiteManager) updateStages(ctx context.Context, db *inventory.Store, r ag
 			return err
 		}
 	}
-	c, err := m.Launch(ctx, r.Domain, first.Repository+"@"+r.Selection.Digest, r.ExpectedRevision)
+	var c site.Candidate
+	err = stage("check", func() error {
+		return m.updateSite(ctx, r.Domain, false, func(db *inventory.Store, s site.Site) (e error) {
+			c, e = m.launchPrivate(ctx, db, s, site.Release{Image: image, Folder: s.Active.Folder, Label: r.Selection.Label, Names: s.Active.Names}, r.ExpectedRevision, "")
+			return
+		})
+	})
 	if err != nil {
 		return err
 	}
 	if err = next(c.ID); err != nil {
+		return errors.Join(m.dropUnmigrated(db, first.ServerID, r.ID, r.Domain), err)
+	}
+	if r.Selection.Migrate {
+		err = stage("migrate", func() error {
+			s, e := db.Site(r.Domain)
+			if e != nil {
+				return e
+			}
+			// The password was given for exactly this after the new backup.
+			return m.migrateLaravel(ctx, db, s, c, "update-"+r.ID, true)
+		})
+		if err != nil {
+			return errors.Join(m.dropUnmigrated(db, first.ServerID, r.ID, r.Domain), err)
+		}
+		if err = next(c.ID); err != nil {
+			return err
+		}
+	}
+	return stage("online", func() error { return m.Activate(ctx, r.Domain, c.ID, first.Mode, r.ExpectedRevision) })
+}
+
+var laravelMigrate = []string{"php", "artisan", "migrate", "--force"}
+
+// migrationTarget refuses migrations that would follow a connection of the
+// developer. They would change a database Keelstead never backed up.
+func migrationTarget(db *inventory.Store, s site.Site, names bool) error {
+	saved, err := db.Settings(s, s.Config, nil)
+	if err == nil && (!names || s.ConnectionNames(saved) == nil) {
+		err = agent.Refusal("migration_target")
+	}
+	return err
+}
+
+// migrateLaravel runs the one fixed command with the migration user, only in
+// an image that has it and only in the site's managed database.
+func (m SiteManager) migrateLaravel(ctx context.Context, db *inventory.Store, s site.Site, c site.Candidate, name string, reviewed bool) error {
+	if err := migrationTarget(db, s, c.Names); err != nil {
 		return err
 	}
-	return m.Activate(ctx, r.Domain, c.ID, first.Mode, r.ExpectedRevision)
+	if code := m.definition(ctx, s, c, laravelMigrate); code != "" {
+		return agent.Refusal(code)
+	}
+	if err := m.confirmTarget(ctx, db, s, c); err != nil {
+		return err
+	}
+	code, err := m.runLocked(ctx, db, s, RunOptions{Migration: true, BackupConfirmed: true, MigrationID: name, HistoryReviewed: reviewed,
+		Image: c.Image, Names: c.Names, Args: laravelMigrate}, io.Discard)
+	if err == nil && code != 0 {
+		err = agent.Refusal("migration_failed")
+	}
+	if err != nil {
+		return err
+	}
+	// Laravel always leaves its own table.
+	empty, err := m.tools.postgres().Empty(ctx, s.Database)
+	if err != nil {
+		return errors.Join(agent.Refusal("unavailable"), err)
+	}
+	if empty {
+		return agent.Refusal("migration_failed")
+	}
+	return nil
+}
+
+// reply looks for one line and keeps nothing of what the image printed. The
+// usual filter for secrets would hide the answer if a secret is a single digit.
+type reply struct {
+	want  string
+	found bool
+}
+
+func (r *reply) Write(p []byte) (int, error) {
+	for line := range bytes.Lines(p) {
+		r.found = r.found || string(bytes.TrimSpace(line)) == r.want
+	}
+	return len(p), nil
+}
+
+//go:embed target.php
+var targetScript string
+
+func targetCommand(token, database, user string) []string {
+	return []string{"php", "-r", strings.TrimPrefix(targetScript, "<?php"), "--", token, database, user}
+}
+
+// confirmTarget asks the image which database its migrations would use,
+// before any of them runs. Tables that are already there prove nothing.
+func (m SiteManager) confirmTarget(ctx context.Context, db *inventory.Store, s site.Site, c site.Candidate) error {
+	token := uuid.NewString()
+	sum := sha256.Sum256([]byte(token))
+	out := reply{want: hex.EncodeToString(sum[:])}
+	code, err := m.runLocked(ctx, db, s, RunOptions{probe: true, Image: c.Image, Names: c.Names,
+		Args: targetCommand(token, s.Database.Physical(), s.Database.Role(true))}, &out)
+	if err != nil {
+		return err
+	}
+	if code != 0 || !out.found {
+		return agent.Refusal("migration_target")
+	}
+	return nil
+}
+
+// dropUnmigrated removes the private release of a request whose migration did
+// not finish, so that nothing can put it online later. Continuing a setup
+// starts it again.
+func (m SiteManager) dropUnmigrated(db *inventory.Store, server, request, domain string) error {
+	c, err := db.RequestChange(request)
+	if err != nil || !c.Open || !stageOpen(c, "migrate") {
+		return err
+	}
+	u, err := db.UpdateSteps(request)
+	if err != nil {
+		return err
+	}
+	s, err := db.Site(domain)
+	if err != nil || !s.Candidate.Open() || s.Candidate.Step != "ready" || c.Kind == "update" && s.Candidate.ID != u.Candidate || c.Kind == "setup" && s.Revision > 0 {
+		return err
+	}
+	return m.discard(context.WithValue(context.Background(), writerKey{}, queuedWriter{db, inventory.Server{ID: server}}), domain, s.Candidate.ID)
 }
 
 // takeTurn hands the host to rollbacks that are already waiting and takes it
@@ -201,7 +352,18 @@ func (m SiteManager) recoverUpdate(j agent.Job, wait time.Duration) agent.Result
 			res = agent.Result{State: state, Info: info}
 			return nil
 		}
+		if c, e := db.RequestChange(j.ID); e != nil {
+			return e
+		} else if c.ID != "" {
+			m.resumeStageCommand(db, j.Domain)
+		}
 		repair := m.repairSite(db, h, j.Environment)
+		if repair == nil {
+			repair = m.dropUnmigrated(db, h.ID, j.ID, j.Domain)
+		}
+		if errors.Is(repair, site.ErrMissing) && j.Operation == "setup" {
+			repair = nil // Stopped before its site was registered.
+		}
 		found, err := interruptedOutcome(db, j.ID)
 		if err != nil {
 			return err
@@ -256,11 +418,15 @@ func (m SiteManager) repairSite(db *inventory.Store, h inventory.Server, id stri
 // ManagementUpdate reads the stages of one update from the records they
 // leave anyway. State and code are the queue's. It also returns what the
 // operator can do next and, to continue, the private release this is about.
-func (m SiteManager) ManagementUpdate(ctx context.Context, id string, backup bool, state, code string) ([]management.Stage, string, string, error) {
+func (m SiteManager) ManagementUpdate(ctx context.Context, id string, planned management.Selection, state, code string) ([]management.Stage, string, string, error) {
 	var u inventory.UpdateSteps
-	waiting := false
+	var plan inventory.PlannedChange
+	waiting, backup := false, planned.Backup
 	err := m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) error {
 		var e error
+		if plan, e = db.RequestChange(id); e != nil {
+			return e
+		}
 		if u, e = db.UpdateSteps(id); e != nil || u.Candidate == "" {
 			return e
 		}
@@ -285,8 +451,14 @@ func (m SiteManager) ManagementUpdate(ctx context.Context, id string, backup boo
 	}
 	tested := u.Step == "ready" || u.Step == "discarded" || u.Switched
 	stages := []management.Stage{{ID: "backup"}, {ID: "download"}, {ID: "test"}, {ID: "switch"}}
+	reached := []bool{saved, u.Pulled, tested, u.Switched}
+	migrated := plan.ID != "" && !stageOpen(plan, "migrate")
+	if planned.Migrate || plan.ID != "" {
+		stages = slices.Insert(stages, 3, management.Stage{ID: "migrate"})
+		reached = slices.Insert(reached, 3, migrated)
+	}
 	open := false
-	for i, done := range []bool{saved, u.Pulled, tested, u.Switched} {
+	for i, done := range reached {
 		s := &stages[i]
 		switch {
 		case done:
@@ -313,7 +485,7 @@ func (m SiteManager) ManagementUpdate(ctx context.Context, id string, backup boo
 		if waiting {
 			return stages, "continue", u.Candidate, nil
 		}
-		if !tested {
+		if !tested || plan.ID != "" && !migrated {
 			return stages, "deploy", "", nil
 		}
 	}

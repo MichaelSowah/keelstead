@@ -314,8 +314,8 @@ func TestReleaseCodes(t *testing.T) {
 		in   inventory.Release
 		want management.Release
 	}{
-		{inventory.Release{Revision: 3, Operation: "site.rollback", Mode: "public", CI: false, Published: at},
-			management.Release{Revision: 3, PublishedAt: "2026-12-19T10:00:00Z", Action: "rollback", Visibility: "public", Source: "operator", Live: true}},
+		{inventory.Release{Revision: 3, Operation: "site.rollback", Mode: "public", CI: false, Label: "v1.4.2", Published: at},
+			management.Release{Revision: 3, PublishedAt: "2026-12-19T10:00:00Z", Action: "rollback", Visibility: "public", Source: "operator", Live: true, Label: "v1.4.2"}},
 		{inventory.Release{Revision: 2, Operation: "site.activate", Mode: "local", CI: true, Published: at},
 			management.Release{Revision: 2, PublishedAt: "2026-12-19T10:00:00Z", Action: "deploy", Visibility: "local", Source: "ci"}},
 		{inventory.Release{Revision: 1, Operation: "site.unexpected", Mode: "other", Published: at},

@@ -87,13 +87,18 @@ func change(tx *sql.Tx, query string, args ...any) error {
 // BeginCandidate commits intent before contacting Docker. The latest job and
 // active revision are both checked, even while holding the machine writer lock.
 func (s *Store) BeginCandidate(item site.Site, image, folder string, expected int64) (site.Candidate, error) {
+	return s.BeginRelease(item, site.Release{Image: image, Folder: folder}, expected)
+}
+
+// BeginRelease also records what the operator chose besides the image.
+func (s *Store) BeginRelease(item site.Site, r site.Release, expected int64) (site.Candidate, error) {
 	if err := s.Upgrade(); err != nil {
 		return site.Candidate{}, err
 	}
-	return s.beginCandidate(item, image, folder, expected, "", "", nil)
+	return s.beginCandidate(item, r, expected, "", "", nil)
 }
 
-// BeginCI keeps the active folder. A CI key cannot choose one.
+// BeginCI keeps the active folder and variables. A CI key cannot choose them.
 func (s *Store) BeginCI(item site.Site, image, actor, mode string) (site.Candidate, error) {
 	if actor == "" {
 		return site.Candidate{}, errors.New("missing CI identity")
@@ -101,17 +106,23 @@ func (s *Store) BeginCI(item site.Site, image, actor, mode string) (site.Candida
 	if err := s.Upgrade(); err != nil {
 		return site.Candidate{}, err
 	}
-	return s.beginCandidate(item, image, item.Active.Folder, item.Revision, actor, mode, nil)
+	return s.beginCandidate(item, site.Release{Image: image, Folder: item.Active.Folder, Names: item.Active.Names}, item.Revision, actor, mode, nil)
 }
 
-func (s *Store) beginCandidate(item site.Site, image, folder string, expected int64, actor, mode string, promotion *Promotion) (site.Candidate, error) {
+func (s *Store) beginCandidate(item site.Site, r site.Release, expected int64, actor, mode string, promotion *Promotion) (site.Candidate, error) {
 	var c site.Candidate
+	image := r.Image
 	if err := item.Allows(image); err != nil {
 		return c, err
 	}
 	if item.Candidate.Open() || item.Revision != expected {
 		return c, errors.New("candidate exists or revision changed")
 	}
+	names, err := s.UsesNames(item)
+	if err != nil {
+		return c, err
+	}
+	r.Names = r.Names || names
 	tx, err := s.db.Begin()
 	if err != nil {
 		return c, err
@@ -134,8 +145,11 @@ func (s *Store) beginCandidate(item site.Site, image, folder string, expected in
 	if _, err = tx.Exec("INSERT INTO candidates(job_id,site_id,expected_revision,image) VALUES(?,?,?,?)", id, item.ID, expected, image); err != nil {
 		return c, err
 	}
-	c = site.Candidate{ID: id, Image: image, Step: "pulling", Config: item.Config, Folder: folder}
+	c = site.Candidate{ID: id, Image: image, Step: "pulling", Config: item.Config, Folder: r.Folder, Label: r.Label, Names: r.Names}
 	if err = saveFolder(tx, item, id, c); err != nil {
+		return site.Candidate{}, err
+	}
+	if err = saveDetails(tx, id, r); err != nil {
 		return site.Candidate{}, err
 	}
 	if actor != "" {

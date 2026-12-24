@@ -24,9 +24,12 @@ test('a release image names a digest from the approved repository', () => {
   assert.deepEqual(releaseDigest(' ' + repo + '@' + digest + ' ', repo), { digest })
   assert.deepEqual(releaseDigest(repo + ':1.4@' + digest, repo), { digest })
   assert.match(releaseDigest('', repo).error, /Enter the release image/)
-  assert.match(releaseDigest(repo + ':1.4', repo).error, /digest/)
+  // A tag still needs its digest from the registry.
+  assert.deepEqual(releaseDigest(' ' + repo + ':1.4', repo), { image: repo + ':1.4' })
+  assert.match(releaseDigest(repo, repo).error, /tag or digest/)
   assert.match(releaseDigest('ghcr.io/team/other@' + digest, repo).error, /ghcr\.io\/team\/shop/)
   assert.match(releaseDigest('ghcr.io/team/shop-two@' + digest, repo).error, /ghcr\.io\/team\/shop/)
+  assert.match(releaseDigest('ghcr.io/team/other:1', repo).error, /ghcr\.io\/team\/shop/)
   assert.match(releaseDigest('sha256:abc', repo).error, /digest/)
   assert.match(releaseDigest(digest, '').error, /Approve/)
 })

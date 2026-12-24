@@ -2,7 +2,7 @@
   "release": {
     "environmentId": "11111111-1111-4111-8111-111111111111",
     "revision": 3, "publishedAt": "2026-12-20T12:00:00Z",
-    "action": "deploy", "visibility": "local", "source": "operator", "live": true,
+    "action": "deploy", "visibility": "local", "source": "operator", "live": true, "label": "v1.4.2",
     "kind": "image", "runtime": "PHP 8.5.2", "folder": "public", "files": null,
     "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
   },

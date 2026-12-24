@@ -24,10 +24,11 @@ type SiteManager struct {
 	connect   func() (candidateEngine, error)
 	router    router
 	settles   bool
+	tools     siteTools
 }
 
 func Sites() SiteManager {
-	return SiteManager{production, Services, Supported, func() (candidateEngine, error) { return engine.Local() }, routing.System(), false}
+	return SiteManager{production, Services, Supported, func() (candidateEngine, error) { return engine.Local() }, routing.System(), false, siteTools{}}
 }
 
 func (m SiteManager) withInventory(write bool, fn func(*inventory.Store, inventory.Server) error) error {

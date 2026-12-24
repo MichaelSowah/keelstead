@@ -20,7 +20,15 @@ import (
 func (f *actionFixture) ManagementDeployment(ctx context.Context, id, op string, in management.Selection) (management.DeploymentPlan, Binding, error) {
 	b := f.binding
 	b.Environment = id
-	return management.DeploymentPlan{Domain: "one.test", Action: op, Draft: in.Draft, Publish: in.Visibility == "public", EndsOffsite: in.Mode == "local" && management.ScheduleAction(op), Revision: 3, Plan: testDigest}, b, f.failure
+	if op == "setup" {
+		b.Environment = in.Setup.Environment
+		f.setups = append(f.setups, *in.Setup)
+		return management.DeploymentPlan{Domain: in.Setup.Domain, Action: op, Environment: b.Environment, Stages: []string{"register"}, Plan: testDigest}, b, f.failure
+	}
+	if op == "setup-continue" {
+		return management.DeploymentPlan{Domain: "one.test", Action: op, Environment: id, Revision: 3, Migrate: f.migrate, Missing: f.missing, Plan: testDigest}, b, f.failure
+	}
+	return management.DeploymentPlan{Domain: "one.test", Action: op, Draft: in.Draft, Publish: in.Visibility == "public", EndsOffsite: in.Mode == "local" && management.ScheduleAction(op), Revision: 3, Migrate: in.Migrate, Plan: testDigest}, b, f.failure
 }
 func TestDeploymentAdmission(t *testing.T) {
 	l, h, r := actionLab(t)

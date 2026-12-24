@@ -134,7 +134,7 @@ func (m SiteManager) Logs(ctx context.Context, domain string, tail int, follow b
 	var env site.Environment
 	if err = m.withInventory(false, func(db *inventory.Store, h inventory.Server) error {
 		var e error
-		env, e = m.environment(db, s, s.Candidate.Config)
+		env, e = m.environment(db, s, s.Candidate)
 		return e
 	}); err != nil {
 		return err

@@ -1,12 +1,13 @@
 // Walk the console's Add site draft with an authenticated browser.
-// The caller begins and ends on Sites. Every draft action is local.
+// The caller begins and ends on Sites. Every draft action is local, except
+// that a public PHP image is looked up while it is typed.
 const assert = require('node:assert/strict')
 
 module.exports = async function addSiteDraft(page, check) {
   const initial = page.viewportSize()
   const writes = []
   const record = (req) => {
-    if (req.method() !== 'GET') writes.push(req.method())
+    if (req.method() !== 'GET' && !req.url().endsWith('/images/lookup')) writes.push(req.url())
   }
   const button = (name, scope = page) => scope.getByRole('button', { name, exact: true })
   const click = (name, scope) => button(name, scope).click()
@@ -134,9 +135,9 @@ module.exports = async function addSiteDraft(page, check) {
       await dialog.getByRole('alert').waitFor()
       await publish.fill('online.example.test')
       await click('Review deployment', dialog)
-      await draft.getByText('online.example.test', { exact: true }).waitFor()
+      // A public site from an image is created by the form itself.
+      await button('Create site and put it online').waitFor()
       await check('draft-public-' + width)
-      await click('Edit settings')
       assert.equal(await domain.inputValue(), 'online.example.test')
       assert(await variables.isVisible())
       assert(await health.isVisible())

@@ -25,8 +25,9 @@ const (
 	retireOps        = "'retire','stage-retire'"
 	longOps          = captureOps + "," + ioOps
 	// A joined update holds its site between stages, not the executor, so a
-	// rollback of any other site never waits for all of it.
-	updateOps     = "'update'"
+	// rollback of any other site never waits for all of it. So does a setup.
+	updateOps     = "'update','setup','setup-continue'"
+	newSiteOps    = "'register','setup'"
 	backgroundOps = longOps + "," + updateOps
 	captureBusy   = `EXISTS(SELECT 1 FROM requests WHERE
  (operation='backup' AND state IN ` + indexedStates + `) OR (state='background' AND step='capture'))`
@@ -54,8 +55,8 @@ func dataPhase(op string) string {
 
 // claimPhase is the first step of any job that runs in the background.
 func claimPhase(op string) string {
-	if op == "update" {
-		return op
+	if verbPattern.MatchString(op) && strings.Contains(updateOps, "'"+op+"'") {
+		return "update"
 	}
 	return dataPhase(op)
 }

@@ -129,7 +129,7 @@ func TestInventoryRecoverUsage(t *testing.T) {
 }
 
 func TestInventoryUpgradeUsage(t *testing.T) {
-	for _, suffix := range []string{"", "upgrade", "upgrade --to=25", "upgrade --to=29", "upgrade --to=26 --yes", "upgrade --to=26 --backup=", "upgrade --to=26 --backup=bad", "upgrade --to=26 --to=26", "upgrade --to=26 extra", "upgrade --to=26 --backup=" + upgradeID + " --backup=" + upgradeID} {
+	for _, suffix := range []string{"", "upgrade", "upgrade --to=25", "upgrade --to=30", "upgrade --to=26 --yes", "upgrade --to=26 --backup=", "upgrade --to=26 --backup=bad", "upgrade --to=26 --to=26", "upgrade --to=26 extra", "upgrade --to=26 --backup=" + upgradeID + " --backup=" + upgradeID} {
 		var buf bytes.Buffer
 		if run(append([]string{"inventory"}, strings.Fields(suffix)...), &buf, &buf) != 2 || !strings.Contains(buf.String(), inventoryUsage) {
 			t.Fatal(suffix, buf.String())

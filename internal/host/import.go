@@ -180,6 +180,9 @@ func (m SiteManager) RestoreSite(ctx context.Context, id, path, domain, confirm 
 			return e
 		}
 		defer clear(key)
+		if e = db.CheckSetupChoice(src); e != nil {
+			return e
+		}
 		dump := filepath.Join(sitePayload(tmp, src), "postgres.dump")
 		if src.Database.ID != "" {
 			if src.Database.State != "complete" || env.PostgreSQLMajor != 16 || env.Database != src.Database.Physical() {
@@ -303,7 +306,7 @@ func (m SiteManager) RestoreSite(ctx context.Context, id, path, domain, confirm 
 				return e
 			}
 			defer docker.Close()
-			s.Candidate, e = current.BeginCandidate(s, src.Active.Image, src.Active.Folder, 0)
+			s.Candidate, e = current.BeginRelease(s, src.Active.Release(), 0)
 			if e == nil {
 				s.Candidate, e = m.launch(ctx, current, docker, s, src.Active.Runtime)
 			}

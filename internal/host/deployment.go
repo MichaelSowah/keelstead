@@ -27,6 +27,11 @@ func (m SiteManager) ManagementDeployment(ctx context.Context, id, op string, in
 			p, b = review.plan, review.binding
 			return e
 		}
+		if op == "setup" {
+			var e error
+			p, b, e = m.setupReview(ctx, db, h, id, in)
+			return e
+		}
 		s, e := db.ActiveEnvironment(ctx, id)
 		if e != nil {
 			return e
@@ -81,6 +86,9 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 	}
 	if v, e := db.BackupSchema(); e != nil || v < inventory.PurgeSchemaVersion {
 		return p, stale
+	}
+	if op == "setup-continue" {
+		return m.continueReview(ctx, db, s, b, in)
 	}
 	p = management.DeploymentPlan{Action: op, Domain: s.Domain, Type: s.Type, Revision: s.Revision, Health: s.Health, Config: s.Config, Repository: s.Repository, Visibility: s.Mode, Release: releaseDigest(s.Active)}
 	if management.ExpiryAction(op) {
@@ -255,6 +263,32 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 			return p, e
 		}
 		p.Release = in.Digest
+		ready, e := db.SetupsReady()
+		if e != nil {
+			return p, e
+		}
+		if !ready && (in.Label != "" || in.Migrate) {
+			return p, agent.Refusal("setup_upgrade")
+		}
+		connected := s.Type == "php" && s.Database.State == "complete" && s.Config >= s.Database.Config
+		if in.Migrate && !connected {
+			return p, invalid
+		}
+		if p.Migrate = in.Migrate; in.Migrate {
+			c, e := db.OpenChange(s.ID)
+			if e != nil {
+				return p, e
+			}
+			if c.ID != "" {
+				return p, agent.Refusal("setup_pending")
+			}
+			if e = migrationTarget(db, s, s.Active.Names); e != nil {
+				return p, e
+			}
+			if code := m.definition(ctx, s, s.Active, laravelMigrate); code != "" {
+				return p, agent.Refusal(code)
+			}
+		}
 	case "root":
 		if in.Folder == nil || *in.Folder != "" && site.ValidFolder(*in.Folder) != nil {
 			return p, invalid
@@ -290,6 +324,11 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 		}
 		p.Reload = p.Reload && op == "activate"
 		if op == "activate" {
+			if held, e := db.SetupHolds(s); e != nil {
+				return p, e
+			} else if held {
+				return p, agent.Refusal("setup_pending")
+			}
 			if s.Stopped || c.Step != "ready" || s.Revision > 0 && s.Mode != in.Visibility {
 				return p, stale
 			}

@@ -37,10 +37,10 @@ module.exports = async function updates({p,base,site,report,check,sizes,dialog,a
   await form(0)
   const before = report.writes.length
   assert.match(p.url(),/#deploy-update$/)
-  assert(await p.getByLabel(/^Release label/).isDisabled())
+  assert.equal(await p.getByLabel(/^Release label/).inputValue(),'Release r37')
   assert(await p.getByRole('checkbox',{name:/Back up the site/}).isEnabled())
   await sizes('update-form',async()=>{})
-  for (const [value,message] of [['',/image/i],[repo+':latest',/digest|sha256/i],['other.example.com/x@'+digest,/only runs images from/]]) {
+  for (const [value,message] of [['',/image/i],[repo,/tag or digest/],['other.example.com/x@'+digest,/only runs images from/]]) {
     await image.fill(value)
     await click('Deploy update')
     await p.getByRole('alert').filter({hasText:message}).waitFor()
@@ -48,6 +48,38 @@ module.exports = async function updates({p,base,site,report,check,sizes,dialog,a
   assert.equal(report.writes.length,before)
   await check('update-form-invalid')
 
+  // A tag shows its digest. Migrations lock the backup and ask for the password.
+  await image.fill(repo+':2.0')
+  await p.getByText('linux/amd64',{exact:false}).waitFor()
+  const migrate = p.getByRole('checkbox',{name:'Run Laravel database migrations'})
+  await migrate.click()
+  await p.getByText('Required for migrations').waitFor()
+  assert.equal(await p.getByRole('checkbox',{name:/Back up the site/}).count(),0)
+  await p.getByLabel('Operator password').waitFor()
+  await sizes('update-migrate',async()=>{})
+  await click('Deploy update')
+  assert(await p.getByLabel('Operator password').evaluate(e => !e.checkValidity() && e === document.activeElement))
+  assert.equal(sent('update'),0)
+  await migrate.click()
+  // Only a Laravel application gets the choice. One with its own database
+  // settings sees why the choice is off.
+  const databases = '**/api/v1/environments/*/databases'
+  const own = await p.evaluate(async url => (await fetch(url)).json(),'/api/v1/environments/'+site.split('/').pop()+'/databases')
+  assert(own.items.length > 0)
+  for (const [migrations,shown] of [[undefined,0],['own_connection',1],['unverified',1]]) {
+    const answer = r => r.fulfill({json:{items:own.items.map(({migrations:_,...d}) => ({...d,...(migrations&&{migrations})}))}})
+    await p.route(databases,answer)
+    await form(0)
+    assert.equal(await migrate.count(),shown,String(migrations))
+    assert(await p.getByRole('checkbox',{name:/Back up the site/}).isEnabled())
+    if (shown) {
+      assert(await migrate.isDisabled())
+      await p.getByText(migrations==='unverified'?'could not check the active image':'uses its own database settings').waitFor()
+      await check('update-migrate-'+migrations)
+    }
+    await p.unroute(databases,answer)
+  }
+  await form(0)
   // One click: a review and one submission. Progress stays on this page.
   let release = await hold({state:'running',resultCode:'pending',stages:stages('done','running','pending','pending'),next:''})
   await image.fill(repo+'@'+digest)

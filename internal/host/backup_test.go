@@ -162,7 +162,7 @@ func TestBackupContainerHistory(t *testing.T) {
 				if err != nil {
 					return err
 				}
-				return backup.Encrypt(t.Context(), io.Discard, recipient, &backup.Manifest{}, func(w *backup.Writer) error { return m.host.siteFiles(t.Context(), t.TempDir(), w, db, &env) })
+				return backup.Encrypt(t.Context(), io.Discard, recipient, &backup.Manifest{}, func(w *backup.Writer) error { return m.siteFiles(t.Context(), t.TempDir(), w, db, &env) })
 			}))
 			if len(env.Revisions) != 1 || env.Revisions[0].Release.Image != sourceImage || env.Revisions[0].Release.Runtime != runtime {
 				t.Fatal("lost pinned image")

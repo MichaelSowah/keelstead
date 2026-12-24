@@ -311,7 +311,7 @@ func TestUpdateStageRead(t *testing.T) {
 	ready := ""
 	check := func(m SiteManager, id string, backup bool, state, code, want, next string) {
 		t.Helper()
-		stages, step, candidate, e := m.ManagementUpdate(t.Context(), id, backup, state, code)
+		stages, step, candidate, e := m.ManagementUpdate(t.Context(), id, management.Selection{Backup: backup}, state, code)
 		must(t, e)
 		// Continue and Keep current version name the update's own release.
 		if (step == "continue") != (candidate != "") || candidate != "" && candidate != ready {

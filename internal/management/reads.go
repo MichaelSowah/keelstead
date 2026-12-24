@@ -102,6 +102,7 @@ type Release struct {
 	Source      string `json:"source"`
 	Live        bool   `json:"live"`
 	Folder      string `json:"folder"`
+	Label       string `json:"label"`
 }
 
 // ReleaseList holds the newest published revisions, newest first.
@@ -135,6 +136,10 @@ type Database struct {
 	Engine    string `json:"engine"`
 	Status    string `json:"status"`
 	SizeBytes *int64 `json:"sizeBytes"`
+	// Whether Deploy update can run Laravel migrations: empty when the active
+	// image is no Laravel application, "ready", "own_connection" when the
+	// site does not use the names Keelstead supplies, or "unverified".
+	Migrations string `json:"migrations,omitempty"`
 }
 
 // DatabaseList holds a site's managed databases; empty when it has none.
@@ -363,6 +368,8 @@ var AuditEvents = map[string]bool{
 	"update.accepted": true, "update.transition": true,
 	"memory.accepted": true, "memory.transition": true,
 
+	"setup.accepted": true, "setup.transition": true,
+	"setup-continue.accepted": true, "setup-continue.transition": true,
 	"register.accepted": true, "register.transition": true, "rollback.accepted": true, "rollback.transition": true,
 	"session.login": true, "session.logout": true, "backup.accepted": true, "backup.transition": true,
 	"operator.create": true, "operator.reset": true, "operator.revoke": true, "sessions.revoke": true,

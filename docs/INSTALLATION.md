@@ -142,7 +142,7 @@ Before confirmation, interrupted transfers can be retried and return the same ci
 
 **Skip this on a server that will receive a [whole-host restore](BACKUP-RECOVERY.md#run-the-private-restore).** The restore only accepts a new inventory that was never upgraded, and it brings the version of the backup with it. These upgrades are one-way. After them, only a clean installation can become a restore target.
 
-Do this once, after confirming recovery and before adding sites or enabling the agent. Node.js sites need inventory 26. [Release folders](CLI.md#release-folders) need 28. Run it in a root terminal on the server.
+Do this once, after confirming recovery and before adding sites or enabling the agent. Node.js sites need inventory 26. [Release folders](CLI.md#release-folders) need 28. Setting up a site from one form needs [29](CLI.md#inventory-schema-29). Run it in a root terminal on the server.
 
 ```bash
 keelstead site worker --upgrade
@@ -156,7 +156,7 @@ keelstead backup verify "$ID"
 keelstead inventory upgrade --to=26 --backup="$ID"
 ```
 
-Repeat with a **new** backup for `--to=27` and again for `--to=28`. If the agent is already running, use `keelstead agent pause` first and `keelstead agent resume` afterwards. These steps are for a new server without sites, so a backup verified on the server is enough. On an existing server follow the [upgrade guide](UPGRADE-v0.3.14.md).
+Repeat with a **new** backup for `--to=27`, then `--to=28`, then `--to=29`. If the agent is already running, use `keelstead agent pause` first and `keelstead agent resume` afterwards. These steps are for a new server without sites, so a backup verified on the server is enough. On an existing server follow the [upgrade guide](UPGRADE-v0.4.1.md).
 
 ## Unattended setup
 

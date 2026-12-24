@@ -84,7 +84,7 @@ func (m SiteManager) ChangeFolder(ctx context.Context, domain, folder string, ex
 			return e
 		}
 		if s.Container() {
-			out.Candidate, e = m.launchPrivate(ctx, db, s, out.Image, out.Folder, expected, s.Active.Runtime)
+			out.Candidate, e = m.launchPrivate(ctx, db, s, site.Release{Image: out.Image, Folder: out.Folder, Label: s.Active.Label, Names: s.Active.Names}, expected, s.Active.Runtime)
 			return e
 		}
 		if s.Type == "proxy" {

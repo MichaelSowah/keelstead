@@ -1,3 +1,4 @@
+import type { Release } from './api.ts'
 import { folderRefusals } from './folders.ts'
 import { sectionIcons, siteIcons, stateIcons } from './icons.ts'
 
@@ -50,6 +51,8 @@ export function jobResult(state: string, result: string) {
   if (result === 'stale_plan') return 'The reviewed plan changed. Preview again.'
   if (result === 'image_pull_failed') return 'Could not pull or verify the requested image. Check registry access, the digest and the server architecture.'
   if (result === 'ready_to_continue') return 'The new version passed its private check. Choose Continue or Keep current version.'
+  if (result === 'artisan_missing') return 'The image has no artisan file in its working directory, so it cannot run Laravel migrations.'
+  if (result === 'migration_target') return 'No migration ran. The image could not confirm that it would use the database Keelstead created. Its configuration may be cached, or a migration may name another connection.'
   if (result === 'readiness_failed') return 'The container or upstream did not pass readiness checks.'
   if (result === 'port_reserved') return 'This port is reserved or in use by a managed container.'
   if (result === 'port_range_overlap') return 'The server’s temporary ports overlap the local service range.'
@@ -113,7 +116,7 @@ const operations: Record<string, string> = {
   'stage-expire-30':'Retire after 30 days', 'stage-expire-off':'Switch to manual retirement',
   'stage-retire': 'Remove private copy', 'stage-promote': 'Promote release', 'stage-prepare': 'Prepare staging', 'stage-create': 'Create private copy', 'stage-seed': 'Create masked copy',
   register: 'Register application', backup: 'Capture backup', deploy: 'Deploy release', rollback: 'Roll back release', promote: 'Promote release',
-  update: 'Deploy update', migrate: 'Run migration', discard: 'Discard candidate', launch: 'Deploy privately', activate: 'Activate release',
+  setup: 'Create site', 'setup-continue': 'Continue site setup', update: 'Deploy update', migrate: 'Run migration', discard: 'Discard candidate', launch: 'Deploy privately', activate: 'Activate release',
   'approve-repository': 'Approve repository', 'approve-origin': 'Approve origin',
   start: 'Start site', stop: 'Stop site', restart: 'Restart site', memory: 'Change memory'
 }
@@ -123,7 +126,7 @@ export function jobName(job: { operation: string; scope: string }) {
 }
 export const sourceName = (source: string) => source === 'terminal' ? 'Terminal' : source === 'dashboard' ? 'Dashboard' : 'Unknown'
 export const jobTarget = (job: { operation?: string; state?: string; scope: string; siteActive: boolean; domain: string }) =>
-  job.siteActive ? job.domain : job.operation === 'register' && job.state !== 'succeeded' ? 'New application' : job.scope === 'server' ? 'Whole server' : 'Retired or removed site'
+  job.siteActive ? job.domain : ['register', 'setup'].includes(job.operation!) && job.state !== 'succeeded' ? 'New application' : job.scope === 'server' ? 'Whole server' : 'Retired or removed site'
 export const viewNames = { all: 'All jobs', active: 'Active', review: 'Needs review', finished: 'Finished' }
 export const serverSections = [{ group: 'Admin area', name: 'Activity', path: '/server/activity', icon: sectionIcons.activity }]
 export const waitReasons: Record<string, string> = {
@@ -132,4 +135,12 @@ export const waitReasons: Record<string, string> = {
   older_job: 'An earlier job must finish.', writer: 'Another change is in progress.',
   backup_slot: 'Another backup is running.', site_reserved: 'This site is reserved by a backup.',
   review_hold: 'Operator review required. Check keelstead agent status.'
+}
+
+// How each release was published.
+export const actionNames = { deploy: 'Deploy', rollback: 'Rollback', promote: 'Promotion from staging', cutover: 'Cutover', restart: 'Restarted', other: 'Other change' }
+export function releaseTitle(r: Pick<Release, 'label' | 'action' | 'source'>) {
+  const plain = r.action === 'deploy' && r.source !== 'ci'
+  const action = actionNames[r.action] + (r.source === 'ci' ? ' (CI)' : '')
+  return !r.label ? action : plain ? r.label : r.label + ' · ' + action
 }

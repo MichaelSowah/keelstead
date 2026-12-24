@@ -67,6 +67,7 @@ PRAGMA user_version=27;`
 const schema26Hash = "420b08d4f64bef2c2843fc3814437350f0d0cf856dd30fa3d0db9364e81c20bc"
 const schema27Hash = "64a73d42fbd5cd527525fbb98b17dcd63295ba1a3f5f88b8fc037eef314c8e4e"
 const schema28Hash = "bb715c9285a7e56b4397d7e8ef985e5f9d02c50ccde6cd3c18ccb2956ec89e0b"
+const schema29Hash = "721247a3c39c1beb212e5205a42591c873888ca7fbfcc48c87f103d2a835f732"
 
 func checkPurgeLayout(ctx context.Context, q inspect.Reader, v int) error {
 	got, err := inspect.LayoutHash(ctx, q)
@@ -88,7 +89,7 @@ func CheckRecoveryLayout(v int, got string) error {
 }
 
 func checkLayoutHash(v int, got string) error {
-	want := map[int]string{NodeSchemaVersion: schema26Hash, PurgeSchemaVersion: schema27Hash, FolderSchemaVersion: schema28Hash}[v]
+	want := map[int]string{NodeSchemaVersion: schema26Hash, PurgeSchemaVersion: schema27Hash, FolderSchemaVersion: schema28Hash, SetupSchemaVersion: schema29Hash}[v]
 	if want == "" || got != want {
 		return fmt.Errorf("unrecognized inventory schema %d layout (%s)", v, got)
 	}
@@ -108,10 +109,10 @@ func (s *Store) UpgradePurgeSchema(ctx context.Context, archive string) error {
 	return s.upgradeAdditive(ctx, PurgeSchemaVersion, archive, nil)
 }
 
-// Both opt-in upgrades only add tables, then record the archive that can
+// These opt-in upgrades only add tables, then record the archive that can
 // undo them. Each accepts exactly the schema before it.
 func (s *Store) upgradeAdditive(ctx context.Context, target int, archive string, checkpoint func(*sql.Tx, string) error) error {
-	ddl := map[int]string{PurgeSchemaVersion: purgeSchema, FolderSchemaVersion: folderSchema}[target]
+	ddl := map[int]string{PurgeSchemaVersion: purgeSchema, FolderSchemaVersion: folderSchema, SetupSchemaVersion: setupSchema}[target]
 	if ddl == "" {
 		return errors.New("unsupported inventory upgrade")
 	}

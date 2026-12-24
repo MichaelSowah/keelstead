@@ -300,7 +300,7 @@ func (m SiteManager) restoreStatic(ctx context.Context, tmp string, s site.Site,
 // Check settings and database secrets before creating the upload directory.
 func (m SiteManager) environmentForRestore(db *inventory.Store, s site.Site) (site.Environment, error) {
 	s.Uploads = false
-	return m.environment(db, s, s.Active.Config)
+	return m.environment(db, s, s.Active)
 }
 
 func (l layout) restoreUploads(tmp string, s site.Site, entries []backup.Entry) error {
@@ -428,7 +428,7 @@ func (m SiteManager) installRestore(ctx context.Context, db *inventory.Store, sn
 		s.Candidate.ImageID = images[s.Active.Image]
 		// There is no live web process on the new host yet.
 		s.Active.ContainerID = ""
-		env, e := m.environment(db, s, s.Candidate.Config)
+		env, e := m.environment(db, s, s.Candidate)
 		if e != nil {
 			return e
 		}

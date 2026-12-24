@@ -1,21 +1,27 @@
 <script setup>
 // The approved Deploy update form and its progress page, on the server's own
 // stages. Closing the page leaves the job running.
-import { computed } from 'vue'
+import { computed, watch } from 'vue'
 import { useDashboard } from '../../dashboard/context.js'
 import DeployUpdate from '../../dashboard/DeployUpdate.vue'
+import { releaseDigest } from '../update'
+import OperatorPassword from './OperatorPassword.vue'
 import '../../dashboard/styles/flow.css'
 
 const { curr, s, go } = useDashboard()
 const flow = computed(() => s.update)
 const v = computed(() => flow.value.view)
+// Show what a typed tag means. Only this site's own repository is looked up.
+watch(() => flow.value.plan && releaseDigest(flow.value.plan.source, flow.value.plan.repository).image, (image) => flow.value.image.type(image), { immediate: true })
 const labels = { continue: 'Continue', keep: 'Keep current version', again: 'Try again', job: 'View job' }
 const label = (action) => labels[action] || (v.value.actions.includes('again') ? 'Keep current version' : 'Return to ' + flow.value.origin)
 const icons = { done: 'circle-check', running: 'loader', failed: 'circle-alert', unknown: 'circle-question-mark' }
 </script>
 <template>
   <div class="guide">
-    <DeployUpdate v-if="!flow.job && flow.plan" :key="flow.plan.a.id" :flow="flow" />
+    <DeployUpdate v-if="!flow.job && flow.plan" :key="flow.plan.a.id" :flow="flow">
+      <template #password><OperatorPassword v-if="!flow.plan.retry" v-model="flow.plan.password" /></template>
+    </DeployUpdate>
     <div v-else class="flowNarrow">
       <UButton v-if="curr" class="link backLink" variant="link" @click="go(flow.origin, curr)">
         <Icon name="arrow-left" /> {{ curr.name }}

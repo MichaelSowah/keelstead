@@ -4,6 +4,9 @@ import { folderRefusals } from '../folders'
 export const errors = {
   ...folderRefusals,
   database_exists:'This site already has a database or a different name reserved. Refresh the Database tab.',
+  setup_pending:'This site’s setup is not finished. Choose Continue on the site to finish it.',
+  migration_target:'This site uses its own database settings, so Keelstead cannot run its migrations. Remove those variables first.',
+  database_incomplete:'The site’s database is not finished. Finish it on the Database tab first.',
   candidate_pending:'A private release is waiting. Activate or discard it on Deployments first.',
   change_pending:'Another change to this site is waiting or running. Try again when it finishes, or cancel it in Jobs.',
   managed_setting:'This setting is managed or restricted in this environment.',

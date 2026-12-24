@@ -196,6 +196,9 @@ func (s *Store) RestoreBinding(item site.Site, c site.Candidate) error {
 }
 
 func (s *Store) CutoverTarget(item site.Site) (site.Site, error) {
+	if item.Private {
+		return site.Site{}, site.ErrPrivate
+	}
 	if !item.Recovery || item.EnvironmentName != "production" || item.Mode != "local" || item.Revision == 0 || !item.Direct() && !item.Stopped {
 		return site.Site{}, errors.New("expected a recovered production site; stop the web container first")
 	}
@@ -226,7 +229,7 @@ func (s *Store) BeginCutover(item site.Site) (site.Candidate, error) {
 	if _, err := s.CutoverTarget(item); err != nil {
 		return site.Candidate{}, err
 	}
-	return s.beginCandidate(item, item.Active.Image, item.Active.Folder, item.Revision, "", "public", nil)
+	return s.beginCandidate(item, item.Active.Release(), item.Revision, "", "public", nil)
 }
 func (s *Store) IsCutover(id string) (bool, error) {
 	var found bool
@@ -273,6 +276,11 @@ func (s *Store) MarkRecovered(item site.Site, source site.Site, backupID string)
 	}
 	if err = change(tx, "INSERT INTO restored_sites(site_id,original_domain,source_server,backup_id) VALUES(?,?,?,?)", item.ID, source.Domain, source.ServerID, backupID); err != nil {
 		return err
+	}
+	if source.Private {
+		if err = change(tx, "INSERT INTO private_sites VALUES(?)", item.ID); err != nil {
+			return err
+		}
 	}
 	if err = change(tx, "INSERT INTO jobs(id,operation,target,step,finished_at) VALUES(?,'site.restore',?,'complete',CURRENT_TIMESTAMP)", uuid.NewString(), item.ID); err != nil {
 		return err

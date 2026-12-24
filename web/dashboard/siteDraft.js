@@ -55,34 +55,35 @@ export function valueError(name, value) {
   return ''
 }
 
-// Size the UTF-8 JSON, including escaping. Reserve space for the lookup digest.
-export function setupBytes(f) {
+// The creation request. The server accepts exactly these fields.
+export function setupRequest(f, digest) {
   const laravel = isLaravel(f)
-  return bytes(
-    JSON.stringify({
-      type: types[f.type][0].toLowerCase(),
-      preset: f.preset.toLowerCase(),
-      ...(f.private
-        ? { access: 'private', address: f.previewAddress.split(':')[0] }
-        : { access: 'public', domain: f.domain }),
-      [f.source]: sourceName(f),
-      digest: 'sha256:' + '0'.repeat(64),
-      port: Number(f.port),
-      healthPath: f.health,
-      folder: f.root,
-      memoryMiB: Number(f.memory),
-      database: f.database,
-      migrate: laravel && f.database && f.migrate,
-      encryptionKey: laravel
-        ? { mode: f.keyMode, value: f.keyMode === 'existing' ? f.keyValue : undefined }
-        : undefined,
-      variables: f.vars.map(({ name, value }) => ({ name, value, secret: true })),
-      workers: laravel ? Number(f.workers) : 0,
-      scheduler: laravel && f.scheduler,
-      dailyBackup: f.daily ? '02:00' : ''
-    })
-  )
+  return {
+    type: types[f.type][0].toLowerCase(),
+    preset: f.preset.toLowerCase(),
+    ...(f.private
+      ? { access: 'private', address: f.previewAddress.split(':')[0] }
+      : { access: 'public', domain: f.domain }),
+    [f.source]: sourceName(f),
+    digest,
+    port: Number(f.port),
+    healthPath: f.health,
+    folder: f.root,
+    memoryMiB: Number(f.memory),
+    database: f.database,
+    migrate: laravel && f.database && f.migrate,
+    ...(laravel && {
+      encryptionKey: { mode: f.keyMode, ...(f.keyMode === 'existing' && { value: f.keyValue }) }
+    }),
+    variables: f.vars.map(({ name, value }) => ({ name, value, secret: true })),
+    workers: laravel ? Number(f.workers) : 0,
+    scheduler: laravel && f.scheduler,
+    dailyBackup: f.daily ? '02:00' : ''
+  }
 }
+
+// Size the UTF-8 JSON, including escaping. Reserve space for the lookup digest.
+export const setupBytes = (f) => bytes(JSON.stringify(setupRequest(f, 'sha256:' + '0'.repeat(64))))
 
 export function siteDraft(previewAddress) {
   return {
@@ -180,7 +181,7 @@ export function validateDraft(f, checkDomain) {
   const names = new Set()
   for (const v of f.vars) {
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(v.name) || !v.value)
-      return 'Give each variable a name and a test value.'
+      return 'Give each variable a name and a value.'
     if (isLaravel(f) && v.name === 'APP_KEY')
       return 'Remove APP_KEY from variables and use Application encryption key in Advanced settings.'
     if (names.has(v.name)) return v.name + ' is already set.'

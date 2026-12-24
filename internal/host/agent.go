@@ -54,6 +54,14 @@ func (m SiteManager) binding(db *inventory.Store, h inventory.Server, r agent.Re
 	if r.Domain == "" {
 		return b, nil
 	}
+	if r.Operation == "setup" {
+		// The review and the write itself refuse a name taken meanwhile.
+		if r.Selection == nil || r.Selection.Setup == nil || r.Selection.Setup.Domain != r.Domain {
+			return b, errStaleBinding
+		}
+		b.Environment = r.Selection.Setup.Environment
+		return b, nil
+	}
 	s, err := db.Site(r.Domain)
 	if err != nil && !errors.Is(err, site.ErrMissing) {
 		return b, fmt.Errorf("%w: %w", errInventory, err)
@@ -257,9 +265,9 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 	}
 	if r.Operation == "database-create" || r.Operation == copyAction {
 		ctx = context.WithValue(ctx, captureKey{}, &captureOwner{request: j.ID})
-	} else if r.Operation == "update" {
+	} else if inStages(r.Operation) {
 		kind := agentWriter
-		if r.Selection != nil && r.Selection.Backup {
+		if r.Operation == "setup-continue" || r.Selection != nil && r.Selection.Backup {
 			// Hold the backup slot before the host, like any queued backup.
 			kind = agentCopy
 		}
@@ -282,7 +290,13 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 			ctx = context.WithValue(ctx, publicationKey{}, r)
 		}
 		var approved site.Origin
-		if r.Selection != nil {
+		if r.Operation == "setup" {
+			p, _, e := m.setupReview(ctx, db, h, b.Environment, *r.Selection)
+			if e != nil || p.Plan != r.PlanDigest {
+				result = deploymentRefusal(e)
+				return nil
+			}
+		} else if r.Selection != nil {
 			s, e := db.ActiveEnvironment(ctx, b.Environment)
 			if e != nil || (!retiringAction(r.Operation) && registrationReady(db) != nil) {
 				result = agent.Result{State: agent.Failed, Info: "unavailable"}
@@ -299,9 +313,14 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 					r.Schema = "unchanged"
 				}
 			}
-			if e != nil || p.Plan != r.PlanDigest || p.Publish != r.Publish {
+			if e != nil || p.Plan != r.PlanDigest || p.Publish != r.Publish || len(p.Missing) > 0 || p.MissingKey {
 				result = deploymentRefusal(e)
 				return nil
+			}
+			if r.Operation == "setup-continue" {
+				// The password was asked for exactly when the review said so.
+				selection.Migrate = p.Migrate
+				r.Selection = &selection
 			}
 		}
 		if r.Operation == "register" {
@@ -384,7 +403,7 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 			return nil
 		}
 
-		if r.Operation == "update" && ctx.Value(captureKey{}).(*captureOwner).guard.writer == nil {
+		if inStages(r.Operation) && ctx.Value(captureKey{}).(*captureOwner).guard.writer == nil {
 			return nil
 		}
 		var fresh *Receipt
@@ -437,7 +456,7 @@ func deploymentRefusal(err error) agent.Result {
 		switch code {
 		case "insufficient_storage":
 			return agent.Result{State: agent.Failed, Info: agent.BackupStorageFailure}
-		case "capacity", "drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "unavailable":
+		case "capacity", "drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "domain_taken", "setup_upgrade", "candidate_pending", "site_stopped", "migration_target", "database_incomplete", "setup_pending", "unavailable":
 			return agent.Result{State: agent.Failed, Info: string(code)}
 		}
 	}
@@ -536,6 +555,8 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 		if c, err = m.ChangeFolder(ctx, r.Domain, *r.Selection.Folder, r.ExpectedRevision); err == nil {
 			info = c.ID
 		}
+	case "setup", "setup-continue":
+		return m.setupRequest(context.WithoutCancel(ctx), db, r)
 	case "update":
 		// Only admission was bounded. A started update runs to its end.
 		err = m.updateStages(context.WithoutCancel(ctx), db, r)
@@ -768,6 +789,10 @@ func registrationOutcome(db *inventory.Store, id string) agent.Result {
 }
 
 func interruptedOutcome(db *inventory.Store, id string) (agent.Result, error) {
+	if op, e := db.RequestOperation(id); e == nil && isSetup(op) {
+		state, info, e := db.SetupOutcome(id)
+		return agent.Result{State: state, Info: info}, e
+	}
 	if registration := registrationOutcome(db, id); registration.State != agent.Review {
 		return registration, nil
 	}
@@ -861,7 +886,7 @@ func (m SiteManager) Recover(j agent.Job) agent.Result {
 	if j.Operation == copyAction && m.recoverUpload(j) != nil {
 		return interrupted
 	}
-	if j.Operation == "update" {
+	if inStages(j.Operation) {
 		return m.recoverUpdate(j, 30*time.Second)
 	}
 	res := interrupted

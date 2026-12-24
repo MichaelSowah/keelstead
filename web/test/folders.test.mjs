@@ -55,7 +55,7 @@ test('every read carries a folder in the fixed shape', () => {
   const folder = settings.folder
   for (const bad of [undefined, null, { ...folder, ready: 1 }, { ...folder, active: '../x' }, { ...folder, base: 'app' },
     { ...folder, base: '/a b' }, { ...folder, files: 2 }, { ...folder, host: '/srv' }]) assert(!validSettings({ ...settings, folder: bad }), JSON.stringify(bad))
-  const r = { revision: 3, publishedAt: '2026-12-19T10:00:00Z', action: 'deploy', visibility: 'public', source: 'ci', live: true, folder: 'web' }
+  const r = { revision: 3, publishedAt: '2026-12-19T10:00:00Z', action: 'deploy', visibility: 'public', source: 'ci', live: true, folder: 'web', label: '' }
   assert(validRelease(r))
   assert(!validRelease({ ...r, folder: '/web' }))
   const artifact = { kind: 'static', runtime: '', digest: release.digest, folder: 'dist', files: null }

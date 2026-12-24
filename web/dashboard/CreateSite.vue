@@ -12,6 +12,10 @@ const f = computed(() => flow.form)
 const container = computed(() => ![2, 4].includes(f.value.type))
 const kind = computed(() => types[f.value.type]?.[0])
 const laravel = computed(() => isLaravel(f.value))
+// A finished image already decides these.
+const byImage = computed(() =>
+  flow.connected ? { disabled: true, modelValue: undefined, placeholder: 'Set by the image' } : {}
+)
 const supplied = computed(() => suppliedNames(f.value))
 watch(
   f,
@@ -36,8 +40,8 @@ function singleLine(event) {
     document.querySelector('.flowSummary')?.scrollIntoView({ block: 'nearest' })
   }
 }
-function submit() {
-  flow.submit()
+async function submit() {
+  await flow.submit()
   if (flow.error) document.querySelector('.flowSummary')?.scrollIntoView({ block: 'nearest' })
 }
 </script>
@@ -52,7 +56,7 @@ function submit() {
     <p>
       {{
         s.live
-          ? 'Choose a type to draft a site here, or use Register only to register it on the server.'
+          ? 'Choose a type. PHP and Laravel sites from a Docker image go online from here. Other choices are a local draft.'
           : 'What would you like to host?'
       }}
     </p>
@@ -82,7 +86,7 @@ function submit() {
         ><Icon :name="laravel ? 'layers' : types[f.type][1]" :size="21"
       /></span>
       <h1>Add {{ laravel ? 'Laravel' : kind }} site</h1>
-      <span v-if="s.live" class="badge neutral">Local draft</span>
+      <span v-if="s.live && !flow.connected" class="badge neutral">Local draft</span>
     </div>
     <div class="flowGrid">
       <div class="flowFields">
@@ -130,6 +134,7 @@ function submit() {
               placeholder="ghcr.io/team/shop:1.0"
             />
             <small>Use a tag or digest. Each release keeps its exact image.</small>
+            <small v-if="flow.image?.text" :class="{ red: flow.image.problem }" role="status">{{ flow.image.text }}</small>
           </label>
           <label v-else
             >Upstream URL
@@ -189,12 +194,14 @@ function submit() {
               :label="(f.type === 7 ? 'PHP' : kind) + ' version'"
               v-model="f.version"
               :items="f.type === 5 ? ['26', '24'] : versions[kind]"
+              v-bind="byImage"
             />
             <FlowSelect
               v-if="[0, 7].includes(f.type)"
               label="Engine"
               v-model="f.engine"
               :items="['FrankenPHP', 'PHP-FPM']"
+              v-bind="byImage"
             />
             <FlowSelect
               v-if="f.type === 0"
@@ -234,8 +241,8 @@ function submit() {
               Environment variables <span v-if="f.vars.length">({{ f.vars.length }})</span>
             </summary>
             <small
-              >Use test values only. Up to 100 variables, 2,048 bytes each, one line per value. The whole form
-              must fit in 64 KiB.</small
+              >{{ flow.connected ? 'Values are encrypted on the server and never shown again.' : 'Use test values only.' }}
+              Up to 100 variables, 2,048 bytes each, one line per value. The whole form must fit in 64 KiB.</small
             >
             <small v-if="supplied.length"><b>Supplied automatically</b> · {{ supplied.join(', ') }}</small>
             <small v-if="f.database && !supplied.includes('DATABASE_URL')"
@@ -256,7 +263,7 @@ function submit() {
                 type="password"
                 autocomplete="new-password"
                 v-model="v.value"
-                placeholder="Test value"
+                :placeholder="flow.connected ? 'Value' : 'Test value'"
                 @paste="singleLine"
               />
               <UButton class="link" variant="link" aria-label="Remove variable" @click="f.vars.splice(i, 1)"
@@ -301,7 +308,7 @@ function submit() {
                 placeholder="base64:…"
                 @paste="singleLine"
               />
-              <small>Use a test key in this preview.</small>
+              <small v-if="!flow.connected">Use a test key in this preview.</small>
             </label>
           </template>
           <div v-if="f.type !== 4" class="formgrid">
@@ -367,7 +374,7 @@ function submit() {
           </div>
           <div v-if="container">
             <dt>Runtime</dt>
-            <dd>{{ kind }} {{ f.version }}</dd>
+            <dd>{{ kind }} {{ flow.connected ? '· set by the image' : f.version }}</dd>
           </div>
           <div v-if="container">
             <dt>Database</dt>
@@ -391,14 +398,19 @@ function submit() {
           </div>
         </dl>
         <p v-if="flow.error" class="red" role="alert">{{ flow.error }}</p>
-        <UButton type="submit" variant="link" class="primary">
+        <p v-if="flow.locked">
+          Upgrade the saved data on the server to create a site here: <code>{{ flow.locked }}</code>
+        </p>
+        <UButton type="submit" variant="link" class="primary" :disabled="flow.busy || !!flow.locked">
           <Icon :name="f.private ? 'lock-keyhole' : 'rocket'" />
           {{
             f.private
               ? 'Create private preview'
-              : s.live
+              : s.live && !flow.connected
                 ? 'Review deployment'
-                : 'Create site and put it online'
+                : flow.retry
+                  ? 'Retry same request'
+                  : 'Create site and put it online'
           }}
         </UButton>
         <small><slot name="notice">Local draft only. Nothing is sent to the server.</slot></small>

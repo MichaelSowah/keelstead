@@ -90,7 +90,7 @@ func TestFolderUpgradeRefusals(t *testing.T) {
 	for mode, q := range map[string]string{
 		"wrong layout": "ALTER TABLE worker_groups ADD COLUMN experimental TEXT",
 		"foreign keys": "PRAGMA foreign_keys=OFF",
-		"newer":        "PRAGMA user_version=29",
+		"newer":        "PRAGMA user_version=30",
 		"unfinished":   "UPDATE jobs SET finished_at=NULL",
 		"old":          "",
 		"no archive":   "",

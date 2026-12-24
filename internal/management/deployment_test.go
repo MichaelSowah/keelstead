@@ -105,8 +105,8 @@ func TestSettingEscapes(t *testing.T) {
 	}
 }
 
-// An update names the exact image. The label and migrations need storage
-// that inventory 28 does not have, so they are refused, not ignored.
+// An update names the exact image. Changing tables always comes with a new
+// backup and the password.
 func TestUpdateRequestShapes(t *testing.T) {
 	digest := `"digest":"sha256:` + strings.Repeat("a", 64) + `"`
 	plan := `,"expectedRevision":3,"planDigest":"` + strings.Repeat("b", 64) + `"`
@@ -114,7 +114,8 @@ func TestUpdateRequestShapes(t *testing.T) {
 		digest: true, digest + `,"backup":true`: true, digest + `,"backup":false`: true,
 		``: false, `"backup":true`: false, `"digest":"latest"`: false,
 		digest + `,"backup":null`: false, digest + `,"backup":"yes"`: false,
-		digest + `,"label":"Spring"`: false, digest + `,"migrate":true`: false, digest + `,"migrate":false`: false,
+		digest + `,"names":true`: false, digest + `,"label":"Spring"`: true, digest + `,"label":"Release r8 · été"`: true, digest + `,"label":" Spring"`: false, digest + `,"label":"` + strings.Repeat("é", 128) + `"`: true, digest + `,"label":"` + strings.Repeat("é", 129) + `"`: false, digest + `,"label":"a\u202eb"`: false, digest + `,"label":""`: false, digest + `,"label":"a\nb"`: false,
+		digest + `,"migrate":true`: false, digest + `,"migrate":false`: true, digest + `,"backup":true,"migrate":true`: true,
 		digest + `,"folder":"web"`: false, digest + `,"origin":"http://127.0.0.1:1"`: false,
 	} {
 		if _, ok := ParseDeployment("update_preview", []byte("{"+body+"}")); ok != want {
@@ -123,11 +124,11 @@ func TestUpdateRequestShapes(t *testing.T) {
 		if body == `` {
 			continue
 		}
-		if in, ok := ParseDeployment("update", []byte("{"+body+plan+"}")); ok != want || ok && in.Backup != strings.Contains(body, "true") {
+		if in, ok := ParseDeployment("update", []byte("{"+body+plan+"}")); ok != want || ok && in.Backup != strings.Contains(body, `"backup":true`) {
 			t.Errorf("submit %s: %t", body, ok)
 		}
 	}
-	if ServerAction("update") || (Verification{Operation: "update"}).Valid() {
-		t.Error("update asks for a password")
+	if ServerAction("update") {
+		t.Error("server action")
 	}
 }

@@ -1,11 +1,15 @@
 <script setup>
 // Drafts live only in this authenticated view. Leaving it discards all input.
+// A public PHP site from an image is created on the server. Other choices stay
+// a local draft until their milestone.
 // The separate registration dialog keeps its existing admission and retry path.
-import { computed, nextTick, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useDashboard } from '../../dashboard/context.js'
 import { types, versions } from '../../dashboard/data.js'
 import CreateSite from '../../dashboard/CreateSite.vue'
+import SetupProgress from './SetupProgress.vue'
+import { creates } from '../setup'
 import {
   domainError,
   isLaravel,
@@ -18,22 +22,38 @@ import {
   validateDraft
 } from '../../dashboard/siteDraft.js'
 
-const { active, confirm, go, registerOnly, validDomain } = useDashboard()
+const { s, active, confirm, go, registerOnly, validDomain } = useDashboard()
 const route = useRoute()
 const router = useRouter()
 const heading = ref(null)
+const setup = s.setup
+const problem = ref('')
+const connected = computed(() => creates(flow.form))
 const flow = reactive({
   page: 'new',
   form: siteDraft(previewAddress()),
   expanded: {},
-  error: '',
+  error: computed({
+    get: () => problem.value || (connected.value ? setup.problem : ''),
+    set(text) {
+      problem.value = text
+      if (!text) setup.edited()
+    }
+  }),
+  connected,
+  image: computed(() => (connected.value ? setup.image : null)),
+  busy: computed(() => connected.value && setup.busy),
+  retry: computed(() => connected.value && setup.retry),
+  locked: computed(() => (connected.value && setup.ready === false ? setup.command : '')),
   show,
   choose(name) {
     if (selectType(flow.form, name)) show('configure')
   },
   submit() {
-    flow.error = validateDraft(flow.form, checkDomain)
-    if (!flow.error) show('summary')
+    const wrong = validateDraft(flow.form, checkDomain)
+    if (wrong) flow.error = wrong
+    else if (connected.value) return setup.create(flow.form)
+    else show('summary')
   }
 })
 const f = flow.form
@@ -60,11 +80,13 @@ function show(page) {
 }
 function syncStep(hash) {
   if (route.name !== 'sites' || !hash.startsWith('#add-site')) return
+  if (hash.startsWith('#add-site/progress/')) return (flow.page = 'progress')
   let page = Object.keys(steps).find((key) => steps[key] === hash)
   if (!page || f.type == null) page = 'new'
   if (page === 'preview' && !f.private) page = 'summary'
   // Forward can revisit a review after the operator edited the form.
-  if ((page === 'summary' || page === 'preview') && validateDraft(f, checkDomain)) page = 'configure'
+  // The form itself creates a connected site, so it has no draft summary.
+  if ((page === 'summary' || page === 'preview') && (connected.value || validateDraft(f, checkDomain))) page = 'configure'
   if (hash !== steps[page]) return router.replace({ hash: steps[page] })
   flow.error = ''
   flow.page = page
@@ -74,6 +96,12 @@ function syncStep(hash) {
   })
 }
 watch(() => route.hash, syncStep, { immediate: true })
+watch(() => (connected.value ? sourceName(f) : ''), (image) => setup.image.type(image), { immediate: true })
+onUnmounted(() => setup.image.type(''))
+// Once the site exists, Continue asks for anything it still needs.
+watch(() => setup.registered, (registered) => {
+  if (registered) Object.assign(f, siteDraft(previewAddress()), { choice: undefined, customPort: false, customHealth: false })
+})
 function publish() {
   confirm(
     'Put site online?',
@@ -82,6 +110,7 @@ function publish() {
     ({ Domain }) => {
       f.domain = Domain
       f.private = false
+      if (connected.value) show('configure')
     },
     {
       facts: [['Temporary address', f.previewAddress]],
@@ -102,7 +131,9 @@ function publish() {
       <template #registration>
         <UButton variant="link" class="btn" @click="registerOnly">Register only</UButton>
       </template>
+      <template v-if="connected" #notice>Keelstead checks the site privately before visitors can reach it.</template>
     </CreateSite>
+    <SetupProgress v-else-if="flow.page === 'progress'" />
     <div v-else-if="flow.page === 'preview'" class="flowNarrow">
       <UButton class="link backLink" variant="link" @click="show('summary')">
         <Icon name="arrow-left" /> Site summary

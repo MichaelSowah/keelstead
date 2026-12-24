@@ -73,6 +73,9 @@ func (s *Store) Deployment(item site.Site, revision int64) (site.Candidate, stri
 	if err = s.loadFolder(item, &c); err != nil {
 		return c, "", err
 	}
+	if err = s.loadDetails(&c); err != nil {
+		return c, "", err
+	}
 	if item.Type == "node" && !site.ValidNodeRuntime(c.Runtime) {
 		return c, "", errors.New("invalid Node.js deployment runtime")
 	}
@@ -88,6 +91,9 @@ func (s *Store) loadActive(item *site.Site) error {
 		if err = s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM restored_sites WHERE site_id=?)", item.ID).Scan(&item.Recovery); err != nil {
 			return err
 		}
+	}
+	if err = s.loadPrivate(item, v); err != nil {
+		return err
 	}
 	if v >= 12 {
 		if err = loadEnvironment(s.db, item, v); err != nil {
@@ -116,6 +122,9 @@ func (s *Store) loadActive(item *site.Site) error {
 		if err := s.loadFolder(*item, &item.Candidate); err != nil {
 			return err
 		}
+		if err := s.loadDetails(&item.Candidate); err != nil {
+			return err
+		}
 	}
 	if item.Revision == 0 {
 		return nil
@@ -129,6 +138,16 @@ func (s *Store) loadActive(item *site.Site) error {
 
 func (s *Store) BeginRoute(item site.Site, mode, operation string) (Change, error) {
 	var p Change
+	if item.Private && mode != "local" {
+		return p, site.ErrPrivate
+	}
+	held, err := s.SetupHolds(item)
+	if err != nil {
+		return p, err
+	}
+	if held {
+		return p, site.ErrSetupOpen
+	}
 	v, err := s.schemaVersion()
 	if err != nil {
 		return p, err

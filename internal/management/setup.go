@@ -1,0 +1,275 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package management
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"reflect"
+	"slices"
+	"strings"
+
+	"github.com/keelstead/keelstead/internal/backup"
+	"github.com/keelstead/keelstead/internal/site"
+)
+
+const (
+	// MaxSetup is the whole creation form as sent. Every other action keeps
+	// the 4 KiB limit.
+	MaxSetup          = 64 << 10
+	maxSetupVariables = 100
+	Laravel           = "laravel"
+	GenericPHP        = "generic php"
+)
+
+// Setup is the one-page creation form. Its values are sealed in the queue
+// and never part of a review, a log or a response.
+type Setup struct {
+	// Reserved by the agent in the review, refused from the browser.
+	Environment string `json:"environmentId,omitempty"`
+
+	Type      string          `json:"type,omitempty"`
+	Preset    string          `json:"preset,omitempty"`
+	Access    string          `json:"access,omitempty"`
+	Domain    string          `json:"domain,omitempty"`
+	Image     string          `json:"image,omitempty"`
+	Digest    string          `json:"digest,omitempty"`
+	Port      int             `json:"port,omitempty"`
+	Health    string          `json:"healthPath,omitempty"`
+	Folder    *string         `json:"folder,omitempty"`
+	Memory    int64           `json:"memoryMiB,omitempty"`
+	Database  bool            `json:"database,omitempty"`
+	Migrate   bool            `json:"migrate,omitempty"`
+	Key       *SetupKey       `json:"encryptionKey,omitempty"`
+	Variables []SetupVariable `json:"variables,omitempty"`
+	Workers   int             `json:"workers,omitempty"`
+	Scheduler bool            `json:"scheduler,omitempty"`
+	Daily     string          `json:"dailyBackup,omitempty"`
+}
+type SetupKey struct {
+	Mode  string `json:"mode"`
+	Value string `json:"value,omitempty"`
+}
+type SetupVariable struct {
+	Name   string `json:"name"`
+	Value  string `json:"value"`
+	Secret bool   `json:"secret"`
+}
+
+// SetupError tells the browser which limit or rule was missed, and the name
+// of the variable if there is one. It never holds a value.
+type SetupError struct{ Code, Variable string }
+
+var badSetup = SetupError{Code: "invalid"}
+
+func (s Setup) Spec() site.Spec {
+	return site.Spec{Type: s.Type, Domain: s.Domain, Port: s.Port, Health: s.Health}
+}
+
+// Valid checks a form the way the browser sent it or the queue sealed it.
+func (s Setup) Valid() SetupError {
+	image, err := site.ParseImage(s.Image)
+	laravel := s.Preset == Laravel
+	switch {
+	case s.Type != "php", !laravel && s.Preset != GenericPHP, s.Access != "public",
+		s.Spec().Validate() != nil, site.CheckCustomerDomain(s.Domain) != nil,
+		strings.HasSuffix(s.Domain, ".localhost"),
+		err != nil, image.Digest != "" && image.Digest != s.Digest, site.Image(image.Repository+"@"+s.Digest) != nil,
+		s.Folder == nil || *s.Folder != "" && site.ValidFolder(*s.Folder) != nil,
+		(site.Site{Spec: s.Spec()}).ValidateMemory(s.Memory) != nil,
+		s.Migrate && !(laravel && s.Database),
+		laravel != (s.Key != nil), !laravel && (s.Workers != 0 || s.Scheduler),
+		s.Workers < 0 || s.Workers > site.MaxReplicas,
+		s.Daily != "" && !dailyTime(s.Daily):
+		return badSetup
+	}
+	if s.Migrate {
+		// Migrations only ever change the database Keelstead creates.
+		for _, v := range s.Variables {
+			if s.Spec().ConnectionNames(map[string]site.Setting{v.Name: {}}) == nil {
+				return SetupError{"migration_target", v.Name}
+			}
+		}
+	}
+	return s.values()
+}
+
+// Sealed checks a form taken back from the queue. A new site needs the whole
+// form and its reserved ID, Continue only the values it asked for.
+func (s *Setup) Sealed(whole bool, domain string) bool {
+	if s == nil {
+		return !whole
+	}
+	v := *s
+	v.Environment = ""
+	if whole {
+		return backup.ValidID(s.Environment) && s.Domain == domain && v.Valid().Code == ""
+	}
+	rest := v
+	rest.Key, rest.Variables = nil, nil
+	return reflect.DeepEqual(rest, Setup{}) && v.values().Code == ""
+}
+
+// WithoutValues keeps everything about a form that may be compared or
+// fingerprinted for good.
+func (s Setup) WithoutValues() Setup {
+	s.Variables = slices.Clone(s.Variables)
+	for i := range s.Variables {
+		s.Variables[i].Value = ""
+	}
+	if s.Key != nil {
+		s.Key = &SetupKey{Mode: s.Key.Mode}
+	}
+	return s
+}
+
+// values checks what must never be stored outside the encrypted request.
+func (s Setup) values() SetupError {
+	if len(s.Variables) > maxSetupVariables {
+		return SetupError{Code: "too_many_variables"}
+	}
+	seen := map[string]bool{}
+	for _, v := range s.Variables {
+		switch {
+		case site.ValidateChanges(map[string]site.Setting{v.Name: {}}) != nil:
+			return badSetup
+		case len(v.Value) > 2048:
+			return SetupError{"value_too_large", v.Name}
+		case !ValidSettingValue(&v.Value):
+			return SetupError{"invalid", v.Name}
+		case seen[v.Name], v.Name == "APP_KEY" && s.Key != nil:
+			return SetupError{"setting_conflict", v.Name}
+		case site.Reserved(v.Name):
+			return SetupError{"managed_setting", v.Name}
+		case s.Folder != nil && *s.Folder != "" && site.ServerVariable(v.Name):
+			return SetupError{string(site.FolderSetting), v.Name}
+		}
+		seen[v.Name] = true
+	}
+	if s.Key == nil || s.Key.Mode == "generate" && s.Key.Value == "" {
+		return SetupError{}
+	}
+	if s.Key.Mode != "existing" {
+		return badSetup
+	}
+	if !encryptionKey(s.Key.Value) {
+		return SetupError{Code: "encryption_key_invalid"}
+	}
+	return SetupError{}
+}
+
+// encryptionKey accepts what Laravel accepts: 32 bytes, or 16 for AES-128.
+func encryptionKey(value string) bool {
+	text, ok := strings.CutPrefix(value, "base64:")
+	raw, err := base64.StdEncoding.Strict().DecodeString(text)
+	defer clear(raw)
+	return ok && err == nil && !strings.ContainsAny(text, "\r\n") && (len(raw) == 32 || len(raw) == 16)
+}
+
+func dailyTime(v string) bool {
+	return len(v) == 5 && v[2] == ':' && v[:2] <= "23" && v[3:] <= "59" && strings.Trim(v[:2]+v[3:], "0123456789") == ""
+}
+
+// setupAction reports whether a body may be as large as the creation form.
+func setupAction(action string) bool {
+	return action == "setup_preview" || action == "setup-continue_preview"
+}
+
+// ImageLookup is what a typed image means in its registry right now.
+type ImageLookup struct {
+	Repository string `json:"repository"`
+	Digest     string `json:"digest"`
+	Platform   string `json:"platform"`
+	CheckedAt  string `json:"checkedAt"`
+}
+
+func parseSetup(action string, raw []byte) (*Setup, SetupError) {
+	if len(raw) > MaxSetup {
+		return nil, SetupError{Code: "setup_too_large"}
+	}
+	var wire struct {
+		Setup
+		Key       json.RawMessage   `json:"encryptionKey"`
+		Variables []json.RawMessage `json:"variables"`
+	}
+	f := exactFields(raw, MaxSetup, &wire, "folder")
+	if f == nil {
+		return nil, badSetup
+	}
+	take := func(keys ...string) bool {
+		for _, key := range keys {
+			if !f[key] {
+				return false
+			}
+			delete(f, key)
+		}
+		return true
+	}
+	s := wire.Setup
+	if take("encryptionKey") {
+		s.Key = &SetupKey{}
+		k := exactFields(wire.Key, MaxSetup, s.Key)
+		if !k["mode"] || len(k) > 2 || len(k) == 2 && !k["value"] {
+			return nil, badSetup
+		}
+	}
+	take("variables")
+	// Count before decoding, so that the reply names the right limit.
+	if len(wire.Variables) > maxSetupVariables {
+		return nil, SetupError{Code: "too_many_variables"}
+	}
+	for _, item := range wire.Variables {
+		var v SetupVariable
+		k := exactFields(item, MaxSetup, &v)
+		if len(k) != 3 || !k["name"] || !k["value"] || !k["secret"] {
+			return nil, badSetup
+		}
+		s.Variables = append(s.Variables, v)
+	}
+	if action == "setup-continue_preview" {
+		if len(f) != 0 {
+			return nil, badSetup
+		}
+		if s.Key == nil && len(s.Variables) == 0 {
+			return nil, SetupError{}
+		}
+		return &s, s.values()
+	}
+	if !take("type", "preset", "access", "domain", "image", "digest", "port", "healthPath", "folder", "memoryMiB",
+		"database", "migrate", "workers", "scheduler", "dailyBackup") || len(f) != 0 || wire.Variables == nil {
+		return nil, badSetup
+	}
+	if s.Folder == nil {
+		s.Folder = new(string)
+	} else if *s.Folder == "" {
+		return nil, badSetup
+	}
+	return &s, s.Valid()
+}
+
+// SetupRefusal explains why the body of a setup review was refused.
+func SetupRefusal(action string, raw []byte) SetupError {
+	_, e := parseSetup(action, raw)
+	return e
+}
+
+func parseSetupAction(action string, raw []byte) (in Confirmation, ok bool) {
+	if setupAction(action) {
+		var e SetupError
+		in.Setup, e = parseSetup(action, raw)
+		return in, e.Code == ""
+	}
+	f := exactObject(raw, &in)
+	return in, len(f) == 2 && f["draftId"] && f["planDigest"] && backup.ValidID(in.Draft) && PlanHash.MatchString(in.Plan)
+}
+
+// LookupBody returns the image to look up in its registry.
+func LookupBody(raw []byte) (string, bool) {
+	var in struct {
+		Image string `json:"image"`
+	}
+	f := exactObject(raw, &in)
+	_, err := site.ParseImage(in.Image)
+	return in.Image, len(f) == 1 && f["image"] && err == nil
+}

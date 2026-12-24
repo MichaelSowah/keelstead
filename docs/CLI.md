@@ -579,7 +579,9 @@ Host setup installs PostgreSQL 16. Use `--database=postgresql` at registration t
 | `keelstead database list` | List managed databases for current sites. |
 | `keelstead database status SITE NAME` | Check availability and both roles' access. |
 
-Deployment or rolling restart applies the database settings. The app receives `PGHOST=/var/run/postgresql`, `PGPORT`, `PGDATABASE`, `PGUSER` and `PGPASSWORD`. Configure the application to use these variables. Keelstead also reserves `PGSERVICE`, `PGSERVICEFILE` and `DATABASE_URL`. Remove conflicting settings before provisioning.
+Deployment or rolling restart applies the database settings. The app receives `PGHOST=/var/run/postgresql`, `PGPORT`, `PGDATABASE`, `PGUSER` and `PGPASSWORD`. Configure the application to use these variables. Keelstead also reserves `PGSERVICE` and `PGSERVICEFILE`. Remove conflicting settings before provisioning.
+
+**New in v0.4.1.** On [schema 29](#inventory-schema-29), a site created from **Add site** also receives `DATABASE_URL`, `DB_URL`, `DB_CONNECTION`, `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME` and `DB_PASSWORD`. If you set any of these yourself, Keelstead supplies none of them. You can now set `DATABASE_URL` yourself on every site.
 
 ## Site creation and deployment
 
@@ -711,6 +713,26 @@ keelstead doctor
 
 Check your sites, take a new full backup and resume dispatch. Existing releases keep their current behavior and show **Set by the image** or **Whole bundle**. An interrupted upgrade leaves 27 or 28 complete. Repeat the command to see which.
 
+## Inventory schema 29
+
+**New in v0.4.1.** Installing v0.4.1 changes no data. A server on schema 28 keeps every earlier feature and can still [return to v0.3.14](UPGRADE-v0.4.1.md#return-to-v0314). Schema 29 adds sites set up from one form, private sites, release labels and updates that run database migrations.
+
+**This upgrade is one-way. v0.3.14 cannot open schema 29.** Returning needs an offline restore of the set taken before the upgrade, which loses all later work.
+
+1. Finish the [schema 28 upgrade](#inventory-schema-28) first. The command refuses to skip a step.
+2. Let running work finish, settle private releases, resolve holds and pause agent dispatch. An existing queue must be idle and paused.
+3. Take a full host backup with v0.4.1, [verify it off the server](BACKUP-RECOVERY.md#check-a-downloaded-archive) and save the matching programs, inventory, queue and settings. The backup must be less than 24 hours old, and nothing may change the inventory after it.
+4. Run the upgrade with the UUID of that backup. Read the server, backup and date at the terminal, then type `yes`.
+
+```bash
+keelstead inventory upgrade --to=29 --backup="$ID"
+keelstead doctor
+```
+
+Check your sites, take a new full backup and resume dispatch. The upgrade changes no site, release, address or variable. An interrupted upgrade leaves 28 or 29 complete. Repeat the command to see which.
+
+**While a site's setup still has a migration to run,** `site activate`, the dashboard and CI cannot put a release online. Choose **Continue** on the site. It runs the migrations first. To give up instead, retire the site and create it again.
+
 ### Recover an interrupted SQLite write
 
 Read-only inspection refuses rollback journals, WAL and shared-memory files. Let active writers settle before diagnosing a crash. Freeze submissions and timers, preserve the evidence and use the matching reviewed v0.3.7 CLI as local root on the affected host. An already-current `inventory upgrade` can leave an inactive journal in place.
@@ -721,7 +743,7 @@ A running agent rolls back an unfinished inventory write itself before its next 
 keelstead inventory recover
 ```
 
-The command takes exclusive host admission and SQLite writer reservations. It accepts the known inventory layouts 26 to 28 and the matching queue layout (5 on v0.3.9, 4 on v0.3.8). A CLI-only installation can have no queue. On a managed host investigate a missing queue. Never initialize a replacement to get past recovery.
+The command takes exclusive host admission and SQLite writer reservations. It accepts the known inventory layouts 26 to 29 and the matching queue layout (5 on v0.3.9, 4 on v0.3.8). A CLI-only installation can have no queue. On a managed host investigate a missing queue. Never initialize a replacement to get past recovery.
 
 - SQLite rolls back a hot journal as it opens the committed state. For an empty or zero-prefixed journal the command writes the existing `user_version` back unchanged in one transaction. SQLite removes its own journal. A clean database needs no write.
 - The command checks the committed schema version, layout, integrity and foreign keys and compares the exact purge intent, resource, audit, completion and coverage rows with the state after cleanup. It requires no remaining sidecars. It reports each database separately. The two files commit independently, so a failure can follow successful recovery of one database.

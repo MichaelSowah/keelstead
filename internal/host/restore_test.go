@@ -187,7 +187,7 @@ func TestRestoreKeyAndIsolation(t *testing.T) {
 		if settings["TEST"].Value != "private-fixture" || settings["APP_ENV"].Value != "production" {
 			t.Fatal("lost source records")
 		}
-		env, e := target.environment(db, s, s.Config)
+		env, e := target.environment(db, s, site.Candidate{Config: s.Config})
 		if e != nil {
 			return e
 		}

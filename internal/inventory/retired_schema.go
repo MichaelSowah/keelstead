@@ -24,6 +24,11 @@ func retirementRules(version int) map[string]retirementRule {
 	const site = "site_id=?1"
 	const env = "environment_id=?1"
 	rules := map[string]retirementRule{
+		"release_details":     {29, "delete", "job_id=candidates.job_id", candidate},
+		"private_sites":       {29, "delete", "site_id=sites.id", site},
+		"address_changes":     {29, "delete", "site_id=sites.id job_id=jobs.id", site},
+		"planned_changes":     {29, "delete", "site_id=sites.id", site},
+		"planned_stages":      {29, "delete", "change_id=planned_changes.id", "change_id IN (SELECT id FROM planned_changes WHERE site_id=?1)"},
 		"release_folders":     {28, "delete", "job_id=candidates.job_id", candidate},
 		"migration_folders":   {28, "delete", "job_id=migrations.job_id", "job_id IN (SELECT job_id FROM migrations WHERE environment_id=?1)"},
 		"purge_coverage":      {27, "keep", "", env},

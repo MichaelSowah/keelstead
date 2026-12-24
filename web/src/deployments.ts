@@ -40,7 +40,7 @@ const artifact = (x: Artifact) => ['image', 'static', 'proxy'].includes(x.kind) 
   (x.runtime === '' || (x.kind === 'image' && typeof x.runtime === 'string' && x.runtime.length <= 64 && version.test(x.runtime)))
 
 export function validDetail(x: ReleaseDetail, id: string, revision: number) {
-  return fields(x, ['environmentId', 'revision', 'action', 'visibility', 'publishedAt', 'live', 'source', ...artifactFields]) &&
+  return fields(x, ['environmentId', 'revision', 'action', 'visibility', 'publishedAt', 'live', 'source', 'label', ...artifactFields]) &&
     validID(id) && x.environmentId === id && x.revision === revision && validRelease(x) && timestamp(x.publishedAt) && artifact(x)
 }
 export function validCandidate(x: CandidateStatus, id: string) {

@@ -46,7 +46,10 @@ func (s *Store) BeginPromotion(prod site.Site, target site.Candidate, p Promotio
 		}
 		return s.stageArtifact(prod, target, &p)
 	}
-	return s.beginCandidate(prod, stage.Active.Image, stage.Active.Folder, prod.Revision, "", "", &p)
+	r := stage.Active.Release()
+	// A production site keeps its own variables.
+	r.Names = prod.Active.Names
+	return s.beginCandidate(prod, r, prod.Revision, "", "", &p)
 }
 
 // Mark the private candidate in the transaction that creates it. A crash

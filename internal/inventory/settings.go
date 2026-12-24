@@ -4,6 +4,7 @@
 package inventory
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"strconv"
@@ -89,6 +90,10 @@ func (s *Store) Settings(item site.Site, rev int64, key []byte) (map[string]site
 }
 
 func (s *Store) ChangeSettings(item site.Site, key []byte, batch map[string]site.Setting) (int64, error) {
+	return s.changeSettings(item, key, batch, nil)
+}
+
+func (s *Store) changeSettings(item site.Site, key []byte, batch map[string]site.Setting, with func(*sql.Tx) error) (int64, error) {
 	if item.Candidate.Open() {
 		return 0, errors.New("resolve the private candidate before changing settings")
 	}
@@ -161,6 +166,11 @@ func (s *Store) ChangeSettings(item site.Site, key []byte, batch map[string]site
 	}
 	if err = s.linkJob(tx, job); err != nil {
 		return 0, err
+	}
+	if with != nil {
+		if err = with(tx); err != nil {
+			return 0, err
+		}
 	}
 	return rev, tx.Commit()
 }

@@ -1,0 +1,251 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package management
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+var setupDigest = "sha256:" + strings.Repeat("a", 64)
+
+// setupForm is what the Add site screen sends for a Laravel site. A nil
+// change removes the field.
+func setupForm(change map[string]any) []byte {
+	form := map[string]any{
+		"type": "php", "preset": "laravel", "access": "public", "domain": "shop.example.com",
+		"image": "ghcr.io/team/shop:1.0", "digest": setupDigest,
+		"port": 8080, "healthPath": "/up", "folder": "public", "memoryMiB": 512,
+		"database": true, "migrate": true, "encryptionKey": map[string]any{"mode": "generate"},
+		"variables": []map[string]any{{"name": "MAIL_PASSWORD", "value": "not-a-real-one", "secret": true}},
+		"workers":   1, "scheduler": true, "dailyBackup": "02:00",
+	}
+	for k, v := range change {
+		if v == nil {
+			delete(form, k)
+		} else {
+			form[k] = v
+		}
+	}
+	data, _ := json.Marshal(form)
+	return data
+}
+
+// Migrations and an own connection contradict each other.
+func TestSetupMigrationTarget(t *testing.T) {
+	own := map[string]any{"variables": []map[string]any{{"name": "DB_CONNECTION", "value": "sqlite", "secret": false}}}
+	if e := SetupRefusal("setup_preview", setupForm(own)); e != (SetupError{"migration_target", "DB_CONNECTION"}) {
+		t.Fatal(e)
+	}
+	own["migrate"] = false
+	if e := SetupRefusal("setup_preview", setupForm(own)); e.Code != "" {
+		t.Fatal(e)
+	}
+}
+
+func setupVariables(n int, value string) []map[string]any {
+	var out []map[string]any
+	for i := range n {
+		out = append(out, map[string]any{"name": "V" + strconv.Itoa(i), "value": value, "secret": true})
+	}
+	return out
+}
+
+func TestSetupForm(t *testing.T) {
+	in, ok := ParseDeployment("setup_preview", setupForm(nil))
+	if !ok || in.Setup == nil || in.Setup.Domain != "shop.example.com" || *in.Setup.Folder != "public" || in.Setup.Key.Mode != "generate" || len(in.Setup.Variables) != 1 {
+		t.Fatal(in, ok)
+	}
+	plain := map[string]any{"preset": "generic php", "encryptionKey": nil, "migrate": false, "workers": 0, "scheduler": false, "dailyBackup": ""}
+	if in, ok = ParseDeployment("setup_preview", setupForm(plain)); !ok || in.Setup.Key != nil {
+		t.Fatal("plain PHP", ok)
+	}
+	raw := []byte(strings.Replace(string(setupForm(nil)), `"folder":"public"`, `"folder":null`, 1))
+	if in, ok = ParseDeployment("setup_preview", raw); !ok || in.Setup.Folder == nil || *in.Setup.Folder != "" {
+		t.Fatal("the image's own folder", ok)
+	}
+	for name, change := range map[string]map[string]any{
+		"another type":              {"type": "node"},
+		"unknown preset":            {"preset": "Laravel"},
+		"private is not ready":      {"access": "private", "domain": nil, "address": "site-3f9a1c20.localhost"},
+		"public with an address":    {"address": "site-3f9a1c20.localhost"},
+		"temporary address":         {"domain": "shop.localhost"},
+		"domain is not normal":      {"domain": "Shop.example.com"},
+		"no digest":                 {"digest": nil},
+		"another digest":            {"image": "ghcr.io/team/shop@sha256:" + strings.Repeat("b", 64)},
+		"image without a tag":       {"image": "ghcr.io/team/shop"},
+		"port":                      {"port": 0},
+		"port as text":              {"port": "8080"},
+		"health path":               {"healthPath": "up"},
+		"folder outside":            {"folder": "../public"},
+		"empty folder":              {"folder": ""},
+		"memory":                    {"memoryMiB": 64},
+		"migrate without database":  {"database": false},
+		"plain PHP migrations":      {"preset": "generic php", "encryptionKey": nil, "workers": 0, "scheduler": false},
+		"plain PHP workers":         {"preset": "generic php", "encryptionKey": nil, "migrate": false, "scheduler": false},
+		"plain PHP scheduler":       {"preset": "generic php", "encryptionKey": nil, "migrate": false, "workers": 0},
+		"plain PHP key":             {"preset": "generic php", "migrate": false, "workers": 0, "scheduler": false},
+		"no key choice":             {"encryptionKey": nil},
+		"too many workers":          {"workers": 1000},
+		"backup time":               {"dailyBackup": "24:00"},
+		"reserved by the server":    {"environmentId": "11111111-1111-4111-8111-111111111111"},
+		"unknown field":             {"extra": true},
+		"variable field":            {"variables": []map[string]any{{"name": "A", "value": "b", "secret": true, "x": 1}}},
+		"variable without a secret": {"variables": []map[string]any{{"name": "A", "value": "b"}}},
+		"variable name":             {"variables": []map[string]any{{"name": "A-B", "value": "b", "secret": true}}},
+		"value with a line break":   {"variables": []map[string]any{{"name": "A", "value": "b\nc", "secret": true}}},
+	} {
+		if _, ok := ParseDeployment("setup_preview", setupForm(change)); ok {
+			t.Error("accepted:", name)
+		}
+	}
+	text := string(setupForm(nil))
+	for name, raw := range map[string]string{
+		"twice":        strings.Replace(text, `"port":8080`, `"port":8080,"port":8080`, 1),
+		"other case":   strings.Replace(text, `"port"`, `"Port"`, 1),
+		"null":         strings.Replace(text, `"port":8080`, `"port":null`, 1),
+		"second value": text + "{}",
+		"bad escape":   strings.Replace(text, "not-a-real-one", `\ud800`, 1),
+	} {
+		if _, ok := ParseDeployment("setup_preview", []byte(raw)); ok {
+			t.Error("accepted:", name)
+		}
+	}
+}
+
+// The browser names the limit, and the variable when there is one.
+func TestSetupRefusals(t *testing.T) {
+	big := strings.Repeat("x", 2048)
+	key := func(n int) string { return "base64:" + base64.StdEncoding.EncodeToString(make([]byte, n)) }
+	existing := func(v string) map[string]any {
+		return map[string]any{"encryptionKey": map[string]any{"mode": "existing", "value": v}}
+	}
+	one := func(name, value string) map[string]any {
+		return map[string]any{"variables": []map[string]any{{"name": name, "value": value, "secret": true}}}
+	}
+	for name, tc := range map[string]struct {
+		change         map[string]any
+		code, variable string
+	}{
+		"100 variables":           {map[string]any{"variables": setupVariables(100, "x")}, "", ""},
+		"101 variables":           {map[string]any{"variables": setupVariables(101, "x")}, "too_many_variables", ""},
+		"2,048 bytes":             {one("CERT", big), "", ""},
+		"2,049 bytes":             {one("CERT", big+"x"), "value_too_large", "CERT"},
+		"bytes, not characters":   {one("CERT", strings.Repeat("é", 1025)), "value_too_large", "CERT"},
+		"escaped value fits":      {one("CERT", strings.Repeat("<", 2048)), "", ""},
+		"key for AES-256":         {existing(key(32)), "", ""},
+		"key for AES-128":         {existing(key(16)), "", ""},
+		"key of another size":     {existing(key(24)), "encryption_key_invalid", ""},
+		"key without its prefix":  {existing(key(32)[7:]), "encryption_key_invalid", ""},
+		"key with a line break":   {existing(key(32) + "\n"), "encryption_key_invalid", ""},
+		"value for a new key":     {map[string]any{"encryptionKey": map[string]any{"mode": "generate", "value": key(32)}}, "invalid", ""},
+		"key in two places":       {one("APP_KEY", key(32)), "setting_conflict", "APP_KEY"},
+		"name twice":              {map[string]any{"variables": append(setupVariables(1, "a"), setupVariables(1, "b")...)}, "setting_conflict", "V0"},
+		"database login":          {one("PGPASSWORD", "x"), "managed_setting", "PGPASSWORD"},
+		"server setting":          {one("SERVER_NAME", ":80"), "folder_setting", "SERVER_NAME"},
+		"line break names itself": {one("CERT", "a\nb"), "invalid", "CERT"},
+	} {
+		raw := setupForm(tc.change)
+		if got := SetupRefusal("setup_preview", raw); got.Code != tc.code || got.Variable != tc.variable {
+			t.Errorf("%s: %+v", name, got)
+		}
+		if _, ok := ParseDeployment("setup_preview", raw); ok != (tc.code == "") {
+			t.Errorf("%s: parsed %v", name, ok)
+		}
+	}
+	// The whole body counts exactly as it was sent.
+	fill := func(size int) []byte {
+		vars := setupVariables(31, big)
+		vars = append(vars, map[string]any{"name": "LAST", "value": "", "secret": true})
+		base := len(setupForm(map[string]any{"variables": vars}))
+		vars[31]["value"] = strings.Repeat("y", size-base)
+		return setupForm(map[string]any{"variables": vars})
+	}
+	raw := fill(MaxSetup)
+	if len(raw) != 64<<10 || SetupRefusal("setup_preview", raw).Code != "" {
+		t.Fatal(len(raw), SetupRefusal("setup_preview", raw))
+	}
+	raw = fill(MaxSetup + 1)
+	if len(raw) != 64<<10+1 || SetupRefusal("setup_preview", raw).Code != "setup_too_large" {
+		t.Fatal(len(raw), SetupRefusal("setup_preview", raw))
+	}
+}
+
+// A submission carries no value, only which reviewed form it means.
+func TestSetupSubmission(t *testing.T) {
+	id, plan := "11111111-1111-4111-8111-111111111111", strings.Repeat("d", 64)
+	for _, op := range []string{"setup", "setup-continue"} {
+		in, ok := ParseDeployment(op, []byte(`{"draftId":"`+id+`","planDigest":"`+plan+`"}`))
+		if !ok || in.Draft != id || in.Plan != plan || in.Setup != nil {
+			t.Fatal(op, in, ok)
+		}
+		for _, raw := range []string{`{}`, `{"draftId":"` + id + `"}`, `{"planDigest":"` + plan + `"}`,
+			`{"draftId":"` + id + `","planDigest":"` + plan + `","domain":"a.test"}`, string(setupForm(nil))} {
+			if _, ok := ParseDeployment(op, []byte(raw)); ok {
+				t.Error(op, raw)
+			}
+		}
+	}
+}
+
+// Continue asks only for values that were never saved.
+func TestSetupContinueValues(t *testing.T) {
+	in, ok := ParseDeployment("setup-continue_preview", []byte(`{}`))
+	if !ok || in.Setup != nil {
+		t.Fatal(in, ok)
+	}
+	in, ok = ParseDeployment("setup-continue_preview", []byte(`{"variables":[{"name":"A","value":"b","secret":true}],"encryptionKey":{"mode":"generate"}}`))
+	if !ok || len(in.Setup.Variables) != 1 || in.Setup.Key.Mode != "generate" {
+		t.Fatal(in, ok)
+	}
+	for raw, want := range map[string]string{
+		`{"image":"a"}`:      "invalid",
+		`{"variables":null}`: "invalid",
+		`{"variables":[{"name":"A","value":"` + strings.Repeat("x", 2049) + `","secret":true}]}`: "value_too_large",
+	} {
+		if got := SetupRefusal("setup-continue_preview", []byte(raw)); got.Code != want {
+			t.Error(raw[:20], got)
+		}
+	}
+}
+
+// The queue checks the form again when it takes it back.
+func TestSealedSetup(t *testing.T) {
+	in, _ := ParseDeployment("setup_preview", setupForm(nil))
+	s := *in.Setup
+	if s.Sealed(true, s.Domain) {
+		t.Fatal("no reserved ID")
+	}
+	s.Environment = "11111111-1111-4111-8111-111111111111"
+	if !s.Sealed(true, s.Domain) || s.Sealed(true, "other.example.com") || s.Sealed(false, s.Domain) {
+		t.Fatal("whole form")
+	}
+	values := Setup{Key: s.Key, Variables: s.Variables}
+	if !values.Sealed(false, s.Domain) || values.Sealed(true, s.Domain) {
+		t.Fatal("values")
+	}
+	var none *Setup
+	if !none.Sealed(false, "") || none.Sealed(true, "") {
+		t.Fatal("no form")
+	}
+	raw, _ := json.Marshal(s.WithoutValues())
+	if strings.Contains(string(raw), "not-a-real-one") || !strings.Contains(string(raw), "MAIL_PASSWORD") || s.Variables[0].Value == "" {
+		t.Fatal(string(raw))
+	}
+}
+
+func TestImageLookupBody(t *testing.T) {
+	for raw, want := range map[string]bool{
+		`{"image":"ghcr.io/team/shop:1.0"}`: true, `{"image":"nginx:alpine"}`: true,
+		`{"image":"ghcr.io/team/shop"}`: false, `{"image":"-"}`: false, `{"image":""}`: false, `{}`: false,
+		`{"image":"https://ghcr.io/team/shop:1.0"}`: false, `{"image":"a:b","x":1}`: false,
+	} {
+		if _, ok := LookupBody([]byte(raw)); ok != want {
+			t.Error(raw, ok)
+		}
+	}
+}

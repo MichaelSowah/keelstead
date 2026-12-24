@@ -151,7 +151,7 @@ func TestInventoryRecoveryGuard(t *testing.T) {
 					change = "PRAGMA user_version=3"
 				}
 				if suffix == "inventory-version" {
-					target, change = path, "PRAGMA user_version=29"
+					target, change = path, "PRAGMA user_version=30"
 				}
 				if suffix == "foreign-key" {
 					target = path
@@ -170,7 +170,7 @@ func TestInventoryRecoveryGuard(t *testing.T) {
 			before := read(t, path)
 			if err := m.RecoverInventory(t.Context(), io.Discard); err == nil {
 				t.Fatal("accepted invalid state")
-			} else if suffix == "inventory-version" && !strings.Contains(err.Error(), "unsupported inventory schema 29 for recovery") {
+			} else if suffix == "inventory-version" && !strings.Contains(err.Error(), "unsupported inventory schema 30 for recovery") {
 				t.Fatal(err)
 			}
 			if !bytes.Equal(before, read(t, path)) || !bytes.Equal(journal, read(t, path+"-journal")) {

@@ -19,6 +19,7 @@ type Release struct {
 	Mode      string
 	CI        bool
 	Folder    string
+	Label     string
 	Published time.Time
 }
 
@@ -61,7 +62,11 @@ func (s *Store) releases(ctx context.Context, where string, args ...any) ([]Rele
 	if v >= FolderSchemaVersion {
 		folder = "COALESCE((SELECT f.folder FROM release_folders f WHERE f.job_id=r.candidate_id),'')"
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT r.site_id,r.revision,j.operation,r.mode,`+ci+`,`+folder+`,COALESCE(j.finished_at,j.started_at)
+	label := "''"
+	if v >= SetupSchemaVersion {
+		label = "COALESCE((SELECT d.label FROM release_details d WHERE d.job_id=r.candidate_id),'')"
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT r.site_id,r.revision,j.operation,r.mode,`+ci+`,`+folder+`,`+label+`,COALESCE(j.finished_at,j.started_at)
  FROM route_changes r JOIN jobs j ON j.id=r.job_id WHERE r.committed=1 AND `+where, args...)
 	if err != nil {
 		return nil, err
@@ -70,7 +75,7 @@ func (s *Store) releases(ctx context.Context, where string, args ...any) ([]Rele
 	for rows.Next() {
 		var r Release
 		var stamp string
-		if err = rows.Scan(&r.SiteID, &r.Revision, &r.Operation, &r.Mode, &r.CI, &r.Folder, &stamp); err != nil {
+		if err = rows.Scan(&r.SiteID, &r.Revision, &r.Operation, &r.Mode, &r.CI, &r.Folder, &r.Label, &stamp); err != nil {
 			return nil, err
 		}
 		// SQLite CURRENT_TIMESTAMP is UTC without a zone.

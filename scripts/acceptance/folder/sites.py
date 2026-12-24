@@ -634,7 +634,18 @@ def upgrade():
     site.root('web')
     expect('before.test', (200, 'before web'))
     ok('schema 27 refuses folders and keeps serving; schema 28 keeps the site and allows them, also with a retired site')
+    if (LAB / 'schema-29').exists():
+        saved_data()
+        expect('before.test', (200, 'before web'))
+        ok('schema 29 keeps the sites')
     return site
+
+
+def saved_data():
+    bid = field(ks('backup', 'create'), 'Backup')
+    ks('backup', 'verify', bid)
+    out = confirm('inventory', 'upgrade', '--to=29', '--backup=' + bid)
+    assert 'schema 29' in out, out
 
 
 def install(storage='vfs'):

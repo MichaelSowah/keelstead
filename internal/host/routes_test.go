@@ -64,7 +64,7 @@ func TestActivationRecoveryAndRollback(t *testing.T) {
 	defer srv.Close()
 	d := &testDocker{port: uint16(srv.Listener.Addr().(*net.TCPAddr).Port)}
 	routes := &testRoutes{file: routing.Config{File: []byte(routing.Bootstrap)}}
-	m := SiteManager{l, func() []Check { return nil }, func() error { return nil }, func() (candidateEngine, error) { return d, nil }, routes, false}
+	m := SiteManager{l, func() []Check { return nil }, func() error { return nil }, func() (candidateEngine, error) { return d, nil }, routes, false, siteTools{}}
 	const domain = "demo.test"
 	const repo = "ghcr.io/team/demo"
 	a := repo + "@sha256:" + strings.Repeat("a", 64)
@@ -171,7 +171,7 @@ func TestFailedRepairLeavesNeighborWritable(t *testing.T) {
 	defer srv.Close()
 	d := &testDocker{port: uint16(srv.Listener.Addr().(*net.TCPAddr).Port)}
 	routes := &testRoutes{file: routing.Config{File: []byte(routing.Bootstrap)}}
-	m := SiteManager{l, func() []Check { return nil }, func() error { return nil }, func() (candidateEngine, error) { return d, nil }, routes, false}
+	m := SiteManager{l, func() []Check { return nil }, func() error { return nil }, func() (candidateEngine, error) { return d, nil }, routes, false, siteTools{}}
 	const domain = "demo.test"
 	const repo = "ghcr.io/team/demo"
 	a := repo + "@sha256:" + strings.Repeat("a", 64)
@@ -278,7 +278,7 @@ func TestAbruptRouteInterruption(t *testing.T) {
 	defer srv.Close()
 	d := &testDocker{port: uint16(srv.Listener.Addr().(*net.TCPAddr).Port)}
 	r := &testRoutes{file: routing.Config{File: []byte(routing.Bootstrap)}}
-	m := SiteManager{l, func() []Check { return nil }, func() error { return nil }, func() (candidateEngine, error) { return d, nil }, r, false}
+	m := SiteManager{l, func() []Check { return nil }, func() error { return nil }, func() (candidateEngine, error) { return d, nil }, r, false, siteTools{}}
 	const repo = "ghcr.io/example/demo"
 	const domain = "demo.test"
 	_, err = m.Create(site.Spec{Domain: domain, Type: "docker", Port: 8080, Health: "/"})

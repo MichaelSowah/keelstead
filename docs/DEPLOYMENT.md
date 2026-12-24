@@ -82,6 +82,26 @@ keelstead site activate orders.example.com --candidate="$CANDIDATE" --public --e
 
 Build the selected PHP version into the image. Configure the app to read [PostgreSQL settings](CLI.md#database-commands). If readiness needs tables, run an approved [migration](CLI.md#one-off-application-commands) before private deployment. The example assumes a FrankenPHP image configured for HTTP on port 8080 with an application readiness handler at `/health`. These are example settings. Use the values the image actually serves.
 
+#### Laravel behind Keelstead
+
+**New in v0.4.1.** A Laravel site from **Add site** needs no edited configuration file. Keelstead supplies the names Laravel already reads, such as `APP_KEY`, `APP_URL`, `DB_CONNECTION` and `DB_HOST`. A value you enter yourself always wins. If you set any database name, Keelstead supplies none of them.
+
+- **Secure links.** Visitors use HTTPS, but Caddy forwards plain HTTP to the container. Without this line, Laravel writes `http://` links. Add it in `bootstrap/app.php`. Only Caddy can reach the container, so trusting every proxy is safe here:
+
+  ```php
+  ->withMiddleware(function (Middleware $middleware) {
+      $middleware->trustProxies(at: '*');
+  })
+  ```
+
+- **The image** needs `pdo_pgsql`, and `pcntl` for workers. It runs without root and can write only to `/tmp`.
+- **Migrations** from the dashboard need three things: an `artisan` file in the image, a site created from **Add site**, and no `DB_*`, `DB_URL` or `DATABASE_URL` value of your own. Otherwise the migration could change a database that Keelstead did not check or back up. In that case run it with [`site run`](CLI.md#one-off-application-commands).
+- **Before a migration** Keelstead starts the new image and asks Laravel which database it would use. It refuses, with nothing migrated, if the configuration is cached, if a pending migration names a connection to another database, or if Laravel gives no clear answer. Write a connection name as plain text, `config('…')` or `$this->getConnection()`. A name from a variable or another expression is refused too. A connection that a migration only reaches while it runs, for example through a model, cannot be seen beforehand. Deployments without migrations skip this check.
+- **If the first migration fails,** correct the image, deploy it privately and choose **Continue** on the site. The image goes online only after its migrations pass. Never cache the configuration in the image with `config:cache`. A cached file ignores the database that Keelstead supplies, so its migrations are refused.
+- **Laravel 10** keeps sessions and cache in files, which a read-only container cannot write. Add `SESSION_DRIVER` and `CACHE_DRIVER`, such as `cookie` and `array`. Laravel 10 has no `/up` page, so enter another readiness path, such as `/`. Its queue runs jobs at once until you set `QUEUE_CONNECTION`. Composer reports known security problems in every Laravel 10 version, so plan its upgrade.
+
+Tested with Laravel 10.50.5, 12.77.0 and 13.49.0 on PHP 8.4.
+
 ### Go HTTP service
 
 ```bash

@@ -133,6 +133,7 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 				req.Challenge = c.Value
 			}
 		}
+		var refused SetupError
 		switch r.Method + " " + r.URL.RequestURI() {
 		case "GET /api/v1/session":
 			if r.ContentLength == 0 {
@@ -168,7 +169,7 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			if r.Method == "POST" {
 				parseBackup(r, &req)
 				if req.Action == "" {
-					parseAction(r, &req)
+					refused = parseAction(r, &req)
 					defer clear(req.Body)
 				}
 			} else {
@@ -199,6 +200,10 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			}
 		}
 		res := call(&req)
+		// The agent has checked the session. Now name the missed limit.
+		if req.Action == "invalid_post" && res.Code == "invalid" && refused.Code != "" {
+			res.Code, res.Variable = refused.Code, refused.Variable
+		}
 		expiry := time.Unix(res.Expiry, 0).UTC().Format(time.RFC3339)
 		enc := json.NewEncoder(w)
 		switch res.Code {
@@ -206,6 +211,8 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			w.WriteHeader(http.StatusNoContent)
 		case "audit_chunk":
 			_ = enc.Encode(res.Export)
+		case "image_lookup":
+			_ = enc.Encode(res.Image)
 		case "deployment_preview":
 			_ = enc.Encode(res.Deployment)
 		case "rollback_preview":
@@ -297,7 +304,7 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			case "reauth_denied", "reauth_required", "origin", "csrf":
 				status = http.StatusForbidden
 			case "review_hold", "loopback_public_cli_only", "stage_attached", "schedule_active", "candidate_pending", "change_pending", "database_exists", "stage_candidate_pending", "production_candidate_pending", "site_stopped", "settings_pending", "production_changed", "deployment_required",
-				"ledger_pending", "same_release", "checks_failed", "capacity", "repository_locked", "drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "conflict", "stale_plan", "domain_taken", "dispatch_paused", "dispatch_blocked", "stale_revision":
+				"ledger_pending", "same_release", "checks_failed", "capacity", "repository_locked", "drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "conflict", "stale_plan", "domain_taken", "migration_target", "database_incomplete", "dispatch_paused", "dispatch_blocked", "stale_revision":
 				status = http.StatusConflict
 			case "insufficient_storage":
 				status = http.StatusInsufficientStorage
@@ -305,8 +312,12 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 				status = http.StatusTooManyRequests
 			case "not_found":
 				status = http.StatusNotFound
-			case "invalid":
+			case "invalid", "too_many_variables", "value_too_large", "encryption_key_invalid":
 				status = http.StatusBadRequest
+			case "setup_too_large":
+				status = http.StatusRequestEntityTooLarge
+			case "image_not_found", "image_private", "wrong_platform", "registry_unreachable", "setup_upgrade", "setup_pending":
+				status = http.StatusConflict
 			default:
 				res.Code = "unavailable"
 			}
@@ -317,6 +328,15 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			if res.Retry > 0 {
 				w.Header().Set("Retry-After", strconv.Itoa(res.Retry))
 				body["retryAfterSeconds"] = res.Retry
+			}
+			if refused.Code != "" && res.Code == refused.Code {
+				status = http.StatusBadRequest
+				if res.Code == "setup_too_large" {
+					status = http.StatusRequestEntityTooLarge
+				}
+			}
+			if res.Variable != "" {
+				body["variable"] = res.Variable
 			}
 			w.WriteHeader(status)
 			_ = enc.Encode(body)

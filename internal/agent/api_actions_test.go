@@ -19,6 +19,10 @@ type actionFixture struct {
 	*submissionHost
 	taken   bool
 	publish bool
+	migrate bool
+	missing []string
+	setups  []management.Setup
+	image   func(context.Context, string) (management.ImageLookup, error)
 }
 
 var testDigest = strings.Repeat("a", 64)
@@ -32,6 +36,9 @@ func (f *actionFixture) ManagementRegistration(ctx context.Context, in managemen
 	b := f.binding
 	b.Environment = ""
 	return management.RegistrationPlan{Application: in, Available: !f.taken, Digest: testDigest}, b, nil
+}
+func (f *actionFixture) ManagementImage(ctx context.Context, image string) (management.ImageLookup, error) {
+	return f.image(ctx, image)
 }
 func actionLab(t *testing.T) (*authLab, *actionFixture, management.Request) {
 	l, h, r := backupLab(t)

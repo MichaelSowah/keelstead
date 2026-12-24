@@ -101,7 +101,7 @@ func (m SiteManager) LaunchStaging(ctx context.Context, source, target, id strin
 		if prod.Domain != source {
 			return site.ErrConflict
 		}
-		result, e = m.launchPrivate(ctx, db, stage, prod.Active.Image, prod.Active.Folder, 0, prod.Active.Runtime)
+		result, e = m.launchPrivate(ctx, db, stage, prod.Active.Release(), 0, prod.Active.Runtime)
 		return e
 	})
 	return

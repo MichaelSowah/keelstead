@@ -1,4 +1,5 @@
 <script setup>
+import { computed } from 'vue'
 import { useDashboard } from './context.js'
 import { versions } from './data.js'
 import FlowSelect from './FlowSelect.vue'
@@ -7,9 +8,14 @@ const { s, go, clone } = useDashboard()
 // The console passes its own flow. Fields it cannot send yet stay disabled.
 const props = defineProps({ flow: Object })
 const flow = props.flow || s.flow
-const off = s.live ? { disabled: true, title: 'Not connected yet' } : {}
 const plan = flow.plan
+// Labels and migrations need the newer saved data on the server.
+const locked = computed(() => s.live && !flow.full)
 const a = plan.a
+// The server says whether the active image is a Laravel application, and why
+// its migrations cannot run.
+const laravel = computed(() => s.live ? plan.a.db[0]?.migrations : a.settings['Build preset'] === 'Laravel')
+const blocked = computed(() => s.live && !locked.value ? flow.migrationNote(laravel.value) : '')
 function stage() {
   clone(a, null, plan.source + ' · ' + plan.title, plan.migration)
 }
@@ -42,7 +48,7 @@ function stage() {
       </template>
       <template v-else>
         <h2>New release</h2>
-        <label>Release label<UInput variant="none" class="controlField" v-model="plan.title" v-bind="off" /><small v-if="s.live">Not connected yet</small></label>
+        <label>Release label<UInput variant="none" class="controlField" v-model="plan.title" :disabled="locked" :readonly="plan.retry" /><small v-if="locked">Upgrade the saved data on the server to use labels and migrations: <code>{{ flow.command }}</code></small></label>
         <label v-if="plan.kind === 'files'" class="flowUpload">
           <Icon name="cloud-upload" :size="25" />
           <strong>{{ plan.source || 'Choose a ZIP archive' }}</strong>
@@ -57,8 +63,9 @@ function stage() {
         <label v-else
           >{{ plan.kind === 'proxy' ? 'Upstream URL' : 'Release image' }}
           <UInput variant="none" class="controlField" v-model.trim="plan.source" :readonly="plan.retry"
-            :placeholder="plan.repository && plan.repository + '@sha256:…'" spellcheck="false" autocapitalize="none" />
+            :placeholder="plan.repository && plan.repository + ':1.0'" spellcheck="false" autocapitalize="none" />
         </label>
+        <small v-if="flow.image?.text" :class="{ red: flow.image.problem }" role="status">{{ flow.image.text }}</small>
         <small v-if="plan.repository">Approved repository {{ plan.repository }}</small>
         <FlowSelect
           v-if="versions[a.kind]"
@@ -75,18 +82,18 @@ function stage() {
           table and its data.
         </p>
       </template>
-      <template v-if="a.db.length && a.settings['Build preset'] === 'Laravel'">
-        <UCheckbox v-model="plan.migrate" label="Run database migrations" />
-        <small
+      <template v-if="a.db.length && laravel">
+        <UCheckbox v-model="plan.migrate" :disabled="locked || !!blocked || plan.retry" :label="s.live ? 'Run Laravel database migrations' : 'Run database migrations'" />
+        <small v-if="blocked">{{ blocked }}</small>
+        <small v-else
           >Changes your existing tables. Some migrations remove data. A verified backup runs first.</small
         >
       </template>
-      <UCheckbox v-if="s.live && a.type === 0 && a.db.length" :model-value="false" disabled label="Run database migrations · Not connected yet" />
       <template v-if="plan.migrate">
         <p class="row" role="status">
           <Icon name="lock-keyhole" /> Back up before updating · Required for migrations
         </p>
-        <ReviewPassword />
+        <slot name="password"><ReviewPassword /></slot>
       </template>
       <UCheckbox v-else-if="a.db.length" v-model="plan.backup" :disabled="plan.retry" label="Back up the site before updating" />
       <p v-if="a.stage">Your existing staging copy will need refreshing after deployment.</p>

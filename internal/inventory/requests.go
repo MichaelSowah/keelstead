@@ -132,6 +132,9 @@ func (s *Store) FinishInterrupted(id, state, result string) error {
 				return s.finishRequest(id, state, result)
 			}
 		}
+		if op == "setup" || op == "setup-continue" {
+			return s.finishSetup(id, state, result)
+		}
 		if op == "update" {
 			st, info, e := s.UpdateOutcome(id)
 			if e != nil {
@@ -211,14 +214,32 @@ func (s *Store) FinishInterrupted(id, state, result string) error {
 }
 
 func (s *Store) finishRequest(id, state, result string) error {
-	res, err := s.db.Exec("UPDATE request_journal SET state=?,result=?,finished_at=CURRENT_TIMESTAMP WHERE id=? AND state='started'", state, result, id)
+	ready, err := s.SetupsReady()
+	if err != nil {
+		return err
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if ready {
+		// An update is never continued as a whole, so its plan ends with it.
+		if _, err = tx.Exec("UPDATE planned_stages SET state='failed' WHERE request_id=? AND state='started'", id); err != nil {
+			return err
+		}
+		if _, err = tx.Exec("UPDATE planned_changes SET finished_at=CURRENT_TIMESTAMP WHERE id=? AND kind='update' AND finished_at IS NULL", id); err != nil {
+			return err
+		}
+	}
+	res, err := tx.Exec("UPDATE request_journal SET state=?,result=?,finished_at=CURRENT_TIMESTAMP WHERE id=? AND state='started'", state, result, id)
 	if err != nil {
 		return err
 	}
 	if n, e := res.RowsAffected(); e != nil || n != 1 {
 		return errors.New("request journal changed")
 	}
-	return nil
+	return tx.Commit()
 }
 
 func (s *Store) RequestOutcome(id string) (state, result string, err error) {
@@ -413,12 +434,28 @@ func (s *Store) UpdateOutcome(id string) (state, result string, err error) {
 			} else if j.Step != "failed" && j.Step != "discarded" {
 				return review()
 			}
+		case j.Operation == "site.migrate", j.Operation == "site.run", j.Operation == "site.discard" && j.Step == "discarded":
+			// The planned stage below tells whether the migration finished.
 		case j.Operation != "site.activate" || j.Step != "failed":
 			return review()
 		}
 	}
 	if releases > 1 || releases == 0 && len(jobs) > 0 {
 		return review()
+	}
+	c, err := s.RequestChange(id)
+	if err != nil {
+		return "", "", err
+	}
+	for _, v := range c.Stages {
+		if v.Name == "migrate" && v.State != "done" {
+			if result == UpdateReady {
+				return review() // Its release must not stay behind.
+			}
+			if v.State != "planned" {
+				result = MigrationFailed
+			}
+		}
 	}
 	return "failed", result, nil
 }

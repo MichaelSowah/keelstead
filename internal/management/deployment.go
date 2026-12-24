@@ -53,6 +53,12 @@ type Selection struct {
 	Folder *string `json:"folder,omitempty"`
 	// Take a site backup before an update starts.
 	Backup bool `json:"backup,omitempty"`
+	// A name for this version, shown in the history.
+	Label string `json:"label,omitempty"`
+	// Update the database with the new version before it goes online.
+	Migrate bool `json:"migrate,omitempty"`
+	// The creation form of a new site, or the values Continue asked for.
+	Setup *Setup `json:"setup,omitempty"`
 }
 
 // Body is the preview body for this selection.
@@ -132,6 +138,18 @@ type DeploymentPlan struct {
 	// The saved schedule sends backups off the server and this change stops it.
 	EndsOffsite bool `json:"endsOffsite,omitempty"`
 
+	// A migration runs on a database that can already hold data.
+	Migrate bool `json:"migratesData,omitempty"`
+	// The site a creation form makes, its stages still to do in order, and
+	// the names Keelstead supplies or leaves to the developer.
+	Environment string   `json:"environmentId,omitempty"`
+	Stages      []string `json:"stages,omitempty"`
+	Supplied    []string `json:"supplied,omitempty"`
+	LeftAlone   []string `json:"leftAlone,omitempty"`
+	// Values that were never saved, so Continue needs them again.
+	Missing    []string `json:"missing,omitempty"`
+	MissingKey bool     `json:"missingKey,omitempty"`
+
 	Publish bool   `json:"publish"`
 	Plan    string `json:"planDigest"`
 
@@ -201,7 +219,9 @@ func Requires(p DeploymentPlan) []string {
 		password = p.Publish
 	case "activate", "rollback":
 		domain, password = p.Publish, p.Publish
-	case "start", "stop", "restart", "update", "memory", "launch", "discard",
+	case "update", "setup-continue":
+		domain, password = false, p.Migrate
+	case "setup", "start", "stop", "restart", "memory", "launch", "discard",
 		"approve-repository", "database-create", "uploads-enable",
 		"worker-enable", "worker-disable", "worker-scale", "scheduler-enable", "scheduler-disable",
 		"host-backup", "site-backup-offsite", "site-push", "host-push", "site-verify", "host-verify",
@@ -228,7 +248,7 @@ func DeploymentAction(op string) bool {
 		return true
 	}
 	switch op {
-	case "stage-copy-uploads", "retire", "stage-retire", "stage-promote", "stage-prepare", "stage-create", "stage-seed", "start", "stop", "restart", "update", "memory", "approve-origin", "approve-repository", "launch", "discard", "activate":
+	case "setup", "setup-continue", "stage-copy-uploads", "retire", "stage-retire", "stage-promote", "stage-prepare", "stage-create", "stage-seed", "start", "stop", "restart", "update", "memory", "approve-origin", "approve-repository", "launch", "discard", "activate":
 		return true
 	}
 	return false
@@ -272,7 +292,11 @@ func validEscapes(b []byte) bool {
 // extra JSON values on both sides of the API socket. A nullable key uses
 // null for its default.
 func exactObject(raw []byte, value any, nullable ...string) map[string]bool {
-	if !utf8.Valid(raw) || len(raw) > 4096 || !validEscapes(raw) || json.Unmarshal(raw, value) != nil {
+	return exactFields(raw, 4096, value, nullable...)
+}
+
+func exactFields(raw []byte, limit int, value any, nullable ...string) map[string]bool {
+	if !utf8.Valid(raw) || len(raw) > limit || !validEscapes(raw) || json.Unmarshal(raw, value) != nil {
 		return nil
 	}
 	d := json.NewDecoder(bytes.NewReader(raw))
@@ -297,6 +321,9 @@ func ValidSettingValue(value *string) bool {
 
 func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 	op, preview := strings.CutSuffix(action, "_preview")
+	if op == "setup" || op == "setup-continue" {
+		return parseSetupAction(action, raw)
+	}
 	f := exactObject(raw, &in, "folder")
 	if f == nil || !DeploymentAction(op) {
 		return in, false
@@ -329,7 +356,7 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 	op = StageVerb(op)
 	switch op {
 	case "site-schedule", "host-schedule":
-		ok = take("daily") && len(in.Daily) == 5 && in.Daily[2] == ':' && in.Daily[:2] <= "23" && in.Daily[3:] <= "59" && strings.Trim(in.Daily[:2]+in.Daily[3:], "0123456789") == "" && take("mode") && (in.Mode == "local" || in.Mode == "offsite")
+		ok = take("daily") && dailyTime(in.Daily) && take("mode") && (in.Mode == "local" || in.Mode == "offsite")
 	case "site-unschedule", "host-unschedule":
 		ok = true
 	case "host-backup":
@@ -410,6 +437,13 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 	case "update":
 		ok = take("digest") && strings.HasPrefix(in.Digest, "sha256:") && PlanHash.MatchString(strings.TrimPrefix(in.Digest, "sha256:"))
 		take("backup")
+		if take("label") {
+			ok = ok && in.Label != "" && site.ValidLabel(in.Label)
+		}
+		if take("migrate") && in.Migrate {
+			// Never change existing tables without a new backup.
+			ok = ok && in.Backup
+		}
 	case "root":
 		ok = folder()
 	case "discard", "activate":
@@ -430,7 +464,7 @@ type Verification struct {
 // Valid accepts only actions that can ask for the password. The review held
 // by the agent decides whether this one does.
 func (v Verification) Valid() bool {
-	may := slices.Contains(Requires(DeploymentPlan{Action: v.Operation, Publish: true, EndsOffsite: true}), "password")
+	may := slices.Contains(Requires(DeploymentPlan{Action: v.Operation, Publish: true, EndsOffsite: true, Migrate: true}), "password")
 	return may && (v.Operation == "audit-export" || v.Operation == "rollback" || DeploymentAction(v.Operation)) &&
 		backup.ValidID(v.Environment) && PlanHash.MatchString(v.Plan)
 }

@@ -24,7 +24,11 @@ import (
 	"github.com/keelstead/keelstead/internal/site"
 )
 
-var errRuntime = errors.New("could not verify application runtime")
+var (
+	errRuntime    = errors.New("could not verify application runtime")
+	ErrPHPVersion = errors.New("require FrankenPHP with PHP 8.4 or 8.5")
+	ErrNoPostgres = errors.New("managed PostgreSQL requires pdo_pgsql")
+)
 var goVersion = regexp.MustCompile(`^go[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:rc[0-9]+)?$`)
 var frankenVersion = regexp.MustCompile(`^FrankenPHP (v[0-9]+\.[0-9]+\.[0-9]+) PHP (8\.[45]\.[0-9]+)\b`)
 var extension = regexp.MustCompile(`^[A-Za-z0-9_ -]{1,64}$`)
@@ -102,7 +106,7 @@ func (d *Docker) Runtime(ctx context.Context, s site.Site) (string, error) {
 func phpRuntime(info, cli, web []byte, postgres bool) (string, error) {
 	match := frankenVersion.FindSubmatch(info)
 	if match == nil {
-		return "", errors.New("require FrankenPHP with PHP 8.4 or 8.5")
+		return "", ErrPHPVersion
 	}
 	var common []string
 	for i, data := range [][]byte{cli, web} {
@@ -129,7 +133,7 @@ func phpRuntime(info, cli, web []byte, postgres bool) (string, error) {
 		}
 	}
 	if postgres && !slices.Contains(common, "pdo_pgsql") {
-		return "", errors.New("managed PostgreSQL requires pdo_pgsql")
+		return "", ErrNoPostgres
 	}
 	slices.Sort(common)
 	return fmt.Sprintf("FrankenPHP %s PHP %s extensions %s", match[1], match[2], strings.Join(common, ",")), nil

@@ -8,9 +8,17 @@ Install v0.4.1 the way you [installed v0.3.14](UPGRADE-v0.3.14.md#1-install-the-
 
 **Restart** and **Deploy update** start a new copy, check it and switch to it while the old one keeps answering. After the switch, the old copy has 15 seconds to finish the requests it already holds. A longer request, such as a slow upload or export, is cut. Run those when nobody is waiting on one.
 
+## Upgrade the inventory to 29
+
+This is a separate step, and you can wait with it. Until then every earlier feature works, and the controls that need 29 stay visible but disabled, with the command beside them.
+
+**There is no way back to v0.3.14 after this step** except restoring the set you saved before it. Follow [Inventory schema 29](CLI.md#inventory-schema-29).
+
+After it, sites you set up from one form get the usual database names your framework reads, such as `DB_HOST` and `DATABASE_URL`. An existing site keeps the variables it has. It gets no new names, so **Deploy update** cannot run its Laravel migrations. Keep running those with [`site run`](CLI.md#one-off-application-commands). A name you set yourself always wins.
+
 ## Return to v0.3.14
 
-You can go back while the inventory is at 28. The v0.3.14 agent does not know **Deploy update**. It keeps finished updates in its history, but does not start if one is waiting or running.
+You can go back only while the inventory is at 28. The v0.3.14 agent does not know **Deploy update**. It keeps finished updates in its history, but does not start if one is waiting or running.
 
 Check these first, with v0.4.1 still installed:
 

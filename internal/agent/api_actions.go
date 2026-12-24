@@ -72,6 +72,17 @@ func validSealed(r Request, actor string) bool {
 			// 2 KiB value past the 4 KiB request limit during replay.
 			sel.Value = new(string)
 		}
+		if r.Operation == "setup" || r.Operation == "setup-continue" {
+			if !backup.ValidID(sel.Draft) || !sel.Setup.Sealed(r.Operation == "setup", r.Domain) || r.Operation == "setup" && r.ExpectedRevision != 0 {
+				return false
+			}
+			sel.Draft, sel.Setup = "", nil
+			if data, _ := json.Marshal(sel); string(data) != "{}" {
+				return false
+			}
+			r.Operation, r.Selection = "backup", nil
+			return r.Validate() == nil
+		}
 		if _, ok := management.ParseDeployment(r.Operation+"_preview", sel.Body()); !ok {
 			return false
 		}
@@ -220,9 +231,9 @@ type retryReader interface {
 }
 
 func (a *authenticator) retryAction(ctx context.Context, q retryReader, v actionRow) (management.Response, error) {
-	var id, state string
+	var id, state, made string
 	var inputs []byte
-	err := q.QueryRowContext(ctx, "SELECT job,state,inputs FROM api_actions WHERE actor=? AND key_hash=?", v.Actor, v.KeyHash).Scan(&id, &state, &inputs)
+	err := q.QueryRowContext(ctx, "SELECT job,state,inputs,CASE operation WHEN 'setup' THEN environment ELSE '' END FROM api_actions WHERE actor=? AND key_hash=?", v.Actor, v.KeyHash).Scan(&id, &state, &inputs, &made)
 	if errors.Is(err, sql.ErrNoRows) {
 		if _, locked := q.(*sql.Tx); !locked {
 			return management.Response{}, nil
@@ -243,7 +254,7 @@ func (a *authenticator) retryAction(ctx context.Context, q retryReader, v action
 		return a.deny(ctx, "conflict"), nil
 	}
 	state, _ = resultCodes(state)
-	return management.Response{Code: "replayed", Submission: &management.Submission{JobID: id, State: state}}, nil
+	return management.Response{Code: "replayed", Submission: &management.Submission{JobID: id, State: state, Environment: made}}, nil
 }
 
 func actionDelay(ctx context.Context, tx *sql.Tx, v actionRow, b Binding) (int, error) {
@@ -373,7 +384,11 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 	}
 	v.Server, v.Inventory, v.Job, v.State, v.Domain, v.Revision = b.Server, b.Inventory, input.ID, "queued", input.Domain, input.ExpectedRevision
 	claim := ""
-	if input.Operation == "register" {
+	made := ""
+	if input.Operation == "setup" {
+		made = r.Target
+	}
+	if input.Operation == "register" || made != "" {
 		claim = input.Domain
 	} else if b.Pair != nil {
 		claim = b.Pair.Claim
@@ -382,7 +397,7 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 		var busy bool
 		err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM requests WHERE
  state IN `+unfinishedStates+`
- AND (operation='register' AND domain=?1 OR json_extract(binding,'$.Pair.Claim')=?1))`, claim).Scan(&busy)
+ AND (operation IN (`+newSiteOps+`) AND domain=?1 OR json_extract(binding,'$.Pair.Claim')=?1))`, claim).Scan(&busy)
 		if err != nil {
 			return empty, err
 		}
@@ -420,18 +435,19 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 		return empty, errAction
 	}
 	protected := slices.Contains(requires, "password")
-	if protected {
+	drafted := input.Selection != nil && input.Selection.Draft != ""
+	if protected || drafted {
 		// Keep the review stable until the job is durable. As in authorize,
 		// acquire the queue transaction before the in-memory grant lock.
 		a.mu.Lock()
 		defer a.mu.Unlock()
-		if input.Operation == "env-set" {
+		if drafted {
 			review := a.reviews[d]
 			if review.draft == nil || review.draft.id != input.Selection.Draft || !a.now().Before(review.until) {
 				return a.deny(ctx, "draft_expired"), nil
 			}
 		}
-		if !a.validGrantLocked(d, v.Generation, r.Key, input.Operation, r.Target, input.PlanDigest) {
+		if protected && !a.validGrantLocked(d, v.Generation, r.Key, input.Operation, r.Target, input.PlanDigest) {
 			return a.deny(ctx, "reauth_required"), nil
 		}
 	}
@@ -484,7 +500,7 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 			return empty, e
 		}
 	}
-	if protected {
+	if protected || drafted {
 		delete(a.grants, d)
 		delete(a.reviews, d)
 	}
@@ -492,5 +508,5 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 		q.signalRollback()
 	}
 	q.notify()
-	return management.Response{Code: "accepted", Submission: &management.Submission{JobID: input.ID, State: "queued"}}, nil
+	return management.Response{Code: "accepted", Submission: &management.Submission{JobID: input.ID, State: "queued", Environment: made}}, nil
 }

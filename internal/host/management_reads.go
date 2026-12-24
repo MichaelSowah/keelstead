@@ -322,6 +322,7 @@ var databaseSlots = make(chan struct{}, 2)
 // A size that cannot be read in time is left out; it never fails the read.
 func (m SiteManager) ManagementDatabases(ctx context.Context, id string) ([]management.Database, error) {
 	var s site.Site
+	var target error
 	err := m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) error {
 		var e error
 		if s, e = db.ActiveEnvironment(ctx, id); e != nil {
@@ -330,6 +331,7 @@ func (m SiteManager) ManagementDatabases(ctx context.Context, id string) ([]mana
 		if s.ServerID != h.ID {
 			return site.ErrMissing
 		}
+		target = migrationTarget(db, s, s.Active.Names)
 		return nil
 	})
 	if err != nil {
@@ -355,6 +357,9 @@ func (m SiteManager) ManagementDatabases(ctx context.Context, id string) ([]mana
 			if size, e := databaseSize(ctx, s.Database); e == nil {
 				d.SizeBytes = &size
 			}
+			if s.Type == "php" && d.Applied {
+				d.Migrations = m.migrationsOffered(ctx, s, target)
+			}
 		default:
 		}
 	}
@@ -364,6 +369,23 @@ func (m SiteManager) ManagementDatabases(ctx context.Context, id string) ([]mana
 		}
 	}
 	return append(out, d), nil
+}
+
+func (m SiteManager) migrationsOffered(ctx context.Context, s site.Site, target error) string {
+	switch m.definition(ctx, s, s.Active, laravelMigrate) {
+	case "":
+	case "artisan_missing", "php_missing":
+		return ""
+	default:
+		return "unverified"
+	}
+	if errors.Is(target, agent.Refusal("migration_target")) {
+		return "own_connection"
+	}
+	if target != nil {
+		return "unverified"
+	}
+	return "ready"
 }
 
 // ManagementRecentReleases lists the newest published revisions of all
@@ -412,6 +434,7 @@ func release(r inventory.Release, live int64) management.Release {
 		Source:      "operator",
 		Live:        r.Revision == live,
 		Folder:      r.Folder,
+		Label:       r.Label,
 	}
 	if v.Action == "" {
 		v.Action = "other"

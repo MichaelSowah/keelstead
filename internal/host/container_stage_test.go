@@ -58,7 +58,7 @@ func stagingWithIdentity(t *testing.T, kind, runtime string) (SiteManager, *stag
 	t.Cleanup(srv.Close)
 	d := &stageDocker{testDocker: &testDocker{port: uint16(srv.Listener.Addr().(*net.TCPAddr).Port)}, runtime: runtime}
 	routes := &testRoutes{file: routing.Config{File: []byte(routing.Bootstrap)}}
-	m := SiteManager{l, func() []Check { return nil }, func() error { return nil }, func() (candidateEngine, error) { return d, nil }, routes, false}
+	m := SiteManager{l, func() []Check { return nil }, func() error { return nil }, func() (candidateEngine, error) { return d, nil }, routes, false, siteTools{}}
 	ctx := t.Context()
 	_, err = m.Create(site.Spec{Domain: stageSource, Type: kind, Health: "/", Port: 8080})
 	must(t, err)

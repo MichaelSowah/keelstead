@@ -10,27 +10,30 @@ export function needs(requires: unknown) {
 }
 
 const hash = /^sha256:[a-f0-9]{64}$/
-export function releaseDigest(image: string, repository: string): { digest?: string; error?: string } {
+// The digest to deploy, or an image whose digest the registry must give first.
+export function releaseDigest(image: string, repository: string): { digest?: string; image?: string; error?: string } {
   const text = image.trim()
   if (!repository) return { error: 'Approve an image repository for this site first.' }
   if (!text) return { error: 'Enter the release image.' }
-  const [name, digest] = text.includes('@') ? text.split('@') : ['', text]
-  if (name && name !== repository && !(name.startsWith(repository + ':') && !name.slice(repository.length + 1).includes('/')))
+  const [name, digest] = text.includes('@') ? text.split('@') : hash.test(text) ? ['', text] : [text, '']
+  const tagged = name.startsWith(repository + ':') && /^[\w][\w.-]{0,127}$/.test(name.slice(repository.length + 1))
+  if (name && name !== repository && !tagged && !text.startsWith('sha256:'))
     return { error: 'This site only runs images from ' + repository + '.' }
-  if (!hash.test(digest)) return { error: 'Enter the image’s digest, such as ' + repository + '@sha256:… Tags are not connected yet.' }
+  if (tagged && !text.includes('@')) return { image: text }
+  if (!hash.test(digest)) return { error: 'Add the image’s tag or digest, such as ' + repository + ':1.0.' }
   return { digest }
 }
 
 const labels = {
   backup: 'Backing up the site', download: 'Getting the new version',
-  test: 'Testing the update privately', switch: 'Switching visitors to the update'
+  test: 'Testing the update privately', migrate: 'Running database migrations', switch: 'Switching visitors to the update'
 }
-const notes: Record<string, string> = { pending: '', running: 'Working…', done: 'Done', failed: 'Failed', skipped: 'Not run', unknown: 'Unknown' }
+export const notes: Record<string, string> = { pending: '', running: 'Working…', done: 'Done', failed: 'Failed', skipped: 'Not run', unknown: 'Unknown' }
 export interface Stage { id: keyof typeof labels; state: string; code?: string }
 export const validStages = (x: unknown): x is Stage[] => Array.isArray(x) &&
-  x.map(s => s?.id).join() === Object.keys(labels).join() && x.every(s => typeof s.state === 'string' && Object.hasOwn(notes, s.state))
+  Object.keys(labels).filter(id => id !== 'migrate' || x.some(s => s?.id === id)).join() === x.map(s => s?.id).join() && x.every(s => typeof s.state === 'string' && Object.hasOwn(notes, s.state))
 
-export type UpdateJob = Job & { stages?: Stage[]; next?: string; candidateId?: string; committedRevision?: number }
+export type UpdateJob = Job & { stages?: Stage[]; next?: string; candidateId?: string; committedRevision?: number; safetyBackup?: string }
 export function updateView(job: UpdateJob, name: string) {
   const all = validStages(job.stages) ? job.stages : []
   const steps = all.filter(s => s.id !== 'backup' || s.state !== 'skipped')
@@ -39,7 +42,10 @@ export function updateView(job: UpdateJob, name: string) {
     ({ kind, title, text, actions, steps, done: steps.filter(s => s.state === 'done').length })
   const op = job.operation
   const online = (op === 'restart' ? 'Restarted. ' : '') + 'Revision r' + job.committedRevision + ' is online.'
-  const kept = name + ' is still on revision r' + job.revision + '. '
+  const safety = validID(job.safetyBackup!) ? 'The backup made before them is ' + job.safetyBackup + '. ' : ''
+  // Tables are not part of a release, so they stay changed.
+  const kept = name + ' is still on revision r' + job.revision + '. ' +
+    (all.some(s => s.id === 'migrate' && s.state === 'done') ? 'The database migrations finished and stay in place. ' + safety : '')
   if (['queued', 'waiting', 'running', 'background'].includes(job.state)) {
     const wait = job.state !== 'running' && job.waitCode && job.waitCode !== 'none' ? waitReasons[job.waitCode] : ''
     const doing = { restart: 'Restarting ', start: 'Starting ' }[op] || 'Updating '
@@ -65,37 +71,76 @@ export function updateView(job: UpdateJob, name: string) {
   if (job.resultCode === 'ready_to_continue')
     return view('stopped', 'The update didn’t go online', kept + 'The release this update prepared is no longer waiting.', ['overview'])
   const again = job.next === 'deploy' ? ['again', 'overview'] : ['overview']
+  if (job.resultCode === 'migration_failed') return view('stopped', 'The database update failed',
+    kept + 'The migrations did not finish, so some tables may have changed. ' + safety + 'Check the site.', again)
   if (job.resultCode === 'readiness_failed') return view('stopped', 'The private health check failed', kept + 'No traffic was switched.', again)
   return view('stopped', 'The update didn’t go online', kept + jobResult(job.state, job.resultCode), again)
 }
 
-type Send = (action: string, id: string, signal: AbortSignal, body: object, key?: string) => Promise<any>
-// One click: review, check that nothing more is asked, then submit. After an
-// uncertain reply run sends the same request again, never a new one.
-export function oneRequest(send: Send, site: { id: string; name: string; rev: number }, action: string, selection: { candidateId?: string }) {
+// Why the active release cannot run Laravel migrations, or ''.
+export const migrationNote = (state: string) => state === 'own_connection'
+  ? 'This site uses its own database settings, so Keelstead cannot run its migrations. Run them with your own tools.'
+  : state === 'ready' ? '' : 'Keelstead could not check the active image. Refresh to try again.'
+
+export type Send = (action: string, id: string, signal: AbortSignal, body: object, key?: string) => Promise<any>
+// The server asks for something only the operator can give.
+export class ReviewRequired extends Failure {
+  readonly plan: any
+  constructor(plan: any) { super(409, 'review_required'); this.plan = plan }
+}
+interface Ask {
+  id: string
+  action: string
+  selection: object
+  operation?: string
+  password?: string
+  accept(plan: any): boolean
+  body(plan: any): object
+}
+// Review, check the plan, then submit once. After an uncertain reply run sends
+// the same request again, never a new one. The password travels on its own.
+export function reviewed(send: Send, ask: Ask) {
   let saved: { key: string; body: object } | undefined
   return {
     get uncertain() { return !!saved },
-    async run(signal: AbortSignal): Promise<string> {
+    async run(signal: AbortSignal): Promise<any> {
       if (!saved) {
-        const plan = await send(action, site.id, signal, selection)
+        const plan = await send(ask.action, ask.id, signal, ask.selection)
         signal.throwIfAborted()
         const asks = needs(plan?.requires)
-        if (plan?.action !== action || (plan.candidateId || '') !== (selection.candidateId || '') || plan.domain !== site.name || plan.revision !== site.rev || !/^[a-f0-9]{64}$/.test(plan.planDigest))
-          throw new Failure(409, 'stale_plan')
-        if (!asks || asks.domain || asks.password || plan.publish !== false) throw new Failure(409, 'review_required')
-        saved = { key: crypto.randomUUID(), body: { ...selection, expectedRevision: plan.revision, planDigest: plan.planDigest } }
+        if (!plan || !ask.accept(plan) || !/^[a-f0-9]{64}$/.test(plan.planDigest)) throw new Failure(409, 'stale_plan')
+        if (!asks || asks.domain || asks.password && !ask.password || plan.publish !== false || plan.missing?.length || plan.missingKey)
+          throw new ReviewRequired(plan)
+        const next = { key: crypto.randomUUID(), body: ask.body(plan) }
+        if (asks.password)
+          await send('reauth', ask.id, signal, { environmentId: ask.id, operation: ask.operation || ask.action, planDigest: plan.planDigest, password: ask.password }, next.key)
+        signal.throwIfAborted()
+        saved = next
       }
       try {
-        const result = await send(action, site.id, signal, saved.body, saved.key)
+        const result = await send(ask.action, ask.id, signal, saved.body, saved.key)
         if (!validID(result?.jobId)) throw new Failure()
         saved = undefined
-        return result.jobId
+        return result
       } catch (e: any) {
         if (!signal.aborted && e.status >= 400 && e.status < 500) saved = undefined
         throw e
       }
     }
+  }
+}
+
+// One click on a site that is online. Anything the server still wants to ask
+// is refused here.
+export function oneRequest(send: Send, site: { id: string; name: string; rev: number }, action: string, selection: { candidateId?: string }, password = '') {
+  const ask = reviewed(send, {
+    id: site.id, action, selection, password,
+    accept: plan => plan.action === action && (plan.candidateId || '') === (selection.candidateId || '') && plan.domain === site.name && plan.revision === site.rev,
+    body: plan => ({ ...selection, expectedRevision: plan.revision, planDigest: plan.planDigest })
+  })
+  return {
+    get uncertain() { return ask.uncertain },
+    async run(signal: AbortSignal): Promise<string> { return (await ask.run(signal)).jobId }
   }
 }
 
@@ -107,9 +152,9 @@ export function openRequests(send: Send) {
   return {
     unanswered: (site: { id: string }, action: string) => Object.hasOwn(open, name(site, action)),
     clear() { for (const key of Object.keys(open)) delete open[key] },
-    async send(site: { id: string; name: string; rev: number }, action: string, selection: object, signal: AbortSignal, retry = false) {
+    async send(site: { id: string; name: string; rev: number }, action: string, selection: object, signal: AbortSignal, retry = false, password = '') {
       const key = name(site, action)
-      const ask = retry && open[key] || oneRequest(send, site, action, selection)
+      const ask = retry && open[key] || oneRequest(send, site, action, selection, password)
       open[key] = ask
       try {
         return await ask.run(signal)

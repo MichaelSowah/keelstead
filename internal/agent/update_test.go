@@ -6,6 +6,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -132,12 +133,18 @@ type stageHost struct {
 	*readHost
 	asked   []any
 	release string
+	migrate bool
 }
 
-func (h *stageHost) ManagementUpdate(_ context.Context, id string, backup bool, state, code string) ([]management.Stage, string, string, error) {
-	h.asked = []any{id, backup, state, code}
-	return []management.Stage{{ID: "switch", State: "failed", Code: code}}, "continue", h.release, nil
+func (h *stageHost) ManagementUpdate(_ context.Context, id string, planned management.Selection, state, code string) ([]management.Stage, string, string, error) {
+	h.asked = []any{id, planned.Backup, state, code, planned.Migrate}
+	stages := []management.Stage{{ID: "switch", State: "failed", Code: code}}
+	if h.migrate {
+		stages = append([]management.Stage{{ID: "migrate", State: "done"}}, stages...)
+	}
+	return stages, "continue", h.release, nil
 }
+func (h *stageHost) ManagementSafety(context.Context, string) (string, error) { return h.release, nil }
 
 // The progress page reads one job. It gets the stages, the reason for
 // waiting and what the operator can do next.
@@ -226,5 +233,38 @@ func TestSiteActivity(t *testing.T) {
 	must(t, e)
 	if len(page.Items) != 4 || page.Items[0].Operation != "rollback" {
 		t.Fatal(page.Items)
+	}
+}
+
+// An update that changes tables names the backup made for it.
+func TestMigratingUpdateRead(t *testing.T) {
+	l, _, r := actionLab(t)
+	review := r
+	review.Body = []byte(`{"digest":"` + updateImage + `","label":"2.0","backup":true,"migrate":true}`)
+	review.Action, review.Key, review.Revision = "update_preview", "", nil
+	p := l.check(review, "deployment_preview").Deployment
+	if !slices.Equal(p.Requires, []string{"password"}) {
+		t.Fatal(p.Requires)
+	}
+	r = updateBody(r)
+	r.Body = []byte(`{"digest":"` + updateImage + `","label":"2.0","backup":true,"migrate":true,"expectedRevision":3,"planDigest":"` + testDigest + `"}`)
+	l.check(r, "reauth_required")
+	v := r
+	v.Action, v.Target, v.Body, v.Revision = "reauth", "", nil, nil
+	v.Verification = &management.Verification{Environment: r.Target, Operation: "update", Plan: testDigest}
+	v.Password = []byte(testPassword)
+	l.check(v, "verified")
+	id := l.check(r, "accepted").Submission.JobID
+	queued, e := l.s.lookup(id)
+	must(t, e)
+	h := &stageHost{readHost: &readHost{binding: queued.Binding}, release: uuid.NewString(), migrate: true}
+	j, e := l.queue.managementJob(t.Context(), h, id)
+	must(t, e)
+	if h.asked[1] != true || h.asked[4] != true || j.SafetyBackup != h.release {
+		t.Fatal(h.asked, j.SafetyBackup)
+	}
+	h.migrate = false
+	if j, e = l.queue.managementJob(t.Context(), h, id); e != nil || j.SafetyBackup != "" {
+		t.Fatal(j, e)
 	}
 }

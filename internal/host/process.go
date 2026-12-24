@@ -268,7 +268,7 @@ func (m SiteManager) syncProcess(ctx context.Context, db *inventory.Store, d can
 	if err = checkReady(ctx, d, s); err != nil {
 		return err
 	}
-	env, err := m.environment(db, s, s.Active.Config)
+	env, err := m.environment(db, s, s.Active)
 	if err != nil {
 		return err
 	}

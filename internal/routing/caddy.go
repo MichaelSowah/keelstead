@@ -110,7 +110,7 @@ func renderVersion(sites []site.Site, root string, literal bool) (Config, error)
 	blocks := make([]string, 0, len(sites))
 	var redirects []string
 	for _, s := range sites {
-		if s.Revision == 0 {
+		if s.Revision == 0 || s.Private {
 			continue
 		}
 		if err := CheckMode(s.Domain, s.Mode); err != nil {

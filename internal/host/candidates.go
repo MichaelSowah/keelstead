@@ -122,7 +122,7 @@ func (m SiteManager) LaunchFolder(ctx context.Context, domain, image string, fol
 	var result site.Candidate
 	err := m.updateSite(ctx, domain, false, func(db *inventory.Store, s site.Site) error {
 		var e error
-		result, e = m.launchPrivate(ctx, db, s, image, chosenFolder(s, folder), expected, "")
+		result, e = m.launchPrivate(ctx, db, s, site.Release{Image: image, Folder: chosenFolder(s, folder), Names: s.Active.Names}, expected, "")
 		return e
 	})
 	return result, err
@@ -157,17 +157,17 @@ func (m SiteManager) requireServices() error {
 	return nil
 }
 
-func (m SiteManager) launchPrivate(ctx context.Context, db *inventory.Store, s site.Site, image, folder string, expected int64, tested string) (site.Candidate, error) {
+func (m SiteManager) launchPrivate(ctx context.Context, db *inventory.Store, s site.Site, r site.Release, expected int64, tested string) (site.Candidate, error) {
 	if s.Direct() {
 		return site.Candidate{}, errContainerOnly
 	}
-	if err := s.Allows(image); err != nil {
+	if err := s.Allows(r.Image); err != nil {
 		return site.Candidate{}, err
 	}
 	if expected != s.Revision {
 		return site.Candidate{}, errors.New("active revision changed")
 	}
-	next := site.Candidate{Image: image, Folder: folder}
+	next := site.Candidate{Image: r.Image, Folder: r.Folder}
 	if err := checkFolderChoice(db, s, next); err != nil {
 		return site.Candidate{}, err
 	}
@@ -203,7 +203,7 @@ func (m SiteManager) launchPrivate(ctx context.Context, db *inventory.Store, s s
 	if err = checkNewRelease(ctx, db, docker, s); err != nil {
 		return site.Candidate{}, err
 	}
-	s.Candidate, err = db.BeginCandidate(s, image, folder, expected)
+	s.Candidate, err = db.BeginRelease(s, r, expected)
 	if err != nil {
 		return site.Candidate{}, err
 	}
@@ -259,7 +259,7 @@ func (m SiteManager) launch(ctx context.Context, db *inventory.Store, docker can
 			return failed("folder check failed", folderRefusal(err))
 		}
 	}
-	env, err := m.environment(db, s, c.Config)
+	env, err := m.environment(db, s, *c)
 	if err != nil {
 		return failed("configuration failed", err)
 	}

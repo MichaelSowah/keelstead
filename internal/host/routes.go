@@ -135,7 +135,7 @@ func (m SiteManager) switchSite(ctx context.Context, domain, id, mode string, ex
 			if err := checkNewRelease(ctx, db, docker, s); err != nil {
 				return err
 			}
-			s.Candidate, err = db.BeginCandidate(s, target.Image, target.Folder, expected)
+			s.Candidate, err = db.BeginRelease(s, target.Release(), expected)
 			if err != nil {
 				return err
 			}

@@ -233,9 +233,13 @@ func (s *store) fingerprint(actor, environment string, data []byte) []byte {
 // The envelope authenticates the complete input. The durable attribution
 // shared with inventory and offline exports binds only the draft and metadata.
 func (s *store) requestFingerprint(actor, environment string, r Request, data []byte) []byte {
-	if r.Operation == "env-set" && r.Selection != nil {
+	if r.Selection != nil && (r.Selection.Value != nil || r.Selection.Setup != nil) {
 		selection := *r.Selection
 		selection.Value = nil
+		if selection.Setup != nil {
+			setup := selection.Setup.WithoutValues()
+			selection.Setup = &setup
+		}
 		r.Selection = &selection
 		data, _ = json.Marshal(r)
 	}
@@ -338,8 +342,8 @@ func (s *store) load(j *Job) (Request, error) {
 }
 
 // Dispatch and inspection use the same blockers. Both ends of a promotion
-// participate in ordering. Registration has no environment yet. Match its
-// domain, keeping the global ordering barrier for full backups. After start,
+// participate in ordering. A new site has nothing to share yet but its
+// name. Match its domain, keeping the global ordering barrier for full backups. After start,
 // the writer and reservations take over. Rollback needs a free change
 // executor. Materialize the
 // queue once in arrival order so a matching predecessor can stop the scan.
@@ -369,7 +373,7 @@ const dispatchSQL = `WITH pending AS MATERIALIZED (
    WHEN older.detached OR r.detached THEN 0
    WHEN older.hostTimer OR r.hostTimer THEN older.hostTimer AND r.hostTimer
    WHEN older.whole OR r.whole THEN 1
-   WHEN older.operation='register' OR r.operation='register' THEN older.claim=r.claim
+   WHEN older.operation IN (` + newSiteOps + `) OR r.operation IN (` + newSiteOps + `) THEN older.claim=r.claim
    ELSE older.env IN (r.env,r.stage) OR older.stage IN (r.env,r.stage) END
   LIMIT 1) END AS earlier,
  CASE WHEN r.operation NOT IN ('rollback','backup') AND NOT r.detached AND NOT r.hostTimer THEN (
@@ -377,7 +381,7 @@ const dispatchSQL = `WITH pending AS MATERIALIZED (
  CASE WHEN r.operation!='rollback' THEN (
   SELECT h.id FROM (` + holdsSQL + `) h
   WHERE r.whole OR h.whole OR CASE WHEN h.operation='register' THEN h.domain=r.claim
-             WHEN r.operation='register' THEN h.environment='' OR coalesce(h.claim,h.domain)=r.domain
+             WHEN r.operation IN (` + newSiteOps + `) THEN h.environment='' OR coalesce(h.claim,h.domain)=r.domain
              ELSE h.environment='' OR r.env='' OR h.environment IN (r.env,r.stage) OR h.stage IN (r.env,r.stage) END
   ORDER BY h.id LIMIT 1) END AS hold
  FROM pending r WHERE r.state='queued'

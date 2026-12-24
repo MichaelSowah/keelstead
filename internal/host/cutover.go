@@ -59,7 +59,7 @@ func (m SiteManager) Cutover(ctx context.Context, domain, confirm string) (plan 
 			if state.State != "stopped" {
 				return errors.New("private web process is still running")
 			}
-			if _, e = m.environment(db, next, s.Config); e != nil {
+			if _, e = m.environment(db, next, site.Candidate{Config: s.Config, Names: s.Active.Names}); e != nil {
 				return e
 			}
 		}

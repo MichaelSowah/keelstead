@@ -25,10 +25,10 @@ const until = async (check, what) => {
 }
 
 // One console with two sites. The server side is plain data a test can change.
-async function openConsole(t) {
+async function openConsole(t, ready = true) {
   const sites = [shop, blog].map((id, i) => reactive({ id, name: ['shop.test', 'blog.test'][i], rev: 7, visibility: 'local',
     container: true, staging: false, privateRecovery: false, db: '', detailLoaded: true }))
-  const server = { jobs: {}, activity: { [shop]: [], [blog]: [] }, candidate: '', sent: [], hold: null, refuses: '' }
+  const server = { jobs: {}, activity: { [shop]: [], [blog]: [] }, candidate: '', sent: [], lookups: [], reauth: [], updates: [], found: 'ghcr.io/team/shop', hold: null, refuses: '' }
   const job = (id, operation, state, more) => server.jobs[id] = { id, operation, state, environmentId: shop, siteActive: true,
     domain: 'shop.test', revision: 7, resultCode: 'pending', waitCode: 'none', scope: 'site', ...more }
   globalThis.fetch = async (url) => {
@@ -40,7 +40,7 @@ async function openConsole(t) {
       : { environmentId: id, repository: 'ghcr.io/team/shop', origins: [], truncated: false }
     return new Response(JSON.stringify(body || { code: 'not_found' }), { status: body ? 200 : 404, headers: { 'Content-Type': 'application/json' } })
   }
-  const s = reactive({ login: false, area: 'site', sid: shop, page: 'Overview' })
+  const s = reactive({ login: false, area: 'site', sid: shop, page: 'Overview', setup: { ready } })
   // Signing out ends everything a test left running.
   t.after(async () => { s.login = true; await nextTick() })
   const curr = { get value() { return sites.find((x) => x.id === s.sid) } }
@@ -51,7 +51,10 @@ async function openConsole(t) {
     // The agent reviews the named release and refuses any other.
     async applicationRequest(action, id, signal, body, key) {
       if (body.candidateId && body.candidateId !== server.candidate) throw new Failure(409, 'stale_plan')
-      if (!key) return { action, domain: 'shop.test', revision: 7, publish: false, requires: [], planDigest: 'd'.repeat(64), candidateId: body.candidateId || '' }
+      if (action === 'images/lookup') { server.lookups.push(body.image); return { repository: server.found, digest: 'sha256:' + 'e'.repeat(64), platform: 'linux/arm64', checkedAt: '' } }
+      if (action === 'reauth') { server.reauth.push(body); return }
+      if (action === 'update') server.updates.push(body)
+      if (!key) return { action, domain: 'shop.test', revision: 7, publish: false, requires: body.migrate ? ['password'] : [], planDigest: 'd'.repeat(64), candidateId: body.candidateId || '' }
       server.sent.push([action, body.candidateId])
       await server.hold
       if (server.refuses) throw new Failure(409, server.refuses)
@@ -195,4 +198,56 @@ test('unreadable activity never keeps the buttons disabled', async (t) => {
   await x.visit('site', shop)
   await settled(x)
   assert.equal(x.update.results[shop].kind, 'review')
+})
+
+async function openForm(t, ready) {
+  const x = await openConsole(t, ready)
+  x.site.db = [{ Database: 'app' }]
+  await x.router.push({ hash: '#deploy-update' })
+  await x.visit('update')
+  await until(() => x.update.plan?.repository, 'no form')
+  return { ...x, plan: x.update.plan }
+}
+
+test('a tag is looked up once and its digest is deployed with the label', async (t) => {
+  const { server, plan, update } = await openForm(t)
+  plan.source = 'ghcr.io/team/shop:2.0'
+  plan.title = ' Spring sale '
+  await update.deploy()
+  assert.equal(plan.error, '')
+  assert.deepEqual(server.lookups, ['ghcr.io/team/shop:2.0'])
+  assert.deepEqual(server.updates[0], { digest: 'sha256:' + 'e'.repeat(64), label: 'Spring sale', backup: true })
+  assert.equal(server.updates[1].label, 'Spring sale')
+})
+
+test('a tag of another repository is refused', async (t) => {
+  const { server, plan, update } = await openForm(t)
+  server.found = 'ghcr.io/team/other'
+  plan.source = 'ghcr.io/team/shop:2.0'
+  await update.deploy()
+  assert.match(plan.error, /ghcr\.io\/team\/shop/)
+  assert.deepEqual(server.updates, [])
+})
+
+test('migrations always take a backup and send the password on its own', async (t) => {
+  const { server, plan, update } = await openForm(t)
+  Object.assign(plan, { source: 'sha256:' + 'a'.repeat(64), migrate: true, backup: false })
+  await update.deploy()
+  assert.match(plan.error, /password/)
+  assert.deepEqual(server.updates, [])
+  plan.password = 'typed'
+  await update.deploy()
+  assert.deepEqual(server.updates[0], { digest: 'sha256:' + 'a'.repeat(64), label: 'Release r8', backup: true, migrate: true })
+  assert.equal(server.reauth[0].password, 'typed')
+  assert.equal(server.reauth[0].operation, 'update')
+  assert.equal(server.updates.length, 2)
+  assert(!JSON.stringify(server.updates).includes('typed'))
+  assert.equal(plan.password, '')
+})
+
+test('schema 28 deploys without a label or migrations', async (t) => {
+  const { server, plan, update } = await openForm(t, false)
+  Object.assign(plan, { source: 'sha256:' + 'a'.repeat(64), migrate: true })
+  await update.deploy()
+  assert.deepEqual(server.updates[0], { digest: 'sha256:' + 'a'.repeat(64), backup: true })
 })

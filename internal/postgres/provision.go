@@ -89,3 +89,21 @@ func InspectManaged(ctx context.Context, d site.Database, ready bool) error {
 	}
 	return nil
 }
+
+// Empty reports that no table, view or sequence exists in a managed
+// database. Only then can a first migration not touch anyone's data.
+func Empty(ctx context.Context, d site.Database) (bool, error) {
+	if err := d.Validate(); err != nil {
+		return false, err
+	}
+	out, err := sql(ctx, d.Physical(), "postgres", "", `BEGIN READ ONLY; SELECT NOT EXISTS(SELECT FROM pg_catalog.pg_class c
+ JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+ WHERE n.nspname NOT IN ('pg_catalog','information_schema','pg_toast')); ROLLBACK;`)
+	if err != nil {
+		return false, err
+	}
+	if out != "t" && out != "f" {
+		return false, errors.New("cannot read the managed database")
+	}
+	return out == "t", nil
+}

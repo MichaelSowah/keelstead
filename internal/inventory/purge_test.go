@@ -92,7 +92,7 @@ func TestPurgeMigrationFailure(t *testing.T) {
 	for _, mode := range []string{"wrong layout", "foreign keys", "audit", "newer", "old", "unfinished"} {
 		t.Run(mode, func(t *testing.T) {
 			s, _, _ := retiredFixture(t, 26)
-			q := map[string]string{"wrong layout": "ALTER TABLE worker_groups ADD COLUMN experimental TEXT", "foreign keys": "PRAGMA foreign_keys=OFF", "newer": "PRAGMA user_version=29", "old": "PRAGMA user_version=25", "unfinished": "UPDATE jobs SET finished_at=NULL"}[mode]
+			q := map[string]string{"wrong layout": "ALTER TABLE worker_groups ADD COLUMN experimental TEXT", "foreign keys": "PRAGMA foreign_keys=OFF", "newer": "PRAGMA user_version=30", "old": "PRAGMA user_version=25", "unfinished": "UPDATE jobs SET finished_at=NULL"}[mode]
 			if q != "" {
 				_, err := s.db.Exec(q)
 				workerCheck(t, err)

@@ -330,7 +330,16 @@ func (m SiteManager) ManagementSafety(ctx context.Context, id string) (receipt s
 		}
 		return nil
 	})
-	return
+	if err != nil || receipt != "" {
+		return
+	}
+	attempts, err := m.BackupHistory()
+	for _, a := range attempts {
+		if a.RequestID == id && a.State == "complete" {
+			receipt = a.Archive
+		}
+	}
+	return receipt, err
 }
 
 func retiringAction(op string) bool { return op == "retire" || op == "stage-retire" }
