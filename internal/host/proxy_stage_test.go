@@ -53,7 +53,7 @@ func localUpstream(t *testing.T, handler http.Handler) string {
 
 func TestProxyStaging(t *testing.T) {
 	l, o, _ := sandbox(t)
-	_, err := l.initialize(o, testMount)
+	_, err := initFirst(l, o)
 	must(t, err)
 	routes := &testRoutes{file: routing.Config{File: []byte(routing.Bootstrap)}}
 	m := SiteManager{host: l, supported: func() error { return nil }, router: routes}
@@ -149,7 +149,7 @@ func TestProxyStaging(t *testing.T) {
 
 func TestProxyStageAddressIsolation(t *testing.T) {
 	l, o, _ := sandbox(t)
-	_, err := l.initialize(o, testMount)
+	_, err := initFirst(l, o)
 	must(t, err)
 	m := SiteManager{host: l, supported: func() error { return nil }}
 	src, err := m.Create(site.Spec{Domain: "origin.example.org", Type: "proxy", Health: "/"})

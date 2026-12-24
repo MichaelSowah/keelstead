@@ -34,7 +34,7 @@ func TestDockerPrivateFailure(t *testing.T) {
 	const image = repo + "@sha256:71d2ce6de87c7c4ead9f956db54d6002bf9eb4c60041ad49e4dc7c6fc659a2bc"
 	const domain = "failed-readiness.keelstead.test"
 	l, o, _ := sandbox(t)
-	_, err := l.initialize(o, testMount)
+	_, err := initFirst(l, o)
 	must(t, err)
 	m := Sites()
 	m.host = l
@@ -65,7 +65,7 @@ func TestDockerReplacementFailure(t *testing.T) {
 	const third = repo + "@sha256:82588f87a1acd25da9027aeb66b3e5d04a1f905713bb1090fcd3b0e8530f22db"
 	const domain = "replacement.keelstead.test"
 	l, o, _ := sandbox(t)
-	_, err := l.initialize(o, testMount)
+	_, err := initFirst(l, o)
 	must(t, err)
 	m := Sites()
 	m.host = l
@@ -139,7 +139,7 @@ func recoveryManager(t *testing.T, repo string) (SiteManager, site.Site) {
 		t.Skip("requires disposable Linux Docker host with cached fixtures")
 	}
 	l, o, _ := sandbox(t)
-	_, err := l.initialize(o, testMount)
+	_, err := initFirst(l, o)
 	must(t, err)
 	m := Sites()
 	m.host = l
@@ -348,7 +348,7 @@ func TestDockerBridgeCapacity(t *testing.T) {
 	const image = repo + "@sha256:71d2ce6de87c7c4ead9f956db54d6002bf9eb4c60041ad49e4dc7c6fc659a2bc"
 	const replacement = repo + "@sha256:82588f87a1acd25da9027aeb66b3e5d04a1f905713bb1090fcd3b0e8530f22db"
 	l, o, _ := sandbox(t)
-	_, err := l.initialize(o, testMount)
+	_, err := initFirst(l, o)
 	must(t, err)
 	m := Sites()
 	m.host = l

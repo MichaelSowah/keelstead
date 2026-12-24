@@ -30,7 +30,7 @@ import (
 func TestManagementReusedDomain(t *testing.T) {
 	ctx := t.Context()
 	l, o, _ := sandbox(t)
-	_, err := l.initialize(o, testMount)
+	_, err := initFirst(l, o)
 	must(t, err)
 	m := SiteManager{host: l, supported: func() error { return nil }, services: func() []Check { return nil }}
 	spec := site.Spec{Domain: "reuse.test", Type: "static", Health: "/"}
@@ -276,7 +276,7 @@ func TestManagementBackupBinding(t *testing.T) {
 func TestManagementActiveBatch(t *testing.T) {
 	ctx := t.Context()
 	l, o, _ := sandbox(t)
-	_, err := l.initialize(o, testMount)
+	_, err := initFirst(l, o)
 	must(t, err)
 	m := SiteManager{host: l, supported: func() error { return nil }, services: func() []Check { return nil }}
 	spec := site.Spec{Domain: "batch.test", Type: "static", Health: "/"}
@@ -330,7 +330,7 @@ func TestReleaseCodes(t *testing.T) {
 func TestManagementDatabases(t *testing.T) {
 	ctx := t.Context()
 	l, o, _ := sandbox(t)
-	_, err := l.initialize(o, testMount)
+	_, err := initFirst(l, o)
 	must(t, err)
 	m := SiteManager{host: l, supported: func() error { return nil }, services: func() []Check { return nil }}
 	s, err := m.Create(site.Spec{Domain: "data.test", Type: "docker", Port: 8080, Health: "/"})
@@ -389,7 +389,7 @@ func TestManagementDatabases(t *testing.T) {
 func TestManagementBackups(t *testing.T) {
 	ctx := t.Context()
 	l, o, _ := sandbox(t)
-	_, err := l.initialize(o, testMount)
+	_, err := initFirst(l, o)
 	must(t, err)
 	m := SiteManager{host: l, supported: func() error { return nil }, services: func() []Check { return nil }}
 	s, err := m.Create(site.Spec{Domain: "points.test", Type: "static", Health: "/"})
@@ -469,7 +469,7 @@ func TestManagementBackups(t *testing.T) {
 func TestManagementSettings(t *testing.T) {
 	ctx := t.Context()
 	l, o, _ := sandbox(t)
-	_, err := l.initialize(o, testMount)
+	_, err := initFirst(l, o)
 	must(t, err)
 	m := SiteManager{host: l, supported: func() error { return nil }, services: func() []Check { return nil }}
 	app, err := m.Create(site.Spec{Domain: "settings.test", Type: "docker", Port: 8080, Health: "/up"})
@@ -853,7 +853,7 @@ func TestManagementServerBackups(t *testing.T) {
 
 func TestManagementStorage(t *testing.T) {
 	l, o, _ := sandbox(t)
-	_, err := l.initialize(o, testMount)
+	_, err := initFirst(l, o)
 	must(t, err)
 	m := SiteManager{host: l, supported: func() error { return nil }}
 	defer func(s, p string, i func(context.Context) (int64, error), b time.Duration) {
@@ -905,7 +905,7 @@ func TestManagementServerSettings(t *testing.T) {
 	}
 	// An export written to mounted storage.
 	l, o, _ := sandbox(t)
-	_, err := l.initialize(o, testMount)
+	_, err := initFirst(l, o)
 	must(t, err)
 	if got := read(l); got.Recovery != "mounted" || got.InventorySchema < 1 || got.InventorySchema > inventory.PurgeSchemaVersion || got.Version != "" || got.QueueSchema != 0 {
 		t.Fatalf("%+v", got)
@@ -913,7 +913,7 @@ func TestManagementServerSettings(t *testing.T) {
 	// A downloaded export, refused until its checksum is confirmed.
 	l, o, _ = sandbox(t)
 	o.RecoveryDir = ""
-	_, err = l.initialize(o, testMount)
+	_, err = initFirst(l, o)
 	must(t, err)
 	if _, err = (SiteManager{host: l, supported: func() error { return nil }}).ManagementServerSettings(t.Context()); !errors.Is(err, ErrPending) {
 		t.Fatal("read before confirmation", err)

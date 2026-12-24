@@ -46,7 +46,7 @@ func TestKilledWriterChild(t *testing.T) {
 
 func killedWriterLab(t *testing.T) (SiteManager, site.Site, string) {
 	l, o, _ := sandbox(t)
-	_, err := l.initialize(o, testMount)
+	_, err := initFirst(l, o)
 	must(t, err)
 	m := SiteManager{host: l, supported: func() error { return nil }, services: func() []Check { return nil }}
 	s, err := m.Create(site.Spec{Domain: "killed.test", Type: "static", Health: "/"})

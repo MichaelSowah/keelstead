@@ -25,10 +25,20 @@ import (
 	"github.com/keelstead/keelstead/internal/vault"
 )
 
+// backupFixture is a server that an older release installed.
 func backupFixture(t *testing.T) (SiteManager, age.Identity) {
+	return serverFixture(t, func(l layout, o Options) error { _, err := initFirst(l, o); return err })
+}
+
+func newServer(t *testing.T) (SiteManager, age.Identity) {
+	return serverFixture(t, func(l layout, o Options) error { _, err := l.initialize(o, testMount); return err })
+}
+
+func serverFixture(t *testing.T, install func(layout, Options) error) (SiteManager, age.Identity) {
+	t.Helper()
 	l, o, id := sandbox(t)
-	_, err := l.initialize(o, testMount)
-	must(t, err)
+	must(t, install(l, o))
+	var err error
 	l.sites, err = filepath.EvalSymlinks(l.sites)
 	must(t, err)
 	return SiteManager{host: l, supported: func() error { return nil }, router: &testRoutes{file: routing.Config{File: []byte(routing.Bootstrap)}}}, id

@@ -26,7 +26,7 @@ func TestRetainedKey(t *testing.T) {
 		must(t, err)
 		must(t, db.Close())
 		must(t, writeNew(l.settings(), config(h.ID, version)))
-		r, err := l.initialize(o, testMount)
+		r, err := initFirst(l, o)
 		must(t, err)
 		m := SiteManager{host: l, supported: func() error { return nil }}
 		_, err = m.Create(site.Spec{Domain: "recovery.test", Type: "go", Port: 8080, Health: "/"})

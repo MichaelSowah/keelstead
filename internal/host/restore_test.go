@@ -20,9 +20,15 @@ import (
 	"github.com/keelstead/keelstead/internal/site"
 )
 
+// restoreFixture offers a newly installed server as the target.
 func restoreFixture(t *testing.T, src SiteManager, id string, data []byte) (SiteManager, func(string) (RestorePlan, error)) {
 	t.Helper()
-	target, _ := backupFixture(t)
+	target, _ := newServer(t)
+	return target.withRestore(t, src, id, data)
+}
+
+func (target SiteManager) withRestore(t *testing.T, src SiteManager, id string, data []byte) (SiteManager, func(string) (RestorePlan, error)) {
+	t.Helper()
 	target.connect = src.connect
 	target.services = func() []Check { return nil }
 	path := filepath.Join(t.TempDir(), "restore.tar")

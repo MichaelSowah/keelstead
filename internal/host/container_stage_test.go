@@ -52,7 +52,7 @@ func stagingFixture(t *testing.T, kind, runtime string) (SiteManager, *stageDock
 func stagingWithIdentity(t *testing.T, kind, runtime string) (SiteManager, *stageDocker, site.CloneBaseline, *age.HybridIdentity) {
 	t.Helper()
 	l, o, identity := sandbox(t)
-	_, err := l.initialize(o, testMount)
+	_, err := initFirst(l, o)
 	must(t, err)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) }))
 	t.Cleanup(srv.Close)

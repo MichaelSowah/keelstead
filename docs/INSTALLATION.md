@@ -6,7 +6,7 @@
 
 For the [human walkthrough](OPERATOR-CHECKLIST.md) before user invitations, build the intended commit from a clean checkout. A local Ubuntu VM with its own disk and systemd is suitable. The [v0.3 closing acceptance](ACCEPTANCE-v0.3.md) followed this guide with v0.3.14 on complete Ubuntu machines.
 
-The current installer sets up the CLI and hosting services. A new inventory starts at an early version. [Bring it up to date](#bring-a-new-inventory-up-to-date) before adding sites, but **never on a server that will receive a whole-host restore**. Enable the [optional local agent](JOBS.md#enable-the-agent) separately. Preserve a compatible full backup before the first queued operation upgrades the inventory to schema 24. For an existing agent follow the [upgrade order](JOBS.md#upgrade-order). The API is optional and the [Vue dashboard](ARCHITECTURE.md#dashboard-delivery) is planned. The Vue 3 + Nuxt UI + Vite build will ship as static files, so operators will not need to install Node.js to serve the dashboard.
+The current installer sets up the CLI and hosting services. A new server starts at the [current inventory](#the-inventory-of-a-new-server). Enable the [optional local agent](JOBS.md#enable-the-agent) separately. Preserve a compatible full backup before the first queued operation upgrades the inventory to schema 24. For an existing agent follow the [upgrade order](JOBS.md#upgrade-order). The API is optional and the [Vue dashboard](ARCHITECTURE.md#dashboard-delivery) is planned. The Vue 3 + Nuxt UI + Vite build will ship as static files, so operators will not need to install Node.js to serve the dashboard.
 
 ## Updating existing v0.2 previews
 
@@ -138,25 +138,13 @@ ssh "$TARGET" 'keelstead recovery status && keelstead doctor'
 
 Before confirmation, interrupted transfers can be retried and return the same ciphertext. A wrong checksum leaves the export pending. Confirmation clears the pending copy in SQLite. Further downloads are unavailable. Keep the private identity and export separate and run the [recovery drill](SECURITY.md#recovery-drill).
 
-## Bring a new inventory up to date
+## The inventory of a new server
 
-**Skip this on a server that will receive a [whole-host restore](BACKUP-RECOVERY.md#run-the-private-restore).** The restore only accepts a new inventory that was never upgraded, and it brings the version of the backup with it. These upgrades are one-way. After them, only a clean installation can become a restore target.
+A new installation starts at the current inventory, 29. Node.js sites, [release folders](CLI.md#release-folders) and the [one-form site setup](CLI.md#inventory-schema-29) work at once. No upgrade or backup is needed first.
 
-Do this once, after confirming recovery and before adding sites or enabling the agent. Node.js sites need inventory 26. [Release folders](CLI.md#release-folders) need 28. Setting up a site from one form needs [29](CLI.md#inventory-schema-29). Run it in a root terminal on the server.
-
-```bash
-keelstead site worker --upgrade
-keelstead backup create
-```
-
-Set `ID` to the printed backup UUID, then verify that backup and take the next step. Type `yes` to confirm.
-
-```bash
-keelstead backup verify "$ID"
-keelstead inventory upgrade --to=26 --backup="$ID"
-```
-
-Repeat with a **new** backup for `--to=27`, then `--to=28`, then `--to=29`. If the agent is already running, use `keelstead agent pause` first and `keelstead agent resume` afterwards. These steps are for a new server without sites, so a backup verified on the server is enough. On an existing server follow the [upgrade guide](UPGRADE-v0.4.1.md).
+- **A new server cannot run a release older than v0.4.1.** Older programs refuse inventory 29. There is no earlier state to go back to.
+- **An existing server keeps its version.** Installing newer programs or running `keelstead init` again changes nothing. Follow the [upgrade guide](UPGRADE-v0.4.1.md).
+- **To receive a [whole-host restore](BACKUP-RECOVERY.md#run-the-private-restore),** stop here. Add no site, take no backup and submit no job first.
 
 ## Unattended setup
 

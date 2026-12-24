@@ -12,6 +12,7 @@ import pickle
 import pty
 import re
 import select
+import shutil
 import signal
 import socket
 import sqlite3
@@ -21,6 +22,7 @@ import sys
 import tarfile
 import threading
 import time
+import uuid
 
 LAB = pathlib.Path('/root/lab')
 CA = '/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt'
@@ -648,7 +650,67 @@ def saved_data():
     assert 'schema 29' in out, out
 
 
-def install(storage='vfs'):
+def first_inventory(recipient):
+    """Start as a server that a release up to v0.3.14 installed."""
+    for path in ['/var/lib/keelstead', '/etc/keelstead']:
+        os.makedirs(path, 0o700, exist_ok=True)
+    db = sqlite3.connect('/var/lib/keelstead/keelstead.db')
+    db.executescript((LAB / 'inventory-v1.sql').read_text())
+    server, job = str(uuid.uuid4()), str(uuid.uuid4())
+    db.execute("insert into jobs(id,operation,target,step) values(?,'init',?,'planned')", (job, server))
+    arch = {'x86_64': 'amd64', 'aarch64': 'arm64'}[os.uname().machine]
+    db.execute('insert into server(singleton,id,os,architecture,init_job,recipient,recovery_dir) values(1,?,?,?,?,?,?)', (server, 'ubuntu-24.04', arch, job, recipient, ''))
+    db.commit()
+    db.close()
+
+
+def version():
+    # A copy, so that Keelstead itself recovers what a kill interrupted.
+    copy = pathlib.Path('/root/copy')
+    shutil.rmtree(copy, ignore_errors=True)
+    copy.mkdir()
+    for f in pathlib.Path('/var/lib/keelstead').glob('keelstead.db*'):
+        shutil.copy2(f, copy)
+    db = sqlite3.connect(copy / 'keelstead.db')
+    try:
+        assert db.execute('pragma integrity_check').fetchone() == ('ok',)
+        return db.execute('pragma user_version').fetchone()[0], db.execute('select id from server').fetchone()[0]
+    finally:
+        db.close()
+
+
+def interrupted(recipient):
+    """Kill the first initialization at 60 moments. It leaves no inventory or
+    a complete one, and the next run finishes either."""
+    state = ['/var/lib/keelstead', '/etc/keelstead', '/srv/keelstead', '/run/keelstead', '/var/log/keelstead']
+    command = ['keelstead', 'init', '--recipient', recipient]
+
+    def clean():
+        for path in state:
+            shutil.rmtree(path, ignore_errors=True)
+    clean()
+    start = time.time()
+    run(*command, ok=False)
+    length, seen = time.time() - start, [0, 0]
+    for n in range(60):
+        clean()
+        p = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        time.sleep(length * n / 60)
+        p.kill()
+        p.wait()
+        kept = os.path.exists('/var/lib/keelstead/keelstead.db')
+        before = version() if kept else None
+        seen[kept] += 1
+        r = run(*command, ok=False)
+        assert r.returncode in (0, 3), r.stdout
+        after = version()
+        assert after[0] == 29 and (before is None or before == after), (before, after)
+    assert min(seen) > 0, seen
+    clean()
+    ok('init killed at 60 moments: %d times without an inventory, %d with a complete one' % tuple(seen))
+
+
+def install(storage='vfs', new=False):
     if (LAB / 'nft.deb').exists():
         run('dpkg-deb', '-x', str(LAB / 'nft.deb'), '/')
     os.makedirs('/etc/docker', exist_ok=True)
@@ -661,8 +723,13 @@ def install(storage='vfs'):
     old = os.umask(0o077)
     run('age-keygen', '-o', str(LAB / 'identity'))
     recipient = run('age-keygen', '-y', str(LAB / 'identity')).stdout.strip()
+    if new:
+        interrupted(recipient)
+    else:
+        first_inventory(recipient)
     r = run('keelstead', 'init', '--recipient', recipient, ok=False)
     assert r.returncode in (0, 3), r.stdout
+    assert version()[0] == (29 if new else 1)
     with open(LAB / 'recovery.age', 'wb') as f:
         subprocess.run(['keelstead', 'recovery', 'export'], stdout=f, check=True)
     ks('recovery', 'confirm', '--sha256', hashlib.sha256((LAB / 'recovery.age').read_bytes()).hexdigest())
@@ -692,7 +759,7 @@ def replacement():
         f.chmod(0o600)
     bid, images, answers = pickle.loads((out / 'state').read_bytes())
     files.update(images)
-    install()
+    install(new=True)
     for port, handler in [(5015, Registry), (18141, Application), (18142, Application)]:
         listen(port, handler)
     cmd = ['backup', 'restore', bid, '--archive=/root/out/host.tar']

@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"runtime"
 
 	"github.com/google/uuid"
 	"modernc.org/sqlite"
@@ -99,26 +98,6 @@ func Open(path string, readOnly bool) (*Store, error) {
 }
 
 func (s *Store) Close() error { return s.db.Close() }
-
-// Create runs only on a new private file. The caller publishes it after commit.
-func (s *Store) Create(osName, recipient, dir string) error {
-	tx, err := s.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if _, err = tx.Exec(schema); err != nil {
-		return err
-	}
-	id, job := uuid.NewString(), uuid.NewString()
-	if _, err = tx.Exec("INSERT INTO jobs(id,operation,target,step) VALUES(?, 'init', ?, 'planned')", job, id); err != nil {
-		return err
-	}
-	if _, err = tx.Exec("INSERT INTO server(singleton,id,os,architecture,init_job,recipient,recovery_dir) VALUES(1,?,?,?,?,?,?)", id, osName, runtime.GOARCH, job, recipient, dir); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
 
 func (s *Store) schemaVersion() (int, error) {
 	version, err := s.readVersion()

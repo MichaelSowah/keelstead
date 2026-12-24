@@ -69,6 +69,25 @@ func withQueue(ctx context.Context, path string, requirePause bool, fn func() er
 	})
 }
 
+// CheckUnused accepts a queue that never held a job. Its operator account and
+// sign-ins may already exist.
+func CheckUnused(ctx context.Context, path string) error {
+	return inspect.Snapshot(ctx, path, func(q inspect.Reader, v int) error {
+		if v != queueSchemaVersion {
+			return errors.New("restore requires the current queue schema")
+		}
+		var used bool
+		if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM requests) OR EXISTS(SELECT 1 FROM api_actions)
+ OR EXISTS(SELECT 1 FROM api_backups) OR EXISTS(SELECT 1 FROM acknowledgements) OR EXISTS(SELECT 1 FROM dispatch_block)`).Scan(&used); err != nil {
+			return err
+		}
+		if used {
+			return errors.New("restore requires an empty target; this server has a job in its history")
+		}
+		return nil
+	})
+}
+
 func retirementQueue(ctx context.Context, q inspect.Reader, v int, id string, history *int, blockers *[]string) error {
 	if v != queueSchemaVersion {
 		return errors.New("preview requires current queue schema")

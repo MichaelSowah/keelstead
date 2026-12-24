@@ -15,7 +15,7 @@ import (
 
 func TestStaticStageIsPrivateAndIndependent(t *testing.T) {
 	l, o, _ := sandbox(t)
-	_, err := l.initialize(o, testMount)
+	_, err := initFirst(l, o)
 	must(t, err)
 	l.sites, err = filepath.EvalSymlinks(l.sites)
 	must(t, err)

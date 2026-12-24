@@ -25,7 +25,7 @@ import (
 func TestSiteLifecycleAndPreview(t *testing.T) {
 	l, o, _ := sandbox(t)
 	o.RecoveryDir = ""
-	init, err := l.initialize(o, testMount)
+	init, err := initFirst(l, o)
 	must(t, err)
 	key := read(t, l.key())
 	before := read(t, l.database())
@@ -103,7 +103,7 @@ func TestSiteLifecycleAndPreview(t *testing.T) {
 
 func TestApplicationPresets(t *testing.T) {
 	l, o, _ := sandbox(t)
-	_, err := l.initialize(o, testMount)
+	_, err := initFirst(l, o)
 	must(t, err)
 	m := SiteManager{host: l, supported: func() error { return nil }}
 	for _, kind := range []string{"docker", "php", "go"} {
@@ -125,7 +125,7 @@ func TestApplicationPresets(t *testing.T) {
 
 func TestPendingSettings(t *testing.T) {
 	l, o, _ := sandbox(t)
-	_, err := l.initialize(o, testMount)
+	_, err := initFirst(l, o)
 	must(t, err)
 	m := SiteManager{host: l, supported: func() error { return nil }}
 	spec := site.Spec{Domain: "env.test", Type: "docker", Port: 8080, Health: "/"}
@@ -164,7 +164,7 @@ func TestPendingSettings(t *testing.T) {
 
 func TestDatabasePlan(t *testing.T) {
 	l, o, _ := sandbox(t)
-	_, err := l.initialize(o, testMount)
+	_, err := initFirst(l, o)
 	must(t, err)
 	m := SiteManager{host: l, supported: func() error { return nil }}
 	s, err := m.Create(site.Spec{Domain: "db.test", Type: "php", Port: 8080, Health: "/"})
@@ -227,7 +227,7 @@ func TestDatabasePlan(t *testing.T) {
 
 func TestUploadDirectory(t *testing.T) {
 	l, o, _ := sandbox(t)
-	_, err := l.initialize(o, testMount)
+	_, err := initFirst(l, o)
 	must(t, err)
 	s := site.Site{ApplicationID: uuid.NewString(), ID: uuid.NewString()}
 	dir, err := l.uploadDir(s, true, os.Geteuid())
@@ -269,7 +269,7 @@ func TestWaitForInventoryWriter(t *testing.T) {
 
 func TestQueuedWriterRejectsStaleRevision(t *testing.T) {
 	l, o, _ := sandbox(t)
-	_, err := l.initialize(o, testMount)
+	_, err := initFirst(l, o)
 	must(t, err)
 	m := SiteManager{host: l, supported: func() error { return nil }}
 	s, err := m.Create(site.Spec{Domain: "race.test", Type: "static", Health: "/"})
@@ -309,7 +309,7 @@ func TestQueuedWriterRejectsStaleRevision(t *testing.T) {
 
 func TestStagingUploadsRetry(t *testing.T) {
 	l, o, _ := sandbox(t)
-	_, err := l.initialize(o, testMount)
+	_, err := initFirst(l, o)
 	must(t, err)
 	m := SiteManager{host: l, supported: func() error { return nil }}
 	prod, err := m.Create(site.Spec{Domain: "app.test", Type: "docker", Port: 8080, Health: "/"})

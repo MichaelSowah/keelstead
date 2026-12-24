@@ -58,7 +58,7 @@ func (r *testRoutes) Verify(ctx context.Context, s site.Site) error {
 
 func TestActivationRecoveryAndRollback(t *testing.T) {
 	l, o, _ := sandbox(t)
-	_, err := l.initialize(o, testMount)
+	_, err := initFirst(l, o)
 	must(t, err)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) }))
 	defer srv.Close()
@@ -165,7 +165,7 @@ func equal(a, b routing.Config) bool {
 
 func TestFailedRepairLeavesNeighborWritable(t *testing.T) {
 	l, o, _ := sandbox(t)
-	_, err := l.initialize(o, testMount)
+	_, err := initFirst(l, o)
 	must(t, err)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) }))
 	defer srv.Close()
@@ -272,7 +272,7 @@ func TestAbruptRouteInterruption(t *testing.T) {
 		t.Fatal("child did not exit")
 	}
 	l, o, _ := sandbox(t)
-	_, err := l.initialize(o, testMount)
+	_, err := initFirst(l, o)
 	must(t, err)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) }))
 	defer srv.Close()

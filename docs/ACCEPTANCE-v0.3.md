@@ -230,7 +230,7 @@ Every other difference was traced to its column:
 
 | | Finding | Result |
 | --- | --- | --- |
-| 1 | **A new installation starts at inventory 1.** Node.js sites and release folders need four manual upgrades and three backups first. The installation guide named only the first. | Guide corrected. **Owner decision:** should the installer create the current version? The whole-host restore only accepts a target at inventory 1, so both must change together. |
+| 1 | **A new installation starts at inventory 1.** Node.js sites and release folders need four manual upgrades and three backups first. The installation guide named only the first. | Guide corrected. The owner approved the fix on 24 December 2026: [new servers start at the current version](milestones/fresh-install-inventory.md), and the whole-host restore accepts them. |
 | 2 | The installation guide covered only building from source, not the release package. | Corrected |
 | 3 | `keelstead agent status` fails if it runs right after the agent's first start. Recorded on machine 2, where it was ready 0.17 seconds later. Also seen on screen on machine 1, without a log. Not on machine 4. systemd reports the unit as started before its socket listens. | Guide corrected. A small program fix is possible. |
 | 4 | `age` 1.4 creates keys of 1,959 characters. Keelstead accepts them at the terminal and in the settings file. | None needed |

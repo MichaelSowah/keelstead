@@ -109,10 +109,12 @@ func (s *Store) UpgradePurgeSchema(ctx context.Context, archive string) error {
 	return s.upgradeAdditive(ctx, PurgeSchemaVersion, archive, nil)
 }
 
+var additiveSchemas = map[int]string{PurgeSchemaVersion: purgeSchema, FolderSchemaVersion: folderSchema, SetupSchemaVersion: setupSchema}
+
 // These opt-in upgrades only add tables, then record the archive that can
 // undo them. Each accepts exactly the schema before it.
 func (s *Store) upgradeAdditive(ctx context.Context, target int, archive string, checkpoint func(*sql.Tx, string) error) error {
-	ddl := map[int]string{PurgeSchemaVersion: purgeSchema, FolderSchemaVersion: folderSchema, SetupSchemaVersion: setupSchema}[target]
+	ddl := additiveSchemas[target]
 	if ddl == "" {
 		return errors.New("unsupported inventory upgrade")
 	}

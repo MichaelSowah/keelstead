@@ -414,21 +414,25 @@ def kills(web, first):
 
 
 def main():
-    install('overlay2')
+    # The whole flow runs on a new installation, the others on an old server.
+    new = sys.argv[1] == 'whole'
+    install('overlay2', new)
     listen(5015, Tagged)
-    upgrade()
+    if not new:
+        upgrade()
     for tag in {'plain': ['one', 'plain-1', 'plain-2'], 'whole': ['one', 'two', 'broken', 'cached', 'second', 'owned'],
                 'stops': ['one', 'two', 'broken', 'cached', 'nopg', 'elsewhere', 'plain-1']}.get(sys.argv[1], ['one']):
         tags[tag] = load(tag).split('@')[1]
     web = Browser()
-    # Schema 28 refuses and says so. Nothing else changes.
-    digest = lookup(web, 'one')
-    status, body = web.call('POST', 'environments/setup/preview', {**FORM, 'domain': 'early.test', 'image': REPOSITORY + ':one', 'digest': digest})
-    assert (status, body['code']) == (409, 'setup_upgrade'), (status, body)
-    ks('agent', 'pause')
-    saved_data()
-    ks('agent', 'resume')
-    ok('schema 28 refuses a setup, schema 29 accepts it')
+    if not new:
+        # Schema 28 refuses and says so. Nothing else changes.
+        digest = lookup(web, 'one')
+        status, body = web.call('POST', 'environments/setup/preview', {**FORM, 'domain': 'early.test', 'image': REPOSITORY + ':one', 'digest': digest})
+        assert (status, body['code']) == (409, 'setup_upgrade'), (status, body)
+        ks('agent', 'pause')
+        saved_data()
+        ks('agent', 'resume')
+        ok('schema 28 refuses a setup, schema 29 accepts it')
     {'whole': whole, 'plain': plain, 'stops': stops}.get(sys.argv[1], lambda w: kills(w, int(sys.argv[2])))(web)
     print('SETUP-OK')
 

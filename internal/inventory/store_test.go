@@ -24,7 +24,7 @@ func TestTransitionsAndIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if err = s.Create("test", "recipient", "dir"); err != nil {
+	if err = createFirst(s, "test", "recipient", "dir"); err != nil {
 		t.Fatal(err)
 	}
 	h, err := s.Server()
@@ -65,7 +65,7 @@ func TestRefuseNewerInventoryOnOpen(t *testing.T) {
 	workerCheck(t, os.WriteFile(path, nil, 0600))
 	s, err := Open(path, false)
 	workerCheck(t, err)
-	workerCheck(t, s.Create("ubuntu", "recipient", ""))
+	workerCheck(t, createFirst(s, "ubuntu", "recipient", ""))
 	_, err = s.db.Exec("PRAGMA user_version=30")
 	workerCheck(t, err)
 	workerCheck(t, s.Close())

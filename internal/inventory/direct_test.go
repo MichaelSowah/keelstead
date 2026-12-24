@@ -25,7 +25,7 @@ func TestMixedRoutes(t *testing.T) {
 	db, err := Open(path, false)
 	must(err)
 	defer db.Close()
-	must(db.Create("ubuntu", "test", ""))
+	must(createFirst(db, "ubuntu", "test", ""))
 	h, err := db.Server()
 	must(err)
 	legacy, err := db.Register(h.ID, site.Spec{Domain: "old.test", Type: "docker", Port: 80, Health: "/"})
@@ -94,7 +94,7 @@ func TestEnvironmentUpgradeAndIsolation(t *testing.T) {
 	db, e := Open(path, false)
 	must(e)
 	defer db.Close()
-	must(db.Create("ubuntu", "test", ""))
+	must(createFirst(db, "ubuntu", "test", ""))
 	h, e := db.Server()
 	must(e)
 	for _, typ := range []string{"docker", "go", "php", "proxy", "static"} {
