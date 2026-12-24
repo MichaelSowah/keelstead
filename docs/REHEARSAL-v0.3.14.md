@@ -1,8 +1,9 @@
 # v0.3.14 VPS rehearsal
 
-**Candidate v0.3.14-rc.4 · source `70952f1afb33f7654c14485cfbbb20181a35a31f`.**
+**Completed on v0.3.14-rc.4 · source `70952f1afb33f7654c14485cfbbb20181a35a31f` ·
+[results](milestones/v0.3.14.md#vps-rehearsal-passed--23-december-2026).**
 Gates A and B passed live with rc.3 on 23 December 2026. Gate C stopped at
-block 17: rc.3 refused its own fresh backup, and nothing changed. Go on at the
+block 17: rc.3 refused its own fresh backup, and nothing changed. The run went on at the
 [continuation on rc.4](#continuation-on-rc4). No live permission is implied. Follow the
 [proposed live gates](milestones/v0.3.14-plan.md#proposed-live-gates) and read the
 [stop rules](#stop-and-recovery-rules) before starting. The
