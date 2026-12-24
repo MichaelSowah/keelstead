@@ -106,6 +106,7 @@ export function workspace({
   )
   const siteTypes = computed(() => ['All types', ...new Set(active.value.map((a) => a.kind).sort())])
   function match(a, f) {
+    if (f === 'Running' && markStatus(a) === 'Private preview') return true
     if (f === 'No backup') return a.age === null
     if (f === 'Needs attention') return !!a.expiryAlert || a.age === null || markStatus(a) === 'Attention'
     return f === 'All sites' || markStatus(a) === f

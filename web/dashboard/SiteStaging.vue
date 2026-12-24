@@ -46,6 +46,7 @@ export default { components: { StagingPolicies }, setup: useDashboard, data: () 
           </span>
           <h2>{{ a.kind }} {{ a.stage.version }}</h2>
           <p>{{ a.stage.name }}</p>
+          <p v-if="a.stage.reviewUpdate">{{ a.stage.source }}</p>
         </div>
       </div>
       <div class="spec">

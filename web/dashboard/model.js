@@ -168,7 +168,7 @@ export function createModel(source) {
     return a.workers.some((w) => w.Running < Number(w.Replicas))
   }
   function markStatus(a) {
-    return a.registered ? 'Registered' : a.stopped ? 'Stopped' : health(a) ? 'Attention' : 'Running'
+    return a.registered ? 'Registered' : a.stopped ? 'Stopped' : health(a) ? 'Attention' : a.privatePreview ? 'Private preview' : 'Running'
   }
   const ranges = ['1h', '6h', '24h', '7d']
   // A source may supply the server's own facts and metric cards. Without
@@ -540,10 +540,7 @@ export function createModel(source) {
                     job('Runtime installed', v.Name + ' ' + v.Version)
                   }
                 )
-              create()
-              setType(types.findIndex((k) => k[0] === v.Name))
-              modal.value.values.version = v.Version
-              advance()
+              create({ runtime: v.Name, version: v.Version })
             }, '', s.live ? 'selectRuntime' : 'create')
           )
         )
@@ -1161,7 +1158,10 @@ export function createModel(source) {
     const power = a.stopped
       ? item('Start site', 'play', () => stopSite(a), { disabled: missing('stopSite') || (s.live && (!a.container || a.staging || !a.rev)) })
       : item('Stop site', 'square', () => stopSite(a), { color: 'error', class: 'stopAction', disabled: missing('stopSite') || (s.live && (!a.container || a.staging || !a.rev)) })
-    return [access, changes, pages, [power]]
+    const controls = [power]
+    if (!s.live && s.flow && a.container && !a.stopped)
+      controls.unshift(item('Restart', 'refresh-cw', () => s.flow.restart(a), { disabled: s.flow.deploying(a) }))
+    return [access, changes, pages, controls]
   }
   watch(
     () => s.mode,
@@ -1185,7 +1185,7 @@ export function createModel(source) {
   const ctx = { act, active, add, centerActiveTab, checkmark, choose, cli, closePanel, collection, conf, confirm, copyDomain, curr, del, dialog, dismiss, download, editing, exists, filtered, focused, form, fsUI, hasChanges, health, host, info, inlineAt, jump, label, markStatus, modal, note, open, panels, pill, ranges, recordsFor, row, s, saveEdit, selectServerTab, serverNav, serverTabs, showMetric, shownPanels, siteActions, stages, submit, tab, tabDrafts, table, tabs, timer, update, validDomain }
   const provided = source.actions(ctx)
   const x = new Proxy(provided, { get: (t, k) => (k in t ? t[k] : notConnected) })
-  const { accountEdit, activate, advance, backup, capture, changeStage, clone, cooldown, create, dbUser, deploy, directory, drafts, dropStage, edit, editDomains, editList, editWorker, expiry, fileActions, fileAdd, fileSet, fm, go, job, leaveAuth, login, logout, logs, exportLogs, olderLogs, makeBackup, manualSnapshot, metricData, metricVal, newDB, pause, problems, promote, purge, readAdminSetup, record, remove, resolveError, retire, rollback, rootPath, route, runCapture, runChecks, scheduleBackup, serverReload, service, setType, setupKey, simulate, startBackup, stopSite, switchAuth, syncAdminSetup, taskDetails, testStage, tick, uuid } = x
+  const { accountEdit, activate, backup, capture, changeStage, clone, cooldown, create, dbUser, deploy, directory, drafts, dropStage, edit, editDomains, editList, editWorker, expiry, fileActions, fileAdd, fileSet, fm, go, job, leaveAuth, login, logout, logs, exportLogs, olderLogs, makeBackup, manualSnapshot, metricData, metricVal, newDB, pause, problems, promote, purge, readAdminSetup, record, remove, resolveError, retire, rollback, rootPath, route, runCapture, runChecks, scheduleBackup, serverReload, service, setupKey, simulate, startBackup, stopSite, switchAuth, syncAdminSetup, taskDetails, testStage, tick, uuid } = x
   const off = (name) => (name in provided ? {} :
     { disabled: true, 'aria-disabled': 'true', title: 'Not connected yet' })
   provided.start?.()
@@ -1269,8 +1269,6 @@ export function createModel(source) {
     info,
     edit,
     create,
-    setType,
-    advance,
     backup,
     deploy,
     clone,

@@ -85,9 +85,12 @@ export default {
       />
       <div v-else class="workSpace" :inert="s.mobile">
         <main class="frame">
+          <slot name="walkthrough" />
           <SitesView />
           <template v-if="curr">
-            <SiteHeader />
+            <SiteHeader>
+              <template v-if="$slots.siteActions" #actions><slot name="siteActions" /></template>
+            </SiteHeader>
             <NotConnected v-if="!ready" />
             <template v-else>
             <DomainSettings />
@@ -95,7 +98,9 @@ export default {
               v-if="s.live && curr.detailLoaded && (s.page === 'Deployments' || s.page === 'Overview')"
               :key="curr.id + s.page" :site="curr" :overview="s.page === 'Overview'"
             />
+            <slot v-if="s.page === 'Overview'" name="overview" />
             <SiteOverview />
+            <slot v-if="s.page === 'Overview'" name="activity" />
             <BackupStatus />
 
             <SiteStaging />

@@ -1,0 +1,186 @@
+// End-to-end checks for the review only. No server or registry is contacted.
+const assert = require('node:assert/strict')
+const engines = require(process.env.PLAYWRIGHT_CORE || 'playwright-core')
+
+async function exercise(browser, width) {
+  const page = await browser.newPage({ viewport: { width, height: width === 390 ? 844 : 810 } })
+  page.setDefaultTimeout(9000)
+  const errors = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  page.on('console', (message) => {
+    if (['error', 'warning'].includes(message.type())) errors.push(message.text().slice(0, 200))
+  })
+  page.on('request', (request) => {
+    if (!/^(http:\/\/localhost:9445\/|blob:|data:)/.test(request.url()) || request.method() !== 'GET')
+      errors.push(request.url())
+  })
+  const button = (name, root = page) => root.getByRole('button', { name, exact: true })
+  const click = async (name, root) => button(name, root).click()
+  const dialog = page.getByRole('dialog')
+  const see = (text) => page.getByText(text, { exact: true }).first().waitFor()
+  const result = (text) => page.locator('.reviewResult').filter({ hasText: text }).waitFor()
+  const shot = async (name) => {
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), name + ' overflow')
+    if (process.env.REVIEW_SHOTS)
+      await page.screenshot({ path: process.env.REVIEW_SHOTS + '/' + width + '-' + name + '.png' })
+  }
+  const section = async (name) => {
+    if (width === 390) {
+      await click('All Site sections')
+      await page.getByRole('menuitem', { name, exact: true }).click()
+    } else await page.getByRole('tab', { name, exact: true }).click()
+  }
+  const variable = async (key, save, deploying = false) => {
+    if (!(await button('Add variable').isVisible())) await page.locator('#environment .panel-toggle').click()
+    await click('Add variable')
+    await dialog.getByLabel('Name', { exact: true }).fill(key)
+    await dialog.getByPlaceholder('Sample value only').fill('sample-secret-123')
+    if (deploying) {
+      assert(await button('Save and restart', dialog).isDisabled())
+      assert(await button('Save for later', dialog).isEnabled())
+      await dialog.getByText(/A deployment is running for northline.app/).waitFor()
+      await dialog.getByPlaceholder('Sample value only').press('Enter')
+      assert(await dialog.isVisible())
+    }
+    await shot(deploying ? 'variable-during-update' : 'variable')
+    await click(save, dialog)
+    await dialog.waitFor({ state: 'hidden' })
+    assert(!(await page.locator('body').innerText()).includes('sample-secret-123'))
+  }
+  try {
+    await page.goto('http://localhost:9445/#/sites')
+    if (width === 390) {
+      await click('Account')
+      await click('Dark mode')
+      await page.keyboard.press('Escape')
+    }
+    await click('Quick actions for northline.app')
+    await page.getByRole('menuitem', { name: 'Restart', exact: true }).click()
+    await result('Restart complete · northline.app')
+    await click('northline.app')
+    await section('Settings')
+    await button('Stop site').waitFor()
+    await button('Restart').scrollIntoViewIfNeeded()
+    await shot('restart')
+    await click('Restart')
+    await result('Restart complete')
+    await see('PHP 8.4 · Live revision r36')
+    await variable('SAMPLE_ONE', 'Save for later')
+    await see('Restart required')
+    await page.locator('.reviewEnvironment').scrollIntoViewIfNeeded()
+    await shot('pending')
+    await section('Overview')
+    await section('Settings')
+    await click('Restart now')
+    await see('Restart complete. All saved variables are in use.')
+    await variable('SAMPLE_TWO', 'Save and restart')
+    await see('Restart complete. All saved variables are in use.')
+    assert.equal(await page.getByText('Restart required').count(), 0)
+    await see('SAMPLE_TWO')
+    await see('SAMPLE_ONE')
+    console.log(width, 'variable saves, delayed restart and masked values')
+
+    await section('Overview')
+    await click('Deploy')
+    await shot('update')
+    await click('Deploy update')
+    await page.locator('.guide .backLink').click()
+    await button('View progress').waitFor()
+    await click('Add site')
+    await page.locator('.types button').first().click()
+    await click('shop')
+    await page.getByPlaceholder('shop.example.com').fill('parallel.example.test')
+    await page.getByRole('button', { name: /^Only me for now/ }).click()
+    await click('Create private preview')
+    await see('Creating parallel.example.test')
+    await page.locator('.guide .backLink').click()
+    await page.locator('.reviewResults .flowBanner').nth(1).waitFor()
+    await shot('parallel')
+    await click('Open result', page.locator('.flowBanner').filter({ hasText: 'parallel.example.test' }))
+    await see('Private preview')
+    await click('Put online')
+    await see('Put parallel.example.test online?')
+    assert.equal(await dialog.locator('input').count(), 0)
+    await shot('publish')
+    await click('Cancel', dialog)
+    await see('Private preview')
+    await click('Put online')
+    await click('Put online', dialog)
+    await result('parallel.example.test is online')
+    await shot('published')
+    console.log(width, 'concurrent deployment, publish and cancellation')
+
+    await page.locator('.siteBack .backLink').click()
+    await click('Open result', page.locator('.flowBanner').filter({ hasText: 'northline.app' }))
+    await result('Revision r37')
+    await click('Deploy')
+    await see('Deploy update')
+    assert.equal(
+      await page
+        .locator('.guide')
+        .getByText(/simulate|scenario|gift cards/i)
+        .count(),
+      0
+    )
+    await page.locator('.reviewScenarios summary').click()
+    await page.getByLabel('Failed health check').check()
+    await click('Deploy update')
+    await see('The private health check failed')
+    await click('Try again')
+    await result('Revision r38')
+    await click('Roll back')
+    await see('Roll back northline.app?')
+    assert.equal(await dialog.locator('input').count(), 0)
+    assert.match(await dialog.innerText(), /r38[\s\S]*r37/)
+    await shot('rollback')
+    await click('Cancel', dialog)
+    await see('PHP 8.4 · Live revision r38')
+    await click('Roll back')
+    await click('Roll back', dialog)
+    await result('Rolled back to r37 as r39')
+    assert(page.url().endsWith('/overview'))
+    await click('Back up')
+    await click('Start backup', dialog)
+    await result('Backing up')
+    await result('Backup completed')
+    assert(page.url().endsWith('/overview'))
+    await shot('backup')
+    console.log(width, 'repeat deployment, failure recovery, rollback and in-place backup')
+
+    await click('Deploy')
+    await click('Deploy update')
+    await page.locator('.guide .backLink').click()
+    await click('Quick actions for northline.app')
+    assert(await page.getByRole('menuitem', { name: 'Restart', exact: true }).isDisabled())
+    await page.keyboard.press('Escape')
+    await click('northline.app')
+    await section('Settings')
+    assert(await button('Restart').isDisabled())
+    await variable('SAMPLE_THREE', 'Save for later', true)
+    await see('Restart required')
+    assert(await button('Restart now').isDisabled())
+    await button('Open result').waitFor()
+    await see('Restart required')
+    assert(await button('Restart now').isEnabled())
+    await click('Restart now')
+    await see('Restart complete. All saved variables are in use.')
+    assert.equal(await page.getByText('Restart required').count(), 0)
+    console.log(width, 'standalone restart, deployment exclusion and deferred variable application')
+    assert.deepEqual(errors, [])
+  } catch (e) {
+    console.log(page.url(), (await page.locator('body').innerText()).slice(-600), errors)
+    throw e
+  } finally {
+    await page.close()
+  }
+}
+
+;(async () => {
+  const engine = process.argv[2] || 'chromium'
+  const browser = await engines[engine].launch(engine === 'chromium' ? { channel: 'chrome' } : {})
+  try {
+    for (const width of [1366, 390]) await exercise(browser, width)
+  } finally {
+    await browser.close()
+  }
+})()
