@@ -4,6 +4,8 @@ Keelstead is a free, open-source, self-hosted platform for deploying, managing a
 
 Use Keelstead to rehearse a PHP upgrade. Clone a site into private staging, test a newer PHP version, promote the exact image that passed and roll back the code while keeping new orders and uploads. Go and Node.js services, static websites, prebuilt HTTP images and reverse proxies share the same release history and routing controls.
 
+**[v0.3.14 accepted for release](docs/milestones/v0.3.14.md#package-identity) · 24 December 2026 · Tag pending.** Every site type can use a folder inside its release, such as `public` for Laravel. A reverse proxy can serve uploaded files before its application. Read the [upgrade guide](docs/UPGRADE-v0.3.14.md) first: the new inventory version is one-way.
+
 **[v0.3.13 released and tagged](docs/milestones/v0.3.13.md#package-identity) · 23 December 2026.** The dashboard can create PostgreSQL databases, schedule daily backups, verify archives, preview retention, cancel waiting jobs and copy uploads privately to staging.
 
 **[v0.3.12 released and tagged](docs/milestones/v0.3.12.md#package-identity) · 22 December 2026.** The dashboard can manage worker groups and a production scheduler, update settings and write-only secrets, and enable persistent uploads.
