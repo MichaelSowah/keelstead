@@ -30,7 +30,7 @@ export interface Stage { id: keyof typeof labels; state: string; code?: string }
 export const validStages = (x: unknown): x is Stage[] => Array.isArray(x) &&
   x.map(s => s?.id).join() === Object.keys(labels).join() && x.every(s => typeof s.state === 'string' && Object.hasOwn(notes, s.state))
 
-export type UpdateJob = Job & { stages?: Stage[]; next?: string; committedRevision?: number }
+export type UpdateJob = Job & { stages?: Stage[]; next?: string; candidateId?: string; committedRevision?: number }
 export function updateView(job: UpdateJob, name: string) {
   const all = validStages(job.stages) ? job.stages : []
   const steps = all.filter(s => s.id !== 'backup' || s.state !== 'skipped')
@@ -59,9 +59,11 @@ export function updateView(job: UpdateJob, name: string) {
   if (job.state === 'cancelled' && !all.some(s => s.state === 'done')) return view('stopped', 'Update cancelled', kept + 'Nothing was changed.', ['overview'])
   if (job.resultCode === 'stale_plan')
     return view('stopped', 'The site changed during the update', 'No version was switched. Check the site before trying again.', ['overview'])
-  if (job.next === 'continue')
+  if (job.next === 'continue' && validID(job.candidateId!))
     return view('stopped', 'The update stopped before the switch', kept + 'The new version passed its private check and is ready. ' +
       (job.resultCode === 'ready_to_continue' ? 'Continue with it or keep the current version.' : jobResult(job.state, job.resultCode)), ['continue', 'keep'])
+  if (job.resultCode === 'ready_to_continue')
+    return view('stopped', 'The update didn’t go online', kept + 'The release this update prepared is no longer waiting.', ['overview'])
   const again = job.next === 'deploy' ? ['again', 'overview'] : ['overview']
   if (job.resultCode === 'readiness_failed') return view('stopped', 'The private health check failed', kept + 'No traffic was switched.', again)
   return view('stopped', 'The update didn’t go online', kept + jobResult(job.state, job.resultCode), again)
@@ -70,7 +72,7 @@ export function updateView(job: UpdateJob, name: string) {
 type Send = (action: string, id: string, signal: AbortSignal, body: object, key?: string) => Promise<any>
 // One click: review, check that nothing more is asked, then submit. After an
 // uncertain reply run sends the same request again, never a new one.
-export function oneRequest(send: Send, site: { id: string; name: string; rev: number }, action: string, selection: object) {
+export function oneRequest(send: Send, site: { id: string; name: string; rev: number }, action: string, selection: { candidateId?: string }) {
   let saved: { key: string; body: object } | undefined
   return {
     get uncertain() { return !!saved },
@@ -79,7 +81,7 @@ export function oneRequest(send: Send, site: { id: string; name: string; rev: nu
         const plan = await send(action, site.id, signal, selection)
         signal.throwIfAborted()
         const asks = needs(plan?.requires)
-        if (plan?.action !== action || plan.domain !== site.name || plan.revision !== site.rev || !/^[a-f0-9]{64}$/.test(plan.planDigest))
+        if (plan?.action !== action || (plan.candidateId || '') !== (selection.candidateId || '') || plan.domain !== site.name || plan.revision !== site.rev || !/^[a-f0-9]{64}$/.test(plan.planDigest))
           throw new Failure(409, 'stale_plan')
         if (!asks || asks.domain || asks.password || plan.publish !== false) throw new Failure(409, 'review_required')
         saved = { key: crypto.randomUUID(), body: { ...selection, expectedRevision: plan.revision, planDigest: plan.planDigest } }

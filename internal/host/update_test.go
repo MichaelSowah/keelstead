@@ -308,10 +308,15 @@ func stageLine(stages []management.Stage) string {
 }
 
 func TestUpdateStageRead(t *testing.T) {
+	ready := ""
 	check := func(m SiteManager, id string, backup bool, state, code, want, next string) {
 		t.Helper()
-		stages, step, e := m.ManagementUpdate(t.Context(), id, backup, state, code)
+		stages, step, candidate, e := m.ManagementUpdate(t.Context(), id, backup, state, code)
 		must(t, e)
+		// Continue and Keep current version name the update's own release.
+		if (step == "continue") != (candidate != "") || candidate != "" && candidate != ready {
+			t.Fatal(step, candidate, ready)
+		}
 		if got := stageLine(stages); got != want || step != next {
 			t.Fatalf("got %q %q\nwant %q %q", got, step, want, next)
 		}
@@ -335,12 +340,35 @@ func TestUpdateStageRead(t *testing.T) {
 		t.Fatal(out)
 	}
 	d.start = nil
-	check(m, j.ID, false, agent.Failed, "ready_to_continue", "backup done, download done, test done, switch failed ready_to_continue", "continue")
-	routes.broken = false
 	s, e := m.recorded(s.Domain)
 	must(t, e)
+	ready = s.Candidate.ID
+	check(m, j.ID, false, agent.Failed, "ready_to_continue", "backup done, download done, test done, switch failed ready_to_continue", "continue")
+	routes.broken = false
 	s = applyDeployment(t, m, s, "discard", management.Selection{Candidate: s.Candidate.ID})
 	check(m, j.ID, false, agent.Failed, "ready_to_continue", "backup done, download done, test done, switch failed ready_to_continue", "")
+	// Another release that waits now does not belong to this update, and the
+	// old one can no longer be named.
+	s, e = m.recorded(s.Domain)
+	must(t, e)
+	old := j.ID
+	s = applyDeployment(t, m, s, "launch", management.Selection{Digest: updateDigest})
+	s, e = m.recorded(s.Domain)
+	must(t, e)
+	if s.Candidate.Step != "ready" || s.Candidate.ID == ready {
+		t.Fatal(s.Candidate)
+	}
+	check(m, old, false, agent.Failed, "ready_to_continue", "backup done, download done, test done, switch failed ready_to_continue", "")
+	for _, action := range []string{"activate", "discard"} {
+		in := management.Selection{Candidate: ready}
+		if action == "activate" {
+			in.Visibility = s.Mode
+		}
+		if _, _, e = m.ManagementDeployment(t.Context(), s.ID, action, in); !errors.Is(e, agent.Refusal("stale_plan")) {
+			t.Fatal(action, e)
+		}
+	}
+	s = applyDeployment(t, m, s, "discard", management.Selection{Candidate: s.Candidate.ID})
 
 	in.Backup = false
 	d.pull = func() error { return engine.ErrImagePull }
@@ -358,4 +386,25 @@ func TestUpdateStageRead(t *testing.T) {
 	j, r = reviewDeployment(t, m, s, "update", in)
 	m.Execute(t.Context(), j, r, func() bool { return true })
 	check(m, j.ID, false, agent.Success, "", "backup skipped, download done, test done, switch done", "")
+}
+
+// The way back to v0.3.14 pauses dispatch. The dashboard refuses actions
+// then, but the terminal commands still settle a private release.
+func TestSettleReleaseWhilePaused(t *testing.T) {
+	m, _, _, s := updateLab(t)
+	a, stop := labAgent(t, m)
+	defer stop()
+	a.call("pause", "", nil)
+	image := s.Repository + "@" + updateDigest
+	c, err := m.Launch(t.Context(), s.Domain, image, s.Revision)
+	must(t, err)
+	must(t, m.Discard(s.Domain, c.ID))
+	c, err = m.Launch(t.Context(), s.Domain, image, s.Revision)
+	must(t, err)
+	must(t, m.Activate(t.Context(), s.Domain, c.ID, s.Mode, s.Revision))
+	after, err := m.recorded(s.Domain)
+	must(t, err)
+	if after.Revision != s.Revision+1 || after.Candidate.Open() {
+		t.Fatal(after.Revision, after.Candidate)
+	}
 }

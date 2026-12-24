@@ -130,12 +130,13 @@ func TestUpdateRecovery(t *testing.T) {
 
 type stageHost struct {
 	*readHost
-	asked []any
+	asked   []any
+	release string
 }
 
-func (h *stageHost) ManagementUpdate(_ context.Context, id string, backup bool, state, code string) ([]management.Stage, string, error) {
+func (h *stageHost) ManagementUpdate(_ context.Context, id string, backup bool, state, code string) ([]management.Stage, string, string, error) {
 	h.asked = []any{id, backup, state, code}
-	return []management.Stage{{ID: "switch", State: "failed", Code: code}}, "continue", nil
+	return []management.Stage{{ID: "switch", State: "failed", Code: code}}, "continue", h.release, nil
 }
 
 // The progress page reads one job. It gets the stages, the reason for
@@ -145,7 +146,7 @@ func TestUpdateJobRead(t *testing.T) {
 	id := l.check(updateBody(r), "accepted").Submission.JobID
 	queued, e := l.s.lookup(id)
 	must(t, e)
-	h := &stageHost{readHost: &readHost{binding: queued.Binding}}
+	h := &stageHost{readHost: &readHost{binding: queued.Binding}, release: uuid.NewString()}
 	read := func() *management.JobStatus {
 		t.Helper()
 		j, e := l.queue.managementJob(t.Context(), h, id)
@@ -194,7 +195,7 @@ func TestUpdateJobRead(t *testing.T) {
 		must(t, e)
 		_, e = l.s.db.Exec("UPDATE api_actions SET state=?,outcome=? WHERE job=?", tc.out.State, tc.out.Info, id)
 		must(t, e)
-		if j = read(); j.ResultCode != tc.code || j.CommittedRevision != tc.revision || j.Next != "continue" {
+		if j = read(); j.ResultCode != tc.code || j.CommittedRevision != tc.revision || j.Next != "continue" || j.CandidateID != h.release {
 			t.Fatal(tc, j)
 		}
 	}

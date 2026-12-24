@@ -254,8 +254,9 @@ func (m SiteManager) repairSite(db *inventory.Store, h inventory.Server, id stri
 }
 
 // ManagementUpdate reads the stages of one update from the records they
-// leave anyway. State and code are the queue's.
-func (m SiteManager) ManagementUpdate(ctx context.Context, id string, backup bool, state, code string) ([]management.Stage, string, error) {
+// leave anyway. State and code are the queue's. It also returns what the
+// operator can do next and, to continue, the private release this is about.
+func (m SiteManager) ManagementUpdate(ctx context.Context, id string, backup bool, state, code string) ([]management.Stage, string, string, error) {
 	var u inventory.UpdateSteps
 	waiting := false
 	err := m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) error {
@@ -270,11 +271,11 @@ func (m SiteManager) ManagementUpdate(ctx context.Context, id string, backup boo
 		return e
 	})
 	if err != nil {
-		return nil, "", err
+		return nil, "", "", err
 	}
 	attempts, err := m.BackupHistory()
 	if err != nil {
-		return nil, "", err
+		return nil, "", "", err
 	}
 	saved := false
 	for _, a := range attempts {
@@ -308,13 +309,13 @@ func (m SiteManager) ManagementUpdate(ctx context.Context, id string, backup boo
 			s.State, open = "unknown", true
 		}
 	}
-	next := ""
 	if state == agent.Failed || state == agent.Cancelled {
 		if waiting {
-			next = "continue"
-		} else if !tested {
-			next = "deploy"
+			return stages, "continue", u.Candidate, nil
+		}
+		if !tested {
+			return stages, "deploy", "", nil
 		}
 	}
-	return stages, next, nil
+	return stages, "", "", nil
 }

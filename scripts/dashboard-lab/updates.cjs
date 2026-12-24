@@ -91,32 +91,44 @@ module.exports = async function updates({p,base,site,report,check,sizes,dialog,a
   await release()
 
   // The check passed but the switch did not: continue, or keep this version.
+  const prepared = '22222222-2222-4222-8222-222222222222', named = []
+  const note = r => { if (r.method()==='POST' && /\/(activate|discard)(\/preview)?$/.test(r.url())) named.push(r.postDataJSON().candidateId) }
   const ready = async () => {
-    const undo = await hold({state:'failed',resultCode:'ready_to_continue',stages:stages('done','done','done','failed'),next:'continue'})
-    await p.route('**/api/v1'+site+'/candidate',r=>r.fulfill({json:{environmentId:site.split('/').pop(),candidate:{
-      id:'22222222-2222-4222-8222-222222222222',step:'ready',digest,kind:'image',runtime:'',folder:'',files:null}}}))
+    const undo = await hold({state:'failed',resultCode:'ready_to_continue',stages:stages('done','done','done','failed'),next:'continue',candidateId:prepared})
     await p.goto('about:blank')
     await p.goto(progress)
     await p.getByRole('button',{name:'Continue',exact:true}).waitFor()
-    return async () => { await undo(); await p.unroute('**/api/v1'+site+'/candidate') }
+    return undo
   }
   let undo = await ready()
   await sizes('update-ready',async()=>{})
   const activated = sent('activate'), discarded = sent('discard')
   await undo()
-  await p.route('**/api/v1'+site+'/candidate',r=>r.fulfill({json:{environmentId:site.split('/').pop(),candidate:{
-    id:'22222222-2222-4222-8222-222222222222',step:'ready',digest,kind:'image',runtime:'',folder:'',files:null}}}))
+  p.on('request',note)
   await click('Continue')
   await result.filter({hasText:'Revision r37 is online.'}).waitFor({timeout:12000})
   assert.equal(sent('activate'),activated+1)
   undo = await ready()
   await undo()
-  await p.route('**/api/v1'+site+'/candidate',r=>r.fulfill({json:{environmentId:site.split('/').pop(),candidate:{
-    id:'22222222-2222-4222-8222-222222222222',step:'ready',digest,kind:'image',runtime:'',folder:'',files:null}}}))
   await click('Keep current version')
   await result.filter({hasText:'Update cancelled. Revision r36 is unchanged.'}).waitFor({timeout:12000})
   assert.equal(sent('discard'),discarded+1)
-  await p.unroute('**/api/v1'+site+'/candidate')
+  p.off('request',note)
+  assert.deepEqual([...new Set(named)],[prepared])
+  // Another tab replaced the release. Neither button may touch the new one.
+  for (const [name,verb] of [['Continue','activate'],['Keep current version','discard']]) {
+    undo = await ready()
+    await undo()
+    undo = await hold({state:'failed',resultCode:'ready_to_continue',stages:stages('done','done','done','failed'),next:''})
+    const count = sent(verb)
+    await p.route('**/'+verb+'/preview',r=>r.fulfill({status:409,json:{code:'stale_plan'}}),{times:1})
+    await click(name)
+    await p.getByRole('alert').filter({hasText:'This site changed. Nothing was done.'}).waitFor()
+    await p.getByRole('button',{name,exact:true}).waitFor({state:'detached'})
+    assert.equal(sent(verb),count)
+    if (verb === 'activate') await check('update-replaced')
+    await undo()
+  }
 
   // Another site's job is never shown here.
   await p.goto('about:blank')
@@ -210,6 +222,20 @@ module.exports = async function updates({p,base,site,report,check,sizes,dialog,a
   assert.equal(sent('restart'),1)
   assert.match(p.url(),/#deployments$/)
   await sizes('restart-done',async()=>{})
+  // Leave during a restart and come back after it ended. Its buttons work.
+  await open(0,'#deployments')
+  release = await hold({operation:'restart',state:'running'})
+  await click('Restart site')
+  await result.filter({hasText:'Restarting northline.app'}).waitFor()
+  await p.getByRole('tab',{name:'Overview'}).or(p.getByRole('link',{name:'Overview',exact:true})).first().click()
+  await p.locator('button:disabled',{hasText:'Roll back'}).waitFor()
+  await click('Sites')
+  await p.locator('.siteTitle').waitFor({state:'detached'})
+  await release()
+  await p.waitForTimeout(5000)
+  await p.goBack()
+  await result.filter({hasText:'Restarted. Revision r37 is online.'}).waitFor({timeout:12000})
+  for (const name of ['Deploy','Roll back']) assert(await p.getByRole('button',{name,exact:true}).first().isEnabled(),name)
   await open(5,'#deployments')
   await click('Start site')
   await result.filter({hasText:'render.example.test is online again.'}).waitFor({timeout:12000})
@@ -226,7 +252,7 @@ module.exports = async function updates({p,base,site,report,check,sizes,dialog,a
   })
   await click('Restart site')
   await dialog().waitFor()
-  assert.equal(sent('restart'),1)
+  assert.equal(sent('restart'),2)
   await dialog().getByRole('button',{name:'Cancel',exact:true}).click()
   await p.goto('about:blank')
 }

@@ -58,7 +58,7 @@ test('a failed update says what is online and offers only safe choices', () => {
   assert.equal(health.title, 'The private health check failed')
   assert.match(health.text, /shop\.test is still on revision r7/)
   assert.deepEqual(health.actions, ['again', 'overview'])
-  const ready = updateView(job('failed', 'ready_to_continue', stages('done', 'done', 'done', 'failed'), { next: 'continue' }), 'shop.test')
+  const ready = updateView(job('failed', 'ready_to_continue', stages('done', 'done', 'done', 'failed'), { next: 'continue', candidateId: '22222222-2222-4222-8222-222222222222' }), 'shop.test')
   assert.deepEqual(ready.actions, ['continue', 'keep'])
   assert.match(ready.text, /still on revision r7/)
   const pull = updateView(job('failed', 'image_pull_failed', stages('done', 'failed', 'skipped', 'skipped'), { next: 'deploy' }), 'shop.test')
@@ -70,6 +70,8 @@ test('a failed update says what is online and offers only safe choices', () => {
   // The site moved on: neither the server nor the page offers a choice.
   const later = updateView(job('failed', 'ready_to_continue', stages('done', 'done', 'done', 'failed')), 'shop.test')
   assert.deepEqual(later.actions, ['overview'])
+  assert.match(later.text, /no longer waiting/)
+  assert.doesNotMatch(later.text, /Continue|Keep/)
 })
 
 test('an unproven result is never offered again', () => {
@@ -99,7 +101,7 @@ test('one click reviews and submits once, and a retry repeats the same request',
   const { oneRequest } = await import('../src/update.ts')
   const site = { id: '11111111-1111-4111-8111-111111111111', name: 'shop.test', rev: 7 }
   const jobId = '22222222-2222-4222-8222-222222222222'
-  const plan = { action: 'restart', domain: 'shop.test', revision: 7, publish: false, requires: [], planDigest: 'b'.repeat(64) }
+  const plan = { action: 'restart', domain: 'shop.test', revision: 7, candidateId: '', publish: false, requires: [], planDigest: 'b'.repeat(64) }
   const signal = new AbortController().signal
   const calls = []
   let replies = [plan, { jobId }]
@@ -137,7 +139,7 @@ test('one click reviews and submits once, and a retry repeats the same request',
 
   // Anything that needs the operator, or names another site, is never submitted.
   for (const bad of [{ requires: ['password'] }, { requires: undefined }, { publish: true }, { domain: 'other.test' },
-    { revision: 8 }, { action: 'stop' }, { planDigest: '' }]) {
+    { revision: 8 }, { action: 'stop' }, { planDigest: '' }, { candidateId: jobId }]) {
     calls.length = 0
     replies = [{ ...plan, ...bad }]
     await assert.rejects(oneRequest(send, site, 'restart', {}).run(signal), JSON.stringify(bad))

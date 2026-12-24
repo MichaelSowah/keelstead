@@ -535,6 +535,9 @@ type JobStatus struct {
 	// after it ended without switching: "continue" or "deploy".
 	Stages []Stage `json:"stages,omitempty"`
 	Next   string  `json:"next,omitempty"`
+	// CandidateID is the private release "continue" is about. A dashboard
+	// must act on this one, never on whichever release waits now.
+	CandidateID string `json:"candidateId,omitempty"`
 }
 
 // Stage is one recorded part of a joined request: pending, running, done,

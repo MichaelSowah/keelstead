@@ -401,7 +401,7 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 		}
 	}
 	if lookup, ok := reader.(interface {
-		ManagementUpdate(ctx context.Context, id string, backup bool, state, code string) ([]management.Stage, string, error)
+		ManagementUpdate(ctx context.Context, id string, backup bool, state, code string) ([]management.Stage, string, string, error)
 	}); ok && active && h.operation == "update" {
 		// The sealed choice is erased when the job ends. By then the backup
 		// history answers for it.
@@ -416,7 +416,7 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 		if code == "failed" {
 			code = ""
 		}
-		if out.Stages, out.Next, err = lookup.ManagementUpdate(ctx, id, planned, h.state, code); err != nil {
+		if out.Stages, out.Next, out.CandidateID, err = lookup.ManagementUpdate(ctx, id, planned, h.state, code); err != nil {
 			return nil, err
 		}
 	}

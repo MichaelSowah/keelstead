@@ -5,7 +5,7 @@ import { reactive, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Failure, request, validSummary } from '../api'
 import { finished } from '../backups'
-import { readCandidate, readSources } from '../deployments'
+import { readSources } from '../deployments'
 import { pending } from '../presentation'
 import { openRequests, releaseDigest, updateView } from '../update'
 import { errors } from './refusals.js'
@@ -29,6 +29,7 @@ export function siteUpdates({ s, c, curr, go, note, openDialog }) {
   const router = useRouter()
   const requests = openRequests(c.applicationRequest)
   const { send, unanswered } = requests
+  const acting = new Set()
   const flow = reactive({
     plan: null, view: null, job: '', problem: '', retry: '', busy: false, origin: 'Overview',
     deploy, choose, results: {}, recent: { site: '', items: [] }
@@ -87,10 +88,20 @@ export function siteUpdates({ s, c, curr, go, note, openDialog }) {
       flow.recent = { site: site.id, items: page.items }
       const open = page.items.find((j) => pending(j.state) && followed.includes(j.operation))
       if (open) await watchJob(open.id, site, signal)
+      else if (unsettled(site)) {
+        // It ended while this site was closed. Read how.
+        const { job } = flow.results[site.id]
+        if (job) await watchJob(job, site, signal)
+        else delete flow.results[site.id]
+      }
     } catch (e) {
-      if (!signal.aborted) c.lookupFailure(e)
+      if (signal.aborted) return
+      if (unsettled(site)) flow.results[site.id] = { ...flow.results[site.id], kind: 'review', text: unreadable }
+      c.lookupFailure(e)
     }
   }
+  // Progress that nothing on this page follows any more.
+  const unsettled = (site) => flow.results[site.id]?.kind === 'working' && !acting.has(site.id)
   async function watchJob(id, site, signal) {
     let end
     try {
@@ -108,12 +119,15 @@ export function siteUpdates({ s, c, curr, go, note, openDialog }) {
     : (view.steps.find((x) => x.state === 'running')?.label || view.title) + '…'
 
   // One click. Anything the server still wants to ask opens its dialog.
-  const acting = new Set()
   async function act(site, action, selection = {}, retry = false) {
     if (acting.has(site.id)) return
     acting.add(site.id)
     const here = () => s.area === 'site' && s.sid === site.id
-    const say = (kind, text, more) => here() ? (flow.results[site.id] = { kind, text, ...more }) : note(site.name + ' · ' + text)
+    // Progress shown on a site must end there, even while it is closed.
+    const say = (kind, text, more) => {
+      if (here() || flow.results[site.id]?.kind === 'working') flow.results[site.id] = { kind, text, ...more }
+      if (!here()) note(site.name + ' · ' + text)
+    }
     let id = ''
     const flight = new AbortController()
     const stop = watch(() => s.login, () => flight.abort(), { flush: 'sync' })
@@ -126,7 +140,7 @@ export function siteUpdates({ s, c, curr, go, note, openDialog }) {
         try { await watchJob(id, site, inner.signal) } finally { leave() }
       } else {
         const end = await follow(id, site, flight.signal, () => {})
-        if (end) { note(site.name + ' · ' + end.text); await c.refresh() }
+        if (end) { say(end.kind, end.text, { job: id }); await c.refresh() }
       }
     } catch (e) {
       if (flight.signal.aborted) return
@@ -198,7 +212,7 @@ export function siteUpdates({ s, c, curr, go, note, openDialog }) {
       let committed = 0
       const view = await follow(id, site, signal, (v, job) => {
         committed = job.committedRevision || 0
-        flow.view = { ...v, job: id, code: job.resultCode, revision: job.revision }
+        flow.view = { ...v, job: id, candidate: job.candidateId, code: job.resultCode, revision: job.revision }
       })
       if (!view || signal.aborted || view.kind !== 'done') return
       // An old link must not announce a revision that has been replaced.
@@ -210,13 +224,18 @@ export function siteUpdates({ s, c, curr, go, note, openDialog }) {
       c.lookupFailure(e)
     }
   }
+  // The site changed. Show what this update can still do, if anything.
+  async function reread(site, signal) {
+    await progressPage(flow.job, site, signal)
+    if (!signal.aborted) await c.refresh()
+  }
   async function finish(site, text) {
     flow.results[site.id] = { kind: 'done', text }
     await go(flow.origin, site)
     await c.refresh()
   }
   // Continue is Activate and Keep current version is Discard, both on the
-  // private release that is waiting now. The server reviews it again.
+  // release this update prepared. The server refuses if another one waits.
   async function choose(action) {
     const site = curr.value
     if (!site || flow.busy) return
@@ -229,15 +248,15 @@ export function siteUpdates({ s, c, curr, go, note, openDialog }) {
     const flight = new AbortController()
     const stop = watch(() => [s.login, s.sid, route.fullPath], () => flight.abort(), { flush: 'sync' })
     try {
-      const { candidate } = await readCandidate(site.id, flight.signal)
-      if (!candidate && !retry) throw new Failure(409, 'stale_plan')
-      const id = await send(site, op, { candidateId: candidate?.id, ...(op === 'activate' && { visibility: site.visibility }) }, flight.signal, retry)
+      const id = await send(site, op, { candidateId: flow.view.candidate, ...(op === 'activate' && { visibility: site.visibility }) }, flight.signal, retry)
       stop()
       await router.replace({ hash: '#deploy-update/' + id })
     } catch (e) {
       if (flight.signal.aborted) return
       if (unanswered(site, op)) flow.retry = op
-      flow.problem = reason(e, !!flow.retry)
+      if (e.code !== 'stale_plan') return (flow.problem = reason(e, !!flow.retry))
+      flow.problem = 'This site changed. Nothing was done.'
+      await reread(site, flight.signal)
     } finally {
       stop()
       flow.busy = false
