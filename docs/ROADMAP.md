@@ -32,9 +32,9 @@ This is the current version of the [original commercial platform roadmap](archiv
 - **Quality and price.** Aim for commercial-grade reliability and a free self-hosted release. No billing, mandatory hosted account or license activation is planned for v1.0. Long-term pricing remains open.
 - **Licensing.** Release the core, API, CLI, agent and dashboard under [AGPL-3.0-only](../LICENSE). Publish original documentation under [CC BY 4.0](../LICENSE-DOCS). Reserve the Keelstead name, logo and official artwork under the [branding policy](../TRADEMARKS.md).
 - **Scope.** Start with trusted operators on one Ubuntu 24.04 LTS server. Ship a dashboard, CLI, API, team permissions, diagnostics and recovery before the first stable release. Preserve identifiers and data ownership for multi-server management in v1.x.
-- **Stack.** Use Go for Keelstead and support hosted Go applications as a first-class runtime from v0.1. Embed SQLite and install native Caddy, PostgreSQL 16 and Docker Engine on Ubuntu. Run Go, PHP and generic HTTP images in containers. Caddy serves static files and proxies approved upstreams directly.
+- **Stack.** Use Go for Keelstead and support hosted Go applications as a first-class runtime from v0.1. Embed SQLite and install native Caddy, PostgreSQL 16 and Docker Engine on Ubuntu. Add MySQL in v0.4.2. Run Go, PHP and generic HTTP images in containers. Caddy serves static files and proxies approved upstreams directly.
 - **Dashboard.** Build a [Vue 3 + Nuxt UI + Vite single-page application](ARCHITECTURE.md#dashboard-delivery) on the build machine and serve embedded assets through Caddy and `keelstead-api`. Keep API operations in Go. The dashboard requires no Node.js service on the host.
-- **Releases.** CI builds PHP and Go images. The host accepts finished images by digest through the [CLI](CLI.md). A deployment-only CI job can invoke that operation over SSH. Keep site settings and secrets outside artifacts. Static bundles and proxy policies have their own versioned references. See the [CI/CD contract](CI-CD.md).
+- **Releases.** CI builds PHP and Go images. The host accepts finished images by digest through the [CLI](CLI.md). A deployment-only CI job can invoke that operation over SSH. Building from a repository or ZIP on the host arrives in [v0.4.3](#v04--php-end-to-end). CI stays supported. Keep site settings and secrets outside artifacts. Static bundles and proxy policies have their own versioned references. See the [CI/CD contract](CI-CD.md).
 - **Recovery.** Preserve Keelstead state, release artifacts and any site data as distinct recovery assets. Reverting an application, static directory or route preserves live records. Database recovery is a separate, explicit operation.
 
 See [product scope and comparison criteria](PRODUCT.md), [system boundaries](ARCHITECTURE.md) and [project names and installation paths](CONVENTIONS.md).
@@ -76,22 +76,130 @@ These are work checkpoints within one release. The [v0.1 checklist](milestones/v
 | [v0.2.1 · Backup and recovery · Closed](milestones/v0.2.1.md) | Isolate backup failures, recover one site, return recovered sites to service and rehearse migrations against masked data. | Prove partial capture and retention, recover pre-migration data, verify masking and exercise a public cutover over HTTPS. |
 | [v0.2.2 · Traffic switching and busy uploads](milestones/v0.2.2.md#vps-acceptance) · Closed | Switch existing routes by atomic rename and retry changing files individually. | Zero reloads during static, HTTPS proxy and Docker switches. Recovered PostgreSQL data and matching uploads from both site and host backups. |
 | [v0.3 · Operator dashboard and Node.js](#proposed-v03-checkpoints) · In development | Local job queue and agent, backup concurrency, worker groups, authenticated Go API, Vue dashboard and a separate Node.js preset. | Demonstrate all CLI types through Add Application, deploy a server-rendered app and restart management services without interrupting sites. |
-| v0.4 · Team operations and Python | Two-factor authentication, email alerts, team audit history, runtime catalog, team worker controls and Python preset. Email sign-in and a setup-code Create account page for the first administrator. Add users and site roles after 2FA and access review. | Demonstrate site boundaries, trace deployments, detect a failed backup and qualify a Python service. |
-| v0.4.1 · Domains and SSL | Aliases, primary-domain changes, automatic HTTPS renewal and imported certificates. Read-only certificate status shipped early in [v0.3.8](milestones/v0.3.8-domains.md). | Check ownership, conflicting names and recovery after a failed change. Review private-key handling and recovery separately. |
-| v0.4.2 · Scheduled tasks | Per-site cron-style tasks that run inside the site's container, with history and Run now. | Prove no overlap, deploy pauses, timeouts and container-only execution. |
-| v0.4.3 · Routing rules | Typed redirects, rewrites, approved service proxies, headers and a read-only generated Caddyfile. | Verify scope, redaction, validation and rollback of a rule change. |
-| v0.4.4 · Site protection | Site basic authentication, IP rules, bot filters and Cloudflare-only access. | Test proxy trust, site isolation and recovery from lockout. |
-| v0.4.5 · Server panel | Keelstead-owned service restarts, disk and capacity, firewall presets, panel access, notifications and alerts on the seven-day metric history. | Bound retention and resource use. Test access recovery and keep core service controls local. |
-| v0.4.6 · Files and SFTP | Browse read-only releases, manage files in uploads and grant scoped SFTP access by public key. | Test storage isolation, read-only releases, limits and account revocation. |
-| v0.4.7 · Runtime settings | PHP limits, allow-listed directives, ports and health paths saved as staging candidates. Root folders come in v0.3.14. | Change production only through promotion and roll back a bad setting. |
-| v0.5 · Updates and PHP-FPM | Signed releases, Keelstead upgrades, automated rebuilds, affected-site reports and PHP-FPM support | Recover an interrupted Keelstead upgrade and stage a patch for an existing application on each PHP engine. |
-| v0.6 · Docker Compose | Multi-service deployments, service dependencies, storage and recovery rules | Verify coordinated upgrades and restore a multi-service application. Publish the tested compatibility matrix. |
+| [v0.4 · PHP, end to end](#v04--php-end-to-end) · Next | Every control on a PHP site works in the dashboard, with the number of steps in the design preview. Six releases, v0.4.1 to v0.4.6. | Take one real Laravel application and one plain PHP application from nothing to daily running without a terminal. |
+| [v0.5 · Node.js and static sites](#v05-to-v07--the-other-types) | Finish Node.js, then Static, which reuses the Node.js builds. | One server-rendered application, one API and one built single-page application pass the [finish line](#when-a-type-is-finished). |
+| [v0.6 · Python and Go](#v05-to-v07--the-other-types) | Add the Python type, then finish Go. | One ASGI, one WSGI and one Go application pass the finish line. |
+| [v0.7 · WordPress, Docker and reverse proxy](#v05-to-v07--the-other-types) | Add the WordPress type, then finish the settings particular to Docker images and proxies. | A new WordPress site and all remaining types pass the finish line. |
+| [v0.8 · Team and server](#v08-to-v1x--beyond-one-site) | Accounts, roles, team audit, alerts and server settings. | Demonstrate site boundaries, trace a change to a person and detect a failed backup. |
+| [v0.9 · Updates and Docker Compose](#v08-to-v1x--beyond-one-site) | Signed releases, Keelstead upgrades, automated rebuilds and multi-service sites. | Recover an interrupted Keelstead upgrade. Coordinate the upgrade and restore of a multi-service application. |
 | v1.0 · Stable public release | Independent single-server installs, documented upgrades, support diagnostics, migration by restore | A second operator installs, upgrades and restores the platform on supported hardware using only the published guides. |
-| v1.x · Fleet operations | Server enrollment, capacity views, coordinated upgrades, site transfers and optional central management. Review provider snapshots, DNS, MySQL, database roles and external servers, cache engines, GitHub and CI grants. | Disconnect the controller, operate a host locally and reconcile state without replaying old jobs. Check access and recovery for each integration. |
+| v1.x · Fleet operations | Server enrollment, capacity views, coordinated upgrades, site transfers and optional central management. Review provider snapshots, DNS, external database servers and CI grants. | Disconnect the controller, operate a host locally and reconcile state without replaying old jobs. Check access and recovery for each integration. |
 
-The [dashboard proposal](milestones/post-v0.4-dashboard.md) places the remaining controls by [feature name](milestones/post-v0.4-dashboard.md#feature-map-and-preview-labels). Each action starts with its own security review. A refused action stays local while independent actions proceed. The sequence gives review order, not release dates.
+The [dashboard proposal](milestones/post-v0.4-dashboard.md) places the remaining controls by [feature name](milestones/post-v0.4-dashboard.md#feature-map-and-preview-labels). Each action starts with its own security review. A refused action stays local while independent actions proceed. The sequence gives order, not dates.
 
-Future candidates include Rust, Java and .NET build presets, MariaDB and branch previews. A compatible prebuilt HTTP image can use the Docker Image type before a dedicated preset exists.
+Future candidates include Rust, Java and .NET build presets, MariaDB and a preview for every branch. A compatible prebuilt HTTP image can use the Docker Image type before a dedicated preset exists.
+
+## One type at a time
+
+**Owner decision, 24 December 2026.** Finish one site type completely before starting the next. The earlier plan split v0.4 by feature across every type, so no type was ever complete. PHP needed work from v0.4.1 to v0.4.7, v0.5 and v1.x.
+
+1. **PHP builds the shared parts.** Later types reuse them and add only what is their own.
+2. **The design preview is the target.** Keep its screens, options and number of steps. If safety needs an extra step, show the owner the steps before and after and get a decision first.
+3. **Cut steps, never options.** The users are developers. Fill in a good default and leave every field available.
+4. **Small releases.** Each release finishes one part of the type that can be used by itself. Split a release that is too large to test in one sitting.
+5. **Test only the new part by hand,** on one site of the current type. Automated tests cover the other types, which keep everything they already do.
+6. **Switch a shared feature on for another type early** only when its automated tests pass there. Otherwise leave the control visible and disabled with **Not connected yet**.
+7. **Security never waits for a later release.** Each new permission is reviewed in the release that adds it.
+
+### When a type is finished
+
+- [ ] A new site goes online from every source the type offers, on one page with one button.
+- [ ] Every control in the site's 11 tabs works. Controls that do not apply to the type are left out. The [terminal-only tasks](milestones/post-v0.4-dashboard.md#part-c--terminal-by-design) and [exclusions](milestones/post-v0.4-dashboard.md#wont-build) stay as they are.
+- [ ] Each action takes no more steps than the preview.
+- [ ] Deploy, failed update, rollback, staging, promotion, backup and restore pass on a real application of that type.
+- [ ] The owner completes the everyday walkthrough without a terminal.
+
+## v0.4 · PHP, end to end
+
+**The test for v0.4.** A developer with an existing Laravel project can create a site, connect a database, preview it, publish it, deploy updates and recover from mistakes without opening a terminal.
+
+| Release | What you can do when it ships | Evidence to advance |
+|---|---|---|
+| **v0.4.1 · Shorter everyday steps** | Add a PHP or Laravel site from a Docker image on one page, using a tag or a digest. Its PostgreSQL database is connected under the names Laravel expects. Choose **Only me for now**, open the private preview, then **Put online**. Deploy, restart, stop and roll back with one form or one confirmation. See progress and results on the same page, recent activity and **Visit site**. | Take a real Laravel image from **Add site** to online with no terminal and no knowledge of Keelstead's own variable names. Pass a separate security review of the private preview. Compare the steps for every action before and after. Prove that health checks, stale-plan checks, rollback and audit still hold, and that a restart keeps the site online. |
+| **v0.4.2 · Databases and variables** | Create PostgreSQL or MySQL databases with the names you type, more than one per site. Add and remove users. Connect from your own computer. Change passwords, import and export. Use **Save and restart** or **Save for later** for variables. | Keep existing databases working. Back up, restore, clone and mask both engines. Prove isolation between sites. |
+| **v0.4.3 · Build from your code** | Turn on two-factor login. Connect GitHub or enter a repository, or upload a ZIP. Use private Docker images. Review new commits and deploy them, or try them in staging first. | Ship two-factor login before the first stored GitHub or registry credential. Pass a separate security review: Keelstead runs other people's code on the host for the first time. Prove that a build cannot reach other sites, secrets or the host. |
+| **v0.4.4 · PHP version, engine and limits** | Choose the PHP version, FrankenPHP or PHP-FPM and the build preset. Set limits, directives, page optimization, port, health path and grace period. | Upgrade and reverse PHP 8.4 to 8.5 on both engines. Reverse a bad setting. |
+| **v0.4.5 · Domains, routing and background work** | Add aliases, change the main domain and import a certificate. Edit redirects, rewrites, headers and proxies. Add cron jobs. Run workers with your own command. | Check ownership, name conflicts and recovery after a failed change. Prove that cron jobs never overlap and pause during a deployment. |
+| **v0.4.6 · Files, protection, logs and cache** | Manage uploads and SFTP. Add basic authentication, IP and bot rules and Cloudflare-only access. Read and export every log source. Set cache policy and purge. Choose hourly or weekly backups. | Prove file and account isolation. Recover from a lockout. Pass the PHP finish line. |
+
+**Decisions carried into these releases**
+
+- **MySQL moves from v1.x to v0.4.2.** Many Laravel applications use it and WordPress needs it.
+- **GitHub moves from v1.x to v0.4.3.** Checking for new commits is an outgoing request, so the dashboard stays behind the SSH tunnel.
+- **Two-factor login comes first in v0.4.3,** before Keelstead stores GitHub or registry credentials and builds source code. Certificate import follows in v0.4.5. Team accounts stay in v0.8.
+- **Private preview is part of v0.4.1.** Nobody should have to publish a site to see whether it works, or point a domain at the server first. Keelstead already starts each release privately. The new work is a safe way for the signed-in operator to open it.
+- **v0.4.1 uses public Docker images,** as today. Private images need a stored credential, so they follow two-factor login in v0.4.3.
+- **One change to a site at a time.** Several sites can have deployments in progress. The host still switches releases one after another, so the second may show that it is waiting.
+
+**What Laravel needs in v0.4.1.** The preview promises more than the engine does today:
+
+| Preview | Engine today | Work |
+|---|---|---|
+| Enter an image tag or a digest | Accepts a digest only | Look up the tag once, show and record its digest, then deploy that digest. A tag that moves later changes nothing. |
+| The database connects automatically | Supplies `PGHOST`, `PGUSER` and similar names. Reserves `DATABASE_URL` without setting it. | Also supply `DATABASE_URL`, `DB_URL` and Laravel's `DB_*` names. The connection uses a local socket, so prove each form in a real Laravel application. Never replace a value the developer already set without saying so. |
+
+**Smaller releases inside a milestone.** Keep the six milestones. Each part below can ship by itself, in this order. The milestone's plan decides which parts share a release and how they are numbered.
+
+| Milestone | Parts |
+|---|---|
+| v0.4.1 | Everyday actions · Add a Laravel site with its database · Private preview |
+| v0.4.2 | Variables, database names and users · MySQL · Import, export and connections from your computer |
+| v0.4.3 | Two-factor login · Private images and GitHub builds · ZIP upload |
+| v0.4.5 | Domains and certificates · Routing · Cron jobs and worker commands |
+| v0.4.6 | Files and SFTP · Protection · Logs, cache and backup schedules |
+
+**Still open: when to ask for the password.** Everyday actions should use one form or one clear confirmation. The v0.4.1 plan lists every action that asks for the password or a typed domain today, with a proposal and reason for each. The owner decides them one by one. Remembering a password for 15 minutes is one option. It needs its own security review, because an unlocked, signed-in computer could make changes during that time. Until a decision is made, today's rule stays for that action.
+
+**Start v0.4.1 with these fixes:** the [v0.3.14 follow-ups](#v0314-rehearsal-follow-ups), then Engine, PHP version, Build preset and Source in Runtime settings, which the live dashboard leaves out instead of showing disabled.
+
+## v0.5 to v0.7 · The other types
+
+| Release | Reused from PHP | Particular to the type |
+|---|---|---|
+| **v0.5.1 · Node.js** | Add site, builds, databases, variables, domains, routing, cron jobs, workers, files, protection, logs and cache | Node.js build presets, package managers and versions. Start command. |
+| **v0.5.2 · Static** | Add site, Node.js builds, ZIP upload, domains, routing, files, protection, logs and cache | Publish directory, index file and single-page fallback. No database, workers or restart. |
+| **v0.6.1 · Python** | Everything in Node.js | New site type. ASGI and WSGI servers, dependencies and versions. |
+| **v0.6.2 · Go** | Everything in Node.js | Compile from source, toolchain version and package path. |
+| **v0.7.1 · WordPress** | All of PHP, including MySQL and PHP-FPM | New site type. Setup with title, administrator and Multisite. Its own settings. `wp-cron` through cron jobs. Core, theme and plugin updates through staging. |
+| **v0.7.2 · Docker and reverse proxy** | All container features for Docker. Domains, routing, protection and logs for a proxy. | Edit the image for Docker. Edit the upstream, pinned address and health path for a proxy. |
+
+## v0.8 to v1.x · Beyond one site
+
+| Release | Work |
+|---|---|
+| **v0.8.1 · Accounts and team** | Create the first account with a setup code. Email sign-in, profiles, invitations, roles for each site and team audit history. |
+| **v0.8.2 · Alerts and server** | Email and Slack alerts, service health and restarts, disk use and limits, firewall presets, panel access, backup destinations and seven-day charts. |
+| **v0.9.1 · Updates** | Signed releases, Keelstead upgrades, automated rebuilds and affected-site reports. |
+| **v0.9.2 · Docker Compose** | Multi-service deployments, service dependencies, storage and recovery rules. Publish the tested compatibility matrix. |
+
+Keep the dashboard behind the SSH tunnel until two-factor login, an access review and the [live session expiry check](#public-release-checks) pass.
+
+## Where the earlier release numbers went
+
+Documents and dashboard messages written before 24 December 2026 use the old numbers. Read them with this table. Dashboard messages that name a release are corrected in v0.4.1.
+
+| Earlier number | Work | Now |
+|---|---|---|
+| v0.4 | Runtime catalog and versions | v0.4.4 |
+| v0.4 | Two-factor login | v0.4.3 |
+| v0.4 | Python | v0.6.1 |
+| v0.4 | Accounts, roles, team audit | v0.8.1 |
+| v0.4 | Alerts | v0.8.2 |
+| v0.4.1 | Domains and SSL | v0.4.5 |
+| v0.4.2 | Scheduled tasks | v0.4.5 |
+| v0.4.3 | Routing rules | v0.4.5, static index and fallback in v0.5.2 |
+| v0.4.4 | Site protection | v0.4.6 |
+| v0.4.5 | Log sources and export, extra backup schedules | v0.4.6 |
+| v0.4.5 | Server panel | v0.8.2 |
+| v0.4.6 | Files and SFTP | v0.4.6 |
+| v0.4.7 | Runtime settings | v0.4.4 |
+| v0.5 | PHP-FPM, engine, build presets | v0.4.4 |
+| v0.5 | WordPress | v0.7.1 |
+| v0.5 | Signed releases and upgrades | v0.9.1 |
+| v0.6 | Docker Compose | v0.9.2 |
+| v1.x | MySQL, database users | v0.4.2 |
+| v1.x | GitHub | v0.4.3 |
+| v1.x | Cache | v0.4.6 |
 
 ## Proposed v0.3 checkpoints
 
@@ -186,7 +294,7 @@ Rules for every live rehearsal:
 
 The one rented server comes once, in the closing acceptance above, and can be ARM64 or AMD64. The [v0.3.7 recovery drill](PRIVATE-RESTORES-v0.3.7.md) did not wait for it: it [passed](PRIVATE-RESTORES-v0.3.7.md#results) on 20 December 2026 on local AMD64 guests emulated on the operator's Mac.
 
-The proposal keeps two-factor authentication in v0.4. Require it and review access controls before exposing management endpoints publicly. Evaluate repository-triggered CI separately from the dashboard build.
+Two-factor login arrives in v0.4.3. Require it and review access controls before exposing management endpoints publicly. The private preview has its own security review in v0.4.1, and builds on the host in v0.4.3.
 
 ## What promotion must guarantee
 
@@ -231,7 +339,7 @@ Use this template per milestone. See the [v0.3.4 release checklist](milestones/v
 - [ ] **Deferred access check.** Real 12-hour absolute session expiry on a live host. Required before the dashboard is ever reachable without the SSH tunnel. This condition applies only to that access change. No roadmap milestone depends on it. See the [v0.3.5 lab evidence](milestones/v0.3.5-rehearsal.md#absolute-expiry-evidence).
 - [ ] Verify control of the [publishing locations](CONVENTIONS.md#source-and-images) and test each public domain and contact address before advertising it.
 - [ ] Ship a signed download bootstrap only after release verification is available. Read prompts directly from the terminal.
-- [ ] Test uninstall and explicit data retention before public beta. Keep platform upgrades in v0.5.
+- [ ] Test uninstall and explicit data retention before public beta. Keep platform upgrades in v0.9.1.
 - [ ] Publish supported application types, OS, build toolchains, runtime and database combinations with measured resource requirements.
 - [ ] Verify signed installation packages and updates. Demonstrate rollback of Keelstead and its state after an interrupted upgrade.
 - [ ] Prove access limits, secret recovery, audit redaction and a private reporting process using the [security guide](SECURITY.md).
