@@ -17,6 +17,9 @@ type Summary struct {
 	Domain   string `json:"domain"`
 	Type     string `json:"type"`
 	Revision int64  `json:"revision"`
+	// Private is a site that only a signed-in operator can open. It was
+	// never put online.
+	Private bool `json:"private,omitempty"`
 }
 
 // SiteItem is one row of the site list. Workers is "none", "healthy",
@@ -371,7 +374,7 @@ var AuditEvents = map[string]bool{
 	"setup.accepted": true, "setup.transition": true,
 	"setup-continue.accepted": true, "setup-continue.transition": true,
 	"register.accepted": true, "register.transition": true, "rollback.accepted": true, "rollback.transition": true,
-	"session.login": true, "session.logout": true, "backup.accepted": true, "backup.transition": true,
+	"session.login": true, "session.logout": true, "preview.open": true, "backup.accepted": true, "backup.transition": true,
 	"operator.create": true, "operator.reset": true, "operator.revoke": true, "sessions.revoke": true,
 	"api.enable": true, "api.disable": true, "denial": true,
 }

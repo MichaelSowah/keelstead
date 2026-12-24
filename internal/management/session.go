@@ -22,6 +22,8 @@ import (
 const (
 	sessionCookie   = "__Host-keelstead"
 	challengeCookie = "__Host-keelstead-login"
+	// PreviewCookie opens one private site, on that site's address only.
+	PreviewCookie = "__Host-keelstead-preview"
 )
 
 func setCookie(w http.ResponseWriter, name, value string) {
@@ -213,6 +215,8 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			_ = enc.Encode(res.Export)
 		case "image_lookup":
 			_ = enc.Encode(res.Image)
+		case "preview_address", "preview_open":
+			_ = enc.Encode(map[string]string{"address": res.Address})
 		case "deployment_preview":
 			_ = enc.Encode(res.Deployment)
 		case "rollback_preview":
@@ -304,7 +308,7 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			case "reauth_denied", "reauth_required", "origin", "csrf":
 				status = http.StatusForbidden
 			case "review_hold", "loopback_public_cli_only", "stage_attached", "schedule_active", "candidate_pending", "change_pending", "database_exists", "stage_candidate_pending", "production_candidate_pending", "site_stopped", "settings_pending", "production_changed", "deployment_required",
-				"ledger_pending", "same_release", "checks_failed", "capacity", "repository_locked", "drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "conflict", "stale_plan", "domain_taken", "migration_target", "database_incomplete", "dispatch_paused", "dispatch_blocked", "stale_revision":
+				"ledger_pending", "same_release", "checks_failed", "capacity", "repository_locked", "drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "conflict", "stale_plan", "domain_taken", "migration_target", "address_expired", "database_incomplete", "dispatch_paused", "dispatch_blocked", "stale_revision":
 				status = http.StatusConflict
 			case "insufficient_storage":
 				status = http.StatusInsufficientStorage

@@ -327,6 +327,9 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 			if item.Mode == "local" {
 				suffix = ":8443"
 			}
+			if item.Private {
+				suffix = ":" + site.PreviewPort + " (private; open it from the dashboard)"
+			}
 			fmt.Fprintf(out, "Active deployment: %s\nActive release: %s\nURL: https://%s%s\n", item.Active.ID, item.Active.ReleaseID, item.Domain, suffix)
 			if !item.Direct() {
 				fmt.Fprintf(out, "Active image: %s\nActive backend: http://127.0.0.1:%d\n", item.Active.Image, item.Active.Port)

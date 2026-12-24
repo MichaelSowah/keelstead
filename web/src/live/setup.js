@@ -3,6 +3,7 @@
 import { reactive, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Failure, request, validID, validServerSettings } from '../api'
+import { reserveAddress } from '../preview'
 import { setupProblem, setupsReady, setupUpgrade, setupView } from '../setup'
 import { reviewed } from '../update'
 import { setupRequest, sourceName, suppliedNames } from '../../dashboard/siteDraft.js'
@@ -21,7 +22,7 @@ export function siteSetup({ s, c, go }) {
     // null until the server has said which saved data it runs on.
     ready: null, command: setupUpgrade, image: imageLookup(c),
     busy: false, problem: '', retry: false, name: '', job: '', site: '', view: null, needs: null, registered: false,
-    create, edited, choose, proceed
+    create, edited, choose, proceed, reserve
   })
   s.setup = flow
 
@@ -73,21 +74,37 @@ export function siteSetup({ s, c, go }) {
     }
   }
 
+  // The server chooses a private site's address and keeps it for this session.
+  async function reserve(f, signal) {
+    const address = await reserveAddress(c.applicationRequest, signal)
+    f.previewAddress ||= address
+  }
   function create(f) {
     if (flow.ready === false) return (flow.problem = setupProblem(new Failure(409, 'setup_upgrade')))
     return submit(async (signal) => {
       if (!flow.retry) {
+        if (f.private && !f.previewAddress) await reserve(f, signal)
+        const name = f.private ? f.previewAddress.split(':')[0] : f.domain
         const found = await flow.image.resolve(sourceName(f), signal)
         const names = suppliedNames(f)
         open = reviewed(c.applicationRequest, {
           id: '', action: 'setup', selection: setupRequest(f, found.digest),
-          accept: (p) => p.action === 'setup' && validID(p.draftId) && validID(p.environmentId) && p.domain === f.domain &&
+          accept: (p) => p.action === 'setup' && validID(p.draftId) && validID(p.environmentId) && p.domain === name &&
             p.release === found.digest && p.repository === found.repository && same(p.supplied, names),
           body: (p) => ({ draftId: p.draftId, planDigest: p.planDigest })
         })
-        flow.name = f.domain
+        flow.name = name
       }
-      return open.run(signal)
+      try {
+        return await open.run(signal)
+      } catch (e) {
+        if (f.private && ['address_expired', 'domain_taken'].includes(e.code)) {
+          // Show the new address first: changing the form clears its message.
+          f.previewAddress = await reserveAddress(c.applicationRequest, signal).catch(() => '')
+          throw new Failure(e.status, 'address_expired')
+        }
+        throw e
+      }
     })
   }
   // An edited form is a new request, never a repeat of the last one.

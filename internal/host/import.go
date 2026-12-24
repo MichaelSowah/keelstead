@@ -89,7 +89,8 @@ type ImportPlan struct {
 }
 
 func (m SiteManager) RestoreSite(ctx context.Context, id, path, domain, confirm string, in io.Reader) (plan ImportPlan, err error) {
-	if err = site.CheckCustomerDomain(domain); err != nil {
+	hidden := site.PreviewHost(domain)
+	if err = site.CheckCustomerDomain(domain); err != nil && !hidden {
 		return
 	}
 	if !backup.ValidID(id) || !filepath.IsAbs(path) || routing.CheckMode(domain, "local") != nil {
@@ -131,7 +132,13 @@ func (m SiteManager) RestoreSite(ctx context.Context, id, path, domain, confirm 
 		}
 		env := b.Environments[0]
 		src := env.Site
-		if e = site.CheckCustomerDomain(src.Domain); e != nil {
+		if src.Private != hidden {
+			if src.Private {
+				return errors.New("this site is private; restore it to an unused address such as " + site.NewPreviewHost())
+			}
+			return errors.New("only a private site can be restored to a preview address; choose a fresh .test domain")
+		}
+		if e = site.CheckCustomerDomain(src.Domain); e != nil && !(hidden && site.PreviewHost(src.Domain)) {
 			return e
 		}
 		if src.Type == "node" {
@@ -164,7 +171,11 @@ func (m SiteManager) RestoreSite(ctx context.Context, id, path, domain, confirm 
 		defer db.Close()
 		spec := src.Spec
 		spec.Domain = domain
-		s, e := db.Register(h.ID, spec)
+		register := db.Register
+		if hidden {
+			register = db.RegisterPrivate
+		}
+		s, e := register(h.ID, spec)
 		if e != nil {
 			return e
 		}

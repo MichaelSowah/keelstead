@@ -138,11 +138,13 @@ type ExportChunk struct {
 	Sent   int64  `json:"sent"`
 }
 type Response struct {
-	Export         *ExportChunk      `json:",omitempty"`
-	Catalogue      *CataloguePage    `json:",omitempty"`
-	BackupCapacity *BackupCapacity   `json:",omitempty"`
-	Deployment     *DeploymentPlan   `json:",omitempty"`
-	Image          *ImageLookup      `json:",omitempty"`
+	Export         *ExportChunk    `json:",omitempty"`
+	Catalogue      *CataloguePage  `json:",omitempty"`
+	BackupCapacity *BackupCapacity `json:",omitempty"`
+	Deployment     *DeploymentPlan `json:",omitempty"`
+	Image          *ImageLookup    `json:",omitempty"`
+	// Address is the temporary address of a private site.
+	Address        string            `json:",omitempty"`
 	Rollback       *RollbackPlan     `json:",omitempty"`
 	Registration   *RegistrationPlan `json:",omitempty"`
 	Submission     *Submission       `json:",omitempty"`
@@ -246,7 +248,8 @@ func serve(ctx context.Context, ln *net.UnixListener, uid uint32, version string
 	defer stop()
 	var pending sync.WaitGroup
 	defer pending.Wait()
-	slots := make(chan struct{}, 8)
+	// Visits to private sites use slots of their own. See previewHTTP.
+	slots := make(chan struct{}, 8+previewChecks)
 	for {
 		c, e := ln.AcceptUnix()
 		if e != nil {

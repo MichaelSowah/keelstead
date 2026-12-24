@@ -21,7 +21,10 @@ const reason = computed(() => (working.value ? 'Wait for the running change to f
     <template v-if="s.page === 'Overview'">
       <UButton variant="link" color="neutral" :class="curr.stopped || curr.registered ? 'primary' : 'btn'" v-bind="off('deploy')"
         :disabled="working || off('deploy').disabled" :title="reason" @click="deploy(curr)"><Icon name="rocket" /> Deploy</UButton>
-      <UButton v-if="!curr.stopped && !curr.registered" variant="link" color="neutral" class="primary" @click="openSite(curr)">
+      <UButton v-if="curr.privatePreview && !curr.registered" variant="link" color="neutral" class="primary" v-bind="off('publishSite')">
+        <Icon name="globe" /> Put online
+      </UButton>
+      <UButton v-else-if="!curr.stopped && !curr.registered" variant="link" color="neutral" class="primary" @click="openSite(curr)">
         <Icon name="arrow-up-right" /> Visit site
       </UButton>
     </template>

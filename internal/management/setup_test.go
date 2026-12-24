@@ -64,6 +64,14 @@ func TestSetupForm(t *testing.T) {
 	if in, ok = ParseDeployment("setup_preview", setupForm(plain)); !ok || in.Setup.Key != nil {
 		t.Fatal("plain PHP", ok)
 	}
+	hidden := map[string]any{"access": "private", "domain": nil, "address": "site-3f9a1c20.localhost"}
+	if in, ok = ParseDeployment("setup_preview", setupForm(hidden)); !ok || in.Setup.Domain != "site-3f9a1c20.localhost" || in.Setup.Access != "private" {
+		t.Fatal("private site", ok)
+	}
+	in.Setup.Environment = "11111111-1111-4111-8111-111111111111"
+	if !in.Setup.Sealed(true, "site-3f9a1c20.localhost") {
+		t.Fatal("private site in the queue")
+	}
 	raw := []byte(strings.Replace(string(setupForm(nil)), `"folder":"public"`, `"folder":null`, 1))
 	if in, ok = ParseDeployment("setup_preview", raw); !ok || in.Setup.Folder == nil || *in.Setup.Folder != "" {
 		t.Fatal("the image's own folder", ok)
@@ -71,7 +79,13 @@ func TestSetupForm(t *testing.T) {
 	for name, change := range map[string]map[string]any{
 		"another type":              {"type": "node"},
 		"unknown preset":            {"preset": "Laravel"},
-		"private is not ready":      {"access": "private", "domain": nil, "address": "site-3f9a1c20.localhost"},
+		"private with a domain":     {"access": "private"},
+		"private with both":         {"access": "private", "address": "site-3f9a1c20.localhost"},
+		"private with a public one": {"access": "private", "domain": nil, "address": "shop.example.com"},
+		"private with a port":       {"access": "private", "domain": nil, "address": "site-3f9a1c20.localhost:9443"},
+		"private without address":   {"access": "private", "domain": nil},
+		"public at a private one":   {"domain": "site-3f9a1c20.localhost"},
+		"another access":            {"access": "Private", "domain": nil, "address": "site-3f9a1c20.localhost"},
 		"public with an address":    {"address": "site-3f9a1c20.localhost"},
 		"temporary address":         {"domain": "shop.localhost"},
 		"domain is not normal":      {"domain": "Shop.example.com"},

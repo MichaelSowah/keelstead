@@ -76,6 +76,14 @@ func TestRegisterSetup(t *testing.T) {
 	if other.ID != "" {
 		t.Fatal(other)
 	}
+	// A preview address makes the site private in the same step.
+	id = uuid.NewString()
+	setupRequest(t, s, "setup", id)
+	spec.Domain = privateName
+	workerCheck(t, s.RegisterSetup(old.ServerID, spec, plannedSetup(id)))
+	if item, err = s.Site(privateName); err != nil || item.ID != id || !item.Private {
+		t.Fatal(item, err)
+	}
 }
 
 // Each stage moves forward once. A later request takes over only what is

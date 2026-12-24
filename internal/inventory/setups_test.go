@@ -219,10 +219,48 @@ func TestPlainReleaseHasNoDetails(t *testing.T) {
 	}
 }
 
+const privateName = "site-3f9a1c20.localhost"
+
+// A private site gets its address and its mark together, or neither.
+func TestRegisterPrivateSite(t *testing.T) {
+	spec := site.Spec{Type: "php", Domain: privateName, Health: "/up", Port: 8080}
+	s, _, old := setupFixture(t, 28)
+	before := inventoryRows(t, s.db)
+	if _, err := s.RegisterPrivate(old.ServerID, spec); !errors.Is(err, site.SetupUpgrade) || !reflect.DeepEqual(before, inventoryRows(t, s.db)) {
+		t.Fatal(err)
+	}
+	s, _, old = setupFixture(t, 29)
+	before = inventoryRows(t, s.db)
+	if _, err := s.Register(old.ServerID, spec); err == nil || !reflect.DeepEqual(before, inventoryRows(t, s.db)) {
+		t.Fatal("registered a preview address for everyone")
+	}
+	for _, name := range []string{"shop.test", "shop.example.com", "site-x.localhost"} {
+		public := spec
+		public.Domain = name
+		if _, err := s.RegisterPrivate(old.ServerID, public); err == nil || !reflect.DeepEqual(before, inventoryRows(t, s.db)) {
+			t.Fatal("made a private site at", name)
+		}
+	}
+	item, err := s.RegisterPrivate(old.ServerID, spec)
+	workerCheck(t, err)
+	if !item.Private || item.EnvironmentName != "production" {
+		t.Fatal(item)
+	}
+	before = inventoryRows(t, s.db)
+	if _, err = s.RegisterPrivate(old.ServerID, spec); !errors.Is(err, site.ErrConflict) || !reflect.DeepEqual(before, inventoryRows(t, s.db)) {
+		t.Fatal("reused an address", err)
+	}
+	workerCheck(t, s.CheckManagementNames())
+	_, err = s.db.Exec("DELETE FROM private_sites")
+	workerCheck(t, err)
+	if s.CheckManagementNames() == nil {
+		t.Fatal("accepted a preview address on an ordinary site")
+	}
+}
+
 func TestPrivateSiteStaysPrivate(t *testing.T) {
 	s, _, old := setupFixture(t, 29)
-	item := approvedSite(t, s, old.ServerID, "shop.test")
-	_, err := s.db.Exec("INSERT INTO private_sites VALUES(?)", item.ID)
+	item, err := s.RegisterPrivate(old.ServerID, site.Spec{Type: "php", Domain: privateName, Health: "/up", Port: 8080})
 	workerCheck(t, err)
 	item, err = s.Site(item.Domain)
 	workerCheck(t, err)

@@ -18,9 +18,9 @@ function form(type = 'Laravel') {
   return Object.assign(f, { source: 'image', image: ' ghcr.io/team/shop:1.0 ', domain: 'shop.test' })
 }
 
-test('only a public PHP image site is created on the server today', () => {
+test('only a PHP image site is created on the server today', () => {
   assert(creates(form()) && creates(form('PHP')))
-  assert(!creates({ ...form(), private: true }))
+  assert(creates({ ...form(), private: true }))
   assert(!creates({ ...form(), source: 'git' }))
   assert(!creates({ ...form('PHP'), preset: 'Symfony' }))
   assert(!creates(form('Go')))
@@ -42,6 +42,33 @@ test('the request holds exactly what the form shows', () => {
   const sent = setupRequest(plain, digest)
   assert.equal('encryptionKey' in JSON.parse(JSON.stringify(sent)), false)
   assert.deepEqual([sent.preset, sent.migrate, sent.workers, sent.scheduler, sent.dailyBackup], ['generic php', false, 0, false, ''])
+})
+
+test('a private site is sent with its address instead of a domain', () => {
+  const sent = setupRequest({ ...form(), private: true, previewAddress: 'site-3f9a1c20.localhost:9443' }, digest)
+  assert.deepEqual([sent.access, sent.address, 'domain' in sent], ['private', 'site-3f9a1c20.localhost', false])
+  assert.match(setupProblem(new Failure(409, 'address_expired')), /temporary address expired.*try again/i)
+})
+
+test('a private site is never said to be online', () => {
+  const name = 'site-3f9a1c20.localhost'
+  const view = (state, code, list, more) => setupView(setup(state, code, list, { domain: name, ...more }), name)
+  const done = view('succeeded', 'complete', stages('done'))
+  assert.equal(done.text, 'Your private preview is ready.')
+  assert.equal(done.steps[6].label, 'Opening your private preview')
+  const at = (i, code) => view('failed', code, names.map((id, n) => ({ id, state: n < i ? 'done' : n === i ? 'failed' : 'skipped' })), { next: 'continue' })
+  assert.equal(at(4, 'readiness_failed').title, 'Your private preview isn’t ready')
+  assert.match(at(4, 'readiness_failed').text, /Finished steps are kept/)
+  assert.equal(at(7, 'start_failed').title, 'Your private preview is ready, but setup isn’t finished')
+  assert.match(at(6, 'switch_failed').text, /private preview could not be opened/)
+  const update = (operation, state, more) => updateView({ operation, state, resultCode: 'complete', revision: 7, committedRevision: 8, waitCode: 'none', ...more }, name)
+  assert.equal(update('update', 'succeeded').text, 'Revision r8 is ready in your private preview.')
+  assert.equal(update('restart', 'succeeded').text, 'Restarted. Revision r8 is ready in your private preview.')
+  assert.equal(update('start', 'succeeded').text, 'Your private preview is running again.')
+  const run = update('update', 'running', { stages: ['backup', 'download', 'test', 'switch'].map((id) => ({ id, state: 'pending' })) })
+  assert.equal(run.steps.at(-1).label, 'Updating the preview')
+  for (const x of [done, ...[4, 5, 6, 7, 8].map((i) => at(i, 'start_failed')), update('update', 'succeeded'), update('update', 'switched'), update('update', 'failed'), update('start', 'running')])
+    assert.doesNotMatch([x.title, x.text, ...x.steps.map((s) => s.label)].join(' '), /online|visitors|traffic/i)
 })
 
 test('a refusal names the limit and the variable, never a value', () => {
@@ -207,12 +234,17 @@ test('creation has words in jobs and the audit list', () => {
   assert.equal(jobName({ operation: 'setup-continue', scope: 'site' }), 'Continue site setup')
   assert.equal(jobTarget({ operation: 'setup', state: 'failed', scope: 'site', siteActive: false, domain: '' }), 'New application')
   for (const op of ['setup', 'setup-continue']) for (const step of ['accepted', 'transition']) assert(auditEvents.includes(op + '.' + step))
+  assert(auditEvents.includes('preview.open'))
   assert(suppliedNames(form()).includes('DATABASE_URL'))
 })
 
 test('each request goes to its own address and only names a real site', async () => {
   const { actionPath } = await import('../src/api.ts')
   assert.equal(actionPath('images/lookup', ''), 'images/lookup')
+  assert.equal(actionPath('address', ''), 'environments/address')
+  assert.equal(actionPath('address', site), '')
+  assert.equal(actionPath('open', site), 'environments/' + site + '/open')
+  assert.equal(actionPath('open', ''), '')
   assert.equal(actionPath('setup', ''), 'environments/setup/preview')
   assert.equal(actionPath('setup', '', job), 'environments/setup')
   assert.equal(actionPath('setup/continue', site), 'environments/' + site + '/setup/continue/preview')

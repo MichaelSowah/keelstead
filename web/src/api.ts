@@ -4,7 +4,7 @@ export interface Session {
   csrfToken: string
   expiresAt: string
 }
-export interface Summary { id: string; domain: string; type: string; revision: number }
+export interface Summary { id: string; domain: string; type: string; revision: number; private?: boolean }
 export type WorkerHealth = 'none' | 'healthy' | 'below-target' | 'unknown'
 // One row of GET /environments. See docs/milestones/v0.3.8-site-list.md.
 export interface SiteItem extends Summary {
@@ -160,15 +160,15 @@ export const deploymentActions = ['stage-copy-uploads','stage-expire-7','stage-e
 // Where an operator request goes, or '' when it does not exist. The first call
 // reviews. The second has a key and submits.
 export function actionPath(action: string, id: string, key?: string) {
-  const known = ['register', 'rollback', 'job-cancel', 'reauth', 'env-set/cancel', 'env-set/lookup', 'setup/continue', 'images/lookup', ...deploymentActions].includes(action)
+  const known = ['register', 'rollback', 'job-cancel', 'reauth', 'env-set/cancel', 'env-set/lookup', 'setup/continue', 'images/lookup', 'address', 'open', ...deploymentActions].includes(action)
   const server = action.startsWith('host-')
-  const noSite = server || ['setup', 'images/lookup'].includes(action)
+  const noSite = server || ['setup', 'images/lookup', 'address'].includes(action)
   if (!known || (noSite ? id !== '' : action !== 'register' && !validID(id)) || key && !validID(key)) return ''
-  const base = action === 'job-cancel' ? 'jobs/' + id + '/cancel' : action === 'register' ? 'environments' : action === 'setup' ? 'environments/setup'
+  const base = action === 'job-cancel' ? 'jobs/' + id + '/cancel' : action === 'register' ? 'environments' : ['setup', 'address'].includes(action) ? 'environments/' + action
     : ['reauth', 'images/lookup'].includes(action) ? action : server ? 'server/' + action : 'environments/' + id + '/' + action
-  return base + (key || ['job-cancel', 'env-set/cancel', 'images/lookup'].includes(action) ? '' : '/preview')
+  return base + (key || ['job-cancel', 'env-set/cancel', 'images/lookup', 'address', 'open'].includes(action) ? '' : '/preview')
 }
-export const auditEvents = ['reauth.verified', 'loopback.publish', ...deploymentActions.flatMap(a => [a + '.accepted', a + '.transition']), 'session.login', 'session.logout', 'register.accepted', 'register.transition', 'rollback.accepted', 'rollback.transition', 'backup.accepted', 'backup.transition', 'operator.create',
+export const auditEvents = ['reauth.verified', 'loopback.publish', 'preview.open', ...deploymentActions.flatMap(a => [a + '.accepted', a + '.transition']), 'session.login', 'session.logout', 'register.accepted', 'register.transition', 'rollback.accepted', 'rollback.transition', 'backup.accepted', 'backup.transition', 'operator.create',
   'operator.reset', 'operator.revoke', 'sessions.revoke', 'api.enable', 'api.disable', 'denial']
 export const validAudit = (x: AuditList) => !!x && Array.isArray(x.items) && x.items.length <= 100 &&
   x.items.every((e) => !!e && typeof e.time === 'string' && !Number.isNaN(Date.parse(e.time)) &&

@@ -203,6 +203,8 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 	switch r.URL.Path {
 	case "/api/v1/images/lookup":
 		op = "image_lookup"
+	case root + "/address":
+		op = "preview_address"
 	case root + "/setup":
 		op = "setup"
 	case root + "/setup/preview":
@@ -226,6 +228,8 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 		}
 		if name == "env-set/lookup" || name == "env-set/cancel" {
 			verb = strings.Replace(name, "/", "_", 1)
+		} else if name == "open" {
+			verb = "preview_open"
 		} else if !DeploymentAction(verb) && (verb != "rollback" || preview) {
 			return
 		}
@@ -248,7 +252,8 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 		}
 	}
 	key := r.Header.Get("Idempotency-Key")
-	if op == "image_lookup" || op == "env-set_cancel" || strings.HasSuffix(op, "_preview") {
+	open := op == "preview_open" || op == "preview_address"
+	if open || op == "image_lookup" || op == "env-set_cancel" || strings.HasSuffix(op, "_preview") {
 		if len(r.Header.Values("Idempotency-Key")) != 0 {
 			return
 		}
@@ -270,6 +275,21 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 		}
 	}()
 	if e != nil {
+		return
+	}
+	if op == "preview_address" {
+		if string(bytes.TrimSpace(data)) == "{}" {
+			q.Action = op
+		}
+		return
+	}
+	if op == "preview_open" {
+		var in struct {
+			Challenge string `json:"challenge"`
+		}
+		if len(exactObject(data, &in)) == 1 && previewToken.MatchString(in.Challenge) {
+			q.Action, q.Target, q.Challenge = op, id, in.Challenge
+		}
 		return
 	}
 	if op == "image_lookup" {

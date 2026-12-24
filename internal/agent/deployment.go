@@ -73,6 +73,9 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 		if preview {
 			in.Draft = uuid.NewString()
 			if op == "setup" {
+				if in.Setup.Access == "private" && !a.offered(d, in.Setup.Domain) {
+					return a.deny(ctx, "address_expired"), nil
+				}
 				// Every stage of this request uses the site ID from here on.
 				in.Setup.Environment = uuid.NewString()
 				r.Target = in.Setup.Environment

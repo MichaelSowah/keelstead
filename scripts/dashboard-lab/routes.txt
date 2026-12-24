@@ -4,10 +4,13 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/keelstead/keelstead/internal/site"
 )
 
 func TestLabConfig(t *testing.T) {
-	base, err := Render(nil)
+	// One private site with a sample application behind it. See start.sh.
+	base, err := Render([]site.Site{privateRoute(privateName, 30002)})
 	if err != nil {
 		t.Fatal(err)
 	}

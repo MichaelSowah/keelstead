@@ -72,9 +72,8 @@ func (s Setup) Valid() SetupError {
 	image, err := site.ParseImage(s.Image)
 	laravel := s.Preset == Laravel
 	switch {
-	case s.Type != "php", !laravel && s.Preset != GenericPHP, s.Access != "public",
-		s.Spec().Validate() != nil, site.CheckCustomerDomain(s.Domain) != nil,
-		strings.HasSuffix(s.Domain, ".localhost"),
+	case s.Type != "php", !laravel && s.Preset != GenericPHP,
+		s.Spec().Validate() != nil, !s.validAddress(),
 		err != nil, image.Digest != "" && image.Digest != s.Digest, site.Image(image.Repository+"@"+s.Digest) != nil,
 		s.Folder == nil || *s.Folder != "" && site.ValidFolder(*s.Folder) != nil,
 		(site.Site{Spec: s.Spec()}).ValidateMemory(s.Memory) != nil,
@@ -93,6 +92,17 @@ func (s Setup) Valid() SetupError {
 		}
 	}
 	return s.values()
+}
+
+// validAddress keeps each kind of address to its own kind of access.
+func (s Setup) validAddress() bool {
+	switch s.Access {
+	case "public":
+		return site.CheckCustomerDomain(s.Domain) == nil && !strings.HasSuffix(s.Domain, ".localhost")
+	case "private":
+		return site.PreviewHost(s.Domain)
+	}
+	return false
 }
 
 // Sealed checks a form taken back from the queue. A new site needs the whole
@@ -190,6 +200,7 @@ func parseSetup(action string, raw []byte) (*Setup, SetupError) {
 	}
 	var wire struct {
 		Setup
+		Address   string            `json:"address"`
 		Key       json.RawMessage   `json:"encryptionKey"`
 		Variables []json.RawMessage `json:"variables"`
 	}
@@ -236,7 +247,12 @@ func parseSetup(action string, raw []byte) (*Setup, SetupError) {
 		}
 		return &s, s.values()
 	}
-	if !take("type", "preset", "access", "domain", "image", "digest", "port", "healthPath", "folder", "memoryMiB",
+	// A private site has a reserved address where a public one has a domain.
+	name := "domain"
+	if s.Access == "private" {
+		name, s.Domain = "address", wire.Address
+	}
+	if !take("type", "preset", "access", name, "image", "digest", "port", "healthPath", "folder", "memoryMiB",
 		"database", "migrate", "workers", "scheduler", "dailyBackup") || len(f) != 0 || wire.Variables == nil {
 		return nil, badSetup
 	}

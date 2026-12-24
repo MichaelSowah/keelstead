@@ -81,6 +81,8 @@ func TestSetupInventoryUpgrade(t *testing.T) {
 
 const frankenRuntime = "FrankenPHP v1.0.0 PHP 8.5.1 extensions Core,json,pdo_pgsql"
 
+const privateName = "site-3f9a1c20.localhost"
+
 // markPrivate records a site that was never put online.
 func markPrivate(t *testing.T, m SiteManager, id string) {
 	t.Helper()
@@ -88,6 +90,8 @@ func markPrivate(t *testing.T, m SiteManager, id string) {
 	must(t, err)
 	defer db.Close()
 	_, err = db.Exec("INSERT INTO private_sites VALUES(?)", id)
+	must(t, err)
+	_, err = db.Exec("UPDATE sites SET domain=? WHERE id=?", privateName, id)
 	must(t, err)
 }
 
@@ -142,7 +146,7 @@ func TestReleaseChoicesSurvive(t *testing.T) {
 	must(t, err)
 	_, err = run(plan.Confirmation)
 	must(t, err)
-	copied, err := target.recorded(stageSource)
+	copied, err := target.recorded(privateName)
 	must(t, err)
 	if !copied.Private || copied.Mode != "local" || copied.Active.Label != "1.4" || !copied.Active.Names {
 		t.Fatal(copied)
@@ -150,15 +154,21 @@ func TestReleaseChoicesSurvive(t *testing.T) {
 
 	// One site onto another server: refused before any change without the
 	// upgrade, private with it.
-	one, _, data := openBackup(t, m, key, stageSource)
+	one, _, data := openBackup(t, m, key, privateName)
 	path := filepath.Join(t.TempDir(), "site.tar")
 	must(t, os.WriteFile(path, data, 0600))
 	other, _ := backupFixture(t)
 	other.connect, other.services = m.connect, func() []Check { return nil }
+	const address = "site-00c0ffee.localhost"
+	domain := "copy.test"
 	add := func(confirm string) (ImportPlan, error) {
-		return other.RestoreSite(ctx, one.ID, path, "copy.test", confirm, bytes.NewReader(read(t, m.host.key())))
+		return other.RestoreSite(ctx, one.ID, path, domain, confirm, bytes.NewReader(read(t, m.host.key())))
 	}
 	before, creates := read(t, other.host.database()), d.creates
+	if _, err = add(""); err == nil || !strings.Contains(err.Error(), "restore it to an unused address such as site-") {
+		t.Fatal("restored a private site to an ordinary name", err)
+	}
+	domain = address
 	if _, err = add(""); !errors.Is(err, site.SetupUpgrade) || !bytes.Equal(before, read(t, other.host.database())) || creates != d.creates {
 		t.Fatal(err)
 	}
@@ -171,12 +181,27 @@ func TestReleaseChoicesSurvive(t *testing.T) {
 	must(t, err)
 	_, err = add(imported.Confirmation)
 	must(t, err)
-	s = check(other, "copy.test", "1.4", true)
+	s = check(other, address, "1.4", true)
 	if !s.Private || s.Mode != "local" {
 		t.Fatal(s)
 	}
-	must(t, other.Lifecycle(ctx, "copy.test", "stop", s.Revision))
-	if _, err = other.Cutover(ctx, "copy.test", ""); !errors.Is(err, site.ErrPrivate) {
+	must(t, other.Lifecycle(ctx, address, "stop", s.Revision))
+	if _, err = other.Cutover(ctx, address, ""); !errors.Is(err, site.ErrPrivate) {
 		t.Fatal("published a private site", err)
+	}
+}
+
+// A deleted private site must be gone from the dashboard's listener too.
+func TestPurgeSeesPrivateRoute(t *testing.T) {
+	etc, err := filepath.EvalSymlinks(t.TempDir())
+	must(t, err)
+	must(t, os.MkdirAll(filepath.Join(etc, "caddy"), 0755))
+	p := PurgePreview{}
+	p.ID, p.Domain = "11111111-1111-4111-8111-111111111111", privateName
+	for text, routed := range map[string]bool{"https://" + privateName + ":9443 {\n}\n": true, "https://site-00000000.localhost:9443 {\n}\n": false} {
+		must(t, os.WriteFile(filepath.Join(etc, "caddy", "Caddyfile"), []byte(text), 0644))
+		if err = p.routes(etc); (err != nil) != routed || routed && err.Error() != "hostname still routed" {
+			t.Fatal(text, err)
+		}
 	}
 }

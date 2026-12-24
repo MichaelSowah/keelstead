@@ -9,7 +9,7 @@ async function run(engine) {
   const name = engine.name()
   const ctx = await engine.launchPersistentContext('/tmp/' + name, {viewport:{width:1366,height:886}})
   const report = { browser:name, version:ctx.browser().version(), errors:[], violations:[], external:[], writes:[], icons:[], routes:[] }
-  await ctx.exposeFunction('recordViolation', v => report.violations.push(v))
+  await ctx.exposeFunction('recordViolation', v => { report.violations.push(v) })
   await ctx.addInitScript(() => document.addEventListener('securitypolicyviolation', e => window.recordViolation([e.effectiveDirective,e.blockedURI])))
   const sourceReads = []
   ctx.on('request', r => {
@@ -196,8 +196,20 @@ async function run(engine) {
       assert.deepEqual([report.errors,report.external,report.violations],[[],[],[]])
       return console.log(name,'updates passed')
     }
+    if (process.env.KS_ONLY === 'private') {
+      await require('./create-site.cjs').privateSite({p,ctx,base,report,sizes,signIn})
+      assert.deepEqual([report.errors,report.external,report.violations],[[],[],[]])
+      return console.log(name,'private passed')
+    }
+    if (process.env.KS_ONLY === 'draft') {
+      await p.goto(base+'/environments')
+      await wait('.siteItem')
+      await require('./add-site.cjs')(p, check)
+      assert.deepEqual([report.errors,report.external,report.violations],[[],[],[]])
+      return console.log(name,'draft passed')
+    }
     if (process.env.KS_ONLY === 'create') {
-      await require('./create-site.cjs')({p,base,report,check,sizes})
+      await require('./create-site.cjs').createSite({p,base,report,check,sizes})
       assert.deepEqual([report.errors,report.external,report.violations],[[],[],[]])
       return console.log(name,'create passed')
     }
@@ -1291,7 +1303,8 @@ async function run(engine) {
     assert.equal(squash(await copyRow.locator('.sDomain').innerText()),'stage.northline.test')
     assert.match(squash(await copyRow.locator('.sType').innerText()),/PHP Staging$/)
     await require('./add-site.cjs')(p, check)
-    await require('./create-site.cjs')({p,base,report,check,sizes})
+    await require('./create-site.cjs').createSite({p,base,report,check,sizes})
+    await require('./create-site.cjs').privateSite({p,ctx,base,report,sizes,signIn})
     // Real API admission and replay. Only execution uses the simulated host.
     await click('Add site')
     await click('Register only')
@@ -1896,7 +1909,7 @@ async function run(engine) {
     assert.deepEqual(report.errors,[])
     assert.deepEqual(report.external,[])
     assert.deepEqual(report.violations,[])
-    assert(report.writes.every(path=>/^\/api\/v1\/environments\/[a-f0-9-]{36}\/(stage-(expire-14|prepare|create|seed|launch|root|activate|discard|approve-origin|approve-repository|memory|promote|retire)|worker-(enable|scale|disable)|scheduler-(enable|disable)|site-schedule|site-verify|site-push|site-backup-offsite|database-create|uploads-enable|env-set(\/cancel|\/lookup)?|env-unset|retire|launch|discard|activate|approve-origin|approve-repository|stop|start|restart|update|memory|setup\/continue)(\/preview)?$/.test(path) || ['/api/v1/images/lookup','/api/v1/environments/setup','/api/v1/environments/setup/preview','/api/v1/audit/export','/api/v1/audit/export/preview','/api/v1/audit/export/page','/api/v1/server/host-unschedule/preview','/api/v1/server/host-push/preview','/api/v1/server/host-backup/preview','/api/v1/reauth','/api/v1/login','/api/v1/logout',actionPath,actionPath+'/preview', '/api/v1'+site+'/rollback'].includes(path) || /^\/api\/v1\/(environments\/[a-f0-9-]{36}\/backups|jobs\/[a-f0-9-]{36}\/cancel)$/.test(path)))
+    assert(report.writes.every(path=>/^\/api\/v1\/environments\/[a-f0-9-]{36}\/(stage-(expire-14|prepare|create|seed|launch|root|activate|discard|approve-origin|approve-repository|memory|promote|retire)|worker-(enable|scale|disable)|scheduler-(enable|disable)|site-schedule|site-verify|site-push|site-backup-offsite|database-create|uploads-enable|env-set(\/cancel|\/lookup)?|env-unset|retire|launch|discard|activate|approve-origin|approve-repository|stop|start|restart|update|memory|open|setup\/continue)(\/preview)?$/.test(path) || ['/upload','/api/v1/images/lookup','/api/v1/environments/address','/api/v1/environments/setup','/api/v1/environments/setup/preview','/api/v1/audit/export','/api/v1/audit/export/preview','/api/v1/audit/export/page','/api/v1/server/host-unschedule/preview','/api/v1/server/host-push/preview','/api/v1/server/host-backup/preview','/api/v1/reauth','/api/v1/login','/api/v1/logout',actionPath,actionPath+'/preview', '/api/v1'+site+'/rollback'].includes(path) || /^\/api\/v1\/(environments\/[a-f0-9-]{36}\/backups|jobs\/[a-f0-9-]{36}\/cancel)$/.test(path)))
     console.log(name,report.routes.join(' '),'passed')
   } catch(e) {
     console.log((await p.locator('body').innerText()).slice(0,280), report.errors.slice(0,3), report.violations.slice(0,2))

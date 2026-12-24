@@ -30,9 +30,14 @@ func (s *Store) CheckManagementNames() error {
 	if err != nil || v < 2 {
 		return err
 	}
-	query := `SELECT domain FROM sites WHERE domain NOT LIKE '@%'`
+	private := "0"
+	if v >= SetupSchemaVersion {
+		private = "EXISTS(SELECT 1 FROM private_sites p WHERE p.site_id=sites.id)"
+	}
+	query := `SELECT domain,` + private + ` FROM sites WHERE domain NOT LIKE '@%'`
 	if v >= restoreVersion {
-		query += ` UNION ALL SELECT r.original_domain FROM restored_sites r JOIN sites s ON s.id=r.site_id WHERE s.domain NOT LIKE '@%'`
+		// Cutover checks an original name again before it uses it.
+		query += ` UNION ALL SELECT r.original_domain,r.original_domain GLOB 'site-*.localhost' FROM restored_sites r JOIN sites s ON s.id=r.site_id WHERE s.domain NOT LIKE '@%'`
 	}
 	rows, err := s.db.Query(query)
 	if err != nil {
@@ -41,14 +46,26 @@ func (s *Store) CheckManagementNames() error {
 	defer rows.Close()
 	for rows.Next() {
 		var name string
-		if err = rows.Scan(&name); err != nil {
+		var private bool
+		if err = rows.Scan(&name, &private); err != nil {
 			return err
 		}
-		if err = site.CheckCustomerDomain(name); err != nil {
+		if err = checkName(name, private); err != nil {
 			return err
 		}
 	}
 	return rows.Err()
+}
+
+// checkName keeps preview addresses and private sites together.
+func checkName(name string, private bool) error {
+	if !private {
+		return site.CheckCustomerDomain(name)
+	}
+	if !site.PreviewHost(name) {
+		return errors.New("a private site needs a preview address")
+	}
+	return nil
 }
 
 func (s *Store) CheckSnapshot() error {
@@ -116,7 +133,13 @@ func (s *Store) Rebind(target Server, version int, oldKey, newKey []byte, backup
 	if err = suspendProcesses(tx, v); err != nil {
 		return err
 	}
-	if _, err = tx.Exec(`UPDATE sites SET domain=id||'.restore.test' WHERE domain NOT LIKE '@%' AND domain NOT LIKE '%.test';
+	// A private site keeps its address. Nobody else can reach it there, and
+	// only the tunnel decides which server a browser asks.
+	private := "0"
+	if v >= SetupSchemaVersion {
+		private = "EXISTS(SELECT 1 FROM private_sites p WHERE p.site_id=sites.id)"
+	}
+	if _, err = tx.Exec(`UPDATE sites SET domain=id||'.restore.test' WHERE domain NOT LIKE '@%' AND domain NOT LIKE '%.test' AND NOT ` + private + `;
  UPDATE route_changes SET mode='local' WHERE committed=1 AND revision=(SELECT active_revision FROM site_policies WHERE site_id=route_changes.site_id);`); err != nil {
 		return err
 	}
@@ -257,8 +280,12 @@ func upgradeRecovery(tx *sql.Tx, v int) error {
 }
 
 func (s *Store) MarkRecovered(item site.Site, source site.Site, backupID string) error {
+	// The copy is private from its first record. See RegisterPrivate.
+	if item.Private != source.Private {
+		return errors.New("a private site must be restored as a private site")
+	}
 	for _, name := range []string{item.Domain, source.Domain} {
-		if err := site.CheckCustomerDomain(name); err != nil {
+		if err := checkName(name, source.Private); err != nil {
 			return err
 		}
 	}
@@ -276,11 +303,6 @@ func (s *Store) MarkRecovered(item site.Site, source site.Site, backupID string)
 	}
 	if err = change(tx, "INSERT INTO restored_sites(site_id,original_domain,source_server,backup_id) VALUES(?,?,?,?)", item.ID, source.Domain, source.ServerID, backupID); err != nil {
 		return err
-	}
-	if source.Private {
-		if err = change(tx, "INSERT INTO private_sites VALUES(?)", item.ID); err != nil {
-			return err
-		}
 	}
 	if err = change(tx, "INSERT INTO jobs(id,operation,target,step,finished_at) VALUES(?,'site.restore',?,'complete',CURRENT_TIMESTAMP)", uuid.NewString(), item.ID); err != nil {
 		return err

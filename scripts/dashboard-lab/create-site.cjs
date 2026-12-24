@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Create a public Laravel site from its image. The API, review and queue are
+// Create a Laravel site from its image, for everyone or as a private preview. The API, review and queue are
 // real. Only the registry and the executor are simulated.
 const assert = require('node:assert/strict')
+const http2 = require('node:http2')
+const https = require('node:https')
 const { unlinkSync, writeFileSync } = require('node:fs')
 
-module.exports = async function createSite({ p, base, report, check, sizes }) {
+function tools({ p, base, report }) {
   const squash = (s) => s.replace(/\s+/g, ' ').trim()
   const draft = p.locator('.addSiteDraft')
   const click = (name) => draft.getByRole('button', { name, exact: true }).click()
@@ -18,12 +20,18 @@ module.exports = async function createSite({ p, base, report, check, sizes }) {
     await draft.getByText('Laravel', { exact: true }).click()
     await click('Docker image')
     await p.getByPlaceholder('ghcr.io/team/shop:1.0').fill(image)
-    await p.getByPlaceholder('shop.example.com').fill(domain)
+    if (domain) await p.getByPlaceholder('shop.example.com').fill(domain)
+    else await draft.getByRole('button', { name: /^Only me for now/ }).click()
     await draft.getByText('Environment variables', { exact: true }).click()
     await click('Add variable')
     await field('Variable name').fill('MAIL_TOKEN')
     await field('Variable value').fill('only-for-test')
   }
+  return { draft, click, field, sent, create, steps, form }
+}
+
+async function createSite({ p, base, report, check, sizes }) {
+  const { draft, click, field, sent, create, steps, form } = tools({ p, base, report })
 
   // The form shows what the tag means before anything is created.
   let from = sent().length
@@ -111,3 +119,193 @@ module.exports = async function createSite({ p, base, report, check, sizes }) {
   await p.goto(base + '/environments')
   await p.locator('.siteItem').first().waitFor()
 }
+
+// The application behind site 18 is a sample. The proxy, the check and the
+// one-use address are real.
+// What the application saw of the connections it keeps open.
+const kept = async () => (await fetch('http://127.0.0.1:30012')).json()
+
+// An upload, a download and a WebSocket under way: from the browser, and from
+// plain HTTP/1.1 and HTTP/2 clients with the same access.
+async function busyPreview(ctx, own) {
+  const page = await ctx.newPage()
+  await page.goto(own + '/')
+  await page.evaluate(() => {
+    window.answers = {}
+    const note = (name) => (r) => (window.answers[name] ||= { at: Date.now(), said: String(r.status || r) })
+    // The application reads this slowly, so it lasts until it is cut off.
+    fetch('/upload?name=upload', { method: 'POST', body: new Blob([new Uint8Array(80e6)]) }).then(note('upload'), note('upload'))
+    fetch('/download?name=download').then((r) => r.text()).then(note('download'), note('download'))
+    window.socket = new WebSocket('wss://' + location.host + '/socket?name=socket')
+    window.socket.onclose = note('socket')
+  })
+  const cookie = (await ctx.cookies(own)).map((c) => c.name + '=' + c.value).join('; ')
+  const { host, hostname } = new URL(own)
+  const answers = []
+  const note = (path) => (x) => answers.push(path + ' ' + (x.statusCode || x[':status'] || x.message))
+  // A failed test must still be able to end, so nothing here keeps it alive.
+  const plain = (method, path) => {
+    const q = https.request({ host: '127.0.0.1', port: 9443, servername: hostname, method, path, headers: { host, cookie }, agent: false, rejectUnauthorized: false })
+    q.on('socket', (s) => s.unref()).on('response', (r) => r.resume().on('error', () => {})).on('response', note(path)).on('error', note(path))
+    return q
+  }
+  const session = http2.connect('https://127.0.0.1:9443', { servername: hostname, rejectUnauthorized: false }).on('error', note('HTTP/2'))
+  session.unref()
+  const second = (method, path) => {
+    const q = session.request({ ':method': method, ':path': path, ':authority': host, cookie }, { endStream: method === 'GET' })
+    return q.on('response', note(path)).on('error', note(path)).resume()
+  }
+  plain('GET', '/download?name=download-1.1').end()
+  second('GET', '/download?name=download-2')
+  // A steady trickle, so nothing waits in a buffer on the way.
+  const uploads = [plain('POST', '/upload?name=upload-1.1'), second('POST', '/upload?name=upload-2')]
+  const more = setInterval(() => uploads.forEach((q) => q.destroyed || q.closed || q.write(Buffer.alloc(1000))), 200).unref()
+  const names = ['upload', 'download', 'socket', 'upload-1.1', 'download-1.1', 'upload-2', 'download-2']
+  // All of them move data now, and none has ended.
+  const moving = async () => {
+    const before = (await kept()).kept
+    await new Promise((r) => setTimeout(r, 1500))
+    const { kept: after } = await kept()
+    for (const n of names) assert(after[n] && !after[n].ended && after[n].bytes > (before[n]?.bytes || 0), n + ' is not under way: ' + JSON.stringify([after, answers, await page.evaluate(() => window.answers)]))
+  }
+  return {
+    moving,
+    // Each one is cut off within the documented 60 seconds, without finishing.
+    // The application may still read what arrived from the browser before.
+    async ended(since) {
+      let seen, browser
+      const done = (n) => (n === 'upload' ? browser.upload?.at : seen.kept[n].ended)
+      do {
+        await new Promise((r) => setTimeout(r, 500))
+        seen = await kept()
+        browser = await page.evaluate(() => window.answers)
+      } while (!names.every(done) && seen.now - since < 62000)
+      clearInterval(more)
+      uploads.forEach((q) => q.destroy())
+      session.destroy()
+      const after = Object.fromEntries(names.map((n) => [n, done(n) ? (done(n) - since) / 1000 : 'still open']))
+      console.log('seconds after sign-out:', JSON.stringify(after), JSON.stringify(browser), answers.join(', '), 'read', seen.kept.upload.bytes)
+      for (const n of names) assert(after[n] <= 60, n + ': ' + after[n])
+      assert(seen.kept.upload.bytes < 80e6 && browser.upload.said !== '200', 'the upload finished')
+      await page.close()
+    }
+  }
+}
+
+async function privateSite({ p, ctx, base, report, sizes, signIn }) {
+  const { draft, field, form } = tools({ p, base, report })
+  // The server chooses the address.
+  await form('', 'registry.example.com/team/app:1.0')
+  const address = draft.locator('.previewAddress strong')
+  await address.filter({ hasText: /^site-[a-f0-9]{8}\.localhost:9443$/ }).waitFor()
+  const first = await address.innerText()
+  await draft.getByText('can still send mail and contact external services', { exact: false }).waitFor()
+  assert.equal(await draft.getByText(/local data only/).count(), 0)
+  // The image lookup is a request of its own. Let it finish first.
+  await draft.getByText(/^linux\/amd64/).waitFor()
+  await sizes('create-private-form', async () => {})
+  // The address was kept too long. The form shows a new one and keeps the rest.
+  await p.route('**/api/v1/environments/setup/preview', (r) => r.fulfill({ status: 409, json: { code: 'address_expired' } }), { times: 1 })
+  const preview = draft.getByRole('button', { name: 'Create private preview', exact: true })
+  await preview.click()
+  const expired = draft.getByRole('alert').filter({ hasText: 'temporary address expired' })
+  await expired.waitFor()
+  await p.waitForTimeout(400)
+  assert(await expired.isVisible())
+  const second = await address.innerText()
+  assert.match(second, /^site-[a-f0-9]{8}\.localhost:9443$/)
+  assert.notEqual(second, first)
+  assert.equal(await field('Variable value').inputValue(), 'only-for-test')
+  await preview.click()
+  await p.waitForURL(/\/environments\/[a-f0-9-]{36}$/, { timeout: 12000 })
+  await p.locator('.reviewResult').filter({ hasText: 'Your private preview is ready.' }).waitFor()
+  await p.getByRole('heading', { name: second.split(':')[0] }).first().waitFor()
+  const banner = p.locator('.flowBanner')
+  await banner.getByText('Only you can open this site').waitFor()
+  assert(await p.getByRole('button', { name: 'Put online', exact: true }).isDisabled())
+  assert.equal(await p.getByRole('button', { name: 'Visit site', exact: true }).count(), 0)
+  await sizes('private-site', async () => {})
+
+  // Open preview, through the real proxy, entry page, approval and check.
+  const own = 'https://site-3f9a1c20.localhost:9443'
+  await p.goto(base + '/environments/11111111-1111-4111-8111-000000000018')
+  const open = banner.getByRole('button', { name: 'Open preview', exact: true })
+  const opened = ctx.waitForEvent('page')
+  await open.click()
+  const tab = await opened
+  await tab.getByText('Private application').waitFor()
+  assert.equal(tab.url(), own + '/')
+  assert.equal(await tab.evaluate(() => window.opener), null)
+  await tab.reload()
+  assert.equal(await tab.locator('pre').innerText(), 'app=1')
+  // The application can start no worker, which could answer the entry page.
+  assert.match(await tab.evaluate(() => navigator.serviceWorker.register('/worker.js').then(() => 'registered', (e) => e.name)), /Error/)
+  assert.equal(await tab.evaluate(async () => (await navigator.serviceWorker.getRegistrations()).length), 0)
+  // Opening again, from a page the application controls, approves nothing.
+  const other = await ctx.browser().newContext({ ignoreHTTPSErrors: true })
+  const visitor = await other.newPage()
+  assert.equal((await visitor.goto(own + '/')).status(), 401)
+  await visitor.evaluate((to) => window.open(to), own + '/.well-known/keelstead-preview')
+  await visitor.goto(own + '/.well-known/keelstead-preview')
+  await visitor.getByText('This private preview is closed. Open it again from Keelstead.').waitFor()
+  assert.equal((await visitor.goto(own + '/')).status(), 401)
+  await other.close()
+  // The entry page fails, and the application loads in that same tab. It has no
+  // way to the dashboard, which would otherwise take a digest of its choosing.
+  await ctx.route('**/.well-known/keelstead-preview', (r) => r.fulfill({ status: 503, contentType: 'text/html', body: '' }), { times: 1 })
+  const approvals = () => report.writes.filter((path) => path.endsWith('/open')).length
+  const before = approvals()
+  const failed = ctx.waitForEvent('page')
+  await open.click()
+  const stuck = await failed
+  await stuck.waitForLoadState()
+  await stuck.goto(own + '/')
+  await stuck.getByText('Private application').waitFor()
+  assert.equal(await stuck.evaluate(() => {
+    window.opener?.postMessage({ challenge: 'A'.repeat(43) }, '*')
+    return window.opener
+  }), null)
+  await p.waitForTimeout(700)
+  assert.equal(approvals(), before)
+  await stuck.close()
+  // Neither side can read the other's cookies.
+  const cookies = await ctx.cookies()
+  for (const [n, domain] of [['__Host-keelstead', new URL(base).hostname], ['__Host-keelstead-preview', new URL(own).hostname]]) {
+    const found = cookies.filter((c) => c.name === n)
+    assert(found.length === 1 && found[0].domain === domain && found[0].httpOnly && found[0].secure, n + ' ' + found.length)
+  }
+  // A refusal says why and leaves no empty tab.
+  await p.route('**/open', (r) => r.fulfill({ status: 409, json: { code: 'site_stopped' } }), { times: 1 })
+  await open.click()
+  await p.locator('#notice').filter({ hasText: 'This site is stopped' }).waitFor()
+  await p.waitForTimeout(200)
+  assert.equal(ctx.pages().filter((x) => x !== p && x !== tab).length, 0)
+  // This browser already has a new secret, so the open tab must be approved again.
+  assert.equal((await tab.reload()).status(), 401)
+  const again = ctx.waitForEvent('page')
+  await open.click()
+  await (await again).getByText('Private application').waitFor()
+  await (await again).close()
+  assert.equal((await tab.goto(own + '/?page=2')).status(), 200)
+  // Signing out of the dashboard ends the preview with the next request, and
+  // what is already under way within 60 seconds.
+  const busy = await busyPreview(ctx, own)
+  await busy.moving()
+  await busy.moving()
+  const signedOut = Date.now()
+  await p.getByRole('button', { name: 'Account', exact: true }).click()
+  await p.getByRole('button', { name: 'Sign out', exact: true }).click()
+  await p.getByLabel('Password', { exact: true }).waitFor()
+  assert.equal((await tab.reload()).status(), 401)
+  await tab.getByText('This private preview is closed. Open it again from Keelstead.').waitFor()
+  await tab.close()
+  await busy.ended(signedOut)
+  assert(report.external.length && report.external.every((origin) => origin === own), report.external.join())
+  report.external.length = 0
+  // Firefox asks the entry page for an icon. Its policy refuses.
+  report.violations = report.violations.filter(([, from]) => from !== own + '/favicon.ico')
+  await signIn()
+  await p.locator('.workSpace').waitFor()
+}
+
+module.exports = { createSite, privateSite }

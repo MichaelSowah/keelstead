@@ -87,7 +87,12 @@ func (s *Store) RegisterSetup(server string, spec site.Spec, c PlannedChange) er
 	if taken {
 		return site.ErrConflict
 	}
-	if _, err = registerWithID(tx, v, server, spec, "", c.SiteID); err != nil {
+	if site.PreviewHost(spec.Domain) {
+		_, err = registerPrivate(tx, v, server, spec, c.SiteID)
+	} else {
+		_, err = registerWithID(tx, v, server, spec, "", c.SiteID)
+	}
+	if err != nil {
 		return err
 	}
 	if err = change(tx, `UPDATE jobs SET request_id=? WHERE target=? AND operation='site.create' AND request_id IS NULL`, s.request, c.SiteID); err != nil {

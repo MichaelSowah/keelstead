@@ -168,7 +168,11 @@ func setupSettings(f management.Setup, saved map[string]site.Setting) map[string
 		}
 		add("APP_KEY", site.Setting{Value: key, Secret: true})
 		add("APP_ENV", site.Setting{Value: "production"})
-		add("APP_URL", site.Setting{Value: "https://" + f.Domain})
+		address := "https://" + f.Domain
+		if f.Access == "private" {
+			address += ":" + site.PreviewPort
+		}
+		add("APP_URL", site.Setting{Value: address})
 		add("LOG_CHANNEL", site.Setting{Value: "stderr"})
 		add("VIEW_COMPILED_PATH", site.Setting{Value: "/tmp/views"})
 	}
@@ -203,7 +207,7 @@ func databaseName(domain string) string {
 }
 
 func setupMode(domain string) string {
-	if strings.HasSuffix(domain, ".test") {
+	if strings.HasSuffix(domain, ".test") || site.PreviewHost(domain) {
 		return "local"
 	}
 	return "public"

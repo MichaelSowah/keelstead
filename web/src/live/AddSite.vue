@@ -1,6 +1,6 @@
 <script setup>
 // Drafts live only in this authenticated view. Leaving it discards all input.
-// A public PHP site from an image is created on the server. Other choices stay
+// A PHP site from an image is created on the server. Other choices stay
 // a local draft until their milestone.
 // The separate registration dialog keeps its existing admission and retry path.
 import { computed, nextTick, onUnmounted, reactive, ref, watch } from 'vue'
@@ -13,7 +13,6 @@ import { creates } from '../setup'
 import {
   domainError,
   isLaravel,
-  previewAddress,
   selectType,
   siteDraft,
   sourceName,
@@ -31,7 +30,7 @@ const problem = ref('')
 const connected = computed(() => creates(flow.form))
 const flow = reactive({
   page: 'new',
-  form: siteDraft(previewAddress()),
+  form: siteDraft(''),
   expanded: {},
   error: computed({
     get: () => problem.value || (connected.value ? setup.problem : ''),
@@ -98,9 +97,16 @@ function syncStep(hash) {
 watch(() => route.hash, syncStep, { immediate: true })
 watch(() => (connected.value ? sourceName(f) : ''), (image) => setup.image.type(image), { immediate: true })
 onUnmounted(() => setup.image.type(''))
+// Creating the site asks again when this could not get an address.
+watch(() => flow.page === 'configure' && f.private && !f.previewAddress, (need, _, cleanup) => {
+  if (!need) return
+  const flight = new AbortController()
+  cleanup(() => flight.abort())
+  setup.reserve(f, flight.signal).catch(() => {})
+}, { immediate: true })
 // Once the site exists, Continue asks for anything it still needs.
 watch(() => setup.registered, (registered) => {
-  if (registered) Object.assign(f, siteDraft(previewAddress()), { choice: undefined, customPort: false, customHealth: false })
+  if (registered) Object.assign(f, siteDraft(''), { choice: undefined, customPort: false, customHealth: false })
 })
 function publish() {
   confirm(
@@ -110,7 +116,6 @@ function publish() {
     ({ Domain }) => {
       f.domain = Domain
       f.private = false
-      if (connected.value) show('configure')
     },
     {
       facts: [['Temporary address', f.previewAddress]],
@@ -131,7 +136,9 @@ function publish() {
       <template #registration>
         <UButton variant="link" class="btn" @click="registerOnly">Register only</UButton>
       </template>
-      <template v-if="connected" #notice>Keelstead checks the site privately before visitors can reach it.</template>
+      <template v-if="connected" #notice>{{ f.private
+        ? 'Only you can open it, while you are signed in to Keelstead.'
+        : 'Keelstead checks the site privately before visitors can reach it.' }}</template>
     </CreateSite>
     <SetupProgress v-else-if="flow.page === 'progress'" />
     <div v-else-if="flow.page === 'preview'" class="flowNarrow">

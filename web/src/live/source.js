@@ -8,6 +8,7 @@ import { deploymentActions, Failure, historyRanges, request, validSummary } from
 import { environment } from '../useBackup'
 import { readSources, readRelease } from '../deployments'
 import { finished } from '../backups'
+import { openPreview } from '../preview'
 import { actionNames, human, jobName, jobResult, jobTarget, releaseTitle, schedulerDrainAdvice, sourceName, statusLabel, utc, waitReasons } from '../presentation'
 import { filesText, folderControl, folderName, folderPlace, folderProblem, releaseFolder } from '../folders'
 import { typeIndex, types } from '../../dashboard/data.js'
@@ -151,6 +152,7 @@ const logNotes = {
 const auditActions = {
   'reauth.verified': 'Password confirmed',
   'loopback.publish': 'Local service publication requested',
+  'preview.open': 'Private preview opened',
   ...Object.fromEntries(deploymentActions.flatMap(op => [
     [op + '.accepted', jobName({operation: op}) + ' requested'],
     [op + '.transition', jobName({operation: op}) + ' status changed']
@@ -392,6 +394,7 @@ function siteFrom(x) {
     rev: x.revision,
     visibility: x.state === 'public-active' ? 'public' : x.state === 'local-active' ? 'local' : '',
     registered: x.state === 'registered',
+    privatePreview: x.private === true,
     age: minutesSince(x.lastBackupAt),
     php: false,
     container: !['static', 'proxy'].includes(x.type),
@@ -950,7 +953,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
     site.workers = detail.workers.map((w) => ({ Group: w.group, Replicas: w.desired, Running: w.unknown ? "Unknown" : w.running, Timeout: w.drainSeconds }))
     site.scheduler = detail.schedulerState !== 'disabled'
     site.schedulerLabel = statusLabelOf(detail.schedulerState)
-    Object.assign(site, restoreFrom(site.name, detail.recovery))
+    Object.assign(site, restoreFrom(site.name, detail.recovery, site.privatePreview))
     if (detail.recovery?.suspended?.some((g) => g.role === 'scheduler') && !site.scheduler) site.schedulerLabel = 'Suspended'
     site.releases = (c.releases.value || []).map((r) => releaseFrom(r, detail.domain, detail.type))
     if (c.domains.value) site.domains = c.domains.value.map(domainFrom)
@@ -974,11 +977,13 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
   watch(c.busy, (busy) => busy || ask())
   // What a restore left to do, from stored state only. Rows join Worker
   // groups; the note and commands go on the Restore tab.
-  function restoreFrom(name, r) {
+  function restoreFrom(name, r, own) {
     if (!r) return {}
     const notes = []
     const steps = []
-    if (r.private) {
+    // A private site has no public name to return to.
+    if (own && r.private) notes.push('Restored copy of ' + r.publicName + '. It stays private.')
+    else if (r.private) {
       notes.push('Private recovery copy of ' + r.publicName + '. Public traffic is unchanged until cutover.', cutoverNotes[r.cutover])
       if (r.cutover === 'stop_web') steps.push('keelstead site stop ' + name)
       steps.push('keelstead backup cutover ' + name + ' --check')
@@ -992,9 +997,9 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
         'Kept off after the restore: ' +
           [...workers.map((g) => g.group + ' (' + g.replicas + (g.replicas === 1 ? ' worker' : ' workers') + ')'), ...(workers.length < saved.length ? ['scheduler'] : [])].join(', ') +
           '. ' +
-          (r.private ? 'Resume them after cutover.' : 'Review and resume them on the server.')
+          (own && r.private ? 'They stay off in a restored private site.' : r.private ? 'Resume them after cutover.' : 'Review and resume them on the server.')
       )
-    if (saved === null || saved.length) {
+    if ((saved === null || saved.length) && !(own && r.private)) {
       if (r.private) steps.push('# After cutover:')
       steps.push('keelstead site worker ' + target + ' --suspended')
       for (const g of workers) if (g.state === 'suspended') steps.push('keelstead site worker ' + target + ' --group=' + g.group + ' --resume')
@@ -1471,7 +1476,11 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
       }
     }),
     // The site itself, outside the console, without the console's address.
-    openSite: (a) => window.open('https://' + a.name, '_blank', 'noopener,noreferrer'),
+    openSite: async (a) => {
+      if (!a.privatePreview) return window.open('https://' + a.name, '_blank', 'noopener,noreferrer')
+      const problem = await openPreview(c.applicationRequest, a)
+      if (problem && !s.login) note(problem)
+    },
     uuid: (id) => id
   }
 }

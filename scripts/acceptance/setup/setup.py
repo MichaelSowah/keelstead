@@ -5,7 +5,13 @@
 #   setup.py plain      the same for PHP without a framework
 #   setup.py stops      setups and updates that fail, and Continue
 #   setup.py kill N     kill the agent at every 4th write, starting at N
+#   setup.py private    a private site from creation to retirement, then the
+#                       whole server on a replacement host. Needs LAB_CADDY.
+#   setup.py kill N private
 
+import base64
+
+import sites
 from kill import *
 from laravel import load
 
@@ -61,6 +67,8 @@ def ended(web, job, limit=240):
 
 
 def create(web, domain, tag, killer=None, **change):
+    if private(domain):
+        change = {**change, 'access': 'private', 'address': domain, 'domain': None}
     form = {**FORM, 'domain': domain, 'image': REPOSITORY + ':' + tag, 'digest': lookup(web, tag), **change}
     # The page leaves out what a type does not have.
     form = {k: v for k, v in form.items() if v is not None}
@@ -118,7 +126,77 @@ def state(domain):
     return json.loads(body)
 
 
+def private(domain):
+    return domain.startswith('site-') and domain.endswith('.localhost')
+
+
+def reserve(web):
+    status, reply = web.call('POST', 'environments/address', {})
+    assert status == 200 and private(reply['address']), (status, reply)
+    return reply['address']
+
+
+ENTRY = '/.well-known/keelstead-preview'
+secrets_seen = []
+
+
+def visit(name, path='/', cookie='', sni=None, **head):
+    """One request to the private listener, as a browser sends it."""
+    sock = ssl.create_default_context(cafile=CA).wrap_socket(socket.create_connection(('127.0.0.1', 9443), timeout=20), server_hostname=sni or name)
+    c = http.client.HTTPConnection(name, 9443)
+    c.sock = sock
+    head = {'Host': name + ':9443', 'Cookie': cookie, **{k.replace('_', '-'): v for k, v in head.items()}}
+    c.request('GET', path, None, head)
+    r = c.getresponse()
+    data = r.read().decode(errors='replace')
+    sock.close()
+    return r.status, r.headers, data
+
+
+def entry(name, cookie=''):
+    """The site's own first page: this browser's cookie, and the digest shown."""
+    status, headers, page = visit(name, ENTRY, cookie)
+    value = headers['Set-Cookie']
+    assert status == 200 and all(x in value for x in ['__Host-keelstead-preview=', 'Path=/', 'HttpOnly', 'Secure', 'SameSite=Lax']) and 'Domain' not in value, (status, value)
+    value = value.split(';')[0]
+    secret = value.split('=')[1]
+    [challenge] = re.findall(r'data-challenge="([\w-]{43})"', page)
+    assert secret not in page and challenge == base64.urlsafe_b64encode(hashlib.sha256(secret.encode()).digest()).decode().rstrip('='), page
+    secrets_seen.append(secret)
+    return value, challenge
+
+
+def approve(web, name, challenge):
+    [[env]] = query('select id from sites where domain=?', name)
+    status, reply = web.call('POST', 'environments/%s/open' % env, {'challenge': challenge})
+    assert status == 200 and reply == {'address': name}, (status, reply)
+
+
+def opened(web, name):
+    """Open preview: the site's first page, then the dashboard's approval."""
+    cookie, challenge = entry(name)
+    approve(web, name, challenge)
+    return cookie
+
+
+operator = None
+public_get = sites.get
+
+
+def get(domain, path='/', *extra):
+    if not private(domain):
+        return public_get(domain, path, *extra)
+    status, headers, body = visit(domain, path, opened(operator, domain))
+    assert headers['X-Keelstead-Access'] == 'private' and headers['Cache-Control'] == 'no-store', headers.items()
+    return status, body
+
+
+sites.get = get
+
+
 def offline(domain):
+    if private(domain):
+        return not query('select 1 from site_policies p join sites s on s.id=p.site_id where s.domain=? and p.active_revision>0', domain)
     # Caddy has no route and no certificate for it.
     return run('curl', '-s', '--noproxy', '*', '--max-time', '5', '--cacert', CA, '--resolve', domain + ':8443:127.0.0.1', 'https://' + domain + ':8443/up', ok=False).returncode == 35
 
@@ -134,7 +212,7 @@ def query(sql, *args):
 def works(domain, env, release='1', extra=False):
     """The whole site: its own database, key, values, processes and backup."""
     got = state(domain)
-    want = {'release': release, 'driver': 'pgsql', 'env': 'production', 'url': 'https://' + domain, 'extra': extra, 'mail': hashlib.sha256(SECRET.encode()).hexdigest()}
+    want = {'release': release, 'driver': 'pgsql', 'env': 'production', 'url': 'https://' + domain + (':9443' if private(domain) else ''), 'extra': extra, 'mail': hashlib.sha256(SECRET.encode()).hexdigest()}
     assert {k: got[k] for k in want} == want, got
     assert got['key'] != hashlib.sha256(b'').hexdigest(), 'no application key'
     # The application must not own its tables: migrations use another user.
@@ -367,10 +445,10 @@ class Death:
         return self.killer.stop() if self.killer else False
 
 
-def kills(web, first):
+def kills(web, first, hidden=False):
     counts, hits, at = {}, 0, first + 1
     while True:
-        domain = 'kill%d.test' % at
+        domain = reserve(web) if hidden else 'kill%d.test' % at
         death = Death(at)
         env, job = create(web, domain, 'one', death, workers=0, scheduler=False, memoryMiB=256)
         killed = death.stop()
@@ -394,6 +472,8 @@ def kills(web, first):
         counts[found] = counts.get(found, 0) + 1
         hits += killed
         if not job:
+            # A new agent has forgotten the addresses it gave out.
+            domain = reserve(web) if hidden else domain
             env, job = create(web, domain, 'one', workers=0, scheduler=False, memoryMiB=256)
             assert job['state'] == 'succeeded', (at, job)
         got = state(domain)
@@ -413,17 +493,223 @@ def kills(web, first):
     ok('agent killed at %d writes from write %d, every setup finished once' % (hits, first + 1))
 
 
+def signed_in(web):
+    web.cookies = {}
+    web.proof = web.call('GET', 'session')[1]['csrfToken']
+    status, body = web.call('POST', 'login', {'password': web.password})
+    assert status == 200, body
+    web.proof = body['csrfToken']
+
+
+def closed(name, cookie='', want=401):
+    status, headers, body = visit(name, '/ks', cookie)
+    assert status == want and headers['X-Keelstead-Access'] == 'private' and 'laravel' not in body, (status, headers.items(), body[:300])
+
+
+def hidden(web):
+    name = reserve(web)
+    other = 'site-%s.localhost' % secrets.token_hex(4)
+    status, body = web.call('POST', 'environments/setup/preview', {**{k: v for k, v in FORM.items() if k != 'domain'}, 'access': 'private', 'address': other, 'image': REPOSITORY + ':one', 'digest': tags['one']})
+    assert (status, body['code']) == (409, 'address_expired'), (status, body)
+    env, job = create(web, name, 'one')
+    assert job['state'] == 'succeeded' and all(s['state'] == 'done' for s in job['stages']), job
+    got = works(name, env)
+    ok('private site from one form, with database, migrations, worker, scheduler and backup')
+
+    # Only this listener knows it, and only with access.
+    assert run('curl', '-s', '--noproxy', '*', '--max-time', '5', '--cacert', CA, '--resolve', name + ':8443:127.0.0.1', 'https://' + name + ':8443/ks', ok=False).returncode
+    # The plain listener answers only for its own address.
+    plain = run('curl', '-s', '--noproxy', '*', '--max-time', '5', '-H', 'Host: ' + name, 'http://127.0.0.1:8080/ks').stdout
+    assert plain == '', plain[:300]
+    listeners = [x.split()[3] for x in run('ss', '-Hltn').stdout.splitlines()]
+    assert '127.0.0.1:9443' in listeners and not [x for x in listeners if x.endswith(':9443') and x != '127.0.0.1:9443'], listeners
+    assert not [x for x in run('ss', '-Hlun').stdout.splitlines() if ':9443 ' in x], 'HTTP/3 is on'
+    closed(name)
+    closed(name, '__Host-keelstead-preview=' + secrets.token_urlsafe(32))
+    closed(name, '; '.join('%s=%s' % i for i in web.cookies.items()))
+    dashboard = web.host.split(':')[0]
+    for path in ['/check', ENTRY]:
+        status, headers, _ = visit(dashboard, path, opened(web, name))
+        assert status not in (204, 401) and 'X-Keelstead-Access' not in headers, (path, status)
+    status, _, _ = visit(name, sni=dashboard)
+    assert status == 421, status
+    ok('no other address, port or cookie reaches it, and the dashboard does not answer for it')
+
+    # Only the browser that holds the secret gets in, and only once approved.
+    cookie, challenge = entry(name)
+    closed(name, cookie)
+    approve(web, name, challenge)
+    closed(name, '__Host-keelstead-preview=' + challenge)
+    closed(name, entry(name, cookie)[0])
+    assert visit(name, '/worker.js', cookie, Service_Worker='script')[0] == 403
+    assert visit(name, '/up?page=2', cookie)[0] == visit(name, '/up?', cookie)[0] == 200
+    status, headers, body = visit(name, '/ks', 'mine=1; ' + cookie)
+    assert status == 200 and json.loads(body)['release'] == '1' and headers['X-Robots-Tag'] == 'noindex', (status, body[:300])
+    second, job = create(web, reserve(web), 'plain-1', preset='generic php', healthPath='/health', encryptionKey=None, migrate=False, workers=0, scheduler=False)
+    assert job['state'] == 'succeeded', job
+    [[neighbor]] = query('select domain from sites where id=?', second)
+    closed(neighbor, cookie)
+    closed(name, opened(web, neighbor))
+    ok('only the approved browser gets in, and access to one private site opens no other')
+
+    # Changes keep the open preview. Nothing makes the site public.
+    _, job = web.submit('update', env, {'digest': lookup(web, 'two'), 'label': 'Second', 'backup': True, 'migrate': True}, {}, 0)
+    assert job['state'] == 'succeeded', job
+    assert json.loads(visit(name, '/ks', cookie)[2])['release'] == '2'
+    works(name, env, '2', True)
+    _, job = web.submit('rollback', env, {}, {}, 0)
+    assert job['state'] == 'succeeded' and json.loads(visit(name, '/ks', cookie)[2])['release'] == '1', job
+    _, job = web.submit('stop', env, {}, {}, 0)
+    assert job['state'] == 'succeeded', job
+    closed(name, cookie, 503)
+    closed(name)
+    status, reply = web.call('POST', 'environments/%s/open' % env, {'challenge': 'x' * 42 + 'A'})
+    assert (status, reply['code']) == (409, 'site_stopped'), (status, reply)
+    _, job = web.submit('start', env, {}, {}, 0)
+    assert job['state'] == 'succeeded' and visit(name, '/up', cookie)[0] == 200, job
+    ks('site', 'reconcile')
+    ks('doctor')
+    assert visit(name, '/up', cookie)[0] == 200
+    ok('update, rollback, stop, start and reconcile of a private site')
+
+    # Many requests at once leave the dashboard usable.
+    answers, waits, busy = [], [], threading.Event()
+
+    def crowd(value):
+        while not busy.is_set():
+            try:
+                answers.append(visit(name, '/up', value)[0])
+            except OSError:
+                answers.append(0)
+    people = [threading.Thread(target=crowd, args=(c,)) for c in [cookie] * 30 + ['__Host-keelstead-preview=' + 'x' * 43] * 30]
+    for t in people:
+        t.start()
+    for _ in range(20):
+        start = time.time()
+        status, _ = web.call('GET', 'environments/' + env)
+        waits.append(time.time() - start)
+        assert status == 200, status
+        time.sleep(.2)
+    busy.set()
+    for t in people:
+        t.join()
+    counts = {x: answers.count(x) for x in sorted(set(answers))}
+    print('     %s, slowest dashboard read %.2f s' % (counts, max(waits)), flush=True)
+    assert set(counts) <= {200, 401, 503} and counts[200] > 50 and max(waits) < 3, counts
+    ok('60 busy visitors leave the dashboard usable')
+
+    # Every way access ends.
+    assert web.call('POST', 'logout')[0] == 204
+    closed(name, cookie)
+    signed_in(web)
+    closed(name, cookie)
+    cookie = opened(web, name)
+    assert visit(name, '/up', cookie)[0] == 200
+    run('systemctl', 'stop', 'keelstead-agent')
+    closed(name, cookie, 503)
+    run('systemctl', 'start', 'keelstead-agent')
+    web.ready()
+    closed(name, cookie)
+    signed_in(web)
+    cookie = opened(web, name)
+    ks('api', 'disable')
+    try:
+        raise SystemExit('FAIL the private listener is still open: %r' % (visit(name, '/up', cookie)[0],))
+    except OSError:
+        pass
+    ks('api', 'enable')
+    closed(name, cookie)
+    signed_in(web)
+    assert visit(name, '/up', opened(web, name))[0] == 200
+    ok('sign out, an agent restart and turning the dashboard off each end access')
+
+    # A copy of a private site stays private.
+    copy = 'site-%s.localhost' % secrets.token_hex(4)
+    restored(Site(name), copy, [], [('copy.test', 'this site is private'), (name, 'restore requires a new hostname')])
+    assert state(copy)['key'] == got['key'] and query('select 1 from private_sites p join sites s on s.id=p.site_id where s.domain=?', copy)
+    closed(copy)
+    ok('a restored copy has its own private address')
+    # The address passes to another site. Access to the first one does not.
+    here, before = opened(web, name), opened(web, copy)
+    assert visit(copy, '/up', before)[0] == 200
+    [[first]] = query('select id from sites where domain=?', copy)
+    retire(copy)
+    restored(Site(name), copy, [])
+    [[second]] = query('select id from sites where domain=?', copy)
+    assert first != second
+    closed(copy, before)
+    after = opened(web, copy)
+    assert visit(copy, '/up', after)[0] == 200 and visit(name, '/up', here)[0] == 200
+    closed(copy, before)
+    ok('access ends with its site, also when another one takes over the address')
+    retire(neighbor)
+    status, headers, _ = visit(name, '/up', opened(web, name))
+    assert status == 200
+    try:
+        assert visit(neighbor)[0] == 421
+    except OSError:
+        pass
+    ok('a retired private site is gone, the other one still opens')
+
+    silent()
+    logs = run('journalctl', '--no-pager', '-o', 'cat').stdout
+    audit = ks('audit', 'export')
+    assert 'preview.open' in audit
+    for value in secrets_seen:
+        assert value not in logs and value not in audit
+        for f in pathlib.Path('/var/lib/keelstead').glob('*.db*'):
+            assert value.encode() not in f.read_bytes(), f
+    ok('%d preview secrets are in no log, audit or database' % len(secrets_seen))
+
+    bid = field(ks('backup', 'create'), 'Backup')
+    ks('backup', 'verify', bid)
+    out = pathlib.Path('/root/out')
+    out.mkdir(mode=0o700)
+    [sealed] = [p for p in pathlib.Path('/var/lib/keelstead/backups', bid).iterdir() if p.suffix == '.age']
+    run('age', '-d', '-i', str(LAB / 'identity'), '-o', str(out / 'host.tar'), str(sealed))
+    (out / 'key').write_bytes(pathlib.Path(KEY).read_bytes())
+    (out / 'state').write_bytes(pickle.dumps((bid, files, name, state(name)['key'])))
+
+
+def moved():
+    """The whole server on a clean host. A private site keeps its address."""
+    out = pathlib.Path('/root/out')
+    for f in out.iterdir():
+        f.chmod(0o600)
+    bid, images, name, key = pickle.loads((out / 'state').read_bytes())
+    files.update(images)
+    install('overlay2', True)
+    listen(5015, Registry)
+    cmd = ['backup', 'restore', bid, '--archive=/root/out/host.tar']
+    with open(out / 'key', 'rb') as f:
+        token = re.search(r'(?:Confirmation:\s+|--confirm=)(\S+)', ks(*cmd, '--check', stdin=f))[1]
+    with open(out / 'key', 'rb') as f:
+        ks(*cmd, '--confirm=' + token, stdin=f)
+    global operator
+    operator = Browser()
+    assert state(name)['key'] == key
+    closed(name)
+    assert run('curl', '-s', '--noproxy', '*', '--max-time', '5', '--cacert', CA, '--resolve', name + ':8443:127.0.0.1', 'https://' + name + ':8443/ks', ok=False).returncode
+    ks('site', 'reconcile')
+    ks('doctor')
+    ok('whole server restored: the private site keeps its address and stays private')
+    print('SETUP-OK')
+
+
 def main():
+    if sys.argv[1] == 'replacement':
+        return moved()
     # The whole flow runs on a new installation, the others on an old server.
-    new = sys.argv[1] == 'whole'
+    new = sys.argv[1] in ('whole', 'private') or sys.argv[-1] == 'private'
     install('overlay2', new)
     listen(5015, Tagged)
     if not new:
         upgrade()
-    for tag in {'plain': ['one', 'plain-1', 'plain-2'], 'whole': ['one', 'two', 'broken', 'cached', 'second', 'owned'],
+    for tag in {'private': ['one', 'two', 'plain-1'], 'plain': ['one', 'plain-1', 'plain-2'], 'whole': ['one', 'two', 'broken', 'cached', 'second', 'owned'],
                 'stops': ['one', 'two', 'broken', 'cached', 'nopg', 'elsewhere', 'plain-1']}.get(sys.argv[1], ['one']):
         tags[tag] = load(tag).split('@')[1]
-    web = Browser()
+    global operator
+    web = operator = Browser()
     if not new:
         # Schema 28 refuses and says so. Nothing else changes.
         digest = lookup(web, 'one')
@@ -433,7 +719,7 @@ def main():
         saved_data()
         ks('agent', 'resume')
         ok('schema 28 refuses a setup, schema 29 accepts it')
-    {'whole': whole, 'plain': plain, 'stops': stops}.get(sys.argv[1], lambda w: kills(w, int(sys.argv[2])))(web)
+    {'whole': whole, 'plain': plain, 'stops': stops, 'private': hidden}.get(sys.argv[1], lambda w: kills(w, int(sys.argv[2]), sys.argv[-1] == 'private'))(web)
     print('SETUP-OK')
 
 

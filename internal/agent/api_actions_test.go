@@ -22,6 +22,7 @@ type actionFixture struct {
 	migrate bool
 	missing []string
 	setups  []management.Setup
+	preview string
 	image   func(context.Context, string) (management.ImageLookup, error)
 }
 

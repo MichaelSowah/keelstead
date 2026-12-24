@@ -3,6 +3,7 @@
 // online. Nothing here guesses a result.
 import { jobResult, waitReasons } from './presentation.ts'
 import { Failure, validID, type Job } from './api.ts'
+import { privateName } from './preview.ts'
 
 export function needs(requires: unknown) {
   if (!Array.isArray(requires) || !['', 'domain', 'password', 'domain,password'].includes(requires.join())) return null
@@ -35,13 +36,15 @@ export const validStages = (x: unknown): x is Stage[] => Array.isArray(x) &&
 
 export type UpdateJob = Job & { stages?: Stage[]; next?: string; candidateId?: string; committedRevision?: number; safetyBackup?: string }
 export function updateView(job: UpdateJob, name: string) {
+  const own = privateName(name)
   const all = validStages(job.stages) ? job.stages : []
   const steps = all.filter(s => s.id !== 'backup' || s.state !== 'skipped')
-    .map(s => ({ id: s.id, state: s.state, label: labels[s.id], note: notes[s.state] }))
+    .map(s => ({ id: s.id, state: s.state, label: own && s.id === 'switch' ? 'Updating the preview' : labels[s.id], note: notes[s.state] }))
   const view = (kind: string, title: string, text: string, actions: string[] = []) =>
     ({ kind, title, text, actions, steps, done: steps.filter(s => s.state === 'done').length })
   const op = job.operation
-  const online = (op === 'restart' ? 'Restarted. ' : '') + 'Revision r' + job.committedRevision + ' is online.'
+  const failed = own ? 'The update didn’t finish' : 'The update didn’t go online'
+  const online = (op === 'restart' ? 'Restarted. ' : '') + 'Revision r' + job.committedRevision + (own ? ' is ready in your private preview.' : ' is online.')
   const safety = validID(job.safetyBackup!) ? 'The backup made before them is ' + job.safetyBackup + '. ' : ''
   // Tables are not part of a release, so they stay changed.
   const kept = name + ' is still on revision r' + job.revision + '. ' +
@@ -50,11 +53,11 @@ export function updateView(job: UpdateJob, name: string) {
     const wait = job.state !== 'running' && job.waitCode && job.waitCode !== 'none' ? waitReasons[job.waitCode] : ''
     const doing = { restart: 'Restarting ', start: 'Starting ' }[op] || 'Updating '
     return view('working', op === 'discard' ? 'Keeping the current version' : doing + name,
-      wait || (op === 'start' ? 'Traffic resumes after its health check.' : 'The current version stays in place until all checks pass.'))
+      wait || (op === 'start' ? own ? 'The preview opens again after its health check.' : 'Traffic resumes after its health check.' : 'The current version stays in place until all checks pass.'))
   }
   if (job.state === 'succeeded')
     return view('done', 'Ready ' + name, op === 'discard' ? 'Update cancelled. Revision r' + job.revision + ' is unchanged.'
-      : op === 'start' ? name + ' is online again.' : online)
+      : op === 'start' ? own ? 'Your private preview is running again.' : name + ' is online again.' : online)
   if (job.state === 'switched')
     return view('review', 'The new version needs a check', online + ' Check workers, the scheduler and cleanup before acknowledging this job.', ['job'])
   if (!['failed', 'cancelled'].includes(job.state))
@@ -69,12 +72,12 @@ export function updateView(job: UpdateJob, name: string) {
     return view('stopped', 'The update stopped before the switch', kept + 'The new version passed its private check and is ready. ' +
       (job.resultCode === 'ready_to_continue' ? 'Continue with it or keep the current version.' : jobResult(job.state, job.resultCode)), ['continue', 'keep'])
   if (job.resultCode === 'ready_to_continue')
-    return view('stopped', 'The update didn’t go online', kept + 'The release this update prepared is no longer waiting.', ['overview'])
+    return view('stopped', failed, kept + 'The release this update prepared is no longer waiting.', ['overview'])
   const again = job.next === 'deploy' ? ['again', 'overview'] : ['overview']
   if (job.resultCode === 'migration_failed') return view('stopped', 'The database update failed',
     kept + 'The migrations did not finish, so some tables may have changed. ' + safety + 'Check the site.', again)
-  if (job.resultCode === 'readiness_failed') return view('stopped', 'The private health check failed', kept + 'No traffic was switched.', again)
-  return view('stopped', 'The update didn’t go online', kept + jobResult(job.state, job.resultCode), again)
+  if (job.resultCode === 'readiness_failed') return view('stopped', 'The private health check failed', kept + (own ? 'The preview was not changed.' : 'No traffic was switched.'), again)
+  return view('stopped', failed, kept + jobResult(job.state, job.resultCode), again)
 }
 
 // Why the active release cannot run Laravel migrations, or ''.

@@ -191,11 +191,61 @@ func registerTx(tx *sql.Tx, version int, serverID string, spec site.Spec, parent
 	return registerWithID(tx, version, serverID, spec, parent, uuid.NewString())
 }
 func registerWithID(tx *sql.Tx, version int, serverID string, spec site.Spec, parent, id string) (site.Site, error) {
-	if spec.Type == "node" && version < NodeSchemaVersion {
-		return site.Site{}, ErrNodeSchema
-	}
 	if err := site.CheckCustomerDomain(spec.Domain); err != nil {
 		return site.Site{}, err
+	}
+	return insertSite(tx, version, serverID, spec, parent, id)
+}
+
+// RegisterPrivate creates a site that only a signed-in operator can open.
+// Like a setup, and unlike Register, a site that exists is an error.
+func (s *Store) RegisterPrivate(serverID string, spec site.Spec) (site.Site, error) {
+	var empty site.Site
+	if err := spec.Validate(); err != nil {
+		return empty, err
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return empty, err
+	}
+	defer tx.Rollback()
+	var version int
+	if err = tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+		return empty, err
+	}
+	if version < SetupSchemaVersion {
+		return empty, site.SetupUpgrade
+	}
+	var taken bool
+	if err = tx.QueryRow(takenSQL, spec.Domain).Scan(&taken); err != nil {
+		return empty, err
+	}
+	if taken {
+		return empty, site.ErrConflict
+	}
+	item, err := registerPrivate(tx, version, serverID, spec, uuid.NewString())
+	if err != nil {
+		return empty, err
+	}
+	return item, tx.Commit()
+}
+
+// registerPrivate needs inventory 29, which its callers have checked.
+func registerPrivate(tx *sql.Tx, version int, serverID string, spec site.Spec, id string) (site.Site, error) {
+	if !site.PreviewHost(spec.Domain) || !spec.Container() {
+		return site.Site{}, errors.New("a private site needs a preview address and a container")
+	}
+	item, err := insertSite(tx, version, serverID, spec, "", id)
+	if err != nil {
+		return site.Site{}, err
+	}
+	item.Private = true
+	return item, change(tx, "INSERT INTO private_sites VALUES(?)", item.ID)
+}
+
+func insertSite(tx *sql.Tx, version int, serverID string, spec site.Spec, parent, id string) (site.Site, error) {
+	if spec.Type == "node" && version < NodeSchemaVersion {
+		return site.Site{}, ErrNodeSchema
 	}
 	var empty site.Site
 	var err error

@@ -30,6 +30,8 @@ go build -o "$g/lab/visit" "$g/visit.go"
 cp -R packaging internal/engine/frankenphp.txt internal/host/testdata/inventory-v1.sql "$src/sites.py" "$src/kill.py" "$src/laravel.py" "$src/../update/continuity.py" "$src/../setup/setup.py" "$g/lab/"
 # LAB_SCHEMA=29 repeats the same checks after the next upgrade.
 if [[ ${LAB_SCHEMA:-28} = 29 ]]; then touch "$g/lab/schema-29"; fi
+# Private sites need the Caddy of a real installation, newer than the image's.
+if [[ -n ${LAB_CADDY:-} ]]; then cp "$LAB_CADDY" "$g/lab/caddy"; fi
 if [[ -n ${LAB_EXTRA:-} ]]; then cp -R "$LAB_EXTRA" "$g/lab/extra"; fi
 
 guest(){ # name, script and arguments
@@ -50,11 +52,11 @@ guest(){ # name, script and arguments
 part(){ # Then restore the full backup of the sites on a replacement host.
   local name=${1//[^a-z0-9]/-}
   guest "$name" "$1"
-  if [[ $1 = sites.py* ]]; then
+  if [[ $1 = sites.py* || $1 = 'setup.py private' ]]; then
     podman exec "$(cat "$g/$name.id")" tar cf - -C /root out >"$g/$name-new.tar"
     podman rm -f -v "$(cat "$g/$name.id")" >/dev/null
     rm "$g/$name.id"
-    guest "$name-new" 'sites.py replacement'
+    guest "$name-new" "${1%% *} replacement"
   fi
 }
 

@@ -38,6 +38,7 @@ func sample(i int) management.Summary {
 
 // Fixed list facts: a stopped site, one never backed up, one short of workers.
 func item(v management.Summary, i int) management.SiteItem {
+	v.Private = i == 18
 	d := time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)
 	out := management.SiteItem{Summary: v, Environment: "production", State: "public-active", LastBackupAt: &d, Workers: "healthy"}
 	if i == 6 {
@@ -95,6 +96,9 @@ func (h demoHost) ManagementList(_ context.Context, after string, limit int) (ou
 		if i > 6 {
 			v.Domain = fmt.Sprintf("site-%d.example.test", i)
 		}
+		if i == 18 {
+			v.Domain = privateSite
+		}
 		out = append(out, item(v, i))
 	}
 	return
@@ -104,6 +108,12 @@ func (h demoHost) ManagementEnvironment(_ context.Context, id string) (managemen
 		e := management.Environment{Summary: management.Summary{ID: id, Domain: f.Domain, Type: "php"}, State: "registered", SchedulerState: "disabled", Workers: []management.Worker{}}
 		if finished[id] {
 			e.Revision, e.State = 1, "public-active"
+		}
+		if site.PreviewHost(f.Domain) {
+			e.Private = true
+			if finished[id] {
+				e.State = "local-active"
+			}
 		}
 		return e, nil
 	}
@@ -122,6 +132,9 @@ func (h demoHost) ManagementEnvironment(_ context.Context, id string) (managemen
 				e.LastBackupAt = nil
 				e.Workers = []management.Worker{}
 				e.SchedulerState = "disabled"
+			}
+			if i == 18 {
+				e.Domain, e.Private, e.State = privateSite, true, "local-active"
 			}
 			// Site 9 is a private recovery copy; site 12 is cut over with a group still off.
 			if i == 26 {
@@ -734,6 +747,17 @@ func stagesOf(f management.Setup) (out []string) {
 		out = append(out, "migrate")
 	}
 	return append(out, "online")
+}
+
+// Site 18 is private and really answers, through the real proxy and check.
+const privateSite = "site-3f9a1c20.localhost"
+
+func (h demoHost) ManagementPreview(ctx context.Context, id string) (string, error) {
+	e, err := h.ManagementEnvironment(ctx, id)
+	if err == nil && !e.Private {
+		err = Refusal("invalid")
+	}
+	return e.Domain, err
 }
 func (h demoHost) ManagementImage(_ context.Context, image string) (management.ImageLookup, error) {
 	repository, tag, _ := strings.Cut(image, ":")

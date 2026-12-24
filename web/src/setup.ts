@@ -4,13 +4,14 @@
 import { jobResult, waitReasons } from './presentation.ts'
 import { validID, type Failure, type Job } from './api.ts'
 import { notes } from './update.ts'
+import { privateName } from './preview.ts'
 
 export const setupUpgrade = 'keelstead inventory upgrade --to=29'
 export const setupsReady = (inventorySchema: number) => inventorySchema >= 29
 
 // What the server creates today. Every other choice stays a local draft.
-export const creates = (f: { type: number; preset: string; source: string; private: boolean }) =>
-  f.type === 0 && ['Laravel', 'Generic PHP'].includes(f.preset) && f.source === 'image' && !f.private
+export const creates = (f: { type: number; preset: string; source: string }) =>
+  f.type === 0 && ['Laravel', 'Generic PHP'].includes(f.preset) && f.source === 'image'
 
 const imageProblems: Record<string, string> = {
   image_not_found: 'The registry has no image with this name and tag. Check both.',
@@ -26,6 +27,7 @@ const problems: Record<string, string> = {
   encryption_key_invalid: 'Enter the original Laravel key, starting with base64: and encoding 32 bytes (16 for AES-128).',
   draft_expired: 'The review is no longer valid. Nothing was created. Try again.',
   setup_upgrade: 'Upgrade the saved data on the server first: ' + setupUpgrade,
+  address_expired: 'The temporary address expired. A new one is ready, so try again.',
   domain_taken: 'This domain is already in use. Choose another one.',
   invalid: 'The server did not accept these settings. Check the domain, folder, port and memory.',
   stale_plan: 'The server reviewed something else than this form. Nothing was created. Try again.',
@@ -75,24 +77,25 @@ const imageHints = [
 
 export type SetupJob = Job & { stages?: unknown; next?: string; safetyBackup?: string }
 export function setupView(job: SetupJob, name: string) {
+  const own = privateName(name)
   const all = validSetupStages(job.stages) ? job.stages : []
-  const steps = all.map(s => ({ id: s.id, state: s.state, label: labels[s.id], note: notes[s.state] }))
+  const steps = all.map(s => ({ id: s.id, state: s.state, label: own && s.id === 'online' ? 'Opening your private preview' : labels[s.id], note: notes[s.state] }))
   const view = (kind: string, title: string, text: string, actions: string[] = [], hints: string[] = []) =>
     ({ kind, title, text, actions, hints, steps, done: steps.filter(s => s.state === 'done').length })
   if (['queued', 'waiting', 'running', 'background'].includes(job.state)) {
     const wait = job.state !== 'running' && job.waitCode && job.waitCode !== 'none' ? waitReasons[job.waitCode] : ''
     return view('working', 'Creating ' + name, wait || 'You can return to Sites while we finish setting things up.')
   }
-  if (job.state === 'succeeded') return view('done', 'Ready ' + name, 'Your site is online.')
+  if (job.state === 'succeeded') return view('done', 'Ready ' + name, own ? 'Your private preview is ready.' : 'Your site is online.')
   if (!['failed', 'cancelled'].includes(job.state))
     return view('review', 'Keelstead could not confirm the result', 'Do not try again. Check the job and the site first.', ['job'])
-  const cause = (job.state === 'cancelled' ? 'It was cancelled.' : setupResult(job.resultCode) || jobResult(job.state, job.resultCode)) +
+  const cause = (job.state === 'cancelled' ? 'It was cancelled.' : (own && job.resultCode === 'switch_failed' ? 'The site passed its checks but the private preview could not be opened.' : setupResult(job.resultCode)) || jobResult(job.state, job.resultCode)) +
     (job.resultCode === 'migration_failed' && validID(job.safetyBackup!) ? ' The backup made before it is ' + job.safetyBackup + '.' : '')
   if (!job.siteActive) return view('stopped', 'The site wasn’t created', cause + ' Nothing was created.', ['change'])
   const actions = job.next === 'continue' ? ['continue', 'overview'] : ['overview']
   if (all.some(s => s.id === 'online' && s.state === 'done'))
-    return view('stopped', 'Your site is online, but setup isn’t finished', cause, actions)
+    return view('stopped', (own ? 'Your private preview is ready' : 'Your site is online') + ', but setup isn’t finished', cause, actions)
   const at = all.find(s => s.state === 'failed')?.id
-  return view('stopped', 'The site didn’t go online', cause + ' Nothing was put online. Finished steps are kept.', actions,
+  return view('stopped', own ? 'Your private preview isn’t ready' : 'The site didn’t go online', cause + (own ? '' : ' Nothing was put online.') + ' Finished steps are kept.', actions,
     at && ['check', 'online'].includes(at) && ['readiness_failed', 'start_failed'].includes(job.resultCode) ? imageHints : [])
 }

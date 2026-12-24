@@ -128,7 +128,8 @@ func Run(ctx context.Context, version string, pages http.Handler) error {
 	if err := isolated(); err != nil {
 		return err
 	}
-	srv := http.Server{Handler: managementHTTP(sessionHTTP(func(r *Request) Response { return exchange(Control, version, r) }), pages), ReadTimeout: Deadline, WriteTimeout: Deadline + 2*time.Second, IdleTimeout: 15 * time.Second, MaxHeaderBytes: MaxFrame}
+	call := func(r *Request) Response { return exchange(Control, version, r) }
+	srv := http.Server{Handler: previewHTTP(call, managementHTTP(sessionHTTP(call), pages)), ReadTimeout: Deadline, WriteTimeout: Deadline + 2*time.Second, IdleTimeout: 15 * time.Second, MaxHeaderBytes: MaxFrame}
 	stop := context.AfterFunc(ctx, func() { srv.Close() })
 	defer stop()
 	if err := srv.Serve(caddyListener{listener, caddy.UID}); err != http.ErrServerClosed {

@@ -156,6 +156,9 @@ func CheckCustomerDomain(name string) error {
 	if managementHost.MatchString(name) {
 		return errors.New(name + " is reserved for the Keelstead management listener")
 	}
+	if previewReserved.MatchString(name) {
+		return errors.New(name + " is reserved for private sites")
+	}
 	return nil
 }
 

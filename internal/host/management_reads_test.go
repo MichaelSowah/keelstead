@@ -689,6 +689,15 @@ func TestRecordHistory(t *testing.T) {
 	go func() { defer close(done); m.recordHistory(ctx, tick) }()
 	at := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
 	tick <- at // the counters have not moved since the start: no CPU reading
+	// The first sample must be on disk before the counters move. Reading it with
+	// readSamples could recreate the file under the writer.
+	for slot := at.Unix() / 60 % historySlots; ; time.Sleep(time.Millisecond) {
+		if b, _ := os.ReadFile(m.host.historyPath()); len(b) == historySize {
+			if _, ok := decodeSample(b[historyHeader+slot*historySlot:][:historySlot], slot); ok {
+				break
+			}
+		}
+	}
 	write("stat", "cpu  200 0 0 1000 0 0 0 0\n")
 	tick <- at.Add(time.Minute)
 	cancel()

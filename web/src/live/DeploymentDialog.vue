@@ -50,7 +50,7 @@ const sourcesReady = ref(false)
 const different = computed(() => action === 'approve-repository' && approved.value &&
   value.value.trim() && value.value.trim() !== approved.value)
 const value = ref(action === 'memory' ? model.memoryMiB ?? site.memoryMiB : '')
-const visibility = ref(stage ? 'local' : site.rev ? site.visibility : '')
+const visibility = ref(stage || site.privatePreview ? 'local' : site.rev ? site.visibility : '')
 const truncated = ref(false)
 // A container release can choose its folder at launch, except where the
 // active release or production already decides it.
@@ -421,8 +421,8 @@ onUnmounted(() => { discardDraft(); fields.value.value=''; password.value = ''; 
         <small v-if="truncated" role="status">Only the first 25 approved origins are shown. Use the CLI if yours is missing.</small>
       </label>
       <label v-if="action === 'activate'">Visibility
-        <USelect v-model="visibility" :disabled="stage || site.rev > 0" aria-label="Visibility" class="ksSelect" :items="choices" placeholder="Choose visibility" :ui="{content:'ksChoices'}" />
-        <small>{{ site.rev ? 'Keep the existing visibility.' : 'Local HTTPS requires a .test domain.' }}</small>
+        <USelect v-model="visibility" :disabled="stage || site.privatePreview || site.rev > 0" aria-label="Visibility" class="ksSelect" :items="choices" placeholder="Choose visibility" :ui="{content:'ksChoices'}" />
+        <small>{{ site.privatePreview ? 'Only you can open this private site.' : site.rev ? 'Keep the existing visibility.' : 'Local HTTPS requires a .test domain.' }}</small>
       </label>
       <label v-if="action === 'memory'">New limit in MiB
         <UInput v-model="value" class="controlField" variant="none" type="number" :min="site.type === 0 ? 256 : 128" max="65536" required />

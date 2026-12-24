@@ -28,7 +28,29 @@ func activePHP(s site.Site) string {
 }
 
 func summary(s site.Site) management.Summary {
-	return management.Summary{ID: s.ID, Domain: s.Domain, Type: s.Type, Revision: s.Revision}
+	return management.Summary{ID: s.ID, Domain: s.Domain, Type: s.Type, Revision: s.Revision, Private: s.Private}
+}
+
+// ManagementPreview returns the address of a private site that can answer.
+func (m SiteManager) ManagementPreview(ctx context.Context, id string) (string, error) {
+	var s site.Site
+	err := m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) (e error) {
+		if s, e = db.ActiveEnvironment(ctx, id); e == nil && s.ServerID != h.ID {
+			e = site.ErrMissing
+		}
+		return
+	})
+	switch {
+	case err != nil:
+		return "", err
+	case !s.Private:
+		return "", agent.Refusal("invalid")
+	case s.Revision == 0:
+		return "", agent.Refusal("deployment_required")
+	case s.Stopped:
+		return "", agent.Refusal("site_stopped")
+	}
+	return s.Domain, nil
 }
 
 func (m SiteManager) ManagementList(ctx context.Context, after string, limit int) (items []management.SiteItem, err error) {
@@ -626,7 +648,7 @@ func recoveryState(ctx context.Context, db *inventory.Store, s site.Site) (*mana
 // cutoverBlocker mirrors the stored-state checks of Cutover and CutoverTarget.
 func cutoverBlocker(s site.Site, taken bool) string {
 	switch {
-	case s.EnvironmentName != "production" || s.Mode != "local" || s.Revision == 0:
+	case s.Private || s.EnvironmentName != "production" || s.Mode != "local" || s.Revision == 0:
 		return "not_eligible"
 	case s.Candidate.Open() || s.Active.Config != s.Config:
 		return "pending_change"

@@ -80,6 +80,9 @@ func (m Management) render(c Config) Config {
 	if !m.Enabled() {
 		return c
 	}
+	if len(c.private) > 0 {
+		return m.withPrivate(c)
+	}
 	old := m.overlay(c, "")
 	fallback := `
 https://:9443 {
@@ -216,6 +219,7 @@ func (c Caddy) Toggle(ctx context.Context, base Config, id string, on bool, star
 	}
 	// Preserve the exact route generation and markers during toggles, including
 	// older supported Caddyfiles. Customer upgrades have their own transaction.
+	// Private sites live in the overlay, whichever customer file it follows.
 	choices := []Config{base}
 	if !on {
 		choices = append(choices, pending...)
@@ -227,7 +231,7 @@ func (c Caddy) Toggle(ctx context.Context, base Config, id string, on bool, star
 				if len(data) == 0 {
 					continue
 				}
-				with := enabled.render(Config{File: data})
+				with := enabled.render(Config{File: data, private: choice.private})
 				plain, managed := bytes.Equal(original, data), with.matches(original)
 				if !on && (plain || managed) {
 					to = data

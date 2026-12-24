@@ -5,29 +5,269 @@ package routing
 
 import (
 	"bytes"
+	"crypto/tls"
+	"encoding/pem"
+	"errors"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/keelstead/keelstead/internal/site"
 )
 
-// A private site has no address in Caddy, whatever else is recorded for it.
-func TestPrivateSiteHasNoAddress(t *testing.T) {
-	online := site.Site{ID: "a", Spec: site.Spec{Domain: "shop.test", Type: "docker", Health: "/", Port: 8080}, Mode: "local", Revision: 1, Active: site.Candidate{Port: 30001}}
+const (
+	privateName = "site-3f9a1c20.localhost"
+	privateID   = "11111111-1111-4111-8111-000000000018"
+)
+
+func privateRoute(name string, port uint16) site.Site {
+	s := route(name, port)
+	s.ID, s.Private = privateID, true
+	return s
+}
+
+// A private site never appears in the configuration visitors use, whatever
+// else is recorded for it.
+func TestPrivateSiteHasNoPublicAddress(t *testing.T) {
+	online := route("shop.test", 30001)
 	want, err := Render([]site.Site{online})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"site-3f9a1c20.localhost", "blog.test", "blog.example.com"} {
-		for _, mode := range []string{"local", "public"} {
-			hidden := online
-			hidden.ID, hidden.Domain, hidden.Mode, hidden.Private = "b", name, mode, true
-			got, err := Render([]site.Site{online, hidden})
-			if err != nil {
-				t.Fatal(name, mode, err)
-			}
-			if !bytes.Equal(got.File, want.File) || len(got.Targets) != 1 || len(got.pins) != 0 || len(got.roots) != 0 {
-				t.Fatal(name, mode, string(got.File))
-			}
+	got, err := Render([]site.Site{online, privateRoute(privateName, 30002)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got.File, want.File) || got.Targets[privateName] != "30002-1.live" || len(got.Targets) != 2 {
+		t.Fatal(string(got.File), got.Targets)
+	}
+	if off := (Management{}).render(got); !bytes.Equal(off.File, want.File) {
+		t.Fatal("a private site is reachable without the dashboard")
+	}
+	for name, s := range map[string]site.Site{
+		"public name":       privateRoute("shop.example.com", 30002),
+		"test name":         privateRoute("blog.test", 30002),
+		"dashboard name":    privateRoute("ks-"+apiID+".localhost", 30002),
+		"public mode":       {ID: "b", Private: true, Mode: "public", Revision: 1, Spec: site.Spec{Domain: privateName, Type: "php", Port: 8080, Health: "/"}, Active: site.Candidate{Port: 30002}},
+		"no backend":        privateRoute(privateName, 0),
+		"no longer private": route(privateName, 30002),
+		"no site ID":        {Private: true, Mode: "local", Revision: 1, Spec: site.Spec{Domain: privateName, Type: "php", Port: 8080, Health: "/"}, Active: site.Candidate{Port: 30002}},
+		"static":            {ID: "b", Private: true, Mode: "local", Revision: 1, Spec: site.Spec{Domain: privateName, Type: "static", Health: "/"}},
+	} {
+		if _, err := Render([]site.Site{online, s}); err == nil {
+			t.Fatal(name)
 		}
+	}
+	first := privateRoute(privateName, 30002)
+	first.Revision = 0
+	if got, err = Render([]site.Site{online, first}); err != nil || len(got.Targets) != 1 || len(got.private) != 0 {
+		t.Fatal(err, got.Targets)
+	}
+}
+
+func TestPrivateSiteIsGuarded(t *testing.T) {
+	m := Management{ID: apiID}
+	online := []site.Site{route("shop.test", 30001)}
+	base, err := Render(online)
+	if err != nil {
+		t.Fatal(err)
+	}
+	without := m.render(base)
+	cfg, err := Render(append(online, privateRoute("site-bbbbbbbb.localhost", 30003), privateRoute(privateName, 30002)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	with := m.render(cfg)
+	file := string(with.File)
+	if with.priorAPI != nil || with.previous != nil || with.legacy != nil || with.matches(without.File) {
+		t.Fatal("an older configuration can pass for one with a private site")
+	}
+	// Everything that exists already stays byte for byte the same.
+	rest := strings.TrimPrefix(string(without.File), globalOptions)
+	if !strings.HasPrefix(file, privateOptions+rest) {
+		t.Fatal(file)
+	}
+	blocks := strings.TrimPrefix(file, privateOptions+rest)
+	if strings.Count(blocks, "https://") != 2 || strings.Index(blocks, privateName) > strings.Index(blocks, "site-bbbbbbbb.localhost") {
+		t.Fatal(blocks)
+	}
+	for _, block := range strings.SplitAfter(strings.TrimSpace(blocks), "\n}\n") {
+		order := []string{":9443 {", "bind 127.0.0.1", "tls internal", "@pages not path " + site.PreviewPath, "header @pages {", "Cross-Origin-Opener-Policy same-origin-allow-popups", "{http.request.hostport}", "{http.request.tls.server_name}", "@worker header Service-Worker *", "respond @worker 403", "@entry path " + site.PreviewPath,
+			"forward_auth unix/", "uri /check", "header_up X-Keelstead-Site " + privateID, "request_header Cookie", "file {", "reverse_proxy 127.0.0.1:{backend}", "stream_timeout 60s"}
+		last := -1
+		for _, part := range order {
+			at := strings.Index(block, part)
+			if at <= last {
+				t.Fatalf("%q is missing or out of order in\n%s", part, block)
+			}
+			last = at
+		}
+	}
+	for _, part := range []string{"servers 127.0.0.1:9443 {", "protocols h1 h2", "read_body 60s", "write 60s"} {
+		if strings.Count(file, part) != 1 {
+			t.Fatal(part)
+		}
+	}
+	golden, err := os.ReadFile("testdata/private.caddy")
+	if err != nil || !bytes.Equal(golden, with.File) {
+		t.Fatalf("%v\n%s", err, file)
+	}
+}
+
+// The first private site changes the startup file, and the last one leaving
+// restores it. Turning the dashboard off removes every private address.
+func TestPrivateSiteLifecycle(t *testing.T) {
+	c, base, _ := managementFixture(t)
+	ctx := t.Context()
+	if err := c.Toggle(ctx, base, apiID, true, socketOK); err != nil {
+		t.Fatal(err)
+	}
+	clean, err := os.ReadFile(c.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := privateRoute(privateName, 30002)
+	next, err := Render([]site.Site{s})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = c.Install(ctx, base, next, false); err != nil {
+		t.Fatal(err)
+	}
+	if err = c.Check(ctx, next, s); err != nil {
+		t.Fatal(err)
+	}
+	live := filepath.Join(filepath.Dir(c.path), "keelstead", privateName, "30002-1.live")
+	if _, err = os.Stat(live); err != nil {
+		t.Fatal(err)
+	}
+	guarded, _ := os.ReadFile(c.path)
+	if err = c.Toggle(ctx, next, apiID, false, socketOK); err != nil {
+		t.Fatal(err)
+	}
+	if raw, _ := os.ReadFile(c.path); bytes.Contains(raw, []byte(privateName)) || bytes.Contains(raw, []byte("9443")) {
+		t.Fatal(string(raw))
+	}
+	if err = c.Check(ctx, next, s); err != nil {
+		t.Fatal(err)
+	}
+	if err = c.Toggle(ctx, next, apiID, true, socketOK); err != nil {
+		t.Fatal(err)
+	}
+	if raw, _ := os.ReadFile(c.path); !bytes.Equal(raw, guarded) {
+		t.Fatal(string(raw))
+	}
+	if err = c.Install(ctx, next, base, false); err != nil {
+		t.Fatal(err)
+	}
+	if raw, _ := os.ReadFile(c.path); !bytes.Equal(raw, clean) {
+		t.Fatal(string(raw))
+	}
+	// A block that is gone or changed is not accepted as this server's own.
+	if c.Check(ctx, next, s) == nil {
+		t.Fatal("accepted a file without the guard")
+	}
+}
+
+// The guard names the exact site, so an address that passes to another site
+// changes the file even when nothing else differs.
+func TestPrivateAddressReuse(t *testing.T) {
+	s := privateRoute(privateName, 30002)
+	first, err := Render([]site.Site{s})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.ID = "22222222-2222-4222-8222-222222222222"
+	second, err := Render([]site.Site{s})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := Management{ID: apiID}
+	a, b := m.render(first), m.render(second)
+	if b.matches(a.File) || !strings.Contains(string(b.File), "header_up X-Keelstead-Site "+s.ID+"\n") || strings.Contains(string(b.File), privateID) {
+		t.Fatal(string(b.File))
+	}
+}
+
+// Verify checks both halves on their own: the application answers, and the
+// address turns away a request without access.
+func TestVerifyPrivateSite(t *testing.T) {
+	c, base, _ := managementFixture(t)
+	if err := c.Toggle(t.Context(), base, apiID, true, socketOK); err != nil {
+		t.Fatal(err)
+	}
+	healthy := http.StatusOK
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Host != privateName+":9443" || r.URL.Path != "/up" {
+			t.Error(r.Host, r.URL)
+		}
+		w.WriteHeader(healthy)
+	}))
+	defer app.Close()
+	status, guard, marker := http.StatusUnauthorized, "private", ""
+	front := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Host != privateName+":9443" || r.TLS.ServerName != privateName || len(r.Header["Cookie"]) != 0 {
+			t.Error(r.Host, r.TLS.ServerName)
+		}
+		w.Header().Set("X-Keelstead-Access", guard)
+		if marker != "" {
+			w.Header().Set("X-Keelstead-Revision", marker)
+		}
+		w.WriteHeader(status)
+	}))
+	defer front.Close()
+	c.ca = filepath.Join(t.TempDir(), "root.crt")
+	if err := os.WriteFile(c.ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: front.Certificate().Raw}), 0600); err != nil {
+		t.Fatal(err)
+	}
+	c.previewDial = func(cfg *tls.Config) (net.Conn, error) {
+		// The test certificate names example.com. Its chain is not under test.
+		cfg.InsecureSkipVerify = true
+		return tls.Dial("tcp", front.Listener.Addr().String(), cfg)
+	}
+	_, p, _ := net.SplitHostPort(app.Listener.Addr().String())
+	port, _ := strconv.ParseUint(p, 10, 16)
+	s := privateRoute(privateName, uint16(port))
+	s.Health = "/up"
+	if err := c.Verify(t.Context(), s); err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range []struct {
+		name, guard, marker string
+		status, healthy     int
+	}{
+		{"open to everyone", "private", "", 200, 200},
+		{"answered by the application", "private", "1", 401, 200},
+		{"another listener", "", "", 401, 200},
+		{"application down", "private", "", 401, 503},
+	} {
+		status, guard, marker, healthy = v.status, v.guard, v.marker, v.healthy
+		if c.Verify(t.Context(), s) == nil {
+			t.Fatal(v.name)
+		}
+	}
+	// The agent can be stopped while the CLI works. Nothing opens then.
+	status, guard, marker, healthy = http.StatusServiceUnavailable, "private", "", 200
+	if err := c.Verify(t.Context(), s); err != nil {
+		t.Fatal(err)
+	}
+	s.Stopped = true
+	healthy = 503
+	if err := c.Verify(t.Context(), s); err != nil {
+		t.Fatal(err)
+	}
+	// Without the dashboard there is no listener to ask.
+	if err := c.Toggle(t.Context(), base, apiID, false, socketOK); err != nil {
+		t.Fatal(err)
+	}
+	c.previewDial = func(*tls.Config) (net.Conn, error) { return nil, errors.New("closed") }
+	s.Stopped, healthy = false, 200
+	if err := c.Verify(t.Context(), s); err != nil {
+		t.Fatal(err)
 	}
 }

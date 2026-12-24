@@ -328,4 +328,6 @@ The importer creates a new site ID, new PostgreSQL identities, independent uploa
 
 Check HTTPS, application records, upload contents and the migration list. A deployment failure after the data import leaves the new private site registered. Inspect its status before retrying. A failure before registration may leave unreferenced storage or a database. Keep the source and a current backup until verification is complete. Remove the plaintext tar after verification.
 
+A [private site](DEPLOYMENT.md#private-preview) stays private. Restore its archive to an unused address of the same form, such as `--to=site-3f9a1c20.localhost`, and open it from the dashboard. A `.test` name is refused for it, and an ordinary site cannot use such an address. A whole-host restore keeps the address of every private site. The restored copy cannot be cut over, and its saved workers stay off.
+
 This is a point-in-time copy. Reconcile subsequent writes before retiring a production hostname. [Cutover](#public-cutover) refuses a hostname still owned by another site. An import never retires the current site automatically.

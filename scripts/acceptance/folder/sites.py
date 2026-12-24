@@ -313,7 +313,7 @@ def promote(st, site, *extra, stdin=None, schema=()):
     return preview
 
 
-def restored(site, target, checks):
+def restored(site, target, checks, wrong=()):
     """Back up one site and open a private copy from the decrypted archive."""
     out = ks('site', 'backup', site.domain)
     bid = field(out, 'Backup')
@@ -323,6 +323,9 @@ def restored(site, target, checks):
     old = os.umask(0o077)
     run('age', '-d', '-i', str(LAB / 'identity'), '-o', str(plain), str(sealed))
     os.umask(old)
+    for name, text in wrong:
+        with open(KEY, 'rb') as key:
+            refused(text, 'backup', 'restore', bid, '--to=' + name, '--archive=' + str(plain), '--check', stdin=key)
     cmd = ['backup', 'restore', bid, '--to=' + target, '--archive=' + str(plain)]
     with open(KEY, 'rb') as key:
         token = re.search(r'(?:Confirmation:\s+|--confirm=)(\S+)', ks(*cmd, '--check', stdin=key))[1]
@@ -716,6 +719,9 @@ def install(storage='vfs', new=False):
     os.makedirs('/etc/docker', exist_ok=True)
     pathlib.Path('/etc/docker/daemon.json').write_text(json.dumps({'storage-driver': storage, 'features': {'containerd-snapshotter': False}}))
     pathlib.Path('/etc/caddy/Caddyfile').write_text('http://127.0.0.1:8080 {\n    bind 127.0.0.1\n    respond "Keelstead" 200\n}\n')
+    if (LAB / 'caddy').exists():
+        run('systemctl', 'stop', 'caddy')
+        run('install', '-m', '0755', str(LAB / 'caddy'), '/usr/bin/caddy')
     run('systemctl', 'daemon-reload')
     run('systemctl', 'stop', 'docker', 'docker.socket', 'containerd')
     run('systemctl', 'start', 'docker', 'postgresql', 'caddy')

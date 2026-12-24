@@ -318,6 +318,22 @@ func TestSetupChoices(t *testing.T) {
 	if entries, _ := os.ReadDir(h.units); len(entries) != 0 {
 		t.Fatal("unasked backup")
 	}
+	// A private site differs only in how it is reached.
+	form = laravelForm()
+	form.Access, form.Domain = "private", privateName
+	id = uuid.NewString()
+	p, j, r = h.review(t, id, "setup", form)
+	if p.Visibility != "local" || p.Domain != privateName || p.Database != "site_3f9a1c20" {
+		t.Fatalf("%+v", p)
+	}
+	if out := h.Execute(t.Context(), j, r, func() bool { return true }); out.State != agent.Success {
+		t.Fatal(out)
+	}
+	s, e := h.recorded(privateName)
+	must(t, e)
+	if s.ID != id || !s.Private || s.Mode != "local" || s.Revision != 1 || envValue(t, h.docker.env, "APP_URL") != "https://"+privateName+":9443" {
+		t.Fatalf("%+v %s", s, envValue(t, h.docker.env, "APP_URL"))
+	}
 	// One connection name set by hand keeps every other one away.
 	form = laravelForm()
 	form.Domain, form.Migrate = "other.test", false
@@ -326,6 +342,54 @@ func TestSetupChoices(t *testing.T) {
 	if strings.Join(p.Supplied, " ") != "APP_KEY APP_ENV APP_URL LOG_CHANNEL VIEW_COMPILED_PATH" || strings.Join(p.LeftAlone, " ") != "DATABASE_URL DB_URL DB_CONNECTION DB_HOST DB_PORT DB_DATABASE DB_USERNAME DB_PASSWORD" {
 		t.Fatal(p.Supplied, p.LeftAlone)
 	}
+}
+
+// Only a running private site has a preview to open.
+func TestManagementPreview(t *testing.T) {
+	h := setupHostLab(t, 29)
+	refused := func(id string, want error) {
+		t.Helper()
+		if name, e := h.ManagementPreview(t.Context(), id); name != "" || !errors.Is(e, want) {
+			t.Fatal(name, e)
+		}
+	}
+	refused(uuid.NewString(), site.ErrMissing)
+	public := uuid.NewString()
+	if _, out := h.run(t, public, "setup", laravelForm()); out.State != agent.Success {
+		t.Fatal(out)
+	}
+	refused(public, agent.Refusal("invalid"))
+	form := laravelForm()
+	form.Access, form.Domain, form.Variables, form.Workers, form.Scheduler = "private", privateName, nil, 0, false
+	id := uuid.NewString()
+	h.docker.pull = func() error { return errors.New("registry down") }
+	if _, out := h.run(t, id, "setup", form); out.State == agent.Success {
+		t.Fatal(out)
+	}
+	refused(id, agent.Refusal("deployment_required"))
+	h.docker.pull = nil
+	if _, out := h.run(t, id, "setup-continue", nil); out.State != agent.Success {
+		t.Fatal(out)
+	}
+	name, e := h.ManagementPreview(t.Context(), id)
+	if e != nil || name != privateName {
+		t.Fatal(name, e)
+	}
+	for id, want := range map[string]bool{id: true, public: false} {
+		got, e := h.ManagementEnvironment(t.Context(), id)
+		if e != nil || got.Private != want {
+			t.Fatal(got.Private, e)
+		}
+	}
+	items, e := h.ManagementList(t.Context(), "", 10)
+	must(t, e)
+	for _, v := range items {
+		if v.Private != (v.ID == id) {
+			t.Fatal(v.Domain, v.Private)
+		}
+	}
+	must(t, h.Lifecycle(t.Context(), privateName, "stop", 1))
+	refused(id, agent.Refusal("site_stopped"))
 }
 
 func TestSetupReviewRefusals(t *testing.T) {

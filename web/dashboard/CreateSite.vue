@@ -171,10 +171,10 @@ async function submit() {
           </div>
           <div v-if="f.private" class="previewAddress" role="status">
             <span>Temporary address</span>
-            <strong>{{ f.previewAddress }}</strong>
+            <strong>{{ f.previewAddress || 'Getting an address…' }}</strong>
             <small
               >Add your domain when you choose <b>Put online</b>. A private site can still send mail and
-              contact external services. This preview uses local data only.</small
+              contact external services.<template v-if="!flow.connected"> This preview uses local data only.</template></small
             >
           </div>
           <template v-else>
@@ -365,7 +365,7 @@ async function submit() {
       <section class="card flowSummary">
         <h2>Site summary</h2>
         <strong class="flowDomain">{{
-          f.private ? f.previewAddress : f.domain.trim() || 'Your domain'
+          f.private ? f.previewAddress || 'Getting an address…' : f.domain.trim() || 'Your domain'
         }}</strong>
         <dl>
           <div>
@@ -404,12 +404,12 @@ async function submit() {
         <UButton type="submit" variant="link" class="primary" :disabled="flow.busy || !!flow.locked">
           <Icon :name="f.private ? 'lock-keyhole' : 'rocket'" />
           {{
-            f.private
-              ? 'Create private preview'
-              : s.live && !flow.connected
-                ? 'Review deployment'
-                : flow.retry
-                  ? 'Retry same request'
+            flow.retry
+              ? 'Retry same request'
+              : f.private
+                ? 'Create private preview'
+                : s.live && !flow.connected
+                  ? 'Review deployment'
                   : 'Create site and put it online'
           }}
         </UButton>
