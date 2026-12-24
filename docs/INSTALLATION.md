@@ -4,9 +4,9 @@
 
 **Development build.** Use a disposable Ubuntu 24.04 LTS VM with systemd, AMD64 or ARM64, root access, working DNS, trusted CA certificates and outbound access to the package repositories. Keep the provider console available. Installation changes system packages and networking. Existing hosting stacks and production servers are outside this test.
 
-For the [human walkthrough](OPERATOR-CHECKLIST.md) before user invitations, build the intended commit from a clean checkout. A local Ubuntu VM with its own disk and systemd is suitable. The [accepted AI run](milestones/v0.1.6.md#independent-ai-walkthrough) used `d8fe9d4`. The current development CLI reports `v0.3.4-rc.1`.
+For the [human walkthrough](OPERATOR-CHECKLIST.md) before user invitations, build the intended commit from a clean checkout. A local Ubuntu VM with its own disk and systemd is suitable. The [v0.3 closing acceptance](ACCEPTANCE-v0.3.md) followed this guide with v0.3.14 on complete Ubuntu machines.
 
-The current installer sets up the CLI and hosting services. It leaves the [schema 25 migration](CLI.md#worker-inventory-upgrade) to an explicit administrator command. Enable the [optional local agent](JOBS.md#enable-the-agent) separately. Preserve a compatible full backup before the first queued operation upgrades the inventory to schema 24. For an existing agent follow the [upgrade order](JOBS.md#upgrade-order). The API is optional and the [Vue dashboard](ARCHITECTURE.md#dashboard-delivery) is planned. The Vue 3 + Nuxt UI + Vite build will ship as static files, so operators will not need to install Node.js to serve the dashboard.
+The current installer sets up the CLI and hosting services. A new inventory starts at an early version. [Bring it up to date](#bring-a-new-inventory-up-to-date) before adding sites, but **never on a server that will receive a whole-host restore**. Enable the [optional local agent](JOBS.md#enable-the-agent) separately. Preserve a compatible full backup before the first queued operation upgrades the inventory to schema 24. For an existing agent follow the [upgrade order](JOBS.md#upgrade-order). The API is optional and the [Vue dashboard](ARCHITECTURE.md#dashboard-delivery) is planned. The Vue 3 + Nuxt UI + Vite build will ship as static files, so operators will not need to install Node.js to serve the dashboard.
 
 ## Updating existing v0.2 previews
 
@@ -61,6 +61,19 @@ age-keygen -y "$HOME/keelstead-test.identity"
 The default flow lets your workstation pull an encrypted file over SSH. The VPS never needs to connect to your computer. For a pre-mounted recovery volume, see [unattended setup](#unattended-setup).
 
 ## 2. Build and transfer the CLI
+
+**With a release package**, compare its SHA-256 with the [release record](milestones/v0.3.14.md#package-identity) and use it instead of building. It also holds the agent, the API and their units.
+
+```bash
+TARGET=keelstead-test
+PACKAGE=keelstead-v0.3.14-linux-amd64.tar.gz
+shasum -a 256 "$PACKAGE"
+ssh "$TARGET" 'umask 077 && mkdir keelstead-package && tar -xzf - -C keelstead-package' < "$PACKAGE"
+ssh "$TARGET" 'cd keelstead-package && sha256sum -c SHA256SUMS && test ! -e /usr/local/bin/keelstead && install -m 0755 keelstead /usr/local/bin/keelstead'
+ssh "$TARGET" 'keelstead version && keelstead install --dry-run'
+```
+
+**To build from source**, follow the rest of this step.
 
 On the workstation, use Go 1.26.12 or newer. Set `TARGET` to a trusted root SSH alias and select the server architecture. These examples use an AMD64 server.
 
@@ -124,6 +137,26 @@ ssh "$TARGET" 'keelstead recovery status && keelstead doctor'
 ```
 
 Before confirmation, interrupted transfers can be retried and return the same ciphertext. A wrong checksum leaves the export pending. Confirmation clears the pending copy in SQLite. Further downloads are unavailable. Keep the private identity and export separate and run the [recovery drill](SECURITY.md#recovery-drill).
+
+## Bring a new inventory up to date
+
+**Skip this on a server that will receive a [whole-host restore](BACKUP-RECOVERY.md#run-the-private-restore).** The restore only accepts a new inventory that was never upgraded, and it brings the version of the backup with it. These upgrades are one-way. After them, only a clean installation can become a restore target.
+
+Do this once, after confirming recovery and before adding sites or enabling the agent. Node.js sites need inventory 26. [Release folders](CLI.md#release-folders) need 28. Run it in a root terminal on the server.
+
+```bash
+keelstead site worker --upgrade
+keelstead backup create
+```
+
+Set `ID` to the printed backup UUID, then verify that backup and take the next step. Type `yes` to confirm.
+
+```bash
+keelstead backup verify "$ID"
+keelstead inventory upgrade --to=26 --backup="$ID"
+```
+
+Repeat with a **new** backup for `--to=27` and again for `--to=28`. If the agent is already running, use `keelstead agent pause` first and `keelstead agent resume` afterwards. These steps are for a new server without sites, so a backup verified on the server is enough. On an existing server follow the [upgrade guide](UPGRADE-v0.3.14.md).
 
 ## Unattended setup
 

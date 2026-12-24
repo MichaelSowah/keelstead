@@ -46,7 +46,7 @@ From `v0.3.4-rc.1`, `keelstead backup history` reports `storage`, `stale_target`
 
 The agent is optional. Complete [installation and recovery confirmation](INSTALLATION.md) first. **Before the first queued operation**, verify a [full backup](BACKUP-RECOVERY.md#encrypted-backups), retain the matching binaries and save the configuration and application data. The first request that starts an inventory transaction can advance the whole host to schema 24, including a backup request. The v0.2.2 CLI reads through schema 22 and the initial v0.3.1 development build reads through schema 23. A binary downgrade alone cannot reverse the change. Neither agent startup nor dispatch applies the [schema 25 worker migration](CLI.md#worker-inventory-upgrade).
 
-Build both programs from the same checkout. Choose `amd64` or `arm64` to match the server. Transfer the two binaries and the [service unit](../packaging/systemd/keelstead-agent.service) to a private directory on the host.
+A release package already holds both programs and the unit. Otherwise build both programs from the same checkout. Choose `amd64` or `arm64` to match the server. Transfer the two binaries and the [service unit](../packaging/systemd/keelstead-agent.service) to a private directory on the host.
 
 ```bash
 mkdir -p bin/linux
@@ -64,6 +64,8 @@ systemctl daemon-reload
 systemctl enable --now keelstead-agent.service
 keelstead agent status
 ```
+
+The first start creates the queue. If the check reports a missing `agent.sock`, repeat it after a second.
 
 ## Submit and inspect
 
