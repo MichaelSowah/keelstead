@@ -102,7 +102,7 @@ func (m SiteManager) uploadReview(ctx context.Context, db *inventory.Store, st s
 	if e = checkUploadWriters(ctx, prod.ID, st.ID, prod.Active.ContainerID, r.source.Name(), r.stage.Name()); e != nil {
 		return r, agent.Refusal("unavailable")
 	}
-	p.StageDomain, p.StageRevision, p.Baseline, p.Protected = prod.Domain, prod.Revision, pair.Baseline, true
+	p.StageDomain, p.StageRevision, p.Baseline = prod.Domain, prod.Revision, pair.Baseline
 	p.Plan = planHash("upload/v1", b.Server, b.Inventory, pair, st.Config, prod.Config, r.from, r.to)
 	return r, nil
 }

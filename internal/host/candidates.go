@@ -23,6 +23,7 @@ type candidateEngine interface {
 	Command(context.Context, site.Site, site.Environment, []string, io.Writer) (int, error)
 	Runtime(context.Context, site.Site) (string, error)
 	Pull(context.Context, string) (string, error)
+	LocalImage(ctx context.Context, image, recorded string) error
 	CheckFolder(context.Context, site.Site) (string, error)
 	SweepFolderChecks(context.Context, string, func(string) bool) error
 	Create(context.Context, site.Site, site.Environment) (string, error)
@@ -241,7 +242,12 @@ func (m SiteManager) launch(ctx context.Context, db *inventory.Store, docker can
 		cleanupErr := removeCandidate(db, docker, s, "failed")
 		return site.Candidate{}, errors.Join(fmt.Errorf("%s: %w", reason, cause), cleanupErr)
 	}
-	id, err := docker.Pull(ctx, c.Image)
+	// Only a release that already ran here has a recorded image.
+	id, err := c.ImageID, error(nil)
+	c.ImageID = ""
+	if id == "" || docker.LocalImage(ctx, c.Image, id) != nil {
+		id, err = docker.Pull(ctx, c.Image)
+	}
 	if err != nil {
 		return failed("image verification failed", err)
 	}

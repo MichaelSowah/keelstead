@@ -135,7 +135,7 @@ if [[ ${1:-} = standin ]]; then
 case $1 in
 version) exec php -r 'echo "FrankenPHP v1.0.0 PHP ", explode("-", PHP_VERSION)[0], " Caddy v2.0.0\n";' ;;
 php-cli) shift; exec php "$@" ;;
-run) exec php -S 0.0.0.0:8080 -t "${SERVER_ROOT:-public}" ;;
+run) exec front ;;
 esac
 exit 2
 S
@@ -150,12 +150,16 @@ esac
 exec /usr/bin/php "$@"
 S
   printf '#!/bin/sh\nexec frankenphp run "$@"\n' >"$tmp/docker-php-entrypoint"
+  # PHP's own server cannot keep a connection open or finish its requests
+  # before it stops, as FrankenPHP does. A small server in front of it can.
+  cp "$root/scripts/acceptance/update/front.txt" "$tmp/front.go"
+  CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o "$tmp/front" "$tmp/front.go"
   chmod 0755 "$tmp/php" "$tmp/frankenphp" "$tmp/docker-php-entrypoint"
   cat >"$tmp/Dockerfile" <<'D'
 FROM localhost/ks-php-pkg:latest
 RUN rm -rf /app
 COPY Caddyfile /etc/frankenphp/Caddyfile
-COPY php frankenphp docker-php-entrypoint /usr/local/bin/
+COPY php front frankenphp docker-php-entrypoint /usr/local/bin/
 ENV SERVER_NAME=:8080 HOME=/tmp FRANKENPHP_CONFIG="num_threads 2"
 WORKDIR /app
 COPY app/ /app/
@@ -168,7 +172,7 @@ D
     podman build -q --pull=never --network=none -t "localhost/ks-laravel-standin:$n" "$tmp" >/dev/null
     podman save -q --format oci-archive -o "$tmp/out/standin-$n.tar" "localhost/ks-laravel-standin:$n"
   done
-  parts=('laravel.py standin sqlite')
+  parts=("${LAB_PART:-laravel.py} standin sqlite")
 else
   test "$(uname -m)" = x86_64 || { echo 'native AMD64 required, or use: laravel.sh standin' >&2; exit 2; }
   arch=amd64
@@ -199,7 +203,7 @@ else
   cd "$root"
   for runtime in "$@"; do
     jq -c '{php,frankenphp,parent}' "$tmp/$runtime-1.json"
-    parts+=("laravel.py $runtime pgsql")
+    parts+=("${LAB_PART:-laravel.py} $runtime pgsql")
   done
 fi
 ARCH=$arch LAB_EXTRA=$tmp/out bash "$root/scripts/acceptance/folder/sites.sh" "${parts[@]}"

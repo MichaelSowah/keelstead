@@ -27,10 +27,14 @@ func TestPullSameRepository(t *testing.T) {
 		{"wrong descriptor", ""}, {"missing metadata", ""}, {"inspect failed", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			pulls := 0
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				q := r.URL.Query()
 				if r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/images/create") {
+					if pulls < 0 {
+						t.Error("contacted the registry")
+					}
 					if q.Get("fromImage") != repo || q.Get("platform") != "linux/"+target.Architecture || (q.Get("tag") != first && q.Get("tag") != second) {
 						t.Errorf("wrong pull %s", r.URL)
 					}
@@ -114,6 +118,23 @@ func TestPullSameRepository(t *testing.T) {
 			id, e := d.Pull(t.Context(), repo+"@"+second)
 			if id != tc.want || (tc.want == "" && !errors.Is(e, ErrImagePull)) || (tc.want != "" && e != nil) {
 				t.Fatalf("second image ID %q, err %v, want %q", id, e, tc.want)
+			}
+			// The same checks guard a copy that is already on the server,
+			// and it must still be the recorded one.
+			pulls = -1
+			if tc.want == "" {
+				if e := d.LocalImage(t.Context(), repo+"@"+second, second); e == nil {
+					t.Fatal("accepted a mismatched copy")
+				}
+				return
+			}
+			if e := d.LocalImage(t.Context(), repo+"@"+second, tc.want); e != nil {
+				t.Fatal(e)
+			}
+			for _, recorded := range []string{"", first} {
+				if e := d.LocalImage(t.Context(), repo+"@"+second, recorded); e == nil {
+					t.Fatal("accepted an unrecorded image", recorded)
+				}
 			}
 		})
 	}

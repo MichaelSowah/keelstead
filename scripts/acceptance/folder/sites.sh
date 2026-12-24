@@ -25,7 +25,9 @@ export CGO_ENABLED=0 GOOS=linux GOARCH=$arch
 for name in keelstead keelstead-agent keelstead-api; do go build -trimpath -o "$g/lab/$name" "./cmd/$name"; done
 cp "$src/web.txt" "$g/web.go"
 go build -o "$g/lab/web" "$g/web.go"
-cp -R packaging internal/engine/frankenphp.txt "$src/sites.py" "$src/kill.py" "$src/laravel.py" "$g/lab/"
+cp "$src/../update/visit.txt" "$g/visit.go"
+go build -o "$g/lab/visit" "$g/visit.go"
+cp -R packaging internal/engine/frankenphp.txt "$src/sites.py" "$src/kill.py" "$src/laravel.py" "$src/../update/continuity.py" "$g/lab/"
 if [[ -n ${LAB_EXTRA:-} ]]; then cp -R "$LAB_EXTRA" "$g/lab/extra"; fi
 
 guest(){ # name, script and arguments

@@ -13,6 +13,7 @@ import { filesText, folderControl, folderName, folderPlace, folderProblem, relea
 import { typeIndex, types } from '../../dashboard/data.js'
 import { calendarDay, sl } from '../../dashboard/model.js'
 import { serviceSite, targetLabel } from '../../dashboard/serving.js'
+import { siteUpdates, sleep } from './updates.js'
 
 const host = location.hostname
 const stateLabel = (state) =>
@@ -32,7 +33,7 @@ const cutoverNotes = {
   name_taken: 'Another site uses the public name. Retire it before cutover.',
   not_eligible: 'This copy cannot be cut over: staging copies and sites without a release stay private.'
 }
-const actionNames = { deploy: 'Deploy', rollback: 'Rollback', promote: 'Promotion from staging', cutover: 'Cutover', restart: 'Restart', other: 'Other change' }
+const actionNames = { deploy: 'Deploy', rollback: 'Rollback', promote: 'Promotion from staging', cutover: 'Cutover', restart: 'Restarted', other: 'Other change' }
 const typeOf = site => Object.keys(typeIndex).find(key => typeIndex[key] === site.type) || ''
 function releaseFrom(r, domain, type) {
   const title = actionNames[r.action] + (r.source === 'ci' ? ' (CI)' : '')
@@ -517,15 +518,6 @@ const s = reactive({
 const jobLabel = (state) =>
   ({ queued: 'Waiting', waiting: 'Waiting', running: 'Running', succeeded: 'Succeeded', review: 'Needs review' })[state] ||
   human(state)
-const sleep = (ms, signal) =>
-  new Promise((done) => {
-    const cancel = () => { clearTimeout(timer); done() }
-    const timer = setTimeout(() => {
-      signal.removeEventListener('abort', cancel)
-      done()
-    }, ms)
-    signal.addEventListener('abort', cancel, { once: true })
-  })
 
 // The live jobs view reaches the console's job views and pages here.
 export const jobControls = {}
@@ -544,7 +536,10 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
   const route = useRoute()
   const c = useConsole({ allSites: true, accepted: (id, jobId, revision) => follow(id, jobId, revision) })
   provide('deploymentFailure', c.lookupFailure)
-  const deployment = (site, verb, candidate, memoryMiB) => {
+  const updates = siteUpdates({ s, c, curr, note, go: (...args) => go(...args), openDialog: (site, action) => review(site, action) })
+  const oneClick = site => site.container && !site.staging && !site.privateRecovery && site.rev > 0
+  const deployment = (site, verb, ...rest) => ['restart', 'start'].includes(verb) && oneClick(site) ? updates.act(site, verb) : review(site, verb, ...rest)
+  const review = (site, verb, candidate, memoryMiB) => {
     const action = site.staging ? 'stage-' + verb : verb
     open({
     memoryMiB,
@@ -1201,6 +1196,9 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
     if (route.name === 'sites' && (hash === 'add-site' || hash.startsWith('add-site/'))) {
       s.area = 'add-site'
       s.page = 'Add site'
+    } else if (s.area === 'site' && /^deploy-update(\/|$)/.test(hash)) {
+      s.area = 'update'
+      s.page = 'Deploy update'
     } else if (s.area === 'site') s.page = tabs.value.find((p) => sl(p) === hash) || 'Overview'
     else if (s.area === 'server') {
       const [page, tab] = route.name === 'server' ? hash.split('/') : ['activity', hash]
@@ -1239,7 +1237,8 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
     c.password.value = password || ''
     c.login()
   }
-  async function shortcut(summary, power) {
+  async function shortcut(summary, verb) {
+    const power = verb !== 'launch'
     const flight = new AbortController()
     const path = route.fullPath
     const reset = watch([modal, () => route.fullPath, () => s.login], () => flight.abort(), {flush:'sync'})
@@ -1247,9 +1246,10 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
       const data = await environment(summary.id, flight.signal)
       if (s.login || path !== route.fullPath || data.domain !== summary.name || flight.signal.aborted) return
       const site = siteFrom(data)
-      if (site.staging || data.recovery?.private || site.type === 2 || (power && !site.container))
+      if (verb === 'launch' && oneClick(site) && !data.recovery?.private) return updates.open(site)
+      if (site.staging || data.recovery?.private || site.type === 2 || (power && !site.container) || (verb === 'restart' && site.stopped))
         return go('Deployments', site)
-      deployment(site, power ? (site.stopped ? 'start' : 'stop') : 'launch')
+      deployment(site, verb === 'power' ? (site.stopped ? 'start' : 'stop') : verb)
     } catch (err) {
       if (!flight.signal.aborted) { c.lookupFailure(err); note('Could not check this site. Refresh and try again.') }
     } finally { reset() }
@@ -1277,8 +1277,10 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
     })
   }
   return {
-    deploy: site => shortcut(site, false),
-    stopSite: site => shortcut(site, true),
+    deploy: site => shortcut(site, 'launch'),
+    stopSite: site => shortcut(site, 'power'),
+    restartSite: site => shortcut(site, 'restart'),
+    siteProgress: (site, result) => result.update ? router.push({ name: 'site', params: { id: site.id }, hash: '#deploy-update/' + result.job }) : taskDetails({ id: result.job }),
     showDestination,
     sourceSettings(site) {
       const enabled = (!site.staging || site.stagingOf) && !site.privateRecovery && site.type !== 2
@@ -1303,7 +1305,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
           form('Runtime settings', [['Memory limit', 'number', site.type === 0 ? 256 : 128, 65536]],
             { 'Memory limit': site.memoryMiB }, values => {
               if (curr.value?.id === site.id) deployment(site, 'memory', null, Number(values['Memory limit']))
-            }, 'Review memory change', 'Limit in MiB. Review before saving. Restart or deploy separately to apply.')
+            }, 'Save memory limit', 'Limit in MiB. Restart or deploy separately to apply.')
         }
       }
     },

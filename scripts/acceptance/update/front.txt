@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Stand in for FrankenPHP's web server in the offline Laravel lab: keep
+// connections open and finish open requests on SIGTERM. PHP answers behind it.
+package main
+
+import (
+	"context"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"os"
+	"os/exec"
+	"os/signal"
+	"syscall"
+	"time"
+)
+
+func main() {
+	root := os.Getenv("SERVER_ROOT")
+	if root == "" {
+		root = "public"
+	}
+	php := exec.Command("php", "-S", "127.0.0.1:8081", "-t", root)
+	php.Env = append(os.Environ(), "PHP_CLI_SERVER_WORKERS=4")
+	php.Stdout, php.Stderr = os.Stdout, os.Stderr
+	if err := php.Start(); err != nil {
+		panic(err)
+	}
+	back, _ := url.Parse("http://127.0.0.1:8081")
+	server := &http.Server{Addr: ":8080", Handler: httputil.NewSingleHostReverseProxy(back)}
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, syscall.SIGTERM)
+	done := make(chan struct{})
+	go func() {
+		<-stop
+		ctx, cancel := context.WithTimeout(context.Background(), 14*time.Second)
+		defer cancel()
+		_ = server.Shutdown(ctx)
+		close(done)
+	}()
+	if err := server.ListenAndServe(); err != http.ErrServerClosed {
+		panic(err)
+	}
+	<-done
+}

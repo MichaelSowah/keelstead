@@ -1,0 +1,247 @@
+// Deploy update and the one-click actions. Every request goes through the same
+// review and submission as the dialogs. Progress and results stay on the page
+// where the action started, and a reload finds a running job again.
+import { reactive, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { Failure, request, validSummary } from '../api'
+import { finished } from '../backups'
+import { readCandidate, readSources } from '../deployments'
+import { pending } from '../presentation'
+import { openRequests, releaseDigest, updateView } from '../update'
+import { errors } from './refusals.js'
+
+const followed = ['update', 'activate', 'discard', 'restart', 'start']
+const lost = 'The server may have accepted this request. Retry the same request, or check Recent activity.'
+const unreadable = 'Could not read this change. It may still be running. Check Recent activity.'
+
+export const sleep = (ms, signal) =>
+  new Promise((done) => {
+    const cancel = () => { clearTimeout(timer); done() }
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', cancel)
+      done()
+    }, ms)
+    signal.addEventListener('abort', cancel, { once: true })
+  })
+
+export function siteUpdates({ s, c, curr, go, note, openDialog }) {
+  const route = useRoute()
+  const router = useRouter()
+  const requests = openRequests(c.applicationRequest)
+  const { send, unanswered } = requests
+  const flow = reactive({
+    plan: null, view: null, job: '', problem: '', retry: '', busy: false, origin: 'Overview',
+    deploy, choose, results: {}, recent: { site: '', items: [] }
+  })
+  s.update = flow
+
+  const reason = (e, uncertain) => uncertain ? lost
+    : errors[e.code] || (e.status === 429 && e.delay ? 'Please wait ' + e.delay + ' seconds before trying again.' : e.message)
+
+  // Read one job until it ends. Hidden tabs wait. Never submits anything.
+  // A few failed reads in a row are only a slow or busy connection.
+  async function follow(id, site, signal, show) {
+    let misses = 0
+    for (let delay = 1000; !signal.aborted; delay = Math.min(delay * 1.5, 8000)) {
+      if (!document.hidden) {
+        let job
+        try {
+          job = await request('jobs/' + id, signal)
+          misses = 0
+        } catch (e) {
+          if (signal.aborted) return
+          if (++misses === 5 || e.status >= 400 && e.status < 500 && e.status !== 429) throw e
+          // Give up in seconds, however long the job has been running.
+          if (misses === 1) delay = 1000
+        }
+        if (signal.aborted) return
+        if (job) {
+          if (job.id !== id || !validSummary(job) || job.environmentId !== site.id) throw new Failure(404)
+          const view = updateView(job, site.name)
+          show(view, job)
+          if (finished(job) || job.state === 'incompatible') return view
+        }
+      }
+      await sleep(delay, signal)
+    }
+  }
+
+  // The four latest jobs of the open site, and the one still running.
+  watch(() => [s.login, s.area, s.sid, c.site.value, curr.value?.detailLoaded], async (_, __, cleanup) => {
+    const site = curr.value
+    if (s.login) {
+      Object.assign(flow, { plan: null, view: null, results: {}, recent: { site: '', items: [] } })
+      requests.clear()
+      return
+    }
+    if (s.area !== 'site' || !site?.detailLoaded || c.site.value?.id !== site.id) return
+    const flight = new AbortController()
+    cleanup(() => flight.abort())
+    await recent(site, flight.signal)
+  }, { immediate: true })
+  async function recent(site, signal) {
+    try {
+      const page = await request('environments/' + site.id + '/activity', signal)
+      if (signal.aborted) return
+      if (!Array.isArray(page.items) || !page.items.every(validSummary)) throw new Failure()
+      flow.recent = { site: site.id, items: page.items }
+      const open = page.items.find((j) => pending(j.state) && followed.includes(j.operation))
+      if (open) await watchJob(open.id, site, signal)
+    } catch (e) {
+      if (!signal.aborted) c.lookupFailure(e)
+    }
+  }
+  async function watchJob(id, site, signal) {
+    let end
+    try {
+      end = await follow(id, site, signal, (view, job) => {
+        flow.results[site.id] = { kind: view.kind, text: progress(view), job: id, update: job.operation === 'update' }
+      })
+    } catch (e) {
+      // Never keep the buttons disabled for a change this page cannot see.
+      flow.results[site.id] = { kind: 'review', text: unreadable, job: id }
+      return c.lookupFailure(e)
+    }
+    if (end && !signal.aborted) await c.refresh()
+  }
+  const progress = (view) => view.kind !== 'working' ? view.text
+    : (view.steps.find((x) => x.state === 'running')?.label || view.title) + '…'
+
+  // One click. Anything the server still wants to ask opens its dialog.
+  const acting = new Set()
+  async function act(site, action, selection = {}, retry = false) {
+    if (acting.has(site.id)) return
+    acting.add(site.id)
+    const here = () => s.area === 'site' && s.sid === site.id
+    const say = (kind, text, more) => here() ? (flow.results[site.id] = { kind, text, ...more }) : note(site.name + ' · ' + text)
+    let id = ''
+    const flight = new AbortController()
+    const stop = watch(() => s.login, () => flight.abort(), { flush: 'sync' })
+    try {
+      say('working', { restart: 'Restarting…', start: 'Starting…' }[action] || 'Working…')
+      id = await send(site, action, selection, flight.signal, retry)
+      if (here()) {
+        const inner = new AbortController()
+        const leave = watch(() => [s.login, s.sid, s.area], () => inner.abort(), { flush: 'sync' })
+        try { await watchJob(id, site, inner.signal) } finally { leave() }
+      } else {
+        const end = await follow(id, site, flight.signal, () => {})
+        if (end) { note(site.name + ' · ' + end.text); await c.refresh() }
+      }
+    } catch (e) {
+      if (flight.signal.aborted) return
+      if (id) return say('review', unreadable, { job: id })
+      if (e.code === 'review_required') { delete flow.results[site.id]; return openDialog(site, action) }
+      say('stopped', reason(e, unanswered(site, action)), unanswered(site, action) && { retry: () => act(site, action, selection, true) })
+    } finally {
+      stop()
+      acting.delete(site.id)
+    }
+  }
+
+  // The form. Leaving the page drops it. Nothing is sent before Deploy update.
+  function open(site, origin = s.area === 'site' && s.page === 'Deployments' ? 'Deployments' : 'Overview') {
+    flow.origin = origin
+    flow.plan = null
+    void router.push({ name: 'site', params: { id: site.id }, hash: '#deploy-update' })
+  }
+  watch(() => [s.login, s.area, route.hash, curr.value], async (_, __, cleanup) => {
+    const site = curr.value
+    if (s.area !== 'update' || s.login) return (flow.plan = null)
+    if (!site?.detailLoaded) return
+    const job = route.hash.split('/')[1]
+    if (flow.job !== job) Object.assign(flow, { job, view: null, problem: '', retry: '' })
+    const flight = new AbortController()
+    cleanup(() => flight.abort())
+    if (job) return progressPage(job, site, flight.signal)
+    if (!site.container || site.staging || site.privateRecovery || !site.rev) return go('Deployments', site)
+    if (flow.plan?.a.id === site.id) { flow.plan.a = site; return }
+    flow.plan = {
+      a: site, kind: 'image', origin: flow.origin, source: '', version: '', title: 'Release r' + (site.rev + 1),
+      migrate: false, migration: false, backup: !!site.db.length, error: '', repository: '', retry: false
+    }
+    const plan = flow.plan
+    try {
+      const sources = await readSources(site.id, flight.signal)
+      plan.repository = sources.repository
+      if (!sources.repository) plan.error = 'Approve an image repository on Deployments first.'
+    } catch (e) {
+      if (flight.signal.aborted) return
+      plan.error = 'Could not read the approved repository. Refresh to try again.'
+      c.lookupFailure(e)
+    }
+  }, { immediate: true })
+  async function deploy() {
+    const plan = flow.plan
+    if (!plan || flow.busy) return
+    const { digest, error } = releaseDigest(plan.source, plan.repository)
+    if (!plan.retry && error) return (plan.error = error)
+    flow.busy = true
+    plan.error = ''
+    const flight = new AbortController()
+    const stop = watch(() => [s.login, s.area, s.sid], () => flight.abort(), { flush: 'sync' })
+    try {
+      const id = await send(plan.a, 'update', { digest, ...(plan.backup && { backup: true }) }, flight.signal, plan.retry)
+      stop()
+      await router.replace({ hash: '#deploy-update/' + id })
+    } catch (e) {
+      if (flight.signal.aborted) return
+      plan.retry = unanswered(plan.a, 'update')
+      plan.error = reason(e, plan.retry)
+    } finally {
+      stop()
+      flow.busy = false
+    }
+  }
+  async function progressPage(id, site, signal) {
+    try {
+      let committed = 0
+      const view = await follow(id, site, signal, (v, job) => {
+        committed = job.committedRevision || 0
+        flow.view = { ...v, job: id, code: job.resultCode, revision: job.revision }
+      })
+      if (!view || signal.aborted || view.kind !== 'done') return
+      // An old link must not announce a revision that has been replaced.
+      if (committed && committed < site.rev) return go(flow.origin, site)
+      await finish(site, view.text)
+    } catch (e) {
+      if (signal.aborted) return
+      flow.problem = e.status === 404 ? 'This update does not belong to this site.' : 'Could not read this update. The job keeps running. Refresh to try again.'
+      c.lookupFailure(e)
+    }
+  }
+  async function finish(site, text) {
+    flow.results[site.id] = { kind: 'done', text }
+    await go(flow.origin, site)
+    await c.refresh()
+  }
+  // Continue is Activate and Keep current version is Discard, both on the
+  // private release that is waiting now. The server reviews it again.
+  async function choose(action) {
+    const site = curr.value
+    if (!site || flow.busy) return
+    if (action === 'again') return open(site, flow.origin)
+    if (action === 'job') return router.push('/jobs/' + flow.job)
+    if (action === 'overview') return go(flow.origin, site)
+    const op = action === 'continue' ? 'activate' : 'discard'
+    const retry = flow.retry === op
+    Object.assign(flow, { busy: true, problem: '', retry: '' })
+    const flight = new AbortController()
+    const stop = watch(() => [s.login, s.sid, route.fullPath], () => flight.abort(), { flush: 'sync' })
+    try {
+      const { candidate } = await readCandidate(site.id, flight.signal)
+      if (!candidate && !retry) throw new Failure(409, 'stale_plan')
+      const id = await send(site, op, { candidateId: candidate?.id, ...(op === 'activate' && { visibility: site.visibility }) }, flight.signal, retry)
+      stop()
+      await router.replace({ hash: '#deploy-update/' + id })
+    } catch (e) {
+      if (flight.signal.aborted) return
+      if (unanswered(site, op)) flow.retry = op
+      flow.problem = reason(e, !!flow.retry)
+    } finally {
+      stop()
+      flow.busy = false
+    }
+  }
+  return { open, act }
+}

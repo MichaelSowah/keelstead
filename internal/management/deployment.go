@@ -51,6 +51,8 @@ type Selection struct {
 	// Nil keeps the active folder and an empty value selects the default. The
 	// wire format writes the default as null and never as an empty string.
 	Folder *string `json:"folder,omitempty"`
+	// Take a site backup before an update starts.
+	Backup bool `json:"backup,omitempty"`
 }
 
 // Body is the preview body for this selection.
@@ -76,11 +78,10 @@ type Confirmation struct {
 	Consent         bool `json:"consent,omitempty"`
 	SchemaUnchanged bool `json:"schemaUnchanged,omitempty"`
 	Selection
-	Expected        int64  `json:"expectedRevision"`
-	Plan            string `json:"planDigest"`
-	Domain          string `json:"typedDomain,omitempty"`
-	RepositoryCheck string `json:"typedRepository,omitempty"`
-	Publish         bool   `json:"publish,omitempty"`
+	Expected int64  `json:"expectedRevision"`
+	Plan     string `json:"planDigest"`
+	Domain   string `json:"typedDomain,omitempty"`
+	Publish  bool   `json:"publish,omitempty"`
 }
 type DeploymentPlan struct {
 	IfAcceptedNow        int64        `json:"ifAcceptedNow,omitempty"`
@@ -126,9 +127,13 @@ type DeploymentPlan struct {
 	Memory     int64  `json:"memoryMiB"`
 	Workers    int    `json:"workers"`
 	Scheduler  bool   `json:"scheduler"`
-	Protected  bool   `json:"protected"`
-	Publish    bool   `json:"publish"`
-	Plan       string `json:"planDigest"`
+	// What the operator must supply, from Requires. The agent sets it.
+	Requires []string `json:"requires"`
+	// The saved schedule sends backups off the server and this change stops it.
+	EndsOffsite bool `json:"endsOffsite,omitempty"`
+
+	Publish bool   `json:"publish"`
+	Plan    string `json:"planDigest"`
 
 	// Present in every review that starts, publishes or drops a release.
 	CurrentFolder *string `json:"currentFolder,omitempty"`
@@ -180,15 +185,41 @@ func ExpiryAction(op string) bool {
 	}
 	return false
 }
-func RuntimeProtected(op string) bool {
-	if ExpiryAction(op) {
-		return op != "stage-expire-off"
+
+// Requires lists what the operator must supply for this plan: "domain" for
+// the typed site name and "password". It is the only copy of the approved
+// table, docs/milestones/v0.4.1-plan.md. An unknown action asks for both.
+func Requires(p DeploymentPlan) []string {
+	domain, password := true, true
+	switch p.Action {
+	case "retire", "approve-origin", "stage-approve-origin":
+	case "env-set", "env-unset", "stage-seed", "stage-copy-uploads", "site-unschedule", "host-unschedule", "audit-export":
+		domain = false
+	case "site-schedule", "host-schedule":
+		domain, password = false, p.EndsOffsite
+	case "stage-promote":
+		password = p.Publish
+	case "activate", "rollback":
+		domain, password = p.Publish, p.Publish
+	case "start", "stop", "restart", "update", "memory", "launch", "discard",
+		"approve-repository", "database-create", "uploads-enable",
+		"worker-enable", "worker-disable", "worker-scale", "scheduler-enable", "scheduler-disable",
+		"host-backup", "site-backup-offsite", "site-push", "host-push", "site-verify", "host-verify",
+		"stage-prepare", "stage-create", "stage-launch", "stage-activate", "stage-discard", "stage-memory", "stage-root",
+		"stage-approve-repository", "stage-retire",
+		"stage-expire-7", "stage-expire-14", "stage-expire-30", "stage-expire-off":
+		domain, password = false, false
 	}
-	if BackupAction(op) {
-		return op != "site-verify" && op != "host-verify"
+	out := []string{}
+	if domain {
+		out = append(out, "domain")
 	}
-	return op == "stage-copy-uploads" || ScheduleAction(op) || op == "database-create" || ConfigAction(op) || ProcessAction(op) && op != "worker-scale"
+	if password {
+		out = append(out, "password")
+	}
+	return out
 }
+
 func DeploymentAction(op string) bool {
 	if ExpiryAction(op) || ScheduleAction(op) || BackupAction(op) || op == "database-create" || ConfigAction(op) || ProcessAction(op) {
 		return true
@@ -197,16 +228,10 @@ func DeploymentAction(op string) bool {
 		return true
 	}
 	switch op {
-	case "stage-copy-uploads", "retire", "stage-retire", "stage-promote", "stage-prepare", "stage-create", "stage-seed", "start", "stop", "restart", "memory", "approve-origin", "approve-repository", "launch", "discard", "activate":
+	case "stage-copy-uploads", "retire", "stage-retire", "stage-promote", "stage-prepare", "stage-create", "stage-seed", "start", "stop", "restart", "update", "memory", "approve-origin", "approve-repository", "launch", "discard", "activate":
 		return true
 	}
 	return false
-}
-func Typed(op string) bool {
-	if BackupAction(op) {
-		return RuntimeProtected(op)
-	}
-	return ScheduleAction(op) || op == "database-create" || ConfigAction(op) || ProcessAction(op) || op == "retire" || strings.HasPrefix(op, "stage-") || op == "activate" || op == "approve-origin" || op == "approve-repository" || op == "stop" || op == "restart"
 }
 
 // encoding/json substitutes U+FFFD for unpaired UTF-16 escapes.
@@ -281,10 +306,9 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 		if !take("expectedRevision") || in.Expected < 0 || !take("planDigest") || !PlanHash.MatchString(in.Plan) {
 			return in, false
 		}
-		if Typed(op) && (!take("typedDomain") || in.Domain == "") {
-			return in, false
-		}
-		if StageVerb(op) == "approve-repository" && (!take("typedRepository") || in.RepositoryCheck != in.Repository) {
+		// The plan decides whether a typed name is needed. The agent checks
+		// it after computing that plan again.
+		if take("typedDomain") && in.Domain == "" {
 			return in, false
 		}
 		if (op == "stage-promote" || op == "activate") && take("publish") && !in.Publish {
@@ -383,6 +407,9 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 			_, err := site.OriginURL(in.Origin)
 			ok = take("origin") && err == nil
 		}
+	case "update":
+		ok = take("digest") && strings.HasPrefix(in.Digest, "sha256:") && PlanHash.MatchString(strings.TrimPrefix(in.Digest, "sha256:"))
+		take("backup")
 	case "root":
 		ok = folder()
 	case "discard", "activate":
@@ -400,15 +427,12 @@ type Verification struct {
 	Plan        string `json:"planDigest"`
 }
 
+// Valid accepts only actions that can ask for the password. The review held
+// by the agent decides whether this one does.
 func (v Verification) Valid() bool {
-	if v.Operation == "audit-export" || RuntimeProtected(v.Operation) {
-		return backup.ValidID(v.Environment) && PlanHash.MatchString(v.Plan)
-	}
-	switch v.Operation {
-	case "stage-retire", "retire", "stage-promote", "stage-approve-repository", "stage-approve-origin", "stage-seed", "approve-repository", "approve-origin", "activate", "rollback":
-		return backup.ValidID(v.Environment) && PlanHash.MatchString(v.Plan)
-	}
-	return false
+	may := slices.Contains(Requires(DeploymentPlan{Action: v.Operation, Publish: true, EndsOffsite: true}), "password")
+	return may && (v.Operation == "audit-export" || v.Operation == "rollback" || DeploymentAction(v.Operation)) &&
+		backup.ValidID(v.Environment) && PlanHash.MatchString(v.Plan)
 }
 
 func DraftBody(op string, data []byte) (string, bool) {

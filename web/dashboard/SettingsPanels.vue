@@ -193,6 +193,8 @@ export default {
         <div class="row wrap" v-if="p === 'Settings' && curr">
           <UButton variant="link" color="neutral" class="btn" v-if="s.live && curr.container && curr.stored"
             :disabled="curr.stored.uploads || curr.privateRecovery" @click="runtimeAction(curr,'uploads-enable')">Enable persistent uploads</UButton>
+          <UButton v-if="s.live && curr.container && !curr.staging && !curr.stopped" variant="link" color="neutral" class="btn"
+            :disabled="!curr.rev || curr.privateRecovery || s.update.results[curr.id]?.kind === 'working'" @click="restartSite(curr)">Restart</UButton>
           <UButton v-if="!s.live && s.flow && curr.container && !curr.stopped" variant="link" color="neutral" class="btn"
             :disabled="s.flow.deploying(curr)" @click="s.flow.restart(curr)">Restart</UButton>
           <UButton variant="link" color="neutral" class="btn" v-bind="off('stopSite')" @click="stopSite(curr)">

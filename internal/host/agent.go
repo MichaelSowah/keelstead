@@ -257,6 +257,13 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 	}
 	if r.Operation == "database-create" || r.Operation == copyAction {
 		ctx = context.WithValue(ctx, captureKey{}, &captureOwner{request: j.ID})
+	} else if r.Operation == "update" {
+		kind := agentWriter
+		if r.Selection != nil && r.Selection.Backup {
+			// Hold the backup slot before the host, like any queued backup.
+			kind = agentCopy
+		}
+		ctx = context.WithValue(asCaller(ctx, kind), captureKey{}, &captureOwner{request: j.ID})
 	} else if r.Operation == "backup" {
 		ctx = standalone(ctx, agentCopy)
 		ctx.Value(captureKey{}).(*captureOwner).request = j.ID
@@ -377,6 +384,9 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 			return nil
 		}
 
+		if r.Operation == "update" && ctx.Value(captureKey{}).(*captureOwner).guard.writer == nil {
+			return nil
+		}
 		var fresh *Receipt
 		if r.Operation == "backup" && r.Domain == "" && outcome.State == agent.Success {
 			fresh = m.pendingBackupReceipt(ctx, db, outcome.Info)
@@ -526,6 +536,9 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 		if c, err = m.ChangeFolder(ctx, r.Domain, *r.Selection.Folder, r.ExpectedRevision); err == nil {
 			info = c.ID
 		}
+	case "update":
+		// Only admission was bounded. A started update runs to its end.
+		err = m.updateStages(context.WithoutCancel(ctx), db, r)
 	case "activate":
 		err = m.Activate(ctx, r.Domain, r.Selection.Candidate, r.Selection.Visibility, r.ExpectedRevision)
 	case "discard":
@@ -562,6 +575,9 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 		if errors.Is(err, errPromotionCancelled) {
 			return agent.Result{State: agent.Cancelled, Info: errPromotionCancelled.Error()}
 		}
+		if r.Operation == "update" && errors.Is(err, postgres.ErrDumpCleanup) {
+			return agent.Result{State: agent.Review, Info: "check PostgreSQL dump cleanup and backup history"}
+		}
 		// Never return application output, command lines or service errors.
 		result := agent.Result{State: agent.Failed, Info: "inspect site status and backup history"}
 		if r.Operation != "backup" {
@@ -580,7 +596,10 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 		case errors.Is(err, engine.ErrNoAddress):
 			result.Info += ". " + engine.ErrNoAddress.Error()
 		}
-		if r.PlanDigest != "" && result.State == agent.Failed {
+		if r.Operation == "update" && result.State == agent.Failed && errors.Is(err, errYield) {
+			return agent.Result{State: agent.Cancelled, Info: "stopped for a rollback of this site"}
+		}
+		if r.PlanDigest != "" && result.State == agent.Failed && result.Info != inventory.UpdateReady {
 			var code agent.Refusal
 			switch {
 			case errors.Is(err, engine.ErrImagePull):
@@ -593,15 +612,20 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 				result.Info = "storage"
 			}
 		}
+		var process *processOutcome
+		moves := r.Operation == "activate" || r.Operation == "restart" || r.Operation == "update"
+		if r.PlanDigest != "" && moves && result.State == agent.Failed && errors.As(err, &process) && process.code == "drain_pending" {
+			result.Info = "worker_drain_pending"
+		}
 		// Keep a stop's review hold and any committed switch intact.
-		if r.PlanDigest != "" && (r.Operation == "activate" || r.Operation == "stop") && (result.State == agent.Failed || result.State == agent.Review) && errors.Is(err, errSchedulerDrain) {
+		if r.PlanDigest != "" && (moves || r.Operation == "stop") && (result.State == agent.Failed || result.State == agent.Review) && errors.Is(err, errSchedulerDrain) {
 			result.Info = "scheduler_drain_pending"
 			if errors.Is(err, engine.ErrLegacyScheduler) {
 				result.Info = "scheduler_legacy"
 			}
 		}
 		var timeout *postgres.TimeoutError
-		if errors.As(err, &timeout) {
+		if errors.As(err, &timeout) && r.Operation != "update" {
 			result.Info = timeout.Error() + ". " + result.Info
 		}
 		return result
@@ -623,6 +647,12 @@ func (m SiteManager) changeError(db *inventory.Store, r agent.Request) agent.Res
 	}
 	if rev > 0 {
 		return switched(rev)
+	}
+	if r.Operation == "update" {
+		if state, info, e := db.UpdateOutcome(r.ID); e == nil {
+			return agent.Result{State: state, Info: info}
+		}
+		return review
 	}
 	jobs, err := db.RequestJobs(r.ID)
 	if err != nil {
@@ -752,6 +782,10 @@ func interruptedOutcome(db *inventory.Store, id string) (agent.Result, error) {
 	if e != nil {
 		return interrupted, e
 	}
+	if op == "update" {
+		state, info, e := db.UpdateOutcome(id)
+		return agent.Result{State: state, Info: info}, e
+	}
 	if op == "database-create" {
 		// Completion and journal success commit together. No earlier
 		// provisioning steps prove that application grants are complete.
@@ -826,6 +860,9 @@ func reconcileRequests(db *inventory.Store, active ...string) error {
 func (m SiteManager) Recover(j agent.Job) agent.Result {
 	if j.Operation == copyAction && m.recoverUpload(j) != nil {
 		return interrupted
+	}
+	if j.Operation == "update" {
+		return m.recoverUpdate(j, 30*time.Second)
 	}
 	res := interrupted
 	// A direct CLI writer may be busy when the agent restarts. In that case

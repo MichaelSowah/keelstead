@@ -1,0 +1,232 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Deploy update, its progress page, and the one-click actions.
+const assert = require('node:assert/strict')
+
+module.exports = async function updates({p,base,site,report,check,sizes,dialog,asks}) {
+  const page = i => site.slice(0,-1)+i
+  const click = name => p.getByRole('button',{name,exact:true}).first().click()
+  const squash = s => s.replace(/\s+/g,' ').trim()
+  const sent = verb => report.writes.filter(path => path.endsWith('/'+verb)).length
+  const result = p.locator('.reviewResult')
+  const steps = async () => (await p.locator('.flowSteps li').allInnerTexts()).map(squash)
+  const digest = 'sha256:'+'a'.repeat(64)
+  const repo = 'registry.example.com/team/app'
+  const image = p.getByLabel('Release image',{exact:true})
+  const open = async (i,hash='') => {
+    await p.goto('about:blank')
+    await p.goto(base+page(i)+hash)
+    await p.locator('.siteTitle,.guide').first().waitFor()
+  }
+  const form = async i => {
+    await open(i)
+    await click('Deploy')
+    await p.getByText('Approved repository '+repo).waitFor()
+  }
+  // The accepted job, shown in a state that this lab's executor never leaves.
+  const jobs = '**/api/v1/jobs/*'
+  const hold = async change => {
+    const handler = r => r.request().method() !== 'GET' ? r.fallback() : r.fulfill({json:{
+      id:r.request().url().split('/').pop(),operation:'update',scope:'site',source:'dashboard',environmentId:site.split('/').pop(),siteActive:true,
+      domain:'northline.app',submittedAt:new Date().toISOString(),startedAt:'',finishedAt:'',revision:36,resultCode:'pending',waitCode:'none',...change}})
+    await p.route(jobs,handler)
+    return () => p.unroute(jobs,handler)
+  }
+  const stages = (...states) => ['backup','download','test','switch'].map((id,i) => ({id,state:states[i]}))
+
+  // The form: nothing is sent before the button, and every field is visible.
+  await form(0)
+  const before = report.writes.length
+  assert.match(p.url(),/#deploy-update$/)
+  assert(await p.getByLabel(/^Release label/).isDisabled())
+  assert(await p.getByRole('checkbox',{name:/Back up the site/}).isEnabled())
+  await sizes('update-form',async()=>{})
+  for (const [value,message] of [['',/image/i],[repo+':latest',/digest|sha256/i],['other.example.com/x@'+digest,/only runs images from/]]) {
+    await image.fill(value)
+    await click('Deploy update')
+    await p.getByRole('alert').filter({hasText:message}).waitFor()
+  }
+  assert.equal(report.writes.length,before)
+  await check('update-form-invalid')
+
+  // One click: a review and one submission. Progress stays on this page.
+  let release = await hold({state:'running',resultCode:'pending',stages:stages('done','running','pending','pending'),next:''})
+  await image.fill(repo+'@'+digest)
+  await p.getByRole('button',{name:'Deploy update',exact:true}).evaluate(b => { b.click(); b.click() })
+  await p.getByRole('heading',{name:'Updating northline.app'}).waitFor()
+  assert.match(p.url(),/#deploy-update\/[a-f0-9-]{36}$/)
+  assert.equal(await dialog().count(),0)
+  assert.equal(sent('update'),1)
+  assert.equal((await steps()).length,4)
+  assert.equal(await p.locator('.flowSteps li.complete').count(),1)
+  assert.equal(await p.locator('.flowSteps li.current').innerText().then(squash),'Getting the new version Working…')
+  await sizes('update-running',async()=>{})
+  // Leaving and reloading finds the same job. Nothing is sent again.
+  const progress = p.url()
+  await p.reload()
+  await p.getByRole('heading',{name:'Updating northline.app'}).waitFor()
+  await open(0)
+  await result.filter({hasText:'Getting the new version'}).waitFor()
+  assert(await p.getByRole('button',{name:'Deploy',exact:true}).first().isDisabled())
+  await check('update-overview')
+  await click('View progress')
+  assert.equal(p.url(),progress)
+  await release()
+  await p.waitForURL('**'+site)
+  await result.filter({hasText:'Revision r37 is online.'}).waitFor({timeout:12000})
+  assert.equal(sent('update'),1)
+  await p.locator('.flowActivity').getByText('Deploy update').first().waitFor()
+  await check('update-done')
+  await click('Dismiss result')
+  await result.waitFor({state:'detached'})
+
+  // A failed test keeps the current version and leads back to the form.
+  release = await hold({state:'failed',resultCode:'readiness_failed',stages:stages('skipped','done','failed','skipped'),next:'deploy'})
+  await p.goto('about:blank')
+  await p.goto(progress)
+  await p.getByRole('button',{name:'Try again',exact:true}).waitFor()
+  assert.match(squash(await p.locator('.guide').innerText()),/still on revision r36/)
+  await sizes('update-failed',async()=>{})
+  await click('Try again')
+  await image.waitFor()
+  await release()
+
+  // The check passed but the switch did not: continue, or keep this version.
+  const ready = async () => {
+    const undo = await hold({state:'failed',resultCode:'ready_to_continue',stages:stages('done','done','done','failed'),next:'continue'})
+    await p.route('**/api/v1'+site+'/candidate',r=>r.fulfill({json:{environmentId:site.split('/').pop(),candidate:{
+      id:'22222222-2222-4222-8222-222222222222',step:'ready',digest,kind:'image',runtime:'',folder:'',files:null}}}))
+    await p.goto('about:blank')
+    await p.goto(progress)
+    await p.getByRole('button',{name:'Continue',exact:true}).waitFor()
+    return async () => { await undo(); await p.unroute('**/api/v1'+site+'/candidate') }
+  }
+  let undo = await ready()
+  await sizes('update-ready',async()=>{})
+  const activated = sent('activate'), discarded = sent('discard')
+  await undo()
+  await p.route('**/api/v1'+site+'/candidate',r=>r.fulfill({json:{environmentId:site.split('/').pop(),candidate:{
+    id:'22222222-2222-4222-8222-222222222222',step:'ready',digest,kind:'image',runtime:'',folder:'',files:null}}}))
+  await click('Continue')
+  await result.filter({hasText:'Revision r37 is online.'}).waitFor({timeout:12000})
+  assert.equal(sent('activate'),activated+1)
+  undo = await ready()
+  await undo()
+  await p.route('**/api/v1'+site+'/candidate',r=>r.fulfill({json:{environmentId:site.split('/').pop(),candidate:{
+    id:'22222222-2222-4222-8222-222222222222',step:'ready',digest,kind:'image',runtime:'',folder:'',files:null}}}))
+  await click('Keep current version')
+  await result.filter({hasText:'Update cancelled. Revision r36 is unchanged.'}).waitFor({timeout:12000})
+  assert.equal(sent('discard'),discarded+1)
+  await p.unroute('**/api/v1'+site+'/candidate')
+
+  // Another site's job is never shown here.
+  await p.goto('about:blank')
+  await p.goto(base+page(1)+'#deploy-update/'+progress.split('/').pop())
+  await p.getByRole('alert').filter({hasText:'does not belong to this site'}).waitFor()
+
+  // The connection drops while the operator leaves. Another version is a new request.
+  await form(1)
+  const versions = []
+  const other = 'sha256:'+'b'.repeat(64)
+  const drop = r => {
+    versions.push([r.request().headers()['idempotency-key'],r.request().postDataJSON().digest])
+    return versions.length === 1 ? r.abort() : r.fulfill({status:409,json:{code:'change_pending'}})
+  }
+  await p.route('**/api/v1'+page(1)+'/update',drop)
+  await image.fill(repo+'@'+digest)
+  await click('Deploy update')
+  await p.getByText(/may have accepted this request/).waitFor()
+  await p.locator('.backLink').first().click()
+  await image.waitFor({state:'detached'})
+  await click('Deploy')
+  await p.getByText('Approved repository '+repo).waitFor()
+  assert(await image.isEditable())
+  await image.fill(repo+'@'+other)
+  await click('Deploy update')
+  await p.getByRole('alert').filter({hasText:'Another change to this site is waiting or running.'}).waitFor()
+  assert.deepEqual(versions.map(v=>v[1]),[digest,other])
+  assert.notEqual(versions[0][0],versions[1][0])
+  await p.unroute('**/api/v1'+page(1)+'/update',drop)
+
+  // Status reads that keep failing never leave the site's buttons disabled.
+  // One failure is only a blip.
+  let reads = 0, down = false
+  const running = {id:'33333333-3333-4333-8333-333333333333',operation:'update',scope:'site',source:'dashboard',environmentId:site.split('/').pop(),siteActive:true,
+    domain:'northline.app',submittedAt:new Date().toISOString(),startedAt:'',finishedAt:'',revision:36,resultCode:'pending',waitCode:'none',
+    state:'running',stages:stages('done','running','pending','pending'),next:''}
+  const latest = r => r.fulfill({json:{items:[running]}})
+  const flaky = r => (++reads === 2 || down) ? r.fulfill({status:500,json:{code:'unavailable'}}) : r.fulfill({json:running})
+  await p.route('**/api/v1'+site+'/activity',latest)
+  await p.route(jobs,flaky)
+  await open(0)
+  await result.filter({hasText:'Getting the new version'}).waitFor()
+  while (reads < 3) await p.waitForTimeout(100)
+  assert.match(await result.innerText(),/Getting the new version/)
+  down = true
+  await result.filter({hasText:'Could not read this change. It may still be running.'}).waitFor({timeout:20000})
+  assert(await p.getByRole('button',{name:'Deploy',exact:true}).first().isEnabled())
+  assert(await p.getByRole('button',{name:'Roll back',exact:true}).first().isEnabled())
+  await check('update-unreadable')
+  await p.unroute(jobs,flaky)
+  await p.unroute('**/api/v1'+site+'/activity',latest)
+
+  // The reply is lost after acceptance. The retry repeats the same request.
+  await form(1)
+  const seen = []
+  const record = r => { if (r.method()==='POST' && r.url().endsWith('/update')) seen.push([r.headers()['idempotency-key'],r.postData()]) }
+  p.on('request',record)
+  await image.fill(repo+'@'+digest)
+  await p.evaluate(() => {
+    const send = window.fetch
+    window.fetch = async (...args) => {
+      const response = await send(...args)
+      if (!String(args[0]).endsWith('/update')) return response
+      window.fetch = send
+      throw new TypeError('Simulated disconnect after acceptance')
+    }
+  })
+  await click('Deploy update')
+  await p.getByText(/may have accepted this request/).waitFor()
+  assert(!(await image.isEditable()))
+  await check('update-lost-reply')
+  await click('Retry same request')
+  await result.filter({hasText:'Revision r36 is online.'}).waitFor({timeout:12000})
+  p.off('request',record)
+  assert.equal(seen.length,2)
+  assert.deepEqual(seen[0],seen[1])
+
+  // A second change to a busy site is refused with a reason.
+  await form(1)
+  await image.fill(repo+'@'+digest)
+  await p.route('**/update/preview',r=>r.fulfill({status:409,json:{code:'change_pending'}}),{times:1})
+  await click('Deploy update')
+  await p.getByRole('alert').filter({hasText:'Another change to this site is waiting or running.'}).waitFor()
+
+  // Restart: one click, no dialog, and the result where it was clicked.
+  await open(0,'#deployments')
+  await click('Restart site')
+  await result.filter({hasText:/Restarting…|Restarted\./}).waitFor()
+  assert.equal(await dialog().count(),0)
+  await result.filter({hasText:'Restarted. Revision r37 is online.'}).waitFor({timeout:12000})
+  assert.equal(sent('restart'),1)
+  assert.match(p.url(),/#deployments$/)
+  await sizes('restart-done',async()=>{})
+  await open(5,'#deployments')
+  await click('Start site')
+  await result.filter({hasText:'render.example.test is online again.'}).waitFor({timeout:12000})
+  assert.equal(sent('start'),1)
+  // If the server asks for more, the click opens the review instead.
+  await open(0,'#deployments')
+  await p.evaluate(() => {
+    const send = window.fetch
+    window.fetch = async (...args) => {
+      const response = await send(...args)
+      if (!String(args[0]).endsWith('/restart/preview')) return response
+      return new Response(JSON.stringify({...await response.json(),requires:['password']}),{headers:{'Content-Type':'application/json'}})
+    }
+  })
+  await click('Restart site')
+  await dialog().waitFor()
+  assert.equal(sent('restart'),1)
+  await dialog().getByRole('button',{name:'Cancel',exact:true}).click()
+  await p.goto('about:blank')
+}

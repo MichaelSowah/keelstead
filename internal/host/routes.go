@@ -139,6 +139,7 @@ func (m SiteManager) switchSite(ctx context.Context, domain, id, mode string, ex
 			if err != nil {
 				return err
 			}
+			s.Candidate.ImageID = target.ImageID
 			s.Candidate, err = m.launch(ctx, db, docker, s, target.Runtime)
 			if err != nil {
 				return err
@@ -389,47 +390,53 @@ func (m SiteManager) Reconcile(ctx context.Context) error {
 		if busy.has(p.Domain) {
 			return errors.New("route reserved for capture")
 		}
-		s, err := db.Site(p.Domain)
-		if err != nil {
-			return err
-		}
-		if s.ServerID != h.ID {
-			return errors.New("foreign route change")
-		}
-		if p.Step == "switching" && s.Candidate.ID == p.CandidateID && s.Revision+1 == p.Revision {
-			before, after, _, err := configs(db, s, p.Mode)
-			if err != nil {
-				return err
-			}
-			return m.restore(db, p, s, before, after)
-		}
-		if p.Step != "draining" || s.Active.ID != p.CandidateID || s.Revision != p.Revision {
-			return errors.New("inconsistent route journal")
-		}
-		committed, _, err := renderChange(db, s)
-		if err != nil {
-			return err
-		}
-		verifyCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
-		defer cancel()
-		if err = m.router.Confirm(verifyCtx, committed, s); err != nil {
-			return err
-		}
-		if s.Direct() {
-			return db.FinishRoute(p.ID, true)
-		}
-		docker, err := m.connect()
-		if err != nil {
-			return err
-		}
-		defer docker.Close()
-		var previous site.Candidate
-		if p.Revision > 1 {
-			previous, _, err = db.Deployment(s, p.Revision-1)
-			if err != nil {
-				return err
-			}
-		}
-		return m.finishSwitch(ctx, db, docker, p, s, previous)
+		return m.repairRoute(ctx, db, h, p)
 	})
+}
+
+// repairRoute returns visitors to the last committed revision, or finishes the
+// cleanup after a committed one.
+func (m SiteManager) repairRoute(ctx context.Context, db *inventory.Store, h inventory.Server, p inventory.Change) error {
+	s, err := db.Site(p.Domain)
+	if err != nil {
+		return err
+	}
+	if s.ServerID != h.ID {
+		return errors.New("foreign route change")
+	}
+	if p.Step == "switching" && s.Candidate.ID == p.CandidateID && s.Revision+1 == p.Revision {
+		before, after, _, err := configs(db, s, p.Mode)
+		if err != nil {
+			return err
+		}
+		return m.restore(db, p, s, before, after)
+	}
+	if p.Step != "draining" || s.Active.ID != p.CandidateID || s.Revision != p.Revision {
+		return errors.New("inconsistent route journal")
+	}
+	committed, _, err := renderChange(db, s)
+	if err != nil {
+		return err
+	}
+	verifyCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	if err = m.router.Confirm(verifyCtx, committed, s); err != nil {
+		return err
+	}
+	if s.Direct() {
+		return db.FinishRoute(p.ID, true)
+	}
+	docker, err := m.connect()
+	if err != nil {
+		return err
+	}
+	defer docker.Close()
+	var previous site.Candidate
+	if p.Revision > 1 {
+		previous, _, err = db.Deployment(s, p.Revision-1)
+		if err != nil {
+			return err
+		}
+	}
+	return m.finishSwitch(ctx, db, docker, p, s, previous)
 }

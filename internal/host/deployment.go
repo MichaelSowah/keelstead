@@ -92,7 +92,7 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 		if e != nil || pending.SiteID == s.ID {
 			return p, agent.Refusal("retirement_pending")
 		}
-		p.StageDomain, p.Baseline, p.Protected = prod.Domain, pair.Baseline, management.RuntimeProtected(op)
+		p.StageDomain, p.Baseline = prod.Domain, pair.Baseline
 		p.Plan = planHash(op, b.Server, b.Inventory, prod.ID, s.ID, pair.Baseline, s.Revision)
 		return p, nil
 	}
@@ -187,7 +187,6 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 		if e != nil {
 			return p, agent.Refusal("unavailable")
 		}
-		p.Protected = true
 		p, e = reviewedOriginPlan(p, origins, in.ReviewedPlan, digest)
 		if e != nil {
 			return p, e
@@ -204,7 +203,6 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 		if s.Repository != "" && s.Repository != in.Repository {
 			return p, agent.Refusal("repository_locked")
 		}
-		p.Protected = true
 		p.Repository = in.Repository
 	case "launch":
 		if s.Stopped || s.Candidate.Open() {
@@ -245,6 +243,18 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 			}
 			p.Release = in.Digest
 		}
+	case "update":
+		if e := updateReview(s, in.Digest); e != nil {
+			return p, e
+		}
+		next := site.Candidate{Folder: chosenFolder(s, nil), Files: s.Active.Files}
+		if e := checkFolderChoice(db, s, next); e != nil {
+			return p, e
+		}
+		if e := m.reviewFolder(&p, db, s, s, next); e != nil {
+			return p, e
+		}
+		p.Release = in.Digest
 	case "root":
 		if in.Folder == nil || *in.Folder != "" && site.ValidFolder(*in.Folder) != nil {
 			return p, invalid
@@ -295,7 +305,6 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 				}
 				if p.Visibility == "public" && strings.HasPrefix(o.URL, "http://") {
 					p.Publish = true
-					p.Protected = true
 				}
 			}
 		}

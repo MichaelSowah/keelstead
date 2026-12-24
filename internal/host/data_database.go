@@ -44,7 +44,6 @@ func databaseReview(db *inventory.Store, s site.Site, b agent.Binding, p managem
 		}
 	}
 	p.Database = name
-	p.Protected = true
 	b.Action = ""
 	p.Plan = planHash("database/v1", b, p, s.Database, s.Stopped, s.Active.ID)
 	return p, nil

@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -70,7 +71,7 @@ func stageSession(t *testing.T, m SiteManager) (*agent.Queue, management.Handler
 		c := management.Confirmation{Selection: in, Plan: p.Plan, Expected: s.Revision, Domain: s.Domain, Consent: op == "stage-retire", SchemaUnchanged: op == "stage-promote" && s.Container()}
 		r.Body, e = json.Marshal(c)
 		must(t, e)
-		if p.Protected {
+		if slices.Contains(p.Requires, "password") {
 			v := r
 			v.Action = "reauth"
 			v.Target = ""

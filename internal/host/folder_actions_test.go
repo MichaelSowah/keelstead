@@ -124,7 +124,7 @@ func TestDashboardContainerFolder(t *testing.T) {
 	m.refused(st, "stage-root", management.Selection{Folder: choose("../app")}, "invalid")
 	m.refused(st, "stage-root", management.Selection{}, "invalid")
 	p := m.review(st, "stage-root", web)
-	if folders(p) != "app>web" || p.Protected || p.Release != digest(sourceImage) || p.Reload || p.Served != nil {
+	if folders(p) != "app>web" || p.Release != digest(sourceImage) || p.Reload || p.Served != nil {
 		t.Fatal(p)
 	}
 	if other := m.review(st, "stage-root", management.Selection{Folder: choose("")}); other.Plan == p.Plan || folders(other) != "app>" {

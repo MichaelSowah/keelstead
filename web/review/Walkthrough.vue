@@ -5,7 +5,7 @@ import ActionResults from './ActionResults.vue'
 import DeployUpdate from '../dashboard/DeployUpdate.vue'
 import VariableEditor from '../dashboard/VariableEditor.vue'
 import CreateSite from '../dashboard/CreateSite.vue'
-import './flow.css'
+import '../dashboard/styles/flow.css'
 
 const { s, go } = useDashboard()
 const flow = s.flow

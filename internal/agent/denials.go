@@ -30,7 +30,7 @@ func denialReason(reason string) string {
 		return reason
 	}
 	switch reason {
-	case "reauth_expired", "reauth_throttled", "reauth_denied", "reauth_required", "drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "stage_attached", "schedule_active", "candidate_pending", "database_exists", "stage_candidate_pending", "production_candidate_pending", "site_stopped", "settings_pending", "production_changed", "deployment_required",
+	case "reauth_expired", "reauth_throttled", "reauth_denied", "reauth_required", "drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "stage_attached", "schedule_active", "candidate_pending", "change_pending", "database_exists", "stage_candidate_pending", "production_candidate_pending", "site_stopped", "settings_pending", "production_changed", "deployment_required",
 		"ledger_pending", "same_release", "checks_failed", "capacity", "repository_locked", "review_hold", "action_limit", "domain_taken", "dispatch_paused", "dispatch_blocked", "stale_plan", "origin", "csrf", "session", "login", "throttled", "invalid", "unavailable", "anonymous", "busy", "not_found", "backup_limit", "conflict", "stale_revision", "insufficient_storage":
 		return reason
 	default:

@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"slices"
 
 	"github.com/google/uuid"
 	"github.com/keelstead/keelstead/internal/backup"
@@ -153,14 +154,16 @@ func (a *authenticator) handleAction(ctx context.Context, r management.Request) 
 		q.mu.Unlock()
 		var b Binding
 		var refusal string
+		var requires []string
 		input := Request{ID: uuid.NewString(), Operation: r.Action, PlanDigest: in.Digest}
 		if rollback {
 			var p management.RollbackPlan
 			p, b, err = h.ManagementRollback(ctx, r.Target)
-			res.Rollback = &p
-			input.Domain, input.ExpectedRevision = in.TypedDomain, in.Revision
+			p.Requires = management.Requires(management.DeploymentPlan{Action: "rollback", Publish: p.Publish})
+			res.Rollback, requires = &p, p.Requires
+			input.Domain, input.ExpectedRevision = p.Domain, in.Revision
 			input.Publish = p.Publish
-			if p.Domain != in.TypedDomain {
+			if !confirmed(p.Requires, in.TypedDomain, p.Domain) {
 				refusal = "invalid"
 			} else if p.Publish != in.Publish || !p.Eligible || p.CurrentRevision != in.Revision || p.Digest != in.Digest || b.Environment != r.Target {
 				refusal = "stale_plan"
@@ -194,7 +197,7 @@ func (a *authenticator) handleAction(ctx context.Context, r management.Request) 
 			if err != nil {
 				return check(a.deny(ctx, refusal), nil)
 			}
-			if rollback && res.Rollback.Eligible && res.Rollback.Publish {
+			if rollback && res.Rollback.Eligible && slices.Contains(requires, "password") {
 				a.reviewed(d, r.Target, "rollback", res.Rollback.Digest)
 			}
 			res.Code = r.Action
@@ -208,7 +211,7 @@ func (a *authenticator) handleAction(ctx context.Context, r management.Request) 
 			continue
 		}
 		defer q.mu.Unlock()
-		return a.acceptAction(ctx, r, d, stamp, input, b, refusal)
+		return a.acceptAction(ctx, r, d, stamp, input, b, requires, refusal)
 	}
 }
 
@@ -296,7 +299,7 @@ SELECT count(*) FILTER(WHERE data=?3)>=2 OR count(*) FILTER(WHERE
 
 // Called under the same admission mutex as terminal rollback. Only signal
 // preemption after durable acceptance, never for a replay or a refusal.
-func (a *authenticator) acceptAction(ctx context.Context, r management.Request, d [32]byte, v actionRow, input Request, b Binding, refusal string) (management.Response, error) {
+func (a *authenticator) acceptAction(ctx context.Context, r management.Request, d [32]byte, v actionRow, input Request, b Binding, requires []string, refusal string) (management.Response, error) {
 	var empty management.Response
 	q := a.queue
 	if q.stopping {
@@ -355,6 +358,18 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 		if held {
 			return a.deny(ctx, "review_hold"), nil
 		}
+		// Both changes were reviewed against the same state, so the second
+		// could only fail later. Work that changes no release may still wait.
+		if claimPhase(input.Operation) == "update" || dataPhase(input.Operation) == "" && !management.ExpiryAction(input.Operation) {
+			if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM requests WHERE state IN `+unfinishedStates+`
+ AND operation NOT IN ('rollback','backup',`+longOps+`) AND actor<>'local-root' AND json_extract(binding,'$.Environment')=?
+ AND operation NOT LIKE 'stage-expire-%')`, r.Target).Scan(&held); err != nil {
+				return empty, err
+			}
+			if held {
+				return a.deny(ctx, "change_pending"), nil
+			}
+		}
 	}
 	v.Server, v.Inventory, v.Job, v.State, v.Domain, v.Revision = b.Server, b.Inventory, input.ID, "queued", input.Domain, input.ExpectedRevision
 	claim := ""
@@ -404,7 +419,7 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 	if !validSealed(input, v.Actor) || !backup.ValidID(b.Server) || !backup.ValidID(b.Inventory) || b.StageID != "" || b.Action != "" || input.Operation == "register" && b.Environment != "" {
 		return empty, errAction
 	}
-	protected := management.RuntimeProtected(input.Operation) || input.Operation == "retire" || input.Operation == "stage-retire" || input.Operation == "stage-promote" || input.Operation == "stage-seed" || management.StageVerb(input.Operation) == "approve-repository" || management.StageVerb(input.Operation) == "approve-origin" || input.Publish
+	protected := slices.Contains(requires, "password")
 	if protected {
 		// Keep the review stable until the job is durable. As in authorize,
 		// acquire the queue transaction before the in-memory grant lock.

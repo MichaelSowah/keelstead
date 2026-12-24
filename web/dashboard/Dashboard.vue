@@ -87,7 +87,7 @@ export default {
         <main class="frame">
           <slot name="walkthrough" :area="s.area" />
           <SitesView />
-          <template v-if="curr">
+          <template v-if="curr && s.area === 'site'">
             <SiteHeader>
               <template v-if="$slots.siteActions" #actions><slot name="siteActions" /></template>
             </SiteHeader>

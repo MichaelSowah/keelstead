@@ -359,6 +359,7 @@ const dispatchSQL = `WITH pending AS MATERIALIZED (
   CASE WHEN r.operation IN ('backup',` + captureOps + `) THEN
    (a.operation='backup' AND a.state IN ` + indexedStates + `) OR (a.state='background' AND a.step='capture')
   WHEN r.operation IN (` + ioOps + `) THEN a.state='background' AND a.step IN ('io','transfer')
+  WHEN r.operation IN (` + updateOps + `) THEN a.state='background' AND a.step='update'
   ELSE a.state IN ` + indexedStates + ` AND a.operation<>'backup' END) AS executor,
  CASE WHEN r.operation!='rollback' THEN (
   SELECT older.id FROM pending older WHERE older.position < r.position
@@ -389,7 +390,7 @@ func (s *store) next(reserved map[string]string) (Job, error) {
 	busy, _ := json.Marshal(reserved)
 	var id string
 	err := s.db.QueryRow(dispatchSQL+`SELECT id FROM candidates
- WHERE operation NOT IN (`+longOps+`) AND executor IS NULL AND earlier IS NULL AND reserved IS NULL AND hold IS NULL
+ WHERE operation NOT IN (`+backgroundOps+`) AND executor IS NULL AND earlier IS NULL AND reserved IS NULL AND hold IS NULL
  ORDER BY priority DESC,position LIMIT 1`, string(busy)).Scan(&id)
 	if err != nil {
 		return Job{}, err

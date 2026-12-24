@@ -7,6 +7,7 @@ import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { Failure, validID } from '../api'
 import { types, utc } from '../presentation'
 import { folderReview } from '../folders'
+import { needs } from '../update'
 
 const { model } = defineProps({ model: { type: Object, required: true } })
 defineEmits(['cancel'])
@@ -22,6 +23,8 @@ const waiting = ref(false)
 const error = ref('')
 const uncertain = ref(false)
 const controller = new AbortController()
+// Registration asks for nothing. The server says what a rollback asks for.
+const asks = computed(() => rollback && plan.value ? needs(plan.value.requires) : { domain: false, password: false })
 const spec = computed(() => plan.value?.application)
 const refusals = {
   reauth_denied: 'Incorrect password. Please try again.',
@@ -85,7 +88,7 @@ function application() {
 async function send() {
   if (waiting.value || blocked.value) return
   const preview = !plan.value
-  if (!preview && rollback && typed.value !== plan.value.domain) return
+  if (!preview && asks.value.domain && typed.value !== plan.value.domain) return
   waiting.value = true
   error.value = ''
   let sent = false
@@ -94,13 +97,14 @@ async function send() {
     if (!preview && !key) {
       key = crypto.randomUUID()
       submitted = {
-        ...(rollback ? { expectedRevision: plan.value.currentRevision, typedDomain: typed.value } : spec.value),
+        ...(rollback ? { expectedRevision: plan.value.currentRevision, ...(asks.value.domain && { typedDomain: typed.value }) } : spec.value),
         ...(plan.value.publish && { publish: true }),
         planDigest: plan.value.planDigest
       }
     }
-    if (!preview && plan.value.publish && !uncertain.value) {
-      if (!acknowledged.value || !password.value) return
+    if (!preview && plan.value.publish && !uncertain.value && !acknowledged.value) return
+    if (!preview && asks.value.password && !uncertain.value) {
+      if (!password.value) return
       const verify = model.send('reauth', model.site.id, controller.signal,
         { environmentId: model.site.id, operation: 'rollback', planDigest: plan.value.planDigest, password: password.value }, key)
       password.value = ''
@@ -111,7 +115,7 @@ async function send() {
       preview ? (rollback ? {} : application()) : submitted, key)
     controller.signal.throwIfAborted()
     if (preview) {
-      if (!result || (rollback ? result.domain !== model.site.name || !Array.isArray(result.workers)
+      if (!result || (rollback ? result.domain !== model.site.name || !Array.isArray(result.workers) || !needs(result.requires)
         : !result.application || result.application.type !== form.type)) throw new Failure()
       if ((result.eligible || result.available) && !/^[a-f0-9]{64}$/.test(result.planDigest)) throw new Failure()
       if (result.publish) model.title = 'Publish local service'
@@ -176,11 +180,11 @@ onUnmounted(() => controller.abort())
       <template v-if="plan.publish">
         <strong>Public internet · {{ plan.origin }} · {{ plan.address }}</strong>
         <PublishWarning v-model="acknowledged" />
-        <label v-if="!uncertain">Operator password
-          <UInput v-model="password" type="password" class="controlField" variant="none" autocomplete="off" required />
-        </label>
       </template>
-      <label v-if="rollback">Type {{ plan.domain }} to confirm
+      <label v-if="asks.password && !uncertain">Operator password
+        <UInput v-model="password" type="password" class="controlField" variant="none" autocomplete="off" required />
+      </label>
+      <label v-if="asks.domain">Type {{ plan.domain }} to confirm
         <UInput variant="none" class="controlField" v-model="typed" :readonly="uncertain" required
           @blur="typedBlur = true" @input="typedBlur = false" />
         <small v-if="typedBlur && typed && typed !== plan.domain" role="alert" class="red">Type {{ plan.domain }} exactly.</small>
@@ -191,7 +195,7 @@ onUnmounted(() => controller.abort())
       <UButton variant="link" color="neutral" class="btn" type="button" :disabled="model.sending" @click="$emit('cancel')">{{ uncertain ? 'Close' : 'Cancel' }}</UButton>
       <UButton v-if="plan && !rollback && !uncertain" variant="link" color="neutral" class="btn" type="button" :disabled="waiting" @click="edit">Back</UButton>
       <UButton v-if="!blocked && (!rollback || plan)" variant="link" color="neutral" class="primary" type="submit"
-        :disabled="waiting || (rollback && typed !== plan.domain) || (plan?.publish && !uncertain && (!acknowledged || !password))">
+        :disabled="waiting || (plan && asks.domain && typed !== plan.domain) || (plan && !uncertain && (plan.publish && !acknowledged || asks.password && !password))">
         {{ waiting ? 'Working…' : uncertain ? 'Retry same request' : !plan ? 'Review application' : rollback ? 'Confirm rollback' : 'Register application' }}
       </UButton>
     </div>

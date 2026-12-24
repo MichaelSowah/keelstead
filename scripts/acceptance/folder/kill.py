@@ -77,7 +77,7 @@ class Browser:
             status, plan = self.call('POST', path, selection)
             assert status == 200, (op, plan)
             body = {**selection, **extra, 'expectedRevision': plan.get('revision', 0)}
-        if plan.get('protected') or plan.get('publish'):
+        if 'password' in plan['requires']:
             status, reply = self.call('POST', 'reauth', {'environmentId': env, 'operation': op, 'planDigest': plan['planDigest'], 'password': self.password}, key)
             assert status == 204, (op, reply)
         return {**body, 'planDigest': plan['planDigest'], 'typedDomain': plan['domain']}

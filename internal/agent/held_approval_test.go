@@ -19,12 +19,12 @@ func TestDeploymentHeldApproval(t *testing.T) {
 			calls := 0
 			q := l.queue
 			back := submit(t, q, request("backup"))
-			r.Action = "approve-repository"
-			r.Body = []byte(fmt.Sprintf(`{"repository":"ghcr.io/team/demo","typedRepository":"ghcr.io/team/demo","typedDomain":"one.test","planDigest":"%s","expectedRevision":3}`, testDigest))
+			r.Action = "approve-origin"
+			r.Body = []byte(fmt.Sprintf(`{"origin":"https://service.test","typedDomain":"one.test","planDigest":"%s","expectedRevision":3}`, testDigest))
 			p := r
 			p.Action += "_preview"
 			p.Key = ""
-			p.Body = []byte(`{"repository":"ghcr.io/team/demo"}`)
+			p.Body = []byte(`{"origin":"https://service.test"}`)
 			l.check(p, "deployment_preview")
 			v := r
 			v.Action = "reauth"
@@ -59,7 +59,7 @@ func TestDeploymentHeldApproval(t *testing.T) {
 						must(t, l.admin.Control(t.Context(), "operator.revoke"))
 					}
 					return Result{Success, "ok"}
-				case "approve-repository":
+				case "approve-origin":
 					calls++
 					return Result{Success, "complete"}
 				default:

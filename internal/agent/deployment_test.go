@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -19,7 +20,7 @@ import (
 func (f *actionFixture) ManagementDeployment(ctx context.Context, id, op string, in management.Selection) (management.DeploymentPlan, Binding, error) {
 	b := f.binding
 	b.Environment = id
-	return management.DeploymentPlan{Domain: "one.test", Action: op, Draft: in.Draft, Protected: management.RuntimeProtected(op) || op == "approve-repository" || in.Visibility == "public", Publish: in.Visibility == "public", Revision: 3, Plan: testDigest}, b, f.failure
+	return management.DeploymentPlan{Domain: "one.test", Action: op, Draft: in.Draft, Publish: in.Visibility == "public", EndsOffsite: in.Mode == "local" && management.ScheduleAction(op), Revision: 3, Plan: testDigest}, b, f.failure
 }
 func TestDeploymentAdmission(t *testing.T) {
 	l, h, r := actionLab(t)
@@ -41,7 +42,7 @@ func TestDeploymentAdmission(t *testing.T) {
 		t.Fatal("duplicate")
 	}
 	r.Key = uuid.NewString()
-	l.check(r, "action_limit")
+	l.check(r, "change_pending")
 	h.execute = func(_ context.Context, j Job, r Request, start func() bool) Result {
 		if r.Selection.Candidate != candidate || !start() {
 			t.Fatal("candidate")
@@ -86,15 +87,13 @@ func TestFolderCodes(t *testing.T) {
 func TestDeploymentVerification(t *testing.T) {
 	for _, revoke := range []bool{false, true} {
 		l, h, r := actionLab(t)
-		r.Action = "approve-repository"
-		set := func(domain, repo string) {
-			r.Body = []byte(fmt.Sprintf(`{"repository":"ghcr.io/team/demo","typedRepository":"%s","typedDomain":"%s","planDigest":"%s","expectedRevision":3}`, repo, domain, testDigest))
+		r.Action = "approve-origin"
+		set := func(domain string) {
+			r.Body = []byte(fmt.Sprintf(`{"origin":"https://service.test","typedDomain":"%s","planDigest":"%s","expectedRevision":3}`, domain, testDigest))
 		}
-		set("other.test", "ghcr.io/team/demo")
+		set("other.test")
 		l.check(r, "invalid")
-		set("one.test", "ghcr.io/team/other")
-		l.check(r, "invalid")
-		set("one.test", "ghcr.io/team/demo")
+		set("one.test")
 		l.check(r, "reauth_required")
 		v := r
 		v.Action = "reauth"
@@ -106,7 +105,7 @@ func TestDeploymentVerification(t *testing.T) {
 		preview := r
 		preview.Action += "_preview"
 		preview.Key = ""
-		preview.Body = []byte(`{"repository":"ghcr.io/team/demo"}`)
+		preview.Body = []byte(`{"origin":"https://service.test"}`)
 		l.check(preview, "deployment_preview")
 		l.check(v, "reauth_denied")
 		l.check(l.credentials(), "throttled")
@@ -144,14 +143,14 @@ func TestDeploymentVerification(t *testing.T) {
 			continue
 		}
 		h.execute = func(_ context.Context, j Job, r Request, start func() bool) Result {
-			if r.Selection.Repository != "ghcr.io/team/demo" || !start() {
+			if r.Selection.Origin != "https://service.test" || !start() {
 				t.Fatal("grant expired after admission")
 			}
 			return Result{Success, "complete"}
 		}
 		run(t, l.queue)
 		state(t, l.queue, id, Success)
-		assertCount(t, l.s.db, 1, "audit WHERE event='approve-repository.accepted'")
+		assertCount(t, l.s.db, 1, "audit WHERE event='approve-origin.accepted'")
 	}
 }
 
@@ -337,7 +336,7 @@ func TestFirstActionSettingDraft(t *testing.T) {
 	preview.Body = []byte(fmt.Sprintf(`{"name":"VALUE","kind":"secret","mode":"add","value":"%s"}`, value))
 	begin := func() string {
 		p := l.check(preview, "deployment_preview").Deployment
-		if !p.Protected || p.Draft == "" {
+		if !slices.Equal(p.Requires, []string{"password"}) || p.Draft == "" {
 			t.Fatal("missing draft")
 		}
 		r.Body = []byte(fmt.Sprintf(`{"name":"VALUE","kind":"secret","mode":"add","draftId":"%s","typedDomain":"one.test","planDigest":"%s","expectedRevision":3}`, p.Draft, testDigest))
@@ -474,19 +473,11 @@ func TestDatabaseAdmission(t *testing.T) {
 		l, h, r := actionLab(t)
 		r.Action = "database-create"
 		r.Body = []byte(fmt.Sprintf(`{"name":"orders","typedDomain":"one.test","expectedRevision":3,"planDigest":"%s"}`, testDigest))
-		l.check(r, "reauth_required")
 		preview := r
 		preview.Action += "_preview"
 		preview.Key = ""
 		preview.Body = []byte(`{"name":"orders"}`)
 		l.check(preview, "deployment_preview")
-		v := r
-		v.Action = "reauth"
-		v.Body = nil
-		v.Target = ""
-		v.Verification = &management.Verification{Environment: r.Target, Operation: r.Action, Plan: testDigest}
-		v.Password = []byte(testPassword)
-		l.check(v, "verified")
 		id := l.check(r, "accepted").Submission.JobID
 		if l.check(r, "replayed").Submission.JobID != id {
 			t.Fatal("duplicate")

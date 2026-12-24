@@ -9,6 +9,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -97,6 +98,7 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 		}
 		r.Target = b.Server
 	}
+	p.Requires = management.Requires(p)
 	current, _, e := a.authenticated(ctx, d, false)
 	if errors.Is(e, sql.ErrNoRows) || current != actor || a.authority() != r.Host {
 		return a.deny(ctx, "session"), nil
@@ -118,13 +120,13 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 			if !a.saveDraft(d, actor, r.Target, p, *in.Value) {
 				return a.deny(ctx, "unavailable"), nil
 			}
-		} else if p.Protected {
+		} else if slices.Contains(p.Requires, "password") {
 			a.reviewed(d, r.Target, op, p.Plan)
 		}
 		return management.Response{Code: "deployment_preview", Deployment: &p}, nil
-	case op == "stage-promote" && (in.SchemaUnchanged != (p.Type != "proxy" && p.Type != "static") || !p.Protected):
+	case op == "stage-promote" && in.SchemaUnchanged != (p.Type != "proxy" && p.Type != "static"):
 		refusal = "invalid"
-	case management.Typed(op) && in.Domain != p.Domain:
+	case !confirmed(p.Requires, in.Domain, p.Domain):
 		refusal = "invalid"
 	case in.Publish != p.Publish || in.Expected != p.Revision || in.Plan != p.Plan:
 		refusal = "stale_plan"
@@ -145,7 +147,13 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 		return empty, errors.New("dispatcher busy")
 	}
 	defer q.mu.Unlock()
-	return a.acceptAction(ctx, r, d, stamp, input, b, refusal)
+	return a.acceptAction(ctx, r, d, stamp, input, b, p.Requires, refusal)
+}
+
+// confirmed checks the typed site name. A name that was not asked for is
+// optional, but a wrong one always means the wrong site.
+func confirmed(requires []string, typed, name string) bool {
+	return typed == name || typed == "" && !slices.Contains(requires, "domain")
 }
 
 type envDraft struct{ id, actor, value string }

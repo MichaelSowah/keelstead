@@ -32,7 +32,7 @@ func (m SiteManager) configPlan(db *inventory.Store, s site.Site, b agent.Bindin
 	if s.Candidate.Open() {
 		return p, stagingBlocker(s)
 	}
-	p.Scope, p.Protected, p.Uploads = s.EnvironmentName, true, s.Uploads
+	p.Scope, p.Uploads = s.EnvironmentName, s.Uploads
 	if p.Action == "uploads-enable" {
 		if s.Uploads {
 			return p, agent.Refusal("stale_plan")

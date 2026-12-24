@@ -131,7 +131,7 @@ func TestDashboardChecks(t *testing.T) {
 	m, prod, st := stagedStatic(t)
 	p, b, e := m.ManagementDeployment(t.Context(), prod.ID, "stage-promote", management.Selection{})
 	must(t, e)
-	if p.StageRevision != 2 || b.Pair.Stage != st.ID || !p.Protected || p.Release != st.Active.Digest || p.CheckedAt == "" {
+	if p.StageRevision != 2 || b.Pair.Stage != st.ID || p.Release != st.Active.Digest || p.CheckedAt == "" {
 		t.Fatal(p, b)
 	}
 }

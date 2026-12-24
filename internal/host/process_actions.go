@@ -39,7 +39,6 @@ func (m SiteManager) processPlan(ctx context.Context, db *inventory.Store, s sit
 	}
 	req := processSelection(p.Action, in)
 	p.Memory = s.MemoryLimit()
-	p.Protected = management.RuntimeProtected(p.Action)
 	found := false
 	for _, x := range ps {
 		if x.Enabled {

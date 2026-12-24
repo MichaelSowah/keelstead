@@ -13,7 +13,7 @@ import (
 )
 
 func TestDashboardSchedulerDrain(t *testing.T) {
-	for _, op := range []string{"activate", "stop", "scheduler-disable"} {
+	for _, op := range []string{"activate", "restart", "stop", "scheduler-disable"} {
 		t.Run(op, func(t *testing.T) {
 			m, s, d := runtimeFixture(t)
 			s = applyDeployment(t, m, s, "scheduler-enable", management.Selection{Definition: "laravel-scheduler-v1", Drain: 1})
@@ -43,6 +43,34 @@ func TestDashboardSchedulerDrain(t *testing.T) {
 			}
 			delete(d.stuck, "/0")
 			must(t, m.Reconcile(t.Context()))
+		})
+	}
+}
+
+// The old copy stays online and the job names the reason.
+func TestDashboardWorkerDrain(t *testing.T) {
+	for _, op := range []string{"activate", "restart"} {
+		t.Run(op, func(t *testing.T) {
+			m, s, d := runtimeFixture(t)
+			s = applyDeployment(t, m, s, "worker-enable", management.Selection{Group: "default", Definition: "laravel-queue-v1", Queues: "default", Replicas: 1, Drain: 1})
+			in := management.Selection{}
+			if op == "activate" {
+				s = applyDeployment(t, m, s, "launch", management.Selection{Digest: "sha256:" + strings.Repeat("b", 64)})
+				in = management.Selection{Candidate: s.Candidate.ID, Visibility: "local"}
+			}
+			for key := range d.live {
+				d.stuck[key] = true
+			}
+			j, r := reviewDeployment(t, m, s, op, in)
+			want := agent.Result{State: agent.Failed, Info: "worker_drain_pending"}
+			if got := m.Execute(t.Context(), j, r, func() bool { return true }); got != want || m.Recover(j) != want {
+				t.Fatalf("%+v recovered %+v", got, m.Recover(j))
+			}
+			after, e := m.recorded(s.Domain)
+			must(t, e)
+			if after.Active.ID != s.Active.ID || after.Revision != s.Revision {
+				t.Fatal("changed while draining")
+			}
 		})
 	}
 }

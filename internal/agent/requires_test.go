@@ -1,0 +1,130 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"slices"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/keelstead/keelstead/internal/management"
+)
+
+// Submit every action through the agent as the console does. A missing
+// password or name is refused, and one that is not needed is never asked for.
+func TestActionRequirements(t *testing.T) {
+	id := uuid.NewString()
+	const image = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	type M = map[string]any
+	stage := M{"stageDomain": "copy.test", "baselineId": id}
+	for _, tc := range []struct {
+		op    string
+		body  M
+		extra M
+		want  []string
+	}{
+		{op: "start"}, {op: "stop"}, {op: "restart"}, {op: "uploads-enable"},
+		{op: "memory", body: M{"memoryMiB": 512}},
+		{op: "launch", body: M{"digest": image}},
+		{op: "update", body: M{"digest": image, "backup": true}},
+		{op: "discard", body: M{"candidateId": id}},
+		{op: "activate", body: M{"candidateId": id, "visibility": "local"}},
+		{op: "activate", body: M{"candidateId": id, "visibility": "public"}, extra: M{"publish": true}, want: []string{"domain", "password"}},
+		{op: "approve-repository", body: M{"repository": "ghcr.io/team/demo"}},
+		{op: "approve-origin", body: M{"origin": "https://example.test"}, want: []string{"domain", "password"}},
+		{op: "database-create", body: M{"name": "orders"}},
+		{op: "env-unset", body: M{"name": "VALUE"}, want: []string{"password"}},
+		{op: "worker-enable", body: M{"group": "default", "replicas": 1, "definitionId": "laravel-queue-v1", "drainSeconds": 30}},
+		{op: "worker-disable", body: M{"group": "default"}},
+		{op: "worker-scale", body: M{"group": "default", "replicas": 2}},
+		{op: "scheduler-enable", body: M{"definitionId": "laravel-scheduler-v1", "drainSeconds": 30}},
+		{op: "scheduler-disable"},
+		{op: "site-schedule", body: M{"daily": "02:00", "mode": "offsite"}},
+		{op: "site-schedule", body: M{"daily": "02:00", "mode": "local"}, want: []string{"password"}},
+		{op: "site-unschedule", want: []string{"password"}},
+		{op: "site-backup-offsite"},
+		{op: "site-push", body: M{"archiveId": id}}, {op: "site-verify", body: M{"archiveId": id}},
+		{op: "retire", extra: M{"consent": true}, want: []string{"domain", "password"}},
+		{op: "stage-retire", extra: M{"consent": true}},
+		{op: "stage-copy-uploads", extra: M{"consent": true}, want: []string{"password"}},
+		{op: "stage-promote", extra: M{"schemaUnchanged": true}, want: []string{"domain"}},
+		{op: "stage-prepare", body: M{"stageDomain": "copy.test"}},
+		{op: "stage-create", body: stage},
+		{op: "stage-seed", body: M{"stageDomain": "copy.test", "baselineId": id, "policyId": id}, want: []string{"password"}},
+		{op: "stage-launch", body: M{"digest": image}},
+		{op: "stage-activate", body: M{"candidateId": id, "visibility": "local"}},
+		{op: "stage-discard", body: M{"candidateId": id}},
+		{op: "stage-memory", body: M{"memoryMiB": 512}},
+		{op: "stage-root", body: M{"folder": "web"}},
+		{op: "stage-approve-repository", body: M{"repository": "ghcr.io/team/demo"}},
+		{op: "stage-approve-origin", body: M{"origin": "https://example.test"}, want: []string{"domain", "password"}},
+	} {
+		t.Run(tc.op, func(t *testing.T) {
+			l, h, r := actionLab(t)
+			l.queue.host = &pairedFixture{h}
+			body := func(more ...M) []byte {
+				out := M{}
+				for _, m := range append([]M{tc.body}, more...) {
+					for k, v := range m {
+						out[k] = v
+					}
+				}
+				data, _ := json.Marshal(out)
+				return data
+			}
+			preview := r
+			preview.Action, preview.Key, preview.Body = tc.op+"_preview", "", body()
+			got := l.check(preview, "deployment_preview").Deployment.Requires
+			if got == nil || !slices.Equal(got, tc.want) && len(got)+len(tc.want) > 0 {
+				t.Fatal("asks for", got, "approved", tc.want)
+			}
+			plan := M{"expectedRevision": 3, "planDigest": testDigest}
+			if tc.op == copyUploads {
+				plan["expectedRevision"] = 0
+			}
+			r.Action = tc.op
+			r.Body = body(tc.extra, plan, M{"typedDomain": "two.test"})
+			l.check(r, "invalid")
+			r.Body = body(tc.extra, plan)
+			if slices.Contains(tc.want, "domain") {
+				l.check(r, "invalid")
+				r.Body = body(tc.extra, plan, M{"typedDomain": "one.test"})
+			}
+			if slices.Contains(tc.want, "password") {
+				l.check(r, "reauth_required")
+				v := r
+				v.Action, v.Target, v.Body = "reauth", "", nil
+				v.Verification = &management.Verification{Environment: r.Target, Operation: tc.op, Plan: testDigest}
+				v.Password = []byte(testPassword)
+				l.check(v, "verified")
+			}
+			l.check(r, "accepted")
+		})
+	}
+}
+
+// pairedFixture binds staging and copy actions as the host does.
+type pairedFixture struct{ *actionFixture }
+
+func (f *pairedFixture) ManagementDeployment(ctx context.Context, id, op string, in management.Selection) (management.DeploymentPlan, Binding, error) {
+	p, b, e := f.actionFixture.ManagementDeployment(ctx, id, op, in)
+	other := uuid.NewString()
+	switch {
+	case management.ScheduleAction(op):
+		p.Timer = &management.TimerIntent{}
+	case op == copyUploads:
+		p.StageDomain = "source.test"
+		p.Revision = 0
+		b.Source = &UploadSource{Version: 1, Production: other, ProductionRevision: 1, Baseline: other}
+	case op == "stage-create" || op == "stage-seed":
+		b.Pair = &Pair{Version: 1, Production: id, ProductionRevision: 3, Stage: other, Baseline: uuid.NewString(), Claim: in.StageDomain}
+	case op == "stage-promote":
+		b.Pair = &Pair{Version: 1, Production: id, ProductionRevision: 3, Stage: other, StageRevision: 1, Baseline: uuid.NewString()}
+	case paired(op):
+		b.Pair = &Pair{Version: 1, Production: other, ProductionRevision: 1, Stage: id, StageRevision: 3, Baseline: uuid.NewString()}
+	}
+	return p, b, e
+}

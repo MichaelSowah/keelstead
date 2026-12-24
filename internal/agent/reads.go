@@ -266,6 +266,10 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 		scan, cancel := context.WithTimeout(ctx, historyBudget)
 		res.Jobs, err = a.queue.jobHistory(scan, reader, view, size, before, func(id string) string { return a.jobCursor(d, key, id) })
 		cancel()
+	case "activity":
+		scan, cancel := context.WithTimeout(ctx, historyBudget)
+		res.Jobs, err = a.queue.siteActivity(scan, reader, r.Target)
+		cancel()
 	case "job":
 		res.Job, err = a.queue.managementJob(ctx, reader, r.Target)
 	}
@@ -365,7 +369,7 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 		if management.BackupAction(h.operation) && h.state == Success && backup.ValidID(result) {
 			out.Archive = result
 		}
-		if (h.operation == "stop" || h.operation == "activate") && (h.state == Review || h.state == Failed) && (result == "scheduler_drain_pending" || result == "scheduler_legacy") {
+		if (h.operation == "stop" || h.operation == "activate" || h.operation == "restart" || h.operation == "update") && (h.state == Review || h.state == Failed) && (result == "scheduler_drain_pending" || result == "scheduler_legacy") {
 			out.ResultCode = result
 		}
 		if h.state == Success && result == "drain_pending" {
@@ -376,11 +380,11 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 				out.ResultCode = result
 			}
 			switch result {
-			case "transfer_failed", "verification_failed", "backup_failed", "partial_backup", "database_incomplete", "retirement_pending", "domain_taken", "stale_plan", "image_pull_failed", "readiness_failed", "capacity", "storage", "start_failed", "settings_limit", "drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "unavailable":
+			case "ready_to_continue", "transfer_failed", "verification_failed", "backup_failed", "partial_backup", "database_incomplete", "retirement_pending", "domain_taken", "stale_plan", "image_pull_failed", "readiness_failed", "capacity", "storage", "start_failed", "settings_limit", "drain_pending", "worker_drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "unavailable":
 				out.ResultCode = result
 			}
 		}
-		if (h.operation == "rollback" || h.operation == "activate" || h.operation == "stage-promote" || h.operation == "stage-activate" || h.operation == "restart") && (h.state == Success || h.state == Switched) {
+		if (h.operation == "rollback" || h.operation == "activate" || h.operation == "stage-promote" || h.operation == "stage-activate" || h.operation == "restart" || h.operation == "update") && (h.state == Success || h.state == Switched) {
 			out.CommittedRevision = h.revision + 1
 			if h.operation == "stage-promote" {
 				if lookup, ok := reader.(interface {
@@ -396,12 +400,40 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 			}
 		}
 	}
+	if lookup, ok := reader.(interface {
+		ManagementUpdate(ctx context.Context, id string, backup bool, state, code string) ([]management.Stage, string, error)
+	}); ok && active && h.operation == "update" {
+		// The sealed choice is erased when the job ends. By then the backup
+		// history answers for it.
+		planned := false
+		if h.finished == "" {
+			if j, e := q.store.lookup(id); e == nil {
+				r, e := q.store.decodeRequest(&j)
+				planned = e == nil && r.Selection != nil && r.Selection.Backup
+			}
+		}
+		code := out.ResultCode
+		if code == "failed" {
+			code = ""
+		}
+		if out.Stages, out.Next, err = lookup.ManagementUpdate(ctx, id, planned, h.state, code); err != nil {
+			return nil, err
+		}
+	}
 	state := h.state
 	err = nil
 	switch state {
 	case "queued":
 		out.BlocksLaterChanges = true
 		err = q.queuedRead(ctx, b, &out)
+		// An update polls for the host instead of queueing for it.
+		if err == nil && out.WaitCode == "none" && h.operation == "update" {
+			var other bool
+			err = q.store.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM requests WHERE state IN ('running','background') AND id<>?)", id).Scan(&other)
+			if other {
+				out.WaitCode = "another_site"
+			}
+		}
 	case "waiting":
 		out.BlocksLaterChanges = true
 		if !q.lockForRead(ctx) {
@@ -417,6 +449,7 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 		q.mu.Unlock()
 	case "running", background:
 		_, out.BlocksLaterChanges = q.reservations()[b.Environment]
+		out.BlocksLaterChanges = out.BlocksLaterChanges || h.operation == "update"
 	case Review, Switched:
 		err = q.store.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM review_holds WHERE id=?)", id).Scan(&out.BlocksLaterChanges)
 		if out.BlocksLaterChanges {

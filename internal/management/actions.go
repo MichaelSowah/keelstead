@@ -23,6 +23,7 @@ type RollbackPlan struct {
 	Origin          string          `json:"origin,omitempty"`
 	Address         string          `json:"address,omitempty"`
 	Publish         bool            `json:"publish,omitempty"`
+	Requires        []string        `json:"requires"`
 	Domain          string          `json:"domain"`
 	CurrentRevision int64           `json:"currentRevision"`
 	TargetRevision  int64           `json:"targetRevision"`
@@ -123,8 +124,14 @@ func ParseAction(op string, data []byte) (in ActionInput, ok bool) {
 			}
 			delete(fields, "publish")
 		}
-		name, e := site.Domain(in.TypedDomain)
-		return in, needs("typedDomain", "expectedRevision") && in.Revision >= 2 && e == nil && name == in.TypedDomain
+		if fields["typedDomain"] {
+			name, e := site.Domain(in.TypedDomain)
+			if e != nil || name != in.TypedDomain {
+				return in, false
+			}
+			delete(fields, "typedDomain")
+		}
+		return in, needs("expectedRevision") && in.Revision >= 2
 	}
 	name, e := site.Domain(in.Domain)
 	if e != nil || site.CheckCustomerDomain(name) != nil || op == "register" && name != in.Domain {

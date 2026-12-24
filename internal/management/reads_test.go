@@ -45,6 +45,7 @@ func TestExactPublicContracts(t *testing.T) {
 		{"GET", "releases", "recent_releases", "recent_releases", `{"items":[{"environmentId":"` + id + `","domain":"one.test","type":"static","revision":3,"publishedAt":"2026-12-19T10:00:00Z","action":"deploy","visibility":"local","source":"operator","live":true,"folder":""}]}`},
 		{"GET", "jobs/" + job, "job", "job", strings.TrimSuffix(jobItem, "}") + `,"waitCode":"paused","blocksLaterChanges":true}`},
 		{"GET", "jobs", "jobs", "jobs", `{"total":1,"items":[` + jobItem + `],"nextCursor":""}`},
+		{"GET", "environments/" + id + "/activity", "activity", "activity", `{"total":1,"items":[` + jobItem + `],"nextCursor":""}`},
 	} {
 		t.Run(tc.code, func(t *testing.T) {
 			for _, test := range []struct {
@@ -59,7 +60,7 @@ func TestExactPublicContracts(t *testing.T) {
 				r.Header.Set("Content-Type", "application/json")
 				w := httptest.NewRecorder()
 				sessionHTTP(func(q *Request) Response {
-					if q.Action != tc.action || q.Action == "job" && q.Target != job || q.Action == "environment" && q.Target != id || q.Action == "releases" && q.Target != id || q.Action == "domains" && q.Target != id || q.Action == "databases" && q.Target != id || q.Action == "backups" && q.Target != id || q.Action == "settings" && q.Target != id || q.Action == "staging" && q.Target != id || q.Action == "logs" && (q.Target != id || q.View != "today/100") {
+					if q.Action != tc.action || q.Action == "job" && q.Target != job || q.Action == "environment" && q.Target != id || q.Action == "releases" && q.Target != id || q.Action == "domains" && q.Target != id || q.Action == "databases" && q.Target != id || q.Action == "backups" && q.Target != id || q.Action == "settings" && q.Target != id || q.Action == "staging" && q.Target != id || q.Action == "activity" && q.Target != id || q.Action == "logs" && (q.Target != id || q.View != "today/100") {
 						t.Fatal(q.Action)
 					}
 					cpu, load, memory, used := 23.8, 0.82, 42.75, int64(4096)

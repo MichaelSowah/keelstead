@@ -49,6 +49,7 @@ export function jobResult(state: string, result: string) {
   if (result === 'backup_failed') return 'Capture failed. Review the attempt history.'
   if (result === 'stale_plan') return 'The reviewed plan changed. Preview again.'
   if (result === 'image_pull_failed') return 'Could not pull or verify the requested image. Check registry access, the digest and the server architecture.'
+  if (result === 'ready_to_continue') return 'The new version passed its private check. Choose Continue or Keep current version.'
   if (result === 'readiness_failed') return 'The container or upstream did not pass readiness checks.'
   if (result === 'port_reserved') return 'This port is reserved or in use by a managed container.'
   if (result === 'port_range_overlap') return 'The server’s temporary ports overlap the local service range.'
@@ -57,6 +58,7 @@ export function jobResult(state: string, result: string) {
   if (result === 'network_capacity') return 'There are not enough free addresses on the release network.'
   if (result === 'scheduler_legacy') return 'The Laravel scheduler did not stop. This older container needs a reviewed replacement from the CLI.'
   if (result === 'scheduler_drain_pending') return 'The scheduler did not stop.'
+  if (result === 'worker_drain_pending') return 'A worker is still finishing a job. Nothing was switched.'
   if (result === 'drain_pending') return 'Target saved. Some processes are still draining.'
   if (result === 'start_failed') return 'Target saved. One or more processes could not start or stay running.'
   if (result === 'settings_limit') return 'The combined environment would exceed 128 KiB. Reduce the settings and try again.'
@@ -111,7 +113,7 @@ const operations: Record<string, string> = {
   'stage-expire-30':'Retire after 30 days', 'stage-expire-off':'Switch to manual retirement',
   'stage-retire': 'Remove private copy', 'stage-promote': 'Promote release', 'stage-prepare': 'Prepare staging', 'stage-create': 'Create private copy', 'stage-seed': 'Create masked copy',
   register: 'Register application', backup: 'Capture backup', deploy: 'Deploy release', rollback: 'Roll back release', promote: 'Promote release',
-  migrate: 'Run migration', discard: 'Discard candidate', launch: 'Deploy privately', activate: 'Activate release',
+  update: 'Deploy update', migrate: 'Run migration', discard: 'Discard candidate', launch: 'Deploy privately', activate: 'Activate release',
   'approve-repository': 'Approve repository', 'approve-origin': 'Approve origin',
   start: 'Start site', stop: 'Stop site', restart: 'Restart site', memory: 'Change memory'
 }
@@ -126,6 +128,7 @@ export const viewNames = { all: 'All jobs', active: 'Active', review: 'Needs rev
 export const serverSections = [{ group: 'Admin area', name: 'Activity', path: '/server/activity', icon: sectionIcons.activity }]
 export const waitReasons: Record<string, string> = {
   none: 'None', paused: 'The queue is paused.', dispatch_blocked: 'Dispatch is blocked. Check keelstead agent status.',
+  another_site: 'Waiting for another site’s change to finish.',
   older_job: 'An earlier job must finish.', writer: 'Another change is in progress.',
   backup_slot: 'Another backup is running.', site_reserved: 'This site is reserved by a backup.',
   review_hold: 'Operator review required. Check keelstead agent status.'

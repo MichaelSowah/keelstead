@@ -68,6 +68,23 @@ func (d *Docker) Pull(ctx context.Context, image string) (string, error) {
 	}
 	// Docker 29.10.2 can resolve a platform-filtered inspection to a
 	// sibling in the same repository. Select the platform on pull only.
+	return d.verifiedID(ctx, image)
+}
+
+// LocalImage succeeds only if the image is already on this server, passes
+// the checks of a fresh pull and still has the recorded ID.
+func (d *Docker) LocalImage(ctx context.Context, image, recorded string) error {
+	if err := site.Image(image); err != nil {
+		return err
+	}
+	id, err := d.verifiedID(ctx, image)
+	if err == nil && id != recorded {
+		err = errors.New("the image on this server is not the recorded one")
+	}
+	return err
+}
+
+func (d *Docker) verifiedID(ctx context.Context, image string) (string, error) {
 	result, err := d.inspectPulled(ctx, image, image)
 	if err != nil {
 		return "", err

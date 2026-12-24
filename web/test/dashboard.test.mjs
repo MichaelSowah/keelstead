@@ -258,6 +258,7 @@ test('explain scheduler drain failures even on a held stop', () => {
     assert.match(jobResult(state, 'scheduler_drain_pending'), /scheduler did not stop/)
     assert.match(jobResult(state, 'scheduler_legacy'), /older container/)
   }
+  assert.match(jobResult('failed', 'worker_drain_pending'), /worker is still finishing a job\. Nothing was switched/)
 })
 
 test('recommend CLI force review only as a last resort for a scheduler drain', () => {

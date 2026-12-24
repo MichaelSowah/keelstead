@@ -1165,7 +1165,9 @@ export function createModel(source) {
       ? item('Start site', 'play', () => stopSite(a), { disabled: missing('stopSite') || (s.live && (!a.container || a.staging || !a.rev)) })
       : item('Stop site', 'square', () => stopSite(a), { color: 'error', class: 'stopAction', disabled: missing('stopSite') || (s.live && (!a.container || a.staging || !a.rev)) })
     const controls = [power]
-    if (!s.live && s.flow && a.container && !a.stopped)
+    if (s.live)
+      controls.unshift(item('Restart', 'refresh-cw', () => provided.restartSite(a), { disabled: !a.container || a.staging || !a.rev || a.stopped }))
+    else if (s.flow && a.container && !a.stopped)
       controls.unshift(item('Restart', 'refresh-cw', () => s.flow.restart(a), { disabled: s.flow.deploying(a) }))
     return [access, changes, pages, controls]
   }
@@ -1218,6 +1220,9 @@ export function createModel(source) {
     shownPanels,
     newDB,
     showDestination: provided.showDestination,
+    openSite: provided.openSite,
+    restartSite: provided.restartSite,
+    siteProgress: provided.siteProgress,
     checkCapture: provided.checkCapture,
     checkConnection: provided.checkConnection,
     ready,

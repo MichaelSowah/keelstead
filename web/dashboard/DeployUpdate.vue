@@ -4,7 +4,10 @@ import { versions } from './data.js'
 import FlowSelect from './FlowSelect.vue'
 import ReviewPassword from './ReviewPassword.vue'
 const { s, go, clone } = useDashboard()
-const flow = s.flow
+// The console passes its own flow. Fields it cannot send yet stay disabled.
+const props = defineProps({ flow: Object })
+const flow = props.flow || s.flow
+const off = s.live ? { disabled: true, title: 'Not connected yet' } : {}
 const plan = flow.plan
 const a = plan.a
 function stage() {
@@ -21,7 +24,8 @@ function stage() {
       <Icon name="arrow-left" /> {{ a.name }}
     </UButton>
     <h1>Deploy update</h1>
-    <p v-if="a.stopped">After private checks pass, the new release will start this site again.</p>
+    <p v-if="s.live && a.stopped">This site is stopped. Start it before you deploy an update.</p>
+    <p v-else-if="a.stopped">After private checks pass, the new release will start this site again.</p>
     <p v-else>
       We’ll test this version privately before switching
       {{ a.privatePreview ? 'the preview' : 'visitors' }} to it.
@@ -38,7 +42,7 @@ function stage() {
       </template>
       <template v-else>
         <h2>New release</h2>
-        <label>Release label<UInput variant="none" class="controlField" v-model="plan.title" /></label>
+        <label>Release label<UInput variant="none" class="controlField" v-model="plan.title" v-bind="off" /><small v-if="s.live">Not connected yet</small></label>
         <label v-if="plan.kind === 'files'" class="flowUpload">
           <Icon name="cloud-upload" :size="25" />
           <strong>{{ plan.source || 'Choose a ZIP archive' }}</strong>
@@ -52,10 +56,13 @@ function stage() {
         </label>
         <label v-else
           >{{ plan.kind === 'proxy' ? 'Upstream URL' : 'Release image' }}
-          <UInput variant="none" class="controlField" v-model.trim="plan.source" />
+          <UInput variant="none" class="controlField" v-model.trim="plan.source" :readonly="plan.retry"
+            :placeholder="plan.repository && plan.repository + '@sha256:…'" spellcheck="false" autocapitalize="none" />
         </label>
+        <small v-if="plan.repository">Approved repository {{ plan.repository }}</small>
         <FlowSelect
           v-if="versions[a.kind]"
+          v-bind="s.live ? { disabled: true, placeholder: 'Set by the image' } : {}"
           label="Runtime version"
           v-model="plan.version"
           :items="a.type === 5 ? ['26', '24'] : versions[a.kind]"
@@ -74,18 +81,21 @@ function stage() {
           >Changes your existing tables. Some migrations remove data. A verified backup runs first.</small
         >
       </template>
+      <UCheckbox v-if="s.live && a.type === 0 && a.db.length" :model-value="false" disabled label="Run database migrations · Not connected yet" />
       <template v-if="plan.migrate">
         <p class="row" role="status">
           <Icon name="lock-keyhole" /> Back up before updating · Required for migrations
         </p>
         <ReviewPassword />
       </template>
-      <UCheckbox v-else-if="a.db.length" v-model="plan.backup" label="Back up the site before updating" />
+      <UCheckbox v-else-if="a.db.length" v-model="plan.backup" :disabled="plan.retry" label="Back up the site before updating" />
       <p v-if="a.stage">Your existing staging copy will need refreshing after deployment.</p>
-      <p v-if="a.restartRequired">The new release will use your saved variables.</p>
+      <p v-if="a.restartRequired || a.stored?.pending">The new release will use your saved variables.</p>
       <p v-if="plan.error" class="red" role="alert">{{ plan.error }}</p>
       <div class="row wrap flowButtons">
-        <UButton type="submit" class="primary" variant="link"><Icon name="rocket" /> Deploy update</UButton>
+        <UButton type="submit" class="primary" variant="link" :disabled="flow.busy || (s.live && a.stopped)"
+          ><Icon name="rocket" /> {{ plan.retry ? 'Retry same request' : 'Deploy update' }}</UButton
+        >
         <UButton v-if="plan.kind === 'git'" class="btn" variant="link" @click="stage">
           <Icon name="git-branch" /> Try in staging
         </UButton>

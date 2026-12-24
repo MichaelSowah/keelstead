@@ -4,6 +4,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"os"
@@ -36,24 +37,57 @@ func note(name, line string) {
 	}
 }
 
-// process records its folder once, then waits for the drain signal.
+// process records its folder once, then waits for the drain signal. The
+// continuity lab asks for proof of life and for a worker that never stops.
 func process(name string) {
 	note(name, where())
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGTERM)
-	select {
-	case <-stop:
-	case <-time.After(24 * time.Hour):
+	host, _ := os.Hostname()
+	for {
+		select {
+		case <-stop:
+			if name != "worker" || os.Getenv("LAB_STUBBORN") == "" {
+				return
+			}
+		case <-time.After(50 * time.Millisecond):
+			if os.Getenv("LAB_BEAT") != "" {
+				note(name+"-beats", fmt.Sprint(host, " ", time.Now().UnixMilli()))
+			}
+		}
 	}
 }
 
 func serve(root string) {
+	host, _ := os.Hostname()
+	http.HandleFunc("/copy", func(w http.ResponseWriter, r *http.Request) {
+		wait, _ := time.ParseDuration(r.URL.Query().Get("wait"))
+		time.Sleep(wait)
+		fmt.Fprint(w, host)
+	})
+	http.HandleFunc("/note", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, os.Getenv("LAB_NOTE")) })
 	http.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+		if os.Getenv("LAB_BROKEN") != "" {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}
 		page, _ := os.ReadFile(filepath.Join(root, "page.html"))
 		fmt.Fprintf(w, "%s|%s|%s", os.Getenv("KS_REV"), where(), strings.TrimSpace(string(page)))
 	})
-	fmt.Println(http.ListenAndServe(":8080", nil))
-	os.Exit(1)
+	// Like FrankenPHP, finish the open requests before stopping.
+	server := &http.Server{Addr: ":8080"}
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, syscall.SIGTERM)
+	done := make(chan struct{})
+	go func() {
+		<-stop
+		fmt.Println(server.Shutdown(context.Background()))
+		close(done)
+	}()
+	if err := server.ListenAndServe(); err != http.ErrServerClosed {
+		fmt.Println(err)
+		os.Exit(1)
+	}
+	<-done
 }
 
 func need(file string) {

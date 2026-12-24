@@ -360,6 +360,7 @@ var AuditEvents = map[string]bool{
 	"stop.accepted": true, "stop.transition": true,
 	"start.accepted": true, "start.transition": true,
 	"restart.accepted": true, "restart.transition": true,
+	"update.accepted": true, "update.transition": true,
 	"memory.accepted": true, "memory.transition": true,
 
 	"register.accepted": true, "register.transition": true, "rollback.accepted": true, "rollback.transition": true,
@@ -530,6 +531,18 @@ type JobStatus struct {
 	WaitCode           string `json:"waitCode"`
 	BlocksLaterChanges bool   `json:"blocksLaterChanges"`
 	HoldID             string `json:"holdId,omitempty"`
+	// Only a joined request has stages. Next is what the operator can do
+	// after it ended without switching: "continue" or "deploy".
+	Stages []Stage `json:"stages,omitempty"`
+	Next   string  `json:"next,omitempty"`
+}
+
+// Stage is one recorded part of a joined request: pending, running, done,
+// failed, skipped, or unknown until its job is reviewed.
+type Stage struct {
+	ID    string `json:"id"`
+	State string `json:"state"`
+	Code  string `json:"code,omitempty"`
 }
 
 // Target names the inventory binding of a queued site job.
@@ -644,7 +657,7 @@ func parseRead(r *http.Request, req *Request) {
 			}
 			return
 		}
-		for suffix, action := range map[string]string{"/sources": "sources", "/candidate": "candidate", "/ci": "ci", "/rollback/preview": "rollback_preview", "/releases": "releases", "/domains": "domains", "/databases": "databases", "/backups": "backups", "/processes": "processes", "/settings": "settings", "/staging": "staging"} {
+		for suffix, action := range map[string]string{"/sources": "sources", "/activity": "activity", "/candidate": "candidate", "/ci": "ci", "/rollback/preview": "rollback_preview", "/releases": "releases", "/domains": "domains", "/databases": "databases", "/backups": "backups", "/processes": "processes", "/settings": "settings", "/staging": "staging"} {
 			if id, ok := strings.CutSuffix(rest, suffix); ok && len(id) == 36 && !strings.Contains(id, "/") {
 				req.Action, req.Target = action, id
 				return

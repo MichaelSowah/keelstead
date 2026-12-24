@@ -567,7 +567,7 @@ func TestLocalDashboard(t *testing.T) {
 func (h demoHost) ManagementDeployment(ctx context.Context, id, op string, in management.Selection) (management.DeploymentPlan, Binding, error) {
 	if management.ServerAction(op) {
 		b := serverBinding(h.binding.Server, h.binding.Inventory)
-		p := management.DeploymentPlan{Action: op, Domain: "SERVER", ServerID: b.Server, Protected: management.RuntimeProtected(op), Plan: strings.Repeat("c", 64)}
+		p := management.DeploymentPlan{Action: op, Domain: "SERVER", ServerID: b.Server, Plan: strings.Repeat("c", 64)}
 		if management.ScheduleAction(op) {
 			p.PriorDaily, p.PriorOffsite = "02:15", true
 		}
@@ -609,7 +609,7 @@ func (h demoHost) ManagementDeployment(ctx context.Context, id, op string, in ma
 		p.Address = "127.0.0.1:12000"
 	}
 	if management.ScheduleAction(op) {
-		p.PriorDaily, p.PriorOffsite = "03:30", true
+		p.PriorDaily, p.PriorOffsite, p.EndsOffsite = "03:30", true, in.Mode == "local"
 	}
 	p.Draft = in.Draft
 	if op == "database-create" {
@@ -624,7 +624,6 @@ func (h demoHost) ManagementDeployment(ctx context.Context, id, op string, in ma
 	if op == "worker-scale" {
 		p.Current = 1
 	}
-	p.Protected = management.RuntimeProtected(op) || p.Publish || strings.HasPrefix(management.StageVerb(op), "approve-") || op == "stage-promote" || op == "retire" || op == "stage-retire" || op == "stage-seed"
 	if strings.HasPrefix(op, "stage-") {
 		p.StageDomain = in.StageDomain
 		if op == "stage-promote" {
@@ -658,6 +657,18 @@ func (h demoHost) ManagementDeployment(ctx context.Context, id, op string, in ma
 		}
 	}
 	return p, b, err
+}
+
+// A finished update passed every stage. The browser script holds the others.
+func (h demoHost) ManagementUpdate(_ context.Context, _ string, backup bool, state, _ string) ([]management.Stage, string, error) {
+	out := []management.Stage{{ID: "backup"}, {ID: "download"}, {ID: "test"}, {ID: "switch"}}
+	for i := range out {
+		out[i].State = map[bool]string{true: "done", false: "pending"}[state == Success]
+	}
+	if !backup {
+		out[0].State = "skipped"
+	}
+	return out, "", nil
 }
 
 func (h demoHost) ManagementProcesses(ctx context.Context, id string, page, size int, group string) (management.Processes, error) {

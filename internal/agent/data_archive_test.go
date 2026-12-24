@@ -20,7 +20,7 @@ func (f *archiveFixture) ManagementDeployment(c context.Context, id, op string, 
 		return f.actionFixture.ManagementDeployment(c, id, op, in)
 	}
 	b := serverBinding(f.binding.Server, f.binding.Inventory)
-	return management.DeploymentPlan{Domain: "SERVER", Action: op, Protected: management.RuntimeProtected(op), Plan: testDigest, ServerID: b.Server}, b, nil
+	return management.DeploymentPlan{Domain: "SERVER", Action: op, Plan: testDigest, ServerID: b.Server}, b, nil
 }
 func (f *archiveFixture) ArchiveAction(c context.Context, j Job, r Request, claim func() bool) (Result, ArchiveWork) {
 	if !claim() {
@@ -42,11 +42,9 @@ func TestArchiveHandoff(t *testing.T) {
 		l, h, r := actionLab(t)
 		f := &archiveFixture{actionFixture: h}
 		l.queue.host = f
-		target := r.Target
 		op, body, domain, revision := "site-backup-offsite", "{}", "one.test", 3
 		if host {
 			r.Target = ""
-			target = h.binding.Server
 			op = "host-backup"
 			body = `{"mode":"offsite"}`
 			domain = "SERVER"
@@ -57,13 +55,6 @@ func TestArchiveHandoff(t *testing.T) {
 		preview.Key = ""
 		preview.Body = []byte(body)
 		l.check(preview, "deployment_preview")
-		v := r
-		v.Action = "reauth"
-		v.Body = nil
-		v.Target = ""
-		v.Verification = &management.Verification{Environment: target, Operation: op, Plan: testDigest}
-		v.Password = []byte(testPassword)
-		l.check(v, "verified")
 		r.Action = op
 		extra := ""
 		if host {
@@ -81,7 +72,7 @@ func TestArchiveHandoff(t *testing.T) {
 		rev := int64(3)
 		local.Revision = &rev
 		l.check(local, "conflict")
-		did, e := l.queue.runLane(t.Context(), true)
+		did, e := l.queue.runLane(t.Context(), "capture")
 		must(t, e)
 		if !did || len(l.queue.transfers) != 1 {
 			t.Fatal("handoff")

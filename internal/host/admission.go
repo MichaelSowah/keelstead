@@ -107,6 +107,7 @@ type ticket struct {
 	active  bool
 	copying bool
 	working bool
+	turn    bool
 	scope   ticketScope
 }
 
@@ -158,7 +159,7 @@ func liveTickets(dir string) ([]ticket, error) {
 				return nil, err
 			}
 		case errors.Is(err, unix.EWOULDBLOCK):
-			t := ticket{name: e.Name(), number: n, kind: caller(fields[1]), active: strings.HasSuffix(fields[2], ".active"), copying: strings.HasSuffix(fields[2], ".copy"), working: strings.HasSuffix(fields[2], ".work")}
+			t := ticket{name: e.Name(), number: n, kind: caller(fields[1]), active: strings.HasSuffix(fields[2], ".active"), copying: strings.HasSuffix(fields[2], ".copy"), working: strings.HasSuffix(fields[2], ".work"), turn: strings.HasSuffix(fields[2], ".turn")}
 			if err := readScope(path, &t.scope); os.IsNotExist(err) {
 				continue
 			} else if err != nil {
@@ -247,6 +248,14 @@ func (a *admission) attempt(dir, data string, c caller) (string, error) {
 			if t.active {
 				return "active " + string(t.kind), nil
 			}
+		}
+	}
+
+	// An update stepped aside for a rollback only. It takes the host back
+	// before anyone else.
+	for _, t := range tickets {
+		if t.turn && c != emergency {
+			return "update in progress", nil
 		}
 	}
 
