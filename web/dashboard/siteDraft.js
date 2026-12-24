@@ -1,0 +1,198 @@
+// Pure form state and validation, shared by the console and the design review.
+import { types } from './data.js'
+import { upstreamError } from './serving.js'
+
+export const choices = [
+  ['Laravel', 0, 'PHP with queues and schedules', 'layers'],
+  ['PHP', 0, 'FrankenPHP or PHP-FPM'],
+  ['Node.js', 5, 'JavaScript or TypeScript'],
+  ['Go', 1, 'Compiled HTTP service'],
+  ['Static', 2, 'HTML, CSS or a single-page app'],
+  ['Docker', 3, 'A ready-to-run image'],
+  ['Reverse proxy', 4, 'Forward to an existing service'],
+  ['Python', 6, 'ASGI or WSGI application'],
+  ['WordPress', 7, 'A site with MySQL']
+]
+export const sources = { git: 'Repository', files: 'Upload files', image: 'Docker image', proxy: 'Upstream' }
+const databaseNames = [
+  'DATABASE_URL',
+  'DB_URL',
+  'DB_CONNECTION',
+  'DB_HOST',
+  'DB_PORT',
+  'DB_DATABASE',
+  'DB_USERNAME',
+  'DB_PASSWORD'
+]
+const laravelNames = ['APP_KEY', 'APP_ENV', 'APP_URL', 'LOG_CHANNEL', 'VIEW_COMPILED_PATH']
+const bytes = (text) => new TextEncoder().encode(text).length
+export const isLaravel = (f) => f.type === 0 && f.preset === 'Laravel'
+export const previewAddress = () => 'site-' + crypto.randomUUID().slice(0, 8) + '.localhost:9443'
+
+// Sample the names expected from the setup review. Never put values in the summary.
+export function suppliedNames(f) {
+  const names = new Set(f.vars.map((v) => v.name))
+  const result = isLaravel(f)
+    ? laravelNames.filter((name) => name !== 'APP_KEY' || f.keyMode === 'generate')
+    : []
+  if (f.database && !databaseNames.some((name) => names.has(name)))
+    result.push(...(f.type === 0 ? databaseNames : ['DATABASE_URL']))
+  return result.filter((name) => !names.has(name))
+}
+
+export function keyError(value) {
+  if (/^base64:(?:[A-Za-z0-9+/]{22}==|[A-Za-z0-9+/]{43}=)$/.test(value)) {
+    const encoded = value.slice(7)
+    const decoded = atob(encoded)
+    if ([16, 32].includes(decoded.length) && btoa(decoded) === encoded) return ''
+  }
+  return 'Enter the original Laravel key, starting with base64: and encoding 32 bytes (16 for AES-128).'
+}
+
+export function valueError(name, value) {
+  if (/[\r\n]/.test(value)) return name + ' must be on one line.'
+  if (bytes(value) > 2048) return name + ' exceeds 2,048 bytes. Use the CLI for longer values.'
+  return ''
+}
+
+// Size the UTF-8 JSON, including escaping. Reserve space for the lookup digest.
+export function setupBytes(f) {
+  const laravel = isLaravel(f)
+  return bytes(
+    JSON.stringify({
+      type: types[f.type][0].toLowerCase(),
+      preset: f.preset.toLowerCase(),
+      ...(f.private
+        ? { access: 'private', address: f.previewAddress.split(':')[0] }
+        : { access: 'public', domain: f.domain }),
+      [f.source]: sourceName(f),
+      digest: 'sha256:' + '0'.repeat(64),
+      port: Number(f.port),
+      healthPath: f.health,
+      folder: f.root,
+      memoryMiB: Number(f.memory),
+      database: f.database,
+      migrate: laravel && f.database && f.migrate,
+      encryptionKey: laravel
+        ? { mode: f.keyMode, value: f.keyMode === 'existing' ? f.keyValue : undefined }
+        : undefined,
+      variables: f.vars.map(({ name, value }) => ({ name, value, secret: true })),
+      workers: laravel ? Number(f.workers) : 0,
+      scheduler: laravel && f.scheduler,
+      dailyBackup: f.daily ? '02:00' : ''
+    })
+  )
+}
+
+export function siteDraft(previewAddress) {
+  return {
+    domain: '',
+    previewAddress,
+    type: null,
+    source: 'git',
+    repo: '',
+    branch: 'main',
+    file: '',
+    upstream: '',
+    image: '',
+    preset: 'Generic PHP',
+    engine: 'FrankenPHP',
+    health: '/health',
+    root: '.',
+    port: 8080,
+    daily: true,
+    private: false,
+    database: false,
+    migrate: true,
+    keyMode: 'generate',
+    keyValue: '',
+    memory: 512,
+    workers: 0,
+    scheduler: false,
+    vars: [],
+    spa: false,
+    wpTitle: 'My site',
+    wpAdmin: 'editor',
+    wpEmail: '',
+    multi: false
+  }
+}
+
+export function sourceName(f) {
+  return { git: f.repo, files: f.file, image: f.image, proxy: f.upstream }[f.source]?.trim()
+}
+
+export function selectPreset(f, preset) {
+  f.preset = preset
+  if (!isLaravel(f)) {
+    f.keyMode = 'generate'
+    f.keyValue = ''
+  }
+  if (f.type === 0) f.choice = preset === 'Laravel' ? 'Laravel' : 'PHP'
+  if (!f.customHealth) f.health = preset === 'Laravel' ? '/up' : '/health'
+}
+
+export function selectType(f, name, version) {
+  const type = choices.find((c) => c[0] === name)?.[1]
+  if (type == null) return false
+  if (f.choice !== name) {
+    const laravel = name === 'Laravel'
+    Object.assign(f, {
+      choice: name,
+      type,
+      version: version || (type === 5 ? '26' : types[type][3]),
+      source: type === 4 ? 'proxy' : type === 3 ? 'image' : 'git',
+      database: type === 7 || type === 0,
+      root: type === 0 || type === 7 ? 'public' : '.'
+    })
+    if (!f.customPort) f.port = type === 5 ? 3000 : 8080
+    selectPreset(f, laravel ? 'Laravel' : type === 7 ? 'WordPress' : 'Generic PHP')
+  }
+  return true
+}
+
+export function domainError(domain, validDomain, inUse) {
+  if (/(^|\.)localhost(:\d+)?$/i.test(domain))
+    return 'Choose a domain outside the temporary preview addresses.'
+  if (!validDomain(domain)) return 'Enter a domain like shop.example.com, without https:// or a path.'
+  if (inUse(domain)) return 'This domain is already in use. Choose another one.'
+  return ''
+}
+export function validateDraft(f, checkDomain) {
+  if (!f.private) {
+    f.domain = f.domain.trim().toLowerCase()
+    const error = checkDomain(f.domain)
+    if (error) return error
+  }
+  if (!sourceName(f)) return 'Choose a source for your site.'
+  if (f.source === 'proxy') return upstreamError(f.upstream)
+  if (f.source === 'files' && !/\.zip$/i.test(f.file)) return 'Choose a ZIP archive.'
+  if (f.source === 'git' && !/^(https:\/\/[^/@\s]+\/)?[\w.-]+\/[\w./-]+$/.test(sourceName(f)))
+    return 'Enter a repository URL or owner/repository without credentials.'
+  if (f.source === 'git' && !f.branch.trim()) return 'Enter a branch to deploy.'
+  if (f.source === 'image' && !/^[\w./:-]+(:[\w.-]+|@sha256:[a-f0-9]{64})$/.test(sourceName(f)))
+    return 'Include an image tag or SHA-256 digest.'
+  if (!f.root || f.root.startsWith('/') || f.root.split('/').includes('..'))
+    return 'Choose a folder inside the release.'
+  if (f.type === 2) return ''
+  if (!f.health.startsWith('/')) return 'Start the health path with /.'
+  if (f.vars.length > 100) return 'Add up to 100 variables when creating a site.'
+  const names = new Set()
+  for (const v of f.vars) {
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(v.name) || !v.value)
+      return 'Give each variable a name and a test value.'
+    if (isLaravel(f) && v.name === 'APP_KEY')
+      return 'Remove APP_KEY from variables and use Application encryption key in Advanced settings.'
+    if (names.has(v.name)) return v.name + ' is already set.'
+    const error = valueError(v.name, v.value)
+    if (error) return error
+    names.add(v.name)
+  }
+  if (isLaravel(f) && f.keyMode === 'existing') {
+    const error = keyError(f.keyValue)
+    if (error) return error
+  }
+  if (setupBytes(f) > 65536)
+    return 'The setup form exceeds 64 KiB. Shorten the values or add some variables later.'
+  return ''
+}

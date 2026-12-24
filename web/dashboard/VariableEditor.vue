@@ -1,18 +1,23 @@
 <script setup>
 import { computed, ref, nextTick } from 'vue'
 import Modal from '@nuxt/ui/components/Modal.vue'
-import { useDashboard } from '../dashboard/context.js'
+import { useDashboard } from './context.js'
 import FlowSelect from './FlowSelect.vue'
+import ReviewPassword from './ReviewPassword.vue'
+import { keyError, valueError } from './siteDraft.js'
 
 const { s } = useDashboard()
 const flow = s.flow
 const { site, item, removing } = flow.variable
 const restartBlocked = computed(() => !site.stopped && flow.deploying(site))
 const name = ref(item?.Name || '')
+const appKey = computed(() => site.settings['Build preset'] === 'Laravel' && name.value.trim() === 'APP_KEY')
 const type = ref(item?.Type || 'Secret')
 const value = ref(item?.Type === 'Setting' ? item.Value : '')
 const error = ref('')
-const title = computed(() => (removing ? 'Remove ' + item.Name + '?' : item ? 'Edit variable' : 'Add variable'))
+const title = computed(() =>
+  removing ? 'Remove ' + item.Name + '?' : item ? 'Edit variable' : 'Add variable'
+)
 function close() {
   flow.variable = null
 }
@@ -32,7 +37,10 @@ function save(restart) {
       error.value = 'Enter a sample value.'
       return
     }
-    const variable = { Name: key, Type: type.value, Value: type.value === 'Secret' ? '••••••••' : value.value }
+    error.value = valueError(key, value.value) || (appKey.value ? keyError(value.value) : '')
+    if (error.value) return
+    const kind = appKey.value ? 'Secret' : type.value
+    const variable = { Name: key, Type: kind, Value: kind === 'Secret' ? '••••••••' : value.value }
     if (item) Object.assign(item, variable)
     else site.vars.push(variable)
   } else site.vars.splice(site.vars.indexOf(item), 1)
@@ -68,19 +76,25 @@ function save(restart) {
           <UButton variant="link" class="ic" aria-label="Close" @click="close"><Icon name="x" /></UButton>
         </div>
         <template v-if="!removing">
-          <label>Name<UInput v-model="name" class="controlField" variant="none" placeholder="MAIL_PASSWORD" /></label>
-          <FlowSelect v-model="type" :items="['Secret', 'Setting']" label="Type" />
+          <label
+            >Name<UInput v-model="name" class="controlField" variant="none" placeholder="MAIL_PASSWORD"
+          /></label>
+          <FlowSelect v-if="!appKey" v-model="type" :items="['Secret', 'Setting']" label="Type" />
           <label
             >Value<UInput
               class="controlField"
               v-model="value"
               variant="none"
-              :type="type === 'Secret' ? 'password' : 'text'"
+              :type="appKey || type === 'Secret' ? 'password' : 'text'"
               autocomplete="new-password"
               placeholder="Sample value only"
           /></label>
           <p v-if="error" role="alert" class="red">{{ error }}</p>
         </template>
+        <p v-if="appKey || (site.settings['Build preset'] === 'Laravel' && item?.Name === 'APP_KEY')">
+          Changing the encryption key can prevent Laravel from reading previously encrypted data.
+        </p>
+        <ReviewPassword />
         <p v-if="restartBlocked" id="restart-blocked" role="status">
           A deployment is running for {{ site.name }}. You can save changes now and restart after it finishes.
         </p>
@@ -92,9 +106,13 @@ function save(restart) {
           }}
         </p>
         <div class="end wrap">
-          <UButton v-if="!site.stopped" variant="link" class="btn" @click="save(false)">{{
-            removing ? 'Remove without restarting' : 'Save for later'
-          }}</UButton>
+          <UButton
+            v-if="!site.stopped"
+            variant="link"
+            class="btn"
+            @click="$event.currentTarget.form.reportValidity() && save(false)"
+            >{{ removing ? 'Remove without restarting' : 'Save for later' }}</UButton
+          >
           <UButton
             variant="link"
             class="primary"

@@ -1,17 +1,18 @@
 <script setup>
 import { computed, watch } from 'vue'
-import { useDashboard } from '../dashboard/context.js'
-import { types, versions, presets } from '../dashboard/data.js'
-import { choices, sources, sourceName } from './flow.js'
+import { useDashboard } from './context.js'
+import { types, versions, presets } from './data.js'
+import { choices, isLaravel, selectPreset, sources, sourceName, suppliedNames } from './siteDraft.js'
 import FlowSelect from './FlowSelect.vue'
+import './styles/siteDraft.css'
 
 const { s, go } = useDashboard()
-const flow = s.flow
+const { flow } = defineProps({ flow: { type: Object, required: true } })
 const f = computed(() => flow.form)
 const container = computed(() => ![2, 4].includes(f.value.type))
 const kind = computed(() => types[f.value.type]?.[0])
-const laravel = computed(() => f.value.type === 0 && f.value.preset === 'Laravel')
-const repositories = ['northline/shop', 'northline/customer-portal', 'northline/docs']
+const laravel = computed(() => isLaravel(f.value))
+const supplied = computed(() => suppliedNames(f.value))
 watch(
   f,
   () => {
@@ -23,6 +24,18 @@ function fileSelected(e) {
   f.value.file = e.target.files[0]?.name || ''
   e.target.value = ''
 }
+function selectKeyMode(mode) {
+  f.value.keyMode = mode
+  if (mode === 'generate') f.value.keyValue = ''
+}
+function singleLine(event) {
+  // Password inputs silently strip line breaks when pasting.
+  if (/[\r\n]/.test(event.clipboardData?.getData('text/plain'))) {
+    event.preventDefault()
+    flow.error = 'Paste a single line. Multiline values are not supported.'
+    document.querySelector('.flowSummary')?.scrollIntoView({ block: 'nearest' })
+  }
+}
 function submit() {
   flow.submit()
   if (flow.error) document.querySelector('.flowSummary')?.scrollIntoView({ block: 'nearest' })
@@ -32,8 +45,17 @@ function submit() {
 <template>
   <div v-if="flow.page === 'new'" class="flowPick">
     <UButton variant="link" class="link backLink" @click="go()"><Icon name="arrow-left" /> Sites</UButton>
-    <h1>Add site</h1>
-    <p>What would you like to host?</p>
+    <div class="between wrap">
+      <h1>Add site</h1>
+      <slot name="registration" />
+    </div>
+    <p>
+      {{
+        s.live
+          ? 'Choose a type to draft a site here, or use Register only to register it on the server.'
+          : 'What would you like to host?'
+      }}
+    </p>
     <div class="types" role="group" aria-label="Application type">
       <UButton
         v-for="[name, type, description, icon] in choices"
@@ -60,6 +82,7 @@ function submit() {
         ><Icon :name="laravel ? 'layers' : types[f.type][1]" :size="21"
       /></span>
       <h1>Add {{ laravel ? 'Laravel' : kind }} site</h1>
+      <span v-if="s.live" class="badge neutral">Local draft</span>
     </div>
     <div class="flowGrid">
       <div class="flowFields">
@@ -90,22 +113,22 @@ function submit() {
               </label>
               <label>Branch<UInput class="controlField" variant="none" v-model="f.branch" /></label>
             </div>
-            <div class="row flowHint wrap">
-              GitHub samples
-              <UButton v-for="repo in repositories" :key="repo" class="link" variant="link" @click="f.repo = repo">
-                {{ repo.split('/')[1] }}
-              </UButton>
-            </div>
+            <slot name="repositories" />
           </template>
           <label v-else-if="f.source === 'files'" class="flowUpload">
             <Icon name="cloud-upload" :size="25" />
             <strong>{{ f.file || 'Choose a ZIP archive' }}</strong>
-            <small>Review only · The file stays on this device.</small>
+            <small>The file stays on this device.</small>
             <input aria-label="Choose ZIP archive" type="file" accept=".zip" @change="fileSelected" />
           </label>
           <label v-else-if="f.source === 'image'"
             >Release image
-            <UInput v-model="f.image" variant="none" class="controlField" placeholder="ghcr.io/team/shop:1.0" />
+            <UInput
+              v-model="f.image"
+              variant="none"
+              class="controlField"
+              placeholder="ghcr.io/team/shop:1.0"
+            />
             <small>Use a tag or digest. Each release keeps its exact image.</small>
           </label>
           <label v-else
@@ -144,7 +167,10 @@ function submit() {
           <div v-if="f.private" class="previewAddress" role="status">
             <span>Temporary address</span>
             <strong>{{ f.previewAddress }}</strong>
-            <small>Only you can open this preview. Add your domain when you choose <b>Put online</b>.</small>
+            <small
+              >Add your domain when you choose <b>Put online</b>. A private site can still send mail and
+              contact external services. This preview uses local data only.</small
+            >
           </div>
           <template v-else>
             <label
@@ -170,12 +196,27 @@ function submit() {
               v-model="f.engine"
               :items="['FrankenPHP', 'PHP-FPM']"
             />
-            <FlowSelect v-if="f.type === 0" label="Build preset" v-model="f.preset" :items="presets" />
+            <FlowSelect
+              v-if="f.type === 0"
+              label="Build preset"
+              :model-value="f.preset"
+              :items="presets"
+              @update:model-value="selectPreset(f, $event)"
+            />
             <template v-if="f.type === 7">
-              <label>Site title<UInput class="controlField" variant="none" v-model="f.wpTitle" required /></label>
-              <label>Administrator<UInput class="controlField" variant="none" v-model="f.wpAdmin" required /></label>
               <label
-                >Admin email<UInput class="controlField" variant="none" v-model="f.wpEmail" type="email" required
+                >Site title<UInput class="controlField" variant="none" v-model="f.wpTitle" required
+              /></label>
+              <label
+                >Administrator<UInput class="controlField" variant="none" v-model="f.wpAdmin" required
+              /></label>
+              <label
+                >Admin email<UInput
+                  class="controlField"
+                  variant="none"
+                  v-model="f.wpEmail"
+                  type="email"
+                  required
               /></label>
             </template>
           </div>
@@ -184,11 +225,22 @@ function submit() {
             v-model="f.database"
             :label="'Create a private ' + (f.type === 7 ? 'MySQL' : 'PostgreSQL') + ' database'"
           />
-          <details>
+          <template v-if="laravel && f.database">
+            <UCheckbox v-model="f.migrate" label="Run database migrations" />
+            <small>Creates your tables before the site goes online.</small>
+          </template>
+          <details :open="flow.expanded.variables" @toggle="flow.expanded.variables = $event.target.open">
             <summary>
               Environment variables <span v-if="f.vars.length">({{ f.vars.length }})</span>
             </summary>
-            <small>Use sample values only. {{ f.database ? 'DATABASE_URL is set automatically.' : '' }}</small>
+            <small
+              >Use test values only. Up to 100 variables, 2,048 bytes each, one line per value. The whole form
+              must fit in 64 KiB.</small
+            >
+            <small v-if="supplied.length"><b>Supplied automatically</b> · {{ supplied.join(', ') }}</small>
+            <small v-if="f.database && !supplied.includes('DATABASE_URL')"
+              >Your database settings replace the automatic connection variables.</small
+            >
             <div v-for="(v, i) in f.vars" :key="i" class="flowVar">
               <UInput
                 class="controlField"
@@ -200,11 +252,12 @@ function submit() {
               <UInput
                 class="controlField"
                 variant="none"
-                aria-label="Sample value"
+                aria-label="Variable value"
                 type="password"
                 autocomplete="new-password"
                 v-model="v.value"
-                placeholder="Sample value"
+                placeholder="Test value"
+                @paste="singleLine"
               />
               <UButton class="link" variant="link" aria-label="Remove variable" @click="f.vars.splice(i, 1)"
                 ><Icon name="trash-2"
@@ -216,8 +269,41 @@ function submit() {
           </details>
         </section>
 
-        <details class="card">
+        <details class="card" :open="flow.expanded.advanced" @toggle="flow.expanded.advanced = $event.target.open">
           <summary>Advanced settings</summary>
+          <template v-if="laravel">
+            <h3 class="keyTitle">Application encryption key</h3>
+            <div class="flowOptions" role="group" aria-label="Application encryption key">
+              <UButton
+                v-for="[mode, title] in [
+                  ['generate', 'Generate automatically'],
+                  ['existing', 'Use existing key']
+                ]"
+                :key="mode"
+                variant="link"
+                :aria-pressed="f.keyMode === mode"
+                @click="selectKeyMode(mode)"
+                >{{ title }}</UButton
+              >
+            </div>
+            <small
+              >Moving an existing application? Use its original key so Laravel can read previously encrypted
+              data.</small
+            >
+            <label v-if="f.keyMode === 'existing'"
+              >Existing application key
+              <UInput
+                v-model="f.keyValue"
+                type="password"
+                autocomplete="new-password"
+                variant="none"
+                class="controlField"
+                placeholder="base64:…"
+                @paste="singleLine"
+              />
+              <small>Use a test key in this preview.</small>
+            </label>
+          </template>
           <div v-if="f.type !== 4" class="formgrid">
             <label
               >{{ f.type === 2 || [0, 7].includes(f.type) ? 'Public folder' : 'Application folder' }}
@@ -271,7 +357,9 @@ function submit() {
 
       <section class="card flowSummary">
         <h2>Site summary</h2>
-        <strong class="flowDomain">{{ f.private ? f.previewAddress : f.domain.trim() || 'Your domain' }}</strong>
+        <strong class="flowDomain">{{
+          f.private ? f.previewAddress : f.domain.trim() || 'Your domain'
+        }}</strong>
         <dl>
           <div>
             <dt>{{ sources[f.source] }}</dt>
@@ -285,6 +373,14 @@ function submit() {
             <dt>Database</dt>
             <dd>{{ f.database ? (f.type === 7 ? 'MySQL' : 'PostgreSQL') : 'None' }}</dd>
           </div>
+          <div v-if="laravel && f.database">
+            <dt>Migrations</dt>
+            <dd>{{ f.migrate ? 'Run before launch' : 'Skip' }}</dd>
+          </div>
+          <div v-if="laravel">
+            <dt>Encryption key</dt>
+            <dd>{{ f.keyMode === 'existing' ? 'Use existing' : 'Generate' }}</dd>
+          </div>
           <div>
             <dt>Access</dt>
             <dd>{{ f.private ? 'Private preview' : 'Everyone' }}</dd>
@@ -296,11 +392,16 @@ function submit() {
         </dl>
         <p v-if="flow.error" class="red" role="alert">{{ flow.error }}</p>
         <UButton type="submit" variant="link" class="primary">
-          <Icon :name="f.private ? 'lock-keyhole' : 'rocket'" />{{
-            f.private ? 'Create private preview' : 'Create site and put it online'
+          <Icon :name="f.private ? 'lock-keyhole' : 'rocket'" />
+          {{
+            f.private
+              ? 'Create private preview'
+              : s.live
+                ? 'Review deployment'
+                : 'Create site and put it online'
           }}
         </UButton>
-        <small>Design review only. Nothing is published.</small>
+        <small><slot name="notice">Local draft only. Nothing is sent to the server.</slot></small>
       </section>
     </div>
   </form>

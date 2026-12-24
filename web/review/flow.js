@@ -1,63 +1,27 @@
 // Everything in this walkthrough lives in this tab. Never contact a repository,
 // upload a file, retain a secret value or navigate to an operator-entered URL.
 import { reactive } from 'vue'
-import { types } from '../dashboard/data.js'
+import {
+  isLaravel,
+  previewAddress,
+  siteDraft,
+  sources,
+  sourceName,
+  selectType,
+  suppliedNames,
+  domainError,
+  validateDraft
+} from '../dashboard/siteDraft.js'
 import { upstreamError } from '../dashboard/serving.js'
-import { site, newID, certificate } from './fixture.js'
+import { site, certificate } from './fixture.js'
 
-export const choices = [
-  ['Laravel', 0, 'PHP with queues and schedules', 'layers'],
-  ['PHP', 0, 'FrankenPHP or PHP-FPM'],
-  ['Node.js', 5, 'JavaScript or TypeScript'],
-  ['Go', 1, 'Compiled HTTP service'],
-  ['Static', 2, 'HTML, CSS or a single-page app'],
-  ['Docker', 3, 'A ready-to-run image'],
-  ['Reverse proxy', 4, 'Forward to an existing service'],
-  ['Python', 6, 'ASGI or WSGI application'],
-  ['WordPress', 7, 'A site with MySQL']
-]
-export const sources = { git: 'Repository', files: 'Upload files', image: 'Docker image', proxy: 'Upstream' }
-
-function defaults() {
-  return {
-    domain: '',
-    previewAddress: 'site-' + newID() + '.preview.test',
-    type: null,
-    source: 'git',
-    repo: '',
-    branch: 'main',
-    file: '',
-    upstream: '',
-    image: '',
-    preset: 'Generic PHP',
-    engine: 'FrankenPHP',
-    health: '/health',
-    root: '.',
-    port: 8080,
-    daily: true,
-    private: false,
-    database: false,
-    memory: 512,
-    workers: 0,
-    scheduler: false,
-    vars: [],
-    spa: false,
-    wpTitle: 'My site',
-    wpAdmin: 'editor',
-    wpEmail: 'editor@example.test',
-    multi: false
-  }
-}
+const defaults = () => ({ ...siteDraft(previewAddress()), wpEmail: 'editor@example.test' })
 
 export function changes(a) {
   if (a.updated) return ['Update page layout', 'Improve mobile navigation']
   return a.container
     ? ['Add gift cards', 'Fix the total in the cart']
     : ['Refresh the home page', 'Improve mobile navigation']
-}
-
-export function sourceName(f) {
-  return { git: f.repo, files: f.file, image: f.image, proxy: f.upstream }[f.source]?.trim()
 }
 
 function buildSite(f) {
@@ -102,10 +66,10 @@ function buildSite(f) {
         Size: '0 MB',
         Status: 'Ready'
       })
-      a.vars.push(secret('DATABASE_URL'))
     }
-    for (const v of f.vars) a.vars.push(secret(v.name))
-    if (f.preset === 'Laravel' && f.type === 0) {
+    a.vars = [...suppliedNames(f), ...f.vars.map((v) => v.name)].map(secret)
+    if (isLaravel(f)) {
+      if (f.keyMode === 'existing') a.vars.push(secret('APP_KEY'))
       a.scheduler = f.scheduler
       if (+f.workers)
         a.workers.push({
@@ -137,6 +101,10 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
   }
   function resolve(page, id) {
     flow.variable = null
+    if (page !== 'new' && page !== 'configure') {
+      flow.form.vars = []
+      flow.form.keyValue = ''
+    }
     flow.run = flow.runs.find((r) => r.task.id === Number(id))
     flow.target = s.sites.find((a) => a.id === Number(id) && !a.retired)
     if (page === 'new') return page
@@ -153,68 +121,27 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
   }
   function create(options) {
     flow.form = defaults()
+    flow.expanded = {}
     flow.error = ''
     if (options?.runtime) choose(options.runtime, options.version)
     else show('new')
   }
   function choose(name, version) {
-    const f = flow.form
-    const type = choices.find((c) => c[0] === name)?.[1]
-    if (type == null) return show('new')
-    if (f.choice !== name) {
-      const laravel = name === 'Laravel'
-      Object.assign(f, {
-        choice: name,
-        type,
-        version: version || (type === 5 ? '26' : types[type][3]),
-        source: type === 4 ? 'proxy' : type === 3 ? 'image' : 'git',
-        preset: laravel ? 'Laravel' : type === 7 ? 'WordPress' : 'Generic PHP',
-        database: type === 7 || type === 0,
-        root: type === 0 || type === 7 ? 'public' : '.'
-      })
-      if (!f.customPort) f.port = type === 5 ? 3000 : 8080
-      if (!f.customHealth) f.health = laravel ? '/up' : '/health'
-    }
+    if (!selectType(flow.form, name, version)) return show('new')
     flow.error = ''
     show('configure')
   }
-  function domainError(domain) {
-    if (!validDomain(domain)) return 'Enter a domain like shop.example.com, without https:// or a path.'
-    if (domain === 'preview.test' || domain.endsWith('.preview.test'))
-      return 'Choose a domain outside the temporary preview addresses.'
-    if (exists(domain) || flow.runs.some((r) => r.creating && r.status === 'running' && r.a.name === domain))
-      return 'This domain is already in use. Choose another one.'
-    return ''
-  }
-  function validate(f) {
-    if (!f.private) {
-      f.domain = f.domain.trim().toLowerCase()
-      const error = domainError(f.domain)
-      if (error) return error
-    }
-    if (!sourceName(f)) return 'Choose a source for your site.'
-    if (f.source === 'proxy') return upstreamError(f.upstream)
-    if (f.source === 'files' && !/\.zip$/i.test(f.file)) return 'Choose a ZIP archive.'
-    if (f.source === 'git' && !/^(https:\/\/[^/@\s]+\/)?[\w.-]+\/[\w./-]+$/.test(sourceName(f)))
-      return 'Enter a repository URL or owner/repository without credentials.'
-    if (f.source === 'git' && !f.branch.trim()) return 'Enter a branch to deploy.'
-    if (f.source === 'image' && !/^[\w./:-]+(:[\w.-]+|@sha256:[a-f0-9]{64})$/.test(sourceName(f)))
-      return 'Include an image tag or SHA-256 digest.'
-    if (!f.root || f.root.startsWith('/') || f.root.split('/').includes('..'))
-      return 'Choose a folder inside the release.'
-    if (f.type === 2) return ''
-    if (!f.health.startsWith('/')) return 'Start the health path with /.'
-    const names = new Set(['APP_ENV', 'APP_KEY', ...(f.database ? ['DATABASE_URL'] : [])])
-    for (const v of f.vars) {
-      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(v.name) || !v.value) return 'Give each variable a name and a sample value.'
-      if (names.has(v.name)) return v.name + ' is already set.'
-      names.add(v.name)
-    }
-    return ''
+  function checkDomain(domain) {
+    return domainError(
+      domain,
+      validDomain,
+      (name) =>
+        exists(name) || flow.runs.some((r) => r.creating && r.status === 'running' && r.a.name === name)
+    )
   }
   function submit() {
     const f = flow.form
-    flow.error = validate(f)
+    flow.error = validateDraft(f, checkDomain)
     if (flow.error) return
     const a = buildSite(f)
     const steps = []
@@ -223,16 +150,16 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
     if (f.source === 'image') steps.push(['Getting your image', f.image])
     if (['files', 'git'].includes(f.source)) steps.push(['Building your site', f.choice + ' · ' + f.version])
     if (a.db.length) steps.push(['Creating your database', a.db[0].Engine + ' · Private'])
-    steps.push(
-      ['Checking the site', 'GET ' + (a.container ? f.health : a.settings.Upstream || '/')],
-      [
-        f.private ? 'Opening your private preview' : 'Putting the site online',
-        f.private ? a.name : 'HTTPS · ' + f.domain
-      ]
-    )
+    steps.push(['Checking the site', 'GET ' + (a.container ? f.health : a.settings.Upstream || '/')])
+    if (isLaravel(f) && f.database && f.migrate) steps.push(['Running database migrations', 'Create tables'])
+    steps.push([
+      f.private ? 'Opening your private preview' : 'Putting the site online',
+      f.private ? a.name : 'HTTPS · ' + f.domain
+    ])
     const daily = f.daily
     function start() {
       flow.form = defaults()
+      flow.expanded = {}
       run({ a, steps, daily, creating: true })
     }
     if (!a.privatePreview && localService(a)) expose(a, a.settings.Upstream, start)
@@ -271,7 +198,9 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
           : kind === 'files'
             ? ''
             : a.settings.Source,
+      changes: git ? changes(a) : [],
       title: git ? changes(a)[0] : 'Release r' + (a.rev + 1),
+      migrate: false,
       migration: git && !!a.db.length && !a.updated,
       backup: !!a.db.length,
       scenario: 'success',
@@ -282,7 +211,8 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
 
   function deploy() {
     const p = flow.plan
-    const { a, source, kind, backup } = p
+    const { a, source, kind, migrate } = p
+    const backup = migrate || p.backup
     if (pending(a)) return progress(pending(a))
     if (!p.title.trim()) return (p.error = 'Enter a release label.')
     if (kind === 'proxy' && upstreamError(source)) return (p.error = upstreamError(source))
@@ -292,15 +222,18 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
       return (p.error = 'The site changed. Open a fresh deployment review.')
     const steps = [['Getting the new version', kind === 'git' ? source + ' · ' + a.repo.Branch : source]]
     if (backup) steps.push(['Backing up the site', 'Safety backup · r' + a.rev])
-    steps.push(
-      ['Testing the update privately', 'GET ' + (a.container ? a.settings['Health path'] : '/')],
-      [a.privatePreview ? 'Updating the preview' : 'Switching visitors to the update', 'Activate r' + (a.rev + 1)]
-    )
+    steps.push(['Testing the update privately', 'GET ' + (a.container ? a.settings['Health path'] : '/')])
+    if (migrate) steps.push(['Running database migrations', 'Verified backup · r' + a.rev])
+    steps.push([
+      a.privatePreview ? 'Updating the preview' : 'Switching visitors to the update',
+      'Activate r' + (a.rev + 1)
+    ])
     function start() {
       flow.plan = null
-      run({ ...p, steps })
+      run({ ...p, backup, steps })
     }
-    if (!a.privatePreview && source !== a.settings.Upstream && localService(a, source)) expose(a, source, start)
+    if (!a.privatePreview && source !== a.settings.Upstream && localService(a, source))
+      expose(a, source, start)
     else start()
   }
 
@@ -328,7 +261,7 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
       if (r.status !== 'running') return
       if (!creating && (a.retired || a.rev !== r.revision || a.stopped !== r.stopped)) return fail('changed')
       if (r.backup && r.step === 1) makeBackup(a)
-      if (r.scenario !== 'success' && !creating && r.step === steps.length - 2) {
+      if (r.scenario !== 'success' && !creating && r.step === (r.backup ? 2 : 1)) {
         a.logs.unshift([
           'Application',
           'ERROR',
@@ -354,7 +287,7 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
         if (r.kind === 'files') a.settings.Bundle = r.source
         if (r.kind !== 'git') a.settings.Source = a.repo.Repository = r.source
         activate(a, r.title, r.version, sources[r.kind], task, a.variableRevision === variableRevision)
-        if (r.migration) a.migrations = [...(a.migrations || []), 'Add gift cards · r' + a.rev]
+        if (r.migrate) a.migrations = [...(a.migrations || []), 'Database migrations · r' + a.rev]
         a.updated = true
       }
       task.state = 'Succeeded'
@@ -388,7 +321,8 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
       r.status = 'changed'
       return
     }
-    if (r.status === 'missing' && !r.a.vars.some((v) => v.Name === 'STRIPE_KEY')) r.a.vars.push(secret('STRIPE_KEY'))
+    if (r.status === 'missing' && !r.a.vars.some((v) => v.Name === 'STRIPE_KEY'))
+      r.a.vars.push(secret('STRIPE_KEY'))
     run({ ...r, scenario: 'success' })
   }
   function publish(a) {
@@ -396,9 +330,16 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
     const temporary = a.name
     const local = localService(a)
     function putOnline(domain) {
-      if (!a.privatePreview || a.name !== temporary || a.rev !== revision || a.stopped || a.retired || pending(a))
+      if (
+        !a.privatePreview ||
+        a.name !== temporary ||
+        a.rev !== revision ||
+        a.stopped ||
+        a.retired ||
+        pending(a)
+      )
         return result(a, 'The site changed. Review it again before publishing.')
-      const error = domainError(domain)
+      const error = checkDomain(domain)
       if (error) return result(a, error)
       a.name = domain
       a.domains[0] = { Domain: domain, ...certificate(74) }
@@ -432,7 +373,7 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
         values: { Domain: '' },
         validate(values) {
           values.Domain = values.Domain.trim().toLowerCase()
-          return domainError(values.Domain)
+          return checkDomain(values.Domain)
         }
       }
     )
@@ -451,6 +392,7 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
   const flow = reactive({
     page: '',
     form: defaults(),
+    expanded: {},
     runs: [],
     run: null,
     target: null,

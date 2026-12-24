@@ -1,8 +1,8 @@
 <script setup>
-import { useDashboard } from '../dashboard/context.js'
-import { versions } from '../dashboard/data.js'
-import { changes } from './flow.js'
+import { useDashboard } from './context.js'
+import { versions } from './data.js'
 import FlowSelect from './FlowSelect.vue'
+import ReviewPassword from './ReviewPassword.vue'
 const { s, go, clone } = useDashboard()
 const flow = s.flow
 const plan = flow.plan
@@ -23,14 +23,16 @@ function stage() {
     <h1>Deploy update</h1>
     <p v-if="a.stopped">After private checks pass, the new release will start this site again.</p>
     <p v-else>
-      We’ll test this version privately before switching {{ a.privatePreview ? 'the preview' : 'visitors' }} to it.
+      We’ll test this version privately before switching
+      {{ a.privatePreview ? 'the preview' : 'visitors' }} to it.
     </p>
     <form class="card" @submit.prevent="flow.deploy()" @input="plan.error = ''">
       <template v-if="plan.kind === 'git'">
         <h2 class="row"><Icon name="git-branch" />{{ plan.source }} · {{ a.repo.Branch }}</h2>
         <ul class="flowCommits">
-          <li v-for="(change, i) in changes(a)" :key="change">
-            <Icon name="git-commit-horizontal" /> {{ change }} <small>{{ i ? '1 hr ago' : '20 min ago' }}</small>
+          <li v-for="(change, i) in plan.changes" :key="change">
+            <Icon name="git-commit-horizontal" /> {{ change }}
+            <small>{{ i ? '1 hr ago' : '20 min ago' }}</small>
           </li>
         </ul>
       </template>
@@ -61,9 +63,24 @@ function stage() {
       </template>
       <template v-if="plan.migration">
         <h3>Database change</h3>
-        <p>This update adds a gift cards table. Rolling back the code will keep that table and its data.</p>
+        <p>
+          This update needs a gift cards table. Running migrations adds it. Rolling back the code keeps the
+          table and its data.
+        </p>
       </template>
-      <UCheckbox v-if="a.db.length" v-model="plan.backup" label="Back up the site before updating" />
+      <template v-if="a.db.length && a.settings['Build preset'] === 'Laravel'">
+        <UCheckbox v-model="plan.migrate" label="Run database migrations" />
+        <small
+          >Changes your existing tables. Some migrations remove data. A verified backup runs first.</small
+        >
+      </template>
+      <template v-if="plan.migrate">
+        <p class="row" role="status">
+          <Icon name="lock-keyhole" /> Back up before updating · Required for migrations
+        </p>
+        <ReviewPassword />
+      </template>
+      <UCheckbox v-else-if="a.db.length" v-model="plan.backup" label="Back up the site before updating" />
       <p v-if="a.stage">Your existing staging copy will need refreshing after deployment.</p>
       <p v-if="a.restartRequired">The new release will use your saved variables.</p>
       <p v-if="plan.error" class="red" role="alert">{{ plan.error }}</p>

@@ -1275,6 +1275,8 @@ export function createModel(source) {
     info,
     edit,
     create,
+    registerOnly: provided.registerOnly,
+    validDomain,
     backup,
     deploy,
     clone,

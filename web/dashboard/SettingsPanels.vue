@@ -5,9 +5,10 @@ import ListPager from '../src/ListPager.vue'
 import CataloguePanel from '../src/live/CataloguePanel.vue'
 import RuntimePanel from '../src/live/RuntimePanel.vue'
 import RecordTable from './RecordTable.vue'
+import ReviewPassword from './ReviewPassword.vue'
 export default {
   inject: { runtimeAction: { default: null } },
-  components: { CataloguePanel, RuntimePanel, DashboardPanel, RecordTable, ListPager },
+  components: { CataloguePanel, RuntimePanel, DashboardPanel, RecordTable, ListPager, ReviewPassword },
   setup: useDashboard,
   methods: {
     liveRuntime(p) {
@@ -249,6 +250,7 @@ export default {
             <dd><UInput class="ksInput" v-model="editing.values.Expression" required /></dd>
           </div>
         </dl>
+        <ReviewPassword v-if="!s.live && editing.reviewPassword?.(editing.values)" />
         <p class="red" role="alert" v-if="editing.error">{{ editing.error }}</p>
         <div class="end">
           <UButton type="button" color="neutral" variant="outline" @click="editing = null">Cancel</UButton>

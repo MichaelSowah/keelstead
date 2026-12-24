@@ -19,6 +19,7 @@ export function reviewActions(ctx) {
     if (area === 'sign-in' || area === 'create-account') {
       flow.page = ''
       flow.form.vars = []
+      flow.form.keyValue = ''
       dismiss()
       s.mobile = false
       s.account = false
@@ -627,7 +628,7 @@ export function reviewActions(ctx) {
         go()
         flow.result(null, a.name + ' retired. Its files and backups were kept.')
       },
-      { match: a.name, danger: true }
+      { match: a.name, danger: true, reviewPassword: () => true }
     )
   }
   function edit(title, obj, fields, after = () => {}, text = '') {
@@ -677,7 +678,7 @@ export function reviewActions(ctx) {
         if (i >= 0) list.splice(i, 1)
         record('Removed ' + label)
       },
-      { danger: true }
+      { danger: true, reviewPassword: () => label === 'schedule' && item.Status === 'Enabled' }
     )
   }
   function editWorker(a, w) {
@@ -795,6 +796,9 @@ export function reviewActions(ctx) {
       },
       item
     )
+    modal.value.reviewPassword = (values) =>
+      (item?.Status === 'Enabled' && values.Status === 'Disabled') ||
+      (item?.Destination?.startsWith('Local + ') && values.Destination === 'Local')
   }
   function service(v, action) {
     confirm(

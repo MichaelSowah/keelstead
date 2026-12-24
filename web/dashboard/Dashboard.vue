@@ -85,7 +85,7 @@ export default {
       />
       <div v-else class="workSpace" :inert="s.mobile">
         <main class="frame">
-          <slot name="walkthrough" />
+          <slot name="walkthrough" :area="s.area" />
           <SitesView />
           <template v-if="curr">
             <SiteHeader>

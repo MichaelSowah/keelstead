@@ -1,0 +1,265 @@
+<script setup>
+// Drafts live only in this authenticated view. Leaving it discards all input.
+// The separate registration dialog keeps its existing admission and retry path.
+import { computed, nextTick, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { useDashboard } from '../../dashboard/context.js'
+import { types, versions } from '../../dashboard/data.js'
+import CreateSite from '../../dashboard/CreateSite.vue'
+import {
+  domainError,
+  isLaravel,
+  previewAddress,
+  selectType,
+  siteDraft,
+  sourceName,
+  sources,
+  suppliedNames,
+  validateDraft
+} from '../../dashboard/siteDraft.js'
+
+const { active, confirm, go, registerOnly, validDomain } = useDashboard()
+const route = useRoute()
+const router = useRouter()
+const heading = ref(null)
+const flow = reactive({
+  page: 'new',
+  form: siteDraft(previewAddress()),
+  expanded: {},
+  error: '',
+  show,
+  choose(name) {
+    if (selectType(flow.form, name)) show('configure')
+  },
+  submit() {
+    flow.error = validateDraft(flow.form, checkDomain)
+    if (!flow.error) show('summary')
+  }
+})
+const f = flow.form
+const supplied = computed(() => suppliedNames(f))
+const address = computed(() => (f.private ? f.previewAddress : f.domain))
+const container = computed(() => ![2, 4].includes(f.type))
+const kind = computed(() => types[f.type]?.[0])
+const application = computed(() => (f.type === 0 && f.preset !== 'Generic PHP' ? f.preset : kind.value))
+
+function checkDomain(domain) {
+  return domainError(domain, validDomain, (name) => active.value.some((site) => site.name === name))
+}
+// Keep only step names in history. A reload or a new session has no draft.
+const steps = {
+  new: '#add-site',
+  configure: '#add-site/configure',
+  summary: '#add-site/summary',
+  preview: '#add-site/preview'
+}
+function show(page) {
+  const to = { hash: steps[page] }
+  if (router.options.history.state.back === router.resolve(to).fullPath) return router.back()
+  return router.push(to)
+}
+function syncStep(hash) {
+  if (route.name !== 'sites' || !hash.startsWith('#add-site')) return
+  let page = Object.keys(steps).find((key) => steps[key] === hash)
+  if (!page || f.type == null) page = 'new'
+  if (page === 'preview' && !f.private) page = 'summary'
+  // Forward can revisit a review after the operator edited the form.
+  if ((page === 'summary' || page === 'preview') && validateDraft(f, checkDomain)) page = 'configure'
+  if (hash !== steps[page]) return router.replace({ hash: steps[page] })
+  flow.error = ''
+  flow.page = page
+  nextTick(() => {
+    window.scrollTo(0, 0)
+    heading.value?.focus({ preventScroll: true })
+  })
+}
+watch(() => route.hash, syncStep, { immediate: true })
+function publish() {
+  confirm(
+    'Put site online?',
+    'Choose the domain that will replace the temporary address. This updates the draft only.',
+    'Review deployment',
+    ({ Domain }) => {
+      f.domain = Domain
+      f.private = false
+    },
+    {
+      facts: [['Temporary address', f.previewAddress]],
+      fields: [['Domain']],
+      values: { Domain: '' },
+      validate(values) {
+        values.Domain = values.Domain.trim().toLowerCase()
+        return checkDomain(values.Domain)
+      }
+    }
+  )
+}
+</script>
+
+<template>
+  <section ref="heading" tabindex="-1" class="guide addSiteDraft" aria-label="Add site">
+    <CreateSite v-if="flow.page === 'new' || flow.page === 'configure'" :flow="flow">
+      <template #registration>
+        <UButton variant="link" class="btn" @click="registerOnly">Register only</UButton>
+      </template>
+    </CreateSite>
+    <div v-else-if="flow.page === 'preview'" class="flowNarrow">
+      <UButton class="link backLink" variant="link" @click="show('summary')">
+        <Icon name="arrow-left" /> Site summary
+      </UButton>
+      <div class="card flowVisit">
+        <div class="row"><Icon name="lock-keyhole" />{{ address }}</div>
+        <h1>{{ application }} site</h1>
+        <p>Private preview · Only you</p>
+        <small>This is a local layout preview. No application code has run.</small>
+      </div>
+    </div>
+    <div v-else class="flowNarrow">
+      <UButton class="link backLink" variant="link" @click="show('configure')">
+        <Icon name="arrow-left" /> Edit settings
+      </UButton>
+      <div class="row flowTitle">
+        <Icon :name="f.private ? 'lock-keyhole' : 'globe'" :size="22" />
+        <h1>{{ f.private ? 'Private preview' : 'Review deployment' }}</h1>
+      </div>
+      <p>Local draft only. Nothing has been registered, deployed or published.</p>
+      <section class="card flowSummary">
+        <h2>{{ f.private ? 'Temporary address' : 'Domain' }}</h2>
+        <strong class="flowDomain">{{ address }}</strong>
+        <dl>
+          <div>
+            <dt>Access</dt>
+            <dd>{{ f.private ? 'Only me for now' : 'Everyone' }}</dd>
+          </div>
+          <div>
+            <dt>{{ sources[f.source] }}</dt>
+            <dd>{{ sourceName(f) }}</dd>
+          </div>
+          <div v-if="f.source === 'git'">
+            <dt>Branch</dt>
+            <dd>{{ f.branch }}</dd>
+          </div>
+          <div>
+            <dt>Application</dt>
+            <dd>{{ application }}</dd>
+          </div>
+          <div v-if="versions[kind]">
+            <dt>Runtime</dt>
+            <dd>{{ f.type === 7 ? 'PHP' : kind }} {{ f.version }}</dd>
+          </div>
+          <div v-if="f.type === 0 || f.type === 7">
+            <dt>Engine</dt>
+            <dd>{{ f.engine }}</dd>
+          </div>
+          <div v-if="f.type !== 4">
+            <dt>Folder</dt>
+            <dd>{{ f.root }}</dd>
+          </div>
+          <div v-if="f.type === 2">
+            <dt>SPA fallback</dt>
+            <dd>{{ f.spa ? 'On' : 'Off' }}</dd>
+          </div>
+          <template v-if="f.type === 7">
+            <div>
+              <dt>Site title</dt>
+              <dd>{{ f.wpTitle }}</dd>
+            </div>
+            <div>
+              <dt>Administrator</dt>
+              <dd>{{ f.wpAdmin }}</dd>
+            </div>
+            <div>
+              <dt>Multisite</dt>
+              <dd>{{ f.multi ? 'On' : 'Off' }}</dd>
+            </div>
+          </template>
+          <template v-if="container">
+            <div>
+              <dt>Container port</dt>
+              <dd>{{ f.port }}</dd>
+            </div>
+            <div>
+              <dt>Health path</dt>
+              <dd>{{ f.health }}</dd>
+            </div>
+            <div>
+              <dt>Memory</dt>
+              <dd>{{ f.memory }} MB</dd>
+            </div>
+            <div>
+              <dt>Database</dt>
+              <dd>{{ f.database ? (f.type === 7 ? 'MySQL' : 'PostgreSQL') : 'None' }}</dd>
+            </div>
+            <div v-if="f.vars.length">
+              <dt>Your variables</dt>
+              <dd>{{ f.vars.map((v) => v.name).join(', ') }}</dd>
+            </div>
+            <template v-if="isLaravel(f)">
+              <div>
+                <dt>Encryption key</dt>
+                <dd>{{ f.keyMode === 'existing' ? 'Use existing' : 'Generate automatically' }}</dd>
+              </div>
+              <div v-if="f.database">
+                <dt>Migrations</dt>
+                <dd>{{ f.migrate ? 'Run before launch' : 'Skip' }}</dd>
+              </div>
+              <div>
+                <dt>Queue workers</dt>
+                <dd>{{ f.workers }}</dd>
+              </div>
+              <div>
+                <dt>Scheduler</dt>
+                <dd>{{ f.scheduler ? 'On' : 'Off' }}</dd>
+              </div>
+            </template>
+          </template>
+          <div>
+            <dt>Backups</dt>
+            <dd>{{ f.daily ? 'Daily at 02:00 UTC' : 'Off' }}</dd>
+          </div>
+        </dl>
+        <details v-if="container && supplied.length">
+          <summary>Supplied automatically ({{ supplied.length }})</summary>
+          <p>{{ supplied.join(', ') }}</p>
+        </details>
+      </section>
+      <div class="row wrap flowButtons" :class="{ privateActions: f.private }">
+        <template v-if="f.private">
+          <UButton variant="link" class="btn" @click="show('preview')"
+            ><Icon name="arrow-up-right" />Open preview</UButton
+          >
+          <UButton variant="link" class="primary" @click="publish"><Icon name="globe" />Put online</UButton>
+        </template>
+        <UButton variant="link" class="btn" @click="go()">Back to sites</UButton>
+      </div>
+    </div>
+  </section>
+</template>
+
+<style scoped>
+.addSiteDraft:focus {
+  outline: none;
+}
+.flowNarrow .flowSummary {
+  position: static;
+}
+.flowSummary dt {
+  flex-shrink: 0;
+}
+.flowSummary dd {
+  min-width: 0;
+}
+@media (max-width: 520px) {
+  .privateActions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .privateActions button {
+    justify-content: center;
+    white-space: normal;
+  }
+  .privateActions button:last-child {
+    grid-column: 1 / -1;
+  }
+}
+</style>

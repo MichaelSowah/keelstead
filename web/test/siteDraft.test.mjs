@@ -1,0 +1,101 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  domainError,
+  isLaravel,
+  keyError,
+  previewAddress,
+  selectPreset,
+  selectType,
+  setupBytes,
+  siteDraft,
+  suppliedNames,
+  validateDraft
+} from '../dashboard/siteDraft.js'
+
+function draft(type = 'Laravel') {
+  const f = siteDraft(previewAddress())
+  selectType(f, type)
+  Object.assign(f, { private: true, source: 'image', image: 'registry.example/shop:1' })
+  return f
+}
+const validate = (f) => validateDraft(f, () => '')
+
+test('Laravel key accepts only canonical 16 or 32 byte base64 without reflecting input', () => {
+  const f = draft()
+  assert.equal(f.keyMode, 'generate')
+  assert.equal(validate(f), '')
+  f.keyMode = 'existing'
+  for (const size of [16, 32]) {
+    f.keyValue = 'base64:' + Buffer.alloc(size, 3).toString('base64')
+    assert.equal(validate(f), '')
+  }
+  for (const key of [
+    '',
+    'bad-key',
+    'base64:' + Buffer.alloc(24).toString('base64'),
+    'base64:' + 'a'.repeat(43) + '='
+  ]) {
+    assert(keyError(key))
+    if (key) assert(!keyError(key).includes(key))
+  }
+  f.vars = [{ name: 'APP_KEY', value: 'test' }]
+  assert.match(validate(f), /Advanced settings/)
+  selectPreset(f, 'Generic PHP')
+  assert.equal(f.keyValue, '')
+  assert.equal(validate(f), '')
+  selectType(f, 'Go')
+  f.source = 'image'
+  f.vars.push({ name: 'APP_ENV', value: 'testing' })
+  assert.equal(validate(f), '')
+})
+
+test('automatic variables reflect operator overrides without mixing connection details', () => {
+  const f = draft()
+  assert(isLaravel(f) && f.migrate)
+  assert(suppliedNames(f).includes('DB_URL'))
+  f.vars = [
+    { name: 'APP_ENV', value: 'testing' },
+    { name: 'DB_HOST', value: 'example.test' }
+  ]
+  assert.deepEqual(suppliedNames(f), ['APP_KEY', 'APP_URL', 'LOG_CHANNEL', 'VIEW_COMPILED_PATH'])
+  assert.equal(validate(f), '')
+  f.vars.push({ name: 'APP_ENV', value: 'duplicate' })
+  assert.match(validate(f), /already set/)
+})
+
+test('setup limits count UTF-8 bytes and JSON escaping, including the boundary', () => {
+  const f = draft()
+  f.vars = Array.from({ length: 100 }, (_, i) => ({ name: 'KEY_' + i, value: 'v' }))
+  assert.equal(validate(f), '')
+  f.vars.push({ name: 'EXTRA', value: 'v' })
+  assert.match(validate(f), /100 variables/)
+  f.vars.pop()
+  f.vars[0].value = 'é'.repeat(1024)
+  assert.equal(validate(f), '')
+  f.vars[0].value += 'x'
+  assert.match(validate(f), /KEY_0 exceeds 2,048/)
+  f.vars[0].value = 'secret\nvalue'
+  assert.match(validate(f), /one line/)
+  for (const v of f.vars) v.value = '"'.repeat(300)
+  let extra = 65536 - setupBytes(f)
+  assert(extra > 0 && extra < 1748)
+  f.vars[0].value += 'x'.repeat(extra)
+  assert.equal(validate(f), '')
+  f.vars[0].value += 'x'
+  assert.match(validate(f), /64 KiB/)
+})
+
+test('the temporary preview address cannot be published with or without its port', () => {
+  const address = previewAddress()
+  assert.match(address, /^site-[a-f0-9]{8}\.localhost:9443$/)
+  for (const domain of [address, address.split(':')[0], 'localhost', 'shop.localhost'])
+    assert.match(
+      domainError(
+        domain,
+        () => true,
+        () => false
+      ),
+      /temporary preview/
+    )
+})

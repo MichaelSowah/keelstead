@@ -5,7 +5,8 @@ import { useDashboard } from './context.js'
 import AuditExport from '../src/live/AuditExport.vue'
 import DeploymentDialog from '../src/live/DeploymentDialog.vue'
 import ApplicationDialog from '../src/live/ApplicationDialog.vue'
-export default { components: { AuditExport, ApplicationDialog, DeploymentDialog }, setup: useDashboard,
+import ReviewPassword from './ReviewPassword.vue'
+export default { components: { AuditExport, ApplicationDialog, DeploymentDialog, ReviewPassword }, setup: useDashboard,
   computed: {
     longReview() {
       const m = this.modal
@@ -185,6 +186,7 @@ export default { components: { AuditExport, ApplicationDialog, DeploymentDialog 
               Type {{ modal.match }} to confirm
               <UInput variant="none" class="controlField" v-model="f.confirm" required />
             </label>
+            <ReviewPassword v-if="!s.live && modal.reviewPassword?.(f)" />
             <p class="red" role="alert" v-if="modal.error">{{ modal.error }}</p>
             <div class="end">
               <UButton v-if="modal.retryRead" type="button" variant="link" @click="modal.retryRead()">Check again</UButton>

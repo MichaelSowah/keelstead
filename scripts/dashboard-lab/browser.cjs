@@ -1266,8 +1266,10 @@ async function run(engine) {
     const copyRow = p.locator('.siteItem').filter({hasText:'Staging'})
     assert.equal(squash(await copyRow.locator('.sDomain').innerText()),'stage.northline.test')
     assert.match(squash(await copyRow.locator('.sType').innerText()),/PHP Staging$/)
+    await require('./add-site.cjs')(p, check)
     // Real API admission and replay. Only execution uses the simulated host.
     await click('Add site')
+    await click('Register only')
     const picker=dialog().getByRole('group',{name:'Application type'})
     const card=name=>picker.getByRole('button').filter({has:p.getByText(name,{exact:true})})
     await picker.waitFor()

@@ -1198,7 +1198,10 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
     const hash = decodeURIComponent(route.hash.slice(1))
     s.sid = route.name === 'site' ? String(route.params.id) : 0
     s.area = route.name === 'site' ? 'site' : ['server', 'activity', 'job'].includes(route.name) ? 'server' : 'sites'
-    if (s.area === 'site') s.page = tabs.value.find((p) => sl(p) === hash) || 'Overview'
+    if (route.name === 'sites' && (hash === 'add-site' || hash.startsWith('add-site/'))) {
+      s.area = 'add-site'
+      s.page = 'Add site'
+    } else if (s.area === 'site') s.page = tabs.value.find((p) => sl(p) === hash) || 'Overview'
     else if (s.area === 'server') {
       const [page, tab] = route.name === 'server' ? hash.split('/') : ['activity', hash]
       s.page = serverNav.find(([p]) => sl(p) === page)?.[0] || 'Overview'
@@ -1304,7 +1307,8 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
         }
       }
     },
-    create: () => application('register'),
+    create: () => router.push('/environments#add-site'),
+    registerOnly: () => application('register'),
     rollback: site => application('rollback', site),
     go,
     login,

@@ -2,9 +2,9 @@
 import { computed, ref, watch } from 'vue'
 import { useDashboard } from '../dashboard/context.js'
 import ActionResults from './ActionResults.vue'
-import DeployUpdate from './DeployUpdate.vue'
-import VariableEditor from './VariableEditor.vue'
-import CreateSite from './CreateSite.vue'
+import DeployUpdate from '../dashboard/DeployUpdate.vue'
+import VariableEditor from '../dashboard/VariableEditor.vue'
+import CreateSite from '../dashboard/CreateSite.vue'
 import './flow.css'
 
 const { s, go } = useDashboard()
@@ -27,7 +27,23 @@ function retry() {
 <template>
   <VariableEditor v-if="flow.variable" />
   <div class="guide" v-if="flow.page">
-    <CreateSite v-if="['new', 'configure'].includes(flow.page)" />
+    <CreateSite :flow="flow" v-if="['new', 'configure'].includes(flow.page)">
+      <template #notice>Design review only. Nothing is published.</template>
+      <template #repositories>
+        <div class="row flowHint wrap">
+          GitHub samples
+          <UButton
+            v-for="repo in ['northline/shop', 'northline/customer-portal', 'northline/docs']"
+            :key="repo"
+            class="link"
+            variant="link"
+            @click="flow.form.repo = repo"
+          >
+            {{ repo.split('/')[1] }}
+          </UButton>
+        </div>
+      </template>
+    </CreateSite>
     <div v-else-if="flow.page === 'progress'" class="flowNarrow">
       <UButton class="link backLink" variant="link" @click="go()"><Icon name="arrow-left" /> Sites</UButton>
       <template v-if="r.status === 'missing'">
