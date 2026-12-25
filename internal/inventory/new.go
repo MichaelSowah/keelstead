@@ -32,7 +32,7 @@ func (s *Store) Create(osName, recipient, dir string) error {
 		return err
 	}
 	defer tx.Rollback()
-	for v := PurgeSchemaVersion; v <= newestVersion; v++ {
+	for v := PurgeSchemaVersion; v <= NewestVersion; v++ {
 		if _, err = tx.Exec(additiveSchemas[v]); err != nil {
 			return err
 		}
@@ -44,7 +44,7 @@ func (s *Store) Create(osName, recipient, dir string) error {
 	if _, err = tx.Exec("INSERT INTO server(singleton,id,os,architecture,init_job,recipient,recovery_dir) VALUES(1,?,?,?,?,?,?)", id, osName, runtime.GOARCH, job, recipient, dir); err != nil {
 		return err
 	}
-	if err = validateUpgrade(ctx, inspect.Queries(tx), newestVersion); err != nil {
+	if err = validateUpgrade(ctx, inspect.Queries(tx), NewestVersion); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -59,7 +59,7 @@ func (s *Store) CheckNew(ctx context.Context) error {
 	if err != nil || v == 1 {
 		return err
 	}
-	if v != newestVersion {
+	if v != NewestVersion {
 		return refused
 	}
 	q := inspect.Queries(s.db)

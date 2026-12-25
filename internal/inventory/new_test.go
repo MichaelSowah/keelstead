@@ -55,9 +55,9 @@ func initialized(t *testing.T, s *Store) Server {
 func TestCreateCurrent(t *testing.T) {
 	s, path := emptyFile(t)
 	workerCheck(t, s.Create("ubuntu-24.04", "recipient", ""))
-	checkNodeVersion(t, s.db, newestVersion)
+	checkNodeVersion(t, s.db, NewestVersion)
 	got := inventoryRows(t, s.db)
-	upgraded, _, _ := setupFixture(t, newestVersion)
+	upgraded, _, _ := setupFixture(t, NewestVersion)
 	if want := inventoryRows(t, upgraded.db); !reflect.DeepEqual(got.objects, want.objects) {
 		t.Fatal("a new inventory differs from an upgraded one")
 	}
@@ -68,7 +68,7 @@ func TestCreateCurrent(t *testing.T) {
 	}
 	h := initialized(t, s)
 	before := inventoryRows(t, s.db)
-	workerCheck(t, s.UpgradeSetupSchema(t.Context(), ""))
+	workerCheck(t, s.UpgradeDatabasesSchema(t.Context(), ""))
 	if !reflect.DeepEqual(before, inventoryRows(t, s.db)) {
 		t.Fatal("an upgrade to the same version wrote something")
 	}

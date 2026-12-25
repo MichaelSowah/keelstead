@@ -24,8 +24,11 @@ var setupTables = []string{"release_details", "private_sites", "address_changes"
 func setupFixture(t *testing.T, version int) (*Store, string, site.Site) {
 	t.Helper()
 	s, path, old := folderFixture(t, 28)
-	if version == SetupSchemaVersion {
+	if version >= SetupSchemaVersion {
 		workerCheck(t, s.UpgradeSetupSchema(t.Context(), uuid.NewString()))
+	}
+	if version >= DatabasesSchemaVersion {
+		workerCheck(t, s.UpgradeDatabasesSchema(t.Context(), uuid.NewString()))
 	}
 	return s, path, old
 }
@@ -87,7 +90,7 @@ func TestSetupUpgradeRefusals(t *testing.T) {
 	for mode, q := range map[string]string{
 		"wrong layout": "ALTER TABLE release_folders ADD COLUMN experimental TEXT",
 		"foreign keys": "PRAGMA foreign_keys=OFF",
-		"newer":        "PRAGMA user_version=30",
+		"newer":        "PRAGMA user_version=31",
 		"unfinished":   "UPDATE jobs SET finished_at=NULL",
 		"old":          "",
 		"no archive":   "",

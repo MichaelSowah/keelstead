@@ -80,7 +80,7 @@ func (m SiteManager) UpgradeInventory(ctx context.Context, id string, askID func
 }
 
 func (m SiteManager) UpgradeInventoryTo(ctx context.Context, target int, id string, askID func() (string, error), confirm func(Receipt) error) (bool, error) {
-	if target < inventory.NodeSchemaVersion || target > inventory.SetupSchemaVersion {
+	if target < inventory.NodeSchemaVersion || target > inventory.NewestVersion {
 		return false, errors.New("unsupported inventory upgrade")
 	}
 	state := func(db *inventory.Store) (int, error) {
@@ -254,6 +254,8 @@ func (m SiteManager) UpgradeInventoryTo(ctx context.Context, target int, id stri
 					upgrade = db.UpgradeFolderSchema
 				case inventory.SetupSchemaVersion:
 					upgrade = db.UpgradeSetupSchema
+				case inventory.DatabasesSchemaVersion:
+					upgrade = db.UpgradeDatabasesSchema
 				}
 				if e := upgrade(ctx, id); e != nil {
 					return e
