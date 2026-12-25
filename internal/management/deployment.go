@@ -61,6 +61,8 @@ type Selection struct {
 	Address string `json:"domain,omitempty"`
 	// The creation form of a new site, or the values Continue asked for.
 	Setup *Setup `json:"setup,omitempty"`
+	// Restart the site with a changed variable as soon as it is saved.
+	Restart bool `json:"restart,omitempty"`
 }
 
 // Body is the preview body for this selection.
@@ -185,6 +187,10 @@ func ProcessAction(op string) bool {
 func ConfigAction(op string) bool {
 	return op == "env-set" || op == "env-unset" || op == "uploads-enable"
 }
+
+// VariableAction reports a change of one variable. It may wait for a
+// deployment, so it depends on nothing a deployment changes.
+func VariableAction(op string) bool { return op == "env-set" || op == "env-unset" }
 func BackupAction(op string) bool {
 	switch op {
 	case "host-backup", "site-backup-offsite", "site-verify", "host-verify", "site-push", "host-push":
@@ -321,8 +327,19 @@ func exactFields(raw []byte, limit int, value any, nullable ...string) map[strin
 	}
 	return fields
 }
+
+const (
+	// MaxSetting is the largest value the dashboard accepts.
+	MaxSetting = 16 << 10
+	// maxSettingBody fits that value with every byte escaped.
+	maxSettingBody = 6*MaxSetting + 1<<10
+)
+
+// settingAction reports whether a body may carry one value.
+func settingAction(action string) bool { return action == "env-set_preview" }
+
 func ValidSettingValue(value *string) bool {
-	return value != nil && utf8.ValidString(*value) && len(*value) <= 2048 && !strings.ContainsAny(*value, "\x00\r\n")
+	return value != nil && utf8.ValidString(*value) && len(*value) <= MaxSetting && !strings.ContainsAny(*value, "\x00\r\n")
 }
 
 func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
@@ -330,7 +347,11 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 	if op == "setup" || op == "setup-continue" {
 		return parseSetupAction(action, raw)
 	}
-	f := exactObject(raw, &in, "folder")
+	limit := 4096
+	if settingAction(action) {
+		limit = maxSettingBody
+	}
+	f := exactFields(raw, limit, &in, "folder")
 	if f == nil || !DeploymentAction(op) {
 		return in, false
 	}
@@ -387,6 +408,8 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 				ok = ok && take("draftId") && backup.ValidID(in.Draft)
 			}
 		}
+		// Leaving it out saves the change for later.
+		ok = ok && (!take("restart") || in.Restart)
 	case "uploads-enable":
 		ok = true
 	case "worker-scale", "worker-disable", "scheduler-disable", "worker-enable", "scheduler-enable":

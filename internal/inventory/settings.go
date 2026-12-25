@@ -93,6 +93,109 @@ func (s *Store) ChangeSettings(item site.Site, key []byte, batch map[string]site
 	return s.changeSettings(item, key, batch, nil)
 }
 
+// A finished job of this name, committed with the change itself, proves that
+// the request also asked for a restart.
+const saveRestartOp = "site.env.restart"
+
+// RestartFailed is the result of a saved change the site could not start with.
+const RestartFailed = "restart_failed"
+
+// SaveForRestart saves a change that a restart in the same request follows.
+func (s *Store) SaveForRestart(item site.Site, key []byte, batch map[string]site.Setting) error {
+	_, err := s.changeSettings(item, key, batch, func(tx *sql.Tx) error {
+		job := uuid.NewString()
+		if _, err := tx.Exec("INSERT INTO jobs(id,operation,target,step,finished_at) VALUES(?,?,?,'requested',CURRENT_TIMESTAMP)", job, saveRestartOp, item.ID); err != nil {
+			return err
+		}
+		return s.linkJob(tx, job)
+	})
+	return err
+}
+
+// SaveSteps is what one request to change a variable achieved.
+type SaveSteps struct {
+	Saved, Restart bool
+	Revision       int64
+}
+
+func (s *Store) SaveSteps(id string) (v SaveSteps, err error) {
+	state, _, err := s.RequestOutcome(id)
+	if err != nil || state == "" {
+		return v, err
+	}
+	jobs, err := s.RequestJobs(id)
+	if err != nil {
+		return v, err
+	}
+	for _, j := range jobs {
+		v.Saved = v.Saved || j.Operation == "site.env"
+		v.Restart = v.Restart || j.Operation == saveRestartOp
+	}
+	v.Revision, err = s.RequestRevision(id)
+	return v, err
+}
+
+// SaveOutcome reads what a request achieved that had to save and restart. An
+// empty state means that it never saved anything, or was not to restart.
+func (s *Store) SaveOutcome(id string) (state, result string, err error) {
+	v, err := s.SaveSteps(id)
+	if err != nil || !v.Restart {
+		return "", "", err
+	}
+	jobs, err := s.RequestJobs(id)
+	if err != nil {
+		return "", "", err
+	}
+	for _, j := range jobs {
+		if v.Revision > 0 || j.Finished == "" || j.Operation == "site.private" && j.Step == "ready" {
+			return "review", "interrupted request: inspect journal and site state", nil
+		}
+	}
+	return "failed", RestartFailed, nil
+}
+
+// RestartOnly reports whether a private release was made by a request that
+// saved a variable and restarted. It never waits for an operator.
+func (s *Store) RestartOnly(candidate string) (bool, error) {
+	v, err := s.schemaVersion()
+	if err != nil || v < 23 {
+		return false, err
+	}
+	var only bool
+	err = s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM jobs c JOIN jobs m ON m.request_id=c.request_id AND m.operation=? WHERE c.id=?)", saveRestartOp, candidate).Scan(&only)
+	return only, err
+}
+
+// ChangedSettings names the variables that differ between two configurations.
+func (s *Store) ChangedSettings(item site.Site, from, to int64) ([]string, error) {
+	from, to = min(from, to), max(from, to)
+	before, err := s.Settings(item, from, nil)
+	if err != nil {
+		return nil, err
+	}
+	after, err := s.Settings(item, to, nil)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.Query("SELECT DISTINCT name FROM settings WHERE site_id=? AND revision>? AND revision<=? ORDER BY name", item.ID, from, to)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var names []string
+	for rows.Next() {
+		var name string
+		if err = rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		_, was := before[name]
+		if _, is := after[name]; was || is {
+			names = append(names, name)
+		}
+	}
+	return names, rows.Err()
+}
+
 func (s *Store) changeSettings(item site.Site, key []byte, batch map[string]site.Setting, with func(*sql.Tx) error) (int64, error) {
 	if item.Candidate.Open() {
 		return 0, errors.New("resolve the private candidate before changing settings")

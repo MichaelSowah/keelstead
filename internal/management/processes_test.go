@@ -28,7 +28,7 @@ func TestSettingBytes(t *testing.T) {
 	for _, v := range []struct {
 		input string
 		ok    bool
-	}{{"", true}, {strings.Repeat("é", 1024), true}, {strings.Repeat("é", 1025), false}, {strings.Repeat("\\", 2048), false}, {"\r", false}, {"\n", false}, {"\x00", false}, {" x ", true}} {
+	}{{"", true}, {strings.Repeat("é", 8192), true}, {strings.Repeat("é", 8193), false}, {strings.Repeat("<", 16384), true}, {strings.Repeat("\\", 16384), true}, {strings.Repeat("x", 16385), false}, {"\r", false}, {"\n", false}, {"\x00", false}, {" x ", true}} {
 		b, _ := json.Marshal(map[string]string{"name": "V", "mode": "add", "kind": "secret", "value": v.input})
 		in, ok := ParseDeployment("env-set_preview", b)
 		if ok != v.ok || ok && (in.Value == nil || *in.Value != v.input) {

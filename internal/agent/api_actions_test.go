@@ -24,6 +24,8 @@ type actionFixture struct {
 	setups  []management.Setup
 	preview string
 	dns     string
+	open    map[string]bool
+	openErr error
 	image   func(context.Context, string) (management.ImageLookup, error)
 }
 
@@ -217,7 +219,7 @@ func TestActionHoldScope(t *testing.T) {
 	run(t, q)
 	state(t, q, same, "queued")
 	state(t, q, third, Review)
-	waits, e := q.waits(nil, same)
+	waits, e := q.waits(blockers{}, same)
 	must(t, e)
 	if len(waits) != 1 || !strings.Contains(waits[0].WaitReason, reg) {
 		t.Fatal(waits)

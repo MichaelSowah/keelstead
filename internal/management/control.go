@@ -31,6 +31,8 @@ const (
 	// MaxSetupFrame fits the largest creation form in its base64 envelope.
 	// Only the two reviews that carry a form may use it.
 	MaxSetupFrame = 96 << 10
+	// MaxSettingFrame does the same for the review of one variable.
+	MaxSettingFrame = 136 << 10
 	// MaxReply caps an agent reply, which can carry a whole log page:
 	// LogBytes of encoded text plus the fields of up to 10,000 lines.
 	MaxReply = 4 << 20
@@ -187,9 +189,9 @@ func respond(c *net.UnixConn, version string, handle Handler) {
 	defer cancel()
 	until, _ := ctx.Deadline()
 	_ = c.SetDeadline(until)
-	data, err := io.ReadAll(io.LimitReader(c, MaxSetupFrame+1))
+	data, err := io.ReadAll(io.LimitReader(c, MaxSettingFrame+1))
 	defer clear(data)
-	if err != nil || len(data) > MaxSetupFrame {
+	if err != nil || len(data) > MaxSettingFrame {
 		return
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
@@ -197,7 +199,13 @@ func respond(c *net.UnixConn, version string, handle Handler) {
 	var h hello
 	result := Response{Code: "incompatible"}
 	err = dec.Decode(&h)
-	if len(data) > MaxFrame && (h.Request == nil || !setupAction(h.Action)) {
+	limit := MaxFrame
+	if h.Request != nil && setupAction(h.Action) {
+		limit = MaxSetupFrame
+	} else if h.Request != nil && settingAction(h.Action) {
+		limit = MaxSettingFrame
+	}
+	if len(data) > limit {
 		return
 	}
 	if err == nil && dec.Decode(new(any)) == io.EOF && h.Protocol == Protocol && h.Version == version {

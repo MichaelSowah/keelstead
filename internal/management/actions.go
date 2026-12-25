@@ -37,9 +37,12 @@ type RollbackPlan struct {
 	TargetFolder    *string         `json:"targetFolder,omitempty"`
 	CurrentServed   *Served         `json:"currentServed,omitempty"`
 	TargetServed    *Served         `json:"targetServed,omitempty"`
-	Eligible        bool            `json:"eligible"`
-	Refusal         string          `json:"refusal"`
-	Digest          string          `json:"planDigest"`
+	// Variables changed since the target release. The site keeps the values
+	// it runs with now.
+	Changed  []string `json:"changedVariables,omitempty"`
+	Eligible bool     `json:"eligible"`
+	Refusal  string   `json:"refusal"`
+	Digest   string   `json:"planDigest"`
 }
 type Application struct {
 	Type   string `json:"type"`
@@ -154,7 +157,7 @@ func ParseAction(op string, data []byte) (in ActionInput, ok bool) {
 }
 
 // parseAction fills q for a valid action. It names the missed rule when a
-// creation form was refused.
+// creation form, or one value, was refused.
 func parseAction(r *http.Request, q *Request) (refused SetupError) {
 	if r.URL.RawQuery != "" || r.URL.RawPath != "" || r.URL.ForceQuery {
 		return
@@ -267,6 +270,8 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 	limit := int64(4096)
 	if setupAction(op) {
 		limit = MaxSetup
+	} else if settingAction(op) {
+		limit = maxSettingBody
 	}
 	data, e := io.ReadAll(io.LimitReader(r.Body, limit+1))
 	defer func() {
@@ -305,7 +310,13 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 			return
 		}
 	} else if DeploymentAction(strings.TrimSuffix(op, "_preview")) {
-		if _, ok := ParseDeployment(op, data); !ok {
+		if in, ok := ParseDeployment(op, data); !ok {
+			if settingAction(op) && (int64(len(data)) > limit || in.Value != nil && len(*in.Value) > MaxSetting) {
+				refused.Code = "value_too_large"
+				if site.ValidateChanges(map[string]site.Setting{in.Name: {}}) == nil {
+					refused.Variable = in.Name
+				}
+			}
 			return
 		}
 	} else if _, ok := ParseAction(op, data); !ok {

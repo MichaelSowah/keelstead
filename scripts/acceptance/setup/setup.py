@@ -557,8 +557,8 @@ def limits(web):
     ok('pages that fail behind a healthy check work after Deploy update with migrations')
 
     # The largest form, and one step beyond each limit.
-    many = [{'name': 'V%03d' % n, 'value': ('%d "$HOME" é ' % n).ljust(500, 'x'), 'secret': bool(n % 2)} for n in range(99)]
-    many.append({'name': 'LONGEST', 'value': 'é' * 1024, 'secret': True})
+    many = [{'name': 'V%03d' % n, 'value': ('%d "$HOME" é ' % n).ljust(300, 'x'), 'secret': bool(n % 2)} for n in range(99)]
+    many.append({'name': 'LONGEST', 'value': 'é' * 1024 + 'x' * 14336, 'secret': True})
     env, job = create(web, 'many.test', 'one', **small, variables=many)
     assert job['state'] == 'succeeded', job
     seen = php('many.test', "$v = array_filter(getenv(), fn ($n) => preg_match('/^(V[0-9]{3}|LONGEST)$/', $n), ARRAY_FILTER_USE_KEY); ksort($v); echo 'SUM ', count($v), ' ', hash('sha256', implode(chr(10), $v));")
@@ -566,12 +566,12 @@ def limits(web):
     assert 'SUM 100 ' + want in seen, seen[-600:]
     for change, wanted in [
             ([*many, {'name': 'ONE_MORE', 'value': 'x', 'secret': False}], (400, 'too_many_variables', None)),
-            ([{'name': 'TOO_LONG', 'value': 'é' * 1024 + 'x', 'secret': True}], (400, 'value_too_large', 'TOO_LONG')),
+            ([{'name': 'TOO_LONG', 'value': 'é' * 1024 + 'x' * 14337, 'secret': True}], (400, 'value_too_large', 'TOO_LONG')),
             ([{'name': 'V%03d' % n, 'value': 'x' * 700, 'secret': True} for n in range(100)], (413, 'setup_too_large', None))]:
         status, reply = web.call('POST', 'environments/setup/preview', {**FORM, **small, 'domain': 'limit.test', 'image': REPOSITORY + ':one', 'digest': tags['one'], 'variables': change})
         assert (status, reply['code'], reply.get('variable')) == wanted, (status, reply)
     assert not query("select 1 from sites where domain='limit.test'")
-    ok('100 variables and a value of 2,048 bytes arrive unchanged; one step more is refused by name')
+    ok('100 variables and a value of 16,384 bytes arrive unchanged; one step more is refused by name')
     ks('doctor')
 
 
@@ -1034,7 +1034,8 @@ def hidden(web):
     status, page = web.call('GET', 'environments/%s/releases' % env)
     assert page['items'][0]['action'] == 'publish' and len(page['items']) > 2, page
     status, plan = web.call('GET', 'environments/%s/rollback/preview' % env)
-    assert not plan['eligible'] and plan['refusal'] == 'configuration_changed', plan
+    # The published address stays: a rollback keeps the variables of now.
+    assert plan['eligible'] and plan['changedVariables'] == ['APP_URL'], plan
     _, job = web.submit('update', env, {'digest': lookup(web, 'two'), 'label': 'Public', 'backup': True}, {}, 0)
     assert job['state'] == 'succeeded', job
     works('shop.test', env, '2', True)

@@ -375,7 +375,11 @@ func (m SiteManager) reconcileCandidates(db *inventory.Store, h inventory.Server
 			if err != nil {
 				return err
 			}
-			if !isPromotion {
+			restart, err := db.RestartOnly(c.ID)
+			if err != nil {
+				return err
+			}
+			if !isPromotion && !restart {
 				continue
 			}
 		}

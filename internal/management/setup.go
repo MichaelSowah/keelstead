@@ -15,8 +15,8 @@ import (
 )
 
 const (
-	// MaxSetup is the whole creation form as sent. Every other action keeps
-	// the 4 KiB limit.
+	// MaxSetup is the whole creation form as sent. The review of one variable
+	// has its own limit. Every other action keeps 4 KiB.
 	MaxSetup          = 64 << 10
 	maxSetupVariables = 100
 	Laravel           = "laravel"
@@ -144,7 +144,7 @@ func (s Setup) values() SetupError {
 		switch {
 		case site.ValidateChanges(map[string]site.Setting{v.Name: {}}) != nil:
 			return badSetup
-		case len(v.Value) > 2048:
+		case len(v.Value) > MaxSetting:
 			return SetupError{"value_too_large", v.Name}
 		case !ValidSettingValue(&v.Value):
 			return SetupError{"invalid", v.Name}

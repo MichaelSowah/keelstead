@@ -165,7 +165,7 @@ func (q *Queue) claimExpiry(ctx context.Context, policy string, p management.Dep
 	a.KeyHash, a.Job, a.Operation, a.Accepted, a.State = key, r.ID, r.Operation, at, "queued"
 	a.Fingerprint = s.requestFingerprint(a.Actor, b.Environment, r, raw)
 	a.Inputs = s.retireInputs(policy, *b.Pair, r)
-	if delay, e := actionDelay(ctx, tx, a, b); e != nil || delay != 0 {
+	if delay, e := actionDelay(ctx, tx, a, b, nil); e != nil || delay != 0 {
 		return errAction
 	}
 	pair := *b.Pair

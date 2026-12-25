@@ -150,7 +150,7 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 		refusal = "invalid"
 	case !confirmed(p.Requires, in.Domain, p.Domain):
 		refusal = "invalid"
-	case in.Publish != p.Publish || in.Expected != p.Revision || in.Plan != p.Plan:
+	case in.Publish != p.Publish || in.Expected != p.Revision && !management.VariableAction(op) || in.Plan != p.Plan:
 		refusal = "stale_plan"
 	}
 	if preview {
@@ -165,11 +165,12 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 	if serverAction(op) {
 		input.Domain = serverLabel(b.Server)
 	}
+	open := q.openReleases()
 	if !q.lockForRead(ctx) {
 		return empty, errors.New("dispatcher busy")
 	}
 	defer q.mu.Unlock()
-	return a.acceptAction(ctx, r, d, stamp, input, b, p.Requires, refusal)
+	return a.acceptAction(ctx, r, d, stamp, input, b, open, p.Requires, refusal)
 }
 
 func setupAction(op string) bool { return op == "setup" || op == "setup-continue" }

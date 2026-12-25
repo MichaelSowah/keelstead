@@ -90,14 +90,14 @@ func (l *scopeLab) delay(op string, b Binding) bool {
 	tx, e := l.s.db.Begin()
 	must(l.t, e)
 	defer tx.Rollback()
-	n, e := actionDelay(l.t.Context(), tx, actionRow{Operation: op, Environment: &b.Environment}, b)
+	n, e := actionDelay(l.t.Context(), tx, actionRow{Operation: op, Environment: &b.Environment}, b, nil)
 	must(l.t, e)
 	return n != 0
 }
 
 func (l *scopeLab) wait(a actionRow, busy map[string]string, want string) {
 	l.t.Helper()
-	w, e := l.queue.waits(busy, a.Job)
+	w, e := l.queue.waits(blockers{Reserved: busy}, a.Job)
 	must(l.t, e)
 	if len(w) != 1 || !strings.Contains(w[0].WaitReason, want) {
 		l.t.Fatalf("%s want %s, got %+v", a.Operation, want, w)

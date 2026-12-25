@@ -457,14 +457,31 @@ func (m SiteManager) ManagementUpdate(ctx context.Context, id string, planned ma
 		stages = slices.Insert(stages, 3, management.Stage{ID: "migrate"})
 		reached = slices.Insert(reached, 3, migrated)
 	}
+	if !backup {
+		stages[0].State = "skipped"
+	}
+	stageStates(stages, reached, state, code)
+	if state == agent.Failed || state == agent.Cancelled {
+		if waiting {
+			return stages, "continue", u.Candidate, nil
+		}
+		if !tested || plan.ID != "" && !migrated {
+			return stages, "deploy", "", nil
+		}
+	}
+	return stages, "", "", nil
+}
+
+// stageStates completes the stages of a joined request from what it reached
+// and the state of its job. A stage that already has a state keeps it.
+func stageStates(stages []management.Stage, reached []bool, state, code string) {
 	open := false
 	for i, done := range reached {
 		s := &stages[i]
 		switch {
+		case s.State != "":
 		case done:
 			s.State = "done"
-		case i == 0 && !backup:
-			s.State = "skipped"
 		case state == "queued" || state == "waiting":
 			s.State = "pending"
 		case state == "background" || state == "running":
@@ -481,13 +498,4 @@ func (m SiteManager) ManagementUpdate(ctx context.Context, id string, planned ma
 			s.State, open = "unknown", true
 		}
 	}
-	if state == agent.Failed || state == agent.Cancelled {
-		if waiting {
-			return stages, "continue", u.Candidate, nil
-		}
-		if !tested || plan.ID != "" && !migrated {
-			return stages, "deploy", "", nil
-		}
-	}
-	return stages, "", "", nil
 }

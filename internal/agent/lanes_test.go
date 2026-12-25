@@ -408,7 +408,7 @@ func TestDataAdmission(t *testing.T) {
 							l.wait(next, map[string]string{}, "ready")
 						}
 						if want == "ready" {
-							got, e := l.s.next(nil)
+							got, e := l.s.next(blockers{})
 							must(t, e)
 							if got.ID != next.Job {
 								t.Fatal("wrong next job", got.Operation)

@@ -246,7 +246,7 @@ func TestRollbackPreemptionAndStop(t *testing.T) {
 			must(t, <-done)
 			state(t, q, first.ID, Success)
 			state(t, q, ordinary.ID, "queued")
-			next, e := q.store.next(nil)
+			next, e := q.store.next(blockers{})
 			must(t, e)
 			if next.ID != urgent.ID {
 				t.Fatal("priority")

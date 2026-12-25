@@ -109,10 +109,6 @@ func (m SiteManager) rollbackPlan(db *inventory.Store, s site.Site, b agent.Bind
 		return p, nil
 	}
 	previous, rev, e := previousRevision(db, s)
-	if errors.Is(e, errConfigChanged) {
-		p.Refusal = "configuration_changed"
-		return p, nil
-	}
 	if errors.Is(e, errNoPrevious) {
 		p.Refusal = "no_previous"
 		return p, nil
@@ -128,6 +124,11 @@ func (m SiteManager) rollbackPlan(db *inventory.Store, s site.Site, b agent.Bind
 	p.TargetAt, e = db.Published(s.ID, rev)
 	if e != nil {
 		return p, e
+	}
+	if s.Container() {
+		if p.Changed, e = db.ChangedSettings(s, previous.Config, s.Active.Config); e != nil {
+			return p, e
+		}
 	}
 	procs, e := db.Processes(s)
 	if e != nil {

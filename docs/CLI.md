@@ -612,7 +612,7 @@ Use `KEY=value` for non-sensitive settings only. The `--secret` form reads from 
 
 Import one literal `KEY=value` per line. Values must be single-line UTF-8 without NUL. The environment is limited to 512 variables and 128 KiB. Resolve an open candidate before changing settings. Each change stays pending until a healthy deployment or restart. A failed check keeps the active revision intact.
 
-Rollback refuses a previous release with a different configuration revision. Review the current settings and schema compatibility before deploying the earlier digest explicitly. Code rollback leaves database changes in place.
+Rollback starts the previous release with the variables the site is running with. A change saved for later stays saved. Review schema compatibility first: code rollback leaves database changes in place.
 
 ## One-off application commands
 

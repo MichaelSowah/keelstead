@@ -5,7 +5,6 @@ package agent
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"github.com/keelstead/keelstead/internal/management"
 	"time"
@@ -67,13 +66,12 @@ func (q *Queue) resumeTransfer() (bool, error) {
 // leave a waiter cancellable in queued until the host has the writer and
 // validates the review. Poll in bounded attempts so pause, stop, withdraw
 // and earlier holds cannot leave a ticket behind.
-func (q *Queue) dataCandidate(ctx context.Context, reserved map[string]string, lane string) (Job, Request, error) {
+func (q *Queue) dataCandidate(ctx context.Context, state blockers, lane string) (Job, Request, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if q.stopping || q.paused || q.reason != "" {
 		return Job{}, Request{}, sql.ErrNoRows
 	}
-	busy, _ := json.Marshal(reserved)
 	var id string
 	verbs := "'stage-copy-uploads','database-create','site-schedule','host-schedule','site-unschedule','host-unschedule'," + archiveOps
 	switch lane {
@@ -84,7 +82,7 @@ func (q *Queue) dataCandidate(ctx context.Context, reserved map[string]string, l
 	}
 	err := q.store.db.QueryRowContext(ctx, dispatchSQL+`SELECT id FROM candidates
  WHERE operation IN (`+verbs+`) AND executor IS NULL AND earlier IS NULL AND reserved IS NULL AND hold IS NULL
- ORDER BY position LIMIT 1`, string(busy)).Scan(&id)
+ ORDER BY position LIMIT 1`, state.json()).Scan(&id)
 	if err != nil {
 		return Job{}, Request{}, err
 	}
@@ -113,7 +111,8 @@ func (q *Queue) runLane(ctx context.Context, lane string) (bool, error) {
 			return did, e
 		}
 	}
-	j, r, err := q.dataCandidate(ctx, q.reservations(), lane)
+	seen := q.blockers()
+	j, r, err := q.dataCandidate(ctx, seen, lane)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -134,7 +133,7 @@ func (q *Queue) runLane(ctx context.Context, lane string) (bool, error) {
 		// Recheck holds that a different lane may have created during
 		// writer admission. The host already owns the physical reservation.
 		var eligible bool
-		claimErr = q.store.db.QueryRowContext(wait, dispatchSQL+`SELECT EXISTS(SELECT 1 FROM candidates WHERE id=? AND hold IS NULL AND earlier IS NULL AND executor IS NULL)`, "{}", j.ID).Scan(&eligible)
+		claimErr = q.store.db.QueryRowContext(wait, dispatchSQL+`SELECT EXISTS(SELECT 1 FROM candidates WHERE id=? AND hold IS NULL AND earlier IS NULL AND executor IS NULL)`, blockers{Open: seen.Open}.json(), j.ID).Scan(&eligible)
 		if claimErr == nil && eligible {
 			claimed, claimErr = q.store.claimData(wait, j.ID, j.Operation)
 		}

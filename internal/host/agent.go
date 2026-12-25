@@ -66,7 +66,7 @@ func (m SiteManager) binding(db *inventory.Store, h inventory.Server, r agent.Re
 	if err != nil && !errors.Is(err, site.ErrMissing) {
 		return b, fmt.Errorf("%w: %w", errInventory, err)
 	}
-	if err != nil || s.ServerID != h.ID || s.Revision != r.ExpectedRevision {
+	if err != nil || s.ServerID != h.ID || s.Revision != r.ExpectedRevision && !management.VariableAction(r.Operation) {
 		return b, errors.New("site or revision changed")
 	}
 	b.Environment, b.Config = s.ID, s.Config
@@ -190,6 +190,9 @@ func (m SiteManager) checkBinding(db *inventory.Store, h inventory.Server, r age
 	if r.Operation == copyAction {
 		b.Source = expected.Source
 	}
+	if management.VariableAction(r.Operation) {
+		b.Config = expected.Config // Its plan tells whether it still applies.
+	}
 	b.Action = expected.Action
 	if err != nil || b != *expected {
 		return b, errStaleBinding
@@ -300,6 +303,10 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 			s, e := db.ActiveEnvironment(ctx, b.Environment)
 			if e != nil || (!retiringAction(r.Operation) && registrationReady(db) != nil) {
 				result = agent.Result{State: agent.Failed, Info: "unavailable"}
+				return nil
+			}
+			if management.VariableAction(r.Operation) && s.Candidate.Open() {
+				result = agent.Result{State: "waiting"}
 				return nil
 			}
 			selection := *r.Selection
@@ -460,7 +467,7 @@ func deploymentRefusal(err error) agent.Result {
 		switch code {
 		case "insufficient_storage":
 			return agent.Result{State: agent.Failed, Info: agent.BackupStorageFailure}
-		case "capacity", "drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "domain_taken", "setup_upgrade", "candidate_pending", "site_stopped", "migration_target", "database_incomplete", "setup_pending", "settings_pending", "dns_unavailable", "unavailable":
+		case "capacity", "drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "domain_taken", "setup_upgrade", "candidate_pending", "site_stopped", "deployment_required", "migration_target", "database_incomplete", "setup_pending", "settings_pending", "dns_unavailable", "unavailable":
 			return agent.Result{State: agent.Failed, Info: string(code)}
 		}
 	}
@@ -469,14 +476,17 @@ func deploymentRefusal(err error) agent.Result {
 
 func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.Request, approved site.Origin) agent.Result {
 	var err error
-	if management.ConfigAction(r.Operation) {
-		return m.configRequest(ctx, db, r)
-	}
 	if management.ProcessAction(r.Operation) {
 		return m.processRequest(ctx, db, r)
 	}
 	info := "complete"
+	saving := management.VariableAction(r.Operation)
 	switch management.StageVerb(r.Operation) {
+	case "env-set", "env-unset", "uploads-enable":
+		var out agent.Result
+		if out, err = m.configRequest(ctx, db, r); err == nil {
+			return out
+		}
 	case "retire", "stage-retire":
 		s, e := db.Site(r.Domain)
 		if e != nil {
@@ -631,7 +641,7 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 			switch {
 			case errors.Is(err, engine.ErrImagePull):
 				result.Info = "image_pull_failed"
-			case errors.As(err, &code):
+			case errors.As(err, &code) && !(saving && code == "readiness_failed"):
 				result.Info = string(code)
 			case errors.As(err, &capacity) || errors.Is(err, engine.ErrBridgePool) || errors.Is(err, engine.ErrNoAddress):
 				result.Info = "capacity"
@@ -640,7 +650,7 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 			}
 		}
 		var process *processOutcome
-		moves := r.Operation == "activate" || r.Operation == "restart" || r.Operation == "update" || r.Operation == "publish"
+		moves := r.Operation == "activate" || r.Operation == "restart" || r.Operation == "update" || r.Operation == "publish" || saving
 		if r.PlanDigest != "" && moves && result.State == agent.Failed && errors.As(err, &process) && process.code == "drain_pending" {
 			result.Info = "worker_drain_pending"
 		}
@@ -681,6 +691,12 @@ func (m SiteManager) changeError(db *inventory.Store, r agent.Request) agent.Res
 			outcome = db.PublishOutcome
 		}
 		if state, info, e := outcome(r.ID); e == nil {
+			return agent.Result{State: state, Info: info}
+		}
+		return review
+	}
+	if management.VariableAction(r.Operation) {
+		if state, info, e := db.SaveOutcome(r.ID); e == nil && state != "" {
 			return agent.Result{State: state, Info: info}
 		}
 		return review
@@ -828,6 +844,11 @@ func interruptedOutcome(db *inventory.Store, id string) (agent.Result, error) {
 		state, info, e := db.UpdateOutcome(id)
 		return agent.Result{State: state, Info: info}, e
 	}
+	if management.VariableAction(op) {
+		if state, info, e := db.SaveOutcome(id); e != nil || state != "" {
+			return agent.Result{State: state, Info: info}, e
+		}
+	}
 	if op == "database-create" {
 		// Completion and journal success commit together. No earlier
 		// provisioning steps prove that application grants are complete.
@@ -903,7 +924,7 @@ func (m SiteManager) Recover(j agent.Job) agent.Result {
 	if j.Operation == copyAction && m.recoverUpload(j) != nil {
 		return interrupted
 	}
-	if inStages(j.Operation) || j.Operation == "publish" {
+	if inStages(j.Operation) || j.Operation == "publish" || management.VariableAction(j.Operation) && m.restarting(j.ID) {
 		return m.recoverUpdate(j, 30*time.Second)
 	}
 	res := interrupted

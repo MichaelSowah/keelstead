@@ -133,7 +133,7 @@ func TestSetupForm(t *testing.T) {
 
 // The browser names the limit, and the variable when there is one.
 func TestSetupRefusals(t *testing.T) {
-	big := strings.Repeat("x", 2048)
+	big := strings.Repeat("x", 16384)
 	key := func(n int) string { return "base64:" + base64.StdEncoding.EncodeToString(make([]byte, n)) }
 	existing := func(v string) map[string]any {
 		return map[string]any{"encryptionKey": map[string]any{"mode": "existing", "value": v}}
@@ -147,9 +147,9 @@ func TestSetupRefusals(t *testing.T) {
 	}{
 		"100 variables":           {map[string]any{"variables": setupVariables(100, "x")}, "", ""},
 		"101 variables":           {map[string]any{"variables": setupVariables(101, "x")}, "too_many_variables", ""},
-		"2,048 bytes":             {one("CERT", big), "", ""},
-		"2,049 bytes":             {one("CERT", big+"x"), "value_too_large", "CERT"},
-		"bytes, not characters":   {one("CERT", strings.Repeat("é", 1025)), "value_too_large", "CERT"},
+		"16,384 bytes":            {one("CERT", big), "", ""},
+		"16,385 bytes":            {one("CERT", big+"x"), "value_too_large", "CERT"},
+		"bytes, not characters":   {one("CERT", strings.Repeat("é", 8193)), "value_too_large", "CERT"},
 		"escaped value fits":      {one("CERT", strings.Repeat("<", 2048)), "", ""},
 		"key for AES-256":         {existing(key(32)), "", ""},
 		"key for AES-128":         {existing(key(16)), "", ""},
@@ -173,7 +173,7 @@ func TestSetupRefusals(t *testing.T) {
 	}
 	// The whole body counts exactly as it was sent.
 	fill := func(size int) []byte {
-		vars := setupVariables(31, big)
+		vars := setupVariables(31, big[:2048])
 		vars = append(vars, map[string]any{"name": "LAST", "value": "", "secret": true})
 		base := len(setupForm(map[string]any{"variables": vars}))
 		vars[31]["value"] = strings.Repeat("y", size-base)
@@ -219,7 +219,7 @@ func TestSetupContinueValues(t *testing.T) {
 	for raw, want := range map[string]string{
 		`{"image":"a"}`:      "invalid",
 		`{"variables":null}`: "invalid",
-		`{"variables":[{"name":"A","value":"` + strings.Repeat("x", 2049) + `","secret":true}]}`: "value_too_large",
+		`{"variables":[{"name":"A","value":"` + strings.Repeat("x", 16385) + `","secret":true}]}`: "value_too_large",
 	} {
 		if got := SetupRefusal("setup-continue_preview", []byte(raw)); got.Code != want {
 			t.Error(raw[:20], got)

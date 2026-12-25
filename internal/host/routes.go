@@ -38,7 +38,6 @@ func previousRelease(db *inventory.Store, s site.Site) (site.Candidate, error) {
 	return c, err
 }
 
-var errConfigChanged = errors.New("rollback references a different configuration; deploy the earlier digest explicitly after reviewing settings")
 var errNoPrevious = errors.New("no earlier distinct release")
 
 func previousRevision(db *inventory.Store, s site.Site) (site.Candidate, int64, error) {
@@ -49,9 +48,6 @@ func previousRevision(db *inventory.Store, s site.Site) (site.Candidate, int64, 
 		}
 		if prior.SameRelease(s.Active) {
 			continue
-		}
-		if !s.Direct() && prior.Config != s.Active.Config {
-			return prior, rev, errConfigChanged
 		}
 		return prior, rev, nil
 	}
@@ -129,9 +125,10 @@ func (m SiteManager) switchSite(ctx context.Context, domain, id, mode string, ex
 				if e != nil {
 					return e
 				}
-				target = prior
+				// Go back to the earlier files, never to earlier variables. A
+				// change saved for later stays saved for later.
+				target, target.Names = prior, s.Active.Names
 				s.Config = s.Active.Config
-
 			}
 			if err := checkNewRelease(ctx, db, docker, s); err != nil {
 				return err

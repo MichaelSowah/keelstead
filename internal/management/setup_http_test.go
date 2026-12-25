@@ -32,6 +32,30 @@ func setupPost(path, key string, body []byte, call func(*Request) Response) *htt
 	return w
 }
 
+func settingBody(value string) string {
+	b, _ := json.Marshal(map[string]string{"name": "CERT", "mode": "add", "kind": "secret", "value": value})
+	return string(b)
+}
+
+// A value that is too long names its limit and its variable.
+func TestSettingLimitReply(t *testing.T) {
+	const value = "do-not-repeat-"
+	for body, want := range map[string]string{
+		settingBody(value + strings.Repeat("x", MaxSetting)):   `"variable":"CERT"`,
+		settingBody(value + strings.Repeat("x", 7*MaxSetting)): `"code":"value_too_large"`,
+	} {
+		w := setupPost("environments/17d50b48-8983-429e-baeb-7ec122d43c75/env-set/preview", "", []byte(body), func(q *Request) Response {
+			if q.Action != "invalid_post" || q.Body != nil {
+				t.Error("forwarded a refused value", q.Action)
+			}
+			return Response{Code: "invalid", ID: "one"}
+		})
+		if got := w.Body.String(); w.Code != 400 || !strings.Contains(got, `"code":"value_too_large"`) || !strings.Contains(got, want) || strings.Contains(got, value) {
+			t.Error(w.Code, len(got))
+		}
+	}
+}
+
 func TestSetupPaths(t *testing.T) {
 	const site = "17d50b48-8983-429e-baeb-7ec122d43c75"
 	submit := `{"draftId":"` + setupKey + `","planDigest":"` + strings.Repeat("a", 64) + `"}`
@@ -52,6 +76,8 @@ func TestSetupPaths(t *testing.T) {
 		{"images/lookup", "", `{"image":"ghcr.io/team/shop:1.0"}`, "image_lookup", ""},
 		{"images/lookup", setupKey, `{"image":"ghcr.io/team/shop:1.0"}`, "invalid_post", ""},
 		{"images/lookup", "", `{"image":"shop"}`, "invalid_post", ""},
+		{"environments/" + site + "/env-set/preview", "", settingBody(strings.Repeat("<", MaxSetting)), "env-set_preview", site},
+		{"environments/" + site + "/env-set", setupKey, strings.Repeat(" ", 4096) + `{}`, "invalid_post", ""},
 		// Every other action keeps 4 KiB.
 		{"environments/" + site + "/env-set/preview", "", large, "invalid_post", ""},
 		{"environments/" + site + "/launch/preview", "", strings.Repeat(" ", 4096) + `{}`, "invalid_post", ""},
@@ -80,7 +106,7 @@ func TestSetupLimitReplies(t *testing.T) {
 		return setupForm(map[string]any{"variables": []map[string]any{{"name": name, "value": value, "secret": true}}})
 	}
 	const value = "do-not-repeat-"
-	long := value + strings.Repeat("x", 2048)
+	long := value + strings.Repeat("x", 16384)
 	for _, tc := range []struct {
 		body           []byte
 		status         int
@@ -186,7 +212,13 @@ func TestControlMessageLimit(t *testing.T) {
 			t.Error("limit", action)
 		}
 	}
-	for _, action := range []string{"setup", "setup-continue", "env-set_preview", "image_lookup", "login", "session", "backup", ""} {
+	if !send(&Request{Action: "env-set_preview", Host: strings.Repeat("h", 253), Body: []byte(settingBody(strings.Repeat("<", MaxSetting)))}, 0) {
+		t.Error("the largest value does not fit")
+	}
+	if !send(&Request{Action: "env-set_preview"}, MaxSettingFrame) || send(&Request{Action: "env-set_preview"}, MaxSettingFrame+1) {
+		t.Error("value limit")
+	}
+	for _, action := range []string{"setup", "setup-continue", "env-set", "env-unset_preview", "image_lookup", "login", "session", "backup", ""} {
 		if !send(&Request{Action: action}, MaxFrame) {
 			t.Error("refused a normal message", action)
 		}

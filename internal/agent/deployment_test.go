@@ -337,7 +337,7 @@ func TestDeploymentReauthThrottle(t *testing.T) {
 func TestFirstActionSettingDraft(t *testing.T) {
 	l, h, r := actionLab(t)
 	r.Action = "env-set"
-	value := strings.Repeat("<&", 1024)
+	value := strings.Repeat("<&", 8192)
 	preview := r
 	preview.Action += "_preview"
 	preview.Key = ""

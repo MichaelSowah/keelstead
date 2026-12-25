@@ -148,6 +148,18 @@ func (s *Store) FinishInterrupted(id, state, result string) error {
 				return s.finishRequest(id, state, result)
 			}
 		}
+		if op == "env-set" || op == "env-unset" {
+			st, info, e := s.SaveOutcome(id)
+			if e != nil {
+				return e
+			}
+			if st != "" {
+				if st != state || info != result {
+					return errors.New("invalid recovery outcome")
+				}
+				return s.finishRequest(id, state, result)
+			}
+		}
 		switch strings.TrimPrefix(op, "stage-") {
 		case "worker-scale", "worker-disable", "scheduler-disable", "worker-enable", "scheduler-enable", "env-set", "env-unset", "uploads-enable", "approve-repository", "approve-origin", "memory", "discard", "launch", "root", "activate", "restart", "stop", "start":
 			jobs, e := s.RequestJobs(id)
