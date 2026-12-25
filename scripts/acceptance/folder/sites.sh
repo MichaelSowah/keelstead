@@ -36,28 +36,46 @@ if [[ -n ${LAB_EXTRA:-} ]]; then cp -R "$LAB_EXTRA" "$g/lab/extra"; fi
 
 booted(){
   for _ in {1..60}; do
-    case $(podman exec "$1" systemctl is-system-running 2>/dev/null || true) in running|degraded) break ;; esac
+    case $(timeout 20 podman exec "$1" systemctl is-system-running 2>/dev/null || true) in running|degraded) break ;; esac
     sleep 1
   done
 }
 
+# Say what was still running, then fail. Without this a hang shows nothing.
+stuck(){ # container, where
+  echo "FAIL stuck: $2"
+  timeout 20 podman ps -a || true
+  pgrep -fl podman || true
+  timeout 40 podman exec "$1" bash -c 'ps -eo pid,ppid,stat,etimes,wchan:24,args --sort=etimes | head -70; systemctl list-jobs --no-pager; journalctl -n 80 --no-pager -o short-precise' || true
+  return 1
+}
+
 # Stop and start the whole guest each time the script inside asks for it.
 reboots(){ # name, first write to stop at
-  local id log=$g/$1-turn.log
+  local id limit log=$g/$1-turn.log
   guest "$1" "reboot.py first $2"
   id=$(cat "$g/$1.id")
   while :; do
     podman exec "$id" python3 -B /root/lab/reboot.py turn >"$log" 2>&1 &
     local turn=$!
-    while kill -0 "$turn" 2>/dev/null && ! grep -q '^STOP-' "$log"; do sleep .1; done
+    limit=$((SECONDS+${LAB_LIMIT:-240}))
+    while kill -0 "$turn" 2>/dev/null && ! grep -q '^STOP-' "$log"; do
+      if ((SECONDS > limit)); then cat "$log"; stuck "$id" 'an update or the check after a start'; return; fi
+      sleep .1
+    done
     case $(grep -m1 '^STOP-' "$log" || true) in
-    STOP-HARD) podman kill "$id" >/dev/null ;;
-    STOP-CLEAN) podman stop -t 90 "$id" >/dev/null ;;
+    STOP-HARD) timeout 60 podman kill "$id" >/dev/null || { stuck "$id" 'the hard stop'; return; } ;;
+    STOP-CLEAN) timeout 150 podman stop -t 90 "$id" >/dev/null || { stuck "$id" 'the clean stop'; return; } ;;
     *) local result=0; wait "$turn" || result=$?; cat "$log"; return "$result" ;;
     esac
+    limit=$((SECONDS+60))
+    while kill -0 "$turn" 2>/dev/null; do
+      if ((SECONDS > limit)); then stuck "$id" 'podman exec, after the guest had stopped'; return; fi
+      sleep .1
+    done
     wait "$turn" || true
     grep -v '^STOP-' "$log" || true
-    podman start "$id" >/dev/null
+    timeout 90 podman start "$id" >/dev/null || { stuck "$id" 'the start'; return; }
     booted "$id"
   done
 }
