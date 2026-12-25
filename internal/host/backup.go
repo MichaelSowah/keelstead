@@ -31,6 +31,9 @@ type Receipt struct {
 	Size                        int64
 	Completed                   time.Time
 	InventorySHA256             string `json:",omitempty"`
+	// The active environments inside a whole-server set. Older receipts have
+	// no list, so such a set says nothing about a single site.
+	Sites []string `json:",omitempty"`
 }
 
 func (l layout) backups() string { return filepath.Join(l.data, "backups") }
@@ -368,6 +371,14 @@ func (l layout) capture(ctx context.Context, m *backup.Manifest, fn func(string,
 	r = Receipt{ID: m.ID, ServerID: m.ServerID, Scope: m.Scope, SHA256: fmt.Sprintf("%x", hash.Sum(nil)), Size: info.Size(), Completed: m.Completed}
 	if m.Scope == "host" && p != nil {
 		r.InventorySHA256 = p.inventorySHA256
+	}
+	// Receipts are read with a size limit, which a longer list would reach.
+	if m.Scope == "host" && len(m.Environments) <= 1000 {
+		for _, env := range m.Environments {
+			if !env.Retired {
+				r.Sites = append(r.Sites, env.Site.ID)
+			}
+		}
 	}
 	if err = checkArchive(ctx, path, r); err != nil {
 		return Receipt{}, err

@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -235,10 +236,29 @@ func TestFallbackHistoryAndRetention(t *testing.T) {
 	}
 	must(t, m.Activate(ctx, "busy.test", c.ID, "local", 0))
 	var sets []Receipt
+	if len(p.Saved[0].Sites) != 0 {
+		t.Fatal("a backup of one site needs no list")
+	}
 	for range 3 {
 		r, e := m.Backup(ctx, "", "test")
 		must(t, e)
 		sets = append(sets, r)
+	}
+	// The receipt names the active sites in the set. It survives a reread.
+	var ids []string
+	must(t, m.withInventory(false, func(db *inventory.Store, _ inventory.Server) error {
+		sites, e := db.Sites()
+		for _, s := range sites {
+			ids = append(ids, s.ID)
+		}
+		return e
+	}))
+	saved, err := m.readReceipt(sets[2].ID)
+	must(t, err)
+	slices.Sort(ids)
+	slices.Sort(saved.Sites)
+	if len(ids) != 2 || !slices.Equal(ids, saved.Sites) {
+		t.Fatal(ids, saved.Sites)
 	}
 	if err := m.backupHealth(time.Now()).Err; err != nil {
 		t.Fatal(err)

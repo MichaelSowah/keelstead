@@ -544,7 +544,8 @@ func projectProcesses(ctx context.Context, ops processEngine, s site.Site, ps []
 
 // Only a retained, completed single-environment receipt proves coverage
 // without decrypting a host archive. Attempt scopes can be reused domains.
-// environmentBackups maps server and environment to the newest such receipt.
+// environmentBackups maps server and environment to the newest receipt that
+// contains it: its own backup, or a whole-server one that lists it.
 func (m SiteManager) environmentBackups(ctx context.Context) (map[[2]string]time.Time, error) {
 	latest := map[[2]string]time.Time{}
 	root := m.host.backups()
@@ -570,9 +571,11 @@ func (m SiteManager) environmentBackups(ctx context.Context) (map[[2]string]time
 		if e != nil {
 			continue
 		}
-		key := [2]string{r.ServerID, r.Scope}
-		if r.Completed.After(latest[key]) {
-			latest[key] = r.Completed
+		for _, scope := range append([]string{r.Scope}, r.Sites...) {
+			key := [2]string{r.ServerID, scope}
+			if r.Completed.After(latest[key]) {
+				latest[key] = r.Completed
+			}
 		}
 	}
 	return latest, nil

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"time"
 
 	"github.com/keelstead/keelstead/internal/agent"
@@ -118,7 +119,7 @@ func (x *archiveBatch) process(ctx context.Context, r Receipt, allow func() bool
 	}
 	_, err := x.host.trackRequest(x.request, kind, r.ID, func() (Receipt, error) {
 		receipt, e := x.host.readReceipt(r.ID)
-		if e != nil || receipt != r {
+		if e != nil || !reflect.DeepEqual(receipt, r) {
 			return r, errors.New("archive receipt changed")
 		}
 		if e = checkArchive(ctx, filepath.Join(x.host.host.backups(), r.ID, backup.Archive), r); e != nil {

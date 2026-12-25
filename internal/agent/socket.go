@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -150,12 +151,23 @@ func (q *Queue) Serve(ctx context.Context, path string) error {
 	return errors.Join(err, <-done)
 }
 
+// dial waits a moment for the socket. systemd reports the agent as started
+// before it listens. Nothing was sent yet, so trying again is safe.
+func dial(path string) (net.Conn, error) {
+	for until := time.Now().Add(3 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		c, err := net.DialTimeout("unix", path, 3*time.Second)
+		if err == nil || !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ECONNREFUSED) || time.Now().After(until) {
+			return c, err
+		}
+	}
+}
+
 func Call(path string, m Message) (Reply, error) {
 	var reply Reply
 	if m.Protocol == 0 {
 		m.Protocol = Protocol
 	}
-	c, err := net.DialTimeout("unix", path, 3*time.Second)
+	c, err := dial(path)
 	if err != nil {
 		return reply, err
 	}

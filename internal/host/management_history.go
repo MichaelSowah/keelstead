@@ -60,8 +60,7 @@ func openHistory(path string) (*os.File, error) {
 	head := make([]byte, historyHeader)
 	info, err := f.Stat()
 	if err == nil && info.Mode().IsRegular() && info.Size() == historySize {
-		if _, err = f.ReadAt(head, 0); err == nil && bytes.Equal(head[:8], historyMagic) &&
-			binary.BigEndian.Uint32(head[8:]) == historySlots && binary.BigEndian.Uint32(head[12:]) == historySlot {
+		if _, err = f.ReadAt(head, 0); err == nil && validHistory(head) {
 			return f, nil
 		}
 	}
@@ -84,6 +83,11 @@ func openHistory(path string) (*os.File, error) {
 		return nil, err
 	}
 	return f, nil
+}
+
+func validHistory(head []byte) bool {
+	return bytes.Equal(head[:8], historyMagic) &&
+		binary.BigEndian.Uint32(head[8:]) == historySlots && binary.BigEndian.Uint32(head[12:]) == historySlot
 }
 
 func (s metricSample) encode() []byte {
@@ -119,18 +123,33 @@ func writeSample(path string, s metricSample) error {
 	return err
 }
 
-// readSamples returns the minutes in (end-minutes, end], by minute.
+// readSamples returns the minutes in (end-minutes, end], by minute. It never
+// creates or repairs the file. Only the writer does, or the two could wipe
+// each other's first minute.
 func readSamples(path string, end int64, minutes int) (map[int64]metricSample, error) {
-	f, err := openHistory(path)
-	if err != nil {
+	out := map[int64]metricSample{}
+	if err := private(filepath.Dir(path), true); os.IsNotExist(err) {
+		return out, nil
+	} else if err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if os.IsNotExist(err) {
+		return out, nil
+	} else if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	b := make([]byte, historySize)
-	if _, err = f.ReadAt(b, 0); err != nil && !errors.Is(err, io.EOF) {
+	// The writer may be starting a fresh file right now. Until its header and
+	// full size are there, nothing is recorded.
+	b := make([]byte, historySize+1)
+	n, err := io.ReadFull(f, b)
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
 		return nil, err
 	}
-	out := map[int64]metricSample{}
+	if n != historySize || !validHistory(b[:historyHeader]) {
+		return out, nil
+	}
 	for m := end - int64(minutes) + 1; m <= end; m++ {
 		slot := m % historySlots
 		if s, ok := decodeSample(b[historyHeader+slot*historySlot:][:historySlot], slot); ok && s.Minute == m {

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -238,7 +239,7 @@ func (m SiteManager) UpgradeInventoryTo(ctx context.Context, target int, id stri
 		if err != nil {
 			return err
 		}
-		if receipt != r || file != archive {
+		if !reflect.DeepEqual(receipt, r) || file != archive {
 			return errors.New("verified backup changed during confirmation")
 		}
 		if target > inventory.NodeSchemaVersion {
