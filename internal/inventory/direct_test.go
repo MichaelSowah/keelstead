@@ -34,7 +34,7 @@ func TestMixedRoutes(t *testing.T) {
 	must(err)
 	old, err := db.Site(legacy.Domain)
 	must(err)
-	if legacy != old || !stored.SPA || stored.Port != 0 {
+	if !legacy.Equal(old) || !stored.SPA || stored.Port != 0 {
 		t.Fatal(old, stored)
 	}
 	c, err := db.StageArtifact(stored, site.Candidate{Digest: strings.Repeat("a", 64), IndexHash: strings.Repeat("b", 64)})
@@ -163,7 +163,7 @@ func TestEnvironmentUpgradeAndIsolation(t *testing.T) {
 	}
 	got, e := db.Site(prod.Domain)
 	must(e)
-	if got != prod || got.Active.ImageID != "local-b" {
+	if !got.Equal(prod) || got.Active.ImageID != "local-b" {
 		t.Fatal("active deployment changed")
 	}
 	earlier, _, e := db.Deployment(got, 1)
@@ -208,7 +208,7 @@ func TestEnvironmentUpgradeAndIsolation(t *testing.T) {
 	must(db.EnableUploads(stage))
 	check, e := db.Site(prod.Domain)
 	must(e)
-	if check != prod || check.Uploads || check.MemoryLimit() != 256 {
+	if !check.Equal(prod) || check.Uploads || check.MemoryLimit() != 256 {
 		t.Fatal("policy leak")
 	}
 	_, e = db.ChangeSettings(stage, key, map[string]site.Setting{"APP_KEY": {Secret: true, Value: "example-two"}})

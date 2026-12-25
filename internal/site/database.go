@@ -6,19 +6,95 @@ package site
 import (
 	"errors"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
 )
 
+// Database is one managed database. Name is what the developer calls it. The
+// last four are set together when it has names of its own. Without them its
+// names are made from its ID.
 type Database struct {
 	ID, Name, State string
 	Config          int64
+	Engine          string `json:",omitzero"`
+	Real            string `json:",omitzero"`
+	Owner           string `json:",omitzero"`
+	App             string `json:",omitzero"`
+}
+
+const (
+	PostgreSQL   = "postgresql"
+	MaxDatabases = 10
+)
+
+var (
+	ErrName         = errors.New("expected a name of small letters, numbers and underscores that starts with a letter: up to 31 for a database and 32 for a user")
+	ErrNameReserved = errors.New("this name is reserved; choose another one")
+	ErrNameTaken    = errors.New("this name is already used on this server")
+
+	ErrDatabaseLimit = errors.New("a site can have 10 databases")
+	DatabasesUpgrade = errors.New("this choice requires inventory schema 30; run keelstead inventory upgrade --to=30 first")
+)
+
+// DatabaseChoice is what a developer chooses for a new database.
+type DatabaseChoice struct{ Name, Owner, App, Engine string }
+
+var userName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
+
+// systemNames belong to PostgreSQL, MySQL or their settings files.
+var systemNames = []string{"postgres", "template0", "template1", "public", "none", "all", "sameuser", "samerole", "samegroup", "replication",
+	"mysql", "sys", "information_schema", "performance_schema", "root"}
+
+func freeName(name string) error {
+	if slices.Contains(systemNames, name) || strings.HasPrefix(name, "ks_") || strings.HasPrefix(name, "pg_") {
+		return ErrNameReserved
+	}
+	return nil
+}
+
+// UserName checks a login that a developer chose.
+func UserName(name string) error {
+	if !userName.MatchString(name) {
+		return ErrName
+	}
+	return freeName(name)
+}
+
+// Complete fills in what was left out and refuses what no server accepts.
+func (c DatabaseChoice) Complete() (DatabaseChoice, error) {
+	if DatabaseName(c.Name) != nil {
+		return c, ErrName
+	}
+	if err := freeName(c.Name); err != nil {
+		return c, err
+	}
+	named := func(suffix string) string { return c.Name[:min(len(c.Name), 32-len(suffix))] + suffix }
+	if c.Owner == "" {
+		c.Owner = named("_owner")
+	}
+	if c.App == "" {
+		c.App = named("_app")
+	}
+	if c.Engine == "" {
+		c.Engine = PostgreSQL
+	}
+	if err := errors.Join(UserName(c.Owner), UserName(c.App)); err != nil {
+		return c, err
+	}
+	if c.Owner == c.App || c.Engine != PostgreSQL {
+		return c, ErrName
+	}
+	return c, nil
 }
 
 const Socket = "/var/run/postgresql"
 
-var dbName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,30}$`)
+var (
+	dbName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,30}$`)
+	dbReal = regexp.MustCompile(`^[a-z][a-z0-9_]{0,62}$`)
+)
 
 func DatabaseName(n string) error {
 	if !dbName.MatchString(n) {
@@ -31,10 +107,37 @@ func (d Database) Validate() error {
 	if err != nil || id.String() != d.ID || DatabaseName(d.Name) != nil {
 		return errors.New("invalid managed database")
 	}
+	if d.Engine == "" && d.Real == "" && d.Owner == "" && d.App == "" {
+		return nil
+	}
+	// Copies have generated names, which are longer than a typed one.
+	for _, name := range []string{d.Real, d.Owner, d.App} {
+		if !dbReal.MatchString(name) || slices.Contains(systemNames, name) {
+			return errors.New("invalid managed database names")
+		}
+	}
+	if d.Engine != PostgreSQL || d.Owner == d.App {
+		return errors.New("invalid managed database names")
+	}
 	return nil
 }
-func (d Database) Physical() string { return "ks_" + strings.ReplaceAll(d.ID, "-", "") }
+
+// Physical is the name on the database server.
+func (d Database) Physical() string {
+	if d.Real != "" {
+		return d.Real
+	}
+	return "ks_" + strings.ReplaceAll(d.ID, "-", "")
+}
+
+// Role is the login of the owner, who runs migrations, or of the application.
 func (d Database) Role(migration bool) string {
+	if d.Real != "" && migration {
+		return d.Owner
+	}
+	if d.Real != "" {
+		return d.App
+	}
 	if migration {
 		return d.Physical() + "_ddl"
 	}

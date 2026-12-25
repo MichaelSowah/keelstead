@@ -73,7 +73,7 @@ func TestPromoteContainers(t *testing.T) {
 			must(t, err)
 			stage, err := m.recorded(stageTarget)
 			must(t, err)
-			if receipt.Scope != live.ID || live.Revision != 2 || live.Active.Image != stage.Active.Image || live.Active.ReleaseID != stage.Active.ReleaseID || live.Active.ID == stage.Active.ID || live.Active.Config != plan.Production.Config || stage != plan.Stage {
+			if receipt.Scope != live.ID || live.Revision != 2 || live.Active.Image != stage.Active.Image || live.Active.ReleaseID != stage.Active.ReleaseID || live.Active.ID == stage.Active.ID || live.Active.Config != plan.Production.Config || !stage.Equal(plan.Stage) {
 				t.Fatal("wrong release or environment")
 			}
 			if d.last.ID != live.ID || !slices.Contains(d.env.Values, "LIVE_ONLY=production-test") || slices.Contains(d.env.Values, "STAGE_ONLY=isolated") {
@@ -343,7 +343,7 @@ func TestPromotionJournalAtomicity(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if current != prod || version != 18 {
+		if !current.Equal(prod) || version != 18 {
 			t.Fatal("failed promotion changed the schema or candidate")
 		}
 		return nil

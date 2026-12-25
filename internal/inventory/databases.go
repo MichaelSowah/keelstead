@@ -3,7 +3,15 @@
 
 package inventory
 
-import "context"
+import (
+	"context"
+	"database/sql"
+	"errors"
+
+	"github.com/google/uuid"
+
+	"github.com/keelstead/keelstead/internal/site"
+)
 
 const DatabasesSchemaVersion = 30
 
@@ -47,4 +55,85 @@ PRAGMA user_version=30;`
 // UpgradeDatabasesSchema runs under the same admission as schema 27.
 func (s *Store) UpgradeDatabasesSchema(ctx context.Context, archive string) error {
 	return s.upgradeAdditive(ctx, DatabasesSchemaVersion, archive, nil)
+}
+
+// CreateDatabase reserves the first or a further database with the names the
+// developer chose. The same choice continues one that was interrupted.
+func (s *Store) CreateDatabase(item site.Site, c site.DatabaseChoice, key []byte) (site.Database, error) {
+	c, err := c.Complete()
+	if err != nil {
+		return site.Database{}, err
+	}
+	usual, _ := site.DatabaseChoice{Name: c.Name}.Complete()
+	for _, d := range item.Databases() {
+		if d.Name != c.Name {
+			continue
+		}
+		if d.Real == "" && c == usual || d.Real == c.Name && d.Owner == c.Owner && d.App == c.App && d.Engine == c.Engine {
+			return d, nil
+		}
+		return site.Database{}, errors.New("this site already has a database with this name")
+	}
+	v, err := s.schemaVersion()
+	if err != nil {
+		return site.Database{}, err
+	}
+	if v < DatabasesSchemaVersion {
+		if item.Database.ID != "" || c != usual {
+			return site.Database{}, site.DatabasesUpgrade
+		}
+		return s.PlanDatabase(item, c.Name, key)
+	}
+	if len(item.Databases()) >= site.MaxDatabases {
+		return site.Database{}, site.ErrDatabaseLimit
+	}
+	return s.reserveDatabase(item, site.Database{ID: uuid.NewString(), Name: c.Name, Config: item.Config + 1, State: "provisioning",
+		Engine: c.Engine, Real: c.Name, Owner: c.Owner, App: c.App}, key)
+}
+
+func nameFree(tx *sql.Tx, d site.Database) error {
+	var taken bool
+	err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM database_names WHERE name=?) OR EXISTS(SELECT 1 FROM database_accounts WHERE name IN (?,?))`, d.Real, d.Owner, d.App).Scan(&taken)
+	if err == nil && taken {
+		return site.ErrNameTaken
+	}
+	return err
+}
+
+func saveNames(tx *sql.Tx, item site.Site, d site.Database) error {
+	if _, err := tx.Exec("INSERT INTO database_names(database_id,site_id,engine,name) VALUES(?,?,?,?)", d.ID, item.ID, d.Engine, d.Real); err != nil {
+		return err
+	}
+	_, err := tx.Exec("INSERT INTO database_accounts(name,database_id,site_id,job_id,role) VALUES(?1,?3,?4,?3,'owner'),(?2,?3,?4,?3,'application')", d.Owner, d.App, d.ID, item.ID)
+	return err
+}
+
+// loadNamed adds the chosen names and the databases after the first one.
+func (s *Store) loadNamed(item *site.Site) error {
+	v, err := s.schemaVersion()
+	if err != nil || v < DatabasesSchemaVersion {
+		return err
+	}
+	rows, err := s.db.Query(`SELECT d.id,d.name,j.step,d.config,coalesce(n.engine,''),coalesce(n.name,''),coalesce(o.name,''),coalesce(a.name,'')
+ FROM (SELECT id,site_id,name,config FROM databases UNION ALL SELECT id,site_id,name,config FROM further_databases) d
+ JOIN jobs j ON j.id=d.id LEFT JOIN database_names n ON n.database_id=d.id
+ LEFT JOIN database_accounts o ON o.database_id=d.id AND o.role='owner'
+ LEFT JOIN database_accounts a ON a.database_id=d.id AND a.role='application'
+ WHERE d.site_id=? ORDER BY d.config,d.id`, item.ID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var d site.Database
+		if err = rows.Scan(&d.ID, &d.Name, &d.State, &d.Config, &d.Engine, &d.Real, &d.Owner, &d.App); err != nil {
+			return err
+		}
+		if d.ID == item.Database.ID {
+			item.Database = d
+		} else {
+			item.Further = append(item.Further, d)
+		}
+	}
+	return rows.Err()
 }

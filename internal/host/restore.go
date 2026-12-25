@@ -234,7 +234,7 @@ func checkSource(db *inventory.Store, b backup.Manifest, key []byte) error {
 	}
 	for i, s := range append(active, retired...) {
 		env := b.Environments[i]
-		if env.Site != s || env.Retired != (i >= len(active)) || s.Candidate.Open() || s.ServerID != h.ID || !backup.ValidID(s.ApplicationID) {
+		if !env.Site.Equal(s) || env.Retired != (i >= len(active)) || s.Candidate.Open() || s.ServerID != h.ID || !backup.ValidID(s.ApplicationID) {
 			return errors.New("environment identity mismatch")
 		}
 		for _, rev := range env.Revisions {

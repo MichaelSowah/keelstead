@@ -479,7 +479,7 @@ func (m SiteManager) setupRequest(ctx context.Context, db *inventory.Store, r ag
 		} else if e = guard.takeTurn(ctx, m.host.data); e == nil {
 			// Another change may have used the gap between two stages.
 			var now site.Site
-			if now, e = db.Site(r.Domain); e == nil && now != before {
+			if now, e = db.Site(r.Domain); e == nil && !now.Equal(before) {
 				e = agent.Refusal("stale_plan")
 			}
 		}
