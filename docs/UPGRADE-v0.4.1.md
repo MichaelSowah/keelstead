@@ -1,6 +1,6 @@
 # Upgrade Keelstead from v0.3.14 to v0.4.1
 
-> v0.4.1 is not released yet. The first release candidate, [v0.4.1-rc.1](milestones/v0.4.1.md), passed its rehearsal on the test server. Do not install it on a server you depend on.
+> [v0.4.1](milestones/v0.4.1.md#package-identity) was released on 25 December 2026. These steps were rehearsed on the test server with v0.4.1-rc.1, which differs only in its version. Keelstead has no stable public release yet.
 
 **Installing v0.4.1 and upgrading the inventory are separate decisions.** On inventory 28 you can run v0.4.1 as long as you like and still return to v0.3.14. Schema 29 is **one-way**. The queue stays at schema 6.
 

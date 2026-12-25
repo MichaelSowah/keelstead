@@ -1,6 +1,6 @@
 # Keelstead roadmap
 
-**Development status · 24 December 2026 · v0.1, v0.2, v0.2.1, v0.2.2, v0.3.1, v0.3.2, v0.3.3 and v0.3.4 closed · [v0.3.5 released and tagged](milestones/v0.3.5.md#release-notes) · [v0.3.6 released and tagged](milestones/v0.3.6.md#release-notes) · [v0.3.7](milestones/v0.3.7.md) and [v0.3.8](milestones/v0.3.8.md) tagged · [v0.3.9 tagged](milestones/v0.3.9.md#package-identity) · [v0.3.10 released and tagged](milestones/v0.3.10.md#package-identity) · [v0.3.11 released and tagged](milestones/v0.3.11.md#package-identity) · [v0.3.12 released and tagged](milestones/v0.3.12.md#package-identity) · [v0.3.13 released and tagged](milestones/v0.3.13.md#package-identity) · [v0.3.14 released and tagged](milestones/v0.3.14.md#package-identity)**
+**Development status · 25 December 2026 · v0.1, v0.2, v0.2.1, v0.2.2, v0.3.1, v0.3.2, v0.3.3 and v0.3.4 closed · [v0.3.5 released and tagged](milestones/v0.3.5.md#release-notes) · [v0.3.6 released and tagged](milestones/v0.3.6.md#release-notes) · [v0.3.7](milestones/v0.3.7.md) and [v0.3.8](milestones/v0.3.8.md) tagged · [v0.3.9 tagged](milestones/v0.3.9.md#package-identity) · [v0.3.10 released and tagged](milestones/v0.3.10.md#package-identity) · [v0.3.11 released and tagged](milestones/v0.3.11.md#package-identity) · [v0.3.12 released and tagged](milestones/v0.3.12.md#package-identity) · [v0.3.13 released and tagged](milestones/v0.3.13.md#package-identity) · [v0.3.14 released and tagged](milestones/v0.3.14.md#package-identity) · [v0.4.1 released and tagged](milestones/v0.4.1.md#package-identity)**
 
 | Recent checkpoint | Status | Evidence or remaining work |
 |---|---|---|
@@ -76,7 +76,7 @@ These are work checkpoints within one release. The [v0.1 checklist](milestones/v
 | [v0.2.1 · Backup and recovery · Closed](milestones/v0.2.1.md) | Isolate backup failures, recover one site, return recovered sites to service and rehearse migrations against masked data. | Prove partial capture and retention, recover pre-migration data, verify masking and exercise a public cutover over HTTPS. |
 | [v0.2.2 · Traffic switching and busy uploads](milestones/v0.2.2.md#vps-acceptance) · Closed | Switch existing routes by atomic rename and retry changing files individually. | Zero reloads during static, HTTPS proxy and Docker switches. Recovered PostgreSQL data and matching uploads from both site and host backups. |
 | [v0.3 · Operator dashboard and Node.js](#proposed-v03-checkpoints) · In development | Local job queue and agent, backup concurrency, worker groups, authenticated Go API, Vue dashboard and a separate Node.js preset. | Demonstrate all CLI types through Add Application, deploy a server-rendered app and restart management services without interrupting sites. |
-| [v0.4 · PHP, end to end](#v04--php-end-to-end) · Next | Every control on a PHP site works in the dashboard, with the number of steps in the design preview. Six releases, v0.4.1 to v0.4.6. | Take one real Laravel application and one plain PHP application from nothing to daily running without a terminal. |
+| [v0.4 · PHP, end to end](#v04--php-end-to-end) · In development | Every control on a PHP site works in the dashboard, with the number of steps in the design preview. Six releases, v0.4.1 to v0.4.6. | Take one real Laravel application and one plain PHP application from nothing to daily running without a terminal. |
 | [v0.5 · Node.js and static sites](#v05-to-v07--the-other-types) | Finish Node.js, then Static, which reuses the Node.js builds. | One server-rendered application, one API and one built single-page application pass the [finish line](#when-a-type-is-finished). |
 | [v0.6 · Python and Go](#v05-to-v07--the-other-types) | Add the Python type, then finish Go. | One ASGI, one WSGI and one Go application pass the finish line. |
 | [v0.7 · WordPress, Docker and reverse proxy](#v05-to-v07--the-other-types) | Add the WordPress type, then finish the settings particular to Docker images and proxies. | A new WordPress site and all remaining types pass the finish line. |
@@ -142,7 +142,7 @@ Future candidates include Rust, Java and .NET build presets, MariaDB and a previ
 
 | Milestone | Parts |
 |---|---|
-| v0.4.1 | Everyday actions · Add a Laravel site with its database · Private preview |
+| [v0.4.1](milestones/v0.4.1.md) · Released | Everyday actions · Add a Laravel site with its database · Private preview |
 | v0.4.2 | Variables, database names and users · MySQL · Import, export and connections from your computer |
 | v0.4.3 | Two-factor login · Private images and GitHub builds · ZIP upload |
 | v0.4.5 | Domains and certificates · Routing · Cron jobs and worker commands |
