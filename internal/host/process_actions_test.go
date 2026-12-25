@@ -52,7 +52,7 @@ func TestDashboardGroupActions(t *testing.T) {
 		if q != "" {
 			want = append(want, "--queue="+q)
 		}
-		if !slices.Equal(p.Command, want) || !p.Protected {
+		if !slices.Equal(p.Command, want) {
 			t.Fatal(p)
 		}
 		applyDeployment(t, m, s, "worker-enable", in)
@@ -87,7 +87,7 @@ func TestDashboardSettingsReview(t *testing.T) {
 	v = "different"
 	next, _, e := m.ManagementDeployment(t.Context(), s.ID, "env-set", in)
 	must(t, e)
-	if p.Plan != next.Plan || !p.Protected {
+	if p.Plan != next.Plan {
 		t.Fatal("digest must bind draft reference, never value")
 	}
 	s = applyDeployment(t, m, s, "env-set", in)

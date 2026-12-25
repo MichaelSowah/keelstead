@@ -27,6 +27,11 @@ func (m SiteManager) ManagementDeployment(ctx context.Context, id, op string, in
 			p, b = review.plan, review.binding
 			return e
 		}
+		if op == "setup" {
+			var e error
+			p, b, e = m.setupReview(ctx, db, h, id, in)
+			return e
+		}
 		s, e := db.ActiveEnvironment(ctx, id)
 		if e != nil {
 			return e
@@ -76,11 +81,14 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 	const invalid = agent.Refusal("invalid")
 	const stale = agent.Refusal("stale_plan")
 	stage := management.ExpiryAction(op) || op == copyAction || op == "stage-retire" || management.StageVerb(op) != op
-	if s.Recovery || (!stage && s.EnvironmentName != "production" && !(management.ConfigAction(op) && s.EnvironmentName == "staging")) || !management.DeploymentAction(op) {
+	if s.Recovery && op != "publish" || (!stage && s.EnvironmentName != "production" && !(management.ConfigAction(op) && s.EnvironmentName == "staging")) || !management.DeploymentAction(op) {
 		return p, invalid
 	}
 	if v, e := db.BackupSchema(); e != nil || v < inventory.PurgeSchemaVersion {
 		return p, stale
+	}
+	if op == "setup-continue" {
+		return m.continueReview(ctx, db, s, b, in)
 	}
 	p = management.DeploymentPlan{Action: op, Domain: s.Domain, Type: s.Type, Revision: s.Revision, Health: s.Health, Config: s.Config, Repository: s.Repository, Visibility: s.Mode, Release: releaseDigest(s.Active)}
 	if management.ExpiryAction(op) {
@@ -92,7 +100,7 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 		if e != nil || pending.SiteID == s.ID {
 			return p, agent.Refusal("retirement_pending")
 		}
-		p.StageDomain, p.Baseline, p.Protected = prod.Domain, pair.Baseline, management.RuntimeProtected(op)
+		p.StageDomain, p.Baseline = prod.Domain, pair.Baseline
 		p.Plan = planHash(op, b.Server, b.Inventory, prod.ID, s.ID, pair.Baseline, s.Revision)
 		return p, nil
 	}
@@ -175,6 +183,10 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 		if s.Revision == 0 || s.Stopped != (op == "start") || op == "restart" && (s.Candidate.Open() || s.Allows(s.Active.Image) != nil) {
 			return p, stale
 		}
+	case "publish":
+		if e := m.publishReview(ctx, db, s, &p, in.Address); e != nil {
+			return p, e
+		}
 	case "approve-origin":
 		if s.Type != "proxy" || s.Candidate.Open() {
 			return p, invalid
@@ -187,7 +199,6 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 		if e != nil {
 			return p, agent.Refusal("unavailable")
 		}
-		p.Protected = true
 		p, e = reviewedOriginPlan(p, origins, in.ReviewedPlan, digest)
 		if e != nil {
 			return p, e
@@ -204,7 +215,6 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 		if s.Repository != "" && s.Repository != in.Repository {
 			return p, agent.Refusal("repository_locked")
 		}
-		p.Protected = true
 		p.Repository = in.Repository
 	case "launch":
 		if s.Stopped || s.Candidate.Open() {
@@ -245,6 +255,44 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 			}
 			p.Release = in.Digest
 		}
+	case "update":
+		if e := updateReview(s, in.Digest); e != nil {
+			return p, e
+		}
+		next := site.Candidate{Folder: chosenFolder(s, nil), Files: s.Active.Files}
+		if e := checkFolderChoice(db, s, next); e != nil {
+			return p, e
+		}
+		if e := m.reviewFolder(&p, db, s, s, next); e != nil {
+			return p, e
+		}
+		p.Release = in.Digest
+		ready, e := db.SetupsReady()
+		if e != nil {
+			return p, e
+		}
+		if !ready && (in.Label != "" || in.Migrate) {
+			return p, agent.Refusal("setup_upgrade")
+		}
+		connected := s.Type == "php" && s.Database.State == "complete" && s.Config >= s.Database.Config
+		if in.Migrate && !connected {
+			return p, invalid
+		}
+		if p.Migrate = in.Migrate; in.Migrate {
+			c, e := db.OpenChange(s.ID)
+			if e != nil {
+				return p, e
+			}
+			if c.ID != "" {
+				return p, agent.Refusal("setup_pending")
+			}
+			if e = migrationTarget(db, s, s.Active.Names); e != nil {
+				return p, e
+			}
+			if code := m.definition(ctx, s, s.Active, laravelMigrate); code != "" {
+				return p, agent.Refusal(code)
+			}
+		}
 	case "root":
 		if in.Folder == nil || *in.Folder != "" && site.ValidFolder(*in.Folder) != nil {
 			return p, invalid
@@ -280,6 +328,11 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 		}
 		p.Reload = p.Reload && op == "activate"
 		if op == "activate" {
+			if held, e := db.SetupHolds(s); e != nil {
+				return p, e
+			} else if held {
+				return p, agent.Refusal("setup_pending")
+			}
 			if s.Stopped || c.Step != "ready" || s.Revision > 0 && s.Mode != in.Visibility {
 				return p, stale
 			}
@@ -295,7 +348,6 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 				}
 				if p.Visibility == "public" && strings.HasPrefix(o.URL, "http://") {
 					p.Publish = true
-					p.Protected = true
 				}
 			}
 		}

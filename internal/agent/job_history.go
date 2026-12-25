@@ -28,7 +28,7 @@ const historySelect = `SELECT r.rowid,r.id,r.operation,r.actor,r.domain,r.revisi
  r.submitted,r.started,r.finished,r.result=?,
  EXISTS(SELECT 1 FROM acknowledgements k WHERE k.id=r.id),
  coalesce(json_extract(r.binding,'$.Server'),''),coalesce(json_extract(r.binding,'$.Inventory'),''),
- coalesce(CASE WHEN r.operation='register' AND r.state='succeeded' THEN r.result ELSE json_extract(r.binding,'$.Environment') END,'') FROM requests r`
+ coalesce(CASE WHEN r.operation='register' AND r.state='succeeded' THEN r.result ELSE json_extract(r.binding,'$.Environment') END,'') AS environment FROM requests r`
 
 type historyRow struct {
 	rowid                               int64
@@ -155,14 +155,47 @@ func (q *Queue) historyRows(ctx context.Context, view string, size int, before i
 }
 
 func (q *Queue) jobHistory(ctx context.Context, reader managementReader, view string, size int, before int64, sign func(string) string) (*management.JobPage, error) {
-	batch, ok := reader.(siteBatchReader)
-	if !ok {
-		return nil, errors.New("inventory unavailable")
-	}
 	page := &management.JobPage{}
 	picked, last, err := q.historyRows(ctx, view, size, before, page)
 	if err != nil {
 		return nil, err
+	}
+	if page.Items, err = projectJobs(ctx, reader, picked); err != nil {
+		return nil, err
+	}
+	if backup.ValidID(last) {
+		page.NextCursor = sign(last)
+	}
+	return page, nil
+}
+
+// siteActivity is the short list on a site's overview.
+func (q *Queue) siteActivity(ctx context.Context, reader managementReader, environment string) (*management.JobPage, error) {
+	rows, err := q.store.db.QueryContext(ctx, `SELECT * FROM (`+historySelect+`) WHERE environment=? ORDER BY rowid DESC LIMIT 4`, BackupStorageFailure, environment)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var picked []historyRow
+	for rows.Next() {
+		var h historyRow
+		if err = rows.Scan(h.dest()...); err != nil {
+			return nil, err
+		}
+		picked = append(picked, h)
+	}
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+	page := &management.JobPage{Total: len(picked)}
+	page.Items, err = projectJobs(ctx, reader, picked)
+	return page, err
+}
+
+func projectJobs(ctx context.Context, reader managementReader, picked []historyRow) ([]management.JobSummary, error) {
+	batch, ok := reader.(siteBatchReader)
+	if !ok {
+		return nil, errors.New("inventory unavailable")
 	}
 	var targets []management.Target
 	var index []int
@@ -184,12 +217,9 @@ func (q *Queue) jobHistory(ctx context.Context, reader managementReader, view st
 			active[index[i]] = ok
 		}
 	}
-	page.Items = make([]management.JobSummary, 0, len(picked))
+	items := make([]management.JobSummary, 0, len(picked))
 	for i, h := range picked {
-		page.Items = append(page.Items, h.summary(active[i]))
+		items = append(items, h.summary(active[i]))
 	}
-	if backup.ValidID(last) {
-		page.NextCursor = sign(last)
-	}
-	return page, nil
+	return items, nil
 }

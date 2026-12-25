@@ -19,13 +19,13 @@ import (
 
 func TestCIScopeAndLostReply(t *testing.T) {
 	l, o, _ := sandbox(t)
-	_, err := l.initialize(o, testMount)
+	_, err := initFirst(l, o)
 	must(t, err)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) }))
 	defer srv.Close()
 	d := &testDocker{port: uint16(srv.Listener.Addr().(*net.TCPAddr).Port)}
 	r := &testRoutes{file: routing.Config{File: []byte(routing.Bootstrap)}}
-	m := SiteManager{l, func() []Check { return nil }, func() error { return nil }, func() (candidateEngine, error) { return d, nil }, r, false}
+	m := SiteManager{l, func() []Check { return nil }, func() error { return nil }, func() (candidateEngine, error) { return d, nil }, r, false, siteTools{}}
 	const domain = "ci.test"
 	const repo = "ghcr.io/demo/api"
 	spec := site.Spec{Domain: domain, Type: "go", Port: 8080, Health: "/health"}

@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// One steady visitor of the continuity lab. It writes the start, the end and
+// the answer or the error of every request until it is told to stop:
+//
+//	visit CA DOMAIN PATH PROTOCOL new|keep PAUSE
+//
+// PAUSE is the time between opening a connection and sending its first
+// request. It stands for the distance of a real visitor.
+package main
+
+import (
+	"bufio"
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptrace"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+)
+
+func main() {
+	ca, domain, path, protocol, keep := os.Args[1], os.Args[2], os.Args[3], os.Args[4], os.Args[5] == "keep"
+	pause, err := time.ParseDuration(os.Args[6])
+	pem, e := os.ReadFile(ca)
+	roots := x509.NewCertPool()
+	if err != nil || e != nil || !roots.AppendCertsFromPEM(pem) {
+		panic("visit: arguments")
+	}
+	config := &tls.Config{ServerName: domain, RootCAs: roots, NextProtos: []string{"http/1.1"}}
+	if protocol == "2" {
+		config.NextProtos = []string{"h2"}
+	}
+	client := func() *http.Client {
+		return &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{
+			ForceAttemptHTTP2: protocol == "2",
+			DialTLSContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				raw, err := new(net.Dialer).DialContext(ctx, "tcp", "127.0.0.1:8443")
+				if err != nil {
+					return nil, fmt.Errorf("connect: %w", err)
+				}
+				c := tls.Client(raw, config)
+				if err = c.HandshakeContext(ctx); err != nil {
+					return nil, fmt.Errorf("handshake: %w", err)
+				}
+				time.Sleep(pause)
+				return c, nil
+			}}}
+	}
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, syscall.SIGTERM)
+	out := bufio.NewWriter(os.Stdout)
+	defer out.Flush()
+	c := client()
+	for {
+		select {
+		case <-stop:
+			return
+		case <-time.After(5 * time.Millisecond):
+		}
+		if !keep {
+			c.CloseIdleConnections()
+			c = client()
+		}
+		conns := 0
+		trace := httptrace.WithClientTrace(context.Background(), &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { conns++ }})
+		req, _ := http.NewRequestWithContext(trace, "GET", "https://"+domain+":8443"+path, nil)
+		begun := time.Now()
+		answer, state := "", "ok"
+		res, err := c.Do(req)
+		if err == nil {
+			var body []byte
+			body, err = io.ReadAll(res.Body)
+			res.Body.Close()
+			answer = strings.Join(strings.Fields(string(body)), "_")
+			if res.StatusCode != 200 || res.ProtoMajor != int(protocol[0]-'0') {
+				state, answer = "wrong", fmt.Sprint(res.Proto, res.StatusCode)
+			}
+		}
+		if err != nil {
+			state, answer = "failed", strings.Join(strings.Fields(err.Error()), "_")
+		}
+		fmt.Fprintf(out, "%.6f %.6f %d %s %s\n", float64(begun.UnixMicro())/1e6, float64(time.Now().UnixMicro())/1e6, conns, state, answer)
+	}
+}

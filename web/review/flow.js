@@ -1,0 +1,423 @@
+// Everything in this walkthrough lives in this tab. Never contact a repository,
+// upload a file, retain a secret value or navigate to an operator-entered URL.
+import { reactive } from 'vue'
+import {
+  isLaravel,
+  previewAddress,
+  siteDraft,
+  sources,
+  sourceName,
+  selectType,
+  suppliedNames,
+  domainError,
+  validateDraft
+} from '../dashboard/siteDraft.js'
+import { upstreamError } from '../dashboard/serving.js'
+import { site, certificate } from './fixture.js'
+
+const defaults = () => ({ ...siteDraft(previewAddress()), wpEmail: 'editor@example.test' })
+
+export function changes(a) {
+  if (a.updated) return ['Update page layout', 'Improve mobile navigation']
+  return a.container
+    ? ['Add gift cards', 'Fix the total in the cart']
+    : ['Refresh the home page', 'Improve mobile navigation']
+}
+
+function buildSite(f) {
+  const a = site(f.private ? f.previewAddress : f.domain, f.type, 1, null, 0, 'First version')
+  a.privatePreview = f.private
+  if (f.private) {
+    a.previewAddress = f.previewAddress
+    a.domains = [{ Domain: a.name, Issuer: '—', Expires: '—', Status: 'Private preview' }]
+  }
+  a.sourceKind = f.source
+  a.version = a.releases[0].version = f.version
+  a.settings.Source = sourceName(f)
+  a.repo.Repository = a.settings.Source
+  a.repo.Branch = f.source === 'git' ? f.branch : '—'
+  a.repo['Build method'] = sources[f.source]
+  if (f.type === 7)
+    a.wp = {
+      Title: f.wpTitle,
+      Administrator: f.wpAdmin,
+      Email: f.wpEmail,
+      Multisite: f.multi ? 'Enabled' : 'Disabled'
+    }
+  if (a.php) {
+    a.runtime = f.engine
+    a.settings['Build preset'] = f.preset
+  }
+  if (f.type === 4) a.settings.Upstream = new URL(f.upstream).origin
+  else a.settings['Root directory'] = f.root
+  if (f.type === 2) {
+    a.settings['SPA fallback'] = f.spa ? 'Enabled' : 'Disabled'
+    a.settings.Bundle = a.settings.Source
+  }
+  if (a.container) {
+    a.settings['HTTP port'] = String(f.port)
+    a.settings['Health path'] = f.health
+    a.settings['Memory limit'] = f.memory + ' MB'
+    if (f.database) {
+      a.db.push({
+        Database: 'app_' + a.id,
+        Engine: f.type === 7 ? 'MySQL 8' : 'PostgreSQL 16',
+        Owner: 'role_' + a.id,
+        Size: '0 MB',
+        Status: 'Ready'
+      })
+    }
+    a.vars = [...suppliedNames(f), ...f.vars.map((v) => v.name)].map(secret)
+    if (isLaravel(f)) {
+      if (f.keyMode === 'existing') a.vars.push(secret('APP_KEY'))
+      a.scheduler = f.scheduler
+      if (+f.workers)
+        a.workers.push({
+          Group: 'default',
+          Replicas: String(f.workers),
+          Running: +f.workers,
+          Command: 'php artisan queue:work',
+          Timeout: '60'
+        })
+    }
+  }
+  return a
+}
+const secret = (Name) => ({ Name, Value: '••••••••', Type: 'Secret' })
+
+export function walkthrough({ s, validDomain, exists, confirm, go, route, job, activate, makeBackup }) {
+  // Exposing a local service is a separate decision from normal site publication.
+  function localService(a, origin = a.settings.Upstream) {
+    return a.type === 4 && /^(127\.|localhost$|\[::1\]$)/.test(new URL(origin).hostname)
+  }
+  function expose(a, origin, proceed, domain = a.name) {
+    confirm(
+      'Publish local service?',
+      'Anyone visiting ' + domain + ' will reach this service on your server.',
+      'Put online',
+      proceed,
+      { facts: [['Destination', origin]], match: domain }
+    )
+  }
+  function resolve(page, id) {
+    flow.variable = null
+    if (page !== 'new' && page !== 'configure') {
+      flow.form.vars = []
+      flow.form.keyValue = ''
+    }
+    flow.run = flow.runs.find((r) => r.task.id === Number(id))
+    flow.target = s.sites.find((a) => a.id === Number(id) && !a.retired)
+    if (page === 'new') return page
+    if (page === 'configure') return flow.form.type == null ? 'new' : page
+    if (page === 'progress' && flow.run) return page
+    if (page === 'visit' && flow.target) return page
+    if (page === 'update' && flow.target && flow.plan?.a === flow.target) return page
+    return ''
+  }
+  function show(page, id) {
+    const hash = '#/sites/' + page + (id ? '/' + id : '')
+    if (location.hash !== hash) history.pushState(null, '', hash)
+    route()
+  }
+  function create(options) {
+    flow.form = defaults()
+    flow.expanded = {}
+    flow.error = ''
+    if (options?.runtime) choose(options.runtime, options.version)
+    else show('new')
+  }
+  function choose(name, version) {
+    if (!selectType(flow.form, name, version)) return show('new')
+    flow.error = ''
+    show('configure')
+  }
+  function checkDomain(domain) {
+    return domainError(
+      domain,
+      validDomain,
+      (name) =>
+        exists(name) || flow.runs.some((r) => r.creating && r.status === 'running' && r.a.name === name)
+    )
+  }
+  function submit() {
+    const f = flow.form
+    flow.error = validateDraft(f, checkDomain)
+    if (flow.error) return
+    const a = buildSite(f)
+    const steps = []
+    if (f.source === 'git') steps.push(['Getting your code', f.repo + ' · ' + f.branch])
+    if (f.source === 'files') steps.push(['Reading your files', f.file])
+    if (f.source === 'image') steps.push(['Getting your image', f.image])
+    if (['files', 'git'].includes(f.source)) steps.push(['Building your site', f.choice + ' · ' + f.version])
+    if (a.db.length) steps.push(['Creating your database', a.db[0].Engine + ' · Private'])
+    steps.push(['Checking the site', 'GET ' + (a.container ? f.health : a.settings.Upstream || '/')])
+    if (isLaravel(f) && f.database && f.migrate) steps.push(['Running database migrations', 'Create tables'])
+    steps.push([
+      f.private ? 'Opening your private preview' : 'Putting the site online',
+      f.private ? a.name : 'HTTPS · ' + f.domain
+    ])
+    const daily = f.daily
+    function start() {
+      flow.form = defaults()
+      flow.expanded = {}
+      run({ a, steps, daily, creating: true })
+    }
+    if (!a.privatePreview && localService(a)) expose(a, a.settings.Upstream, start)
+    else start()
+  }
+  function pending(a) {
+    return flow.runs.find((r) => r.a.id === a.id && r.status !== 'done')
+  }
+  function deploying(a) {
+    return pending(a)?.status === 'running'
+  }
+  function rollbackReason(a) {
+    const run = pending(a)
+    if (!run) return ''
+    return run.status === 'running'
+      ? 'Wait for this deployment to finish before rolling back.'
+      : 'Resolve the stopped update before rolling back.'
+  }
+
+  function update(a) {
+    const existing = pending(a)
+    if (existing) return progress(existing)
+    const kind = a.sourceKind || (a.type === 4 ? 'proxy' : a.type === 2 ? 'files' : 'image')
+    const git = kind === 'git'
+    flow.plan = {
+      a,
+      kind,
+      revision: a.rev,
+      stopped: a.stopped,
+      origin: s.page,
+      version: a.version,
+      source: git
+        ? a.repo.Repository
+        : kind === 'proxy'
+          ? a.settings.Upstream
+          : kind === 'files'
+            ? ''
+            : a.settings.Source,
+      changes: git ? changes(a) : [],
+      title: git ? changes(a)[0] : 'Release r' + (a.rev + 1),
+      migrate: false,
+      migration: git && !!a.db.length && !a.updated,
+      backup: !!a.db.length,
+      scenario: 'success',
+      error: ''
+    }
+    show('update', a.id)
+  }
+
+  function deploy() {
+    const p = flow.plan
+    const { a, source, kind, migrate } = p
+    const backup = migrate || p.backup
+    if (pending(a)) return progress(pending(a))
+    if (!p.title.trim()) return (p.error = 'Enter a release label.')
+    if (kind === 'proxy' && upstreamError(source)) return (p.error = upstreamError(source))
+    if (kind === 'files' && !/\.zip$/i.test(source)) return (p.error = 'Choose the new ZIP archive.')
+    if (!source.trim()) return (p.error = 'Choose the source for this release.')
+    if (a.rev !== p.revision || a.stopped !== p.stopped || a.retired)
+      return (p.error = 'The site changed. Open a fresh deployment review.')
+    const steps = [['Getting the new version', kind === 'git' ? source + ' · ' + a.repo.Branch : source]]
+    if (backup) steps.push(['Backing up the site', 'Safety backup · r' + a.rev])
+    steps.push(['Testing the update privately', 'GET ' + (a.container ? a.settings['Health path'] : '/')])
+    if (migrate) steps.push(['Running database migrations', 'Verified backup · r' + a.rev])
+    steps.push([
+      a.privatePreview ? 'Updating the preview' : 'Switching visitors to the update',
+      'Activate r' + (a.rev + 1)
+    ])
+    function start() {
+      flow.plan = null
+      run({ ...p, backup, steps })
+    }
+    if (!a.privatePreview && source !== a.settings.Upstream && localService(a, source))
+      expose(a, source, start)
+    else start()
+  }
+
+  function result(a, text, page = s.page) {
+    flow.results[(a?.id || 0) + '/' + page] = text
+  }
+  function progress(r) {
+    show('progress', r.task.id)
+  }
+  function run(spec) {
+    const { a, creating, steps } = spec
+    // The release only picks up variables saved before this attempt started.
+    const variableRevision = a.variableRevision
+    const task = job(creating ? 'Create site' : 'Deploy update', a.name, 'Running')
+    // Each timer owns its job. Finishing one can never navigate away from another.
+    flow.runs = flow.runs.filter((r) => r.a.id !== a.id)
+    flow.runs.unshift({ ...spec, step: 0, status: 'running', task })
+    const r = flow.runs[0]
+    progress(r)
+    function fail(status) {
+      r.status = status
+      task.state = 'Failed'
+    }
+    function tick() {
+      if (r.status !== 'running') return
+      if (!creating && (a.retired || a.rev !== r.revision || a.stopped !== r.stopped)) return fail('changed')
+      if (r.backup && r.step === 1) makeBackup(a)
+      if (r.scenario !== 'success' && !creating && r.step === (r.backup ? 2 : 1)) {
+        a.logs.unshift([
+          'Application',
+          'ERROR',
+          r.scenario === 'missing' ? 'Missing STRIPE_KEY' : 'Health check failed'
+        ])
+        return fail(r.scenario)
+      }
+      if (++r.step < steps.length) return setTimeout(tick, 1050)
+      if (creating) {
+        if (exists(a.name)) return fail('changed')
+        s.sites.unshift(a)
+        if (r.daily)
+          s.schedules.push({
+            Scope: a.name,
+            Frequency: 'Daily',
+            Time: '02:00',
+            Retention: '14 days',
+            Destination: 'Local',
+            Status: 'Enabled'
+          })
+      } else {
+        if (r.kind === 'proxy') a.settings.Upstream = new URL(r.source).origin
+        if (r.kind === 'files') a.settings.Bundle = r.source
+        if (r.kind !== 'git') a.settings.Source = a.repo.Repository = r.source
+        activate(a, r.title, r.version, sources[r.kind], task, a.variableRevision === variableRevision)
+        if (r.migrate) a.migrations = [...(a.migrations || []), 'Database migrations · r' + a.rev]
+        a.updated = true
+      }
+      task.state = 'Succeeded'
+      r.status = 'done'
+      r.message = creating
+        ? a.privatePreview
+          ? 'Your private preview is ready.'
+          : 'Your site is online.'
+        : 'Revision r' + a.rev + (a.privatePreview ? ' is ready in your private preview.' : ' is online.')
+      if (flow.page === 'progress' && flow.run === r) openResult(r)
+    }
+    setTimeout(tick, 1050)
+  }
+  function openResult(r) {
+    flow.runs = flow.runs.filter((other) => other !== r)
+    if (r.a.retired) return go()
+    const page = r.origin === 'Deployments' ? 'Deployments' : 'Overview'
+    const message = r.message || 'Update cancelled. Revision r' + r.a.rev + ' is unchanged.'
+    if (r.origin === 'Sites') {
+      go()
+      result(null, r.a.name + ' · ' + message)
+    } else {
+      go(page, r.a)
+      result(r.a, message, page)
+    }
+  }
+  function retry() {
+    const r = flow.run
+    if (!['missing', 'health'].includes(r.status)) return
+    if (r.a.retired || r.a.stopped !== r.stopped || r.a.rev !== r.revision) {
+      r.status = 'changed'
+      return
+    }
+    if (r.status === 'missing' && !r.a.vars.some((v) => v.Name === 'STRIPE_KEY'))
+      r.a.vars.push(secret('STRIPE_KEY'))
+    run({ ...r, scenario: 'success' })
+  }
+  function publish(a) {
+    const revision = a.rev
+    const temporary = a.name
+    const local = localService(a)
+    function putOnline(domain) {
+      if (
+        !a.privatePreview ||
+        a.name !== temporary ||
+        a.rev !== revision ||
+        a.stopped ||
+        a.retired ||
+        pending(a)
+      )
+        return result(a, 'The site changed. Review it again before publishing.')
+      const error = checkDomain(domain)
+      if (error) return result(a, error)
+      a.name = domain
+      a.domains[0] = { Domain: domain, ...certificate(74) }
+      for (const schedule of s.schedules) {
+        if (schedule.Scope === temporary) schedule.Scope = domain
+      }
+      if (a.routing) {
+        for (const config of [a.routing.draft, a.routing.history[0].data]) {
+          if (config.primary === temporary) config.primary = domain
+          delete config['alias:' + temporary]
+        }
+      }
+      a.privatePreview = false
+      job('Site published', a.name)
+      result(a, a.name + ' is online over HTTPS.')
+    }
+    confirm(
+      'Put site online?',
+      'Point your domain to this server. It will replace the temporary address and anyone can visit over HTTPS.',
+      local ? 'Review public access' : 'Put online',
+      ({ Domain }) => {
+        if (local) expose(a, a.settings.Upstream, () => putOnline(Domain), Domain)
+        else putOnline(Domain)
+      },
+      {
+        facts: [
+          ['Private preview', temporary],
+          ['Release', 'r' + revision]
+        ],
+        fields: [['Domain']],
+        values: { Domain: '' },
+        validate(values) {
+          values.Domain = values.Domain.trim().toLowerCase()
+          return checkDomain(values.Domain)
+        }
+      }
+    )
+  }
+  function restart(a) {
+    if (!a.container || a.stopped || a.retired || deploying(a)) return
+    const applying = a.restartRequired
+    a.restartRequired = false
+    a.environmentMessage = applying ? 'Restart complete. All saved variables are in use.' : ''
+    a.logs.unshift(['Application', 'INFO', 'Restarted r' + a.rev])
+    job(applying ? 'Restarted with saved variables' : 'Restart complete', a.name)
+  }
+  function visit(a) {
+    show('visit', a.id)
+  }
+  const flow = reactive({
+    page: '',
+    form: defaults(),
+    expanded: {},
+    runs: [],
+    run: null,
+    target: null,
+    error: '',
+    plan: null,
+    results: {},
+    variable: null,
+    resolve,
+    show,
+    create,
+    choose,
+    submit,
+    update,
+    deploy,
+    retry,
+    publish,
+    visit,
+    openResult,
+    progress,
+    pending,
+    deploying,
+    rollbackReason,
+    result,
+    restart,
+    job
+  })
+  return flow
+}

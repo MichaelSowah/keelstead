@@ -82,6 +82,27 @@ keelstead site activate orders.example.com --candidate="$CANDIDATE" --public --e
 
 Build the selected PHP version into the image. Configure the app to read [PostgreSQL settings](CLI.md#database-commands). If readiness needs tables, run an approved [migration](CLI.md#one-off-application-commands) before private deployment. The example assumes a FrankenPHP image configured for HTTP on port 8080 with an application readiness handler at `/health`. These are example settings. Use the values the image actually serves.
 
+#### Laravel behind Keelstead
+
+**New in v0.4.1.** A Laravel site from **Add site** needs no edited configuration file. Keelstead supplies the names Laravel already reads, such as `APP_KEY`, `APP_URL`, `DB_CONNECTION` and `DB_HOST`. A value you enter yourself always wins. If you set any database name, Keelstead supplies none of them.
+
+- **Secure links.** Visitors use HTTPS, but Caddy forwards plain HTTP to the container. Without this line, Laravel writes `http://` links. Add it in `bootstrap/app.php`. Only Caddy can reach the container, so trusting every proxy is safe here:
+
+  ```php
+  ->withMiddleware(function (Middleware $middleware) {
+      $middleware->trustProxies(at: '*');
+  })
+  ```
+
+- **The image** needs `pdo_pgsql`, and `pcntl` for workers. It runs without root and can write only to `/tmp`.
+- **Migrations** from the dashboard need three things: an `artisan` file in the image, a site created from **Add site**, and no `DB_*`, `DB_URL` or `DATABASE_URL` value of your own. Otherwise the migration could change a database that Keelstead did not check or back up. In that case run it with [`site run`](CLI.md#one-off-application-commands).
+- **Before a migration** Keelstead starts the new image and asks Laravel which database it would use. It refuses, with nothing migrated, if the configuration is cached, if a pending migration names a connection to another database, or if Laravel gives no clear answer. Write a connection name as plain text, `config('…')` or `$this->getConnection()`. A name from a variable or another expression is refused too. A connection that a migration only reaches while it runs, for example through a model, cannot be seen beforehand. Deployments without migrations skip this check.
+- **A passing health check is not a working site.** Laravel's `/up` page answers even when tables are missing and every other page fails. After a deployment, open a page that uses the database.
+- **If the first migration fails,** correct the image, deploy it privately and choose **Continue** on the site. The image goes online only after its migrations pass. Never cache the configuration in the image with `config:cache`. A cached file ignores the database that Keelstead supplies, so its migrations are refused.
+- **Laravel 10** keeps sessions and cache in files, which a read-only container cannot write. Add `SESSION_DRIVER` and `CACHE_DRIVER`, such as `cookie` and `array`. Laravel 10 has no `/up` page, so enter another readiness path, such as `/`. Its queue runs jobs at once until you set `QUEUE_CONNECTION`. Composer reports known security problems in every Laravel 10 version, so plan its upgrade.
+
+Tested with Laravel 10.50.5, 12.77.0 and 13.49.0 on PHP 8.4.
+
 ### Go HTTP service
 
 ```bash
@@ -183,6 +204,33 @@ keelstead site deploy "$SITE" --upstream="$ORIGIN" --files=/srv/build --root=pub
 Keelstead answers GET and HEAD requests whose path names a file exactly. The application receives everything else, including `/`, directories, missing files, other methods and every WebSocket connection, even at the path of a file. Keelstead never lists a directory. It refuses a file at the health path, because that file would hide a stopped application. If the application is down, the files still work and other requests return HTTP 502.
 
 Later releases keep the files until you replace them or pass `--no-files`. Promoting a staging release without files removes them from production. The promotion review says how many files stop being served. Rollback restores the files of the earlier release. The first staging release starts with a separate copy of the production files. Keelstead verifies them against the recorded checksums first and refuses a damaged copy.
+
+## Private preview
+
+**New in v0.4.1.** Choose **Only me for now** on **Add site** to try a site before it has a domain. Keelstead gives it a temporary address such as `site-3f9a1c20.localhost` and never adds it to the public web server configuration. It needs [inventory schema 29](CLI.md#inventory-schema-29) and the dashboard.
+
+- **Opening it.** Choose **Open preview** on the site. It opens in a new tab, through the same SSH tunnel and certificate as the dashboard. Only that browser gets access. The address holds no secret, so typing or sharing `https://site-….localhost:9443` shows "This private preview is closed" to anyone without access.
+- **Who can open it.** Only the browser that is signed in to the dashboard. Keelstead checks this for every request. Signing out, an expired session, an agent restart and `keelstead api disable` all end access. So does retiring the site, even if another site gets the same address later. Looking at a preview does not keep you signed in. If **Open preview** is refused, tabs of that site that were already open stay on screen but lose access. Open the preview again.
+- **It is a real site.** It has its own database, workers and scheduler. It sends real mail and calls real services. Use test keys for payments and mail until you are ready.
+- **Changes work as usual.** Deploy, restart, stop, start, roll back and back up a private site like any other.
+- **Limits.** One response, download or upload can take up to 60 seconds, and live connections such as WebSockets end after 60 seconds. So signing out ends open preview connections within 60 seconds. It does not stop the site, its background jobs or work the application has already started. The dashboard has the same limits. Visitors of public sites are not affected. Applications see their address with the port, for example `APP_URL=https://site-3f9a1c20.localhost:9443`.
+- **What stays in your browser.** Closing access cannot remove what the browser already saved from the application, such as a page in an open tab.
+- **Service workers do not run.** Keelstead refuses to load them on a private address, because a service worker could answer in place of Keelstead's own page. Test offline and push features once the site is online. Keelstead also sets `Cross-Origin-Opener-Policy` on every page, so features that need cross-origin isolation, such as `SharedArrayBuffer`, do not work in a preview.
+- **Caddy.** Previews are tested with Caddy 2.11.9, from the package source that the installer uses. Ubuntu's own Caddy 2.6.2 is too old and refuses the new configuration, so the site stays unavailable and other sites keep running. The first activation, the retirement and the first restore of a private site reload Caddy once, like those of a public site.
+
+### Put a private site online
+
+Choose **Put online** on the site and enter its domain. That is the only confirmation. The domain replaces the temporary address once and cannot be changed again this way. A `.test` domain stays local to this server. Visitors cannot reach it.
+
+- **DNS first.** Point the domain to your server before you start. Keelstead refuses a domain without a DNS address. If it points somewhere else, Keelstead asks you to confirm, because a proxy such as Cloudflare looks the same. Right after you add a record, the server can remember the old answer for a few minutes. If the result changes between here, elsewhere and missing before the work starts, Keelstead refuses and you choose **Put online** again. It does not compare individual IP addresses.
+- **What happens.** Keelstead starts the same release with the new address, checks it, adds the public route and waits up to 90 seconds for working HTTPS. You can keep using the private preview while it waits. Its workers and scheduler pause during the switch, as in any update. Once HTTPS works, the site takes its new name and the temporary address closes. Its data, `APP_KEY`, workers, scheduler, backups and history stay with it.
+- **If HTTPS fails,** for example because no certificate is issued, the site stays private. Keelstead removes the public route again, the private preview keeps working and you can try again.
+- **If only the cleanup fails,** the site is already online and stays online. The job says that it needs a check. The old private route can remain in Caddy, but it lets nobody in. Workers and the scheduler stay paused, and Keelstead refuses other changes to the site. Run `keelstead site reconcile` on the server to finish the cleanup and start them again.
+- **`APP_URL`.** If it holds this site's own temporary address, Keelstead changes it to `https://` and your domain. In a restored copy, that can also be the temporary address of the original site. Every other value stays, even the temporary address of a different site. No other deployment changes `APP_URL`.
+- **Afterwards.** The temporary address stops working, and so does all access to it. Older jobs and audit entries keep the old name.
+- **Rolling back.** You cannot roll back to a release from before the site went online if `APP_URL` changed, because its settings are different. Deploy its digest again instead.
+- **Restored private sites** go online the same way. Their saved workers and scheduler stay off until you [resume them](BACKUP-RECOVERY.md#resume-suspended-workers), which needs a real domain. Under a local `.test` name they stay off.
+- **CI deployment keys** belong to the old name. Create a new key for the domain.
 
 ## v0.2 promotion workflow
 

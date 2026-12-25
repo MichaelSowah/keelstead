@@ -67,7 +67,7 @@ func (q *Queue) resumeTransfer() (bool, error) {
 // leave a waiter cancellable in queued until the host has the writer and
 // validates the review. Poll in bounded attempts so pause, stop, withdraw
 // and earlier holds cannot leave a ticket behind.
-func (q *Queue) dataCandidate(ctx context.Context, reserved map[string]string, capture bool) (Job, Request, error) {
+func (q *Queue) dataCandidate(ctx context.Context, reserved map[string]string, lane string) (Job, Request, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if q.stopping || q.paused || q.reason != "" {
@@ -76,8 +76,11 @@ func (q *Queue) dataCandidate(ctx context.Context, reserved map[string]string, c
 	busy, _ := json.Marshal(reserved)
 	var id string
 	verbs := "'stage-copy-uploads','database-create','site-schedule','host-schedule','site-unschedule','host-unschedule'," + archiveOps
-	if capture {
+	switch lane {
+	case "capture":
 		verbs = captureOps
+	case "update":
+		verbs = updateOps
 	}
 	err := q.store.db.QueryRowContext(ctx, dispatchSQL+`SELECT id FROM candidates
  WHERE operation IN (`+verbs+`) AND executor IS NULL AND earlier IS NULL AND reserved IS NULL AND hold IS NULL
@@ -101,15 +104,16 @@ func (q *Queue) dataCandidate(ctx context.Context, reserved map[string]string, c
 }
 
 func (q *Queue) runData(ctx context.Context) (bool, error) {
-	return q.runLane(ctx, false)
+	return q.runLane(ctx, "io")
 }
-func (q *Queue) runLane(ctx context.Context, capture bool) (bool, error) {
-	if !capture {
+func (q *Queue) runLane(ctx context.Context, lane string) (bool, error) {
+	capture := lane == "capture"
+	if lane == "io" {
 		if did, e := q.resumeTransfer(); did || e != nil {
 			return did, e
 		}
 	}
-	j, r, err := q.dataCandidate(ctx, q.reservations(), capture)
+	j, r, err := q.dataCandidate(ctx, q.reservations(), lane)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -192,16 +196,16 @@ func (q *Queue) runLane(ctx context.Context, capture bool) (bool, error) {
 		if result.State != Failed {
 			return false, nil
 		}
-	} else if result.State != Cancelled && result.State != Success && result.State != Failed && result.State != Review {
+	} else if result.State != Cancelled && result.State != Success && result.State != Failed && result.State != Review && (lane != "update" || result.State != Switched) {
 		result = Result{Review, "interrupted background job"}
 	}
 	q.notify()
 	return true, q.store.finish(j.ID, result)
 }
 
-func (q *Queue) dataLoop(ctx context.Context, capture bool) error {
+func (q *Queue) dataLoop(ctx context.Context, lane string) error {
 	for ctx.Err() == nil {
-		did, e := q.runLane(ctx, capture)
+		did, e := q.runLane(ctx, lane)
 		if e != nil && ctx.Err() == nil {
 			return e
 		}

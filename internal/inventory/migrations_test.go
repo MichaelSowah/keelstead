@@ -27,7 +27,7 @@ func TestMigrationIdentity(t *testing.T) {
 	db, err := Open(path, false)
 	must(err)
 	defer db.Close()
-	must(db.Create("ubuntu", "test", ""))
+	must(createFirst(db, "ubuntu", "test", ""))
 	h, err := db.Server()
 	must(err)
 	key := vault.Generate()

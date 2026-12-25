@@ -25,18 +25,69 @@ export CGO_ENABLED=0 GOOS=linux GOARCH=$arch
 for name in keelstead keelstead-agent keelstead-api; do go build -trimpath -o "$g/lab/$name" "./cmd/$name"; done
 cp "$src/web.txt" "$g/web.go"
 go build -o "$g/lab/web" "$g/web.go"
-cp -R packaging internal/engine/frankenphp.txt "$src/sites.py" "$src/kill.py" "$src/laravel.py" "$g/lab/"
+cp "$src/../update/visit.txt" "$g/visit.go"
+go build -o "$g/lab/visit" "$g/visit.go"
+cp -R packaging internal/engine/frankenphp.txt internal/host/testdata/inventory-v1.sql "$src/sites.py" "$src/kill.py" "$src/laravel.py" "$src/../update/continuity.py" "$src/../update/reboot.py" "$src/../setup/setup.py" "$g/lab/"
+# LAB_SCHEMA=29 repeats the same checks after the next upgrade.
+if [[ ${LAB_SCHEMA:-28} = 29 ]]; then touch "$g/lab/schema-29"; fi
+# Private sites need the Caddy of a real installation, newer than the image's.
+if [[ -n ${LAB_CADDY:-} ]]; then cp "$LAB_CADDY" "$g/lab/caddy"; fi
 if [[ -n ${LAB_EXTRA:-} ]]; then cp -R "$LAB_EXTRA" "$g/lab/extra"; fi
+
+booted(){
+  for _ in {1..60}; do
+    case $(timeout -k 10 20 podman exec "$1" systemctl is-system-running 2>/dev/null || true) in running|degraded) break ;; esac
+    sleep 1
+  done
+}
+
+# Say what was still running, then fail. Without this a hang shows nothing.
+stuck(){ # container, where
+  echo "FAIL stuck: $2"
+  timeout -k 10 20 podman ps -a || true
+  pgrep -fl podman || true
+  timeout -k 10 40 podman exec "$1" bash -c 'ps -eo pid,ppid,stat,etimes,wchan:24,args --sort=etimes | head -70; systemctl list-jobs --no-pager; journalctl -n 80 --no-pager -o short-precise' || true
+  return 1
+}
+
+# Stop and start the whole guest each time the script inside asks for it.
+reboots(){ # name, first write to stop at
+  local id limit log=$g/$1-turn.log
+  guest "$1" "reboot.py first $2"
+  id=$(cat "$g/$1.id")
+  while :; do
+    # Empty it first, or the loop below can still read the last turn's answer.
+    : >"$log"
+    podman exec "$id" python3 -B /root/lab/reboot.py turn >"$log" 2>&1 &
+    local turn=$!
+    limit=$((SECONDS+${LAB_LIMIT:-240}))
+    while kill -0 "$turn" 2>/dev/null && ! grep -q '^STOP-' "$log"; do
+      if ((SECONDS > limit)); then cat "$log"; stuck "$id" 'an update or the check after a start'; return; fi
+      sleep .1
+    done
+    case $(grep -m1 '^STOP-' "$log" || true) in
+    STOP-HARD) timeout -k 10 60 podman kill "$id" >/dev/null || { stuck "$id" 'the hard stop'; return; } ;;
+    STOP-CLEAN) timeout -k 10 150 podman stop -t 90 "$id" >/dev/null || { stuck "$id" 'the clean stop'; return; } ;;
+    *) local result=0; wait "$turn" || result=$?; cat "$log"; return "$result" ;;
+    esac
+    limit=$((SECONDS+60))
+    while kill -0 "$turn" 2>/dev/null; do
+      if ((SECONDS > limit)); then stuck "$id" 'podman exec, after the guest had stopped'; return; fi
+      sleep .1
+    done
+    wait "$turn" || true
+    grep -v '^STOP-' "$log" || true
+    timeout -k 10 90 podman start "$id" >/dev/null || { stuck "$id" 'the start'; return; }
+    booted "$id"
+  done
+}
 
 guest(){ # name, script and arguments
   local name=$1 id
   # Real images are too large for the copying storage driver.
   podman run -d -v /var/lib/docker --hostname lab --network=none --systemd=always --privileged --pull=never "$image" >"$g/$name.id"
   id=$(cat "$g/$name.id")
-  for _ in {1..60}; do
-    case $(podman exec "$id" systemctl is-system-running 2>/dev/null || true) in running|degraded) break ;; esac
-    sleep 1
-  done
+  booted "$id"
   podman cp "$g/lab" "$id:/root/lab"
   if [[ -f $g/$name.tar ]]; then podman exec -i "$id" tar xf - -C /root <"$g/$name.tar"; fi
   # shellcheck disable=SC2086
@@ -45,12 +96,13 @@ guest(){ # name, script and arguments
 
 part(){ # Then restore the full backup of the sites on a replacement host.
   local name=${1//[^a-z0-9]/-}
+  if [[ $1 = reboot.py* ]]; then reboots "$name" "${1#* }"; return; fi
   guest "$name" "$1"
-  if [[ $1 = sites.py* ]]; then
+  if [[ $1 = sites.py* || $1 = 'setup.py private' ]]; then
     podman exec "$(cat "$g/$name.id")" tar cf - -C /root out >"$g/$name-new.tar"
     podman rm -f -v "$(cat "$g/$name.id")" >/dev/null
     rm "$g/$name.id"
-    guest "$name-new" 'sites.py replacement'
+    guest "$name-new" "${1%% *} replacement"
   fi
 }
 

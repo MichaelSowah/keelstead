@@ -23,6 +23,7 @@ type RollbackPlan struct {
 	Origin          string          `json:"origin,omitempty"`
 	Address         string          `json:"address,omitempty"`
 	Publish         bool            `json:"publish,omitempty"`
+	Requires        []string        `json:"requires"`
 	Domain          string          `json:"domain"`
 	CurrentRevision int64           `json:"currentRevision"`
 	TargetRevision  int64           `json:"targetRevision"`
@@ -123,8 +124,14 @@ func ParseAction(op string, data []byte) (in ActionInput, ok bool) {
 			}
 			delete(fields, "publish")
 		}
-		name, e := site.Domain(in.TypedDomain)
-		return in, needs("typedDomain", "expectedRevision") && in.Revision >= 2 && e == nil && name == in.TypedDomain
+		if fields["typedDomain"] {
+			name, e := site.Domain(in.TypedDomain)
+			if e != nil || name != in.TypedDomain {
+				return in, false
+			}
+			delete(fields, "typedDomain")
+		}
+		return in, needs("expectedRevision") && in.Revision >= 2
 	}
 	name, e := site.Domain(in.Domain)
 	if e != nil || site.CheckCustomerDomain(name) != nil || op == "register" && name != in.Domain {
@@ -146,7 +153,9 @@ func ParseAction(op string, data []byte) (in ActionInput, ok bool) {
 	return in, ok && in.Spec().Validate() == nil
 }
 
-func parseAction(r *http.Request, q *Request) {
+// parseAction fills q for a valid action. It names the missed rule when a
+// creation form was refused.
+func parseAction(r *http.Request, q *Request) (refused SetupError) {
 	if r.URL.RawQuery != "" || r.URL.RawPath != "" || r.URL.ForceQuery {
 		return
 	}
@@ -192,6 +201,14 @@ func parseAction(r *http.Request, q *Request) {
 	const root = "/api/v1/environments"
 	var op, id string
 	switch r.URL.Path {
+	case "/api/v1/images/lookup":
+		op = "image_lookup"
+	case root + "/address":
+		op = "preview_address"
+	case root + "/setup":
+		op = "setup"
+	case root + "/setup/preview":
+		op = "setup_preview"
 	case root:
 		op = "register"
 	case root + "/preview":
@@ -203,8 +220,16 @@ func parseAction(r *http.Request, q *Request) {
 		}
 		target, name, route := strings.Cut(tail, "/")
 		verb, preview := strings.CutSuffix(name, "/preview")
+		if verb == "setup" || verb == "setup-continue" {
+			return
+		}
+		if verb == "setup/continue" {
+			verb = "setup-continue"
+		}
 		if name == "env-set/lookup" || name == "env-set/cancel" {
 			verb = strings.Replace(name, "/", "_", 1)
+		} else if name == "open" {
+			verb = "preview_open"
 		} else if !DeploymentAction(verb) && (verb != "rollback" || preview) {
 			return
 		}
@@ -227,7 +252,8 @@ func parseAction(r *http.Request, q *Request) {
 		}
 	}
 	key := r.Header.Get("Idempotency-Key")
-	if op == "env-set_cancel" || strings.HasSuffix(op, "_preview") {
+	open := op == "preview_open" || op == "preview_address"
+	if open || op == "image_lookup" || op == "env-set_cancel" || strings.HasSuffix(op, "_preview") {
 		if len(r.Header.Values("Idempotency-Key")) != 0 {
 			return
 		}
@@ -238,7 +264,11 @@ func parseAction(r *http.Request, q *Request) {
 	if e != nil || typ != "application/json" || len(r.Header.Values("Content-Type")) != 1 {
 		return
 	}
-	data, e := io.ReadAll(io.LimitReader(r.Body, 4097))
+	limit := int64(4096)
+	if setupAction(op) {
+		limit = MaxSetup
+	}
+	data, e := io.ReadAll(io.LimitReader(r.Body, limit+1))
 	defer func() {
 		if q.Body == nil {
 			clear(data)
@@ -247,7 +277,30 @@ func parseAction(r *http.Request, q *Request) {
 	if e != nil {
 		return
 	}
-	if op == "env-set_lookup" || op == "env-set_cancel" {
+	if op == "preview_address" {
+		if string(bytes.TrimSpace(data)) == "{}" {
+			q.Action = op
+		}
+		return
+	}
+	if op == "preview_open" {
+		var in struct {
+			Challenge string `json:"challenge"`
+		}
+		if len(exactObject(data, &in)) == 1 && previewToken.MatchString(in.Challenge) {
+			q.Action, q.Target, q.Challenge = op, id, in.Challenge
+		}
+		return
+	}
+	if op == "image_lookup" {
+		if _, ok := LookupBody(data); !ok {
+			return
+		}
+	} else if setupAction(op) {
+		if refused = SetupRefusal(op, data); refused.Code != "" {
+			return
+		}
+	} else if op == "env-set_lookup" || op == "env-set_cancel" {
 		if _, ok := DraftBody(op, data); !ok {
 			return
 		}
@@ -259,4 +312,5 @@ func parseAction(r *http.Request, q *Request) {
 		return
 	}
 	q.Action, q.Target, q.Key, q.Body = op, id, key, data
+	return
 }

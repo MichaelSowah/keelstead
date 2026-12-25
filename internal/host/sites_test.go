@@ -13,6 +13,7 @@ import (
 	"io"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -24,7 +25,7 @@ import (
 func TestSiteLifecycleAndPreview(t *testing.T) {
 	l, o, _ := sandbox(t)
 	o.RecoveryDir = ""
-	init, err := l.initialize(o, testMount)
+	init, err := initFirst(l, o)
 	must(t, err)
 	key := read(t, l.key())
 	before := read(t, l.database())
@@ -102,7 +103,7 @@ func TestSiteLifecycleAndPreview(t *testing.T) {
 
 func TestApplicationPresets(t *testing.T) {
 	l, o, _ := sandbox(t)
-	_, err := l.initialize(o, testMount)
+	_, err := initFirst(l, o)
 	must(t, err)
 	m := SiteManager{host: l, supported: func() error { return nil }}
 	for _, kind := range []string{"docker", "php", "go"} {
@@ -124,7 +125,7 @@ func TestApplicationPresets(t *testing.T) {
 
 func TestPendingSettings(t *testing.T) {
 	l, o, _ := sandbox(t)
-	_, err := l.initialize(o, testMount)
+	_, err := initFirst(l, o)
 	must(t, err)
 	m := SiteManager{host: l, supported: func() error { return nil }}
 	spec := site.Spec{Domain: "env.test", Type: "docker", Port: 8080, Health: "/"}
@@ -149,11 +150,11 @@ func TestPendingSettings(t *testing.T) {
 	_, err = m.ChangeSettings(spec.Domain, map[string]site.Setting{"TEST": {Unset: true}})
 	must(t, err)
 	must(t, m.writeSite(spec.Domain, func(db *inventory.Store, s site.Site) error {
-		old, err := m.environment(db, s, 1)
+		old, err := m.environment(db, s, site.Candidate{Config: 1})
 		if err != nil {
 			return err
 		}
-		current, err := m.environment(db, s, 2)
+		current, err := m.environment(db, s, site.Candidate{Config: 2})
 		if len(old.Values) != 1 || old.Values[0] != "TEST="+sensitive || len(current.Values) != 0 {
 			t.Fatal("snapshot changed")
 		}
@@ -163,7 +164,7 @@ func TestPendingSettings(t *testing.T) {
 
 func TestDatabasePlan(t *testing.T) {
 	l, o, _ := sandbox(t)
-	_, err := l.initialize(o, testMount)
+	_, err := initFirst(l, o)
 	must(t, err)
 	m := SiteManager{host: l, supported: func() error { return nil }}
 	s, err := m.Create(site.Spec{Domain: "db.test", Type: "php", Port: 8080, Health: "/"})
@@ -191,12 +192,34 @@ func TestDatabasePlan(t *testing.T) {
 		must(t, db.FinishDatabase(item))
 		item, err = db.Site(s.Domain)
 		must(t, err)
-		before, err := m.environment(db, item, 0)
+		before, err := m.environment(db, item, site.Candidate{})
 		must(t, err)
-		after, err := m.environment(db, item, 1)
+		after, err := m.environment(db, item, site.Candidate{Config: 1})
 		must(t, err)
-		if before.Postgres || !after.Postgres || len(after.Mask) != 1 || after.Mask[0] != a {
+		if before.Postgres || !after.Postgres || len(after.Mask) != 1 || after.Mask[0] != a || len(after.Values) != 5 {
 			t.Fatal("wrong database environment")
+		}
+		// Only a release that asked for them gets the standard names.
+		named := site.Candidate{Config: 1, Names: true}
+		all, err := m.environment(db, item, named)
+		must(t, err)
+		if len(all.Values) != 13 || !slices.Contains(all.Values, "DB_PASSWORD="+a) || !slices.Contains(all.Values, "DB_CONNECTION=pgsql") {
+			t.Fatal("standard names missing", len(all.Values))
+		}
+		migrating, err := m.commandEnvironment(db, item, named, true)
+		must(t, err)
+		if !slices.Contains(migrating.Values, "DB_PASSWORD="+b) || !slices.Contains(migrating.Values, "DB_USERNAME="+item.Database.Role(true)) {
+			t.Fatal("migration without its own role")
+		}
+		// One value set by hand wins, and nothing is mixed into it.
+		_, err = db.ChangeSettings(item, key, map[string]site.Setting{"DB_HOST": {Value: "db.example.com"}})
+		must(t, err)
+		item, err = db.Site(s.Domain)
+		must(t, err)
+		own, err := m.environment(db, item, site.Candidate{Config: item.Config, Names: true})
+		must(t, err)
+		if len(own.Values) != 6 || !slices.Contains(own.Values, "DB_HOST=db.example.com") {
+			t.Fatal("mixed connection", len(own.Values))
 		}
 		return nil
 	}))
@@ -204,7 +227,7 @@ func TestDatabasePlan(t *testing.T) {
 
 func TestUploadDirectory(t *testing.T) {
 	l, o, _ := sandbox(t)
-	_, err := l.initialize(o, testMount)
+	_, err := initFirst(l, o)
 	must(t, err)
 	s := site.Site{ApplicationID: uuid.NewString(), ID: uuid.NewString()}
 	dir, err := l.uploadDir(s, true, os.Geteuid())
@@ -246,7 +269,7 @@ func TestWaitForInventoryWriter(t *testing.T) {
 
 func TestQueuedWriterRejectsStaleRevision(t *testing.T) {
 	l, o, _ := sandbox(t)
-	_, err := l.initialize(o, testMount)
+	_, err := initFirst(l, o)
 	must(t, err)
 	m := SiteManager{host: l, supported: func() error { return nil }}
 	s, err := m.Create(site.Spec{Domain: "race.test", Type: "static", Health: "/"})
@@ -286,7 +309,7 @@ func TestQueuedWriterRejectsStaleRevision(t *testing.T) {
 
 func TestStagingUploadsRetry(t *testing.T) {
 	l, o, _ := sandbox(t)
-	_, err := l.initialize(o, testMount)
+	_, err := initFirst(l, o)
 	must(t, err)
 	m := SiteManager{host: l, supported: func() error { return nil }}
 	prod, err := m.Create(site.Spec{Domain: "app.test", Type: "docker", Port: 8080, Health: "/"})

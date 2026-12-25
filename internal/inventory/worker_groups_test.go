@@ -32,7 +32,7 @@ func workerInventory(t *testing.T, version int) (*Store, site.Site) {
 	s, err := Open(path, false)
 	workerCheck(t, err)
 	t.Cleanup(func() { s.Close() })
-	workerCheck(t, s.Create("ubuntu-24.04", "recipient", ""))
+	workerCheck(t, createFirst(s, "ubuntu-24.04", "recipient", ""))
 	if version == 1 {
 		return s, site.Site{}
 	}
@@ -186,7 +186,7 @@ func TestWorkerSchemaConstraints(t *testing.T) {
 			t.Fatal(q)
 		}
 	}
-	if _, err := s.db.Exec("PRAGMA user_version=29"); err != nil {
+	if _, err := s.db.Exec("PRAGMA user_version=30"); err != nil {
 		t.Fatal(err)
 	}
 	if s.UpgradeWorkers() == nil {

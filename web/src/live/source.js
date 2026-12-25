@@ -8,11 +8,15 @@ import { deploymentActions, Failure, historyRanges, request, validSummary } from
 import { environment } from '../useBackup'
 import { readSources, readRelease } from '../deployments'
 import { finished } from '../backups'
-import { human, jobName, jobResult, jobTarget, schedulerDrainAdvice, sourceName, statusLabel, utc, waitReasons } from '../presentation'
+import { openPreview } from '../preview'
+import { actionNames, human, jobName, jobResult, jobTarget, releaseTitle, schedulerDrainAdvice, sourceName, statusLabel, utc, waitReasons } from '../presentation'
 import { filesText, folderControl, folderName, folderPlace, folderProblem, releaseFolder } from '../folders'
 import { typeIndex, types } from '../../dashboard/data.js'
 import { calendarDay, sl } from '../../dashboard/model.js'
 import { serviceSite, targetLabel } from '../../dashboard/serving.js'
+import { siteSetup } from './setup.js'
+import { siteUpdates, sleep } from './updates.js'
+import { domainError } from '../../dashboard/siteDraft.js'
 
 const host = location.hostname
 const stateLabel = (state) =>
@@ -32,19 +36,18 @@ const cutoverNotes = {
   name_taken: 'Another site uses the public name. Retire it before cutover.',
   not_eligible: 'This copy cannot be cut over: staging copies and sites without a release stay private.'
 }
-const actionNames = { deploy: 'Deploy', rollback: 'Rollback', promote: 'Promotion from staging', cutover: 'Cutover', restart: 'Restart', other: 'Other change' }
 const typeOf = site => Object.keys(typeIndex).find(key => typeIndex[key] === site.type) || ''
 function releaseFrom(r, domain, type) {
-  const title = actionNames[r.action] + (r.source === 'ci' ? ' (CI)' : '')
   return {
     rev: r.revision,
     version: '',
-    title,
+    title: releaseTitle(r),
     age: minutesSince(r.publishedAt),
     live: r.live,
     facts: [
       ['Site', domain],
       ['Revision', 'r' + r.revision],
+      ...(r.label ? [['Label', r.label]] : []),
       ['Published by', actionNames[r.action]],
       ['Source', r.source === 'ci' ? 'CI' : 'Operator'],
       ['Visibility', r.visibility === 'public' ? 'Public' : 'Private'],
@@ -80,6 +83,7 @@ const databaseFrom = (d) => ({
   repair: d.status === 'incomplete',
   access: d.access === 'verified' ? 'Verified' : 'Unknown',
   applied: d.applied ? 'Serving' : 'Pending deployment or restart',
+  migrations: d.migrations || '',
   roles: [
     { Role: 'Application', Permission: 'Read and write data' },
     { Role: 'Migration', Permission: 'Change tables during deploys' }
@@ -149,6 +153,7 @@ const logNotes = {
 const auditActions = {
   'reauth.verified': 'Password confirmed',
   'loopback.publish': 'Local service publication requested',
+  'preview.open': 'Private preview opened',
   ...Object.fromEntries(deploymentActions.flatMap(op => [
     [op + '.accepted', jobName({operation: op}) + ' requested'],
     [op + '.transition', jobName({operation: op}) + ' status changed']
@@ -390,6 +395,7 @@ function siteFrom(x) {
     rev: x.revision,
     visibility: x.state === 'public-active' ? 'public' : x.state === 'local-active' ? 'local' : '',
     registered: x.state === 'registered',
+    privatePreview: x.private === true,
     age: minutesSince(x.lastBackupAt),
     php: false,
     container: !['static', 'proxy'].includes(x.type),
@@ -517,15 +523,6 @@ const s = reactive({
 const jobLabel = (state) =>
   ({ queued: 'Waiting', waiting: 'Waiting', running: 'Running', succeeded: 'Succeeded', review: 'Needs review' })[state] ||
   human(state)
-const sleep = (ms, signal) =>
-  new Promise((done) => {
-    const cancel = () => { clearTimeout(timer); done() }
-    const timer = setTimeout(() => {
-      signal.removeEventListener('abort', cancel)
-      done()
-    }, ms)
-    signal.addEventListener('abort', cancel, { once: true })
-  })
 
 // The live jobs view reaches the console's job views and pages here.
 export const jobControls = {}
@@ -539,12 +536,17 @@ const aliases = {
   Databases: 'Database'
 }
 
-function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, open, dismiss, note, jump, centerActiveTab, confirm, modal }) {
+function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, open, dismiss, note, jump, centerActiveTab, confirm, modal, validDomain, exists }) {
   const router = useRouter()
   const route = useRoute()
   const c = useConsole({ allSites: true, accepted: (id, jobId, revision) => follow(id, jobId, revision) })
   provide('deploymentFailure', c.lookupFailure)
-  const deployment = (site, verb, candidate, memoryMiB) => {
+  const updates = siteUpdates({ s, c, curr, note, go: (...args) => go(...args), openDialog: (site, action) => review(site, action),
+    confirm, checkDomain: domain => domainError(domain, validDomain, exists) })
+  siteSetup({ s, c, go: (...args) => go(...args) })
+  const oneClick = site => site.container && !site.staging && !site.privateRecovery && site.rev > 0
+  const deployment = (site, verb, ...rest) => ['restart', 'start'].includes(verb) && oneClick(site) ? updates.act(site, verb) : review(site, verb, ...rest)
+  const review = (site, verb, candidate, memoryMiB) => {
     const action = site.staging ? 'stage-' + verb : verb
     open({
     memoryMiB,
@@ -953,7 +955,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
     site.workers = detail.workers.map((w) => ({ Group: w.group, Replicas: w.desired, Running: w.unknown ? "Unknown" : w.running, Timeout: w.drainSeconds }))
     site.scheduler = detail.schedulerState !== 'disabled'
     site.schedulerLabel = statusLabelOf(detail.schedulerState)
-    Object.assign(site, restoreFrom(site.name, detail.recovery))
+    Object.assign(site, restoreFrom(site.name, detail.recovery, site.privatePreview))
     if (detail.recovery?.suspended?.some((g) => g.role === 'scheduler') && !site.scheduler) site.schedulerLabel = 'Suspended'
     site.releases = (c.releases.value || []).map((r) => releaseFrom(r, detail.domain, detail.type))
     if (c.domains.value) site.domains = c.domains.value.map(domainFrom)
@@ -977,11 +979,13 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
   watch(c.busy, (busy) => busy || ask())
   // What a restore left to do, from stored state only. Rows join Worker
   // groups; the note and commands go on the Restore tab.
-  function restoreFrom(name, r) {
+  function restoreFrom(name, r, own) {
     if (!r) return {}
     const notes = []
     const steps = []
-    if (r.private) {
+    // A private site has no public name to return to.
+    if (own && r.private) notes.push('Restored copy of ' + r.publicName + '. Only you can open it until you put it online.')
+    else if (r.private) {
       notes.push('Private recovery copy of ' + r.publicName + '. Public traffic is unchanged until cutover.', cutoverNotes[r.cutover])
       if (r.cutover === 'stop_web') steps.push('keelstead site stop ' + name)
       steps.push('keelstead backup cutover ' + name + ' --check')
@@ -995,9 +999,9 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
         'Kept off after the restore: ' +
           [...workers.map((g) => g.group + ' (' + g.replicas + (g.replicas === 1 ? ' worker' : ' workers') + ')'), ...(workers.length < saved.length ? ['scheduler'] : [])].join(', ') +
           '. ' +
-          (r.private ? 'Resume them after cutover.' : 'Review and resume them on the server.')
+          (own && r.private ? 'Put the site online, then resume them on the server.' : r.private ? 'Resume them after cutover.' : 'Review and resume them on the server.')
       )
-    if (saved === null || saved.length) {
+    if ((saved === null || saved.length) && !(own && r.private)) {
       if (r.private) steps.push('# After cutover:')
       steps.push('keelstead site worker ' + target + ' --suspended')
       for (const g of workers) if (g.state === 'suspended') steps.push('keelstead site worker ' + target + ' --group=' + g.group + ' --resume')
@@ -1198,7 +1202,13 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
     const hash = decodeURIComponent(route.hash.slice(1))
     s.sid = route.name === 'site' ? String(route.params.id) : 0
     s.area = route.name === 'site' ? 'site' : ['server', 'activity', 'job'].includes(route.name) ? 'server' : 'sites'
-    if (s.area === 'site') s.page = tabs.value.find((p) => sl(p) === hash) || 'Overview'
+    if (route.name === 'sites' && (hash === 'add-site' || hash.startsWith('add-site/'))) {
+      s.area = 'add-site'
+      s.page = 'Add site'
+    } else if (s.area === 'site' && /^deploy-update(\/|$)/.test(hash)) {
+      s.area = 'update'
+      s.page = 'Deploy update'
+    } else if (s.area === 'site') s.page = tabs.value.find((p) => sl(p) === hash) || 'Overview'
     else if (s.area === 'server') {
       const [page, tab] = route.name === 'server' ? hash.split('/') : ['activity', hash]
       s.page = serverNav.find(([p]) => sl(p) === page)?.[0] || 'Overview'
@@ -1236,7 +1246,8 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
     c.password.value = password || ''
     c.login()
   }
-  async function shortcut(summary, power) {
+  async function shortcut(summary, verb) {
+    const power = verb !== 'launch'
     const flight = new AbortController()
     const path = route.fullPath
     const reset = watch([modal, () => route.fullPath, () => s.login], () => flight.abort(), {flush:'sync'})
@@ -1244,9 +1255,10 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
       const data = await environment(summary.id, flight.signal)
       if (s.login || path !== route.fullPath || data.domain !== summary.name || flight.signal.aborted) return
       const site = siteFrom(data)
-      if (site.staging || data.recovery?.private || site.type === 2 || (power && !site.container))
+      if (verb === 'launch' && oneClick(site) && !data.recovery?.private) return updates.open(site)
+      if (site.staging || data.recovery?.private || site.type === 2 || (power && !site.container) || (verb === 'restart' && site.stopped))
         return go('Deployments', site)
-      deployment(site, power ? (site.stopped ? 'start' : 'stop') : 'launch')
+      deployment(site, verb === 'power' ? (site.stopped ? 'start' : 'stop') : verb)
     } catch (err) {
       if (!flight.signal.aborted) { c.lookupFailure(err); note('Could not check this site. Refresh and try again.') }
     } finally { reset() }
@@ -1274,8 +1286,11 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
     })
   }
   return {
-    deploy: site => shortcut(site, false),
-    stopSite: site => shortcut(site, true),
+    deploy: site => shortcut(site, 'launch'),
+    stopSite: site => shortcut(site, 'power'),
+    restartSite: site => shortcut(site, 'restart'),
+    siteProgress: (site, result) => result.setup ? router.push('/environments#add-site/progress/' + result.job) : result.update ? router.push({ name: 'site', params: { id: site.id }, hash: '#deploy-update/' + result.job }) : taskDetails({ id: result.job }),
+    publishSite: site => updates.publish(site),
     showDestination,
     sourceSettings(site) {
       const enabled = (!site.staging || site.stagingOf) && !site.privateRecovery && site.type !== 2
@@ -1300,11 +1315,12 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
           form('Runtime settings', [['Memory limit', 'number', site.type === 0 ? 256 : 128, 65536]],
             { 'Memory limit': site.memoryMiB }, values => {
               if (curr.value?.id === site.id) deployment(site, 'memory', null, Number(values['Memory limit']))
-            }, 'Review memory change', 'Limit in MiB. Review before saving. Restart or deploy separately to apply.')
+            }, 'Save memory limit', 'Limit in MiB. Restart or deploy separately to apply.')
         }
       }
     },
-    create: () => application('register'),
+    create: () => router.push('/environments#add-site'),
+    registerOnly: () => application('register'),
     rollback: site => application('rollback', site),
     go,
     login,
@@ -1463,7 +1479,11 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
       }
     }),
     // The site itself, outside the console, without the console's address.
-    openSite: (a) => window.open('https://' + a.name, '_blank', 'noopener,noreferrer'),
+    openSite: async (a) => {
+      if (!a.privatePreview) return window.open('https://' + a.name, '_blank', 'noopener,noreferrer')
+      const problem = await openPreview(c.applicationRequest, a)
+      if (problem && !s.login) note(problem)
+    },
     uuid: (id) => id
   }
 }

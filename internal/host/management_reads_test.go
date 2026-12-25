@@ -30,7 +30,7 @@ import (
 func TestManagementReusedDomain(t *testing.T) {
 	ctx := t.Context()
 	l, o, _ := sandbox(t)
-	_, err := l.initialize(o, testMount)
+	_, err := initFirst(l, o)
 	must(t, err)
 	m := SiteManager{host: l, supported: func() error { return nil }, services: func() []Check { return nil }}
 	spec := site.Spec{Domain: "reuse.test", Type: "static", Health: "/"}
@@ -276,7 +276,7 @@ func TestManagementBackupBinding(t *testing.T) {
 func TestManagementActiveBatch(t *testing.T) {
 	ctx := t.Context()
 	l, o, _ := sandbox(t)
-	_, err := l.initialize(o, testMount)
+	_, err := initFirst(l, o)
 	must(t, err)
 	m := SiteManager{host: l, supported: func() error { return nil }, services: func() []Check { return nil }}
 	spec := site.Spec{Domain: "batch.test", Type: "static", Health: "/"}
@@ -314,8 +314,8 @@ func TestReleaseCodes(t *testing.T) {
 		in   inventory.Release
 		want management.Release
 	}{
-		{inventory.Release{Revision: 3, Operation: "site.rollback", Mode: "public", CI: false, Published: at},
-			management.Release{Revision: 3, PublishedAt: "2026-12-19T10:00:00Z", Action: "rollback", Visibility: "public", Source: "operator", Live: true}},
+		{inventory.Release{Revision: 3, Operation: "site.rollback", Mode: "public", CI: false, Label: "v1.4.2", Published: at},
+			management.Release{Revision: 3, PublishedAt: "2026-12-19T10:00:00Z", Action: "rollback", Visibility: "public", Source: "operator", Live: true, Label: "v1.4.2"}},
 		{inventory.Release{Revision: 2, Operation: "site.activate", Mode: "local", CI: true, Published: at},
 			management.Release{Revision: 2, PublishedAt: "2026-12-19T10:00:00Z", Action: "deploy", Visibility: "local", Source: "ci"}},
 		{inventory.Release{Revision: 1, Operation: "site.unexpected", Mode: "other", Published: at},
@@ -330,7 +330,7 @@ func TestReleaseCodes(t *testing.T) {
 func TestManagementDatabases(t *testing.T) {
 	ctx := t.Context()
 	l, o, _ := sandbox(t)
-	_, err := l.initialize(o, testMount)
+	_, err := initFirst(l, o)
 	must(t, err)
 	m := SiteManager{host: l, supported: func() error { return nil }, services: func() []Check { return nil }}
 	s, err := m.Create(site.Spec{Domain: "data.test", Type: "docker", Port: 8080, Health: "/"})
@@ -389,7 +389,7 @@ func TestManagementDatabases(t *testing.T) {
 func TestManagementBackups(t *testing.T) {
 	ctx := t.Context()
 	l, o, _ := sandbox(t)
-	_, err := l.initialize(o, testMount)
+	_, err := initFirst(l, o)
 	must(t, err)
 	m := SiteManager{host: l, supported: func() error { return nil }, services: func() []Check { return nil }}
 	s, err := m.Create(site.Spec{Domain: "points.test", Type: "static", Health: "/"})
@@ -469,7 +469,7 @@ func TestManagementBackups(t *testing.T) {
 func TestManagementSettings(t *testing.T) {
 	ctx := t.Context()
 	l, o, _ := sandbox(t)
-	_, err := l.initialize(o, testMount)
+	_, err := initFirst(l, o)
 	must(t, err)
 	m := SiteManager{host: l, supported: func() error { return nil }, services: func() []Check { return nil }}
 	app, err := m.Create(site.Spec{Domain: "settings.test", Type: "docker", Port: 8080, Health: "/up"})
@@ -689,6 +689,15 @@ func TestRecordHistory(t *testing.T) {
 	go func() { defer close(done); m.recordHistory(ctx, tick) }()
 	at := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
 	tick <- at // the counters have not moved since the start: no CPU reading
+	// The first sample must be on disk before the counters move. Reading it with
+	// readSamples could recreate the file under the writer.
+	for slot := at.Unix() / 60 % historySlots; ; time.Sleep(time.Millisecond) {
+		if b, _ := os.ReadFile(m.host.historyPath()); len(b) == historySize {
+			if _, ok := decodeSample(b[historyHeader+slot*historySlot:][:historySlot], slot); ok {
+				break
+			}
+		}
+	}
 	write("stat", "cpu  200 0 0 1000 0 0 0 0\n")
 	tick <- at.Add(time.Minute)
 	cancel()
@@ -853,7 +862,7 @@ func TestManagementServerBackups(t *testing.T) {
 
 func TestManagementStorage(t *testing.T) {
 	l, o, _ := sandbox(t)
-	_, err := l.initialize(o, testMount)
+	_, err := initFirst(l, o)
 	must(t, err)
 	m := SiteManager{host: l, supported: func() error { return nil }}
 	defer func(s, p string, i func(context.Context) (int64, error), b time.Duration) {
@@ -905,7 +914,7 @@ func TestManagementServerSettings(t *testing.T) {
 	}
 	// An export written to mounted storage.
 	l, o, _ := sandbox(t)
-	_, err := l.initialize(o, testMount)
+	_, err := initFirst(l, o)
 	must(t, err)
 	if got := read(l); got.Recovery != "mounted" || got.InventorySchema < 1 || got.InventorySchema > inventory.PurgeSchemaVersion || got.Version != "" || got.QueueSchema != 0 {
 		t.Fatalf("%+v", got)
@@ -913,7 +922,7 @@ func TestManagementServerSettings(t *testing.T) {
 	// A downloaded export, refused until its checksum is confirmed.
 	l, o, _ = sandbox(t)
 	o.RecoveryDir = ""
-	_, err = l.initialize(o, testMount)
+	_, err = initFirst(l, o)
 	must(t, err)
 	if _, err = (SiteManager{host: l, supported: func() error { return nil }}).ManagementServerSettings(t.Context()); !errors.Is(err, ErrPending) {
 		t.Fatal("read before confirmation", err)

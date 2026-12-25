@@ -24,8 +24,14 @@ const (
 	ioOps            = archiveOps + "," + mutationOps
 	retireOps        = "'retire','stage-retire'"
 	longOps          = captureOps + "," + ioOps
-	captureBusy      = `EXISTS(SELECT 1 FROM requests WHERE
+	// A joined update holds its site between stages, not the executor, so a
+	// rollback of any other site never waits for all of it. So does a setup.
+	updateOps     = "'update','setup','setup-continue'"
+	newSiteOps    = "'register','setup'"
+	backgroundOps = longOps + "," + updateOps
+	captureBusy   = `EXISTS(SELECT 1 FROM requests WHERE
  (operation='backup' AND state IN ` + indexedStates + `) OR (state='background' AND step='capture'))`
+	updateBusy     = `EXISTS(SELECT 1 FROM requests WHERE state='background' AND step='update')`
 	ioBusy         = `EXISTS(SELECT 1 FROM requests WHERE state='background' AND step IN ('io','transfer'))`
 	authorizedData = `actor<>'local-root' AND finished='' AND payload IS NOT NULL AND EXISTS(
  SELECT 1 FROM api_actions a JOIN operator o ON o.id=a.actor AND o.enabled=1 AND o.generation=a.generation
@@ -47,10 +53,18 @@ func dataPhase(op string) string {
 	return ""
 }
 
+// claimPhase is the first step of any job that runs in the background.
+func claimPhase(op string) string {
+	if verbPattern.MatchString(op) && strings.Contains(updateOps, "'"+op+"'") {
+		return "update"
+	}
+	return dataPhase(op)
+}
+
 // Same rules for dispatch and the conditional writer transition. The
 // ordinary backup also takes the capture lane, starting at waiting.
 const claimWaiting = `UPDATE requests SET state='waiting',step='host writer' WHERE id=? AND state='queued'
- AND operation NOT IN (` + longOps + `) AND (operation<>'backup' OR NOT ` + captureBusy + `)`
+ AND operation NOT IN (` + backgroundOps + `) AND (operation<>'backup' OR NOT ` + captureBusy + `)`
 
 func changed(r sql.Result, err error) (bool, error) {
 	if err != nil {
@@ -63,13 +77,13 @@ func changed(r sql.Result, err error) (bool, error) {
 // The caller holds the admission lock and has revalidated the signed
 // request, scope and reservations. No side effect may precede this update.
 func (s *store) claimData(ctx context.Context, id, op string) (bool, error) {
-	phase := dataPhase(op)
+	phase := claimPhase(op)
 	if phase == "" {
 		return false, errAction
 	}
 	return changed(s.db.ExecContext(ctx, `UPDATE requests SET state='background',step=?1,started=?2
  WHERE id=?3 AND operation=?4 AND version=?5 AND state='queued' AND started='' AND `+claimAllowed+`
- AND `+authorizedData+` AND ((?1='capture' AND NOT `+captureBusy+`) OR (?1='io' AND NOT `+ioBusy+`))`, phase, now(), id, op, Version))
+ AND `+authorizedData+` AND ((?1='capture' AND NOT `+captureBusy+`) OR (?1='io' AND NOT `+ioBusy+`) OR (?1='update' AND NOT `+updateBusy+`))`, phase, now(), id, op, Version))
 }
 
 // Only after local publication. This releases capture even with all I/O

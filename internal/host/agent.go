@@ -54,6 +54,14 @@ func (m SiteManager) binding(db *inventory.Store, h inventory.Server, r agent.Re
 	if r.Domain == "" {
 		return b, nil
 	}
+	if r.Operation == "setup" {
+		// The review and the write itself refuse a name taken meanwhile.
+		if r.Selection == nil || r.Selection.Setup == nil || r.Selection.Setup.Domain != r.Domain {
+			return b, errStaleBinding
+		}
+		b.Environment = r.Selection.Setup.Environment
+		return b, nil
+	}
 	s, err := db.Site(r.Domain)
 	if err != nil && !errors.Is(err, site.ErrMissing) {
 		return b, fmt.Errorf("%w: %w", errInventory, err)
@@ -257,6 +265,13 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 	}
 	if r.Operation == "database-create" || r.Operation == copyAction {
 		ctx = context.WithValue(ctx, captureKey{}, &captureOwner{request: j.ID})
+	} else if inStages(r.Operation) {
+		kind := agentWriter
+		if r.Operation == "setup-continue" || r.Selection != nil && r.Selection.Backup {
+			// Hold the backup slot before the host, like any queued backup.
+			kind = agentCopy
+		}
+		ctx = context.WithValue(asCaller(ctx, kind), captureKey{}, &captureOwner{request: j.ID})
 	} else if r.Operation == "backup" {
 		ctx = standalone(ctx, agentCopy)
 		ctx.Value(captureKey{}).(*captureOwner).request = j.ID
@@ -275,7 +290,13 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 			ctx = context.WithValue(ctx, publicationKey{}, r)
 		}
 		var approved site.Origin
-		if r.Selection != nil {
+		if r.Operation == "setup" {
+			p, _, e := m.setupReview(ctx, db, h, b.Environment, *r.Selection)
+			if e != nil || p.Plan != r.PlanDigest {
+				result = deploymentRefusal(e)
+				return nil
+			}
+		} else if r.Selection != nil {
 			s, e := db.ActiveEnvironment(ctx, b.Environment)
 			if e != nil || (!retiringAction(r.Operation) && registrationReady(db) != nil) {
 				result = agent.Result{State: agent.Failed, Info: "unavailable"}
@@ -292,9 +313,18 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 					r.Schema = "unchanged"
 				}
 			}
-			if e != nil || p.Plan != r.PlanDigest || p.Publish != r.Publish {
+			if e != nil || p.Plan != r.PlanDigest || p.Publish != r.Publish || len(p.Missing) > 0 || p.MissingKey {
 				result = deploymentRefusal(e)
 				return nil
+			}
+			if p.DNS == "missing" {
+				result = agent.Result{State: agent.Failed, Info: "dns_missing"}
+				return nil
+			}
+			if r.Operation == "setup-continue" {
+				// The password was asked for exactly when the review said so.
+				selection.Migrate = p.Migrate
+				r.Selection = &selection
 			}
 		}
 		if r.Operation == "register" {
@@ -377,6 +407,9 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 			return nil
 		}
 
+		if inStages(r.Operation) && ctx.Value(captureKey{}).(*captureOwner).guard.writer == nil {
+			return nil
+		}
 		var fresh *Receipt
 		if r.Operation == "backup" && r.Domain == "" && outcome.State == agent.Success {
 			fresh = m.pendingBackupReceipt(ctx, db, outcome.Info)
@@ -427,7 +460,7 @@ func deploymentRefusal(err error) agent.Result {
 		switch code {
 		case "insufficient_storage":
 			return agent.Result{State: agent.Failed, Info: agent.BackupStorageFailure}
-		case "capacity", "drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "unavailable":
+		case "capacity", "drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "domain_taken", "setup_upgrade", "candidate_pending", "site_stopped", "migration_target", "database_incomplete", "setup_pending", "settings_pending", "dns_unavailable", "unavailable":
 			return agent.Result{State: agent.Failed, Info: string(code)}
 		}
 	}
@@ -491,6 +524,8 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 		}
 	case "stop", "start", "restart":
 		err = m.Lifecycle(ctx, r.Domain, r.Operation, r.ExpectedRevision)
+	case "publish":
+		err = m.PutOnline(ctx, r.Domain, r.Selection.Address, r.ExpectedRevision)
 	case "memory":
 		err = m.updateSite(ctx, r.Domain, false, func(db *inventory.Store, s site.Site) error { return db.SetMemory(s, r.Selection.Memory) })
 	case "approve-origin":
@@ -526,6 +561,11 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 		if c, err = m.ChangeFolder(ctx, r.Domain, *r.Selection.Folder, r.ExpectedRevision); err == nil {
 			info = c.ID
 		}
+	case "setup", "setup-continue":
+		return m.setupRequest(context.WithoutCancel(ctx), db, r)
+	case "update":
+		// Only admission was bounded. A started update runs to its end.
+		err = m.updateStages(context.WithoutCancel(ctx), db, r)
 	case "activate":
 		err = m.Activate(ctx, r.Domain, r.Selection.Candidate, r.Selection.Visibility, r.ExpectedRevision)
 	case "discard":
@@ -562,6 +602,9 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 		if errors.Is(err, errPromotionCancelled) {
 			return agent.Result{State: agent.Cancelled, Info: errPromotionCancelled.Error()}
 		}
+		if r.Operation == "update" && errors.Is(err, postgres.ErrDumpCleanup) {
+			return agent.Result{State: agent.Review, Info: "check PostgreSQL dump cleanup and backup history"}
+		}
 		// Never return application output, command lines or service errors.
 		result := agent.Result{State: agent.Failed, Info: "inspect site status and backup history"}
 		if r.Operation != "backup" {
@@ -580,7 +623,10 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 		case errors.Is(err, engine.ErrNoAddress):
 			result.Info += ". " + engine.ErrNoAddress.Error()
 		}
-		if r.PlanDigest != "" && result.State == agent.Failed {
+		if r.Operation == "update" && result.State == agent.Failed && errors.Is(err, errYield) {
+			return agent.Result{State: agent.Cancelled, Info: "stopped for a rollback of this site"}
+		}
+		if r.PlanDigest != "" && result.State == agent.Failed && result.Info != inventory.UpdateReady {
 			var code agent.Refusal
 			switch {
 			case errors.Is(err, engine.ErrImagePull):
@@ -593,15 +639,20 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 				result.Info = "storage"
 			}
 		}
+		var process *processOutcome
+		moves := r.Operation == "activate" || r.Operation == "restart" || r.Operation == "update" || r.Operation == "publish"
+		if r.PlanDigest != "" && moves && result.State == agent.Failed && errors.As(err, &process) && process.code == "drain_pending" {
+			result.Info = "worker_drain_pending"
+		}
 		// Keep a stop's review hold and any committed switch intact.
-		if r.PlanDigest != "" && (r.Operation == "activate" || r.Operation == "stop") && (result.State == agent.Failed || result.State == agent.Review) && errors.Is(err, errSchedulerDrain) {
+		if r.PlanDigest != "" && (moves || r.Operation == "stop") && (result.State == agent.Failed || result.State == agent.Review) && errors.Is(err, errSchedulerDrain) {
 			result.Info = "scheduler_drain_pending"
 			if errors.Is(err, engine.ErrLegacyScheduler) {
 				result.Info = "scheduler_legacy"
 			}
 		}
 		var timeout *postgres.TimeoutError
-		if errors.As(err, &timeout) {
+		if errors.As(err, &timeout) && r.Operation != "update" {
 			result.Info = timeout.Error() + ". " + result.Info
 		}
 		return result
@@ -623,6 +674,16 @@ func (m SiteManager) changeError(db *inventory.Store, r agent.Request) agent.Res
 	}
 	if rev > 0 {
 		return switched(rev)
+	}
+	if r.Operation == "update" || r.Operation == "publish" {
+		outcome := db.UpdateOutcome
+		if r.Operation == "publish" {
+			outcome = db.PublishOutcome
+		}
+		if state, info, e := outcome(r.ID); e == nil {
+			return agent.Result{State: state, Info: info}
+		}
+		return review
 	}
 	jobs, err := db.RequestJobs(r.ID)
 	if err != nil {
@@ -738,6 +799,10 @@ func registrationOutcome(db *inventory.Store, id string) agent.Result {
 }
 
 func interruptedOutcome(db *inventory.Store, id string) (agent.Result, error) {
+	if op, e := db.RequestOperation(id); e == nil && isSetup(op) {
+		state, info, e := db.SetupOutcome(id)
+		return agent.Result{State: state, Info: info}, e
+	}
 	if registration := registrationOutcome(db, id); registration.State != agent.Review {
 		return registration, nil
 	}
@@ -745,12 +810,23 @@ func interruptedOutcome(db *inventory.Store, id string) (agent.Result, error) {
 	if err != nil {
 		return interrupted, err
 	}
+	op, e := db.RequestOperation(id)
+	if e == nil && op == "publish" {
+		state, info, e := db.PublishOutcome(id)
+		if state == "" && e == nil {
+			return switched(rev), nil
+		}
+		return agent.Result{State: state, Info: info}, e
+	}
 	if rev > 0 {
 		return switched(rev), nil
 	}
-	op, e := db.RequestOperation(id)
 	if e != nil {
 		return interrupted, e
+	}
+	if op == "update" {
+		state, info, e := db.UpdateOutcome(id)
+		return agent.Result{State: state, Info: info}, e
 	}
 	if op == "database-create" {
 		// Completion and journal success commit together. No earlier
@@ -826,6 +902,9 @@ func reconcileRequests(db *inventory.Store, active ...string) error {
 func (m SiteManager) Recover(j agent.Job) agent.Result {
 	if j.Operation == copyAction && m.recoverUpload(j) != nil {
 		return interrupted
+	}
+	if inStages(j.Operation) || j.Operation == "publish" {
+		return m.recoverUpdate(j, 30*time.Second)
 	}
 	res := interrupted
 	// A direct CLI writer may be busy when the agent restarts. In that case

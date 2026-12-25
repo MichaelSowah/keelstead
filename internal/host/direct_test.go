@@ -20,7 +20,7 @@ import (
 func TestDirectLifecycle(t *testing.T) {
 	l, o, _ := sandbox(t)
 	// macOS temporary directories may include a symlinked /var prefix.
-	_, err := l.initialize(o, testMount)
+	_, err := initFirst(l, o)
 	must(t, err)
 	l.sites, err = filepath.EvalSymlinks(l.sites)
 	must(t, err)

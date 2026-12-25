@@ -77,7 +77,9 @@ func TestAgentAcknowledgeAfterHostRestore(t *testing.T) {
 	_, err := src.Create(site.Spec{Type: "static", Domain: "saved.test", Health: "/"})
 	must(t, err)
 	receipt, _, data := openBackup(t, src, identity, "")
-	m, restore := restoreFixture(t, src, receipt.ID, data)
+	// Only an older installation accepts a restore beside a queued job.
+	target, _ := backupFixture(t)
+	m, restore := target.withRestore(t, src, receipt.ID, data)
 	a, stop := labAgent(t, m)
 	a.call("pause", "", nil)
 	r := agent.Request{ID: uuid.NewString(), Operation: "backup"}

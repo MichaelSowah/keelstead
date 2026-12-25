@@ -7,9 +7,11 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { Failure, validID } from '../api'
 import { readSources } from '../deployments'
 import { readSettings } from '../console'
-import { folderName, folderProblem, folderRefusals, folderReview, upgradeCommand } from '../folders'
+import { folderName, folderProblem, folderReview, upgradeCommand } from '../folders'
 import { typeIndex } from '../../dashboard/data.js'
 import { nextDaily } from '../presentation'
+import { needs } from '../update'
+import { errors } from './refusals.js'
 
 const { model } = defineProps({ model: { type: Object, required: true } })
 defineEmits(['cancel'])
@@ -19,6 +21,8 @@ const consent = ref(false)
 const copying = verb === 'stage-copy-uploads'
 const policy = verb.startsWith('stage-expire-')
 const manual = verb === 'stage-expire-off'
+// One form: its button reviews and submits, unless the server asks for more.
+const single = ['worker-enable', 'worker-scale', 'scheduler-enable', 'memory', 'stage-memory', 'site-schedule', 'host-schedule'].includes(verb)
 const files = ref('Empty directory')
 const lifetime = ref('Manual')
 const promotion = verb === 'stage-promote'
@@ -34,12 +38,9 @@ const busy = ref(false)
 const problem = ref('')
 const review = ref()
 const domain = ref('')
-const repository = ref('')
 const domainBlur = ref(false)
-const repositoryBlur = ref(false)
 const sourceBlur = ref(false)
 const domainMismatch = computed(() => domainBlur.value && domain.value !== '' && domain.value !== review.value?.domain)
-const repositoryMismatch = computed(() => repositoryBlur.value && repository.value !== '' && repository.value !== review.value?.repository)
 const password = ref('')
 const acknowledged = ref(false)
 const uncertain = ref(false)
@@ -49,7 +50,7 @@ const sourcesReady = ref(false)
 const different = computed(() => action === 'approve-repository' && approved.value &&
   value.value.trim() && value.value.trim() !== approved.value)
 const value = ref(action === 'memory' ? model.memoryMiB ?? site.memoryMiB : '')
-const visibility = ref(stage ? 'local' : site.rev ? site.visibility : '')
+const visibility = ref(stage || site.privatePreview ? 'local' : site.rev ? site.visibility : '')
 const truncated = ref(false)
 // A container release can choose its folder at launch, except where the
 // active release or production already decides it.
@@ -80,7 +81,8 @@ const daily=ref(timer?.old?.daily || '')
 const remote=ref(!!timer?.old?.offsite)
 const archive = model.archive
 const verifyOnly = archive && verb.endsWith('-verify')
-const typed = timer ? true : archive ? !verifyOnly : !!runtime || promotion || retiring || stage || clone || ['approve-repository', 'approve-origin', 'stop', 'restart', 'activate'].includes(action)
+// Only the server knows what a review asks for.
+const asks = computed(() => review.value ? needs(review.value.requires) : null)
 const editable = (timer && !timer.remove) || runtimeEdit || chooseOrigin || ['stage-prepare', 'launch', 'memory', 'approve-origin', 'approve-repository', 'activate'].includes(action)
 const apply='Restart or deploy to apply changes to the web app and processes. The current release stays on its saved settings. Changing settings may prevent rollback.'
 const transferNote = 'The server sends the encrypted archive and an unencrypted metadata receipt to the configured destination. It reads both back to verify them. Local sets remain available if sending fails.'
@@ -115,44 +117,7 @@ const advice = {
   memory: 'Save the desired limit. Restart or deploy separately to apply it.',
   stop: 'Visitors will receive HTTP 503. Workers and the scheduler will stop.',
   start: 'Start the same container and resume traffic after health checks. Pending settings stay pending.',
-  restart: 'Registry access is required. Keelstead will pull the exact active image, apply pending settings and switch after readiness checks.'
-}
-const errors = {
-  ...folderRefusals,
-  database_exists:'This site already has a database or a different name reserved. Refresh the Database tab.',
-  candidate_pending:'Activate or discard the private candidate before creating a database.',
-  managed_setting:'This setting is managed or restricted in this environment.',
-  setting_conflict:'Check the current names, variable type and settings limits. A secret cannot become a plain setting.',
-  draft_expired:'This value expired. Edit the variable and re-enter it.',
-  network_capacity:'The site network has too few free addresses. Redeploy a site on an old bridge before adding workers.',
-  drain_pending:'A previous drain is still pending. Check Workers & Cron before enabling or disabling again. You can still reduce the worker count.',
-  definition_missing:'The selected program is missing or cannot be executed in the active image.',
-  image_unverified:'Could not verify the active image. Check the deployment.',
-  php_missing:'PHP is missing from the executable search path.',
-  artisan_missing:'The active image needs an artisan file in its working directory.',
-  stage_candidate_pending: 'Staging has a private candidate. Activate it locally or discard it before running checks.',
-  production_candidate_pending: 'Production has a private candidate. Activate or discard it before continuing.',
-  site_stopped: 'A site is stopped. Start it before continuing.',
-  deployment_required: 'An active release is required. Deploy and activate it before continuing.',
-  settings_pending: 'Settings have not been applied. Restart or deploy the affected site before continuing.',
-  production_changed: 'Production changed since this copy was made. Refresh staging and run checks again.',
-  stage_attached: 'Remove the staging copy before retiring production.',
-  schedule_active: 'Check the backup timer. Disable the site schedule and wait for any running backup to finish.',
-  capacity: 'Insufficient capacity for this release.',
-  checks_failed: 'The route, release or health check failed. Inspect both sites before trying again.',
-  ledger_pending: 'Migration work is pending. Review the ledger and use the CLI for expansion.',
-  same_release: 'Production already serves this release. A memory change alone cannot be promoted.',
-  domain_taken: 'That domain is already in use. Choose another staging name.',
-  invalid: 'Check the inputs and the exact site name.',
-  stale_plan: 'The site or destination changed. Close this window and review it again.',
-  review_hold: 'Resolve the review hold in Activity before trying again.',
-  dispatch_paused: 'Job dispatch is paused.',
-  dispatch_blocked: 'Job dispatch is blocked. Check agent status.',
-  port_reserved: 'A managed container uses this port. Choose another service.',
-  port_range_overlap: 'The server’s temporary port range overlaps the local service range.',
-  repository_locked: 'Changing the repository would change which code this site can run. The current binding is permanent.',
-  reauth_denied: 'Password incorrect. Enter your operator password again.',
-  reauth_required: 'Confirm your password again to continue.'
+  restart: 'The site stays online. Keelstead starts a new copy from the server’s own image, applies saved settings and switches after its health check.'
 }
 const input = computed(() => {
   const f=fields.value
@@ -250,8 +215,8 @@ const ready = computed(() => {
   if (!p) return action === 'activate' ? !!visibility.value : action !== 'launch' || !!value.value
   if (uncertain.value) return true
   if ((retiring || copying) && !consent.value) return false
-  return (!typed || domain.value === p.domain) && (action !== 'approve-repository' || repository.value === p.repository) &&
-    (!p.publish || acknowledged.value) && (!p.protected || password.value.length > 0)
+  return (!asks.value.domain || domain.value === p.domain) &&
+    (!p.publish || acknowledged.value) && (!asks.value.password || password.value.length > 0)
 })
 let accepted = false
 function discardDraft() {
@@ -261,9 +226,9 @@ function discardDraft() {
 function edit() {
   discardDraft()
   if (review.value?.publish) model.title = 'Activate release'
-  domainBlur.value = repositoryBlur.value = sourceBlur.value = false
+  domainBlur.value = sourceBlur.value = false
   review.value = null
-  domain.value = repository.value = password.value = problem.value = ''
+  domain.value = password.value = problem.value = ''
   acknowledged.value = false
   key = submission = undefined
 }
@@ -272,8 +237,8 @@ async function submit() {
   busy.value = true
   problem.value = ''
   let sent = false
+  let p = review.value
   try {
-    const p = review.value
     if (!p) {
       selection = input.value
       const pending = model.send(verb, site.id, signal, selection)
@@ -287,18 +252,17 @@ async function submit() {
         if(!validID(result?.draftId)) throw new Failure()
         selection.draftId=result.draftId
       }
-      if (timer && (!result?.protected || timer.server && !validID(result.serverId))) throw new Failure()
-      if (archive && (result.protected!==!verifyOnly || (archive.server && !validID(result.serverId)))) throw new Failure()
+      if ((timer?.server || archive?.server) && !validID(result?.serverId)) throw new Failure()
       if(database && result?.database !== selection.name) throw new Failure()
-      if(runtime && verb!=='worker-scale' && !result?.protected) throw new Failure()
       if (result?.action !== verb || result.domain !== site.name || result.revision !== site.rev ||
-          ((retiring || copying || policy && !manual) && !result.protected) || (clone && result.stageDomain !== selection.stageDomain) || (action === 'stage-seed' && !result.protected) ||
-          !/^[a-f0-9]{64}$/.test(result.planDigest) || typeof result.protected !== 'boolean' ||
-          typeof result.publish !== 'boolean' || (result.publish || action.startsWith('approve-')) && !result.protected ||
+          (clone && result.stageDomain !== selection.stageDomain) ||
+          !/^[a-f0-9]{64}$/.test(result.planDigest) || !needs(result.requires) || typeof result.publish !== 'boolean' ||
           candidate && result.candidateId !== candidate.id) throw new Failure(409, 'stale_plan')
-      if (promotion && (!result.protected || !site.stage || result.stageDomain !== site.stage.name ||
+      if (promotion && (!site.stage || result.stageDomain !== site.stage.name ||
           result.stageRevision !== site.stage.revision || !Number.isFinite(Date.parse(result.checkedAt)))) throw new Failure(409, 'stale_plan')
-      review.value = result
+      const more = needs(result.requires)
+      if (single && !more.domain && !more.password && !result.publish) p = result
+      else review.value = result
       if (promotion) {
         if (model.promoting && result.planDigest !== model.checkedPlan) {
           site.stage.checks = false
@@ -321,7 +285,7 @@ async function submit() {
         model.title = model.promoting ? 'Promote release' : 'Ready to promote'
       }
       if (result.publish) model.title = 'Publish local service'
-      return
+      if (!p) return
     }
     if (checking.value) {
       model.promoting = true
@@ -334,9 +298,9 @@ async function submit() {
     submission ||= { ...selection, expectedRevision: p.revision, planDigest: p.planDigest,
       ...((retiring || copying) && { consent:true }),
       ...(promotion && site.container && { schemaUnchanged:true }),
-      ...(typed && { typedDomain: domain.value }), ...(action === 'approve-repository' && { typedRepository: repository.value }),
+      ...(asks.value?.domain && { typedDomain: domain.value }),
       ...(p.publish && { publish: true }) }
-    if (p.protected && !uncertain.value) {
+    if (asks.value?.password && !uncertain.value) {
       const target = (archive?.server || timer?.server) ? p.serverId : site.id
       const verify = model.send('reauth', target, signal, { environmentId: target, operation: verb, planDigest: p.planDigest, password: password.value }, key)
       password.value = ''
@@ -360,6 +324,8 @@ async function submit() {
     if (sent) uncertain.value = !e.status || e.status >= 500 || e.status < 400
     if (setting && sent && !uncertain.value) forgetSetting(site.id,key)
     if (e.code === 'reauth_required') uncertain.value = false
+    if (uncertain.value) review.value = p
+    else if (!review.value) key = submission = undefined
     problem.value = uncertain.value ? 'This may have been accepted. Retry safely with the same request or check Activity.'
       : errors[e.code] || (e.status === 429 ? 'Please wait ' + e.delay + ' seconds before trying again.' : e.message || 'Check the site and try again.')
   } finally {
@@ -407,6 +373,7 @@ onUnmounted(() => { discardDraft(); fields.value.value=''; password.value = ''; 
         <template v-if="!review">
           <label>Daily time (UTC)<UInput type="time" v-model="daily" required class="controlField" />
             <small v-if="timer.old">Saved time {{ timer.old.daily }} UTC</small>
+            <small v-if="daily">Next daily run {{ nextDaily(daily) }}</small>
           </label>
           <UCheckbox class="choice" v-model="remote" label="Also send to the configured off-site collection" />
         </template>
@@ -454,8 +421,8 @@ onUnmounted(() => { discardDraft(); fields.value.value=''; password.value = ''; 
         <small v-if="truncated" role="status">Only the first 25 approved origins are shown. Use the CLI if yours is missing.</small>
       </label>
       <label v-if="action === 'activate'">Visibility
-        <USelect v-model="visibility" :disabled="stage || site.rev > 0" aria-label="Visibility" class="ksSelect" :items="choices" placeholder="Choose visibility" :ui="{content:'ksChoices'}" />
-        <small>{{ site.rev ? 'Keep the existing visibility.' : 'Local HTTPS requires a .test domain.' }}</small>
+        <USelect v-model="visibility" :disabled="stage || site.privatePreview || site.rev > 0" aria-label="Visibility" class="ksSelect" :items="choices" placeholder="Choose visibility" :ui="{content:'ksChoices'}" />
+        <small>{{ site.privatePreview ? 'Only you can open this private site.' : site.rev ? 'Keep the existing visibility.' : 'Local HTTPS requires a .test domain.' }}</small>
       </label>
       <label v-if="action === 'memory'">New limit in MiB
         <UInput v-model="value" class="controlField" variant="none" type="number" :min="site.type === 0 ? 256 : 128" max="65536" required />
@@ -476,17 +443,12 @@ onUnmounted(() => { discardDraft(); fields.value.value=''; password.value = ''; 
         <UCheckbox class="choice" v-if="site.container" v-model="schema" :disabled="uncertain" label="I confirm the database schema is unchanged" />
       </template>
       <PublishWarning v-if="!checking && review.publish" v-model="acknowledged" />
-      <label v-if="typed && !checking">Type {{ site.name }} to confirm
+      <label v-if="asks.domain && !checking">Type {{ site.name }} to confirm
         <UInput v-model="domain" @blur="domainBlur = true" @input="domainBlur = false" variant="none" class="controlField" :readonly="uncertain" required
           :aria-invalid="domainMismatch || undefined" :aria-describedby="domainMismatch ? 'domain-mismatch' : undefined" />
       </label>
       <small v-if="domainMismatch" id="domain-mismatch" role="alert" class="red">The domain does not match. Type {{ review.domain }} exactly.</small>
-      <label v-if="action === 'approve-repository'">Type the exact repository
-        <UInput v-model="repository" @blur="repositoryBlur = true" @input="repositoryBlur = false" variant="none" class="controlField" :readonly="uncertain" required
-          :aria-invalid="repositoryMismatch || undefined" :aria-describedby="repositoryMismatch ? 'repository-mismatch' : undefined" />
-      </label>
-      <small v-if="repositoryMismatch" id="repository-mismatch" role="alert" class="red">The repository does not match. Type {{ review.repository }} exactly.</small>
-      <label v-if="review.protected && !checking && !uncertain">Operator password
+      <label v-if="asks.password && !checking && !uncertain">Operator password
         <UInput v-model="password" type="password" variant="none" class="controlField" autocomplete="off" required />
       </label>
     </template>
@@ -502,7 +464,7 @@ onUnmounted(() => { discardDraft(); fields.value.value=''; password.value = ''; 
       <UButton variant="link" color="neutral" class="btn" type="button" :disabled="model.sending" @click="$emit('cancel')">{{ uncertain ? 'Close' : 'Cancel' }}</UButton>
       <UButton v-if="review && editable && !promotion && !uncertain" variant="link" color="neutral" class="btn" type="button" :disabled="busy" @click="edit">Edit</UButton>
       <UButton variant="link" color="neutral" class="primary" type="submit" :disabled="!ready">
-        {{ busy ? 'Checking…' : uncertain ? 'Retry same request' : review ? (checking ? 'Review promotion' : model.title) : (checking ? 'Run checks' : 'Review') }}
+        {{ busy ? 'Checking…' : uncertain ? 'Retry same request' : review ? (checking ? 'Review promotion' : model.title) : (checking ? 'Run checks' : single ? model.title : 'Review') }}
       </UButton>
     </div>
   </form>

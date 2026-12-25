@@ -12,20 +12,33 @@ import (
 	"github.com/keelstead/keelstead/internal/site"
 )
 
-func (m SiteManager) environment(db *inventory.Store, s site.Site, revision int64) (site.Environment, error) {
-	return m.commandEnvironment(db, s, revision, false)
+// environment returns what one release of a site runs with.
+func (m SiteManager) environment(db *inventory.Store, s site.Site, c site.Candidate) (site.Environment, error) {
+	return m.commandEnvironment(db, s, c, false)
 }
-func (m SiteManager) commandEnvironment(db *inventory.Store, s site.Site, revision int64, migration bool) (site.Environment, error) {
+func (m SiteManager) commandEnvironment(db *inventory.Store, s site.Site, c site.Candidate, migration bool) (site.Environment, error) {
 	var env site.Environment
 	key, err := os.ReadFile(m.host.key())
 	if err != nil {
 		return env, err
 	}
-	settings, err := db.Settings(s, revision, key)
+	settings, err := db.Settings(s, c.Config, key)
 	if err != nil {
 		return env, err
 	}
 	s.FilterRecovery(settings)
+	// A site on its way online starts with its new address. What is saved
+	// changes only once visitors can reach it.
+	if v, found := settings[site.AddressVariable]; found {
+		moved, err := db.StartsMoved(s.ID, c.ID, v.Value)
+		if err != nil {
+			return env, err
+		}
+		if moved {
+			v.Value = "https://" + s.Domain
+			settings[site.AddressVariable] = v
+		}
+	}
 	if err = s.CheckIntegrations(settings); err != nil {
 		return env, err
 	}
@@ -44,8 +57,8 @@ func (m SiteManager) commandEnvironment(db *inventory.Store, s site.Site, revisi
 		if s.Database.State != "complete" {
 			return env, errors.New("database provisioning incomplete; repeat database create")
 		}
-		if revision >= s.Database.Config {
-			if err = attachDatabase(db, key, s, &env, migration); err != nil {
+		if c.Config >= s.Database.Config {
+			if err = attachDatabase(db, key, s, &env, migration, c.Names && s.ConnectionNames(settings) != nil); err != nil {
 				return env, err
 			}
 		}

@@ -2,11 +2,11 @@
 import Modal from '@nuxt/ui/components/Modal.vue'
 import Slideover from '@nuxt/ui/components/Slideover.vue'
 import { useDashboard } from './context.js'
-import ApplicationTypes from './ApplicationTypes.vue'
 import AuditExport from '../src/live/AuditExport.vue'
 import DeploymentDialog from '../src/live/DeploymentDialog.vue'
 import ApplicationDialog from '../src/live/ApplicationDialog.vue'
-export default { components: { AuditExport, ApplicationDialog, ApplicationTypes, DeploymentDialog }, setup: useDashboard,
+import ReviewPassword from './ReviewPassword.vue'
+export default { components: { AuditExport, ApplicationDialog, DeploymentDialog, ReviewPassword }, setup: useDashboard,
   computed: {
     longReview() {
       const m = this.modal
@@ -33,7 +33,7 @@ export default { components: { AuditExport, ApplicationDialog, ApplicationTypes,
       overlay: 'ksShade',
       content: [
         'ksModal', longReview ? 'reviewSide' : '',
-        modal?.kind === 'create' || ['metric', 'inspect', 'code', 'diff'].includes(modal?.kind) ? 'wide' : ''
+        ['metric', 'inspect', 'code', 'diff'].includes(modal?.kind) ? 'wide' : ''
       ]
     }"
   >
@@ -186,6 +186,7 @@ export default { components: { AuditExport, ApplicationDialog, ApplicationTypes,
               Type {{ modal.match }} to confirm
               <UInput variant="none" class="controlField" v-model="f.confirm" required />
             </label>
+            <ReviewPassword v-if="!s.live && modal.reviewPassword?.(f)" />
             <p class="red" role="alert" v-if="modal.error">{{ modal.error }}</p>
             <div class="end">
               <UButton v-if="modal.retryRead" type="button" variant="link" @click="modal.retryRead()">Check again</UButton>
@@ -210,159 +211,6 @@ export default { components: { AuditExport, ApplicationDialog, ApplicationTypes,
                 :class="{ danger: modal.danger }"
               >
                 {{ modal.tracking ? 'Close' : modal.label }}
-              </UButton>
-            </div>
-          </form>
-          <form v-else-if="modal.kind === 'create'" @submit.prevent="advance">
-            <template v-if="modal.step === 1">
-              <ApplicationTypes :selected="f.type" @choose="setType($event); advance()" />
-            </template>
-            <template v-if="modal.step === 2">
-              <p class="subform">{{ types[f.type][0] }} · Automatic HTTPS · Generated site user</p>
-              <label>
-                Domain
-                <UInput
-                  variant="none"
-                  class="controlField"
-                  v-model="f.domain"
-                  placeholder="shop.example.com"
-                  required
-                />
-              </label>
-
-              <div class="formgrid">
-                <template v-if="f.type === 7">
-                  <label>
-                    Site title
-                    <UInput variant="none" class="controlField" v-model="f.wpTitle" required />
-                  </label>
-                  <label>
-                    WordPress administrator
-                    <UInput variant="none" class="controlField" v-model="f.wpAdmin" required />
-                  </label>
-                  <label>
-                    Admin email
-                    <UInput variant="none" class="controlField" v-model="f.wpEmail" type="email" required />
-                  </label>
-                  <label class="row">
-                    <UCheckbox v-model="f.multi" />
-                    Multisite
-                  </label>
-                </template>
-                <label v-if="versions[types[f.type][0]]">
-                  {{ types[f.type][0] }} version
-                  <USelect
-                    v-model="f.version"
-                    :items="versions[types[f.type][0]]"
-                    class="ksSelect"
-                    :selected-icon="checkmark"
-                    :ui="{ content: 'ksChoices' }"
-                  >
-                    <template #trailing><Icon name="chevron-down" :size="15" /></template>
-                  </USelect>
-                </label>
-                <template v-if="[0, 7].includes(f.type)">
-                  <label>
-                    Engine
-                    <USelect
-                      v-model="f.engine"
-                      :items="['FrankenPHP', 'PHP-FPM']"
-                      class="ksSelect"
-                      :selected-icon="checkmark"
-                      :ui="{ content: 'ksChoices' }"
-                    >
-                      <template #trailing><Icon name="chevron-down" :size="15" /></template>
-                    </USelect>
-                  </label>
-                  <label v-if="f.type === 0">
-                    Build preset
-                    <USelect
-                      v-model="f.preset"
-                      :items="presets"
-                      class="ksSelect"
-                      :selected-icon="checkmark"
-                      :ui="{ content: 'ksChoices' }"
-                    >
-                      <template #trailing><Icon name="chevron-down" :size="15" /></template>
-                    </USelect>
-                  </label>
-                </template>
-                <template v-if="![2, 4].includes(f.type)">
-                  <label>
-                    Container port
-                    <UInput
-                      variant="none"
-                      class="controlField"
-                      type="number"
-                      v-model="f.port"
-                      min="1"
-                      max="65535"
-                      required
-                    />
-                  </label>
-                  <label>
-                    Health path
-                    <UInput variant="none" class="controlField" v-model="f.health" required pattern="/.*" />
-                  </label>
-                </template>
-              </div>
-              <template v-if="f.type === 2">
-                <label>
-                  Bundle directory
-                  <UInput variant="none" class="controlField" v-model="f.bundle" required />
-                </label>
-                <label class="row">
-                  <UCheckbox v-model="f.spa" />
-                  Single-page app fallback
-                </label>
-              </template>
-              <template v-else-if="f.type === 4">
-                <label>
-                  Health path
-                  <UInput variant="none" class="controlField" v-model="f.health" required />
-                </label>
-                <label>
-                  Approved upstream
-                  <UInput
-                    variant="none"
-                    class="controlField"
-                    type="url"
-                    v-model="f.upstream"
-                    required
-                    placeholder="https://origin.example"
-                  />
-                </label>
-              </template>
-              <template v-else>
-                <label>
-                  Release image
-                  <UInput
-                    variant="none"
-                    class="controlField"
-                    v-model="f.image"
-                    placeholder="Sample digest-pinned build"
-                  />
-                </label>
-                <label class="row">
-                  <UCheckbox v-model="f.database" />
-                  Create a private {{ f.type === 7 ? 'MySQL' : 'PostgreSQL' }} database
-                </label>
-              </template>
-            </template>
-            <p class="red" v-if="modal.error">{{ modal.error }}</p>
-            <div class="end" v-if="modal.step === 2">
-              <UButton
-                variant="link"
-                color="neutral"
-                type="button"
-                @click="modal.step === 1 ? dismiss() : modal.step--"
-                class="btn"
-              >
-                {{ modal.step === 1 ? 'Cancel' : 'Back' }}
-              </UButton>
-              <UButton variant="link" color="neutral" type="submit" class="primary">
-                Create site
-                <Icon name="arrow-right" />
               </UButton>
             </div>
           </form>

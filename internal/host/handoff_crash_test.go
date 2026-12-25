@@ -155,7 +155,7 @@ func TestHandoffCrash(t *testing.T) {
 		docker := &stageDocker{testDocker: &testDocker{port: state.Port}, runtime: "go1.26.0"}
 		r := &replicaDocker{processDocker: &processDocker{stageDocker: docker}, live: state.Live, identities: state.Identities, starts: state.Starts}
 		d := &crashHandoff{replicaDocker: r, routes: routes, state: state, path: path}
-		d.manager = SiteManager{layout{l[0], l[1], l[2], l[3], l[4]}, func() []Check { return nil }, func() error { return nil }, func() (candidateEngine, error) { return d, nil }, routes, false}
+		d.manager = SiteManager{layout{l[0], l[1], l[2], l[3], l[4]}, func() []Check { return nil }, func() error { return nil }, func() (candidateEngine, error) { return d, nil }, routes, false, siteTools{}}
 		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 		defer cancel()
 		must(t, d.manager.ServeAgent(ctx))

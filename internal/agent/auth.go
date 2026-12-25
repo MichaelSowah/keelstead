@@ -13,6 +13,7 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -41,9 +42,12 @@ type authenticator struct {
 	challenges []challenge
 	reviews    map[[32]byte]reviewedAction
 	grants     map[[32]byte]verificationGrant
+	previews   previews
 	// logReads admits one log read at a time across all sessions.
 	logReads       sync.Mutex
 	watchingDrafts bool
+	// lookups counts the registry lookups in progress.
+	lookups atomic.Int32
 }
 
 func (q *Queue) Management(authority func() string) management.Handler {
@@ -95,8 +99,16 @@ func (a *authenticator) deny(ctx context.Context, reason string) management.Resp
 
 func (a *authenticator) handle(ctx context.Context, r management.Request) management.Response {
 	id := uuid.NewString()
+	if r.Action == "preview_check" {
+		res, err := a.previewVisit(ctx, r)
+		if err != nil {
+			res = a.deny(ctx, "unavailable")
+		}
+		res.ID = id
+		return res
+	}
 	host := a.authority()
-	read := management.CatalogueRead(r.Action) || r.Action == "rollback_preview" || r.Action == "environments" || r.Action == "environment" || r.Action == "release" || r.Action == "sources" || r.Action == "candidate" || r.Action == "ci" || r.Action == "releases" || r.Action == "recent_releases" || r.Action == "domains" || r.Action == "databases" || r.Action == "backups" || r.Action == "settings" || r.Action == "processes" || r.Action == "staging" || r.Action == "server" || r.Action == "server_history" || r.Action == "services" || r.Action == "server_backups" || r.Action == "storage" || r.Action == "audit" || r.Action == "server_settings" || r.Action == "logs" || r.Action == "job" || r.Action == "jobs"
+	read := management.CatalogueRead(r.Action) || r.Action == "rollback_preview" || r.Action == "environments" || r.Action == "environment" || r.Action == "release" || r.Action == "sources" || r.Action == "candidate" || r.Action == "ci" || r.Action == "releases" || r.Action == "recent_releases" || r.Action == "domains" || r.Action == "databases" || r.Action == "backups" || r.Action == "settings" || r.Action == "processes" || r.Action == "staging" || r.Action == "server" || r.Action == "server_history" || r.Action == "services" || r.Action == "server_backups" || r.Action == "storage" || r.Action == "audit" || r.Action == "server_settings" || r.Action == "logs" || r.Action == "job" || r.Action == "jobs" || r.Action == "activity"
 	if host == "" || r.Host != host || ((!read && r.Action != "session" && r.Action != "invalid" || r.Origin != "") && r.Origin != "https://"+host) {
 		res := a.deny(ctx, "origin")
 		res.ID = id
@@ -105,7 +117,7 @@ func (a *authenticator) handle(ctx context.Context, r management.Request) manage
 	var res management.Response
 	var err error
 	deploy := r.Action == "env-set_lookup" || r.Action == "env-set_cancel" || management.DeploymentAction(strings.TrimSuffix(r.Action, "_preview"))
-	action := r.Action == "export_preview" || r.Action == "export_start" || r.Action == "export_page" || r.Action == "job_cancel" || r.Action == "reauth" || deploy || r.Action == "register" || r.Action == "register_preview" || r.Action == "rollback" || r.Action == "rollback_preview"
+	action := r.Action == "export_preview" || r.Action == "export_start" || r.Action == "export_page" || r.Action == "job_cancel" || r.Action == "reauth" || r.Action == "image_lookup" || r.Action == "preview_open" || r.Action == "preview_address" || deploy || r.Action == "register" || r.Action == "register_preview" || r.Action == "rollback" || r.Action == "rollback_preview"
 	if !action && (len(r.Body) != 0 || r.Action != "backup" && (r.Key != "" || r.Action != "release" && r.Revision != nil || !read && (r.Target != "" || r.Cursor != ""))) || r.Action != "retention" && r.Action != "jobs" && r.Action != "server_history" && r.Action != "logs" && r.Action != "staging" && r.Action != "settings" && r.Action != "processes" && r.View != "" {
 		r.Action = "invalid"
 	}
@@ -125,11 +137,15 @@ func (a *authenticator) handle(ctx context.Context, r management.Request) manage
 			res, err = a.handleAction(ctx, r)
 		case "export_preview", "export_start", "export_page":
 			res, err = a.dashboardExport(ctx, r)
+		case "image_lookup":
+			res, err = a.lookupImage(ctx, r)
+		case "preview_open", "preview_address":
+			res, err = a.previewRequest(ctx, r, id)
 		case "job_cancel":
 			res, err = a.cancelJob(ctx, r)
 		case "backup":
 			res, err = a.submitBackup(ctx, r)
-		case "catalogue", "host_catalogue", "retention", "backup_capacity", "environments", "environment", "release", "candidate", "ci", "sources", "releases", "recent_releases", "domains", "databases", "backups", "settings", "processes", "staging", "server", "server_history", "services", "server_backups", "storage", "audit", "server_settings", "logs", "job", "jobs":
+		case "catalogue", "host_catalogue", "retention", "backup_capacity", "environments", "environment", "release", "candidate", "ci", "sources", "releases", "recent_releases", "domains", "databases", "backups", "settings", "processes", "staging", "server", "server_history", "services", "server_backups", "storage", "audit", "server_settings", "logs", "job", "jobs", "activity":
 			res, err = a.read(ctx, r)
 		case "session":
 			res, err = a.session(ctx, r, false, id)
@@ -293,6 +309,7 @@ func (a *authenticator) session(ctx context.Context, r management.Request, logou
 		a.mu.Lock()
 		a.forgetGrantLocked(d, a.now())
 		delete(a.reviews, d)
+		a.closePreviewsLocked(d)
 		a.mu.Unlock()
 		return management.Response{Code: "logout_ok"}, tx.Commit()
 	}

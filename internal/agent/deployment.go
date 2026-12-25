@@ -9,6 +9,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -52,7 +53,9 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 	}
 	op, preview := strings.CutSuffix(r.Action, "_preview")
 	in, ok := management.ParseDeployment(r.Action, r.Body)
-	if !ok || (serverAction(op) && r.Target != "") || (!serverAction(op) && !backup.ValidID(r.Target)) || !backup.ValidID(actor) || len(r.Password) != 0 || r.Cursor != "" || r.Revision != nil || preview && r.Key != "" || !preview && !backup.ValidID(r.Key) {
+	setup := setupAction(op)
+	untargeted := serverAction(op) || op == "setup"
+	if !ok || untargeted && r.Target != "" || !untargeted && !backup.ValidID(r.Target) || !backup.ValidID(actor) || len(r.Password) != 0 || r.Cursor != "" || r.Revision != nil || preview && r.Key != "" || !preview && !backup.ValidID(r.Key) {
 		return a.deny(ctx, "invalid"), nil
 	}
 	data, _ := json.Marshal(in)
@@ -66,14 +69,25 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 			return old, e
 		}
 	}
-	if op == "env-set" {
+	if op == "env-set" || setup {
 		if preview {
 			in.Draft = uuid.NewString()
+			if op == "setup" {
+				if in.Setup.Access == "private" && !a.offered(d, in.Setup.Domain) {
+					return a.deny(ctx, "address_expired"), nil
+				}
+				// Every stage of this request uses the site ID from here on.
+				in.Setup.Environment = uuid.NewString()
+				r.Target = in.Setup.Environment
+			}
 		} else {
 			a.mu.Lock()
 			review := a.reviews[d]
 			a.mu.Unlock()
-			if review.draft == nil || review.draft.id != in.Draft || review.draft.actor != actor || review.Environment != r.Target || review.Plan != in.Plan || !a.now().Before(review.until) {
+			if op == "setup" {
+				r.Target = review.Environment
+			}
+			if review.draft == nil || review.draft.id != in.Draft || review.draft.actor != actor || review.Operation != op || review.Environment != r.Target || review.Plan != in.Plan || !a.now().Before(review.until) {
 				// A concurrent acceptance can consume the draft between
 				// the first lookup and acquiring the review lock.
 				if old, e := a.retryAction(ctx, a.s.db, stamp); old.Code != "" || e != nil {
@@ -81,7 +95,7 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 				}
 				return a.deny(ctx, "draft_expired"), nil
 			}
-			in.Value = &review.draft.value
+			in.Value, in.Setup = review.draft.value, review.draft.setup
 		}
 	}
 	q := a.queue
@@ -97,6 +111,12 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 		}
 		r.Target = b.Server
 	}
+	if setup {
+		// The digest covers the revision. The form has no field for it.
+		in.Expected = p.Revision
+		p.Draft = in.Draft
+	}
+	p.Requires = management.Requires(p)
 	current, _, e := a.authenticated(ctx, d, false)
 	if errors.Is(e, sql.ErrNoRows) || current != actor || a.authority() != r.Host {
 		return a.deny(ctx, "session"), nil
@@ -110,21 +130,25 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 		refusal = planError(err)
 	case b.Environment != r.Target || p.Action != op || !management.PlanHash.MatchString(p.Plan):
 		refusal = "unavailable"
+	case !preview && (len(p.Missing) > 0 || p.MissingKey):
+		refusal = "invalid"
+	case !preview && p.DNS == "missing":
+		refusal = "dns_missing"
 	case preview:
 		if days := expiryDays[op]; days > 0 {
 			p.IfAcceptedNow = a.now().Unix() + days*86400
 		}
-		if op == "env-set" {
-			if !a.saveDraft(d, actor, r.Target, p, *in.Value) {
+		if op == "env-set" || setup {
+			if !a.saveDraft(d, r.Target, p, reviewDraft{p.Draft, actor, in.Value, in.Setup}) {
 				return a.deny(ctx, "unavailable"), nil
 			}
-		} else if p.Protected {
+		} else if slices.Contains(p.Requires, "password") {
 			a.reviewed(d, r.Target, op, p.Plan)
 		}
 		return management.Response{Code: "deployment_preview", Deployment: &p}, nil
-	case op == "stage-promote" && (in.SchemaUnchanged != (p.Type != "proxy" && p.Type != "static") || !p.Protected):
+	case op == "stage-promote" && in.SchemaUnchanged != (p.Type != "proxy" && p.Type != "static"):
 		refusal = "invalid"
-	case management.Typed(op) && in.Domain != p.Domain:
+	case !confirmed(p.Requires, in.Domain, p.Domain):
 		refusal = "invalid"
 	case in.Publish != p.Publish || in.Expected != p.Revision || in.Plan != p.Plan:
 		refusal = "stale_plan"
@@ -145,12 +169,26 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 		return empty, errors.New("dispatcher busy")
 	}
 	defer q.mu.Unlock()
-	return a.acceptAction(ctx, r, d, stamp, input, b, refusal)
+	return a.acceptAction(ctx, r, d, stamp, input, b, p.Requires, refusal)
 }
 
-type envDraft struct{ id, actor, value string }
+func setupAction(op string) bool { return op == "setup" || op == "setup-continue" }
 
-func (a *authenticator) saveDraft(d [32]byte, actor, target string, p management.DeploymentPlan, value string) bool {
+// confirmed checks the typed site name. A name that was not asked for is
+// optional, but a wrong one always means the wrong site.
+func confirmed(requires []string, typed, name string) bool {
+	return typed == name || typed == "" && !slices.Contains(requires, "domain")
+}
+
+// reviewDraft holds entered values between a review and its submission, in
+// memory only and for two minutes.
+type reviewDraft struct {
+	id, actor string
+	value     *string
+	setup     *management.Setup
+}
+
+func (a *authenticator) saveDraft(d [32]byte, target string, p management.DeploymentPlan, draft reviewDraft) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	now := a.now()
@@ -170,7 +208,7 @@ func (a *authenticator) saveDraft(d [32]byte, actor, target string, p management
 	}
 	a.forgetGrantLocked(d, now)
 	life := 120 * time.Second
-	a.reviews[d] = reviewedAction{draft: &envDraft{p.Draft, actor, value}, Verification: management.Verification{Environment: target, Operation: "env-set", Plan: p.Plan}, until: now.Add(life)}
+	a.reviews[d] = reviewedAction{draft: &draft, Verification: management.Verification{Environment: target, Operation: p.Action, Plan: p.Plan}, until: now.Add(life)}
 	if !a.watchingDrafts {
 		a.watchingDrafts = true
 		time.AfterFunc(time.Second, a.sweepDrafts)

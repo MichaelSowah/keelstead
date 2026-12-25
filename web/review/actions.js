@@ -1,17 +1,25 @@
 // Simulated actions for the design review. The installed console never imports this file.
 import { reactive, ref, computed, nextTick, h, watch } from 'vue'
 import { serviceSite, targetLabel, resolvedPath, destination, upstreamError } from '../dashboard/serving.js'
-import { types, versions, metrics, marks, presets, schedule, statuses, about, privateOps, badges } from '../dashboard/data.js'
+import { versions } from '../dashboard/data.js'
 import { Icon, editorFields, calendarDay, clock, when, snapshot, enabled, yes, sl, stamp } from '../dashboard/model.js'
-import { site, makeStage, newID } from './fixture.js'
+import { makeStage, newID } from './fixture.js'
+import { walkthrough } from './flow.js'
 
 export function reviewActions(ctx) {
   const { act, active, add, centerActiveTab, choose, confirm, curr, dismiss, download, editing, exists, form, fsUI, health, host, inlineAt, jump, label, modal, note, open, s, serverNav, serverTabs, tab, tabs, validDomain } = ctx
   const uuid = (id) => '718a6210-75da-426a-b1cb-' + String(id).padStart(12, '0')
+  const flow = walkthrough({ s, confirm, validDomain, exists, route, go, job, note, makeBackup, activate })
+  s.flow = flow
+  const create = flow.create
   function route() {
     fsUI.picking = false
+    flow.variable = null
     const [, area, id, sub] = location.hash.split('/')
     if (area === 'sign-in' || area === 'create-account') {
+      flow.page = ''
+      flow.form.vars = []
+      flow.form.keyValue = ''
       dismiss()
       s.mobile = false
       s.account = false
@@ -46,6 +54,11 @@ export function reviewActions(ctx) {
       : s.area === 'server'
         ? serverNav.find(([p]) => sl(p) === id)?.[0] || 'Overview'
         : 'Sites'
+    flow.page = flow.resolve(area === 'sites' ? id : '', sub)
+    if (flow.page) {
+      s.area = 'walkthrough'
+      s.page = { new: 'Add site', configure: 'Configure site', progress: 'Progress', update: 'Deploy update', visit: 'Preview' }[flow.page]
+    }
     s.tab = serverTabs.value.find((t) => sl(t) === sub) || serverTabs.value[0] || ''
     s.mobile = false
     s.account = false
@@ -233,6 +246,7 @@ export function reviewActions(ctx) {
   }
   function capture(a, request) {
     if (a.capture && !a.capture.done) return
+    const page = s.page
     const j = job('Capture backup', a.name, 'Waiting')
     s.notice = ''
     a.capture = { id: j.id, revision: a.rev, request, done: false, state: 'Waiting' }
@@ -243,7 +257,8 @@ export function reviewActions(ctx) {
       c.done = true
       c.state = 'Succeeded'
       j.state = 'Succeeded'
-      record('Backup completed', a.name)
+      record('Backup completed', a.name, false)
+      flow.result(page === 'Sites' ? null : a, 'Backup completed for ' + a.name + '. Verification is separate.', page)
     }
     setTimeout(() => {
       if (!c.done) {
@@ -255,7 +270,7 @@ export function reviewActions(ctx) {
   }
   function startBackup(a) {
     const fromSites = s.area === 'sites'
-    if (!fromSites || s.error?.site === a.id || (a.capture && !a.capture.done)) go('Backups', a)
+    if (s.error?.site === a.id || (a.capture && !a.capture.done)) go('Backups', a)
     if (s.error?.site === a.id || (a.capture && !a.capture.done)) return
     const rev = a.rev
     confirm(
@@ -268,7 +283,7 @@ export function reviewActions(ctx) {
           return simulate('409')
         }
         capture(a, crypto.randomUUID())
-        if (fromSites) note('Backup requested · ' + a.name)
+        flow.result(fromSites ? null : a, 'Backing up ' + a.name + '…')
       },
       {
         facts: [
@@ -280,17 +295,22 @@ export function reviewActions(ctx) {
       }
     )
   }
-  function record(action, target = curr.value?.name || host) {
+  function record(action, target = curr.value?.name || host, announce = true) {
     s.activity.unshift({ action, target, age: 0, actor: 'Michael Sowah' })
-    note(action + ' · ' + target)
+    if (!announce) return
+    if (curr.value && [curr.value.name, curr.value.stage?.name].includes(target)) flow.result(curr.value, action)
+    else if (s.area === 'sites') flow.result(null, action + ' · ' + target)
+    else note(action + ' · ' + target)
   }
   function job(name, target, state = 'Succeeded') {
     const j = { id: newID(), name, target, state, age: 0 }
     s.jobs.unshift(j)
-    record(name, target)
+    record(name, target, state === 'Succeeded')
     return s.jobs[0]
   }
   function taskDetails(j) {
+    const deployment = flow.runs.find(r => r.task.id === j.id)
+    if (deployment) return flow.progress(deployment)
     const modes = {
       Review: 'Inspect the affected site before acknowledging this hold. A running migration must settle first.',
       Waiting: s.paused ? 'Waiting for the agent to resume.' : 'Waiting for an earlier operation.',
@@ -346,91 +366,7 @@ export function reviewActions(ctx) {
       [0.68, 0.82, 0.76, 0.73]
     ][i][s.range]
   }
-  function create() {
-    open({
-      kind: 'create',
-      title: 'Add site',
-      step: 1,
-      values: {
-        type: 0,
-        user: '',
-        wpTitle: 'My site',
-        wpAdmin: 'editor',
-        wpEmail: 'editor@example.test',
-        multi: false,
-        domain: '',
-        database: true,
-        version: '8.4',
-        engine: 'FrankenPHP',
-        preset: 'Generic PHP',
-        port: 8080,
-        health: '/health',
-        image: '',
-        upstream: '',
-        bundle: 'dist',
-        spa: false
-      }
-    })
-  }
-  function setType(i) {
-    const f = modal.value.values
-    Object.assign(f, {
-      type: i,
-      version: types[i][3],
-      database: [0, 7].includes(i),
-      preset: i === 7 ? 'WordPress' : 'Generic PHP',
-      port: i === 5 ? 3000 : 8080
-    })
-  }
-  function advance() {
-    const m = modal.value,
-      v = m.values
-    m.error = ''
-    v.domain = v.domain.trim().toLowerCase()
-    if (m.step === 2 && (!validDomain(v.domain) || exists(v.domain))) {
-      m.error = 'Choose a valid, unused domain.'
-      return
-    }
-    if (m.step < 2) {
-      m.step++
-      return
-    }
-    if (v.type === 4 && (m.error = upstreamError(v.upstream))) return
-    const a = site(v.domain, v.type, 1, null, 0, 'Initial release')
-    a.user = v.user || a.user
-    if (v.type === 7)
-      a.wp = {
-        Title: v.wpTitle,
-        Administrator: v.wpAdmin,
-        Email: v.wpEmail,
-        Multisite: v.multi ? 'Enabled' : 'Disabled'
-      }
-    a.version = v.version
-    a.settings['HTTP port'] = String(v.port)
-    a.settings['Health path'] = v.health
-    if (a.php) {
-      a.runtime = v.engine
-      a.settings['Build preset'] = v.preset
-    }
-    if (v.type === 2) {
-      a.settings['SPA fallback'] = v.spa ? 'Enabled' : 'Disabled'
-      a.settings['Bundle'] = v.bundle
-    }
-    if (v.type === 4) a.settings.Upstream = new URL(v.upstream).origin
-    if (v.image) a.settings.Source = v.image
-    if (v.database && a.container)
-      a.db.push({
-        Database: 'app_' + a.id,
-        Engine: v.type === 7 ? 'MySQL 8' : 'PostgreSQL 16',
-        Owner: 'role_' + a.id,
-        Size: '0 MB',
-        Status: 'Ready'
-      })
-    s.sites.unshift(a)
-    job('Application created', a.name)
-    go('Overview', a)
-  }
-  function clone(a, candidate = null) {
+  function clone(a, candidate = null, update = '', migration = false) {
     const existing = a.stage
     const fields = [
       'Staging domain',
@@ -460,6 +396,11 @@ export function reviewActions(ctx) {
           source: a.type === 4 ? candidate?.Upstream || v['Separate upstream'] : a.settings.Source,
           revision: (existing?.revision || 0) + 1
         })
+        if (update) {
+          stage.source = update
+          stage.reviewUpdate = true
+          if (migration) stage.migration = 'Additive migration'
+        }
         if (candidate) {
           stage.pending = candidate
           delete a.pending
@@ -467,6 +408,7 @@ export function reviewActions(ctx) {
         a.stage = stage
         job('Created private clone', stage.name)
         go('Staging', a)
+        flow.result(a, 'Private copy ready at ' + stage.name + '. Run checks before promoting it.')
       },
       existing ? 'Replace private copy' : 'Create private copy',
       (existing ? 'This replaces the previous staging copy. ' : '') +
@@ -489,7 +431,7 @@ export function reviewActions(ctx) {
       st.testing = false
       st.checks = true
       j.state = 'Succeeded'
-      note('Staging checks passed')
+      if (a.stage === st) flow.result(a, 'Staging checks passed.', 'Staging')
     }, 1400)
   }
   function changeStage(a) {
@@ -537,17 +479,21 @@ export function reviewActions(ctx) {
     s.backups.unshift(copy)
     if (a) a.age = 0
   }
-  function activate(a, title, version = a.version, source = 'Michael Sowah') {
+  function activate(a, title, version = a.version, source = 'Michael Sowah', task, variablesCurrent = true) {
     if (title === 'Promoted from staging' && a.stage?.pending) {
       Object.assign(a.settings, a.stage.pending)
       a.runtime = a.stage.pending.Engine || a.runtime
+    }
+    if (a.restartRequired && variablesCurrent) {
+      a.environmentMessage = 'The new release is using all saved variables.'
+      a.restartRequired = false
     }
     a.rev++
     a.version = version
     a.stopped = false
     a.releases.unshift({ rev: a.rev, title, age: 0, version, by: source })
     a.logs.unshift(['Application', 'INFO', 'Activated r' + a.rev])
-    job(title, a.name)
+    if (!task) job(title, a.name)
   }
   function promote(a) {
     const st = a.stage
@@ -561,8 +507,9 @@ export function reviewActions(ctx) {
         if (st.migration !== 'No migration')
           a.migrations = [...(a.migrations || []), 'Expand schema · r' + (a.rev + 1)]
         activate(a, 'Promoted from staging', st.version)
+        if (st.reviewUpdate) a.updated = true
         a.stage = null
-        go('Overview', a)
+        flow.result(a, 'Promotion complete. Revision r' + a.rev + ' is serving traffic.')
       },
       {
         facts: [
@@ -577,22 +524,23 @@ export function reviewActions(ctx) {
     )
   }
   function rollback(a, r = a.releases[1]) {
-    if (!r) return
+    if (!r || flow.pending(a)) return
+    const revision = a.rev
     confirm(
-      'Roll back release',
-      'Routes will switch to the selected code. Database changes and current uploads remain. A second rollback may bring back a failing release.',
+      'Roll back ' + a.name + '?',
+      'Traffic will switch to the selected release. Database changes and uploads will stay as they are.',
       'Roll back',
       () => {
+        if (flow.pending(a)) return flow.result(a, flow.rollbackReason(a))
+        if (a.rev !== revision) return flow.result(a, 'The release changed. Review it again before rolling back.')
         activate(a, 'Rollback to r' + r.rev, r.version)
-        go('Deployments', a)
+        flow.result(a, 'Rolled back to r' + r.rev + ' as r' + a.rev + '. Database and uploads were kept.')
       },
       {
         facts: [
-          ['Application', a.name],
           ['Current', 'r' + a.rev],
           ['Target', 'r' + r.rev + ' · ' + r.title]
-        ],
-        match: a.name
+        ]
       }
     )
   }
@@ -601,42 +549,7 @@ export function reviewActions(ctx) {
       choose('Deploy an application', deploy)
       return
     }
-    form(
-      'Deploy release',
-      [
-        'Release label',
-        a.type === 4 ? 'Upstream' : a.type === 2 ? 'Bundle' : 'Image',
-        ...(versions[a.kind] ? [['Version', versions[a.kind]]] : []),
-        ['Health check', ['Pass', 'Simulate failure']]
-      ],
-      {
-        'Release label': 'Production hotfix',
-        Image: a.settings.Source + ' · pinned build #' + (a.rev + 1),
-        Bundle: 'site-' + (a.rev + 1) + '.tar.gz',
-        Upstream: a.settings.Upstream,
-        Version: a.version,
-        'Health check': 'Pass'
-      },
-      (v) => {
-        if (v['Health check'] !== 'Pass') {
-          job('Candidate failed health check', a.name, 'Failed')
-          note('Health check failed. Traffic remains on r' + a.rev)
-          return
-        }
-        if (a.type === 4) a.settings.Upstream = new URL(v.Upstream).origin
-        activate(a, v['Release label'], v.Version)
-        go('Deployments', a)
-      },
-      'Deploy release',
-      'Only a healthy candidate receives traffic. This will make existing staging baselines stale.'
-    )
-    if (a.type === 4) modal.value.validate = (v) => upstreamError(v.Upstream)
-    if (s.area === 'sites')
-      modal.value.facts = [
-        ['Domain', a.name],
-        ['Live revision', 'r' + a.rev],
-        ...(a.stopped ? [['On success', 'Site starts receiving traffic']] : [])
-      ]
+    flow.update(a)
   }
   function backup(a) {
     if (a && !a.all) return startBackup(a)
@@ -696,6 +609,10 @@ export function reviewActions(ctx) {
       a.stopped ? 'Start site' : 'Stop site',
       () => {
         a.stopped = !a.stopped
+        if (!a.stopped && a.restartRequired) {
+          a.restartRequired = false
+          a.environmentMessage = 'Site started with all saved variables.'
+        }
         record(a.stopped ? 'Site stopped' : 'Site started', a.name)
       }
     )
@@ -708,9 +625,10 @@ export function reviewActions(ctx) {
       () => {
         a.retired = true
         job('Site retired', a.name)
-        go('Storage & backups', null, 'Retired sites')
+        go()
+        flow.result(null, a.name + ' retired. Its files and backups were kept.')
       },
-      { match: a.name, danger: true }
+      { match: a.name, danger: true, reviewPassword: () => true }
     )
   }
   function edit(title, obj, fields, after = () => {}, text = '') {
@@ -728,6 +646,10 @@ export function reviewActions(ctx) {
     )
   }
   function editList(label, list, fields, defaults = {}, item = null, after = () => {}) {
+    if (label === 'variable') {
+      flow.variable = { site: curr.value, item }
+      return
+    }
     form(
       (item ? 'Edit ' : 'Add ') + label,
       fields,
@@ -743,6 +665,10 @@ export function reviewActions(ctx) {
     )
   }
   function remove(label, list, item) {
+    if (label === 'variable') {
+      flow.variable = { site: curr.value, item, removing: true }
+      return
+    }
     confirm(
       'Remove ' + label + '?',
       'This removes the selected entry from the preview.',
@@ -752,7 +678,7 @@ export function reviewActions(ctx) {
         if (i >= 0) list.splice(i, 1)
         record('Removed ' + label)
       },
-      { danger: true }
+      { danger: true, reviewPassword: () => label === 'schedule' && item.Status === 'Enabled' }
     )
   }
   function editWorker(a, w) {
@@ -804,7 +730,7 @@ export function reviewActions(ctx) {
         })
         record('File listing updated')
       },
-      folder ? 'Create folder' : blank ? 'Create file' : 'Simulate upload',
+      folder ? 'Create folder' : blank ? 'Create file' : 'Choose sample file',
       'Enter a sample name. No file is read from your device.'
     )
     modal.value.validate = (v) =>
@@ -870,6 +796,9 @@ export function reviewActions(ctx) {
       },
       item
     )
+    modal.value.reviewPassword = (values) =>
+      (item?.Status === 'Enabled' && values.Status === 'Disabled') ||
+      (item?.Destination?.startsWith('Local + ') && values.Destination === 'Local')
   }
   function service(v, action) {
     confirm(
@@ -1550,5 +1479,5 @@ export function reviewActions(ctx) {
     if (!location.hash) history.replaceState(null, '', '#/sites')
     route()
   }
-  return { accountEdit, activate, advance, backup, capture, changeStage, clone, cooldown, create, dbUser, deploy, directory, drafts, dropStage, edit, editDomains, editList, editWorker, expiry, fileActions, fileAdd, fileSet, fm, go, job, leaveAuth, login, logout, logs, exportLogs, makeBackup, manualSnapshot, metricData, metricVal, newDB, pause, problems, promote, purge, readAdminSetup, record, remove, resolveError, retire, rollback, rootPath, route, runCapture, runChecks, scheduleBackup, serverReload, service, setType, setupKey, simulate, startBackup, stopSite, switchAuth, syncAdminSetup, taskDetails, testStage, tick, uuid, start }
+  return { accountEdit, activate, backup, capture, changeStage, clone, cooldown, create, dbUser, deploy, directory, drafts, dropStage, edit, editDomains, editList, editWorker, expiry, fileActions, fileAdd, fileSet, fm, go, job, leaveAuth, login, logout, logs, exportLogs, makeBackup, manualSnapshot, metricData, metricVal, newDB, pause, problems, promote, purge, readAdminSetup, record, remove, resolveError, retire, rollback, rootPath, route, runCapture, runChecks, scheduleBackup, serverReload, service, setupKey, simulate, startBackup, stopSite, switchAuth, syncAdminSetup, taskDetails, testStage, tick, uuid, start }
 }

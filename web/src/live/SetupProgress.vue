@@ -1,0 +1,85 @@
+<script setup>
+// Creating a site, on the server's own stages. Closing the page leaves the job
+// running. A setup that stopped continues with only what is left.
+import { computed, reactive, watch } from 'vue'
+import { useDashboard } from '../../dashboard/context.js'
+import { keyError, valueError } from '../../dashboard/siteDraft.js'
+import OperatorPassword from './OperatorPassword.vue'
+
+const { s, go } = useDashboard()
+const flow = computed(() => s.setup)
+const v = computed(() => flow.value.view)
+const labels = { continue: 'Continue', change: 'Change settings', job: 'View job', overview: 'Open site' }
+const icons = { done: 'circle-check', running: 'loader', failed: 'circle-alert', unknown: 'circle-question-mark' }
+const given = reactive({ values: {}, key: '', password: '' })
+function clear() { Object.assign(given, { values: {}, key: '', password: '' }) }
+watch(() => [flow.value.job, flow.value.needs], ([job, needs], [before]) => { if (job !== before || !needs) clear() })
+async function proceed() {
+  const { needs } = flow.value
+  const wrong = needs.variables.map((name) => given.values[name] ? valueError(name, given.values[name]) : 'Enter a value for ' + name + '.').find(Boolean)
+    || needs.key && keyError(given.key)
+  if (wrong && !flow.value.retry) return (flow.value.problem = wrong)
+  const sent = { values: { ...given.values }, key: given.key, password: given.password }
+  given.password = ''
+  await flow.value.proceed(sent)
+}
+</script>
+<template>
+  <div class="flowNarrow">
+    <UButton class="link backLink" variant="link" @click="go()"><Icon name="arrow-left" /> Sites</UButton>
+    <p v-if="!v && !flow.problem" role="status">Loading…</p>
+    <template v-if="v">
+      <h1>{{ v.title }}</h1>
+      <p role="status">{{ v.text }}</p>
+      <section v-if="v.hints.length" class="card">
+        <h2>Check the image</h2>
+        <ul class="setupHints"><li v-for="hint in v.hints" :key="hint">{{ hint }}</li></ul>
+      </section>
+      <form v-if="flow.needs" class="card" autocomplete="off" @submit.prevent="proceed" @input="flow.problem = ''">
+        <h2>{{ flow.needs.variables.length || flow.needs.key ? 'Enter these values again' : 'Confirm your password' }}</h2>
+        <p v-if="flow.needs.variables.length || flow.needs.key">Setup stopped before they were saved.</p>
+        <label v-for="name in flow.needs.variables" :key="name">{{ name }}
+          <UInput v-model="given.values[name]" type="password" autocomplete="new-password" class="controlField" variant="none" required />
+        </label>
+        <label v-if="flow.needs.key">Existing application key
+          <UInput v-model="given.key" type="password" autocomplete="new-password" class="controlField" variant="none" placeholder="base64:…" required />
+        </label>
+        <template v-if="flow.needs.password">
+          <p>The database already has tables. Migrations can change or remove data.</p>
+          <OperatorPassword v-if="!flow.retry" v-model="given.password" />
+        </template>
+        <p v-if="flow.problem" class="red" role="alert">{{ flow.problem }}</p>
+        <div class="row wrap flowButtons">
+          <UButton type="submit" class="primary" variant="link" :disabled="flow.busy">{{ flow.retry ? 'Retry same request' : 'Continue' }}</UButton>
+          <UButton class="btn" variant="link" @click="flow.choose('overview')">Open site</UButton>
+        </div>
+      </form>
+      <section v-if="v.steps.length" class="card flowSteps">
+        <div class="flowTrack" role="progressbar" aria-label="Deployment progress" :aria-valuenow="v.done" :aria-valuemax="v.steps.length">
+          <div :style="{ width: ((v.done + (v.kind === 'working' ? 0.4 : 0)) / v.steps.length) * 100 + '%' }"></div>
+        </div>
+        <ol aria-live="polite">
+          <li v-for="step in v.steps" :key="step.id" :class="{ complete: step.state === 'done', current: step.state === 'running' }">
+            <Icon :name="icons[step.state] || 'circle'" :class="{ spin: step.state === 'running', red: step.state === 'failed' }" :size="19" />
+            {{ step.label }} <small>{{ step.note }}</small>
+          </li>
+        </ol>
+        <details>
+          <summary>Technical details</summary>
+          <code>Job {{ v.job }}</code>
+          <code v-if="v.code">Result {{ v.code }}</code>
+        </details>
+      </section>
+      <div v-if="v.actions.length && !flow.needs" class="row wrap flowButtons">
+        <UButton v-for="(action, i) in v.actions" :key="action" :class="i ? 'btn' : 'primary'" variant="link" :disabled="flow.busy" @click="flow.choose(action)">
+          {{ action === 'continue' && flow.retry ? 'Retry same request' : labels[action] }}
+        </UButton>
+      </div>
+    </template>
+    <p v-if="flow.problem && !flow.needs" class="red" role="alert">{{ flow.problem }}</p>
+  </div>
+</template>
+<style scoped>
+.setupHints { margin: 10px 0 0; padding-left: 20px; list-style: disc; }
+.flowNarrow .setupHints li { display: list-item; padding: 5px 0; border: 0; }
+</style>

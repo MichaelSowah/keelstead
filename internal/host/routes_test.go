@@ -58,13 +58,13 @@ func (r *testRoutes) Verify(ctx context.Context, s site.Site) error {
 
 func TestActivationRecoveryAndRollback(t *testing.T) {
 	l, o, _ := sandbox(t)
-	_, err := l.initialize(o, testMount)
+	_, err := initFirst(l, o)
 	must(t, err)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) }))
 	defer srv.Close()
 	d := &testDocker{port: uint16(srv.Listener.Addr().(*net.TCPAddr).Port)}
 	routes := &testRoutes{file: routing.Config{File: []byte(routing.Bootstrap)}}
-	m := SiteManager{l, func() []Check { return nil }, func() error { return nil }, func() (candidateEngine, error) { return d, nil }, routes, false}
+	m := SiteManager{l, func() []Check { return nil }, func() error { return nil }, func() (candidateEngine, error) { return d, nil }, routes, false, siteTools{}}
 	const domain = "demo.test"
 	const repo = "ghcr.io/team/demo"
 	a := repo + "@sha256:" + strings.Repeat("a", 64)
@@ -165,13 +165,13 @@ func equal(a, b routing.Config) bool {
 
 func TestFailedRepairLeavesNeighborWritable(t *testing.T) {
 	l, o, _ := sandbox(t)
-	_, err := l.initialize(o, testMount)
+	_, err := initFirst(l, o)
 	must(t, err)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) }))
 	defer srv.Close()
 	d := &testDocker{port: uint16(srv.Listener.Addr().(*net.TCPAddr).Port)}
 	routes := &testRoutes{file: routing.Config{File: []byte(routing.Bootstrap)}}
-	m := SiteManager{l, func() []Check { return nil }, func() error { return nil }, func() (candidateEngine, error) { return d, nil }, routes, false}
+	m := SiteManager{l, func() []Check { return nil }, func() error { return nil }, func() (candidateEngine, error) { return d, nil }, routes, false, siteTools{}}
 	const domain = "demo.test"
 	const repo = "ghcr.io/team/demo"
 	a := repo + "@sha256:" + strings.Repeat("a", 64)
@@ -272,13 +272,13 @@ func TestAbruptRouteInterruption(t *testing.T) {
 		t.Fatal("child did not exit")
 	}
 	l, o, _ := sandbox(t)
-	_, err := l.initialize(o, testMount)
+	_, err := initFirst(l, o)
 	must(t, err)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) }))
 	defer srv.Close()
 	d := &testDocker{port: uint16(srv.Listener.Addr().(*net.TCPAddr).Port)}
 	r := &testRoutes{file: routing.Config{File: []byte(routing.Bootstrap)}}
-	m := SiteManager{l, func() []Check { return nil }, func() error { return nil }, func() (candidateEngine, error) { return d, nil }, r, false}
+	m := SiteManager{l, func() []Check { return nil }, func() error { return nil }, func() (candidateEngine, error) { return d, nil }, r, false, siteTools{}}
 	const repo = "ghcr.io/example/demo"
 	const domain = "demo.test"
 	_, err = m.Create(site.Spec{Domain: domain, Type: "docker", Port: 8080, Health: "/"})

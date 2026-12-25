@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/postgres"
@@ -49,6 +50,29 @@ func (l layout) checkRestore() error {
 	return nil
 }
 
+// checkNew refuses to restore over a server that was ever used. Backups and
+// jobs live beside the inventory. The first version keeps its old rule.
+func (l layout) checkNew(ctx context.Context, live *inventory.Store) error {
+	if err := live.CheckNew(ctx); err != nil {
+		return err
+	}
+	if v, err := live.BackupSchema(); err != nil || v == 1 {
+		return err
+	}
+	kept, err := os.ReadDir(l.backups())
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if len(kept) > 0 {
+		return errors.New("restore requires an empty target; this server has a backup")
+	}
+	queue := filepath.Join(l.data, "queue.db")
+	if _, err = os.Lstat(queue); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return agent.CheckUnused(ctx, queue)
+}
+
 // Restore uses a private, unpublished inventory copy. Both preview and
 // confirmation independently check the complete archive under the host lock.
 func (m SiteManager) Restore(ctx context.Context, id, path, confirm string, in io.Reader) (plan RestorePlan, err error) {
@@ -65,9 +89,9 @@ func (m SiteManager) Restore(ctx context.Context, id, path, confirm string, in i
 	}
 	l := m.host
 	err = m.inventoryContext(asCaller(ctx, exclusive), true, func(live *inventory.Store, target inventory.Server) error {
-		v, e := live.BackupSchema()
-		if e != nil || v != 1 {
-			return errors.New("restore requires a newly initialized empty target")
+		e := l.checkNew(ctx, live)
+		if e != nil {
+			return e
 		}
 		if e = m.requireServices(); e != nil {
 			return e
@@ -300,7 +324,7 @@ func (m SiteManager) restoreStatic(ctx context.Context, tmp string, s site.Site,
 // Check settings and database secrets before creating the upload directory.
 func (m SiteManager) environmentForRestore(db *inventory.Store, s site.Site) (site.Environment, error) {
 	s.Uploads = false
-	return m.environment(db, s, s.Active.Config)
+	return m.environment(db, s, s.Active)
 }
 
 func (l layout) restoreUploads(tmp string, s site.Site, entries []backup.Entry) error {
@@ -428,7 +452,7 @@ func (m SiteManager) installRestore(ctx context.Context, db *inventory.Store, sn
 		s.Candidate.ImageID = images[s.Active.Image]
 		// There is no live web process on the new host yet.
 		s.Active.ContainerID = ""
-		env, e := m.environment(db, s, s.Candidate.Config)
+		env, e := m.environment(db, s, s.Candidate)
 		if e != nil {
 			return e
 		}

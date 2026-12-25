@@ -24,7 +24,7 @@ func TestSiteMigrationAndRegistration(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if err = s.Create("ubuntu-24.04", "recipient", ""); err != nil {
+	if err = createFirst(s, "ubuntu-24.04", "recipient", ""); err != nil {
 		t.Fatal(err)
 	}
 	h, err := s.Server()
@@ -121,7 +121,7 @@ func TestReservedManagementDomains(t *testing.T) {
 	db, err := Open(path, false)
 	must(err)
 	defer db.Close()
-	must(db.Create("ubuntu", "recipient", ""))
+	must(createFirst(db, "ubuntu", "recipient", ""))
 	h, err := db.Server()
 	must(err)
 	name := "ks-" + h.ID + ".localhost"

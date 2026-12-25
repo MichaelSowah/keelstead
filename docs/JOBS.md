@@ -46,7 +46,7 @@ From `v0.3.4-rc.1`, `keelstead backup history` reports `storage`, `stale_target`
 
 The agent is optional. Complete [installation and recovery confirmation](INSTALLATION.md) first. **Before the first queued operation**, verify a [full backup](BACKUP-RECOVERY.md#encrypted-backups), retain the matching binaries and save the configuration and application data. The first request that starts an inventory transaction can advance the whole host to schema 24, including a backup request. The v0.2.2 CLI reads through schema 22 and the initial v0.3.1 development build reads through schema 23. A binary downgrade alone cannot reverse the change. Neither agent startup nor dispatch applies the [schema 25 worker migration](CLI.md#worker-inventory-upgrade).
 
-Build both programs from the same checkout. Choose `amd64` or `arm64` to match the server. Transfer the two binaries and the [service unit](../packaging/systemd/keelstead-agent.service) to a private directory on the host.
+A release package already holds both programs and the unit. Otherwise build both programs from the same checkout. Choose `amd64` or `arm64` to match the server. Transfer the two binaries and the [service unit](../packaging/systemd/keelstead-agent.service) to a private directory on the host.
 
 ```bash
 mkdir -p bin/linux
@@ -64,6 +64,8 @@ systemctl daemon-reload
 systemctl enable --now keelstead-agent.service
 keelstead agent status
 ```
+
+The first start creates the queue. If the check reports a missing `agent.sock`, repeat it after a second.
 
 ## Submit and inspect
 
@@ -165,7 +167,7 @@ After an unexpected exit, only unstarted waiters return to the queue. A running 
 
 After a **single-site restore**, use the ordinary `keelstead job ack ID` after verifying the original effects and settling the linked operations. An imported site gets its own identity. Queued jobs keep their original targets and still undergo revision checks.
 
-A **whole-host restore** requires an empty, freshly initialized target and excludes the source queue. In rare cases the target agent may have stopped after marking a full backup running but before writing any inventory intent. Its local review hold can outlive the restore. Keep dispatch paused, inspect `keelstead agent status`, `keelstead job status ID` and `keelstead backup history`, and confirm that the old backup was requested on the empty target. Then run `keelstead job ack ID --after-host-restore` with that single request ID.
+A **whole-host restore** requires an empty, freshly initialized target and excludes the source queue. A server installed with v0.4.1 or later is refused as soon as its queue has held any job. The rest of this section applies to a target installed with an earlier release. In rare cases its agent may have stopped after marking a full backup running but before writing any inventory intent. Its local review hold can outlive the restore. Keep dispatch paused, inspect `keelstead agent status`, `keelstead job status ID` and `keelstead backup history`, and confirm that the old backup was requested on the empty target. Then run `keelstead job ack ID --after-host-restore` with that single request ID.
 
 This option requires the same target server, its original initialization UUID, a subsequent host restore and no matching request in the restored inventory. It cannot release a site hold or skip a migration check. Review remaining holds, cancel stale waiters and resume separately. Never copy the source queue, delete the queue file or edit the journal to clear a hold.
 

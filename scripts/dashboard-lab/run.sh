@@ -10,7 +10,7 @@ base=$(mktemp -d)
 base=$(cd "$base" && pwd -P)
 trap 'rm -rf "$base"' EXIT
 cp web/test/fixtures/deployment-reads.json "$base/"
-cp "$lab"/{browser.cjs,backups.cjs,folders.cjs,session.cjs,start.sh,server.txt} "$base/"
+cp "$lab"/{browser.cjs,add-site.cjs,create-site.cjs,private-app.cjs,backups.cjs,folders.cjs,updates.cjs,states.cjs,session.cjs,start.sh,server.txt} "$base/"
 sed -n 's/^const Version = "\(v[0-9.rcdev-]*\)"$/\1/p' internal/agent/types.go > "$base/version"
 grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+(-(dev|rc)\.[0-9]+)?' "$base/version"
 test -f cmd/keelstead-api/dist/manifest.json
@@ -19,7 +19,7 @@ test -f cmd/keelstead-api/dist/manifest.json
 # authorization and SQLite queue, with a deterministic host inspection fixture.
 sed 's/package main/package agent/' cmd/keelstead-api/pages.go > "$base/pages.txt"
 cp internal/management/session.go "$base/session.txt"
-echo 'func LabHandler(f func(*Request)Response,p http.Handler) http.Handler { return managementHTTP(sessionHTTP(f),p) }' >> "$base/session.txt"
+echo 'func LabHandler(f func(*Request)Response,p http.Handler) http.Handler { return previewHTTP(f,managementHTTP(sessionHTTP(f),p)) }' >> "$base/session.txt"
 cat > "$base/overlay.json" <<END
 {"Replace":{"$PWD/internal/management/session.go":"$base/session.txt","$PWD/internal/agent/lab_pages_test.go":"$base/pages.txt","$PWD/internal/agent/browser_test.go":"$base/server.txt","$PWD/internal/routing/dashboard_lab_test.go":"$lab/routes.txt"}}
 END
@@ -35,7 +35,12 @@ OUTPUT="$base/Caddyfile" go test -overlay="$base/overlay.json" -run '^TestLabCon
 podman build -t localhost/keelstead-dashboard-lab "$lab"
 # Each browser creates more than a page of jobs. Give both the same
 # initial database so the mixed CLI and dashboard history stays testable.
-for browser in chromium firefox; do
+jobs=()
+for browser in ${KS_BROWSERS:-chromium firefox}; do
   podman run --rm --network=none -e KS_BROWSER="$browser" -e KS_ONLY="${KS_ONLY:-}" --shm-size=512m -v "$base:/lab:ro" -v "$out:/results" \
-  -v "$PWD/cmd/keelstead-api/dist:/web:ro" localhost/keelstead-dashboard-lab bash /lab/start.sh
+  -v "$PWD/cmd/keelstead-api/dist:/web:ro" localhost/keelstead-dashboard-lab bash /lab/start.sh &
+  jobs+=($!)
 done
+failed=0
+for job in "${jobs[@]}"; do wait "$job" || failed=1; done
+exit $failed

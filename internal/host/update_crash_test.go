@@ -1,0 +1,292 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package host
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/inventory"
+	"github.com/keelstead/keelstead/internal/management"
+	"github.com/keelstead/keelstead/internal/routing"
+	"github.com/keelstead/keelstead/internal/site"
+)
+
+// crashPoint dies at the nth contact with anything outside the inventory.
+// Every record lies between two of them.
+type crashPoint struct{ left int }
+
+func (c *crashPoint) hit() {
+	if c.left--; c.left == 0 {
+		killCrashChild()
+	}
+}
+
+type crashEngine struct {
+	candidateEngine
+	at *crashPoint
+}
+
+func (d crashEngine) CheckNewBridges(ctx context.Context, n int) error {
+	d.at.hit()
+	return d.candidateEngine.CheckNewBridges(ctx, n)
+}
+func (d crashEngine) CheckBridge(ctx context.Context, s site.Site, ps []site.Process, n int) error {
+	d.at.hit()
+	return d.candidateEngine.CheckBridge(ctx, s, ps, n)
+}
+func (d crashEngine) Pull(ctx context.Context, image string) (string, error) {
+	d.at.hit()
+	return d.candidateEngine.Pull(ctx, image)
+}
+func (d crashEngine) Create(ctx context.Context, s site.Site, e site.Environment) (string, error) {
+	d.at.hit()
+	_, err := d.candidateEngine.Create(ctx, s, e)
+	d.at.hit()
+	// Never the ID of the version online.
+	return "interrupted", err
+}
+func (d crashEngine) Start(ctx context.Context, s site.Site) error {
+	d.at.hit()
+	err := d.candidateEngine.Start(ctx, s)
+	d.at.hit()
+	return err
+}
+func (d crashEngine) Binding(ctx context.Context, s site.Site) (uint16, error) {
+	d.at.hit()
+	return d.candidateEngine.Binding(ctx, s)
+}
+func (d crashEngine) Remove(ctx context.Context, s site.Site) error {
+	d.at.hit()
+	err := d.candidateEngine.Remove(ctx, s)
+	d.at.hit()
+	return err
+}
+
+// The saved file stands in for Caddy's live routes across the crash.
+type crashRoutes struct {
+	*testRoutes
+	at   *crashPoint
+	path string
+}
+
+func (r *crashRoutes) Install(ctx context.Context, from, to routing.Config, recovering bool) error {
+	r.at.hit()
+	if err := r.testRoutes.Install(ctx, from, to, recovering); err != nil {
+		return err
+	}
+	data, err := json.Marshal(r.file)
+	if err != nil {
+		return err
+	}
+	if err = os.WriteFile(r.path, data, 0600); err != nil {
+		return err
+	}
+	r.at.hit()
+	return nil
+}
+
+func updateCrashChild(t *testing.T, root string) {
+	at := &crashPoint{}
+	var err error
+	at.left, err = strconv.Atoi(os.Getenv("KS_POINT"))
+	must(t, err)
+	port, err := strconv.Atoi(os.Getenv("KS_PORT"))
+	must(t, err)
+	var j agent.Job
+	var r agent.Request
+	must(t, json.Unmarshal([]byte(os.Getenv("KS_JOB")), &j))
+	must(t, json.Unmarshal([]byte(os.Getenv("KS_INPUT")), &r))
+	routes := &crashRoutes{&testRoutes{}, at, root + "/routes.json"}
+	must(t, json.Unmarshal(read(t, routes.path), &routes.file))
+	m := SiteManager{host: layout{root + "/etc", root + "/state", root + "/log", root + "/run", root + "/srv/sites"}, supported: func() error { return nil }, router: routes}
+	m.connect = func() (candidateEngine, error) { return crashEngine{&testDocker{port: uint16(port)}, at}, nil }
+	m.services = func() []Check { at.hit(); return nil }
+	ctx := agent.WithProgress(t.Context(), func(string) { at.hit() })
+	out := m.Execute(ctx, j, r, func() bool { at.hit(); return true })
+	if out.State != agent.Success {
+		t.Fatal(out)
+	}
+}
+
+func TestUpdateCrash(t *testing.T) {
+	if root := os.Getenv("KS_UPDATE_CHILD"); root != "" {
+		updateCrashChild(t, root)
+		return
+	}
+	var lock sync.Mutex
+	seen := map[string]int{}
+	t.Run("points", func(t *testing.T) {
+		for n := 1; n <= 40; n++ {
+			t.Run(strconv.Itoa(n), func(t *testing.T) {
+				t.Parallel()
+				row := crashUpdate(t, n)
+				lock.Lock()
+				defer lock.Unlock()
+				seen[row]++
+			})
+		}
+	})
+	t.Log(seen)
+	for _, row := range []string{"nothing", "backup unfinished", "backup complete", "removed", "ready", "switched", "finished"} {
+		if seen[row] == 0 {
+			t.Error("never interrupted at:", row)
+		}
+	}
+}
+
+// repairEngine also answers for workers and the scheduler.
+func repairEngine(m *SiteManager, d *testDocker) {
+	full := &replicaDocker{processDocker: &processDocker{stageDocker: &stageDocker{testDocker: d}}, live: map[string]string{}, identities: map[string]site.Process{}, stuck: map[string]bool{}}
+	m.connect = func() (candidateEngine, error) { return full, nil }
+}
+
+// crashUpdate kills one update and names the row of the recovery table it
+// ended in. Any other state fails the test.
+func crashUpdate(t *testing.T, point int) string {
+	m, d := deploymentLab(t)
+	s := onlineSite(t, m, stageSource)
+	routes := m.router.(*testRoutes)
+	root := filepath.Dir(m.host.data)
+	saved, e := json.Marshal(routes.file)
+	must(t, e)
+	must(t, os.WriteFile(root+"/routes.json", saved, 0600))
+	in := management.Selection{Digest: updateDigest, Backup: true}
+	j, r := reviewDeployment(t, m, s, "update", in)
+	job, e := json.Marshal(j)
+	must(t, e)
+	input, e := json.Marshal(r)
+	must(t, e)
+	child := exec.Command(os.Args[0], "-test.run=^TestUpdateCrash$")
+	child.Env = append(os.Environ(), "KS_UPDATE_CHILD="+root, "KS_POINT="+strconv.Itoa(point), "KS_JOB="+string(job), "KS_INPUT="+string(input), "KS_PORT="+strconv.Itoa(int(d.port)))
+	log, err := child.CombinedOutput()
+	finished := err == nil
+	if !finished && (child.ProcessState == nil || child.ProcessState.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL) {
+		t.Fatalf("missing kill %v %s", err, log)
+	}
+	must(t, json.Unmarshal(read(t, root+"/routes.json"), &routes.file))
+
+	repairEngine(&m, d)
+	got := m.Recover(j)
+	if again := m.Recover(j); again != got {
+		t.Fatal("changed its mind", got, again)
+	}
+	after, e := m.recorded(s.Domain)
+	must(t, e)
+	must(t, m.withInventory(false, func(db *inventory.Store, _ inventory.Server) error {
+		if e := requireSettled(db); e != nil {
+			return e
+		}
+		items, e := db.Sites()
+		if e != nil {
+			return e
+		}
+		want, e := routing.Render(items)
+		if e == nil && !equal(want, routes.file) {
+			t.Fatal("visitors do not reach the recorded version")
+		}
+		return e
+	}))
+	if finished {
+		if got.State != agent.Success || after.Revision != 2 {
+			t.Fatal(got, after)
+		}
+		return "finished"
+	}
+	if after.Revision == 2 {
+		if got.State != agent.Switched || after.Candidate.Open() || after.Active.Image != stageRepo+"@"+updateDigest {
+			t.Fatal(got, after)
+		}
+		return "switched"
+	}
+	if after.Revision != 1 || after.Active.ID != s.Active.ID || got.State != agent.Failed {
+		t.Fatal(got, after)
+	}
+	attempts := attemptsOf(t, m, j.ID)
+	row := "nothing"
+	if len(attempts) == 1 {
+		row = "backup " + attempts[0].State
+	}
+	journal, e := m.JobJournal(j.ID)
+	if e == nil && len(journal.Jobs) > 0 {
+		row = "removed"
+	}
+	if after.Candidate.Step == "ready" {
+		if got.Info != inventory.UpdateReady {
+			t.Fatal(got)
+		}
+		after = applyDeployment(t, m, after, "activate", management.Selection{Candidate: after.Candidate.ID, Visibility: "local"})
+		row = "ready"
+	} else {
+		if after.Candidate.Open() || got.Info == inventory.UpdateReady {
+			t.Fatal(got, after.Candidate)
+		}
+		after = applyDeployment(t, m, after, "update", in)
+	}
+	if after.Revision != 2 || after.Active.Image != stageRepo+"@"+updateDigest {
+		t.Fatal(fmt.Sprint("the next step did not work from ", row), after)
+	}
+	return row
+}
+
+// Without the host lock the agent cannot repair, so it must not guess.
+func TestUpdateRecoveryNeedsWriter(t *testing.T) {
+	m, d, _, s := updateLab(t)
+	repairEngine(&m, d.testDocker)
+	j, _ := reviewDeployment(t, m, s, "update", management.Selection{Digest: updateDigest})
+	must(t, m.withInventory(true, func(db *inventory.Store, _ inventory.Server) error {
+		return db.BeginRequest(j.ID, "update", s.ID, [32]byte{})
+	}))
+	g, e := waitLock(asCaller(t.Context(), ciWriter), m.host.data)
+	must(t, e)
+	if got := m.recoverUpdate(j, 50*time.Millisecond); got.State != agent.Review {
+		t.Fatal(got)
+	}
+	must(t, g.Close())
+	if got := m.Recover(j); got != (agent.Result{State: agent.Failed, Info: inventory.UpdateNotSwitched}) {
+		t.Fatal(got)
+	}
+}
+
+// Only the interrupted site is repaired. The neighbor keeps its own open
+// work for the operator.
+func TestUpdateRepairsOneSite(t *testing.T) {
+	m, d, _, s := updateLab(t)
+	repairEngine(&m, d.testDocker)
+	other := onlineSite(t, m, "other.test")
+	var id string
+	must(t, m.withInventory(true, func(db *inventory.Store, _ inventory.Server) error {
+		c, e := db.BeginCandidate(other, stageRepo+"@"+updateDigest, "", 1)
+		id = c.ID
+		return e
+	}))
+	j, _ := reviewDeployment(t, m, s, "update", management.Selection{Digest: updateDigest})
+	must(t, m.withInventory(true, func(db *inventory.Store, _ inventory.Server) error {
+		if e := db.BeginRequest(j.ID, "update", s.ID, [32]byte{}); e != nil {
+			return e
+		}
+		_, e := db.BeginCandidate(s, stageRepo+"@"+updateDigest, "", 1)
+		return e
+	}))
+	if got := m.Recover(j); got.State != agent.Failed {
+		t.Fatal(got)
+	}
+	mine, e := m.recorded(s.Domain)
+	must(t, e)
+	theirs, e := m.recorded(other.Domain)
+	must(t, e)
+	if mine.Candidate.Open() || theirs.Candidate.ID != id || !theirs.Candidate.Open() {
+		t.Fatal(mine.Candidate, theirs.Candidate)
+	}
+}

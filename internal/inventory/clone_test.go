@@ -27,7 +27,7 @@ func TestCloneBaseline(t *testing.T) {
 			db, e := Open(path, false)
 			must(e)
 			defer db.Close()
-			must(db.Create("ubuntu", "test", ""))
+			must(createFirst(db, "ubuntu", "test", ""))
 			h, e := db.Server()
 			must(e)
 			spec := site.Spec{Type: typ, Domain: "prod.test", Health: "/"}

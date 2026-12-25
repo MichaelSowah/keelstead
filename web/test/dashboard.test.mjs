@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { delaySeconds, Failure, validID, validBackupList, validDatabase, validSettings, validStaging, validServer, validServices, validServerBackups, validDiskUsage, validAudit, validServerSettings, validLogPage, validRecovery, validHistory, validDomain, validWorker, validRelease, validSiteRelease } from '../src/api.ts'
-import { age, utc, nextDaily, jobResult, schedulerDrainAdvice, statusLabel, pending, statusKind, typeName } from '../src/presentation.ts'
+import { age, utc, nextDaily, jobResult, schedulerDrainAdvice, statusLabel, pending, statusKind, typeName, releaseTitle } from '../src/presentation.ts'
 import { bundledIcons } from '../src/icons.ts'
 import { icons } from '@iconify-json/lucide'
 
@@ -76,14 +76,23 @@ test('job history rows disclose a site only while it is active', async () => {
 })
 
 test('releases carry only fixed codes', () => {
-  const r = { revision: 3, publishedAt: '2026-12-19T10:00:00Z', action: 'rollback', visibility: 'public', source: 'ci', live: true, folder: '' }
+  const r = { revision: 3, publishedAt: '2026-12-19T10:00:00Z', action: 'rollback', visibility: 'public', source: 'ci', live: true, folder: '', label: 'Release r3' }
   assert.equal(validRelease(r), true)
-  for (const bad of [{ revision: 0 }, { revision: 1.5 }, { publishedAt: 'soon' }, { action: 'push' }, { visibility: 'private' }, { source: 'actor-1' }, { live: 'yes' }])
+  for (const bad of [{ revision: 0 }, { revision: 1.5 }, { publishedAt: 'soon' }, { action: 'push' }, { visibility: 'private' }, { source: 'actor-1' }, { live: 'yes' }, { label: undefined }, { label: 'x'.repeat(129) }])
     assert.equal(validRelease({ ...r, ...bad }), false, JSON.stringify(bad))
   const site = { ...r, environmentId: '11111111-1111-4111-8111-111111111111', domain: 'one.test', type: 'php' }
   assert.equal(validSiteRelease(site), true)
   assert.equal(validSiteRelease({ ...site, environmentId: 'one.test' }), false)
   assert.equal(validSiteRelease({ ...site, action: 'push' }), false)
+})
+
+test('a release shows its label, and the action when it was not a plain deploy', () => {
+  const r = { label: '', action: 'deploy', source: 'operator' }
+  assert.equal(releaseTitle(r), 'Deploy')
+  assert.equal(releaseTitle({ ...r, source: 'ci' }), 'Deploy (CI)')
+  assert.equal(releaseTitle({ ...r, label: '1.4' }), '1.4')
+  assert.equal(releaseTitle({ ...r, label: '1.4', source: 'ci' }), '1.4 · Deploy (CI)')
+  assert.equal(releaseTitle({ ...r, label: '1.4', action: 'rollback' }), '1.4 · Rollback')
 })
 
 test('domains carry only fixed certificate codes', () => {
@@ -96,6 +105,8 @@ test('domains carry only fixed certificate codes', () => {
 
 test('databases carry no physical names or credentials', () => {
   const d = { name: 'app', engine: 'postgresql-16', status: 'ready', sizeBytes: 358612992 }
+  for (const migrations of [undefined, 'ready', 'own_connection', 'unverified']) assert(validDatabase({ ...d, migrations }))
+  assert.equal(validDatabase({ ...d, migrations: 'maybe' }), false)
   assert.equal(validDatabase(d), true)
   assert.equal(validDatabase({ ...d, status: 'incomplete', sizeBytes: null }), true)
   for (const bad of [{ name: 'ks_3f2a_app' + 'x'.repeat(30) }, { name: 'App' }, { engine: 'mysql' }, { status: 'complete' }, { sizeBytes: -1 }, { sizeBytes: 1.5 }])
@@ -258,6 +269,7 @@ test('explain scheduler drain failures even on a held stop', () => {
     assert.match(jobResult(state, 'scheduler_drain_pending'), /scheduler did not stop/)
     assert.match(jobResult(state, 'scheduler_legacy'), /older container/)
   }
+  assert.match(jobResult('failed', 'worker_drain_pending'), /worker is still finishing a job\. Nothing was switched/)
 })
 
 test('recommend CLI force review only as a last resort for a scheduler drain', () => {

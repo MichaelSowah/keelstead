@@ -59,7 +59,7 @@ func (m SiteManager) Cutover(ctx context.Context, domain, confirm string) (plan 
 			if state.State != "stopped" {
 				return errors.New("private web process is still running")
 			}
-			if _, e = m.environment(db, next, s.Config); e != nil {
+			if _, e = m.environment(db, next, site.Candidate{Config: s.Config, Names: s.Active.Names}); e != nil {
 				return e
 			}
 		}
@@ -86,18 +86,7 @@ func (m SiteManager) Cutover(ctx context.Context, domain, confirm string) (plan 
 			return e
 		}
 		if e = m.publish(ctx, db, s, "public", "site.cutover", d); e != nil {
-			// Do not guess the commit outcome. If reverting HTTPS already finished,
-			// remove the production candidate before releasing the writer.
-			if p, pe := db.PendingRoute(); pe == nil && p.ID == "" {
-				if prior, pe := db.Site(domain); pe == nil && prior.Recovery && prior.Candidate.ID == s.Candidate.ID {
-					if prior.Direct() {
-						return errors.Join(e, db.DiscardArtifact(prior))
-					}
-					prior.Recovery = false
-					return errors.Join(e, removeCandidate(db, d, prior, "failed"))
-				}
-			}
-			return fmt.Errorf("cutover incomplete; inspect status and run site reconcile: %w", e)
+			return dropSwitch(db, d, s, e)
 		}
 		return nil
 	})

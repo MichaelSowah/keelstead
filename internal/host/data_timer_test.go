@@ -103,3 +103,17 @@ func TestTimerRecoveryAfterReboot(t *testing.T) {
 		}
 	}
 }
+
+// Only the saved schedule says whether protection off the server ends.
+func TestTimerEndsOffsite(t *testing.T) {
+	for _, tc := range []struct {
+		saved, offsite bool
+		mode           string
+		want           bool
+	}{{true, true, "local", true}, {true, true, "offsite", false}, {true, false, "local", false}, {false, false, "local", false}, {true, true, "", false}} {
+		old := timerState{timer: tc.saved, TimerIntent: management.TimerIntent{Offsite: tc.offsite}}
+		if got := old.endsOffsite(tc.mode); got != tc.want {
+			t.Error(tc, got)
+		}
+	}
+}

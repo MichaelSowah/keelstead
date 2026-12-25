@@ -216,9 +216,9 @@ func checkPairs(ctx context.Context, q inspect.Reader, returning bool) error {
 	var mismatch bool
 	err := q.QueryRowContext(ctx, `SELECT EXISTS(
  SELECT 1 FROM requests WHERE
-  (state='background' AND (operation NOT IN (`+longOps+`) OR actor='local-root' OR started='' OR finished<>'' OR payload IS NULL
-    OR CASE WHEN operation IN (`+captureOps+`) THEN step NOT IN ('capture','await-transfer','transfer') ELSE step<>'io' END))
-  OR (operation IN (`+longOps+`) AND (actor='local-root' OR state IN `+indexedStates+`))
+  (state='background' AND (operation NOT IN (`+backgroundOps+`) OR actor='local-root' OR started='' OR finished<>'' OR payload IS NULL
+    OR CASE WHEN operation IN (`+captureOps+`) THEN step NOT IN ('capture','await-transfer','transfer') WHEN operation IN (`+updateOps+`) THEN step<>'update' ELSE step<>'io' END))
+  OR (operation IN (`+backgroundOps+`) AND (actor='local-root' OR state IN `+indexedStates+`))
   OR (operation IN (`+serverVerbs+`) AND actor='local-root')
   OR (operation='stage-copy-uploads' AND (actor='local-root' OR json_type(binding,'$.Source') IS NOT 'object'))
   OR (operation<>'stage-copy-uploads' AND json_type(binding,'$.Source') IS NOT NULL)
@@ -252,7 +252,7 @@ func checkPairs(ctx context.Context, q inspect.Reader, returning bool) error {
 		if err = rows.Scan(&encoded, &generation, &accepted, &key, &inputs, &op, &state, &finished, &payload); err != nil {
 			return err
 		}
-		if dataPhase(op) != "" && !terminal(state) {
+		if claimPhase(op) != "" && !terminal(state) {
 			if (state != "queued" && state != "incompatible" && state != background) || finished != "" || !payload {
 				return errAction
 			}

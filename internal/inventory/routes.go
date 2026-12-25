@@ -27,7 +27,9 @@ PRAGMA user_version=4;`
 
 type Change struct {
 	ID, Domain, CandidateID, Mode, Step string
-	Revision                            int64
+	// The temporary address a private site is leaving and its public name.
+	Previous, Address string
+	Revision          int64
 }
 
 func (s *Store) PendingRoute() (Change, error) {
@@ -41,6 +43,12 @@ func (s *Store) PendingRoute() (Change, error) {
         WHERE j.finished_at IS NULL LIMIT 1`).Scan(&p.ID, &p.Domain, &p.CandidateID, &p.Mode, &p.Step, &p.Revision)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Change{}, nil
+	}
+	if err != nil || v < SetupSchemaVersion {
+		return p, err
+	}
+	if err = s.db.QueryRow("SELECT previous,domain FROM address_changes WHERE job_id=?", p.ID).Scan(&p.Previous, &p.Address); errors.Is(err, sql.ErrNoRows) {
+		err = nil
 	}
 	return p, err
 }
@@ -73,6 +81,9 @@ func (s *Store) Deployment(item site.Site, revision int64) (site.Candidate, stri
 	if err = s.loadFolder(item, &c); err != nil {
 		return c, "", err
 	}
+	if err = s.loadDetails(&c); err != nil {
+		return c, "", err
+	}
 	if item.Type == "node" && !site.ValidNodeRuntime(c.Runtime) {
 		return c, "", errors.New("invalid Node.js deployment runtime")
 	}
@@ -88,6 +99,9 @@ func (s *Store) loadActive(item *site.Site) error {
 		if err = s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM restored_sites WHERE site_id=?)", item.ID).Scan(&item.Recovery); err != nil {
 			return err
 		}
+	}
+	if err = s.loadPrivate(item, v); err != nil {
+		return err
 	}
 	if v >= 12 {
 		if err = loadEnvironment(s.db, item, v); err != nil {
@@ -116,6 +130,9 @@ func (s *Store) loadActive(item *site.Site) error {
 		if err := s.loadFolder(*item, &item.Candidate); err != nil {
 			return err
 		}
+		if err := s.loadDetails(&item.Candidate); err != nil {
+			return err
+		}
 	}
 	if item.Revision == 0 {
 		return nil
@@ -128,17 +145,31 @@ func (s *Store) loadActive(item *site.Site) error {
 }
 
 func (s *Store) BeginRoute(item site.Site, mode, operation string) (Change, error) {
+	if item.Private && mode != "local" || operation == publishOp {
+		return Change{}, site.ErrPrivate
+	}
+	return s.beginRoute(item, "", mode, operation)
+}
+
+func (s *Store) beginRoute(item site.Site, address, mode, operation string) (Change, error) {
 	var p Change
+	held, err := s.SetupHolds(item)
+	if err != nil {
+		return p, err
+	}
+	if held {
+		return p, site.ErrSetupOpen
+	}
 	v, err := s.schemaVersion()
 	if err != nil {
 		return p, err
 	}
 	if !item.Direct() {
-		cutover, e := s.IsCutover(item.Candidate.ID)
+		only, e := s.preparedFor(item.Candidate.ID)
 		if e != nil {
 			return p, e
 		}
-		if cutover != (operation == "site.cutover") {
+		if only != "" && only != operation || only == "" && (operation == cutoverOp || operation == publishOp) {
 			return p, errors.New("interrupted cutover; run site reconcile")
 		}
 	}
@@ -159,7 +190,7 @@ func (s *Store) BeginRoute(item site.Site, mode, operation string) (Change, erro
 			return p, err
 		}
 	}
-	p = Change{uuid.NewString(), item.Domain, item.Candidate.ID, mode, "switching", item.Revision + 1}
+	p = Change{ID: uuid.NewString(), Domain: item.Domain, CandidateID: item.Candidate.ID, Mode: mode, Step: "switching", Address: address, Revision: item.Revision + 1}
 	if err = change(tx, `INSERT INTO jobs(id,operation,target,step)
         SELECT ?,?,p.site_id,'switching' FROM site_policies p
         JOIN candidates c ON c.site_id=p.site_id AND c.job_id=p.latest_job
@@ -175,10 +206,19 @@ func (s *Store) BeginRoute(item site.Site, mode, operation string) (Change, erro
 	if _, err = tx.Exec("INSERT INTO route_changes(job_id,site_id,revision,candidate_id,mode) VALUES(?,?,?,?,?)", p.ID, item.ID, p.Revision, p.CandidateID, p.Mode); err != nil {
 		return Change{}, err
 	}
+	if address != "" {
+		p.Previous = item.Domain
+		// Repairs need the new name before the site has it.
+		if _, err = tx.Exec("INSERT INTO address_changes(site_id,job_id,previous,domain) VALUES(?,?,?,?)", item.ID, p.ID, item.Domain, address); err != nil {
+			return Change{}, err
+		}
+	}
 	return p, s.commitOperation(tx, p.ID)
 }
 
-func (s *Store) CommitRoute(p Change) error {
+func (s *Store) CommitRoute(p Change) error { return s.commitRoute(p, nil) }
+
+func (s *Store) commitRoute(p Change, with func(*sql.Tx, string) error) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -196,7 +236,15 @@ func (s *Store) CommitRoute(p Change) error {
 	if err = tx.QueryRow("SELECT operation,target FROM jobs WHERE id=?", p.ID).Scan(&op, &target); err != nil {
 		return err
 	}
-	if op == "site.cutover" {
+	if (op == publishOp) != (with != nil) {
+		return errors.New("a private site goes online with its new name")
+	}
+	if with != nil {
+		if err = with(tx, target); err != nil {
+			return err
+		}
+	}
+	if op == cutoverOp {
 		if err = change(tx, `UPDATE sites SET domain=(SELECT original_domain FROM restored_sites WHERE site_id=sites.id)
     WHERE id=? AND domain=? AND EXISTS(SELECT 1 FROM environments WHERE id=sites.id AND name='production' AND retired=0)`, target, p.Domain); err != nil {
 			return err
@@ -215,6 +263,10 @@ func (s *Store) CommitRoute(p Change) error {
 }
 
 func (s *Store) FinishRoute(id string, committed bool) error {
+	v, err := s.schemaVersion()
+	if err != nil {
+		return err
+	}
 	from, to := "switching", "failed"
 	if committed {
 		from, to = "draining", "complete"
@@ -227,6 +279,11 @@ func (s *Store) FinishRoute(id string, committed bool) error {
 	if err = change(tx, `UPDATE jobs SET step=?,finished_at=CURRENT_TIMESTAMP WHERE id=? AND step=?
         AND EXISTS(SELECT 1 FROM route_changes WHERE job_id=? AND committed=?)`, to, id, from, id, committed); err != nil {
 		return err
+	}
+	if !committed && v >= SetupSchemaVersion {
+		if _, err = tx.Exec("DELETE FROM address_changes WHERE job_id=?", id); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }

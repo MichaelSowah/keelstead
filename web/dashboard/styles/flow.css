@@ -1,0 +1,256 @@
+.flowBanner p {
+  color: var(--sub);
+  margin-top: 5px;
+}
+.flowTrack {
+  height: 5px;
+  background: var(--line);
+  overflow: hidden;
+  border-radius: 8px;
+}
+.flowTrack div {
+  height: 100%;
+  background: var(--action);
+  transition: width 0.28s;
+}
+.flowSteps ol,
+.flowCommits {
+  padding: 0;
+  margin: 16px 0;
+}
+.flowNarrow li {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 16px 0;
+  color: var(--sub);
+}
+.flowNarrow li + li {
+  border-top: 1px solid var(--line);
+}
+.flowNarrow li small {
+  margin: 0 0 0 auto;
+  white-space: nowrap;
+}
+.flowNarrow li.complete,
+.flowCommits li,
+.flowSteps li.current {
+  color: var(--ink);
+}
+.flowSteps li.current {
+  font-weight: 580;
+}
+.flowSteps li.current svg,
+.flowSteps li.current small {
+  color: var(--blue);
+}
+.flowSteps li.complete svg {
+  color: var(--green);
+}
+.flowSteps code {
+  display: block;
+  color: var(--sub);
+  margin-top: 8px;
+}
+.flowVisit {
+  text-align: center;
+}
+.flowVisit .row {
+  justify-content: center;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 18px;
+}
+.flowVisit h1 {
+  margin-top: 60px;
+}
+.flowVisit small {
+  margin-top: 70px;
+}
+.flowBanner.card {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  padding: 18px 22px;
+  margin-bottom: 20px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.flowBanner > svg {
+  color: var(--blue);
+}
+.flowBanner p {
+  font-size: 13px;
+  margin-top: 3px;
+}
+.flowBanner button {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+@media (max-width: 800px) {
+  .flowBanner.card {
+    flex-wrap: wrap;
+    gap: 9px;
+    padding: 14px;
+  }
+  .flowBanner > div {
+    flex: 1 1 80%;
+  }
+  .flowBanner button {
+    margin-left: 0;
+  }
+}
+@media (max-width: 620px) {
+  .flowActions {
+    gap: 6px;
+  }
+  .flowNarrow h2.row {
+    flex-wrap: wrap;
+  }
+}
+.flowActivity {
+  margin-top: 20px;
+  padding: 20px 23px 6px;
+}
+.flowActivity h2 {
+  margin-bottom: 14px;
+}
+.flowActivity button {
+  width: 100%;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) 100px 112px auto;
+  text-align: left;
+  justify-items: start;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  padding: 14px 0;
+  color: var(--sub);
+  font-size: 13px;
+}
+.flowActivity strong {
+  color: var(--ink);
+  font-weight: 500;
+  white-space: normal;
+}
+.flowActivity button:hover strong {
+  color: var(--blue);
+}
+@media (max-width: 620px) {
+  .flowActivity {
+    padding: 16px 15px 4px;
+  }
+  .flowActivity button {
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    gap: 4px 8px;
+  }
+  .flowActivity button span:last-of-type {
+    grid-column: 2;
+    grid-row: 2;
+  }
+  .flowActivity button svg:last-child {
+    grid-column: 4;
+    grid-row: 1;
+  }
+}
+/* The empty menu viewport extends a header height below the phone nav. */
+header .main-nav [data-slot='viewportWrapper']:empty {
+  height: 0;
+}
+
+.reviewResults {
+  flex: 1 0 100%;
+  width: 100%;
+  min-width: 0;
+  margin-bottom: 15px;
+}
+.siteTitle .reviewResults {
+  margin: 0;
+}
+.reviewResults .flowBanner.card {
+  margin: 0 0 8px;
+}
+.reviewResult,
+.reviewEnvironment {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 14px;
+  background: var(--light);
+  color: var(--ink);
+  font-size: 13px;
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+.reviewResult span,
+.reviewEnvironment > div {
+  flex: 1;
+}
+.reviewResult > svg {
+  color: var(--blue);
+}
+.reviewEnvironment {
+  margin: 10px 16px 16px;
+  flex-wrap: wrap;
+}
+.reviewEnvironment > div {
+  flex: 1 1 190px;
+}
+.reviewEnvironment p {
+  color: var(--nav);
+  margin: 0;
+}
+.reviewEnvironment strong {
+  display: block;
+  margin-bottom: 3px;
+}
+.reviewEnvironment .btn {
+  flex-shrink: 0;
+}
+.variableEditor .end {
+  display: flex;
+  gap: 10px;
+}
+.variableEditor p {
+  margin-top: 14px;
+}
+.variableEditor .ksSelect {
+  display: flex;
+  width: 100%;
+  margin-top: 6px;
+}
+.reviewScenarios {
+  width: fit-content;
+  margin: 0 auto;
+  padding-bottom: 24px;
+}
+.reviewScenarios summary {
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px;
+}
+.reviewScenarios summary::-webkit-details-marker {
+  display: none;
+}
+.reviewScenarios summary:hover {
+  color: var(--blue);
+}
+.reviewScenarios fieldset {
+  text-align: left;
+  padding: 4px 16px 14px;
+  margin-top: 6px;
+  border: 1px solid var(--border);
+  background: var(--paper);
+  border-radius: 9px;
+}
+.reviewScenarios label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 9px 0 0;
+  cursor: pointer;
+}
+.reviewScenarios input {
+  accent-color: var(--action);
+}

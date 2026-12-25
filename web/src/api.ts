@@ -4,7 +4,7 @@ export interface Session {
   csrfToken: string
   expiresAt: string
 }
-export interface Summary { id: string; domain: string; type: string; revision: number }
+export interface Summary { id: string; domain: string; type: string; revision: number; private?: boolean }
 export type WorkerHealth = 'none' | 'healthy' | 'below-target' | 'unknown'
 // One row of GET /environments. See docs/milestones/v0.3.8-site-list.md.
 export interface SiteItem extends Summary {
@@ -67,16 +67,19 @@ export const validWorker = (w: Worker) => typeof w.group === 'string' && /^[a-z0
 export interface Release {
   revision: number
   publishedAt: string
-  action: 'deploy' | 'rollback' | 'promote' | 'cutover' | 'restart' | 'other'
+  action: 'deploy' | 'rollback' | 'promote' | 'cutover' | 'publish' | 'restart' | 'other'
   visibility: 'public' | 'local'
   source: 'ci' | 'operator'
   live: boolean
   folder: string
+  // The operator's name for this version, or ''.
+  label: string
 }
 export const validRelease = (r: Release) => Number.isSafeInteger(r.revision) && r.revision > 0 &&
   typeof r.publishedAt === 'string' && !Number.isNaN(Date.parse(r.publishedAt)) &&
-  ['deploy', 'rollback', 'promote', 'cutover', 'restart', 'other'].includes(r.action) &&
-  ['public', 'local'].includes(r.visibility) && ['ci', 'operator'].includes(r.source) && typeof r.live === 'boolean' && validFolder(r.folder)
+  ['deploy', 'rollback', 'promote', 'cutover', 'publish', 'restart', 'other'].includes(r.action) &&
+  ['public', 'local'].includes(r.visibility) && ['ci', 'operator'].includes(r.source) && typeof r.live === 'boolean' && validFolder(r.folder) &&
+  typeof r.label === 'string' && [...r.label].length <= 128
 // A site address and the certificate local Caddy presents for it.
 export interface Domain {
   domain: string
@@ -96,11 +99,14 @@ export interface Database {
   applied?: boolean
   status: 'ready' | 'incomplete' | 'provisioning'
   sizeBytes: number | null
+  // Missing when the active image is no Laravel application.
+  migrations?: 'ready' | 'own_connection' | 'unverified'
 }
 export const validDatabase = (d: Database) => typeof d.name === 'string' && /^[a-z][a-z0-9_]{0,30}$/.test(d.name) &&
   d.engine === 'postgresql-16' && ['ready', 'incomplete', 'provisioning'].includes(d.status) &&
   (d.access === undefined || ['unknown','verified'].includes(d.access)) &&
   (d.applied === undefined || typeof d.applied === 'boolean') &&
+  (d.migrations === undefined || ['ready','own_connection','unverified'].includes(d.migrations)) &&
   (d.sizeBytes === null || Number.isSafeInteger(d.sizeBytes) && d.sizeBytes >= 0)
 // A site's local backup and its last operator check. No checksum or contents.
 export interface RecoveryPoint {
@@ -150,8 +156,19 @@ export interface AuditEvent {
   revision: number; job: string; outcome: string; count: number
 }
 export interface AuditList { items: AuditEvent[] }
-export const deploymentActions = ['stage-copy-uploads','stage-expire-7','stage-expire-14','stage-expire-30','stage-expire-off','site-schedule','host-schedule','site-unschedule','host-unschedule','host-backup','site-backup-offsite','site-verify','host-verify','site-push','host-push','database-create','worker-scale','worker-disable','worker-enable','scheduler-enable','scheduler-disable','env-set','env-unset','uploads-enable','retire','stage-retire','stage-promote','stage-approve-repository','stage-approve-origin','stage-memory','stage-launch','stage-root','stage-discard','stage-activate', 'stage-prepare', 'stage-create', 'stage-seed', 'approve-repository','approve-origin','launch','activate','discard','start','stop','restart','memory']
-export const auditEvents = ['reauth.verified', 'loopback.publish', ...deploymentActions.flatMap(a => [a + '.accepted', a + '.transition']), 'session.login', 'session.logout', 'register.accepted', 'register.transition', 'rollback.accepted', 'rollback.transition', 'backup.accepted', 'backup.transition', 'operator.create',
+export const deploymentActions = ['stage-copy-uploads','stage-expire-7','stage-expire-14','stage-expire-30','stage-expire-off','site-schedule','host-schedule','site-unschedule','host-unschedule','host-backup','site-backup-offsite','site-verify','host-verify','site-push','host-push','database-create','worker-scale','worker-disable','worker-enable','scheduler-enable','scheduler-disable','env-set','env-unset','uploads-enable','retire','stage-retire','stage-promote','stage-approve-repository','stage-approve-origin','stage-memory','stage-launch','stage-root','stage-discard','stage-activate', 'stage-prepare', 'stage-create', 'stage-seed', 'approve-repository','approve-origin','setup','setup-continue','publish','launch','update','activate','discard','start','stop','restart','memory']
+// Where an operator request goes, or '' when it does not exist. The first call
+// reviews. The second has a key and submits.
+export function actionPath(action: string, id: string, key?: string) {
+  const known = ['register', 'rollback', 'job-cancel', 'reauth', 'env-set/cancel', 'env-set/lookup', 'setup/continue', 'images/lookup', 'address', 'open', ...deploymentActions].includes(action)
+  const server = action.startsWith('host-')
+  const noSite = server || ['setup', 'images/lookup', 'address'].includes(action)
+  if (!known || (noSite ? id !== '' : action !== 'register' && !validID(id)) || key && !validID(key)) return ''
+  const base = action === 'job-cancel' ? 'jobs/' + id + '/cancel' : action === 'register' ? 'environments' : ['setup', 'address'].includes(action) ? 'environments/' + action
+    : ['reauth', 'images/lookup'].includes(action) ? action : server ? 'server/' + action : 'environments/' + id + '/' + action
+  return base + (key || ['job-cancel', 'env-set/cancel', 'images/lookup', 'address', 'open'].includes(action) ? '' : '/preview')
+}
+export const auditEvents = ['reauth.verified', 'loopback.publish', 'preview.open', ...deploymentActions.flatMap(a => [a + '.accepted', a + '.transition']), 'session.login', 'session.logout', 'register.accepted', 'register.transition', 'rollback.accepted', 'rollback.transition', 'backup.accepted', 'backup.transition', 'operator.create',
   'operator.reset', 'operator.revoke', 'sessions.revoke', 'api.enable', 'api.disable', 'denial']
 export const validAudit = (x: AuditList) => !!x && Array.isArray(x.items) && x.items.length <= 100 &&
   x.items.every((e) => !!e && typeof e.time === 'string' && !Number.isNaN(Date.parse(e.time)) &&
@@ -336,6 +353,7 @@ export interface Job extends JobSummary {
   waitCode: string
   blocksLaterChanges: boolean
   holdId?: string
+  committedRevision?: number
 }
 
 export const validID = (id: string) => typeof id === 'string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id)
@@ -348,7 +366,7 @@ export function delaySeconds(body: unknown, header: string | null, now = Date.no
 }
 
 export class Failure {
-  constructor(readonly status = 0, readonly code = '', readonly delay = 0) {}
+  constructor(readonly status = 0, readonly code = '', readonly delay = 0, readonly variable = '') {}
   get message() {
     switch (this.status) {
       case 400: return 'Invalid request. Check the address or reload this page.'
@@ -389,6 +407,7 @@ export async function request<T>(path: string, signal: AbortSignal, auth?: Mutat
   })
   if ((path === 'logout' || path === 'reauth' || path.endsWith('/cancel')) && response.status === 204) return undefined as T
   const data = response.headers.get('Content-Type')?.startsWith('application/json') ? await response.json().catch(() => null) : null
-  if (!response.ok || !data || ((auth?.backup || action?.key) && ![200, 202].includes(response.status))) throw new Failure(response.status, data?.code, delaySeconds(data?.retryAfterSeconds, response.headers.get('Retry-After')))
+  if (!response.ok || !data || ((auth?.backup || action?.key) && ![200, 202].includes(response.status))) throw new Failure(response.status, data?.code, delaySeconds(data?.retryAfterSeconds, response.headers.get('Retry-After')),
+    /^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(data?.variable) ? data.variable : '')
   return data
 }

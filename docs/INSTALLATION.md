@@ -4,9 +4,9 @@
 
 **Development build.** Use a disposable Ubuntu 24.04 LTS VM with systemd, AMD64 or ARM64, root access, working DNS, trusted CA certificates and outbound access to the package repositories. Keep the provider console available. Installation changes system packages and networking. Existing hosting stacks and production servers are outside this test.
 
-For the [human walkthrough](OPERATOR-CHECKLIST.md) before user invitations, build the intended commit from a clean checkout. A local Ubuntu VM with its own disk and systemd is suitable. The [accepted AI run](milestones/v0.1.6.md#independent-ai-walkthrough) used `d8fe9d4`. The current development CLI reports `v0.3.4-rc.1`.
+For the [human walkthrough](OPERATOR-CHECKLIST.md) before user invitations, build the intended commit from a clean checkout. A local Ubuntu VM with its own disk and systemd is suitable. The [v0.3 closing acceptance](ACCEPTANCE-v0.3.md) followed this guide with v0.3.14 on complete Ubuntu machines.
 
-The current installer sets up the CLI and hosting services. It leaves the [schema 25 migration](CLI.md#worker-inventory-upgrade) to an explicit administrator command. Enable the [optional local agent](JOBS.md#enable-the-agent) separately. Preserve a compatible full backup before the first queued operation upgrades the inventory to schema 24. For an existing agent follow the [upgrade order](JOBS.md#upgrade-order). The API is optional and the [Vue dashboard](ARCHITECTURE.md#dashboard-delivery) is planned. The Vue 3 + Nuxt UI + Vite build will ship as static files, so operators will not need to install Node.js to serve the dashboard.
+The current installer sets up the CLI and hosting services. A new server starts at the [current inventory](#the-inventory-of-a-new-server). Enable the [optional local agent](JOBS.md#enable-the-agent) separately. Preserve a compatible full backup before the first queued operation upgrades the inventory to schema 24. For an existing agent follow the [upgrade order](JOBS.md#upgrade-order). The API is optional and the [Vue dashboard](ARCHITECTURE.md#dashboard-delivery) is planned. The Vue 3 + Nuxt UI + Vite build will ship as static files, so operators will not need to install Node.js to serve the dashboard.
 
 ## Updating existing v0.2 previews
 
@@ -61,6 +61,19 @@ age-keygen -y "$HOME/keelstead-test.identity"
 The default flow lets your workstation pull an encrypted file over SSH. The VPS never needs to connect to your computer. For a pre-mounted recovery volume, see [unattended setup](#unattended-setup).
 
 ## 2. Build and transfer the CLI
+
+**With a release package**, compare its SHA-256 with the [release record](milestones/v0.4.1.md#package-identity) and use it instead of building. It also holds the agent, the API and their units.
+
+```bash
+TARGET=keelstead-test
+PACKAGE=keelstead-v0.4.1-linux-amd64.tar.gz
+shasum -a 256 "$PACKAGE"
+ssh "$TARGET" 'umask 077 && mkdir keelstead-package && tar -xzf - -C keelstead-package' < "$PACKAGE"
+ssh "$TARGET" 'cd keelstead-package && sha256sum -c SHA256SUMS && test ! -e /usr/local/bin/keelstead && install -m 0755 keelstead /usr/local/bin/keelstead'
+ssh "$TARGET" 'keelstead version && keelstead install --dry-run'
+```
+
+**To build from source**, follow the rest of this step.
 
 On the workstation, use Go 1.26.12 or newer. Set `TARGET` to a trusted root SSH alias and select the server architecture. These examples use an AMD64 server.
 
@@ -124,6 +137,14 @@ ssh "$TARGET" 'keelstead recovery status && keelstead doctor'
 ```
 
 Before confirmation, interrupted transfers can be retried and return the same ciphertext. A wrong checksum leaves the export pending. Confirmation clears the pending copy in SQLite. Further downloads are unavailable. Keep the private identity and export separate and run the [recovery drill](SECURITY.md#recovery-drill).
+
+## The inventory of a new server
+
+A new installation starts at the current inventory, 29. Node.js sites, [release folders](CLI.md#release-folders) and the [one-form site setup](CLI.md#inventory-schema-29) work at once. No upgrade or backup is needed first.
+
+- **A new server cannot run a release older than v0.4.1.** Older programs refuse inventory 29. There is no earlier state to go back to.
+- **An existing server keeps its version.** Installing newer programs or running `keelstead init` again changes nothing. Follow the [upgrade guide](UPGRADE-v0.4.1.md).
+- **To receive a [whole-host restore](BACKUP-RECOVERY.md#run-the-private-restore),** stop here. Add no site, take no backup and submit no job first.
 
 ## Unattended setup
 

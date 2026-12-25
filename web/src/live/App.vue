@@ -1,12 +1,24 @@
 <script setup>
 import Dashboard from '../../dashboard/Dashboard.vue'
 import LiveJobs from './LiveJobs.vue'
+import AddSite from './AddSite.vue'
+import UpdateSite from './UpdateSite.vue'
+import SiteBar from './SiteBar.vue'
+import PrivateBanner from './PrivateBanner.vue'
+import LiveActivity from './LiveActivity.vue'
 // Release builds record the commit and where to get its source (AGPL-3.0-only).
 const revision = import.meta.env.VITE_REVISION
 const source = import.meta.env.VITE_SOURCE
 </script>
 <template>
   <Dashboard>
+    <template #walkthrough="{ area }">
+      <AddSite v-if="area === 'add-site'" />
+      <UpdateSite v-else-if="area === 'update'" />
+    </template>
+    <template #siteActions><SiteBar /></template>
+    <template #overview><PrivateBanner /></template>
+    <template #activity><LiveActivity /></template>
     <template #jobs><LiveJobs /></template>
     <template #footer>
       <div v-if="revision && source" class="review-mark">

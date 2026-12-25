@@ -75,13 +75,16 @@ func (m SiteManager) ensureDatabase(ctx context.Context, db *inventory.Store, s 
 	return nil
 }
 
-func attachDatabase(db *inventory.Store, key []byte, s site.Site, env *site.Environment, migration bool) error {
+func attachDatabase(db *inventory.Store, key []byte, s site.Site, env *site.Environment, migration, names bool) error {
 	d := s.Database
 	pw, err := db.Password(key, s, migration)
 	if err != nil {
 		return err
 	}
 	env.Values = append(env.Values, "PGHOST="+site.Socket, "PGPORT=5432", "PGUSER="+d.Role(migration), "PGPASSWORD="+pw, "PGDATABASE="+d.Physical())
+	if names {
+		env.Values = append(env.Values, d.Connection(migration, pw)...)
+	}
 	env.Mask = append(env.Mask, pw)
 	env.Postgres = true
 	return nil

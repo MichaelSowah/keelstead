@@ -411,7 +411,7 @@ func retirePayload(ctx context.Context, tx *sql.Tx, id string) error {
 		return err
 	}
 	rules := retirementRules(version)
-	order := []string{"worker_replicas", "worker_groups", "schedulers", "suspended_processes", "migration_folders", "migrations", "databases", "promotions", "ci_requests", "release_folders", "route_artifacts", "local_images", "route_changes", "site_policies", "secrets", "settings", "origins", "restored_sites", "environments", "clone_baselines", "candidates", "releases", "archived_sites", "sites"}
+	order := []string{"planned_stages", "planned_changes", "address_changes", "private_sites", "release_details", "worker_replicas", "worker_groups", "schedulers", "suspended_processes", "migration_folders", "migrations", "databases", "promotions", "ci_requests", "release_folders", "route_artifacts", "local_images", "route_changes", "site_policies", "secrets", "settings", "origins", "restored_sites", "environments", "clone_baselines", "candidates", "releases", "archived_sites", "sites"}
 	for name, rule := range rules {
 		if rule.action == "delete" && !slices.Contains(order, name) {
 			return fmt.Errorf("unhandled payload table %s", name)

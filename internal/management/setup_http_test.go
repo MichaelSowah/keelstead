@@ -1,0 +1,197 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package management
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+const setupKey = "ac676ae9-313d-4ee6-be44-277d3cc23054"
+
+func setupPost(path, key string, body []byte, call func(*Request) Response) *httptest.ResponseRecorder {
+	r := httptest.NewRequest("POST", "https://host/api/v1/"+path, strings.NewReader(string(body)))
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("Origin", "https://host")
+	r.Header.Set("X-CSRF-Token", "bound")
+	r.Header.Set("Cookie", sessionCookie+"=session")
+	if key != "" {
+		r.Header.Set("Idempotency-Key", key)
+	}
+	w := httptest.NewRecorder()
+	sessionHTTP(call).ServeHTTP(w, r)
+	return w
+}
+
+func TestSetupPaths(t *testing.T) {
+	const site = "17d50b48-8983-429e-baeb-7ec122d43c75"
+	submit := `{"draftId":"` + setupKey + `","planDigest":"` + strings.Repeat("a", 64) + `"}`
+	large := string(setupForm(map[string]any{"variables": setupVariables(30, strings.Repeat("x", 2048))}))
+	for _, tc := range []struct{ path, key, body, action, target string }{
+		{"environments/setup/preview", "", string(setupForm(nil)), "setup_preview", ""},
+		{"environments/setup/preview", "", large, "setup_preview", ""},
+		{"environments/setup/preview", setupKey, string(setupForm(nil)), "invalid_post", ""},
+		{"environments/setup", setupKey, submit, "setup", ""},
+		{"environments/setup", "", submit, "invalid_post", ""},
+		{"environments/setup", setupKey, string(setupForm(nil)), "invalid_post", ""},
+		{"environments/" + site + "/setup", setupKey, submit, "invalid_post", ""},
+		{"environments/" + site + "/setup/preview", "", string(setupForm(nil)), "invalid_post", ""},
+		{"environments/" + site + "/setup/continue/preview", "", `{}`, "setup-continue_preview", site},
+		{"environments/" + site + "/setup/continue", setupKey, submit, "setup-continue", site},
+		{"environments/" + site + "/setup-continue", setupKey, submit, "invalid_post", ""},
+		{"environments/setup-continue", setupKey, submit, "invalid_post", ""},
+		{"images/lookup", "", `{"image":"ghcr.io/team/shop:1.0"}`, "image_lookup", ""},
+		{"images/lookup", setupKey, `{"image":"ghcr.io/team/shop:1.0"}`, "invalid_post", ""},
+		{"images/lookup", "", `{"image":"shop"}`, "invalid_post", ""},
+		// Every other action keeps 4 KiB.
+		{"environments/" + site + "/env-set/preview", "", large, "invalid_post", ""},
+		{"environments/" + site + "/launch/preview", "", strings.Repeat(" ", 4096) + `{}`, "invalid_post", ""},
+	} {
+		called := false
+		setupPost(tc.path, tc.key, []byte(tc.body), func(q *Request) Response {
+			called = true
+			if q.Action != tc.action || q.Target != tc.target || q.Key != "" && tc.action == "invalid_post" || q.Proof != "bound" {
+				t.Errorf("%s: %s %s", tc.path, q.Action, q.Target)
+			}
+			if tc.action != "invalid_post" && string(q.Body) != tc.body {
+				t.Errorf("%s: changed body", tc.path)
+			}
+			return Response{Code: "stale_plan"}
+		})
+		if !called {
+			t.Error("not called", tc.path)
+		}
+	}
+}
+
+// The agent checks the session first. Only then does the page learn which
+// limit was missed. A value never comes back.
+func TestSetupLimitReplies(t *testing.T) {
+	form := func(name, value string) []byte {
+		return setupForm(map[string]any{"variables": []map[string]any{{"name": name, "value": value, "secret": true}}})
+	}
+	const value = "do-not-repeat-"
+	long := value + strings.Repeat("x", 2048)
+	for _, tc := range []struct {
+		body           []byte
+		status         int
+		code, variable string
+	}{
+		{form("CERT", long), 400, "value_too_large", "CERT"},
+		{setupForm(map[string]any{"variables": setupVariables(101, value)}), 400, "too_many_variables", ""},
+		{[]byte(strings.Repeat(" ", MaxSetup+1)), 413, "setup_too_large", ""},
+		{form("APP_KEY", value), 400, "setting_conflict", "APP_KEY"},
+		{form("PGHOST", value), 400, "managed_setting", "PGHOST"},
+		{setupForm(map[string]any{"port": 0}), 400, "invalid", ""},
+	} {
+		for _, signedIn := range []bool{true, false} {
+			w := setupPost("environments/setup/preview", "", tc.body, func(q *Request) Response {
+				if q.Action != "invalid_post" || q.Body != nil {
+					t.Error("forwarded a refused form", q.Action)
+				}
+				if signedIn {
+					return Response{Code: "invalid", ID: "one"}
+				}
+				return Response{Code: "session", ID: "one"}
+			})
+			var got map[string]any
+			if e := json.Unmarshal(w.Body.Bytes(), &got); e != nil || strings.Contains(w.Body.String(), value) {
+				t.Fatal(e, w.Body)
+			}
+			if !signedIn {
+				if w.Code != 401 || got["code"] != "session" || got["variable"] != nil {
+					t.Error(w.Code, got)
+				}
+				continue
+			}
+			name, _ := got["variable"].(string)
+			if w.Code != tc.status || got["code"] != tc.code || name != tc.variable || got["requestId"] != "one" {
+				t.Error(tc.code, w.Code, got)
+			}
+		}
+	}
+}
+
+func TestImageLookupReply(t *testing.T) {
+	image := &ImageLookup{Repository: "ghcr.io/team/shop", Digest: setupDigest, Platform: "linux/arm64", CheckedAt: "2026-12-24T10:00:00Z"}
+	for code, want := range map[string]struct {
+		status int
+		body   string
+	}{
+		"image_lookup":         {200, `{"repository":"ghcr.io/team/shop","digest":"` + setupDigest + `","platform":"linux/arm64","checkedAt":"2026-12-24T10:00:00Z"}` + "\n"},
+		"image_not_found":      {409, ""},
+		"image_private":        {409, ""},
+		"wrong_platform":       {409, ""},
+		"registry_unreachable": {409, ""}, "dns_missing": {409, ""}, "dns_unavailable": {409, ""},
+		"busy": {429, ""},
+	} {
+		w := setupPost("images/lookup", "", []byte(`{"image":"ghcr.io/team/shop:1.0"}`), func(*Request) Response {
+			return Response{Code: code, Image: image}
+		})
+		if w.Code != want.status || want.body != "" && w.Body.String() != want.body || want.body == "" && !strings.Contains(w.Body.String(), `"code":"`+code+`"`) {
+			t.Error(code, w.Code, w.Body)
+		}
+	}
+}
+
+// Only the two reviews that carry a form may be larger than any message was
+// before. The agent learns the action after reading, and drops the rest.
+func TestControlMessageLimit(t *testing.T) {
+	dir, e := os.MkdirTemp("/tmp", "ks-")
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer os.RemoveAll(dir)
+	addr := &net.UnixAddr{Name: filepath.Join(dir, "sock"), Net: "unix"}
+	l, e := net.ListenUnix("unix", addr)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer l.Close()
+	send := func(r *Request, size int) (handled bool) {
+		data, _ := json.Marshal(hello{Protocol: Protocol, Version: "build", Request: r})
+		if size > 0 {
+			data = append(data, strings.Repeat(" ", size-len(data))...)
+		}
+		c, err := net.DialUnix("unix", nil, addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		_ = c.SetDeadline(time.Now().Add(2 * time.Second))
+		peer, err := l.AcceptUnix()
+		if err != nil {
+			t.Fatal(err)
+		}
+		go respond(peer, "build", func(context.Context, Request) Response { return Response{Code: "seen"} })
+		_, _ = c.Write(data)
+		_ = c.CloseWrite()
+		reply, _ := io.ReadAll(c)
+		return strings.Contains(string(reply), "seen")
+	}
+	for _, action := range []string{"setup_preview", "setup-continue_preview"} {
+		if !send(&Request{Action: action, Host: strings.Repeat("h", 253), Body: []byte(strings.Repeat("<", MaxSetup))}, 0) {
+			t.Error("the largest form does not fit", action)
+		}
+		if !send(&Request{Action: action}, MaxSetupFrame) || send(&Request{Action: action}, MaxSetupFrame+1) {
+			t.Error("limit", action)
+		}
+	}
+	for _, action := range []string{"setup", "setup-continue", "env-set_preview", "image_lookup", "login", "session", "backup", ""} {
+		if !send(&Request{Action: action}, MaxFrame) {
+			t.Error("refused a normal message", action)
+		}
+		if send(&Request{Action: action}, MaxFrame+1) {
+			t.Error("accepted a large message", action)
+		}
+	}
+}

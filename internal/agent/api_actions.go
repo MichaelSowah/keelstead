@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"slices"
 
 	"github.com/google/uuid"
 	"github.com/keelstead/keelstead/internal/backup"
@@ -70,6 +71,17 @@ func validSealed(r Request, actor string) bool {
 			// metadata separately so HTML escaping can't expand a valid
 			// 2 KiB value past the 4 KiB request limit during replay.
 			sel.Value = new(string)
+		}
+		if r.Operation == "setup" || r.Operation == "setup-continue" {
+			if !backup.ValidID(sel.Draft) || !sel.Setup.Sealed(r.Operation == "setup", r.Domain) || r.Operation == "setup" && r.ExpectedRevision != 0 {
+				return false
+			}
+			sel.Draft, sel.Setup = "", nil
+			if data, _ := json.Marshal(sel); string(data) != "{}" {
+				return false
+			}
+			r.Operation, r.Selection = "backup", nil
+			return r.Validate() == nil
 		}
 		if _, ok := management.ParseDeployment(r.Operation+"_preview", sel.Body()); !ok {
 			return false
@@ -153,14 +165,16 @@ func (a *authenticator) handleAction(ctx context.Context, r management.Request) 
 		q.mu.Unlock()
 		var b Binding
 		var refusal string
+		var requires []string
 		input := Request{ID: uuid.NewString(), Operation: r.Action, PlanDigest: in.Digest}
 		if rollback {
 			var p management.RollbackPlan
 			p, b, err = h.ManagementRollback(ctx, r.Target)
-			res.Rollback = &p
-			input.Domain, input.ExpectedRevision = in.TypedDomain, in.Revision
+			p.Requires = management.Requires(management.DeploymentPlan{Action: "rollback", Publish: p.Publish})
+			res.Rollback, requires = &p, p.Requires
+			input.Domain, input.ExpectedRevision = p.Domain, in.Revision
 			input.Publish = p.Publish
-			if p.Domain != in.TypedDomain {
+			if !confirmed(p.Requires, in.TypedDomain, p.Domain) {
 				refusal = "invalid"
 			} else if p.Publish != in.Publish || !p.Eligible || p.CurrentRevision != in.Revision || p.Digest != in.Digest || b.Environment != r.Target {
 				refusal = "stale_plan"
@@ -194,7 +208,7 @@ func (a *authenticator) handleAction(ctx context.Context, r management.Request) 
 			if err != nil {
 				return check(a.deny(ctx, refusal), nil)
 			}
-			if rollback && res.Rollback.Eligible && res.Rollback.Publish {
+			if rollback && res.Rollback.Eligible && slices.Contains(requires, "password") {
 				a.reviewed(d, r.Target, "rollback", res.Rollback.Digest)
 			}
 			res.Code = r.Action
@@ -208,7 +222,7 @@ func (a *authenticator) handleAction(ctx context.Context, r management.Request) 
 			continue
 		}
 		defer q.mu.Unlock()
-		return a.acceptAction(ctx, r, d, stamp, input, b, refusal)
+		return a.acceptAction(ctx, r, d, stamp, input, b, requires, refusal)
 	}
 }
 
@@ -217,9 +231,9 @@ type retryReader interface {
 }
 
 func (a *authenticator) retryAction(ctx context.Context, q retryReader, v actionRow) (management.Response, error) {
-	var id, state string
+	var id, state, made string
 	var inputs []byte
-	err := q.QueryRowContext(ctx, "SELECT job,state,inputs FROM api_actions WHERE actor=? AND key_hash=?", v.Actor, v.KeyHash).Scan(&id, &state, &inputs)
+	err := q.QueryRowContext(ctx, "SELECT job,state,inputs,CASE operation WHEN 'setup' THEN environment ELSE '' END FROM api_actions WHERE actor=? AND key_hash=?", v.Actor, v.KeyHash).Scan(&id, &state, &inputs, &made)
 	if errors.Is(err, sql.ErrNoRows) {
 		if _, locked := q.(*sql.Tx); !locked {
 			return management.Response{}, nil
@@ -240,7 +254,7 @@ func (a *authenticator) retryAction(ctx context.Context, q retryReader, v action
 		return a.deny(ctx, "conflict"), nil
 	}
 	state, _ = resultCodes(state)
-	return management.Response{Code: "replayed", Submission: &management.Submission{JobID: id, State: state}}, nil
+	return management.Response{Code: "replayed", Submission: &management.Submission{JobID: id, State: state, Environment: made}}, nil
 }
 
 func actionDelay(ctx context.Context, tx *sql.Tx, v actionRow, b Binding) (int, error) {
@@ -296,7 +310,7 @@ SELECT count(*) FILTER(WHERE data=?3)>=2 OR count(*) FILTER(WHERE
 
 // Called under the same admission mutex as terminal rollback. Only signal
 // preemption after durable acceptance, never for a replay or a refusal.
-func (a *authenticator) acceptAction(ctx context.Context, r management.Request, d [32]byte, v actionRow, input Request, b Binding, refusal string) (management.Response, error) {
+func (a *authenticator) acceptAction(ctx context.Context, r management.Request, d [32]byte, v actionRow, input Request, b Binding, requires []string, refusal string) (management.Response, error) {
 	var empty management.Response
 	q := a.queue
 	if q.stopping {
@@ -355,10 +369,26 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 		if held {
 			return a.deny(ctx, "review_hold"), nil
 		}
+		// Both changes were reviewed against the same state, so the second
+		// could only fail later. Work that changes no release may still wait.
+		if claimPhase(input.Operation) == "update" || dataPhase(input.Operation) == "" && !management.ExpiryAction(input.Operation) {
+			if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM requests WHERE state IN `+unfinishedStates+`
+ AND operation NOT IN ('rollback','backup',`+longOps+`) AND actor<>'local-root' AND json_extract(binding,'$.Environment')=?
+ AND operation NOT LIKE 'stage-expire-%')`, r.Target).Scan(&held); err != nil {
+				return empty, err
+			}
+			if held {
+				return a.deny(ctx, "change_pending"), nil
+			}
+		}
 	}
 	v.Server, v.Inventory, v.Job, v.State, v.Domain, v.Revision = b.Server, b.Inventory, input.ID, "queued", input.Domain, input.ExpectedRevision
 	claim := ""
-	if input.Operation == "register" {
+	made := ""
+	if input.Operation == "setup" {
+		made = r.Target
+	}
+	if input.Operation == "register" || made != "" {
 		claim = input.Domain
 	} else if b.Pair != nil {
 		claim = b.Pair.Claim
@@ -367,7 +397,7 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 		var busy bool
 		err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM requests WHERE
  state IN `+unfinishedStates+`
- AND (operation='register' AND domain=?1 OR json_extract(binding,'$.Pair.Claim')=?1))`, claim).Scan(&busy)
+ AND (operation IN (`+newSiteOps+`) AND domain=?1 OR json_extract(binding,'$.Pair.Claim')=?1))`, claim).Scan(&busy)
 		if err != nil {
 			return empty, err
 		}
@@ -404,19 +434,20 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 	if !validSealed(input, v.Actor) || !backup.ValidID(b.Server) || !backup.ValidID(b.Inventory) || b.StageID != "" || b.Action != "" || input.Operation == "register" && b.Environment != "" {
 		return empty, errAction
 	}
-	protected := management.RuntimeProtected(input.Operation) || input.Operation == "retire" || input.Operation == "stage-retire" || input.Operation == "stage-promote" || input.Operation == "stage-seed" || management.StageVerb(input.Operation) == "approve-repository" || management.StageVerb(input.Operation) == "approve-origin" || input.Publish
-	if protected {
+	protected := slices.Contains(requires, "password")
+	drafted := input.Selection != nil && input.Selection.Draft != ""
+	if protected || drafted {
 		// Keep the review stable until the job is durable. As in authorize,
 		// acquire the queue transaction before the in-memory grant lock.
 		a.mu.Lock()
 		defer a.mu.Unlock()
-		if input.Operation == "env-set" {
+		if drafted {
 			review := a.reviews[d]
 			if review.draft == nil || review.draft.id != input.Selection.Draft || !a.now().Before(review.until) {
 				return a.deny(ctx, "draft_expired"), nil
 			}
 		}
-		if !a.validGrantLocked(d, v.Generation, r.Key, input.Operation, r.Target, input.PlanDigest) {
+		if protected && !a.validGrantLocked(d, v.Generation, r.Key, input.Operation, r.Target, input.PlanDigest) {
 			return a.deny(ctx, "reauth_required"), nil
 		}
 	}
@@ -469,7 +500,7 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 			return empty, e
 		}
 	}
-	if protected {
+	if protected || drafted {
 		delete(a.grants, d)
 		delete(a.reviews, d)
 	}
@@ -477,5 +508,5 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 		q.signalRollback()
 	}
 	q.notify()
-	return management.Response{Code: "accepted", Submission: &management.Submission{JobID: input.ID, State: "queued"}}, nil
+	return management.Response{Code: "accepted", Submission: &management.Submission{JobID: input.ID, State: "queued", Environment: made}}, nil
 }

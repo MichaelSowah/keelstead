@@ -25,7 +25,12 @@ type RunOptions struct {
 	// selects the image's own working directory.
 	Folder                     *string
 	Migration, BackupConfirmed bool
-	Args                       []string
+	// Names supplies the standard database variables before a release does.
+	Names bool
+	Args  []string
+	// probe asks a question as the migration user without recording a
+	// migration. Its output is not redacted, so it must never be shown or kept.
+	probe bool
 }
 
 func (m SiteManager) Run(ctx context.Context, domain string, o RunOptions, out io.Writer) (int, error) {
@@ -64,9 +69,16 @@ func (m SiteManager) runLocked(ctx context.Context, db *inventory.Store, s site.
 	if o.Migration && (s.Database.State != "complete" || revision < s.Database.Config) {
 		return code, errors.New("migration requires a managed database in the selected configuration")
 	}
-	env, err := m.commandEnvironment(db, s, revision, o.Migration)
+	names, err := db.UsesNames(s)
 	if err != nil {
 		return code, err
+	}
+	env, err := m.commandEnvironment(db, s, site.Candidate{Config: revision, Names: o.Names || names}, o.Migration || o.probe)
+	if err != nil {
+		return code, err
+	}
+	if o.probe {
+		env.Mask = nil
 	}
 	d, err := m.connect()
 	if err != nil {

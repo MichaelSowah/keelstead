@@ -28,7 +28,7 @@ func checkInventoryVersion(t *testing.T, m SiteManager, want int) {
 	defer db.Close()
 	var got int
 	must(t, db.QueryRow("PRAGMA user_version").Scan(&got))
-	if got != want || got > inventory.FolderSchemaVersion {
+	if got != want || got > inventory.SetupSchemaVersion {
 		t.Fatalf("got inventory schema %d, expected %d", got, want)
 	}
 }
@@ -47,7 +47,7 @@ func TestProductionSchemaCeiling(t *testing.T) {
 
 	r, _, data := openBackup(t, m, key, "")
 	target, restore := restoreFixture(t, m, r.ID, data)
-	checkInventoryVersion(t, target, 1) // fresh init
+	checkInventoryVersion(t, target, inventory.SetupSchemaVersion) // new installation
 	plan, err := restore("")
 	must(t, err)
 	_, err = restore(plan.Confirmation)

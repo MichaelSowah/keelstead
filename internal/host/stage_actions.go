@@ -118,7 +118,7 @@ func (m SiteManager) clonePlan(ctx context.Context, db *inventory.Store, s site.
 		if e = m.host.captureSpace(ctx); e != nil {
 			return p, agent.Refusal("insufficient_storage")
 		}
-		p.Database, p.Protected = "masked", true
+		p.Database = "masked"
 		policy = planHash(raw)
 	}
 	b.Action, b.Pair = "", nil
@@ -302,7 +302,7 @@ func (m SiteManager) promotionReview(ctx context.Context, db *inventory.Store, p
 	}
 	p.Runtime = a.Runtime
 	p.StageDomain, p.StageRevision, p.Baseline, p.Release = st.Domain, st.Revision, st.BaselineID, releaseDigest(plan.Target)
-	p.Protected, p.InternalConfirmation = true, plan.Confirmation
+	p.InternalConfirmation = plan.Confirmation
 	if e = m.reviewFolder(&p, db, prod, st, plan.Target); e != nil {
 		return p, e
 	}
@@ -330,7 +330,16 @@ func (m SiteManager) ManagementSafety(ctx context.Context, id string) (receipt s
 		}
 		return nil
 	})
-	return
+	if err != nil || receipt != "" {
+		return
+	}
+	attempts, err := m.BackupHistory()
+	for _, a := range attempts {
+		if a.RequestID == id && a.State == "complete" {
+			receipt = a.Archive
+		}
+	}
+	return receipt, err
 }
 
 func retiringAction(op string) bool { return op == "retire" || op == "stage-retire" }
@@ -368,7 +377,7 @@ func (m SiteManager) retirementPlan(ctx context.Context, db *inventory.Store, s 
 	if _, e = os.Lstat(enabled); !os.IsNotExist(e) {
 		return p, agent.Refusal("schedule_active")
 	}
-	p.Continuing, p.Protected = pending.ID != "", true
+	p.Continuing = pending.ID != ""
 	p.Candidate = s.Candidate.ID
 	b.Action = ""
 	p.Plan = planHash("retire/v1", b, p, pending, s, preview.timer, preview.service)

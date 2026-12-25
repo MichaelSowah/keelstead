@@ -1,0 +1,112 @@
+<script setup>
+import { computed } from 'vue'
+import { useDashboard } from './context.js'
+import { versions } from './data.js'
+import FlowSelect from './FlowSelect.vue'
+import ReviewPassword from './ReviewPassword.vue'
+const { s, go, clone } = useDashboard()
+// The console passes its own flow. Fields it cannot send yet stay disabled.
+const props = defineProps({ flow: Object })
+const flow = props.flow || s.flow
+const plan = flow.plan
+// Labels and migrations need the newer saved data on the server.
+const locked = computed(() => s.live && !flow.full)
+const a = plan.a
+// The server says whether the active image is a Laravel application, and why
+// its migrations cannot run.
+const laravel = computed(() => s.live ? plan.a.db[0]?.migrations : a.settings['Build preset'] === 'Laravel')
+const blocked = computed(() => s.live && !locked.value ? flow.migrationNote(laravel.value) : '')
+function stage() {
+  clone(a, null, plan.source + ' · ' + plan.title, plan.migration)
+}
+</script>
+<template>
+  <div class="flowNarrow">
+    <UButton
+      class="link backLink"
+      variant="link"
+      @click="go(plan.origin === 'Deployments' ? 'Deployments' : 'Overview', a)"
+    >
+      <Icon name="arrow-left" /> {{ a.name }}
+    </UButton>
+    <h1>Deploy update</h1>
+    <p v-if="s.live && a.stopped">This site is stopped. Start it before you deploy an update.</p>
+    <p v-else-if="a.stopped">After private checks pass, the new release will start this site again.</p>
+    <p v-else>
+      We’ll test this version privately before switching
+      {{ a.privatePreview ? 'the preview' : 'visitors' }} to it.
+    </p>
+    <form class="card" @submit.prevent="flow.deploy()" @input="plan.error = ''">
+      <template v-if="plan.kind === 'git'">
+        <h2 class="row"><Icon name="git-branch" />{{ plan.source }} · {{ a.repo.Branch }}</h2>
+        <ul class="flowCommits">
+          <li v-for="(change, i) in plan.changes" :key="change">
+            <Icon name="git-commit-horizontal" /> {{ change }}
+            <small>{{ i ? '1 hr ago' : '20 min ago' }}</small>
+          </li>
+        </ul>
+      </template>
+      <template v-else>
+        <h2>New release</h2>
+        <label>Release label<UInput variant="none" class="controlField" v-model="plan.title" :disabled="locked" :readonly="plan.retry" /><small v-if="locked">Upgrade the saved data on the server to use labels and migrations: <code>{{ flow.command }}</code></small></label>
+        <label v-if="plan.kind === 'files'" class="flowUpload">
+          <Icon name="cloud-upload" :size="25" />
+          <strong>{{ plan.source || 'Choose a ZIP archive' }}</strong>
+          <small>Review only · The file stays on this device.</small>
+          <input
+            aria-label="Choose ZIP archive"
+            type="file"
+            accept=".zip"
+            @change="plan.source = $event.target.files[0]?.name || ''"
+          />
+        </label>
+        <label v-else
+          >{{ plan.kind === 'proxy' ? 'Upstream URL' : 'Release image' }}
+          <UInput variant="none" class="controlField" v-model.trim="plan.source" :readonly="plan.retry"
+            :placeholder="plan.repository && plan.repository + ':1.0'" spellcheck="false" autocapitalize="none" />
+        </label>
+        <small v-if="flow.image?.text" :class="{ red: flow.image.problem }" role="status">{{ flow.image.text }}</small>
+        <small v-if="plan.repository">Approved repository {{ plan.repository }}</small>
+        <FlowSelect
+          v-if="versions[a.kind]"
+          v-bind="s.live ? { disabled: true, placeholder: 'Set by the image' } : {}"
+          label="Runtime version"
+          v-model="plan.version"
+          :items="a.type === 5 ? ['26', '24'] : versions[a.kind]"
+        />
+      </template>
+      <template v-if="plan.migration">
+        <h3>Database change</h3>
+        <p>
+          This update needs a gift cards table. Running migrations adds it. Rolling back the code keeps the
+          table and its data.
+        </p>
+      </template>
+      <template v-if="a.db.length && laravel">
+        <UCheckbox v-model="plan.migrate" :disabled="locked || !!blocked || plan.retry" :label="s.live ? 'Run Laravel database migrations' : 'Run database migrations'" />
+        <small v-if="blocked">{{ blocked }}</small>
+        <small v-else
+          >Changes your existing tables. Some migrations remove data. A verified backup runs first.</small
+        >
+      </template>
+      <template v-if="plan.migrate">
+        <p class="row" role="status">
+          <Icon name="lock-keyhole" /> Back up before updating · Required for migrations
+        </p>
+        <slot name="password"><ReviewPassword /></slot>
+      </template>
+      <UCheckbox v-else-if="a.db.length" v-model="plan.backup" :disabled="plan.retry" label="Back up the site before updating" />
+      <p v-if="a.stage">Your existing staging copy will need refreshing after deployment.</p>
+      <p v-if="a.restartRequired || a.stored?.pending">The new release will use your saved variables.</p>
+      <p v-if="plan.error" class="red" role="alert">{{ plan.error }}</p>
+      <div class="row wrap flowButtons">
+        <UButton type="submit" class="primary" variant="link" :disabled="flow.busy || (s.live && a.stopped)"
+          ><Icon name="rocket" /> {{ plan.retry ? 'Retry same request' : 'Deploy update' }}</UButton
+        >
+        <UButton v-if="plan.kind === 'git'" class="btn" variant="link" @click="stage">
+          <Icon name="git-branch" /> Try in staging
+        </UButton>
+      </div>
+    </form>
+  </div>
+</template>

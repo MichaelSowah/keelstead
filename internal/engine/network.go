@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/netip"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/google/uuid"
@@ -41,6 +42,9 @@ var ErrNoAddress = errors.New("Docker has no available IPv4 addresses on the rel
 func containerError(err error, fallback string) error {
 	if err != nil && strings.Contains(strings.ToLower(err.Error()), "no available ipv4 addresses") {
 		return ErrNoAddress
+	}
+	if err != nil && strings.Contains(err.Error(), "no space left on device") {
+		return fmt.Errorf("%s: %w", fallback, syscall.ENOSPC)
 	}
 	return errors.New(fallback)
 }

@@ -1,0 +1,181 @@
+{
+    auto_https disable_redirects
+    skip_install_trust
+    servers 127.0.0.1:9443 {
+        protocols h1 h2
+        timeouts {
+            read_body 60s
+            write 60s
+        }
+    }
+}
+
+http://127.0.0.1:8080 {
+    bind 127.0.0.1
+    respond "Keelstead" 200
+}
+
+https://shop.test:8443 {
+    bind 127.0.0.1
+    tls internal
+    @live file {
+        root "/etc/caddy/keelstead/shop.test"
+        try_files *.live *.live
+    }
+    handle @live {
+        map {file_match.relative} {backend} {revision} {
+            ~^/?([0-9]+)-([0-9]+)[.]live$ ${1} ${2}
+        }
+        reverse_proxy 127.0.0.1:{backend} {
+            header_down X-Keelstead-Revision {revision}
+        }
+    }
+    respond 503
+}
+
+https://ks-388c207f-cc9b-4f8b-8ed4-b724185e6612.localhost:9443 {
+    bind 127.0.0.1
+    tls internal
+    header {
+        Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self'; worker-src 'none'"
+        X-Content-Type-Options nosniff
+        Referrer-Policy no-referrer
+        X-Frame-Options DENY
+        Permissions-Policy "camera=(), microphone=(), geolocation=()"
+        defer
+    }
+    @management expression `{http.request.hostport} == "ks-388c207f-cc9b-4f8b-8ed4-b724185e6612.localhost:9443" && {http.request.tls.server_name} == "ks-388c207f-cc9b-4f8b-8ed4-b724185e6612.localhost"`
+    handle_errors {
+    header {
+        Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self'; worker-src 'none'"
+        X-Content-Type-Options nosniff
+        Referrer-Policy no-referrer
+        X-Frame-Options DENY
+        Permissions-Policy "camera=(), microphone=(), geolocation=()"
+        defer
+    }
+        header Cache-Control no-store
+        respond 503
+    }
+    handle @management {
+        reverse_proxy unix//run/keelstead-http/api.sock
+    }
+    respond 421
+}
+
+https://:9443 {
+    bind 127.0.0.1
+    header {
+        Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self'; worker-src 'none'"
+        X-Content-Type-Options nosniff
+        Referrer-Policy no-referrer
+        X-Frame-Options DENY
+        Permissions-Policy "camera=(), microphone=(), geolocation=()"
+        defer
+    }
+    respond 421
+}
+
+https://site-3f9a1c20.localhost:9443 {
+    bind 127.0.0.1
+    tls internal
+    header {
+        X-Keelstead-Access private
+        Cache-Control no-store
+        Referrer-Policy no-referrer
+        X-Robots-Tag noindex
+        defer
+    }
+    @pages not path /.well-known/keelstead-preview
+    header @pages {
+        Cross-Origin-Opener-Policy same-origin-allow-popups
+        defer
+    }
+    @site expression `{http.request.hostport} == "site-3f9a1c20.localhost:9443" && {http.request.tls.server_name} == "site-3f9a1c20.localhost"`
+    handle_errors {
+        header X-Keelstead-Access private
+        header Cache-Control no-store
+        respond 503
+    }
+    handle @site {
+        route {
+            @worker header Service-Worker *
+            respond @worker 403
+            @entry path /.well-known/keelstead-preview
+            reverse_proxy @entry unix//run/keelstead-http/api.sock
+            forward_auth unix//run/keelstead-http/api.sock {
+                uri /check
+                header_up X-Keelstead-Site 11111111-1111-4111-8111-000000000018
+            }
+            request_header Cookie "(^|;\s*)__Host-keelstead-preview=[^;]*" ""
+            request_header Cookie "^;\s*" ""
+            @live file {
+                root "/etc/caddy/keelstead/site-3f9a1c20.localhost"
+                try_files *.live *.live
+            }
+            handle @live {
+                map {file_match.relative} {backend} {revision} {
+                    ~^/?([0-9]+)-([0-9]+)[.]live$ ${1} ${2}
+                }
+                reverse_proxy 127.0.0.1:{backend} {
+                    header_down X-Keelstead-Revision {revision}
+                    stream_timeout 60s
+                }
+            }
+            respond 503
+        }
+    }
+    respond 421
+}
+
+https://site-bbbbbbbb.localhost:9443 {
+    bind 127.0.0.1
+    tls internal
+    header {
+        X-Keelstead-Access private
+        Cache-Control no-store
+        Referrer-Policy no-referrer
+        X-Robots-Tag noindex
+        defer
+    }
+    @pages not path /.well-known/keelstead-preview
+    header @pages {
+        Cross-Origin-Opener-Policy same-origin-allow-popups
+        defer
+    }
+    @site expression `{http.request.hostport} == "site-bbbbbbbb.localhost:9443" && {http.request.tls.server_name} == "site-bbbbbbbb.localhost"`
+    handle_errors {
+        header X-Keelstead-Access private
+        header Cache-Control no-store
+        respond 503
+    }
+    handle @site {
+        route {
+            @worker header Service-Worker *
+            respond @worker 403
+            @entry path /.well-known/keelstead-preview
+            reverse_proxy @entry unix//run/keelstead-http/api.sock
+            forward_auth unix//run/keelstead-http/api.sock {
+                uri /check
+                header_up X-Keelstead-Site 11111111-1111-4111-8111-000000000018
+            }
+            request_header Cookie "(^|;\s*)__Host-keelstead-preview=[^;]*" ""
+            request_header Cookie "^;\s*" ""
+            @live file {
+                root "/etc/caddy/keelstead/site-bbbbbbbb.localhost"
+                try_files *.live *.live
+            }
+            handle @live {
+                map {file_match.relative} {backend} {revision} {
+                    ~^/?([0-9]+)-([0-9]+)[.]live$ ${1} ${2}
+                }
+                reverse_proxy 127.0.0.1:{backend} {
+                    header_down X-Keelstead-Revision {revision}
+                    stream_timeout 60s
+                }
+            }
+            respond 503
+        }
+    }
+    respond 421
+}

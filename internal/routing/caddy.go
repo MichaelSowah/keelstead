@@ -25,6 +25,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/helper"
 	"github.com/keelstead/keelstead/internal/site"
 )
@@ -56,7 +57,8 @@ func CheckMode(domain, mode string) error {
 	}
 	switch mode {
 	case "local":
-		if strings.HasSuffix(name, ".test") {
+		// Only a private site can have a preview address. See render.
+		if strings.HasSuffix(name, ".test") || site.PreviewHost(name) {
 			return nil
 		}
 		return errors.New("local HTTPS requires a .test hostname")
@@ -81,7 +83,12 @@ type Config struct {
 	legacy   []byte // exact previous render for the first switch after an upgrade
 	File     []byte
 	Targets  map[string]string
+	// private lists the sites only a signed-in operator may open. They are
+	// never part of File, which visitors use. See Management.render.
+	private []privateSite
 }
+
+type privateSite struct{ name, id string }
 
 func Render(sites []site.Site) (Config, error) {
 	return render(sites, "/etc/caddy/keelstead")
@@ -116,8 +123,21 @@ func renderVersion(sites []site.Site, root string, literal bool) (Config, error)
 		if err := CheckMode(s.Domain, s.Mode); err != nil {
 			return Config{}, err
 		}
+		if s.Private != site.PreviewHost(s.Domain) || s.Private && s.Direct() {
+			return Config{}, errors.New("a private site needs a preview address, and only a private site may have one")
+		}
 		if (!s.Direct() && s.Active.Port == 0) || s.Revision < 1 {
 			return Config{}, errors.New("invalid route")
+		}
+		if s.Private {
+			if !backup.ValidID(s.ID) {
+				return Config{}, errors.New("a private site needs its ID")
+			}
+			cfg.private = append(cfg.private, privateSite{s.Domain, s.ID})
+			if !s.Stopped {
+				cfg.Targets[s.Domain] = liveTarget(s)
+			}
+			continue
 		}
 		if s.Mode == "public" {
 			redirects = append(redirects, redirectBlock(s.Domain))
@@ -145,7 +165,7 @@ func renderVersion(sites []site.Site, root string, literal bool) (Config, error)
 			continue
 		}
 		if !s.Stopped {
-			cfg.Targets[s.Domain] = fmt.Sprintf("%d-%d.live", s.Active.Port, s.Revision)
+			cfg.Targets[s.Domain] = liveTarget(s)
 		}
 		// Retry the glob once if a rename lands between the directory read and
 		// stat. The one matched filename supplies both the backend and revision.
@@ -167,6 +187,7 @@ https://%s {
 }
 `, address, options, filepath.Join(root, s.Domain)))
 	}
+	sort.Slice(cfg.private, func(i, j int) bool { return cfg.private[i].name < cfg.private[j].name })
 	if len(blocks) > 0 {
 		sort.Strings(blocks)
 		cfg.File = []byte(globalOptions + Bootstrap + strings.Join(blocks, ""))
@@ -183,6 +204,9 @@ https://%s {
 	}
 	return cfg, nil
 }
+
+func liveTarget(s site.Site) string { return fmt.Sprintf("%d-%d.live", s.Active.Port, s.Revision) }
+
 func redirectBlock(domain string) string {
 	return fmt.Sprintf("\nhttp://%s {\n    redir https://%s{uri} 308\n}\n", domain, domain)
 }
@@ -199,6 +223,8 @@ type Caddy struct {
 	reload           func(context.Context) error
 	// certAddress replaces local Caddy's HTTPS listener in tests.
 	certAddress string
+	// previewDial replaces its private listener in tests.
+	previewDial func(*tls.Config) (net.Conn, error)
 }
 
 func System() Caddy {
@@ -367,6 +393,9 @@ func (c Caddy) install(ctx context.Context, from, to Config, recovering, deferRe
 // Force the connection to local Caddy while verifying the hostname, chain,
 // revision marker and real upstream response. Never follow a redirect.
 func (c Caddy) Verify(ctx context.Context, s site.Site) error {
+	if s.Private {
+		return c.verifyPrivate(ctx, s)
+	}
 	port := "443"
 	cfg := &tls.Config{ServerName: s.Domain, MinVersion: tls.VersionTLS12}
 	if s.Mode == "local" {

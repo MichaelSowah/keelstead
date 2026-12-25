@@ -13,7 +13,7 @@ import (
 
 func TestArchiveAndReuse(t *testing.T) {
 	l, o, _ := sandbox(t)
-	_, err := l.initialize(o, testMount)
+	_, err := initFirst(l, o)
 	must(t, err)
 	m := SiteManager{host: l, supported: func() error { return nil }}
 	spec := site.Spec{Domain: "reuse.test", Port: 8080, Type: "docker", Health: "/"}

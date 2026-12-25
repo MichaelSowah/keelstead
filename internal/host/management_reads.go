@@ -28,7 +28,29 @@ func activePHP(s site.Site) string {
 }
 
 func summary(s site.Site) management.Summary {
-	return management.Summary{ID: s.ID, Domain: s.Domain, Type: s.Type, Revision: s.Revision}
+	return management.Summary{ID: s.ID, Domain: s.Domain, Type: s.Type, Revision: s.Revision, Private: s.Private}
+}
+
+// ManagementPreview returns the address of a private site that can answer.
+func (m SiteManager) ManagementPreview(ctx context.Context, id string) (string, error) {
+	var s site.Site
+	err := m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) (e error) {
+		if s, e = db.ActiveEnvironment(ctx, id); e == nil && s.ServerID != h.ID {
+			e = site.ErrMissing
+		}
+		return
+	})
+	switch {
+	case err != nil:
+		return "", err
+	case !s.Private:
+		return "", agent.Refusal("invalid")
+	case s.Revision == 0:
+		return "", agent.Refusal("deployment_required")
+	case s.Stopped:
+		return "", agent.Refusal("site_stopped")
+	}
+	return s.Domain, nil
 }
 
 func (m SiteManager) ManagementList(ctx context.Context, after string, limit int) (items []management.SiteItem, err error) {
@@ -141,7 +163,11 @@ func (m SiteManager) ManagementTarget(ctx context.Context, server, inventoryID, 
 		if err != nil {
 			return err
 		}
-		if s.ServerID != server || s.Domain != domain {
+		own, err := db.OwnName(ctx, s, domain)
+		if err != nil {
+			return err
+		}
+		if s.ServerID != server || !own {
 			return site.ErrMissing
 		}
 		return nil
@@ -150,7 +176,8 @@ func (m SiteManager) ManagementTarget(ctx context.Context, server, inventoryID, 
 
 // ManagementActive checks a page of job bindings in one inventory read. A
 // binding is active only on the current server and inventory, with the
-// environment still active under the same domain.
+// environment still active under this name, or under the name it had before
+// it went online.
 func (m SiteManager) ManagementActive(ctx context.Context, targets []management.Target) ([]bool, error) {
 	out := make([]bool, len(targets))
 	if len(targets) == 0 {
@@ -172,7 +199,11 @@ func (m SiteManager) ManagementActive(ctx context.Context, targets []management.
 			if err != nil {
 				return err
 			}
-			out[i] = s.ServerID == t.Server && s.Domain == t.Domain
+			own, err := db.OwnName(ctx, s, t.Domain)
+			if err != nil {
+				return err
+			}
+			out[i] = s.ServerID == t.Server && own
 		}
 		return nil
 	})
@@ -322,6 +353,7 @@ var databaseSlots = make(chan struct{}, 2)
 // A size that cannot be read in time is left out; it never fails the read.
 func (m SiteManager) ManagementDatabases(ctx context.Context, id string) ([]management.Database, error) {
 	var s site.Site
+	var target error
 	err := m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) error {
 		var e error
 		if s, e = db.ActiveEnvironment(ctx, id); e != nil {
@@ -330,6 +362,7 @@ func (m SiteManager) ManagementDatabases(ctx context.Context, id string) ([]mana
 		if s.ServerID != h.ID {
 			return site.ErrMissing
 		}
+		target = migrationTarget(db, s, s.Active.Names)
 		return nil
 	})
 	if err != nil {
@@ -355,6 +388,9 @@ func (m SiteManager) ManagementDatabases(ctx context.Context, id string) ([]mana
 			if size, e := databaseSize(ctx, s.Database); e == nil {
 				d.SizeBytes = &size
 			}
+			if s.Type == "php" && d.Applied {
+				d.Migrations = m.migrationsOffered(ctx, s, target)
+			}
 		default:
 		}
 	}
@@ -364,6 +400,23 @@ func (m SiteManager) ManagementDatabases(ctx context.Context, id string) ([]mana
 		}
 	}
 	return append(out, d), nil
+}
+
+func (m SiteManager) migrationsOffered(ctx context.Context, s site.Site, target error) string {
+	switch m.definition(ctx, s, s.Active, laravelMigrate) {
+	case "":
+	case "artisan_missing", "php_missing":
+		return ""
+	default:
+		return "unverified"
+	}
+	if errors.Is(target, agent.Refusal("migration_target")) {
+		return "own_connection"
+	}
+	if target != nil {
+		return "unverified"
+	}
+	return "ready"
 }
 
 // ManagementRecentReleases lists the newest published revisions of all
@@ -412,6 +465,7 @@ func release(r inventory.Release, live int64) management.Release {
 		Source:      "operator",
 		Live:        r.Revision == live,
 		Folder:      r.Folder,
+		Label:       r.Label,
 	}
 	if v.Action == "" {
 		v.Action = "other"
@@ -427,7 +481,7 @@ func release(r inventory.Release, live int64) management.Release {
 
 var releaseActions = map[string]string{
 	"site.activate": "deploy", "site.rollback": "rollback", "site.promote": "promote",
-	"site.cutover": "cutover", "site.restart": "restart",
+	"site.cutover": "cutover", "site.publish": "publish", "site.restart": "restart",
 }
 
 func siteState(s site.Site) string {
@@ -603,7 +657,7 @@ func recoveryState(ctx context.Context, db *inventory.Store, s site.Site) (*mana
 // cutoverBlocker mirrors the stored-state checks of Cutover and CutoverTarget.
 func cutoverBlocker(s site.Site, taken bool) string {
 	switch {
-	case s.EnvironmentName != "production" || s.Mode != "local" || s.Revision == 0:
+	case s.Private || s.EnvironmentName != "production" || s.Mode != "local" || s.Revision == 0:
 		return "not_eligible"
 	case s.Candidate.Open() || s.Active.Config != s.Config:
 		return "pending_change"

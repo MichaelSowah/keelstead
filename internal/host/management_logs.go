@@ -42,7 +42,7 @@ func (m SiteManager) ManagementLogs(ctx context.Context, id string, since, until
 			return nil
 		}
 		s.Candidate = s.Active
-		env, e = m.environment(db, s, s.Candidate.Config)
+		env, e = m.environment(db, s, s.Candidate)
 		return e
 	})
 	switch {

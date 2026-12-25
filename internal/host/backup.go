@@ -162,7 +162,7 @@ func (m SiteManager) captureLocked(ctx context.Context, db *inventory.Store, h i
 				return fmt.Errorf("%s: wrong server or pending candidate", s.Domain)
 			}
 			env := backup.Environment{Site: s, Retired: i >= len(items)}
-			if err := m.host.siteFiles(ctx, tmp, w, db, &env); err != nil {
+			if err := m.siteFiles(ctx, tmp, w, db, &env); err != nil {
 				return fmt.Errorf("%s: %w", s.Domain, err)
 			}
 			if env.Retired && v >= inventory.PurgeSchemaVersion {
@@ -233,7 +233,8 @@ func (l layout) hostFiles(ctx context.Context, tmp string, w *backup.Writer, db 
 	return nil
 }
 
-func (l layout) siteFiles(ctx context.Context, tmp string, w *backup.Writer, db *inventory.Store, env *backup.Environment) error {
+func (m SiteManager) siteFiles(ctx context.Context, tmp string, w *backup.Writer, db *inventory.Store, env *backup.Environment) error {
+	l := m.host
 	s := env.Site
 	prefix := "sites/" + s.ID + "/"
 	rows, err := db.BackupRecords(ctx, s)
@@ -296,7 +297,7 @@ func (l layout) siteFiles(ctx context.Context, tmp string, w *backup.Writer, db 
 		if err = os.Remove(f.Name()); err != nil {
 			return err
 		}
-		if err = postgres.DumpSnapshotTo(ctx, d, f, &env.DatabaseSnapshot, backup.GuardWrites(ctx, tmp, f)); err != nil {
+		if err = m.tools.postgres().Dump(ctx, d, f, &env.DatabaseSnapshot, backup.GuardWrites(ctx, tmp, f)); err != nil {
 			return err
 		}
 		return w.Dump(prefix+"postgres.dump", f)

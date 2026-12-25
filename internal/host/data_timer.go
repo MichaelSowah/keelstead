@@ -173,6 +173,12 @@ func (t timerTarget) read(ctx context.Context) (s timerState, err error) {
 	return s, nil
 }
 
+// endsOffsite reports that this change stops scheduled backups from leaving
+// the server.
+func (s timerState) endsOffsite(mode string) bool {
+	return s.timer && s.Offsite && mode == "local"
+}
+
 func (m SiteManager) scheduleReview(ctx context.Context, db *inventory.Store, h inventory.Server, id, op string, in management.Selection) (p management.DeploymentPlan, b agent.Binding, err error) {
 	if management.ServerAction(op) != (id == "") {
 		return p, b, agent.Refusal("invalid")
@@ -183,7 +189,7 @@ func (m SiteManager) scheduleReview(ctx context.Context, db *inventory.Store, h 
 		return p, b, e
 	}
 	b = agent.Binding{Server: h.ID, Inventory: inv, Environment: t.id}
-	p = management.DeploymentPlan{Action: op, Domain: "SERVER", Scope: t.scope, Protected: true}
+	p = management.DeploymentPlan{Action: op, Domain: "SERVER", Scope: t.scope}
 	if id != "" {
 		s, e := db.ActiveEnvironment(ctx, id)
 		if e != nil {
@@ -212,6 +218,7 @@ func (m SiteManager) scheduleReview(ctx context.Context, db *inventory.Store, h 
 	}
 	p.Timer = &old.TimerIntent
 	p.PriorDaily, p.PriorOffsite = old.Daily, old.Offsite
+	p.EndsOffsite = old.endsOffsite(in.Mode)
 	p.Plan = planHash("timer/v1", b, p, old.TimerIntent, in.Daily, in.Mode)
 	return p, b, nil
 }

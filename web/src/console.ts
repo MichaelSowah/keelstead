@@ -1,5 +1,5 @@
 import { forgetSetting } from './live/runtime'
-import { deploymentActions } from './api'
+import { actionPath } from './api'
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Failure, request, validID, validBackupList, validDatabase, validSettings, validStaging, validServer, validServices, validServerBackups, validDiskUsage, validAudit, validServerSettings, validLogPage, validHistory, validDomain, validRelease, validSiteItem, validSiteRelease, validSummary, type Session, type Page, type Job, type JobPage, type JobView, type Environment, type Release, type SiteRelease, type Domain, type Database, type BackupList, type SiteSettings, type Staging, type ServerFacts, type MetricHistory, type HistoryRange, type ServiceList, type ServerBackups, type DiskUsage, type AuditList, type ServerSettings, type LogPage, type LogLine } from './api'
@@ -591,16 +591,16 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
   })
   // Keep the CSRF proof inside the console. No general-purpose POST handler.
   async function applicationRequest(action: string, id: string, signal: AbortSignal, body: object, key?: string) {
-    const server = action.startsWith('host-')
-    if (!session.value || !proof || (!['register', 'rollback', 'job-cancel', 'reauth', 'env-set/cancel','env-set/lookup', ...deploymentActions].includes(action) || action !== 'register' && !(server ? id === '' : validID(id))) || (key && !validID(key))) throw new Failure(401)
-    const base = action === 'job-cancel' ? 'jobs/'+id+'/cancel' : action === 'register' ? 'environments' : action === 'reauth' ? 'reauth' : server ? 'server/' + action : 'environments/' + id + '/' + action
+    const path = actionPath(action, id, key)
+    if (!session.value || !proof || !path) throw new Failure(401)
     try {
-      const result = await request(base + (key || action === 'job-cancel' || action === 'env-set/cancel' ? '' : '/preview'), signal,
+      const result = await request(path, signal,
         action === 'rollback' && !key ? undefined : { proof, action: { body, key } })
       signal.throwIfAborted()
       return result
     } catch (error) {
-      if (!signal.aborted && !(error instanceof Failure && ['reauth_denied', 'reauth_required'].includes(error.code))) lookupFailure(error)
+      // A wrong password, or a registry asked too often, says nothing about the session.
+      if (!signal.aborted && !(error instanceof Failure && (['reauth_denied', 'reauth_required'].includes(error.code) || path === 'images/lookup' && error.status === 429))) lookupFailure(error)
       throw error
     }
   }

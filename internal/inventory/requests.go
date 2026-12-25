@@ -132,6 +132,22 @@ func (s *Store) FinishInterrupted(id, state, result string) error {
 				return s.finishRequest(id, state, result)
 			}
 		}
+		if op == "setup" || op == "setup-continue" {
+			return s.finishSetup(id, state, result)
+		}
+		if op == "update" || op == "publish" {
+			outcome := s.UpdateOutcome
+			if op == "publish" {
+				outcome = s.PublishOutcome
+			}
+			st, info, e := outcome(id)
+			if e != nil {
+				return e
+			}
+			if st == state && info == result {
+				return s.finishRequest(id, state, result)
+			}
+		}
 		switch strings.TrimPrefix(op, "stage-") {
 		case "worker-scale", "worker-disable", "scheduler-disable", "worker-enable", "scheduler-enable", "env-set", "env-unset", "uploads-enable", "approve-repository", "approve-origin", "memory", "discard", "launch", "root", "activate", "restart", "stop", "start":
 			jobs, e := s.RequestJobs(id)
@@ -202,14 +218,32 @@ func (s *Store) FinishInterrupted(id, state, result string) error {
 }
 
 func (s *Store) finishRequest(id, state, result string) error {
-	res, err := s.db.Exec("UPDATE request_journal SET state=?,result=?,finished_at=CURRENT_TIMESTAMP WHERE id=? AND state='started'", state, result, id)
+	ready, err := s.SetupsReady()
+	if err != nil {
+		return err
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if ready {
+		// An update is never continued as a whole, so its plan ends with it.
+		if _, err = tx.Exec("UPDATE planned_stages SET state='failed' WHERE request_id=? AND state='started'", id); err != nil {
+			return err
+		}
+		if _, err = tx.Exec("UPDATE planned_changes SET finished_at=CURRENT_TIMESTAMP WHERE id=? AND kind='update' AND finished_at IS NULL", id); err != nil {
+			return err
+		}
+	}
+	res, err := tx.Exec("UPDATE request_journal SET state=?,result=?,finished_at=CURRENT_TIMESTAMP WHERE id=? AND state='started'", state, result, id)
 	if err != nil {
 		return err
 	}
 	if n, e := res.RowsAffected(); e != nil || n != 1 {
 		return errors.New("request journal changed")
 	}
-	return nil
+	return tx.Commit()
 }
 
 func (s *Store) RequestOutcome(id string) (state, result string, err error) {
@@ -343,4 +377,89 @@ func (s *Store) RequestOperation(id string) (string, error) {
 func (s *Store) RecordDrain(id string) error {
 	_, err := s.db.Exec(`INSERT INTO jobs(id,operation,target,step,finished_at,request_id) VALUES(?,'site.drain',?,'intent',CURRENT_TIMESTAMP,?)`, uuid.NewString(), id, s.request)
 	return err
+}
+
+// Results of an update that did not switch. The first leaves a checked
+// private release for the operator to activate or discard.
+const (
+	UpdateReady       = "ready_to_continue"
+	UpdateNotSwitched = "nothing switched"
+)
+
+// UpdateSteps names the open or finished step of each recorded part.
+type UpdateSteps struct {
+	Candidate, Step string
+	Pulled          bool
+	Switched        bool
+}
+
+func (s *Store) UpdateSteps(id string) (u UpdateSteps, err error) {
+	err = s.db.QueryRow(`SELECT id,step,EXISTS(SELECT 1 FROM local_images WHERE job_id=jobs.id) FROM jobs
+ WHERE request_id=? AND operation='site.private' ORDER BY rowid DESC LIMIT 1`, id).Scan(&u.Candidate, &u.Step, &u.Pulled)
+	if errors.Is(err, sql.ErrNoRows) {
+		return u, nil
+	}
+	if err != nil {
+		return u, err
+	}
+	rev, err := s.RequestRevision(id)
+	u.Switched = rev > 0
+	return u, err
+}
+
+// UpdateOutcome reads what an update achieved from its own steps. It knows
+// no more than they prove, so an open step always needs a review.
+func (s *Store) UpdateOutcome(id string) (state, result string, err error) {
+	jobs, err := s.RequestJobs(id)
+	if err != nil {
+		return "", "", err
+	}
+	rev, err := s.RequestRevision(id)
+	if err != nil {
+		return "", "", err
+	}
+	review := func() (string, string, error) {
+		return "review", "interrupted request: inspect journal and site state", nil
+	}
+	if rev > 0 {
+		return review()
+	}
+	releases := 0
+	result = UpdateNotSwitched
+	for _, j := range jobs {
+		if j.Finished == "" {
+			return review()
+		}
+		switch {
+		case j.Operation == "site.private":
+			releases++
+			if j.Step == "ready" {
+				result = UpdateReady
+			} else if j.Step != "failed" && j.Step != "discarded" {
+				return review()
+			}
+		case j.Operation == "site.migrate", j.Operation == "site.run", j.Operation == "site.discard" && j.Step == "discarded":
+			// The planned stage below tells whether the migration finished.
+		case j.Operation != "site.activate" || j.Step != "failed":
+			return review()
+		}
+	}
+	if releases > 1 || releases == 0 && len(jobs) > 0 {
+		return review()
+	}
+	c, err := s.RequestChange(id)
+	if err != nil {
+		return "", "", err
+	}
+	for _, v := range c.Stages {
+		if v.Name == "migrate" && v.State != "done" {
+			if result == UpdateReady {
+				return review() // Its release must not stay behind.
+			}
+			if v.State != "planned" {
+				result = MigrationFailed
+			}
+		}
+	}
+	return "failed", result, nil
 }

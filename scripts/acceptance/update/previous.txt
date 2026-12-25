@@ -1,0 +1,51 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package agent
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+type returnHost struct{ *submissionHost }
+
+func (returnHost) Recover(Job) Result { panic("v0.3.14 recovered an update") }
+func (returnHost) Execute(context.Context, Job, Request, func() bool) Result {
+	panic("v0.3.14 executed an update")
+}
+
+func TestReturnRead(t *testing.T) {
+	dir := os.Getenv("KS_QUEUES")
+	for _, want := range []string{"queued", "running", Success, Failed, Review, Switched} {
+		path := filepath.Join(dir, want+".db")
+		before, e := os.ReadFile(path)
+		must(t, e)
+		key, e := os.ReadFile(filepath.Join(dir, want+".key"))
+		must(t, e)
+		id, e := os.ReadFile(filepath.Join(dir, want+".id"))
+		must(t, e)
+		q, e := Open(path, key, returnHost{})
+		if want == "queued" || want == "running" {
+			after, err := os.ReadFile(path)
+			must(t, err)
+			if e == nil || !strings.Contains(e.Error(), "dashboard action history") || !bytes.Equal(before, after) {
+				t.Fatal(want, "not refused unchanged:", e)
+			}
+			t.Logf("%s: refused, file unchanged: %v", want, e)
+			continue
+		}
+		must(t, e)
+		j, e := q.store.lookup(string(id))
+		must(t, e)
+		if j.Operation != "update" || j.State != want {
+			t.Fatal(want, j.Operation, j.State)
+		}
+		t.Logf("%s: in history", want)
+		must(t, q.Close())
+	}
+}

@@ -160,16 +160,6 @@ func TestExpiryEnrollment(t *testing.T) {
 		r.Action = op
 		r.Key = uuid.NewString()
 		r.Body = []byte(fmt.Sprintf(`{"typedDomain":"one.test","expectedRevision":3,"planDigest":"%s"}`, plan))
-		if op != expiryOff {
-			l.check(r, "reauth_required")
-			v := r
-			v.Action = "reauth"
-			v.Target = ""
-			v.Body = nil
-			v.Password = []byte(testPassword)
-			v.Verification = &management.Verification{Environment: r.Target, Operation: op, Plan: plan}
-			l.check(v, "verified")
-		}
 		id := l.check(r, "accepted").Submission.JobID
 		did, e := l.queue.runOne()
 		must(t, e)

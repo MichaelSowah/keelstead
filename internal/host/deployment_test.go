@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/engine"
@@ -22,14 +23,18 @@ func deploymentLab(t *testing.T) (SiteManager, *testDocker) {
 	return deploymentLabAt(t, 27)
 }
 func deploymentLabAt(t *testing.T, schema int) (SiteManager, *testDocker) {
-	x, _ := purgeLabAt(t, schema)
+	m, d, _ := deploymentLabKey(t, schema)
+	return m, d
+}
+func deploymentLabKey(t *testing.T, schema int) (SiteManager, *testDocker, age.Identity) {
+	x, key := purgeLabAt(t, schema)
 	m := x.manager
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) }))
 	t.Cleanup(srv.Close)
 	d := &testDocker{port: uint16(srv.Listener.Addr().(*net.TCPAddr).Port)}
 	m.connect = func() (candidateEngine, error) { return d, nil }
 	m.services = func() []Check { return nil }
-	return m, d
+	return m, d, key
 }
 func reviewDeployment(t *testing.T, m SiteManager, s site.Site, op string, in management.Selection) (agent.Job, agent.Request) {
 	t.Helper()

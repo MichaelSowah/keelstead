@@ -36,7 +36,7 @@ export default { setup: useDashboard }
         <h2>Site details</h2>
         <dl>
           <div>
-            <dt>{{ curr.registered ? 'Revision' : 'Live revision' }}</dt>
+            <dt>{{ curr.registered ? 'Revision' : curr.privatePreview ? 'Preview revision' : 'Live revision' }}</dt>
             <dd>r{{ curr.rev }}</dd>
           </div>
           <div>
@@ -111,7 +111,7 @@ export default { setup: useDashboard }
                   curr.stage.version +
                   ' · Based on r' +
                   curr.stage.baseline
-                : 'Clone the live release with isolated data.'
+                : curr.privatePreview ? 'Clone the preview with isolated data.' : 'Clone the live release with isolated data.'
             }}
           </p>
           <span class="link">

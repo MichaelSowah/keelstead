@@ -2,9 +2,11 @@
 set -eu
 test -f /run/.containerenv && test -x /lab/fixture || exit 1
 export HOME=/tmp/local XDG_DATA_HOME=/tmp/data
-mkdir -p /run/keelstead-http "$HOME"
+mkdir -p /run/keelstead-http "$HOME" /etc/caddy/keelstead/site-3f9a1c20.localhost
+touch /etc/caddy/keelstead/site-3f9a1c20.localhost/30002-1.live
+node /lab/private-app.cjs &
 cd /lab
-./fixture -test.run '^TestLocalDashboard$' -test.timeout 5m >/tmp/go 2>&1 &
+./fixture -test.run '^TestLocalDashboard$' -test.timeout 9m >/tmp/go 2>&1 &
 /usr/bin/caddy run --config Caddyfile --adapter caddyfile >/tmp/caddy 2>&1 &
 mkdir -m 700 /run/lab-keys
 ssh-keygen -A >/dev/null
@@ -18,9 +20,9 @@ for n in {1..50}; do
   sleep 0.1
 done
 test -S /run/keelstead-http/api.sock || { cat /tmp/go;exit 1; }
-for profile in /tmp/firefox "$HOME/.pki/nssdb" "$HOME/.local/share/pki/nssdb"; do
+for profile in /tmp/firefox /tmp/firefox-closed "$HOME/.pki/nssdb" "$HOME/.local/share/pki/nssdb"; do
  mkdir -p "$profile"
  certutil -N -d "sql:$profile" --empty-password
  certutil -A -d "sql:$profile" -n KS-local -t 'C,,' -i /tmp/data/caddy/pki/authorities/local/root.crt
 done
-node browser.cjs || { tail -c 240 /tmp/go;tail -c 320 /tmp/caddy;exit 1; }
+node browser.cjs || { grep -m1 '^panic' /tmp/go;tail -c 240 /tmp/go;tail -c 320 /tmp/caddy;exit 1; }

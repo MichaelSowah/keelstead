@@ -79,7 +79,7 @@ func (m SiteManager) UpgradeInventory(ctx context.Context, id string, askID func
 }
 
 func (m SiteManager) UpgradeInventoryTo(ctx context.Context, target int, id string, askID func() (string, error), confirm func(Receipt) error) (bool, error) {
-	if target < inventory.NodeSchemaVersion || target > inventory.FolderSchemaVersion {
+	if target < inventory.NodeSchemaVersion || target > inventory.SetupSchemaVersion {
 		return false, errors.New("unsupported inventory upgrade")
 	}
 	state := func(db *inventory.Store) (int, error) {
@@ -91,8 +91,8 @@ func (m SiteManager) UpgradeInventoryTo(ctx context.Context, target int, id stri
 		if e == nil && v > target {
 			return 0, errors.New("inventory downgrade requires offline recovery")
 		}
-		if e == nil && target == inventory.FolderSchemaVersion && v < inventory.PurgeSchemaVersion {
-			return 0, fmt.Errorf("inventory schema %d: run keelstead inventory upgrade --to=27 first", v)
+		if e == nil && target > inventory.PurgeSchemaVersion && v < target-1 {
+			return 0, fmt.Errorf("inventory schema %d: run keelstead inventory upgrade --to=%d first", v, target-1)
 		}
 		return v, e
 	}
@@ -248,8 +248,11 @@ func (m SiteManager) UpgradeInventoryTo(ctx context.Context, target int, id stri
 			committed := false
 			err = checkQueue(func() error {
 				upgrade := db.UpgradePurgeSchema
-				if target == inventory.FolderSchemaVersion {
+				switch target {
+				case inventory.FolderSchemaVersion:
 					upgrade = db.UpgradeFolderSchema
+				case inventory.SetupSchemaVersion:
+					upgrade = db.UpgradeSetupSchema
 				}
 				if e := upgrade(ctx, id); e != nil {
 					return e

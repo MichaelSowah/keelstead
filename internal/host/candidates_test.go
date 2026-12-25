@@ -24,6 +24,8 @@ type testDocker struct {
 	commandCode             int
 	commandErr              error
 	pulls, creates, removes int
+	local                   map[string]string
+	registry                error
 	stopped                 bool
 	stopErr, inspectErr     error
 	port                    uint16
@@ -88,10 +90,19 @@ func (d *testDocker) Command(_ context.Context, s site.Site, _ site.Environment,
 func (d *testDocker) Close() error { return nil }
 func (d *testDocker) Pull(context.Context, string) (string, error) {
 	d.pulls++
+	if d.registry != nil {
+		return "", d.registry
+	}
 	if d.imageID != "" {
 		return d.imageID, nil
 	}
 	return "verified-id", nil
+}
+func (d *testDocker) LocalImage(_ context.Context, image, recorded string) error {
+	if d.local[image] != recorded {
+		return errors.New("not the recorded image")
+	}
+	return nil
 }
 func (d *testDocker) Create(context.Context, site.Site, site.Environment) (string, error) {
 	d.creates++
@@ -117,13 +128,13 @@ func (d *testDocker) Remove(ctx context.Context, s site.Site) error {
 
 func TestPrivateCandidate(t *testing.T) {
 	l, o, _ := sandbox(t)
-	_, err := l.initialize(o, testMount)
+	_, err := initFirst(l, o)
 	must(t, err)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) }))
 	defer srv.Close()
 	docker := &testDocker{port: uint16(srv.Listener.Addr().(*net.TCPAddr).Port)}
 	var unhealthy error
-	m := SiteManager{l, func() []Check { return []Check{{"Caddy", unhealthy}} }, func() error { return nil }, func() (candidateEngine, error) { return docker, nil }, nil, false}
+	m := SiteManager{l, func() []Check { return []Check{{"Caddy", unhealthy}} }, func() error { return nil }, func() (candidateEngine, error) { return docker, nil }, nil, false, siteTools{}}
 	const name = "hello.example"
 	const repo = "ghcr.io/team/app"
 	image := repo + "@sha256:" + strings.Repeat("a", 64)

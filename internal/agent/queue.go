@@ -104,7 +104,7 @@ func (q *Queue) recover() error {
 			return err
 		}
 		var result Result
-		if job.State == background && job.Operation != "database-create" && job.Operation != copyUploads {
+		if job.State == background && job.Operation != "database-create" && job.Operation != copyUploads && claimPhase(job.Operation) != "update" {
 			// No replay after the claim. Until a verb can prove an exact
 			// result from its evidence it must retain a review hold.
 			result = Result{Review, "interrupted background job"}
@@ -708,17 +708,18 @@ func (q *Queue) runOne() (bool, error) {
 func (q *Queue) run(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	done := make(chan error, 5)
+	done := make(chan error, 6)
 	go func() { done <- q.expiryLoop(ctx) }()
-	go func() { done <- q.dataLoop(ctx, true) }()
-	go func() { done <- q.dataLoop(ctx, false) }()
+	for _, lane := range []string{"capture", "io", "update"} {
+		go func() { done <- q.dataLoop(ctx, lane) }()
+	}
 	for range 2 {
 		go func() { done <- q.dispatch(ctx) }()
 	}
 	first := <-done
 	cancel()
 	q.stop()
-	err := errors.Join(first, <-done, <-done, <-done, <-done)
+	err := errors.Join(first, <-done, <-done, <-done, <-done, <-done)
 	for _, t := range q.transfers {
 		t.work.Close()
 	}

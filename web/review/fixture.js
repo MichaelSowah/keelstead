@@ -140,6 +140,8 @@ const sites = rows.map((r, i) => site(...r, i))
 sites[0].domains.push({ Domain: 'www.' + sites[0].name, ...certificate(74) })
 sites[0].domains.push({ ...sites[0].domains[1], Domain: 'www1.' + sites[0].name })
 sites[0].age = 32
+sites[0].sourceKind = 'git'
+sites[0].settings['Build preset'] = 'Laravel'
 sites[0].workers.push({ Group: 'imports', Replicas: '2', Running: 2, Command: './bin/import', Timeout: '60' })
 sites[2].age = null
 sites[4].wp = { Title: 'Journal', Administrator: 'editor', Email: 'editor@example.test', Multisite: 'Disabled' }
@@ -332,4 +334,4 @@ Object.assign(s, {
   login: false
 })
 
-export { s, site, makeStage, host, newID }
+export { s, site, makeStage, host, newID, certificate }

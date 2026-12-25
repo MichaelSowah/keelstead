@@ -46,7 +46,7 @@ func (m SiteManager) archivePlan(ctx context.Context, db *inventory.Store, h inv
 		return v, e
 	}
 	v.binding = agent.Binding{Server: h.ID, Inventory: inv, Environment: id}
-	v.plan = management.DeploymentPlan{Action: op, Protected: management.RuntimeProtected(op)}
+	v.plan = management.DeploymentPlan{Action: op}
 	if id == "" {
 		v.scope = "host"
 		v.binding.Environment = h.ID

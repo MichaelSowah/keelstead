@@ -155,6 +155,10 @@ func (r *recoveryFile) recoveryState(ctx context.Context, q inspect.Reader, vers
 		if version >= inventory.FolderSchemaVersion {
 			orders = append(orders, "release_folders ORDER BY job_id", "migration_folders ORDER BY job_id")
 		}
+		if version >= inventory.SetupSchemaVersion {
+			orders = append(orders, "release_details ORDER BY job_id", "private_sites ORDER BY site_id", "address_changes ORDER BY site_id",
+				"planned_changes ORDER BY id", "planned_stages ORDER BY change_id,ordinal")
+		}
 		for _, order := range orders {
 			if err = digestPurgeRows(ctx, q, h, order); err != nil {
 				return zero, err

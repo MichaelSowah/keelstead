@@ -97,6 +97,26 @@ The [optional probe](INSTALLATION.md#optional-management-probe) has a [dedicated
 
 The [original Linux checks](milestones/v0.3.4-step-a.md) and [dev.2 recovery checks](milestones/v0.3.4-step-a-recheck.md) cover startup restrictions, saturation and port clashes. The API unit hides other users' processes, restricts system calls to the native system service set, protects the clock and hostname, disallows realtime scheduling and hides `/srv/keelstead-public`. Management hostnames are reserved across ports, including on restore. The loopback listener rejects a different HTTP host with 421. Keep the Caddy signing root out of the workstation's system trust store. The browser probe uses a dedicated profile. Omit the local policy and service runtime files from restore media.
 
+### What the dashboard asks for
+
+**New in v0.4.1.** The server decides which actions need the operator password or a typed domain, and lists them in each review. The screens hold no list of their own, and a request without them is refused. The [approved table](milestones/v0.4.1-plan.md#passwords-and-confirmations) has every action. In short:
+
+- **The password** is needed where data can be lost, copied or redirected: migrations on a database that already existed, changing or removing a variable, copying production data to staging, ending scheduled backups or their off-server copies, and downloading the audit.
+- **The password and the domain** are needed to retire a site, approve a proxy address or publish a private service.
+- **Neither** is needed to restart, stop, roll back, deploy an update or create a new site. Someone at an unlocked computer can do these. Sign out when you leave it.
+
+### Private previews
+
+**New in v0.4.1.** A [private preview](DEPLOYMENT.md#private-preview) is served by the management listener on loopback port 9443, never by the public configuration. It needs the SSH tunnel and a signed-in dashboard.
+
+- **Access belongs to one browser and one site.** The browser holds a random secret and the signed-in dashboard approves only its digest. The agent keeps the approvals in memory and checks every request. Signing out, an expired session, an agent restart, `keelstead api disable` and retiring the site all end access.
+- **The address is not a secret.** It only names the site. The audit records who opened which site, never the secret.
+- **Applications are kept apart from the dashboard.** Each private site has its own address and cookies. Keelstead refuses service workers there and cuts the link to the dashboard tab.
+- **Open connections end within 60 seconds** of signing out. This does not stop the site, its workers or work already started. Pages the browser already saved stay in that browser.
+- **A preview is not staging.** It has none of the [integration controls](#application-integration-isolation) of a staging copy, so it can send real mail and take real payments.
+
+The [security review](milestones/v0.4.1-plan.md#security-review) lists what was tested and which limits were accepted.
+
 ### Operator backup authority
 
 The [single-environment backup](milestones/v0.3.4-step-d.md) requires the exact origin, a live session and its CSRF proof. The agent derives the operator and resolves the UUID. It generates the internal request ID and binds the operator, target and revision to the fingerprint. An API key cannot address a CLI job. The caller cannot choose a destination, command or retention policy. A captured session can still request backups within the host limits. Reset, revoke or disable cancels unstarted API work and leaves started captures to finish. Restore and acknowledgement stay local.
@@ -113,7 +133,7 @@ The agent buffers anonymous and denial counters by minute and reason, flushing o
 
 The [v0.3.4 access plan](milestones/v0.3.4.md) starts with one trusted operator. In v0.3.4, grant the API service only the operations it needs. Run `keelstead-api` under a dedicated unprivileged identity without Docker group membership, sudo, inventory access or host encryption keys.
 
-- Only Caddy binds the management HTTPS listener, on loopback and disabled by default. Give the API no IP networking. Pass it the Caddy-facing Unix listener and permit a distinct agent socket with a dedicated protocol. Keep Caddy admin, PostgreSQL and root management sockets out of reach. Use an SSH tunnel for remote access and require application login even through the tunnel. Keep both dashboard and API off public site routes. Prevent hosted proxy destinations from targeting management listeners. Require two-factor login and an access review before any public exposure. Two-factor login is planned for v0.4.
+- Only Caddy binds the management HTTPS listener, on loopback and disabled by default. Give the API no IP networking. Pass it the Caddy-facing Unix listener and permit a distinct agent socket with a dedicated protocol. Keep Caddy admin, PostgreSQL and root management sockets out of reach. Use an SSH tunnel for remote access and require application login even through the tunnel. Keep both dashboard and API off public site routes. Prevent hosted proxy destinations from targeting management listeners. Require two-factor login and an access review before any public exposure. Two-factor login is planned for v0.4.3.
 - Enforce login, sessions and target permissions in the agent. Require [authorization for each request](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html) and each target. Rotate sessions on login, expire and revoke them, protect state changes against CSRF, rate-limit login attempts and test logout. A static bundle or a hidden button grants no authority.
 - Check the local peer and restrict agent requests to named operations. Resolve resource IDs on the host. Recheck grants, revisions and confirmations at execution time. Reject arbitrary host commands, paths and Docker options. Keep emergency CLI capabilities separate from browser permissions.
 - A compromised API can misuse a session or capture a login password and reuse it until reset. The agent defines the maximum allowed actions. Disable management access, revoke sessions and reset from a trusted CLI. Follow the [incident and audit plan](milestones/v0.3.4.md#b--login-sessions-and-audit-from-the-first-event) before restoring access.

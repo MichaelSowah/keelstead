@@ -20,7 +20,7 @@ module.exports = async function folders({p,base,report,check,sizes,confirmation,
   const facts = async () => squash(await dialog().locator('dl').first().innerText())
   const closed = () => dialog().waitFor({state:'detached'})
   const finish = async (name,domain) => {
-    await dialog().getByLabel('Type '+domain+' to confirm').fill(domain)
+    assert.equal(await dialog().getByLabel('Type '+domain+' to confirm').count(),0)
     await button(name).click()
     await dialog().getByText(/Succeeded/).first().waitFor({timeout:12000})
   }
@@ -108,11 +108,10 @@ module.exports = async function folders({p,base,report,check,sizes,confirmation,
   assert.match(await facts(),/Environment Staging · r23 .*Folder Set by the image → web/)
   assert.equal(await dialog().getByLabel('Operator password').count(),0)
   assert.equal(await dialog().locator('.folderNote').count(),0)
-  assert(await button('Staging · Change folder').isDisabled())
+  assert(await button('Staging · Change folder').isEnabled())
   await confirmation('folder-review','Staging · Change folder',false)
   // The plan changed in between.
   await p.route('**/stage-root',r=>r.fulfill({status:409,json:{code:'stale_plan'}}),{times:1})
-  await dialog().getByLabel('Type site-13.example.test to confirm').fill('site-13.example.test')
   await button('Staging · Change folder').click()
   await dialog().getByText(/changed\. Close this window and review it again/).waitFor()
   await button('Cancel').click()
@@ -122,7 +121,6 @@ module.exports = async function folders({p,base,report,check,sizes,confirmation,
   const record = r => { if (r.method()==='POST' && r.url().endsWith('/stage-root')) sent.push([r.headers()['idempotency-key'],r.postData()]) }
   p.on('request',record)
   await save.click()
-  await dialog().getByLabel('Type site-13.example.test to confirm').fill('site-13.example.test')
   await p.evaluate(()=>{
     const send = window.fetch
     window.fetch = async (...args) => {
@@ -182,8 +180,8 @@ module.exports = async function folders({p,base,report,check,sizes,confirmation,
   await p.evaluate(()=>document.documentElement.classList.add('night'))
   await sizes('folder-files-dark',async()=>{})
   await p.evaluate(()=>document.documentElement.classList.remove('night'))
-  // The warning comes before the confirmation field.
-  assert(await dialog().evaluate(el=>!!(el.querySelector('.folderNote').compareDocumentPosition(el.querySelector('input')) & Node.DOCUMENT_POSITION_FOLLOWING)))
+  // The warning comes before the button that confirms it.
+  assert(await dialog().evaluate(el=>!!(el.querySelector('.folderNote').compareDocumentPosition(el.querySelector('[type=submit]')) & Node.DOCUMENT_POSITION_FOLLOWING)))
   await confirmation('folder-files-review','Staging · Change folder',false)
   await button('Cancel').click()
   await closed()

@@ -504,6 +504,11 @@ func TestCutoverBlocker(t *testing.T) {
 			t.Fatal(want, got)
 		}
 	}
+	own := ready
+	own.Private = true
+	if got := cutoverBlocker(own, false); got != "not_eligible" {
+		t.Fatalf("a private site can go public: %q", got)
+	}
 	if cutoverBlocker(ready, true) != "name_taken" || cutoverBlocker(site.Site{EnvironmentName: "production", Mode: "public", Revision: 3}, false) != "not_eligible" {
 		t.Fatal("blocker order")
 	}

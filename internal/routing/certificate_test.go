@@ -83,6 +83,9 @@ func TestCertificateStatus(t *testing.T) {
 	}
 	day := 24 * time.Hour
 	s := site.Site{Spec: site.Spec{Domain: "one.test"}, Mode: "local"}
+	if a, b := (Caddy{}).listener(s), (Caddy{}).listener(site.Site{Mode: "local", Private: true}); a != "127.0.0.1:8443" || b != "127.0.0.1:9443" {
+		t.Fatal(a, b)
+	}
 	for _, tc := range []struct {
 		name string
 		cert issued

@@ -1,6 +1,6 @@
 # Keelstead dashboard plan
 
-**For review · 19 December 2026.** By v0.3.13, one operator should be able to take an eligible site from registration to a live release, test and promote changes, manage processes and settings, and verify a backup without opening a terminal. Record any remaining handoff in the release evidence.
+**Updated 24 December 2026 for the [one type at a time](../ROADMAP.md#one-type-at-a-time) roadmap · First written 19 December 2026.** By v0.3.13, one operator should be able to take an eligible site from registration to a live release, test and promote changes, manage processes and settings, and verify a backup without opening a terminal. Record any remaining handoff in the release evidence.
 
 This plan follows the reviewer's local click-through of `bin/dashboard-preview/Keelstead-Refined.html`, recorded in `bin/dashboard-preview/plan/dashboard-plan.md`. Both files are local. The tracked evidence is the [Interactions and Refined audit](v0.3.8-audit.md#inventory) at `a2b755c`, the [CLI reference](../CLI.md) and the [command list](../../cmd/keelstead/main.go) at `2e6ec68`. The [feature map](#feature-map-and-preview-labels) replaces the audit's planning labels for future work and preserves the historical record.
 
@@ -17,10 +17,10 @@ rule 1 as a gap in the everyday operator walkthrough.
 ## Rules for every release
 
 1. **Review each action first.** Review the target, operator permission, inputs, disclosure, effects and recovery before implementation. **Owner decision.** Keep approved controls visible. Disable unconnected controls with **Not connected yet** and prevent all activation paths in the live console. Fix controls missed by their promised release. Document any temporary CLI fallback and ship independently accepted actions. Keep local simulation confined to the sample review build.
-2. **Use a typed agent and management API contract.** CLI support establishes behavior only. Specify a bounded read or a named operation, its permission and its result. Review agent, API and schema changes explicitly. Never accept arbitrary commands, argument arrays or host file paths. **One reviewed exception:** worker, scheduler and scheduled-task commands for a site. Each is a versioned definition saved through the same preview, confirmation and audit, shown in full before saving, run only inside that site's active release container as its unprivileged user, with no host paths, mounts, extra privileges or network access beyond the site's own, and never on the host or as root. Secrets belong in environment settings, not in commands. No other command input exists. Keep the SSH tunnel until 2FA, an access review and the [live expiry check](../ROADMAP.md#public-release-checks) pass. Permanent removal stays CLI only forever.
-3. **Preview and confirm.** Show the exact environment, revision, change, impact and recovery path. Bind confirmation to the reviewed inputs and recheck authority and state under the writer lock. Reject a stale plan. Require fresh confirmation for a different target or change.
+2. **Use a typed agent and management API contract.** CLI support establishes behavior only. Specify a bounded read or a named operation, its permission and its result. Review agent, API and schema changes explicitly. Never accept arbitrary commands, argument arrays or host file paths. **One reviewed exception:** worker, scheduler and scheduled-task commands for a site. Each is a versioned definition saved through the same preview, confirmation and audit, shown in full before saving, run only inside that site's active release container as its unprivileged user, with no host paths, mounts, extra privileges or network access beyond the site's own, and never on the host or as root. Secrets belong in environment settings, not in commands. No other command input exists. Keep the SSH tunnel until two-factor login, an access review and the [live expiry check](../ROADMAP.md#public-release-checks) pass. Permanent removal stays CLI only forever.
+3. **Confirm once, clearly.** Match the number of steps in the design preview. Everyday actions use one form or one confirmation. An extra step needs an owner decision based on the steps before and after. Show the exact environment, revision, change, impact and recovery path. Bind confirmation to the reviewed inputs and recheck authority and state under the writer lock. Reject a stale plan. Require fresh confirmation for a different target or change.
 4. **Reuse the [v0.3.9 queue design](v0.3.8-audit.md#planning-decisions).** Bind operator, generation, operation and request ID to the reviewed plan, job and outcome. An identical retry returns the original job after a lost reply or restart. Reject changed inputs. Preserve a redacted audit entry and operator-owned progress in Activity. Distinguish committed changes with failed follow-up checks from failures before commit. Keep secrets out of preview, replay records, responses and logs.
-5. **Prove each release.** Test Chromium and Firefox, keyboard and phone layouts, expired and revoked access, cross-site denial, resource limits, duplicate submissions and disconnects before and after commit. Show real error states for each action: cooldown (429), low disk (507), stale revision (409), lost connection with a same-request retry, agent unavailable and expired session. Require independent acceptance, [package checks](../ROADMAP.md#milestone-release-checks) and a separately approved [VPS rehearsal](../REHEARSAL-TEMPLATE.md) per release. Exercise each accepted action on disposable targets, monitor unrelated sites and record recovery and rollback.
+5. **Prove each release.** Test Chromium and Firefox, keyboard and phone layouts, expired and revoked access, cross-site denial, resource limits, duplicate submissions and disconnects before and after commit. Show real error states for each action: cooldown (429), low disk (507), stale revision (409), lost connection with a same-request retry, agent unavailable and expired session. Require independent acceptance, [package checks](../ROADMAP.md#milestone-release-checks) and a separately approved [VPS rehearsal](../REHEARSAL-TEMPLATE.md) per release. Exercise each accepted action on disposable targets, monitor unrelated sites and record recovery and rollback. The owner tests only the new part by hand, on one site of the current type.
 
 ## Part A — Everyday work with existing CLI operations
 
@@ -50,7 +50,7 @@ approval action misses review.
 - [Authorize and launch](../CLI.md#private-candidates) with `site authorize` and `site deploy`. Require a digest-pinned image in the approved repository for PHP, Go, Node.js or Docker. Recheck exact upstream approval and address pinning for a proxy. Explain that a dry run does not prove readiness. Show verified release identity and deployment history in the site and server views. Use `site discard` only for the selected private candidate. Show `ci history` for the site as a read-only list. Installing CI deploy keys needs new engine work and stays in v1.x.
 - [Go live](../CLI.md#routing-and-rollback) with `site activate`. Confirm candidate ID, expected revision and local or public visibility. First activation expects revision zero and fixes visibility. Preserve live service on readiness failure. Reject a changed artifact, domain identity or revision.
 - `site stop` drains and verifies HTTPS 503. `site start` reuses the stopped container. `site restart` launches a fresh instance at the active digest and advances the revision. These container actions are inapplicable to static and proxy sites. [Site memory](../CLI.md#persistent-uploads-and-memory) uses `site memory` for new containers. Show pending changes and confirm replacement separately.
-- **Static exception.** [Static deployment](../CLI.md#static-and-proxy-candidates) uses `site deploy --dir` on the server. CI can build files, but the [restricted CI deploy key](../CI-CD.md#ssh-protocol-and-recovery) accepts images only. Keep bundle submission in Part C. The dashboard may activate an already verified candidate. The v0.4.6 uploads area does not authorize release uploads.
+- **Static exception.** [Static deployment](../CLI.md#static-and-proxy-candidates) uses `site deploy --dir` on the server. CI can build files, but the [restricted CI deploy key](../CI-CD.md#ssh-protocol-and-recovery) accepts images only. Bundle submission stays in the terminal until v0.5.2. The dashboard may activate an already verified candidate. The v0.4.6 uploads area does not authorize release uploads.
 
 ### v0.3.11 Staging and promotion
 
@@ -106,8 +106,8 @@ Preserve the requested page. If the check fails, stay locked and offer a retry.
 
 - [Managed PostgreSQL](../CLI.md#database-commands) uses `database create`, `database list` and `database status`. Allow one database per eligible container site. Resume partial provisioning without duplication. Add scoped size and owner reporting where verified. Never reveal connection credentials. Confirm a deployment or rolling restart to apply pending settings.
 - [Capture and verify](../CLI.md#backups) with `site backup`, `backup create`, `backup history` and `backup verify ID`. Recheck capacity, show scope, job progress and archive evidence. Distinguish encrypted-byte verification from a tested private restore. Offer `backup push` and off-site capture to a [configured destination](../BACKUP-RECOVERY.md#off-site-storage). Prove retries preserve verified objects.
-- [Daily timers](../BACKUP-RECOVERY.md#scheduled-backups) use `backup schedule` and `backup unschedule`. One UTC timer per host or environment. Repeating updates the time. Removing the timer leaves running work and archives intact. Add a scoped timer inventory. The preview's hourly, weekly and per-timer retention options require new scheduling policy in v0.4.5.
-- `backup prune --keep=N --check` previews local retention only. Limit the dashboard's `job cancel` action to authorized waiting work. Check the waiting state atomically with cancellation. Offer the single operator's redacted `audit export` as a download with the same redaction as the CLI. Team-scoped export follows in v0.4. The CLI can also request a safe stop for an eligible running standalone backup. Keep that separate from this button.
+- [Daily timers](../BACKUP-RECOVERY.md#scheduled-backups) use `backup schedule` and `backup unschedule`. One UTC timer per host or environment. Repeating updates the time. Removing the timer leaves running work and archives intact. Add a scoped timer inventory. The preview's hourly, weekly and per-timer retention options require new scheduling policy in v0.4.6.
+- `backup prune --keep=N --check` previews local retention only. Limit the dashboard's `job cancel` action to authorized waiting work. Check the waiting state atomically with cancellation. Offer the single operator's redacted `audit export` as a download with the same redaction as the CLI. Team-scoped export follows in v0.8.1. The CLI can also request a safe stop for an eligible running standalone backup. Keep that separate from this button.
 
 #### Staging data and retirement policies
 
@@ -147,39 +147,49 @@ Use Domain settings to select a release-relative document root for PHP and stati
 sites, a working directory for Go, Node.js and Docker, or an optional folder for
 files served before proxying. Verify confinement and existence, test the staging
 candidate, promote the selected folder with its release and restore the previous
-folder on rollback. The file browser follows in v0.4.6 and HTTP port edits in v0.4.7.
+folder on rollback. The file browser follows in v0.4.6 and HTTP port edits in v0.4.4.
 
 ## Part B — New engine features and dashboard controls
 
-Release numbers express order. Each new capability needs engine support and its own review before the corresponding button ships.
+**Owner decision, 24 December 2026.** Finish [one site type at a time](../ROADMAP.md#one-type-at-a-time), PHP first. The [design preview](../../web/review) sets the screens, options and number of steps. Release numbers express order. Each new capability needs engine support and its own review before the corresponding button ships. The [number table](../ROADMAP.md#where-the-earlier-release-numbers-went) translates earlier plans.
 
 | Release | Capability | Acceptance boundary |
 |---|---|---|
-| **v0.4 · Team operations and Python** | 2FA, email alerts first, runtime catalog, Python preset, team audit and team-scoped export, team worker controls, account profiles and time zones. Sign in by email and password. A **Create account** page for the first administrator (name, email, password) opens only with a one-time setup code printed in the root terminal (30 minutes, single use); `operator create` also asks for name and email. Then invite users and assign site managers and viewers. | **Engine change:** today `operator create` must precede `api enable`; the API must start with no operator and expose only the setup endpoint until the code is used. No code, no account, so no first-visitor race. Require 2FA and the access review before users and roles. Test recovery, revocation, cross-site isolation and failed-backup delivery. Preserve the single-operator model until these pass. |
-| **v0.4.1 · Domains and SSL** | Aliases, primary-domain changes, certificate status and expiry. **Import a certificate** (private key, certificate, chain) and return to automatic HTTPS at any time. | Registration handles one primary domain today. Verify ownership, conflicts and recovery. Caddy handles automatic renewal. Adding or removing a hostname reloads Caddy for every site: warn before confirming. Certificate import has its own security and recovery review and ships after 2FA: write-only key, never shown again (show domains, issuer, expiry and fingerprint only); check key, certificate, domains and chain before install; store root-owned for Caddy only; include in encrypted backups; keep out of logs, audit entries and replay records; warn before expiry because imported certificates do not renew. |
-| **v0.4.2 · Scheduled tasks** | Per-site tasks: add, edit, pause, remove and Run now. UTC templates (every minute to monthly) or five cron fields. Templates for Laravel, WordPress (wp-cron) and plain scripts. Last run, exit code and duration; output in site logs. | **New scheduling engine** with its own review under the rule 2 command exception. Tasks use the same versioned definitions as workers. Run inside the site's active release container as the site user, never on the host or as root. Skip and record a run while the previous one continues. Per-task timeout. Pause during deploy, promote and rollback, then resume on the new release. Start disabled in staging copies. Warn when the application scheduler is also enabled. Container sites only. Commands are stored in plain text, so secrets belong in environment settings. |
-| **v0.4.3 · Routing rules** | Typed redirects, rewrites, approved path proxies, headers, HTTPS preferences, limits, logging, draft review and history. Read-only generated Caddyfile. | Validate target scope, revision and rollback. Redact other sites and private paths, including copied text. No raw directives. |
-| **v0.4.4 · Site protection** | Site basic authentication, IP allow/deny, bot filtering and Cloudflare-only access. | Review trusted proxies, secret handling and lockout recovery. Test that protection stays site-scoped. |
-| **v0.4.5 · Server panel** | Service health, restart of Keelstead-owned services only, host facts and region, disk attribution, quotas, typed firewall presets, panel access, email and Slack settings, extra backup policies, scoped log sources and exports, seven-day charts. | Review each authority separately. Enforce session policy server-side. Require a retention, cost and schema decision before extending 24-hour charts. Leave core services and the management listener under host control. |
+| **[v0.4.1 · Shorter everyday steps](v0.4.1.md)** · rc.1 for review | One-page Add site for PHP and Laravel from a public Docker image, by tag or digest, with its PostgreSQL database connected under the names Laravel expects. **Only me for now**, **Open preview** and **Put online**. Deploy, restart, stop, roll back, workers, scheduler, backup time and memory in one form or one confirmation. Progress, results, recent activity and **Visit site**. Restore Engine, PHP version, Build preset and Source as visible, disabled fields. | One request may register, approve, deploy and activate. Record each stage as it does today, stop at the first failure and leave a state the operator can continue from. Keep plan binding, health checks, replay protection and audit. Decide the [password rule](../ROADMAP.md#v04--php-end-to-end) for each action first. Resolve a tag to one digest and deploy only that digest. **Separate security review for the private preview:** only the signed-in operator can open it, through the SSH tunnel, with no public route or DNS record. Serve it apart from the dashboard so the application cannot read the dashboard session or call its API. End access on sign-out. |
+| **v0.4.2 · Databases and variables** | PostgreSQL and MySQL with the database, owner and user names the operator types. Several databases per site. Read only, Read and write and Migration users. Connection details, password change, import and export. Connection variables for MySQL and for each extra database, extending the names set in v0.4.1. **Save and restart**, **Save for later** and **Restart now**. Show ordinary values and hide secrets. | Names are shared by the whole database server: refuse a taken name clearly. Existing databases keep their names unless the operator renames them. Show a password once. Reach a database from a workstation through SSH only. Bound and verify imports. Permanent removal stays in the terminal. |
+| **v0.4.3 · Two-factor login** | Enroll, sign in and recover the single operator. Ships before any stored GitHub or registry credential. | Test lockout recovery from the root terminal, replay and revocation. Keep the SSH tunnel until the separate access review passes. |
+| **v0.4.3 · Build from your code** | Private Docker images, GitHub connection, repository and branch, ZIP upload, new commits, database changes supplied by the release, and **Try in staging**. Recover from a missing setting. | **Separate security review.** Isolate each build with no access to other sites, secrets, the database server or the Docker socket. Limit time, memory, disk and network. Never print repository or registry credentials. Bound and confine archives. Record the commit and the resulting digest, then deploy that digest. Poll for commits, with no public endpoint. Name a missing setting only when the application declares it. Otherwise show the redacted error. |
+| **v0.4.4 · PHP version, engine and limits** | PHP version, FrankenPHP or PHP-FPM, build preset, the runtime catalog and installs. Memory, threads, execution and input time, input vars, upload and POST size, directives, page optimization, grace period, HTTP port and health path. | Save each change as a staging candidate and change production by promotion. Allow-list every directive. Rehearse a patch on each PHP engine. A site running a finished image shows its engine and version read-only, because the image fixes them. |
+| **v0.4.5 · Domains and SSL** | Aliases, primary-domain changes, certificate status and expiry. **Import a certificate** (private key, certificate, chain) and return to automatic HTTPS at any time. | Verify ownership, conflicts and recovery. Caddy handles automatic renewal. Adding or removing a hostname reloads Caddy for every site: warn before confirming. Certificate import has its own security and recovery review and ships after two-factor login: write-only key, never shown again (show domains, issuer, expiry and fingerprint only); check key, certificate, domains and chain before install; store root-owned for Caddy only; include in encrypted backups; keep out of logs, audit entries and replay records; warn before expiry because imported certificates do not renew. |
+| **v0.4.5 · Routing rules** | Typed redirects, rewrites, approved path proxies, headers, HTTPS preferences, limits, logging, draft review and history. Read-only generated Caddyfile. | Validate target scope, revision and rollback. Redact other sites and private paths, including copied text. No raw directives. |
+| **v0.4.5 · Cron jobs and worker commands** | Per-site tasks: add, edit, pause, remove and Run now. UTC templates (every minute to monthly) or five cron fields. Templates for Laravel and plain scripts. Last run, exit code and duration; output in site logs. Workers with the operator's own command. | **New scheduling engine** with its own review under the rule 2 command exception. Run inside the site's active release container as the site user, never on the host or as root. Skip and record a run while the previous one continues. Per-task timeout. Pause during deploy, promote and rollback, then resume on the new release. Start disabled in staging copies. Warn when the application scheduler is also enabled. Container sites only. Commands are stored in plain text, so secrets belong in environment settings. |
 | **v0.4.6 · Files and SFTP** | Browse uploads and read-only releases. Create, upload, download, edit, rename, move, copy, archive, extract, change permissions, trash and restore within uploads. Public-key SFTP accounts. | Verify confinement, size limits, ownership and revocation. Release files remain immutable. Directory selection grants no editing or shell access. |
-| **v0.4.7 · Runtime settings** | PHP limits (memory, threads, execution and input time, input vars, upload and POST size), allow-listed PHP directives, page optimization, grace period, HTTP port and health path. Root folders belong to v0.3.14. | Save each change as a staging candidate and change production only by promotion. Allow-list every directive. PHP-FPM, engine selection and build presets stay in v0.5. |
-| **v0.5 · Updates and PHP-FPM** | Version and upgrade plan, signed releases, automated rebuilds, affected-site reports, PHP-FPM and engine selection, runtime installs and qualified build presets. | Rehearse interrupted upgrades and a patch on each PHP engine. Review WordPress setup as staged configuration. Platform upgrades remain local. |
-| **v0.6 · Docker Compose** | Multi-service sites, dependencies, storage and recovery. | Verify coordinated deployment, rollback and restore against the compatibility matrix. |
+| **v0.4.6 · Site protection** | Site basic authentication, IP allow/deny, bot filtering and Cloudflare-only access. | Review trusted proxies, secret handling and lockout recovery. Test that protection stays site-scoped. |
+| **v0.4.6 · Logs, cache and backup schedules** | Access, Caddy, worker and error logs with export. The cache engines in the preview, cache policy and purge. Hourly and weekly backups and retention per schedule. | Scope and redact each log source. Keep separate cache namespaces for production and staging. Never prune the last verified backup. |
+| **v0.5.1 · Node.js** | Source builds, versions, package managers and start command. | Pass the [finish line](../ROADMAP.md#when-a-type-is-finished) on a server-rendered application and an API. |
+| **v0.5.2 · Static** | Publish directory from a build or ZIP, index file and single-page fallback. | Verify the bundle before switching. Replaces the terminal-only bundle submission. |
+| **v0.6.1 · Python** and **v0.6.2 · Go** | New Python type for ASGI and WSGI. Go builds from source. | Qualify each supported version. Pass the finish line. |
+| **v0.7.1 · WordPress** | New type with title, administrator, email and Multisite. Settings, `wp-cron` and updates through staging. | Review the installer. Never echo the administrator credential. |
+| **v0.7.2 · Docker and reverse proxy** | Remaining settings particular to each type. | Pass the finish line. |
+| **v0.8.1 · Accounts and team** | Sign in by email and password. A **Create account** page for the first administrator (name, email, password) opens only with a one-time setup code printed in the root terminal (30 minutes, single use); `operator create` also asks for name and email. Then invite users and assign site managers and viewers. Account profiles, time zones, team audit and team-scoped export. | **Engine change:** today `operator create` must precede `api enable`; the API must start with no operator and expose only the setup endpoint until the code is used. No code, no account, so no first-visitor race. Require two-factor login and the access review before users and roles. Test recovery, revocation and cross-site isolation. Preserve the single-operator model until these pass. |
+| **v0.8.2 · Alerts and server** | Email alerts first, then Slack. Service health, restart of Keelstead-owned services only, host facts and region, disk attribution, quotas, typed firewall presets, panel access, backup destinations and seven-day charts. | Review each authority separately. Test failed-backup delivery. Enforce session policy server-side. Require a retention, cost and schema decision before extending 24-hour charts. Leave core services and the management listener under host control. |
+| **v0.9.1 · Updates** | Version and upgrade plan, signed releases, automated rebuilds and affected-site reports. | Rehearse interrupted upgrades. Platform upgrades remain local. |
+| **v0.9.2 · Docker Compose** | Multi-service sites, dependencies, storage and recovery. | Verify coordinated deployment, rollback and restore against the compatibility matrix. |
 | **v1.0 · Stable public release** | Independent single-server installs, supported upgrades, diagnostics and migration by restore. | Retain the [public release checks](../ROADMAP.md#public-release-checks), including a second operator using the guides. |
-| **v1.x · Fleet and integrations** | Multiple servers, transfers, provider snapshots, Cloudflare DNS, GitHub and CI grants, MySQL, extra database roles, external database servers, Redis, Varnish and cache invalidation. | Review tenant and host selection, credential delegation, provider failure and recovery per integration. Cache invalidation never grants permanent removal. |
+| **v1.x · Fleet and integrations** | Multiple servers, transfers, provider snapshots, Cloudflare DNS, CI grants and external database servers. | Review tenant and host selection, credential delegation, provider failure and recovery per integration. |
 
 ### Engine changes before Part B controls
 
 | Release | Change the engine needs first |
 |---|---|
-| v0.4 | Start the API with no operator, open only a one-time setup endpoint, add name and email to the operator record and sign in by email. |
-| v0.4.1 | Store multiple hostnames per site, change the primary, and install, renew-warn and remove imported certificates. |
-| v0.4.2 | Add a per-site task timer that runs in the active release container, with overlap skipping, timeouts, run history and deploy pauses. |
-| v0.4.3 | A typed per-site rule model with drafts, history and rollback, generated into Caddy; a redacted generated-configuration read. |
-| v0.4.4 | Site-scoped basic authentication with write-only passwords, IP and bot rules, a trusted-proxy setting for Cloudflare-only access and a lockout recovery path. |
-| v0.4.5 | Health reads and restart for Keelstead-owned services only, disk attribution, quotas, a typed firewall-preset backend, a seven-day metrics store with a retention budget, Slack delivery and off-site destination records with write-only credentials. |
-| v0.4.6 | A file service confined to each site's uploads, with size limits, trash and permissions; read-only release browsing; SFTP accounts locked to uploads with public keys and revocation. |
-| v0.4.7 | Save runtime settings as staging candidates and apply them through promotion. |
+| v0.4.1 | Join the existing register, approve, deploy and activate operations into one resumable request. Look up an image tag and record its digest. Supply `DATABASE_URL`, `DB_URL` and Laravel's `DB_*` names beside the `PG*` names. Add an operator-only route to a private release. Change password prompts only where approved. |
+| v0.4.2 | Store real database and role names. Allow several databases per site. Install and manage MySQL, and carry it through backup, restore, staging copies and masking. |
+| v0.4.3 | Two-factor enrollment and recovery, then encrypted registry and repository credentials, an isolated builder, commit checks and bounded ZIP intake. |
+| v0.4.4 | Save runtime settings as staging candidates and apply them through promotion. Build PHP images for each qualified version and engine. |
+| v0.4.5 | Store multiple hostnames per site, change the primary, and install, renew-warn and remove imported certificates. A typed per-site rule model with drafts, history and rollback, generated into Caddy; a redacted generated-configuration read. A per-site task timer that runs in the active release container, with overlap skipping, timeouts, run history and deploy pauses. |
+| v0.4.6 | A file service confined to each site's uploads, with size limits, trash and permissions; read-only release browsing; SFTP accounts locked to uploads with public keys and revocation. Site-scoped basic authentication with write-only passwords, IP and bot rules, a trusted-proxy setting for Cloudflare-only access and a lockout recovery path. Scoped log readers, cache engines and purge, extra timer frequencies. |
+| v0.8.1 | Start the API with no operator, open only a one-time setup endpoint, add name and email to the operator record and sign in by email. |
+| v0.8.2 | Health reads and restart for Keelstead-owned services only, disk attribution, quotas, a typed firewall-preset backend, a seven-day metrics store with a retention budget, email and Slack delivery and off-site destination records with write-only credentials. |
 | v1.x | Install and revoke CI deploy keys. Today `ci key` only prints an `authorized_keys` entry. |
 
 ## Part C — Terminal by design
@@ -192,12 +202,12 @@ Show scoped status and recovery guidance only. Do not expose local inputs, key m
 | Keelstead upgrades, `site worker --upgrade`, `inventory upgrade` and [`inventory recover`](../CLI.md#recover-an-interrupted-sqlite-write) | Stop and repair the services and state that the dashboard depends on. Platform upgrade is a procedure, not a current CLI verb. |
 | [`api enable` and `api disable`](../CLI.md#management-probe) | Retain a way to control the listener when the panel is unavailable. |
 | `recovery export`, `recovery confirm` and `recovery verify` | Keep key custody, private snapshots and verification outside browser sessions. The dashboard shows confirmation state only (v0.3.8). |
-| `operator create`, `operator reset` and `operator revoke` | Bootstrap and lockout recovery must work without a session. The v0.4 Create account page needs a setup code from the root terminal, so lockout recovery never depends on a session. |
+| `operator create`, `operator reset` and `operator revoke` | Bootstrap and lockout recovery must work without a session. The v0.8.1 Create account page needs a setup code from the root terminal, so lockout recovery never depends on a session. |
 | `site retired`, [`site purge`](../CLI.md#permanently-remove-a-retired-environment) and `audit export --purge` | All permanent removal steps, including eligibility, preview, status, confirmation, resume and abandonment, stay CLI only forever. The v0.3.8 retired-site list shows names, types, revisions and retirement times only. |
 | [`backup restore`](../CLI.md#private-host-restore) for whole hosts and private sites, [`backup cutover`](../CLI.md#restore-one-site-and-return-it-to-service), post-restore process resume | Require independent verification of the isolated destination, traffic and suspended work. |
 | `site run`, command-bearing migrations, forced worker removal, `site reconcile` and migration repair | An operator must inspect execution history and uncertain effects before intervening. |
 | `agent pause`, `agent resume`, `job ack` and incident recovery | Dispatch can restart immediately and affect other sites. |
-| Static bundle and proxy file submission, masking files, environment imports and actual backup pruning | Keep host paths, protected files, large transfers and irreversible archive deletion outside the panel. |
+| Static bundle submission until v0.5.2, proxy file submission, masking files, environment imports and actual backup pruning | Keep host paths, protected files, large transfers and irreversible archive deletion outside the panel. |
 | Host reboot and core service administration | Use the host or provider administrator channel. Reboot is not a Keelstead command. |
 
 ## Won't build
@@ -205,7 +215,7 @@ Show scoped status and recovery guidance only. Do not expose local inputs, key m
 - Raw Caddyfile editing, custom directives and insertion of arbitrary snippets. Use the typed rule editor.
 - A web terminal, shell accounts from the file manager, generic execution or free-form command fields that run on the host. Worker and scheduled-task commands run only inside the site's own container.
 - Design toggles, release badges in production, simulated outcomes or direct rollback to an arbitrary historical release.
-- Browser start, stop or restart of Caddy, PostgreSQL or Docker. Only separately reviewed Keelstead-owned restarts belong in v0.4.5.
+- Browser start, stop or restart of Caddy, PostgreSQL or Docker. Only separately reviewed Keelstead-owned restarts belong in v0.8.2.
 
 ## Feature map and preview labels
 
@@ -214,13 +224,13 @@ Use the tables below as the label change list for `bin/dashboard-preview/Keelste
 | Label location | Change on the next approved preview build |
 |---|---|
 | `app.js` release defaults, section definitions and action overrides | Replace the catch-all fallback with the named placements below. Separate panel navigation from the permissions of child actions. Keep shipped v0.3.5 B and C badges on existing flows and CLI-only badges on v0.3.7 removal. |
-| `App.vue` top bar, account, guide, search, Sites, type cards and dialogs | Change Add site and Roll back from v0.3.8 to v0.3.9. Split the six registration types from their deploy inputs. Mark Python v0.4, PHP-FPM and WordPress setup v0.5, MySQL v1.x. |
+| `App.vue` top bar, account, guide, search, Sites, type cards and dialogs | Change Add site and Roll back from v0.3.8 to v0.3.9. Split the six registration types from their deploy inputs. Mark MySQL v0.4.2, PHP-FPM v0.4.4, Python v0.6.1 and WordPress setup v0.7.1. |
 | `App.vue` site and server tabs, `workspace.js` quick actions | Keep baseline, logs, Jobs and attention in v0.3.8. Move release history and Deploy to v0.3.10, stage writes to v0.3.11, single-operator process controls to v0.3.12 and data operations to v0.3.13. Use the same action label on cards, rows and search results. |
 | Server controls and charts | Split 7d from the short ranges, team permissions from operator controls, runtime Install from the catalog, and core service stops from approved restarts. Split existing site backup from new host backup and Verify. |
-| Site tabs Workers & Cron, Domains & SSL and Settings | Mark root folders v0.3.14, Cron jobs v0.4.2, certificate import v0.4.1 and other runtime field edits v0.4.7. Keep engine selection, PHP version and build presets v0.5. |
-| `Routing.vue`, file controls and `AuthPage.vue` | Distinguish typed rules, read-only generated output and excluded editor controls. Mark uploads-only writes and SFTP v0.4.6. Label the Create account page v0.4 (setup code) and email sign-in v0.4. Keep the mock sign-in separate from the installed password-only form. |
+| Site tabs Workers & Cron, Domains & SSL and Settings | Mark root folders v0.3.14, engine selection, PHP version, build presets and other runtime field edits v0.4.4, Cron jobs and certificate import v0.4.5. |
+| `Routing.vue`, file controls and `AuthPage.vue` | Distinguish typed rules, read-only generated output and excluded editor controls. Mark uploads-only writes and SFTP v0.4.6. Label the Create account page v0.8.1 (setup code) and email sign-in v0.8.1. Keep the mock sign-in separate from the installed password-only form. |
 
-The tables reproduce each feature name from the [audit](v0.3.8-audit.md#inventory) once under its source section. Of the 364 rows, 340 have a release, 12 belong to Part C and 12 are marked Won't build. The Refined Create account page postdates the audit and is placed in v0.4 above. **Both** means both prototype modes. **Full** means Full design. Notes split mixed controls, including mock choices that will never ship. Existing v0.3.5 functions shown under v0.3.8 are regression coverage. A shortcut cannot grant more authority than its destination.
+The tables reproduce each feature name from the [audit](v0.3.8-audit.md#inventory) once under its source section. Of the 364 rows, 341 have a release, 11 belong to Part C and 12 are marked Won't build. Bundle directory left Part C on 24 December 2026. The Refined Create account page postdates the audit and is placed in v0.8.1 above. The [24 December additions](#additions-from-the-24-december-preview) are listed separately. **Both** means both prototype modes. **Full** means Full design. Notes split mixed controls, including mock choices that will never ship. Existing v0.3.5 functions shown under v0.3.8 are regression coverage. A shortcut cannot grant more authority than its destination.
 
 ### Navigation, authentication and preview controls
 
@@ -233,10 +243,10 @@ The tables reproduce each feature name from the [audit](v0.3.8-audit.md#inventor
 | Full · Server, Back to sites | v0.3.8 |  |
 | Full · Section chevron, summary and count | v0.3.8 |  |
 | Both · Account avatar and expiry | v0.3.8 |  |
-| Both · Account name and initials | v0.4 | Verified profile only. |
+| Both · Account name and initials | v0.8.1 | Verified profile only. |
 | Both · Light mode / Dark mode | v0.3.8 |  |
-| Full · Account settings, Save changes | v0.4 |  |
-| Both · Password, Sign in | v0.3.8 | Keep shipped operator login. Email sign-in and the setup-code Create account page follow in v0.4. |
+| Full · Account settings, Save changes | v0.8.1 |  |
+| Both · Password, Sign in | v0.3.8 | Keep shipped operator login. Email sign-in and the setup-code Create account page follow in v0.8.1. |
 | Both · Sign out | v0.3.8 |  |
 | Both · Close, ×, Escape, outside click, Done, Cancel | v0.3.8 |  |
 | Full · Inline Edit, Save changes, Cancel | v0.3.8 | Local form behavior. Each save inherits its action. |
@@ -277,14 +287,14 @@ The tables reproduce each feature name from the [audit](v0.3.8-audit.md#inventor
 | Capacity and confirmation (gap) | v0.3.9 | Estimate first-deployment needs. Enforce capacity at deployment. |
 | Create site | v0.3.9 |  |
 | Release image | v0.3.10 |  |
-| Bundle directory | Part C | Host-side static bundle submission. No browser path input. |
+| Bundle directory | v0.5.2 | Publish directory from a build or ZIP. No host path input. |
 | Approved upstream | v0.3.10 | Approve separately from registration. |
-| Version menus in creation, deploy and staging | v0.4 | Qualified runtimes only. |
-| PHP / WordPress Engine dropdown | v0.5 |  |
-| PHP Build preset | v0.5 |  |
-| Python card | v0.4 |  |
-| WordPress card, Site title, administrator, email, Multisite | v0.5 | New preset and installer review. No credential echo. |
-| Create a private MySQL database | v1.x |  |
+| Version menus in creation, deploy and staging | v0.4.4 | Qualified runtimes only. Each later type adds its own versions. |
+| PHP / WordPress Engine dropdown | v0.4.4 |  |
+| PHP Build preset | v0.4.4 |  |
+| Python card | v0.6.1 |  |
+| WordPress card, Site title, administrator, email, Multisite | v0.7.1 | New preset and installer review. No credential echo. |
+| Create a private MySQL database | v0.4.2 |  |
 
 ### Site overview, staging and deployments
 
@@ -321,7 +331,7 @@ The tables reproduce each feature name from the [audit](v0.3.8-audit.md#inventor
 | Roll back, current and target review | v0.3.9 |  |
 | Roll back confirmation | v0.3.9 |  |
 | Roll back on arbitrary older rows | Won't build |  |
-| Build settings, Release source, Edit | v0.3.10 | Source selection. GitHub and grants in v1.x. |
+| Build settings, Release source, Edit | v0.3.10 | Source selection. GitHub in v0.4.3. Grants in v1.x. |
 | Migrations | v0.3.11 |  |
 | Reconcile | Part C |  |
 
@@ -331,34 +341,34 @@ The tables reproduce each feature name from the [audit](v0.3.8-audit.md#inventor
 
 | Feature | Placement | Scope where narrower than the preview |
 |---|---|---|
-| Domains & SSL tab, Domains | v0.4.1 |  |
-| Certificate link, Certificates | v0.4.1 |  |
-| Add domain, alias Edit, Automatic / Manual | v0.4.1 | Typed aliases. Manual means an imported certificate. |
-| Remove domain | v0.4.1 |  |
-| Renew | v0.4.1 | Automatic renewal status. No forced renewal button. |
-| Install certificate, Domain / All domains, Automatic / Manual, Simulate install | v0.4.1 | Automatic HTTPS or an imported certificate with a write-only key. Simulation excluded. |
-| Routing tab, Active / Draft, Site rules, managed target | v0.4.3 |  |
-| View Caddyfile, Close | v0.4.3 | Sanitized, read-only view. |
-| Add rule / Edit, Rule type, Save draft | v0.4.3 |  |
-| Redirect, Source path, Destination path, HTTP status | v0.4.3 |  |
-| Rewrite, Source path, Destination path | v0.4.3 |  |
-| Reverse proxy, Source path, Approved service | v0.4.3 |  |
-| Response header, Header, Value | v0.4.3 |  |
-| Remove rule, Discard draft | v0.4.3 |  |
-| Traffic settings, Compression, Maximum request body | v0.4.3 |  |
+| Domains & SSL tab, Domains | v0.4.5 |  |
+| Certificate link, Certificates | v0.4.5 |  |
+| Add domain, alias Edit, Automatic / Manual | v0.4.5 | Typed aliases. Manual means an imported certificate. |
+| Remove domain | v0.4.5 |  |
+| Renew | v0.4.5 | Automatic renewal status. No forced renewal button. |
+| Install certificate, Domain / All domains, Automatic / Manual, Simulate install | v0.4.5 | Automatic HTTPS or an imported certificate with a write-only key. Simulation excluded. |
+| Routing tab, Active / Draft, Site rules, managed target | v0.4.5 |  |
+| View Caddyfile, Close | v0.4.5 | Sanitized, read-only view. |
+| Add rule / Edit, Rule type, Save draft | v0.4.5 |  |
+| Redirect, Source path, Destination path, HTTP status | v0.4.5 |  |
+| Rewrite, Source path, Destination path | v0.4.5 |  |
+| Reverse proxy, Source path, Approved service | v0.4.5 |  |
+| Response header, Header, Value | v0.4.5 |  |
+| Remove rule, Discard draft | v0.4.5 |  |
+| Traffic settings, Compression, Maximum request body | v0.4.5 |  |
 | Advanced directives disclosure and editor | Won't build |  |
-| Review changes, Keep editing | v0.4.3 |  |
-| Apply changes | v0.4.3 |  |
+| Review changes, Keep editing | v0.4.5 |  |
+| Apply changes | v0.4.5 |  |
 | Simulate reload failure and recovery | Won't build |  |
-| Configuration history, View | v0.4.3 |  |
-| Revert, Replace draft, Load version | v0.4.3 |  |
+| Configuration history, View | v0.4.5 |  |
+| Revert, Replace draft, Load version | v0.4.5 |  |
 | Logs tab, Application | v0.3.8 |  |
 | Search logs, no matches | v0.3.8 |  |
 | Source dropdown, All / Application | v0.3.8 | Application sources only. |
-| Access / Caddy / Worker | v0.4.5 | Only independently scoped and redacted streams. |
+| Access / Caddy / Worker | v0.4.6 | Only independently scoped and redacted streams. |
 | Today / Yesterday, line count | v0.3.8 |  |
 | Page continuation (gap) | v0.3.8 |  |
-| Export logs | v0.4.5 |  |
+| Export logs | v0.4.6 |  |
 
 ### Site Database, Workers & Cron
 
@@ -369,23 +379,23 @@ The tables reproduce each feature name from the [audit](v0.3.8-audit.md#inventor
 | Database tab, Databases | v0.3.13 |  |
 | Connect | v0.3.13 | Private connection facts without credentials. |
 | Back up | v0.3.13 | Reuses the site backup confirmation. |
-| New database, Database, Engine, Owner | v0.3.13 | One PostgreSQL database. Extra engines and roles in v1.x. |
-| Database users, Inspect | v1.x |  |
-| Add user, Role, Database, Permission | v1.x |  |
-| Remove role | v1.x |  |
-| Workers & Cron tab, Worker groups, missing-worker warning | v0.3.12 | Operator view first. Team scope in v0.4. |
+| New database, Database, Engine, Owner | v0.3.13 | One PostgreSQL database. More databases, MySQL and users in v0.4.2. |
+| Database users, Inspect | v0.4.2 |  |
+| Add user, Role, Database, Permission | v0.4.2 |  |
+| Remove role | v0.4.2 |  |
+| Workers & Cron tab, Worker groups, missing-worker warning | v0.3.12 | Operator view first. Team scope in v0.8.1. |
 | Command and Drain limit | v0.3.12 | Definition ID and drain time only. No editable command. |
 | New group | v0.3.12 | Explicit definition, 1–32 replicas, 1–60 seconds. Optional priority list for Laravel workers only. |
 | Scale, Save changes | v0.3.12 | Scale only. Changes to definitions require disable and re-enable. |
 | Disable, Remove worker group | v0.3.12 | Disable removes the group. |
 | Force | Part C |  |
 | Reconcile workers | Part C | Reconciliation is host-wide. |
-| Scheduler | v0.3.12 | Operator first. Team scope in v0.4. |
+| Scheduler | v0.3.12 | Operator first. Team scope in v0.8.1. |
 | Enable / Disable scheduler | v0.3.12 | Enable with a reviewed definition only. |
-| Cron jobs, Task, Schedule, Command, Status | v0.4.2 | Last run, exit code and duration. Output in site logs. |
-| Add task / Edit, Schedule, Cron expression | v0.4.2 | UTC templates or five cron fields. |
-| Free-form Command, Enabled / Disabled, submit | v0.4.2 | Runs only inside the site's active release container as the site user. |
-| Remove task | v0.4.2 |  |
+| Cron jobs, Task, Schedule, Command, Status | v0.4.5 | Last run, exit code and duration. Output in site logs. |
+| Add task / Edit, Schedule, Cron expression | v0.4.5 | UTC templates or five cron fields. |
+| Free-form Command, Enabled / Disabled, submit | v0.4.5 | Runs only inside the site's active release container as the site user. |
+| Remove task | v0.4.5 |  |
 
 ### Site Files & SSH
 
@@ -442,8 +452,8 @@ The tables reproduce each feature name from the [audit](v0.3.8-audit.md#inventor
 | Details | v0.3.13 |  |
 | Verify on recovery points and Restore rows | v0.3.13 | Verify encrypted evidence. Restore execution stays in Part C. |
 | Schedules | v0.3.13 |  |
-| New schedule / Edit, Scope, Frequency, Time | v0.3.13 | Daily UTC first. Other frequencies in v0.4.5. |
-| Retention, Destination, Status | v0.3.13 | Local or configured off-site. Retention preview only. Policy changes in v0.4.5. |
+| New schedule / Edit, Scope, Frequency, Time | v0.3.13 | Daily UTC first. Other frequencies in v0.4.6. |
+| Retention, Destination, Status | v0.3.13 | Local or configured off-site. Retention preview only. Policy changes in v0.4.6. |
 | Remove schedule | v0.3.13 | Disable the timer. Keep archives. |
 | Site and server Restore sections, archive list | v0.3.13 | Catalog only. Restore blockers in v0.3.8. |
 | Restore status and blockers (gap) | v0.3.8 |  |
@@ -461,29 +471,29 @@ The tables reproduce each feature name from the [audit](v0.3.8-audit.md#inventor
 | Feature | Placement | Scope where narrower than the preview |
 |---|---|---|
 | Settings tab, Runtime, Runtime settings | v0.3.10 | Inspect live settings. Field edits follow their own release. |
-| Runtime Edit, Engine, PHP version and Build preset | v0.5 | Engine, PHP version and Build preset selection only. Runtime Edit follows the release of each field, starting with Memory limit in v0.3.10. |
+| Runtime Edit, Engine, PHP version and Build preset | v0.4.4 | Runtime Edit began with Memory limit in v0.3.10. Restore the missing fields as visible and disabled in v0.4.1. |
 | Document root | v0.3.14 | Set it in Domain settings. Runtime shows the active folder read-only. |
 | Memory limit | v0.3.10 | Runtime Edit must reuse Change memory. Missed on this page, first fix in v0.3.11. |
-| PHP threads, Max execution time, Max input time, Max input vars, Upload limit, POST limit | v0.4.7 |  |
-| PHP directives, Page optimization Enabled / Disabled | v0.4.7 | Allowlisted settings only. |
-| Grace period | v0.4.7 |  |
-| HTTP port, Health path, Source | v0.4.7 | Registration fields in v0.3.9, source selection in v0.3.10, later edits here. |
-| Static Index file, SPA fallback | v0.4.3 | SPA choice at registration. Later index and fallback policy here. |
-| Proxy Upstream, Pinned address, Health path | v0.3.10 | Approved upstream only. Other runtime edits in v0.4.7. |
+| PHP threads, Max execution time, Max input time, Max input vars, Upload limit, POST limit | v0.4.4 |  |
+| PHP directives, Page optimization Enabled / Disabled | v0.4.4 | Allowlisted settings only. |
+| Grace period | v0.4.4 |  |
+| HTTP port, Health path, Source | v0.4.4 | Registration fields in v0.3.9, source selection in v0.3.10, later edits here. |
+| Static Index file, SPA fallback | v0.5.2 | SPA choice at registration. Later index and fallback policy here. |
+| Proxy Upstream, Pinned address, Health path | v0.3.10 | Approved upstream only. Remaining proxy edits in v0.7.2. |
 | Save candidate, Candidate saved, Test in staging | v0.3.11 | Test only settings supported by the engine at that release. |
-| WordPress section, Edit, Save changes | v0.5 |  |
+| WordPress section, Edit, Save changes | v0.7.1 |  |
 | Stop site / Start site, confirm | v0.3.10 |  |
 | Retire site, Retire application | v0.3.11 | Retirement only. No permanent removal. |
 | Environment panel | v0.3.12 |  |
 | Add variable / Edit, Name, Value, Type | v0.3.12 | Write-only secrets after separate review. |
 | Remove variable | v0.3.12 | Confirm the environment and name. Apply on restart or deployment. |
 | Runtime settings › Uploads, Enable persistent uploads | v0.3.12 | Enable once per environment. Show configured and observed mount state separately. No copying or deletion. |
-| Cache, Cache policy, Edit | v1.x |  |
-| Purge cache, Scope and Target | v1.x | Cache invalidation only. |
-| Security, Traffic restrictions, Edit | v0.4.4 |  |
-| IP and bot rules | v0.4.4 |  |
-| Add rule / Edit, Type, Match, Action | v0.4.4 |  |
-| Remove rule | v0.4.4 |  |
+| Cache, Cache policy, Edit | v0.4.6 |  |
+| Purge cache, Scope and Target | v0.4.6 | Cache invalidation only. |
+| Security, Traffic restrictions, Edit | v0.4.6 |  |
+| IP and bot rules | v0.4.6 |  |
+| Add rule / Edit, Type, Match, Action | v0.4.6 |  |
+| Remove rule | v0.4.6 |  |
 
 ### Server → Overview and Services
 
@@ -492,23 +502,23 @@ The tables reproduce each feature name from the [audit](v0.3.8-audit.md#inventor
 | Feature | Placement | Scope where narrower than the preview |
 |---|---|---|
 | Overview, Server overview, Online | v0.3.8 |  |
-| System, Address, Region, Hardware | v0.4.5 |  |
+| System, Address, Region, Hardware | v0.8.2 |  |
 | CPU usage card | v0.3.8 |  |
 | Memory card | v0.3.8 |  |
 | Disk usage card | v0.3.8 |  |
 | Load average card | v0.3.8 |  |
 | 1h / 6h / 24h, updated time, enlarged chart | v0.3.8 |  |
-| 7d on overview and enlarged chart | v0.4.5 |  |
-| Manage alerts, Alerts | v0.4 |  |
-| Add alert / Edit, Metric, Threshold, Destination, Status | v0.4 |  |
-| Remove alert | v0.4 |  |
-| Services, System services | v0.4.5 |  |
-| Redis and Varnish rows | v1.x |  |
-| Start / Stop / Restart service | v0.4.5 | Keelstead-owned restart only. Core service controls excluded. |
+| 7d on overview and enlarged chart | v0.8.2 |  |
+| Manage alerts, Alerts | v0.8.2 |  |
+| Add alert / Edit, Metric, Threshold, Destination, Status | v0.8.2 |  |
+| Remove alert | v0.8.2 |  |
+| Services, System services | v0.8.2 |  |
+| Redis and Varnish rows | v0.4.6 |  |
+| Start / Stop / Restart service | v0.8.2 | Keelstead-owned restart only. Core service controls excluded. |
 | Reboot server | Part C |  |
-| Runtimes | v0.4 |  |
-| Use version | v0.4 |  |
-| Install, confirm Install | v0.5 |  |
+| Runtimes | v0.4.4 | PHP first. Each later type adds its own versions. |
+| Use version | v0.4.4 |  |
+| Install, confirm Install | v0.4.4 |  |
 
 ### Server → Storage & backups and Security
 
@@ -517,21 +527,21 @@ The tables reproduce each feature name from the [audit](v0.3.8-audit.md#inventor
 | Feature | Placement | Scope where narrower than the preview |
 |---|---|---|
 | Storage & backups | v0.3.8 |  |
-| Disk usage, Inspect | v0.4.5 |  |
-| Disk limits, Capacity, Save changes | v0.4.5 |  |
-| Destinations | v0.3.13 | Show the preconfigured target. Manage destinations in v0.4.5. |
-| Add destination / Edit | v0.4.5 | Separate provider authorization. No credential echo. |
-| Remove destination | v0.4.5 |  |
+| Disk usage, Inspect | v0.8.2 |  |
+| Disk limits, Capacity, Save changes | v0.8.2 |  |
+| Destinations | v0.3.13 | Show the preconfigured target. Manage destinations in v0.8.2. |
+| Add destination / Edit | v0.8.2 | Separate provider authorization. No credential echo. |
+| Remove destination | v0.8.2 |  |
 | Retired sites | v0.3.8 | Read-only list. Purge review stays in Part C. |
 | Purge review, CLI only dialog, Close | Part C |  |
 | Permanent removal, resume, abandon (boundary) | Part C |  |
-| Security, Firewall | v0.4.5 |  |
-| Add rule / Edit, Rule, Preset, Port, Family, Protocol, Source, Action | v0.4.5 |  |
-| Remove firewall rule | v0.4.5 |  |
-| Panel access, Management access, Tunnel only | v0.4 | 2FA and access review. No listener toggle. |
-| Two-factor login Enabled / Disabled | v0.4 |  |
-| Panel domain, Basic authentication, Edit | v0.4.5 |  |
-| Session timeout 15 / 30 / 60 minutes | v0.4.5 |  |
+| Security, Firewall | v0.8.2 |  |
+| Add rule / Edit, Rule, Preset, Port, Family, Protocol, Source, Action | v0.8.2 |  |
+| Remove firewall rule | v0.8.2 |  |
+| Panel access, Management access, Tunnel only | v0.8.2 | Access review. No listener toggle. |
+| Two-factor login Enabled / Disabled | v0.4.3 | Enrollment and recovery, not a bare toggle. |
+| Panel domain, Basic authentication, Edit | v0.8.2 |  |
+| Session timeout 15 / 30 / 60 minutes | v0.8.2 |  |
 
 ### Server → Users and Activity
 
@@ -539,11 +549,11 @@ The tables reproduce each feature name from the [audit](v0.3.8-audit.md#inventor
 
 | Feature | Placement | Scope where narrower than the preview |
 |---|---|---|
-| Users, Users & roles | v0.4 |  |
-| Add user / Edit, Name, Email, Zone | v0.4 |  |
-| Role, Sites | v0.4 |  |
-| Status, Active / Invited / Disabled | v0.4 |  |
-| Remove user | v0.4 |  |
+| Users, Users & roles | v0.8.1 |  |
+| Add user / Edit, Name, Email, Zone | v0.8.1 |  |
+| Role, Sites | v0.8.1 |  |
+| Status, Active / Invited / Disabled | v0.8.1 |  |
+| Remove user | v0.8.1 |  |
 | Activity, Jobs | v0.3.8 | All queue jobs, labelled Dashboard or Terminal, under the [job history contract](v0.3.8-job-history.md). |
 | Job history cursor (gap) | v0.3.8 |  |
 | Details / Done | v0.3.8 |  |
@@ -552,8 +562,8 @@ The tables reproduce each feature name from the [audit](v0.3.8-audit.md#inventor
 | Pause queue, Pause | Part C |  |
 | Resume queue | Part C |  |
 | Cancel job | v0.3.13 | Owned waiting work only. |
-| Audit trail, Details | v0.4 |  |
-| Export sample | v0.3.13 | Single-operator redacted `audit export`. Team-scoped export in v0.4. |
+| Audit trail, Details | v0.8.1 |  |
+| Export sample | v0.3.13 | Single-operator redacted `audit export`. Team-scoped export in v0.8.1. |
 | Deployments | v0.3.10 | History and details. Rollback retains v0.3.9 checks. |
 
 ### Server → Settings
@@ -562,21 +572,21 @@ The tables reproduce each feature name from the [audit](v0.3.8-audit.md#inventor
 
 | Feature | Placement | Scope where narrower than the preview |
 |---|---|---|
-| Settings, General, Server settings | v0.4.5 |  |
-| Edit General, Time zone | v0.4.5 |  |
-| Notifications, Edit | v0.4 | Email first. Slack and panel preferences in v0.4.5. |
+| Settings, General, Server settings | v0.8.2 |  |
+| Edit General, Time zone | v0.8.2 |  |
+| Notifications, Edit | v0.8.2 | Email first, then Slack and panel preferences. |
 | Recovery, Off-host key, Recovery guide | v0.3.8 | Confirmation state and last host backup age only. Recovery commands stay in Part C. |
 | Full backup | v0.3.8 | Age only. Capture in v0.3.13. |
 | Restore plan | v0.3.8 |  |
-| Updates, Upgrade plan | v0.5 | Show plan. Execute upgrades in Part C. |
+| Updates, Upgrade plan | v0.9.1 | Show plan. Execute upgrades in Part C. |
 | Database servers | v1.x |  |
 | Add server / Edit | v1.x |  |
 | Remove server | v1.x |  |
-| Integrations | v1.x | Provider management. Slack notification settings in v0.4.5. |
-| GitHub Connect / Disconnect, Confirm | v1.x |  |
+| Integrations | v1.x | GitHub in v0.4.3. Slack notification settings in v0.8.2. |
+| GitHub Connect / Disconnect, Confirm | v0.4.3 |  |
 | Hetzner Connect / Disconnect, Confirm | v1.x |  |
 | Cloudflare Connect / Disconnect, Confirm | v1.x |  |
-| Slack Connect / Disconnect, Confirm | v0.4.5 |  |
+| Slack Connect / Disconnect, Confirm | v0.8.2 |  |
 | Snapshots, Provider snapshots | v1.x |  |
 | Create snapshot, confirm | v1.x |  |
 | Add snapshot policy / Edit | v1.x |  |
@@ -594,8 +604,8 @@ The tables reproduce each feature name from the [audit](v0.3.8-audit.md#inventor
 | Both · Search Keelstead, ⌘K / Ctrl K | v0.3.8 |  |
 | Both · Search destinations, ↑ / ↓, Enter, click, no matches | v0.3.8 |  |
 | Search → Add site | v0.3.9 | Registration only. |
-| Search → Account settings, account → Time zone | v0.4 |  |
-| Both · Account initials, role and expiry | v0.4 | Keep existing expiry visible before profile support. |
+| Search → Account settings, account → Time zone | v0.8.1 |  |
+| Both · Account initials, role and expiry | v0.8.1 | Keep existing expiry visible before profile support. |
 | Both · Appearance, System / Light / Dark | v0.3.8 |  |
 | Both · Help icon, account Quick guide, server rail Quick guide | v0.3.8 |  |
 | Both · Quick guide → Find a site or page / Sites | v0.3.8 |  |
@@ -604,7 +614,7 @@ The tables reproduce each feature name from the [audit](v0.3.8-audit.md#inventor
 | Server sidebar → Collapse / Expand, icon tooltips | v0.3.8 |  |
 | Server drawer → Close, backdrop, Escape | v0.3.8 |  |
 | Server switcher → hostname breadcrumb, Current server / All sites | v0.3.8 | One host. Fleet selection in v1.x. |
-| Current server → hostname, OS and region | v0.4.5 | Authorized metadata only. |
+| Current server → hostname, OS and region | v0.8.2 | Authorized metadata only. |
 | Both · Site layout → Switch site, Search domains | v0.3.8 |  |
 | Site tabs → Go to site section | v0.3.8 |  |
 
@@ -643,24 +653,24 @@ The tables reproduce each feature name from the [audit](v0.3.8-audit.md#inventor
 | Section tabs, Go to server section, ← / →, Home / End | v0.3.8 |  |
 | Edit, field help, Save changes / Cancel across tabs | v0.3.8 | Local edits only on approved forms. |
 | Overview → Summary, server metric cards, enlarged chart | v0.3.8 |  |
-| Summary and enlarged chart → 7d | v0.4.5 |  |
+| Summary and enlarged chart → 7d | v0.8.2 |  |
 | Notifications bell → Needs attention, count and empty state | v0.3.8 |  |
 | Summary → Needs attention, worker / backup links | v0.3.8 |  |
-| Overview → Alerts, enlarged chart → Manage alerts | v0.4 |  |
-| Services → System services / Runtimes | v0.4.5 | Catalog in v0.4, system service facts here. |
-| Storage & backups → Disk usage, Server recovery points, Schedules, Destinations, Restore | v0.3.8 | Navigation to authorized status only. Catalog and timers in v0.3.13, disk in v0.4.5. |
+| Overview → Alerts, enlarged chart → Manage alerts | v0.8.2 |  |
+| Services → System services / Runtimes | v0.8.2 | Catalog in v0.4.4, system service facts here. |
+| Storage & backups → Disk usage, Server recovery points, Schedules, Destinations, Restore | v0.3.8 | Navigation to authorized status only. Catalog and timers in v0.3.13, disk in v0.8.2. |
 | Storage & backups → Retired sites | v0.3.8 | Read-only list. |
-| Admin area → Security, account → Server security | v0.4.5 |  |
-| Security → Panel access | v0.4 | Authentication first. Policy edits in v0.4.5. |
-| Admin area → Users | v0.4 |  |
+| Admin area → Security, account → Server security | v0.8.2 |  |
+| Security → Panel access | v0.8.2 | Two-factor login arrives in v0.4.3. |
+| Admin area → Users | v0.8.1 |  |
 | Admin area → Activity → Jobs | v0.3.8 |  |
-| Activity → Audit trail | v0.4 |  |
+| Activity → Audit trail | v0.8.1 |  |
 | Activity → Deployments | v0.3.10 |  |
-| Admin area → Settings → General | v0.4.5 |  |
-| General → Server region | v0.4.5 | Metadata only. No host relocation. |
-| Settings → Notifications | v0.4 | Email first. Slack in v0.4.5. |
+| Admin area → Settings → General | v0.8.2 |  |
+| General → Server region | v0.8.2 | Metadata only. No host relocation. |
+| Settings → Notifications | v0.8.2 | Email first, then Slack. |
 | Settings → Recovery | v0.3.8 | Status only. |
-| Settings → Updates, Database servers, Integrations, Snapshots, CI access | v0.5 | Updates first. Database servers, integrations, snapshots and grants in v1.x. |
+| Settings → Updates, Database servers, Integrations, Snapshots, CI access | v0.9.1 | Updates first. GitHub in v0.4.3. Database servers, other integrations, snapshots and grants in v1.x. |
 
 ### Site destination and staging
 
@@ -671,7 +681,7 @@ The tables reproduce each feature name from the [audit](v0.3.8-audit.md#inventor
 | Overview → live destination, Settings → Domain name | v0.3.10 | Show only approved destination facts. |
 | Domain settings → Root directory, Serves files from | v0.3.14 | Prepares a private candidate on the staging copy. Before the first deployment the folder belongs to the first launch. |
 | Public directory | v0.3.14 | Document root within the release. |
-| Application directory, Starts in, HTTP port | v0.3.14 | Working directory only. The port stays visible and read-only until v0.4.7. |
+| Application directory, Starts in, HTTP port | v0.3.14 | Working directory only. The port stays visible and read-only until v0.4.4. |
 | Upstream URL | v0.3.10 | Whole-site approved origin only. |
 | Browse directory → Release, folder tree, search, Parent folder | v0.4.6 | Read-only browsing. In v0.3.14 the operator types the folder and Keelstead checks it. |
 | Use this directory / Cancel | v0.4.6 | Select a reference only. No release mutation. |
@@ -684,30 +694,55 @@ The tables reproduce each feature name from the [audit](v0.3.8-audit.md#inventor
 
 | Feature | Placement | Scope where narrower than the preview |
 |---|---|---|
-| Routing → Active / Draft changes, section summaries | v0.4.3 |  |
-| General → Force HTTPS, Preferred domain, Domains & SSL | v0.4.3 | Domain records in v0.4.1. Rule enforcement here. |
-| General → alias Redirect / Serve site, Alias redirect code | v0.4.3 |  |
-| General → Index file | v0.4.3 |  |
-| Routing rules → Add rule / Edit / Remove, Save / Cancel | v0.4.3 |  |
-| Rule type → Redirect / Rewrite, Source path, Destination, Redirect status | v0.4.3 |  |
-| Reverse proxy → Approved service | v0.4.3 |  |
-| Proxy settings → Upstream HTTP version, Preserve original Host | v0.4.3 |  |
-| Connection, Read, Write and Response header timeouts | v0.4.3 |  |
-| Streaming, Response buffer | v0.4.3 |  |
-| Headers → Send X-Real-IP / Send X-Forwarded-Server | v0.4.3 |  |
-| Add header / Edit / Remove, Direction, Header name, Value, Save / Cancel | v0.4.3 |  |
-| Performance → Compression, Maximum request body, Cache policy | v0.4.3 | Typed limits here. Cache engine policy in v1.x. |
-| Logging → Access logs, JSON / Console, Access log retention | v0.4.3 | Typed log settings. Review cross-source reads in v0.4.5. |
-| Error logs, Error retention, View logs | v0.4.5 |  |
-| Caddyfile → Advanced → Editor, Generated Caddyfile, Copy Caddyfile | v0.4.3 | Generated view and sanitized copy only. Raw editor excluded. |
+| Routing → Active / Draft changes, section summaries | v0.4.5 |  |
+| General → Force HTTPS, Preferred domain, Domains & SSL | v0.4.5 | Typed rules only. |
+| General → alias Redirect / Serve site, Alias redirect code | v0.4.5 |  |
+| General → Index file | v0.4.5 |  |
+| Routing rules → Add rule / Edit / Remove, Save / Cancel | v0.4.5 |  |
+| Rule type → Redirect / Rewrite, Source path, Destination, Redirect status | v0.4.5 |  |
+| Reverse proxy → Approved service | v0.4.5 |  |
+| Proxy settings → Upstream HTTP version, Preserve original Host | v0.4.5 |  |
+| Connection, Read, Write and Response header timeouts | v0.4.5 |  |
+| Streaming, Response buffer | v0.4.5 |  |
+| Headers → Send X-Real-IP / Send X-Forwarded-Server | v0.4.5 |  |
+| Add header / Edit / Remove, Direction, Header name, Value, Save / Cancel | v0.4.5 |  |
+| Performance → Compression, Maximum request body, Cache policy | v0.4.5 | Typed limits here. Cache engine policy in v0.4.6. |
+| Logging → Access logs, JSON / Console, Access log retention | v0.4.5 | Typed log settings. Review cross-source reads in v0.4.6. |
+| Error logs, Error retention, View logs | v0.4.6 |  |
+| Caddyfile → Advanced → Editor, Generated Caddyfile, Copy Caddyfile | v0.4.5 | Generated view and sanitized copy only. Raw editor excluded. |
 | Custom directives, Validate | Won't build |  |
 | Insert snippet → Discourage indexing, Identify application, Disable camera and microphone | Won't build |  |
-| Review changes, Keep editing, Apply changes | v0.4.3 |  |
-| Advanced → History → View / Close, Revert, Replace draft / Cancel | v0.4.3 | Typed draft history only. |
-| Discard draft → Cancel / Discard draft | v0.4.3 |  |
+| Review changes, Keep editing, Apply changes | v0.4.5 |  |
+| Advanced → History → View / Close, Revert, Replace draft / Cancel | v0.4.5 | Typed draft history only. |
+| Discard draft → Cancel / Discard draft | v0.4.5 |  |
+
+### Additions from the 24 December preview
+
+These screens postdate the audit. The v0.4.1 rows are built and locally tested in the live console, but not released ([candidate](v0.4.1.md)). The rest live in the sample review build only.
+
+| Feature | Placement | Scope where narrower than the preview |
+|---|---|---|
+| Add site as one page, Site summary, **Create site and put it online** | v0.4.1 | Docker image first. The repository and ZIP choices stay visible and disabled until v0.4.3. |
+| Laravel card and its defaults | v0.4.1 | Queue workers and scheduler use the existing definitions. |
+| Create the database and variables with the site | v0.4.1 | One PostgreSQL database first. MySQL and typed names in v0.4.2. |
+| Progress page, result on the page where the action started | v0.4.1 | Real job stages. |
+| Work on another site during a deployment | v0.4.1 | The host switches releases one after another. Show **Waiting** and the reason. |
+| Visit site, Recent activity | v0.4.1 |  |
+| Deploy update page, Back up before updating | v0.4.1 | Image and release label first. |
+| Failed update, Keep current version | v0.4.1 | Show the redacted error. |
+| Save and restart, Save for later, Restart now, Restart required | v0.4.2 | Offer only **Save for later** while the same site has another change in progress. |
+| Repository, Branch, Upload files | v0.4.3 |  |
+| Changes ready to deploy, commit list | v0.4.3 |  |
+| Database change note, Try in staging | v0.4.3 | List the migrations the release supplies. Do not describe them in invented words. |
+| Missing setting, Save and try again | v0.4.3 | Only for settings the application declares. |
+| Only me for now, Private preview, Open preview, Put online | v0.4.1 | Signed-in operator only, after its own security review. |
+| Image tag or digest | v0.4.1 | Public images. Private images in v0.4.3. |
+| `DATABASE_URL` set automatically | v0.4.1 | PostgreSQL, with Laravel's `DB_*` names. MySQL in v0.4.2. |
 
 ## Done means
 
 - **v0.3.13.** On a prepared host, an operator registers an eligible site, deploys and activates it, stages and promotes a tested revision, rolls back, stops, starts and restarts the site, scales a worker group, manages scheduler and environment settings, provisions a database and schedules and verifies a backup without opening a terminal. Demonstrate recovery from a lost reply with no duplicate effect. Record Part C handoffs and failed reviews explicitly. A missing everyday action is an exception to this goal.
-- **v0.4.7.** Demonstrate every Refined screen and action assigned through this checkpoint, including setup-code account creation, role denial, certificate import and return to automatic HTTPS, scheduled tasks across a deploy, protected sites, file isolation, SFTP revocation and staged runtime settings. Part C stays status-only and excluded controls stay out. Later engine features keep their v0.5, v0.6, v1.0 or v1.x assignments.
+- **v0.4.** One Laravel application and one plain PHP application go from nothing to daily running without a terminal. Every control in their 11 tabs works, in no more steps than the preview. Include a build from a repository and from a ZIP, both database engines, a PHP upgrade and its reversal, certificate import and return to automatic HTTPS, cron jobs across a deploy, a protected site, file isolation and SFTP revocation.
+- **v0.5 to v0.7.** Each remaining type passes the same [finish line](../ROADMAP.md#when-a-type-is-finished).
+- **v0.8.2.** Demonstrate setup-code account creation, role denial, a delivered alert and every server page. Part C stays status-only and excluded controls stay out.
 - **Coverage.** Reconcile all 278 Interactions rows and 86 Refined additions by name. Verify labels against the map at the next preview review. A planned label is never evidence that a feature has shipped.

@@ -25,26 +25,28 @@ export default { components: { SectionTabs }, setup: useDashboard }
             {{ statusText(curr) }}
           </span>
         </div>
-        <p>{{ curr.kind }} {{ (curr.php || curr.type === 0) ? curr.version : '' }} · {{ curr.registered ? 'Not deployed yet' : 'Live revision r' + curr.rev }}</p>
+        <p>{{ curr.kind }} {{ (curr.php || curr.type === 0) ? curr.version : '' }} · {{ curr.registered ? 'Not deployed yet' : (curr.privatePreview ? 'Preview r' : 'Live revision r') + curr.rev }}</p>
       </div>
     </div>
-    <div class="row">
-      <UButton variant="link" color="neutral" class="btn" v-if="s.live && s.page === 'Overview' && curr.rev > 0" @click="rollback(curr)">Roll back</UButton>
-      <UButton variant="link" color="neutral" class="btn" v-if="s.page === 'Overview'" v-bind="off('deploy')" @click="deploy(curr)">
-        <Icon name="rocket" />
-        Deploy
-      </UButton>
-      <UButton
-        variant="link"
-        color="neutral"
-        class="primary"
-        @click="backup(curr)"
-        :disabled="s.page === 'Backups' && ((curr.capture && !curr.capture.done) || s.error?.site === curr.id)"
-      >
-        <Icon name="cloud-upload" />
-        {{ curr.capture && !curr.capture.done ? 'Backup in progress' : 'Back up' }}
-      </UButton>
-    </div>
+    <slot name="actions">
+      <div class="row">
+        <UButton variant="link" color="neutral" class="btn" v-if="s.live && s.page === 'Overview' && curr.rev > 0" @click="rollback(curr)">Roll back</UButton>
+        <UButton variant="link" color="neutral" class="btn" v-if="s.page === 'Overview'" v-bind="off('deploy')" @click="deploy(curr)">
+          <Icon name="rocket" />
+          Deploy
+        </UButton>
+        <UButton
+          variant="link"
+          color="neutral"
+          class="primary"
+          @click="backup(curr)"
+          :disabled="s.page === 'Backups' && ((curr.capture && !curr.capture.done) || s.error?.site === curr.id)"
+        >
+          <Icon name="cloud-upload" />
+          {{ curr.capture && !curr.capture.done ? 'Backup in progress' : 'Back up' }}
+        </UButton>
+      </div>
+    </slot>
   </div>
   <SectionTabs label="Site" :items="tabs" :current="s.page" @change="go($event, curr)" />
   <div v-if="s.page !== 'Overview' && s.page !== 'Routing'" class="sectionLead">

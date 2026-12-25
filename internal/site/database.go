@@ -43,7 +43,7 @@ func (d Database) Role(migration bool) string {
 
 func Reserved(key string) bool {
 	switch key {
-	case "PGHOST", "PGUSER", "PGPASSWORD", "PGDATABASE", "PGPORT", "PGSERVICE", "PGSERVICEFILE", "DATABASE_URL":
+	case "PGHOST", "PGUSER", "PGPASSWORD", "PGDATABASE", "PGPORT", "PGSERVICE", "PGSERVICEFILE":
 		return true
 	}
 	return false

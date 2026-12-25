@@ -5,9 +5,10 @@ import ListPager from '../src/ListPager.vue'
 import CataloguePanel from '../src/live/CataloguePanel.vue'
 import RuntimePanel from '../src/live/RuntimePanel.vue'
 import RecordTable from './RecordTable.vue'
+import ReviewPassword from './ReviewPassword.vue'
 export default {
   inject: { runtimeAction: { default: null } },
-  components: { CataloguePanel, RuntimePanel, DashboardPanel, RecordTable, ListPager },
+  components: { CataloguePanel, RuntimePanel, DashboardPanel, RecordTable, ListPager, ReviewPassword },
   setup: useDashboard,
   methods: {
     liveRuntime(p) {
@@ -192,6 +193,10 @@ export default {
         <div class="row wrap" v-if="p === 'Settings' && curr">
           <UButton variant="link" color="neutral" class="btn" v-if="s.live && curr.container && curr.stored"
             :disabled="curr.stored.uploads || curr.privateRecovery" @click="runtimeAction(curr,'uploads-enable')">Enable persistent uploads</UButton>
+          <UButton v-if="s.live && curr.container && !curr.staging && !curr.stopped" variant="link" color="neutral" class="btn"
+            :disabled="!curr.rev || curr.privateRecovery || s.update.results[curr.id]?.kind === 'working'" @click="restartSite(curr)">Restart</UButton>
+          <UButton v-if="!s.live && s.flow && curr.container && !curr.stopped" variant="link" color="neutral" class="btn"
+            :disabled="s.flow.deploying(curr)" @click="s.flow.restart(curr)">Restart</UButton>
           <UButton variant="link" color="neutral" class="btn" v-bind="off('stopSite')" @click="stopSite(curr)">
             {{ curr.stopped ? 'Start site' : 'Stop site' }}
           </UButton>
@@ -247,6 +252,7 @@ export default {
             <dd><UInput class="ksInput" v-model="editing.values.Expression" required /></dd>
           </div>
         </dl>
+        <ReviewPassword v-if="!s.live && editing.reviewPassword?.(editing.values)" />
         <p class="red" role="alert" v-if="editing.error">{{ editing.error }}</p>
         <div class="end">
           <UButton type="button" color="neutral" variant="outline" @click="editing = null">Cancel</UButton>

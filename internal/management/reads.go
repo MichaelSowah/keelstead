@@ -17,6 +17,9 @@ type Summary struct {
 	Domain   string `json:"domain"`
 	Type     string `json:"type"`
 	Revision int64  `json:"revision"`
+	// Private is a site that only a signed-in operator can open. It was
+	// never put online.
+	Private bool `json:"private,omitempty"`
 }
 
 // SiteItem is one row of the site list. Workers is "none", "healthy",
@@ -91,7 +94,7 @@ type SuspendedGroup struct {
 }
 
 // Release is one published revision of a site. Action is "deploy",
-// "rollback", "promote", "cutover", "restart" or "other"; Visibility is
+// "rollback", "promote", "cutover", "publish", "restart" or "other"; Visibility is
 // "public" or "local"; Source is "ci" or "operator". Image references and
 // actor IDs never leave the agent.
 type Release struct {
@@ -102,6 +105,7 @@ type Release struct {
 	Source      string `json:"source"`
 	Live        bool   `json:"live"`
 	Folder      string `json:"folder"`
+	Label       string `json:"label"`
 }
 
 // ReleaseList holds the newest published revisions, newest first.
@@ -135,6 +139,10 @@ type Database struct {
 	Engine    string `json:"engine"`
 	Status    string `json:"status"`
 	SizeBytes *int64 `json:"sizeBytes"`
+	// Whether Deploy update can run Laravel migrations: empty when the active
+	// image is no Laravel application, "ready", "own_connection" when the
+	// site does not use the names Keelstead supplies, or "unverified".
+	Migrations string `json:"migrations,omitempty"`
 }
 
 // DatabaseList holds a site's managed databases; empty when it has none.
@@ -360,10 +368,14 @@ var AuditEvents = map[string]bool{
 	"stop.accepted": true, "stop.transition": true,
 	"start.accepted": true, "start.transition": true,
 	"restart.accepted": true, "restart.transition": true,
+	"publish.accepted": true, "publish.transition": true,
+	"update.accepted": true, "update.transition": true,
 	"memory.accepted": true, "memory.transition": true,
 
+	"setup.accepted": true, "setup.transition": true,
+	"setup-continue.accepted": true, "setup-continue.transition": true,
 	"register.accepted": true, "register.transition": true, "rollback.accepted": true, "rollback.transition": true,
-	"session.login": true, "session.logout": true, "backup.accepted": true, "backup.transition": true,
+	"session.login": true, "session.logout": true, "preview.open": true, "backup.accepted": true, "backup.transition": true,
 	"operator.create": true, "operator.reset": true, "operator.revoke": true, "sessions.revoke": true,
 	"api.enable": true, "api.disable": true, "denial": true,
 }
@@ -530,6 +542,21 @@ type JobStatus struct {
 	WaitCode           string `json:"waitCode"`
 	BlocksLaterChanges bool   `json:"blocksLaterChanges"`
 	HoldID             string `json:"holdId,omitempty"`
+	// Only a joined request has stages. Next is what the operator can do
+	// after it ended without switching: "continue" or "deploy".
+	Stages []Stage `json:"stages,omitempty"`
+	Next   string  `json:"next,omitempty"`
+	// CandidateID is the private release "continue" is about. A dashboard
+	// must act on this one, never on whichever release waits now.
+	CandidateID string `json:"candidateId,omitempty"`
+}
+
+// Stage is one recorded part of a joined request: pending, running, done,
+// failed, skipped, or unknown until its job is reviewed.
+type Stage struct {
+	ID    string `json:"id"`
+	State string `json:"state"`
+	Code  string `json:"code,omitempty"`
 }
 
 // Target names the inventory binding of a queued site job.
@@ -644,7 +671,7 @@ func parseRead(r *http.Request, req *Request) {
 			}
 			return
 		}
-		for suffix, action := range map[string]string{"/sources": "sources", "/candidate": "candidate", "/ci": "ci", "/rollback/preview": "rollback_preview", "/releases": "releases", "/domains": "domains", "/databases": "databases", "/backups": "backups", "/processes": "processes", "/settings": "settings", "/staging": "staging"} {
+		for suffix, action := range map[string]string{"/sources": "sources", "/activity": "activity", "/candidate": "candidate", "/ci": "ci", "/rollback/preview": "rollback_preview", "/releases": "releases", "/domains": "domains", "/databases": "databases", "/backups": "backups", "/processes": "processes", "/settings": "settings", "/staging": "staging"} {
 			if id, ok := strings.CutSuffix(rest, suffix); ok && len(id) == 36 && !strings.Contains(id, "/") {
 				req.Action, req.Target = action, id
 				return

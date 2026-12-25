@@ -28,6 +28,9 @@ const (
 	HTTP       = HTTPDir + "/api.sock"
 	account    = "keelstead-api"
 	MaxFrame   = 16 << 10
+	// MaxSetupFrame fits the largest creation form in its base64 envelope.
+	// Only the two reviews that carry a form may use it.
+	MaxSetupFrame = 96 << 10
 	// MaxReply caps an agent reply, which can carry a whole log page:
 	// LogBytes of encoded text plus the fields of up to 10,000 lines.
 	MaxReply = 4 << 20
@@ -123,6 +126,8 @@ type Request struct {
 type Submission struct {
 	JobID string `json:"jobId"`
 	State string `json:"state"`
+	// The site a creation form makes.
+	Environment string `json:"environmentId,omitempty"`
 }
 type ExportChunk struct {
 	ID     string `json:"exportId,omitempty"`
@@ -133,38 +138,43 @@ type ExportChunk struct {
 	Sent   int64  `json:"sent"`
 }
 type Response struct {
-	Export                      *ExportChunk      `json:",omitempty"`
-	Catalogue                   *CataloguePage    `json:",omitempty"`
-	BackupCapacity              *BackupCapacity   `json:",omitempty"`
-	Deployment                  *DeploymentPlan   `json:",omitempty"`
-	Rollback                    *RollbackPlan     `json:",omitempty"`
-	Registration                *RegistrationPlan `json:",omitempty"`
-	Submission                  *Submission       `json:",omitempty"`
-	Page                        *Page             `json:",omitempty"`
-	Jobs                        *JobPage          `json:",omitempty"`
-	Environment                 *Environment      `json:",omitempty"`
-	Sources                     *ApprovedSources  `json:",omitempty"`
-	Release                     *ReleaseDetail    `json:",omitempty"`
-	Candidate                   *CandidateStatus  `json:",omitempty"`
-	CI                          *CIHistory        `json:",omitempty"`
-	Releases                    *ReleaseList      `json:",omitempty"`
-	Recent                      *RecentReleases   `json:",omitempty"`
-	Domains                     *DomainList       `json:",omitempty"`
-	Databases                   *DatabaseList     `json:",omitempty"`
-	Backups                     *BackupList       `json:",omitempty"`
-	Processes                   *Processes        `json:",omitempty"`
-	Settings                    *SiteSettings     `json:",omitempty"`
-	Staging                     *Staging          `json:",omitempty"`
-	Server                      *ServerFacts      `json:",omitempty"`
-	History                     *MetricHistory    `json:",omitempty"`
-	Services                    *ServiceList      `json:",omitempty"`
-	ServerBackups               *ServerBackups    `json:",omitempty"`
-	Storage                     *DiskUsage        `json:",omitempty"`
-	Audit                       *AuditList        `json:",omitempty"`
-	ServerSettings              *ServerSettings   `json:",omitempty"`
-	Logs                        *LogPage          `json:",omitempty"`
-	Job                         *JobStatus        `json:",omitempty"`
-	Code                        string
+	Export         *ExportChunk    `json:",omitempty"`
+	Catalogue      *CataloguePage  `json:",omitempty"`
+	BackupCapacity *BackupCapacity `json:",omitempty"`
+	Deployment     *DeploymentPlan `json:",omitempty"`
+	Image          *ImageLookup    `json:",omitempty"`
+	// Address is the temporary address of a private site.
+	Address        string            `json:",omitempty"`
+	Rollback       *RollbackPlan     `json:",omitempty"`
+	Registration   *RegistrationPlan `json:",omitempty"`
+	Submission     *Submission       `json:",omitempty"`
+	Page           *Page             `json:",omitempty"`
+	Jobs           *JobPage          `json:",omitempty"`
+	Environment    *Environment      `json:",omitempty"`
+	Sources        *ApprovedSources  `json:",omitempty"`
+	Release        *ReleaseDetail    `json:",omitempty"`
+	Candidate      *CandidateStatus  `json:",omitempty"`
+	CI             *CIHistory        `json:",omitempty"`
+	Releases       *ReleaseList      `json:",omitempty"`
+	Recent         *RecentReleases   `json:",omitempty"`
+	Domains        *DomainList       `json:",omitempty"`
+	Databases      *DatabaseList     `json:",omitempty"`
+	Backups        *BackupList       `json:",omitempty"`
+	Processes      *Processes        `json:",omitempty"`
+	Settings       *SiteSettings     `json:",omitempty"`
+	Staging        *Staging          `json:",omitempty"`
+	Server         *ServerFacts      `json:",omitempty"`
+	History        *MetricHistory    `json:",omitempty"`
+	Services       *ServiceList      `json:",omitempty"`
+	ServerBackups  *ServerBackups    `json:",omitempty"`
+	Storage        *DiskUsage        `json:",omitempty"`
+	Audit          *AuditList        `json:",omitempty"`
+	ServerSettings *ServerSettings   `json:",omitempty"`
+	Logs           *LogPage          `json:",omitempty"`
+	Job            *JobStatus        `json:",omitempty"`
+	Code           string
+	// The variable a refusal is about. Never its value.
+	Variable                    string `json:",omitempty"`
 	ID, Token, Challenge, Proof string `json:",omitempty"`
 	Expiry                      int64  `json:",omitempty"`
 	Retry                       int    `json:",omitempty"`
@@ -177,16 +187,20 @@ func respond(c *net.UnixConn, version string, handle Handler) {
 	defer cancel()
 	until, _ := ctx.Deadline()
 	_ = c.SetDeadline(until)
-	data, err := io.ReadAll(io.LimitReader(c, MaxFrame+1))
+	data, err := io.ReadAll(io.LimitReader(c, MaxSetupFrame+1))
 	defer clear(data)
-	if err != nil || len(data) > MaxFrame {
+	if err != nil || len(data) > MaxSetupFrame {
 		return
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	var h hello
 	result := Response{Code: "incompatible"}
-	if dec.Decode(&h) == nil && dec.Decode(new(any)) == io.EOF && h.Protocol == Protocol && h.Version == version {
+	err = dec.Decode(&h)
+	if len(data) > MaxFrame && (h.Request == nil || !setupAction(h.Action)) {
+		return
+	}
+	if err == nil && dec.Decode(new(any)) == io.EOF && h.Protocol == Protocol && h.Version == version {
 		if h.Request == nil {
 			result.Code = "inert"
 		} else if handle != nil {
@@ -234,7 +248,8 @@ func serve(ctx context.Context, ln *net.UnixListener, uid uint32, version string
 	defer stop()
 	var pending sync.WaitGroup
 	defer pending.Wait()
-	slots := make(chan struct{}, 8)
+	// Visits to private sites use slots of their own. See previewHTTP.
+	slots := make(chan struct{}, 8+previewChecks)
 	for {
 		c, e := ln.AcceptUnix()
 		if e != nil {

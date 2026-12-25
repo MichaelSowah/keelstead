@@ -16,7 +16,7 @@ import (
 
 func TestCommandJournal(t *testing.T) {
 	l, o, _ := sandbox(t)
-	_, err := l.initialize(o, testMount)
+	_, err := initFirst(l, o)
 	must(t, err)
 	d := &testDocker{}
 	m := SiteManager{host: l, supported: func() error { return nil }, connect: func() (candidateEngine, error) { return d, nil }}

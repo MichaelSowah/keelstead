@@ -20,9 +20,15 @@ import (
 	"github.com/keelstead/keelstead/internal/site"
 )
 
+// restoreFixture offers a newly installed server as the target.
 func restoreFixture(t *testing.T, src SiteManager, id string, data []byte) (SiteManager, func(string) (RestorePlan, error)) {
 	t.Helper()
-	target, _ := backupFixture(t)
+	target, _ := newServer(t)
+	return target.withRestore(t, src, id, data)
+}
+
+func (target SiteManager) withRestore(t *testing.T, src SiteManager, id string, data []byte) (SiteManager, func(string) (RestorePlan, error)) {
+	t.Helper()
 	target.connect = src.connect
 	target.services = func() []Check { return nil }
 	path := filepath.Join(t.TempDir(), "restore.tar")
@@ -187,7 +193,7 @@ func TestRestoreKeyAndIsolation(t *testing.T) {
 		if settings["TEST"].Value != "private-fixture" || settings["APP_ENV"].Value != "production" {
 			t.Fatal("lost source records")
 		}
-		env, e := target.environment(db, s, s.Config)
+		env, e := target.environment(db, s, site.Candidate{Config: s.Config})
 		if e != nil {
 			return e
 		}

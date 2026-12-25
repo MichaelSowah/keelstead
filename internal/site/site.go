@@ -46,6 +46,8 @@ type Site struct {
 	// Rooted is set once any published release had its own folder or files.
 	// The route then reads both for each release, also after a rollback.
 	Rooted bool `json:",omitzero"`
+	// Private is set until a site is put online for the first time.
+	Private bool `json:",omitzero"`
 }
 
 // HasFolders reports whether the route reads a folder for each release.
@@ -74,6 +76,9 @@ type Candidate struct {
 	// manifests without a folder must stay identical to earlier releases.
 	Folder string `json:",omitzero"`
 	Files  string `json:",omitzero"`
+	Label  string `json:",omitzero"`
+	// Names is set when this release gets the standard database variables.
+	Names bool `json:",omitzero"`
 }
 
 func (c Candidate) Open() bool {
@@ -150,6 +155,9 @@ var managementHost = regexp.MustCompile(`(?i)^ks-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0
 func CheckCustomerDomain(name string) error {
 	if managementHost.MatchString(name) {
 		return errors.New(name + " is reserved for the Keelstead management listener")
+	}
+	if previewReserved.MatchString(name) {
+		return errors.New(name + " is reserved for private sites")
 	}
 	return nil
 }

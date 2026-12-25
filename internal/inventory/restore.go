@@ -30,9 +30,14 @@ func (s *Store) CheckManagementNames() error {
 	if err != nil || v < 2 {
 		return err
 	}
-	query := `SELECT domain FROM sites WHERE domain NOT LIKE '@%'`
+	private := "0"
+	if v >= SetupSchemaVersion {
+		private = "EXISTS(SELECT 1 FROM private_sites p WHERE p.site_id=sites.id)"
+	}
+	query := `SELECT domain,` + private + ` FROM sites WHERE domain NOT LIKE '@%'`
 	if v >= restoreVersion {
-		query += ` UNION ALL SELECT r.original_domain FROM restored_sites r JOIN sites s ON s.id=r.site_id WHERE s.domain NOT LIKE '@%'`
+		// Cutover checks an original name again before it uses it.
+		query += ` UNION ALL SELECT r.original_domain,r.original_domain GLOB 'site-*.localhost' FROM restored_sites r JOIN sites s ON s.id=r.site_id WHERE s.domain NOT LIKE '@%'`
 	}
 	rows, err := s.db.Query(query)
 	if err != nil {
@@ -41,14 +46,26 @@ func (s *Store) CheckManagementNames() error {
 	defer rows.Close()
 	for rows.Next() {
 		var name string
-		if err = rows.Scan(&name); err != nil {
+		var private bool
+		if err = rows.Scan(&name, &private); err != nil {
 			return err
 		}
-		if err = site.CheckCustomerDomain(name); err != nil {
+		if err = checkName(name, private); err != nil {
 			return err
 		}
 	}
 	return rows.Err()
+}
+
+// checkName keeps preview addresses and private sites together.
+func checkName(name string, private bool) error {
+	if !private {
+		return site.CheckCustomerDomain(name)
+	}
+	if !site.PreviewHost(name) {
+		return errors.New("a private site needs a preview address")
+	}
+	return nil
 }
 
 func (s *Store) CheckSnapshot() error {
@@ -116,7 +133,13 @@ func (s *Store) Rebind(target Server, version int, oldKey, newKey []byte, backup
 	if err = suspendProcesses(tx, v); err != nil {
 		return err
 	}
-	if _, err = tx.Exec(`UPDATE sites SET domain=id||'.restore.test' WHERE domain NOT LIKE '@%' AND domain NOT LIKE '%.test';
+	// A private site keeps its address. Nobody else can reach it there, and
+	// only the tunnel decides which server a browser asks.
+	private := "0"
+	if v >= SetupSchemaVersion {
+		private = "EXISTS(SELECT 1 FROM private_sites p WHERE p.site_id=sites.id)"
+	}
+	if _, err = tx.Exec(`UPDATE sites SET domain=id||'.restore.test' WHERE domain NOT LIKE '@%' AND domain NOT LIKE '%.test' AND NOT ` + private + `;
  UPDATE route_changes SET mode='local' WHERE committed=1 AND revision=(SELECT active_revision FROM site_policies WHERE site_id=route_changes.site_id);`); err != nil {
 		return err
 	}
@@ -196,6 +219,9 @@ func (s *Store) RestoreBinding(item site.Site, c site.Candidate) error {
 }
 
 func (s *Store) CutoverTarget(item site.Site) (site.Site, error) {
+	if item.Private {
+		return site.Site{}, site.ErrPrivate
+	}
 	if !item.Recovery || item.EnvironmentName != "production" || item.Mode != "local" || item.Revision == 0 || !item.Direct() && !item.Stopped {
 		return site.Site{}, errors.New("expected a recovered production site; stop the web container first")
 	}
@@ -226,12 +252,7 @@ func (s *Store) BeginCutover(item site.Site) (site.Candidate, error) {
 	if _, err := s.CutoverTarget(item); err != nil {
 		return site.Candidate{}, err
 	}
-	return s.beginCandidate(item, item.Active.Image, item.Active.Folder, item.Revision, "", "public", nil)
-}
-func (s *Store) IsCutover(id string) (bool, error) {
-	var found bool
-	err := s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM jobs WHERE id=? AND operation='site.cutover.prepare')", id).Scan(&found)
-	return found, err
+	return s.beginCandidate(item, item.Active.Release(), item.Revision, "", "", cutoverOp, nil)
 }
 
 func upgradeRecovery(tx *sql.Tx, v int) error {
@@ -254,8 +275,12 @@ func upgradeRecovery(tx *sql.Tx, v int) error {
 }
 
 func (s *Store) MarkRecovered(item site.Site, source site.Site, backupID string) error {
+	// The copy is private from its first record. See RegisterPrivate.
+	if item.Private != source.Private {
+		return errors.New("a private site must be restored as a private site")
+	}
 	for _, name := range []string{item.Domain, source.Domain} {
-		if err := site.CheckCustomerDomain(name); err != nil {
+		if err := checkName(name, source.Private); err != nil {
 			return err
 		}
 	}

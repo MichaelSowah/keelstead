@@ -15,9 +15,6 @@ import (
 
 const FolderSchemaVersion = 28
 
-// newestVersion is the last schema this build can read or write.
-const newestVersion = FolderSchemaVersion
-
 // A missing row keeps the behavior of releases recorded before schema 28.
 // Never backfill one: the image or bundle alone decides for those releases.
 const folderSchema = `

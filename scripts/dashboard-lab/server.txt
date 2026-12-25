@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -38,6 +39,7 @@ func sample(i int) management.Summary {
 
 // Fixed list facts: a stopped site, one never backed up, one short of workers.
 func item(v management.Summary, i int) management.SiteItem {
+	v.Private = i == 18
 	d := time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)
 	out := management.SiteItem{Summary: v, Environment: "production", State: "public-active", LastBackupAt: &d, Workers: "healthy"}
 	if i == 6 {
@@ -90,16 +92,42 @@ func (h demoHost) ManagementList(_ context.Context, after string, limit int) (ou
 	if after != "" {
 		return []management.SiteItem{item(sample(25), 25)}, nil
 	}
+	if id, _ := os.ReadFile(alone); len(id) > 0 {
+		e, err := h.ManagementEnvironment(context.Background(), string(id))
+		if err != nil {
+			return nil, err
+		}
+		out, limit = append(out, management.SiteItem{Summary: e.Summary, Environment: "production", State: e.State, Workers: "healthy"}), limit-1
+	}
 	for i := 0; i < limit; i++ {
 		v := sample(i)
 		if i > 6 {
 			v.Domain = fmt.Sprintf("site-%d.example.test", i)
+		}
+		if i == 18 {
+			v.Domain = privateSite
 		}
 		out = append(out, item(v, i))
 	}
 	return
 }
 func (h demoHost) ManagementEnvironment(_ context.Context, id string) (management.Environment, error) {
+	if f, ok := created[id]; ok {
+		e := management.Environment{Summary: management.Summary{ID: id, Domain: f.Domain, Type: "php"}, State: "registered", SchedulerState: "disabled", Workers: []management.Worker{}}
+		if b, _ := os.ReadFile(alone); finished[id] || string(b) == id {
+			e.Revision, e.State = 1, "public-active"
+		}
+		if site.PreviewHost(f.Domain) {
+			e.Private = true
+			if finished[id] {
+				e.State = "local-active"
+			}
+		}
+		if former[id] != "" {
+			e.Revision, e.State = 2, "public-active"
+		}
+		return e, nil
+	}
 	d := time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)
 	for i := 0; i <= 26; i++ {
 		v := sample(i)
@@ -115,6 +143,9 @@ func (h demoHost) ManagementEnvironment(_ context.Context, id string) (managemen
 				e.LastBackupAt = nil
 				e.Workers = []management.Worker{}
 				e.SchedulerState = "disabled"
+			}
+			if i == 18 {
+				e.Domain, e.Private, e.State = privateSite, true, "local-active"
 			}
 			// Site 9 is a private recovery copy; site 12 is cut over with a group still off.
 			if i == 26 {
@@ -136,13 +167,16 @@ func (h demoHost) ManagementEnvironment(_ context.Context, id string) (managemen
 
 // Up to three published revisions per site: a CI deploy, a rollback and the live deploy.
 func (h demoHost) ManagementReleases(_ context.Context, id string, limit int) ([]management.Release, error) {
+	if _, ok := created[id]; ok {
+		return []management.Release{}, nil
+	}
 	for i := 0; i <= 26; i++ {
 		if v := sample(i); v.ID == id {
 			out := []management.Release{}
 			for n, action := range []string{"deploy", "rollback", "deploy"} {
 				if r := v.Revision - int64(n); r > 0 && len(out) < limit {
 					at := time.Now().Add(-time.Duration(n*26+2) * time.Hour).UTC().Format(time.RFC3339)
-					out = append(out, management.Release{Revision: r, PublishedAt: at, Action: action, Visibility: "public", Source: map[bool]string{true: "ci", false: "operator"}[n == 2], Live: n == 0})
+					out = append(out, management.Release{Revision: r, PublishedAt: at, Action: action, Visibility: "public", Source: map[bool]string{true: "ci", false: "operator"}[n == 2], Live: n == 0, Label: map[bool]string{true: "1.4"}[v.ID == sample(1).ID && n == 1]})
 				}
 			}
 			return out, nil
@@ -227,6 +261,7 @@ func (h demoHost) ManagementRecentReleases(ctx context.Context, limit int) ([]ma
 // One domain per site with a fixed certificate state: dispatch.io's renewal
 // is failing and the node site was never published.
 func (h demoHost) ManagementDomains(_ context.Context, id string) ([]management.Domain, error) {
+	id = known(id)
 	for i := 0; i <= 26; i++ {
 		if v := sample(i); v.ID == id {
 			at := time.Date(2027, 11, 11, 9, 30, 0, 0, time.UTC).Format(time.RFC3339)
@@ -247,6 +282,7 @@ func (h demoHost) ManagementDomains(_ context.Context, id string) ([]management.
 // Container sites have an app database: northline.app is 342 MB, the Go
 // site's size timed out and the node site's provisioning stopped.
 func (h demoHost) ManagementDatabases(_ context.Context, id string) ([]management.Database, error) {
+	id = known(id)
 	if id == sample(26).ID {
 		return []management.Database{}, nil
 	}
@@ -258,7 +294,7 @@ func (h demoHost) ManagementDatabases(_ context.Context, id string) ([]managemen
 				return []management.Database{}, nil
 			case "php":
 				size := int64(342 << 20)
-				d.SizeBytes = &size
+				d.SizeBytes, d.Migrations = &size, "ready"
 			case "docker":
 				size := int64(1503238553)
 				d.SizeBytes = &size
@@ -273,6 +309,7 @@ func (h demoHost) ManagementDatabases(_ context.Context, id string) ([]managemen
 
 // The PHP site has three recovery points and an off-site daily schedule.
 func (h demoHost) ManagementBackups(_ context.Context, id string) (management.BackupList, error) {
+	id = known(id)
 	for i := 0; i <= 26; i++ {
 		if v := sample(i); v.ID == id {
 			list := management.BackupList{Items: []management.RecoveryPoint{}}
@@ -392,7 +429,7 @@ func (h demoHost) ManagementLogs(_ context.Context, id string, since, until time
 	return out, before, site.ErrMissing
 }
 func (h demoHost) ManagementServerSettings(context.Context) (management.ServerSettings, error) {
-	return management.ServerSettings{InventorySchema: 27, Recovery: "confirmed"}, nil
+	return management.ServerSettings{InventorySchema: 29, Recovery: "confirmed"}, nil
 }
 func (h demoHost) ManagementServer(context.Context) (management.ServerFacts, error) {
 	cpu, load := 23.8, 0.82
@@ -406,6 +443,7 @@ func (h demoHost) ManagementServer(context.Context) (management.ServerFacts, err
 const stageDomain = "stage.northline.test"
 
 func (h demoHost) ManagementStagingPage(_ context.Context, id string, page, size int) (management.Staging, error) {
+	id = known(id)
 	prod, stage := sample(0), sample(6)
 	switch id {
 	case sample(3).ID:
@@ -439,6 +477,7 @@ func (h demoHost) ManagementStagingPage(_ context.Context, id string, page, size
 
 // Stored settings: names of application settings only, never values.
 func (h demoHost) ManagementSettings(_ context.Context, id string) (management.SiteSettings, error) {
+	id = known(id)
 	for i := 0; i <= 26; i++ {
 		if v := sample(i); v.ID == id {
 			out := management.SiteSettings{Variables: []management.Variable{}}
@@ -492,7 +531,7 @@ func (h demoHost) ManagementTarget(ctx context.Context, server, inventory, id, d
 		return h.readHost.ManagementTarget(ctx, server, inventory, id, domain)
 	}
 	e, err := h.ManagementEnvironment(ctx, id)
-	if err != nil || server != h.binding.Server || inventory != h.binding.Inventory || e.ID != id || e.Domain != domain {
+	if err != nil || server != h.binding.Server || inventory != h.binding.Inventory || e.ID != id || e.Domain != domain && former[id] != domain {
 		return site.ErrMissing
 	}
 	return nil
@@ -545,8 +584,24 @@ func TestLocalDashboard(t *testing.T) {
 		result := l.handle(context.Background(), *r)
 		// Real acceptance, replay and authorized job reads. Simulate the executor
 		// finishing after the first status read, without running an archive.
+		// A setup is held from its submission: its site exists from then on.
 		_, held := os.Stat("/tmp/hold") // the browser is testing a waiting job
-		if result.Job != nil && result.Job.State == "queued" && held != nil {
+		if result.Job != nil && result.Job.Operation == "setup" && strings.HasPrefix(result.Job.Domain, "alone.") {
+			job := *result.Job
+			unattended.Do(func() {
+				go func() {
+					for ; held == nil; _, held = os.Stat("/tmp/hold") {
+						time.Sleep(20 * time.Millisecond)
+					}
+					if err := l.s.finish(job.ID, Result{State: Success}); err != nil {
+						t.Error(err)
+					}
+					if err := os.WriteFile(alone, []byte(job.EnvironmentID), 0600); err != nil {
+						t.Error(err)
+					}
+				}()
+			})
+		} else if result.Job != nil && result.Job.State == "queued" && held != nil {
 			out := Result{State: Success}
 			if result.Job.Operation == "register" {
 				out.Info = sample(26).ID
@@ -555,6 +610,17 @@ func TestLocalDashboard(t *testing.T) {
 				candidates[id] = chosen[id]
 			} else if result.Job.Operation == "stage-discard" {
 				delete(candidates, id)
+			}
+			if strings.HasPrefix(result.Job.Operation, "setup") && strings.HasPrefix(result.Job.Domain, "stops.") && result.Job.Operation == "setup" {
+				out = Result{State: Failed, Info: "readiness_failed"}
+			}
+			if id := result.Job.EnvironmentID; result.Job.Operation == "publish" {
+				if f := created[id]; strings.HasPrefix(chosen[id], "failed.") {
+					out = Result{State: Failed, Info: "https_failed"}
+				} else {
+					former[id], f.Domain = f.Domain, chosen[id]
+					created[id] = f
+				}
 			}
 			if err := l.s.finish(result.Job.ID, out); err != nil {
 				t.Error(err)
@@ -567,17 +633,51 @@ func TestLocalDashboard(t *testing.T) {
 func (h demoHost) ManagementDeployment(ctx context.Context, id, op string, in management.Selection) (management.DeploymentPlan, Binding, error) {
 	if management.ServerAction(op) {
 		b := serverBinding(h.binding.Server, h.binding.Inventory)
-		p := management.DeploymentPlan{Action: op, Domain: "SERVER", ServerID: b.Server, Protected: management.RuntimeProtected(op), Plan: strings.Repeat("c", 64)}
+		p := management.DeploymentPlan{Action: op, Domain: "SERVER", ServerID: b.Server, Plan: strings.Repeat("c", 64)}
 		if management.ScheduleAction(op) {
 			p.PriorDaily, p.PriorOffsite = "02:15", true
+		}
+		return p, b, nil
+	}
+	if op == "setup" {
+		f := *in.Setup
+		b := h.binding
+		b.Environment = f.Environment
+		created[f.Environment] = f
+		p := management.DeploymentPlan{Action: op, Type: f.Type, Domain: f.Domain, Environment: f.Environment,
+			Release: f.Digest, Repository: strings.Split(f.Image, ":")[0], Stages: stagesOf(f), Plan: strings.Repeat("c", 64)}
+		if f.Preset == management.Laravel {
+			p.Supplied = []string{"APP_KEY", "APP_ENV", "APP_URL", "LOG_CHANNEL", "VIEW_COMPILED_PATH"}
+		}
+		if f.Database {
+			p.Supplied = append(p.Supplied, f.Spec().ConnectionNames(nil)...)
 		}
 		return p, b, nil
 	}
 	e, err := h.ManagementEnvironment(ctx, id)
 	b := h.binding
 	b.Environment = id
+	if op == "setup-continue" {
+		p := management.DeploymentPlan{Action: op, Type: e.Type, Domain: e.Domain, Environment: id, Migrate: true, Plan: strings.Repeat("c", 64)}
+		if in.Setup == nil || len(in.Setup.Variables) == 0 {
+			p.Missing = []string{"MAIL_TOKEN"}
+		}
+		return p, b, err
+	}
 	p := management.DeploymentPlan{Action: op, Type: e.Type, Domain: e.Domain, Revision: e.Revision, Health: "/ready", Config: 3, Memory: 256, Workers: 3, Scheduler: true, Visibility: "public", Candidate: in.Candidate, Repository: in.Repository, Origin: in.Origin, Release: in.Digest, Plan: strings.Repeat("c", 64)}
 	switch op {
+	case "publish":
+		if !e.Private {
+			return p, b, Refusal("invalid")
+		}
+		chosen[id], p.NewDomain, p.DNS = in.Address, in.Address, "here"
+		if strings.HasPrefix(in.Address, "missing.") {
+			p.DNS = "missing"
+		} else if strings.HasPrefix(in.Address, "away.") {
+			p.DNS = "elsewhere"
+		} else if strings.HasPrefix(in.Address, "taken.") {
+			return p, b, Refusal("domain_taken")
+		}
 	case "launch", "activate", "discard", "stage-launch", "stage-activate", "stage-discard", "stage-root", "stage-promote":
 		from := folders[id]
 		next := from
@@ -609,7 +709,7 @@ func (h demoHost) ManagementDeployment(ctx context.Context, id, op string, in ma
 		p.Address = "127.0.0.1:12000"
 	}
 	if management.ScheduleAction(op) {
-		p.PriorDaily, p.PriorOffsite = "03:30", true
+		p.PriorDaily, p.PriorOffsite, p.EndsOffsite = "03:30", true, in.Mode == "local"
 	}
 	p.Draft = in.Draft
 	if op == "database-create" {
@@ -624,7 +724,6 @@ func (h demoHost) ManagementDeployment(ctx context.Context, id, op string, in ma
 	if op == "worker-scale" {
 		p.Current = 1
 	}
-	p.Protected = management.RuntimeProtected(op) || p.Publish || strings.HasPrefix(management.StageVerb(op), "approve-") || op == "stage-promote" || op == "retire" || op == "stage-retire" || op == "stage-seed"
 	if strings.HasPrefix(op, "stage-") {
 		p.StageDomain = in.StageDomain
 		if op == "stage-promote" {
@@ -659,6 +758,91 @@ func (h demoHost) ManagementDeployment(ctx context.Context, id, op string, in ma
 	}
 	return p, b, err
 }
+
+// A finished update passed every stage. The browser script holds the others.
+func (h demoHost) ManagementUpdate(_ context.Context, _ string, planned management.Selection, state, _ string) ([]management.Stage, string, string, error) {
+	out := []management.Stage{{ID: "backup"}, {ID: "download"}, {ID: "test"}, {ID: "switch"}}
+	for i := range out {
+		out[i].State = map[bool]string{true: "done", false: "pending"}[state == Success]
+	}
+	if !planned.Backup {
+		out[0].State = "skipped"
+	}
+	return out, "", "", nil
+}
+
+// Sites created from the form. One whose name starts with "stops." fails its
+// health check once, before its variables were saved.
+// Former is the temporary address of a site that went online.
+var created, finished, former = map[string]management.Setup{}, map[string]bool{}, map[string]string{}
+
+// The site "alone." is created with no browser open. This file then names it.
+const alone = "/tmp/finished-alone"
+
+var unattended sync.Once
+
+// The other reads show a new site like the registered sample.
+func known(id string) string {
+	if _, ok := created[id]; ok {
+		return sample(26).ID
+	}
+	return id
+}
+
+func stagesOf(f management.Setup) (out []string) {
+	out = []string{"register", "repository"}
+	if f.Database {
+		out = append(out, "database")
+	}
+	out = append(out, "variables", "check")
+	if f.Migrate {
+		out = append(out, "migrate")
+	}
+	return append(out, "online")
+}
+
+// Site 18 is private and really answers, through the real proxy and check.
+const privateSite = "site-3f9a1c20.localhost"
+
+func (h demoHost) ManagementPreview(ctx context.Context, id string) (string, error) {
+	e, err := h.ManagementEnvironment(ctx, id)
+	if err == nil && !e.Private {
+		err = Refusal("invalid")
+	}
+	return e.Domain, err
+}
+func (h demoHost) ManagementImage(_ context.Context, image string) (management.ImageLookup, error) {
+	repository, tag, _ := strings.Cut(image, ":")
+	if tag == "private" {
+		return management.ImageLookup{}, Refusal("image_private")
+	}
+	return management.ImageLookup{Repository: repository, Digest: "sha256:" + strings.Repeat("e", 64), Platform: "linux/amd64", CheckedAt: time.Now().UTC().Format(time.RFC3339)}, nil
+}
+func (h demoHost) ManagementSetup(_ context.Context, _, id string, _ *management.Setup, state, _ string) (out []management.Stage, next string, err error) {
+	for _, name := range stagesOf(created[id]) {
+		v := management.Stage{ID: name, State: "pending"}
+		switch {
+		case state == Success || name == "register" && state != "queued":
+			v.State = "done"
+		case state == Failed:
+			v.State = map[bool]string{true: "failed", false: "skipped"}[name == "check"]
+		}
+		out = append(out, v)
+	}
+	if state == Failed {
+		next = "continue"
+	} else if state == Success {
+		finished[id] = true
+	}
+	return
+}
+
+// A stand-in with another shape would be ignored without a word.
+var _ interface {
+	imageHost
+	UpdateReader
+	SetupReader
+} = demoHost{}
 
 func (h demoHost) ManagementProcesses(ctx context.Context, id string, page, size int, group string) (management.Processes, error) {
 	e, err := h.ManagementEnvironment(ctx, id)

@@ -17,6 +17,8 @@ func TestDeploymentRequestShapes(t *testing.T) {
 		{"approve-repository", `{"repository":"ghcr.io/example/app:latest"}`},
 		{"launch", `{"origin":"http://127.0.0.1:15000","digest":""}`},
 		{"approve-origin", `{"origin":"http://127.0.0.1:9443"}`},
+		{"publish", `{}`}, {"publish", `{"domain":""}`}, {"publish", `{"domain":"Shop.example.org"}`}, {"publish", `{"domain":"site-3f9a1c20.localhost"}`},
+		{"publish", `{"domain":"shop.example.org","visibility":"public"}`}, {"publish", `{"domain":"shop.example.org","publish":true}`},
 		{"discard", `{"candidateId":"short"}`}, {"activate", `{"visibility":"public"}`},
 	} {
 		if _, ok := ParseDeployment(tc.op+"_preview", []byte(tc.body)); ok {
@@ -74,8 +76,11 @@ func TestFolderRequestShapes(t *testing.T) {
 			}
 		}
 	}
-	if _, ok := ParseDeployment("stage-root", []byte(`{"folder":"web","expectedRevision":2,"planDigest":"`+strings.Repeat("a", 64)+`"}`)); ok {
-		t.Error("accepted an unconfirmed folder")
+	for body, want := range map[string]bool{`{"folder":"web","expectedRevision":2,"planDigest":"` + strings.Repeat("a", 64) + `"}`: true, `{"folder":"web","expectedRevision":2}`: false,
+		`{"folder":"web","typedDomain":"","expectedRevision":2,"planDigest":"` + strings.Repeat("a", 64) + `"}`: false} {
+		if _, ok := ParseDeployment("stage-root", []byte(body)); ok != want {
+			t.Error("reviewed folder", ok, body)
+		}
 	}
 }
 
@@ -99,5 +104,33 @@ func TestSettingEscapes(t *testing.T) {
 		if _, ok := ParseDeployment("env-set_preview", []byte(`{"name":"VALUE","mode":"add","kind":"secret","value":"`+value+`"}`)); ok != want {
 			t.Errorf("%s: %t", value, ok)
 		}
+	}
+}
+
+// An update names the exact image. Changing tables always comes with a new
+// backup and the password.
+func TestUpdateRequestShapes(t *testing.T) {
+	digest := `"digest":"sha256:` + strings.Repeat("a", 64) + `"`
+	plan := `,"expectedRevision":3,"planDigest":"` + strings.Repeat("b", 64) + `"`
+	for body, want := range map[string]bool{
+		digest: true, digest + `,"backup":true`: true, digest + `,"backup":false`: true,
+		``: false, `"backup":true`: false, `"digest":"latest"`: false,
+		digest + `,"backup":null`: false, digest + `,"backup":"yes"`: false,
+		digest + `,"names":true`: false, digest + `,"label":"Spring"`: true, digest + `,"label":"Release r8 · été"`: true, digest + `,"label":" Spring"`: false, digest + `,"label":"` + strings.Repeat("é", 128) + `"`: true, digest + `,"label":"` + strings.Repeat("é", 129) + `"`: false, digest + `,"label":"a\u202eb"`: false, digest + `,"label":""`: false, digest + `,"label":"a\nb"`: false,
+		digest + `,"migrate":true`: false, digest + `,"migrate":false`: true, digest + `,"backup":true,"migrate":true`: true,
+		digest + `,"folder":"web"`: false, digest + `,"origin":"http://127.0.0.1:1"`: false,
+	} {
+		if _, ok := ParseDeployment("update_preview", []byte("{"+body+"}")); ok != want {
+			t.Errorf("preview %s: %t", body, ok)
+		}
+		if body == `` {
+			continue
+		}
+		if in, ok := ParseDeployment("update", []byte("{"+body+plan+"}")); ok != want || ok && in.Backup != strings.Contains(body, `"backup":true`) {
+			t.Errorf("submit %s: %t", body, ok)
+		}
+	}
+	if ServerAction("update") {
+		t.Error("server action")
 	}
 }

@@ -153,15 +153,19 @@ func disableRoutes(ctx context.Context, db *inventory.Store, h inventory.Server,
 func pendingManagementRoute(db *inventory.Store) ([]routing.Config, error) {
 	if p, err := db.PendingRoute(); err != nil {
 		return nil, err
-	} else if p.ID != "" && p.Step == "switching" {
+	} else if p.ID != "" && (p.Step == "switching" || p.Address != "") {
 		s, err := db.Site(p.Domain)
 		if err != nil {
 			return nil, err
 		}
+		if p.Step == "draining" {
+			open, _, err := previewRoutes(db, p, s)
+			return []routing.Config{open}, err
+		}
 		if s.Candidate.ID != p.CandidateID || s.Revision+1 != p.Revision {
 			return nil, errors.New("inconsistent route journal")
 		}
-		_, next, _, err := configs(db, s, p.Mode)
+		_, next, _, err := configsAs(db, s, p.Address, p.Mode)
 		return []routing.Config{next}, err
 	}
 	var domain string
@@ -257,6 +261,24 @@ func disableAccess(ctx context.Context) error {
 	return agent.DisableAccess(ctx, filepath.Join(production.data, "queue.db"))
 }
 
+// reachListener gives Caddy time to make the certificate of the dashboard's
+// address. It does so in the background, after a reload has returned.
+func reachListener(ctx context.Context, probe func(context.Context) (string, error)) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	for {
+		fingerprint, err := probe(ctx)
+		if err == nil {
+			return fingerprint, nil
+		}
+		select {
+		case <-ctx.Done():
+			return "", err
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
 func ToggleAPI(ctx context.Context, on bool) (string, error) {
 	if !on {
 		if err := Supported(); err != nil {
@@ -344,7 +366,7 @@ func ToggleAPI(ctx context.Context, on bool) (string, error) {
 		}
 		var fingerprint string
 		if err == nil {
-			fingerprint, err = target.Probe(ctx)
+			fingerprint, err = reachListener(ctx, target.Probe)
 			if err == nil && (!state.Enabled() || !admin.Enabled(ctx)) {
 				err = admin.Control(ctx, "api.enable")
 			}

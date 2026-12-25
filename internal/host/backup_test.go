@@ -25,10 +25,20 @@ import (
 	"github.com/keelstead/keelstead/internal/vault"
 )
 
+// backupFixture is a server that an older release installed.
 func backupFixture(t *testing.T) (SiteManager, age.Identity) {
+	return serverFixture(t, func(l layout, o Options) error { _, err := initFirst(l, o); return err })
+}
+
+func newServer(t *testing.T) (SiteManager, age.Identity) {
+	return serverFixture(t, func(l layout, o Options) error { _, err := l.initialize(o, testMount); return err })
+}
+
+func serverFixture(t *testing.T, install func(layout, Options) error) (SiteManager, age.Identity) {
+	t.Helper()
 	l, o, id := sandbox(t)
-	_, err := l.initialize(o, testMount)
-	must(t, err)
+	must(t, install(l, o))
+	var err error
 	l.sites, err = filepath.EvalSymlinks(l.sites)
 	must(t, err)
 	return SiteManager{host: l, supported: func() error { return nil }, router: &testRoutes{file: routing.Config{File: []byte(routing.Bootstrap)}}}, id
@@ -162,7 +172,7 @@ func TestBackupContainerHistory(t *testing.T) {
 				if err != nil {
 					return err
 				}
-				return backup.Encrypt(t.Context(), io.Discard, recipient, &backup.Manifest{}, func(w *backup.Writer) error { return m.host.siteFiles(t.Context(), t.TempDir(), w, db, &env) })
+				return backup.Encrypt(t.Context(), io.Discard, recipient, &backup.Manifest{}, func(w *backup.Writer) error { return m.siteFiles(t.Context(), t.TempDir(), w, db, &env) })
 			}))
 			if len(env.Revisions) != 1 || env.Revisions[0].Release.Image != sourceImage || env.Revisions[0].Release.Runtime != runtime {
 				t.Fatal("lost pinned image")

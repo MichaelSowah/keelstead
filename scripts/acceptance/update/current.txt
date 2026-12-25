@@ -1,0 +1,86 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package agent
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+var returnStates = []string{"queued", "running", Success, Failed, Review, Switched}
+
+func TestReturnWrite(t *testing.T) {
+	out := os.Getenv("KS_QUEUES")
+	for _, want := range returnStates {
+		l, h, r := actionLab(t)
+		id := l.check(updateBody(r), "accepted").Submission.JobID
+		must(t, os.WriteFile(filepath.Join(out, want+".key"), l.s.key, 0600))
+		must(t, os.WriteFile(filepath.Join(out, want+".id"), []byte(id), 0600))
+		save := func() {
+			path := filepath.Join(out, want+".db")
+			_, e := l.s.db.Exec("VACUUM INTO ?", path)
+			must(t, e)
+			must(t, os.Chmod(path, 0600))
+		}
+		if want == "queued" {
+			save()
+			continue
+		}
+		h.execute = func(_ context.Context, _ Job, _ Request, start func() bool) Result {
+			if !start() {
+				t.Fatal("start")
+			}
+			if want == "running" {
+				save()
+				return Result{Success, "complete"}
+			}
+			return Result{want, "complete"}
+		}
+		if did, e := l.queue.runLane(t.Context(), "update"); e != nil || !did {
+			t.Fatal(did, e)
+		}
+		if want != "running" {
+			save()
+		}
+	}
+}
+
+type returnHost struct {
+	*actionFixture
+	recovered int
+}
+
+func (h *returnHost) Recover(Job) Result {
+	h.recovered++
+	return Result{Failed, "nothing switched"}
+}
+func (h *returnHost) Execute(context.Context, Job, Request, func() bool) Result {
+	panic("replayed after the return")
+}
+
+func TestReturnReopen(t *testing.T) {
+	dir := os.Getenv("KS_QUEUES")
+	for _, was := range returnStates {
+		key, e := os.ReadFile(filepath.Join(dir, was+".key"))
+		must(t, e)
+		id, e := os.ReadFile(filepath.Join(dir, was+".id"))
+		must(t, e)
+		h := &returnHost{}
+		q, e := Open(filepath.Join(dir, was+".db"), key, h)
+		must(t, e)
+		j, e := q.store.lookup(string(id))
+		must(t, e)
+		want, recovered := was, 0
+		if was == "running" {
+			want, recovered = Failed, 1
+		}
+		if j.Operation != "update" || j.State != want || h.recovered != recovered {
+			t.Fatal(was, j.State, h.recovered)
+		}
+		t.Logf("%s: back as %s", was, j.State)
+		must(t, q.Close())
+	}
+}

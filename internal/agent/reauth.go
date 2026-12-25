@@ -18,7 +18,7 @@ import (
 // Keep only the latest protected review for a session. A preview carries no
 // authority. Its digest comes from the host, never from the reauth POST.
 type reviewedAction struct {
-	draft *envDraft
+	draft *reviewDraft
 	management.Verification
 	until time.Time
 }

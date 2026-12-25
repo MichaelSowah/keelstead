@@ -140,7 +140,7 @@ func (p *PurgePreview) routes(etc string) error {
 		return nil
 	}
 	for field := range strings.FieldsSeq(string(b)) {
-		if field == p.Domain || field == p.Domain+":8443" || field == "http://"+p.Domain || field == "https://"+p.Domain {
+		if field == p.Domain || field == p.Domain+":8443" || field == "http://"+p.Domain || field == "https://"+p.Domain || field == "https://"+p.Domain+":9443" {
 			return errors.New("hostname still routed")
 		}
 	}

@@ -28,7 +28,7 @@ import (
 
 func TestLifecycle(t *testing.T) {
 	l, o, _ := sandbox(t)
-	_, err := l.initialize(o, testMount)
+	_, err := initFirst(l, o)
 	must(t, err)
 	var unhealthy atomic.Bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -39,7 +39,7 @@ func TestLifecycle(t *testing.T) {
 	defer srv.Close()
 	d := &testDocker{port: uint16(srv.Listener.Addr().(*net.TCPAddr).Port)}
 	r := &testRoutes{file: routing.Config{File: []byte(routing.Bootstrap)}}
-	m := SiteManager{l, func() []Check { return nil }, func() error { return nil }, func() (candidateEngine, error) { return d, nil }, r, false}
+	m := SiteManager{l, func() []Check { return nil }, func() error { return nil }, func() (candidateEngine, error) { return d, nil }, r, false, siteTools{}}
 	ctx := t.Context()
 	const domain = "live.test"
 	const repo = "ghcr.io/team/app"
@@ -149,12 +149,12 @@ func TestLifecycle(t *testing.T) {
 
 func TestManagementLogs(t *testing.T) {
 	l, o, _ := sandbox(t)
-	_, err := l.initialize(o, testMount)
+	_, err := initFirst(l, o)
 	must(t, err)
 	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	defer srv.Close()
 	d := &testDocker{port: uint16(srv.Listener.Addr().(*net.TCPAddr).Port)}
-	m := SiteManager{l, func() []Check { return nil }, func() error { return nil }, func() (candidateEngine, error) { return d, nil }, &testRoutes{file: routing.Config{File: []byte(routing.Bootstrap)}}, false}
+	m := SiteManager{l, func() []Check { return nil }, func() error { return nil }, func() (candidateEngine, error) { return d, nil }, &testRoutes{file: routing.Config{File: []byte(routing.Bootstrap)}}, false, siteTools{}}
 	ctx := t.Context()
 	day := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
 	read := func(domain string, limit int) (management.LogPage, time.Time) {

@@ -1,0 +1,71 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package management
+
+import (
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/google/uuid"
+)
+
+// The owner's table of 24 December 2026, docs/milestones/v0.4.1-plan.md.
+// Every action the dashboard can submit appears here once.
+var approvedRequirements = map[string]string{
+	"start": "", "stop": "", "restart": "", "update": "", "memory": "", "launch": "", "discard": "", "activate": "", "rollback": "",
+	"approve-repository": "", "database-create": "", "uploads-enable": "",
+	"setup": "", "setup-continue": "",
+	"env-set": "password", "env-unset": "password",
+	"worker-enable": "", "worker-disable": "", "worker-scale": "", "scheduler-enable": "", "scheduler-disable": "",
+	"site-schedule": "", "host-schedule": "", "site-unschedule": "password", "host-unschedule": "password",
+	"host-backup": "", "site-backup-offsite": "", "site-push": "", "host-push": "", "site-verify": "", "host-verify": "",
+	"stage-prepare": "", "stage-create": "", "stage-launch": "", "stage-activate": "", "stage-discard": "", "stage-memory": "", "stage-root": "",
+	"stage-approve-repository": "", "stage-seed": "password", "stage-copy-uploads": "password",
+	"stage-promote": "domain", "stage-retire": "", "retire": "domain password",
+	"stage-expire-7": "", "stage-expire-14": "", "stage-expire-30": "", "stage-expire-off": "",
+	"approve-origin": "domain password", "stage-approve-origin": "domain password",
+	"audit-export": "password",
+}
+
+func TestApprovedRequirements(t *testing.T) {
+	for op, want := range approvedRequirements {
+		if got := strings.Join(Requires(DeploymentPlan{Action: op}), " "); got != want {
+			t.Errorf("%s asks for %q, approved %q", op, got, want)
+		}
+		if op != "rollback" && op != "audit-export" && !DeploymentAction(op) {
+			t.Errorf("%s is not an action", op)
+		}
+		// An action missing here would vanish from the audit page.
+		if op != "audit-export" && (!AuditEvents[op+".accepted"] || !AuditEvents[op+".transition"]) {
+			t.Errorf("%s has no audit events", op)
+		}
+		v := Verification{Environment: uuid.NewString(), Operation: op, Plan: strings.Repeat("a", 64)}
+		conditional := []string{"activate", "rollback", "stage-promote", "site-schedule", "host-schedule", "update", "setup-continue"}
+		if want := strings.Contains(want, "password") || slices.Contains(conditional, op); v.Valid() != want {
+			t.Errorf("%s password check: %t", op, !want)
+		}
+	}
+	// Facts from the server's own records add to the table.
+	for _, op := range []string{"activate", "rollback", "stage-promote"} {
+		if got := strings.Join(Requires(DeploymentPlan{Action: op, Publish: true}), " "); got != "domain password" {
+			t.Errorf("publishing with %s asks for %q", op, got)
+		}
+	}
+	for _, op := range []string{"site-schedule", "host-schedule"} {
+		if got := strings.Join(Requires(DeploymentPlan{Action: op, EndsOffsite: true}), " "); got != "password" {
+			t.Errorf("%s to local only asks for %q", op, got)
+		}
+	}
+	// A migration on a database that already holds something.
+	for _, op := range []string{"update", "setup-continue"} {
+		if got := strings.Join(Requires(DeploymentPlan{Action: op, Migrate: true}), " "); got != "password" {
+			t.Errorf("%s with migrations asks for %q", op, got)
+		}
+	}
+	// An action missing from the table must never become the easiest one.
+	if got := strings.Join(Requires(DeploymentPlan{Action: "future"}), " "); got != "domain password" {
+		t.Errorf("unknown action asks for %q", got)
+	}
+}

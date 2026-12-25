@@ -41,7 +41,13 @@ keelstead ci key "$SITE" --public < deploy.pub > deploy.authorized
 
 Create a dedicated Ed25519 key pair for this site. Transfer **only the public key** to the operator. Keep the private key in the protected deployment environment. Use `--local` with a `.test` hostname for a loopback trial. PHP sites use `--type=php`. For a managed database, add `--database=postgresql` and configure the application to read the [PostgreSQL variables](CLI.md#database-commands). Operators handle settings and migrations separately.
 
-`ci key` prints one [OpenSSH restricted entry](https://man.openbsd.org/sshd.8#AUTHORIZED_KEYS_FILE_FORMAT) tied to the site UUID, hostname, visibility and key fingerprint. It leaves the SSH service and existing access unchanged. Review the generated line. A trusted operator installs that complete line in the root account's authorized keys file on a host permitting forced command public key authentication. Preserve existing access and never install a bare copy of the same key. Do not loosen a host's SSH policy to run this workflow. Remove the restricted line to revoke the grant. A new site at a retired domain requires a new grant.
+`ci key` prints one [OpenSSH restricted entry](https://man.openbsd.org/sshd.8#AUTHORIZED_KEYS_FILE_FORMAT) tied to the site UUID, hostname, visibility and key fingerprint. It leaves the SSH service and existing access unchanged. Review the generated line. A trusted operator installs that complete line in the root account's authorized keys file on a host permitting forced command public key authentication. Preserve existing access and never install a bare copy of the same key. Do not loosen a host's SSH policy to run this workflow. Remove the restricted line to revoke the grant. A new site at a retired domain requires a new grant, and so does a private site after it is [put online](DEPLOYMENT.md#put-a-private-site-online).
+
+### Sites from Add site
+
+**New in v0.4.1.** A site created from **Add site** already has its approved repository, so skip `site create` and `site authorize`. Create only its key with `ci key`.
+
+CI never runs migrations. Use **Deploy update** in the dashboard for a release that needs them, and enter the digest from the release artifact. While the first migration of a new site is unfinished, CI cannot put a release online. Choose **Continue** on the site first.
 
 ## Configure GitHub Actions
 
