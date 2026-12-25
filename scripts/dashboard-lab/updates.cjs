@@ -111,16 +111,23 @@ module.exports = async function updates({p,base,site,report,check,sizes,dialog,a
   await click('Dismiss result')
   await result.waitFor({state:'detached'})
 
-  // A failed test keeps the current version and leads back to the form.
-  release = await hold({state:'failed',resultCode:'readiness_failed',stages:stages('skipped','done','failed','skipped'),next:'deploy'})
-  await p.goto('about:blank')
-  await p.goto(progress)
-  await p.getByRole('button',{name:'Try again',exact:true}).waitFor()
-  assert.match(squash(await p.locator('.guide').innerText()),/still on revision r36/)
-  await sizes('update-failed',async()=>{})
-  await click('Try again')
-  await image.waitFor()
-  await release()
+  // A failure from r36 can be reopened after r37 went online.
+  for (const [resultCode, steps, reason] of [
+    ['image_pull_failed',stages('skipped','failed','skipped','skipped'),/Could not pull or verify/],
+    ['readiness_failed',stages('skipped','done','failed','skipped'),/No traffic was switched/]
+  ]) {
+    release = await hold({state:'failed',resultCode,stages:steps,next:'deploy'})
+    await p.goto('about:blank')
+    await p.goto(progress)
+    await p.getByRole('button',{name:'Try again',exact:true}).waitFor()
+    const message = squash(await p.locator('.guide').innerText())
+    assert.match(message,reason)
+    assert.doesNotMatch(message,/still on revision|r36 is online/i)
+    if (resultCode === 'readiness_failed') await sizes('update-failed',async()=>{})
+    await click('Try again')
+    await image.waitFor()
+    await release()
+  }
 
   // The check passed but the switch did not: continue, or keep this version.
   const prepared = '22222222-2222-4222-8222-222222222222', named = []

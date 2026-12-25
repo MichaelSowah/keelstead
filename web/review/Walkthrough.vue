@@ -48,7 +48,7 @@ function retry() {
       <UButton class="link backLink" variant="link" @click="go()"><Icon name="arrow-left" /> Sites</UButton>
       <template v-if="r.status === 'missing'">
         <h1>The update didn’t go online</h1>
-        <p>{{ r.a.name }} is still serving revision r{{ r.a.rev }}. Your visitors are unaffected.</p>
+        <p>No traffic was switched.</p>
         <form class="card" @submit.prevent="retry">
           <h2 class="row"><Icon name="triangle-alert" /> The new version needs STRIPE_KEY</h2>
           <p>The private check stopped because the payment key was missing. Add a sample value to try again.</p>
@@ -71,7 +71,7 @@ function retry() {
       </template>
       <template v-else-if="r.status === 'health'">
         <h1>The private health check failed</h1>
-        <p>{{ r.a.name }} is still on revision r{{ r.a.rev }}. No traffic was switched.</p>
+        <p>No traffic was switched.</p>
         <div class="row wrap flowButtons">
           <UButton class="primary" variant="link" @click="flow.retry()">Try again</UButton>
           <UButton class="btn" variant="link" @click="flow.openResult(r)">Keep current version</UButton>

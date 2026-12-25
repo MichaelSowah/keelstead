@@ -205,7 +205,7 @@ test('an update that runs migrations shows that stage and names its backup', () 
   const failed = updateView({ ...base, state: 'failed', resultCode: 'migration_failed', next: 'deploy', safetyBackup: draft,
     stages: list('done', 'done', 'done', 'failed', 'skipped') }, 'shop.test')
   assert.equal(failed.title, 'The database update failed')
-  assert.match(failed.text, /still on revision r7/)
+  assert.doesNotMatch(failed.text, /still on revision|r7/)
   assert.match(failed.text, /some tables may have changed/)
   assert(failed.text.includes(draft))
   assert.deepEqual(failed.actions, ['again', 'overview'])
@@ -222,7 +222,7 @@ test('migrations that cannot run say why and never look like a success', () => {
     const stopped = updateView({ operation: 'update', revision: 7, waitCode: 'none', state: 'failed', resultCode, next: 'deploy',
       stages: list('done', 'done', 'done', 'failed', 'skipped') }, 'shop.test')
     assert.match(stopped.text, words)
-    assert.match(stopped.text, /still on revision r7/)
+    assert.doesNotMatch(stopped.text, /still on revision|r7/)
     const site = setupView(setup('failed', resultCode, names.map((id, n) => ({ id, state: n < 5 ? 'done' : n === 5 ? 'failed' : 'skipped' })), { next: 'continue' }), 'shop.test')
     assert.match(site.text, words)
     assert.deepEqual(site.actions, ['continue', 'overview'])

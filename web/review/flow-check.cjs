@@ -175,6 +175,7 @@ async function exercise(browser, width) {
     await page.getByLabel('Failed health check').check()
     await click('Deploy update')
     await see('The private health check failed')
+    await see('No traffic was switched.')
     await click('Try again')
     await result('Revision r38')
     await click('Roll back')
