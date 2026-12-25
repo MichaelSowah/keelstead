@@ -8,6 +8,7 @@
 #   APP_DIR     the new application of another Laravel version, instead of the
 #               one in APP_IMAGE
 #   OUT         keep the finished images here and run nothing
+#   ARCH=amd64  needs a native host, as in folder/sites.sh
 # PHP's own web server stands in for FrankenPHP, as in folder/laravel.sh.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -123,7 +124,7 @@ exit 2
 S
 printf '#!/bin/sh\nexec frankenphp run "$@"\n' >"$tmp/docker-php-entrypoint"
 cp "$root/scripts/acceptance/update/front.txt" "$tmp/front.go"
-CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o "$tmp/front" "$tmp/front.go"
+CGO_ENABLED=0 GOOS=linux GOARCH=${ARCH:-arm64} go build -trimpath -o "$tmp/front" "$tmp/front.go"
 chmod 0755 "$tmp/frankenphp" "$tmp/docker-php-entrypoint"
 image(){ # name, base, more programs
   cat >"$tmp/Dockerfile" <<D
