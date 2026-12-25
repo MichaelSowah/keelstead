@@ -17,7 +17,9 @@ function tools({ p, base, report }) {
   const form = async (domain, image) => {
     await p.goto(base + '/environments')
     await p.getByRole('button', { name: 'Add site', exact: true }).first().click()
-    await draft.getByText('Laravel', { exact: true }).click()
+    await draft.getByText('PHP', { exact: true }).click()
+    await draft.getByRole('combobox', { name: 'Build preset' }).click()
+    await p.getByRole('option', { name: 'Laravel', exact: true }).click()
     await click('Docker image')
     await p.getByPlaceholder('ghcr.io/team/shop:1.0').fill(image)
     if (domain) await p.getByPlaceholder('shop.example.com').fill(domain)

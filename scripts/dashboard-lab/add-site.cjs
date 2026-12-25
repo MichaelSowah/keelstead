@@ -29,29 +29,23 @@ module.exports = async function addSiteDraft(page, check) {
       await page.setViewportSize({ width, height: width === 390 ? 844 : 886 })
       await click('Add site')
       await types.waitFor()
-      assert.equal(await types.locator('button').count(), 9)
+      assert.equal(await types.locator('button').count(), 7)
+      for (const preset of ['WordPress', 'Laravel']) assert.equal(await types.getByText(preset, {exact:true}).count(), 0)
       await check('draft-types-' + width)
-      for (const name of [
-        'PHP',
-        'Node.js',
-        'Go',
-        'Static',
-        'Docker',
-        'Reverse proxy',
-        'Python',
-        'WordPress',
-        'Laravel'
-      ]) {
+      for (const name of ['Node.js', 'Go', 'Static', 'Docker', 'Reverse proxy', 'Python', 'PHP']) {
         await types.getByText(name, { exact: true }).click()
         await draft.locator('.flowSummary').waitFor()
         assert.equal(await draft.locator(':disabled').count(), 0)
-        if (name === 'PHP') {
-          assert.equal(await health.inputValue(), '/health')
-          await preset('Laravel', '/up')
-        }
-        if (name !== 'Laravel') await click('Change type')
+        if (name !== 'PHP') await click('Change type')
       }
-      assert.equal(await health.inputValue(), '/up')
+      assert.equal(await health.inputValue(), '/health')
+      await preset('WordPress', '/health')
+      for (const name of ['Create a private MySQL database', 'Enable multisite'])
+        assert(await draft.getByRole('checkbox', { name }).isDisabled())
+      assert(await button('Not connected yet', draft).isDisabled())
+      await check('wordpress-preset-' + width)
+      await preset('Laravel', '/up')
+      assert(await draft.getByRole('checkbox', { name: 'Create a private PostgreSQL database' }).isEnabled())
       await preset('Generic PHP', '/health')
       await preset('Laravel', '/up')
       await click('Upload files')
@@ -152,7 +146,7 @@ module.exports = async function addSiteDraft(page, check) {
       await click('Sites', draft)
       await draft.waitFor({ state: 'detached' })
       await click('Add site')
-      await types.getByText('Laravel', { exact: true }).click()
+      await types.getByText('PHP', { exact: true }).click()
       assert.equal(await domain.inputValue(), '')
       assert.equal(await draft.locator('details[open]').count(), 0)
       assert.equal(await draft.getByLabel('Variable value').count(), 0)

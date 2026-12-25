@@ -12,7 +12,7 @@ after(() => vite.close())
 const { siteSetup } = await vite.ssrLoadModule('/src/live/setup.js')
 const { siteUpdates } = await vite.ssrLoadModule('/src/live/updates.js')
 const { Failure } = await vite.ssrLoadModule('/src/api.ts')
-const { siteDraft, selectType, suppliedNames } = await vite.ssrLoadModule('/dashboard/siteDraft.js')
+const { siteDraft, selectType, selectPreset, suppliedNames } = await vite.ssrLoadModule('/dashboard/siteDraft.js')
 globalThis.document = { hidden: false }
 
 const uuid = (n) => String(n).repeat(8) + '-1111-4111-8111-' + String(n).repeat(12)
@@ -28,7 +28,8 @@ const until = async (check, what) => {
 }
 function form() {
   const f = siteDraft('site-3f9a1c20.localhost:9443')
-  selectType(f, 'Laravel')
+  selectType(f, 'PHP')
+  selectPreset(f, 'Laravel')
   return Object.assign(f, { source: 'image', image: 'ghcr.io/team/shop:1.0', domain: 'shop.test',
     vars: [{ name: 'MAIL_PASSWORD', value: 'typed-value' }] })
 }

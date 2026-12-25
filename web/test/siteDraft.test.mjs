@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {
   domainError,
   isLaravel,
+  isWordPress,
   keyError,
   previewAddress,
   selectPreset,
@@ -15,11 +16,30 @@ import {
 
 function draft(type = 'Laravel') {
   const f = siteDraft(previewAddress())
-  selectType(f, type)
+  selectType(f, type === 'Laravel' ? 'PHP' : type)
+  if (type === 'Laravel') selectPreset(f, type)
   Object.assign(f, { private: true, source: 'image', image: 'registry.example/shop:1' })
   return f
 }
 const validate = (f) => validateDraft(f, () => '')
+
+test('PHP presets share one type and preserve the draft without carrying a Laravel key across presets', () => {
+  const f = draft('PHP')
+  assert.equal(selectType(f, 'WordPress'), false)
+  assert.equal(selectType(f, 'Laravel'), false)
+  selectPreset(f, 'Laravel')
+  assert(isLaravel(f))
+  f.keyMode = 'existing'
+  f.keyValue = 'example'
+  selectType(f, 'PHP')
+  assert.deepEqual([f.choice, f.type, f.preset, f.health], ['PHP', 0, 'Laravel', '/up'])
+  selectPreset(f, 'WordPress')
+  assert(isWordPress(f))
+  assert.deepEqual([f.choice, f.type, f.keyValue, f.health], ['PHP', 0, '', '/health'])
+  assert.deepEqual([f.source, f.image], ['image', 'registry.example/shop:1'])
+  selectType(f, 'Go')
+  assert(!isWordPress(f))
+})
 
 test('Laravel key accepts only canonical 16 or 32 byte base64 without reflecting input', () => {
   const f = draft()

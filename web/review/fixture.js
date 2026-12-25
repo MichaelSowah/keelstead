@@ -10,7 +10,7 @@ const newID = () => ++seq
 function site(name, type, rev, age, count, title, hue = type % 8) {
   const [kind, icon, , version] = types[type]
   const container = ![2, 4].includes(type),
-    php = type === 0 || type === 7
+    php = type === 0
   const now = new Date().toISOString().slice(0, 10)
   const base = name.split('.')[0].replaceAll('-', '_')
   return {
@@ -52,7 +52,7 @@ function site(name, type, rev, age, count, title, hue = type % 8) {
       'SPA fallback': 'Disabled',
       'Index file': 'index.html',
       'Page optimization': 'Disabled',
-      'Build preset': type === 7 ? 'WordPress' : 'Generic PHP',
+      'Build preset': 'Generic PHP',
       Source: 'ghcr.io/demo/' + base
     },
     domains: [{ Domain: name, ...certificate(74) }],
@@ -60,7 +60,7 @@ function site(name, type, rev, age, count, title, hue = type % 8) {
       ? [
           {
             Database: base,
-            Engine: type === 7 ? 'MySQL 8' : 'PostgreSQL 16',
+            Engine: 'PostgreSQL 16',
             Owner: base + '_app',
             Size: count > 2 ? '1.4 GB' : '325 MB',
             Status: 'Ready'
@@ -144,6 +144,8 @@ sites[0].sourceKind = 'git'
 sites[0].settings['Build preset'] = 'Laravel'
 sites[0].workers.push({ Group: 'imports', Replicas: '2', Running: 2, Command: './bin/import', Timeout: '60' })
 sites[2].age = null
+sites[4].settings['Build preset'] = 'WordPress'
+sites[4].db[0].Engine = 'MySQL 8.0'
 sites[4].wp = { Title: 'Journal', Administrator: 'editor', Email: 'editor@example.test', Multisite: 'Disabled' }
 
 function makeStage(a, name, ver, mask = 'Masked copy') {
@@ -227,7 +229,6 @@ const state = reactive({
   server: host,
   services: servers.map(([name, desc, version, mem], i) => ({ name, desc, version, mem, on: i !== 6 })),
   engines: Object.entries(versions)
-    .filter(([k]) => k !== 'WordPress')
     .flatMap(([Name, v]) => v.map((Version, i) => ({ Name, Version, Available: i < 2 }))),
   firewall: [
     {

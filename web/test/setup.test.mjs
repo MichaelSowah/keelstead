@@ -4,7 +4,7 @@ import { creates, imageProblem, setupProblem, setupsReady, setupUpgrade, setupVi
 import { migrationNote, reviewed, updateView } from '../src/update.ts'
 import { auditEvents, Failure } from '../src/api.ts'
 import { jobName, jobTarget } from '../src/presentation.ts'
-import { previewAddress, selectType, setupBytes, setupRequest, siteDraft, suppliedNames } from '../dashboard/siteDraft.js'
+import { previewAddress, selectPreset, selectType, setupBytes, setupRequest, siteDraft, suppliedNames } from '../dashboard/siteDraft.js'
 
 const digest = 'sha256:' + 'a'.repeat(64)
 const [job, draft, site] = [1, 2, 3].map((n) => String(n).repeat(8) + '-1111-4111-8111-' + String(n).repeat(12))
@@ -14,7 +14,8 @@ const setup = (state, resultCode, list, more) =>
   ({ id: job, operation: 'setup', state, resultCode, revision: 0, waitCode: 'none', stages: list, siteActive: true, domain: 'shop.test', ...more })
 function form(type = 'Laravel') {
   const f = siteDraft(previewAddress())
-  selectType(f, type)
+  selectType(f, type === 'Laravel' ? 'PHP' : type)
+  if (type === 'Laravel') selectPreset(f, type)
   return Object.assign(f, { source: 'image', image: ' ghcr.io/team/shop:1.0 ', domain: 'shop.test' })
 }
 
@@ -23,6 +24,7 @@ test('only a PHP image site is created on the server today', () => {
   assert(creates({ ...form(), private: true }))
   assert(!creates({ ...form(), source: 'git' }))
   assert(!creates({ ...form('PHP'), preset: 'Symfony' }))
+  assert(!creates({ ...form('PHP'), preset: 'WordPress' }))
   assert(!creates(form('Go')))
 })
 

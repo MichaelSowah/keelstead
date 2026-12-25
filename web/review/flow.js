@@ -3,6 +3,7 @@
 import { reactive } from 'vue'
 import {
   isLaravel,
+  isWordPress,
   previewAddress,
   siteDraft,
   sources,
@@ -37,7 +38,7 @@ function buildSite(f) {
   a.repo.Repository = a.settings.Source
   a.repo.Branch = f.source === 'git' ? f.branch : '—'
   a.repo['Build method'] = sources[f.source]
-  if (f.type === 7)
+  if (isWordPress(f))
     a.wp = {
       Title: f.wpTitle,
       Administrator: f.wpAdmin,
@@ -61,7 +62,7 @@ function buildSite(f) {
     if (f.database) {
       a.db.push({
         Database: 'app_' + a.id,
-        Engine: f.type === 7 ? 'MySQL 8' : 'PostgreSQL 16',
+        Engine: isWordPress(f) ? 'MySQL 8.0' : 'PostgreSQL 16',
         Owner: 'role_' + a.id,
         Size: '0 MB',
         Status: 'Ready'
@@ -220,8 +221,9 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
     if (!source.trim()) return (p.error = 'Choose the source for this release.')
     if (a.rev !== p.revision || a.stopped !== p.stopped || a.retired)
       return (p.error = 'The site changed. Open a fresh deployment review.')
-    const steps = [['Getting the new version', kind === 'git' ? source + ' · ' + a.repo.Branch : source]]
+    const steps = []
     if (backup) steps.push(['Backing up the site', 'Safety backup · r' + a.rev])
+    steps.push(['Getting the new version', kind === 'git' ? source + ' · ' + a.repo.Branch : source])
     steps.push(['Testing the update privately', 'GET ' + (a.container ? a.settings['Health path'] : '/')])
     if (migrate) steps.push(['Running database migrations', 'Verified backup · r' + a.rev])
     steps.push([
@@ -260,7 +262,7 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
     function tick() {
       if (r.status !== 'running') return
       if (!creating && (a.retired || a.rev !== r.revision || a.stopped !== r.stopped)) return fail('changed')
-      if (r.backup && r.step === 1) makeBackup(a)
+      if (r.backup && r.step === 0) makeBackup(a)
       if (r.scenario !== 'success' && !creating && r.step === (r.backup ? 2 : 1)) {
         a.logs.unshift([
           'Application',

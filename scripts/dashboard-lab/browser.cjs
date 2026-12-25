@@ -357,7 +357,8 @@ async function run(engine) {
     await editMemory.click()
     const limit = runtime.getByLabel('Memory limit',{exact:true})
     assert.equal(await limit.inputValue(),'512')
-    assert(await runtime.getByLabel('HTTP port').isDisabled())
+    for(const label of ['Engine','PHP version','Build preset','Source','HTTP port'])
+      assert(await runtime.getByLabel(label,{exact:true}).isDisabled(),label)
     await limit.fill('255')
     await click('Save memory limit')
     assert.equal(await dialog().count(),0)
@@ -1181,7 +1182,7 @@ async function run(engine) {
     await p.locator('.records').getByText(version, { exact: true }).waitFor()
     assert.deepEqual(await tableRows(), [`Keelstead ${version} ${version.includes('-')?'Preview':'Stable'} Upgrade plan`])
     await p.locator('.records').getByRole('button', { name: 'Upgrade plan' }).click()
-    assert.match(await details(), /Dashboard upgrades arrive in v0\.5\.\s+Inventory\s+29\s+Queue\s+6/)
+    assert.match(await details(), /Dashboard upgrades are not connected yet\.\s+Inventory\s+29\s+Queue\s+6/)
     await check('server-updates')
     await click('Done')
     await click('Database servers', 'tab')
@@ -1325,14 +1326,13 @@ async function run(engine) {
           icons:el.querySelectorAll('svg').length,description:el.querySelector('small')?.innerText,
           bg:css.backgroundColor,border:css.borderColor}
       }))
-      assert.equal(cards.length,8)
+      assert.equal(cards.length,7)
       assert(cards.every(c=>c.w>=250 && c.h>=(width===390?60:78) && c.pad>=8 && c.description && c.icons===(c.selected?2:1)))
       assert.equal(cards.filter(c=>c.selected).length,1)
       assert(cards[0].selected && cards[0].bg!==cards[1].bg && cards[0].border!==cards[1].border)
-      for(const label of ['Python','WordPress']){
-        assert(await card(label).isDisabled())
-        assert.match(await card(label).innerText(),/Not connected yet/)
-      }
+      assert(await card('Python').isDisabled())
+      assert.match(await card('Python').innerText(),/Not connected yet/)
+      assert.equal(await card('WordPress').count(),0)
     })
     const domain = dialog().getByLabel('Domain',{exact:true})
     assert.equal(await domain.count(),0)
