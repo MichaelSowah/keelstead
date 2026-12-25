@@ -7,10 +7,52 @@
 #                         or STOP-CLEAN when the host must stop this guest.
 import pickle
 
+import sites
 from continuity import *
 
 SAVED = pathlib.Path('/root/lab-turn')
 PAGES = {'1': (200, '1|/app|public'), '2': (200, '2|/app|public')}
+
+
+def reloading(asked, failed):
+    """A reload that began before the failure and ended after it, or at most
+    two seconds before the request. One that began later explains nothing."""
+    began = None
+    for at, what in moments():
+        if at > failed:
+            break
+        if 'Reloading caddy' in what:
+            began, ended = at, None
+        elif 'Reloaded caddy' in what:
+            ended = at
+        elif 'Started caddy' in what:
+            began = None  # the stop cut that reload off
+    return began is not None and (ended is None or ended > asked - 2)
+
+
+def get(*args, plain=sites.get):
+    """After a hard stop the agent reloads Caddy once, and Caddy can refuse a
+    new connection then. Say so and ask once more. Any other loss is a failure."""
+    asked = time.time()
+    try:
+        try:
+            return plain(*args)
+        except SystemExit as lost:
+            failed = time.time()
+            why = re.search(r'^curl: \(7\) .*', str(lost), re.M)
+            time.sleep(.5)
+            if not why or not reloading(asked, failed):
+                raise
+            print('     a request was lost while Caddy reloaded: ' + why[0], flush=True)
+            return plain(*args)
+    except SystemExit:
+        evidence()
+        print(run('systemctl', 'status', '--no-pager', '-l', 'caddy', ok=False).stdout + run('journalctl', '-u', 'caddy', '-n', '40', '--no-pager', '-o', 'short-precise', ok=False).stdout, flush=True)
+        raise
+
+
+# The shared checks ask in the same way.
+sites.get = get
 
 
 def signed_in(web):
