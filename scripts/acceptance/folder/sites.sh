@@ -56,6 +56,8 @@ reboots(){ # name, first write to stop at
   guest "$1" "reboot.py first $2"
   id=$(cat "$g/$1.id")
   while :; do
+    # Empty it first, or the loop below can still read the last turn's answer.
+    : >"$log"
     podman exec "$id" python3 -B /root/lab/reboot.py turn >"$log" 2>&1 &
     local turn=$!
     limit=$((SECONDS+${LAB_LIMIT:-240}))
