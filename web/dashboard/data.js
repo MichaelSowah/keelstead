@@ -163,18 +163,3 @@ export const about = {
 export const units = ['PHP', 'Go', 'Node.js', 'Python', 'WordPress']
 export const privateOps =
   'In Keelstead this operation requires the local administrator CLI. Run it on the server.'
-export const badges = {
-  Applications: 'v0.3.8',
-  Deployments: 'v0.3.8',
-  Jobs: 'v0.3.8',
-  'Activity log': 'v0.4',
-  'Users & roles': 'v0.4',
-  Monitoring: 'v0.3.8',
-  Runtimes: 'v0.4',
-  Files: 'Concept',
-  'SSH & SFTP': 'Concept',
-  Cache: 'Concept',
-  Integrations: 'Concept',
-  Services: 'Concept',
-  Storage: 'Concept'
-}

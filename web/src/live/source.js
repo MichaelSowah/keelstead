@@ -136,7 +136,7 @@ function settingsInto(site, x) {
   }
   site.runtimeFields = site.type === 2 ? ['Index file', 'SPA fallback'] :
     site.type === 4 ? ['Pinned address', 'Health path'] : [
-      ...(site.type === 0 ? ['Document root'] : []), 'HTTP port', 'Health path', 'Configured memory', 'Live limit', 'Uploads', 'Grace period',
+      ...(site.type === 0 ? ['Engine', 'PHP version', 'Build preset', 'Document root'] : []), 'HTTP port', 'Health path', 'Configured memory', 'Live limit', 'Uploads', 'Grace period', 'Source',
       ...(site.type === 0 ? ['PHP threads', 'Max execution time', 'Max input time',
         'Max input vars', 'Upload limit', 'POST limit', 'PHP directives', 'Page optimization'] : [])
     ]
@@ -231,7 +231,7 @@ function diskFrom(x) {
 }
 
 // System services and runtimes from the services read. Controls stay
-// dimmed: restarts arrive in v0.4.5 and runtimes come with each site's image.
+// dimmed until service restarts and runtime management are connected.
 const serviceLabels = {
   caddy: ['Caddy', 'Web server'],
   postgresql: ['PostgreSQL', 'Database'],
@@ -908,7 +908,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
       channel: x.version.includes('-') ? 'Preview' : 'Stable',
       inventory: String(x.inventorySchema),
       queue: String(x.queueSchema),
-      note: 'Upgrade on the server with a verified full backup. Dashboard upgrades arrive in v0.5.'
+      note: 'Upgrade on the server with a verified full backup. Dashboard upgrades are not connected yet.'
     }
   })
   watch(c.services, (list) => Object.assign(s, servicesFrom(list || null)))

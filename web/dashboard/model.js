@@ -11,8 +11,7 @@ import {
   schedule,
   statuses,
   about,
-  privateOps,
-  badges
+  privateOps
 } from './data.js'
 
 import { Icon as Lucide } from '@iconify/vue'
@@ -189,7 +188,7 @@ export function createModel(source) {
   const metricRows = computed(() => s.metricRows ?? metrics)
   const history = computed(() => s.history !== false)
   const rangeAttrs = computed(() =>
-    history.value ? {} : { disabled: true, 'aria-disabled': 'true', title: 'History arrives in v0.4.5' }
+    history.value ? {} : { disabled: true, 'aria-disabled': 'true', title: 'History is unavailable for this reading.' }
   )
   function pickRange(i) {
     if (history.value) s.range = i
@@ -762,13 +761,13 @@ export function createModel(source) {
       if (t === 'Updates')
         return table('Component|Version|Channel', [
           row(
-            ['Keelstead', s.release?.version ?? 'v0.3.5-dev.1', s.release?.channel ?? 'Preview'],
+            ['Keelstead', s.release?.version ?? (s.live ? '—' : 'Design preview'), s.release?.channel ?? 'Preview'],
             act('Upgrade plan', () =>
               info(
                 'Upgrade path',
                 [
-                  ['Inventory', s.release?.inventory ?? '25'],
-                  ['Queue', s.release?.queue ?? '4']
+                  ['Inventory', s.release?.inventory ?? '—'],
+                  ['Queue', s.release?.queue ?? '—']
                 ],
                 s.release?.note ??
                   'Verify both recovery sets, pause dispatch and check the package digest before an upgrade.'
@@ -810,7 +809,7 @@ export function createModel(source) {
         ...(a.php ? ['HTTP port'] : []),
         ...(a.container ? ['Health path', 'Source'] : [])
       ]
-      const current = { ...a.settings, Engine: a.runtime, 'PHP version': a.version, ...a.pending }
+      const current = { ...a.settings, Engine: s.live ? undefined : a.runtime, 'PHP version': a.version || undefined, ...a.pending }
       const keys = fields.map((f) => (Array.isArray(f) ? f[0] : f))
       const values = Object.fromEntries(keys.map((k) => [k, current[k]]))
       const spec = conf('Runtime settings', values, fields, 'Test runtime changes in staging before promoting them.')
