@@ -115,7 +115,7 @@ Future candidates include Rust, Java and .NET build presets, MariaDB and a previ
 
 | Release | What you can do when it ships | Evidence to advance |
 |---|---|---|
-| **[v0.4.1 · Shorter everyday steps](milestones/v0.4.1.md)** · rc.1 for review | Add a PHP or Laravel site from a Docker image on one page, using a tag or a digest. Its PostgreSQL database is connected under the names Laravel expects. Choose **Only me for now**, open the private preview, then **Put online**. Deploy, restart, stop and roll back with one form or one confirmation. See progress and results on the same page, recent activity and **Visit site**. | Take a real Laravel image from **Add site** to online with no terminal and no knowledge of Keelstead's own variable names. Pass a separate security review of the private preview. Compare the steps for every action before and after. Prove that health checks, stale-plan checks, rollback and audit still hold, and that a restart keeps the site online. |
+| **[v0.4.1 · Shorter everyday steps](milestones/v0.4.1.md)** · rc.1 rehearsal passed | Add a PHP or Laravel site from a Docker image on one page, using a tag or a digest. Its PostgreSQL database is connected under the names Laravel expects. Choose **Only me for now**, open the private preview, then **Put online**. Deploy, restart, stop and roll back with one form or one confirmation. See progress and results on the same page, recent activity and **Visit site**. | Take a real Laravel image from **Add site** to online with no terminal and no knowledge of Keelstead's own variable names. Pass a separate security review of the private preview. Compare the steps for every action before and after. Prove that health checks, stale-plan checks, rollback and audit still hold, and that a restart keeps the site online. The [VPS rehearsal](milestones/v0.4.1.md#vps-rehearsal-passed--25-december-2026) passed. |
 | **v0.4.2 · Databases and variables** | Create PostgreSQL or MySQL databases with the names you type, more than one per site. Add and remove users. Connect from your own computer. Change passwords, import and export. Use **Save and restart** or **Save for later** for variables. | Keep existing databases working. Back up, restore, clone and mask both engines. Prove isolation between sites. |
 | **v0.4.3 · Build from your code** | Turn on two-factor login. Connect GitHub or enter a repository, or upload a ZIP. Use private Docker images. Review new commits and deploy them, or try them in staging first. | Ship two-factor login before the first stored GitHub or registry credential. Pass a separate security review: Keelstead runs other people's code on the host for the first time. Prove that a build cannot reach other sites, secrets or the host. |
 | **v0.4.4 · PHP version, engine and limits** | Choose the PHP version, FrankenPHP or PHP-FPM and the build preset. Set limits, directives, page optimization, port, health path and grace period. | Upgrade and reverse PHP 8.4 to 8.5 on both engines. Reverse a bad setting. |
@@ -244,6 +244,15 @@ The operator confirmed the [v0.3.5 starting baseline](milestones/v0.3.5.md#vps-s
   progress*. Found in the v0.3.13 lab rehearsal. v0.3.12 picks the text the
   same way. Only the wording was wrong. Fixed in v0.3.14.
 
+### v0.4.1 rehearsal follow-ups
+
+Proposed for v0.4.2. See the [findings](milestones/v0.4.1.md#found-during-the-rehearsal).
+
+- [ ] Show progress and the result where the action was started.
+- [ ] Offer Laravel and WordPress only as presets of PHP, with MySQL and multisite there.
+- [ ] Remove **Register only** once the other site types are connected.
+- [ ] Turn on the Laravel scheduler from the form in a browser lab.
+
 ### v0.3.14 rehearsal follow-ups
 
 - [ ] Make the site names readable in **Switch site** and the page finder in the
@@ -282,6 +291,7 @@ Decided on 20 December 2026. Each release from v0.3.9 to v0.3.14 is rehearsed on
 | v0.3.12 | [Processes, settings, uploads and the return to v0.3.11](milestones/v0.3.12.md#v0312-rc4--vps-rehearsal-passed--22-december-2026). The owner skipped the optional public proxy checks. | Memory exhaustion, stuck workers, secret handling, interrupted writes and TLS handshakes during reloads |
 | v0.3.13 | PostgreSQL, scheduled backups, private staging uploads and opt-in stage expiry | Restore failures, copy isolation, expiry cancellation races and destructive scenarios |
 | v0.3.14 | [Upgrade to inventory 28, root folder changes, files before a proxy and rollback](milestones/v0.3.14.md#vps-rehearsal-passed--23-december-2026) | Invalid paths and filesystem isolation |
+| v0.4.1 | [Upgrade to inventory 29, a private Laravel site with its database, and Put online with a public certificate](milestones/v0.4.1.md#vps-rehearsal-passed--25-december-2026) | Interrupted setups and updates, and stopping the whole server |
 
 Rules for every live rehearsal:
 

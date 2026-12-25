@@ -1,8 +1,9 @@
 # v0.4.1 VPS rehearsal
 
-**Not started. No live permission is implied.** This guide rehearses
-[v0.4.1-rc.1](milestones/v0.4.1.md) from source
-`1edab8aa06319628da8db5eecd4d3c3e2635b4e4` on the existing VPS. Follow the
+**Completed on v0.4.1-rc.1 · source `1edab8aa06319628da8db5eecd4d3c3e2635b4e4` ·
+[results](milestones/v0.4.1.md#vps-rehearsal-passed--25-december-2026).**
+The steps below are unchanged. Read the [corrections for the next guide](milestones/v0.4.1.md#found-during-the-rehearsal)
+before reusing them. They need new live permission. Follow the
 [proposed live gates](milestones/v0.4.1-plan.md#proposed-live-gates) and read the
 [stop rules](#stop-and-recovery-rules) before starting. The
 [lab check](#lab-check-of-this-guide) lists what was tried locally and what was not.
