@@ -2242,9 +2242,12 @@ the introduction and reload the saved helpers. The file holds functions, paths, 
 Then repeat only read-only checks before choosing the next block. If the
 shell was lost inside a swap, use the swap rule above instead.
 
-If `note` closed the shell, look at the job in Activity and at `fresh` first. Once the one
-expected job has ended with the expected result, run the **whole** block with that `note` again.
-Never add a line to `actions` by hand.
+If `note` closed the shell, look at the job in Activity and at `fresh` first. Go on only when
+`fresh` shows exactly the one expected job and that job has ended with the expected result.
+Then run that `note` line again, followed only by the lines **after** it in the same block.
+**Never repeat the lines before it.** In block 17 they would install rc.1 again after the
+services have resumed. The one exception is `kept=$(ticks)` in block 30: run it first, because it only
+reads a saved answer. Never add a line to `actions` by hand.
 
 ```bash
 set -euo pipefail
@@ -2355,8 +2358,10 @@ unchanged, but inside the guest.
 - The second rehearsal corrected this guide. It first expected 12 reloads and stopped at 11:
   retiring a private site while management is off changes nothing in Caddy. It then went on
   from that point.
-- Closing early after D and after one failed **Put online** was not run to the end. Their job lists
-  were compared at those moments. Their reloads follow from the second rehearsal.
+- Closing early after C, after D and after one failed **Put online** was not run to the end. The
+  job lists after D and after the failure were compared at those moments. After C the jobs and
+  reloads are those of B, because the upgrade adds neither. The other reloads follow from the
+  second rehearsal.
 - In that rehearsal `note` also met a real failed job where a success was expected. It stopped the shell
   and recorded nothing.
 - In the full run the failed **Put online** took 93 seconds. `/steady` answered all 198 requests
