@@ -219,6 +219,11 @@ async function run(engine) {
       assert.deepEqual([report.errors,report.external,report.violations],[[],[],[]])
       return console.log(name,'create passed')
     }
+    if (process.env.KS_ONLY === 'scheduler') {
+      await require('./scheduler.cjs')({p,base,report,check})
+      assert.deepEqual([report.errors,report.external,report.violations],[[],[],[]])
+      return console.log(name,'scheduler passed')
+    }
     if (process.env.KS_ONLY === 'folders') {
       await require('./folders.cjs')({p,base,click,report,check,sizes,confirmation,dialog,signIn})
       assert.deepEqual([report.errors,report.external,report.violations],[[],[],[]])
@@ -1311,6 +1316,7 @@ async function run(engine) {
     assert.match(squash(await copyRow.locator('.sType').innerText()),/PHP Staging$/)
     await require('./add-site.cjs')(p, check)
     await require('./create-site.cjs').createSite({p,base,report,check,sizes,signIn,launch})
+    await require('./scheduler.cjs')({p,base,report,check})
     await require('./create-site.cjs').privateSite({p,ctx,base,report,sizes,signIn})
     // Real API admission and replay. Only execution uses the simulated host.
     await click('Add site')

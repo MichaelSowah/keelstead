@@ -116,6 +116,9 @@ func (h demoHost) ManagementEnvironment(_ context.Context, id string) (managemen
 		e := management.Environment{Summary: management.Summary{ID: id, Domain: f.Domain, Type: "php"}, State: "registered", SchedulerState: "disabled", Workers: []management.Worker{}}
 		if b, _ := os.ReadFile(alone); finished[id] || string(b) == id {
 			e.Revision, e.State = 1, "public-active"
+			if f.Scheduler {
+				e.SchedulerState = "running"
+			}
 		}
 		if site.PreviewHost(f.Domain) {
 			e.Private = true
@@ -846,8 +849,10 @@ var _ interface {
 
 func (h demoHost) ManagementProcesses(ctx context.Context, id string, page, size int, group string) (management.Processes, error) {
 	e, err := h.ManagementEnvironment(ctx, id)
-	out := management.Processes{Definitions: management.Catalogue(), Eligible: true, Owner: "active", Scheduler: management.ProcessGroup{State: "running", Definition: "app-scheduler-v1", Desired: 1, Running: 1, Drain: 30}}
-	if e.Domain == "api.northline.app" {
+	out := management.Processes{Definitions: management.Catalogue(), Eligible: true, Owner: "active", Groups: []management.ProcessGroup{}, Scheduler: management.ProcessGroup{State: "running", Definition: "app-scheduler-v1", Desired: 1, Running: 1, Drain: 30}}
+	if f, ok := created[id]; ok && f.Scheduler {
+		out.Scheduler.Definition = "laravel-scheduler-v1"
+	} else if ok || e.Domain == "api.northline.app" {
 		out.Scheduler = management.ProcessGroup{State: "disabled"}
 		out.Owner = "none"
 	}

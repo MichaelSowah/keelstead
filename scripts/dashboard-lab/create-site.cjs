@@ -437,4 +437,4 @@ async function privateSite({ p, ctx, base, report, sizes, signIn }) {
   await p.locator('.workSpace').waitFor()
 }
 
-module.exports = { createSite, privateSite }
+module.exports = { createSite, privateSite, tools }
