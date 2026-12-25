@@ -729,7 +729,7 @@ keelstead inventory upgrade --to=29 --backup="$ID"
 keelstead doctor
 ```
 
-Check your sites, take a new full backup and resume dispatch. The upgrade changes no site, release, address or variable. An interrupted upgrade leaves 28 or 29 complete. Repeat the command to see which.
+Check your sites and take a new full backup. Resume dispatch if it was running before. The upgrade changes no site, release, address or variable. An interrupted upgrade leaves 28 or 29 complete. Repeat the command to see which.
 
 **While a site's setup still has a migration to run,** `site activate`, the dashboard and CI cannot put a release online. Choose **Continue** on the site. It runs the migrations first. To give up instead, retire the site and create it again.
 

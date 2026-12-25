@@ -7,7 +7,8 @@ const version = readFileSync('/lab/version', 'utf8').trim()
 const site = '/environments/11111111-1111-4111-8111-000000000000'
 async function run(engine) {
   const name = engine.name()
-  const ctx = await engine.launchPersistentContext('/tmp/' + name, {viewport:{width:1366,height:886}})
+  const launch = profile => engine.launchPersistentContext('/tmp/' + profile, {viewport:{width:1366,height:886}})
+  const ctx = await launch(name)
   const report = { browser:name, version:ctx.browser().version(), errors:[], violations:[], external:[], writes:[], icons:[], routes:[] }
   await ctx.exposeFunction('recordViolation', v => { report.violations.push(v) })
   await ctx.addInitScript(() => document.addEventListener('securitypolicyviolation', e => window.recordViolation([e.effectiveDirective,e.blockedURI])))
@@ -196,6 +197,11 @@ async function run(engine) {
       assert.deepEqual([report.errors,report.external,report.violations],[[],[],[]])
       return console.log(name,'updates passed')
     }
+    if (process.env.KS_ONLY === 'states') {
+      await require('./states.cjs')({p,base,site,report,check,dialog,signIn})
+      assert.deepEqual([report.errors,report.external,report.violations],[[],[],[]])
+      return console.log(name,'states passed')
+    }
     if (process.env.KS_ONLY === 'private') {
       await require('./create-site.cjs').privateSite({p,ctx,base,report,sizes,signIn})
       assert.deepEqual([report.errors,report.external,report.violations],[[],[],[]])
@@ -209,7 +215,7 @@ async function run(engine) {
       return console.log(name,'draft passed')
     }
     if (process.env.KS_ONLY === 'create') {
-      await require('./create-site.cjs').createSite({p,base,report,check,sizes})
+      await require('./create-site.cjs').createSite({p,base,report,check,sizes,signIn,launch})
       assert.deepEqual([report.errors,report.external,report.violations],[[],[],[]])
       return console.log(name,'create passed')
     }
@@ -1198,6 +1204,7 @@ async function run(engine) {
     }
     await require('./folders.cjs')({p,base,click,report,check,sizes,confirmation,dialog,signIn})
     await require('./updates.cjs')({p,base,site,report,check,sizes,dialog,asks})
+    await require('./states.cjs')({p,base,site,report,check,dialog,signIn})
     await require('./backups.cjs')({p,name,base,site,click,wait,report,check,simulate,signIn,signedOut,dialog,notice})
     for (const state of ['stopped','registered','unknown']) {
       await simulate('**/api/v1'+site,200,{id:site.split('/').pop(),domain:'states.test',type:'go',state,revision:2,workers:[],lastBackupAt:null,schedulerState:'disabled'})
@@ -1303,7 +1310,7 @@ async function run(engine) {
     assert.equal(squash(await copyRow.locator('.sDomain').innerText()),'stage.northline.test')
     assert.match(squash(await copyRow.locator('.sType').innerText()),/PHP Staging$/)
     await require('./add-site.cjs')(p, check)
-    await require('./create-site.cjs').createSite({p,base,report,check,sizes})
+    await require('./create-site.cjs').createSite({p,base,report,check,sizes,signIn,launch})
     await require('./create-site.cjs').privateSite({p,ctx,base,report,sizes,signIn})
     // Real API admission and replay. Only execution uses the simulated host.
     await click('Add site')

@@ -4,6 +4,10 @@
 #   setup.py whole      create a site, then update it with migrations
 #   setup.py plain      the same for PHP without a framework
 #   setup.py stops      setups and updates that fail, and Continue
+#   setup.py moves      a moved tag, an old application key, two sites at once
+#   setup.py limits     pages that fail behind a healthy check, the largest form
+#   setup.py journey    Laravel and PHP without a database, from the form to a
+#                       private copy of the backup
 #   setup.py kill N     kill the agent at every 4th write, starting at N
 #   setup.py private    a private site from creation to retirement, then the
 #                       whole server on a replacement host. Needs LAB_CADDY.
@@ -12,6 +16,7 @@
 #                       2nd write, starting at N. Needs LAB_CADDY.
 
 import base64
+import hmac
 
 import sites
 from kill import *
@@ -432,6 +437,188 @@ def stops(web):
     status, _ = web.call('POST', 'environments/%s/setup/continue/preview' % env, {})
     assert status == 409, status
     ok('a finished setup cannot continue')
+
+
+def encrypted(key, text):
+    """What an application elsewhere, with this key, wrote to its database."""
+    raw, iv = base64.b64decode(key.removeprefix('base64:')), secrets.token_bytes(16)
+    sealed = subprocess.run(['openssl', 'enc', '-aes-256-cbc', '-K', raw.hex(), '-iv', iv.hex()], input=text.encode(), stdout=subprocess.PIPE, check=True).stdout
+    iv, value = (base64.b64encode(v).decode() for v in (iv, sealed))
+    mac = hmac.new(raw, (iv + value).encode(), hashlib.sha256).hexdigest()
+    return base64.b64encode(json.dumps({'iv': iv, 'value': value, 'mac': mac, 'tag': ''}).encode()).decode()
+
+
+def php(domain, code, *args, ok=True):
+    """Run PHP inside the application, as an operator can."""
+    boot = "require 'vendor/autoload.php'; $a = require 'bootstrap/app.php'; $a->make(Illuminate\\Contracts\\Console\\Kernel::class)->bootstrap(); "
+    return run('keelstead', 'site', 'run', domain, '--', 'php', '-r', boot + code, *args, ok=ok).stdout
+
+
+def wait_both(web, jobs):
+    """Follow jobs together. Return their ends and every reason to wait."""
+    waits, done, end = {j: set() for j in jobs}, {}, time.time() + 240
+    while len(done) < len(jobs):
+        assert time.time() < end, (jobs, waits, done)
+        for j in jobs:
+            status, got = web.call('GET', 'jobs/' + j)
+            assert status == 200, (status, got)
+            if got['state'] in ('queued', 'waiting'):
+                waits[j].add(got['waitCode'])
+            if got.get('finishedAt'):
+                done[j] = got
+        time.sleep(.02)
+    return [done[j] for j in jobs], [waits[j] for j in jobs]
+
+
+def replace(web, env, name, value):
+    """Edit a saved variable: the review takes the value, the job a draft."""
+    path, key = 'environments/%s/env-set' % env, str(uuid.uuid4())
+    choice = {'name': name, 'mode': 'replace', 'kind': 'secret'}
+    status, plan = web.call('POST', path + '/preview', {**choice, 'value': value})
+    assert status == 200, (status, plan)
+    if 'password' in plan['requires']:
+        status, reply = web.call('POST', 'reauth', {'environmentId': env, 'operation': 'env-set', 'planDigest': plan['planDigest'], 'password': web.password}, key)
+        assert status == 204, (status, reply)
+    body = {**choice, 'draftId': plan['draftId'], 'expectedRevision': plan.get('revision', 0), 'planDigest': plan['planDigest'], 'typedDomain': plan['domain']}
+    status, reply = web.call('POST', path, body, key)
+    assert status in (200, 202), (status, reply)
+    return ended(web, reply['jobId'])
+
+
+SMALL = {'workers': 0, 'scheduler': False, 'dailyBackup': '', 'memoryMiB': 256}
+
+
+def moves(web):
+    small = SMALL
+    # The tag moves after the review. What was reviewed is deployed.
+    tags['moving'] = tags['one']
+    digest = lookup(web, 'moving')
+    form = {**FORM, **small, 'domain': 'tag.test', 'image': REPOSITORY + ':moving', 'digest': digest}
+    status, plan = web.call('POST', 'environments/setup/preview', form)
+    assert status == 200, (status, plan)
+    tags['moving'] = tags['two']
+    env, job = send(web, 'environments/setup', plan)
+    assert job['state'] == 'succeeded' and state('tag.test')['release'] == '1', job
+    choice = {'digest': lookup(web, 'moving'), 'label': 'Moved', 'backup': True, 'migrate': True}
+    tags['moving'] = tags['broken']
+    _, job = web.submit('update', env, choice, {}, 0)
+    assert job['state'] == 'succeeded' and state('tag.test')['release'] == '2', job
+    ok('a tag that moves after the review changes neither a new site nor an update')
+
+    # An application that comes from another host brings its key.
+    old = 'base64:' + base64.b64encode(secrets.token_bytes(32)).decode()
+    note = encrypted(old, 'written elsewhere')
+    read = "try { echo 'READ ', decrypt($argv[1], false); } catch (Throwable $e) { echo 'FAILED ', get_class($e); }"
+    _, job = create(web, 'moved.test', 'one', **small, encryptionKey={'mode': 'existing', 'value': old})
+    assert job['state'] == 'succeeded', job
+    assert state('moved.test')['key'] == hashlib.sha256(old.encode()).hexdigest()
+    assert 'READ written elsewhere' in php('moved.test', read, note)
+    env, job = create(web, 'lost.test', 'one', **small)
+    assert job['state'] == 'succeeded', job
+    assert 'FAILED Illuminate' in php('lost.test', read, note)
+    assert old not in run('journalctl', '--no-pager', '-o', 'cat').stdout
+    # The key can still be entered afterwards.
+    job = replace(web, env, 'APP_KEY', old)
+    assert job['state'] == 'succeeded', job
+    _, job = web.submit('restart', env, {}, {}, 0)
+    assert job['state'] == 'succeeded', job
+    assert 'READ written elsewhere' in php('lost.test', read, note)
+    ok('an application keeps its old key, and data stays unreadable without it until it is entered')
+
+    # Two sites at once.
+    [[first]], [[second]] = (query('select id from sites where domain=?', d) for d in ('moved.test', 'lost.test'))
+    jobs = []
+    for env in (first, second):
+        key = str(uuid.uuid4())
+        body = web.review('update', env, {'digest': lookup(web, 'two'), 'label': 'Both', 'backup': True, 'migrate': True}, {}, key)
+        status, reply = web.call('POST', 'environments/%s/update' % env, body, key)
+        assert status in (200, 202), (status, reply)
+        jobs.append(reply['jobId'])
+    ends, waits = wait_both(web, jobs)
+    assert [j['state'] for j in ends] == ['succeeded'] * 2, ends
+    # "Another change is in progress" or "another site's change", by phase.
+    assert waits[1] and waits[1] <= {'writer', 'another_site'}, waits
+    assert [state(d)['release'] for d in ('moved.test', 'lost.test')] == ['2', '2']
+    ok('two sites deployed at once: the second waits for the first, says so and finishes')
+    ks('doctor')
+
+
+def limits(web):
+    small = SMALL
+    # Without migrations /up answers and every page fails.
+    env, job = create(web, 'pages.test', 'one', **small, migrate=False)
+    assert job['state'] == 'succeeded', job
+    assert get('pages.test', '/up')[0] == 200 and get('pages.test', '/')[0] == 500, (get('pages.test', '/up')[0], get('pages.test', '/')[0])
+    assert offered(web, env) == 'ready'
+    _, job = web.submit('update', env, {'digest': tags['one'], 'backup': True, 'migrate': True}, {}, 0)
+    assert job['state'] == 'succeeded', job
+    code, body = get('pages.test', '/')
+    assert code == 200 and '<title>' in body, (code, body[-400:])
+    ok('pages that fail behind a healthy check work after Deploy update with migrations')
+
+    # The largest form, and one step beyond each limit.
+    many = [{'name': 'V%03d' % n, 'value': ('%d "$HOME" é ' % n).ljust(500, 'x'), 'secret': bool(n % 2)} for n in range(99)]
+    many.append({'name': 'LONGEST', 'value': 'é' * 1024, 'secret': True})
+    env, job = create(web, 'many.test', 'one', **small, variables=many)
+    assert job['state'] == 'succeeded', job
+    seen = php('many.test', "$v = array_filter(getenv(), fn ($n) => preg_match('/^(V[0-9]{3}|LONGEST)$/', $n), ARRAY_FILTER_USE_KEY); ksort($v); echo 'SUM ', count($v), ' ', hash('sha256', implode(chr(10), $v));")
+    want = hashlib.sha256('\n'.join(v['value'] for v in sorted(many, key=lambda v: v['name'])).encode()).hexdigest()
+    assert 'SUM 100 ' + want in seen, seen[-600:]
+    for change, wanted in [
+            ([*many, {'name': 'ONE_MORE', 'value': 'x', 'secret': False}], (400, 'too_many_variables', None)),
+            ([{'name': 'TOO_LONG', 'value': 'é' * 1024 + 'x', 'secret': True}], (400, 'value_too_large', 'TOO_LONG')),
+            ([{'name': 'V%03d' % n, 'value': 'x' * 700, 'secret': True} for n in range(100)], (413, 'setup_too_large', None))]:
+        status, reply = web.call('POST', 'environments/setup/preview', {**FORM, **small, 'domain': 'limit.test', 'image': REPOSITORY + ':one', 'digest': tags['one'], 'variables': change})
+        assert (status, reply['code'], reply.get('variable')) == wanted, (status, reply)
+    assert not query("select 1 from sites where domain='limit.test'")
+    ok('100 variables and a value of 2,048 bytes arrive unchanged; one step more is refused by name')
+    ks('doctor')
+
+
+def journey(web):
+    env, job = create(web, 'shop.test', 'one')
+    assert job['state'] == 'succeeded', job
+    got = works('shop.test', env)
+    choice = {'digest': lookup(web, 'two'), 'label': 'Second', 'backup': True, 'migrate': True}
+    _, job = web.submit('update', env, choice, {}, 0)
+    assert job['state'] == 'succeeded', job
+    around(web, env, 'shop.test', lambda n: works('shop.test', env, n, True), ('2', '1'))
+    copy = 'copy.test'
+    restored(Site('shop.test'), copy, [])
+    after = state(copy)
+    assert after['key'] == got['key'] and after['user'] != state('shop.test')['user'], after
+    works('shop.test', env, '1', True)
+    ok('Laravel: form, migration, restart, stop, start, rollback, backup and private restore')
+
+    env, job = create(web, 'bare.test', 'bare-1', preset='generic php', healthPath='/', encryptionKey=None, database=False, migrate=False, workers=0, scheduler=False)
+    assert job['state'] == 'succeeded', job
+    assert [s['id'] for s in job['stages']] == ['register', 'repository', 'variables', 'check', 'online', 'schedule'], job
+    assert web.call('GET', 'environments/%s/databases' % env)[1]['items'] == []
+    _, job = web.submit('update', env, {'digest': lookup(web, 'bare-2'), 'label': 'Second', 'backup': True}, {}, 0)
+    assert job['state'] == 'succeeded', job
+
+    def page(n):
+        expect('bare.test', (200, n + '|/app|public'))
+    around(web, env, 'bare.test', page, ('2', '1'))
+    restored(Site('bare.test'), 'bare-copy.test', [('/', (200, '1|/app|public'))])
+    page('1')
+    ok('PHP without a database: the same from the form to the private restore')
+    ks('site', 'reconcile')
+    ks('doctor')
+
+
+def around(web, env, domain, check, releases):
+    """Restart, stop, start and roll back, as the site page does."""
+    now, before = releases
+    check(now)
+    for op in ['restart', 'stop', 'start', 'rollback']:
+        _, job = web.submit(op, env, {}, {}, 0)
+        assert job['state'] == 'succeeded', (op, job)
+        if op == 'stop':
+            code, body = get(domain, '/')
+            assert code == 503, (code, body[:300])
+        else:
+            check(before if op == 'rollback' else now)
 
 
 class Death:
@@ -925,14 +1112,17 @@ def main():
     if sys.argv[1] == 'replacement':
         return moved()
     # The whole flow runs on a new installation, the others on an old server.
-    new = sys.argv[1] in ('whole', 'private', 'publish') or sys.argv[-1] == 'private'
+    new = sys.argv[1] in ('whole', 'private', 'publish', 'moves', 'limits', 'journey') or sys.argv[-1] == 'private'
     install('overlay2', new)
     listen(5015, Tagged)
     if not new:
         upgrade()
-    for tag in {'private': ['one', 'two', 'plain-1'], 'plain': ['one', 'plain-1', 'plain-2'], 'whole': ['one', 'two', 'broken', 'cached', 'second', 'owned'],
+    for tag in {'private': ['one', 'two', 'plain-1'], 'plain': ['one', 'plain-1', 'plain-2'], 'moves': ['one', 'two', 'broken'], 'limits': ['one'], 'journey': ['one', 'two'], 'whole': ['one', 'two', 'broken', 'cached', 'second', 'owned'],
                 'stops': ['one', 'two', 'broken', 'cached', 'nopg', 'elsewhere', 'plain-1']}.get(sys.argv[1], ['one']):
         tags[tag] = load(tag).split('@')[1]
+    if sys.argv[1] == 'journey':
+        for n in (1, 2):
+            tags['bare-%d' % n] = sites.publish('php', n).split('@')[1]
     global operator
     web = operator = Browser()
     if not new:
@@ -944,7 +1134,7 @@ def main():
         saved_data()
         ks('agent', 'resume')
         ok('schema 28 refuses a setup, schema 29 accepts it')
-    {'whole': whole, 'plain': plain, 'stops': stops, 'private': hidden, 'publish': lambda w: publishes(w, int(sys.argv[2]))}.get(sys.argv[1], lambda w: kills(w, int(sys.argv[2]), sys.argv[-1] == 'private'))(web)
+    {'whole': whole, 'plain': plain, 'stops': stops, 'moves': moves, 'limits': limits, 'journey': journey, 'private': hidden, 'publish': lambda w: publishes(w, int(sys.argv[2]))}.get(sys.argv[1], lambda w: kills(w, int(sys.argv[2]), sys.argv[-1] == 'private'))(web)
     print('SETUP-OK')
 
 

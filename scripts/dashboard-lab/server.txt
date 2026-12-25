@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -91,6 +92,13 @@ func (h demoHost) ManagementList(_ context.Context, after string, limit int) (ou
 	if after != "" {
 		return []management.SiteItem{item(sample(25), 25)}, nil
 	}
+	if id, _ := os.ReadFile(alone); len(id) > 0 {
+		e, err := h.ManagementEnvironment(context.Background(), string(id))
+		if err != nil {
+			return nil, err
+		}
+		out, limit = append(out, management.SiteItem{Summary: e.Summary, Environment: "production", State: e.State, Workers: "healthy"}), limit-1
+	}
 	for i := 0; i < limit; i++ {
 		v := sample(i)
 		if i > 6 {
@@ -106,7 +114,7 @@ func (h demoHost) ManagementList(_ context.Context, after string, limit int) (ou
 func (h demoHost) ManagementEnvironment(_ context.Context, id string) (management.Environment, error) {
 	if f, ok := created[id]; ok {
 		e := management.Environment{Summary: management.Summary{ID: id, Domain: f.Domain, Type: "php"}, State: "registered", SchedulerState: "disabled", Workers: []management.Worker{}}
-		if finished[id] {
+		if b, _ := os.ReadFile(alone); finished[id] || string(b) == id {
 			e.Revision, e.State = 1, "public-active"
 		}
 		if site.PreviewHost(f.Domain) {
@@ -578,7 +586,22 @@ func TestLocalDashboard(t *testing.T) {
 		// finishing after the first status read, without running an archive.
 		// A setup is held from its submission: its site exists from then on.
 		_, held := os.Stat("/tmp/hold") // the browser is testing a waiting job
-		if result.Job != nil && result.Job.State == "queued" && held != nil {
+		if result.Job != nil && result.Job.Operation == "setup" && strings.HasPrefix(result.Job.Domain, "alone.") {
+			job := *result.Job
+			unattended.Do(func() {
+				go func() {
+					for ; held == nil; _, held = os.Stat("/tmp/hold") {
+						time.Sleep(20 * time.Millisecond)
+					}
+					if err := l.s.finish(job.ID, Result{State: Success}); err != nil {
+						t.Error(err)
+					}
+					if err := os.WriteFile(alone, []byte(job.EnvironmentID), 0600); err != nil {
+						t.Error(err)
+					}
+				}()
+			})
+		} else if result.Job != nil && result.Job.State == "queued" && held != nil {
 			out := Result{State: Success}
 			if result.Job.Operation == "register" {
 				out.Info = sample(26).ID
@@ -752,6 +775,11 @@ func (h demoHost) ManagementUpdate(_ context.Context, _ string, planned manageme
 // health check once, before its variables were saved.
 // Former is the temporary address of a site that went online.
 var created, finished, former = map[string]management.Setup{}, map[string]bool{}, map[string]string{}
+
+// The site "alone." is created with no browser open. This file then names it.
+const alone = "/tmp/finished-alone"
+
+var unattended sync.Once
 
 // The other reads show a new site like the registered sample.
 func known(id string) string {

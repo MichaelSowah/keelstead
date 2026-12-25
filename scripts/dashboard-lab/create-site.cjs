@@ -4,7 +4,7 @@
 const assert = require('node:assert/strict')
 const http2 = require('node:http2')
 const https = require('node:https')
-const { unlinkSync, writeFileSync } = require('node:fs')
+const { existsSync, unlinkSync, writeFileSync } = require('node:fs')
 
 function tools({ p, base, report }) {
   const squash = (s) => s.replace(/\s+/g, ' ').trim()
@@ -30,7 +30,7 @@ function tools({ p, base, report }) {
   return { draft, click, field, sent, create, steps, form }
 }
 
-async function createSite({ p, base, report, check, sizes }) {
+async function createSite({ p, base, report, check, sizes, signIn, launch }) {
   const { draft, click, field, sent, create, steps, form } = tools({ p, base, report })
 
   // The form shows what the tag means before anything is created.
@@ -116,8 +116,69 @@ async function createSite({ p, base, report, check, sizes }) {
   await sizes('create-schema-28', async () => {})
   assert(!sent().slice(from).some((path) => path.includes('setup')))
   await p.unroute(settings)
+  await p.goto('about:blank')
+  await closedBrowser({ base, report, launch })
   await p.goto(base + '/environments')
+  await p.locator('.siteItem, #auth-password').first().waitFor()
+  if (await p.locator('#auth-password').count()) await signIn()
   await p.locator('.siteItem').first().waitFor()
+}
+
+// The whole browser is closed while the server works, not only the page. A new
+// one, with a new session, finds the finished site and its only job.
+async function closedBrowser({ base, report, launch }) {
+  let open
+  try { await reopened({ base, report, launch: async (profile) => (open = await launch(profile)) }) } finally { await open?.close() }
+}
+async function reopened({ base, report, launch }) {
+  const domain = 'alone.example.test'
+  const start = async () => {
+    const ctx = await launch(report.browser + '-closed')
+    const p = ctx.pages()[0] || await ctx.newPage()
+    p.setDefaultTimeout(8000)
+    const seen = { browser: report.browser, writes: [] }
+    ctx.on('request', (r) => { if (r.method() !== 'GET') seen.writes.push(new URL(r.url()).pathname) })
+    ctx.on('weberror', (issue) => report.errors.push(issue.error().message))
+    await p.goto(base + '/')
+    await p.getByLabel('Password', { exact: true }).fill('fixture long password')
+    await p.getByRole('button', { name: 'Sign in', exact: true }).click()
+    await p.locator('.workSpace').waitFor()
+    return { ctx, p, seen, ...tools({ p, base, report: seen }) }
+  }
+  const first = await start()
+  await first.form(domain, 'registry.example.com/team/app:1.0')
+  await first.draft.getByText('linux/amd64', { exact: false }).waitFor()
+  writeFileSync('/tmp/hold', '')
+  await first.create.click()
+  await first.draft.getByRole('heading', { name: 'Creating ' + domain }).waitFor()
+  const job = first.p.url().match(/#add-site\/progress\/([a-f0-9-]{36})$/)[1]
+  assert.deepEqual(first.sent(), ['images/lookup', 'environments/setup/preview', 'environments/setup'])
+  await first.ctx.close()
+  assert(!existsSync('/tmp/finished-alone'), 'the setup must still be running')
+  unlinkSync('/tmp/hold')
+  for (const end = Date.now() + 8000; !existsSync('/tmp/finished-alone');) {
+    assert(Date.now() < end, 'the server did not finish alone')
+    await new Promise((resolve) => setTimeout(resolve, 50))
+  }
+
+  const { p, sent } = await start()
+  const row = p.locator('.siteItem').filter({ hasText: domain })
+  await row.waitFor()
+  assert.equal(await row.count(), 1)
+  await p.screenshot({ path: '/results/' + report.browser + '-reopened-sites.png' })
+  await row.getByRole('button', { name: domain, exact: true }).click()
+  await p.waitForURL(/\/environments\/[a-f0-9-]{36}$/)
+  const site = p.url().slice(-36)
+  await p.screenshot({ path: '/results/' + report.browser + '-reopened-site.png' })
+  const jobs = await p.evaluate(async () => (await (await fetch('/api/v1/jobs')).json()).items)
+  assert.deepEqual(jobs.filter((j) => j.domain === domain).map((j) => [j.id, j.operation, j.state, j.environmentId]), [[job, 'setup', 'succeeded', site]])
+  // The server's own list shows that job too.
+  await p.goto(base + '/server/activity')
+  await p.locator('.jobs tbody tr').filter({ hasText: domain }).getByRole('button').first().click()
+  assert.match(await p.locator('.dialog').innerText(), new RegExp(job))
+  await p.screenshot({ path: '/results/' + report.browser + '-reopened-job.png' })
+  assert.deepEqual(sent(), [])
+  report.routes.push('create-closed-browser')
 }
 
 // The application behind site 18 is a sample. The proxy, the check and the

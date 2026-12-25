@@ -27,22 +27,47 @@ cp "$src/web.txt" "$g/web.go"
 go build -o "$g/lab/web" "$g/web.go"
 cp "$src/../update/visit.txt" "$g/visit.go"
 go build -o "$g/lab/visit" "$g/visit.go"
-cp -R packaging internal/engine/frankenphp.txt internal/host/testdata/inventory-v1.sql "$src/sites.py" "$src/kill.py" "$src/laravel.py" "$src/../update/continuity.py" "$src/../setup/setup.py" "$g/lab/"
+cp -R packaging internal/engine/frankenphp.txt internal/host/testdata/inventory-v1.sql "$src/sites.py" "$src/kill.py" "$src/laravel.py" "$src/../update/continuity.py" "$src/../update/reboot.py" "$src/../setup/setup.py" "$g/lab/"
 # LAB_SCHEMA=29 repeats the same checks after the next upgrade.
 if [[ ${LAB_SCHEMA:-28} = 29 ]]; then touch "$g/lab/schema-29"; fi
 # Private sites need the Caddy of a real installation, newer than the image's.
 if [[ -n ${LAB_CADDY:-} ]]; then cp "$LAB_CADDY" "$g/lab/caddy"; fi
 if [[ -n ${LAB_EXTRA:-} ]]; then cp -R "$LAB_EXTRA" "$g/lab/extra"; fi
 
+booted(){
+  for _ in {1..60}; do
+    case $(podman exec "$1" systemctl is-system-running 2>/dev/null || true) in running|degraded) break ;; esac
+    sleep 1
+  done
+}
+
+# Stop and start the whole guest each time the script inside asks for it.
+reboots(){ # name, first write to stop at
+  local id log=$g/$1-turn.log
+  guest "$1" "reboot.py first $2"
+  id=$(cat "$g/$1.id")
+  while :; do
+    podman exec "$id" python3 -B /root/lab/reboot.py turn >"$log" 2>&1 &
+    local turn=$!
+    while kill -0 "$turn" 2>/dev/null && ! grep -q '^STOP-' "$log"; do sleep .1; done
+    case $(grep -m1 '^STOP-' "$log" || true) in
+    STOP-HARD) podman kill "$id" >/dev/null ;;
+    STOP-CLEAN) podman stop -t 90 "$id" >/dev/null ;;
+    *) local result=0; wait "$turn" || result=$?; cat "$log"; return "$result" ;;
+    esac
+    wait "$turn" || true
+    grep -v '^STOP-' "$log" || true
+    podman start "$id" >/dev/null
+    booted "$id"
+  done
+}
+
 guest(){ # name, script and arguments
   local name=$1 id
   # Real images are too large for the copying storage driver.
   podman run -d -v /var/lib/docker --hostname lab --network=none --systemd=always --privileged --pull=never "$image" >"$g/$name.id"
   id=$(cat "$g/$name.id")
-  for _ in {1..60}; do
-    case $(podman exec "$id" systemctl is-system-running 2>/dev/null || true) in running|degraded) break ;; esac
-    sleep 1
-  done
+  booted "$id"
   podman cp "$g/lab" "$id:/root/lab"
   if [[ -f $g/$name.tar ]]; then podman exec -i "$id" tar xf - -C /root <"$g/$name.tar"; fi
   # shellcheck disable=SC2086
@@ -51,6 +76,7 @@ guest(){ # name, script and arguments
 
 part(){ # Then restore the full backup of the sites on a replacement host.
   local name=${1//[^a-z0-9]/-}
+  if [[ $1 = reboot.py* ]]; then reboots "$name" "${1#* }"; return; fi
   guest "$name" "$1"
   if [[ $1 = sites.py* || $1 = 'setup.py private' ]]; then
     podman exec "$(cat "$g/$name.id")" tar cf - -C /root out >"$g/$name-new.tar"

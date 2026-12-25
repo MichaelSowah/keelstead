@@ -718,7 +718,7 @@ The tables reproduce each feature name from the [audit](v0.3.8-audit.md#inventor
 
 ### Additions from the 24 December preview
 
-These screens postdate the audit. They live in the sample review build only.
+These screens postdate the audit. The v0.4.1 rows are built and locally tested in the live console, but not released ([results](v0.4.1-plan.md#step-g-results)). The rest live in the sample review build only.
 
 | Feature | Placement | Scope where narrower than the preview |
 |---|---|---|

@@ -20,7 +20,7 @@ for n in {1..50}; do
   sleep 0.1
 done
 test -S /run/keelstead-http/api.sock || { cat /tmp/go;exit 1; }
-for profile in /tmp/firefox "$HOME/.pki/nssdb" "$HOME/.local/share/pki/nssdb"; do
+for profile in /tmp/firefox /tmp/firefox-closed "$HOME/.pki/nssdb" "$HOME/.local/share/pki/nssdb"; do
  mkdir -p "$profile"
  certutil -N -d "sql:$profile" --empty-password
  certutil -A -d "sql:$profile" -n KS-local -t 'C,,' -i /tmp/data/caddy/pki/authorities/local/root.crt
