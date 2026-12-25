@@ -51,6 +51,43 @@ ExecStart=/usr/sbin/nft -f /etc/keelstead-network.nft
 RequiredBy=docker.service
 `
 
+const reloadPath = "/etc/sysctl.d/60-keelstead.conf"
+const reloadLive = "/proc/sys/net/ipv4/tcp_migrate_req"
+
+// Caddy opens a new listener at every route change and closes the old one.
+// Without this, Linux resets the visitors still waiting at the old listener.
+const reloadSetting = `# Keelstead: keep waiting visitors when Caddy reloads its routes.
+net.ipv4.tcp_migrate_req = 1
+`
+
+var ErrReloadWarning = errors.New("visitors who connect during a route change can be dropped")
+
+// Sites work without this setting, so it warns and never blocks a deployment.
+func reloadReady(path, live string) error {
+	if err := verifyManaged(path, fmt.Sprintf("%x", sha256.Sum256([]byte(reloadSetting)))); err != nil {
+		return fmt.Errorf("%w; review keelstead network protect --apply: %v", ErrReloadWarning, err)
+	}
+	value, err := os.ReadFile(live)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrReloadWarning, err)
+	}
+	if strings.TrimSpace(string(value)) != "1" {
+		return fmt.Errorf("%w; net.ipv4.tcp_migrate_req is off. Check for a later file in /etc/sysctl.d, then run keelstead network protect --apply", ErrReloadWarning)
+	}
+	return nil
+}
+
+// The file applies at every boot. Write the live value too, so nobody restarts.
+func protectReloads(path, live string) error {
+	if err := managedFile(path, []byte(reloadSetting)); err != nil {
+		return err
+	}
+	if err := os.WriteFile(live, []byte("1\n"), 0644); err != nil {
+		return err
+	}
+	return reloadReady(path, live)
+}
+
 func networkReady() error {
 	for path, data := range map[string]string{policyPath: bridgeRules, unitPath: bridgeUnit} {
 		if err := verifyManaged(path, fmt.Sprintf("%x", sha256.Sum256([]byte(data)))); err != nil {
@@ -97,7 +134,8 @@ func installBridgeRules(path string) error {
 // NetworkProtection supports existing installations without restarting Docker.
 func NetworkProtection(out io.Writer, apply bool) error {
 	if !apply {
-		_, err := io.WriteString(out, bridgeRules)
+		// Keep the preview a file that nft accepts.
+		_, err := io.WriteString(out, bridgeRules+"# "+reloadPath+"\n# "+strings.ReplaceAll(strings.TrimSpace(reloadSetting), "\n", "\n# ")+"\n")
 		return err
 	}
 	if err := Supported(); err != nil {
@@ -131,7 +169,10 @@ func NetworkProtection(out io.Writer, apply bool) error {
 	if err := applyBridge(out, active, system); err != nil {
 		return err
 	}
-	return networkReady()
+	if err := networkReady(); err != nil {
+		return err
+	}
+	return protectReloads(reloadPath, reloadLive)
 }
 
 // Docker requires this oneshot at boot. Restarting the unit would also

@@ -229,6 +229,7 @@ func installAt(dir string, o Options, dry bool, out io.Writer, confirm func(bool
 		fmt.Fprintln(out, "Recovery: verify the export on mounted storage at", o.RecoveryDir)
 	}
 	fmt.Fprintln(out, "Keelstead leaves SSH and UFW unchanged. New ks-app-* bridges block new connections to the host and cloud metadata via nftables.")
+	fmt.Fprintln(out, "It turns on one Linux setting for the whole server, net.ipv4.tcp_migrate_req, so visitors are not dropped when routes change.")
 	if err = check(j.Phase); err != nil {
 		return err
 	}

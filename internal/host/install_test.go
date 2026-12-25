@@ -208,6 +208,16 @@ func TestBridgePreview(t *testing.T) {
 	if !strings.Contains(out.String(), `iifname "ks-app-*" drop`) || strings.Contains(out.String(), "flush ruleset") || !strings.Contains(bridgeUnit, "Before=docker.service") {
 		t.Fatal("incorrect policy scope")
 	}
+	// The preview names the setting, and stays a file that nft accepts.
+	_, extra, _ := strings.Cut(out.String(), bridgeRules)
+	if !strings.Contains(extra, "net.ipv4.tcp_migrate_req = 1") || !strings.Contains(extra, reloadPath) {
+		t.Fatal("setting missing from the preview")
+	}
+	for line := range strings.Lines(extra) {
+		if !strings.HasPrefix(line, "#") {
+			t.Fatalf("preview is no longer a rules file: %q", line)
+		}
+	}
 }
 
 func TestApplyBridgeDoesNotRestartDockerDependency(t *testing.T) {

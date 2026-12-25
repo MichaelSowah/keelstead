@@ -62,7 +62,8 @@ func Doctor() []Check {
 	if len(checks) == 3 && checks[2].Err == nil {
 		checks = append(checks, Sites().backupHealth(time.Now()), Sites().processHealth(), managementHealth())
 	}
-	return append(checks, Services()...)
+	checks = append(checks, Services()...)
+	return append(checks, Check{"Connections during route changes", reloadReady(reloadPath, reloadLive)})
 }
 
 var ErrProcessWarning = errors.New("background process needs attention")

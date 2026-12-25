@@ -370,7 +370,7 @@ Read the [installation guide](INSTALLATION.md) before running the CLI as root on
 | `keelstead recovery status` | Show pending download, confirmed download or mounted export status. |
 | `keelstead recovery export` | Stream only the pending age ciphertext to redirected output. Run from a workstation over SSH without a pseudo-terminal. |
 | `keelstead recovery confirm --sha256 CHECKSUM` | Compare the downloaded file's digest and clear the pending download on a match. |
-| `keelstead doctor` | Check host paths and permissions, inventory, local key, recovery state, Docker Engine, Caddy and PostgreSQL. |
+| `keelstead doctor` | Check host paths and permissions, inventory, local key, recovery state, Docker Engine, Caddy and PostgreSQL. Warn if visitors can be dropped when routes change. |
 | `keelstead version` | Print the build version on the workstation or server. |
 
 ### Exit codes
