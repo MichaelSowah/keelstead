@@ -63,7 +63,7 @@ test('a failed update says what is online and offers only safe choices', () => {
   assert.deepEqual(health.actions, ['again', 'overview'])
   const ready = updateView(job('failed', 'ready_to_continue', stages('done', 'done', 'done', 'failed'), { next: 'continue', candidateId: '22222222-2222-4222-8222-222222222222' }), 'shop.test')
   assert.deepEqual(ready.actions, ['continue', 'keep'])
-  assert.match(ready.text, /still on revision r7/)
+  assert.doesNotMatch(ready.text, /still on revision|r7/)
   const pull = updateView(job('failed', 'image_pull_failed', stages('done', 'failed', 'skipped', 'skipped'), { next: 'deploy' }), 'shop.test')
   assert.match(pull.text, /still on revision r7/)
   assert.match(pull.text, /pull or verify/)
@@ -74,7 +74,7 @@ test('a failed update says what is online and offers only safe choices', () => {
   const later = updateView(job('failed', 'ready_to_continue', stages('done', 'done', 'done', 'failed')), 'shop.test')
   assert.deepEqual(later.actions, ['overview'])
   assert.match(later.text, /no longer waiting/)
-  assert.doesNotMatch(later.text, /Continue|Keep/)
+  assert.doesNotMatch(later.text, /Continue|Keep|still on revision|r7/)
 })
 
 test('an unproven result is never offered again', () => {

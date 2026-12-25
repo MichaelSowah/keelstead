@@ -98,6 +98,7 @@ for (const [choice, action] of [['continue', 'activate'], ['keep', 'discard']]) 
     assert.match(x.update.problem, /This site changed\. Nothing was done\./)
     // The page is read again and no longer offers the choice.
     await until(() => !x.update.view.actions.includes(choice), 'still offers the old choice')
+    assert.doesNotMatch(x.update.view.text, /still on revision|r7/)
     assert.equal(x.c.refreshed, 1)
     })
 }

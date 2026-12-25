@@ -50,8 +50,9 @@ export function updateView(job: UpdateJob, name: string) {
   const online = (op === 'restart' ? 'Restarted. ' : '') + 'Revision r' + job.committedRevision + (own ? ' is ready in your private preview.' : ' is online.')
   const safety = validID(job.safetyBackup!) ? 'The backup made before them is ' + job.safetyBackup + '. ' : ''
   // Tables are not part of a release, so they stay changed.
-  const kept = name + ' is still on revision r' + job.revision + '. ' +
-    (all.some(s => s.id === 'migrate' && s.state === 'done') ? 'The database migrations finished and stay in place. ' + safety : '')
+  const migrated = all.some(s => s.id === 'migrate' && s.state === 'done')
+    ? 'The database migrations finished and stay in place. ' + safety : ''
+  const kept = name + ' is still on revision r' + job.revision + '. ' + migrated
   if (['queued', 'waiting', 'running', 'background'].includes(job.state)) {
     const wait = job.state !== 'running' && job.waitCode && job.waitCode !== 'none' ? waitReasons[job.waitCode] : ''
     const doing = { restart: 'Restarting ', start: 'Starting ' }[op] || 'Updating '
@@ -74,11 +75,13 @@ export function updateView(job: UpdateJob, name: string) {
   if (job.state === 'cancelled' && !all.some(s => s.state === 'done')) return view('stopped', 'Update cancelled', kept + 'Nothing was changed.', ['overview'])
   if (job.resultCode === 'stale_plan')
     return view('stopped', 'The site changed during the update', 'No version was switched. Check the site before trying again.', ['overview'])
+  // Recovery links can outlive the waiting release. The job's starting
+  // revision tells us nothing about what another tab has since put online.
   if (job.next === 'continue' && validID(job.candidateId!))
-    return view('stopped', 'The update stopped before the switch', kept + 'The new version passed its private check and is ready. ' +
+    return view('stopped', 'The update stopped before the switch', migrated + 'The new version passed its private check. ' +
       (job.resultCode === 'ready_to_continue' ? 'Continue with it or keep the current version.' : jobResult(job.state, job.resultCode)), ['continue', 'keep'])
   if (job.resultCode === 'ready_to_continue')
-    return view('stopped', failed, kept + 'The release this update prepared is no longer waiting.', ['overview'])
+    return view('stopped', 'The update stopped before the switch', migrated + 'The release this update prepared is no longer waiting. Check the site for the current version.', ['overview'])
   const again = job.next === 'deploy' ? ['again', 'overview'] : ['overview']
   if (job.resultCode === 'migration_failed') return view('stopped', 'The database update failed',
     kept + 'The migrations did not finish, so some tables may have changed. ' + safety + 'Check the site.', again)
