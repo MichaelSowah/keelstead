@@ -550,6 +550,15 @@
   width: 17px;
   height: 17px;
 }
+.destinations [data-slot='itemLabel'],
+.destinations [data-slot='itemLabelBase'],
+.destinations [data-slot='itemLeadingIcon'] {
+  color: inherit;
+}
+.destinations mark {
+  color: var(--blue);
+  background: var(--light);
+}
 .destinations [data-slot='itemLabelSuffix'] {
   color: var(--sub);
 }

@@ -1423,7 +1423,8 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
       get control() {
         const a = curr.value
         return folderControl({ type: this.type, revision: a.rev, staging: !!a.staging, private: !!a.privateRecovery, stopped: a.stopped,
-          copy: !!a.stage, candidate: a.staging ? a.stageFacts?.candidate || null : null, folder: a.stored?.folder || null })
+          copy: !!a.stage, candidate: a.staging ? a.stageFacts?.candidate || null : null,
+          folder: a.stored?.folder || null, loading: c.busy.value })
       },
       get locked() { return !this.control.editable },
       get note() { return this.control.note },

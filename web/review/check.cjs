@@ -111,6 +111,20 @@ const check = require('node:assert/strict')
       await tap('Dark mode')
       await p.locator('.root.dark').waitFor()
       await p.keyboard.press('Escape')
+      for (const width of [390, 1370]) {
+        await p.setViewportSize({ width, height: 810 })
+        for (const menu of ['switch', 'search']) {
+          if (menu === 'switch') await tap('Switch site')
+          else await p.keyboard.press('Control+k')
+          const labels = p.locator('.destinations [data-slot="itemLabelBase"]')
+          await labels.first().waitFor()
+          check(await labels.evaluateAll(items => items.every(i =>
+            getComputedStyle(i).color === getComputedStyle(i.closest('[role=option]')).color
+          )), menu + ' labels must use the dashboard theme')
+          await p.keyboard.press('Escape')
+          await labels.first().waitFor({ state: 'hidden' })
+        }
+      }
       await tap('Sites')
       await tap('Add site')
       await p.locator('.types button').first().click()
