@@ -27,6 +27,7 @@ func TestActionRequirements(t *testing.T) {
 		want  []string
 	}{
 		{op: "start"}, {op: "stop"}, {op: "restart"}, {op: "uploads-enable"},
+		{op: "publish", body: M{"domain": "shop.example.org"}},
 		{op: "memory", body: M{"memoryMiB": 512}},
 		{op: "launch", body: M{"digest": image}},
 		{op: "update", body: M{"digest": image, "backup": true}},

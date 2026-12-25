@@ -9,10 +9,11 @@ import { readSources } from '../deployments'
 import { pending } from '../presentation'
 import { imageProblem, setupProblem, setupUpgrade, setupView } from '../setup'
 import { imageLookup } from './image.js'
+import { publishDialog, publishProblem } from '../publish'
 import { migrationNote, openRequests, releaseDigest, updateView } from '../update'
 import { errors } from './refusals.js'
 
-const followed = ['setup', 'setup-continue', 'update', 'activate', 'discard', 'restart', 'start']
+const followed = ['setup', 'setup-continue', 'update', 'activate', 'discard', 'restart', 'start', 'publish']
 export const lost = 'The server may have accepted this request. Retry the same request, or check Recent activity.'
 const unreadable = 'Could not read this change. It may still be running. Check Recent activity.'
 
@@ -54,7 +55,7 @@ export async function followJob(id, signal, accept, toView, show) {
   }
 }
 
-export function siteUpdates({ s, c, curr, go, note, openDialog }) {
+export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDomain }) {
   const route = useRoute()
   const router = useRouter()
   const requests = openRequests(c.applicationRequest)
@@ -133,7 +134,7 @@ export function siteUpdates({ s, c, curr, go, note, openDialog }) {
     : (view.steps.find((x) => x.state === 'running')?.label || view.title) + '…'
 
   // One click. Anything the server still wants to ask opens its dialog.
-  async function act(site, action, selection = {}, retry = false) {
+  async function act(site, action, selection = {}, retry = false, more = {}) {
     if (acting.has(site.id)) return
     acting.add(site.id)
     const here = () => s.area === 'site' && s.sid === site.id
@@ -143,28 +144,43 @@ export function siteUpdates({ s, c, curr, go, note, openDialog }) {
       if (!here()) note(site.name + ' · ' + text)
     }
     let id = ''
+    // Its results name the domain the site is moving to.
+    const named = selection.domain ? { ...site, name: selection.domain } : site
     const flight = new AbortController()
     const stop = watch(() => s.login, () => flight.abort(), { flush: 'sync' })
     try {
-      say('working', { restart: 'Restarting…', start: 'Starting…' }[action] || 'Working…')
-      id = await send(site, action, selection, flight.signal, retry)
+      say('working', { restart: 'Restarting…', start: 'Starting…', publish: 'Checking ' + selection.domain + '…' }[action] || 'Working…')
+      id = await send(site, action, selection, flight.signal, retry, '', more)
       if (here()) {
         const inner = new AbortController()
         const leave = watch(() => [s.login, s.sid, s.area], () => inner.abort(), { flush: 'sync' })
-        try { await watchJob(id, site, inner.signal) } finally { leave() }
+        try { await watchJob(id, named, inner.signal) } finally { leave() }
       } else {
-        const end = await follow(id, site, flight.signal, () => {})
+        const end = await follow(id, named, flight.signal, () => {})
         if (end) { say(end.kind, end.text, { job: id }); await c.refresh() }
       }
     } catch (e) {
       if (flight.signal.aborted) return
       if (id) return say('review', unreadable, { job: id })
       if (e.code === 'review_required') { delete flow.results[site.id]; return openDialog(site, action) }
-      say('stopped', reason(e, unanswered(site, action)), unanswered(site, action) && { retry: () => act(site, action, selection, true) })
+      if (action === 'publish' && here() && !unanswered(site, action) && publishProblem(e.code)) {
+        delete flow.results[site.id]
+        return publish(site, selection.domain, e.code)
+      }
+      say('stopped', action === 'publish' && !unanswered(site, action) && publishProblem(e.code, selection.domain) || reason(e, unanswered(site, action)),
+        unanswered(site, action) && { retry: () => act(site, action, selection, true) })
     } finally {
       stop()
       acting.delete(site.id)
     }
+  }
+
+  // One confirmation, where the domain is entered. It comes back only when the
+  // server finds a problem with that domain.
+  function publish(site, domain, code) {
+    const { title, text, label, ...more } = publishDialog(site, checkDomain, domain, code)
+    confirm(title, text, label, ({ Domain }) => act(site, 'publish', { domain: Domain }, false,
+      { elsewhere: code === 'dns_elsewhere' && Domain === domain }), more)
   }
 
   // The form. Leaving the page drops it. Nothing is sent before Deploy update.
@@ -294,5 +310,5 @@ export function siteUpdates({ s, c, curr, go, note, openDialog }) {
       flow.busy = false
     }
   }
-  return { open, act }
+  return { open, act, publish }
 }

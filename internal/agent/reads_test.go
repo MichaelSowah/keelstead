@@ -173,7 +173,7 @@ func (f *readHost) ManagementServices(context.Context) (management.ServiceList, 
 	return management.ServiceList{Services: []management.Service{}, Runtimes: []management.RuntimeUse{}}, f.failure
 }
 func (f *readHost) ManagementTarget(_ context.Context, server, inventory, id, domain string) error {
-	if f.binding.Server != server || f.binding.Inventory != inventory || f.binding.Environment != id || domain != "one.test" {
+	if f.binding.Server != server || f.binding.Inventory != inventory || f.binding.Environment != id || domain != "one.test" && domain != "earlier.test" {
 		return site.ErrMissing
 	}
 	return f.failure
@@ -375,6 +375,17 @@ func TestManagementJobVisibilityAndCodes(t *testing.T) {
 	check("review_hold", "pending", cli.ID, true)
 	set(cli.ID, actor, Review, h.binding)
 	check("review_hold", "pending", cli.ID, true)
+	// The held job can be older than the name of its site.
+	rename := func(name string) {
+		t.Helper()
+		_, err := l.s.db.Exec("UPDATE requests SET domain=? WHERE id=?", name, cli.ID)
+		must(t, err)
+	}
+	rename("earlier.test")
+	check("review_hold", "pending", cli.ID, true)
+	rename("two.test")
+	check("review_hold", "pending", "", true)
+	rename("one.test")
 	set(cli.ID, cli.Actor, "queued", h.binding)
 	check("older_job", "pending", "", true)
 	set(cli.ID, cli.Actor, "running", h.binding)

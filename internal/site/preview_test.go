@@ -38,3 +38,17 @@ func TestPreviewNamesAreReserved(t *testing.T) {
 		}
 	}
 }
+
+func TestTemporaryHost(t *testing.T) {
+	const name = "site-3f9a1c20.localhost"
+	if TemporaryHost(PreviewURL(name)) != name || PreviewURL(name) != "https://site-3f9a1c20.localhost:9443" {
+		t.Fatal(PreviewURL(name))
+	}
+	// Anything the operator wrote stays as it is.
+	for _, value := range []string{"", "https://", "https://" + name, "http://" + name + ":9443", "https://" + name + ":9443/", "https://" + name + ":9443/shop",
+		"https://shop.example.org", "https://shop.example.org:9443", "https://site-3f9a1c20.localhost.example.org:9443"} {
+		if TemporaryHost(value) != "" {
+			t.Error(value)
+		}
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"regexp"
+	"strings"
 )
 
 const (
@@ -26,6 +27,22 @@ var (
 // PreviewHost reports whether name is the temporary address of a private
 // site. Only a private site may have one, and it may have nothing else.
 func PreviewHost(name string) bool { return previewHost.MatchString(name) }
+
+// AddressVariable tells a Laravel application its own address.
+const AddressVariable = "APP_URL"
+
+// PreviewURL is where a browser opens a private site.
+func PreviewURL(host string) string { return "https://" + host + ":" + PreviewPort }
+
+// TemporaryHost returns the name in a value written by PreviewURL, or nothing.
+// The value alone does not tell which site it belongs to, or who wrote it.
+func TemporaryHost(value string) string {
+	host := strings.TrimSuffix(strings.TrimPrefix(value, "https://"), ":"+PreviewPort)
+	if !PreviewHost(host) || PreviewURL(host) != value {
+		return ""
+	}
+	return host
+}
 
 func NewPreviewHost() string {
 	var b [4]byte

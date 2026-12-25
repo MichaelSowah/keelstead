@@ -23,6 +23,7 @@ type actionFixture struct {
 	missing []string
 	setups  []management.Setup
 	preview string
+	dns     string
 	image   func(context.Context, string) (management.ImageLookup, error)
 }
 

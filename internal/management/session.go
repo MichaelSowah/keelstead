@@ -320,7 +320,7 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 				status = http.StatusBadRequest
 			case "setup_too_large":
 				status = http.StatusRequestEntityTooLarge
-			case "image_not_found", "image_private", "wrong_platform", "registry_unreachable", "setup_upgrade", "setup_pending":
+			case "image_not_found", "image_private", "wrong_platform", "registry_unreachable", "setup_upgrade", "setup_pending", "dns_missing", "dns_unavailable":
 				status = http.StatusConflict
 			default:
 				res.Code = "unavailable"

@@ -17,6 +17,8 @@ func TestDeploymentRequestShapes(t *testing.T) {
 		{"approve-repository", `{"repository":"ghcr.io/example/app:latest"}`},
 		{"launch", `{"origin":"http://127.0.0.1:15000","digest":""}`},
 		{"approve-origin", `{"origin":"http://127.0.0.1:9443"}`},
+		{"publish", `{}`}, {"publish", `{"domain":""}`}, {"publish", `{"domain":"Shop.example.org"}`}, {"publish", `{"domain":"site-3f9a1c20.localhost"}`},
+		{"publish", `{"domain":"shop.example.org","visibility":"public"}`}, {"publish", `{"domain":"shop.example.org","publish":true}`},
 		{"discard", `{"candidateId":"short"}`}, {"activate", `{"visibility":"public"}`},
 	} {
 		if _, ok := ParseDeployment(tc.op+"_preview", []byte(tc.body)); ok {

@@ -163,7 +163,11 @@ func (m SiteManager) ManagementTarget(ctx context.Context, server, inventoryID, 
 		if err != nil {
 			return err
 		}
-		if s.ServerID != server || s.Domain != domain {
+		own, err := db.OwnName(ctx, s, domain)
+		if err != nil {
+			return err
+		}
+		if s.ServerID != server || !own {
 			return site.ErrMissing
 		}
 		return nil
@@ -172,7 +176,8 @@ func (m SiteManager) ManagementTarget(ctx context.Context, server, inventoryID, 
 
 // ManagementActive checks a page of job bindings in one inventory read. A
 // binding is active only on the current server and inventory, with the
-// environment still active under the same domain.
+// environment still active under this name, or under the name it had before
+// it went online.
 func (m SiteManager) ManagementActive(ctx context.Context, targets []management.Target) ([]bool, error) {
 	out := make([]bool, len(targets))
 	if len(targets) == 0 {
@@ -194,7 +199,11 @@ func (m SiteManager) ManagementActive(ctx context.Context, targets []management.
 			if err != nil {
 				return err
 			}
-			out[i] = s.ServerID == t.Server && s.Domain == t.Domain
+			own, err := db.OwnName(ctx, s, t.Domain)
+			if err != nil {
+				return err
+			}
+			out[i] = s.ServerID == t.Server && own
 		}
 		return nil
 	})
@@ -472,7 +481,7 @@ func release(r inventory.Release, live int64) management.Release {
 
 var releaseActions = map[string]string{
 	"site.activate": "deploy", "site.rollback": "rollback", "site.promote": "promote",
-	"site.cutover": "cutover", "site.restart": "restart",
+	"site.cutover": "cutover", "site.publish": "publish", "site.restart": "restart",
 }
 
 func siteState(s site.Site) string {

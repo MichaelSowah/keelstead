@@ -115,6 +115,9 @@ func (h demoHost) ManagementEnvironment(_ context.Context, id string) (managemen
 				e.State = "local-active"
 			}
 		}
+		if former[id] != "" {
+			e.Revision, e.State = 2, "public-active"
+		}
 		return e, nil
 	}
 	d := time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)
@@ -520,7 +523,7 @@ func (h demoHost) ManagementTarget(ctx context.Context, server, inventory, id, d
 		return h.readHost.ManagementTarget(ctx, server, inventory, id, domain)
 	}
 	e, err := h.ManagementEnvironment(ctx, id)
-	if err != nil || server != h.binding.Server || inventory != h.binding.Inventory || e.ID != id || e.Domain != domain {
+	if err != nil || server != h.binding.Server || inventory != h.binding.Inventory || e.ID != id || e.Domain != domain && former[id] != domain {
 		return site.ErrMissing
 	}
 	return nil
@@ -588,6 +591,14 @@ func TestLocalDashboard(t *testing.T) {
 			if strings.HasPrefix(result.Job.Operation, "setup") && strings.HasPrefix(result.Job.Domain, "stops.") && result.Job.Operation == "setup" {
 				out = Result{State: Failed, Info: "readiness_failed"}
 			}
+			if id := result.Job.EnvironmentID; result.Job.Operation == "publish" {
+				if f := created[id]; strings.HasPrefix(chosen[id], "failed.") {
+					out = Result{State: Failed, Info: "https_failed"}
+				} else {
+					former[id], f.Domain = f.Domain, chosen[id]
+					created[id] = f
+				}
+			}
 			if err := l.s.finish(result.Job.ID, out); err != nil {
 				t.Error(err)
 			}
@@ -632,6 +643,18 @@ func (h demoHost) ManagementDeployment(ctx context.Context, id, op string, in ma
 	}
 	p := management.DeploymentPlan{Action: op, Type: e.Type, Domain: e.Domain, Revision: e.Revision, Health: "/ready", Config: 3, Memory: 256, Workers: 3, Scheduler: true, Visibility: "public", Candidate: in.Candidate, Repository: in.Repository, Origin: in.Origin, Release: in.Digest, Plan: strings.Repeat("c", 64)}
 	switch op {
+	case "publish":
+		if !e.Private {
+			return p, b, Refusal("invalid")
+		}
+		chosen[id], p.NewDomain, p.DNS = in.Address, in.Address, "here"
+		if strings.HasPrefix(in.Address, "missing.") {
+			p.DNS = "missing"
+		} else if strings.HasPrefix(in.Address, "away.") {
+			p.DNS = "elsewhere"
+		} else if strings.HasPrefix(in.Address, "taken.") {
+			return p, b, Refusal("domain_taken")
+		}
 	case "launch", "activate", "discard", "stage-launch", "stage-activate", "stage-discard", "stage-root", "stage-promote":
 		from := folders[id]
 		next := from
@@ -727,7 +750,8 @@ func (h demoHost) ManagementUpdate(_ context.Context, _ string, planned manageme
 
 // Sites created from the form. One whose name starts with "stops." fails its
 // health check once, before its variables were saved.
-var created, finished = map[string]management.Setup{}, map[string]bool{}
+// Former is the temporary address of a site that went online.
+var created, finished, former = map[string]management.Setup{}, map[string]bool{}, map[string]string{}
 
 // The other reads show a new site like the registered sample.
 func known(id string) string {

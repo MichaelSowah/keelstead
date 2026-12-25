@@ -192,6 +192,74 @@ async function busyPreview(ctx, own) {
   }
 }
 
+// Put online: one confirmation, on the page of the private site.
+async function publish({ p, report, sizes, name }) {
+  const button = (x) => p.getByRole('button', { name: x, exact: true })
+  const dialog = p.locator('.dialog')
+  const domain = dialog.getByLabel('Domain')
+  const result = p.locator('.reviewResult')
+  const sent = () => report.writes.filter((path) => path.endsWith('/publish')).length
+  const enter = async (x) => { await domain.fill(x); await dialog.getByRole('button', { name: 'Put online', exact: true }).click() }
+  await result.getByRole('button', { name: 'Dismiss result' }).click()
+  await button('Put online').click()
+  await dialog.getByRole('heading', { name: 'Put site online?' }).waitFor()
+  await dialog.getByText('It will replace the temporary address and anyone can visit over HTTPS. A .test domain stays local to this server.', { exact: false }).waitFor()
+  await dialog.getByText(name, { exact: true }).waitFor()
+  await sizes('publish', async () => {})
+  // A name that is no domain never reaches the server.
+  const before = report.writes.length
+  for (const wrong of ['shop', 'https://shop.example.org', name]) {
+    await enter(wrong)
+    await dialog.getByRole('alert').waitFor()
+  }
+  assert.equal(report.writes.length, before)
+  // The server refuses these. The dialog returns with what was typed.
+  for (const [x, words] of [['missing.example.org', 'does not point to a server yet'], ['taken.example.org', 'Another site on this server uses this domain']]) {
+    await enter(x)
+    await dialog.getByRole('alert').filter({ hasText: words }).waitFor()
+    assert.equal(await domain.inputValue(), x)
+  }
+  await sizes('publish-refused', async () => {})
+  // Elsewhere is only a warning. Another domain is checked again.
+  await enter('away.example.org')
+  await dialog.getByText('away.example.org points to another address.', { exact: false }).waitFor()
+  await sizes('publish-elsewhere', async () => {})
+  await enter('missing.example.org')
+  await dialog.getByRole('alert').waitFor()
+  assert.equal(sent(), 0)
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+  assert.equal(await result.count(), 0)
+  // No certificate: the site stays private and says so.
+  await button('Put online').click()
+  assert.equal(await domain.inputValue(), '')
+  await enter('failed.example.org')
+  await result.filter({ hasText: 'The site is still private. HTTPS did not start for the domain' }).waitFor({ timeout: 12000 })
+  await p.locator('.flowBanner').getByText('Only you can open this site').waitFor()
+  await sizes('publish-failed', async () => {})
+  // A lost reply repeats the same request.
+  const keys = []
+  const note = (r) => /\/publish$/.test(r.url()) && keys.push(r.headers()['idempotency-key'])
+  p.on('request', note)
+  await p.route('**/publish', (r) => r.abort(), { times: 1 })
+  await button('Put online').click()
+  await enter('away.example.org')
+  await dialog.getByText('points to another address', { exact: false }).waitFor()
+  await dialog.getByRole('button', { name: 'Put online', exact: true }).click()
+  await button('Retry same request').click()
+  await result.filter({ hasText: 'away.example.org is online over HTTPS.' }).waitFor({ timeout: 12000 })
+  p.off('request', note)
+  assert(keys.length === 2 && keys[0] === keys[1], keys.join())
+  await p.getByRole('heading', { name: 'away.example.org' }).first().waitFor()
+  await button('Visit site').waitFor()
+  assert.equal(await p.locator('.flowBanner').count(), 0)
+  assert.equal(await button('Put online').count(), 0)
+  await sizes('published', async () => {})
+  // The same page, also after a reload. Its history knows both names.
+  await p.reload()
+  await p.getByRole('heading', { name: 'away.example.org' }).first().waitFor()
+  await p.locator('.flowActivity').getByText('Put site online').first().waitFor()
+}
+
 async function privateSite({ p, ctx, base, report, sizes, signIn }) {
   const { draft, field, form } = tools({ p, base, report })
   // The server chooses the address.
@@ -222,9 +290,9 @@ async function privateSite({ p, ctx, base, report, sizes, signIn }) {
   await p.getByRole('heading', { name: second.split(':')[0] }).first().waitFor()
   const banner = p.locator('.flowBanner')
   await banner.getByText('Only you can open this site').waitFor()
-  assert(await p.getByRole('button', { name: 'Put online', exact: true }).isDisabled())
   assert.equal(await p.getByRole('button', { name: 'Visit site', exact: true }).count(), 0)
   await sizes('private-site', async () => {})
+  await publish({ p, report, sizes, name: second.split(':')[0] })
 
   // Open preview, through the real proxy, entry page, approval and check.
   const own = 'https://site-3f9a1c20.localhost:9443'

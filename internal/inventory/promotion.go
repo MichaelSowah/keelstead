@@ -49,7 +49,7 @@ func (s *Store) BeginPromotion(prod site.Site, target site.Candidate, p Promotio
 	r := stage.Active.Release()
 	// A production site keeps its own variables.
 	r.Names = prod.Active.Names
-	return s.beginCandidate(prod, r, prod.Revision, "", "", &p)
+	return s.beginCandidate(prod, r, prod.Revision, "", "", "", &p)
 }
 
 // Mark the private candidate in the transaction that creates it. A crash

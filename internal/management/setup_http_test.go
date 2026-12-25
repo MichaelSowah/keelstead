@@ -131,8 +131,8 @@ func TestImageLookupReply(t *testing.T) {
 		"image_not_found":      {409, ""},
 		"image_private":        {409, ""},
 		"wrong_platform":       {409, ""},
-		"registry_unreachable": {409, ""},
-		"busy":                 {429, ""},
+		"registry_unreachable": {409, ""}, "dns_missing": {409, ""}, "dns_unavailable": {409, ""},
+		"busy": {429, ""},
 	} {
 		w := setupPost("images/lookup", "", []byte(`{"image":"ghcr.io/team/shop:1.0"}`), func(*Request) Response {
 			return Response{Code: code, Image: image}

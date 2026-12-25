@@ -336,11 +336,11 @@ func (m SiteManager) discard(ctx context.Context, domain, id string) error {
 			return err
 		}
 		defer docker.Close()
-		cutover, e := db.IsCutover(id)
+		single, e := db.OneSwitch(id)
 		if e != nil {
 			return e
 		}
-		if cutover {
+		if single {
 			s.Recovery = false
 		}
 		return removeCandidate(db, docker, s, "discarded")
@@ -363,14 +363,14 @@ func (m SiteManager) reconcileCandidates(db *inventory.Store, h inventory.Server
 		if !c.Open() {
 			continue
 		}
-		cutover, e := db.IsCutover(c.ID)
+		single, e := db.OneSwitch(c.ID)
 		if e != nil {
 			return e
 		}
-		if cutover {
+		if single {
 			s.Recovery = false
 		}
-		if c.Step == "ready" && !cutover {
+		if c.Step == "ready" && !single {
 			isPromotion, err := db.IsPromotion(c.ID)
 			if err != nil {
 				return err

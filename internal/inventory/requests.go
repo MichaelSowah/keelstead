@@ -135,8 +135,12 @@ func (s *Store) FinishInterrupted(id, state, result string) error {
 		if op == "setup" || op == "setup-continue" {
 			return s.finishSetup(id, state, result)
 		}
-		if op == "update" {
-			st, info, e := s.UpdateOutcome(id)
+		if op == "update" || op == "publish" {
+			outcome := s.UpdateOutcome
+			if op == "publish" {
+				outcome = s.PublishOutcome
+			}
+			st, info, e := outcome(id)
 			if e != nil {
 				return e
 			}

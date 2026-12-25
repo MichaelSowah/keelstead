@@ -288,6 +288,17 @@ func insertSite(tx *sql.Tx, version int, serverID string, spec site.Spec, parent
 			return empty, errors.New("domain reserved by a staging upstream")
 		}
 	}
+	if version >= SetupSchemaVersion {
+		// A private site is going online under this name.
+		var moving bool
+		if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM address_changes a JOIN jobs j ON j.id=a.job_id
+ WHERE a.domain=? AND j.finished_at IS NULL)`, spec.Domain).Scan(&moving); err != nil {
+			return empty, err
+		}
+		if moving {
+			return empty, site.ErrConflict
+		}
+	}
 	if version >= 10 {
 		if _, err = tx.Exec(`INSERT INTO sites(id,server_id,domain,type,port,health,spa) VALUES(?,?,?,?,NULLIF(?,0),?,?)`, id, serverID, spec.Domain, spec.Type, spec.Port, spec.Health, spec.SPA); err != nil {
 			return empty, err

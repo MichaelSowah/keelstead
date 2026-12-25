@@ -153,15 +153,19 @@ func disableRoutes(ctx context.Context, db *inventory.Store, h inventory.Server,
 func pendingManagementRoute(db *inventory.Store) ([]routing.Config, error) {
 	if p, err := db.PendingRoute(); err != nil {
 		return nil, err
-	} else if p.ID != "" && p.Step == "switching" {
+	} else if p.ID != "" && (p.Step == "switching" || p.Address != "") {
 		s, err := db.Site(p.Domain)
 		if err != nil {
 			return nil, err
 		}
+		if p.Step == "draining" {
+			open, _, err := previewRoutes(db, p, s)
+			return []routing.Config{open}, err
+		}
 		if s.Candidate.ID != p.CandidateID || s.Revision+1 != p.Revision {
 			return nil, errors.New("inconsistent route journal")
 		}
-		_, next, _, err := configs(db, s, p.Mode)
+		_, next, _, err := configsAs(db, s, p.Address, p.Mode)
 		return []routing.Config{next}, err
 	}
 	var domain string

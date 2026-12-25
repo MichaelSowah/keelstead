@@ -8,6 +8,8 @@
 #   setup.py private    a private site from creation to retirement, then the
 #                       whole server on a replacement host. Needs LAB_CADDY.
 #   setup.py kill N private
+#   setup.py publish N  put private sites online and kill the agent at every
+#                       2nd write, starting at N. Needs LAB_CADDY.
 
 import base64
 
@@ -493,6 +495,144 @@ def kills(web, first, hidden=False):
     ok('agent killed at %d writes from write %d, every setup finished once' % (hits, first + 1))
 
 
+def gone(name, cookie=''):
+    """No route is left at this temporary address, whatever the browser has."""
+    try:
+        status, headers, _ = visit(name, '/up', cookie)
+    except OSError:
+        return
+    assert status == 421 or status == 401, (name, status, headers.items())
+    assert not list(pathlib.Path('/etc/caddy/keelstead').glob(name + '/*.live')), name
+
+
+def unserved(name):
+    """The visitors' listener has no route for this name. Once Caddy holds a
+    certificate for it, the answer is an empty page instead of no connection."""
+    answer = run('curl', '-s', '--noproxy', '*', '--max-time', '5', '--cacert', CA, '--resolve', name + ':8443:127.0.0.1', '-w', '|%{http_code}|%{size_download}|%header{server}|%header{x-powered-by}', 'https://' + name + ':8443/ks', ok=False)
+    print('     %s: curl %d, %r' % (name, answer.returncode, answer.stdout[-200:]), flush=True)
+    assert answer.stdout.startswith('|'), (name, answer.returncode, answer.stdout[:600])
+
+
+def unrouted(domain):
+    """Nothing is left of a name that was tried."""
+    left = list(pathlib.Path('/etc/caddy/keelstead').glob(domain + '/*.live'))
+    assert not left and domain not in pathlib.Path('/etc/caddy/Caddyfile').read_text(), (domain, left)
+    unserved(domain)
+
+
+def publish(web, env, domain, at=0):
+    plan = web.call('POST', 'environments/%s/publish/preview' % env, {'domain': domain})[1]
+    assert (plan['dns'], plan['newDomain'], plan['requires']) == ('here', domain, []), plan
+    return web.submit('publish', env, {'domain': domain}, {}, at)
+
+
+class Watch:
+    """One browser on the temporary address and one visitor on the domain, all
+    the time. Between them the site always answers."""
+    def __init__(self, name, domain, cookie, port=8443):
+        self.name, self.domain, self.cookie, self.port = name, domain, cookie, port
+        self.seen, self.log, self.dropped, self.done = [], [], 0, threading.Event()
+
+    def visitor(self):
+        with socket.create_connection(('127.0.0.1', self.port), timeout=5) as raw, ssl.create_default_context(cafile=CA).wrap_socket(raw, server_hostname=self.domain) as sock:
+            c = http.client.HTTPConnection(self.domain)
+            c.sock = sock
+            c.request('GET', '/up')
+            r = c.getresponse()
+            r.read()
+            return r.status if r.headers['X-Keelstead-Revision'] or r.status != 200 else 'empty'
+
+    def answers(self, ask):
+        # Caddy can drop a request that is under way when it reloads. That is
+        # no missing route, so ask once more and count it.
+        for _ in range(2):
+            start = time.time()
+            try:
+                got = ask()
+            except (OSError, http.client.HTTPException) as e:
+                got = repr(e)
+            self.log.append('%.3f-%.3f %s' % (start % 1000, time.time() % 1000, got))
+            if not re.match('RemoteDisconnected|ConnectionReset|SSLEOF|SSLZeroReturn', str(got)):
+                break
+            self.dropped += 1
+        return got == 200
+
+    def look(self):
+        while not self.done.is_set():
+            # In this order: the domain works before the address closes.
+            self.seen.append((self.answers(lambda: visit(self.name, '/up', self.cookie)[0]), self.answers(self.visitor)))
+            time.sleep(.01)
+
+    def __enter__(self):
+        self.thread = threading.Thread(target=self.look)
+        self.thread.start()
+        return self
+
+    def __exit__(self, *_):
+        self.done.set()
+        self.thread.join()
+        self.counts = {x: self.seen.count(x) for x in sorted(set(self.seen), reverse=True)}
+        print('     %s, %s (preview, domain): %s, %d dropped' % (self.name, self.domain, self.counts, self.dropped), flush=True)
+        if (False, False) in self.counts:
+            print('\n'.join(self.log[-60:]), flush=True)
+            print(run('journalctl', '--no-pager', '-n', '60', '-o', 'short-precise', '-u', 'caddy', '-u', 'keelstead-agent').stdout, flush=True)
+
+
+def settled(domain, env):
+    """One name, one route, one running release and one APP_URL."""
+    assert query('select domain from sites where id=?', env) == [(domain,)]
+    assert bool(query('select 1 from private_sites where site_id=?', env)) == private(domain)
+    assert get(domain, '/up')[0] == 200, domain
+    live = [p.parent.name for p in pathlib.Path('/etc/caddy/keelstead').glob('*/*.live')]
+    assert live.count(domain) == 1, (domain, live)
+    # Workers and the scheduler carry a role. The release itself has none.
+    listed = run('docker', 'ps', '--format', '{{.ID}} {{.Label "dev.keelstead.role"}}', '--filter', 'label=dev.keelstead.site=' + env).stdout.splitlines()
+    web = [x.strip() for x in listed if ' ' not in x.strip()]
+    assert len(web) == 1, (domain, web)
+    values = json.loads(run('docker', 'inspect', web[0]).stdout)[0]['Config']['Env']
+    assert 'APP_URL=https://' + domain + (':9443' if private(domain) else '') in values, [v for v in values if v.startswith('APP_URL')]
+
+
+def online(name, domain, env, cookie=''):
+    """The same site at its own domain, and nothing at the old address."""
+    settled(domain, env)
+    gone(name, cookie)
+    assert not query('select 1 from sites where domain=?', name)
+
+
+def publishes(web, first):
+    """Either still private or fully online, wherever the agent dies."""
+    counts, hits, at = {}, 0, first + 1
+    while True:
+        name, domain = reserve(web), 'online%d.test' % at
+        env, job = create(web, name, 'one', database=False, migrate=False, workers=0, scheduler=False, dailyBackup='', memoryMiB=256)
+        assert job['state'] == 'succeeded', (at, job)
+        cookie = opened(web, name)
+        killed, job = publish(web, env, domain, at)
+        found = '%s/%s' % (job['state'], job['resultCode'])
+        counts[found] = counts.get(found, 0) + 1
+        hits += killed
+        [[now]] = query('select domain from sites where id=?', env)
+        assert (job['state'], now) in [('succeeded', domain), ('failed', name)], (at, job, now)
+        if now == name:
+            # Still private, with no trace of the other name.
+            settled(name, env)
+            unrouted(domain)
+            _, job = publish(web, env, domain)
+            assert job['state'] == 'succeeded', (at, found, job)
+        online(name, domain, env, cookie)
+        silent()
+        retire(domain)
+        if not killed:
+            break
+        at += 2
+    ks('site', 'reconcile')
+    ks('doctor')
+    print('     ' + ', '.join('%s: %d' % i for i in sorted(counts.items())), flush=True)
+    assert hits > 2 and len(counts) > 1, (hits, counts)
+    ok('agent killed at %d writes from write %d, every site private or online' % (hits, first + 1))
+
+
 def signed_in(web):
     web.cookies = {}
     web.proof = web.call('GET', 'session')[1]['csrfToken']
@@ -651,6 +791,89 @@ def hidden(web):
         pass
     ok('a retired private site is gone, the other one still opens')
 
+    # Put online: first the restored copy, then the site itself.
+    status, body = web.call('POST', 'environments/%s/publish/preview' % env, {'domain': 'shop.example.org'})
+    assert (status, body['code']) == (409, 'dns_unavailable'), (status, body)
+    status, body = web.call('POST', 'environments/%s/publish/preview' % env, {'domain': other})
+    assert (status, body['code']) == (400, 'invalid'), (status, body)
+    cookie = opened(web, copy)
+    with Watch(copy, 'copy.test', cookie) as watch:
+        _, job = publish(web, second, 'copy.test')
+    assert job['state'] == 'succeeded' and job['siteActive'], job
+    assert (False, False) not in watch.counts and watch.seen[-1] == (False, True), watch.counts
+    online(copy, 'copy.test', second, cookie)
+    assert state('copy.test')['key'] == got['key'] and state('copy.test')['url'] == 'https://copy.test'
+    assert 'suspended' in ks('site', 'worker', 'copy.test', '--suspended').lower()
+    # They can be resumed on a real domain only, never under .test.
+    refused = run('keelstead', 'site', 'worker', 'copy.test', '--group=default', '--resume', ok=False)
+    assert refused.returncode and 'after public cutover' in refused.stdout, refused
+    retire('copy.test')
+    ok('a restored private site goes online, with its workers off')
+
+    # No certificate for a public domain: this lab has no network. The preview
+    # stays open for the whole wait and after it.
+    with open('/etc/hosts', 'a') as f:
+        f.write('203.0.113.9 shop.example.org\n')
+    # The agent can remember the old file for five seconds.
+    for _ in range(12):
+        status, plan = web.call('POST', 'environments/%s/publish/preview' % env, {'domain': 'shop.example.org'})
+        if status == 200:
+            break
+        time.sleep(1)
+    assert status == 200, (status, plan)
+    assert (plan['dns'], plan['newDomain'], plan['visibility']) == ('elsewhere', 'shop.example.org', 'public'), plan
+    cookie, start = opened(web, name), time.time()
+    with Watch(name, 'shop.example.org', cookie, 443) as watch:
+        _, job = web.submit('publish', env, {'domain': 'shop.example.org'}, {}, 0)
+    assert (job['state'], job['resultCode']) == ('failed', 'https_failed') and time.time() - start > 85, (job, time.time() - start)
+    assert list(watch.counts) == [(True, False)] and len(watch.seen) > 500, watch.counts
+    settled(name, env)
+    works(name, env, '1', True)
+    assert 'shop.example.org' not in pathlib.Path('/etc/caddy/Caddyfile').read_text()
+    ok('without a certificate the preview stays open for the whole wait')
+
+    early = field(ks('site', 'backup', name), 'Backup')
+    cookie = opened(web, name)
+    with Watch(name, 'shop.test', cookie) as watch:
+        _, job = publish(web, env, 'shop.test')
+    assert job['state'] == 'succeeded' and job['committedRevision'], job
+    assert (False, False) not in watch.counts and watch.seen[-1] == (False, True), watch.counts
+    online(name, 'shop.test', env, cookie)
+    after = works('shop.test', env, '1', True)
+    assert after['key'] == got['key'], (got, after)
+    status, page = web.call('GET', 'environments/%s/activity' % env)
+    done = [j['operation'] for j in page['items']]
+    assert done == ['publish', 'publish', 'start', 'stop', 'rollback', 'update', 'setup'][:len(done)] and len(done) > 2 and all(j['siteActive'] for j in page['items']), page
+    status, page = web.call('GET', 'environments/%s/releases' % env)
+    assert page['items'][0]['action'] == 'publish' and len(page['items']) > 2, page
+    status, plan = web.call('GET', 'environments/%s/rollback/preview' % env)
+    assert not plan['eligible'] and plan['refusal'] == 'configuration_changed', plan
+    _, job = web.submit('update', env, {'digest': lookup(web, 'two'), 'label': 'Public', 'backup': True}, {}, 0)
+    assert job['state'] == 'succeeded', job
+    works('shop.test', env, '2', True)
+    _, job = web.submit('rollback', env, {}, {}, 0)
+    assert job['state'] == 'succeeded' and state('shop.test')['release'] == '1', job
+    status, body = web.call('POST', 'environments/%s/publish/preview' % env, {'domain': 'again.test'})
+    assert (status, body['code']) == (400, 'invalid'), (status, body)
+    ks('backup', 'verify', field(ks('site', 'backup', 'shop.test'), 'Backup'))
+    ks('site', 'reconcile')
+    ks('doctor')
+    ok('the same site online: its data, key, processes, schedule and history, then an update and a rollback')
+
+    # A backup from before still opens, as a private site.
+    copy = 'site-%s.localhost' % secrets.token_hex(4)
+    restored(Site('shop.test'), copy, [], [('copy.test', 'this site is private')], early)
+    assert state(copy)['key'] == got['key'] and state('shop.test')['url'] == 'https://shop.test'
+    closed(copy)
+    retire(copy)
+    ok('a backup from before it went online restores as a private site')
+
+    # The whole-server restore below needs a private site as well.
+    name = reserve(web)
+    env, job = create(web, name, 'one', workers=0, scheduler=False, memoryMiB=256)
+    assert job['state'] == 'succeeded', job
+    unserved(name)
+
     silent()
     logs = run('journalctl', '--no-pager', '-o', 'cat').stdout
     audit = ks('audit', 'export')
@@ -689,7 +912,9 @@ def moved():
     operator = Browser()
     assert state(name)['key'] == key
     closed(name)
-    assert run('curl', '-s', '--noproxy', '*', '--max-time', '5', '--cacert', CA, '--resolve', name + ':8443:127.0.0.1', 'https://' + name + ':8443/ks', ok=False).returncode
+    # A public site now shares the server with it.
+    unserved(name)
+    assert state('shop.test')['url'] == 'https://shop.test'
     ks('site', 'reconcile')
     ks('doctor')
     ok('whole server restored: the private site keeps its address and stays private')
@@ -700,7 +925,7 @@ def main():
     if sys.argv[1] == 'replacement':
         return moved()
     # The whole flow runs on a new installation, the others on an old server.
-    new = sys.argv[1] in ('whole', 'private') or sys.argv[-1] == 'private'
+    new = sys.argv[1] in ('whole', 'private', 'publish') or sys.argv[-1] == 'private'
     install('overlay2', new)
     listen(5015, Tagged)
     if not new:
@@ -719,7 +944,7 @@ def main():
         saved_data()
         ks('agent', 'resume')
         ok('schema 28 refuses a setup, schema 29 accepts it')
-    {'whole': whole, 'plain': plain, 'stops': stops, 'private': hidden}.get(sys.argv[1], lambda w: kills(w, int(sys.argv[2]), sys.argv[-1] == 'private'))(web)
+    {'whole': whole, 'plain': plain, 'stops': stops, 'private': hidden, 'publish': lambda w: publishes(w, int(sys.argv[2]))}.get(sys.argv[1], lambda w: kills(w, int(sys.argv[2]), sys.argv[-1] == 'private'))(web)
     print('SETUP-OK')
 
 

@@ -95,7 +95,7 @@ func (s *Store) BeginRelease(item site.Site, r site.Release, expected int64) (si
 	if err := s.Upgrade(); err != nil {
 		return site.Candidate{}, err
 	}
-	return s.beginCandidate(item, r, expected, "", "", nil)
+	return s.beginCandidate(item, r, expected, "", "", "", nil)
 }
 
 // BeginCI keeps the active folder and variables. A CI key cannot choose them.
@@ -106,10 +106,12 @@ func (s *Store) BeginCI(item site.Site, image, actor, mode string) (site.Candida
 	if err := s.Upgrade(); err != nil {
 		return site.Candidate{}, err
 	}
-	return s.beginCandidate(item, site.Release{Image: image, Folder: item.Active.Folder, Names: item.Active.Names}, item.Revision, actor, mode, nil)
+	return s.beginCandidate(item, site.Release{Image: image, Folder: item.Active.Folder, Names: item.Active.Names}, item.Revision, actor, mode, "", nil)
 }
 
-func (s *Store) beginCandidate(item site.Site, r site.Release, expected int64, actor, mode string, promotion *Promotion) (site.Candidate, error) {
+// A release made for one switch names that switch in only. No other operation
+// may publish it.
+func (s *Store) beginCandidate(item site.Site, r site.Release, expected int64, actor, mode, only string, promotion *Promotion) (site.Candidate, error) {
 	var c site.Candidate
 	image := r.Image
 	if err := item.Allows(image); err != nil {
@@ -133,8 +135,8 @@ func (s *Store) beginCandidate(item site.Site, r site.Release, expected int64, a
 	}
 	id := uuid.NewString()
 	op := "site.private"
-	if actor == "" && mode == "public" && item.Recovery && item.Stopped {
-		op = "site.cutover.prepare"
+	if only != "" {
+		op = only + prepareSuffix
 	}
 	if _, err = tx.Exec("INSERT INTO jobs(id,operation,target,step) VALUES(?,?,?,'pulling')", id, op, item.ID); err != nil {
 		return c, err
@@ -234,7 +236,7 @@ func (s *Store) AdvanceCandidate(c *site.Candidate, next, platform, imageID stri
 		}
 	}
 	if err = change(tx, `UPDATE jobs SET step=?,finished_at=CASE WHEN ? IN ('ready','failed','discarded') THEN CURRENT_TIMESTAMP END
-        WHERE id=? AND operation IN ('site.private','site.cutover.prepare') AND step=?`, next, next, c.ID, c.Step); err != nil {
+        WHERE id=? AND operation IN ('site.private','site.cutover.prepare','site.publish.prepare') AND step=?`, next, next, c.ID, c.Step); err != nil {
 		return err
 	}
 	if next == "discarded" {

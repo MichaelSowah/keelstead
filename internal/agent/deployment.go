@@ -132,6 +132,8 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 		refusal = "unavailable"
 	case !preview && (len(p.Missing) > 0 || p.MissingKey):
 		refusal = "invalid"
+	case !preview && p.DNS == "missing":
+		refusal = "dns_missing"
 	case preview:
 		if days := expiryDays[op]; days > 0 {
 			p.IfAcceptedNow = a.now().Unix() + days*86400

@@ -5,6 +5,7 @@ package routing
 
 import (
 	"bytes"
+	"context"
 	"crypto/tls"
 	"encoding/pem"
 	"errors"
@@ -171,6 +172,83 @@ func TestPrivateSiteLifecycle(t *testing.T) {
 	// A block that is gone or changed is not accepted as this server's own.
 	if c.Check(ctx, next, s) == nil {
 		t.Fatal("accepted a file without the guard")
+	}
+}
+
+// A site going online has its public name and its guarded address at the same
+// time. Either one can be taken away without touching the other, also after a
+// crash that left only part of a step on disk.
+func TestPrivateSiteGoesOnline(t *testing.T) {
+	const name = "shop.example.org"
+	s := privateRoute(privateName, 30002)
+	online := route(name, 30003)
+	online.ID, online.Mode, online.Revision = privateID, "public", 2
+	render := func(list ...site.Site) Config {
+		t.Helper()
+		cfg, err := Render(list)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cfg
+	}
+	before, both, after := render(s), render(online, s), render(online)
+	died := errors.New("killed")
+	for _, final := range []bool{true, false} {
+		for _, fail := range []string{"", "validate", "reload"} {
+			t.Run(map[bool]string{true: "online", false: "private"}[final]+fail, func(t *testing.T) {
+				c, base, _ := managementFixture(t)
+				ctx := t.Context()
+				must := func(err error) {
+					t.Helper()
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
+				markers := func(domain string) string {
+					files, err := filepath.Glob(filepath.Join(filepath.Dir(c.path), "keelstead", domain, "*"))
+					must(err)
+					for i := range files {
+						files[i] = filepath.Base(files[i])
+					}
+					return strings.Join(files, " ")
+				}
+				must(c.Toggle(ctx, base, apiID, true, socketOK))
+				must(c.Install(ctx, base, before, false))
+				private, err := os.ReadFile(c.path)
+				must(err)
+				must(c.Install(ctx, before, both, false))
+				raw, err := os.ReadFile(c.path)
+				must(err)
+				if !bytes.Contains(raw, []byte("https://"+privateName+":9443 {")) || !bytes.Contains(raw, []byte("https://"+name+" {")) || markers(privateName) != "30002-1.live" || markers(name) != "30003-2.live" {
+					t.Fatal(markers(privateName), markers(name), string(raw))
+				}
+				to, item := before, s
+				if final {
+					to, item = after, online
+				}
+				validate, reload := c.validate, c.reload
+				switch fail {
+				case "validate":
+					c.validate = func(context.Context, string) error { return died }
+				case "reload":
+					c.reload = func(context.Context) error { return died }
+				}
+				if err = c.Restore(ctx, both, to, item); (err != nil) != (fail != "") {
+					t.Fatal(err)
+				}
+				c.validate, c.reload = validate, reload
+				must(c.Restore(ctx, both, to, item))
+				raw, err = os.ReadFile(c.path)
+				must(err)
+				if final {
+					if bytes.Contains(raw, []byte(privateName)) || markers(privateName) != "" || markers(name) != "30003-2.live" {
+						t.Fatal(markers(privateName), string(raw))
+					}
+				} else if !bytes.Equal(raw, private) || markers(name) != "" || markers(privateName) != "30002-1.live" {
+					t.Fatal(markers(name), string(raw))
+				}
+			})
+		}
 	}
 }
 

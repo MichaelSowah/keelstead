@@ -313,10 +313,9 @@ def promote(st, site, *extra, stdin=None, schema=()):
     return preview
 
 
-def restored(site, target, checks, wrong=()):
+def restored(site, target, checks, wrong=(), bid=None):
     """Back up one site and open a private copy from the decrypted archive."""
-    out = ks('site', 'backup', site.domain)
-    bid = field(out, 'Backup')
+    bid = bid or field(ks('site', 'backup', site.domain), 'Backup')
     ks('backup', 'verify', bid)
     [sealed] = [p for p in pathlib.Path('/var/lib/keelstead/backups', bid).iterdir() if p.suffix == '.age']
     plain = LAB / (target + '.tar')

@@ -43,6 +43,9 @@ export function updateView(job: UpdateJob, name: string) {
   const view = (kind: string, title: string, text: string, actions: string[] = []) =>
     ({ kind, title, text, actions, steps, done: steps.filter(s => s.state === 'done').length })
   const op = job.operation
+  // Before it ends, a reload knows only the private address.
+  const putting = op === 'publish'
+  const site = own ? 'The site' : name
   const failed = own ? 'The update didn’t finish' : 'The update didn’t go online'
   const online = (op === 'restart' ? 'Restarted. ' : '') + 'Revision r' + job.committedRevision + (own ? ' is ready in your private preview.' : ' is online.')
   const safety = validID(job.safetyBackup!) ? 'The backup made before them is ' + job.safetyBackup + '. ' : ''
@@ -52,16 +55,19 @@ export function updateView(job: UpdateJob, name: string) {
   if (['queued', 'waiting', 'running', 'background'].includes(job.state)) {
     const wait = job.state !== 'running' && job.waitCode && job.waitCode !== 'none' ? waitReasons[job.waitCode] : ''
     const doing = { restart: 'Restarting ', start: 'Starting ' }[op] || 'Updating '
+    if (putting) return view('working', 'Putting ' + (own ? 'the site' : name) + ' online', wait || 'It stays private until HTTPS works.')
     return view('working', op === 'discard' ? 'Keeping the current version' : doing + name,
       wait || (op === 'start' ? own ? 'The preview opens again after its health check.' : 'Traffic resumes after its health check.' : 'The current version stays in place until all checks pass.'))
   }
   if (job.state === 'succeeded')
-    return view('done', 'Ready ' + name, op === 'discard' ? 'Update cancelled. Revision r' + job.revision + ' is unchanged.'
+    return view('done', 'Ready ' + name, putting ? site + ' is online over HTTPS.' : op === 'discard' ? 'Update cancelled. Revision r' + job.revision + ' is unchanged.'
       : op === 'start' ? own ? 'Your private preview is running again.' : name + ' is online again.' : online)
   if (job.state === 'switched')
-    return view('review', 'The new version needs a check', online + ' Check workers, the scheduler and cleanup before acknowledging this job.', ['job'])
+    return view('review', 'The new version needs a check', (putting ? site + ' is online over HTTPS.' : online) + ' Check workers, the scheduler and cleanup before acknowledging this job.', ['job'])
   if (!['failed', 'cancelled'].includes(job.state))
     return view('review', 'Keelstead could not confirm the result', 'Do not try again. Check the job and the site first.', ['job'])
+  if (putting) return view('stopped', 'The site didn’t go online', 'The site is still private. ' +
+    (job.state === 'cancelled' ? 'Nothing was changed.' : jobResult(job.state, job.resultCode)), ['overview'])
   if (op === 'start') return view('stopped', name + ' didn’t start', jobResult(job.state, job.resultCode), ['overview'])
   if (op === 'restart') return view('stopped', 'The restart didn’t finish', kept + jobResult(job.state, job.resultCode) +
     (job.resultCode?.endsWith('drain_pending') ? ' Activate or discard the waiting copy on Deployments before you try again.' : ''), ['overview'])
@@ -98,6 +104,7 @@ interface Ask {
   operation?: string
   password?: string
   accept(plan: any): boolean
+  elsewhere?: boolean
   body(plan: any): object
 }
 // Review, check the plan, then submit once. After an uncertain reply run sends
@@ -112,6 +119,9 @@ export function reviewed(send: Send, ask: Ask) {
         signal.throwIfAborted()
         const asks = needs(plan?.requires)
         if (!plan || !ask.accept(plan) || !/^[a-f0-9]{64}$/.test(plan.planDigest)) throw new Failure(409, 'stale_plan')
+        // Only a plan for a domain says where it points.
+        if (plan.dns === 'missing') throw new Failure(409, 'dns_missing')
+        if (plan.dns === 'elsewhere' && !ask.elsewhere) throw new Failure(409, 'dns_elsewhere')
         if (!asks || asks.domain || asks.password && !ask.password || plan.publish !== false || plan.missing?.length || plan.missingKey)
           throw new ReviewRequired(plan)
         const next = { key: crypto.randomUUID(), body: ask.body(plan) }
@@ -135,10 +145,11 @@ export function reviewed(send: Send, ask: Ask) {
 
 // One click on a site that is online. Anything the server still wants to ask
 // is refused here.
-export function oneRequest(send: Send, site: { id: string; name: string; rev: number }, action: string, selection: { candidateId?: string }, password = '') {
+export function oneRequest(send: Send, site: { id: string; name: string; rev: number }, action: string, selection: { candidateId?: string; domain?: string }, password = '', more: { elsewhere?: boolean } = {}) {
   const ask = reviewed(send, {
-    id: site.id, action, selection, password,
-    accept: plan => plan.action === action && (plan.candidateId || '') === (selection.candidateId || '') && plan.domain === site.name && plan.revision === site.rev,
+    id: site.id, action, selection, password, ...more,
+    accept: plan => plan.action === action && (plan.newDomain || '') === (selection.domain || '') &&
+      (!selection.domain || ['here', 'elsewhere', 'missing'].includes(plan.dns)) && (plan.candidateId || '') === (selection.candidateId || '') && plan.domain === site.name && plan.revision === site.rev,
     body: plan => ({ ...selection, expectedRevision: plan.revision, planDigest: plan.planDigest })
   })
   return {
@@ -155,9 +166,9 @@ export function openRequests(send: Send) {
   return {
     unanswered: (site: { id: string }, action: string) => Object.hasOwn(open, name(site, action)),
     clear() { for (const key of Object.keys(open)) delete open[key] },
-    async send(site: { id: string; name: string; rev: number }, action: string, selection: object, signal: AbortSignal, retry = false, password = '') {
+    async send(site: { id: string; name: string; rev: number }, action: string, selection: object, signal: AbortSignal, retry = false, password = '', more = {}) {
       const key = name(site, action)
-      const ask = retry && open[key] || oneRequest(send, site, action, selection, password)
+      const ask = retry && open[key] || oneRequest(send, site, action, selection, password, more)
       open[key] = ask
       try {
         return await ask.run(signal)

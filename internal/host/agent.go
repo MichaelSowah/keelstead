@@ -317,6 +317,10 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 				result = deploymentRefusal(e)
 				return nil
 			}
+			if p.DNS == "missing" {
+				result = agent.Result{State: agent.Failed, Info: "dns_missing"}
+				return nil
+			}
 			if r.Operation == "setup-continue" {
 				// The password was asked for exactly when the review said so.
 				selection.Migrate = p.Migrate
@@ -456,7 +460,7 @@ func deploymentRefusal(err error) agent.Result {
 		switch code {
 		case "insufficient_storage":
 			return agent.Result{State: agent.Failed, Info: agent.BackupStorageFailure}
-		case "capacity", "drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "domain_taken", "setup_upgrade", "candidate_pending", "site_stopped", "migration_target", "database_incomplete", "setup_pending", "unavailable":
+		case "capacity", "drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "domain_taken", "setup_upgrade", "candidate_pending", "site_stopped", "migration_target", "database_incomplete", "setup_pending", "settings_pending", "dns_unavailable", "unavailable":
 			return agent.Result{State: agent.Failed, Info: string(code)}
 		}
 	}
@@ -520,6 +524,8 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 		}
 	case "stop", "start", "restart":
 		err = m.Lifecycle(ctx, r.Domain, r.Operation, r.ExpectedRevision)
+	case "publish":
+		err = m.PutOnline(ctx, r.Domain, r.Selection.Address, r.ExpectedRevision)
 	case "memory":
 		err = m.updateSite(ctx, r.Domain, false, func(db *inventory.Store, s site.Site) error { return db.SetMemory(s, r.Selection.Memory) })
 	case "approve-origin":
@@ -634,7 +640,7 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 			}
 		}
 		var process *processOutcome
-		moves := r.Operation == "activate" || r.Operation == "restart" || r.Operation == "update"
+		moves := r.Operation == "activate" || r.Operation == "restart" || r.Operation == "update" || r.Operation == "publish"
 		if r.PlanDigest != "" && moves && result.State == agent.Failed && errors.As(err, &process) && process.code == "drain_pending" {
 			result.Info = "worker_drain_pending"
 		}
@@ -669,8 +675,12 @@ func (m SiteManager) changeError(db *inventory.Store, r agent.Request) agent.Res
 	if rev > 0 {
 		return switched(rev)
 	}
-	if r.Operation == "update" {
-		if state, info, e := db.UpdateOutcome(r.ID); e == nil {
+	if r.Operation == "update" || r.Operation == "publish" {
+		outcome := db.UpdateOutcome
+		if r.Operation == "publish" {
+			outcome = db.PublishOutcome
+		}
+		if state, info, e := outcome(r.ID); e == nil {
 			return agent.Result{State: state, Info: info}
 		}
 		return review
@@ -800,10 +810,17 @@ func interruptedOutcome(db *inventory.Store, id string) (agent.Result, error) {
 	if err != nil {
 		return interrupted, err
 	}
+	op, e := db.RequestOperation(id)
+	if e == nil && op == "publish" {
+		state, info, e := db.PublishOutcome(id)
+		if state == "" && e == nil {
+			return switched(rev), nil
+		}
+		return agent.Result{State: state, Info: info}, e
+	}
 	if rev > 0 {
 		return switched(rev), nil
 	}
-	op, e := db.RequestOperation(id)
 	if e != nil {
 		return interrupted, e
 	}
@@ -886,7 +903,7 @@ func (m SiteManager) Recover(j agent.Job) agent.Result {
 	if j.Operation == copyAction && m.recoverUpload(j) != nil {
 		return interrupted
 	}
-	if inStages(j.Operation) {
+	if inStages(j.Operation) || j.Operation == "publish" {
 		return m.recoverUpdate(j, 30*time.Second)
 	}
 	res := interrupted

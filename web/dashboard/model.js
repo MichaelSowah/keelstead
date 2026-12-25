@@ -1221,6 +1221,7 @@ export function createModel(source) {
     newDB,
     showDestination: provided.showDestination,
     openSite: provided.openSite,
+    publishSite: provided.publishSite,
     restartSite: provided.restartSite,
     siteProgress: provided.siteProgress,
     checkCapture: provided.checkCapture,

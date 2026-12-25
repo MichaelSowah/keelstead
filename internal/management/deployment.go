@@ -57,6 +57,8 @@ type Selection struct {
 	Label string `json:"label,omitempty"`
 	// Update the database with the new version before it goes online.
 	Migrate bool `json:"migrate,omitempty"`
+	// The public name of a private site that goes online.
+	Address string `json:"domain,omitempty"`
 	// The creation form of a new site, or the values Continue asked for.
 	Setup *Setup `json:"setup,omitempty"`
 }
@@ -140,6 +142,10 @@ type DeploymentPlan struct {
 
 	// A migration runs on a database that can already hold data.
 	Migrate bool `json:"migratesData,omitempty"`
+	// The public name a private site gets, and where it points today: "here",
+	// "elsewhere" or "missing". A proxy also counts as elsewhere.
+	NewDomain string `json:"newDomain,omitempty"`
+	DNS       string `json:"dns,omitempty"`
 	// The site a creation form makes, its stages still to do in order, and
 	// the names Keelstead supplies or leaves to the developer.
 	Environment string   `json:"environmentId,omitempty"`
@@ -221,7 +227,7 @@ func Requires(p DeploymentPlan) []string {
 		domain, password = p.Publish, p.Publish
 	case "update", "setup-continue":
 		domain, password = false, p.Migrate
-	case "setup", "start", "stop", "restart", "memory", "launch", "discard",
+	case "setup", "publish", "start", "stop", "restart", "memory", "launch", "discard",
 		"approve-repository", "database-create", "uploads-enable",
 		"worker-enable", "worker-disable", "worker-scale", "scheduler-enable", "scheduler-disable",
 		"host-backup", "site-backup-offsite", "site-push", "host-push", "site-verify", "host-verify",
@@ -248,7 +254,7 @@ func DeploymentAction(op string) bool {
 		return true
 	}
 	switch op {
-	case "setup", "setup-continue", "stage-copy-uploads", "retire", "stage-retire", "stage-promote", "stage-prepare", "stage-create", "stage-seed", "start", "stop", "restart", "update", "memory", "approve-origin", "approve-repository", "launch", "discard", "activate":
+	case "setup", "setup-continue", "publish", "stage-copy-uploads", "retire", "stage-retire", "stage-promote", "stage-prepare", "stage-create", "stage-seed", "start", "stop", "restart", "update", "memory", "approve-origin", "approve-repository", "launch", "discard", "activate":
 		return true
 	}
 	return false
@@ -417,6 +423,9 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 		}
 	case "stop", "start", "restart":
 		ok = true
+	case "publish":
+		name, err := site.Domain(in.Address)
+		ok = take("domain") && err == nil && name == in.Address && site.CheckCustomerDomain(name) == nil
 	case "memory":
 		ok = take("memoryMiB") && in.Memory >= 128 && in.Memory <= 65536
 	case "approve-origin":

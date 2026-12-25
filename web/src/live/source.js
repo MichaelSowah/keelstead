@@ -16,6 +16,7 @@ import { calendarDay, sl } from '../../dashboard/model.js'
 import { serviceSite, targetLabel } from '../../dashboard/serving.js'
 import { siteSetup } from './setup.js'
 import { siteUpdates, sleep } from './updates.js'
+import { domainError } from '../../dashboard/siteDraft.js'
 
 const host = location.hostname
 const stateLabel = (state) =>
@@ -535,12 +536,13 @@ const aliases = {
   Databases: 'Database'
 }
 
-function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, open, dismiss, note, jump, centerActiveTab, confirm, modal }) {
+function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, open, dismiss, note, jump, centerActiveTab, confirm, modal, validDomain, exists }) {
   const router = useRouter()
   const route = useRoute()
   const c = useConsole({ allSites: true, accepted: (id, jobId, revision) => follow(id, jobId, revision) })
   provide('deploymentFailure', c.lookupFailure)
-  const updates = siteUpdates({ s, c, curr, note, go: (...args) => go(...args), openDialog: (site, action) => review(site, action) })
+  const updates = siteUpdates({ s, c, curr, note, go: (...args) => go(...args), openDialog: (site, action) => review(site, action),
+    confirm, checkDomain: domain => domainError(domain, validDomain, exists) })
   siteSetup({ s, c, go: (...args) => go(...args) })
   const oneClick = site => site.container && !site.staging && !site.privateRecovery && site.rev > 0
   const deployment = (site, verb, ...rest) => ['restart', 'start'].includes(verb) && oneClick(site) ? updates.act(site, verb) : review(site, verb, ...rest)
@@ -982,7 +984,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
     const notes = []
     const steps = []
     // A private site has no public name to return to.
-    if (own && r.private) notes.push('Restored copy of ' + r.publicName + '. It stays private.')
+    if (own && r.private) notes.push('Restored copy of ' + r.publicName + '. Only you can open it until you put it online.')
     else if (r.private) {
       notes.push('Private recovery copy of ' + r.publicName + '. Public traffic is unchanged until cutover.', cutoverNotes[r.cutover])
       if (r.cutover === 'stop_web') steps.push('keelstead site stop ' + name)
@@ -997,7 +999,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
         'Kept off after the restore: ' +
           [...workers.map((g) => g.group + ' (' + g.replicas + (g.replicas === 1 ? ' worker' : ' workers') + ')'), ...(workers.length < saved.length ? ['scheduler'] : [])].join(', ') +
           '. ' +
-          (own && r.private ? 'They stay off in a restored private site.' : r.private ? 'Resume them after cutover.' : 'Review and resume them on the server.')
+          (own && r.private ? 'Put the site online, then resume them on the server.' : r.private ? 'Resume them after cutover.' : 'Review and resume them on the server.')
       )
     if ((saved === null || saved.length) && !(own && r.private)) {
       if (r.private) steps.push('# After cutover:')
@@ -1288,6 +1290,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
     stopSite: site => shortcut(site, 'power'),
     restartSite: site => shortcut(site, 'restart'),
     siteProgress: (site, result) => result.setup ? router.push('/environments#add-site/progress/' + result.job) : result.update ? router.push({ name: 'site', params: { id: site.id }, hash: '#deploy-update/' + result.job }) : taskDetails({ id: result.job }),
+    publishSite: site => updates.publish(site),
     showDestination,
     sourceSettings(site) {
       const enabled = (!site.staging || site.stagingOf) && !site.privateRecovery && site.type !== 2

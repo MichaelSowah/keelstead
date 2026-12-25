@@ -67,7 +67,7 @@ export const validWorker = (w: Worker) => typeof w.group === 'string' && /^[a-z0
 export interface Release {
   revision: number
   publishedAt: string
-  action: 'deploy' | 'rollback' | 'promote' | 'cutover' | 'restart' | 'other'
+  action: 'deploy' | 'rollback' | 'promote' | 'cutover' | 'publish' | 'restart' | 'other'
   visibility: 'public' | 'local'
   source: 'ci' | 'operator'
   live: boolean
@@ -77,7 +77,7 @@ export interface Release {
 }
 export const validRelease = (r: Release) => Number.isSafeInteger(r.revision) && r.revision > 0 &&
   typeof r.publishedAt === 'string' && !Number.isNaN(Date.parse(r.publishedAt)) &&
-  ['deploy', 'rollback', 'promote', 'cutover', 'restart', 'other'].includes(r.action) &&
+  ['deploy', 'rollback', 'promote', 'cutover', 'publish', 'restart', 'other'].includes(r.action) &&
   ['public', 'local'].includes(r.visibility) && ['ci', 'operator'].includes(r.source) && typeof r.live === 'boolean' && validFolder(r.folder) &&
   typeof r.label === 'string' && [...r.label].length <= 128
 // A site address and the certificate local Caddy presents for it.
@@ -156,7 +156,7 @@ export interface AuditEvent {
   revision: number; job: string; outcome: string; count: number
 }
 export interface AuditList { items: AuditEvent[] }
-export const deploymentActions = ['stage-copy-uploads','stage-expire-7','stage-expire-14','stage-expire-30','stage-expire-off','site-schedule','host-schedule','site-unschedule','host-unschedule','host-backup','site-backup-offsite','site-verify','host-verify','site-push','host-push','database-create','worker-scale','worker-disable','worker-enable','scheduler-enable','scheduler-disable','env-set','env-unset','uploads-enable','retire','stage-retire','stage-promote','stage-approve-repository','stage-approve-origin','stage-memory','stage-launch','stage-root','stage-discard','stage-activate', 'stage-prepare', 'stage-create', 'stage-seed', 'approve-repository','approve-origin','setup','setup-continue','launch','update','activate','discard','start','stop','restart','memory']
+export const deploymentActions = ['stage-copy-uploads','stage-expire-7','stage-expire-14','stage-expire-30','stage-expire-off','site-schedule','host-schedule','site-unschedule','host-unschedule','host-backup','site-backup-offsite','site-verify','host-verify','site-push','host-push','database-create','worker-scale','worker-disable','worker-enable','scheduler-enable','scheduler-disable','env-set','env-unset','uploads-enable','retire','stage-retire','stage-promote','stage-approve-repository','stage-approve-origin','stage-memory','stage-launch','stage-root','stage-discard','stage-activate', 'stage-prepare', 'stage-create', 'stage-seed', 'approve-repository','approve-origin','setup','setup-continue','publish','launch','update','activate','discard','start','stop','restart','memory']
 // Where an operator request goes, or '' when it does not exist. The first call
 // reviews. The second has a key and submits.
 export function actionPath(action: string, id: string, key?: string) {

@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"sync"
 	"time"
 
@@ -157,20 +158,37 @@ func (m SiteManager) switchSite(ctx context.Context, domain, id, mode string, ex
 }
 
 func (m SiteManager) publish(ctx context.Context, db *inventory.Store, s site.Site, mode, op string, docker candidateEngine) error {
+	return m.publishAs(ctx, db, s, "", mode, op, docker)
+}
+
+// publishAs also gives a private site its first public name.
+func (m SiteManager) publishAs(ctx context.Context, db *inventory.Store, s site.Site, address, mode, op string, docker candidateEngine) error {
+	// The new release already runs as the site it is about to become.
+	renamed := op == "site.cutover" || op == publishOp
 	if !s.Direct() {
 		release := s
-		if op == "site.cutover" {
+		if renamed {
 			release.Recovery = false
 		}
 		if err := checkCandidateBridge(ctx, db, docker, release); err != nil {
 			return err
 		}
 	}
-	before, after, next, err := configs(db, s, mode)
+	before, after, next, err := configsAs(db, s, address, mode)
 	if err != nil {
 		return err
 	}
-	p, err := db.BeginRoute(s, mode, op)
+	var p inventory.Change
+	var key []byte
+	if op == publishOp {
+		if key, err = os.ReadFile(m.host.key()); err != nil {
+			return err
+		}
+		defer clear(key)
+		p, err = db.BeginPublishRoute(s, address, mode)
+	} else {
+		p, err = db.BeginRoute(s, mode, op)
+	}
 	if err != nil {
 		return err
 	}
@@ -191,9 +209,12 @@ func (m SiteManager) publish(ctx context.Context, db *inventory.Store, s site.Si
 	} else if errors.Is(err, routing.ErrUntouched) {
 		return errors.Join(err, m.abortSwitch(db, p, s, false))
 	}
+	if err != nil && op == publishOp {
+		err = errors.Join(agent.Refusal("https_failed"), err)
+	}
 	if err == nil && !s.Direct() {
 		probe := s
-		if op == "site.cutover" {
+		if renamed {
 			probe = next
 		}
 		err = checkReady(ctx, docker, probe)
@@ -203,8 +224,19 @@ func (m SiteManager) publish(ctx context.Context, db *inventory.Store, s site.Si
 	}
 	// A commit error can be ambiguous. Consult SQLite again on reconcile
 	// rather than routing away from an already committed revision.
-	if err = db.CommitRoute(p); err != nil {
+	if op == publishOp {
+		next.Config, err = db.CommitPublish(p, s, key)
+		next.Active.Config = next.Config
+	} else {
+		err = db.CommitRoute(p)
+	}
+	if err != nil {
 		return fmt.Errorf("commit outcome uncertain; run keelstead site reconcile: %w", err)
+	}
+	if op == publishOp {
+		if err = m.closePreview(ctx, db, p, next); err != nil {
+			return err
+		}
 	}
 	if s.Direct() {
 		return db.FinishRoute(p.ID, true)
@@ -213,10 +245,20 @@ func (m SiteManager) publish(ctx context.Context, db *inventory.Store, s site.Si
 }
 
 func configs(db *inventory.Store, s site.Site, mode string) (routing.Config, routing.Config, site.Site, error) {
+	return configsAs(db, s, "", mode)
+}
+
+// configsAs keeps the temporary address of a private site beside its public
+// name. See closePreview.
+func configsAs(db *inventory.Store, s site.Site, address, mode string) (routing.Config, routing.Config, site.Site, error) {
 	next := s
-	if s.Recovery && mode == "public" {
+	if address != "" || s.Recovery && mode == "public" {
 		var e error
-		next, e = db.CutoverTarget(s)
+		if address != "" {
+			next, e = db.PublishTarget(s, address)
+		} else {
+			next, e = db.CutoverTarget(s)
+		}
 		if e != nil {
 			return routing.Config{}, routing.Config{}, site.Site{}, e
 		}
@@ -224,11 +266,17 @@ func configs(db *inventory.Store, s site.Site, mode string) (routing.Config, rou
 	next.Revision++
 	next.Mode = mode
 	next.Active = s.Candidate
-	before, after, err := renderChange(db, next)
+	routes := []site.Site{next}
+	if address != "" {
+		routes = append(routes, s)
+	}
+	before, after, err := renderChange(db, routes...)
 	return before, after, next, err
 }
 
-func renderChange(db *inventory.Store, next site.Site) (routing.Config, routing.Config, error) {
+// renderChange returns the routes as they are recorded and with one site as
+// given. Only a site that is going online has two entries.
+func renderChange(db *inventory.Store, next ...site.Site) (routing.Config, routing.Config, error) {
 	items, err := db.Sites()
 	if err != nil {
 		return routing.Config{}, routing.Config{}, err
@@ -237,15 +285,18 @@ func renderChange(db *inventory.Store, next site.Site) (routing.Config, routing.
 	if err != nil {
 		return routing.Config{}, routing.Config{}, err
 	}
-	for i, item := range items {
-		if item.ServerID != next.ServerID {
+	var changed []site.Site
+	for _, item := range items {
+		if item.ServerID != next[0].ServerID {
 			return routing.Config{}, routing.Config{}, errors.New("foreign site in route set")
 		}
-		if item.ID == next.ID {
-			items[i] = next
+		if item.ID == next[0].ID {
+			changed = append(changed, next...)
+		} else {
+			changed = append(changed, item)
 		}
 	}
-	after, err := routing.Render(items)
+	after, err := routing.Render(changed)
 	return before, after, err
 }
 
@@ -405,7 +456,7 @@ func (m SiteManager) repairRoute(ctx context.Context, db *inventory.Store, h inv
 		return errors.New("foreign route change")
 	}
 	if p.Step == "switching" && s.Candidate.ID == p.CandidateID && s.Revision+1 == p.Revision {
-		before, after, _, err := configs(db, s, p.Mode)
+		before, after, _, err := configsAs(db, s, p.Address, p.Mode)
 		if err != nil {
 			return err
 		}
@@ -414,14 +465,20 @@ func (m SiteManager) repairRoute(ctx context.Context, db *inventory.Store, h inv
 	if p.Step != "draining" || s.Active.ID != p.CandidateID || s.Revision != p.Revision {
 		return errors.New("inconsistent route journal")
 	}
-	committed, _, err := renderChange(db, s)
-	if err != nil {
-		return err
-	}
-	verifyCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
-	defer cancel()
-	if err = m.router.Confirm(verifyCtx, committed, s); err != nil {
-		return err
+	if p.Address != "" {
+		if err = m.closePreview(ctx, db, p, s); err != nil {
+			return err
+		}
+	} else {
+		committed, _, err := renderChange(db, s)
+		if err != nil {
+			return err
+		}
+		verifyCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
+		defer cancel()
+		if err = m.router.Confirm(verifyCtx, committed, s); err != nil {
+			return err
+		}
 	}
 	if s.Direct() {
 		return db.FinishRoute(p.ID, true)

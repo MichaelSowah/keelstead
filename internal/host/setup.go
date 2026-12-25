@@ -29,6 +29,7 @@ import (
 type siteTools struct {
 	database setupDatabase
 	timers   func() scheduler
+	points   func(ctx context.Context, name string) (string, error)
 }
 
 type setupDatabase interface {
@@ -170,9 +171,9 @@ func setupSettings(f management.Setup, saved map[string]site.Setting) map[string
 		add("APP_ENV", site.Setting{Value: "production"})
 		address := "https://" + f.Domain
 		if f.Access == "private" {
-			address += ":" + site.PreviewPort
+			address = site.PreviewURL(f.Domain)
 		}
-		add("APP_URL", site.Setting{Value: address})
+		add(site.AddressVariable, site.Setting{Value: address})
 		add("LOG_CHANNEL", site.Setting{Value: "stderr"})
 		add("VIEW_COMPILED_PATH", site.Setting{Value: "/tmp/views"})
 	}

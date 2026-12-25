@@ -57,6 +57,12 @@ export function jobResult(state: string, result: string) {
   if (result === 'port_reserved') return 'This port is reserved or in use by a managed container.'
   if (result === 'port_range_overlap') return 'The server’s temporary ports overlap the local service range.'
   if (result === 'unavailable') return 'A required check was unavailable. Review the site before trying again.'
+  if (result === 'dns_missing') return 'The domain does not point to a server yet. Add its DNS record, wait a few minutes and try again.'
+  if (result === 'dns_unavailable') return 'The server could not look up the domain. Try again in a moment.'
+  if (result === 'https_failed') return 'HTTPS did not start for the domain, usually because no certificate was issued. Check that the domain reaches this server on ports 80 and 443, then try again.'
+  if (result === 'publish_failed') return 'The change did not finish. Try again.'
+  if (result === 'settings_pending') return 'Saved settings are not in use yet. Restart the site first.'
+  if (result === 'setup_pending') return 'The setup of this site is not finished. Finish it first.'
   if (result === 'capacity') return 'There is not enough memory for this change.'
   if (result === 'network_capacity') return 'There are not enough free addresses on the release network.'
   if (result === 'scheduler_legacy') return 'The Laravel scheduler did not stop. This older container needs a reviewed replacement from the CLI.'
@@ -118,7 +124,7 @@ const operations: Record<string, string> = {
   register: 'Register application', backup: 'Capture backup', deploy: 'Deploy release', rollback: 'Roll back release', promote: 'Promote release',
   setup: 'Create site', 'setup-continue': 'Continue site setup', update: 'Deploy update', migrate: 'Run migration', discard: 'Discard candidate', launch: 'Deploy privately', activate: 'Activate release',
   'approve-repository': 'Approve repository', 'approve-origin': 'Approve origin',
-  start: 'Start site', stop: 'Stop site', restart: 'Restart site', memory: 'Change memory'
+  publish: 'Put site online', start: 'Start site', stop: 'Stop site', restart: 'Restart site', memory: 'Change memory'
 }
 export function jobName(job: { operation: string; scope: string }) {
   if (job.operation === 'backup' && job.scope === 'server') return 'Full backup'
@@ -138,7 +144,7 @@ export const waitReasons: Record<string, string> = {
 }
 
 // How each release was published.
-export const actionNames = { deploy: 'Deploy', rollback: 'Rollback', promote: 'Promotion from staging', cutover: 'Cutover', restart: 'Restarted', other: 'Other change' }
+export const actionNames = { deploy: 'Deploy', rollback: 'Rollback', promote: 'Promotion from staging', cutover: 'Cutover', publish: 'Put online', restart: 'Restarted', other: 'Other change' }
 export function releaseTitle(r: Pick<Release, 'label' | 'action' | 'source'>) {
   const plain = r.action === 'deploy' && r.source !== 'ci'
   const action = actionNames[r.action] + (r.source === 'ci' ? ' (CI)' : '')

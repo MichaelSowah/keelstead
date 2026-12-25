@@ -4,7 +4,7 @@ import { computed } from 'vue'
 import { useDashboard } from '../../dashboard/context.js'
 import '../../dashboard/styles/flow.css'
 
-const { curr, s, deploy, backup, rollback, off, openSite, siteProgress } = useDashboard()
+const { curr, s, deploy, backup, rollback, off, openSite, publishSite, siteProgress } = useDashboard()
 const result = computed(() => s.update.results[curr.value.id])
 const working = computed(() => result.value?.kind === 'working')
 const reason = computed(() => (working.value ? 'Wait for the running change to finish.' : undefined))
@@ -21,7 +21,8 @@ const reason = computed(() => (working.value ? 'Wait for the running change to f
     <template v-if="s.page === 'Overview'">
       <UButton variant="link" color="neutral" :class="curr.stopped || curr.registered ? 'primary' : 'btn'" v-bind="off('deploy')"
         :disabled="working || off('deploy').disabled" :title="reason" @click="deploy(curr)"><Icon name="rocket" /> Deploy</UButton>
-      <UButton v-if="curr.privatePreview && !curr.registered" variant="link" color="neutral" class="primary" v-bind="off('publishSite')">
+      <UButton v-if="curr.privatePreview && !curr.registered" variant="link" color="neutral" class="primary"
+        :disabled="working || curr.stopped" :title="reason || (curr.stopped ? 'Start the site first.' : undefined)" @click="publishSite(curr)">
         <Icon name="globe" /> Put online
       </UButton>
       <UButton v-else-if="!curr.stopped && !curr.registered" variant="link" color="neutral" class="primary" @click="openSite(curr)">

@@ -252,12 +252,7 @@ func (s *Store) BeginCutover(item site.Site) (site.Candidate, error) {
 	if _, err := s.CutoverTarget(item); err != nil {
 		return site.Candidate{}, err
 	}
-	return s.beginCandidate(item, item.Active.Release(), item.Revision, "", "public", nil)
-}
-func (s *Store) IsCutover(id string) (bool, error) {
-	var found bool
-	err := s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM jobs WHERE id=? AND operation='site.cutover.prepare')", id).Scan(&found)
-	return found, err
+	return s.beginCandidate(item, item.Active.Release(), item.Revision, "", "", cutoverOp, nil)
 }
 
 func upgradeRecovery(tx *sql.Tx, v int) error {

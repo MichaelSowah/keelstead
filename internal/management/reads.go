@@ -94,7 +94,7 @@ type SuspendedGroup struct {
 }
 
 // Release is one published revision of a site. Action is "deploy",
-// "rollback", "promote", "cutover", "restart" or "other"; Visibility is
+// "rollback", "promote", "cutover", "publish", "restart" or "other"; Visibility is
 // "public" or "local"; Source is "ci" or "operator". Image references and
 // actor IDs never leave the agent.
 type Release struct {
@@ -368,6 +368,7 @@ var AuditEvents = map[string]bool{
 	"stop.accepted": true, "stop.transition": true,
 	"start.accepted": true, "start.transition": true,
 	"restart.accepted": true, "restart.transition": true,
+	"publish.accepted": true, "publish.transition": true,
 	"update.accepted": true, "update.transition": true,
 	"memory.accepted": true, "memory.transition": true,
 

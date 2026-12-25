@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/engine"
@@ -33,6 +34,7 @@ const setupPassword = "mail-<value>-private"
 type setupDocker struct {
 	*replicaDocker
 	pull, migrated, process func() error
+	starting                func() error
 	env                     site.Environment
 	command                 site.Environment
 	args                    []string
@@ -58,7 +60,15 @@ func (d *setupDocker) Pull(ctx context.Context, image string) (string, error) {
 }
 func (d *setupDocker) Create(ctx context.Context, s site.Site, env site.Environment) (string, error) {
 	d.env = env
-	return d.replicaDocker.Create(ctx, s, env)
+	_, e := d.replicaDocker.Create(ctx, s, env)
+	return "container-" + s.Candidate.ID, e
+}
+func (d *setupDocker) Remove(ctx context.Context, s site.Site) error {
+	if id := s.Candidate.ContainerID; id != "" && id != "container-"+s.Candidate.ID {
+		return errors.New("wrong cleanup target")
+	}
+	s.Candidate.ContainerID = ""
+	return d.replicaDocker.Remove(ctx, s)
 }
 func (d *setupDocker) Command(_ context.Context, s site.Site, env site.Environment, args []string, out io.Writer) (int, error) {
 	if len(args) > 2 && args[1] == "-r" {
@@ -90,6 +100,12 @@ func (d *setupDocker) Command(_ context.Context, s site.Site, env site.Environme
 	}
 	d.pg.tables = d.pg.tables || !d.elsewhere
 	return 0, nil
+}
+func (d *setupDocker) Start(ctx context.Context, s site.Site) error {
+	if d.starting != nil {
+		return d.starting()
+	}
+	return d.replicaDocker.Start(ctx, s)
 }
 func answer(token string) string {
 	sum := sha256.Sum256([]byte(token))
@@ -139,13 +155,14 @@ type setupHost struct {
 	docker *setupDocker
 	pg     *setupPostgres
 	units  string
+	key    age.Identity
 	ctl    func() error
 }
 
 func setupHostLab(t *testing.T, schema int) *setupHost {
 	t.Helper()
-	m, base := deploymentLabAt(t, schema)
-	h := &setupHost{SiteManager: m, docker: &setupDocker{replicaDocker: &replicaDocker{processDocker: &processDocker{stageDocker: &stageDocker{testDocker: base}, owners: map[string]string{}},
+	m, base, key := deploymentLabKey(t, schema)
+	h := &setupHost{SiteManager: m, key: key, docker: &setupDocker{replicaDocker: &replicaDocker{processDocker: &processDocker{stageDocker: &stageDocker{testDocker: base}, owners: map[string]string{}},
 		live: map[string]string{}, identities: map[string]site.Process{}, stuck: map[string]bool{}}}, pg: &setupPostgres{}, units: t.TempDir()}
 	h.docker.pg = h.pg
 	var e error
