@@ -7,8 +7,11 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"errors"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/inventory"
@@ -111,4 +114,41 @@ func TestLoginHealthAdvice(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
+}
+
+// Caddy makes the certificate of a new address in the background after a
+// reload. Until then it answers with a TLS internal error.
+func TestEnableWaitsForCertificate(t *testing.T) {
+	unready := errors.New("remote error: tls: internal error")
+	synctest.Test(t, func(t *testing.T) {
+		begun := time.Now()
+		got, err := reachListener(t.Context(), func(context.Context) (string, error) {
+			if time.Since(begun) < 3*time.Second {
+				return "", unready
+			}
+			return "fingerprint", nil
+		})
+		must(t, err)
+		if got != "fingerprint" || time.Since(begun) > 4*time.Second {
+			t.Fatal(got, time.Since(begun))
+		}
+	})
+	// A real conflict still ends, with its own reason.
+	synctest.Test(t, func(t *testing.T) {
+		begun := time.Now()
+		_, err := reachListener(t.Context(), func(context.Context) (string, error) { return "", unready })
+		if !errors.Is(err, unready) || time.Since(begun) < 9*time.Second || time.Since(begun) > 11*time.Second {
+			t.Fatal(err, time.Since(begun))
+		}
+	})
+	// Nobody waits for a command that was cancelled.
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		begun := time.Now()
+		_, err := reachListener(ctx, func(context.Context) (string, error) { return "", unready })
+		if !errors.Is(err, unready) || time.Since(begun) != 0 {
+			t.Fatal(err, time.Since(begun))
+		}
+	})
 }

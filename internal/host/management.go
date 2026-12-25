@@ -261,6 +261,24 @@ func disableAccess(ctx context.Context) error {
 	return agent.DisableAccess(ctx, filepath.Join(production.data, "queue.db"))
 }
 
+// reachListener gives Caddy time to make the certificate of the dashboard's
+// address. It does so in the background, after a reload has returned.
+func reachListener(ctx context.Context, probe func(context.Context) (string, error)) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	for {
+		fingerprint, err := probe(ctx)
+		if err == nil {
+			return fingerprint, nil
+		}
+		select {
+		case <-ctx.Done():
+			return "", err
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
 func ToggleAPI(ctx context.Context, on bool) (string, error) {
 	if !on {
 		if err := Supported(); err != nil {
@@ -348,7 +366,7 @@ func ToggleAPI(ctx context.Context, on bool) (string, error) {
 		}
 		var fingerprint string
 		if err == nil {
-			fingerprint, err = target.Probe(ctx)
+			fingerprint, err = reachListener(ctx, target.Probe)
 			if err == nil && (!state.Enabled() || !admin.Enabled(ctx)) {
 				err = admin.Control(ctx, "api.enable")
 			}
