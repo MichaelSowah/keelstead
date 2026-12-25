@@ -39,11 +39,15 @@ module.exports = async function addSiteDraft(page, check) {
         if (name !== 'PHP') await click('Change type')
       }
       assert.equal(await health.inputValue(), '/health')
-      await preset('WordPress', '/health')
-      for (const name of ['Create a private MySQL database', 'Enable multisite'])
-        assert(await draft.getByRole('checkbox', { name }).isDisabled())
-      assert(await button('Not connected yet', draft).isDisabled())
-      await check('wordpress-preset-' + width)
+      for (const choice of ['WordPress', 'WooCommerce']) {
+        await preset(choice, '/health')
+        await draft.getByRole('heading', { name: 'Add ' + choice + ' site' }).waitFor()
+        for (const name of ['Create a private MySQL database', 'Enable multisite'])
+          assert(await draft.getByRole('checkbox', { name }).isDisabled())
+        assert.equal(await draft.getByText(/PostgreSQL/).count(), 0)
+        assert(await button('Not connected yet', draft).isDisabled())
+        await check(choice.toLowerCase() + '-preset-' + width)
+      }
       await preset('Laravel', '/up')
       assert(await draft.getByRole('checkbox', { name: 'Create a private PostgreSQL database' }).isEnabled())
       await preset('Generic PHP', '/health')

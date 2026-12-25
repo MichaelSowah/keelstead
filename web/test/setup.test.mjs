@@ -25,6 +25,7 @@ test('only a PHP image site is created on the server today', () => {
   assert(!creates({ ...form(), source: 'git' }))
   assert(!creates({ ...form('PHP'), preset: 'Symfony' }))
   assert(!creates({ ...form('PHP'), preset: 'WordPress' }))
+  assert(!creates({ ...form('PHP'), preset: 'WooCommerce' }))
   assert(!creates(form('Go')))
 })
 

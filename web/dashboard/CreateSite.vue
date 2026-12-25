@@ -230,7 +230,7 @@ async function submit() {
               /></label>
             </template>
           </div>
-          <small v-if="unavailable">WordPress setup, MySQL and multisite · Not connected yet</small>
+          <small v-if="unavailable">{{ f.preset }} setup, MySQL and multisite · Not connected yet</small>
           <UCheckbox v-if="wordpress" v-model="f.multi" :disabled="unavailable" label="Enable multisite" />
           <UCheckbox
             :key="wordpress ? 'mysql' : 'postgres'"

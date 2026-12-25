@@ -25,7 +25,7 @@ const databaseNames = [
 const laravelNames = ['APP_KEY', 'APP_ENV', 'APP_URL', 'LOG_CHANNEL', 'VIEW_COMPILED_PATH']
 const bytes = (text) => new TextEncoder().encode(text).length
 export const isLaravel = (f) => f.type === 0 && f.preset === 'Laravel'
-export const isWordPress = (f) => f.type === 0 && f.preset === 'WordPress'
+export const isWordPress = (f) => f.type === 0 && ['WordPress', 'WooCommerce'].includes(f.preset)
 export const previewAddress = () => 'site-' + crypto.randomUUID().slice(0, 8) + '.localhost:9443'
 
 // Sample the names expected from the setup review. Never put values in the summary.
