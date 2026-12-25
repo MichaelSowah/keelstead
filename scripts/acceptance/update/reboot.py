@@ -103,13 +103,16 @@ def judge_stop(web, site, last):
         beats = len(site.noted(role + '-beats'))
         waited(site, role + '-beats', beats + 1)
     expect('before.test', (200, 'before web'))
-    ks('doctor')
+    # A backup that was cut off stays visible until the next one is complete.
+    doctor = run('keelstead', 'doctor', ok=False)
+    cut = kind == 'failed/failed' and 'manual/kill.test unfinished' in doctor.stdout
+    assert doctor.returncode == (3 if cut else 0) and doctor.stdout.count('WARN') == cut and 'FAIL' not in doctor.stdout, (last['at'], doctor.returncode, doctor.stdout)
     # Only now. Everything above works without the operator.
     if kind.startswith('switched/'):
         run('keelstead', 'job', 'ack', job['id'], ok=False)
     counts = last['counts']
     counts[kind] = counts.get(kind, 0) + 1
-    print('     stop %-5s at write %3d: %s' % (last['how'], last['at'], kind), flush=True)
+    print('     stop %-5s at write %3d: %s%s' % (last['how'], last['at'], kind, ', its backup was cut off' if cut else ''), flush=True)
 
 
 def turn():
