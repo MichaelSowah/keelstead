@@ -25,7 +25,8 @@ push here. Keep the reviewed checkout fixed. Record UTC and IDs privately throug
 for copies. A break is possible after A, after B, before C, after D and before F.
 
 1. The approval for C is separate and is asked for again right before it.
-   Stopping after B leaves a working server on inventory 28.
+   Stopping after B leaves a working server on inventory 28. To end the run there,
+   or later without the public site, use [closing early](#closing-early).
 2. Whether the reviewed commits may be pushed to public `dev` before B. The
    dashboard links to its own source, so that commit must be readable.
 3. One new domain name for E, with access to its DNS. See
@@ -575,7 +576,7 @@ fetch_set() (
   if test $control = yes; then files+=(CONTROL.sha256); fi
   for f in "${files[@]}"; do scp "root@$H:$src/$f" "$p/"; done
   id=$(cat "$p/id")
-  [[ "$id" =~ ^[a-f0-9-]{36}$ ]]
+  [[ "$id" =~ ^[a-f0-9-]{36}$ ]] || exit 1
   for f in receipt.json archive.tar.age; do
     printf 'get -a %s %s\n' "/var/lib/keelstead/backups/$id/$f" "$p/$f"
   done | sftp -l 5600 -b - "root@$H"
@@ -1050,8 +1051,9 @@ date -u
 ```
 
 **Mandatory before every action** that starts, replaces or stops a container of a
-test site, run `registry_ok` in the host shell. Never rely
-on cached layers. Deploy, restart and rollback pull by digest. See
+test site, run `registry_ok` in the host shell. This is a precaution for the
+rehearsal. Restart and rollback can reuse an image that is still on the server, after
+checking it. They pull it only when it is missing. Never rely on that here. See
 [tunnel loss](#tunnel-loss) before any retry. Keep the same tunnel open
 until block 33.
 
@@ -1107,29 +1109,32 @@ fresh() {
     "$W/before-console" "$W/actions" -
 }
 note() {
-  local want=${2:-succeeded} row id op state n
-  row=$(fresh)
-  if test -z "$row"; then echo 'NOT RECORDED: no new job yet. Run note again.'; return 0; fi
-  test "$(wc -l <<<"$row")" = 1
+  local want=${2:-succeeded} row='' id op state='' n
+  for n in {1..60}; do
+    row=$(fresh) || return 1
+    test -z "$row" || break
+    sleep 2
+  done
+  if test -z "$row"; then echo 'STOP: no new job'; return 1; fi
+  if test "$(wc -l <<<"$row")" != 1; then echo 'STOP: more than one new job' "$row"; return 1; fi
   read -r id op <<<"$row"
   echo "$id $op"
-  test "$op" = "$1"
-  for n in {1..60}; do
-    keelstead job status "$id" >"$W/job.now"
+  if test "$op" != "$1"; then echo "STOP: expected $1"; return 1; fi
+  for n in {1..150}; do
+    keelstead job status "$id" >"$W/job.now" || return 1
     state=$(python3 -c 'import json,sys
-print(json.load(open(sys.argv[1]))["Job"]["State"])' "$W/job.now")
+print(json.load(open(sys.argv[1]))["Job"]["State"])' "$W/job.now") || return 1
     case "$state" in queued|waiting|running|background) sleep 2 ;; *) break ;; esac
   done
-  case "$state" in queued|waiting|running|background)
-    echo "NOT RECORDED: still $state. Run note again."
-    return 0 ;;
-  esac
   python3 -c 'import json,sys
 j=json.load(open(sys.argv[1]))["Job"]
-print(j["State"],j["Started"],j["Finished"],j["Result"])' "$W/job.now"
-  test "$state" = "$want"
-  mv "$W/job.now" "$W/job-$id"
-  printf '%s %s\n' "$id" "$state" >>"$W/actions"
+print(j["State"],j["Started"],j["Finished"],j["Result"])' "$W/job.now" || return 1
+  if test "$state" != "$want"; then echo "STOP: $state, expected $want. Not recorded."; return 1; fi
+  mv "$W/job.now" "$W/job-$id" || return 1
+  printf '%s %s\n' "$id" "$state" >>"$W/actions" || return 1
+  row=$(fresh) || return 1
+  if test -n "$row"; then echo 'STOP: another new job' "$row"; return 1; fi
+  echo "RECORDED $id"
   date -u
 }
 # steady NAME SECONDS: about four requests a second, each on a new connection
@@ -1173,6 +1178,11 @@ reloads one-site
 ```
 
 Expect exactly one new reload, for the new hostname.
+
+`note` records one finished job. It waits up to two minutes for the job to appear and
+five for its end. No job, a second job, another action, another result or a job that
+is still running closes the host shell, so nothing after it runs. See
+[a lost host shell](#a-lost-host-shell).
 
 ### 15. Mac and browser · Owner looks at 28 and restarts the site once
 
@@ -1318,8 +1328,8 @@ note backup
 
 The identical submission must return the original successful job and archive,
 with no new work. **This is the last point with a simple return.** The owner
-decides here whether to go on to C. To stop here, run blocks 32 and 33 for the
-one test site, then blocks 34 and 35 on inventory 28.
+decides here whether to go on to C. To end the run here, use
+[closing early](#closing-early) instead of blocks 31 and 32.
 
 ## C · Upgrade the inventory to 29
 
@@ -1788,6 +1798,7 @@ read -r -p 'Test domain: ' pub
 
 ```bash
 want=$(dig +short A hello.keelstead.dev @1.1.1.1)
+[[ "$want" =~ ^[0-9.]+$ ]] || exit 1
 test "$(dig +short A "$pub" @1.1.1.1)" = "$want"
 test -z "$(dig +short AAAA "$pub" @1.1.1.1)"
 ```
@@ -1829,14 +1840,15 @@ got=json.load(open(sys.argv[1])); print(got)
 if (got["test"],got["release"],got["extra"],got["app_url"],got["link"])!=(
     "ks041-laravel","1",True,sys.argv[2],sys.argv[2]+"/steady"): raise SystemExit("unexpected answer")
 PY
-awk 'tolower($1)=="x-keelstead-revision:"{sub(/\r$/,"",$2); print "revision",$2; exit $2!=5}' "$M/online.headers"
+awk 'tolower($1)=="x-keelstead-revision:"{sub(/\r$/,""); n++; fields=NF; v=$2}
+     END{print n+0,"revision header:",v; exit !(n==1 && fields==2 && v=="5")}' "$M/online.headers"
 if grep -i '^x-keelstead-access' "$M/online.headers"; then exit 1; fi
-openssl s_client -connect "$pub:443" -servername "$pub" </dev/null 2>/dev/null |
+{ openssl s_client -connect "$pub:443" -servername "$pub" </dev/null 2>/dev/null || true; } |
   openssl x509 -noout -issuer -subject -dates | tee "$M/online.certificate"
 curl -sS --noproxy '*' --max-time 20 -o /dev/null -w '%{http_code} %{redirect_url}\n' "http://$pub/"
 ```
 
-Expect 200, certificate check 0, a public issuer such as Let's Encrypt, this name and a redirect
+Expect 200, certificate check 0, exactly one revision header with 5, a public issuer such as Let's Encrypt, this name and a redirect
 from `http` to the same `https` address. The owner opens the domain in an **ordinary** browser
 that does not trust the server's own CA. It must show the page without a warning.
 
@@ -1927,8 +1939,21 @@ site that is already retired and goes on with the rest.
 Expect 12 reloads: management off and one for each of the two hostnames.
 Files, databases, history and backups of the retired sites stay on the host.
 
-The owner now removes the DNS record of the test domain. In the primary Mac shell
-`curl --max-time 10 "https://$pub/"` must fail.
+The owner now removes the DNS record of the test domain. In the primary Mac shell:
+
+```bash
+curl -fsS --noproxy '*' --max-time 10 -o /dev/null https://hello.keelstead.dev/
+code=0
+curl -sS --noproxy '*' --max-time 10 -o /dev/null "https://$pub/" || code=$?
+case "$code" in
+  6) echo 'offline: the name has no address' ;;
+  35) echo 'offline: the server refuses the name' ;;
+  *) echo "STOP: curl ended with $code"; exit 1 ;;
+esac
+```
+
+The first request proves that the Mac and the server are reachable. The second must fail
+with 6, or with 35 while a resolver still remembers the old record.
 
 ### 33. Mac and host · Close the registry and the ledger
 
@@ -1980,11 +2005,20 @@ for (op,state),n in sorted(total.items()): print(op,state,n)
 print("actions",len(actions))
 PY
 }
+# ledger_is LINE...: the recorded result must be exactly these lines
+ledger_is() {
+  printf '%s\n' "$@" | cmp - "$W/ledger.txt" || { echo 'STOP: other jobs'; return 1; }
+  echo 'PASSED: ledger'
+}
 ledger | tee "$W/ledger.txt"
 ```
 
-Expect `backup` 1, `publish` 1 succeeded and 1 failed, `restart` 2, `rollback` 1,
-`setup` 1 and `update` 1, 8 in total. Refused or cancelled dialogs and command line
+```bash
+ledger_is 'backup succeeded 1' 'publish failed 1' 'publish succeeded 1' 'restart succeeded 2' \
+  'rollback succeeded 1' 'setup succeeded 1' 'update succeeded 1' 'actions 8'
+```
+
+Refused or cancelled dialogs and command line
 changes create no job.
 
 ### 34. Host reviewer → Mac owner · Final checks and verified backup
@@ -2029,7 +2063,7 @@ lists every reload since block 1. In the primary Mac shell run
 both blocks and review both the raw logs and the summary.
 
 ```bash
-scp "root@$H:/root/ks041/{edge.log,local.log,all.caddy-log}" "$M/"
+scp "root@$H:/root/ks041/"{edge.log,local.log,all.caddy-log} "$M/"
 (cd "$M"; shasum -a 256 public.log edge.log local.log all.caddy-log)
 ```
 
@@ -2082,6 +2116,88 @@ keys under owner control until separate cleanup approval. Report observed
 availability only. Sampling cannot exclude a shorter interruption. **F-1 stays open
 whatever the result.**
 
+## Closing early
+
+Use this instead of blocks 31 and 32 when the run ends without a public test site.
+**It needs its own owner approval**, for retiring the test sites that exist, the final
+full backup and management off. No purge and no cleanup.
+
+| The run ends after | Test sites | Jobs | Reloads |
+| --- | --- | ---: | ---: |
+| B, or C | the restart site | 2 | 4 |
+| D | the restart site and the private site | 6 | 7 |
+| the failed Put online of block 28 | both | 7 | 9 |
+| a second failed Put online in block 30 | both | 8 | 11 |
+
+Management goes off first and takes the private address with it. Retiring the private site
+then changes nothing in Caddy and causes no reload.
+Add two reloads for each pause with management off. If Put online ended as
+**switched** or succeeded, or the setup of block 21 failed, do not use this section. That needs
+its own decision.
+
+**1.** If the dashboard is still open, the owner signs out and checks that the protected content
+clears. Stop the dashboard tunnel. Keep the registry and all three monitors running. Then on
+the host:
+
+```bash
+if test -n "$(ss -H -ltn 'sport = :9443')"; then keelstead api disable; fi
+closed
+test -z "$(fresh)"
+idle running
+caddy_ref
+survivors before-early
+awk -v a="$web" -v b="${app:-}" 'b!="" && b!~/^site-[0-9a-f]+\.localhost$/{exit 1}
+  $1!=a && $1!=b{exit 1}' "$W/targets"
+test "$(wc -l <"$W/targets")" = "$(( ${app:+1} + 1 ))"
+sort "$W/targets" >"$W/retire.list"
+while read -r name id; do test "$(siteid "$name")" = "$id"; echo "$name $id"; done <"$W/retire.list"
+```
+
+The owner approves the exact printed list.
+
+**2.** Run only the **second** block of [block 32](#32-owner-and-host--retire-only-the-two-test-sites).
+It retires every site of this list. Compare the reloads with the table. If a DNS record was
+made for E, the owner removes it now.
+
+**3.** Close the registry and run the first two blocks of
+[block 33](#33-mac-and-host--close-the-registry-and-the-ledger). Instead of its last block run
+the one line that fits.
+
+After B or C:
+
+```bash
+ledger_is 'backup succeeded 1' 'restart succeeded 1' 'actions 2'
+```
+
+After D:
+
+```bash
+ledger_is 'backup succeeded 1' 'restart succeeded 2' 'rollback succeeded 1' \
+  'setup succeeded 1' 'update succeeded 1' 'actions 6'
+```
+
+After one failed Put online:
+
+```bash
+ledger_is 'backup succeeded 1' 'publish failed 1' 'restart succeeded 2' 'rollback succeeded 1' \
+  'setup succeeded 1' 'update succeeded 1' 'actions 7'
+```
+
+After two:
+
+```bash
+ledger_is 'backup succeeded 1' 'publish failed 2' 'restart succeeded 2' 'rollback succeeded 1' \
+  'setup succeeded 1' 'update succeeded 1' 'actions 8'
+```
+
+**4.** Run [block 34](#34-host-reviewer--mac-owner--final-checks-and-verified-backup) and
+[block 35](#35-mac--reviewer-closes-monitoring-and-reports) as written. Expect the new
+requests of the table instead of 8. After B expect inventory **28** instead of 29.
+
+After B the server runs v0.4.1-rc.1 on inventory 28 and can still return to v0.3.14 with
+a newly protected pair, as in block 16. Record which gates did not run. A later run starts again at
+gate A.
+
 ## Stop and recovery rules
 
 - At the first discrepancy, stop new actions. Keep the monitors and known
@@ -2110,7 +2226,8 @@ whatever the result.**
   retry with other values to get past it.
 - If block 30 also ends with `https_failed`, the site is still private and nothing is lost. Record
   the DNS answers and Caddy's messages for that time. A further attempt needs a new owner
-  decision and at least one hour.
+  decision and at least one hour. Without one, record it with `note publish failed` in a new host
+  shell and use [closing early](#closing-early).
 - If Put online ends as **switched**, the site **is** online and only its cleanup is open. Do not
   start it again. With the owner's yes run `keelstead site reconcile`, then inspect the job
   with the [job recovery guide](JOBS.md#stop-cancel-and-recover).
@@ -2124,6 +2241,10 @@ jobs continue. After the owner agrees to go on, open a new host shell as in
 the introduction and reload the saved helpers. The file holds functions, paths, names and IDs only.
 Then repeat only read-only checks before choosing the next block. If the
 shell was lost inside a swap, use the swap rule above instead.
+
+If `note` closed the shell, look at the job in Activity and at `fresh` first. Once the one
+expected job has ended with the expected result, run the **whole** block with that `note` again.
+Never add a line to `actions` by hand.
 
 ```bash
 set -euo pipefail
@@ -2212,27 +2333,36 @@ publish the registry, or rely on a cached local image for recovery.
 
 The Bash blocks above ran on 25 December 2026 from this file, in order, against the
 rc.1 packages. A disposable offline ARM64 guest stood in for the server and a private
-folder for the Mac. A browser made the owner's clicks. The guest started on v0.3.14-rc.4 with
+folder for the Mac. A browser made the owner's clicks. Each guest started on v0.3.14-rc.4 with
 inventory 28, 53 covered retired sites, one disabled test timer and Caddy 2.11.9.
 
 **Changed for the lab only:** ARM64 packages and hashes, site revisions, a PHP image
-with PHP's own web server instead of FrankenPHP, a shorter `steady`, the copy between
-the two machines and the registry connection. A small DNS server and certificate authority inside the
-guest stood in for the internet, so **the certificate was not a public one**.
-The typed domain, the `dig` checks of block 29 and the Mac's `curl` of block 30 were
-replaced by a fixed name and the same requests from inside the guest.
+with PHP's own web server instead of FrankenPHP, a shorter `steady` and the registry
+connection. The Mac's own `scp` and `sftp` talked to a small SFTP server in the guest, without
+SSH. A small DNS server and certificate authority inside the guest stood in for the
+internet, so **the certificate was not a public one**. The typed domain was a fixed name.
+The `dig` checks of block 29 were left out. The Mac's requests of blocks 30 and 32 ran
+unchanged, but inside the guest.
 
-**Result.** Gates A to E ran without a pause on one fresh guest in about 8 minutes.
-Gate F continued on it after two mistakes in the lab's own scripts were corrected: one
-reloaded the closed private address, the other had not closed the registry connection.
+**Result.** Three rehearsals, each on its own fresh guest:
 
-- 53 covered retired sites, the upgrade from 28 to 29, 12 Caddy reloads and 8 jobs,
-  exactly as this guide expects.
-- The failed **Put online** took 93 seconds. `/steady` answered all 198 requests until
-  then. The next try took 5 seconds.
-- Each monitor made 96 checks without a failure.
-- Both blocks for a lost shell restored a new shell. A saved host file with mode 0644
-  was refused.
+| Ended | Jobs | Reloads | Failed checks of the three monitors |
+| --- | ---: | ---: | ---: |
+| After gate B, with [closing early](#closing-early), on inventory 28 | 2 | 4 | 0 |
+| After two failed **Put online**, with closing early, on inventory 29 | 8 | 11 | 0 |
+| After gate F, all 35 steps in one go | 8 | 12 | 0 |
+
+- The second rehearsal corrected this guide. It first expected 12 reloads and stopped at 11:
+  retiring a private site while management is off changes nothing in Caddy. It then went on
+  from that point.
+- Closing early after D and after one failed **Put online** was not run to the end. Their job lists
+  were compared at those moments. Their reloads follow from the second rehearsal.
+- In that rehearsal `note` also met a real failed job where a success was expected. It stopped the shell
+  and recorded nothing.
+- In the full run the failed **Put online** took 93 seconds. `/steady` answered all 198 requests
+  until then. The next try took 4 seconds.
+- In an earlier trial both blocks for a lost shell restored a new shell. A saved host file with
+  mode 0644 was refused.
 
 **Failed requests seen by the lab browser.** `/steady` lost a request during an update
 and a restart. All 82 failures in a closer test were Chromium's own
@@ -2241,9 +2371,17 @@ changing containers. Over the same 28 restarts, 4,406 `curl` requests with the s
 access all got status 200, without a Caddy reload. The owner's browser runs on another
 machine, so *failed 0* remains the requirement.
 
-**Bad results are caught.** The report of block 35 was given seven sets of logs. It
-accepted a clean set and a failure at a reload. It refused a failure away from a
-reload, a mixture, a gap, a late start and an early end.
+**Bad results are caught.** None of these let the next command run:
+
+- `note`: no job, two jobs, another action, a job still queued or running, a failed job, a
+  success where a failure is expected, and an unreadable list or status. It recorded a late, a
+  slow and an expected failed job.
+- The revision header of block 30: missing, twice, empty, or anything but 5.
+- The offline check of block 32: a domain that still answers, a refused connection, and a Mac
+  without a connection. It accepted a missing address and a refused name, with the Mac's `curl`.
+- `ledger_is`: a job more, a job less and an empty ledger.
+- The report of block 35: a failure away from a reload, a mixture, a gap, a late start and an
+  early end. It accepted a clean set and a failure at a reload.
 
 **AMD64 images.** Blocks 11 and 12 also ran unchanged for AMD64. Both
 Laravel images then ran under emulation: migrations, both releases, the scheduler's
