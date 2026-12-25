@@ -295,17 +295,17 @@ export function reviewActions(ctx) {
       }
     )
   }
-  function record(action, target = curr.value?.name || host, announce = true) {
+  function record(action, target = curr.value?.name || host, announce = true, operation) {
     s.activity.unshift({ action, target, age: 0, actor: 'Michael Sowah' })
     if (!announce) return
-    if (curr.value && [curr.value.name, curr.value.stage?.name].includes(target)) flow.result(curr.value, action)
+    if (curr.value && [curr.value.name, curr.value.stage?.name].includes(target)) flow.result(curr.value, action, s.page, operation)
     else if (s.area === 'sites') flow.result(null, action + ' · ' + target)
     else note(action + ' · ' + target)
   }
-  function job(name, target, state = 'Succeeded') {
+  function job(name, target, state = 'Succeeded', operation) {
     const j = { id: newID(), name, target, state, age: 0 }
     s.jobs.unshift(j)
-    record(name, target, state === 'Succeeded')
+    record(name, target, state === 'Succeeded', operation)
     return s.jobs[0]
   }
   function taskDetails(j) {
@@ -613,7 +613,7 @@ export function reviewActions(ctx) {
           a.restartRequired = false
           a.environmentMessage = 'Site started with all saved variables.'
         }
-        record(a.stopped ? 'Site stopped' : 'Site started', a.name)
+        record(a.stopped ? 'Site stopped' : 'Site started', a.name, true, a.stopped ? 'stop' : 'start')
       }
     )
   }

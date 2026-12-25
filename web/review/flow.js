@@ -237,8 +237,8 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
     else start()
   }
 
-  function result(a, text, page = s.page) {
-    flow.results[(a?.id || 0) + '/' + page] = text
+  function result(a, text, page = s.page, operation) {
+    flow.results[(a?.id || 0) + '/' + page] = { text, operation, kind: text.endsWith('…') ? 'working' : 'info' }
   }
   function progress(r) {
     show('progress', r.task.id)
@@ -384,7 +384,7 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
     a.restartRequired = false
     a.environmentMessage = applying ? 'Restart complete. All saved variables are in use.' : ''
     a.logs.unshift(['Application', 'INFO', 'Restarted r' + a.rev])
-    job(applying ? 'Restarted with saved variables' : 'Restart complete', a.name)
+    job(applying ? 'Restarted with saved variables' : 'Restart complete', a.name, 'Succeeded', 'restart')
   }
   function visit(a) {
     show('visit', a.id)

@@ -123,11 +123,13 @@ test('a job that ended while the site was closed frees its buttons', async (t) =
   const x = await openConsole(t)
   void x.flow.act(x.site, 'restart')
   await until(() => x.update.results[shop]?.job === restart, 'not followed')
+  assert.equal(x.update.results[shop].operation, 'restart')
   await x.visit('site', blog)
   finished(x)
   await x.visit('site', shop)
   await settled(x)
   assert.equal(x.update.results[shop].text, 'Restarted. Revision r8 is online.')
+  assert.equal(x.update.results[shop].operation, 'restart')
   assert(x.c.refreshed)
 })
 
