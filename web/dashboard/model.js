@@ -91,6 +91,9 @@ export function createModel(source) {
   ]
   const active = computed(() => s.sites.filter((a) => !a.retired))
   const curr = computed(() => active.value.find((a) => a.id === s.sid))
+  // The list of sites knows only a summary. Its empty fields say nothing about
+  // the site, so its page waits for the details.
+  const unread = computed(() => !!s.live && !curr.value?.detailLoaded)
   const stages = computed(() => active.value.filter((a) => a.stage))
   const focused = computed(() => (curr.value ? [curr.value] : active.value))
   function centerActiveTab() {
@@ -1222,6 +1225,7 @@ export function createModel(source) {
     note,
     active,
     curr,
+    unread,
     stages,
     tabs,
     metrics: metricRows,

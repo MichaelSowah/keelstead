@@ -91,11 +91,11 @@ export default {
             <SiteHeader>
               <template v-if="$slots.siteActions" #actions><slot name="siteActions" /></template>
             </SiteHeader>
-            <NotConnected v-if="!ready" />
-            <template v-else>
+            <NotConnected v-if="!unread && !ready" />
+            <template v-else-if="!unread">
             <DomainSettings />
             <DeploymentPanel
-              v-if="s.live && curr.detailLoaded && (s.page === 'Deployments' || s.page === 'Overview')"
+              v-if="s.live && (s.page === 'Deployments' || s.page === 'Overview')"
               :key="curr.id + s.page" :site="curr" :overview="s.page === 'Overview'"
             />
             <slot v-if="s.page === 'Overview'" name="overview" />
@@ -118,7 +118,7 @@ export default {
             />
             </template>
           </template>
-          <div v-else-if="s.live && s.area === 'site'" class="card empty" role="status">
+          <div v-if="s.area === 'site' && unread" class="card empty" role="status">
             <template v-if="s.siteProblem">
               <h2>Could not load this site</h2>
               <p>{{ s.siteProblem }}</p>
@@ -126,7 +126,7 @@ export default {
             </template>
             <h2 v-else>Loading site…</h2>
           </div>
-          <div v-if="curr || !s.live || s.area !== 'site'" :class="{ serverArea: s.area === 'server' }">
+          <div v-if="s.area !== 'site' || !unread" :class="{ serverArea: s.area === 'server' }">
             <div class="content">
               <ServerView />
               <slot

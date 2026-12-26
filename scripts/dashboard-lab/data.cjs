@@ -26,6 +26,26 @@ module.exports = async function data({ p, base, site, report, check, sizes, dial
     await p.getByRole('listbox').waitFor({ state: 'detached' })
   }
 
+  // Opened from Sites, whose list knows only a summary. Until the details are
+  // read, nothing may look empty: "No databases yet" would be untrue.
+  const lost = (r) => r.fulfill({ status: 503, json: { code: 'unavailable' } })
+  const reads = '**/api/v1' + site + '/databases'
+  await p.goto(base + '/environments')
+  await p.route(reads, lost)
+  await p.locator('.siteItem').filter({ hasText: 'northline.app' }).first().locator('.siteEntry').click()
+  await p.waitForURL('**' + site)
+  const failed = p.getByRole('heading', { name: 'Could not load this site', exact: true })
+  await failed.waitFor({ timeout: 10000 })
+  await p.getByRole('tab', { name: 'Database', exact: true }).click()
+  await failed.waitFor()
+  assert.equal(await p.locator('#databases').count(), 0)
+  assert.equal(await p.getByRole('button', { name: /^(Deploy|Back up|Roll back)$/ }).count(), 0)
+  await sizes('site-not-loaded', async () => {})
+  await p.unroute(reads, lost)
+  await p.getByRole('button', { name: 'Try again', exact: true }).click()
+  await p.locator('#databases tbody tr').first().waitFor()
+  await p.getByRole('button', { name: 'Back up', exact: true }).first().waitFor()
+
   // The databases of a site. Files go in and out with the developer's own tool.
   await p.goto(base + site + '#database')
   const databases = p.locator('#databases')

@@ -206,6 +206,10 @@ async function run(engine) {
       assert.deepEqual([report.errors,report.external,report.violations],[[],[],[]])
       return console.log(name,'data passed')
     }
+    if (process.env.KS_ONLY === 'session') {
+      await require('./session.cjs')({ctx,base,site,report})
+      return console.log(name,'session passed')
+    }
     if (process.env.KS_ONLY === 'states') {
       await require('./states.cjs')({p,base,site,report,check,dialog,signIn})
       assert.deepEqual([report.errors,report.external,report.violations],[[],[],[]])
@@ -954,11 +958,13 @@ async function run(engine) {
       assert.equal(await p.locator('.jobs tbody tr').count(),size)
       assert.equal(await p.getByRole('button',{name:'Next page'}).isDisabled(),true)
     }
-    // A site job must name an active site.
-    await p.route(firstURL, r=>r.fulfill({json:{total:1,items:[row('03',{environmentId:'11111111-1111-4111-8111-000000000000'})],nextCursor:''}}),{times:1})
+    // A site job must name an active site. The page reads again for four seconds first.
+    const wrong = r=>r.fulfill({json:{total:1,items:[row('03',{environmentId:'11111111-1111-4111-8111-000000000000'})],nextCursor:''}})
+    await p.route(firstURL, wrong)
     await p.reload()
-    await notice().waitFor()
+    await notice().waitFor({timeout:10000})
     assert.equal(await p.locator('.jobs').count(),0)
+    await p.unroute(firstURL, wrong)
     await p.setViewportSize({width:390,height:844})
     await p.reload()
     await wait('.jobs')
@@ -1224,11 +1230,14 @@ async function run(engine) {
       await check('site-'+state,false)
     }
     for (const [status,code,text] of [[400,'invalid','Invalid request'], [403,'csrf','Request denied'], [404,'not_found','unavailable'], [409,'conflict','conflicts'], [421,'','Wrong management'], [429,'backup_limit','outstanding'], [502,'','unavailable'], [503,'','unavailable'], [507,'','Insufficient storage']]) {
-      await simulate(path,status,{code})
+      // The answer lasts: a single lost one is read again unseen.
+      const refuse = r=>r.fulfill({status,json:{code}})
+      await p.route(path,refuse)
       await p.goto(base+job)
       // A refused session signs the console out with the reason.
       const shown = status === 403 ? p.locator('.authError') : notice()
-      await shown.waitFor()
+      await shown.waitFor({timeout:10000})
+      await p.unroute(path,refuse)
       assert((await shown.innerText()).includes(text),String(status))
       assert.equal(await dialog().count(),0)
       await check('http-'+status,false)
