@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Package postgres provisions only Keelstead-generated database and role names.
+// Package postgres manages the databases and logins that Keelstead created.
 package postgres
 
 import (
@@ -69,8 +69,13 @@ func verifier(password string) (string, error) {
 }
 
 func rules(d site.Database) string {
-	users := d.Role(false) + "," + d.Role(true)
-	return fmt.Sprintf("# Keelstead %s\nlocal %s %s scram-sha-256\nlocal all %s reject\nhost all %s all reject\n", d.ID, d.Physical(), users, users, users)
+	name, app, ddl := d.Physical(), d.Role(false), d.Role(true)
+	// Existing blocks are found by their exact bytes, so they stay unquoted.
+	if d.Real != "" {
+		name, app, ddl = quoted(name), quoted(app), quoted(ddl)
+	}
+	users := app + "," + ddl
+	return fmt.Sprintf("# Keelstead %s\nlocal %s %s scram-sha-256\nlocal all %s reject\nhost all %s all reject\n", d.ID, name, users, users, users)
 }
 
 func replaceHBA(before, after []byte) error {
@@ -132,7 +137,7 @@ func allowSocket(ctx context.Context, d site.Database) error {
 	rule := rules(d)
 	next := old
 	if !bytes.Contains(old, []byte(rule)) {
-		if bytes.Contains(old, []byte(d.Physical())) {
+		if mentions(string(old), d) {
 			return errors.New("conflicting managed role rules")
 		}
 		next = append([]byte(rule), old...)
@@ -161,8 +166,8 @@ func Provision(ctx context.Context, d site.Database, appPassword, ddlPassword st
 	for _, role := range []string{app, ddl} {
 		q := fmt.Sprintf(`DO $$ BEGIN
  IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='%[1]s') THEN
- CREATE ROLE %[1]s NOLOGIN;
- COMMENT ON ROLE %[1]s IS 'Keelstead %[2]s';
+ CREATE ROLE "%[1]s" NOLOGIN;
+ COMMENT ON ROLE "%[1]s" IS 'Keelstead %[2]s';
  ELSIF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='%[1]s' AND shobj_description(oid,'pg_authid')='Keelstead %[2]s' AND NOT rolsuper AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolreplication AND NOT rolbypassrls) THEN
  RAISE EXCEPTION 'foreign role';
  END IF; END $$;`, role, d.ID)
@@ -170,14 +175,14 @@ func Provision(ctx context.Context, d site.Database, appPassword, ddlPassword st
 			return errors.Join(errors.New("cannot prepare database roles"), err)
 		}
 	}
-	// CREATE DATABASE runs outside a transaction. The generated migration
+	// CREATE DATABASE runs outside a transaction. The migration
 	// role owns only this database and has no cluster-wide create privilege.
 	owner, err := sql(ctx, "postgres", "postgres", "", "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname='"+name+"';")
 	if err != nil {
 		return err
 	}
 	if owner == "" {
-		if _, err = sql(ctx, "postgres", "postgres", "", "CREATE DATABASE "+name+" OWNER "+ddl+";"); err != nil {
+		if _, err = sql(ctx, "postgres", "postgres", "", "CREATE DATABASE "+quoted(name)+" OWNER "+quoted(ddl)+";"); err != nil {
 			return errors.Join(errors.New("cannot create site database"), err)
 		}
 	} else if owner != ddl {
@@ -200,7 +205,7 @@ func Provision(ctx context.Context, d site.Database, appPassword, ddlPassword st
  ALTER DEFAULT PRIVILEGES FOR ROLE %[3]s IN SCHEMA public GRANT USAGE,SELECT ON SEQUENCES TO %[2]s;
  ALTER ROLE %[2]s LOGIN PASSWORD '%[4]s';
  ALTER ROLE %[3]s LOGIN PASSWORD '%[5]s';
- COMMIT;`, name, app, ddl, appHash, ddlHash)
+ COMMIT;`, quoted(name), quoted(app), quoted(ddl), appHash, ddlHash)
 	if _, err = sql(ctx, name, "postgres", "", q); err != nil {
 		return errors.Join(errors.New("cannot grant application access"), err)
 	}
@@ -214,7 +219,7 @@ func Provision(ctx context.Context, d site.Database, appPassword, ddlPassword st
 }
 
 // Size reads the database's size in bytes as the local administrator. The
-// caller bounds the time; the physical name is generated and validated.
+// caller bounds the time; the physical name is validated.
 func Size(ctx context.Context, d site.Database) (int64, error) {
 	if err := d.Validate(); err != nil {
 		return 0, err
@@ -255,9 +260,9 @@ func Disable(ctx context.Context, d site.Database) error {
 	}
 	a, b := d.Role(false), d.Role(true)
 	query := fmt.Sprintf(`BEGIN;
- ALTER ROLE %[1]s NOLOGIN;
- ALTER ROLE %[2]s NOLOGIN;
- REVOKE CONNECT ON DATABASE %[3]s FROM %[1]s;
+ ALTER ROLE "%[1]s" NOLOGIN;
+ ALTER ROLE "%[2]s" NOLOGIN;
+ REVOKE CONNECT ON DATABASE "%[3]s" FROM "%[1]s";
  COMMIT;
  SELECT pg_terminate_backend(pid,5000) FROM pg_stat_activity WHERE usename IN ('%[1]s','%[2]s');`, a, b, d.Physical())
 	result, err := sql(ctx, "postgres", "postgres", "", query)

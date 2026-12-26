@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/keelstead/keelstead/internal/inspect"
 	"github.com/keelstead/keelstead/internal/site"
@@ -34,7 +33,7 @@ func InspectManaged(ctx context.Context, d site.Database, ready bool) error {
 		return err
 	}
 	block := retiredRules(string(raw), d)
-	if !block && (ready || strings.Contains(string(raw), d.ID) || strings.Contains(strings.ToLower(string(raw)), d.Physical())) {
+	if !block && (ready || mentions(string(raw), d)) {
 		return fail
 	}
 	query := fmt.Sprintf(`BEGIN READ ONLY;
@@ -72,9 +71,9 @@ func InspectManaged(ctx context.Context, d site.Database, ready bool) error {
 	}
 	query = fmt.Sprintf(`BEGIN READ ONLY;
  SELECT NOT EXISTS(SELECT FROM pg_namespace n,aclexplode(nspacl) WHERE nspname='public'
-  AND grantee<>nspowner AND (grantee<>'%[1]s'::regrole OR privilege_type<>'USAGE' OR is_grantable))
-  AND NOT EXISTS(SELECT FROM pg_default_acl a,aclexplode(defaclacl) WHERE defaclrole='%[2]s'::regrole AND
-   (defaclnamespace<>'public'::regnamespace OR grantee<>'%[1]s'::regrole OR is_grantable OR
+  AND grantee<>nspowner AND (grantee<>'"%[1]s"'::regrole OR privilege_type<>'USAGE' OR is_grantable))
+  AND NOT EXISTS(SELECT FROM pg_default_acl a,aclexplode(defaclacl) WHERE defaclrole='"%[2]s"'::regrole AND
+   (defaclnamespace<>'public'::regnamespace OR grantee<>'"%[1]s"'::regrole OR is_grantable OR
     NOT (defaclobjtype='r' AND privilege_type IN ('SELECT','INSERT','UPDATE','DELETE') OR defaclobjtype='S' AND privilege_type IN ('SELECT','USAGE'))))
   AND has_schema_privilege('%[1]s','public','USAGE') AND NOT has_schema_privilege('%[1]s','public','CREATE')
   AND has_schema_privilege('%[2]s','public','CREATE');

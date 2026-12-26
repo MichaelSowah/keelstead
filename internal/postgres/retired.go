@@ -32,10 +32,10 @@ func retiredRules(data string, d site.Database) bool {
 		return false
 	}
 	rest := before + "\n" + after
-	return !strings.Contains(rest, d.ID) && !strings.Contains(strings.ToLower(rest), d.Physical())
+	return !mentions(rest, d)
 }
 
-// The generated identifiers contain only a fixed prefix and UUID hex.
+// Validated names contain only small letters, numbers and underscores.
 // psql's ON_ERROR_STOP closes the connection (aborting the read transaction)
 // if a statement fails before ROLLBACK.
 func InspectRetired(ctx context.Context, d site.Database) (r RetiredDatabase, err error) {
