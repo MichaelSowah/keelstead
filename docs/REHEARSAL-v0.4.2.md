@@ -25,8 +25,8 @@ push here. Keep the reviewed checkout fixed. Record UTC and IDs privately throug
 | Gate | Steps | Exit check |
 | --- | --- | --- |
 | Baseline | 1–8 | Confirm the actual state, monitor both sites, protect `pre`, install tagged v0.4.1 paused |
-| A · Install, variables and return | 9–20 | Install rc.1 on inventory 29 and apply the network setting. Create one private Laravel site, change its variables, update it and roll it back. Return to v0.4.1, check, reinstall. **Last point with a simple return** |
-| B · Failure and overlap | 21–23 | A wrong value leaves the site running. A change saved during a deployment waits. An update under steady requests loses none |
+| A · Install, variables and return | 9–20 | Install rc.1 on inventory 29 and apply the network setting. Create one private Laravel site, change its variables, update it and roll it back. Return to v0.4.1, check, reinstall |
+| B · Failure and overlap | 21–23 | A wrong value leaves the site running. A change saved during a deployment waits. An update under steady requests loses none. **Last point with a simple return** |
 | C · Upgrade to 30 | 24–26 | Protect `schema30`, then the owner upgrades the inventory. **One way, approved on its own** |
 | D · Second database and desktop | 27–29 | A second PostgreSQL database, a read-only user and a connection from the owner's Mac |
 | E · MySQL | 30–32 | Install MySQL once, then a private Laravel site with it, a queue worker and an update |
@@ -1542,15 +1542,20 @@ python3 - "$W" <<'PY'
 import json,pathlib,sys
 rows=[l.split()[0] for l in (pathlib.Path(sys.argv[1])/"actions").read_text().splitlines()][-2:]
 got={j["Operation"]:j for j in (json.load(open("%s/job-%s"%(sys.argv[1],r)))["Job"] for r in rows)}
-if got["env-set"]["Started"]<got["update"]["Finished"]: raise SystemExit("the change did not wait")
+# Without the final Z these times sort as text.
+at=lambda op,what: got[op][what].rstrip("Z")
+if not at("update","Started")<at("env-set","Submitted")<at("update","Finished"):
+    raise SystemExit("not tested: the change was not saved during the deployment")
+if at("env-set","Started")<at("update","Finished"): raise SystemExit("STOP: the change did not wait")
 print("the change waited for the deployment")
 PY
 app_is "$app" 9 release=3 color=blue note=none "long=$long"
 shut "$app" /
 ```
 
-If the change was saved after the deployment had ended, nothing waited and the check says so. That is no defect, but the
-gate did not test it. Record it and tell the owner.
+The check needs both: the change was saved while the deployment ran, and it began after the deployment had ended.
+*not tested* means that it was saved too early or too late. That is no defect, but the gate did not test the wait. Record
+it and tell the owner. *STOP: the change did not wait* is a defect.
 
 ### 23. Browser and host · Restart with the saved change
 
@@ -1793,7 +1798,8 @@ had before the upgrade. Expect 6 reloads.
 
 In the **Database** tab, **Database users** → **Add user**. **Database**: the main one, **not** `ks042_reports`. **Username**
 `ks042_reader`, **Permission** *Read only*, **Operator password**. **Add user**. The password shows once. The owner
-keeps the dialog open or stores the password privately until block 29 is done. The reviewer never sees it.
+saves it in a private place now, then chooses **Done**. Block 29 opens another dialog, and this one cannot stay open beside it.
+The reviewer never sees the password. If it is lost, stop. Do not make a second user.
 
 ```bash
 note database-user-add
@@ -1836,7 +1842,7 @@ command -v psql
 reader_check
 ```
 
-3. Stop the SSH command with Ctrl-C and close the password dialog with **Done**.
+3. Stop the SSH command with Ctrl-C and close the **Connect** dialog. Delete the saved password after the run.
 
 ```bash
 app_is "$app" 11 color=blue
@@ -2332,8 +2338,10 @@ ledger_is 'backup succeeded 1' 'database-create succeeded 1' 'database-user-add 
 requests of the table. After A or B expect inventory **29**, and after A to D no MySQL.
 
 After A or B the server runs v0.4.2-rc.1 on inventory 29 and can still return to v0.4.1 with
-a newly protected pair, as in block 19. Record which gates did not run. A later run starts again at
-the baseline.
+a newly protected pair, as in block 19. Record which gates did not run. **A later run cannot use this
+baseline as it is.** Blocks 1 to 8 expect v0.4.1-rc.1, its programs and its last evidence, and folders `/root/ks042` and
+`~/ks042-live` that do not exist yet. Write a revised baseline for the state that this run left, with new
+folder names, and have it reviewed first. Never delete or reuse the evidence of this run.
 
 ## Stop and recovery rules
 
@@ -2527,6 +2535,11 @@ again lost a read just after that step, and the corrected page recovered. The da
 page says *Could not load this site* and has **Try again**. The full run used the package
 before this correction, the second rehearsal the one after it. A separate browser test dropped requests on purpose: one lost read, one
 503 answer, and six seconds without answers followed by **Try again**. The site appeared each time.
+
+**Corrected after a review.** A site opened from **Sites** showed *No databases yet* when its details could not be read. Its
+page now waits for the details, or says *Could not load this site*. Block 22 now also requires that the change was
+saved while the deployment ran. The new check passed on the recorded jobs of both rehearsals and refused five false
+ones. The two rehearsals were not repeated for this.
 
 **Failed requests seen by the lab browser.** `/steady` lost one request during **Restart now**
 in the full run. In a closer test with 14 restarts all 6 failures were Chromium's own
