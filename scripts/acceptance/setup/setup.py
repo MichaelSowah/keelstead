@@ -537,7 +537,9 @@ def moves(web):
     ends, waits = wait_both(web, jobs)
     assert [j['state'] for j in ends] == ['succeeded'] * 2, ends
     # "Another change is in progress" or "another site's change", by phase.
-    assert waits[1] and waits[1] <= {'writer', 'another_site'}, waits
+    # Between the first one's end and its own start nothing is in its way.
+    reasons = waits[1] - {'none'}
+    assert reasons and reasons <= {'writer', 'another_site'}, waits
     assert [state(d)['release'] for d in ('moved.test', 'lost.test')] == ['2', '2']
     ok('two sites deployed at once: the second waits for the first, says so and finishes')
     ks('doctor')
