@@ -4,16 +4,23 @@
 package host
 
 import (
+	"bytes"
 	"database/sql"
 	"errors"
+	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"filippo.io/age"
+
 	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
+	"github.com/keelstead/keelstead/internal/postgres"
 	"github.com/keelstead/keelstead/internal/site"
 )
 
@@ -68,6 +75,10 @@ func TestRemoveDatabase(t *testing.T) {
 	}
 	h.pg.dump = nil
 	same("a failed backup")
+	if len(h.pg.closed) != 0 {
+		t.Error("the database stayed closed")
+	}
+	must(t, h.withInventory(false, func(db *inventory.Store, _ inventory.Server) error { return db.BackupReady("") }))
 
 	// The database server stops halfway.
 	h.pg.fail = func() error { return errors.New("stopped") }
@@ -107,7 +118,7 @@ func TestRemoveDatabase(t *testing.T) {
 	}
 	done, e := h.RemoveDatabase(t.Context(), s.Domain, "analytics", "test", func(p DatabaseRemoval) error { plan = p; return nil })
 	must(t, e)
-	if !plan.Continuing || done.Backup != "" || h.archives(t) != backups || !slices.Equal(h.pg.removed, []string{"analytics"}) {
+	if !plan.Continuing || done.Backup == "" || h.archives(t) != backups || !slices.Equal(h.pg.removed, []string{"analytics"}) {
 		t.Errorf("%+v %v", plan, h.pg.removed)
 	}
 	after, e := h.recorded(s.Domain)
@@ -143,6 +154,168 @@ func TestRemovedDatabaseIsInBackup(t *testing.T) {
 	if r.Scope != s.ID {
 		t.Fatal(r.Scope)
 	}
+}
+
+// Whatever happens in between, the backup holds every row that was accepted.
+func TestRemovalBackupHoldsEveryWrite(t *testing.T) {
+	begin := func(t *testing.T, h *setupHost, s site.Site, d site.Database) {
+		must(t, h.withInventory(true, func(db *inventory.Store, _ inventory.Server) error {
+			s, e := db.Site(s.Domain)
+			must(t, e)
+			return db.BeginRemoval(s, d)
+		}))
+	}
+	// Stops the removal once its backup is recorded.
+	stop := func(t *testing.T, h *setupHost, s site.Site, d site.Database) string {
+		h.pg.fail = func() error { return errors.New("stopped") }
+		p, e := h.RemoveDatabase(t.Context(), s.Domain, d.Name, "test", agreeRemoval)
+		h.pg.fail = nil
+		if e == nil || p.Backup == "" {
+			t.Fatal(p.Backup, e)
+		}
+		return p.Backup
+	}
+	for _, c := range []struct {
+		name string
+		// It returns the backup that must be used, if there is one.
+		before func(*testing.T, *setupHost, site.Site, site.Database) string
+		want   string
+	}{
+		{"while the backup runs", func(t *testing.T, h *setupHost, _ site.Site, d site.Database) string {
+			h.pg.dump = func() error {
+				if h.pg.write(d, "too late") {
+					t.Error("accepted a row after the backup began")
+				}
+				return nil
+			}
+			return ""
+		}, "first;"},
+		{"stopped right after it began", func(t *testing.T, h *setupHost, s site.Site, d site.Database) string {
+			begin(t, h, s, d)
+			if !h.pg.write(d, "second") {
+				t.Fatal("closed too early for this test")
+			}
+			return ""
+		}, "first;second;"},
+		{"stopped before the backup", func(t *testing.T, h *setupHost, s site.Site, d site.Database) string {
+			begin(t, h, s, d)
+			_, e := h.pg.Close(t.Context(), d)
+			must(t, e)
+			return ""
+		}, "first;"},
+		{"stopped after the backup", func(t *testing.T, h *setupHost, s site.Site, d site.Database) string {
+			id := stop(t, h, s, d)
+			if h.pg.write(d, "too late") {
+				t.Error("accepted a row after the backup")
+			}
+			return id
+		}, "first;"},
+		{"opened by hand after the backup", func(t *testing.T, h *setupHost, s site.Site, d site.Database) string {
+			stop(t, h, s, d)
+			must(t, h.pg.Reopen(t.Context(), d, postgres.Access{}))
+			h.pg.write(d, "second")
+			return ""
+		}, "first;second;"},
+		{"the backup is gone", func(t *testing.T, h *setupHost, s site.Site, d site.Database) string {
+			must(t, os.RemoveAll(filepath.Join(h.host.backups(), stop(t, h, s, d))))
+			return ""
+		}, "first;"},
+		{"the backup is damaged", func(t *testing.T, h *setupHost, s site.Site, d site.Database) string {
+			path := filepath.Join(h.host.backups(), stop(t, h, s, d), backup.Archive)
+			data := read(t, path)
+			data[len(data)/2] ^= 1
+			must(t, os.WriteFile(path, data, 0600))
+			return ""
+		}, "first;"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := setupHostLab(t, 30)
+			s := h.laravel(t)
+			_, _, _ = h.add(t, s, management.Selection{Name: "analytics"})
+			s, e := h.recorded(s.Domain)
+			must(t, e)
+			d := s.Further[0]
+			h.pg.write(d, "first")
+			keep := c.before(t, h, s, d)
+			p, e := h.RemoveDatabase(t.Context(), s.Domain, d.Name, "test", agreeRemoval)
+			must(t, e)
+			if p.Backup == "" || keep != "" && p.Backup != keep {
+				t.Fatal("wrong backup", p.Backup, keep)
+			}
+			_, e = h.VerifyBackup(p.Backup)
+			must(t, e)
+			r, e := age.Decrypt(bytes.NewReader(read(t, filepath.Join(h.host.backups(), p.Backup, backup.Archive))), h.key)
+			must(t, e)
+			plain, e := io.ReadAll(r)
+			must(t, e)
+			if !bytes.Contains(plain, []byte("PGDMP lab "+c.want+"\x00")) {
+				t.Error("the backup misses a row")
+			}
+			m, e := backup.Verify(bytes.NewReader(plain), p.Backup)
+			must(t, e)
+			if got := m.Environments[0].Site.Further; len(got) != 1 || got[0].State != "complete" {
+				t.Errorf("%+v", got)
+			}
+		})
+	}
+}
+
+// Without PostgreSQL nothing began, unless an earlier attempt closed it.
+func TestRemovalWithoutPostgreSQL(t *testing.T) {
+	h := setupHostLab(t, 30)
+	s := h.laravel(t)
+	h.add(t, s, management.Selection{Name: "analytics"})
+	state := func(want string) site.Database {
+		t.Helper()
+		s, e := h.recorded(s.Domain)
+		must(t, e)
+		if s.Further[0].State != want {
+			t.Fatal(s.Further[0].State)
+		}
+		return s.Further[0]
+	}
+	h.pg.down = errors.New("not running")
+	if _, e := h.RemoveDatabase(t.Context(), s.Domain, "analytics", "test", agreeRemoval); e == nil || !strings.Contains(e.Error(), "nothing was removed") {
+		t.Fatal(e)
+	}
+	d := state("complete")
+	h.pg.down = nil
+	must(t, h.withInventory(true, func(db *inventory.Store, _ inventory.Server) error {
+		s, e := db.Site(s.Domain)
+		must(t, e)
+		return db.BeginRemoval(s, d)
+	}))
+	_, e := h.pg.Close(t.Context(), d)
+	must(t, e)
+	h.pg.down = errors.New("not running")
+	if _, e = h.RemoveDatabase(t.Context(), s.Domain, "analytics", "test", agreeRemoval); !errors.Is(e, site.ErrRemoving) {
+		t.Fatal(e)
+	}
+	d = state(site.DatabaseRemoving)
+	h.pg.down = nil
+	h.pg.dump = func() error { return errors.New("disk full") }
+	if _, e = h.RemoveDatabase(t.Context(), s.Domain, "analytics", "test", agreeRemoval); e == nil || !strings.Contains(e.Error(), "nothing was removed") {
+		t.Fatal(e)
+	}
+	if state("complete"); !h.pg.write(d, "again") {
+		t.Error("the database stayed closed")
+	}
+}
+
+// Only a removal with a recorded backup can end.
+func TestRemovalNeedsItsBackup(t *testing.T) {
+	h := setupHostLab(t, 30)
+	s := h.laravel(t)
+	h.add(t, s, management.Selection{Name: "analytics"})
+	must(t, h.withInventory(true, func(db *inventory.Store, _ inventory.Server) error {
+		s, e := db.Site(s.Domain)
+		must(t, e)
+		must(t, db.BeginRemoval(s, s.Further[0]))
+		if db.FinishRemoval(s, s.Further[0]) == nil {
+			t.Error("finished without a backup")
+		}
+		return nil
+	}))
 }
 
 // Nothing about a removed database stays in the inventory but its history.

@@ -32,7 +32,12 @@ keelstead network protect --apply
 keelstead doctor
 ```
 
-This writes `/etc/sysctl.d/60-keelstead.conf` with [`net.ipv4.tcp_migrate_req`](https://docs.kernel.org/networking/ip-sysctl.html) on. It applies to the whole server. Keelstead refuses to replace that file if someone changed it. Returning to v0.4.1 needs no change here.
+This writes `/etc/sysctl.d/60-keelstead.conf` with [`net.ipv4.tcp_migrate_req`](https://docs.kernel.org/networking/ip-sysctl.html) on. Keelstead checks all its network files first and changes nothing if someone changed one of them. Returning to v0.4.1 needs no change here.
+
+Two limits to know:
+
+- **HTTP/1.1 is not fully covered.** Browsers use HTTP/2 or later on an HTTPS site, and those visitors are kept. A new HTTP/1.1 connection, for example from a webhook or a monitor, can still be dropped while Caddy reloads.
+- **It applies to every program on the server,** not only to Caddy. It matters where several listeners share one port. Linux then moves waiting connections from a listener that closes to another one, and its documentation warns that this may crash a program if the two have different settings. If the server runs other services that share a port, check that their listeners are set up alike before you apply it.
 
 ## Upgrading a v0.1.6 test host
 

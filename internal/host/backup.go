@@ -31,9 +31,6 @@ type Receipt struct {
 	Size                        int64
 	Completed                   time.Time
 	InventorySHA256             string `json:",omitempty"`
-	// The active environments inside a whole-server set. Older receipts have
-	// no list, so such a set says nothing about a single site.
-	Sites []string `json:",omitempty"`
 }
 
 func (l layout) backups() string { return filepath.Join(l.data, "backups") }
@@ -105,9 +102,12 @@ func (m SiteManager) backup(ctx context.Context, domain, version, server, scope 
 
 // backupLocked can capture a pre-migration recovery point without a lock gap.
 func (m SiteManager) backupLocked(ctx context.Context, db *inventory.Store, h inventory.Server, domain, version string) (Receipt, error) {
-	return m.trackRequest(db.RequestID(), "promotion", domain, func() (Receipt, error) { return m.captureLocked(ctx, db, h, domain, version) })
+	return m.trackRequest(db.RequestID(), "promotion", domain, func() (Receipt, error) { return m.captureLocked(ctx, db, h, domain, version, "") })
 }
-func (m SiteManager) captureLocked(ctx context.Context, db *inventory.Store, h inventory.Server, domain, version string) (Receipt, error) {
+
+// captureLocked takes the database whose removal needs this backup, if any. It
+// is complete as long as the backup is not recorded.
+func (m SiteManager) captureLocked(ctx context.Context, db *inventory.Store, h inventory.Server, domain, version, removing string) (Receipt, error) {
 	if err := m.host.captureSpace(ctx); err != nil {
 		return Receipt{}, err
 	}
@@ -126,7 +126,14 @@ func (m SiteManager) captureLocked(ctx context.Context, db *inventory.Store, h i
 		if err != nil {
 			return Receipt{}, err
 		}
-		if err := db.BackupReady(item.ID); err != nil {
+		ready := db.BackupReady
+		for i := range item.Further {
+			if d := &item.Further[i]; d.ID == removing {
+				ready = func(string) error { return db.RemovalBackupReady(item, *d) }
+				d.State = "complete"
+			}
+		}
+		if err := ready(item.ID); err != nil {
 			return Receipt{}, err
 		}
 		manifest.Scope = item.ID
@@ -392,14 +399,6 @@ func (l layout) capture(ctx context.Context, m *backup.Manifest, fn func(string,
 	if m.Scope == "host" && p != nil {
 		r.InventorySHA256 = p.inventorySHA256
 	}
-	// Receipts are read with a size limit, which a longer list would reach.
-	if m.Scope == "host" && len(m.Environments) <= 1000 {
-		for _, env := range m.Environments {
-			if !env.Retired {
-				r.Sites = append(r.Sites, env.Site.ID)
-			}
-		}
-	}
 	if err = checkArchive(ctx, path, r); err != nil {
 		return Receipt{}, err
 	}
@@ -442,6 +441,17 @@ func (l layout) capture(ctx context.Context, m *backup.Manifest, fn func(string,
 	}
 	if err = parent.Sync(); err != nil {
 		return r, err
+	}
+	if m.Scope == "host" {
+		sites := []string{}
+		for _, env := range m.Environments {
+			if !env.Retired {
+				sites = append(sites, env.Site.ID)
+			}
+		}
+		// Without its list the backup is as good. Its sites then show an
+		// older backup until the next one.
+		_ = l.saveSiteList(r, sites)
 	}
 	return l.publishCoverage(ctx, m, published, r)
 }

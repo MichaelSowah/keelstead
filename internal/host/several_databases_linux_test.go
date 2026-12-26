@@ -6,17 +6,24 @@
 package host
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
+	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"filippo.io/age"
+
+	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/postgres"
 	"github.com/keelstead/keelstead/internal/site"
@@ -377,7 +384,7 @@ func TestSeveralDatabasesOnNewServer(t *testing.T) {
 
 func TestRemoveDatabaseOnPostgreSQL(t *testing.T) {
 	requireBackupLab(t)
-	m, _, _ := deploymentLabKey(t, 30)
+	m, _, key := deploymentLabKey(t, 30)
 	before := string(read(t, postgres.HBAPath))
 	x := newSeveralDatabases(t, m, "cut_")
 	ctx := t.Context()
@@ -385,8 +392,49 @@ func TestRemoveDatabaseOnPostgreSQL(t *testing.T) {
 	open := exec.CommandContext(ctx, "/usr/bin/psql", "-XqAtw", "-h", site.Socket, "-d", gone.Physical(), "-U", "cut_mover", "-c", "SELECT pg_sleep(60)")
 	open.Env = []string{"PATH=/usr/bin:/bin", "PGPASSWORD=" + x.added[1].password}
 	must(t, open.Start())
-	p, e := m.RemoveDatabase(ctx, x.s.Domain, gone.Name, "test", agreeRemoval)
+	// The application writes all the time. Each row that was accepted counts.
+	askDatabase(t, gone, "SET ROLE "+gone.Role(true)+";CREATE TABLE written(n int)")
+	accepted, writer := 0, make(chan int)
+	app := slices.IndexFunc(x.own, func(l labLogin) bool { return l.name == gone.Role(false) })
+	p, e := m.RemoveDatabase(ctx, x.s.Domain, gone.Name, "test", func(DatabaseRemoval) error {
+		started := make(chan bool)
+		go func() {
+			for n := 1; ; n++ {
+				cmd := exec.Command("/usr/bin/psql", "-XqAtw", "-h", site.Socket, "-d", gone.Physical(), "-U", x.own[app].name, "-c", fmt.Sprintf("INSERT INTO written VALUES(%d)", n))
+				cmd.Env = []string{"PATH=/usr/bin:/bin", "PGPASSWORD=" + x.own[app].password}
+				if cmd.Run() != nil {
+					writer <- n - 1
+					return
+				}
+				if n == 5 {
+					close(started)
+				}
+			}
+		}()
+		<-started
+		return nil
+	})
 	must(t, e)
+	accepted = <-writer
+	plain, e := age.Decrypt(bytes.NewReader(read(t, filepath.Join(m.host.backups(), p.Backup, backup.Archive))), key)
+	must(t, e)
+	tr := tar.NewReader(plain)
+	rows := -1
+	for h, e := tr.Next(); e != io.EOF; h, e = tr.Next() {
+		must(t, e)
+		if strings.HasSuffix(h.Name, "databases/"+gone.ID+".dump") {
+			cmd := exec.CommandContext(ctx, "/usr/lib/postgresql/16/bin/pg_restore", "--data-only", "--table=written", "--file=-")
+			cmd.Stdin = tr
+			out, e := cmd.Output()
+			must(t, e)
+			_, data, _ := strings.Cut(string(out), "FROM stdin;\n")
+			data, _, _ = strings.Cut(data, "\\.")
+			rows = strings.Count(data, "\n")
+		}
+	}
+	if t.Log("rows", accepted, "in the backup", rows); accepted < 5 || rows != accepted {
+		t.Error("the backup misses rows")
+	}
 	if open.Wait() == nil || p.Bytes == 0 || p.Backup == "" {
 		t.Errorf("%+v", p)
 	}
@@ -400,6 +448,7 @@ func TestRemoveDatabaseOnPostgreSQL(t *testing.T) {
 	}
 	must(t, postgres.InspectManaged(ctx, rest, true))
 	// A removal that stopped after any step continues.
+	saved := ""
 	for done := range 5 {
 		d, e := m.CreateDatabase(ctx, x.s.Domain, site.DatabaseChoice{Name: gone.Name})
 		must(t, e)
@@ -408,7 +457,13 @@ func TestRemoveDatabaseOnPostgreSQL(t *testing.T) {
 		must(t, m.withInventory(true, func(db *inventory.Store, _ inventory.Server) error {
 			s, e := db.Site(x.s.Domain)
 			must(t, e)
-			return db.BeginRemoval(s, d)
+			must(t, db.BeginRemoval(s, d))
+			if done > 0 {
+				s, e = db.Site(x.s.Domain)
+				must(t, e)
+				saved, e = m.removalBackup(ctx, db, s, s.Further[0], "test")
+			}
+			return e
 		}))
 		if done > 0 {
 			must(t, postgres.Disable(ctx, d))
@@ -420,6 +475,9 @@ func TestRemoveDatabaseOnPostgreSQL(t *testing.T) {
 		}
 		p, e = m.RemoveDatabase(ctx, x.s.Domain, gone.Name, "test", agreeRemoval)
 		must(t, e)
+		if done > 0 && p.Backup != saved || p.Backup == "" {
+			t.Error("another backup", done, p.Backup, saved)
+		}
 		if got, e := postgres.InspectRemoval(ctx, d); !p.Continuing || e != nil || got != (postgres.RetiredObjects{}) {
 			t.Error(done, got, e)
 		}

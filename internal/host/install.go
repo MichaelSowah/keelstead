@@ -229,7 +229,8 @@ func installAt(dir string, o Options, dry bool, out io.Writer, confirm func(bool
 		fmt.Fprintln(out, "Recovery: verify the export on mounted storage at", o.RecoveryDir)
 	}
 	fmt.Fprintln(out, "Keelstead leaves SSH and UFW unchanged. New ks-app-* bridges block new connections to the host and cloud metadata via nftables.")
-	fmt.Fprintln(out, "It turns on one Linux setting for the whole server, net.ipv4.tcp_migrate_req, so visitors are not dropped when routes change.")
+	fmt.Fprintln(out, "It turns on one Linux setting for the whole server, net.ipv4.tcp_migrate_req. Fewer visitors are then dropped when routes change. A new HTTP/1.1 connection can still be dropped.")
+	fmt.Fprintln(out, "The setting affects every program that shares a port between several listeners. Such listeners need the same settings. Check yours if this server runs other services.")
 	if err = check(j.Phase); err != nil {
 		return err
 	}

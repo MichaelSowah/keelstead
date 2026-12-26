@@ -50,11 +50,7 @@ func TestManagementReusedDomain(t *testing.T) {
 	}
 	for i, scope := range []string{s.ID, "host", uuid.NewString()} {
 		r := Receipt{ID: uuid.NewString(), Scope: scope, ServerID: s.ServerID, Completed: time.Unix(100+int64(i), 0)}
-		dir := filepath.Join(l.backups(), r.ID)
-		must(t, os.MkdirAll(dir, 0700))
-		raw, err := json.Marshal(r)
-		must(t, err)
-		must(t, os.WriteFile(filepath.Join(dir, "receipt.json"), raw, 0600))
+		saveReceipt(t, l, r, nil)
 	}
 	// A site that was never deployed has no releases; other sites cannot be read.
 	releases, err := m.ManagementReleases(ctx, s.ID, 25)
@@ -89,12 +85,7 @@ func TestManagementReusedDomain(t *testing.T) {
 	}
 	// A whole-server backup counts for the sites it contains, and no others.
 	for i, sites := range [][]string{{s.ID}, {uuid.NewString()}} {
-		r := Receipt{ID: uuid.NewString(), Scope: "host", ServerID: s.ServerID, Completed: time.Unix(200+int64(i), 0), Sites: sites}
-		dir := filepath.Join(l.backups(), r.ID)
-		must(t, os.MkdirAll(dir, 0700))
-		raw, err := json.Marshal(r)
-		must(t, err)
-		must(t, os.WriteFile(filepath.Join(dir, "receipt.json"), raw, 0600))
+		saveReceipt(t, l, Receipt{ID: uuid.NewString(), Scope: "host", ServerID: s.ServerID, Completed: time.Unix(200+int64(i), 0)}, sites)
 	}
 	env, err = m.ManagementEnvironment(ctx, s.ID)
 	must(t, err)
@@ -219,6 +210,21 @@ func TestManagementInspectionBound(t *testing.T) {
 		if !errors.Is(<-result, context.DeadlineExceeded) {
 			t.Fatal("inspection not bounded")
 		}
+	}
+}
+
+// saveReceipt stands for a finished backup with a small archive.
+func saveReceipt(t *testing.T, l layout, r Receipt, sites []string) {
+	t.Helper()
+	r.Size = 1
+	dir := filepath.Join(l.backups(), r.ID)
+	must(t, os.MkdirAll(dir, 0700))
+	raw, err := json.Marshal(r)
+	must(t, err)
+	must(t, os.WriteFile(filepath.Join(dir, "receipt.json"), raw, 0600))
+	must(t, os.WriteFile(filepath.Join(dir, backup.Archive), []byte("x"), 0600))
+	if sites != nil {
+		must(t, l.saveSiteList(r, sites))
 	}
 }
 

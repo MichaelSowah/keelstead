@@ -27,6 +27,7 @@ import (
 	"github.com/keelstead/keelstead/internal/engine"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
+	"github.com/keelstead/keelstead/internal/postgres"
 	"github.com/keelstead/keelstead/internal/site"
 )
 
@@ -175,6 +176,9 @@ type setupPostgres struct {
 	logins map[string]string
 	// Called after a login changed.
 	did func()
+	// Databases that let nobody in, and what is in each of them.
+	closed  map[string]bool
+	content map[string]string
 	// Called right before every connection of a login ends.
 	ends func(login string)
 }
@@ -276,22 +280,57 @@ func (p *setupPostgres) Free(_ context.Context, c site.DatabaseChoice) error {
 
 func (p *setupPostgres) Check(context.Context, site.Database, string, string) error { return nil }
 
+func (p *setupPostgres) Close(_ context.Context, d site.Database) (postgres.Access, error) {
+	if p.down != nil {
+		return postgres.Access{}, p.down
+	}
+	if slices.Contains(p.removed, d.Physical()) {
+		return postgres.Access{}, nil
+	}
+	a := postgres.Access{Exists: true, Open: !p.closed[d.Physical()], Limit: -1}
+	if p.closed == nil {
+		p.closed = map[string]bool{}
+	}
+	p.closed[d.Physical()] = true
+	return a, nil
+}
+
+func (p *setupPostgres) Reopen(_ context.Context, d site.Database, _ postgres.Access) error {
+	delete(p.closed, d.Physical())
+	return p.down
+}
+
+// write is what an application does. It reports whether it was let in.
+func (p *setupPostgres) write(d site.Database, row string) bool {
+	if p.closed[d.Physical()] || slices.Contains(p.removed, d.Physical()) {
+		return false
+	}
+	if p.content == nil {
+		p.content = map[string]string{}
+	}
+	p.content[d.Physical()] += row + ";"
+	return true
+}
+
 func (p *setupPostgres) Remove(_ context.Context, d site.Database) error {
 	if e := p.work(); e != nil {
 		return e
 	}
+	delete(p.closed, d.Physical())
 	p.removed = append(p.removed, d.Physical())
 	return nil
 }
 
 func (p *setupPostgres) Version(context.Context) (string, error) { return "16.10", nil }
 
-func (p *setupPostgres) Dump(_ context.Context, _ site.Database, f *os.File, at *time.Time, out io.Writer) error {
+func (p *setupPostgres) Dump(_ context.Context, d site.Database, f *os.File, at *time.Time, out io.Writer) error {
 	if p.dump != nil {
-		return p.dump()
+		if e := p.dump(); e != nil {
+			return e
+		}
 	}
 	*at = time.Now().UTC()
-	_, e := io.WriteString(out, "PGDMP lab")
+	_, e := io.WriteString(out, "PGDMP lab "+p.content[d.Physical()])
 	if e == nil {
 		_, e = f.Seek(0, io.SeekStart)
 	}

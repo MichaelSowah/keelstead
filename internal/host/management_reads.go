@@ -570,8 +570,8 @@ func projectProcesses(ctx context.Context, ops processEngine, s site.Site, ps []
 	return workers, scheduler, nil
 }
 
-// Only a retained, completed single-environment receipt proves coverage
-// without decrypting a host archive. Attempt scopes can be reused domains.
+// Attempt scopes can be reused domains, so only receipts count, and only while
+// the archive itself is there.
 // environmentBackups maps server and environment to the newest receipt that
 // contains it: its own backup, or a whole-server one that lists it.
 func (m SiteManager) environmentBackups(ctx context.Context) (map[[2]string]time.Time, error) {
@@ -599,7 +599,10 @@ func (m SiteManager) environmentBackups(ctx context.Context) (map[[2]string]time
 		if e != nil {
 			continue
 		}
-		for _, scope := range append([]string{r.Scope}, r.Sites...) {
+		if !m.host.archivePresent(r) {
+			continue
+		}
+		for _, scope := range append(m.host.includedSites(r), r.Scope) {
 			key := [2]string{r.ServerID, scope}
 			if r.Completed.After(latest[key]) {
 				latest[key] = r.Completed

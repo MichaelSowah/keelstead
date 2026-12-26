@@ -84,7 +84,7 @@ func TestThreeTimersSeparateBudgets(t *testing.T) {
 			case <-ctx.Done():
 				return ctx.Err()
 			}
-			_, e := m.captureLocked(ctx, db, h, "", "test")
+			_, e := m.captureLocked(ctx, db, h, "", "test", "")
 			return e
 		})
 	}()

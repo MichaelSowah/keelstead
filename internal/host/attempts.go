@@ -183,7 +183,7 @@ func (m SiteManager) fallback(ctx context.Context, db *inventory.Store, h invent
 				continue
 			}
 		}
-		r, err := m.trackRequest(request, "fallback", s.Domain, func() (Receipt, error) { return m.captureLocked(ctx, db, h, s.Domain, version) })
+		r, err := m.trackRequest(request, "fallback", s.Domain, func() (Receipt, error) { return m.captureLocked(ctx, db, h, s.Domain, version, "") })
 		if err != nil {
 			p.Skipped = append(p.Skipped, s.Domain)
 			if storageError(err) || errors.Is(err, postgres.ErrDumpCleanup) || errors.Is(err, errYield) {

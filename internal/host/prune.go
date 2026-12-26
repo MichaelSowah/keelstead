@@ -140,6 +140,9 @@ func (m SiteManager) Prune(keep int, confirm string) (p Retention, err error) {
 					return e
 				}
 			}
+			if e = os.Remove(m.host.siteList(r.ID)); e != nil && !errors.Is(e, os.ErrNotExist) {
+				return e
+			}
 		}
 		return nil
 	})

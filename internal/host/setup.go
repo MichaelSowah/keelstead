@@ -53,6 +53,9 @@ type setupDatabase interface {
 	SetApplicationPassword(ctx context.Context, d site.Database, password string) error
 	RemoveUser(ctx context.Context, d site.Database, u site.DatabaseUser, owner string) error
 	SetOwnerPassword(ctx context.Context, d site.Database, password string) error
+	// Close lets nobody in and ends every connection. Reopen undoes it.
+	Close(context.Context, site.Database) (postgres.Access, error)
+	Reopen(context.Context, site.Database, postgres.Access) error
 	// Remove deletes the database and its logins, or what is left of them.
 	Remove(context.Context, site.Database) error
 }
@@ -75,6 +78,14 @@ func (managedPostgres) Empty(ctx context.Context, d site.Database) (bool, error)
 
 func (managedPostgres) Dump(ctx context.Context, d site.Database, f *os.File, at *time.Time, to io.Writer) error {
 	return postgres.DumpSnapshotTo(ctx, d, f, at, to)
+}
+
+func (managedPostgres) Close(ctx context.Context, d site.Database) (postgres.Access, error) {
+	return postgres.Close(ctx, d)
+}
+
+func (managedPostgres) Reopen(ctx context.Context, d site.Database, a postgres.Access) error {
+	return postgres.Reopen(ctx, d, a)
 }
 
 func (managedPostgres) Remove(ctx context.Context, d site.Database) error {

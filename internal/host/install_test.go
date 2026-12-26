@@ -189,6 +189,12 @@ func TestPreviewAndConflictDoNotCreateJournal(t *testing.T) {
 	if !strings.Contains(preview.String(), "Docker Engine") || !strings.Contains(preview.String(), "PostgreSQL 16") {
 		t.Fatal("incomplete plan")
 	}
+	// The whole effect of the Linux setting, with its limits.
+	for _, part := range []string{"net.ipv4.tcp_migrate_req", "whole server", "HTTP/1.1 connection can still be dropped", "shares a port between several listeners"} {
+		if !strings.Contains(preview.String(), part) {
+			t.Error("the plan does not mention:", part)
+		}
+	}
 	err := installAt(dir, Options{}, false, io.Discard, abort, func(string) error { return conflict })
 	if !errors.Is(err, conflict) {
 		t.Fatal("conflict ignored")

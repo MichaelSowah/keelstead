@@ -54,6 +54,17 @@ func fetch(r repository) ([]byte, error) {
 }
 
 // Installer-owned files are immutable on retry. Never overwrite a changed file.
+func safeInstallDir(dir string) error {
+	info, err := os.Lstat(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err != nil || !info.IsDir() || info.Mode().Perm()&0022 != 0 || int(info.Sys().(*syscall.Stat_t).Uid) != os.Geteuid() {
+		return fmt.Errorf("unsafe installation directory %s", dir)
+	}
+	return nil
+}
+
 func managedFile(path string, data []byte) error {
 	dir := filepath.Dir(path)
 	// A restrictive caller umask must not prevent Caddy or APT from
@@ -65,11 +76,10 @@ func managedFile(path string, data []byte) error {
 	} else if !errors.Is(err, os.ErrExist) {
 		return err
 	}
-	info, err := os.Lstat(dir)
-	if err != nil || !info.IsDir() || info.Mode().Perm()&0022 != 0 || int(info.Sys().(*syscall.Stat_t).Uid) != os.Geteuid() {
-		return fmt.Errorf("unsafe installation directory %s", dir)
+	if err := safeInstallDir(dir); err != nil {
+		return err
 	}
-	info, err = os.Lstat(path)
+	info, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return publish(path, func(tmp string) error {
 			if err := os.WriteFile(tmp, data, 0600); err != nil {

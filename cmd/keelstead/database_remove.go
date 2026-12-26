@@ -30,7 +30,7 @@ func confirmRemoval(p host.DatabaseRemoval, open func() (io.ReadWriteCloser, err
 	defer tty.Close()
 	fmt.Fprintf(tty, "Remove database %s (%s) of %s. This cannot be undone.\n", p.Database.Name, p.Database.Physical(), p.Domain)
 	if p.Continuing {
-		fmt.Fprintln(tty, "An earlier removal stopped halfway. This finishes it. No new backup is made.")
+		fmt.Fprintln(tty, "An earlier removal stopped halfway. This finishes it. Keelstead first checks its backup, or makes a new one.")
 	} else {
 		if p.Bytes > 0 {
 			fmt.Fprintf(tty, "Size: %.1f MB\n", float64(p.Bytes)/1e6)
@@ -41,7 +41,7 @@ func confirmRemoval(p host.DatabaseRemoval, open func() (io.ReadWriteCloser, err
 		if len(p.Variables) > 0 {
 			fmt.Fprintln(tty, "Variables the site loses at its next start:", strings.Join(p.Variables, ", "))
 		}
-		fmt.Fprintln(tty, "Keelstead first makes and checks a backup of the site.")
+		fmt.Fprintln(tty, "From now on nobody can use this database. Keelstead then makes and checks a backup of the site. If that fails, the database opens again and nothing is removed.")
 	}
 	fmt.Fprint(tty, "Type the name of the database to remove it: ")
 	line, err := bufio.NewReader(tty).ReadString('\n')
