@@ -308,7 +308,7 @@ def cuts():
 
     # The setup starts a server for itself. Here it is what outlives it.
     cut('--daemonize')
-    own = tempfile.mkdtemp()
+    own = run('mktemp', '-d').stdout.strip()
     shutil.chown(own, 'mysql', 'mysql')
     run('mysqld', '--user=mysql', '--daemonize', '--socket=%s/mysqld.sock' % own, '--pid-file=%s/mysqld.pid' % own, '--skip-networking')
     [(left, _)] = mysqlds('--daemonize')
@@ -321,10 +321,22 @@ def cuts():
     said = stopped('kill %d.' % left)
     assert str(independent) not in said.strip().splitlines()[-1] and sorted(p for p, _ in mysqlds('--daemonize')) == sorted([left, independent]), (left, independent, said)
     print('     ' + said.strip().splitlines()[-1], flush=True)
-    os.kill(left, signal.SIGTERM)
-    while left in [p for p, _ in mysqlds('--daemonize')]:
-        time.sleep(.2)
-    ok("a leftover server of the setup is named, with the way to end it")
+
+    def end(process):
+        os.kill(process, signal.SIGTERM)
+        while process in [p for p, _ in mysqlds('--daemonize')]:
+            time.sleep(.2)
+    end(left)
+    # The same files, but somebody started it and has a database there.
+    run('mysqld', '--user=mysql', '--daemonize', '--socket=%s/sock' % own, '--pid-file=%s/pid' % own, '--log-error=%s/log' % own)
+    [theirs] = [p for p, _ in mysqlds('--daemonize') if p != independent]
+    run('mysql', '--no-defaults', '-uroot', '--socket=%s/sock' % own, '-e', 'create database shop')
+    said = stopped('process %d uses /var/lib/mysql.' % theirs).strip().splitlines()[-1]
+    assert 'kill' not in said and (data / 'shop').is_dir() and len(kept()) == 3, said
+    print('     ' + said, flush=True)
+    run('mysql', '--no-defaults', '-uroot', '--socket=%s/sock' % own, '-e', 'drop database shop')
+    end(theirs)
+    ok("a leftover server of the setup is named with the way to end it, and any other only to look at")
 
     said = confirm(*INSTALL)
     assert 'MySQL 8.0 is ready.' in said, said

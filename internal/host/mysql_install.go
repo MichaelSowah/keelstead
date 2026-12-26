@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -362,20 +363,15 @@ func (f mysqlFiles) unfinished(state string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	for _, e := range entries {
-		switch e.Name() {
-		case "ib_buffer_pool":
-			// MySQL writes it when it stops properly, also after creating the files.
-			return false, nil
-		case "mysql", "performance_schema", "sys", "#innodb_redo", "#innodb_temp":
-		default:
-			// Each database has a folder.
-			if e.IsDir() {
-				return false, nil
-			}
-		}
-	}
-	return len(entries) > 0, nil
+	// MySQL writes it when it stops properly, also after creating the files.
+	stopped := slices.ContainsFunc(entries, func(e os.DirEntry) bool { return e.Name() == "ib_buffer_pool" })
+	return len(entries) > 0 && !stopped && !holdsDatabase(entries), nil
+}
+
+// holdsDatabase reports a folder that is not MySQL's own. Each database has one.
+func holdsDatabase(entries []os.DirEntry) bool {
+	own := []string{"mysql", "performance_schema", "sys", "#innodb_redo", "#innodb_temp"}
+	return slices.ContainsFunc(entries, func(e os.DirEntry) bool { return e.IsDir() && !slices.Contains(own, e.Name()) })
 }
 
 // holder is the process that uses these files: 0 for none, and -1 for one that
@@ -409,7 +405,7 @@ func ofMySQLService(process int) bool {
 }
 
 // inUse says who uses the files. Only the temporary server of a setup that was
-// never completed is safe to end without a look at it.
+// never completed, without any database, is safe to end without a look at it.
 func (f mysqlFiles) inUse(process int, state func() (string, error)) error {
 	if process < 0 {
 		return fmt.Errorf("another process uses %s. Find out which one and end it properly before you run %s again", f.data, installMySQL)
@@ -426,6 +422,10 @@ func (f mysqlFiles) ofSetup(process int, state func() (string, error)) bool {
 	if err != nil || len(fields) != 1 || fields[0] != "half-configured" {
 		return false
 	}
+	entries, err := os.ReadDir(f.data)
+	if err != nil || holdsDatabase(entries) {
+		return false
+	}
 	program, err := os.Stat(f.program)
 	if err != nil {
 		return false
@@ -435,10 +435,20 @@ func (f mysqlFiles) ofSetup(process int, state func() (string, error)) bool {
 		return false
 	}
 	line, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", process))
-	// These are the three ways in which the setup starts it.
-	return err == nil && slices.ContainsFunc(strings.Split(string(line), "\x00"), func(arg string) bool {
-		return arg == "--daemonize" || arg == "--initialize-insecure" || strings.HasPrefix(arg, "--init-file=")
-	})
+	return err == nil && ofMySQLSetup(strings.Split(strings.TrimSuffix(string(line), "\x00"), "\x00"))
+}
+
+// The three commands with which the setup of Ubuntu's package starts MySQL. Its
+// folder and its file have names that mktemp made.
+var mysqlSetup = regexp.MustCompile(`^mysqld (?:` +
+	`--user=mysql --daemonize --socket=(/\S*/tmp\.\w{10})/mysqld\.sock --pid-file=(/\S*/tmp\.\w{10})/mysqld\.pid --skip-networking|` +
+	`--user=mysql --init-file=/var/lib/mysql-files/tmp\.\w{10} --socket=(/\S*/tmp\.\w{10})/mysqld\.sock --pid-file=(/\S*/tmp\.\w{10})/mysqld\.pid|` +
+	`--initialize-insecure --user=mysql --init-file=/var/lib/mysql-files/tmp\.\w{10})$`)
+
+// ofMySQLSetup reports one of these commands, complete and with nothing added.
+func ofMySQLSetup(args []string) bool {
+	m := mysqlSetup.FindStringSubmatch(strings.Join(args, " "))
+	return m != nil && m[1] == m[2] && m[3] == m[4]
 }
 
 // noOtherMySQL refuses a server that already has one from somebody else.

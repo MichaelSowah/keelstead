@@ -19,18 +19,21 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// TestMySQLHolderHelper locks a file as MySQL locks its first one.
-func TestMySQLHolderHelper(t *testing.T) {
+// A process of this program that locks a file as MySQL locks its first one. It
+// runs before the flags are read, so it can carry the arguments of MySQL.
+func init() {
 	path := os.Getenv("KEELSTEAD_TEST_HOLD")
 	if path == "" {
-		t.Skip("only for TestMySQLHolder")
+		return
 	}
 	f, e := os.OpenFile(path, os.O_RDWR, 0)
-	must(t, e)
-	must(t, unix.FcntlFlock(f.Fd(), unix.F_SETLK, &unix.Flock_t{Type: unix.F_WRLCK}))
+	if e != nil || unix.FcntlFlock(f.Fd(), unix.F_SETLK, &unix.Flock_t{Type: unix.F_WRLCK}) != nil {
+		os.Exit(1)
+	}
 	os.Stdout.WriteString("ready")
 	time.Sleep(time.Minute)
 	f.Close()
+	os.Exit(0)
 }
 
 // Only the process that uses these files matters, and only the server of the
@@ -40,7 +43,8 @@ func TestMySQLHolder(t *testing.T) {
 	mysqlPatience = 0
 	t.Cleanup(func() { mysqlPatience = old })
 	hold := func(path string, args ...string) *exec.Cmd {
-		cmd := exec.Command(os.Args[0], append([]string{"-test.run=^TestMySQLHolderHelper$", "--"}, args...)...)
+		cmd := exec.Command(os.Args[0])
+		cmd.Args = append([]string{"mysqld"}, args...)
 		cmd.Env = append(os.Environ(), "KEELSTEAD_TEST_HOLD="+path)
 		pipe, e := cmd.StdoutPipe()
 		must(t, e)
@@ -68,9 +72,10 @@ func TestMySQLHolder(t *testing.T) {
 	self, e := os.Executable()
 	must(t, e)
 
+	setup := []string{"--user=mysql", "--daemonize", "--socket=/tmp/tmp.ol2ny6gd5s/mysqld.sock", "--pid-file=/tmp/tmp.ol2ny6gd5s/mysqld.pid", "--skip-networking"}
 	f := halfMySQL(t)
 	f.program = self
-	cmd := hold(filepath.Join(f.data, "ibdata1"), "--daemonize")
+	cmd := hold(filepath.Join(f.data, "ibdata1"), setup...)
 	id := strconv.Itoa(cmd.Process.Pid)
 	if got, e := f.holder(); e != nil || got != cmd.Process.Pid {
 		t.Fatal(got, id, e)
@@ -81,6 +86,14 @@ func TestMySQLHolder(t *testing.T) {
 	if said := try(f, func() (string, error) { return "installed ", nil }); !strings.Contains(said, "process "+id) || strings.Contains(said, "kill") {
 		t.Error("the setup was completed:", said)
 	}
+	if said := try(f, func() (string, error) { return "", os.ErrPermission }); !strings.Contains(said, "process "+id) || strings.Contains(said, "kill") {
+		t.Error("the state of the package is unknown:", said)
+	}
+	putMySQL(t, f, "shop/")
+	if said := try(f, half); !strings.Contains(said, "process "+id) || strings.Contains(said, "kill") {
+		t.Error("there is a database:", said)
+	}
+	must(t, os.Remove(filepath.Join(f.data, "shop")))
 	f.program = "/bin/true"
 	if said := try(f, half); !strings.Contains(said, "process "+id) || strings.Contains(said, "kill") {
 		t.Error("another program:", said)
@@ -94,7 +107,7 @@ func TestMySQLHolder(t *testing.T) {
 	// The same program, but not as the setup starts it.
 	f = halfMySQL(t)
 	f.program = self
-	hold(filepath.Join(f.data, "ibdata1"))
+	hold(filepath.Join(f.data, "ibdata1"), "--daemonize", "--socket=/tmp/other-server/other.sock", "--pid-file=/tmp/other-server/other.pid", "--log-error=/tmp/other-server/log")
 	if said := try(f, half); said == "" || strings.Contains(said, "kill") {
 		t.Error("started by somebody:", said)
 	}
@@ -102,7 +115,7 @@ func TestMySQLHolder(t *testing.T) {
 	// A MySQL with files of its own has nothing to do with this one.
 	f = halfMySQL(t)
 	f.program = self
-	hold(filepath.Join(halfMySQL(t).data, "ibdata1"), "--daemonize")
+	hold(filepath.Join(halfMySQL(t).data, "ibdata1"), setup...)
 	if said := try(f, half); said != "" || len(aside(t, f)) != 1 {
 		t.Error("an independent server:", said)
 	}

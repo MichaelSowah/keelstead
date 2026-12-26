@@ -161,6 +161,32 @@ func TestMySQLNeverFinished(t *testing.T) {
 	}
 }
 
+// The complete commands of Ubuntu's package, and what only looks like them.
+func TestMySQLOfTheSetup(t *testing.T) {
+	const dir = "/tmp/tmp.ol2ny6gd5s"
+	for line, want := range map[string]bool{
+		"mysqld --user=mysql --daemonize --socket=" + dir + "/mysqld.sock --pid-file=" + dir + "/mysqld.pid --skip-networking":                   true,
+		"mysqld --user=mysql --init-file=/var/lib/mysql-files/tmp.AF8MB6Sluj --socket=" + dir + "/mysqld.sock --pid-file=" + dir + "/mysqld.pid": true,
+		"mysqld --initialize-insecure --user=mysql --init-file=/var/lib/mysql-files/tmp.AF8MB6Sluj":                                              true,
+
+		"mysqld --daemonize":              false,
+		"mysqld --initialize-insecure":    false,
+		"mysqld --init-file=/root/my.sql": false,
+		"/usr/sbin/mysqld":                false,
+		"":                                false,
+		"mysqld --daemonize --socket=/tmp/other-server/other.sock --pid-file=/tmp/other-server/other.pid --log-error=/tmp/other-server/log": false,
+		"mysqld --user=mysql --daemonize --socket=/tmp/mine/mysqld.sock --pid-file=/tmp/mine/mysqld.pid --skip-networking":                  false,
+		"mysqld --user=mysql --daemonize --socket=" + dir + "/mysqld.sock --pid-file=/tmp/tmp.0000000000/mysqld.pid --skip-networking":      false,
+		"mysqld --user=mysql --daemonize --socket=" + dir + "/mysqld.sock --pid-file=" + dir + "/mysqld.pid":                                false,
+		"mysqld --user=mysql --daemonize --socket=" + dir + "/mysqld.sock --pid-file=" + dir + "/mysqld.pid --skip-networking --port=3306":  false,
+		"mysqld --user=mysql --init-file=/root/tmp.AF8MB6Sluj --socket=" + dir + "/mysqld.sock --pid-file=" + dir + "/mysqld.pid":           false,
+	} {
+		if got := ofMySQLSetup(strings.Fields(line)); got != want {
+			t.Error(line, got)
+		}
+	}
+}
+
 // Nothing is deleted, and what changes while MySQL stops counts too.
 func TestMySQLRecovery(t *testing.T) {
 	half := func() (string, error) { return "half-configured ", nil }
