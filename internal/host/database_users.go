@@ -78,13 +78,17 @@ func (m SiteManager) databaseUserReview(ctx context.Context, db *inventory.Store
 		return p, nameRefusal(e)
 	}
 	p.Database, p.DatabaseUser, p.Permission, p.Continuing = d.Name, u.Name, u.Role, continuing
-	// Somebody else can remove this user and add another with the same name.
+	// Somebody else can change this login's password, or remove a user and add
+	// another with the same name.
 	last, e := db.UserChange(d, u.Name)
+	if u.Role == ownerRole {
+		last, e = db.OwnerChange(s, d)
+	}
 	if e != nil {
 		return p, e
 	}
 	b.Action = ""
-	p.Plan = planHash("database-user/v2", b, p, d, last)
+	p.Plan = planHash("database-user/v3", b, p, d, last)
 	return p, nil
 }
 

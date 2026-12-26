@@ -327,6 +327,77 @@ func TestUserReviewNeedsTheSameUser(t *testing.T) {
 			})
 		}
 	}
+	owner := func(s site.Site) management.Selection {
+		return management.Selection{Database: "store", Name: s.Database.Role(true)}
+	}
+	unfinished := func(t *testing.T, h *setupHost, s site.Site) {
+		t.Helper()
+		h.pg.fail = func() error { return errors.New("PostgreSQL does not answer") }
+		if _, out := h.user(t, s, "database-user-password", owner(s)); out.Info != "user_incomplete" {
+			t.Fatal(out)
+		}
+		h.pg.fail = nil
+	}
+	changed := func(t *testing.T, h *setupHost, s site.Site) {
+		t.Helper()
+		if _, out := h.user(t, s, "database-user-password", owner(s)); out != labDone {
+			t.Fatal(out)
+		}
+	}
+	nothing := func(*testing.T, *setupHost, site.Site) {}
+	for _, c := range []struct {
+		name              string
+		schema            int
+		before, meanwhile func(*testing.T, *setupHost, site.Site)
+	}{
+		{"another password", 30, nothing, changed},
+		{"another password before schema 30", 29, nothing, changed},
+		{"another unfinished password", 30, unfinished, unfinished},
+		{"an unfinished password finished and begun again", 30, unfinished, func(t *testing.T, h *setupHost, s site.Site) {
+			changed(t, h, s)
+			unfinished(t, h, s)
+		}},
+	} {
+		t.Run("owner "+c.name, func(t *testing.T) {
+			h := setupHostLab(t, c.schema)
+			s := h.laravel(t)
+			c.before(t, h, s)
+			j, r := reviewDeployment(t, h.SiteManager, s, "database-user-password", owner(s))
+			r.Selection.Password = strings.ToUpper(labPassword)
+			c.meanwhile(t, h, s)
+			now, login := h.password(t, s, true), h.pg.logins[owner(s).Name]
+			if out := h.Execute(t.Context(), j, r, func() bool { return true }); out.Info != "stale_plan" || h.password(t, s, true) != now || h.pg.logins[owner(s).Name] != login {
+				t.Fatal(out)
+			}
+			// A new review works.
+			changed(t, h, s)
+			if h.password(t, s, true) != labPassword {
+				t.Fatal("not the new password")
+			}
+		})
+	}
+	t.Run("owner, other users changed", func(t *testing.T) {
+		h := setupHostLab(t, 30)
+		s := h.laravel(t)
+		j, r := reviewDeployment(t, h.SiteManager, s, "database-user-password", owner(s))
+		r.Selection.Password = strings.ToUpper(labPassword)
+		// Removing a migration user sets the owner's present password again.
+		ben := management.Selection{Database: "store", Name: "ben", Permission: site.UserMigration}
+		for _, c := range []struct {
+			op string
+			in management.Selection
+		}{
+			{"database-user-add", add}, {"database-user-password", who}, {"database-user-remove", who},
+			{"database-user-add", ben}, {"database-user-remove", management.Selection{Database: "store", Name: "ben"}},
+		} {
+			if _, out := h.user(t, s, c.op, c.in); out != labDone {
+				t.Fatal(c.op, out)
+			}
+		}
+		if out := h.Execute(t.Context(), j, r, func() bool { return true }); out != labDone || h.password(t, s, true) != r.Selection.Password {
+			t.Fatal(out)
+		}
+	})
 	t.Run("other users changed", func(t *testing.T) {
 		h := setupHostLab(t, 30)
 		s := h.laravel(t)

@@ -67,6 +67,17 @@ func (s *Store) UserChange(d site.Database, name string) (id string, err error) 
 	return
 }
 
+// OwnerChange identifies the last change of the owner's password, also one
+// that was begun and not finished. Its job does not: an older database has no
+// row for the owner, and a finished job no longer names it. But whatever
+// stores a password seals it with a new nonce.
+func (s *Store) OwnerChange(item site.Site, d site.Database) (id string, err error) {
+	now, next := dbScope(item, d, true), nextScope(item, d, true)
+	err = s.db.QueryRow(`SELECT hex(n.nonce)||'/'||coalesce((SELECT hex(nonce) FROM secrets WHERE site=n.site AND environment=n.environment AND name=?),'')
+ FROM secrets n WHERE n.site=? AND n.environment=? AND n.name=?`, next.Name, now.Site, now.Environment, now.Name).Scan(&id)
+	return
+}
+
 func (s *Store) UserVerifier(key []byte, item site.Site, d site.Database, u site.DatabaseUser) (string, error) {
 	p, err := s.environmentSecret(key, userScope(item, d, u.Name))
 	if err != nil {
