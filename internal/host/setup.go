@@ -53,6 +53,8 @@ type setupDatabase interface {
 	SetApplicationPassword(ctx context.Context, d site.Database, password string) error
 	RemoveUser(ctx context.Context, d site.Database, u site.DatabaseUser, owner string) error
 	SetOwnerPassword(ctx context.Context, d site.Database, password string) error
+	// Remove deletes the database and its logins, or what is left of them.
+	Remove(context.Context, site.Database) error
 }
 
 type managedPostgres struct{}
@@ -73,6 +75,10 @@ func (managedPostgres) Empty(ctx context.Context, d site.Database) (bool, error)
 
 func (managedPostgres) Dump(ctx context.Context, d site.Database, f *os.File, at *time.Time, to io.Writer) error {
 	return postgres.DumpSnapshotTo(ctx, d, f, at, to)
+}
+
+func (managedPostgres) Remove(ctx context.Context, d site.Database) error {
+	return postgres.Remove(ctx, d)
 }
 
 func (managedPostgres) Version(ctx context.Context) (string, error) { return postgres.Version(ctx) }

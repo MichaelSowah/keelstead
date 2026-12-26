@@ -29,11 +29,14 @@ const (
 	MaxDatabases = 10
 	// MaxDatabaseUsers counts the users a developer added to one database.
 	MaxDatabaseUsers = 20
+	// DatabaseRemoving is the state of a database whose removal has begun.
+	DatabaseRemoving = "removing"
 )
 
 var (
 	ErrName         = errors.New("expected a name of small letters, numbers and underscores that starts with a letter: up to 31 for a database and 32 for a user")
 	ErrNameReserved = errors.New("this name is reserved; choose another one")
+	ErrRemoving     = errors.New("the removal of a database did not finish; repeat keelstead database remove")
 	ErrNameTaken    = errors.New("this name is already used on this server")
 
 	ErrDatabaseLimit = errors.New("a site can have 10 databases")

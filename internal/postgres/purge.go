@@ -166,3 +166,47 @@ func ReloadAfterRemoval(ctx context.Context, d site.Database) error {
 		}
 	}
 }
+
+// Remove deletes one database with its logins and access rules. It ends open
+// connections first, and continues a removal that stopped after any step.
+func Remove(ctx context.Context, d site.Database) error {
+	if err := d.Validate(); err != nil {
+		return err
+	}
+	left, err := sql(ctx, "postgres", "postgres", "", "SELECT count(*) FROM pg_database WHERE datname='"+d.Physical()+"';")
+	if err != nil {
+		return err
+	}
+	if left != "0" {
+		if err = Disable(ctx, d); err != nil {
+			return err
+		}
+	}
+	for {
+		o, err := settledRemoval(ctx, d)
+		if err != nil {
+			return err
+		}
+		if o == (RetiredObjects{}) {
+			return ReloadAfterRemoval(ctx, d)
+		}
+		if err = o.Apply(ctx, d); err != nil {
+			return err
+		}
+	}
+}
+
+// PostgreSQL's own cleanup can be connected to the database for a moment.
+func settledRemoval(ctx context.Context, d site.Database) (o RetiredObjects, err error) {
+	for range 20 {
+		if o, err = InspectRemoval(ctx, d); err == nil {
+			return o, nil
+		}
+		select {
+		case <-ctx.Done():
+			return o, ctx.Err()
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+	return o, err
+}

@@ -68,6 +68,9 @@ func (s *Store) FindDatabase(item site.Site, c site.DatabaseChoice) (site.Databa
 		if d.Name != c.Name {
 			continue
 		}
+		if d.State == site.DatabaseRemoving {
+			return site.Database{}, site.ErrRemoving
+		}
 		if d.Real == "" && c == usual || d.Real == c.Name && d.Owner == c.Owner && d.App == c.App && d.Engine == c.Engine {
 			return d, nil
 		}
@@ -158,8 +161,8 @@ func (s *Store) loadNamed(item *site.Site) error {
 	if err != nil || v < DatabasesSchemaVersion {
 		return err
 	}
-	rows, err := s.db.Query(`SELECT d.id,d.name,j.step,d.config,coalesce(n.engine,''),coalesce(n.name,''),coalesce(o.name,''),coalesce(a.name,'')
- FROM (SELECT id,site_id,name,config FROM databases UNION ALL SELECT id,site_id,name,config FROM further_databases) d
+	rows, err := s.db.Query(`SELECT d.id,d.name,CASE WHEN d.removal IS NULL THEN j.step ELSE '`+site.DatabaseRemoving+`' END,d.config,coalesce(n.engine,''),coalesce(n.name,''),coalesce(o.name,''),coalesce(a.name,'')
+ FROM (SELECT id,site_id,name,config,NULL AS removal FROM databases UNION ALL SELECT id,site_id,name,config,removal FROM further_databases) d
  JOIN jobs j ON j.id=d.id LEFT JOIN database_names n ON n.database_id=d.id
  LEFT JOIN database_accounts o ON o.database_id=d.id AND o.role='owner'
  LEFT JOIN database_accounts a ON a.database_id=d.id AND a.role='application'

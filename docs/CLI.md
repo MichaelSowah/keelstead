@@ -604,6 +604,7 @@ Before schema 30, a site has one database, `--database=postgresql` calls it `app
 | `keelstead database user-password SITE NAME USER` | Give an added user or the owner a new password and print it once. |
 | `keelstead database app-password SITE NAME` | Give the application a new password and restart the site with it. |
 | `keelstead database user-remove SITE NAME USER` | End a user's access and connections. |
+| `keelstead database remove SITE NAME` | Delete a further database for good, after a verified backup and with its name typed. |
 
 **Database users, new in v0.4.2.** Give a colleague or a tool its own login instead of the application's. This needs [schema 30](#inventory-schema-30), except for changing the owner's password.
 
@@ -613,6 +614,14 @@ Before schema 30, a site has one database, `--database=postgresql` calls it `app
 - **The application's password is never shown.** `app-password` changes it without a break: a second login serves the site while the password changes. The site restarts twice, like an ordinary restart, so it must be running. If a restart fails, the site stays on the copy that was serving. Repeat the command to continue.
 - **Removing a user keeps the data.** Anything the user made goes to the owner. Removing a `migration` user also sets the owner's password again, because that user could have changed it.
 - **A user that shows `incomplete`** was interrupted. Repeat the same command, or remove the user. The site and its backups are not affected.
+
+**Remove a database, new in v0.4.2.** This works in the terminal only, because it cannot be undone.
+
+1. Run `keelstead database remove SITE NAME`. It shows the size, the users that lose access and the variables the site loses.
+2. Type the name of the database. Keelstead then makes and checks a backup of the site. If the backup fails, nothing is removed.
+3. Restart the site, so that it stops using the old variables. Until then, the running version still has them and cannot connect.
+
+The main database of a site stays as long as its site. If a removal stops halfway, repeat the same command. Until it finishes, the site cannot be backed up, changed or retired. To get the data back, [restore the backup next to the site](BACKUP-RECOVERY.md#restore-a-site-without-overwriting-production).
 
 Deployment or rolling restart applies the database settings. The app receives `PGHOST=/var/run/postgresql`, `PGPORT`, `PGDATABASE`, `PGUSER` and `PGPASSWORD`. Configure the application to use these variables. Keelstead also reserves `PGSERVICE` and `PGSERVICEFILE`. Remove conflicting settings before provisioning.
 

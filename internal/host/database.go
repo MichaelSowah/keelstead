@@ -33,6 +33,9 @@ func (m SiteManager) Database(ctx context.Context, domain, name string) (d site.
 		if d.ID == "" {
 			return errors.New("database not found")
 		}
+		if d.State == site.DatabaseRemoving {
+			return site.ErrRemoving
+		}
 		if d.State != "complete" {
 			return errors.New("provisioning incomplete; repeat database create")
 		}

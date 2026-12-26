@@ -164,6 +164,7 @@ func (d *setupDocker) CheckDefinition(context.Context, site.Site, []string) stri
 
 type setupPostgres struct {
 	provisions int
+	removed    []string
 	fail, dump func() error
 	tables     bool
 	// Names of databases that somebody else made on this server.
@@ -274,6 +275,14 @@ func (p *setupPostgres) Free(_ context.Context, c site.DatabaseChoice) error {
 }
 
 func (p *setupPostgres) Check(context.Context, site.Database, string, string) error { return nil }
+
+func (p *setupPostgres) Remove(_ context.Context, d site.Database) error {
+	if e := p.work(); e != nil {
+		return e
+	}
+	p.removed = append(p.removed, d.Physical())
+	return nil
+}
 
 func (p *setupPostgres) Version(context.Context) (string, error) { return "16.10", nil }
 

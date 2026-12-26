@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/keelstead/keelstead/internal/agent"
@@ -27,6 +28,9 @@ func (m SiteManager) retire(ctx context.Context, domain, confirmation string, ti
 	return m.updateSite(ctx, domain, true, func(db *inventory.Store, s site.Site) error {
 		if Confirmation(s) != confirmation {
 			return errors.New("site changed or confirmation incorrect; preview deletion again")
+		}
+		if slices.ContainsFunc(s.Further, func(d site.Database) bool { return d.State == site.DatabaseRemoving }) {
+			return site.ErrRemoving
 		}
 		if s.Provisioning() {
 			return errors.New("finish provisioning before retiring this site")

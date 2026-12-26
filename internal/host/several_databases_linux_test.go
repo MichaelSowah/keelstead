@@ -374,3 +374,66 @@ func TestSeveralDatabasesOnNewServer(t *testing.T) {
 		return e
 	}))
 }
+
+func TestRemoveDatabaseOnPostgreSQL(t *testing.T) {
+	requireBackupLab(t)
+	m, _, _ := deploymentLabKey(t, 30)
+	before := string(read(t, postgres.HBAPath))
+	x := newSeveralDatabases(t, m, "cut_")
+	ctx := t.Context()
+	gone, rest := x.s.Databases()[1], x.s.Databases()[0]
+	open := exec.CommandContext(ctx, "/usr/bin/psql", "-XqAtw", "-h", site.Socket, "-d", gone.Physical(), "-U", "cut_mover", "-c", "SELECT pg_sleep(60)")
+	open.Env = []string{"PATH=/usr/bin:/bin", "PGPASSWORD=" + x.added[1].password}
+	must(t, open.Start())
+	p, e := m.RemoveDatabase(ctx, x.s.Domain, gone.Name, "test", agreeRemoval)
+	must(t, e)
+	if open.Wait() == nil || p.Bytes == 0 || p.Backup == "" {
+		t.Errorf("%+v", p)
+	}
+	if got, e := postgres.InspectRemoval(ctx, gone); e != nil || got != (postgres.RetiredObjects{}) {
+		t.Error(got, e)
+	}
+	for _, l := range append(slices.Clone(x.own), x.added...) {
+		if canOpen(t, l.d, l.name, l.password) != (l.d.ID == rest.ID) {
+			t.Error("wrong access:", l.name)
+		}
+	}
+	must(t, postgres.InspectManaged(ctx, rest, true))
+	// A removal that stopped after any step continues.
+	for done := range 5 {
+		d, e := m.CreateDatabase(ctx, x.s.Domain, site.DatabaseChoice{Name: gone.Name})
+		must(t, e)
+		_, e = m.AddDatabaseUser(ctx, x.s.Domain, d.Name, site.DatabaseUser{Name: "cut_mover", Role: site.UserMigration})
+		must(t, e)
+		must(t, m.withInventory(true, func(db *inventory.Store, _ inventory.Server) error {
+			s, e := db.Site(x.s.Domain)
+			must(t, e)
+			return db.BeginRemoval(s, d)
+		}))
+		if done > 0 {
+			must(t, postgres.Disable(ctx, d))
+		}
+		for range done - 1 {
+			o, e := postgres.InspectRemoval(ctx, d)
+			must(t, e)
+			must(t, o.Apply(ctx, d))
+		}
+		p, e = m.RemoveDatabase(ctx, x.s.Domain, gone.Name, "test", agreeRemoval)
+		must(t, e)
+		if got, e := postgres.InspectRemoval(ctx, d); !p.Continuing || e != nil || got != (postgres.RetiredObjects{}) {
+			t.Error(done, got, e)
+		}
+	}
+	// The site can still be retired and removed for good.
+	s, e := m.recorded(x.s.Domain)
+	must(t, e)
+	must(t, m.Delete(ctx, s.Domain, Confirmation(s)))
+	r := crashPurger(m)
+	c, e := r.check(ctx, s.ID, "waive")
+	must(t, e)
+	_, e = r.confirm(ctx, s.ID, c.Token, approvePurge)
+	must(t, e)
+	if string(read(t, postgres.HBAPath)) != before {
+		t.Error("access file differs")
+	}
+}

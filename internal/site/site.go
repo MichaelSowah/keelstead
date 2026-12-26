@@ -65,9 +65,10 @@ func (s Site) Databases() []Database {
 // Equal compares every field, databases included.
 func (s Site) Equal(other Site) bool { return reflect.DeepEqual(s, other) }
 
-// Provisioning reports whether a database is reserved but not ready.
+// Provisioning reports whether a database is reserved but not ready, or whether
+// its removal stopped halfway.
 func (s Site) Provisioning() bool {
-	return slices.ContainsFunc(s.Databases(), func(d Database) bool { return d.State == "provisioning" })
+	return slices.ContainsFunc(s.Databases(), func(d Database) bool { return d.State == "provisioning" || d.State == DatabaseRemoving })
 }
 
 // HasFolders reports whether the route reads a folder for each release.

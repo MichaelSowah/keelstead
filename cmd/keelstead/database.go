@@ -38,6 +38,9 @@ func databaseCommand(args []string, out, errs io.Writer, m host.SiteManager) int
 	if args[0] == "users" || args[0] == "app-password" || strings.HasPrefix(args[0], "user-") {
 		return databaseUserCommand(args, out, errs, m)
 	}
+	if args[0] == "remove" && len(args) == 3 {
+		return removeDatabaseCommand(args[1], args[2], out, errs, m, inventoryTTY)
+	}
 	var d site.Database
 	var err error
 	switch args[0] {
