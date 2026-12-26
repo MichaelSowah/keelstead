@@ -6,11 +6,9 @@ import CopyCommand from './CopyCommand.vue'
 import DatabaseProgress from './DatabaseProgress.vue'
 import DatabaseConnect from './DatabaseConnect.vue'
 import DatabaseEngine from './DatabaseEngine.vue'
-import DatabaseFile from './DatabaseFile.vue'
 import {
   applicationUser,
   engines,
-  importProblem,
   nameProblem,
   permissions,
   suggestedOwner
@@ -24,18 +22,14 @@ const adding = action === 'database-user-add'
 const removing = action === 'database-user-remove'
 const application = action === 'database-app-password'
 const details = action === 'details'
-const importing = action === 'database-import'
 const exporting = action === 'database-export'
 const inspecting = action === 'inspect'
 const computer = ref(false)
-const file = ref(null)
-const transfer = computed(() => importing || exporting || !!file.value)
 const resume = continuing && (creating || adding || removing)
 const resumeLabel = creating ? 'Continue setup' : adding ? 'Continue adding' : 'Finish removing'
 const title = resume
   ? resumeLabel
   : {
-      'database-import': 'Import database',
       'database-export': 'Export database',
       inspect: 'Database user',
       'database-create': 'New database',
@@ -47,9 +41,8 @@ const title = resume
     }[action]
 const submitLabel = computed(() => {
   if (resume) return resumeLabel
-  if (importing) return 'Import file'
   if (exporting) return 'Prepare export'
-  if (creating) return file.value ? 'Create and import' : 'Create database'
+  if (creating) return 'Create database'
   if (adding) return 'Add user'
   if (removing) return 'Remove user'
   return continuing ? 'Continue' : 'Change password'
@@ -94,7 +87,7 @@ function clear() {
 }
 onBeforeUnmount(clear)
 function close() {
-  if (busy.value && !transfer.value) return
+  if (busy.value && !exporting) return
   clear()
   emit('close')
 }
@@ -122,12 +115,7 @@ async function submit() {
     if (error.value) return
   }
   if (creating) input = { name: name.value, engine: engine.value, owner: owner.value }
-  else if (!application && !importing && !exporting) input.name = name.value
-  if (importing || file.value) {
-    error.value = importProblem(file.value, database?.engine || engine.value)
-    if (error.value) return
-    input.file = file.value
-  }
+  else if (!application && !exporting) input.name = name.value
   if (adding) input.permission = permission.value
   busy.value = 'Saving…'
   try {
@@ -161,7 +149,7 @@ async function submit() {
     :open="true"
     :title="title"
     :transition="false"
-    :dismissible="(!busy || transfer) && !password"
+    :dismissible="(!busy || exporting) && !password"
     :ui="{ overlay: 'ksShade', content: 'ksModal' }"
     @update:open="(open) => !open && close()"
   >
@@ -169,7 +157,7 @@ async function submit() {
       <div class="dialog dbDialog">
         <div class="between">
           <h2>{{ message || title }}</h2>
-          <UButton v-if="!busy || transfer" variant="link" class="ic" aria-label="Close" @click="close"
+          <UButton v-if="!busy || exporting" variant="link" class="ic" aria-label="Close" @click="close"
             ><Icon name="x"
           /></UButton>
         </div>
@@ -180,7 +168,7 @@ async function submit() {
         <div v-if="busy" class="dbProgress" role="status">
           <div class="row"><Icon class="spin" name="loader" />{{ busy }}</div>
           <DatabaseProgress v-if="phases" :value="phase" :max="phases" :label="busy" />
-          <small v-if="transfer"
+          <small v-if="exporting"
             >You can close this window. Follow progress on the site’s Database page.</small
           >
         </div>
@@ -235,8 +223,7 @@ async function submit() {
                 details &&
                 model.connection?.database &&
                 !info.removing &&
-                info.status === 'ready' &&
-                !site.protection
+                info.status === 'ready'
               "
               class="connectTabs"
             >
@@ -297,23 +284,7 @@ async function submit() {
           </div>
         </template>
         <form v-else autocomplete="off" @submit.prevent="submit">
-          <template v-if="importing">
-            <DatabaseFile v-model="file" :engine="database.engine" />
-            <p class="caution">
-              {{
-                site.stopped
-                  ? 'The site stays stopped.'
-                  : 'The site stops during import and starts again afterwards.'
-              }}
-              Workers and scheduled tasks must finish. Connections to this database close, including those
-              through SSH.
-            </p>
-            <small
-              >We verify a backup first. The file adds data and can replace or drop tables if its commands say
-              so. If import fails, we restore the backup.</small
-            >
-          </template>
-          <template v-else-if="exporting">
+          <template v-if="exporting">
             <p>
               Prepare a checked SQL copy of <strong>{{ database.name }}</strong> for download. The site stays
               online.
@@ -373,10 +344,6 @@ async function submit() {
               >The owner runs migrations. The site connects as
               {{ name ? applicationUser(name) : 'a separate user' }}.</small
             >
-            <DatabaseFile v-model="file" :engine="engine" optional :disabled="model.files === false" />
-            <small v-if="file"
-              >This import leaves the site running. If it fails, only the new database is removed.</small
-            >
             <p>
               {{ site.db.length ? 'The main database stays the same.' : 'This will be the main database.' }}
               Restart after creation to use the connection.
@@ -430,9 +397,6 @@ async function submit() {
             Update any tools that use it.
           </p>
           <p v-if="adding || action === 'database-user-password'">The new password will be shown once.</p>
-          <small v-if="model.sample && (importing || file)"
-            >Design review uses only the file name and size.</small
-          >
           <slot v-if="requires.includes('password')" name="password" />
           <p v-if="error" role="alert" class="red">{{ error }}</p>
           <div class="end">
@@ -441,7 +405,6 @@ async function submit() {
               class="primary"
               variant="link"
               type="submit"
-              :disabled="(importing || !!file) && !!importProblem(file, database?.engine || engine)"
               :class="{ danger: removing }"
               >{{ submitLabel }}</UButton
             >

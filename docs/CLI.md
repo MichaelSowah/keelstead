@@ -658,6 +658,8 @@ What is different from PostgreSQL:
 
 ### What an export refuses
 
+Keelstead does not import database files. Use your own database tool through **Connect**.
+
 **New in v0.4.2.** An exported file can be imported into a database with any name, on a server without the original accounts. Keelstead leaves out the name of the database, the owners, the users and their rights. It checks the definitions before it copies any row. If something would break or change its meaning elsewhere, the job fails, names that object, and nothing is copied.
 
 | Refused | What to do |

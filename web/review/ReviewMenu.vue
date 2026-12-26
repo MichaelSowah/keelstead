@@ -1,13 +1,7 @@
 <script setup>
-import { importOutcomes } from './transfers.js'
 import { useDashboard } from '../dashboard/context.js'
 const { s, curr } = useDashboard()
 const flow = s.flow
-function recover() {
-  const site = curr.value
-  site.stopped = site.protection.wasStopped
-  site.protection = null
-}
 </script>
 <template>
   <div v-if="!s.login" class="review-mark">
@@ -44,19 +38,6 @@ function recover() {
         <legend>Database server</legend>
         <label><input type="checkbox" v-model="flow.mysqlMissing" /> MySQL not installed</label>
         <label><input type="checkbox" v-model="flow.driverMissing" /> PHP image missing pdo_mysql</label>
-      </fieldset>
-      <fieldset v-if="s.page === 'Database'">
-        <legend>Next import</legend>
-        <UButton
-          v-if="curr?.protection"
-          class="link"
-          variant="link"
-          @click="recover"
-          >Simulate successful terminal recovery</UButton
-        >
-        <label v-for="(label, value) in importOutcomes" :key="value"
-          ><input type="radio" v-model="flow.importOutcome" :value="value" />{{ label }}</label
-        >
       </fieldset>
     </details>
     <details v-else-if="curr?.container && s.page === 'Settings'" class="reviewScenarios">

@@ -301,7 +301,6 @@ test('an unfinished change is offered as a continuation', (t) => {
 
 test('controls without a server action say why', (t) => {
   const x = openConsole(t)
-  assert.equal(x.data.dbBlocked(x.site, 'database-import'), 'Not connected yet')
   assert.equal(x.data.dbBlocked(x.site, 'database-export'), '')
   assert.match(x.data.dbBlocked({ ...x.site, staging: true }, 'database-export'), /production/)
   assert.equal(x.data.dbBlocked(x.site, 'database-user-add'), '')

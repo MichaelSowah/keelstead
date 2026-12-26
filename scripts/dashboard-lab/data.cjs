@@ -27,15 +27,13 @@ module.exports = async function data({ p, base, site, report, check, sizes, dial
     await p.getByRole('listbox').waitFor({ state: 'detached' })
   }
 
-  // The databases of a site. Import waits for its server part.
+  // The databases of a site. Files are imported with the developer's own tool.
   await p.goto(base + site + '#database')
   const databases = p.locator('#databases')
   const users = p.locator('#database-users')
   await databases.locator('tbody tr').first().waitFor()
   assert.match((await rows(databases))[0], /^app Main · PostgreSQL 16 app_owner 342 MiB Ready\b/)
-  const importing = databases.getByRole('button', { name: 'Import', exact: true })
-  assert(await importing.isDisabled())
-  assert.equal(await importing.getAttribute('title'), 'Not connected yet')
+  assert.equal(await databases.getByRole('button', { name: 'Import', exact: true }).count(), 0)
 
   // An export. Its second part is lost once and asked for again. The window is
   // closed meanwhile, so the page of the site shows the rest.

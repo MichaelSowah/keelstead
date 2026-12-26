@@ -53,19 +53,9 @@ const runs = computed(() => flow.runs.filter((r) => !curr.value || r.a.id === cu
       </UButton>
     </div>
   </div>
-  <div v-if="unfinished || transfers.length || curr?.protection" class="reviewResults">
+  <div v-if="unfinished || transfers.length" class="reviewResults">
     <DatabaseNotice />
     <DatabaseTransfers />
-    <div class="flowBanner card" v-if="curr?.protection" role="alert">
-      <Icon name="triangle-alert" />
-      <div>
-        <strong>Database recovery required · {{ curr.protection.database }}</strong>
-        <p>
-          Site stopped. Database access is blocked. Restore verified backup #{{ curr.protection.backup }} in
-          the terminal and check it before reopening access.
-        </p>
-      </div>
-    </div>
   </div>
   <SiteResult />
   <Teleport :key="curr?.id" v-if="curr?.container && s.page === 'Settings'" defer to="#environment">

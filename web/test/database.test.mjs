@@ -3,7 +3,6 @@ import assert from 'node:assert/strict'
 import {
   connectionFor,
   databaseRecords,
-  importProblem,
   stagingOnly,
   applicationUser,
   nameProblem,
@@ -61,18 +60,6 @@ test('job results explain the Step B refusal codes', () => {
   for (const [code, message] of Object.entries(dataMessages)) assert.equal(jobResult('failed', code), message)
 })
 
-test('import file types and the upload limit depend on the destination', () => {
-  const size = 512 * 1024 * 1024
-  for (const engine of ['mysql', 'postgresql-16']) {
-    for (const name of ['demo.sql', 'a.SQL.GZ']) {
-      assert.equal(importProblem({ name, size }, engine), '')
-      assert.match(importProblem({ name, size: size + 1 }, engine), /512 MiB/)
-      assert.ok(importProblem({ name, size: 0 }, engine))
-    }
-    assert.ok(importProblem({ name: 'demo.sql.zip', size }, engine))
-    assert.equal(!importProblem({ name: 'db.dump', size }, engine), engine !== 'mysql')
-  }
-})
 test('staging-only names and historical access are independent of current database users', () => {
   const site = { db: [sampleDatabase('orders')], stage: { databases: ['orders', 'analytics'] } }
   const reader = { name: 'reports', permission: 'read', password: 'never saved' }
@@ -99,7 +86,7 @@ test('Continue setup uses exactly the reserved name, engine and owner, even at t
   databaseActions({ sites: [site] }, flow, () => {})('database-create', site, db)
   assert.equal(flow.database.continuing, true)
   const original = { name: db.name, owner: db.owner, engine: 'postgresql' }
-  for (const change of [{ owner: 'someone' }, { name: 'other' }, { engine: 'mysql' }, { file: {} }]) {
+  for (const change of [{ owner: 'someone' }, { name: 'other' }, { engine: 'mysql' }]) {
     assert.ok((await flow.database.submit({ ...original, ...change })).error)
     assert.equal(db.status, 'incomplete')
   }
@@ -132,7 +119,7 @@ test('An unfinished user only accepts the matching action and permission', async
   assert.equal(user.permission, 'read')
 })
 
-test('Unfinished setup and removal block new databases and existing imports before a job is started', async () => {
+test('Unfinished setup and removal block new databases before a job is started', async () => {
   for (const pending of [
     { status: 'incomplete' },
     { status: 'incomplete', removing: true },
@@ -152,11 +139,6 @@ test('Unfinished setup and removal block new databases and existing imports befo
       (await flow.database.submit({ name: 'books', engine: 'postgresql', owner: 'books_owner' })).error,
       /events/
     )
-    action('database-import', site, main)
-    assert.match(
-      (await flow.database.submit({ database: 'orders', file: { name: 'backup.sql', size: 20 } })).error,
-      /events/
-    )
     assert.equal(site.db.length, 2)
     assert.equal(flow.transfers.length, 0)
   }
@@ -171,10 +153,10 @@ const parts = {
 const liveSite = (more) => ({ name: 'shop.test', db: [sampleDatabase('shop')], ...more })
 
 test('an action the server cannot run stays visible, disabled, with its reason', () => {
-  const blocked = (site, action) => action === 'database-import' ? 'Not connected yet' : ''
+  const blocked = (site, action) => action === 'database-export' ? 'Production only' : ''
   const { rows, add } = databaseRecords([liveSite()], liveSite(), false, { ...parts, blocked })
   const find = (name) => rows[0].actions.find((a) => a.name === name)
-  assert.deepEqual([find('Import').attrs.disabled, find('Import').attrs.title], [true, 'Not connected yet'])
+  assert.deepEqual([find('Export').attrs.disabled, find('Export').attrs.title], [true, 'Production only'])
   assert.equal(find('Add user').attrs.disabled, undefined)
   assert.equal(find('Connect').attrs.disabled, undefined)
   assert.equal(add.attrs.disabled, undefined)

@@ -82,7 +82,6 @@ export function databaseActions(s, flow, job, helpers) {
       sample: true,
       mysql: flow.mysql,
       requires: [
-        'database-import',
         'database-export',
         'database-user-add',
         'database-user-password'
@@ -90,24 +89,17 @@ export function databaseActions(s, flow, job, helpers) {
         ? ['password']
         : [],
       async submit(input, progress) {
-        if (site.protection || site.importing)
-          return { error: 'Finish the import or recovery before making another change.' }
-        async function runTransfer(db, creating = false) {
+        async function runTransfer(db) {
           const previous = flow.transfers.findIndex((t) => t.siteId === site.id && t.name === db.name)
           if (previous >= 0 && flow.transfers[previous].running)
             return { error: 'A transfer is already running for this database.' }
-          const outcome = flow.importOutcome || 'success'
-          if (input.file) {
-            flow.importOutcome = 'success'
-            site.importing = db.name
-          }
           // Keep progress with the site when a dialog closes. Never retain a file or password here.
           const state = reactive({
             id: crypto.randomUUID(),
             siteId: site.id,
             name: db.name,
             running: true,
-            message: input.file ? 'Importing' : 'Exporting',
+            message: 'Exporting',
             detail: '',
             current: 0,
             total: 0
@@ -123,9 +115,6 @@ export function databaseActions(s, flow, job, helpers) {
               ...helpers,
               site,
               db,
-              outcome,
-              file: input.file,
-              creating,
               job,
               progress: report
             })
@@ -140,7 +129,6 @@ export function databaseActions(s, flow, job, helpers) {
             return { error: state.detail }
           } finally {
             state.running = false
-            if (input.file) site.importing = false
           }
         }
         const all = s.sites.flatMap((a) => a.db)
@@ -155,8 +143,7 @@ export function databaseActions(s, flow, job, helpers) {
               database.status !== 'incomplete' ||
               input.name !== database.name ||
               input.owner !== database.owner ||
-              input.engine !== database.engine.split('-')[0] ||
-              input.file
+              input.engine !== database.engine.split('-')[0]
             )
               return { error: 'Setup details changed. Refresh the Database tab.' }
           } else if (site.db.length >= 10) return { error: dataMessages.database_limit }
@@ -180,29 +167,20 @@ export function databaseActions(s, flow, job, helpers) {
               error:
                 'A connection variable is already set. Check the site’s variables or choose a different database name.'
             }
-          if (input.file) {
-            const result = await runTransfer(item, true)
-            if (!result.imported) return result
-          }
           if (continuing) Object.assign(database, item)
           else site.db.push(item)
           site.variableRevision = (site.variableRevision || 0) + 1
           site.restartRequired = true
           site.environmentMessage = 'Restart to use the saved database connection settings.'
-          if (!input.file) job('Created database ' + item.name, site.name)
+          job('Created database ' + item.name, site.name)
           return {
-            message: input.file ? 'Database created and file imported' : 'Database created',
+            message: 'Database created',
             created: item
           }
         }
         if (!db || db.removing || db.status !== 'ready')
           return { error: 'Check the database status before trying again.' }
-        if (action === 'database-import' || action === 'database-export') {
-          if (action === 'database-import' && databaseBlock(site)) return { error: databaseBlock(site) }
-          if (action === 'database-import' && flow.deploying(site))
-            return { error: 'Wait for the deployment to finish.' }
-          return runTransfer(db)
-        }
+        if (action === 'database-export') return runTransfer(db)
         if (user && (!db.users.includes(user) || (user.status === 'incomplete') !== continuing))
           return { error: dataMessages.user_incomplete }
         if (continuing && !user.system) {

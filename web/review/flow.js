@@ -240,7 +240,6 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
     const { a, source, kind, migrate } = p
     const backup = migrate || p.backup
     if (backup && databaseBlock(a)) return (p.error = databaseBlock(a))
-    if (a.protection || a.importing) return (p.error = 'Finish database recovery before deploying.')
     if (a.php && flow.driverMissing && a.db.some((d) => d.engine === 'mysql-8.0')) return (p.error = driverMessage)
     if (pending(a)) return progress(pending(a))
     if (!p.title.trim()) return (p.error = 'Enter a release label.')
@@ -460,7 +459,7 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
     } else saved()
   }
   function restart(a, combined = false) {
-    if (!a.container || a.stopped || a.retired || deploying(a) || a.importing || a.protection) return
+    if (!a.container || a.stopped || a.retired || deploying(a)) return
     const applying = a.restartRequired
     applySaved(a)
     a.environmentMessage = applying ? 'Restart complete. All saved variables are in use.' : ''
@@ -472,7 +471,6 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
     show('visit', a.id)
   }
   const flow = reactive({
-    importOutcome: 'success',
     driverMissing: false,
     mysqlMissing: false,
     get mysql() {

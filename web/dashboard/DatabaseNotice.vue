@@ -13,8 +13,8 @@ const blocked = computed(() => dbBlocked?.(curr.value, 'database-create') || '')
     <div>
       <strong>{{ databaseBlock(curr) }}</strong>
       <p>
-        Database creation, imports, variable changes, staging copies, retirement and backups are unavailable
-        until then.
+        Database creation, variable changes, staging copies, retirement and backups are unavailable until
+        then.
       </p>
       <p v-if="s.page === 'Database' && unfinished.removing">
         Choose Connect on {{ unfinished.name }} to copy the command.
@@ -27,7 +27,7 @@ const blocked = computed(() => dbBlocked?.(curr.value, 'database-create') || '')
       v-else-if="!unfinished.removing && unfinished.status === 'incomplete'"
       variant="link"
       class="link"
-      :disabled="!!curr.protection || !!curr.importing || !!blocked"
+      :disabled="!!blocked"
       :title="blocked || undefined"
       :aria-label="'Continue setup for ' + unfinished.name"
       @click="dbAction('database-create', curr, unfinished)"

@@ -71,10 +71,6 @@ async function exercise(browser, width) {
       await p.getByRole('combobox', { name: label, exact: true }).click()
       await p.getByRole('option', { name: option, exact: true }).click()
     }
-    const select = (name) =>
-      p
-        .locator('input[type=file]')
-        .setInputFiles({ name, mimeType: 'text/plain', buffer: Buffer.from('selection only') })
     const review = async (label) => {
       const menu = p.locator('.reviewScenarios')
       if (!(await menu.evaluate((el) => el.open))) await menu.locator('summary').click()
@@ -101,14 +97,10 @@ async function exercise(browser, width) {
       await click('New database')
       await field('Database name').fill('reporting')
       await choose('Engine', 'MySQL 8.0')
-      await select('orders.dump')
-      assert(await button('Create and import', dialog).isDisabled())
-      await see(/Choose a nonempty/, dialog)
-      await select('orders.sql.gz')
+      assert.equal(await dialog.locator('input[type=file]').count(), 0)
       assert.equal(await password.count(), 0)
       await fit()
-      await click('Create and import', dialog)
-      await see('Database created and file imported')
+      await click('Create database', dialog)
       await see('REPORTING_DB_SOCKET')
       await done()
       await connect('reporting', 'On', 13306)
@@ -127,60 +119,8 @@ async function exercise(browser, width) {
       await see(/orders · Download started/)
       assert.equal(await button('Download').count(), 0)
       assert.equal(await cardWidth('orders'), exportWidth)
-      console.log(width, 'both tunnels, inspect, optional import, export download')
-      for (const [mode, result] of [
-        ['Successful import', 'Import complete'],
-        ['Unreadable file', /could not be read/],
-        ['Insufficient space', /enough disk space/],
-        ['Import fails, backup restored', /restored from backup/],
-        ['Import and recovery fail', /stopped and database logins are blocked/]
-      ]) {
-        await review(mode)
-        await click('Import', row('northline'))
-        await select('file.dump')
-        await password.fill('test-only')
-        await fit()
-        await click('Import file', dialog)
-        const bar = dialog.getByRole('progressbar')
-        await bar.waitFor()
-        assert(
-          await bar.evaluate(
-            (el) =>
-              getComputedStyle(el.firstElementChild).backgroundColor !== getComputedStyle(el).backgroundColor
-          )
-        )
-        if (mode === 'Successful import' || mode === 'Import and recovery fail') {
-          await click('Close', dialog)
-          await p.locator('.transferStatus').getByRole('progressbar').waitFor()
-          await cardWidth('northline')
-          if (mode === 'Successful import') {
-            await open('101/overview')
-            await open('101/database')
-          }
-        } else {
-          await see(result, dialog)
-          await done()
-        }
-        await p.locator('.transferStatus').filter({ hasText: result }).waitFor()
-        await fit()
-        assert.equal(await cardWidth('northline'), exportWidth)
-        await see(/orders · Download started/)
-      }
-      assert.equal(
-        await p
-          .locator('.transferStatus')
-          .filter({ hasText: /The site is running|Import complete/ })
-          .count(),
-        0
-      )
-      await click('Dismiss result for northline')
       await click('Dismiss result for orders')
-      await see(/Database recovery required/)
-      await row('northline').locator('.badge.warn').filter({ hasText: 'Recovery required' }).waitFor()
-      await p.locator('.reviewScenarios summary').click()
-      await click('Simulate successful terminal recovery')
-      await row('northline').getByText('Ready').waitFor()
-      console.log(width, 'existing database import, errors, recovery and protection')
+      console.log(width, 'both tunnels, inspect, new database, export download')
     }
     if (process.env.CHECK_PART !== 'transfers') {
       await open('101/staging')

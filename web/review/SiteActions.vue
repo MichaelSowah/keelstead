@@ -56,12 +56,7 @@ const rollbackReason = computed(() => flow.rollbackReason(curr.value))
         variant="link"
         class="btn"
         @click="backup(curr)"
-        :disabled="
-          !!databaseBlock(curr) ||
-          !!curr.protection ||
-          !!curr.importing ||
-          (curr.capture && !curr.capture.done)
-        "
+        :disabled="!!databaseBlock(curr) || (curr.capture && !curr.capture.done)"
         :title="databaseBlock(curr) || undefined"
       >
         <Icon name="cloud-upload" />

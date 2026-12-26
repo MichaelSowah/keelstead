@@ -13,7 +13,7 @@ export function reviewActions(ctx) {
   const uuid = (id) => '718a6210-75da-426a-b1cb-' + String(id).padStart(12, '0')
   const flow = walkthrough({ s, confirm, validDomain, exists, route, go, job, note, makeBackup, activate })
   s.flow = flow
-  const dbAction = databaseActions(s, flow, job, { makeBackup, download })
+  const dbAction = databaseActions(s, flow, job, { download })
   const create = flow.create
   function route() {
     fsUI.picking = false
@@ -274,7 +274,6 @@ export function reviewActions(ctx) {
   }
   function startBackup(a) {
     if (databaseBlock(a)) return note(databaseBlock(a))
-    if(a.importing || a.protection) return note('Finish the database import or recovery first.')
     const fromSites = s.area === 'sites'
     if (s.error?.site === a.id || (a.capture && !a.capture.done)) go('Backups', a)
     if (s.error?.site === a.id || (a.capture && !a.capture.done)) return
@@ -507,7 +506,6 @@ export function reviewActions(ctx) {
   }
   function promote(a) {
     if (databaseBlock(a)) return note(databaseBlock(a))
-    if(a.importing || a.protection) return note('Finish the database import or recovery first.')
     const st = a.stage
     if (!st || a.rev !== st.baseline || !st.checks || st.migration === 'Incompatible migration') return
     confirm(
@@ -538,7 +536,6 @@ export function reviewActions(ctx) {
     )
   }
   function rollback(a, r = a.releases[1]) {
-    if(a.importing || a.protection) return note('Finish the database import or recovery first.')
     if (!r || flow.pending(a)) return
     const revision = a.rev
     confirm(
@@ -618,7 +615,6 @@ export function reviewActions(ctx) {
       )
   }
   function stopSite(a) {
-    if(a.importing || a.protection) return note('Finish the database import or recovery first.')
     confirm(
       a.stopped ? 'Start site' : 'Stop site',
       a.name +

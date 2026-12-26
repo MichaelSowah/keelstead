@@ -177,7 +177,6 @@ export function siteData({ s, c, curr, act }) {
 
   // Why the server would refuse this action on this site, or ''.
   function dbBlocked(site, action) {
-    if (action === 'database-import') return 'Not connected yet'
     if (!action.startsWith('database-')) return ''
     if (site.staging) return 'Change databases on the production site.'
     if (!site.container || site.privateRecovery) return 'Not available for this site.'
@@ -193,7 +192,7 @@ export function siteData({ s, c, curr, act }) {
     if (action === 'database-create') void readEngines()
     Object.assign(flow, { password: '', retry: false })
     flow.database = {
-      action, site, database, user, connection: action === 'details' ? connectionFor(database) : null, sample: false, files: false,
+      action, site, database, user, connection: action === 'details' ? connectionFor(database) : null, sample: false,
       continuing: action === 'database-create' ? database?.status === 'incomplete' && !database.removing : user?.status === 'incomplete',
       requires: confirmed.includes(action) ? ['password'] : [],
       get mysql() { return flow.mysql },

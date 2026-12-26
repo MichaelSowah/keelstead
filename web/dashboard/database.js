@@ -66,7 +66,7 @@ export function databaseRecords(
 ) {
   const open = (title, verb, site, db, user) =>
     disableAction(act(title, () => dbAction(verb, site, db, user)), blocked(site, verb))
-  const available = (site, db) => !site.importing && !site.protection && !db.removing && db.status === 'ready'
+  const available = (db) => !db.removing && db.status === 'ready'
   if (users) {
     const rows = sites.flatMap((site) =>
       site.db.flatMap((db) =>
@@ -74,7 +74,7 @@ export function databaseRecords(
           const app = user.permission === 'application'
           const ready = user.status === 'ready'
           const change = ready ? '' : user.pendingAction
-          const canEdit = available(site, db)
+          const canEdit = available(db)
           const password = app ? 'database-app-password' : 'database-user-password'
           return row(
             [
@@ -100,7 +100,7 @@ export function databaseRecords(
     return table(
       'User|Database|Permission',
       rows,
-      sites.some((site) => site.db.some((db) => available(site, db)))
+      sites.some((site) => site.db.some((db) => available(db)))
         ? disableAction(act('Add user', () => dbUser(current), 'plus'), current && blocked(current, 'database-user-add'))
         : null,
       'Create a database to add users.'
@@ -117,8 +117,6 @@ export function databaseRecords(
       if (db.status === 'provisioning') status = 'Setting up'
       if (setup) status = 'Setup incomplete'
       if (db.removing) status = 'Removal unfinished'
-      if (site.importing === db.name) status = 'Importing'
-      if (site.protection?.database === db.name) status = 'Recovery required'
       return row(
         [
           label(
@@ -131,15 +129,14 @@ export function databaseRecords(
             : (db.sizeBytes / 1048576).toLocaleString('en-US', { maximumFractionDigits: 1 }) + ' MiB',
           db.removing ? label(status, 'Finish removal in the terminal.') : pill(status)
         ],
-        setup && !site.protection && !site.importing && open('Continue setup', 'database-create', site, db),
+        setup && open('Continue setup', 'database-create', site, db),
         !setup && open('Connect', 'details', site, db),
-        available(site, db) &&
+        available(db) &&
           password &&
           open('Continue password change', 'database-app-password', site, db, app),
-        available(site, db) && open('Add user', 'database-user-add', site, db),
-        available(site, db) && guardDatabaseAction(site, open('Import', 'database-import', site, db)),
-        available(site, db) && open('Export', 'database-export', site, db),
-        available(site, db) &&
+        available(db) && open('Add user', 'database-user-add', site, db),
+        available(db) && open('Export', 'database-export', site, db),
+        available(db) &&
           guardDatabaseAction(
             site,
             act('Back up', () => backup(site))
@@ -169,18 +166,6 @@ export function connectionFor(db) {
     port,
     command: 'ssh -N -L 127.0.0.1:' + port + ':' + socket + ' operator@server.example'
   }
-}
-
-export const importTypes = (engine) => (engine.startsWith('mysql') ? '.sql,.sql.gz' : '.sql,.sql.gz,.dump')
-
-export function importProblem(file, engine) {
-  if (!file) return 'Choose a file to import.'
-  if (file.size > 512 * 1024 * 1024)
-    return 'This file exceeds 512 MiB. Use Connect to import it from your computer through SSH.'
-  const types = importTypes(engine).split(',')
-  if (!types.some((ext) => file.name.toLowerCase().endsWith(ext)) || !file.size)
-    return 'Choose a nonempty file in one of these formats — ' + types.join(', ') + '.'
-  return ''
 }
 
 export const driverMessage = dataMessages.mysql_driver_missing
