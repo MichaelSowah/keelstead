@@ -820,7 +820,7 @@ Check your sites and take a new full backup. Resume dispatch if it was running b
 
 ## Inventory schema 30
 
-**New in v0.4.2.** Installing v0.4.2 changes no data. A server on schema 29 keeps every earlier feature and can still return to v0.4.1. Schema 30 adds several databases for one site and names you choose.
+**New in v0.4.2.** Installing v0.4.2 changes no data. A server on schema 29 keeps every earlier feature and can still [return to v0.4.1](UPGRADE-v0.4.2.md#return-to-v041). Schema 30 adds several databases for one site and names you choose.
 
 **This upgrade is one-way. v0.4.1 cannot open schema 30.** Returning needs an offline restore of the set taken before the upgrade, which loses all later work.
 
