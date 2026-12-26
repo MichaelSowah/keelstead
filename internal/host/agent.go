@@ -467,7 +467,7 @@ func deploymentRefusal(err error) agent.Result {
 		switch code {
 		case "insufficient_storage":
 			return agent.Result{State: agent.Failed, Info: agent.BackupStorageFailure}
-		case "capacity", "drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "domain_taken", "setup_upgrade", "candidate_pending", "site_stopped", "deployment_required", "migration_target", "database_incomplete", "setup_pending", "settings_pending", "dns_unavailable", "unavailable":
+		case "capacity", "drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "domain_taken", "setup_upgrade", "database_upgrade", "database_limit", "name_taken", "name_reserved", "candidate_pending", "site_stopped", "deployment_required", "migration_target", "database_incomplete", "setup_pending", "settings_pending", "dns_unavailable", "unavailable":
 			return agent.Result{State: agent.Failed, Info: string(code)}
 		}
 	}

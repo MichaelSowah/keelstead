@@ -51,6 +51,35 @@ func (s Spec) ConnectionNames(settings map[string]Setting) []string {
 	return slices.Clone(connectionNames)
 }
 
+// DatabaseVariables lists the variables a site gets for one of its databases.
+// Every one after the first has its own name in front, on any type of site.
+func (s Site) DatabaseVariables(d Database, settings map[string]Setting) []string {
+	if d.ID == s.Database.ID {
+		return s.ConnectionNames(settings)
+	}
+	names := d.prefixed(connectionNames)
+	for _, name := range names {
+		if _, own := settings[name]; own {
+			return nil
+		}
+	}
+	return names
+}
+
+func (d Database) prefixed(list []string) []string {
+	out := make([]string, len(list))
+	for i, v := range list {
+		out[i] = strings.ToUpper(d.Name) + "_" + v
+	}
+	return out
+}
+
+// FurtherConnection returns the values of DatabaseVariables for the
+// application's own login, for a database after the first.
+func (d Database) FurtherConnection(password string) []string {
+	return d.prefixed(d.Connection(false, password))
+}
+
 // Connection returns the values of ConnectionNames in the same order. The
 // host in the address itself is ignored. An empty one is refused by Laravel.
 func (d Database) Connection(migration bool, password string) []string {

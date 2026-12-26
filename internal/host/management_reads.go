@@ -349,11 +349,14 @@ var databaseSize = postgres.Size
 // Keep size checks few and short: PostgreSQL may be busy with a backup.
 var databaseSlots = make(chan struct{}, 2)
 
-// ManagementDatabases lists a site's managed database with its live size.
-// A size that cannot be read in time is left out; it never fails the read.
+// ManagementDatabases lists a site's managed databases with their live size,
+// the main one first. A size that cannot be read in time is left out; it never
+// fails the read.
 func (m SiteManager) ManagementDatabases(ctx context.Context, id string) ([]management.Database, error) {
 	var s site.Site
 	var target error
+	var uses bool
+	var vars map[string]site.Setting
 	err := m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) error {
 		var e error
 		if s, e = db.ActiveEnvironment(ctx, id); e != nil {
@@ -363,43 +366,62 @@ func (m SiteManager) ManagementDatabases(ctx context.Context, id string) ([]mana
 			return site.ErrMissing
 		}
 		target = migrationTarget(db, s, s.Active.Names)
-		return nil
+		if uses, e = db.UsesNames(s); e != nil {
+			return e
+		}
+		vars, e = db.Settings(s, s.Config, nil)
+		return e
 	})
 	if err != nil {
 		return nil, err
 	}
 	out := []management.Database{}
-	if s.Database.ID == "" {
-		return out, nil
-	}
-	d := management.Database{Name: s.Database.Name, Engine: "postgresql-16", Status: "incomplete"}
-	if s.Database.State == "complete" {
-		d.Status = "ready"
-		d.Applied = s.Active.ID != "" && !s.Stopped && s.Active.Config >= s.Database.Config
-		d.Access = "unknown"
-		select {
-		case databaseSlots <- struct{}{}:
-			defer func() { <-databaseSlots }()
-			ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-			defer cancel()
-			if postgres.InspectManaged(ctx, s.Database, true) == nil {
-				d.Access = "verified"
-			}
-			if size, e := databaseSize(ctx, s.Database); e == nil {
-				d.SizeBytes = &size
-			}
-			if s.Type == "php" && d.Applied {
-				d.Migrations = m.migrationsOffered(ctx, s, target)
-			}
-		default:
+	for _, d := range s.Databases() {
+		main := d.ID == s.Database.ID
+		v := management.Database{Name: d.Name, Engine: "postgresql-16", Status: "incomplete", Main: main, Owner: d.Role(true), Variables: []string{}}
+		if main {
+			v.Variables = append(v.Variables, "PGHOST", "PGPORT", "PGUSER", "PGPASSWORD", "PGDATABASE")
 		}
+		if !main || uses {
+			v.Variables = append(v.Variables, s.DatabaseVariables(d, vars)...)
+		}
+		if d.State == "complete" {
+			v.Status, v.Access = "ready", "unknown"
+			v.Applied = s.Active.ID != "" && !s.Stopped && s.Active.Config >= d.Config
+		}
+		out = append(out, v)
 	}
-	if d.Status == "incomplete" {
+	select {
+	case databaseSlots <- struct{}{}:
+		defer func() { <-databaseSlots }()
+		ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		for i, d := range s.Databases() {
+			if d.State != "complete" {
+				continue
+			}
+			if postgres.InspectManaged(ctx, d, true) == nil {
+				out[i].Access = "verified"
+			}
+			if size, e := databaseSize(ctx, d); e == nil {
+				out[i].SizeBytes = &size
+			}
+			if out[i].Main && s.Type == "php" && out[i].Applied {
+				out[i].Migrations = m.migrationsOffered(ctx, s, target)
+			}
+		}
+	default:
+	}
+	if s.Provisioning() {
 		if busy, e := m.host.reservations(ctx); e == nil && busy.WorkRequest != "" && busy.has(s.Domain) {
-			d.Status = "provisioning"
+			for i := range out {
+				if out[i].Status == "incomplete" {
+					out[i].Status = "provisioning"
+				}
+			}
 		}
 	}
-	return append(out, d), nil
+	return out, nil
 }
 
 func (m SiteManager) migrationsOffered(ctx context.Context, s site.Site, target error) string {

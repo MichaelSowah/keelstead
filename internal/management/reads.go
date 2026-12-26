@@ -128,17 +128,22 @@ type DomainList struct {
 	Items []Domain `json:"items"`
 }
 
-// Database is a site's managed database. Engine is "postgresql-16"; Status
-// is "ready" or "incomplete" (provisioning stopped). SizeBytes is null when
-// the size could not be read in time or the database is incomplete. Physical
-// names, roles and credentials never leave the agent.
+// Database is one managed database of a site. Engine is "postgresql-16";
+// Status is "ready" or "incomplete" (provisioning stopped). SizeBytes is null
+// when the size could not be read in time or the database is incomplete. A
+// password never leaves the agent.
 type Database struct {
-	Access    string `json:"access,omitempty"`
-	Applied   bool   `json:"applied,omitempty"`
-	Name      string `json:"name"`
-	Engine    string `json:"engine"`
-	Status    string `json:"status"`
-	SizeBytes *int64 `json:"sizeBytes"`
+	Access  string `json:"access,omitempty"`
+	Applied bool   `json:"applied,omitempty"`
+	Name    string `json:"name"`
+	Engine  string `json:"engine"`
+	// Migrations run in the main database only.
+	Main  bool   `json:"main"`
+	Owner string `json:"owner"`
+	// The names of the variables the site gets, never their values.
+	Variables []string `json:"variables"`
+	Status    string   `json:"status"`
+	SizeBytes *int64   `json:"sizeBytes"`
 	// Whether Deploy update can run Laravel migrations: empty when the active
 	// image is no Laravel application, "ready", "own_connection" when the
 	// site does not use the names Keelstead supplies, or "unverified".

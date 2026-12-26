@@ -6,6 +6,7 @@ package management
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strconv"
 	"strings"
@@ -61,8 +62,16 @@ type Selection struct {
 	Address string `json:"domain,omitempty"`
 	// The creation form of a new site, or the values Continue asked for.
 	Setup *Setup `json:"setup,omitempty"`
+	// The login that owns a new database, and what kind of server holds it.
+	Owner  string `json:"owner,omitempty"`
+	Engine string `json:"engine,omitempty"`
 	// Restart the site with a changed variable as soon as it is saved.
 	Restart bool `json:"restart,omitempty"`
+}
+
+// NewDatabase is the database a developer asks for.
+func (s Selection) NewDatabase() site.DatabaseChoice {
+	return site.DatabaseChoice{Name: s.Name, Owner: s.Owner, Engine: s.Engine}
 }
 
 // Body is the preview body for this selection.
@@ -120,6 +129,9 @@ type DeploymentPlan struct {
 	Baseline    string `json:"baselineId,omitempty"`
 	Database    string `json:"database,omitempty"`
 	Uploads     bool   `json:"uploads,omitempty"`
+	// The logins of a new database: its owner and the application's own.
+	DatabaseOwner string `json:"databaseOwner,omitempty"`
+	DatabaseUser  string `json:"databaseUser,omitempty"`
 
 	Action     string `json:"action"`
 	Domain     string `json:"domain"`
@@ -397,7 +409,9 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 	case "stage-copy-uploads":
 		ok = preview || take("consent") && in.Consent
 	case "database-create":
-		ok = take("name") && site.DatabaseName(in.Name) == nil
+		ok = take("name") && !(take("owner") && in.Owner == "") && !(take("engine") && in.Engine == "")
+		_, err := in.NewDatabase().Complete()
+		ok = ok && !errors.Is(err, site.ErrName)
 	case "env-set", "env-unset":
 		ok = take("name") && site.ValidateChanges(map[string]site.Setting{in.Name: {}}) == nil
 		if op == "env-set" {

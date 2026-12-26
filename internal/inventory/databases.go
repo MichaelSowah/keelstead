@@ -57,14 +57,13 @@ func (s *Store) UpgradeDatabasesSchema(ctx context.Context, archive string) erro
 	return s.upgradeAdditive(ctx, DatabasesSchemaVersion, archive, nil)
 }
 
-// CreateDatabase reserves the first or a further database with the names the
-// developer chose. The same choice continues one that was interrupted.
-func (s *Store) CreateDatabase(item site.Site, c site.DatabaseChoice, key []byte) (site.Database, error) {
-	c, err := c.Complete()
+// FindDatabase returns the site's database that this choice already made. It
+// refuses another database under the same name. No ID means there is none.
+func (s *Store) FindDatabase(item site.Site, c site.DatabaseChoice) (site.Database, error) {
+	usual, err := site.DatabaseChoice{Name: c.Name}.Complete()
 	if err != nil {
 		return site.Database{}, err
 	}
-	usual, _ := site.DatabaseChoice{Name: c.Name}.Complete()
 	for _, d := range item.Databases() {
 		if d.Name != c.Name {
 			continue
@@ -74,26 +73,71 @@ func (s *Store) CreateDatabase(item site.Site, c site.DatabaseChoice, key []byte
 		}
 		return site.Database{}, errors.New("this site already has a database with this name")
 	}
-	v, err := s.schemaVersion()
+	return site.Database{}, nil
+}
+
+// MayCreate checks everything about a new database but the database server.
+func (s *Store) MayCreate(item site.Site, c site.DatabaseChoice) error {
+	named, err := s.ChosenNames()
+	if err != nil {
+		return err
+	}
+	if !named {
+		usual, _ := site.DatabaseChoice{Name: c.Name}.Complete()
+		if item.Database.ID != "" || c != usual {
+			return site.DatabasesUpgrade
+		}
+		return nil
+	}
+	if len(item.Databases()) >= site.MaxDatabases {
+		return site.ErrDatabaseLimit
+	}
+	return s.NamesFree(c)
+}
+
+// CreateDatabase reserves the first or a further database with the names the
+// developer chose. The same choice continues one that was interrupted.
+func (s *Store) CreateDatabase(item site.Site, c site.DatabaseChoice, key []byte) (site.Database, error) {
+	c, err := c.Complete()
 	if err != nil {
 		return site.Database{}, err
 	}
-	if v < DatabasesSchemaVersion {
-		if item.Database.ID != "" || c != usual {
-			return site.Database{}, site.DatabasesUpgrade
-		}
-		return s.PlanDatabase(item, c.Name, key)
+	if d, e := s.FindDatabase(item, c); e != nil || d.ID != "" {
+		return d, e
 	}
-	if len(item.Databases()) >= site.MaxDatabases {
-		return site.Database{}, site.ErrDatabaseLimit
+	if err = s.MayCreate(item, c); err != nil {
+		return site.Database{}, err
+	}
+	if named, e := s.ChosenNames(); e != nil {
+		return site.Database{}, e
+	} else if !named {
+		return s.PlanDatabase(item, c.Name, key)
 	}
 	return s.reserveDatabase(item, site.Database{ID: uuid.NewString(), Name: c.Name, Config: item.Config + 1, State: "provisioning",
 		Engine: c.Engine, Real: c.Name, Owner: c.Owner, App: c.App}, key)
 }
 
-func nameFree(tx *sql.Tx, d site.Database) error {
+// ChosenNames reports whether a new database gets the name a developer chose.
+func (s *Store) ChosenNames() (bool, error) {
+	v, err := s.schemaVersion()
+	return v >= DatabasesSchemaVersion, err
+}
+
+// NamesFree reports site.ErrNameTaken for a name that any site has or had. It
+// stays free before schema 30, where names are made from an ID.
+func (s *Store) NamesFree(c site.DatabaseChoice) error {
+	v, err := s.schemaVersion()
+	if err != nil || v < DatabasesSchemaVersion {
+		return err
+	}
+	return nameFree(s.db, site.Database{Real: c.Name, Owner: c.Owner, App: c.App})
+}
+
+func nameFree(db interface {
+	QueryRow(string, ...any) *sql.Row
+}, d site.Database) error {
 	var taken bool
-	err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM database_names WHERE name=?) OR EXISTS(SELECT 1 FROM database_accounts WHERE name IN (?,?))`, d.Real, d.Owner, d.App).Scan(&taken)
+	err := db.QueryRow(`SELECT EXISTS(SELECT 1 FROM database_names WHERE name=?) OR EXISTS(SELECT 1 FROM database_accounts WHERE name IN (?,?))`, d.Real, d.Owner, d.App).Scan(&taken)
 	if err == nil && taken {
 		return site.ErrNameTaken
 	}

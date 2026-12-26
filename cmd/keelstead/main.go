@@ -59,7 +59,7 @@ const usage = `Keelstead — single-server host management
   keelstead backup verify ID [--stdin]
   keelstead ci history DOMAIN
   keelstead ci key DOMAIN (--local | --public) < deploy.pub
-  keelstead database create DOMAIN NAME
+  keelstead database create DOMAIN NAME [--owner=NAME]
   keelstead database list
   keelstead database status DOMAIN NAME
   keelstead site create DOMAIN --type=php|go|node|docker --port=8080 --health=/health [--database=postgresql]

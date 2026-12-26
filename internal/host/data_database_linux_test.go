@@ -37,7 +37,7 @@ func TestDashboardProvisionDatabase(t *testing.T) {
 				t.Fatal(got)
 			}
 			_, _, e = m.ManagementDeployment(ctx, s.ID, op, management.Selection{Name: "other"})
-			if !errors.Is(e, agent.Refusal("database_exists")) {
+			if !errors.Is(e, agent.Refusal("database_incomplete")) {
 				t.Fatal(e)
 			}
 			j, r = reviewDeployment(t, m, s, op, sel)

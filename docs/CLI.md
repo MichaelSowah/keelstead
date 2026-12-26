@@ -571,17 +571,28 @@ Log filtering masks common sensitive fields and oversized lines. Treat applicati
 
 ## Database commands
 
-Host setup installs PostgreSQL 16. Use `--database=postgresql` at registration to create a database called `app`, or add one later. If provisioning stops after registration, repeat `keelstead database create SITE app`. Each container site supports one database. A name starts with a lowercase letter and accepts up to 31 lowercase letters, digits and underscores in total. The physical name is generated independently.
+Host setup installs PostgreSQL 16. Use `--database=postgresql` at registration to create a database, or add one later. If provisioning stops after registration, repeat the same `site create` command. A database name starts with a lowercase letter and accepts up to 31 lowercase letters, digits and underscores in total.
+
+**New in v0.4.2.** On [schema 30](#inventory-schema-30), a container site can have 10 databases, and each new one gets the name you choose.
+
+- **Names belong to the whole server.** Two sites cannot use the same name for a database, or for a login. Names that PostgreSQL or MySQL use themselves, and names starting with `ks_` or `pg_`, are refused.
+- **Two logins come with each database.** `analytics_owner` owns the tables and runs migrations. `analytics_app` is for the application. Choose another owner with `--owner=NAME`.
+- **`site create --database=postgresql`** takes the name from the address, such as `store` for `store.example.com`. If that is taken, it uses `store_2`.
+- **A database you already have keeps its generated `ks_…` names.** So does the database of a staging copy.
+
+Before schema 30, a site has one database, `--database=postgresql` calls it `app`, and its real names are generated.
 
 | Command | Behavior |
 |---|---|
-| `keelstead database create SITE NAME` | Provision an isolated PostgreSQL database and separate application and migration roles. Store connection settings securely. |
+| `keelstead database create SITE NAME [--owner=NAME]` | Create an isolated PostgreSQL database with its own two logins. Store connection settings securely. Repeat the same command to finish one that was interrupted. |
 | `keelstead database list` | List managed databases for current sites. |
 | `keelstead database status SITE NAME` | Check availability and both roles' access. |
 
 Deployment or rolling restart applies the database settings. The app receives `PGHOST=/var/run/postgresql`, `PGPORT`, `PGDATABASE`, `PGUSER` and `PGPASSWORD`. Configure the application to use these variables. Keelstead also reserves `PGSERVICE` and `PGSERVICEFILE`. Remove conflicting settings before provisioning.
 
 **New in v0.4.1.** On [schema 29](#inventory-schema-29), a site created from **Add site** also receives `DATABASE_URL`, `DB_URL`, `DB_CONNECTION`, `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME` and `DB_PASSWORD`. If you set any of these yourself, Keelstead supplies none of them. You can now set `DATABASE_URL` yourself on every site.
+
+**Further databases.** A database after the first gives the same eight variables with its own name in front, on every type of container site: `ANALYTICS_DATABASE_URL`, `ANALYTICS_DB_HOST` and so on. If you set any of the eight yourself, Keelstead supplies none of them for that database. The first database stays the main one, and **Run database migrations** works on that one only. A restart applies a new database's variables.
 
 ## Site creation and deployment
 
@@ -732,6 +743,24 @@ keelstead doctor
 Check your sites and take a new full backup. Resume dispatch if it was running before. The upgrade changes no site, release, address or variable. An interrupted upgrade leaves 28 or 29 complete. Repeat the command to see which.
 
 **While a site's setup still has a migration to run,** `site activate`, the dashboard and CI cannot put a release online. Choose **Continue** on the site. It runs the migrations first. To give up instead, retire the site and create it again.
+
+## Inventory schema 30
+
+**New in v0.4.2.** Installing v0.4.2 changes no data. A server on schema 29 keeps every earlier feature and can still return to v0.4.1. Schema 30 adds several databases for one site and names you choose.
+
+**This upgrade is one-way. v0.4.1 cannot open schema 30.** Returning needs an offline restore of the set taken before the upgrade, which loses all later work.
+
+1. Finish the [schema 29 upgrade](#inventory-schema-29) first. The command refuses to skip a step.
+2. Let running work finish, settle private releases, resolve holds and pause agent dispatch. An existing queue must be idle and paused.
+3. Take a full host backup with v0.4.2, [verify it off the server](BACKUP-RECOVERY.md#check-a-downloaded-archive) and save the matching programs, inventory, queue and settings. The backup must be less than 24 hours old, and nothing may change the inventory after it.
+4. Run the upgrade with the UUID of that backup. Read the server, backup and date at the terminal, then type `yes`.
+
+```bash
+keelstead inventory upgrade --to=30 --backup="$ID"
+keelstead doctor
+```
+
+Check your sites and take a new full backup. Resume dispatch if it was running before. The upgrade restarts no site and changes no database name or password. An interrupted upgrade leaves 29 or 30 complete. Repeat the command to see which.
 
 ### Recover an interrupted SQLite write
 

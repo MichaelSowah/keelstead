@@ -91,7 +91,7 @@ func TestBackupPreemptionLab(t *testing.T) {
 				}
 				live, e := m.recorded(stageSource)
 				must(t, e)
-				if live != s {
+				if !live.Equal(s) {
 					t.Fatal("changed production")
 				}
 				rows, e := probeSQL(ctx, s, "SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND application_name LIKE 'keelstead-dump-%'")

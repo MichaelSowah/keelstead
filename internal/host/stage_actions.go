@@ -104,7 +104,7 @@ func (m SiteManager) clonePlan(ctx context.Context, db *inventory.Store, s site.
 		}
 	}
 	if s.Database.ID != "" {
-		if s.Database.State != "complete" {
+		if s.Database.State != "complete" || s.Provisioning() {
 			return p, stale
 		}
 		p.Database = "empty"
@@ -350,7 +350,7 @@ func (m SiteManager) retirementPlan(ctx context.Context, db *inventory.Store, s 
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	pending, e := db.PendingRetirement()
-	if e != nil || requireSettled(db) != nil || pending.ID != "" && pending.SiteID != s.ID || s.Database.State == "provisioning" {
+	if e != nil || requireSettled(db) != nil || pending.ID != "" && pending.SiteID != s.ID || s.Provisioning() {
 		return p, agent.Refusal("unavailable")
 	}
 	if db.CheckRetirement(s) != nil {

@@ -28,7 +28,7 @@ func (m SiteManager) retire(ctx context.Context, domain, confirmation string, ti
 		if Confirmation(s) != confirmation {
 			return errors.New("site changed or confirmation incorrect; preview deletion again")
 		}
-		if s.Database.State == "provisioning" {
+		if s.Provisioning() {
 			return errors.New("finish provisioning before retiring this site")
 		}
 		ctx, cancel := context.WithTimeout(ctx, 4*time.Minute)

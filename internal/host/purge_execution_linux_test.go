@@ -29,7 +29,7 @@ func TestPurgeDatabaseExecution(t *testing.T) {
 	must(t, os.WriteFile(dir+"/retired.txt", []byte("payload"), 0600))
 	must(t, os.Chown(dir+"/retired.txt", 65532, 65532))
 	before := read(t, postgres.HBAPath)
-	d, err := m.Database(ctx, s.Domain, "orders", true)
+	d, err := m.CreateDatabase(ctx, s.Domain, site.DatabaseChoice{Name: "orders"})
 	must(t, err)
 	s, err = m.recorded(s.Domain)
 	must(t, err)
@@ -48,7 +48,7 @@ func TestPurgeDatabaseExecution(t *testing.T) {
 		if at == "after:drop retired database" {
 			// Provisioning a neighbor replaces pg_hba.conf by rename.
 			original := read(t, postgres.HBAPath)
-			_, err = m.Database(ctx, other.Domain, "neighbor", true)
+			_, err = m.CreateDatabase(ctx, other.Domain, site.DatabaseChoice{Name: "neighbor"})
 			must(t, err)
 			updated := string(read(t, postgres.HBAPath))
 			prefix, ok := strings.CutSuffix(updated, string(original))

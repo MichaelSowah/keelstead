@@ -63,6 +63,9 @@ func (m SiteManager) commandEnvironment(db *inventory.Store, s site.Site, c site
 			}
 		}
 	}
+	if err = attachFurther(db, key, s, c.Config, settings, &env); err != nil {
+		return env, err
+	}
 	if s.Uploads {
 		env.UploadDir, err = m.host.uploadDir(s, false, 65532)
 		if err != nil {
@@ -79,7 +82,7 @@ func (m SiteManager) ChangeSettings(domain string, batch map[string]site.Setting
 			return errContainerOnly
 		}
 		if s.Database.ID != "" {
-			if s.Database.State != "complete" {
+			if s.Provisioning() {
 				return errors.New("database provisioning incomplete")
 			}
 			for k := range batch {

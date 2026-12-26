@@ -32,7 +32,7 @@ func TestDashboardStageData(t *testing.T) {
 			s, err := m.Create(site.Spec{Domain: stageSource, Type: "docker", Health: "/", Port: 8080})
 			must(t, err)
 			must(t, m.EnableUploads(s.Domain))
-			s.Database, err = m.Database(ctx, s.Domain, "orders", true)
+			s.Database, err = m.CreateDatabase(ctx, s.Domain, site.DatabaseChoice{Name: "orders"})
 			must(t, err)
 			_, err = probeSQL(ctx, s, "SET ROLE "+s.Database.Role(true)+";CREATE TABLE customers(email text);INSERT INTO customers VALUES('original')")
 			must(t, err)

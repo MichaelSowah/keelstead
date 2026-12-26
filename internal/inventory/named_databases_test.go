@@ -54,7 +54,7 @@ func TestCreateDatabases(t *testing.T) {
 	if !reflect.DeepEqual(shop.Further, []site.Database{second}) || second.Physical() != "analytics" || second.Role(true) != "boss" || second.Role(false) != "web" || second.Config != 2 {
 		t.Fatal(shop.Further, second)
 	}
-	workerCheck(t, s.FinishFurther(shop, second))
+	workerCheck(t, s.FinishReserved(shop, second))
 	shop = reload(t, s, "shop.test")
 	if shop.Further[0].State != "complete" || shop.Config != 2 || shop.Database.State != "complete" {
 		t.Fatal(shop.Further, shop.Config)
@@ -103,7 +103,7 @@ func TestDatabaseLimit(t *testing.T) {
 		if item = reload(t, s, "shop.test"); i == 0 {
 			workerCheck(t, s.FinishDatabase(item))
 		} else {
-			workerCheck(t, s.FinishFurther(item, d))
+			workerCheck(t, s.FinishReserved(item, d))
 		}
 	}
 	item := reload(t, s, "shop.test")

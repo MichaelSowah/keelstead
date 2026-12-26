@@ -156,7 +156,7 @@ func TestDashboardPromotionBackupCrash(t *testing.T) {
 	m.connect = func() (candidateEngine, error) { return &processDocker{stageDocker: &stageDocker{testDocker: d}}, nil }
 	s, err := m.Create(site.Spec{Domain: stageSource, Type: "docker", Health: "/", Port: 8080})
 	must(t, err)
-	_, err = m.Database(ctx, s.Domain, "orders", true)
+	_, err = m.CreateDatabase(ctx, s.Domain, site.DatabaseChoice{Name: "orders"})
 	must(t, err)
 	must(t, m.Authorize(s.Domain, stageRepo))
 	c, err := m.Launch(ctx, s.Domain, sourceImage, 0)

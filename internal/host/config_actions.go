@@ -26,7 +26,7 @@ func settingChange(in management.Selection) map[string]site.Setting {
 }
 
 func (m SiteManager) configPlan(db *inventory.Store, s site.Site, b agent.Binding, p management.DeploymentPlan, in management.Selection) (management.DeploymentPlan, error) {
-	if !s.Container() || s.Database.ID != "" && s.Database.State != "complete" {
+	if !s.Container() || s.Provisioning() {
 		return p, agent.Refusal("unavailable")
 	}
 	variable := management.VariableAction(p.Action)

@@ -38,7 +38,7 @@ type testSites struct {
 	databaseErr error
 }
 
-func (s *testSites) Database(context.Context, string, string, bool) (site.Database, error) {
+func (s *testSites) SiteDatabase(context.Context, string) (site.Database, error) {
 	return site.Database{Name: "app", State: "complete"}, s.databaseErr
 }
 func (s *testSites) Lifecycle(ctx context.Context, domain, action string, expected int64) error {
@@ -331,7 +331,7 @@ func TestNodeDatabaseRetryHint(t *testing.T) {
 	m := &testSites{databaseErr: io.ErrClosedPipe}
 	var output bytes.Buffer
 	code := siteCommand(strings.Fields("create app.example --type=node --port=8080 --health=/health --database=postgresql"), &output, &output, m)
-	if code != 1 || m.item.Type != "node" || !strings.Contains(output.String(), "Registered app.example") || !strings.Contains(output.String(), "keelstead database create app.example app") {
+	if code != 1 || m.item.Type != "node" || !strings.Contains(output.String(), "Registered app.example") || !strings.Contains(output.String(), "Repeat the same command to finish its database") {
 		t.Fatalf("%d: %s", code, output.String())
 	}
 }

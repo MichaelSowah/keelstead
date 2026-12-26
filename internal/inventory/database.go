@@ -144,16 +144,16 @@ func (s *Store) FinishDatabase(item site.Site) error {
 	return s.finishDatabase(item, item.Database, false)
 }
 
-// FinishFurther completes a database after the first one.
-func (s *Store) FinishFurther(item site.Site, d site.Database) error {
+// FinishReserved completes any database of a site.
+func (s *Store) FinishReserved(item site.Site, d site.Database) error {
 	return s.finishDatabase(item, d, false)
 }
 
-func (s *Store) FinishProvisioning(item site.Site) error {
+func (s *Store) FinishProvisioning(item site.Site, d site.Database) error {
 	if s.request == "" {
 		return errors.New("missing database request")
 	}
-	return s.finishDatabase(item, item.Database, true)
+	return s.finishDatabase(item, d, true)
 }
 
 func (s *Store) finishDatabase(item site.Site, d site.Database, queued bool) error {

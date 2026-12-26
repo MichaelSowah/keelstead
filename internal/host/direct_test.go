@@ -34,7 +34,7 @@ func TestDirectLifecycle(t *testing.T) {
 	if m.Authorize(domain, "ghcr.io/test/service") == nil || m.Lifecycle(ctx, domain, "stop", 0) == nil {
 		t.Fatal("accepted container operation")
 	}
-	if _, err = m.Database(ctx, domain, "app", true); err == nil {
+	if _, err = m.CreateDatabase(ctx, domain, site.DatabaseChoice{Name: "app"}); err == nil {
 		t.Fatal("accepted database")
 	}
 	if _, err = m.ChangeSettings(domain, map[string]site.Setting{"A": {Value: "B"}}); err == nil {

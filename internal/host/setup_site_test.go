@@ -127,7 +127,23 @@ type setupPostgres struct {
 	provisions int
 	fail, dump func() error
 	tables     bool
+	// Names of databases that somebody else made on this server.
+	taken []string
+	down  error
 }
+
+func (p *setupPostgres) Free(_ context.Context, c site.DatabaseChoice) error {
+	if p.down != nil {
+		return p.down
+	}
+	c, e := c.Complete()
+	if e == nil && slices.Contains(p.taken, c.Name) {
+		e = site.ErrNameTaken
+	}
+	return e
+}
+
+func (p *setupPostgres) Check(context.Context, site.Database, string, string) error { return nil }
 
 func (p *setupPostgres) Dump(_ context.Context, _ site.Database, f *os.File, at *time.Time, out io.Writer) error {
 	if p.dump != nil {

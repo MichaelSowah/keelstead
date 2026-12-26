@@ -22,7 +22,7 @@ func TestPurgeCoveragePostgres(t *testing.T) {
 	s, err := m.Create(site.Spec{Domain: "db.test", Type: "docker", Port: 8080, Health: "/"})
 	must(t, err)
 	must(t, m.EnableUploads(s.Domain))
-	d, err := m.Database(ctx, s.Domain, "orders", true)
+	d, err := m.CreateDatabase(ctx, s.Domain, site.DatabaseChoice{Name: "orders"})
 	must(t, err)
 	s, err = m.recorded(s.Domain)
 	must(t, err)

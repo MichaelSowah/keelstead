@@ -372,7 +372,7 @@ func TestManagementDatabases(t *testing.T) {
 	// Provisioning stopped: no size check and no size.
 	list, err = m.ManagementDatabases(ctx, s.ID)
 	must(t, err)
-	if len(list) != 1 || list[0] != (management.Database{Name: "app", Engine: "postgresql-16", Status: "incomplete"}) || sizes != 0 {
+	if len(list) != 1 || list[0].Name != "app" || list[0].Engine != "postgresql-16" || list[0].Status != "incomplete" || !list[0].Main || list[0].Access != "" || list[0].SizeBytes != nil || sizes != 0 {
 		t.Fatal(list)
 	}
 	must(t, m.withInventory(true, func(db *inventory.Store, _ inventory.Server) error {

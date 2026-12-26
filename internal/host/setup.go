@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -33,6 +34,10 @@ type siteTools struct {
 }
 
 type setupDatabase interface {
+	// Free reports site.ErrNameTaken when the server has one of these names.
+	Free(context.Context, site.DatabaseChoice) error
+	// Check opens the database with both logins.
+	Check(ctx context.Context, d site.Database, app, ddl string) error
 	Provision(ctx context.Context, d site.Database, app, ddl string) error
 	// Empty reports that nothing was ever created in the database.
 	Empty(context.Context, site.Database) (bool, error)
@@ -40,6 +45,13 @@ type setupDatabase interface {
 }
 
 type managedPostgres struct{}
+
+func (managedPostgres) Free(ctx context.Context, c site.DatabaseChoice) error {
+	return postgres.Free(ctx, c)
+}
+func (managedPostgres) Check(ctx context.Context, d site.Database, app, ddl string) error {
+	return postgres.Check(ctx, d, app, ddl)
+}
 
 func (managedPostgres) Provision(ctx context.Context, d site.Database, app, ddl string) error {
 	return postgres.ProvisionManaged(ctx, d, app, ddl)
@@ -196,8 +208,7 @@ func setupStages(f management.Setup) (stages []string) {
 	return
 }
 
-// databaseName derives a readable name. The database itself is named after
-// the site ID, so two sites never collide.
+// databaseName derives a readable name from an address.
 func databaseName(domain string) string {
 	label, _, _ := strings.Cut(domain, ".")
 	name := strings.ReplaceAll(label, "-", "_")
@@ -205,6 +216,35 @@ func databaseName(domain string) string {
 		name = "app_" + name
 	}
 	return name[:min(len(name), 31)]
+}
+
+func reservedName(name string) error {
+	_, err := site.DatabaseChoice{Name: name}.Complete()
+	return err
+}
+
+// freeDatabaseName is for a database that nobody named. If another site or
+// somebody else has the name, it takes the next one: store, then store_2.
+func (m SiteManager) freeDatabaseName(ctx context.Context, db *inventory.Store, domain string) (string, error) {
+	base := databaseName(domain)
+	for i := 1; i < 100; i++ {
+		name := base
+		if i > 1 || errors.Is(reservedName(base), site.ErrNameReserved) {
+			end := "_" + strconv.Itoa(max(i, 2))
+			name = base[:min(len(base), 31-len(end))] + end
+		}
+		c, err := site.DatabaseChoice{Name: name}.Complete()
+		if err != nil {
+			return "", err
+		}
+		if err = db.NamesFree(c); err == nil {
+			err = m.tools.postgres().Free(ctx, c)
+		}
+		if !errors.Is(err, site.ErrNameTaken) {
+			return name, err
+		}
+	}
+	return "", site.ErrNameTaken
 }
 
 func setupMode(domain string) string {
@@ -224,6 +264,23 @@ func setupPlan(op string, f management.Setup, id string) management.DeploymentPl
 	}
 	p.Supplied, p.LeftAlone = setupNames(f)
 	return p
+}
+
+// planDatabaseName shows the name that the setup will use. A database server
+// that does not answer is no reason to refuse the review.
+func (m SiteManager) planDatabaseName(ctx context.Context, db *inventory.Store, p *management.DeploymentPlan) error {
+	named, err := db.ChosenNames()
+	if err != nil || !named || p.Database == "" {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	name, err := m.freeDatabaseName(ctx, db, p.Domain)
+	if name != "" {
+		p.Database = name
+		return nil
+	}
+	return err
 }
 
 // setupReview changes nothing. The digest covers every choice and the names,
@@ -255,6 +312,9 @@ func (m SiteManager) setupReview(ctx context.Context, db *inventory.Store, h inv
 		return p, b, agent.Refusal("unavailable")
 	}
 	p = setupPlan("setup", *f, id)
+	if err = m.planDatabaseName(ctx, db, &p); err != nil {
+		return p, b, err
+	}
 	p.Plan = planHash("setup/v1", b, p, f.WithoutValues())
 	return p, b, nil
 }
@@ -354,7 +414,11 @@ func (m SiteManager) continueReview(ctx context.Context, db *inventory.Store, s 
 		p.Missing, p.MissingKey = nil, false
 	}
 	own := true
-	if s.Database.ID != "" {
+	if s.Database.ID == "" {
+		if e = m.planDatabaseName(ctx, db, &p); e != nil {
+			return p, e
+		}
+	} else {
 		p.Database = s.Database.Name
 		if own, e = db.SetupDatabase(s); e != nil {
 			return p, e
@@ -648,30 +712,24 @@ func (x setupRun) database(ctx context.Context, s site.Site) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	key, e := os.ReadFile(x.m.host.key())
+	named, e := x.db.ChosenNames()
 	if e != nil {
 		return e
 	}
-	defer clear(key)
-	name := s.Database.Name
-	if name == "" {
-		name = databaseName(s.Domain)
+	d := s.Database
+	if d.ID == "" {
+		name := databaseName(s.Domain)
+		if named {
+			if name, e = x.m.freeDatabaseName(ctx, x.db, s.Domain); e != nil {
+				return e
+			}
+		}
+		if d, e = x.m.reserve(x.db, s, site.DatabaseChoice{Name: name}); e != nil {
+			return e
+		}
 	}
-	if s.Database, e = x.db.PlanDatabase(s, name, key); e != nil {
-		return e
-	}
-	app, e := x.db.Password(key, s, false)
-	if e != nil {
-		return e
-	}
-	ddl, e := x.db.Password(key, s, true)
-	if e != nil {
-		return e
-	}
-	if e = x.m.tools.postgres().Provision(ctx, s.Database, app, ddl); e != nil {
-		return e
-	}
-	return x.db.FinishDatabase(s)
+	_, e = x.m.provision(ctx, x.db, s, d)
+	return e
 }
 
 // release returns the private release of this setup, started and checked. A
