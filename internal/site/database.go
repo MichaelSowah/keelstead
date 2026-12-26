@@ -27,6 +27,8 @@ type Database struct {
 const (
 	PostgreSQL   = "postgresql"
 	MaxDatabases = 10
+	// MaxDatabaseUsers counts the users a developer added to one database.
+	MaxDatabaseUsers = 20
 )
 
 var (
@@ -35,6 +37,7 @@ var (
 	ErrNameTaken    = errors.New("this name is already used on this server")
 
 	ErrDatabaseLimit = errors.New("a site can have 10 databases")
+	ErrUserLimit     = errors.New("a database can have 20 added users")
 	DatabasesUpgrade = errors.New("this choice requires inventory schema 30; run keelstead inventory upgrade --to=30 first")
 )
 
