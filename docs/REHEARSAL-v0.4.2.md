@@ -17,17 +17,32 @@ not exist yet. Replace each one everywhere and have the result reviewed. With a 
 | `RC_DASHBOARD_SHA256` | `dashboard.json` inside both packages |
 | `PHP_IMAGE_DIGEST` | The AMD64 PHP image described in [block 11](#11-mac--reviewer-builds-the-three-images). It must be built first, with its own approval |
 
-The reviewer is the sole executor on the host. The owner approves each gate
-separately, including reads, enters every password and typed confirmation
+The reviewer is the sole executor on the host. The owner gives
+[three approvals](#three-approvals), enters every password and typed confirmation
 and verifies each off-host set. No other session uses the host. No
 push here. Keep the reviewed checkout fixed. Record UTC and IDs privately throughout.
+
+### Three approvals
+
+| Approval | Covers |
+| --- | --- |
+| 1 | The baseline, A and B: installation, variables, deployments and the return to v0.4.1 |
+| 2 | C: the one-way upgrade to inventory 30 |
+| 3 | D to G: a second PostgreSQL database, MySQL, the staging copy, the backup and closing. **MySQL stays installed** |
+
+All seven gates and their checks stay. Within one approval the reviewer reports each finished gate in one
+line and goes on. Every stop rule still applies: a stop ends the approval until the owner decides. The
+owner still types each confirmation and verifies each off-host set. No approval covers a push, the PHP
+image, a repeated or recovery action or [closing early](#closing-early).
+
+### The seven gates
 
 | Gate | Steps | Exit check |
 | --- | --- | --- |
 | Baseline | 1–8 | Confirm the actual state, monitor both sites, protect `pre`, install tagged v0.4.1 paused |
 | A · Install, variables and return | 9–20 | Install rc.1 on inventory 29 and apply the network setting. Create one private Laravel site, change its variables, update it and roll it back. Return to v0.4.1, check, reinstall |
 | B · Failure and overlap | 21–23 | A wrong value leaves the site running. A change saved during a deployment waits. An update under steady requests loses none. **Last point with a simple return** |
-| C · Upgrade to 30 | 24–26 | Protect `schema30`, then the owner upgrades the inventory. **One way, approved on its own** |
+| C · Upgrade to 30 | 24–26 | Protect `schema30`, then the owner upgrades the inventory. **One way, approval 2** |
 | D · Second database and desktop | 27–29 | A second PostgreSQL database, a read-only user and a connection from the owner's Mac |
 | E · MySQL | 30–32 | Install MySQL once, then a private Laravel site with it, a queue worker and an update |
 | F · Staging copy | 33–34 | A copy with its own database that refuses the production password |
@@ -36,7 +51,7 @@ push here. Keep the reviewed checkout fixed. Record UTC and IDs privately throug
 **Owner decisions before starting.** Plan about four to five hours, mostly waiting
 for copies. A break is possible after every gate.
 
-1. The approval for C is separate and is asked for again right before it.
+1. Approval 2 is asked for right before C, and approval 3 only after C has passed.
    Stopping after B leaves a working server on inventory 29. To end the run after any gate
    from A on, use [closing early](#closing-early).
 2. Whether the reviewed commits may be pushed to public `dev` before A. The
@@ -69,7 +84,7 @@ host and one `/bin/bash` at the repo root on the Mac. Keep helper definitions
 for later steps. Set `H` privately to the approved SSH destination **without**
 a username in each Mac shell using SSH. Require a known host key, no automatic
 forwards, an encrypted Mac volume, tracing off and uninterrupted power. After
-the baseline approval, open the host shell with `ssh -t "root@$H" 'bash --noprofile --norc -i'`.
+approval 1, open the host shell with `ssh -t "root@$H" 'bash --noprofile --norc -i'`.
 Use separate foreground terminals for the three monitors, the dashboard
 forward, the registry and its reverse forward. Only the owner runs
 `verify_set`. In a separate owner shell set `M="$HOME/ks042-live"`,
@@ -82,7 +97,7 @@ A host backup by itself cannot recover the job queue.
 
 ## Baseline · Establish final v0.4.1
 
-**The owner's baseline approval** covers reads, monitors, the freeze, protected
+**Owner approval 1** covers this baseline and gates A and B. Here that is reads, monitors, the freeze, protected
 copies and the final v0.4.1 install. The server runs v0.4.1-rc.1 since the last run. Review the
 [last live record](milestones/v0.4.1.md#vps-rehearsal-passed--25-december-2026) first. The recovery
 identity and previously confirmed [key export](INSTALLATION.md#4-download-and-confirm-recovery)
@@ -680,7 +695,7 @@ v0.4.1 and repeat the freeze before A.
 
 ## A · Install rc.1, change variables and return once
 
-**Owner approval A** covers the candidate transfer and install on inventory 29, the
+**Part of approval 1.** Gate A covers the candidate transfer and install on inventory 29, the
 [network setting](INSTALLATION.md#upgrading-to-v042) in block 10, three synthetic images served
 from the Mac, one private Laravel site with its PostgreSQL database, its variables, one
 update and one rollback, the return to v0.4.1, one restart there, one queued backup and the
@@ -1489,7 +1504,7 @@ with no new work.
 
 ## B · A wrong value and a change during a deployment
 
-**Owner approval B** covers three variable changes, one deployment and one restart of the same test site.
+**Part of approval 1.** Gate B covers three variable changes, one deployment and one restart of the same test site.
 
 ### 21. Browser and host · A wrong value leaves the site running
 
@@ -1588,11 +1603,11 @@ test -z "$(fresh)"
 
 ## C · Upgrade the inventory to 30
 
-**Owner approval C, asked for separately.** Before asking, the reviewer reports
+**Owner approval 2, asked for separately.** Before asking, the reviewer reports
 that A and B passed and says this in plain words: after this gate the server
 cannot simply go back to v0.4.1. Going back needs an offline restore of the
 `schema30` set, which loses all later work. The upgrade only adds four empty
-tables. An approval of B, D or E does not include it.
+tables. Approval 1 does not include it.
 The approval covers the fresh protected set, the owner's own typed confirmation
 and the checks after it.
 
@@ -1753,7 +1768,8 @@ still 5 reloads.
 
 ## D · A second database and a desktop connection
 
-**Owner approval D** covers one more PostgreSQL database for the test site, one restart, one read-only
+**Owner approval 3** covers gates D to G. **MySQL stays installed on the server afterwards**, and Keelstead has no
+command that removes it. Say so when asking. Gate D covers one more PostgreSQL database for the test site, one restart, one read-only
 user and a connection from the owner's Mac through SSH. Nothing opens a port on the server.
 
 ### 27. Browser and host · Owner adds a second database
@@ -1856,7 +1872,7 @@ PostgreSQL still listens on this server only.
 
 ## E · MySQL
 
-**Owner approval E** covers the installation of MySQL 8.0 from Ubuntu's packages, which stays on the server, and one
+**Part of approval 3.** Gate E covers the installation of MySQL 8.0 from Ubuntu's packages, which stays on the server, and one
 private Laravel site with a MySQL database, one queue worker and one update.
 
 ### 30. Host and owner's terminal · Install MySQL once
@@ -1952,7 +1968,7 @@ halfway. The update therefore made and checked a backup first.
 
 ## F · A staging copy that refuses the production password
 
-**Owner approval F** covers one private staging copy of the PostgreSQL site. It gets an empty database of its own for each of the two. No
+**Part of approval 3.** Gate F covers one private staging copy of the PostgreSQL site. It gets an empty database of its own for each of the two. No
 application runs in the copy.
 
 ### 33. Browser and host · Owner creates the copy
@@ -2013,7 +2029,7 @@ PY
 
 ## G · Verified backup and close
 
-**Owner approval G** covers one full backup with all test sites, the
+**Part of approval 3.** Gate G covers one full backup with all test sites, the
 retirement of the staging copy and the two test sites, management off and the final checks. No purge and no
 cleanup. MySQL and the network setting stay.
 
