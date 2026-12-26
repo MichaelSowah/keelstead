@@ -2,6 +2,7 @@
 // page around them are stand-ins.
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
+import { existsSync } from 'node:fs'
 import { createServer } from 'vite'
 import { nextTick, reactive, ref } from 'vue'
 
@@ -292,7 +293,9 @@ test('an unfinished change is offered as a continuation', (t) => {
   assert.equal(x.flow.database.continuing, false)
 })
 
-test('every event that the server records has words', async () => {
+// The release build has only this folder. The repository always has both.
+const alone = !existsSync(new URL('../../go.mod', import.meta.url))
+test('every event that the server records has words', { skip: alone && 'needs the server code' }, async () => {
   const { readFile } = await import('node:fs/promises')
   const go = await readFile(new URL('../../internal/management/reads.go', import.meta.url), 'utf8')
   const [, list] = go.match(/var AuditEvents = map\[string\]bool\{([^}]*)\}/)
