@@ -27,6 +27,11 @@ import (
 
 const hba = "/etc/postgresql/16/main/pg_hba.conf"
 
+// administrator are the options of every session with superuser rights. The
+// owner of a database can add functions to it and change its settings. These
+// win over them, so such a session runs only what PostgreSQL itself contains.
+const administrator = "PGOPTIONS=-c search_path=pg_catalog -c role=none -c default_transaction_read_only=off -c statement_timeout=0"
+
 func sql(ctx context.Context, db, user, password, query string) (string, error) {
 	var result string
 	err := timed(ctx, "administrative query", adminLimit, func(ctx context.Context) error {
@@ -46,6 +51,9 @@ func executeSQL(ctx context.Context, db, user, password, query string) (string, 
 		return "", errors.New("database password required")
 	}
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=/nonexistent", "PGCONNECT_TIMEOUT=4", "PGPASSWORD=" + password}
+	if user == "postgres" {
+		cmd.Env = append(cmd.Env, administrator)
+	}
 	cmd.Stdin = strings.NewReader(query)
 	data, err := cmd.Output()
 	if err != nil {

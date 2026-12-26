@@ -106,7 +106,7 @@ func DumpSnapshotTo(ctx context.Context, d site.Database, f *os.File, stamp *tim
 	run := func(ctx context.Context, tool string, args ...string) *exec.Cmd {
 		cmd := helper.Command(ctx, "/usr/sbin/runuser", append([]string{"-u", "postgres", "--", "/usr/lib/postgresql/16/bin/" + tool}, args...)...)
 		cmd.Dir = "/"
-		cmd.Env = []string{"PATH=/usr/bin:/bin", "PGCONNECT_TIMEOUT=5"}
+		cmd.Env = []string{"PATH=/usr/bin:/bin", "PGCONNECT_TIMEOUT=5", administrator}
 		return cmd
 	}
 	name := "keelstead-dump-" + uuid.NewString()
