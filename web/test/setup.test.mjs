@@ -76,7 +76,7 @@ test('a private site is never said to be online', () => {
 
 test('a refusal names the limit and the variable, never a value', () => {
   const say = (code, variable = '') => setupProblem(new Failure(400, code, 0, variable))
-  assert.match(say('value_too_large', 'CERT'), /CERT.*2,048/)
+  assert.match(say('value_too_large', 'CERT'), /CERT.*16 KiB/)
   assert.match(say('too_many_variables'), /100/)
   assert.match(say('setup_too_large'), /64 KiB/)
   assert.match(say('managed_setting', 'PGHOST'), /PGHOST/)

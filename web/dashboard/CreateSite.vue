@@ -3,6 +3,7 @@ import { computed, watch } from 'vue'
 import { useDashboard } from './context.js'
 import { types, versions, presets } from './data.js'
 import { choices, isLaravel, isWordPress, selectPreset, sources, sourceName, suppliedNames } from './siteDraft.js'
+import DatabaseEngine from './DatabaseEngine.vue'
 import FlowSelect from './FlowSelect.vue'
 import './styles/siteDraft.css'
 
@@ -18,6 +19,8 @@ const unavailable = computed(() => s.live && wordpress.value)
 const byImage = computed(() =>
   flow.connected ? { disabled: true, modelValue: undefined, placeholder: 'Set by the image' } : {}
 )
+const chooseDatabase = computed(()=>!!flow.mysql && f.value.type===0 && !wordpress.value)
+const usingMysql = computed(()=>wordpress.value || (chooseDatabase.value && f.value.databaseEngine==='mysql'))
 const supplied = computed(() => suppliedNames(f.value))
 watch(
   f,
@@ -236,11 +239,13 @@ async function submit() {
             :key="wordpress ? 'mysql' : 'postgres'"
             v-model="f.database"
             :disabled="unavailable"
-            :label="'Create a private ' + (wordpress ? 'MySQL' : 'PostgreSQL') + ' database'"
+            :label="'Create a private ' + (usingMysql ? 'MySQL' : 'PostgreSQL') + ' database'"
           />
+          <DatabaseEngine v-if="chooseDatabase && f.database" v-model="f.databaseEngine" :mysql="flow.mysql" />
           <template v-if="laravel && f.database">
             <UCheckbox v-model="f.migrate" label="Run database migrations" />
             <small>Creates your tables before the site goes online.</small>
+            <small v-if="usingMysql && f.migrate">MySQL may keep table changes if a migration fails.</small>
           </template>
           <details :open="flow.expanded.variables" @toggle="flow.expanded.variables = $event.target.open">
             <summary>
@@ -248,7 +253,7 @@ async function submit() {
             </summary>
             <small
               >{{ flow.connected ? 'Values are encrypted on the server and never shown again.' : 'Use test values only.' }}
-              Up to 100 variables, 2,048 bytes each, one line per value. The whole form must fit in 64 KiB.</small
+              Up to 100 variables, 16 KiB each, one line per value. The whole form must fit in 64 KiB.</small
             >
             <small v-if="supplied.length"><b>Supplied automatically</b> · {{ supplied.join(', ') }}</small>
             <small v-if="f.database && !supplied.includes('DATABASE_URL')"
@@ -284,6 +289,10 @@ async function submit() {
 
         <details class="card" :open="flow.expanded.advanced" @toggle="flow.expanded.advanced = $event.target.open">
           <summary>Advanced settings</summary>
+          <template v-if="chooseDatabase && f.database">
+            <label>Database name<UInput class="controlField" variant="none" v-model="f.databaseName" placeholder="Generate automatically" autocomplete="off" autocapitalize="off" /></label>
+            <small>Optional. Use up to 31 lowercase letters, digits or underscores, starting with a letter.</small>
+          </template>
           <template v-if="laravel">
             <h3 class="keyTitle">Application encryption key</h3>
             <div class="flowOptions" role="group" aria-label="Application encryption key">
@@ -388,7 +397,7 @@ async function submit() {
           </div>
           <div v-if="container">
             <dt>Database</dt>
-            <dd>{{ f.database ? (wordpress ? 'MySQL' : 'PostgreSQL') : 'None' }}</dd>
+            <dd>{{ f.database ? (usingMysql ? 'MySQL' : 'PostgreSQL') : 'None' }}<template v-if="f.database && chooseDatabase && f.databaseName"> · {{f.databaseName}}</template></dd>
           </div>
           <div v-if="laravel && f.database">
             <dt>Migrations</dt>

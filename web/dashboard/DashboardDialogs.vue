@@ -1,4 +1,5 @@
 <script>
+import { permissions } from './database.js'
 import Modal from '@nuxt/ui/components/Modal.vue'
 import Slideover from '@nuxt/ui/components/Slideover.vue'
 import { useDashboard } from './context.js'
@@ -8,6 +9,7 @@ import ApplicationDialog from '../src/live/ApplicationDialog.vue'
 import ReviewPassword from './ReviewPassword.vue'
 export default { components: { AuditExport, ApplicationDialog, DeploymentDialog, ReviewPassword }, setup: useDashboard,
   computed: {
+    permissions() { return permissions },
     longReview() {
       const m = this.modal
       return m?.kind === 'deployment' && (m.runtime || m.action.startsWith('stage-') ||
@@ -270,6 +272,15 @@ export default { components: { AuditExport, ApplicationDialog, DeploymentDialog,
             <p>{{ modal.target }}</p>
             <p>{{ modal.text }}</p>
             <p>{{ modal.reason }}</p>
+            <template v-if="modal.databases?.length">
+              <p>The private copy gets new owner and application passwords. If it replaces the original, recreate these added users on the copy.</p>
+              <dl>
+                <div v-for="db in modal.databases" :key="db.name">
+                  <dt>{{db.name}}</dt>
+                  <dd>{{db.users.map(u=>u.name+' ('+permissions[u.permission]+')').join(', ') || 'No added users'}}</dd>
+                </div>
+              </dl>
+            </template>
             <code>{{ modal.command }}</code>
             <div class="end">
               <UButton variant="link" color="neutral" class="primary" @click="dismiss">Close</UButton>

@@ -10,52 +10,50 @@ const { s } = useDashboard()
 const flow = s.flow
 const { site, item, removing } = flow.variable
 const restartBlocked = computed(() => !site.stopped && flow.deploying(site))
-const name = ref(item?.Name || '')
+const name = ref(item?.name || '')
 const appKey = computed(() => site.settings['Build preset'] === 'Laravel' && name.value.trim() === 'APP_KEY')
-const type = ref(item?.Type || 'Secret')
-const value = ref(item?.Type === 'Setting' ? item.Value : '')
+const type = ref(item && !item.secret ? 'Setting' : 'Secret')
+const value = ref(item?.value ?? '')
+const empty = ref(false)
 const error = ref('')
-const title = computed(() =>
-  removing ? 'Remove ' + item.Name + '?' : item ? 'Edit variable' : 'Add variable'
-)
+const title = computed(() => (removing ? 'Remove ' + item.name + '?' : item ? 'Edit variable' : 'Add variable'))
 function close() {
   flow.variable = null
 }
 function save(restart) {
   if (restart && restartBlocked.value) return
+  if (site.variableWaiting) {
+    error.value = 'A variable change is already waiting for this deployment. Try again when it finishes.'
+    return
+  }
   const key = name.value.trim()
   if (!removing) {
-    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) {
-      error.value = 'Use letters, numbers and underscores. Start with a letter or underscore.'
+    if (!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(key)) {
+      error.value = 'Use up to 128 letters, numbers and underscores. Start with a letter or underscore.'
       return
     }
-    if (site.vars.some((v) => v !== item && v.Name === key)) {
+    if (site.vars.some((v) => v !== item && v.name === key)) {
       error.value = 'This variable already exists.'
       return
     }
-    if (!value.value) {
-      error.value = 'Enter a sample value.'
+    if (!value.value && !empty.value) {
+      error.value = 'Enter a value or confirm an empty value.'
       return
     }
     error.value = valueError(key, value.value) || (appKey.value ? keyError(value.value) : '')
     if (error.value) return
-    const kind = appKey.value ? 'Secret' : type.value
-    const variable = { Name: key, Type: kind, Value: kind === 'Secret' ? '••••••••' : value.value }
-    if (item) Object.assign(item, variable)
-    else site.vars.push(variable)
-  } else site.vars.splice(site.vars.indexOf(item), 1)
+  }
+  const selection = removing
+    ? { name: key }
+    : {
+        name: key,
+        kind: appKey.value || type.value === 'Secret' ? 'secret' : 'setting',
+        mode: item ? 'replace' : 'add',
+        value: value.value
+      }
+  if (restart) selection.restart = true
+  flow.saveVariable(site, item, selection)
   close()
-  site.variableRevision = (site.variableRevision || 0) + 1
-  site.restartRequired = true
-  flow.job((removing ? 'Removed ' : 'Saved ') + key, site.name)
-  if (restart) flow.restart(site)
-  else
-    site.environmentMessage =
-      key +
-      (removing ? ' removed.' : ' saved.') +
-      (site.stopped
-        ? ' Changes apply when you start the site.'
-        : ' The running site still uses the previous settings.')
   flow.result(site, '', 'Settings')
   nextTick(() => document.querySelector('.reviewEnvironment')?.scrollIntoView({ block: 'nearest' }))
 }
@@ -77,26 +75,43 @@ function save(restart) {
         </div>
         <template v-if="!removing">
           <label
-            >Name<UInput v-model="name" class="controlField" variant="none" placeholder="MAIL_PASSWORD"
+            >Name<UInput
+              v-model="name"
+              :readonly="!!item"
+              class="controlField"
+              variant="none"
+              placeholder="MAIL_PASSWORD"
           /></label>
-          <FlowSelect v-if="!appKey" v-model="type" :items="['Secret', 'Setting']" label="Type" />
+          <FlowSelect
+            v-if="!appKey"
+            v-model="type"
+            :disabled="item?.secret"
+            :items="['Secret', 'Setting']"
+            label="Type"
+          />
           <label
             >Value<UInput
               class="controlField"
               v-model="value"
+              @input="empty = false"
               variant="none"
               :type="appKey || type === 'Secret' ? 'password' : 'text'"
               autocomplete="new-password"
               placeholder="Sample value only"
           /></label>
-          <p v-if="error" role="alert" class="red">{{ error }}</p>
+          <small v-if="item?.hidden">This older value is hidden. Enter it again to make it visible.</small>
+          <small v-else-if="item?.secret">Enter a replacement. The current secret stays hidden.</small>
+          <small>One line, up to 16 KiB in UTF-8.</small>
+          <UCheckbox v-if="!value && !appKey" v-model="empty" label="Save an empty value" />
         </template>
-        <p v-if="appKey || (site.settings['Build preset'] === 'Laravel' && item?.Name === 'APP_KEY')">
+        <p v-if="error" role="alert" class="red">{{ error }}</p>
+        <p v-if="appKey || (site.settings['Build preset'] === 'Laravel' && item?.name === 'APP_KEY')">
           Changing the encryption key can prevent Laravel from reading previously encrypted data.
         </p>
         <ReviewPassword />
         <p v-if="restartBlocked" id="restart-blocked" role="status">
-          A deployment is running for {{ site.name }}. You can save changes now and restart after it finishes.
+          A deployment is running for {{ site.name }}. Save for later waits for it to finish. You can restart
+          afterwards.
         </p>
         <p v-else>
           {{
@@ -126,3 +141,11 @@ function save(restart) {
     </template>
   </Modal>
 </template>
+
+<style scoped>
+.variableEditor small {
+  display: block;
+  margin: 6px 0;
+  color: var(--sub);
+}
+</style>

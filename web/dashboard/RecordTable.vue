@@ -32,7 +32,7 @@ const columns = computed(() =>
           variant="soft"
           :class="{
             neutral: !statuses.includes(v.pill) && !['Live', 'Connected'].includes(v.pill) && !v.pill.startsWith('In use'),
-            warn: ['Review', 'Attention', 'Pending', 'Waiting', 'Expiring soon', 'Invalid', 'Setup incomplete', 'Restarting', 'Missing', 'Check failed', 'Failed', 'Not applied'].includes(v.pill)
+            warn: ['Review', 'Attention', 'Pending', 'Waiting', 'Expiring soon', 'Invalid', 'Setup incomplete', 'Application password unfinished', 'Recovery required', 'Restart required', 'Removal unfinished', 'Restarting', 'Missing', 'Check failed', 'Failed', 'Not applied'].includes(v.pill)
           }"
         >
           {{ v.pill }}

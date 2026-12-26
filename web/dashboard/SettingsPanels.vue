@@ -42,6 +42,9 @@ export default {
         {{ recs.add.name }}
       </UButton>
     </template>
+    <p v-if="p === 'Backups' && !curr && recs.add?.attrs?.disabled && recs.add.attrs.title" class="banner" role="status">
+      {{ recs.add.attrs.title }}
+    </p>
     <p v-if="closed" class="empty">Not connected yet</p>
     <RuntimePanel v-else-if="liveRuntime(p)" :site="curr" :title="title" />
     <template v-else>

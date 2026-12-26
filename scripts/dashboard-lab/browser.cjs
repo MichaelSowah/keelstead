@@ -597,6 +597,7 @@ async function run(engine) {
     const typed = dialog().getByLabel('Type northline.app to confirm')
     const confirmBack = dialog().getByRole('button',{name:'Confirm rollback'})
     await confirmBack.waitFor()
+    await dialog().getByText(/keeps the variables it is using now/).waitFor()
     await asks('',false)
     assert(await confirmBack.isEnabled())
     assert.match(await details(), /r36[\s\S]*r35[\s\S]*imports × 2/)
@@ -1436,14 +1437,15 @@ async function run(engine) {
     await p.goto(base+site)
     const rollbackURL=base+'/api/v1'+site+'/rollback'
     await p.route(rollbackURL+'/preview',r=>r.fulfill({status:200,json:{
-      domain:'northline.app',eligible:false,refusal:'configuration_changed',workers:[],requires:[]
+      domain:'northline.app',eligible:false,refusal:'no_previous',workers:[],requires:[]
     }}),{times:1})
     await click('Roll back')
-    await dialog().getByText(/earlier release used different settings/).waitFor()
+    await dialog().getByText(/No earlier distinct release/).waitFor()
     assert.equal(await confirmBack.count(),0)
     await click('Cancel')
     await click('Roll back')
     await confirmBack.waitFor()
+    await dialog().getByText(/keeps the variables it is using now/).waitFor()
     await asks('',false)
     await p.setViewportSize({width:390,height:844})
     await check('rollback-phone')

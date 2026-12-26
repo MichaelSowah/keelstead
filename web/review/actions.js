@@ -4,6 +4,8 @@ import { serviceSite, targetLabel, resolvedPath, destination, upstreamError } fr
 import { versions } from '../dashboard/data.js'
 import { Icon, editorFields, calendarDay, clock, when, snapshot, enabled, yes, sl, stamp } from '../dashboard/model.js'
 import { makeStage, newID } from './fixture.js'
+import { stagingOnly, databaseBlock } from '../dashboard/database.js'
+import { databaseActions, databaseSnapshot, applySaved } from './databases.js'
 import { walkthrough } from './flow.js'
 
 export function reviewActions(ctx) {
@@ -11,10 +13,12 @@ export function reviewActions(ctx) {
   const uuid = (id) => '718a6210-75da-426a-b1cb-' + String(id).padStart(12, '0')
   const flow = walkthrough({ s, confirm, validDomain, exists, route, go, job, note, makeBackup, activate })
   s.flow = flow
+  const dbAction = databaseActions(s, flow, job, { makeBackup, download })
   const create = flow.create
   function route() {
     fsUI.picking = false
     flow.variable = null
+    flow.database = null
     const [, area, id, sub] = location.hash.split('/')
     if (area === 'sign-in' || area === 'create-account') {
       flow.page = ''
@@ -269,13 +273,16 @@ export function reviewActions(ctx) {
     setTimeout(c.finish, 6500)
   }
   function startBackup(a) {
+    if (databaseBlock(a)) return note(databaseBlock(a))
+    if(a.importing || a.protection) return note('Finish the database import or recovery first.')
     const fromSites = s.area === 'sites'
     if (s.error?.site === a.id || (a.capture && !a.capture.done)) go('Backups', a)
     if (s.error?.site === a.id || (a.capture && !a.capture.done)) return
     const rev = a.rev
     confirm(
       'Back up ' + a.name + '?',
-      'This backup can delay later changes to this site. It runs in the background, even if you sign out.',
+      'This backup can delay later changes to this site. It runs in the background, even if you sign out.' +
+        (a.db.length>1?' Each database is copied separately, so their snapshots can be from different times.':''),
       'Start backup',
       () => {
         if (a.rev !== rev) {
@@ -367,6 +374,7 @@ export function reviewActions(ctx) {
     ][i][s.range]
   }
   function clone(a, candidate = null, update = '', migration = false) {
+    if (databaseBlock(a)) return note(databaseBlock(a))
     const existing = a.stage
     const fields = [
       'Staging domain',
@@ -412,7 +420,7 @@ export function reviewActions(ctx) {
       },
       existing ? 'Replace private copy' : 'Create private copy',
       (existing ? 'This replaces the previous staging copy. ' : '') +
-        'Separate storage and credentials. External integrations, workers and schedules start disabled.'
+        'Each database gets new credentials. Added users stay in production. External integrations, workers and schedules start disabled.'
     )
     modal.value.validate = (v) =>
       !validDomain(v['Staging domain']) || (v['Staging domain'] !== existing?.name && exists(v['Staging domain']))
@@ -472,12 +480,14 @@ export function reviewActions(ctx) {
       name: a?.name || 'Full server',
       age: 0,
       rev: a?.rev,
+      databases:a ? databaseSnapshot(a) : undefined,
       size: a ? '468 MB' : '6.3 GB',
       verified: false,
       remote: false
     }
     s.backups.unshift(copy)
     if (a) a.age = 0
+    return copy
   }
   function activate(a, title, version = a.version, source = 'Michael Sowah', task, variablesCurrent = true) {
     if (title === 'Promoted from staging' && a.stage?.pending) {
@@ -486,7 +496,7 @@ export function reviewActions(ctx) {
     }
     if (a.restartRequired && variablesCurrent) {
       a.environmentMessage = 'The new release is using all saved variables.'
-      a.restartRequired = false
+      applySaved(a)
     }
     a.rev++
     a.version = version
@@ -496,11 +506,14 @@ export function reviewActions(ctx) {
     if (!task) job(title, a.name)
   }
   function promote(a) {
+    if (databaseBlock(a)) return note(databaseBlock(a))
+    if(a.importing || a.protection) return note('Finish the database import or recovery first.')
     const st = a.stage
     if (!st || a.rev !== st.baseline || !st.checks || st.migration === 'Incompatible migration') return
     confirm(
       'Promote to production',
-      'A safety backup runs first. The tested image replaces the live code. Production orders, uploads and secrets stay in place. Code rollback does not undo database changes.',
+      'A safety backup runs first. The tested image replaces the live code. Production keeps its databases, users, passwords and uploads. Code rollback does not undo database changes.'+
+        (stagingOnly(a).length?' Staging-only databases will not be promoted. Check that the new version works without them.':''),
       'Promote release',
       () => {
         makeBackup(a)
@@ -517,6 +530,7 @@ export function reviewActions(ctx) {
           ['Live revision', 'r' + a.rev],
           ['Tested release', a.kind + ' ' + st.version + ' · s' + st.revision],
           ['Database', st.migration],
+          ...(stagingOnly(a).length ? [['Only in staging',stagingOnly(a).join(', ')]]:[]),
           ['Workers', 'Drain and restart']
         ],
         match: a.name
@@ -524,22 +538,24 @@ export function reviewActions(ctx) {
     )
   }
   function rollback(a, r = a.releases[1]) {
+    if(a.importing || a.protection) return note('Finish the database import or recovery first.')
     if (!r || flow.pending(a)) return
     const revision = a.rev
     confirm(
       'Roll back ' + a.name + '?',
-      'Traffic will switch to the selected release. Database changes and uploads will stay as they are.',
+      'The site keeps the variables it is using now. Changes saved for later stay pending. Database changes and uploads stay in place.',
       'Roll back',
       () => {
         if (flow.pending(a)) return flow.result(a, flow.rollbackReason(a))
         if (a.rev !== revision) return flow.result(a, 'The release changed. Review it again before rolling back.')
-        activate(a, 'Rollback to r' + r.rev, r.version)
+        activate(a, 'Rollback to r' + r.rev, r.version, undefined, undefined, false)
         flow.result(a, 'Rolled back to r' + r.rev + ' as r' + a.rev + '. Database and uploads were kept.')
       },
       {
         facts: [
           ['Current', 'r' + a.rev],
-          ['Target', 'r' + r.rev + ' · ' + r.title]
+          ['Target', 'r' + r.rev + ' · ' + r.title],
+          ...(r.changedVariables?.length ? [['Variables changed since then', r.changedVariables.join(', ')]] : [])
         ]
       }
     )
@@ -553,9 +569,11 @@ export function reviewActions(ctx) {
   }
   function backup(a) {
     if (a && !a.all) return startBackup(a)
+    const blocked = active.value.find(databaseBlock)
+    if (blocked) return note(databaseBlock(blocked))
     confirm(
       'Back up this server?',
-      'Create one encrypted archive covering all sites. This can delay other changes.',
+      'Create one encrypted archive covering all sites. Each database is copied separately, so their snapshots can be from different times.',
       'Start server backup',
       () => {
         const j = job('Full backup', host, s.paused ? 'Waiting' : 'Running')
@@ -600,6 +618,7 @@ export function reviewActions(ctx) {
       )
   }
   function stopSite(a) {
+    if(a.importing || a.protection) return note('Finish the database import or recovery first.')
     confirm(
       a.stopped ? 'Start site' : 'Stop site',
       a.name +
@@ -610,7 +629,7 @@ export function reviewActions(ctx) {
       () => {
         a.stopped = !a.stopped
         if (!a.stopped && a.restartRequired) {
-          a.restartRequired = false
+          applySaved(a)
           a.environmentMessage = 'Site started with all saved variables.'
         }
         record(a.stopped ? 'Site stopped' : 'Site started', a.name, true, a.stopped ? 'stop' : 'start')
@@ -618,9 +637,11 @@ export function reviewActions(ctx) {
     )
   }
   function retire(a) {
+    if (databaseBlock(a)) return note(databaseBlock(a))
     confirm(
       'Retire application',
-      'Traffic stops. Data, release history and recovery points stay available. A retired site is not permanently deleted.',
+      'Traffic stops. Data, release history and recovery points stay available. A retired site is not permanently deleted.'+
+        (a.db.length?' All database logins lose access and open connections close.':''),
       'Retire application',
       () => {
         a.retired = true
@@ -647,6 +668,7 @@ export function reviewActions(ctx) {
   }
   function editList(label, list, fields, defaults = {}, item = null, after = () => {}) {
     if (label === 'variable') {
+      if (databaseBlock(curr.value)) return note(databaseBlock(curr.value))
       flow.variable = { site: curr.value, item }
       return
     }
@@ -666,6 +688,7 @@ export function reviewActions(ctx) {
   }
   function remove(label, list, item) {
     if (label === 'variable') {
+      if (databaseBlock(curr.value)) return note(databaseBlock(curr.value))
       flow.variable = { site: curr.value, item, removing: true }
       return
     }
@@ -743,36 +766,14 @@ export function reviewActions(ctx) {
       return choose(
         'Choose an application',
         newDB,
-        active.value.filter((x) => x.container)
+        active.value.filter((x) => x.container && !databaseBlock(x))
       )
-    editList('database', a.db, ['Database', ['Engine', ['PostgreSQL 16', 'MySQL 8 (concept)']], 'Owner'], {
-      Database: 'analytics',
-      Engine: 'PostgreSQL 16',
-      Owner: 'analytics_app',
-      Size: '0 MB',
-      Status: 'Ready'
-    })
-    modal.value.validate = (v) =>
-      a.db.some((db) => db.Database === v.Database) ? 'This database already exists.' : ''
+    if (databaseBlock(a)) return note(databaseBlock(a))
+    dbAction('database-create', a)
   }
   function dbUser(a) {
-    if (!a)
-      return choose(
-        'Choose an application',
-        dbUser,
-        active.value.filter((x) => x.db.length)
-      )
-    a.dbUsers ??= []
-    editList(
-      'database user',
-      a.dbUsers,
-      [
-        'Role',
-        ['Database', a.db.map((x) => x.Database)],
-        ['Permission', ['Read only', 'Read and write', 'Migration']]
-      ],
-      { Database: a.db[0]?.Database, Permission: 'Read only' }
-    )
+    if (!a) return choose('Choose an application', dbUser, active.value.filter(x => x.db.some(d => d.status === 'ready')))
+    dbAction('database-user-add', a)
   }
   function scheduleBackup(a, item) {
     editList(
@@ -869,6 +870,7 @@ export function reviewActions(ctx) {
     )
   }
   function drafts(a) {
+    if (databaseBlock(a)) return note(databaseBlock(a))
     clone(a, a.pending)
     modal.value.values['Runtime version'] = a.pending['PHP version'] || a.version
   }
@@ -1479,5 +1481,5 @@ export function reviewActions(ctx) {
     if (!location.hash) history.replaceState(null, '', '#/sites')
     route()
   }
-  return { accountEdit, activate, backup, capture, changeStage, clone, cooldown, create, dbUser, deploy, directory, drafts, dropStage, edit, editDomains, editList, editWorker, expiry, fileActions, fileAdd, fileSet, fm, go, job, leaveAuth, login, logout, logs, exportLogs, makeBackup, manualSnapshot, metricData, metricVal, newDB, pause, problems, promote, purge, readAdminSetup, record, remove, resolveError, retire, rollback, rootPath, route, runCapture, runChecks, scheduleBackup, serverReload, service, setupKey, simulate, startBackup, stopSite, switchAuth, syncAdminSetup, taskDetails, testStage, tick, uuid, start }
+  return { accountEdit, activate, backup, capture, changeStage, clone, cooldown, create, dbAction, dbUser, deploy, directory, drafts, dropStage, edit, editDomains, editList, editWorker, expiry, fileActions, fileAdd, fileSet, fm, go, job, leaveAuth, login, logout, logs, exportLogs, makeBackup, manualSnapshot, metricData, metricVal, newDB, pause, problems, promote, purge, readAdminSetup, record, remove, resolveError, retire, rollback, rootPath, route, runCapture, runChecks, scheduleBackup, serverReload, service, setupKey, simulate, startBackup, stopSite, switchAuth, syncAdminSetup, taskDetails, testStage, tick, uuid, start }
 }

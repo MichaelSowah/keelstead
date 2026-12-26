@@ -667,7 +667,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
       ['Site', jobTarget(job)],
       ['Source', sourceName(job.source)],
       ...(job.scope === 'site' && job.revision > 0 ? [['Requested revision', 'r' + job.revision]] : []),
-      ['Result', jobResult(job.state, job.resultCode) + (job.acknowledged ? ' · Review acknowledged' : '')],
+      ['Result', jobResult(job.state, job.resultCode, job.operation) + (job.acknowledged ? ' · Review acknowledged' : '')],
       ['Submitted', job.submittedAt ? utc(job.submittedAt) : 'Unknown'],
       ...(job.startedAt ? [['Started', utc(job.startedAt)]] : []),
       ...(job.finishedAt ? [['Finished', utc(job.finishedAt)]] : []),
@@ -694,7 +694,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
       return 'Check Workers & Cron for outstanding slots. You can reduce the worker count without acknowledging this job.'
     if (job.operation === 'stage-root' && job.state === 'succeeded') return 'The private candidate is ready. Close this and choose Test in staging to switch to the new folder.'
     if (job.operation === 'database-create' && job.state === 'succeeded') return 'Private database ready. Deploy or restart to apply the connection settings.'
-    if (job.resultCode === 'database_incomplete') return 'Check the Database tab. Review the same reservation before continuing setup.'
+    if (job.resultCode === 'database_incomplete') return 'Check the Database tab. Continue setup with the original database name, owner and engine.'
     if (job.operation === 'register' && job.state === 'succeeded' && job.siteActive) return 'Registered, not yet deployed.'
     if (job.state === 'review' && /^(worker|scheduler)-/.test(job.operation))
       return 'Check the saved target and outstanding drains in Workers & Cron. Draining slots can still hold memory and network addresses. Reconcile before acknowledging.'

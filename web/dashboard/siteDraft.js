@@ -12,7 +12,7 @@ export const choices = [
   ['Python', 6, 'ASGI or WSGI application']
 ]
 export const sources = { git: 'Repository', files: 'Upload files', image: 'Docker image', proxy: 'Upstream' }
-const databaseNames = [
+export const databaseNames = [
   'DATABASE_URL',
   'DB_URL',
   'DB_CONNECTION',
@@ -34,8 +34,9 @@ export function suppliedNames(f) {
   const result = isLaravel(f)
     ? laravelNames.filter((name) => name !== 'APP_KEY' || f.keyMode === 'generate')
     : []
-  if (f.database && !databaseNames.some((name) => names.has(name)))
-    result.push(...(f.type === 0 ? databaseNames : ['DATABASE_URL']))
+  const keys = f.type===0 && (isWordPress(f) || f.databaseEngine==='mysql') ? [...databaseNames,'DB_SOCKET'] : databaseNames
+  if (f.database && !keys.some((name) => names.has(name)))
+    result.push(...(f.type === 0 ? keys : ['DATABASE_URL']))
   return result.filter((name) => !names.has(name))
 }
 
@@ -50,7 +51,8 @@ export function keyError(value) {
 
 export function valueError(name, value) {
   if (/[\r\n]/.test(value)) return name + ' must be on one line.'
-  if (bytes(value) > 2048) return name + ' exceeds 2,048 bytes. Use the CLI for longer values.'
+  if (value.includes('\0')) return name + ' cannot contain a null character.'
+  if (bytes(value) > 16 * 1024) return name + ' exceeds 16 KiB. Use the CLI for longer values.'
   return ''
 }
 

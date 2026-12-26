@@ -34,7 +34,6 @@ const refusals = {
   stopped: 'Start this site before rolling back.',
   candidate_pending: 'Activate or discard the pending candidate before rolling back.',
   no_previous: 'No earlier distinct release is available.',
-  configuration_changed: 'The earlier release used different settings. Review the settings and deploy its digest explicitly in the CLI.',
   unavailable: 'Check site status and service health on the server before trying again.',
   domain_taken: 'This domain is already in use. Choose another domain.',
   stale_plan: 'The plan changed. Close this dialog and review a fresh preview.',
@@ -55,6 +54,8 @@ const facts = computed(() => {
     ['Restore', 'r' + p.targetRevision + ' · ' + utc(p.targetAt)],
     ['Target release', p.targetRelease],
     ...folder.value.facts,
+    ...(Array.isArray(p.changedVariables) && p.changedVariables.length
+      ? [['Variables changed since then', p.changedVariables.join(', ')]] : []),
     ['Workers', p.workers.map(w => w.group + ' × ' + w.replicas).join(', ') || 'None'],
     ['Scheduler', p.scheduler ? 'Drain and restart' : 'Disabled']
   ]
@@ -170,7 +171,7 @@ onUnmounted(() => controller.abort())
     </template>
     <p v-else-if="!plan && waiting" role="status">Checking the previous release…</p>
     <template v-else-if="plan && !blocked">
-      <p v-if="rollback">Traffic will switch to the earlier release. Database changes and uploads stay in place. Rolling back again can restore the failing release.</p>
+      <p v-if="rollback">Traffic will switch to the earlier release. The site keeps the variables it is using now. Changes saved for later stay pending. Database changes and uploads stay in place. Rolling back again can restore the failing release.</p>
       <template v-else>
         <div class="registrationDomain">Check the domain<strong>{{ spec.domain }}</strong></div>
         <p>Registration creates a site at revision 0. Nothing is deployed and no database is created. Capacity is checked at deployment.</p>

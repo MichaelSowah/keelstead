@@ -94,10 +94,10 @@ test('setup limits count UTF-8 bytes and JSON escaping, including the boundary',
   f.vars.push({ name: 'EXTRA', value: 'v' })
   assert.match(validate(f), /100 variables/)
   f.vars.pop()
-  f.vars[0].value = 'é'.repeat(1024)
+  f.vars[0].value = 'é'.repeat(8192)
   assert.equal(validate(f), '')
   f.vars[0].value += 'x'
-  assert.match(validate(f), /KEY_0 exceeds 2,048/)
+  assert.match(validate(f), /KEY_0 exceeds 16 KiB/)
   f.vars[0].value = 'secret\nvalue'
   assert.match(validate(f), /one line/)
   for (const v of f.vars) v.value = '"'.repeat(300)

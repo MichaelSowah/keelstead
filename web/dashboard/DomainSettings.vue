@@ -153,7 +153,7 @@ export default { setup: useDashboard }
       variant="link"
       color="neutral"
       class="link"
-      :disabled="!!editing || directory.changed"
+      :disabled="!!editing || directory.changed || off('drafts').disabled"
       v-bind="off('drafts')"
       @click="drafts(curr)"
     >

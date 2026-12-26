@@ -3,6 +3,8 @@ import { computed, ref, watch } from 'vue'
 import { useDashboard } from '../dashboard/context.js'
 import ActionResults from './ActionResults.vue'
 import DeployUpdate from '../dashboard/DeployUpdate.vue'
+import DatabaseDialog from '../dashboard/DatabaseDialog.vue'
+import ReviewPassword from '../dashboard/ReviewPassword.vue'
 import VariableEditor from '../dashboard/VariableEditor.vue'
 import CreateSite from '../dashboard/CreateSite.vue'
 import '../dashboard/styles/flow.css'
@@ -25,6 +27,9 @@ function retry() {
 }
 </script>
 <template>
+  <DatabaseDialog v-if="flow.database" :model="flow.database" @close="flow.database = null">
+    <template #password><ReviewPassword /></template>
+  </DatabaseDialog>
   <VariableEditor v-if="flow.variable" />
   <div class="guide" v-if="flow.page">
     <CreateSite :flow="flow" v-if="['new', 'configure'].includes(flow.page)">
@@ -68,6 +73,12 @@ function retry() {
             <UButton variant="link" class="btn" @click="flow.openResult(r)">Keep current version</UButton>
           </div>
         </form>
+      </template>
+      <template v-else-if="r.status === 'migration'">
+        <h1>MySQL migration stopped</h1>
+        <p>No traffic was switched. MySQL may have kept some table changes. Check the database before deploying again.</p>
+        <p>Verified backup <strong>#{{ r.backupID }}</strong> is available in Backups.</p>
+        <UButton class="btn" variant="link" @click="flow.openResult(r)">Return to overview</UButton>
       </template>
       <template v-else-if="r.status === 'health'">
         <h1>The private health check failed</h1>
