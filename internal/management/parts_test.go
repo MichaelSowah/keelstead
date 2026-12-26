@@ -202,7 +202,7 @@ func TestBrokenPart(t *testing.T) {
 
 func TestPartAddress(t *testing.T) {
 	for path, want := range map[string]string{
-		"/export/parts/0": "database_part 0", "/export/parts/16383": "database_part 16383", "/export/done": "database_done ",
+		"/export/parts/0": "database_part 0", "/export/parts/16383": "database_part 16383", "/export/done": "database_done ", "/export/stop": "database_stop ",
 		"/export/parts/": "", "/export/parts/00": "", "/export/parts/01": "", "/export/parts/-1": "", "/export/parts/+1": "",
 		"/export/parts/1000000": "", "/export/parts/1/2": "", "/export/parts/x": "", "/export": "", "/export/parts/0?x=1": "",
 	} {

@@ -197,7 +197,7 @@ export function actionPath(action: string, id: string, key?: string) {
     : ['reauth', 'images/lookup'].includes(action) ? action : server ? 'server/' + action : 'environments/' + id + '/' + action
   return base + (key || ['job-cancel', 'env-set/cancel', 'images/lookup', 'address', 'open'].includes(action) ? '' : '/preview')
 }
-export const auditEvents = ['database-export.downloaded', 'reauth.verified', 'loopback.publish', 'preview.open', ...deploymentActions.flatMap(a => [a + '.accepted', a + '.transition']), 'session.login', 'session.logout', 'register.accepted', 'register.transition', 'rollback.accepted', 'rollback.transition', 'backup.accepted', 'backup.transition', 'operator.create',
+export const auditEvents = ['database-export.download-started', 'database-export.download-completed', 'stage-expiry.claimed', 'stage-expiry.blocked', 'reauth.verified', 'loopback.publish', 'preview.open', ...deploymentActions.flatMap(a => [a + '.accepted', a + '.transition']), 'session.login', 'session.logout', 'register.accepted', 'register.transition', 'rollback.accepted', 'rollback.transition', 'backup.accepted', 'backup.transition', 'operator.create',
   'operator.reset', 'operator.revoke', 'sessions.revoke', 'api.enable', 'api.disable', 'denial']
 export const validAudit = (x: AuditList) => !!x && Array.isArray(x.items) && x.items.length <= 100 &&
   x.items.every((e) => !!e && typeof e.time === 'string' && !Number.isNaN(Date.parse(e.time)) &&
@@ -413,6 +413,7 @@ export interface Job extends JobSummary {
   blocksLaterChanges: boolean
   holdId?: string
   committedRevision?: number
+  resultDetail?: string
 }
 
 export const validID = (id: string) => typeof id === 'string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id)
@@ -464,7 +465,7 @@ export async function request<T>(path: string, signal: AbortSignal, auth?: Mutat
       ...(auth.password !== undefined || auth.backup || action ? { 'Content-Type': 'application/json' } : {}) } : {},
     body: action ? JSON.stringify(action.body) : auth?.backup ? JSON.stringify({ revision: auth.backup.revision }) : auth?.password !== undefined ? JSON.stringify({ password: auth.password }) : undefined
   })
-  if ((path === 'logout' || path === 'reauth' || path.endsWith('/cancel') || path.endsWith('/export/done')) && response.status === 204) return undefined as T
+  if ((path === 'logout' || path === 'reauth' || path.endsWith('/cancel') || /\/export\/(done|stop)$/.test(path)) && response.status === 204) return undefined as T
   const data = response.headers.get('Content-Type')?.startsWith('application/json') ? await response.json().catch(() => null) : null
   if (!response.ok || !data || ((auth?.backup || action?.key) && ![200, 202].includes(response.status))) throw new Failure(response.status, data?.code, delaySeconds(data?.retryAfterSeconds, response.headers.get('Retry-After')),
     settingName.test(data?.variable) ? data.variable : '',

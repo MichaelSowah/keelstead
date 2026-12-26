@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"errors"
 	"io"
 	"strings"
 	"testing"
@@ -122,6 +123,59 @@ func TestRename(t *testing.T) {
 		if err := rename(io.Discard, strings.NewReader(head+text+table("items")), "copy"); err == nil || name != "never ends" && !strings.Contains(err.Error(), "p ") {
 			t.Error("accepted", name, err)
 		}
+	}
+}
+
+func TestUnname(t *testing.T) {
+	const head = "-- MySQL dump 10.13  Distrib 8.0.46\n--\n-- Host: localhost    Database: shop\n-- ---\nCREATE TABLE `items` (\n"
+	body := func(text string) string {
+		return head + "DELIMITER ;;\n" + strings.ReplaceAll(text, "~", "`") + " ;;\nDELIMITER ;\n"
+	}
+	builtIn := func(name string) (bool, error) { return name == "version" || name == "log", nil }
+	const p, trigger = "CREATE PROCEDURE ~p~() ", "/*!50003 CREATE*/ /*!50003 TRIGGER ~p~ BEFORE UPDATE ON ~items~ FOR EACH ROW "
+	for in, want := range map[string]string{
+		p + "SELECT shop.items.id FROM ~shop~ . ~items~":                                         p + "SELECT ~items~.id FROM   ~items~",
+		p + "SELECT * FROM shop.order, shop/* a */./* b */more":                                  p + "SELECT * FROM ~order~, /* a *//* b */~more~",
+		p + "INSERT INTO shop.log(id) SELECT n FROM shop.log":                                    p + "INSERT INTO ~log~(id) SELECT n FROM ~log~",
+		p + "BEGIN CALL shop.version(); SELECT shop.left(a,1), EXTRACT(DAY FROM shop.d(a)); END": p + "BEGIN CALL ~version~(); SELECT ~left~(a,1), EXTRACT(DAY FROM ~d~(a)); END",
+		p + "SELECT 'shop.items', shop.n FROM shop":                                              p + "SELECT 'shop.items', shop.n FROM shop",
+		p + "SELECT COUNT(*) AS items FROM shop.items":                                           p + "SELECT COUNT(*) AS items FROM ~items~",
+		p + "SELECT n items, m FROM shop.items AS items JOIN shop.more":                          p + "SELECT n items, m FROM ~items~ AS items JOIN ~more~",
+		p + "SELECT o.items FROM a, items, shop.items, items.b":                                  p + "SELECT o.items FROM a, items, ~items~, items.b",
+		p + "BEGIN SELECT 1 FROM (SELECT 1) items; SELECT 1 FROM shop.items; END":                p + "BEGIN SELECT 1 FROM (SELECT 1) items; SELECT 1 FROM ~items~; END",
+		p + "SELECT 1 FROM shop.tables, information_schema.tables":                               p + "SELECT 1 FROM ~tables~, information_schema.tables",
+		trigger + "INSERT INTO shop.new VALUES (NEW.id)":                                         trigger + "INSERT INTO ~new~ VALUES (NEW.id)",
+	} {
+		var out bytes.Buffer
+		if err := unname(&out, strings.NewReader(body(in)), builtIn); err != nil || out.String() != body(want) {
+			t.Errorf("%s: %v\n%s", in, err, out.String())
+		}
+	}
+	for in, code := range map[string]string{
+		p + "SELECT shop.version()":                                                         database.SameName,
+		p + "SELECT ~shop~.~LOG~(1), 'a'":                                                   database.SameName,
+		p + "SELECT TRIM(1 FROM shop.version())":                                            database.SameName,
+		p + "WITH items AS (SELECT 1) SELECT 1 FROM shop.items":                             database.SameName,
+		p + "WITH a AS (SELECT 1), items(n, m) AS (SELECT 1, (2)) SELECT 1 FROM shop.items": database.SameName,
+		p + "SELECT 1 FROM shop.items WHERE 1 IN (SELECT 1 FROM (SELECT 1) AS items)":       database.SameName,
+		p + "SELECT 1 FROM shop.items, (SELECT 1) items":                                    database.SameName,
+		p + "SELECT 1 FROM shop.items JOIN more items ON 1":                                 database.SameName,
+		p + "SELECT 1 FROM shop.items JOIN shop.more AS Items ON 1":                         database.SameName,
+		p + "SELECT shop.tables.n FROM shop.tables, information_schema.tables":              database.SameName,
+		trigger + "SET @a=(SELECT shop.new.id FROM shop.new)":                               database.SameName,
+		p + "SELECT shop.id FROM shop, shop.items":                                          database.OwnName,
+		p + "SHOW TABLES FROM shop":                                                         database.OwnName,
+		p + "BEGIN SET @q='SELECT 1 FROM shop.items'; PREPARE s FROM @q; END":               database.OwnName,
+		p + "BEGIN SET @q=CONCAT('SELECT 1 FROM ', a, '.items'); PREPARE s FROM @q; END":    database.BuiltName,
+	} {
+		var o *database.Obstacle
+		if err := unname(io.Discard, strings.NewReader(body(in)), builtIn); !errors.As(err, &o) || o.Code != code || !strings.HasSuffix(o.Object, " p") {
+			t.Errorf("%s: %v", in, err)
+		}
+	}
+	// Nobody may get a file with the name because it was not recognized.
+	if err := unname(io.Discard, strings.NewReader("-- MySQL dump 10.13\n"), builtIn); err == nil {
+		t.Error("accepted a dump of an unknown database")
 	}
 }
 

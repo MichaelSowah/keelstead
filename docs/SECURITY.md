@@ -111,7 +111,8 @@ The [original Linux checks](milestones/v0.3.4-step-a.md) and [dev.2 recovery che
 
 - Only the session that asked for it can download it. Signing out deletes it.
 - The names of owners, users and their rights are left out.
-- The audit records who exported which database and when it was downloaded, never its content.
+- The audit records who exported which database, never its content. It names two moments. **Database download started** is written before the first byte leaves the server. **Database download completed** is written only when every part was sent and the browser confirmed that it has the whole file. A started download without a completed one may still have given out part of the data.
+- An export is refused when it could lose a protection, such as a [row rule for a named account](CLI.md#what-an-export-refuses).
 
 ### Private previews
 

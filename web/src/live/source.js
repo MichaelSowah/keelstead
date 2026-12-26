@@ -4,12 +4,12 @@
 import { reactive, watch, nextTick, provide } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useConsole } from '../console'
-import { deploymentActions, Failure, historyRanges, request, validSummary } from '../api'
+import { Failure, historyRanges, request, validSummary } from '../api'
 import { environment } from '../useBackup'
 import { readSources, readRelease } from '../deployments'
 import { finished } from '../backups'
 import { openPreview } from '../preview'
-import { actionNames, human, jobName, jobResult, jobTarget, releaseTitle, schedulerDrainAdvice, sourceName, statusLabel, utc, waitReasons } from '../presentation'
+import { actionNames, auditAction, human, jobLabel, jobName, jobResult, jobTarget, releaseTitle, schedulerDrainAdvice, sourceName, statusLabel, utc, waitReasons } from '../presentation'
 import { filesText, folderControl, folderName, folderPlace, folderProblem, releaseFolder } from '../folders'
 import { engines as engineLabels } from '../../dashboard/database.js'
 import { typeIndex, types } from '../../dashboard/data.js'
@@ -138,50 +138,13 @@ const logNotes = {
 }
 
 // Audit trail: fixed codes become words; the operator's ID never arrives.
-const auditActions = {
-  'reauth.verified': 'Password confirmed',
-  'loopback.publish': 'Local service publication requested',
-  'preview.open': 'Private preview opened',
-  ...Object.fromEntries(deploymentActions.flatMap(op => [
-    [op + '.accepted', jobName({operation: op}) + ' requested'],
-    [op + '.transition', jobName({operation: op}) + ' status changed']
-  ])),
-  'session.login': 'Signed in',
-  'session.logout': 'Signed out',
-  'register.accepted': 'Registration requested',
-  'register.transition': 'Registration status changed',
-  'rollback.accepted': 'Rollback requested',
-  'rollback.transition': 'Rollback status changed',
-  'backup.accepted': 'Backup requested',
-  'operator.create': 'Operator created',
-  'operator.reset': 'Password reset',
-  'operator.revoke': 'Sessions revoked',
-  'sessions.revoke': 'Sessions revoked',
-  'api.enable': 'Management API turned on',
-  'api.disable': 'Management API turned off'
-}
-const refusals = {
-  login: 'Wrong password',
-  throttled: 'Too many attempts',
-  session: 'Session expired',
-  anonymous: 'Not signed in',
-  origin: 'Wrong origin',
-  csrf: 'Missing request token',
-  invalid: 'Invalid request',
-  not_found: 'Not found'
-}
 const auditActors = { operator: 'Operator', server: 'Server CLI', anonymous: 'Not signed in' }
 const auditTime = (t) => {
   const d = new Date(t)
   return d.getUTCDate() + ' ' + d.toLocaleString('en-GB', { month: 'short', timeZone: 'UTC' }) + ' ' + d.toISOString().slice(11, 16)
 }
 function auditFrom(e, domains) {
-  const action =
-    e.event === 'denial'
-      ? 'Request refused · ' + (refusals[e.outcome] || human(e.outcome)) + (e.count > 1 ? ' (' + e.count + '×)' : '')
-      : e.event === 'backup.transition'
-        ? 'Backup ' + jobLabel(e.outcome).toLowerCase()
-        : auditActions[e.event]
+  const action = auditAction(e)
   const target = e.target ? domains[e.target] || 'Site ' + e.target.slice(0, 8) : '—'
   const facts = [
     ['Event', action],
@@ -511,10 +474,6 @@ const s = reactive({
 })
 
 // The approved progress card styles Waiting, Running and Succeeded.
-const jobLabel = (state) =>
-  ({ queued: 'Waiting', waiting: 'Waiting', running: 'Running', succeeded: 'Succeeded', review: 'Needs review' })[state] ||
-  human(state)
-
 // The live jobs view reaches the console's job views and pages here.
 export const jobControls = {}
 
@@ -653,7 +612,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
       ['Site', jobTarget(job)],
       ['Source', sourceName(job.source)],
       ...(job.scope === 'site' && job.revision > 0 ? [['Requested revision', 'r' + job.revision]] : []),
-      ['Result', jobResult(job.state, job.resultCode, job.operation) + (job.acknowledged ? ' · Review acknowledged' : '')],
+      ['Result', jobResult(job.state, job.resultCode, job.operation, job.resultDetail) + (job.acknowledged ? ' · Review acknowledged' : '')],
       ['Submitted', job.submittedAt ? utc(job.submittedAt) : 'Unknown'],
       ...(job.startedAt ? [['Started', utc(job.startedAt)]] : []),
       ...(job.finishedAt ? [['Finished', utc(job.finishedAt)]] : []),

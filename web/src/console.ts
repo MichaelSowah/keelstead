@@ -636,9 +636,10 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
       return part
     } catch (e) { if (!signal.aborted) lookupFailure(e); throw e }
   }
-  async function exportDone(job: string) {
-    if (session.value && proof) await request('jobs/' + job + '/export/done', AbortSignal.timeout(15000), { proof, action: { body: {} } })
+  // The page has the whole file, or gave up. The server deletes its copy.
+  async function exportEnd(job: string, whole: boolean) {
+    if (session.value && proof) await request('jobs/' + job + '/export/' + (whole ? 'done' : 'stop'), AbortSignal.timeout(15000), { proof, action: { body: {} } })
   }
-  return { auditRequest, exportPart, exportDone, applicationRequest, backup, confirmBackup, lookupFailure, session, canLogin, password, expires, login, logout, menu, refresh, notice, busy,
+  return { auditRequest, exportPart, exportEnd, applicationRequest, backup, confirmBackup, lookupFailure, session, canLogin, password, expires, login, logout, menu, refresh, notice, busy,
     page, pageMigrations, moreSites, site, releases, recent, domains, databases, backupList, settings, staging, server, metricHistory, services, serverBackups, storage, audit, serverSettings, logs, loadLogs, range, chooseRange, job, jobs, view, chooseView, pageJobs, jobCursors, jobSize, cursors, cooldown, now, paused }
 }

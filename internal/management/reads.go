@@ -379,7 +379,7 @@ var AuditEvents = map[string]bool{
 	"database-user-password.accepted": true, "database-user-password.transition": true,
 	"database-user-remove.accepted": true, "database-user-remove.transition": true,
 	"database-app-password.accepted": true, "database-app-password.transition": true,
-	"database-export.accepted": true, "database-export.transition": true, "database-export.downloaded": true,
+	"database-export.accepted": true, "database-export.transition": true, "database-export.download-started": true, "database-export.download-completed": true,
 	"uploads-enable.accepted": true, "uploads-enable.transition": true,
 	"stage-prepare.accepted": true, "stage-prepare.transition": true,
 	"stage-create.accepted": true, "stage-create.transition": true,
@@ -604,6 +604,8 @@ type JobStatus struct {
 	// CandidateID is the private release "continue" is about. A dashboard
 	// must act on this one, never on whichever release waits now.
 	CandidateID string `json:"candidateId,omitempty"`
+	// ResultDetail names what stopped an export, such as "procedure totals".
+	ResultDetail string `json:"resultDetail,omitempty"`
 }
 
 // Stage is one recorded part of a joined request: pending, running, done,

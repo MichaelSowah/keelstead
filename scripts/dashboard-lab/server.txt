@@ -335,7 +335,7 @@ var data = struct {
 }{databases: map[string][]management.Database{}, variables: map[string][]management.Variable{}, pending: map[string]bool{},
 	chosen: map[string]management.Selection{}, restarts: map[string]bool{}}
 
-func database(name, engine, owner string, main bool, names []string) management.Database {
+func demoDatabase(name, engine, owner string, main bool, names []string) management.Database {
 	app := name[:min(len(name), 28)] + "_app"
 	kind := "postgresql-16"
 	if engine == site.MySQL {
@@ -365,7 +365,7 @@ func firstDatabases(id string) ([]management.Database, error) {
 		if name == "" {
 			name = "app"
 		}
-		d := database(name, f.DatabaseEngine, name+"_owner", true, f.Spec().ConnectionNames(f.DatabaseEngine, nil))
+		d := demoDatabase(name, f.DatabaseEngine, name+"_owner", true, f.Spec().ConnectionNames(f.DatabaseEngine, nil))
 		d.Applied = true
 		return []management.Database{d}, nil
 	}
@@ -374,7 +374,7 @@ func firstDatabases(id string) ([]management.Database, error) {
 	}
 	for i := 0; i <= 26; i++ {
 		if v := sample(i); v.ID == id {
-			d := database("app", site.PostgreSQL, "app_owner", true, []string{"DATABASE_URL", "DB_HOST", "DB_PASSWORD"})
+			d := demoDatabase("app", site.PostgreSQL, "app_owner", true, []string{"DATABASE_URL", "DB_HOST", "DB_PASSWORD"})
 			d.Applied = true
 			switch v.Type {
 			case "static", "proxy":
@@ -422,7 +422,7 @@ func apply(job, id, op string) {
 				names[n] = strings.ToUpper(in.Name) + "_" + names[n]
 			}
 		}
-		list = append(list, database(in.Name, in.Engine, in.Owner, len(list) == 0, names))
+		list = append(list, demoDatabase(in.Name, in.Engine, in.Owner, len(list) == 0, names))
 	case "database-user-add":
 		list[at].Users = append(slices.Clone(list[at].Users), management.DatabaseUser{Name: in.Name, Permission: in.Permission, Status: "ready"})
 	case "database-user-remove":
@@ -792,10 +792,12 @@ func TestLocalDashboard(t *testing.T) {
 				}
 			}
 			if result.Job.Operation == management.ExportDatabase {
-				if err := makeExport(result.Job.ID); err != nil {
+				if _, err := os.Stat("/tmp/refuse"); err == nil {
+					out = Result{Failed, "export_needs_account: policy members_only on public.subscriptions (app_app)"}
+				} else if err := makeExport(result.Job.ID); err != nil {
 					t.Error(err)
 				}
-				l.queue.finishExport(result.Job.ID, true)
+				l.queue.finishExport(result.Job.ID, out.State == Success)
 			}
 			if out.State == Success {
 				apply(result.Job.ID, result.Job.EnvironmentID, result.Job.Operation)

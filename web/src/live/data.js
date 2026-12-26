@@ -230,6 +230,16 @@ export function siteData({ s, c, curr, act }) {
     } finally { stop() }
   }
 
+  // The server records a completed download only when it hears of it.
+  async function endExport(job, whole, signal) {
+    for (let wait = 500; !signal.aborted; wait *= 2) {
+      try { return await c.exportEnd(job, whole) } catch (e) {
+        if (e?.status >= 400 && e.status < 500 || wait > 8000) return
+      }
+      await sleep(wait, signal)
+    }
+  }
+
   // An export runs on when its dialog closes, so its progress stays with the
   // site. Nothing here keeps the password or a part of the file.
   async function exportDatabase(site, action, input, progress) {
@@ -260,19 +270,21 @@ export function siteData({ s, c, curr, act }) {
       }
       if (signal.aborted) return {}
       if (view?.kind !== 'done') return failed(view?.text || unread)
+      let whole = false
       try {
         const file = await collect((number) => c.exportPart(job, number, signal), signal,
           (received, total) => report('Downloading ' + size(received) + ' of ' + size(total) + '…', received, total), (ms) => sleep(ms, signal))
         signal.throwIfAborted()
         const name = input.database + '-' + new Date().toISOString().slice(0, 10) + '.sql.gz'
         save(file, name)
+        whole = true
         return end(messages[action], name + ' · Export again if you need another copy.', false)
       } catch (e) {
         if (signal.aborted) return {}
         return failed(e.status === 404 ? 'The server no longer has this copy. No file was saved. Export again.' : 'The download stopped. No file was saved. Export again.')
       } finally {
         // The server deletes its copy now, or after an hour without this.
-        if (!signal.aborted) c.exportDone(job).catch(() => {})
+        if (!signal.aborted) void endExport(job, whole, signal)
       }
     } finally { stop() }
   }

@@ -72,8 +72,9 @@ type databaseServer interface {
 	// Empty reports that nothing was ever created in the database.
 	Empty(context.Context, site.Database) (bool, error)
 	Dump(ctx context.Context, d site.Database, f *os.File, at *time.Time, to io.Writer) error
-	// Export writes SQL that names no login of this server into f, through to,
-	// and reads it back.
+	// Export writes SQL into f, through to, and reads it back. No statement in
+	// it names the database or a login of this server. What cannot go without
+	// such a name is a *database.Obstacle.
 	Export(ctx context.Context, d site.Database, f *os.File, to io.Writer) error
 	// Logins gives what the server keeps in place of each login's password.
 	Logins(context.Context, site.Database) (map[string]string, error)
@@ -245,8 +246,7 @@ func (managedMySQL) Dump(ctx context.Context, d site.Database, f *os.File, at *t
 }
 
 func (managedMySQL) Export(ctx context.Context, d site.Database, f *os.File, to io.Writer) error {
-	var at time.Time
-	return mysql.Dump(ctx, d, f, &at, to)
+	return mysql.Export(ctx, d, f, to)
 }
 
 func (managedMySQL) Close(ctx context.Context, d site.Database) (database.Access, error) {

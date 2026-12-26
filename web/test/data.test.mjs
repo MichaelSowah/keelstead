@@ -13,7 +13,8 @@ globalThis.sessionStorage = { getItem: (k) => kept.get(k) ?? null, setItem: (k, 
 globalThis.document = { hidden: false }
 const { siteData } = await vite.ssrLoadModule('/src/live/data.js')
 const { pendingSettings, forgetSetting } = await vite.ssrLoadModule('/src/live/runtime.ts')
-const { Failure } = await vite.ssrLoadModule('/src/api.ts')
+const { Failure, auditEvents } = await vite.ssrLoadModule('/src/api.ts')
+const { auditAction, jobResult } = await vite.ssrLoadModule('/src/presentation.ts')
 const { readSettings } = await vite.ssrLoadModule('/src/console.ts')
 const { variablesFrom } = await vite.ssrLoadModule('/src/live/records.js')
 
@@ -55,7 +56,7 @@ function openConsole(t) {
       if (server.part) return server.part(number, signal)
       return { data: new Blob(['part ' + number + ';']), total: 14 }
     },
-    async exportDone(job) { this.ended.push(job) }, lookupFailure() {}, async refresh() { this.refreshed++ },
+    async exportEnd(job, whole) { this.ended.push([job, whole]); if (server.end) await server.end() }, lookupFailure() {}, async refresh() { this.refreshed++ },
     async applicationRequest(action, id, signal, body, key) {
       if (action === 'reauth') { server.reauth.push({ ...body, key }); if (body.password === 'wrong') throw new Failure(403, 'reauth_denied'); return }
       if (action === 'env-set/cancel') { server.cancelled.push(body.draftId); return { ok: true } }
@@ -342,7 +343,7 @@ test('an export is confirmed, prepared, downloaded and deleted on the server', a
   assert.match(name, /^shop-\d{4}-\d\d-\d\d\.sql\.gz$/)
   assert.equal(await file.text(), 'part 0;part 1;')
   assert.deepEqual([result.message, result.detail], ['Download started', name + ' · Export again if you need another copy.'])
-  assert.deepEqual(x.c.ended, [first])
+  assert.deepEqual(x.c.ended, [[first, true]])
   assert.deepEqual(said.at(-1).slice(1), [14, 14])
   const [row] = x.flow.transfers
   assert.deepEqual([row.siteId, row.name, row.running, row.message, row.detail], [shop, 'shop', false, 'Download started', result.detail])
@@ -372,7 +373,7 @@ test('an export that failed or ended saves no file and says why', async (t) => {
     x.server.part = async () => { throw part }
     const result = await x.flow.database.submit({ database: 'shop' }, () => {})
     assert.match(result.error, words)
-    assert.deepEqual([x.saved.length, x.c.ended, x.flow.transfers[0].warning], [0, [first], true])
+    assert.deepEqual([x.saved.length, x.c.ended, x.flow.transfers[0].warning], [0, [[first, false]], true])
   }
   for (const [state, code, words] of [['failed', 'export_failed', /could not copy/], ['cancelled', 'cancelled', /stopped/]]) {
     const x = exporting(t)
@@ -383,6 +384,53 @@ test('an export that failed or ended saves no file and says why', async (t) => {
   const x = exporting(t)
   x.server.refuse = new Failure(409, 'transfer_busy')
   assert.match((await x.flow.database.submit({ database: 'shop' }, () => {})).error, /Another export/)
+})
+
+test('the server hears of the whole file even when the first message is lost', async (t) => {
+  const x = exporting(t)
+  let lost = 2
+  x.server.end = async () => { if (lost-- > 0) throw new Failure() }
+  assert.equal((await x.flow.database.submit({ database: 'shop' }, () => {})).message, 'Download started')
+  await until(() => x.c.ended.length === 3, 'not repeated')
+  await new Promise((done) => setTimeout(done, 50))
+  assert.deepEqual(x.c.ended, Array(3).fill([first, true]))
+  // A refusal is final.
+  const y = exporting(t)
+  y.server.end = async () => { throw new Failure(404, 'not_found') }
+  await y.flow.database.submit({ database: 'shop' }, () => {})
+  await new Promise((done) => setTimeout(done, 1200))
+  assert.equal(y.c.ended.length, 1)
+})
+
+test('an export that cannot leave the server names what holds it', async (t) => {
+  for (const [code, detail, words] of [
+    ['export_own_name', 'procedure totals', /^The procedure totals names this database/],
+    ['export_built_name', 'procedure totals', /^The procedure totals .*DATABASE\(\)/],
+    ['export_same_name', 'view seen', /^The view seen .*same name/],
+    ['export_needs_account', 'policy mine on public.facts (shop_app)', /^The policy mine on public\.facts \(shop_app\) .*account/]]) {
+    const x = exporting(t)
+    Object.assign(x.server, { state: 'failed', result: code, more: { resultDetail: detail } })
+    const { error } = await x.flow.database.submit({ database: 'shop' }, () => {})
+    assert.match(error, words)
+    assert.match(error, /Nothing was copied/)
+    assert.match(jobResult('failed', code, 'database-export'), /^Something in this database /)
+  }
+})
+
+test('every event that the server records has words', async () => {
+  const { readFile } = await import('node:fs/promises')
+  const go = await readFile(new URL('../../internal/management/reads.go', import.meta.url), 'utf8')
+  const [, list] = go.match(/var AuditEvents = map\[string\]bool\{([^}]*)\}/)
+  const events = [...list.matchAll(/"([a-z0-9.-]+)": true/g)].map(([, e]) => e)
+  assert(events.length > 100)
+  for (const event of events) {
+    assert(auditEvents.includes(event), event + ' is not accepted')
+    const words = auditAction({ event, outcome: 'success', count: 1 })
+    assert.match(words || '', /^[A-Z]/, event + ' has no words')
+    assert.doesNotMatch(words, /undefined/, event)
+  }
+  assert.equal(auditAction({ event: 'database-export.download-started', outcome: 'success' }), 'Database download started')
+  assert.equal(auditAction({ event: 'database-export.download-completed', outcome: 'success' }), 'Database download completed')
 })
 
 test('signing out stops a download and forgets it', async (t) => {

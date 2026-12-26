@@ -58,6 +58,69 @@ GRANT SELECT ON notes TO shop_app`, "")
 	l.quiet()
 }
 
+// A rule for rows keeps protecting them after an import on a server that has
+// none of these accounts.
+func TestExportKeepsRules(t *testing.T) {
+	l := labUsers(t)
+	d := l.database(named("shop"))
+	l.allowed(d, d.Role(true), l.ddl, `ALTER TABLE facts ADD of text DEFAULT 'shop_app'; INSERT INTO facts(n) VALUES (43),(44);
+ALTER TABLE facts ENABLE ROW LEVEL SECURITY; ALTER TABLE facts FORCE ROW LEVEL SECURITY;
+CREATE POLICY few ON facts USING (n<44 AND of <> 'postgres'); CREATE POLICY never ON facts AS RESTRICTIVE USING (n<>43 AND CURRENT_USER <> 'nobody at all');
+CREATE POLICY own ON facts FOR DELETE USING (of = CURRENT_USER)`, "")
+	text := l.export(d)
+	l.clean(d)
+	to := named("elsewhere")
+	l.Cleanup(func() { l.clean(to) })
+	l.must(ProvisionManaged(l.ctx, to, l.app, l.ddl))
+	if _, ok := l.as(to, to.Role(true), l.ddl, text); !ok {
+		t.Fatal("cannot be imported")
+	}
+	for _, user := range []struct{ name, password string }{{to.Role(false), l.app}, {to.Role(true), l.ddl}} {
+		l.allowed(to, user.name, user.password, "SELECT n FROM facts", "42")
+	}
+	l.healthy(to)
+}
+
+// What depends on an account is refused, and the answer names it. The database
+// stays as it is.
+func TestExportNeedsAccount(t *testing.T) {
+	l := labUsers(t)
+	d := l.database(named("shop"))
+	maker := l.add(d, "maker", site.UserMigration, "migration-password")
+	l.allowed(d, d.Role(true), l.ddl, "ALTER TABLE facts ENABLE ROW LEVEL SECURITY", "")
+	for query, want := range map[string]string{
+		"CREATE POLICY it ON facts FOR SELECT TO shop_app USING (true)":                                                       "policy it on public.facts (shop_app)",
+		"CREATE POLICY it ON facts TO maker, shop_app USING (true)":                                                           "policy it on public.facts (maker, shop_app)",
+		"CREATE POLICY it ON facts TO CURRENT_USER USING (true)":                                                              "policy it on public.facts (shop_owner)",
+		"CREATE POLICY it ON extra.more USING (CURRENT_USER <> 'shop_app')":                                                   "policy it on extra.more (shop_app)",
+		"CREATE POLICY it ON facts FOR INSERT WITH CHECK (pg_has_role(session_user, 'shop_owner', 'member'))":                 "policy it on public.facts (shop_owner)",
+		"CREATE FUNCTION it() RETURNS int LANGUAGE sql SET role = 'shop_owner' AS 'SELECT 1'; CREATE TABLE other(policy int)": "function public.it() (shop_owner)",
+	} {
+		l.allowed(d, d.Role(true), l.ddl, query, "")
+		f, e := os.Create(filepath.Join(t.TempDir(), "export"))
+		l.must(e)
+		e = Export(l.ctx, d, f, f)
+		var o *database.Obstacle
+		if !errors.As(e, &o) || o.Code != database.NeedsAccount || o.Object != want {
+			t.Errorf("%s: %v", query, e)
+		}
+		if info, _ := f.Stat(); info.Size() > 0 {
+			t.Error("copied something first")
+		}
+		f.Close()
+		on, _, _ := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(want, "policy "), "function "), " (")
+		if strings.HasPrefix(want, "policy") {
+			on = "POLICY " + on
+		} else {
+			on = "FUNCTION " + on
+		}
+		l.allowed(d, d.Role(true), l.ddl, "DROP "+on, "")
+	}
+	l.export(d)
+	l.allowed(d, maker.Name, "migration-password", "SELECT n FROM facts", "42")
+	l.quiet()
+}
+
 func (l usersLab) quiet() {
 	l.Helper()
 	if n, e := sql(l.ctx, "postgres", "postgres", "", "SELECT count(*) FROM pg_stat_activity WHERE application_name LIKE 'keelstead-dump-%'"); e != nil || n != "0" {

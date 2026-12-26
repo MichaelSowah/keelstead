@@ -177,8 +177,8 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 		if e != nil || string(data) != "{}" || len(target) != 36 || len(r.Header.Values("Idempotency-Key")) != 0 || r.Header.Get("Content-Type") != "application/json" {
 			return
 		}
-		if step == "done" {
-			q.Action, q.Target = "database_done", target
+		if step == "done" || step == "stop" {
+			q.Action, q.Target = "database_"+step, target
 		} else if number, ok := strings.CutPrefix(step, "parts/"); ok && partNumber.MatchString(number) {
 			q.Action, q.Target, q.Cursor = "database_part", target, number
 		}

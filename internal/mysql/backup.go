@@ -101,6 +101,15 @@ func Dump(ctx context.Context, d site.Database, f *os.File, at *time.Time, to io
 	if valid(d) != nil || d.State != "complete" {
 		return errors.New("finish database provisioning before backup")
 	}
+	if err := take(ctx, d, at, to, false, false); err != nil {
+		return err
+	}
+	return checkCopy(ctx, f)
+}
+
+// take writes the dump, or only its definitions. An export leaves out the name
+// of the database.
+func take(ctx context.Context, d site.Database, at *time.Time, to io.Writer, exporting, definitions bool) error {
 	var last uint64
 	err := timed(ctx, "dump", database.DataLimit, func(ctx context.Context) error {
 		// Everything saved before this moment is in the copy.
@@ -115,7 +124,7 @@ func Dump(ctx context.Context, d site.Database, f *os.File, at *time.Time, to io
 		if *at, err = time.Parse(time.RFC3339Nano, stamp); err != nil {
 			return err
 		}
-		return export(ctx, d, to, last)
+		return export(ctx, d, to, last, exporting, definitions)
 	})
 	if err != nil {
 		if last > 0 && ctx.Err() == nil && !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, errTableChange) {
@@ -123,17 +132,21 @@ func Dump(ctx context.Context, d site.Database, f *os.File, at *time.Time, to io
 		}
 		return errors.Join(err, endCopy(ctx, d, last))
 	}
-	if _, err = f.Seek(0, io.SeekStart); err != nil {
+	return nil
+}
+
+func checkCopy(ctx context.Context, f *os.File) error {
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
-	if err = timed(ctx, "dump validation", database.DataLimit, func(ctx context.Context) error { return readBack(ctx, f) }); err != nil {
+	if err := timed(ctx, "dump validation", database.DataLimit, func(ctx context.Context) error { return readBack(ctx, f) }); err != nil {
 		return err
 	}
-	_, err = f.Seek(0, io.SeekStart)
+	_, err := f.Seek(0, io.SeekStart)
 	return err
 }
 
-func export(parent context.Context, d site.Database, to io.Writer, last uint64) error {
+func export(parent context.Context, d site.Database, to io.Writer, last uint64, exporting, definitions bool) error {
 	ctx, cancel := context.WithCancelCause(parent)
 	defer cancel(nil)
 	defaults, err := admin(ctx, "SELECT CONCAT('ALTER DATABASE CHARACTER SET ',DEFAULT_CHARACTER_SET_NAME,' COLLATE ',DEFAULT_COLLATION_NAME,';') FROM information_schema.SCHEMATA WHERE SCHEMA_NAME='"+d.Physical()+"';")
@@ -143,9 +156,13 @@ func export(parent context.Context, d site.Database, to io.Writer, last uint64) 
 	if defaults == "" {
 		return errors.New("cannot read the managed database")
 	}
-	cmd := helper.Command(ctx, "/usr/bin/mysqldump", "--no-defaults", "--socket="+socket, "--user=root", "--default-character-set=utf8mb4",
+	args := []string{"--no-defaults", "--socket=" + socket, "--user=root", "--default-character-set=utf8mb4",
 		"--single-transaction", "--quick", "--skip-lock-tables", "--skip-add-locks", "--routines", "--triggers", "--no-tablespaces",
-		"--set-gtid-purged=OFF", "--column-statistics=0", "--hex-blob", "--skip-dump-date", d.Physical())
+		"--set-gtid-purged=OFF", "--column-statistics=0", "--hex-blob", "--skip-dump-date"}
+	if definitions {
+		args = append(args, "--no-data")
+	}
+	cmd := helper.Command(ctx, "/usr/bin/mysqldump", append(args, d.Physical())...)
 	cmd.Env = environment("")
 	out, err := cmd.StdoutPipe()
 	if err != nil {
@@ -165,13 +182,21 @@ func export(parent context.Context, d site.Database, to io.Writer, last uint64) 
 	sink := &database.Sink{To: to}
 	packed := bufio.NewWriterSize(sink, 64<<10)
 	z, _ := gzip.NewWriterLevel(packed, gzip.BestSpeed)
-	if err = errors.Join(rewrite(z, out, defaults+"\n"), z.Close(), packed.Flush()); err != nil {
+	if exporting {
+		err = rewriteExport(ctx, z, out, defaults+"\n")
+	} else {
+		err = rewrite(z, out, defaults+"\n")
+	}
+	if err = errors.Join(err, z.Close(), packed.Flush()); err != nil {
 		cancel(err)
 	}
 	failed := cmd.Wait()
 	close(done)
 	<-watched
+	var obstacle *database.Obstacle
 	switch view := brokenView.FindStringSubmatch(problem.String()); {
+	case errors.As(err, &obstacle):
+		return obstacle
 	case sink.Err != nil:
 		return sink.Err
 	case errors.Is(context.Cause(ctx), errTableChange):

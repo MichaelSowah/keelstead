@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -126,8 +127,14 @@ func TestExportFailures(t *testing.T) {
 		ctx    func(context.Context) context.Context
 		want   agent.Result
 	}{
-		"server":  {during: func(context.Context) error { return errors.New("secret details") }, want: agent.Result{State: agent.Failed, Info: "export_failed"}},
-		"cut":     {during: func(context.Context) error { return database.ErrUnreadable }, want: agent.Result{State: agent.Failed, Info: "export_failed"}},
+		"server": {during: func(context.Context) error { return errors.New("secret details") }, want: agent.Result{State: agent.Failed, Info: "export_failed"}},
+		"cut":    {during: func(context.Context) error { return database.ErrUnreadable }, want: agent.Result{State: agent.Failed, Info: "export_failed"}},
+		"policy": {during: func(context.Context) error {
+			return errors.Join(&database.Obstacle{Code: database.NeedsAccount, Object: "policy a\nb\x1b[0m on facts (shop_app)"})
+		}, want: agent.Result{State: agent.Failed, Info: "export_needs_account: policy a b [0m on facts (shop_app)"}},
+		"long": {during: func(context.Context) error {
+			return &database.Obstacle{Code: database.OwnName, Object: "view " + strings.Repeat("é", 300)}
+		}, want: agent.Result{State: agent.Failed, Info: "export_own_name: view " + strings.Repeat("é", 194) + "…"}},
 		"storage": {ctx: lowSpace, want: agent.Result{State: agent.Failed, Info: "storage"}},
 		"running": {during: func(context.Context) error { return database.ErrDumpCleanup }, want: interrupted},
 	} {

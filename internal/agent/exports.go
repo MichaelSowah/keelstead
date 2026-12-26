@@ -44,6 +44,30 @@ type export struct {
 	ready, recorded    bool
 	first, used        time.Time
 	reading            io.Closer
+	sent               sentParts
+	parts              int64
+}
+
+// sentParts are the parts that were read to their end. It has its own lock,
+// because a part is read long after the request for it was decided.
+type sentParts struct {
+	mu   sync.Mutex
+	list map[int64]bool
+}
+
+func (s *sentParts) add(number int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.list == nil {
+		s.list = map[int64]bool{}
+	}
+	s.list[number] = true
+}
+
+func (s *sentParts) count() int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return int64(len(s.list))
 }
 
 func (x *export) expired(now time.Time) bool {
@@ -215,9 +239,21 @@ func (a *authenticator) exportPart(ctx context.Context, r management.Request) (m
 	return res, file
 }
 
+// exportReader reads one part and notes when all of it was read.
 type exportReader struct {
-	io.Reader
 	io.Closer
+	from   io.Reader
+	left   int64
+	number int64
+	sent   *sentParts
+}
+
+func (r *exportReader) Read(p []byte) (int, error) {
+	n, err := r.from.Read(p)
+	if r.left -= int64(n); n > 0 && r.left == 0 {
+		r.sent.add(r.number)
+	}
+	return n, err
 }
 
 func (a *authenticator) readExport(ctx context.Context, r management.Request) (out management.Response, file io.ReadCloser, err error) {
@@ -262,10 +298,11 @@ func (a *authenticator) readExport(ctx context.Context, r management.Request) (o
 		return a.deny(ctx, "invalid"), nil, nil
 	}
 	if !x.recorded {
-		if _, err = a.s.db.ExecContext(ctx, `INSERT INTO audit(actor,event,target,request,job,outcome) VALUES(?,'database-export.downloaded',?,?,?,'success')`, x.actor, x.environment, r.Target, r.Target); err != nil {
+		if err = a.recordExport(ctx, x, r.Target, "database-export.download-started"); err != nil {
 			return out, nil, err
 		}
 		x.recorded, x.first = true, now
+		x.parts = (info.Size() + management.PartSize - 1) / management.PartSize
 	}
 	// The browser asks for one part at a time. A new request means that it
 	// gave up the one before.
@@ -274,7 +311,12 @@ func (a *authenticator) readExport(ctx context.Context, r management.Request) (o
 	}
 	x.used, x.reading = now, f
 	part := management.Part{Size: min(management.PartSize, info.Size()-from), Total: info.Size()}
-	return management.Response{Code: "database_part", Part: &part}, exportReader{io.NewSectionReader(f, from, part.Size), f}, nil
+	return management.Response{Code: "database_part", Part: &part}, &exportReader{Closer: f, from: io.NewSectionReader(f, from, part.Size), left: part.Size, number: number, sent: &x.sent}, nil
+}
+
+func (a *authenticator) recordExport(ctx context.Context, x *export, job, event string) error {
+	_, err := a.s.db.ExecContext(ctx, "INSERT INTO audit(actor,event,target,request,job,outcome) VALUES(?,?,?,?,?,'success')", x.actor, event, x.environment, job, job)
+	return err
 }
 
 // exportSession checks a request about a prepared file like any other change.
@@ -298,7 +340,9 @@ func (a *authenticator) exportSession(ctx context.Context, r management.Request)
 	return d, "", nil
 }
 
-// closeExport is the browser saying that it has the whole file.
+// closeExport is the browser saying that it has the whole file, or that it
+// gave up. Only what was also sent as a whole is on record as completed. Until
+// that is written down the file stays, so the browser can say it again.
 func (a *authenticator) closeExport(ctx context.Context, r management.Request) (management.Response, error) {
 	d, refusal, err := a.exportSession(ctx, r)
 	if err != nil {
@@ -316,6 +360,14 @@ func (a *authenticator) closeExport(ctx context.Context, r management.Request) (
 	x := e.jobs[r.Target]
 	if x == nil || x.session != d || !x.ready {
 		return a.deny(ctx, "not_found"), nil
+	}
+	if r.Action == "database_done" {
+		if !x.recorded || x.sent.count() < x.parts {
+			return a.deny(ctx, "invalid"), nil
+		}
+		if err = a.recordExport(ctx, x, r.Target, "database-export.download-completed"); err != nil {
+			return management.Response{}, err
+		}
 	}
 	e.end(r.Target)
 	a.queue.sweepLocked()

@@ -60,7 +60,7 @@ def made(web, env, database):
     return job
 
 
-def part(web, job, number, seconds=0):
+def part(web, job, number, seconds=0, most=MIB):
     """One part, read evenly over that time. The line holds next to nothing."""
     name = web.host.split(':')[0]
     raw = socket.socket()
@@ -77,7 +77,7 @@ def part(web, job, number, seconds=0):
     r = c.getresponse()
     size, data = int(r.headers.get('Content-Length', 0)), b''
     try:
-        while len(data) < size:
+        while len(data) < min(size, most):
             got = r.read1(8192)
             if not got:
                 break
@@ -107,11 +107,17 @@ def whole(web, job, seconds=0):
     return total, data.hexdigest(), bytes(kept), time.time() - start
 
 
-def done(web, job):
-    status, reply = web.call('POST', 'jobs/%s/export/done' % job, {})
+def done(web, job, end='done'):
+    status, reply = web.call('POST', 'jobs/%s/export/%s' % (job, end), {})
     assert status == 204, (status, reply)
     assert job not in listed()
     assert part(web, job, 0)[0] == 404
+
+
+def gave_up(web, job):
+    """A browser without the whole file. The audit must not say otherwise."""
+    done(web, job, 'stop')
+    assert 'database-export.download-completed' not in events(job), events(job)
 
 
 def events(job):
@@ -212,11 +218,14 @@ def slow(web):
     assert 4 < float(took) < 8 and re.match(r'HTTP/1.1 4\d\d', answer), (took, answer)
     ok('a stalled request for another address still ends after %s s' % took)
 
+    # Only the first of its three parts was sent.
+    assert web.call('POST', 'jobs/%s/export/done' % small, {})[0] == 400 and listed().count(small) == 1
     done(web, big)
-    done(web, small)
-    assert listed() == [] and events(big) == ['database-export.accepted', 'database-export.transition', 'database-export.transition', 'database-export.downloaded'], events(big)
+    gave_up(web, small)
+    begun = ['database-export.accepted', 'database-export.transition', 'database-export.transition', 'database-export.download-started']
+    assert listed() == [] and events(small) == begun and events(big) == begun + ['database-export.download-completed'], (events(small), events(big))
     silent()
-    ok('both copies are gone, and the audit says who took which')
+    ok('both copies are gone, and the audit says which download was only started')
 
 
 def login(web):
@@ -241,7 +250,35 @@ def elsewhere(text, first):
         sums = "select count(*), md5(string_agg(md5(data), ',' order by id)) from bulk"
     assert admin(sums, 'elsewhere') == admin(sums, first), 'other rows'
     assert sorted(tables('elsewhere')) == sorted(tables(first))
+    # What named the first database uses this one, and row rules came along.
+    if MYSQL:
+        # Only comments of mysqldump say where the file came from.
+        said = [line for line in plain.split(b'\n') if first.encode() in line and not line.startswith(b'-- ')]
+        assert not said, said[0][:200]
+        admin('delete from bulk where id=0', 'elsewhere')
+        here, there = admin('call totals()', 'elsewhere'), admin('call totals()', first)
+        assert int(here) == int(there) - 1, (here, there)
+    else:
+        rules = 'select polname, pg_get_expr(polqual, polrelid) from pg_policy'
+        assert admin(rules, 'elsewhere') == admin(rules, first) != '', 'other rules'
     admin('drop database elsewhere')
+
+
+def refused_names(web, env, database):
+    """What an export cannot carry is named, and nothing is copied."""
+    if MYSQL:
+        make, drop = 'create procedure held() with bulk as (select 1 as id) select id from `%s`.bulk' % database, 'drop procedure held'
+        want = ('export_same_name', 'procedure held')
+    else:
+        users = web.call('GET', 'environments/%s/databases' % env)[1]['items'][0]['users']
+        [name] = [u['name'] for u in users if u['permission'] == 'application' and u['system']]
+        make, drop = 'create policy held on bulk to "%s" using (true)' % name, 'drop policy held on bulk'
+        want = ('export_needs_account', 'policy held on public.bulk (%s)' % name)
+    admin(make, database)
+    got = ended(web, begin(web, env, database))
+    assert (got['state'], got['resultCode'], got.get('resultDetail')) == ('failed', *want), got
+    assert listed() == [] and not tools(), (listed(), tools())
+    admin(drop, database)
 
 
 def tools():
@@ -255,6 +292,9 @@ def ends(web):
     assert job['state'] == 'succeeded', job
     shop, blog = main_name(web, env), main_name(web, env2)
     fill(shop, 2)
+    admin('create procedure totals() select count(*) from `%s`.bulk' % shop if MYSQL else 'create policy few on bulk using (id < 7)', shop)
+    refused_names(web, env, shop)
+    ok('what cannot be exported is refused by its name')
     file = made(web, env, shop)
     _, digest, text, _ = whole(web, file)
     assert digest == hashlib.sha256((FILES / file).read_bytes()).hexdigest()
@@ -294,6 +334,8 @@ def ends(web):
     assert len(cut['got'][1]) < MIB and time.time() - at < 20, (len(cut['got'][1]), time.time() - at)
     signed_in(web)
     assert part(web, file, 0)[0] == 404
+    # All of it was sent once, but the browser never said that it has it.
+    assert events(file)[-1] == 'database-export.download-started', events(file)
     ok('signing out ends a running part and deletes the copy')
 
     fill(blog, 300)
@@ -365,7 +407,10 @@ def ends(web):
     assert ended(web, job)['state'] == 'succeeded'
     got = ended(web, reply['jobId'])
     assert got['state'] == 'succeeded', got
-    done(web, job)
+    # The page opens the download and is closed before a byte is read.
+    sent = part(web, job, 0, most=0)
+    assert sent[:2] == (200, b'') and events(job)[-1] == 'database-export.download-started', (sent[:2], events(job))
+    gave_up(web, job)
     ok('during a copy another site restarts, and its backup from the dashboard waits and succeeds')
     silent()
     ks('site', 'reconcile')

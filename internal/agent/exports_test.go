@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -123,6 +124,17 @@ func (l *authLab) done(r management.Request, job, code string) {
 	l.check(r, code)
 }
 
+func (l *authLab) stop(r management.Request, job, code string) {
+	l.t.Helper()
+	r.Action, r.Target, r.Cursor, r.Key, r.Body = "database_stop", job, "", "", nil
+	l.check(r, code)
+}
+
+const (
+	downloadStarted   = "audit WHERE event='database-export.download-started'"
+	downloadCompleted = "audit WHERE event='database-export.download-completed'"
+)
+
 // another gives a second session of the same operator.
 func (l *authLab) another(r management.Request) management.Request {
 	l.t.Helper()
@@ -144,10 +156,9 @@ func TestExportDownload(t *testing.T) {
 	job := res.Submission.JobID
 	l.part(r, job, "0", "not_found")
 	l.work()
-	const records = "audit WHERE event='database-export.downloaded'"
-	assertCount(t, l.s.db, 0, records)
+	assertCount(t, l.s.db, 0, downloadStarted)
 	first := l.part(r, job, "0", "database_part")
-	assertCount(t, l.s.db, 1, records+" AND job=? AND target=? AND actor<>'' AND outcome='success'", job, r.Target)
+	assertCount(t, l.s.db, 1, downloadStarted+" AND job=? AND target=? AND actor<>'' AND outcome='success'", job, r.Target)
 	got := slices.Concat(first, l.part(r, job, "1", "database_part"))
 	// A part that failed is asked for again.
 	l.part(r, job, "1", "database_part")
@@ -156,8 +167,10 @@ func TestExportDownload(t *testing.T) {
 		t.Fatal("another file")
 	}
 	l.part(r, job, "3", "invalid")
-	assertCount(t, l.s.db, 1, records)
+	assertCount(t, l.s.db, 0, downloadCompleted)
 	l.done(r, job, "database_done")
+	assertCount(t, l.s.db, 1, downloadStarted)
+	assertCount(t, l.s.db, 1, downloadCompleted+" AND job=? AND target=? AND actor<>'' AND outcome='success'", job, r.Target)
 	if left := f.files(); len(left) > 0 {
 		t.Fatal("kept", left)
 	}
@@ -198,7 +211,7 @@ func TestExportBelongsToItsSession(t *testing.T) {
 	for _, number := range []string{"", "-1", "01", "x", "99999999999999999999"} {
 		l.part(r, job, number, "invalid")
 	}
-	assertCount(t, l.s.db, 0, "audit WHERE event='database-export.downloaded'")
+	assertCount(t, l.s.db, 0, downloadStarted)
 	if len(f.files()) != 1 {
 		t.Fatal("a refused request removed the file")
 	}
@@ -335,8 +348,8 @@ func TestExportLimits(t *testing.T) {
 	l.part(other, two, "2", "database_part")
 
 	// A failed or withdrawn export counts no more.
-	l.done(third, four, "database_done")
-	l.done(other, two, "database_done")
+	l.stop(third, four, "database_done")
+	l.stop(other, two, "database_done")
 	f.result = Result{Failed, "storage"}
 	_, res := l.confirmUser(r, "database-export", exportFields, true)
 	l.work()
@@ -417,11 +430,94 @@ func TestRestartEndsExports(t *testing.T) {
 	}
 }
 
+// A download is complete when every byte was sent and the browser says that it
+// has them. Neither alone is enough.
+func TestExportIsNotCompleteBefore(t *testing.T) {
+	l, f, r := exportLab(t)
+	job := l.prepared(r)
+	l.done(r, job, "invalid")
+	assertCount(t, l.s.db, 0, downloadStarted)
+	ask := r
+	ask.Action, ask.Target, ask.Key, ask.Body = "database_part", job, "", nil
+	// Every part is asked for, and the second one is closed too early.
+	for number, all := range []bool{true, false, true} {
+		ask.Cursor = strconv.Itoa(number)
+		_, file := l.exportPart(t.Context(), ask)
+		n := int64(800)
+		if !all || number == 0 {
+			n = management.PartSize
+		}
+		if !all {
+			n--
+		}
+		if got, e := io.CopyN(io.Discard, file, n); got != n || e != nil {
+			t.Fatal(got, e)
+		}
+		file.Close()
+	}
+	assertCount(t, l.s.db, 1, downloadStarted)
+	l.done(r, job, "invalid")
+	l.part(r, job, "1", "database_part")
+	assertCount(t, l.s.db, 0, downloadCompleted)
+	// All of it was sent, but the browser gives up.
+	l.stop(l.another(r), job, "not_found")
+	l.stop(r, job, "database_done")
+	assertCount(t, l.s.db, 0, downloadCompleted)
+	assertCount(t, l.s.db, 1, downloadStarted)
+	if left := f.files(); len(left) > 0 {
+		t.Fatal("kept", left)
+	}
+	l.done(r, job, "not_found")
+}
+
+// The end is on record before the file goes, so the browser can repeat it.
+func TestExportEndNeedsItsRecord(t *testing.T) {
+	l, f, r := exportLab(t)
+	job := l.prepared(r)
+	for _, number := range []string{"0", "1", "2"} {
+		l.part(r, job, number, "database_part")
+	}
+	_, e := l.s.db.Exec("CREATE TRIGGER broken BEFORE INSERT ON audit WHEN NEW.event='database-export.download-completed' BEGIN SELECT RAISE(ABORT,'full'); END")
+	must(t, e)
+	l.done(r, job, "unavailable")
+	if len(f.files()) != 1 {
+		t.Fatal("deleted without a record")
+	}
+	_, e = l.s.db.Exec("DROP TRIGGER broken")
+	must(t, e)
+	l.done(r, job, "database_done")
+	assertCount(t, l.s.db, 1, downloadCompleted)
+}
+
+// The dashboard says what an export cannot carry.
+func TestExportNamesItsObstacle(t *testing.T) {
+	l, f, r := exportLab(t)
+	for info, want := range map[string][2]string{
+		"export_own_name: procedure a: b":  {"export_own_name", "procedure a: b"},
+		"export_built_name: procedure it":  {"export_built_name", "procedure it"},
+		"export_same_name: view it":        {"export_same_name", "view it"},
+		"export_needs_account: policy it":  {"export_needs_account", "policy it"},
+		"export_failed":                    {"export_failed", ""},
+		"export_failed: something secret":  {"failed", ""},
+		"something else: with more to say": {"failed", ""},
+	} {
+		f.result = Result{Failed, info}
+		_, res := l.confirmUser(r, "database-export", exportFields, true)
+		l.work()
+		ask := req("job")
+		ask.Session, ask.Origin, ask.Target = r.Session, "", res.Submission.JobID
+		got := l.check(ask, "job").Job
+		if got.ResultCode != want[0] || got.ResultDetail != want[1] {
+			t.Errorf("%s: %q %q", info, got.ResultCode, got.ResultDetail)
+		}
+	}
+}
+
 // Nothing leaves the server that is not on record.
 func TestExportNeedsItsRecord(t *testing.T) {
 	l, _, r := exportLab(t)
 	job := l.prepared(r)
-	_, e := l.s.db.Exec("CREATE TRIGGER broken BEFORE INSERT ON audit WHEN NEW.event='database-export.downloaded' BEGIN SELECT RAISE(ABORT,'full'); END")
+	_, e := l.s.db.Exec("CREATE TRIGGER broken BEFORE INSERT ON audit WHEN NEW.event='database-export.download-started' BEGIN SELECT RAISE(ABORT,'full'); END")
 	must(t, e)
 	l.part(r, job, "0", "unavailable")
 	_, e = l.s.db.Exec("DROP TRIGGER broken")

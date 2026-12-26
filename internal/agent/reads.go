@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/keelstead/keelstead/internal/backup"
+	"github.com/keelstead/keelstead/internal/database"
 	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/site"
 )
@@ -407,6 +408,9 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 			out.ResultCode = result
 		}
 		if h.state == Failed {
+			if code, detail, ok := strings.Cut(result, ": "); ok && h.operation == management.ExportDatabase && database.IsObstacle(code) {
+				out.ResultCode, out.ResultDetail = code, detail
+			}
 			if site.FolderCode(result) {
 				out.ResultCode = result
 			}

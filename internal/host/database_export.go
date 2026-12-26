@@ -9,7 +9,9 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
+	"unicode"
 
 	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/backup"
@@ -112,6 +114,20 @@ func exportReview(s site.Site, b agent.Binding, p management.DeploymentPlan, in 
 	return p, nil
 }
 
+// shown makes a name from a database safe for a terminal and for a record.
+func shown(name string) string {
+	r := []rune(strings.Map(func(r rune) rune {
+		if unicode.IsPrint(r) {
+			return r
+		}
+		return ' '
+	}, name))
+	if len(r) > 200 {
+		r = append(r[:199], '…')
+	}
+	return string(r)
+}
+
 // exportRequest makes a copy like a backup does: it reserves the site, other
 // sites can change meanwhile, and a rollback of the site stops it.
 func (m SiteManager) exportRequest(parent context.Context, db *inventory.Store, r agent.Request) agent.Result {
@@ -153,9 +169,12 @@ func (m SiteManager) exportRequest(parent context.Context, db *inventory.Store, 
 			return interrupted
 		}
 	}
+	var obstacle *database.Obstacle
 	switch {
 	case err == nil:
 		return agent.Result{State: agent.Success, Info: d.Name}
+	case errors.As(err, &obstacle):
+		failed.Info = obstacle.Code + ": " + shown(obstacle.Object)
 	case errors.Is(err, database.ErrDumpCleanup):
 		return interrupted
 	case errors.Is(err, errYield):

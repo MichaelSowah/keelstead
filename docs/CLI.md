@@ -656,6 +656,24 @@ What is different from PostgreSQL:
   `keelstead site seed` then says which procedure, trigger or view it is. Leave out the name of the database there, or put `DATABASE()` in its place. Keelstead cannot see a name that your application or a row supplies as a whole, such as `shop.orders`, or one that a function such as `REVERSE` makes from another text.
 - **A removed `migration` user can stay as a locked login.** MySQL runs a view, trigger or routine with the rights of the user that made it. If one is left, the login stays for it, and nobody can sign in with it. Until the database is removed, its name can only be used again for a `migration` user of the same database.
 
+### What an export refuses
+
+**New in v0.4.2.** An exported file can be imported into a database with any name, on a server without the original accounts. Keelstead leaves out the name of the database, the owners, the users and their rights. It checks the definitions before it copies any row. If something would break or change its meaning elsewhere, the job fails, names that object, and nothing is copied.
+
+| Refused | What to do |
+| --- | --- |
+| **PostgreSQL:** a row rule for a named account, such as `CREATE POLICY … TO shop_app` | Write the rule without an account name if it may count for everybody, or use a site backup. Keelstead never widens the rule itself, because that could show rows that it hides now. |
+| **PostgreSQL:** a row rule that compares the current user with an account of this server, or a function that runs with `SET role` | The same |
+| **MySQL:** a procedure, function, trigger, event or view that names its own database in a place where the name cannot be left out safely, such as a text that is run with `PREPARE` | Leave out the database name there |
+| **MySQL:** a text that is run with `PREPARE` and gets the name of a database or table from a variable | Use `DATABASE()` for the database name |
+| **MySQL:** `shop.version()` or `shop.orders`, where the name alone would mean a function of MySQL, or something else in the same statement | Rename one of the two |
+
+Every other mention, such as `shop.orders` in a view or a procedure, is written without the database name. It then means the database that you import into, never the original one. The original name stays only in comments and in ordinary text.
+
+Row rules without an account name go along unchanged. PostgreSQL does not apply them to the owner of a table unless the table says `FORCE ROW LEVEL SECURITY`. After an import, connect the application with a user that does not own the tables.
+
+Keelstead cannot see an account or database name that a row or your application supplies, or that a PostgreSQL function only uses in its text.
+
 ### Connection settings
 
 Deployment or rolling restart applies the database settings. With PostgreSQL, the app receives `PGHOST=/var/run/postgresql`, `PGPORT`, `PGDATABASE`, `PGUSER` and `PGPASSWORD`. Configure the application to use these variables. Keelstead also reserves `PGSERVICE` and `PGSERVICEFILE`. Remove conflicting settings before provisioning.

@@ -40,6 +40,6 @@ export function changeView(job: Job & { stages?: unknown }, name = ''): ChangeVi
     return view('review', 'The new settings are online. Check workers, the scheduler and cleanup before acknowledging this job.')
   if (job.state === 'cancelled' && op === 'database-export') return view('stopped', 'The export stopped before it finished. No file was saved.')
   if (job.state === 'cancelled') return view('stopped', 'Cancelled. Nothing was changed.')
-  if (job.state === 'failed') return view('stopped', jobResult(job.state, job.resultCode, op))
+  if (job.state === 'failed') return view('stopped', jobResult(job.state, job.resultCode, op, job.resultDetail))
   return view('review', 'Keelstead could not confirm the result. Check the job before trying again.')
 }
