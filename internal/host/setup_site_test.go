@@ -323,6 +323,9 @@ func (p *setupPostgres) Remove(_ context.Context, d site.Database) error {
 
 func (p *setupPostgres) Version(context.Context) (string, error) { return "16.10", nil }
 
+func (p *setupPostgres) Logins(context.Context, site.Database) (map[string]string, error) {
+	return maps.Clone(p.logins), p.down
+}
 func (p *setupPostgres) Dump(_ context.Context, d site.Database, f *os.File, at *time.Time, out io.Writer) error {
 	if p.dump != nil {
 		if e := p.dump(); e != nil {

@@ -5,11 +5,14 @@ package postgres
 
 import (
 	"context"
+	"crypto/hmac"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -23,10 +26,33 @@ import (
 // Added users keep a tool that was left open from using up the connections.
 const userConnections = 5
 
-var scram = regexp.MustCompile(`^SCRAM-SHA-256\$4096:[A-Za-z0-9+/=]+\$[A-Za-z0-9+/=]+:[A-Za-z0-9+/=]+$`)
+// A user who changes a password can choose the number of iterations.
+var scram = regexp.MustCompile(`^SCRAM-SHA-256\$([1-9][0-9]{0,9}):([A-Za-z0-9+/=]+)\$([A-Za-z0-9+/=]+:[A-Za-z0-9+/=]+)$`)
 
 // Verifier is what PostgreSQL stores in place of a password.
 func Verifier(password string) (string, error) { return verifier(password) }
+
+// IsVerifier reports whether somebody can log in with a password that the
+// server keeps as v. The access rules accept no other kind.
+func IsVerifier(v string) bool { return scram.MatchString(v) }
+
+// Matches reports whether v stands for this password.
+func Matches(v, password string) bool {
+	part := scram.FindStringSubmatch(v)
+	if part == nil {
+		return false
+	}
+	n, err := strconv.Atoi(part[1])
+	if err != nil || n > 1_000_000 {
+		return false
+	}
+	salt, err := base64.StdEncoding.DecodeString(part[2])
+	if err != nil {
+		return false
+	}
+	got, err := verifierOf(password, salt, n)
+	return err == nil && hmac.Equal([]byte(got), []byte(v))
+}
 
 func userRules(d site.Database, name string) string {
 	return fmt.Sprintf("# Keelstead %s user\nlocal %s %s scram-sha-256\nlocal all %[3]s reject\nhost all %[3]s all reject\n", d.ID, quoted(d.Physical()), quoted(name))
@@ -225,6 +251,27 @@ func Users(ctx context.Context, d site.Database) ([]site.DatabaseUser, error) {
 			return nil, err
 		}
 		list = append(list, u)
+	}
+	return list, nil
+}
+
+// Logins reads what the server keeps for every login of a database that is
+// open. Anything but a verifier lets nobody in, so its value is left out.
+func Logins(ctx context.Context, d site.Database) (map[string]string, error) {
+	if err := d.Validate(); err != nil {
+		return nil, err
+	}
+	out, err := sql(ctx, "postgres", "postgres", "", fmt.Sprintf(`SELECT rolname, rolpassword FROM pg_authid
+ WHERE rolcanlogin AND starts_with(shobj_description(oid,'pg_authid'),'Keelstead %s');`, d.ID))
+	if err != nil {
+		return nil, err
+	}
+	list := map[string]string{}
+	for line := range strings.Lines(out) {
+		name, v, _ := strings.Cut(strings.TrimSpace(line), "|")
+		if list[name] = ""; IsVerifier(v) {
+			list[name] = v
+		}
 	}
 	return list, nil
 }

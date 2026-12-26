@@ -70,14 +70,18 @@ func executeSQL(ctx context.Context, db, user, password, query string) (string, 
 func verifier(password string) (string, error) {
 	salt := make([]byte, 16)
 	rand.Read(salt)
-	key, err := pbkdf2.Key(sha256.New, password, salt, 4096, 32)
+	return verifierOf(password, salt, 4096)
+}
+
+func verifierOf(password string, salt []byte, iterations int) (string, error) {
+	key, err := pbkdf2.Key(sha256.New, password, salt, iterations, 32)
 	if err != nil {
 		return "", err
 	}
 	mac := func(label string) []byte { m := hmac.New(sha256.New, key); m.Write([]byte(label)); return m.Sum(nil) }
 	stored := sha256.Sum256(mac("Client Key"))
 	encode := base64.StdEncoding.EncodeToString
-	return "SCRAM-SHA-256$4096:" + encode(salt) + "$" + encode(stored[:]) + ":" + encode(mac("Server Key")), nil
+	return "SCRAM-SHA-256$" + strconv.Itoa(iterations) + ":" + encode(salt) + "$" + encode(stored[:]) + ":" + encode(mac("Server Key")), nil
 }
 
 func rules(d site.Database) string {

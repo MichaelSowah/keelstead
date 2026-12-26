@@ -11,6 +11,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -304,6 +305,139 @@ func TestSeveralDatabasesRetireAndRemove(t *testing.T) {
 	must(t, e)
 }
 
+// loseDatabases leaves nothing of them, as on a new server. It counts the
+// added users.
+func loseDatabases(t *testing.T, list []site.Database) (n int) {
+	t.Helper()
+	for _, d := range list {
+		users, e := postgres.Users(t.Context(), d)
+		must(t, e)
+		n += len(users)
+		must(t, postgres.Disable(t.Context(), d))
+		askDatabase(t, site.Database{ID: d.ID, Real: "postgres", Name: "postgres"}, "DROP DATABASE "+d.Physical())
+		askDatabase(t, site.Database{ID: d.ID, Real: "postgres", Name: "postgres"}, "DROP ROLE "+d.Role(false)+","+d.Role(true))
+		hba := string(read(t, postgres.HBAPath))
+		must(t, os.WriteFile(postgres.HBAPath, []byte(strings.Replace(hba, postgres.RetiredBlock([]byte(hba), d), "", 1)), 0600))
+	}
+	return n
+}
+
+// A restore lets in who could get in at the time of the backup, whatever was
+// only planned then or had been changed without Keelstead.
+func TestRestoreCurrentPasswords(t *testing.T) {
+	requireBackupLab(t)
+	m, _, key := deploymentLabKey(t, 30)
+	x := newSeveralDatabases(t, m, "real_")
+	ctx := t.Context()
+	hostKey := read(t, m.host.key())
+	main, second := x.s.Databases()[0], x.s.Databases()[1]
+	server := site.Database{ID: main.ID, Real: "postgres", Name: "postgres"}
+	in, out := map[string]labLogin{}, map[string]labLogin{}
+	own := func(d site.Database, owner bool) labLogin {
+		return x.own[slices.IndexFunc(x.own, func(l labLogin) bool { return l.name == d.Role(owner) })]
+	}
+	add := func(name string) labLogin {
+		pw, e := m.AddDatabaseUser(ctx, x.s.Domain, main.Name, site.DatabaseUser{Name: name, Role: site.UserRead})
+		must(t, e)
+		return labLogin{main, name, pw}
+	}
+	// change sets a password as its user does, without Keelstead.
+	change := func(l labLogin, password string) {
+		cmd := exec.CommandContext(ctx, "/usr/bin/psql", "-XqAtw", "-v", "ON_ERROR_STOP=1", "-h", site.Socket, "-d", l.d.Physical(), "-U", l.name, "-c", "SET scram_iterations=5000", "-c", "ALTER ROLE CURRENT_USER PASSWORD "+password)
+		cmd.Env = []string{"PATH=/usr/bin:/bin", "PGPASSWORD=" + l.password}
+		if text, e := cmd.CombinedOutput(); e != nil {
+			t.Fatal(string(text), e)
+		}
+	}
+	with := func(l labLogin, password string) labLogin { l.password = password; return l }
+
+	in["an application nobody touched"] = own(main, false)
+	in["a migration user nobody touched"] = x.added[1]
+
+	l := x.added[0]
+	change(l, "'hand-made'")
+	in["a password its user chose"], out["the one before it"] = with(l, "hand-made"), l
+
+	l = add("real_locked")
+	change(l, "NULL")
+	out["a password its user took away"] = l
+
+	l = add("real_early")
+	verifier, e := postgres.Verifier(labPassword)
+	must(t, e)
+	user := func(l labLogin) site.DatabaseUser { return site.DatabaseUser{Name: l.name, Role: site.UserRead} }
+	late, fresh := add("real_late"), labLogin{main, "real_fresh", labPassword}
+	must(t, m.withInventory(true, func(db *inventory.Store, _ inventory.Server) error {
+		must(t, db.ChangeUser(x.s, main, user(l), verifier, hostKey))
+		must(t, db.ChangeUser(x.s, main, user(late), verifier, hostKey))
+		must(t, postgres.SetUserPassword(ctx, main, user(late), verifier))
+		must(t, db.AddUser(x.s, main, user(fresh), verifier, hostKey))
+		must(t, postgres.AddUser(ctx, main, user(fresh), verifier))
+		must(t, db.BeginPassword(hostKey, x.s, main, true, labPassword))
+		return postgres.SetOwnerPassword(ctx, main, labPassword)
+	}))
+	in["a password whose change never reached the server"], out["the planned one"] = l, with(l, labPassword)
+	in["a changed password that was not recorded"], out["its old one"] = with(late, labPassword), late
+	out["a user that was not finished"] = fresh
+	in["a changed owner that was not recorded"], out["the old owner"] = with(own(main, true), labPassword), own(main, true)
+
+	for _, owner := range []bool{true, false} {
+		l = own(second, owner)
+		change(l, "'by-hand'")
+		out[l.name+" before a change by hand"] = l
+	}
+
+	r, manifest, plain := openBackup(t, m, key, "")
+	hashes := strings.Fields(askDatabase(t, server, "SELECT rolpassword FROM pg_authid WHERE rolpassword IS NOT NULL"))
+	for _, secret := range append(hashes, "hand-made", labPassword) {
+		if bytes.Contains(plain, []byte(secret)) {
+			t.Error("a readable password in the backup")
+		}
+	}
+	if _, one, _ := openBackup(t, m, key, x.s.Domain); manifest.Environments[0].Databases[0].Logins == nil || one.Environments[0].Databases[0].Logins != nil {
+		t.Error("only a backup of the server keeps passwords")
+	}
+	loseDatabases(t, x.s.Databases())
+	target, restore := restoreFixture(t, m, r.ID, plain)
+	p, e := restore("")
+	must(t, e)
+	_, e = restore(p.Confirmation)
+	must(t, e)
+	for what, l := range in {
+		if !canOpen(t, l.d, l.name, l.password) {
+			t.Error("does not get in:", what)
+		}
+	}
+	for what, l := range out {
+		if canOpen(t, l.d, l.name, l.password) {
+			t.Error("gets in:", what)
+		}
+	}
+	// Keelstead itself always knows how to get in.
+	for _, l := range x.logins(t, target, x.s) {
+		if !canOpen(t, l.d, l.name, l.password) {
+			t.Error("Keelstead lost its login:", l.name)
+		}
+	}
+	// What was begun can be finished there.
+	must(t, target.withInventory(false, func(db *inventory.Store, _ inventory.Server) error {
+		users, e := db.Users(main)
+		must(t, e)
+		states := map[string]string{}
+		for _, u := range users {
+			states[u.Name] = u.State
+		}
+		if want := (map[string]string{"real_reader": "complete", "real_locked": "complete", "real_early": "password", "real_late": "password", "real_fresh": "adding"}); !maps.Equal(states, want) {
+			t.Error(states)
+		}
+		pending, e := db.PasswordPending(x.s, main, true)
+		if pending {
+			t.Error("the owner's change is not finished")
+		}
+		return e
+	}))
+}
+
 // A new server takes the place of the old one, so every login stays.
 func TestSeveralDatabasesOnNewServer(t *testing.T) {
 	requireBackupLab(t)
@@ -334,17 +468,8 @@ func TestSeveralDatabasesOnNewServer(t *testing.T) {
 	closed := x.logins(t, m, old)
 	must(t, m.Delete(ctx, old.Domain, Confirmation(old)))
 	r, _, plain := openBackup(t, m, key, "")
-	for _, d := range append(x.s.Databases(), old.Databases()...) {
-		users, e := postgres.Users(ctx, d)
-		must(t, e)
-		must(t, postgres.Disable(ctx, d))
-		askDatabase(t, site.Database{ID: d.ID, Real: "postgres", Name: "postgres"}, "DROP DATABASE "+d.Physical())
-		askDatabase(t, site.Database{ID: d.ID, Real: "postgres", Name: "postgres"}, "DROP ROLE "+d.Role(false)+","+d.Role(true))
-		hba := string(read(t, postgres.HBAPath))
-		must(t, os.WriteFile(postgres.HBAPath, []byte(strings.Replace(hba, postgres.RetiredBlock([]byte(hba), d), "", 1)), 0600))
-		if len(users) == 0 && !strings.Contains(d.Name, "gone") {
-			t.Fatal("expected added users")
-		}
+	if n := loseDatabases(t, append(x.s.Databases(), old.Databases()...)); n != 3 {
+		t.Fatal("expected added users", n)
 	}
 	target, restore := restoreFixture(t, m, r.ID, plain)
 	p, e := restore("")

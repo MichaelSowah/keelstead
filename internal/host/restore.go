@@ -194,6 +194,15 @@ func (m SiteManager) Restore(ctx context.Context, id, path, confirm string, in i
 			if e = m.checkPayload(ctx, db, tmp, s, byID[s.ID], i < len(active)); e != nil {
 				return fmt.Errorf("%s: %w", s.Domain, e)
 			}
+			for _, d := range s.Databases() {
+				logins, e := readLogins(manifest, byID[s.ID], d, oldKey)
+				if e == nil {
+					e = adoptLogins(db, newKey, s, d, logins)
+				}
+				if e != nil {
+					return fmt.Errorf("%s: %w", s.Domain, e)
+				}
+			}
 		}
 		if confirm == "" {
 			return nil
@@ -542,15 +551,16 @@ func (m SiteManager) installRestore(ctx context.Context, db *inventory.Store, sn
 }
 
 // restoreUsers lets the added users of a database in again with the passwords
-// they had. One whose removal had begun stays out. A second login stays too:
-// the change of the application's password that needs it can then continue.
+// they had. One that was not finished, or whose removal had begun, stays out.
+// A second login that worked stays too: the change of the application's
+// password that needs it can then continue.
 func restoreUsers(ctx context.Context, db *inventory.Store, key []byte, s site.Site, d site.Database) error {
 	users, err := db.Users(d)
 	if err != nil {
 		return err
 	}
 	for _, u := range users {
-		if u.State == "removing" {
+		if u.State == "adding" || u.State == "removing" {
 			continue
 		}
 		verifier, err := db.UserVerifier(key, s, d, u.DatabaseUser)

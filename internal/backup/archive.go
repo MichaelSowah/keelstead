@@ -27,6 +27,7 @@ import (
 
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/site"
+	"github.com/keelstead/keelstead/internal/vault"
 )
 
 const maxManifest = 64 << 20
@@ -58,6 +59,9 @@ type DatabaseCopy struct {
 	Snapshot                                        time.Time
 	// Users are the ones a developer added. A copy does not get them.
 	Users []site.DatabaseUser `json:",omitempty"`
+	// Logins holds, sealed with the server's key, what the database server
+	// kept in place of each password. Only a backup of a whole server has them.
+	Logins *vault.Record `json:",omitempty"`
 }
 
 // DumpName is the file of a database in the folder of its site.

@@ -42,6 +42,8 @@ type setupDatabase interface {
 	// Empty reports that nothing was ever created in the database.
 	Empty(context.Context, site.Database) (bool, error)
 	Dump(ctx context.Context, d site.Database, f *os.File, at *time.Time, to io.Writer) error
+	// Logins gives what the server keeps in place of each login's password.
+	Logins(context.Context, site.Database) (map[string]string, error)
 	// Version is the exact version of the database server.
 	Version(context.Context) (string, error)
 
@@ -71,6 +73,9 @@ func (managedPostgres) Check(ctx context.Context, d site.Database, app, ddl stri
 
 func (managedPostgres) Provision(ctx context.Context, d site.Database, app, ddl string) error {
 	return postgres.ProvisionManaged(ctx, d, app, ddl)
+}
+func (managedPostgres) Logins(ctx context.Context, d site.Database) (map[string]string, error) {
+	return postgres.Logins(ctx, d)
 }
 func (managedPostgres) Empty(ctx context.Context, d site.Database) (bool, error) {
 	return postgres.Empty(ctx, d)

@@ -175,6 +175,17 @@ func (m SiteManager) captureLocked(ctx context.Context, db *inventory.Store, h i
 			if err := m.siteFiles(ctx, tmp, w, db, &env); err != nil {
 				return fmt.Errorf("%s: %w", s.Domain, err)
 			}
+			if domain == "" && !env.Retired && s.Database.ID != "" {
+				key, err := os.ReadFile(m.host.key())
+				if err != nil {
+					return err
+				}
+				err = m.saveLogins(ctx, &manifest, &env, key)
+				clear(key)
+				if err != nil {
+					return fmt.Errorf("%s: %w", s.Domain, err)
+				}
+			}
 			if env.Retired && v >= inventory.PurgeSchemaVersion {
 				target, e := m.host.coverageTarget(ctx, db, env)
 				if e != nil {

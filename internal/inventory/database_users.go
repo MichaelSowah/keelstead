@@ -62,6 +62,18 @@ func (s *Store) UserVerifier(key []byte, item site.Site, d site.Database, u site
 	return string(p), nil
 }
 
+// ReplaceVerifier records what the database server really had for a user. Only
+// a restore needs it.
+func (s *Store) ReplaceVerifier(key []byte, item site.Site, d site.Database, u site.DatabaseUser, verifier string) error {
+	return s.PutSecret(key, userScope(item, d, u.Name), []byte(verifier))
+}
+
+// ReplacePassword gives the owner or the application a password while no
+// database server has one yet.
+func (s *Store) ReplacePassword(key []byte, item site.Site, d site.Database, migration bool, password string) error {
+	return s.PutSecret(key, dbScope(item, d, migration), []byte(password))
+}
+
 // AddUser is journaled before the database server knows the user. The same
 // user again continues one that was interrupted, with a new password.
 func (s *Store) AddUser(item site.Site, d site.Database, u site.DatabaseUser, verifier string, key []byte) error {
