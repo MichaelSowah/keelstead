@@ -15,7 +15,6 @@ test('database and variable jobs have names', () => {
   assert.equal(jobName({ operation: 'database-user-remove' }), 'Remove database user')
   assert.equal(jobName({ operation: 'database-app-password' }), 'Change application password')
   assert.equal(jobName({ operation: 'database-create' }), 'Create database')
-  assert.equal(jobName({ operation: 'database-export' }), 'Export database')
 })
 
 test('a change that waits says what it waits for', () => {

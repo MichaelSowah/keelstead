@@ -45,7 +45,7 @@ func CheckRestore(ctx context.Context, d site.Database, path string) error {
 		if err != nil {
 			return errors.New("unreadable MySQL dump")
 		}
-		return rename(io.Discard, database.Reader{Ctx: ctx, Reader: z}, d.Physical())
+		return rename(io.Discard, reader{ctx, z}, d.Physical())
 	})
 }
 
@@ -80,7 +80,7 @@ func Restore(ctx context.Context, d site.Database, path, app, ddl string, retire
 		if err = cmd.Start(); err != nil {
 			return errors.New("MySQL restore failed")
 		}
-		if err = rename(in, database.Reader{Ctx: ctx, Reader: z}, d.Physical()); err != nil {
+		if err = rename(in, reader{ctx, z}, d.Physical()); err != nil {
 			cmd.Cancel()
 			cmd.Wait()
 			// A client that stopped at an error takes nothing more.

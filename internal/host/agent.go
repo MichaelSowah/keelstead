@@ -266,10 +266,7 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 	if r.Operation == "stage-seed" {
 		ctx = asCaller(ctx, exclusive)
 	}
-	if r.Operation == management.ExportDatabase {
-		ctx = standalone(ctx, agentCopy)
-		ctx.Value(captureKey{}).(*captureOwner).request = j.ID
-	} else if management.DatabaseAction(r.Operation) || r.Operation == copyAction {
+	if management.DatabaseAction(r.Operation) || r.Operation == copyAction {
 		ctx = context.WithValue(ctx, captureKey{}, &captureOwner{request: j.ID})
 	} else if inStages(r.Operation) {
 		kind := agentWriter
@@ -399,8 +396,6 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 			var outcome agent.Result
 			if management.DatabaseUserAction(r.Operation) {
 				outcome = m.databaseUserRequest(ctx, db, r)
-			} else if r.Operation == management.ExportDatabase {
-				outcome = m.exportRequest(ctx, db, r)
 			} else if outcome = m.databaseRequest(ctx, db, r); outcome.State == agent.Success {
 				result = outcome // Recorded together with the database.
 				return nil
@@ -872,10 +867,6 @@ func interruptedOutcome(db *inventory.Store, id string) (agent.Result, error) {
 		}
 		return agent.Result{State: agent.Success, Info: "complete"}, nil
 	}
-	if op == management.ExportDatabase {
-		// Whatever there is of the file is deleted when the agent starts.
-		return agent.Result{State: agent.Failed, Info: "export_failed"}, nil
-	}
 	if op == "database-create" {
 		// Completion and journal success commit together. No earlier
 		// provisioning steps prove that application grants are complete.
@@ -1050,8 +1041,7 @@ func (m SiteManager) ServeAgent(ctx context.Context) error {
 				}
 				return state.Host() + ":9443"
 			}
-			answer, part := q.Management(authority)
-			management.Watch(optional, agent.Version, func() bool { return authority() != "" }, answer, part)
+			management.Watch(optional, agent.Version, func() bool { return authority() != "" }, q.Management(authority))
 		}()
 		defer func() { cancel(); <-stopped }()
 		// One metric sample a minute for the server charts.

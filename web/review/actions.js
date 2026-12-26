@@ -13,7 +13,7 @@ export function reviewActions(ctx) {
   const uuid = (id) => '718a6210-75da-426a-b1cb-' + String(id).padStart(12, '0')
   const flow = walkthrough({ s, confirm, validDomain, exists, route, go, job, note, makeBackup, activate })
   s.flow = flow
-  const dbAction = databaseActions(s, flow, job, { download })
+  const dbAction = databaseActions(s, flow, job)
   const create = flow.create
   function route() {
     fsUI.picking = false

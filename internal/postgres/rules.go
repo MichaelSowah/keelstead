@@ -102,7 +102,7 @@ func obstacle(object string, why ...string) error {
 		}
 		return ' '
 	}, object+" ("+strings.Join(why, ", ")+")")
-	return &database.Obstacle{Code: database.CopyNeedsAccount, Object: text}
+	return &database.Obstacle{Object: text}
 }
 
 // asks says whether the answer of a text depends on who is connected.

@@ -177,20 +177,7 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 		return empty, errors.New("dispatcher busy")
 	}
 	defer q.mu.Unlock()
-	var yield []string
-	if op == management.ExportDatabase && refusal == "" {
-		room, ok, err := q.exportRoom(ctx, r.Target, a.now())
-		if err != nil {
-			return empty, err
-		}
-		if yield = room; !ok {
-			refusal = "transfer_busy"
-		}
-	}
 	res, err := a.acceptAction(ctx, r, d, stamp, input, b, open, p.Requires, refusal)
-	if err == nil && res.Code == "accepted" && op == management.ExportDatabase {
-		q.beginExport(input.ID, stamp.Actor, r.Target, d, yield)
-	}
 	if err == nil && res.Code == "accepted" {
 		// This answer is the only one that ever has it.
 		res.Submission.Password = in.Selection.Password

@@ -41,7 +41,6 @@ func TestActionRequirements(t *testing.T) {
 		{op: "database-user-password", body: M{"database": "orders", "name": "anna"}, want: []string{"password"}},
 		{op: "database-user-remove", body: M{"database": "orders", "name": "anna"}},
 		{op: "database-app-password", body: M{"database": "orders"}},
-		{op: "database-export", body: M{"database": "orders"}, want: []string{"password"}},
 		{op: "env-unset", body: M{"name": "VALUE"}, want: []string{"password"}},
 		{op: "worker-enable", body: M{"group": "default", "replicas": 1, "definitionId": "laravel-queue-v1", "drainSeconds": 30}},
 		{op: "worker-disable", body: M{"group": "default"}},

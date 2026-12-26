@@ -130,7 +130,7 @@ func processQueue(t *testing.T, offline func(SiteManager, string, []string)) {
 	q, e := agent.Open(queue, read(t, m.host.key()), m)
 	must(t, e)
 	defer q.Close()
-	call, _ = q.Management(func() string { return stageAuthority })
+	call = q.Management(func() string { return stageAuthority })
 	for i, r := range replay {
 		out := call(ctx, r)
 		if out.Code != "replayed" || out.Submission.JobID != ids[i] {

@@ -14,7 +14,7 @@ globalThis.document = { hidden: false }
 const { siteData } = await vite.ssrLoadModule('/src/live/data.js')
 const { pendingSettings, forgetSetting } = await vite.ssrLoadModule('/src/live/runtime.ts')
 const { Failure, auditEvents } = await vite.ssrLoadModule('/src/api.ts')
-const { auditAction, jobResult } = await vite.ssrLoadModule('/src/presentation.ts')
+const { auditAction } = await vite.ssrLoadModule('/src/presentation.ts')
 const { readSettings } = await vite.ssrLoadModule('/src/console.ts')
 const { variablesFrom } = await vite.ssrLoadModule('/src/live/records.js')
 
@@ -47,16 +47,10 @@ function openConsole(t) {
   }
   const s = reactive({ login: false, area: 'site', sid: shop, page: 'Settings', update: { results: {}, recent: { site: '', items: [] } } })
   t.after(async () => { s.login = true; await nextTick() })
-  const needed = ['env-set', 'env-unset', 'database-user-add', 'database-user-password', 'database-export']
+  const needed = ['env-set', 'env-unset', 'database-user-add', 'database-user-password']
   const made = {}
   const c = {
-    services: ref(), refreshed: 0, parts: [], ended: [],
-    async exportPart(job, number, signal) {
-      this.parts.push([job, number])
-      if (server.part) return server.part(number, signal)
-      return { data: new Blob(['part ' + number + ';']), total: 14 }
-    },
-    async exportEnd(job, whole) { this.ended.push([job, whole]); if (server.end) await server.end() }, lookupFailure() {}, async refresh() { this.refreshed++ },
+    services: ref(), refreshed: 0, lookupFailure() {}, async refresh() { this.refreshed++ },
     async applicationRequest(action, id, signal, body, key) {
       if (action === 'reauth') { server.reauth.push({ ...body, key }); if (body.password === 'wrong') throw new Failure(403, 'reauth_denied'); return }
       if (action === 'env-set/cancel') { server.cancelled.push(body.draftId); return { ok: true } }
@@ -67,8 +61,7 @@ function openConsole(t) {
         return { action, domain: 'shop.test', revision: 7, publish: false, requires: needed.includes(action) ? ['password'] : [], planDigest: 'd'.repeat(64),
           ...(action === 'env-set' && { draftId: draft }), ...(action === 'database-create' && { database: body.name, databaseOwner: body.owner }),
           ...(action.startsWith('database-user') && { database: body.database, databaseUser: body.name, permission: body.permission }),
-          ...(action === 'database-app-password' && { database: body.database, databaseUser: 'shop_app' }),
-          ...(action === 'database-export' && { database: body.database }) }
+          ...(action === 'database-app-password' && { database: body.database, databaseUser: 'shop_app' }) }
       }
       server.sent.push({ action, body, key })
       const again = made[key]
@@ -212,7 +205,7 @@ test('a new database is reviewed, followed and shown', async (t) => {
   const x = openConsole(t)
   x.data.newDB(x.site)
   const { model } = { model: x.flow.database }
-  assert.deepEqual([model.action, model.sample, model.connection, model.requires], ['database-create', false, null, []])
+  assert.deepEqual([model.action, model.connection, model.requires], ['database-create', null, []])
   await until(() => model.mysql?.available, 'the engines are not read')
   x.server.databases = [database('shop'), database('stats', { main: false, engine: 'mysql-8.0' })]
   const said = []
@@ -299,123 +292,6 @@ test('an unfinished change is offered as a continuation', (t) => {
   assert.equal(x.flow.database.continuing, false)
 })
 
-test('controls without a server action say why', (t) => {
-  const x = openConsole(t)
-  assert.equal(x.data.dbBlocked(x.site, 'database-export'), '')
-  assert.match(x.data.dbBlocked({ ...x.site, staging: true }, 'database-export'), /production/)
-  assert.equal(x.data.dbBlocked(x.site, 'database-user-add'), '')
-  assert.equal(x.data.dbBlocked(x.site, 'details'), '')
-  assert.match(x.data.dbBlocked({ ...x.site, staging: true }, 'database-user-add'), /production/)
-  assert.equal(x.data.dbBlocked({ ...x.site, staging: true }, 'inspect'), '')
-  assert.match(x.data.dbBlocked({ ...x.site, stopped: true }, 'database-app-password'), /Start the site/)
-  assert.equal(x.data.variableBlocked(x.site), '')
-  assert.equal(x.data.variableBlocked({ ...x.site, staging: true }), '')
-  assert.match(x.data.variableBlocked({ ...x.site, container: false }), /Not available/)
-  assert.match(x.data.variableBlocked({ ...x.site, privateRecovery: true }), /Not available/)
-  assert.match(x.data.dbBlocked({ ...x.site, rev: 0 }, 'database-app-password'), /Deploy the site/)
-})
-
-function downloads() {
-  const saved = []
-  globalThis.document.createElement = () => ({ click() { saved.push([this.download, this.href]) } })
-  URL.createObjectURL = (file) => file
-  URL.revokeObjectURL = () => {}
-  return saved
-}
-function exporting(t) {
-  const x = openConsole(t)
-  x.saved = downloads()
-  x.data.dbAction('database-export', x.site, x.site.db[0])
-  x.flow.password = 'right'
-  return x
-}
-
-test('an export is confirmed, prepared, downloaded and deleted on the server', async (t) => {
-  const x = exporting(t)
-  assert.deepEqual(x.flow.database.requires, ['password'])
-  const said = []
-  const result = await x.flow.database.submit({ database: 'shop' }, (...step) => said.push(step))
-  assert.deepEqual(x.server.sent[0].body, { database: 'shop', expectedRevision: 7, planDigest: 'd'.repeat(64) })
-  assert.deepEqual(x.c.parts, [[first, 0], [first, 1]])
-  assert.equal(x.saved.length, 1)
-  const [name, file] = x.saved[0]
-  assert.match(name, /^shop-\d{4}-\d\d-\d\d\.sql\.gz$/)
-  assert.equal(await file.text(), 'part 0;part 1;')
-  assert.deepEqual([result.message, result.detail], ['Download started', name + ' · Export again if you need another copy.'])
-  assert.deepEqual(x.c.ended, [[first, true]])
-  assert.deepEqual(said.at(-1).slice(1), [14, 14])
-  const [row] = x.flow.transfers
-  assert.deepEqual([row.siteId, row.name, row.running, row.message, row.detail], [shop, 'shop', false, 'Download started', result.detail])
-  assert.doesNotMatch(JSON.stringify(x.flow) + JSON.stringify([...kept]), /right|part 0/)
-})
-
-test('an export goes on after its window is closed, one at a time', async (t) => {
-  const x = exporting(t)
-  let more
-  const held = new Promise((done) => { more = done })
-  x.server.part = async () => { await held; return { data: new Blob(['whole']), total: 5 } }
-  const { submit } = x.flow.database
-  const running = submit({ database: 'shop' }, () => {})
-  await until(() => x.c.parts.length, 'not asked for')
-  x.flow.closeDatabase()
-  assert.equal(x.flow.transfers[0].running, true)
-  assert.match((await submit({ database: 'shop' }, () => {})).error, /already running/)
-  more()
-  assert.equal((await running).message, 'Download started')
-  assert.equal(x.flow.transfers.length, 1)
-  assert.equal(x.saved.length, 1)
-})
-
-test('an export that failed or ended saves no file and says why', async (t) => {
-  for (const [part, words] of [[new Failure(404, 'not_found'), /no longer has this copy/], [new Failure(409, ''), /No file was saved/]]) {
-    const x = exporting(t)
-    x.server.part = async () => { throw part }
-    const result = await x.flow.database.submit({ database: 'shop' }, () => {})
-    assert.match(result.error, words)
-    assert.deepEqual([x.saved.length, x.c.ended, x.flow.transfers[0].warning], [0, [[first, false]], true])
-  }
-  for (const [state, code, words] of [['failed', 'export_failed', /could not copy/], ['cancelled', 'cancelled', /stopped/]]) {
-    const x = exporting(t)
-    Object.assign(x.server, { state, result: code })
-    assert.match((await x.flow.database.submit({ database: 'shop' }, () => {})).error, words)
-    assert.deepEqual([x.saved.length, x.c.parts], [0, []])
-  }
-  const x = exporting(t)
-  x.server.refuse = new Failure(409, 'transfer_busy')
-  assert.match((await x.flow.database.submit({ database: 'shop' }, () => {})).error, /Another export/)
-})
-
-test('the server hears of the whole file even when the first message is lost', async (t) => {
-  const x = exporting(t)
-  let lost = 2
-  x.server.end = async () => { if (lost-- > 0) throw new Failure() }
-  assert.equal((await x.flow.database.submit({ database: 'shop' }, () => {})).message, 'Download started')
-  await until(() => x.c.ended.length === 3, 'not repeated')
-  await new Promise((done) => setTimeout(done, 50))
-  assert.deepEqual(x.c.ended, Array(3).fill([first, true]))
-  // A refusal is final.
-  const y = exporting(t)
-  y.server.end = async () => { throw new Failure(404, 'not_found') }
-  await y.flow.database.submit({ database: 'shop' }, () => {})
-  await new Promise((done) => setTimeout(done, 1200))
-  assert.equal(y.c.ended.length, 1)
-})
-
-test('an export that cannot leave the server names what holds it', async (t) => {
-  for (const [code, detail, words] of [
-    ['export_own_name', 'procedure totals', /^The procedure totals names this database/],
-    ['export_built_name', 'procedure totals', /^The procedure totals .*DATABASE\(\)/],
-    ['export_same_name', 'view seen', /^The view seen .*same name/],
-    ['export_needs_account', 'policy mine on public.facts (shop_app)', /^The policy mine on public\.facts \(shop_app\) .*account/]]) {
-    const x = exporting(t)
-    Object.assign(x.server, { state: 'failed', result: code, more: { resultDetail: detail } })
-    const { error } = await x.flow.database.submit({ database: 'shop' }, () => {})
-    assert.match(error, words)
-    assert.match(error, /Nothing was copied/)
-    assert.match(jobResult('failed', code, 'database-export'), /^Something in this database /)
-  }
-})
-
 test('every event that the server records has words', async () => {
   const { readFile } = await import('node:fs/promises')
   const go = await readFile(new URL('../../internal/management/reads.go', import.meta.url), 'utf8')
@@ -428,19 +304,20 @@ test('every event that the server records has words', async () => {
     assert.match(words || '', /^[A-Z]/, event + ' has no words')
     assert.doesNotMatch(words, /undefined/, event)
   }
-  assert.equal(auditAction({ event: 'database-export.download-started', outcome: 'success' }), 'Database download started')
-  assert.equal(auditAction({ event: 'database-export.download-completed', outcome: 'success' }), 'Database download completed')
 })
 
-test('signing out stops a download and forgets it', async (t) => {
-  const x = exporting(t)
-  x.server.part = (n, signal) => new Promise((_, stop) => signal.addEventListener('abort', () => stop(signal.reason)))
-  const running = x.flow.database.submit({ database: 'shop' }, () => {})
-  await until(() => x.c.parts.length, 'not asked for')
-  x.s.login = true
-  await nextTick()
-  await running
-  assert.deepEqual([x.saved.length, x.flow.transfers.length], [0, 0])
+test('controls without a server action say why', (t) => {
+  const x = openConsole(t)
+  assert.equal(x.data.dbBlocked(x.site, 'database-user-add'), '')
+  assert.equal(x.data.dbBlocked(x.site, 'details'), '')
+  assert.match(x.data.dbBlocked({ ...x.site, staging: true }, 'database-user-add'), /production/)
+  assert.equal(x.data.dbBlocked({ ...x.site, staging: true }, 'inspect'), '')
+  assert.match(x.data.dbBlocked({ ...x.site, stopped: true }, 'database-app-password'), /Start the site/)
+  assert.equal(x.data.variableBlocked(x.site), '')
+  assert.equal(x.data.variableBlocked({ ...x.site, staging: true }), '')
+  assert.match(x.data.variableBlocked({ ...x.site, container: false }), /Not available/)
+  assert.match(x.data.variableBlocked({ ...x.site, privateRecovery: true }), /Not available/)
+  assert.match(x.data.dbBlocked({ ...x.site, rev: 0 }, 'database-app-password'), /Deploy the site/)
 })
 
 test('Connect leads to the socket of the engine with the real database name', (t) => {

@@ -5,23 +5,20 @@ import { reactive, watch } from 'vue'
 import { validID } from '../api'
 import { changeView, isVariable } from '../changes'
 import { listDatabases, readServices } from '../console'
-import { collect, save } from '../export'
 import { pending } from '../presentation'
 import { reviewed } from '../update'
 import { connectionFor } from '../../dashboard/database.js'
 import { databaseFrom } from './records.js'
 import { errors } from './refusals.js'
 import { forgetSetting, rememberSetting } from './runtime'
-import { followJob, lost, sleep } from './updates.js'
+import { followJob, lost } from './updates.js'
 
 const deployments = ['setup', 'setup-continue', 'deploy', 'update', 'launch', 'activate', 'discard', 'rollback', 'stage-promote', 'stage-launch', 'stage-activate', 'stage-root', 'stage-discard']
-const confirmed = ['database-user-add', 'database-user-password', 'database-export']
+const confirmed = ['database-user-add', 'database-user-password']
 const messages = {
   'database-create': 'Database created', 'database-user-add': 'User added', 'database-user-remove': 'User removed',
-  'database-user-password': 'Password changed', 'database-app-password': 'Application password changed',
-  'database-export': 'Download started'
+  'database-user-password': 'Password changed', 'database-app-password': 'Application password changed'
 }
-const size = (bytes) => (bytes / 1048576).toLocaleString('en-US', { maximumFractionDigits: 1 }) + ' MiB'
 const unread = 'Could not read this change. It may still be running. Check Recent activity.'
 
 export function siteData({ s, c, curr, act }) {
@@ -29,7 +26,7 @@ export function siteData({ s, c, curr, act }) {
   let open
   const followed = new Set()
   const flow = reactive({
-    variable: null, database: null, password: '', retry: false, changes: {}, engines: null, transfers: [],
+    variable: null, database: null, password: '', retry: false, changes: {}, engines: null,
     get mysql() {
       const engine = flow.engines?.find((e) => e.name === 'mysql')
       return !engine ? null : engine.available ? { available: true }
@@ -43,7 +40,7 @@ export function siteData({ s, c, curr, act }) {
   watch(() => s.login, (login) => {
     if (!login) return
     open = undefined
-    Object.assign(flow, { variable: null, database: null, password: '', retry: false, changes: {}, engines: null, transfers: [] })
+    Object.assign(flow, { variable: null, database: null, password: '', retry: false, changes: {}, engines: null })
   }, { flush: 'sync' })
 
   const reason = (e) => e.code === 'review_required' ? 'Enter your operator password.'
@@ -192,11 +189,11 @@ export function siteData({ s, c, curr, act }) {
     if (action === 'database-create') void readEngines()
     Object.assign(flow, { password: '', retry: false })
     flow.database = {
-      action, site, database, user, connection: action === 'details' ? connectionFor(database) : null, sample: false,
+      action, site, database, user, connection: action === 'details' ? connectionFor(database) : null,
       continuing: action === 'database-create' ? database?.status === 'incomplete' && !database.removing : user?.status === 'incomplete',
       requires: confirmed.includes(action) ? ['password'] : [],
       get mysql() { return flow.mysql },
-      submit: (input, progress) => (action === 'database-export' ? exportDatabase : changeDatabase)(site, action, input, progress)
+      submit: (input, progress) => changeDatabase(site, action, input, progress)
     }
   }
   async function changeDatabase(site, action, input, progress) {
@@ -225,65 +222,6 @@ export function siteData({ s, c, curr, act }) {
         message: messages[action], password: answer.password, ...(created && { created }),
         detail: action === 'database-user-remove' ? 'The database connections for ' + input.name + ' are closed.'
           : action === 'database-app-password' ? 'Both restarts finished. The site is using the new password.' : ''
-      }
-    } finally { stop() }
-  }
-
-  // The server records a completed download only when it hears of it.
-  async function endExport(job, whole, signal) {
-    for (let wait = 500; !signal.aborted; wait *= 2) {
-      try { return await c.exportEnd(job, whole) } catch (e) {
-        if (e?.status >= 400 && e.status < 500 || wait > 8000) return
-      }
-      await sleep(wait, signal)
-    }
-  }
-
-  // An export runs on when its dialog closes, so its progress stays with the
-  // site. Nothing here keeps the password or a part of the file.
-  async function exportDatabase(site, action, input, progress) {
-    if (flow.transfers.some((t) => t.siteId === site.id && t.running)) return { error: 'An export is already running for this site.' }
-    const { signal, stop } = untilSignOut()
-    const row = reactive({ id: crypto.randomUUID(), siteId: site.id, name: input.database, running: true, message: 'Exporting', detail: '', current: 0, total: 0 })
-    const report = (text, current = 0, total = 0) => {
-      Object.assign(row, { detail: text, current, total })
-      progress(text, current, total)
-    }
-    const end = (message, detail, warning) => {
-      Object.assign(row, { running: false, message, detail, warning })
-      return warning ? { error: detail } : { message, detail }
-    }
-    const failed = (detail) => end('Export failed', detail, true)
-    try {
-      let job, view
-      try {
-        ({ jobId: job } = await send(site, action, input, signal))
-      } catch (e) {
-        return { error: e.uncertain ? lost : reason(e) }
-      }
-      flow.transfers = [row, ...flow.transfers.filter((t) => t.siteId !== site.id || t.name !== row.name)]
-      try {
-        view = await follow(site, job, '', signal, (v) => { if (v.kind === 'working') report(v.text) })
-      } catch (e) {
-        c.lookupFailure(e)
-      }
-      if (signal.aborted) return {}
-      if (view?.kind !== 'done') return failed(view?.text || unread)
-      let whole = false
-      try {
-        const file = await collect((number) => c.exportPart(job, number, signal), signal,
-          (received, total) => report('Downloading ' + size(received) + ' of ' + size(total) + '…', received, total), (ms) => sleep(ms, signal))
-        signal.throwIfAborted()
-        const name = input.database + '-' + new Date().toISOString().slice(0, 10) + '.sql.gz'
-        save(file, name)
-        whole = true
-        return end(messages[action], name + ' · Export again if you need another copy.', false)
-      } catch (e) {
-        if (signal.aborted) return {}
-        return failed(e.status === 404 ? 'The server no longer has this copy. No file was saved. Export again.' : 'The download stopped. No file was saved. Export again.')
-      } finally {
-        // The server deletes its copy now, or after an hour without this.
-        if (!signal.aborted) void endExport(job, whole, signal)
       }
     } finally { stop() }
   }

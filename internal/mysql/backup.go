@@ -101,15 +101,6 @@ func Dump(ctx context.Context, d site.Database, f *os.File, at *time.Time, to io
 	if valid(d) != nil || d.State != "complete" {
 		return errors.New("finish database provisioning before backup")
 	}
-	if err := take(ctx, d, at, to, false, false); err != nil {
-		return err
-	}
-	return checkCopy(ctx, f)
-}
-
-// take writes the dump, or only its definitions. An export leaves out the name
-// of the database.
-func take(ctx context.Context, d site.Database, at *time.Time, to io.Writer, exporting, definitions bool) error {
 	var last uint64
 	err := timed(ctx, "dump", database.DataLimit, func(ctx context.Context) error {
 		// Everything saved before this moment is in the copy.
@@ -124,7 +115,7 @@ func take(ctx context.Context, d site.Database, at *time.Time, to io.Writer, exp
 		if *at, err = time.Parse(time.RFC3339Nano, stamp); err != nil {
 			return err
 		}
-		return export(ctx, d, to, last, exporting, definitions)
+		return export(ctx, d, to, last)
 	})
 	if err != nil {
 		if last > 0 && ctx.Err() == nil && !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, errTableChange) {
@@ -132,21 +123,17 @@ func take(ctx context.Context, d site.Database, at *time.Time, to io.Writer, exp
 		}
 		return errors.Join(err, endCopy(ctx, d, last))
 	}
-	return nil
-}
-
-func checkCopy(ctx context.Context, f *os.File) error {
-	if _, err := f.Seek(0, io.SeekStart); err != nil {
+	if _, err = f.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
-	if err := timed(ctx, "dump validation", database.DataLimit, func(ctx context.Context) error { return readBack(ctx, f) }); err != nil {
+	if err = timed(ctx, "dump validation", database.DataLimit, func(ctx context.Context) error { return readBack(ctx, f) }); err != nil {
 		return err
 	}
-	_, err := f.Seek(0, io.SeekStart)
+	_, err = f.Seek(0, io.SeekStart)
 	return err
 }
 
-func export(parent context.Context, d site.Database, to io.Writer, last uint64, exporting, definitions bool) error {
+func export(parent context.Context, d site.Database, to io.Writer, last uint64) error {
 	ctx, cancel := context.WithCancelCause(parent)
 	defer cancel(nil)
 	defaults, err := admin(ctx, "SELECT CONCAT('ALTER DATABASE CHARACTER SET ',DEFAULT_CHARACTER_SET_NAME,' COLLATE ',DEFAULT_COLLATION_NAME,';') FROM information_schema.SCHEMATA WHERE SCHEMA_NAME='"+d.Physical()+"';")
@@ -156,13 +143,9 @@ func export(parent context.Context, d site.Database, to io.Writer, last uint64, 
 	if defaults == "" {
 		return errors.New("cannot read the managed database")
 	}
-	args := []string{"--no-defaults", "--socket=" + socket, "--user=root", "--default-character-set=utf8mb4",
+	cmd := helper.Command(ctx, "/usr/bin/mysqldump", "--no-defaults", "--socket="+socket, "--user=root", "--default-character-set=utf8mb4",
 		"--single-transaction", "--quick", "--skip-lock-tables", "--skip-add-locks", "--routines", "--triggers", "--no-tablespaces",
-		"--set-gtid-purged=OFF", "--column-statistics=0", "--hex-blob", "--skip-dump-date"}
-	if definitions {
-		args = append(args, "--no-data")
-	}
-	cmd := helper.Command(ctx, "/usr/bin/mysqldump", append(args, d.Physical())...)
+		"--set-gtid-purged=OFF", "--column-statistics=0", "--hex-blob", "--skip-dump-date", d.Physical())
 	cmd.Env = environment("")
 	out, err := cmd.StdoutPipe()
 	if err != nil {
@@ -180,23 +163,14 @@ func export(parent context.Context, d site.Database, to io.Writer, last uint64, 
 		watch(ctx, d, last, done, cancel)
 	}()
 	sink := &database.Sink{To: to}
-	packed := bufio.NewWriterSize(sink, 64<<10)
-	z, _ := gzip.NewWriterLevel(packed, gzip.BestSpeed)
-	if exporting {
-		err = rewriteExport(ctx, z, out, defaults+"\n")
-	} else {
-		err = rewrite(z, out, defaults+"\n")
-	}
-	if err = errors.Join(err, z.Close(), packed.Flush()); err != nil {
+	z, _ := gzip.NewWriterLevel(sink, gzip.BestSpeed)
+	if err = errors.Join(rewrite(z, out, defaults+"\n"), z.Close()); err != nil {
 		cancel(err)
 	}
 	failed := cmd.Wait()
 	close(done)
 	<-watched
-	var obstacle *database.Obstacle
 	switch view := brokenView.FindStringSubmatch(problem.String()); {
-	case errors.As(err, &obstacle):
-		return obstacle
 	case sink.Err != nil:
 		return sink.Err
 	case errors.Is(context.Cause(ctx), errTableChange):
@@ -262,15 +236,47 @@ func endCopy(parent context.Context, d site.Database, last uint64) error {
 	return database.ErrDumpCleanup
 }
 
+// ends keeps the beginning and the end of what goes through it.
+type ends struct{ first, last []byte }
+
+func (e *ends) Write(p []byte) (int, error) {
+	if n := len(firstLine) - len(e.first); n > 0 {
+		e.first = append(e.first, p[:min(n, len(p))]...)
+	}
+	e.last = append(e.last, p[max(0, len(p)-64):]...)
+	e.last = e.last[max(0, len(e.last)-64):]
+	return len(p), nil
+}
+
+type reader struct {
+	ctx context.Context
+	io.Reader
+}
+
+func (r reader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.Reader.Read(p)
+}
+
 // readBack reads a whole copy. The last line is there only when mysqldump got
 // to the end.
 func readBack(ctx context.Context, f io.Reader) error {
-	first, last, err := database.ReadText(ctx, f)
+	bad := errors.New("unreadable MySQL dump")
+	z, err := gzip.NewReader(f)
 	if err != nil {
-		return err
+		return bad
 	}
-	if !strings.HasPrefix(first, firstLine) || !strings.HasSuffix(strings.TrimRight(last, "\n"), "\n"+lastLine) {
-		return database.ErrUnreadable
+	var e ends
+	if _, err = io.Copy(&e, reader{ctx, z}); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return bad
+	}
+	if string(e.first) != firstLine || !strings.HasSuffix(strings.TrimRight(string(e.last), "\n"), "\n"+lastLine) {
+		return bad
 	}
 	return nil
 }

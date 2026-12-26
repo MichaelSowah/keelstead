@@ -135,7 +135,6 @@ export function databaseRecords(
           password &&
           open('Continue password change', 'database-app-password', site, db, app),
         available(db) && open('Add user', 'database-user-add', site, db),
-        available(db) && open('Export', 'database-export', site, db),
         available(db) &&
           guardDatabaseAction(
             site,

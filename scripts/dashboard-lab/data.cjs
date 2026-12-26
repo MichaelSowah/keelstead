@@ -2,8 +2,7 @@
 // Databases, their users and a site's variables. The API, review, password
 // check and queue are real. Only the executor is simulated.
 const assert = require('node:assert/strict')
-const { readdirSync, readFileSync, unlinkSync, writeFileSync } = require('node:fs')
-const { gunzipSync } = require('node:zlib')
+const { unlinkSync, writeFileSync } = require('node:fs')
 
 module.exports = async function data({ p, base, site, report, check, sizes, dialog, asks }) {
   const squash = (s) => s.replace(/\s+/g, ' ').trim()
@@ -27,85 +26,15 @@ module.exports = async function data({ p, base, site, report, check, sizes, dial
     await p.getByRole('listbox').waitFor({ state: 'detached' })
   }
 
-  // The databases of a site. Files are imported with the developer's own tool.
+  // The databases of a site. Files go in and out with the developer's own tool.
   await p.goto(base + site + '#database')
   const databases = p.locator('#databases')
   const users = p.locator('#database-users')
   await databases.locator('tbody tr').first().waitFor()
   assert.match((await rows(databases))[0], /^app Main · PostgreSQL 16 app_owner 342 MiB Ready\b/)
-  assert.equal(await databases.getByRole('button', { name: 'Import', exact: true }).count(), 0)
-
-  // An export. Its second part is lost once and asked for again. The window is
-  // closed meanwhile, so the page of the site shows the rest.
-  const part = '**/api/v1/jobs/*/export/parts/1'
-  let lost = 0
-  let release
-  const held = new Promise((done) => { release = done })
-  await p.route(part, async (r) => {
-    if (lost++) return r.fallback()
-    await held
-    return r.abort()
-  })
-  await databases.getByRole('button', { name: 'Export', exact: true }).click()
-  await dialog().getByText(/The site stays online/).waitFor()
-  await inside('Prepare export').click()
-  assert.equal(sent('database-export/preview'), 0, 'the password is asked for first')
-  await asks('', true)
-  await sizes('database-export', async () => {})
-  await inside('Prepare export').click()
-  await dialog().getByText(/^Downloading 1 MiB of 2\.\d MiB…$/).waitFor({ timeout: 12000 })
-  await check('database-exporting')
-  assert.equal(readdirSync('/tmp/exports').length, 1)
-  await dialog().getByRole('button', { name: 'Close', exact: true }).click()
-  await closed()
-  const transfer = p.locator('.transferStatus')
-  await transfer.getByText(/^Downloading 1 MiB/).waitFor()
-  await sizes('database-export-running', async () => {})
-  const [download] = await Promise.all([p.waitForEvent('download'), release()])
-  assert.match(download.suggestedFilename(), /^app-\d{4}-\d\d-\d\d\.sql\.gz$/)
-  const text = gunzipSync(readFileSync(await download.path())).toString()
-  assert.deepEqual([text.length, /^-- Example database\n-- [0-9a-f]+\n$/.test(text)], [24 + (5 << 20), true])
-  await transfer.getByText('app · Download started', { exact: true }).waitFor()
-  assert.equal(lost, 2)
-  await p.unroute(part)
-  for (let i = 0; readdirSync('/tmp/exports').length; i++) {
-    assert(i < 50, 'the server kept its copy')
-    await p.waitForTimeout(100)
+  for (const name of ['Import', 'Export']) {
+    assert.equal(await databases.getByRole('button', { name, exact: true }).count(), 0, name)
   }
-  await check('database-exported')
-  await transfer.getByRole('button', { name: 'Dismiss result for app', exact: true }).click()
-  await transfer.waitFor({ state: 'detached' })
-
-  // One that would lose a protection names it, here and on the job's page.
-  writeFileSync('/tmp/refuse', '')
-  await databases.getByRole('button', { name: 'Export', exact: true }).click()
-  await asks('', true)
-  await inside('Prepare export').click()
-  const refusal = /The policy members_only on public\.subscriptions \(app_app\) depends on the account in brackets\.[\s\S]*Nothing was copied\./
-  await dialog().getByText(refusal).waitFor({ timeout: 12000 })
-  await sizes('database-export-refused', async () => {})
-  unlinkSync('/tmp/refuse')
-  await dialog().getByRole('button', { name: 'Close', exact: true }).click()
-  await closed()
-  await p.goto(base + '/server/activity')
-  await p.locator('.jobs').waitFor()
-  await p.locator('.jobs').getByRole('button', { name: 'Details' }).first().click()
-  await dialog().getByText(refusal).waitFor()
-  await inside('Close').click()
-  await closed()
-  await p.getByRole('tab', { name: 'Audit trail', exact: true }).click()
-  const trail = p.locator('.records tbody tr')
-  await trail.filter({ hasText: 'Database download completed' }).waitFor()
-  const downloads = (await rows(p.locator('.records'))).filter((r) => r.startsWith('Database download'))
-  assert.deepEqual(downloads.map((r) => r.split(' ', 3).join(' ')), ['Database download completed', 'Database download started'])
-  await trail.filter({ hasText: 'Database download started' }).getByRole('button', { name: 'Details' }).click()
-  await dialog().getByText('Database download started', { exact: true }).waitFor()
-  await check('database-download-audit')
-  await inside('Done').click()
-  await closed()
-  await p.goto(base + site + '#database')
-  await databases.locator('tbody tr').first().waitFor()
-
   await databases.getByRole('button', { name: 'Connect', exact: true }).click()
   await dialog().getByText('Connection variables', { exact: true }).waitFor()
   const connection = await dialog().innerText()

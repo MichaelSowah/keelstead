@@ -170,20 +170,6 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 		}
 		return
 	}
-	if path, ok := strings.CutPrefix(r.URL.Path, "/api/v1/jobs/"); ok {
-		// The prepared file of an export, part by part.
-		target, step, _ := strings.Cut(path, "/export/")
-		data, e := io.ReadAll(io.LimitReader(r.Body, 3))
-		if e != nil || string(data) != "{}" || len(target) != 36 || len(r.Header.Values("Idempotency-Key")) != 0 || r.Header.Get("Content-Type") != "application/json" {
-			return
-		}
-		if step == "done" || step == "stop" {
-			q.Action, q.Target = "database_"+step, target
-		} else if number, ok := strings.CutPrefix(step, "parts/"); ok && partNumber.MatchString(number) {
-			q.Action, q.Target, q.Cursor = "database_part", target, number
-		}
-		return
-	}
 	if strings.HasPrefix(r.URL.Path, "/api/v1/audit/export") {
 		raw, e := io.ReadAll(io.LimitReader(r.Body, 2049))
 		if e != nil || len(raw) > 2048 || r.Header.Get("Content-Type") != "application/json" {

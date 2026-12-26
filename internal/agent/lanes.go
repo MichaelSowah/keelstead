@@ -19,14 +19,11 @@ const (
 	claimedStates    = "(" + claimedValues + ")"
 	indexedStates    = "('waiting','running')"
 	captureOps       = "'host-backup','site-backup-offsite'"
-	// Everything that makes a copy takes the backup slot, one at a time. A
-	// rollback of the site stops it, and other database work goes on.
-	copyOps     = captureOps + ",'database-export'"
-	archiveOps  = "'site-verify','host-verify','site-push','host-push'"
-	mutationOps = "'database-create','database-user-add','database-user-password','database-user-remove','site-schedule','host-schedule','site-unschedule','host-unschedule','stage-copy-uploads'"
-	ioOps       = archiveOps + "," + mutationOps
-	retireOps   = "'retire','stage-retire'"
-	longOps     = copyOps + "," + ioOps
+	archiveOps       = "'site-verify','host-verify','site-push','host-push'"
+	mutationOps      = "'database-create','database-user-add','database-user-password','database-user-remove','site-schedule','host-schedule','site-unschedule','host-unschedule','stage-copy-uploads'"
+	ioOps            = archiveOps + "," + mutationOps
+	retireOps        = "'retire','stage-retire'"
+	longOps          = captureOps + "," + ioOps
 	// A joined update holds its site between stages, not the executor, so a
 	// rollback of any other site never waits for all of it. So does a setup.
 	updateOps   = "'update','setup','setup-continue'"
@@ -52,7 +49,7 @@ func dataPhase(op string) string {
 	if !verbPattern.MatchString(op) {
 		return ""
 	}
-	if strings.Contains(copyOps, "'"+op+"'") {
+	if strings.Contains(captureOps, "'"+op+"'") {
 		return "capture"
 	}
 	if strings.Contains(ioOps, "'"+op+"'") {

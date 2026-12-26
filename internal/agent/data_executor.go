@@ -76,7 +76,7 @@ func (q *Queue) dataCandidate(ctx context.Context, state blockers, lane string) 
 	verbs := ioOps
 	switch lane {
 	case "capture":
-		verbs = copyOps
+		verbs = captureOps
 	case "update":
 		verbs = updateOps
 	}
@@ -118,12 +118,6 @@ func (q *Queue) runLane(ctx context.Context, lane string) (bool, error) {
 	}
 	if err != nil || j.ID == "" {
 		return false, err
-	}
-	exporting := j.Operation == management.ExportDatabase
-	if exporting && !q.ownedExport(j.ID) {
-		q.mu.Lock()
-		defer q.mu.Unlock()
-		return true, q.store.finish(j.ID, Result{Cancelled, "session ended"})
 	}
 	wait, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
@@ -203,9 +197,6 @@ func (q *Queue) runLane(ctx context.Context, lane string) (bool, error) {
 		}
 	} else if result.State != Cancelled && result.State != Success && result.State != Failed && result.State != Review && (lane != "update" || result.State != Switched) {
 		result = Result{Review, "interrupted background job"}
-	}
-	if exporting {
-		q.finishExport(j.ID, result.State == Success)
 	}
 	q.notify()
 	return true, q.store.finish(j.ID, result)

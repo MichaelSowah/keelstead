@@ -1,16 +1,12 @@
 <script setup>
 import { unfinishedDatabase } from '../dashboard/database.js'
 import DatabaseNotice from '../dashboard/DatabaseNotice.vue'
-import DatabaseTransfers from '../dashboard/DatabaseTransfers.vue'
 import SiteResult from '../dashboard/SiteResult.vue'
 import { computed } from 'vue'
 import { useDashboard } from '../dashboard/context.js'
 const { curr, s } = useDashboard()
 const flow = s.flow
 const unfinished = computed(() => unfinishedDatabase(curr.value))
-const transfers = computed(() =>
-  s.page === 'Database' ? flow.transfers.filter((t) => t.siteId === curr.value?.id) : []
-)
 const runs = computed(() => flow.runs.filter((r) => !curr.value || r.a.id === curr.value.id))
 </script>
 <template>
@@ -53,9 +49,8 @@ const runs = computed(() => flow.runs.filter((r) => !curr.value || r.a.id === cu
       </UButton>
     </div>
   </div>
-  <div v-if="unfinished || transfers.length" class="reviewResults">
+  <div v-if="unfinished" class="reviewResults">
     <DatabaseNotice />
-    <DatabaseTransfers />
   </div>
   <SiteResult />
   <Teleport :key="curr?.id" v-if="curr?.container && s.page === 'Settings'" defer to="#environment">

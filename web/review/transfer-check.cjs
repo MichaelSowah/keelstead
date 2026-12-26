@@ -56,17 +56,6 @@ async function exercise(browser, width) {
         .getByText(text, { exact: typeof text === 'string' })
         .first()
         .waitFor()
-    async function cardWidth(name) {
-      const card = p.locator('.transferStatus').filter({ hasText: name + ' · ' })
-      await card.waitFor()
-      assert.equal(await card.count(), 1)
-      const box = await card.boundingBox()
-      const title = await p.locator('.siteTitle').boundingBox()
-      const actions = await p.locator('.siteTitle .flowActions').boundingBox()
-      assert(box.y >= actions.y + actions.height - 1, 'transfer belongs below the actions')
-      assert(Math.abs(box.x - title.x) < 2 && Math.abs(box.width - title.width) < 2, 'full-width transfer')
-      return box.width
-    }
     async function choose(label, option) {
       await p.getByRole('combobox', { name: label, exact: true }).click()
       await p.getByRole('option', { name: option, exact: true }).click()
@@ -108,19 +97,7 @@ async function exercise(browser, width) {
       await click('Inspect', row('reports'))
       await see('5 at a time')
       await done()
-      await click('Export', row('orders'))
-      await password.fill('test-only')
-      const file = p.waitForEvent('download')
-      await click('Prepare export', dialog)
-      await click('Close', dialog)
-      await see(/orders · Exporting/)
-      const exportWidth = await cardWidth('orders')
-      assert.equal((await file).suggestedFilename(), 'orders-sample.sql')
-      await see(/orders · Download started/)
-      assert.equal(await button('Download').count(), 0)
-      assert.equal(await cardWidth('orders'), exportWidth)
-      await click('Dismiss result for orders')
-      console.log(width, 'both tunnels, inspect, new database, export download')
+      console.log(width, 'both tunnels, inspect and new database')
     }
     if (process.env.CHECK_PART !== 'transfers') {
       await open('101/staging')

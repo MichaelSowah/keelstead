@@ -2,7 +2,6 @@ import { forgetSetting } from './live/runtime'
 import { actionPath } from './api'
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { readPart } from './export'
 import { Failure, request, validID, validBackupList, validDatabase, validSettings, validStaging, validServer, validServices, validServerBackups, validDiskUsage, validAudit, validServerSettings, validLogPage, validHistory, validDomain, validRelease, validSiteItem, validSiteRelease, validSummary, type Session, type Page, type Job, type JobPage, type JobView, type Environment, type Release, type SiteRelease, type Domain, type Database, type BackupList, type SiteSettings, type Staging, type ServerFacts, type MetricHistory, type HistoryRange, type ServiceList, type ServerBackups, type DiskUsage, type AuditList, type ServerSettings, type LogPage, type LogLine } from './api'
 import { pending } from './presentation'
 
@@ -625,21 +624,6 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
       return await request('audit/export'+(step?'/'+step:''),signal,{proof,action:{body,key}})
     }catch(e){if(!signal.aborted)lookupFailure(e);throw e}
   }
-  // A prepared database copy, read in parts and then deleted on the server.
-  async function exportPart(job: string, number: number, signal: AbortSignal) {
-    if (!session.value || !proof) throw new Failure(401)
-    try {
-      const part = await readPart(job, number, proof, signal)
-      // The server counts every part as use of the session. Follow it, or this
-      // page would sign out in the middle of a long download.
-      if (Date.parse(expires.value) - Date.now() < 600000) await check(signal)
-      return part
-    } catch (e) { if (!signal.aborted) lookupFailure(e); throw e }
-  }
-  // The page has the whole file, or gave up. The server deletes its copy.
-  async function exportEnd(job: string, whole: boolean) {
-    if (session.value && proof) await request('jobs/' + job + '/export/' + (whole ? 'done' : 'stop'), AbortSignal.timeout(15000), { proof, action: { body: {} } })
-  }
-  return { auditRequest, exportPart, exportEnd, applicationRequest, backup, confirmBackup, lookupFailure, session, canLogin, password, expires, login, logout, menu, refresh, notice, busy,
+  return { auditRequest, applicationRequest, backup, confirmBackup, lookupFailure, session, canLogin, password, expires, login, logout, menu, refresh, notice, busy,
     page, pageMigrations, moreSites, site, releases, recent, domains, databases, backupList, settings, staging, server, metricHistory, services, serverBackups, storage, audit, serverSettings, logs, loadLogs, range, chooseRange, job, jobs, view, chooseView, pageJobs, jobCursors, jobSize, cursors, cooldown, now, paused }
 }

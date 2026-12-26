@@ -1,10 +1,7 @@
 package agent
 
 import (
-	"bytes"
-	"compress/gzip"
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"github.com/google/uuid"
@@ -21,36 +18,6 @@ import (
 	"testing"
 	"time"
 )
-
-// The host's part of an export: a small file that takes three parts.
-const exportDir = "/tmp/exports/"
-
-func (demoHost) OpenExport(id string) (*os.File, error) { return os.Open(exportDir + id) }
-
-func (demoHost) SweepExports(keep []string) error {
-	entries, _ := os.ReadDir(exportDir)
-	for _, e := range entries {
-		if !slices.Contains(keep, e.Name()) {
-			_ = os.Remove(exportDir + e.Name())
-		}
-	}
-	return nil
-}
-
-func makeExport(id string) error {
-	noise := make([]byte, 5<<19)
-	_, _ = rand.Read(noise)
-	var b bytes.Buffer
-	z := gzip.NewWriter(&b)
-	fmt.Fprintf(z, "-- Example database\n-- %x\n", noise)
-	if err := z.Close(); err != nil {
-		return err
-	}
-	if err := os.MkdirAll(exportDir, 0700); err != nil {
-		return err
-	}
-	return os.WriteFile(exportDir+id, b.Bytes(), 0600)
-}
 
 type demoHost struct {
 	*readHost
@@ -335,7 +302,7 @@ var data = struct {
 }{databases: map[string][]management.Database{}, variables: map[string][]management.Variable{}, pending: map[string]bool{},
 	chosen: map[string]management.Selection{}, restarts: map[string]bool{}}
 
-func demoDatabase(name, engine, owner string, main bool, names []string) management.Database {
+func database(name, engine, owner string, main bool, names []string) management.Database {
 	app := name[:min(len(name), 28)] + "_app"
 	kind := "postgresql-16"
 	if engine == site.MySQL {
@@ -365,7 +332,7 @@ func firstDatabases(id string) ([]management.Database, error) {
 		if name == "" {
 			name = "app"
 		}
-		d := demoDatabase(name, f.DatabaseEngine, name+"_owner", true, f.Spec().ConnectionNames(f.DatabaseEngine, nil))
+		d := database(name, f.DatabaseEngine, name+"_owner", true, f.Spec().ConnectionNames(f.DatabaseEngine, nil))
 		d.Applied = true
 		return []management.Database{d}, nil
 	}
@@ -374,7 +341,7 @@ func firstDatabases(id string) ([]management.Database, error) {
 	}
 	for i := 0; i <= 26; i++ {
 		if v := sample(i); v.ID == id {
-			d := demoDatabase("app", site.PostgreSQL, "app_owner", true, []string{"DATABASE_URL", "DB_HOST", "DB_PASSWORD"})
+			d := database("app", site.PostgreSQL, "app_owner", true, []string{"DATABASE_URL", "DB_HOST", "DB_PASSWORD"})
 			d.Applied = true
 			switch v.Type {
 			case "static", "proxy":
@@ -422,7 +389,7 @@ func apply(job, id, op string) {
 				names[n] = strings.ToUpper(in.Name) + "_" + names[n]
 			}
 		}
-		list = append(list, demoDatabase(in.Name, in.Engine, in.Owner, len(list) == 0, names))
+		list = append(list, database(in.Name, in.Engine, in.Owner, len(list) == 0, names))
 	case "database-user-add":
 		list[at].Users = append(slices.Clone(list[at].Users), management.DatabaseUser{Name: in.Name, Permission: in.Permission, Status: "ready"})
 	case "database-user-remove":
@@ -791,14 +758,6 @@ func TestLocalDashboard(t *testing.T) {
 					created[id] = f
 				}
 			}
-			if result.Job.Operation == management.ExportDatabase {
-				if _, err := os.Stat("/tmp/refuse"); err == nil {
-					out = Result{Failed, "export_needs_account: policy members_only on public.subscriptions (app_app)"}
-				} else if err := makeExport(result.Job.ID); err != nil {
-					t.Error(err)
-				}
-				l.queue.finishExport(result.Job.ID, out.State == Success)
-			}
 			if out.State == Success {
 				apply(result.Job.ID, result.Job.EnvironmentID, result.Job.Operation)
 			}
@@ -807,7 +766,7 @@ func TestLocalDashboard(t *testing.T) {
 			}
 		}
 		return result
-	}, l.exportPart, dashboard{files: files})))
+	}, dashboard{files: files})))
 }
 
 func (h demoHost) ManagementDeployment(ctx context.Context, id, op string, in management.Selection) (management.DeploymentPlan, Binding, error) {
@@ -906,7 +865,7 @@ func (h demoHost) ManagementDeployment(ctx context.Context, id, op string, in ma
 		if in.Name == "taken" {
 			return p, b, site.InField(site.FieldName, Refusal("name_taken"))
 		}
-	case "database-user-add", "database-user-password", "database-user-remove", "database-app-password", management.ExportDatabase:
+	case "database-user-add", "database-user-password", "database-user-remove", "database-app-password":
 		p.Database, p.DatabaseUser, p.Permission = in.Database, in.Name, in.Permission
 	}
 	if op == "worker-enable" {

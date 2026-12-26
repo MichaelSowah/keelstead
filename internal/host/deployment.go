@@ -117,9 +117,6 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 	if management.DatabaseUserAction(op) {
 		return m.databaseUserReview(ctx, db, s, b, p, in)
 	}
-	if op == management.ExportDatabase {
-		return exportReview(s, b, p, in)
-	}
 	if op == management.ApplicationPassword {
 		return applicationPlan(db, s, b, p, in)
 	}

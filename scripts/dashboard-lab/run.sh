@@ -18,8 +18,10 @@ test -f cmd/keelstead-api/dist/manifest.json
 # The overlay exists only in this test binary. Use the actual HTTP handlers,
 # authorization and SQLite queue, with a deterministic host inspection fixture.
 sed 's/package main/package agent/' cmd/keelstead-api/pages.go > "$base/pages.txt"
+cp internal/management/session.go "$base/session.txt"
+echo 'func LabHandler(f func(*Request)Response,p http.Handler) http.Handler { return previewHTTP(f,managementHTTP(sessionHTTP(f),p)) }' >> "$base/session.txt"
 cat > "$base/overlay.json" <<END
-{"Replace":{"$PWD/internal/management/dashboard_lab.go":"$lab/parts.txt","$PWD/internal/agent/lab_pages_test.go":"$base/pages.txt","$PWD/internal/agent/browser_test.go":"$base/server.txt","$PWD/internal/routing/dashboard_lab_test.go":"$lab/routes.txt"}}
+{"Replace":{"$PWD/internal/management/session.go":"$base/session.txt","$PWD/internal/agent/lab_pages_test.go":"$base/pages.txt","$PWD/internal/agent/browser_test.go":"$base/server.txt","$PWD/internal/routing/dashboard_lab_test.go":"$lab/routes.txt"}}
 END
 GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go test -c -overlay="$base/overlay.json" -o "$base/fixture" ./internal/agent
 OUTPUT="$base/Caddyfile" go test -overlay="$base/overlay.json" -run '^TestLabConfig$' ./internal/routing

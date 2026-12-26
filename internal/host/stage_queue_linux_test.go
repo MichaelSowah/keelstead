@@ -46,7 +46,7 @@ func stageSession(t *testing.T, m SiteManager) (*agent.Queue, management.Handler
 
 	q, e := agent.Open(queue, read(t, m.host.key()), m)
 	must(t, e)
-	call, _ := q.Management(func() string { return stageAuthority })
+	call := q.Management(func() string { return stageAuthority })
 	challenge := call(ctx, management.Request{Host: stageAuthority, Action: "session"})
 	login := call(ctx, management.Request{Host: stageAuthority, Origin: "https://" + stageAuthority, Action: "login", Challenge: challenge.Challenge, Proof: challenge.Proof, Password: []byte(password)})
 	if login.Code != "login_ok" {
@@ -133,7 +133,7 @@ func stagedQueue(t *testing.T, offline func(SiteManager, string, []string)) {
 	q, e := agent.Open(filepath.Join(m.host.data, "queue.db"), read(t, m.host.key()), m)
 	must(t, e)
 	defer q.Close()
-	call, _ = q.Management(func() string { return stageAuthority })
+	call = q.Management(func() string { return stageAuthority })
 	for i, r := range submissions {
 		out := call(ctx, r)
 		if out.Code != "replayed" || out.Submission.JobID != ids[i] {

@@ -108,10 +108,7 @@ func CheckSockets() error {
 	if err = checkNode(HTTP, os.ModeSocket|0660, c.GID); err != nil {
 		return err
 	}
-	if err = checkNode(Control, os.ModeSocket|0660, a.GID); err != nil {
-		return err
-	}
-	return checkNode(Parts, os.ModeSocket|0660, a.GID)
+	return checkNode(Control, os.ModeSocket|0660, a.GID)
 }
 
 // Only the explicitly typed API operations cross this boundary.
@@ -176,7 +173,6 @@ type Response struct {
 	ServerBackups  *ServerBackups    `json:",omitempty"`
 	Storage        *DiskUsage        `json:",omitempty"`
 	Audit          *AuditList        `json:",omitempty"`
-	Part           *Part             `json:",omitempty"`
 	ServerSettings *ServerSettings   `json:",omitempty"`
 	Logs           *LogPage          `json:",omitempty"`
 	Job            *JobStatus        `json:",omitempty"`
@@ -258,13 +254,14 @@ func listen(path string, api Identity) (*net.UnixListener, error) {
 	return ln, nil
 }
 
-func serve(ctx context.Context, ln *net.UnixListener, uid uint32, limit int, answer func(context.Context, *net.UnixConn)) error {
+func serve(ctx context.Context, ln *net.UnixListener, uid uint32, version string, handle Handler) error {
 	defer ln.Close()
 	stop := context.AfterFunc(ctx, func() { ln.Close() })
 	defer stop()
 	var pending sync.WaitGroup
 	defer pending.Wait()
-	slots := make(chan struct{}, limit)
+	// Visits to private sites use slots of their own. See previewHTTP.
+	slots := make(chan struct{}, 8+previewChecks)
 	for {
 		c, e := ln.AcceptUnix()
 		if e != nil {
@@ -276,7 +273,7 @@ func serve(ctx context.Context, ln *net.UnixListener, uid uint32, limit int, ans
 		}
 		select {
 		case slots <- struct{}{}:
-			pending.Go(func() { defer func() { <-slots }(); answer(ctx, c) })
+			pending.Go(func() { defer func() { <-slots }(); respond(c, version, handle) })
 		default:
 			c.Close()
 		}
@@ -285,19 +282,14 @@ func serve(ctx context.Context, ln *net.UnixListener, uid uint32, limit int, ans
 
 // Run independently of the root CLI accept loop, the queue and the writer.
 // Missing optional components leave the CLI and running jobs alone.
-func Watch(ctx context.Context, version string, enabled func() bool, handle Handler, part PartHandler) {
-	// Visits to private sites use slots of their own. See previewHTTP.
-	sockets := []socket{
-		{path: Control, limit: 8 + previewChecks, answer: func(_ context.Context, c *net.UnixConn) { respond(c, version, handle) }},
-		{path: Parts, limit: partSlots, answer: func(ctx context.Context, c *net.UnixConn) { respondPart(ctx, c, version, part) }},
-	}
+func Watch(ctx context.Context, version string, enabled func() bool, handle Handler) {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for ctx.Err() == nil {
 		if enabled() {
 			if api, err := CheckParts(); err == nil {
-				if err = open(sockets, api); err == nil {
-					watchListeners(ctx, sockets, api, ticker.C, enabled)
+				if ln, err := listen(Control, api); err == nil {
+					watchListener(ctx, ln, api, version, ticker.C, enabled, handle)
 				}
 			}
 		}
@@ -309,64 +301,27 @@ func Watch(ctx context.Context, version string, enabled func() bool, handle Hand
 	}
 }
 
-// socket is one of the agent's listeners for the API, with how many requests
-// it answers at a time.
-type socket struct {
-	path   string
-	limit  int
-	answer func(context.Context, *net.UnixConn)
-	ln     *net.UnixListener
-}
-
-// open listens on every socket or on none.
-func open(sockets []socket, api Identity) error {
-	for i := range sockets {
-		ln, err := listen(sockets[i].path, api)
-		if err != nil {
-			for _, s := range sockets[:i] {
-				s.ln.Close()
-			}
-			return err
-		}
-		sockets[i].ln = ln
-	}
-	return nil
-}
-
-func watchListeners(parent context.Context, sockets []socket, api Identity, ticks <-chan time.Time, enabled func() bool) {
+func watchListener(parent context.Context, ln *net.UnixListener, api Identity, version string, ticks <-chan time.Time, enabled func() bool, handle Handler) {
 	ctx, stop := context.WithCancel(parent)
-	done := make(chan struct{}, len(sockets))
-	for _, s := range sockets {
-		go func() {
-			_ = serve(ctx, s.ln, api.UID, s.limit, s.answer)
-			done <- struct{}{}
-		}()
-	}
-	ended := 0
-	defer func() {
-		for stop(); ended < len(sockets); ended++ {
-			<-done
-		}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = serve(ctx, ln, api.UID, version, handle)
 	}()
+	defer func() { stop(); <-done }()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-done:
-			ended++
 			return
 		case <-ticks:
 			if !enabled() {
 				return
 			}
 			current, err := CheckParts()
-			if err != nil || current != api {
+			if err != nil || current != api || checkNode(Control, os.ModeSocket|0660, api.GID) != nil {
 				return
-			}
-			for _, s := range sockets {
-				if checkNode(s.path, os.ModeSocket|0660, api.GID) != nil {
-					return
-				}
 			}
 		}
 	}

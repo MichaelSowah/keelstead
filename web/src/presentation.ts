@@ -1,4 +1,4 @@
-import { dataMessages, exportObstacles } from './dataMessages.ts'
+import { dataMessages } from './dataMessages.ts'
 import { deploymentActions, type Release } from './api.ts'
 import { folderRefusals } from './folders.ts'
 import { sectionIcons, siteIcons, stateIcons } from './icons.ts'
@@ -44,9 +44,7 @@ export function nextDaily(daily: string, now = Date.now()) {
   const wait = [Math.floor(mins / 60) && Math.floor(mins / 60) + ' h', mins % 60 && mins % 60 + ' min'].filter(Boolean).join(' ')
   return next.toISOString().slice(0, 16).replace('T', ' ') + ' UTC · in ' + wait
 }
-export function jobResult(state: string, result: string, operation = '', detail = '') {
-  if (Object.hasOwn(exportObstacles, result))
-    return (detail ? 'The ' + detail : 'Something in this database') + ' ' + exportObstacles[result as keyof typeof exportObstacles] + ' Nothing was copied.'
+export function jobResult(state: string, result: string, operation = '') {
   if (operation === 'database-app-password' && (result === 'restart_failed' || result === 'user_incomplete'))
     return 'The application password change did not finish. In Database users, choose Change password for the application and then Continue.'
   if (Object.hasOwn(dataMessages, result)) return dataMessages[result as keyof typeof dataMessages]
@@ -119,7 +117,6 @@ const operations: Record<string, string> = {
   'database-user-password': 'Change database password',
   'database-user-remove': 'Remove database user',
   'database-app-password': 'Change application password',
-  'database-export': 'Export database',
   'uploads-enable': 'Enable persistent uploads',
   'stage-approve-repository': 'Staging · Approve repository',
   'stage-approve-origin': 'Staging · Approve origin',
@@ -175,8 +172,6 @@ const auditActions: Record<string, string> = {
     [op + '.accepted', jobName({ operation: op, scope: 'site' }) + ' requested'],
     [op + '.transition', jobName({ operation: op, scope: 'site' }) + ' status changed']
   ])),
-  'database-export.download-started': 'Database download started',
-  'database-export.download-completed': 'Database download completed',
   'stage-expiry.claimed': 'Automatic staging removal started',
   'stage-expiry.blocked': 'Automatic staging removal blocked',
   'session.login': 'Signed in',

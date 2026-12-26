@@ -3,7 +3,6 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import Modal from '@nuxt/ui/components/Modal.vue'
 import FlowSelect from './FlowSelect.vue'
 import CopyCommand from './CopyCommand.vue'
-import DatabaseProgress from './DatabaseProgress.vue'
 import DatabaseConnect from './DatabaseConnect.vue'
 import DatabaseEngine from './DatabaseEngine.vue'
 import {
@@ -22,7 +21,6 @@ const adding = action === 'database-user-add'
 const removing = action === 'database-user-remove'
 const application = action === 'database-app-password'
 const details = action === 'details'
-const exporting = action === 'database-export'
 const inspecting = action === 'inspect'
 const computer = ref(false)
 const resume = continuing && (creating || adding || removing)
@@ -30,7 +28,6 @@ const resumeLabel = creating ? 'Continue setup' : adding ? 'Continue adding' : '
 const title = resume
   ? resumeLabel
   : {
-      'database-export': 'Export database',
       inspect: 'Database user',
       'database-create': 'New database',
       'database-user-add': 'Add user',
@@ -41,7 +38,6 @@ const title = resume
     }[action]
 const submitLabel = computed(() => {
   if (resume) return resumeLabel
-  if (exporting) return 'Prepare export'
   if (creating) return 'Create database'
   if (adding) return 'Add user'
   if (removing) return 'Remove user'
@@ -70,8 +66,6 @@ const access = {
   migration: 'Read and write rows and create, change or drop tables in this database.'
 }
 const busy = ref('')
-const phase = ref(0)
-const phases = ref(0)
 const error = ref('')
 const message = ref('')
 const detail = ref('')
@@ -87,7 +81,7 @@ function clear() {
 }
 onBeforeUnmount(clear)
 function close() {
-  if (busy.value && !exporting) return
+  if (busy.value) return
   clear()
   emit('close')
 }
@@ -115,14 +109,12 @@ async function submit() {
     if (error.value) return
   }
   if (creating) input = { name: name.value, engine: engine.value, owner: owner.value }
-  else if (!application && !exporting) input.name = name.value
+  else if (!application) input.name = name.value
   if (adding) input.permission = permission.value
   busy.value = 'Saving…'
   try {
-    const result = await props.model.submit(input, (text, current = 0, total = 0) => {
+    const result = await props.model.submit(input, (text) => {
       if (!active) return
-      phase.value = current
-      phases.value = total
       busy.value = text
     })
     if (!active) return
@@ -149,7 +141,7 @@ async function submit() {
     :open="true"
     :title="title"
     :transition="false"
-    :dismissible="(!busy || exporting) && !password"
+    :dismissible="!busy && !password"
     :ui="{ overlay: 'ksShade', content: 'ksModal' }"
     @update:open="(open) => !open && close()"
   >
@@ -157,7 +149,7 @@ async function submit() {
       <div class="dialog dbDialog">
         <div class="between">
           <h2>{{ message || title }}</h2>
-          <UButton v-if="!busy || exporting" variant="link" class="ic" aria-label="Close" @click="close"
+          <UButton v-if="!busy" variant="link" class="ic" aria-label="Close" @click="close"
             ><Icon name="x"
           /></UButton>
         </div>
@@ -167,10 +159,6 @@ async function submit() {
         </p>
         <div v-if="busy" class="dbProgress" role="status">
           <div class="row"><Icon class="spin" name="loader" />{{ busy }}</div>
-          <DatabaseProgress v-if="phases" :value="phase" :max="phases" :label="busy" />
-          <small v-if="exporting"
-            >You can close this window. Follow progress on the site’s Database page.</small
-          >
         </div>
         <template v-else-if="inspecting">
           <dl>
@@ -284,18 +272,7 @@ async function submit() {
           </div>
         </template>
         <form v-else autocomplete="off" @submit.prevent="submit">
-          <template v-if="exporting">
-            <p>
-              Prepare a checked SQL copy of <strong>{{ database.name }}</strong> for download. The site stays
-              online.
-            </p>
-            <small
-              >Keep the download private. The server deletes its copy after download or one hour, whichever
-              comes first.</small
-            >
-            <small v-if="model.sample">Design review downloads a small example file.</small>
-          </template>
-          <template v-else-if="creating && continuing">
+          <template v-if="creating && continuing">
             <p>Finish creating this database with the original settings.</p>
             <dl>
               <div>

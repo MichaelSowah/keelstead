@@ -490,7 +490,6 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
     results: {},
     variable: null,
     database: null,
-    transfers: [],
     resolve,
     show,
     create,

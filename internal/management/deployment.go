@@ -219,18 +219,13 @@ func VariableAction(op string) bool { return op == "env-set" || op == "env-unset
 // sees. The site restarts twice.
 const ApplicationPassword = "database-app-password"
 
-// ExportDatabase makes a copy of a database that the browser downloads.
-const ExportDatabase = "database-export"
-
 // DatabaseUserAction reports a change of one login of a database.
 func DatabaseUserAction(op string) bool {
 	return op == "database-user-add" || op == "database-user-password" || op == "database-user-remove"
 }
 
 // DatabaseAction reports work on the database server.
-func DatabaseAction(op string) bool {
-	return op == "database-create" || op == ExportDatabase || DatabaseUserAction(op)
-}
+func DatabaseAction(op string) bool { return op == "database-create" || DatabaseUserAction(op) }
 
 // MakesPassword reports an action whose answer shows a new password once.
 func MakesPassword(op string) bool {
@@ -270,7 +265,7 @@ func Requires(p DeploymentPlan) []string {
 	switch p.Action {
 	case "retire", "approve-origin", "stage-approve-origin":
 	case "env-set", "env-unset", "stage-seed", "stage-copy-uploads", "site-unschedule", "host-unschedule", "audit-export",
-		"database-user-add", "database-user-password", ExportDatabase:
+		"database-user-add", "database-user-password":
 		domain = false
 	case "site-schedule", "host-schedule":
 		domain, password = false, p.EndsOffsite
@@ -452,7 +447,7 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 		if op == "database-user-add" {
 			ok = ok && take("permission") && slices.Contains(site.Permissions, in.Permission) && !errors.Is(site.UserName(in.Name), site.ErrName)
 		}
-	case ApplicationPassword, ExportDatabase:
+	case ApplicationPassword:
 		ok = take("database") && site.DatabaseName(in.Database) == nil
 	case "env-set", "env-unset":
 		ok = take("name") && site.ValidateChanges(map[string]site.Setting{in.Name: {}}) == nil

@@ -1,6 +1,4 @@
 // In-memory responses only. Keep generated passwords out of the site and job records.
-import { reactive } from 'vue'
-import { transfer } from './transfers.js'
 import {
   applicationUser,
   connectionFor,
@@ -65,7 +63,7 @@ export function applySaved(site) {
   for (const db of site.db) if (db.status === 'ready') db.applied = true
 }
 
-export function databaseActions(s, flow, job, helpers) {
+export function databaseActions(s, flow, job) {
   function dbAction(action, site, database, user) {
     const application = action === 'database-app-password'
     const continuing =
@@ -79,58 +77,9 @@ export function databaseActions(s, flow, job, helpers) {
       user,
       continuing,
       connection: action === 'details' ? connectionFor(database) : null,
-      sample: true,
       mysql: flow.mysql,
-      requires: [
-        'database-export',
-        'database-user-add',
-        'database-user-password'
-      ].includes(action)
-        ? ['password']
-        : [],
+      requires: ['database-user-add', 'database-user-password'].includes(action) ? ['password'] : [],
       async submit(input, progress) {
-        async function runTransfer(db) {
-          const previous = flow.transfers.findIndex((t) => t.siteId === site.id && t.name === db.name)
-          if (previous >= 0 && flow.transfers[previous].running)
-            return { error: 'A transfer is already running for this database.' }
-          // Keep progress with the site when a dialog closes. Never retain a file or password here.
-          const state = reactive({
-            id: crypto.randomUUID(),
-            siteId: site.id,
-            name: db.name,
-            running: true,
-            message: 'Exporting',
-            detail: '',
-            current: 0,
-            total: 0
-          })
-          if (previous >= 0) flow.transfers.splice(previous, 1)
-          flow.transfers.unshift(state)
-          const report = (text, current, total) => {
-            Object.assign(state, { detail: text, current, total })
-            progress(text, current, total)
-          }
-          try {
-            const result = await transfer({
-              ...helpers,
-              site,
-              db,
-              job,
-              progress: report
-            })
-            state.message = result.message || result.error
-            state.detail = result.detail
-            state.warning = !!(result.error || result.failed)
-            return result
-          } catch {
-            state.warning = true
-            state.message = 'Could not read the transfer result'
-            state.detail = 'Check Activity before trying again.'
-            return { error: state.detail }
-          } finally {
-            state.running = false
-          }
-        }
         const all = s.sites.flatMap((a) => a.db)
         const taken = (name) => all.some((db) => db.users.some((u) => u.name === name))
         const db = site.db.find((d) => d.name === input.database)
@@ -180,7 +129,6 @@ export function databaseActions(s, flow, job, helpers) {
         }
         if (!db || db.removing || db.status !== 'ready')
           return { error: 'Check the database status before trying again.' }
-        if (action === 'database-export') return runTransfer(db)
         if (user && (!db.users.includes(user) || (user.status === 'incomplete') !== continuing))
           return { error: dataMessages.user_incomplete }
         if (continuing && !user.system) {

@@ -92,18 +92,11 @@ func TestQueueSixLanes(t *testing.T) {
 			l.waitClaim(r.Job, true)
 			backup := l.ordinary()
 			capture := dataPhase(op) == "capture"
-			if op == management.ExportDatabase && !capture {
-				t.Fatal("a long export would hold up database work on other sites")
-			}
 			l.waitClaim(backup, !capture)
 			io := l.add("site-verify", l.second)
 			l.claim(io, capture)
 			l.claim(l.add("host-backup", l.server), false)
-			if op == management.ExportDatabase {
-				if ok, e := l.s.published(ctx, a.Job); ok || e != nil {
-					t.Fatal("an export has no second part", e)
-				}
-			} else if capture {
+			if capture {
 				ok, e := l.s.published(ctx, a.Job)
 				must(t, e)
 				if !ok {
@@ -355,7 +348,7 @@ func TestBackgroundCaptureLimits(t *testing.T) {
 func TestDataAdmission(t *testing.T) {
 	for _, op := range strings.Split(strings.ReplaceAll(longOps, "'", ""), ",") {
 		phases := []string{"queued", dataPhase(op)}
-		if dataPhase(op) == "capture" && op != management.ExportDatabase {
+		if dataPhase(op) == "capture" {
 			phases = append(phases, "await-transfer", "transfer")
 		}
 		for _, phase := range phases {
@@ -401,19 +394,17 @@ func TestDataAdmission(t *testing.T) {
 							dest.Pair = &Pair{Version: 1, Production: target.Environment, Stage: stage, Baseline: uuid.NewString(), ProductionRevision: 3}
 						}
 						siteChange := change != "rollback" && change != "register"
-						// Later work waits for a copy in the queue. It is not refused.
-						after := siteChange && same && op == management.ExportDatabase
-						conflict := siteChange && same && !after && (management.DatabaseAction(op) || op == "site-schedule" || op == "site-unschedule" || op == copyUploads)
+						conflict := siteChange && same && (management.DatabaseAction(op) || op == "site-schedule" || op == "site-unschedule" || op == copyUploads)
 						if l.delay(change, dest) != conflict {
 							t.Fatalf("wrong admission for %s same=%v", change, same)
 						}
 						next := l.add(change, dest)
 						want := "ready"
-						if conflict || after || phase == "queued" && (op == "host-backup" && change != "rollback" || op == "site-backup-offsite" && same && siteChange) {
+						if conflict || phase == "queued" && (op == "host-backup" && change != "rollback" || op == "site-backup-offsite" && same && siteChange) {
 							want = a.Job
 						}
 						l.wait(next, nil, want)
-						if phase == "capture" && op != management.ExportDatabase && siteChange && (op == "host-backup" || same) {
+						if phase == "capture" && siteChange && (op == "host-backup" || same) {
 							l.wait(next, map[string]string{dest.Environment: "reserved.test"}, "reserved")
 							l.wait(next, map[string]string{}, "ready")
 						}

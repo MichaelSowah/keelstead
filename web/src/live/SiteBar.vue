@@ -1,7 +1,6 @@
 <script setup>
 // The approved site buttons, with the running change and its result below.
 import DatabaseNotice from '../../dashboard/DatabaseNotice.vue'
-import DatabaseTransfers from '../../dashboard/DatabaseTransfers.vue'
 import { unfinishedDatabase } from '../../dashboard/database.js'
 import SiteResult from '../../dashboard/SiteResult.vue'
 import { computed } from 'vue'
@@ -10,7 +9,6 @@ import '../../dashboard/styles/flow.css'
 
 const { curr, s, deploy, backup, rollback, off, openSite, publishSite } = useDashboard()
 const result = computed(() => s.update.results[curr.value.id])
-const transfers = computed(() => s.page === 'Database' && s.flow.transfers.some((t) => t.siteId === curr.value.id))
 const working = computed(() => result.value?.kind === 'working')
 const reason = computed(() => (working.value ? 'Wait for the running change to finish.' : undefined))
 </script>
@@ -35,6 +33,6 @@ const reason = computed(() => (working.value ? 'Wait for the running change to f
       </UButton>
     </template>
   </div>
-  <div v-if="unfinishedDatabase(curr) || transfers" class="reviewResults"><DatabaseNotice /><DatabaseTransfers /></div>
+  <div v-if="unfinishedDatabase(curr)" class="reviewResults"><DatabaseNotice /></div>
   <SiteResult />
 </template>

@@ -19,7 +19,7 @@ func copyAccounts() accounts {
 
 func refusedCopy(err error, object string) bool {
 	var o *database.Obstacle
-	return errors.As(err, &o) && o.Code == database.CopyNeedsAccount && o.Object == object
+	return errors.As(err, &o) && o.Object == object
 }
 
 func TestCopyRules(t *testing.T) {

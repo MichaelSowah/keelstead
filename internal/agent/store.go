@@ -362,7 +362,7 @@ var dispatchSQL = `WITH pending AS MATERIALIZED (
 ), candidates AS (
  SELECT r.*,
  (SELECT a.id FROM requests a WHERE a.state IN ('waiting',` + claimedValues + `) AND
-  CASE WHEN r.operation IN ('backup',` + copyOps + `) THEN
+  CASE WHEN r.operation IN ('backup',` + captureOps + `) THEN
    (a.operation='backup' AND a.state IN ` + indexedStates + `) OR (a.state='background' AND a.step='capture')
   WHEN r.operation IN (` + ioOps + `) THEN a.state='background' AND a.step IN ('io','transfer')
   WHEN r.operation IN (` + updateOps + `) THEN a.state='background' AND a.step='update'

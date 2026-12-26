@@ -101,18 +101,9 @@ The [original Linux checks](milestones/v0.3.4-step-a.md) and [dev.2 recovery che
 
 **New in v0.4.1.** The server decides which actions need the operator password or a typed domain, and lists them in each review. The screens hold no list of their own, and a request without them is refused. The [approved table](milestones/v0.4.1-plan.md#passwords-and-confirmations) has every action. In short:
 
-- **The password** is needed where data can be lost, copied or redirected: migrations on a database that already existed, changing or removing a variable, copying production data to staging, ending scheduled backups or their off-server copies, downloading the audit and exporting a database.
+- **The password** is needed where data can be lost, copied or redirected: migrations on a database that already existed, changing or removing a variable, copying production data to staging, ending scheduled backups or their off-server copies, and downloading the audit.
 - **The password and the domain** are needed to retire a site, approve a proxy address or publish a private service.
 - **Neither** is needed to restart, stop, roll back, deploy an update or create a new site. Someone at an unlocked computer can do these. Sign out when you leave it.
-
-### Exported databases
-
-**New in v0.4.2.** An export has every row of the database as plain SQL text. Once it is on your computer, Keelstead cannot protect it. On the server it lies in a folder that only root can read, without encryption, for as long as the download needs.
-
-- Only the session that asked for it can download it. Signing out deletes it.
-- The names of owners, users and their rights are left out.
-- The audit records who exported which database, never its content. It names two moments. **Database download started** is written before the first byte leaves the server. **Database download completed** is written only when every part was sent and the browser confirmed that it has the whole file. A started download without a completed one may still have given out part of the data.
-- An export is refused when it could lose a protection, such as a [row rule for a named account](CLI.md#what-an-export-refuses). A restored copy keeps the row rules and rights of the application, or is [refused](BACKUP-RECOVERY.md#restore-a-site-without-overwriting-production).
 
 ### Private previews
 

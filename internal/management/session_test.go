@@ -13,7 +13,7 @@ import (
 
 func TestSessionContract(t *testing.T) {
 	var received Request
-	h := testHTTP(func(r *Request) Response {
+	h := sessionHTTP(func(r *Request) Response {
 		received = *r
 		switch r.Action {
 		case "session":
@@ -64,7 +64,7 @@ func TestSessionContract(t *testing.T) {
 func TestSessionHTTPReauth(t *testing.T) {
 	const key = "ac676ae9-313d-4ee6-be44-277d3cc23054"
 	const body = `{"environmentId":"17d50b48-8983-429e-baeb-7ec122d43c75","operation":"rollback","planDigest":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","password":"example"}`
-	h := testHTTP(func(r *Request) Response {
+	h := sessionHTTP(func(r *Request) Response {
 		if r.Action != "reauth" {
 			return Response{Code: "invalid"}
 		}

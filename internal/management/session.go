@@ -111,9 +111,7 @@ func parseBackup(r *http.Request, q *Request) {
 	q.Action, q.Target, q.Key, q.Revision = "backup", id, key, revision
 }
 
-// sessionHTTP answers the API. send passes one part of a file on, and reports
-// false for an answer that is still to be written.
-func sessionHTTP(call func(*Request) Response, send func(http.ResponseWriter, *Request) (Response, bool)) http.Handler {
+func sessionHTTP(call func(*Request) Response) http.Handler {
 	probe := inert(func() error {
 		if call(nil).Code != "inert" {
 			return errors.New("unavailable")
@@ -203,15 +201,7 @@ func sessionHTTP(call func(*Request) Response, send func(http.ResponseWriter, *R
 				}
 			}
 		}
-		var res Response
-		if req.Action == "database_part" {
-			sent := false
-			if res, sent = send(w, &req); sent {
-				return
-			}
-		} else {
-			res = call(&req)
-		}
+		res := call(&req)
 		// The agent has checked the session. Now name the missed limit.
 		if req.Action == "invalid_post" && res.Code == "invalid" && refused.Code != "" {
 			res.Code, res.Variable, res.Field = refused.Code, refused.Variable, refused.Field
@@ -219,7 +209,7 @@ func sessionHTTP(call func(*Request) Response, send func(http.ResponseWriter, *R
 		expiry := time.Unix(res.Expiry, 0).UTC().Format(time.RFC3339)
 		enc := json.NewEncoder(w)
 		switch res.Code {
-		case "verified", "job_cancelled", "database_done":
+		case "verified", "job_cancelled":
 			w.WriteHeader(http.StatusNoContent)
 		case "audit_chunk":
 			_ = enc.Encode(res.Export)
@@ -318,7 +308,7 @@ func sessionHTTP(call func(*Request) Response, send func(http.ResponseWriter, *R
 			case "reauth_denied", "reauth_required", "origin", "csrf":
 				status = http.StatusForbidden
 			case "review_hold", "loopback_public_cli_only", "stage_attached", "schedule_active", "candidate_pending", "change_pending", "database_exists", "stage_candidate_pending", "production_candidate_pending", "site_stopped", "settings_pending", "production_changed", "deployment_required",
-				"ledger_pending", "same_release", "checks_failed", "capacity", "repository_locked", "drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "conflict", "stale_plan", "domain_taken", "migration_target", "address_expired", "database_incomplete", "user_incomplete", "transfer_busy", "dispatch_paused", "dispatch_blocked", "stale_revision":
+				"ledger_pending", "same_release", "checks_failed", "capacity", "repository_locked", "drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "conflict", "stale_plan", "domain_taken", "migration_target", "address_expired", "database_incomplete", "user_incomplete", "dispatch_paused", "dispatch_blocked", "stale_revision":
 				status = http.StatusConflict
 			case "insufficient_storage":
 				status = http.StatusInsufficientStorage

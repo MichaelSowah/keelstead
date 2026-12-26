@@ -132,7 +132,7 @@ test('Unfinished setup and removal block new databases before a job is started',
       db: [main, { ...sampleDatabase('events', { main: false }), ...pending }],
       vars: []
     }
-    const flow = { transfers: [], deploying: () => false }
+    const flow = { deploying: () => false }
     const action = databaseActions({ sites: [site] }, flow, () => assert.fail('Unexpected job'))
     action('database-create', site)
     assert.match(
@@ -140,7 +140,6 @@ test('Unfinished setup and removal block new databases before a job is started',
       /events/
     )
     assert.equal(site.db.length, 2)
-    assert.equal(flow.transfers.length, 0)
   }
 })
 
@@ -153,11 +152,10 @@ const parts = {
 const liveSite = (more) => ({ name: 'shop.test', db: [sampleDatabase('shop')], ...more })
 
 test('an action the server cannot run stays visible, disabled, with its reason', () => {
-  const blocked = (site, action) => action === 'database-export' ? 'Production only' : ''
+  const blocked = (site, action) => action === 'database-user-add' ? 'Production only' : ''
   const { rows, add } = databaseRecords([liveSite()], liveSite(), false, { ...parts, blocked })
   const find = (name) => rows[0].actions.find((a) => a.name === name)
-  assert.deepEqual([find('Export').attrs.disabled, find('Export').attrs.title], [true, 'Production only'])
-  assert.equal(find('Add user').attrs.disabled, undefined)
+  assert.deepEqual([find('Add user').attrs.disabled, find('Add user').attrs.title], [true, 'Production only'])
   assert.equal(find('Connect').attrs.disabled, undefined)
   assert.equal(add.attrs.disabled, undefined)
   const none = databaseRecords([liveSite()], liveSite(), false, { ...parts, blocked: (site, a) => a.startsWith('database-') ? 'Production only' : '' })

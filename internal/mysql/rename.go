@@ -12,8 +12,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-
-	"github.com/keelstead/keelstead/internal/database"
 )
 
 // A procedure, trigger or view can name the database it is in. mysqldump keeps
@@ -29,13 +27,7 @@ var (
 const bodyLimit = 128 << 20
 
 type renaming struct {
-	// Without a new name the old one is left out. Then the copy works in a
-	// database with any name.
-	from, to string
-	// builtIn reports whether MySQL has a function of its own with this name,
-	// which it would then use.
-	builtIn             func(name string) (bool, error)
-	functions           map[string]bool
+	from, to            string
 	ansi, noBackslashes bool
 	// tables of the copy, and the tables that a statement names in a way that
 	// can also mean a column. Only the end of the copy tells which it is.
@@ -60,17 +52,8 @@ type unclear struct{ table, statement string }
 // rename copies a dump and gives the database its new name wherever a
 // statement calls it by the old one. Rows, texts and comments stay.
 func rename(to io.Writer, from io.Reader, name string) error {
-	return (&renaming{to: name}).copy(to, from)
-}
-
-// unname copies a dump like rename does, and leaves the name out.
-func unname(to io.Writer, from io.Reader, builtIn func(name string) (bool, error)) error {
-	return (&renaming{builtIn: builtIn, functions: map[string]bool{}}).copy(to, from)
-}
-
-func (r *renaming) copy(to io.Writer, from io.Reader) error {
 	in := bufio.NewReaderSize(from, 64<<10)
-	r.tables, r.parts = map[string]bool{}, map[string]string{}
+	r := renaming{to: name, tables: map[string]bool{}, parts: map[string]string{}}
 	var body []byte
 	start, inBody, inView := true, false, false
 	for {
@@ -128,7 +111,7 @@ func (r *renaming) copy(to io.Writer, from io.Reader) error {
 			break
 		}
 	}
-	if inBody || inView || r.from == "" && r.to == "" {
+	if inBody || inView {
 		return errors.New("unreadable MySQL dump")
 	}
 	for _, u := range r.unclear {
@@ -166,9 +149,6 @@ func (r *renaming) assembled() string {
 }
 
 func (r *renaming) refuse(statement string) error {
-	if r.to == "" {
-		return &database.Obstacle{Code: database.OwnName, Object: statement}
-	}
 	return fmt.Errorf("%s names its own database, %s, in a way that cannot be changed safely, so this database cannot be copied under another name; leave out the name of the database there", statement, r.from)
 }
 
@@ -352,32 +332,6 @@ func (r *renaming) statement(s string, view bool) (string, error) {
 			}
 			continue
 		}
-		if r.to == "" {
-			// A quoted name is never a word of MySQL.
-			dot, next := at(i+1), at(i+2)
-			called := sign(i+3, "(") && !is(i-1, "INTO", "TABLE", "JOIN", "UPDATE", "INSERT", "REPLACE", "IGNORE", "REFERENCES") &&
-				!(is(i-1, "FROM") && queries[len(queries)-1])
-			same := false
-			if called && !is(i-1, "CALL", "PROCEDURE", "FUNCTION") {
-				var err error
-				if same, err = r.isBuiltIn(next.name); err != nil {
-					return "", err
-				}
-			} else if !called && !is(i-1, "CALL") {
-				same = strings.HasPrefix(what, "trigger ") && sign(i+3, ".") && (strings.EqualFold(next.name, "new") || strings.EqualFold(next.name, "old")) ||
-					r.shadowed(list, i)
-			}
-			if same {
-				return "", &database.Obstacle{Code: database.SameName, Object: what}
-			}
-			out.WriteString(s[done:t.start] + s[t.end:dot.start] + s[dot.end:next.start])
-			done = next.start
-			if !next.quoted {
-				out.WriteString("`" + next.name + "`")
-				done = next.end
-			}
-			continue
-		}
 		name := r.to
 		if t.quoted {
 			q := s[t.start : t.start+1]
@@ -389,109 +343,7 @@ func (r *renaming) statement(s string, view bool) (string, error) {
 	return out.String() + s[done:], nil
 }
 
-func (r *renaming) isBuiltIn(name string) (bool, error) {
-	name = strings.ToLower(name)
-	known, ok := r.functions[name]
-	if !ok {
-		var err error
-		if known, err = r.builtIn(name); err != nil {
-			return false, err
-		}
-		r.functions[name] = known
-	}
-	return known, nil
-}
-
-// systems are the databases that every server has.
-var systems = []string{"information_schema", "performance_schema", "mysql", "sys"}
-
-// shadowed reports whether the table after the name of the database at i has
-// the name of something else in the same statement: a list from WITH, an alias
-// or a table of the server. Without the database, MySQL could take that.
-func (r *renaming) shadowed(list []token, i int) bool {
-	table := list[i+2].name
-	end := func(t token) bool { return !t.word && !t.text && t.name == ";" }
-	first, last := i, i
-	for first > 0 && !end(list[first-1]) {
-		first--
-	}
-	for last < len(list) && !end(list[last]) {
-		last++
-	}
-	list, i = list[first:last], i-first
-	at := func(j int) token {
-		if j < 0 || j >= len(list) {
-			return token{}
-		}
-		return list[j]
-	}
-	is := func(j int, names ...string) bool {
-		t := at(j)
-		return t.word && !t.quoted && slices.Contains(names, strings.ToUpper(t.name))
-	}
-	sign := func(j int, c string) bool { t := at(j); return !t.word && !t.text && t.name == c }
-	// Whether a list of columns is read. An alias there is one of a column.
-	columns := []bool{false}
-	for j, t := range list {
-		top := len(columns) - 1
-		switch {
-		case sign(j, "("):
-			columns = append(columns, false)
-		case sign(j, ")") && top > 0:
-			columns = columns[:top]
-		case is(j, "SELECT"):
-			columns[top] = true
-		case is(j, "FROM"):
-			columns[top] = false
-		}
-		if !t.word || !strings.EqualFold(t.name, table) {
-			continue
-		}
-		if sign(j-1, ".") {
-			if sign(i+3, ".") && at(j-2).word && slices.Contains(systems, strings.ToLower(at(j-2).name)) {
-				return true
-			}
-			continue
-		}
-		// WITH name AS (, or WITH name (columns) AS (
-		after := j + 1
-		if sign(after, "(") {
-			for depth := 0; after < len(list); after++ {
-				if sign(after, "(") {
-					depth++
-				} else if sign(after, ")") {
-					if depth--; depth == 0 {
-						after++
-						break
-					}
-				}
-			}
-		}
-		if is(after, "AS") && sign(after+1, "(") && !is(j-1, "TABLE", "EXISTS") {
-			return true
-		}
-		if columns[top] {
-			continue
-		}
-		of := j - 1
-		if is(of, "AS") {
-			of--
-		} else if !sign(of, ")") && !(at(of).word && !is(of, "LOW_PRIORITY", "IGNORE", "QUICK") &&
-			(sign(of-1, ".") || sign(of-1, ",") || sign(of-1, "(") || is(of-1, "FROM", "JOIN", "UPDATE"))) {
-			continue
-		}
-		// An alias. The table itself can have it.
-		if !at(of).word || at(of).name != t.name {
-			return true
-		}
-	}
-	return false
-}
-
 func (r *renaming) unknown(statement string) error {
-	if r.to == "" {
-		return &database.Obstacle{Code: database.BuiltName, Object: statement}
-	}
 	return fmt.Errorf("%s puts together a text for PREPARE that gets the name of a database or table from somewhere else, so it is not known whether that is %s, and this database cannot be copied under another name; leave out the name there or use DATABASE()", statement, r.from)
 }
 

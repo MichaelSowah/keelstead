@@ -66,7 +66,7 @@ async function exercise(browser, width) {
     await open(id + '/database')
     await p.locator('.databaseNotice').filter({ hasText: reason }).waitFor()
     assert(await button('New database').isDisabled())
-    assert(await button('Export', row(db)).isEnabled())
+    assert(await button('Connect', row(db)).isEnabled())
     for (const b of await button('Back up').all()) assert(await b.isDisabled())
     await fit()
     await open(id + '/settings')
