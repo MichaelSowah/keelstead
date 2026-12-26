@@ -8,6 +8,8 @@
 #   setup.py limits     pages that fail behind a healthy check, the largest form
 #   setup.py journey    Laravel and PHP without a database, from the form to a
 #                       private copy of the backup
+#   setup.py databases  a second database, its users and passwords under steady
+#                       traffic, then removal, backup and restore
 #   setup.py kill N     kill the agent at every 4th write, starting at N
 #   setup.py private    a private site from creation to retirement, then the
 #                       whole server on a replacement host. Needs LAB_CADDY.
@@ -609,6 +611,92 @@ def journey(web):
     ks('doctor')
 
 
+def databases(web):
+    """What v0.4.2 adds to databases, on the real server."""
+    from continuity import Crowd
+    env, job = create(web, 'shop.test', 'one')
+    assert job['state'] == 'succeeded', job
+    first = works('shop.test', env)
+    site = Site('shop.test')
+
+    def act(op, choice, wanted='succeeded'):
+        _, job = web.submit(op, env, choice, {}, 0)
+        assert job['state'] == wanted, (op, job)
+        return job
+
+    def login(user, password, database, sql='select 1'):
+        got = run('psql', '-XtAw', '-h', '/var/run/postgresql', '-U', user, '-d', database, '-c', sql, ok=False, env={'PATH': '/usr/bin:/bin', 'PGPASSWORD': password})
+        return got.stdout.strip() if got.returncode == 0 else None
+
+    def has(name):
+        return php('shop.test', "echo 'HAS ', getenv('%s') === false ? 'no' : 'yes';" % name).count('HAS yes') == 1
+
+    act('database-create', {'name': 'analytics'})
+    act('restart', {})
+    assert has('ANALYTICS_DATABASE_URL') and has('DATABASE_URL')
+    used = php('shop.test', "$v = getenv(); $d = new PDO('pgsql:host='.$v['ANALYTICS_DB_HOST'].';port='.$v['ANALYTICS_DB_PORT'].';dbname='.$v['ANALYTICS_DB_DATABASE'], $v['ANALYTICS_DB_USERNAME'], $v['ANALYTICS_DB_PASSWORD']); echo 'USES ', $d->query('select current_database()')->fetchColumn();")
+    assert 'USES analytics' in used, used[-400:]
+    ok('a second database reaches the site with its own variables')
+
+    made = {}
+    for name, permission in [('reader', 'read'), ('writer', 'write'), ('mover', 'migration')]:
+        out = ks('database', 'user-add', 'shop.test', 'analytics', name, '--permission=' + permission)
+        [made[name]] = re.findall(r'^Password: (\S+)$', out, re.M)
+    main = first['user']['d']
+    assert login('mover', made['mover'], 'analytics', 'create table sales(id int); insert into sales values(1)') is not None
+    assert admin("select tableowner from pg_tables where tablename='sales'", 'analytics') == 'analytics_owner'
+    assert login('writer', made['writer'], 'analytics', 'insert into sales values(2)') is not None
+    assert login('reader', made['reader'], 'analytics', 'select count(*) from sales') == '2'
+    assert login('reader', made['reader'], 'analytics', 'delete from sales') is None
+    assert not [n for n in made for d in (main, 'postgres') if login(n, made[n], d) is not None]
+    ok('three users have exactly their permission, and only on their database')
+
+    # The site's own password changes while visitors keep asking.
+    before = reloads()
+    crowd = Crowd('shop.test', '/ks')
+    for database in [main_name(web, env), 'analytics', main_name(web, env)]:
+        act('database-app-password', {'database': database})
+    ks('database', 'app-password', 'shop.test', 'analytics')
+    _, failed = crowd.close()
+    assert reloads() == before and not any(failed.values()), (reloads() - before, failed)
+    assert works('shop.test', env)['key'] == first['key']
+    ok('four changes of the application password: no failed request')
+
+    ks('database', 'user-remove', 'shop.test', 'analytics', 'mover')
+    assert login('mover', made['mover'], 'analytics') is None and login('reader', made['reader'], 'analytics') == '1'
+    files = [pathlib.Path('/var/lib/keelstead') / f for f in ('keelstead.db', 'queue.db')]
+    log = run('journalctl', '--no-pager', '-o', 'cat').stdout
+    assert not [n for n, p in made.items() if p in log or any(p.encode() in f.read_bytes() for f in files)]
+    ok('a removed user is out; no added password is kept or logged')
+
+    copy = 'copy.test'
+    restored(site, copy, [])
+    assert state(copy)['user'] != first['user'], state(copy)
+    twins = [n for n in admin('select datname from pg_database').split() if n.startswith('ks_')]
+    found = [admin('select count(*) from sales', n) for n in twins if admin("select count(*) from pg_tables where tablename='sales'", n) == '1']
+    assert len(twins) == 2 and found == ['2'], (twins, found)
+    ok('a private restore brings both databases under names of their own')
+
+    refused('main database', 'database', 'remove', 'shop.test', main_name(web, env))
+    out = confirm('database', 'remove', 'shop.test', 'analytics', question=b'to remove it: ', answer=b'analytics\n')
+    assert 'Backup: ' in out and admin("select count(*) from pg_database where datname='analytics'") == '0', out
+    assert admin("select count(*) from pg_roles where rolname in ('analytics_owner','analytics_app','reader','writer','mover')") == '0'
+    act('restart', {})
+    assert not has('ANALYTICS_DATABASE_URL') and has('DATABASE_URL')
+    works('shop.test', env)
+    ks('site', 'backup', 'shop.test')
+    ok('a removed database is gone with its users, and the site and its backups work')
+    silent()
+    ks('site', 'reconcile')
+    ks('doctor')
+
+
+def main_name(web, env):
+    status, got = web.call('GET', 'environments/%s/databases' % env)
+    assert status == 200 and got['items'][0]['main'], (status, got)
+    return got['items'][0]['name']
+
+
 def around(web, env, domain, check, releases):
     """Restart, stop, start and roll back, as the site page does."""
     now, before = releases
@@ -1115,12 +1203,12 @@ def main():
     if sys.argv[1] == 'replacement':
         return moved()
     # The whole flow runs on a new installation, the others on an old server.
-    new = sys.argv[1] in ('whole', 'private', 'publish', 'moves', 'limits', 'journey') or sys.argv[-1] == 'private'
+    new = sys.argv[1] in ('whole', 'private', 'publish', 'moves', 'limits', 'journey', 'databases') or sys.argv[-1] == 'private'
     install('overlay2', new)
     listen(5015, Tagged)
     if not new:
         upgrade()
-    for tag in {'private': ['one', 'two', 'plain-1'], 'plain': ['one', 'plain-1', 'plain-2'], 'moves': ['one', 'two', 'broken'], 'limits': ['one'], 'journey': ['one', 'two'], 'whole': ['one', 'two', 'broken', 'cached', 'second', 'owned'],
+    for tag in {'private': ['one', 'two', 'plain-1'], 'plain': ['one', 'plain-1', 'plain-2'], 'moves': ['one', 'two', 'broken'], 'limits': ['one'], 'journey': ['one', 'two'], 'databases': ['one'], 'whole': ['one', 'two', 'broken', 'cached', 'second', 'owned'],
                 'stops': ['one', 'two', 'broken', 'cached', 'nopg', 'elsewhere', 'plain-1']}.get(sys.argv[1], ['one']):
         tags[tag] = load(tag).split('@')[1]
     if sys.argv[1] == 'journey':
@@ -1137,7 +1225,7 @@ def main():
         saved_data()
         ks('agent', 'resume')
         ok('schema 28 refuses a setup, schema 29 accepts it')
-    {'whole': whole, 'plain': plain, 'stops': stops, 'moves': moves, 'limits': limits, 'journey': journey, 'private': hidden, 'publish': lambda w: publishes(w, int(sys.argv[2]))}.get(sys.argv[1], lambda w: kills(w, int(sys.argv[2]), sys.argv[-1] == 'private'))(web)
+    {'whole': whole, 'plain': plain, 'stops': stops, 'moves': moves, 'limits': limits, 'journey': journey, 'databases': databases, 'private': hidden, 'publish': lambda w: publishes(w, int(sys.argv[2]))}.get(sys.argv[1], lambda w: kills(w, int(sys.argv[2]), sys.argv[-1] == 'private'))(web)
     print('SETUP-OK')
 
 
