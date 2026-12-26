@@ -159,13 +159,19 @@ func (m SiteManager) provision(ctx context.Context, db *inventory.Store, s site.
 
 func attachDatabase(db *inventory.Store, key []byte, s site.Site, env *site.Environment, migration, names bool) error {
 	d := s.Database
-	pw, err := db.Password(key, s, migration)
+	role := d.Role(migration)
+	pw, err := "", error(nil)
+	if migration {
+		pw, err = db.Password(key, s, true)
+	} else {
+		role, pw, err = applicationLogin(db, key, s, d)
+	}
 	if err != nil {
 		return err
 	}
-	env.Values = append(env.Values, "PGHOST="+site.Socket, "PGPORT=5432", "PGUSER="+d.Role(migration), "PGPASSWORD="+pw, "PGDATABASE="+d.Physical())
+	env.Values = append(env.Values, "PGHOST="+site.Socket, "PGPORT=5432", "PGUSER="+role, "PGPASSWORD="+pw, "PGDATABASE="+d.Physical())
 	if names {
-		env.Values = append(env.Values, d.Connection(migration, pw)...)
+		env.Values = append(env.Values, d.Connection(role, pw)...)
 	}
 	env.Mask = append(env.Mask, pw)
 	env.Postgres = true
@@ -179,11 +185,11 @@ func attachFurther(db *inventory.Store, key []byte, s site.Site, config int64, s
 		if d.State != "complete" || config < d.Config || s.DatabaseVariables(d, settings) == nil {
 			continue
 		}
-		pw, err := db.DatabasePassword(key, s, d, false)
+		role, pw, err := applicationLogin(db, key, s, d)
 		if err != nil {
 			return err
 		}
-		env.Values = append(env.Values, d.FurtherConnection(pw)...)
+		env.Values = append(env.Values, d.FurtherConnection(role, pw)...)
 		env.Mask = append(env.Mask, pw)
 		env.Postgres = true
 	}

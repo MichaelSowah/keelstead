@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -43,10 +44,13 @@ type setupDocker struct {
 	definition string
 	elsewhere  bool
 	// How often the image was asked for its database, and with what.
-	asked  int
-	target []string
-	say    func(token string) (string, int)
-	pg     *setupPostgres
+	asked   int
+	target  []string
+	say     func(token string) (string, int)
+	pg      *setupPostgres
+	lock    sync.Mutex
+	running map[string][]string
+	crash   func()
 }
 
 func (d *setupDocker) Runtime(context.Context, site.Site) (string, error) { return frankenRuntime, nil }
@@ -60,6 +64,8 @@ func (d *setupDocker) Pull(ctx context.Context, image string) (string, error) {
 }
 func (d *setupDocker) Create(ctx context.Context, s site.Site, env site.Environment) (string, error) {
 	d.env = env
+	d.hit()
+	d.runs("web "+s.Candidate.ID, env.Values)
 	_, e := d.replicaDocker.Create(ctx, s, env)
 	return "container-" + s.Candidate.ID, e
 }
@@ -67,8 +73,39 @@ func (d *setupDocker) Remove(ctx context.Context, s site.Site) error {
 	if id := s.Candidate.ContainerID; id != "" && id != "container-"+s.Candidate.ID {
 		return errors.New("wrong cleanup target")
 	}
+	d.hit()
+	d.runs("web "+s.Candidate.ID, nil)
 	s.Candidate.ContainerID = ""
 	return d.replicaDocker.Remove(ctx, s)
+}
+
+// runs keeps the values of every copy of the site that is running.
+func (d *setupDocker) runs(name string, values []string) {
+	d.lock.Lock()
+	defer d.lock.Unlock()
+	if d.running == nil {
+		d.running = map[string][]string{}
+	}
+	delete(d.running, name)
+	if values != nil {
+		d.running[name] = values
+	}
+}
+
+func (d *setupDocker) hit() {
+	if d.crash != nil {
+		d.crash()
+	}
+}
+
+func processName(p site.Process) string { return p.Role + " " + p.Group + " " + strconv.Itoa(p.Slot) }
+
+func (d *setupDocker) DrainProcess(ctx context.Context, s site.Site, p site.Process) error {
+	e := d.replicaDocker.DrainProcess(ctx, s, p)
+	if e == nil {
+		d.runs(processName(p), nil)
+	}
+	return e
 }
 func (d *setupDocker) Command(_ context.Context, s site.Site, env site.Environment, args []string, out io.Writer) (int, error) {
 	if len(args) > 2 && args[1] == "-r" {
@@ -117,6 +154,8 @@ func (d *setupDocker) StartProcess(ctx context.Context, s site.Site, p site.Proc
 			return err
 		}
 	}
+	d.hit()
+	d.runs(processName(p), env.Values)
 	return d.replicaDocker.StartProcess(ctx, s, p, env)
 }
 func (d *setupDocker) CheckDefinition(context.Context, site.Site, []string) string {
@@ -133,6 +172,10 @@ type setupPostgres struct {
 	// Added users, and what each login's password is now.
 	users  map[string]site.DatabaseUser
 	logins map[string]string
+	// Called after a login changed.
+	did func()
+	// Called right before every connection of a login ends.
+	ends func(login string)
 }
 
 func (p *setupPostgres) login(name, secret string) {
@@ -165,6 +208,7 @@ func (p *setupPostgres) AddUser(ctx context.Context, d site.Database, u site.Dat
 	}
 	p.login(u.Name, verifier)
 	p.users[u.Name] = u
+	p.done()
 	return nil
 }
 
@@ -180,11 +224,33 @@ func (p *setupPostgres) RemoveUser(_ context.Context, d site.Database, u site.Da
 	if e := p.work(); e != nil {
 		return e
 	}
+	if p.ends != nil {
+		p.ends(u.Name)
+	}
 	delete(p.users, u.Name)
 	delete(p.logins, u.Name)
 	if u.Role == site.UserMigration {
 		p.login(d.Role(true), owner)
 	}
+	p.done()
+	return nil
+}
+
+func (p *setupPostgres) done() {
+	if p.did != nil {
+		p.did()
+	}
+}
+
+func (p *setupPostgres) SetApplicationPassword(_ context.Context, d site.Database, password string) error {
+	if e := p.work(); e != nil {
+		return e
+	}
+	if p.ends != nil {
+		p.ends(d.Role(false))
+	}
+	p.login(d.Role(false), password)
+	p.done()
 	return nil
 }
 
@@ -221,11 +287,13 @@ func (p *setupPostgres) Dump(_ context.Context, _ site.Database, f *os.File, at 
 	return e
 }
 
-func (p *setupPostgres) Provision(context.Context, site.Database, string, string) error {
+func (p *setupPostgres) Provision(_ context.Context, d site.Database, app, ddl string) error {
 	p.provisions++
 	if p.fail != nil {
 		return p.fail()
 	}
+	p.login(d.Role(false), app)
+	p.login(d.Role(true), ddl)
 	return nil
 }
 func (p *setupPostgres) Empty(context.Context, site.Database) (bool, error) { return !p.tables, nil }

@@ -135,6 +135,15 @@ func (s *Store) FinishInterrupted(id, state, result string) error {
 				return s.finishRequest(id, state, result)
 			}
 		}
+		if op == "database-app-password" {
+			done, e := s.ApplicationChanged(id)
+			if e != nil {
+				return e
+			}
+			if done && state == "succeeded" && result == "complete" || !done && state == "failed" && result == "user_incomplete" {
+				return s.finishRequest(id, state, result)
+			}
+		}
 		if op == "retire" || op == "stage-retire" {
 			st, info := s.RetirementOutcome(id)
 			if st == state && info == result {

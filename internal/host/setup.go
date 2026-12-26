@@ -48,6 +48,7 @@ type setupDatabase interface {
 	FreeUser(context.Context, site.Database, site.DatabaseUser) error
 	AddUser(ctx context.Context, d site.Database, u site.DatabaseUser, verifier string) error
 	SetUserPassword(ctx context.Context, d site.Database, u site.DatabaseUser, verifier string) error
+	SetApplicationPassword(ctx context.Context, d site.Database, password string) error
 	RemoveUser(ctx context.Context, d site.Database, u site.DatabaseUser, owner string) error
 	SetOwnerPassword(ctx context.Context, d site.Database, password string) error
 }
@@ -78,6 +79,10 @@ func (managedPostgres) FreeUser(ctx context.Context, d site.Database, u site.Dat
 
 func (managedPostgres) AddUser(ctx context.Context, d site.Database, u site.DatabaseUser, verifier string) error {
 	return postgres.AddUser(ctx, d, u, verifier)
+}
+
+func (managedPostgres) SetApplicationPassword(ctx context.Context, d site.Database, password string) error {
+	return postgres.SetApplicationPassword(ctx, d, password)
 }
 
 func (managedPostgres) SetUserPassword(ctx context.Context, d site.Database, u site.DatabaseUser, verifier string) error {

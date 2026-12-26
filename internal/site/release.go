@@ -76,14 +76,13 @@ func (d Database) prefixed(list []string) []string {
 
 // FurtherConnection returns the values of DatabaseVariables for the
 // application's own login, for a database after the first.
-func (d Database) FurtherConnection(password string) []string {
-	return d.prefixed(d.Connection(false, password))
+func (d Database) FurtherConnection(role, password string) []string {
+	return d.prefixed(d.Connection(role, password))
 }
 
 // Connection returns the values of ConnectionNames in the same order. The
 // host in the address itself is ignored. An empty one is refused by Laravel.
-func (d Database) Connection(migration bool, password string) []string {
-	role := d.Role(migration)
+func (d Database) Connection(role, password string) []string {
 	u := url.URL{Scheme: "postgresql", User: url.UserPassword(role, password), Host: "localhost:5432", Path: "/" + d.Physical(), RawQuery: url.Values{"host": {Socket}}.Encode()}
 	values := []string{u.String(), u.String(), "pgsql", Socket, "5432", d.Physical(), role, password}
 	out := make([]string, len(values))

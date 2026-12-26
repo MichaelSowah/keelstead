@@ -489,6 +489,8 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 		if out, err = m.configRequest(ctx, db, r); err == nil {
 			return out
 		}
+	case management.ApplicationPassword:
+		return m.applicationRequest(ctx, db, r)
 	case "retire", "stage-retire":
 		s, e := db.Site(r.Domain)
 		if e != nil {
@@ -836,6 +838,14 @@ func interruptedOutcome(db *inventory.Store, id string) (agent.Result, error) {
 		}
 		return agent.Result{State: state, Info: info}, e
 	}
+	if e == nil && op == management.ApplicationPassword {
+		// Whatever is online, only a finished change is a success. Repeating
+		// it continues it.
+		if done, e := db.ApplicationChanged(id); e != nil || !done {
+			return agent.Result{State: agent.Failed, Info: "user_incomplete"}, e
+		}
+		return agent.Result{State: agent.Success, Info: "complete"}, nil
+	}
 	if rev > 0 {
 		return switched(rev), nil
 	}
@@ -932,7 +942,7 @@ func (m SiteManager) Recover(j agent.Job) agent.Result {
 	if j.Operation == copyAction && m.recoverUpload(j) != nil {
 		return interrupted
 	}
-	if inStages(j.Operation) || j.Operation == "publish" || management.VariableAction(j.Operation) && m.restarting(j.ID) {
+	if inStages(j.Operation) || j.Operation == "publish" || j.Operation == management.ApplicationPassword || management.VariableAction(j.Operation) && m.restarting(j.ID) {
 		return m.recoverUpdate(j, 30*time.Second)
 	}
 	if management.DatabaseUserAction(j.Operation) {

@@ -35,7 +35,7 @@ func databaseCommand(args []string, out, errs io.Writer, m host.SiteManager) int
 	if len(args) < 3 || site.DatabaseName(args[2]) != nil {
 		return usageError()
 	}
-	if args[0] == "users" || strings.HasPrefix(args[0], "user-") {
+	if args[0] == "users" || args[0] == "app-password" || strings.HasPrefix(args[0], "user-") {
 		return databaseUserCommand(args, out, errs, m)
 	}
 	var d site.Database
@@ -79,6 +79,13 @@ func databaseUserCommand(args []string, out, errs io.Writer, m host.SiteManager)
 		for _, u := range users {
 			fmt.Fprintf(out, "%s\t%s\t%s\n", u.Name, u.Permission, u.Status)
 		}
+		return 0
+	}
+	if args[0] == "app-password" && len(args) == 3 {
+		if err := m.ChangeApplicationPassword(ctx, domain, database); err != nil {
+			return operationError(errs, err)
+		}
+		fmt.Fprintf(out, "The application has a new password for database %s. The site restarted with it.\n", database)
 		return 0
 	}
 	if len(args) < 4 || !site.LoginName(args[3]) {

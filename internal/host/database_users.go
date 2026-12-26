@@ -328,6 +328,11 @@ func databaseLogins(db *inventory.Store, s site.Site, d site.Database) ([]manage
 		if err != nil {
 			return nil, err
 		}
+		if !v.migration {
+			if pending, err = applicationPending(db, s, d); err != nil {
+				return nil, err
+			}
+		}
 		u := management.DatabaseUser{Name: d.Role(v.migration), Permission: v.name, System: true, Status: "ready"}
 		if pending || d.State != "complete" {
 			u.Status = "incomplete"

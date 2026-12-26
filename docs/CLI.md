@@ -590,6 +590,7 @@ Before schema 30, a site has one database, `--database=postgresql` calls it `app
 | `keelstead database users SITE NAME` | List every login of a database with its permission. |
 | `keelstead database user-add SITE NAME USER --permission=read\|write\|migration` | Add a login and print its password once. |
 | `keelstead database user-password SITE NAME USER` | Give an added user or the owner a new password and print it once. |
+| `keelstead database app-password SITE NAME` | Give the application a new password and restart the site with it. |
 | `keelstead database user-remove SITE NAME USER` | End a user's access and connections. |
 
 **Database users, new in v0.4.2.** Give a colleague or a tool its own login instead of the application's. This needs [schema 30](#inventory-schema-30), except for changing the owner's password.
@@ -597,6 +598,7 @@ Before schema 30, a site has one database, `--database=postgresql` calls it `app
 - **Three permissions.** `read` sees all data. `write` also changes rows. `migration` acts as the owner, so it can change tables, and what it makes belongs to the owner.
 - **A password is shown once.** Keelstead does not keep an added user's password. If you lose it, make a new one. A new password ends the connections that used the old one.
 - **A user belongs to one database** and cannot open another. A database can have 20 of them, with 5 connections each.
+- **The application's password is never shown.** `app-password` changes it without a break: a second login serves the site while the password changes. The site restarts twice, like an ordinary restart, so it must be running. If a restart fails, the site stays on the copy that was serving. Repeat the command to continue.
 - **Removing a user keeps the data.** Anything the user made goes to the owner. Removing a `migration` user also sets the owner's password again, because that user could have changed it.
 - **A user that shows `incomplete`** was interrupted. Repeat the same command, or remove the user. The site and its backups are not affected.
 

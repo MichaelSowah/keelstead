@@ -91,6 +91,11 @@ func (u DatabaseUser) Validate() error {
 	return UserName(u.Name)
 }
 
+// SecondLogin makes up a name for a login that nobody types.
+func SecondLogin() DatabaseUser {
+	return DatabaseUser{Name: "second_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:24], Role: UserSecond}
+}
+
 // Complete fills in what was left out and refuses what no server accepts.
 func (c DatabaseChoice) Complete() (DatabaseChoice, error) {
 	if DatabaseName(c.Name) != nil {

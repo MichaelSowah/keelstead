@@ -212,6 +212,10 @@ func ConfigAction(op string) bool {
 // deployment, so it depends on nothing a deployment changes.
 func VariableAction(op string) bool { return op == "env-set" || op == "env-unset" }
 
+// ApplicationPassword gives a site's own login a new password, which nobody
+// sees. The site restarts twice.
+const ApplicationPassword = "database-app-password"
+
 // DatabaseUserAction reports a change of one login of a database.
 func DatabaseUserAction(op string) bool {
 	return op == "database-user-add" || op == "database-user-password" || op == "database-user-remove"
@@ -269,7 +273,7 @@ func Requires(p DeploymentPlan) []string {
 	case "update", "setup-continue":
 		domain, password = false, p.Migrate
 	case "setup", "publish", "start", "stop", "restart", "memory", "launch", "discard",
-		"approve-repository", "database-create", "database-user-remove", "uploads-enable",
+		"approve-repository", "database-create", "database-user-remove", ApplicationPassword, "uploads-enable",
 		"worker-enable", "worker-disable", "worker-scale", "scheduler-enable", "scheduler-disable",
 		"host-backup", "site-backup-offsite", "site-push", "host-push", "site-verify", "host-verify",
 		"stage-prepare", "stage-create", "stage-launch", "stage-activate", "stage-discard", "stage-memory", "stage-root",
@@ -295,7 +299,7 @@ func DeploymentAction(op string) bool {
 		return true
 	}
 	switch op {
-	case "setup", "setup-continue", "publish", "stage-copy-uploads", "retire", "stage-retire", "stage-promote", "stage-prepare", "stage-create", "stage-seed", "start", "stop", "restart", "update", "memory", "approve-origin", "approve-repository", "launch", "discard", "activate":
+	case ApplicationPassword, "setup", "setup-continue", "publish", "stage-copy-uploads", "retire", "stage-retire", "stage-promote", "stage-prepare", "stage-create", "stage-seed", "start", "stop", "restart", "update", "memory", "approve-origin", "approve-repository", "launch", "discard", "activate":
 		return true
 	}
 	return false
@@ -440,6 +444,8 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 		if op == "database-user-add" {
 			ok = ok && take("permission") && slices.Contains(site.Permissions, in.Permission) && !errors.Is(site.UserName(in.Name), site.ErrName)
 		}
+	case ApplicationPassword:
+		ok = take("database") && site.DatabaseName(in.Database) == nil
 	case "env-set", "env-unset":
 		ok = take("name") && site.ValidateChanges(map[string]site.Setting{in.Name: {}}) == nil
 		if op == "env-set" {

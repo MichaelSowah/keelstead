@@ -135,6 +135,17 @@ func TestUpdateRequestShapes(t *testing.T) {
 	}
 }
 
+func TestParseApplicationPassword(t *testing.T) {
+	for body, want := range map[string]bool{
+		`{"database":"shop"}`: true, `{}`: false, `{"database":"Shop"}`: false,
+		`{"database":"shop","name":"shop_app"}`: false, `{"database":"shop","password":"mine"}`: false,
+	} {
+		if _, ok := ParseDeployment("database-app-password_preview", []byte(body)); ok != want {
+			t.Error(body, ok)
+		}
+	}
+}
+
 func TestParseDatabaseUser(t *testing.T) {
 	for body, want := range map[string]map[string]bool{
 		`{"database":"shop","name":"anna","permission":"read"}`:                 {"database-user-add": true},

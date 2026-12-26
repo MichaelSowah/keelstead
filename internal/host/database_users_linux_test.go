@@ -79,4 +79,30 @@ func TestDatabaseUsersOnPostgreSQL(t *testing.T) {
 	}
 	healthy()
 	must(t, postgres.InspectManaged(ctx, d, true))
+
+	must(t, m.Authorize(s.Domain, stageRepo))
+	c, e := m.Launch(ctx, s.Domain, sourceImage, 0)
+	must(t, e)
+	must(t, m.Activate(ctx, s.Domain, c.ID, "local", 0))
+	s, e = m.recorded(s.Domain)
+	must(t, e)
+	app := func() (pw string) {
+		must(t, m.withInventory(false, func(db *inventory.Store, _ inventory.Server) (e error) {
+			pw, e = db.Password(key, s, false)
+			return e
+		}))
+		return
+	}
+	old := app()
+	run(appPassword, management.Selection{Database: "shop"}, "")
+	if app() == old {
+		t.Fatal("the application's password did not change")
+	}
+	healthy()
+	users, e = postgres.Users(ctx, d)
+	must(t, e)
+	if len(users) != 0 {
+		t.Fatal(users)
+	}
+	must(t, postgres.InspectManaged(ctx, d, true))
 }

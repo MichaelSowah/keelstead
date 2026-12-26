@@ -249,6 +249,30 @@ func (s *Store) RemoveUsers(item site.Site) error {
 	return tx.Commit()
 }
 
+// SecondLogin finds the login that serves the site while the application's
+// password changes. Its name is empty when there is none.
+func (s *Store) SecondLogin(d site.Database) (User, error) {
+	users, err := s.Users(d)
+	for _, u := range users {
+		if u.Role == site.UserSecond {
+			return u, err
+		}
+	}
+	return User{}, err
+}
+
+// ApplicationChanged reports that a request changed the application's password
+// and left nothing behind. The removal of the second login is always last.
+func (s *Store) ApplicationChanged(request string) (done bool, err error) {
+	if named, err := s.ChosenNames(); err != nil || !named {
+		return false, err
+	}
+	err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM jobs j WHERE j.request_id=?1 AND j.operation='database.user' AND j.step='complete'
+ AND NOT EXISTS(SELECT 1 FROM database_accounts a WHERE a.site_id=j.target AND a.role='second')
+ AND NOT EXISTS(SELECT 1 FROM jobs p WHERE p.target=j.target AND p.operation='database.user' AND p.step LIKE 'password/application/%'))`, request).Scan(&done)
+	return
+}
+
 // AccountChange is a change of a login that a request began. An empty one
 // means that nothing is left to do.
 type AccountChange struct{ Database, Name, Role, Step string }
