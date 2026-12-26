@@ -26,6 +26,7 @@ type Database struct {
 
 const (
 	PostgreSQL   = "postgresql"
+	MySQL        = "mysql"
 	MaxDatabases = 10
 	// MaxDatabaseUsers counts the users a developer added to one database.
 	MaxDatabaseUsers = 20
@@ -157,7 +158,7 @@ func (c DatabaseChoice) Complete() (DatabaseChoice, error) {
 	if c.Owner == c.App {
 		return c, InField(FieldOwner, ErrName)
 	}
-	if c.Engine != PostgreSQL {
+	if c.Engine != PostgreSQL && c.Engine != MySQL {
 		return c, InField(FieldEngine, ErrName)
 	}
 	return c, nil
@@ -177,7 +178,12 @@ func (c DatabaseChoice) Taken(name, owner, app bool) error {
 	return nil
 }
 
-const Socket = "/var/run/postgresql"
+// The folders with the sockets of the two database servers. A container has
+// them at the same place as the server.
+const (
+	Socket      = "/var/run/postgresql"
+	MySQLSocket = "/var/run/mysqld"
+)
 
 var (
 	dbName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,30}$`)
@@ -204,10 +210,25 @@ func (d Database) Validate() error {
 			return errors.New("invalid managed database names")
 		}
 	}
-	if d.Engine != PostgreSQL || d.Owner == d.App {
+	if d.Engine != PostgreSQL && !d.MySQL() || d.Owner == d.App || d.MySQL() && max(len(d.Owner), len(d.App)) > mysqlLogin {
 		return errors.New("invalid managed database names")
 	}
 	return nil
+}
+
+// MySQL reports which of the two servers has the database.
+func (d Database) MySQL() bool { return d.Engine == MySQL }
+
+// MySQL refuses a login that is longer.
+const mysqlLogin = 32
+
+// OnMySQL gives a copy names made from its ID. They are written down, because
+// the usual ones are too long for MySQL.
+func (d Database) OnMySQL() Database {
+	d.Engine, d.Real = MySQL, "ks_"+strings.ReplaceAll(d.ID, "-", "")
+	short := d.Real[:mysqlLogin-4]
+	d.Owner, d.App = short+"_ddl", short+"_app"
+	return d
 }
 
 // Physical is the name on the database server.
