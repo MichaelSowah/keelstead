@@ -1,18 +1,6 @@
 // Local walkthrough only. Do not open the selected file, contact a host or include any site data in a download.
 import { importProblem } from '../dashboard/database.js'
 
-export function connectionFor(db) {
-  const mysql = db.engine.startsWith('mysql')
-  const port = mysql ? 13306 : 15432
-  const socket = mysql ? '/run/mysqld/mysqld.sock' : '/run/postgresql/.s.PGSQL.5432'
-  return {
-    database: db.connectionDatabase,
-    host: '127.0.0.1',
-    port,
-    command: 'ssh -N -L 127.0.0.1:' + port + ':' + socket + ' operator@server.example'
-  }
-}
-
 export const importOutcomes = {
   success: 'Successful import',
   unreadable: 'Unreadable file',

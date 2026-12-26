@@ -68,7 +68,9 @@ async function run(engine) {
     assert(!data.wide,screen+' overflow')
     assert(!data.empty,screen+' missing icons')
     assert(data.names.length > 0,screen+' no icons')
-    assert.equal(await p.getByText(/sample|Design review|Preview only/i).count(),0,screen+' sample content')
+    // Connect asks for the operator's own SSH login in place of its example.
+    const login = await p.getByText('Replace the sample SSH login with yours.').count()
+    assert.equal(await p.getByText(/sample|Design review|Preview only/i).count(),login,screen+' sample content')
     report.routes.push(screen)
     report.icons.push(...data.names)
   }

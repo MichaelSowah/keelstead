@@ -158,6 +158,19 @@ export function databaseRecords(
   )
 }
 
+// The operator's own computer opens the port. The server opens none.
+export function connectionFor(db) {
+  const mysql = db.engine.startsWith('mysql')
+  const port = mysql ? 13306 : 15432
+  const socket = mysql ? '/run/mysqld/mysqld.sock' : '/run/postgresql/.s.PGSQL.5432'
+  return {
+    database: db.connectionDatabase,
+    host: '127.0.0.1',
+    port,
+    command: 'ssh -N -L 127.0.0.1:' + port + ':' + socket + ' operator@server.example'
+  }
+}
+
 export const importTypes = (engine) => (engine.startsWith('mysql') ? '.sql,.sql.gz' : '.sql,.sql.gz,.dump')
 
 export function importProblem(file, engine) {

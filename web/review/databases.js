@@ -1,8 +1,9 @@
 // In-memory responses only. Keep generated passwords out of the site and job records.
 import { reactive } from 'vue'
-import { connectionFor, transfer } from './transfers.js'
+import { transfer } from './transfers.js'
 import {
   applicationUser,
+  connectionFor,
   suggestedOwner,
   databaseConflict,
   driverMessage,

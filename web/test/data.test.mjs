@@ -307,6 +307,18 @@ test('controls without a server action say why', (t) => {
   assert.match(x.data.dbBlocked({ ...x.site, rev: 0 }, 'database-app-password'), /Deploy the site/)
 })
 
+test('Connect leads to the socket of the engine with the real database name', (t) => {
+  const x = openConsole(t)
+  const command = (port, socket) => 'ssh -N -L 127.0.0.1:' + port + ':/run/' + socket + ' operator@server.example'
+  for (const [engine, port, socket] of [['postgresql-16', 15432, 'postgresql/.s.PGSQL.5432'], ['mysql-8.0', 13306, 'mysqld/mysqld.sock']]) {
+    x.data.dbAction('details', x.site, database('shop', { engine, connectionDatabase: 'ks_12ab' }))
+    assert.deepEqual(x.flow.database.connection,
+      { database: 'ks_12ab', host: '127.0.0.1', port, command: command(port, socket) })
+  }
+  x.data.dbAction('database-user-add', x.site, x.site.db[0])
+  assert.equal(x.flow.database.connection, null)
+})
+
 test('MySQL is offered as the server reports it', async (t) => {
   const x = openConsole(t)
   assert.equal(x.flow.mysql, null)

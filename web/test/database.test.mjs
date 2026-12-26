@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { connectionFor } from '../review/transfers.js'
 import {
+  connectionFor,
   databaseRecords,
   importProblem,
   stagingOnly,
@@ -86,6 +86,9 @@ test('staging-only names and historical access are independent of current databa
     assert.equal(host, '127.0.0.1')
     assert(command.includes(host + ':' + port + ':/run/'))
     assert(!command.includes(reader.password))
+    const flow = {}
+    databaseActions({ sites: [site] }, flow, () => {})('details', site, db)
+    assert.equal(flow.database.connection.command, command)
   }
 })
 

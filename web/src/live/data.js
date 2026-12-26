@@ -7,6 +7,7 @@ import { changeView, isVariable } from '../changes'
 import { listDatabases, readServices } from '../console'
 import { pending } from '../presentation'
 import { reviewed } from '../update'
+import { connectionFor } from '../../dashboard/database.js'
 import { databaseFrom } from './records.js'
 import { errors } from './refusals.js'
 import { forgetSetting, rememberSetting } from './runtime'
@@ -189,7 +190,7 @@ export function siteData({ s, c, curr, act }) {
     if (action === 'database-create') void readEngines()
     Object.assign(flow, { password: '', retry: false })
     flow.database = {
-      action, site, database, user, connection: null, sample: false, files: false,
+      action, site, database, user, connection: action === 'details' ? connectionFor(database) : null, sample: false, files: false,
       continuing: action === 'database-create' ? database?.status === 'incomplete' && !database.removing : user?.status === 'incomplete',
       requires: confirmed.includes(action) ? ['password'] : [],
       get mysql() { return flow.mysql },

@@ -44,6 +44,17 @@ module.exports = async function data({ p, base, site, report, check, sizes, dial
   await check('database-connect')
   await inside('Done').click()
   await closed()
+  const fromComputer = async (name, port, socket, tls, screen) => {
+    await row(databases, name + '_owner').getByRole('button', { name: 'Connect', exact: true }).click()
+    await inside('Your computer').click()
+    const text = squash(await dialog().innerText())
+    assert(text.includes('ssh -N -L 127.0.0.1:' + port + ':/run/' + socket + ' operator@server.example'), text)
+    assert(text.includes('Host 127.0.0.1 Port ' + port + ' Database ' + name + ' SSL / TLS ' + tls), text)
+    await sizes(screen, async () => {})
+    await inside('Done').click()
+    await closed()
+  }
+  await fromComputer('app', 15432, 'postgresql/.s.PGSQL.5432', 'Off or prefer', 'connect-postgresql')
 
   // A new database on MySQL. A name that is in use is refused beside its field.
   await databases.getByRole('button', { name: 'New database', exact: true }).click()
@@ -65,6 +76,7 @@ module.exports = async function data({ p, base, site, report, check, sizes, dial
   await closed()
   await row(databases, 'reports').filter({ hasText: 'Restart required' }).waitFor()
   assert.match((await rows(databases))[0], /^app Main/)
+  await fromComputer('reports', 13306, 'mysqld/mysqld.sock', 'On', 'connect-mysql')
 
   // Users. A generated password is shown once and kept nowhere.
   await opened(users)
