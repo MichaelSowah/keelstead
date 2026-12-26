@@ -316,3 +316,50 @@ func crashSave(t *testing.T, point int) string {
 	}
 	return "saved"
 }
+
+// A review of a variable is about the value that is there now. Somebody else
+// may replace or remove it before the confirmation.
+func TestVariableReviewNeedsTheSameVariable(t *testing.T) {
+	replace := func(name, value string) management.Selection {
+		in := saving(name, value, false)
+		in.Mode = "replace"
+		return in
+	}
+	type step struct {
+		op string
+		in management.Selection
+	}
+	remove := step{"env-unset", management.Selection{Name: "KEPT"}}
+	for name, tc := range map[string]struct {
+		first     step
+		meanwhile []step
+		stale     bool
+	}{
+		"replace after a replacement":     {step{"env-set", replace("KEPT", "mine")}, []step{{"env-set", replace("KEPT", "theirs")}}, true},
+		"remove after a replacement":      {remove, []step{{"env-set", replace("KEPT", "theirs")}}, true},
+		"replace after a new one":         {step{"env-set", replace("KEPT", "mine")}, []step{remove, {"env-set", saving("KEPT", "theirs", false)}}, true},
+		"remove after a removal":          {remove, []step{remove}, true},
+		"add after another came and went": {step{"env-set", saving("NEW", "mine", false)}, []step{{"env-set", saving("NEW", "theirs", false)}, {"env-unset", management.Selection{Name: "NEW"}}}, true},
+		"add after another":               {step{"env-set", saving("NEW", "mine", false)}, []step{{"env-set", saving("NEW", "theirs", false)}}, true},
+		"other variables changed":         {step{"env-set", replace("KEPT", "mine")}, []step{{"env-set", saving("OTHER", "theirs", false)}, {"env-set", replace("OTHER", "again")}, {"env-unset", management.Selection{Name: "OTHER"}}}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, _, _, s := updateLab(t)
+			s = applyDeployment(t, m, s, "env-set", saving("KEPT", "first", false))
+			j, r := reviewDeployment(t, m, s, tc.first.op, tc.first.in)
+			for _, v := range tc.meanwhile {
+				s = applyDeployment(t, m, s, v.op, v.in)
+			}
+			out := m.Execute(t.Context(), j, r, func() bool { return true })
+			after, e := m.recorded(s.Domain)
+			must(t, e)
+			if tc.stale {
+				if out.State != agent.Failed || out.Info != "stale_plan" && out.Info != "setting_conflict" || after.Config != s.Config {
+					t.Fatal(out, after.Config, s.Config)
+				}
+			} else if out.State != agent.Success || after.Config != s.Config+1 {
+				t.Fatal(out)
+			}
+		})
+	}
+}

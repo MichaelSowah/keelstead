@@ -70,6 +70,13 @@ func showSetting(tx *sql.Tx, item site.Site, name string, rev int64, v site.Sett
 	return err
 }
 
+// SettingChange is the revision that last set or removed one setting. It is 0
+// for a name that was never used.
+func (s *Store) SettingChange(item site.Site, name string) (rev int64, err error) {
+	err = s.db.QueryRow("SELECT coalesce(max(revision),0) FROM settings WHERE site_id=? AND name=?", item.ID, name).Scan(&rev)
+	return
+}
+
 func (s *Store) settings(item site.Site, rev int64, key []byte, read func(site.Setting) bool) (map[string]site.Setting, error) {
 	values := map[string]site.Setting{}
 	if rev == 0 {

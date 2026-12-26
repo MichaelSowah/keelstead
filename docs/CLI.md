@@ -609,6 +609,7 @@ Before schema 30, a site has one database, `--database=postgresql` calls it `app
 **Database users, new in v0.4.2.** Give a colleague or a tool its own login instead of the application's. This needs [schema 30](#inventory-schema-30), except for changing the owner's password.
 
 - **Three permissions.** `read` sees all data. `write` also changes rows. `migration` acts as the owner, so it can change tables, and what it makes belongs to the owner.
+- **`read` and `write` have one limit.** They cover what the user does itself. A function that your application made with `SECURITY DEFINER` runs with the rights of the owner, and PostgreSQL lets everybody call a new function. A `read` user who calls such a function can therefore change data. Most applications have none. If yours does, run `REVOKE EXECUTE ON FUNCTION NAME FROM PUBLIC` for it, and `GRANT EXECUTE` to the application's login if the application calls it.
 - **A password is shown once.** Keelstead does not keep an added user's password. If you lose it, make a new one. A new password ends the connections that used the old one.
 - **A user belongs to one database** and cannot open another. A database can have 20 of them, with 5 connections each.
 - **The application's password is never shown.** `app-password` changes it without a break: a second login serves the site while the password changes. The site restarts twice, like an ordinary restart, so it must be running. If a restart fails, the site stays on the copy that was serving. Repeat the command to continue.
@@ -618,10 +619,10 @@ Before schema 30, a site has one database, `--database=postgresql` calls it `app
 **Remove a database, new in v0.4.2.** This works in the terminal only, because it cannot be undone.
 
 1. Run `keelstead database remove SITE NAME`. It shows the size, the users that lose access and the variables the site loses.
-2. Type the name of the database. Keelstead then makes and checks a backup of the site. If the backup fails, nothing is removed.
+2. Type the name of the database. Keelstead first closes the database, so nothing can be written after the backup. It then makes and checks a backup of the site and deletes the database. If the backup fails, the database opens again and nothing is removed.
 3. Restart the site, so that it stops using the old variables. Until then, the running version still has them and cannot connect.
 
-The main database of a site stays as long as its site. If a removal stops halfway, repeat the same command. Until it finishes, the site cannot be retired, its variables cannot change, and neither the site nor the whole server can be backed up. To get the data back, [restore the backup next to the site](BACKUP-RECOVERY.md#restore-a-site-without-overwriting-production).
+The main database of a site stays as long as its site. Other changes on the server wait during the backup. If a removal stops halfway, the database stays closed. Repeat the same command. It uses the backup it already made, or makes a new one if somebody was let in again. Until it finishes, the site cannot be retired, its variables cannot change, and neither the site nor the whole server can be backed up. To get the data back, [restore the backup next to the site](BACKUP-RECOVERY.md#restore-a-site-without-overwriting-production).
 
 Deployment or rolling restart applies the database settings. The app receives `PGHOST=/var/run/postgresql`, `PGPORT`, `PGDATABASE`, `PGUSER` and `PGPASSWORD`. Configure the application to use these variables. Keelstead also reserves `PGSERVICE` and `PGSERVICEFILE`. Remove conflicting settings before provisioning.
 

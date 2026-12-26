@@ -80,8 +80,13 @@ func (m SiteManager) configPlan(db *inventory.Store, s site.Site, b agent.Bindin
 	b.Action = ""
 	if variable {
 		// Leave out what a deployment changes, or the saved review would be
-		// stale by the time that deployment ends.
-		p.Plan = planHash("variable/v1", b.Server, b.Inventory, p.Action, s.ID, s.Domain, s.EnvironmentName, in, exists, old.Secret, s.BaselineID, s.Database.ID)
+		// stale by the time that deployment ends. Other variables may change
+		// too, but this one has to be as it was.
+		last, e := db.SettingChange(s, in.Name)
+		if e != nil {
+			return p, e
+		}
+		p.Plan = planHash("variable/v2", b.Server, b.Inventory, p.Action, s.ID, s.Domain, s.EnvironmentName, in, last, exists, old.Secret, s.BaselineID, s.Database.ID)
 		return p, nil
 	}
 	p.Plan = planHash("configuration/v1", b, p, in, s.Spec, s.Active, s.Candidate, s.Uploads, s.Stopped, s.BaselineID, s.Database.ID)

@@ -509,6 +509,16 @@ func (m SiteManager) continueReview(ctx context.Context, db *inventory.Store, s 
 	return p, nil
 }
 
+// sameKinds takes the values that were asked for again. Whether one is secret
+// was decided in the form and does not change with the answer.
+func sameKinds(given, form []management.SetupVariable) []management.SetupVariable {
+	given = slices.Clone(given)
+	for i := range given {
+		given[i].Secret = !slices.ContainsFunc(form, func(v management.SetupVariable) bool { return v.Name == given[i].Name && !v.Secret })
+	}
+	return given
+}
+
 // setupRun is one request working through the stages of one setup.
 type setupRun struct {
 	m      SiteManager
@@ -592,7 +602,7 @@ func (m SiteManager) setupRequest(ctx context.Context, db *inventory.Store, r ag
 		}
 		run.image = c.Image
 		if given := r.Selection.Setup; given != nil {
-			run.form.Variables = given.Variables
+			run.form.Variables = sameKinds(given.Variables, run.form.Variables)
 			if given.Key != nil {
 				run.form.Key = given.Key
 			}

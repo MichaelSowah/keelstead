@@ -54,6 +54,19 @@ func (s *Store) Users(d site.Database) ([]User, error) {
 	return list, rows.Err()
 }
 
+// UserChange identifies the last change of a user. It is empty for a login
+// that nobody added. A user that was removed and added again has another one.
+func (s *Store) UserChange(d site.Database, name string) (id string, err error) {
+	if v, err := s.schemaVersion(); err != nil || v < DatabasesSchemaVersion {
+		return "", err
+	}
+	err = s.db.QueryRow("SELECT job_id FROM database_accounts WHERE database_id=? AND name=? AND role NOT IN ('owner','application')", d.ID, name).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
+	return
+}
+
 func (s *Store) UserVerifier(key []byte, item site.Site, d site.Database, u site.DatabaseUser) (string, error) {
 	p, err := s.environmentSecret(key, userScope(item, d, u.Name))
 	if err != nil {

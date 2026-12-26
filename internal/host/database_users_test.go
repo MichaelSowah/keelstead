@@ -283,3 +283,62 @@ func TestDatabaseUserCommands(t *testing.T) {
 		t.Error(h.pg.users)
 	}
 }
+
+// Another person's user can take the same name between review and confirmation.
+func TestUserReviewNeedsTheSameUser(t *testing.T) {
+	add := management.Selection{Database: "store", Name: "anna", Permission: site.UserRead}
+	who := management.Selection{Database: "store", Name: "anna"}
+	for _, op := range []string{"database-user-password", "database-user-remove"} {
+		for name, meanwhile := range map[string]func(*testing.T, *setupHost, site.Site){
+			"made again": func(t *testing.T, h *setupHost, s site.Site) {
+				if _, out := h.user(t, s, "database-user-remove", who); out != labDone {
+					t.Fatal(out)
+				}
+				if _, out := h.user(t, s, "database-user-add", add); out != labDone {
+					t.Fatal(out)
+				}
+			},
+			"another password": func(t *testing.T, h *setupHost, s site.Site) {
+				if _, out := h.user(t, s, "database-user-password", who); out != labDone {
+					t.Fatal(out)
+				}
+			},
+		} {
+			t.Run(op+" "+name, func(t *testing.T) {
+				h := setupHostLab(t, 30)
+				s := h.laravel(t)
+				if _, out := h.user(t, s, "database-user-add", add); out != labDone {
+					t.Fatal(out)
+				}
+				j, r := reviewDeployment(t, h.SiteManager, s, op, who)
+				r.Selection.Password = strings.ToUpper(labPassword)
+				if op == "database-user-remove" {
+					r.Selection.Password = ""
+				}
+				meanwhile(t, h, s)
+				now := h.pg.logins["anna"]
+				if out := h.Execute(t.Context(), j, r, func() bool { return true }); out.Info != "stale_plan" || now == "" || h.pg.logins["anna"] != now {
+					t.Fatal(out)
+				}
+				// A new review works.
+				if _, out := h.user(t, s, op, who); out != labDone {
+					t.Fatal(out)
+				}
+			})
+		}
+	}
+	t.Run("other users changed", func(t *testing.T) {
+		h := setupHostLab(t, 30)
+		s := h.laravel(t)
+		if _, out := h.user(t, s, "database-user-add", add); out != labDone {
+			t.Fatal(out)
+		}
+		j, r := reviewDeployment(t, h.SiteManager, s, "database-user-remove", who)
+		if _, out := h.user(t, s, "database-user-add", management.Selection{Database: "store", Name: "ben", Permission: site.UserWrite}); out != labDone {
+			t.Fatal(out)
+		}
+		if out := h.Execute(t.Context(), j, r, func() bool { return true }); out != labDone {
+			t.Fatal(out)
+		}
+	})
+}

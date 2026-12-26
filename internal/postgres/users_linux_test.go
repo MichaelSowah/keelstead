@@ -153,6 +153,39 @@ func TestUserRights(t *testing.T) {
 	}
 }
 
+// Read only is about what the user may do itself. A function that the
+// application made to run with the owner's rights still has them, and
+// PostgreSQL lets everybody call a new function. The documentation says so.
+func TestFunctionsOfTheApplication(t *testing.T) {
+	l := labUsers(t)
+	d := l.database(named("calls"))
+	reader, writer := l.add(d, "calls_reader", site.UserRead, "read-password"), l.add(d, "calls_writer", site.UserWrite, "write-password")
+	count := func(want string) {
+		t.Helper()
+		l.allowed(d, d.Role(false), l.app, "SELECT count(*) FROM facts", want)
+	}
+	owner := func(query string) {
+		t.Helper()
+		l.allowed(d, d.Role(true), l.ddl, query, "")
+	}
+	const body = " AS $$ INSERT INTO facts(n) VALUES (1); $$ LANGUAGE sql"
+	owner("CREATE FUNCTION plain() RETURNS void" + body + "; CREATE FUNCTION elevated() RETURNS void" + body + " SECURITY DEFINER; CREATE FUNCTION wipe() RETURNS void AS $$ TRUNCATE facts; $$ LANGUAGE sql SECURITY DEFINER")
+	// An ordinary function has only the rights of the user who calls it.
+	l.refused(d, reader.Name, "read-password", "SELECT plain()")
+	count("1")
+	l.allowed(d, reader.Name, "read-password", "SELECT elevated()", "")
+	count("2")
+	l.allowed(d, writer.Name, "write-password", "SELECT wipe()", "")
+	count("0")
+	// What the documentation tells a developer to do about it.
+	owner("REVOKE EXECUTE ON FUNCTION elevated(), wipe() FROM PUBLIC; GRANT EXECUTE ON FUNCTION elevated(), wipe() TO " + quoted(d.Role(false)))
+	l.refused(d, reader.Name, "read-password", "SELECT elevated()", "SELECT wipe()")
+	l.refused(d, writer.Name, "write-password", "SELECT elevated()", "SELECT wipe()")
+	l.allowed(d, d.Role(false), l.app, "SELECT elevated()", "")
+	count("1")
+	l.healthy(d)
+}
+
 // end stops a client. It waits for input even when its connection has ended.
 func end(c *exec.Cmd) {
 	c.Process.Kill()

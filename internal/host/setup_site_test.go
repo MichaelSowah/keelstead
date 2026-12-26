@@ -805,11 +805,22 @@ func TestSetupContinueValues(t *testing.T) {
 			t.Error(name, e)
 		}
 	}
-	if _, out := h.run(t, id, "setup-continue", &management.Setup{Key: again, Variables: form.Variables}); out.State != agent.Success {
+	// A variable stays what the form made it, whatever the browser says now.
+	mixed := slices.Clone(form.Variables)
+	for i := range mixed {
+		mixed[i].Secret = !mixed[i].Secret
+	}
+	if _, out := h.run(t, id, "setup-continue", &management.Setup{Key: again, Variables: mixed}); out.State != agent.Success {
 		t.Fatal(out)
 	}
-	if got := h.settings(t); got["APP_KEY"].Value != key || !got["APP_KEY"].Secret {
+	got := h.settings(t)
+	if got["APP_KEY"].Value != key || !got["APP_KEY"].Secret {
 		t.Fatal("another key")
+	}
+	for _, v := range form.Variables {
+		if got[v.Name].Value != v.Value || got[v.Name].Secret != v.Secret {
+			t.Error("saved as another kind:", v.Name)
+		}
 	}
 	// Whatever was saved in the meantime is the developer's.
 	form.Domain = "store.test"
