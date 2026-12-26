@@ -49,11 +49,41 @@ func scope(item site.Site, name string, revision int64) vault.Scope {
 
 // Metadata reads never decrypt a value. Each revision only stores changes.
 func (s *Store) Settings(item site.Site, rev int64, key []byte) (map[string]site.Setting, error) {
+	return s.settings(item, rev, key, func(site.Setting) bool { return true })
+}
+
+// ShownSettings decrypts only the values that a developer may read again.
+func (s *Store) ShownSettings(item site.Site, rev int64, key []byte) (map[string]site.Setting, error) {
+	return s.settings(item, rev, key, func(v site.Setting) bool { return v.Visible && !v.Secret })
+}
+
+// showSetting records in the same write that a new value may be read again.
+func showSetting(tx *sql.Tx, item site.Site, name string, rev int64, v site.Setting) error {
+	if !v.Visible || v.Secret || v.Unset {
+		return nil
+	}
+	var schema int
+	if err := tx.QueryRow("PRAGMA user_version").Scan(&schema); err != nil || schema < DatabasesSchemaVersion {
+		return err
+	}
+	_, err := tx.Exec("INSERT INTO visible_settings(site_id,name,revision) VALUES(?,?,?)", item.ID, name, rev)
+	return err
+}
+
+func (s *Store) settings(item site.Site, rev int64, key []byte, read func(site.Setting) bool) (map[string]site.Setting, error) {
 	values := map[string]site.Setting{}
 	if rev == 0 {
 		return values, nil
 	}
-	rows, err := s.db.Query(`SELECT name,secret,revision,removed FROM settings
+	schema, err := s.schemaVersion()
+	if err != nil {
+		return nil, err
+	}
+	visible := "0"
+	if schema >= DatabasesSchemaVersion {
+		visible = "EXISTS(SELECT 1 FROM visible_settings v WHERE v.site_id=settings.site_id AND v.name=settings.name AND v.revision=settings.revision)"
+	}
+	rows, err := s.db.Query(`SELECT name,secret,revision,removed,`+visible+` FROM settings
  JOIN (SELECT site_id,name,max(revision) AS revision FROM settings
  WHERE site_id=? AND revision<=? GROUP BY site_id,name) USING(site_id,name,revision)`, item.ID, rev)
 	if err != nil {
@@ -64,12 +94,12 @@ func (s *Store) Settings(item site.Site, rev int64, key []byte) (map[string]site
 	for rows.Next() {
 		var name string
 		var version int64
-		var secret, removed bool
-		if err = rows.Scan(&name, &secret, &version, &removed); err != nil {
+		var secret, removed, visible bool
+		if err = rows.Scan(&name, &secret, &version, &removed, &visible); err != nil {
 			return nil, err
 		}
 		if !removed {
-			values[name] = site.Setting{Secret: secret}
+			values[name] = site.Setting{Secret: secret, Visible: visible}
 			versions[name] = version
 		}
 	}
@@ -78,6 +108,9 @@ func (s *Store) Settings(item site.Site, rev int64, key []byte) (map[string]site
 	}
 	if key != nil {
 		for name, v := range values {
+			if !read(v) {
+				continue
+			}
 			data, err := s.environmentSecret(key, scope(item, name, versions[name]))
 			if err != nil {
 				return nil, errors.New("cannot decrypt application settings")
@@ -170,6 +203,9 @@ func (s *Store) RestartOnly(candidate string) (bool, error) {
 // ChangedSettings names the variables that differ between two configurations.
 func (s *Store) ChangedSettings(item site.Site, from, to int64) ([]string, error) {
 	from, to = min(from, to), max(from, to)
+	if from == to {
+		return nil, nil
+	}
 	before, err := s.Settings(item, from, nil)
 	if err != nil {
 		return nil, err
@@ -261,6 +297,9 @@ func (s *Store) changeSettings(item site.Site, key []byte, batch map[string]site
 			}
 		}
 		if _, err = tx.Exec("INSERT INTO settings(site_id,revision,name,secret,removed) VALUES(?,?,?,?,?)", item.ID, rev, name, v.Secret, v.Unset); err != nil {
+			return 0, err
+		}
+		if err = showSetting(tx, item, name, rev, v); err != nil {
 			return 0, err
 		}
 	}

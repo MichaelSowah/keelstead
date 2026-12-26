@@ -10,9 +10,12 @@ import (
 	"unicode/utf8"
 )
 
+// Setting is one variable. Visible says that its value may be read again. It
+// is never set for a secret, or for a value saved while the dashboard still
+// said that nobody can read it.
 type Setting struct {
-	Value         string
-	Secret, Unset bool
+	Value                  string
+	Secret, Unset, Visible bool
 }
 type Environment struct {
 	UploadDir    string

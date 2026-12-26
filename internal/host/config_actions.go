@@ -18,7 +18,7 @@ import (
 )
 
 func settingChange(in management.Selection) map[string]site.Setting {
-	x := site.Setting{Secret: in.Kind == "secret", Unset: in.Value == nil}
+	x := site.Setting{Secret: in.Kind == "secret", Unset: in.Value == nil, Visible: in.Kind != "secret"}
 	if in.Value != nil {
 		x.Value = *in.Value
 	}

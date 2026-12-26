@@ -13,6 +13,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -500,7 +501,7 @@ func TestManagementSettings(t *testing.T) {
 	must(t, err)
 	got, err = m.ManagementSettings(ctx, app.ID)
 	must(t, err)
-	if !slices.Equal(got.Variables, []management.Variable{{Name: "APP_ENV"}, {Name: "APP_KEY", Secret: true}}) || !got.Pending {
+	if !reflect.DeepEqual(got.Variables, []management.Variable{{Name: "APP_ENV", Hidden: true, Pending: true}, {Name: "APP_KEY", Secret: true, Pending: true}}) || !got.Pending {
 		t.Fatal(got)
 	}
 	if raw, _ := json.Marshal(got); strings.Contains(string(raw), "production") || strings.Contains(string(raw), "do-not-send") {

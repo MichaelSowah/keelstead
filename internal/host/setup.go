@@ -202,7 +202,7 @@ func setupSettings(f management.Setup, saved map[string]site.Setting) map[string
 		}
 	}
 	for _, v := range f.Variables {
-		add(v.Name, site.Setting{Value: v.Value, Secret: v.Secret})
+		add(v.Name, site.Setting{Value: v.Value, Secret: v.Secret, Visible: !v.Secret})
 	}
 	if f.Preset == management.Laravel {
 		key := f.Key.Value
@@ -213,14 +213,14 @@ func setupSettings(f management.Setup, saved map[string]site.Setting) map[string
 			clear(raw)
 		}
 		add("APP_KEY", site.Setting{Value: key, Secret: true})
-		add("APP_ENV", site.Setting{Value: "production"})
+		add("APP_ENV", site.Setting{Value: "production", Visible: true})
 		address := "https://" + f.Domain
 		if f.Access == "private" {
 			address = site.PreviewURL(f.Domain)
 		}
-		add(site.AddressVariable, site.Setting{Value: address})
-		add("LOG_CHANNEL", site.Setting{Value: "stderr"})
-		add("VIEW_COMPILED_PATH", site.Setting{Value: "/tmp/views"})
+		add(site.AddressVariable, site.Setting{Value: address, Visible: true})
+		add("LOG_CHANNEL", site.Setting{Value: "stderr", Visible: true})
+		add("VIEW_COMPILED_PATH", site.Setting{Value: "/tmp/views", Visible: true})
 	}
 	return batch
 }

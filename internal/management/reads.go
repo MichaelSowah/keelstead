@@ -232,10 +232,16 @@ type SiteFolder struct {
 	Files  *Served `json:"files"`
 }
 
-// Variable is an application setting's name and whether it is secret.
+// Variable is an application setting. Value is set only for one that is no
+// secret. Hidden means that it was saved before values could be shown again:
+// saving it once more shows it. Pending means that the running version does
+// not use it yet.
 type Variable struct {
-	Name   string `json:"name"`
-	Secret bool   `json:"secret"`
+	Name    string  `json:"name"`
+	Secret  bool    `json:"secret"`
+	Value   *string `json:"value"`
+	Hidden  bool    `json:"hidden"`
+	Pending bool    `json:"pending"`
 }
 
 // ServerFacts are the host's fixed facts and readings taken for this

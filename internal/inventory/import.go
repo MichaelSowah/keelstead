@@ -28,6 +28,11 @@ type siteRecords struct {
 		Revision        int64
 		Secret, Removed int
 	}
+	Visible []struct {
+		Site     string `json:"site_id"`
+		Name     string
+		Revision int64
+	} `json:"visible_settings"`
 	Jobs []struct {
 		ID, Target, Step string
 		Review           *string `json:"review"`
@@ -70,6 +75,17 @@ func (s *Store) ImportRecords(item, source site.Site, raw, oldKey, newKey []byte
 	if source.Revision > 0 {
 		active = source.Active.Config
 	}
+	type saved struct {
+		name     string
+		revision int64
+	}
+	visible := map[saved]bool{}
+	for _, v := range records.Visible {
+		if v.Site != source.ID {
+			return errors.New("foreign setting revision")
+		}
+		visible[saved{v.Name, v.Revision}] = true
+	}
 	batch := map[string]site.Setting{}
 	for _, v := range records.Settings {
 		if v.Site != source.ID || v.Revision < 1 || v.Revision > source.Config {
@@ -86,7 +102,7 @@ func (s *Store) ImportRecords(item, source site.Site, raw, oldKey, newKey []byte
 		if !ok {
 			return errors.New("missing setting value")
 		}
-		batch[v.Name] = site.Setting{Value: value, Secret: v.Secret == 1}
+		batch[v.Name] = site.Setting{Value: value, Secret: v.Secret == 1, Visible: visible[saved{v.Name, v.Revision}]}
 	}
 	if len(batch) > 0 {
 		rev, e := s.ChangeSettings(item, newKey, batch)
