@@ -4,6 +4,7 @@
 package host
 
 import (
+	"database/sql"
 	"errors"
 	"os"
 	"slices"
@@ -141,5 +142,54 @@ func TestRemovedDatabaseIsInBackup(t *testing.T) {
 	must(t, e)
 	if r.Scope != s.ID {
 		t.Fatal(r.Scope)
+	}
+}
+
+// Nothing about a removed database stays in the inventory but its history.
+func TestRemovedDatabaseLeavesNoSecret(t *testing.T) {
+	h := setupHostLab(t, 30)
+	s := h.laravel(t)
+	secrets := func() (names []string) {
+		db, e := sql.Open("sqlite", h.host.database())
+		must(t, e)
+		defer db.Close()
+		rows, e := db.Query("SELECT name FROM secrets ORDER BY name")
+		must(t, e)
+		defer rows.Close()
+		for rows.Next() {
+			var n string
+			must(t, rows.Scan(&n))
+			names = append(names, n)
+		}
+		return
+	}
+	before := secrets()
+	h.add(t, s, management.Selection{Name: "analytics"})
+	_, e := h.AddDatabaseUser(t.Context(), s.Domain, "analytics", site.DatabaseUser{Name: "anna", Role: site.UserRead})
+	must(t, e)
+	if len(secrets()) != len(before)+3 {
+		t.Fatal(secrets())
+	}
+	_, e = h.RemoveDatabase(t.Context(), s.Domain, "analytics", "test", agreeRemoval)
+	must(t, e)
+	if got := secrets(); !slices.Equal(got, before) {
+		t.Error(got)
+	}
+}
+
+// The answer counts for the database that was shown, not for a later one with
+// the same name.
+func TestRemoveDatabaseChangedMeanwhile(t *testing.T) {
+	h := setupHostLab(t, 30)
+	s := h.laravel(t)
+	h.add(t, s, management.Selection{Name: "analytics"})
+	_, e := h.RemoveDatabase(t.Context(), s.Domain, "analytics", "test", func(DatabaseRemoval) error {
+		_, e := h.RemoveDatabase(t.Context(), s.Domain, "analytics", "test", agreeRemoval)
+		must(t, e)
+		_, e = h.CreateDatabase(t.Context(), s.Domain, site.DatabaseChoice{Name: "analytics"})
+		return e
+	})
+	if !errors.Is(e, errRemovalChanged) || len(h.pg.removed) != 1 {
+		t.Fatal(e, h.pg.removed)
 	}
 }
