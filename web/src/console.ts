@@ -163,6 +163,25 @@ export async function listJobs(view: JobView, size: number, cursor: string | und
 // Bound automatic site inspection per visit or explicit load.
 const sitePages = 40
 
+// Read a page again after a dropped connection or a short outage, for a few
+// seconds. An answer such as "not found" is never asked for twice.
+export async function reread<T>(read: () => Promise<T>, signal: AbortSignal,
+  wait = (ms: number) => new Promise<void>(done => setTimeout(done, ms)), clock = () => Date.now()) {
+  const end = clock() + 4000
+  for (;;) {
+    try {
+      return await read()
+    } catch (err) {
+      signal.throwIfAborted()
+      const { status, delay } = err instanceof Failure ? err : new Failure()
+      const pause = Math.max(1000, delay * 1000)
+      if (![0, 429, 502, 503].includes(status) || clock() + pause > end) throw err
+      await wait(pause)
+      signal.throwIfAborted()
+    }
+  }
+}
+
 export function useConsole(options: { allSites?: boolean; accepted?: (id: string, jobId: string, revision: number) => void } = {}) {
   const router = useRouter()
   const route = useRoute()
@@ -230,6 +249,8 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
   let interval: number
   let timer: number
   let backoff = 2000
+  // A page opened while the server asked for a pause. It loads after the pause.
+  let late = false
   let lastActivity = Date.now()
   const channel = new BroadcastChannel('keelstead-operator')
 
@@ -254,6 +275,7 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
       forgetSetting()
     }
     cancel()
+    late = false
     clearData()
     server.value = metricHistory.value = services.value = serverBackups.value = storage.value = audit.value = serverSettings.value = undefined
     proof = expires.value = password.value = ''
@@ -444,9 +466,10 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
     paused.value = false
     lastActivity = Date.now()
     backoff = 2000
-    return run(async signal => {
+    late = false
+    return run(signal => reread(async () => {
       if (await check(signal)) await read(signal, history)
-    })
+    }, signal))
   }
   // The list stays on screen until the new view arrives.
   function chooseRange(choice: HistoryRange) {
@@ -563,6 +586,7 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
   }
   function tick() {
     now.value = Date.now()
+    if (late && !cooldown.value) void refresh()
     if (pending(job.value?.state || '') && now.value - lastActivity >= 60000) {
       clearTimeout(timer)
       paused.value = true
@@ -578,8 +602,9 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
     clearData()
     view.value = 'all'
     password.value = ''
-    if (!cooldown.value) void refresh()
-    else notice.value = 'Please wait before requesting another page.'
+    late = cooldown.value > 0
+    if (!late) void refresh()
+    else notice.value = 'This page loads in a moment.'
     window.scrollTo(0, 0)
     document.querySelector('main')?.focus()
   }, { immediate: true })

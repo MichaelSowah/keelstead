@@ -396,6 +396,7 @@ const s = reactive({
   jobBusy: false,
   now: Date.now(),
   loading: false,
+  siteProblem: '',
   canCreateAdmin: false,
   adminCreated: true,
   sites: [],
@@ -551,6 +552,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
       s.retrySeconds = c.cooldown.value
       s.authBusy = c.busy.value || c.cooldown.value > 0
       s.loading = c.busy.value && !c.page.value
+      s.siteProblem = c.busy.value || c.cooldown.value ? '' : c.notice.value
       s.authFailure = s.login ? c.notice.value : ''
       if (!s.login && document.title === 'Keelstead · Operator console') sync()
       if (!s.login && c.notice.value) note(c.notice.value)

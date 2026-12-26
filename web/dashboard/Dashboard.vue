@@ -118,7 +118,15 @@ export default {
             />
             </template>
           </template>
-          <div :class="{ serverArea: s.area === 'server' }">
+          <div v-else-if="s.live && s.area === 'site'" class="card empty" role="status">
+            <template v-if="s.siteProblem">
+              <h2>Could not load this site</h2>
+              <p>{{ s.siteProblem }}</p>
+              <UButton class="primary" variant="link" @click="checkConnection()">Try again</UButton>
+            </template>
+            <h2 v-else>Loading site…</h2>
+          </div>
+          <div v-if="curr || !s.live || s.area !== 'site'" :class="{ serverArea: s.area === 'server' }">
             <div class="content">
               <ServerView />
               <slot
