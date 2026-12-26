@@ -44,7 +44,7 @@ func InspectRemoval(ctx context.Context, d site.Database) (out RetiredObjects, e
  coalesce((SELECT oid FROM pg_roles WHERE rolname='%[2]s'),0),
  coalesce((SELECT oid FROM pg_roles WHERE rolname='%[3]s'),0)
  WHERE current_setting('hba_file')='%[4]s'
- AND NOT EXISTS(SELECT FROM pg_roles WHERE shobj_description(oid,'pg_authid')='Keelstead %[5]s' AND rolname NOT IN ('%[2]s','%[3]s'))
+ AND NOT EXISTS(SELECT FROM pg_roles WHERE starts_with(shobj_description(oid,'pg_authid'),'Keelstead %[5]s') AND rolname NOT IN ('%[2]s','%[3]s'))
  AND NOT EXISTS(SELECT FROM pg_hba_file_rules WHERE error IS NOT NULL);
  ROLLBACK;`, d.Physical(), d.Role(false), d.Role(true), hba, d.ID)
 	value, err := sql(ctx, "postgres", "postgres", "", q)

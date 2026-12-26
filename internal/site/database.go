@@ -62,6 +62,25 @@ func UserName(name string) error {
 	return freeName(name)
 }
 
+// The permissions of an added user. A second login acts as the application
+// while the application's password changes.
+const (
+	UserRead      = "read"
+	UserWrite     = "write"
+	UserMigration = "migration"
+	UserSecond    = "second"
+)
+
+// DatabaseUser is a login that was added to a database.
+type DatabaseUser struct{ Name, Role string }
+
+func (u DatabaseUser) Validate() error {
+	if !slices.Contains([]string{UserRead, UserWrite, UserMigration, UserSecond}, u.Role) {
+		return errors.New("invalid permission of a database user")
+	}
+	return UserName(u.Name)
+}
+
 // Complete fills in what was left out and refuses what no server accepts.
 func (c DatabaseChoice) Complete() (DatabaseChoice, error) {
 	if DatabaseName(c.Name) != nil {

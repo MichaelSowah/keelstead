@@ -153,14 +153,10 @@ func allowSocket(ctx context.Context, d site.Database) error {
 			return err
 		}
 	}
-	result, err := sql(ctx, "postgres", "postgres", "", "SELECT pg_reload_conf() WHERE NOT EXISTS(SELECT FROM pg_hba_file_rules WHERE error IS NOT NULL);")
-	if err != nil || result != "t" {
-		if !bytes.Equal(next, old) {
-			return errors.Join(errors.New("authentication reload failed"), err, replaceHBA(next, old))
-		}
-		return errors.Join(errors.New("authentication reload failed"), err)
+	if err = reloadRules(ctx); err != nil && !bytes.Equal(next, old) {
+		return errors.Join(err, replaceHBA(next, old))
 	}
-	return nil
+	return err
 }
 
 func Provision(ctx context.Context, d site.Database, appPassword, ddlPassword string) error {
@@ -260,22 +256,44 @@ func Check(ctx context.Context, d site.Database, appPassword, ddlPassword string
 	return nil
 }
 
-// Disable both identities and terminate remaining sessions. The retained
-// database, its owner and all application data remain in place.
+// Disable every login of a database and end its connections. Added users go
+// away entirely. The database, its owner and all application data remain.
 func Disable(ctx context.Context, d site.Database) error {
-	if err := d.Validate(); err != nil {
+	users, err := Users(ctx, d)
+	if err != nil {
 		return err
 	}
-	a, b := d.Role(false), d.Role(true)
-	query := fmt.Sprintf(`BEGIN;
- ALTER ROLE "%[1]s" NOLOGIN;
- ALTER ROLE "%[2]s" NOLOGIN;
- REVOKE CONNECT ON DATABASE "%[3]s" FROM "%[1]s";
- COMMIT;
- SELECT pg_terminate_backend(pid,5000) FROM pg_stat_activity WHERE usename IN ('%[1]s','%[2]s');`, a, b, d.Physical())
-	result, err := sql(ctx, "postgres", "postgres", "", query)
-	if err != nil || strings.Contains(result, "f") {
+	names := []string{d.Role(false), d.Role(true)}
+	for _, u := range users {
+		names = append(names, u.Name)
+	}
+	var q strings.Builder
+	q.WriteString("BEGIN;\n")
+	for _, name := range names {
+		q.WriteString("ALTER ROLE " + quoted(name) + " NOLOGIN;\n")
+	}
+	q.WriteString("REVOKE CONNECT ON DATABASE " + quoted(d.Physical()) + " FROM " + quoted(d.Role(false)) + ";\nCOMMIT;")
+	if _, err = sql(ctx, "postgres", "postgres", "", q.String()); err == nil {
+		err = endSessions(ctx, names...)
+	}
+	for _, u := range users {
+		if err == nil {
+			err = dropUser(ctx, d, u)
+		}
+	}
+	if err != nil {
 		return errors.Join(errors.New("database access retirement incomplete"), err)
+	}
+	// One that stopped halfway can leave rules without a login.
+	raw, err := os.ReadFile(hba)
+	if err != nil {
+		return err
+	}
+	_, left := cutUsers(string(raw), d)
+	for _, name := range left {
+		if err = forgetUser(ctx, d, name); err != nil {
+			return err
+		}
 	}
 	return nil
 }
