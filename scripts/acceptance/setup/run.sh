@@ -10,7 +10,9 @@
 #   ENGINE=mysql  the same with MySQL: PHP_IMAGE then needs pdo_mysql
 #   OUT         keep the finished images here and run nothing
 #   ARCH=amd64  needs a native host, as in folder/sites.sh
-# PHP's own web server stands in for FrankenPHP, as in folder/laravel.sh.
+#   REAL=1      PHP_IMAGE is FrankenPHP itself, from Containerfile.frankenphp.
+#               For setup.py whole and plain.
+# Otherwise PHP's own web server stands in for it, as in folder/laravel.sh.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../../.." && pwd)
 php=${PHP_IMAGE:?Supply a local PHP image with pdo_pgsql} app=${APP_IMAGE:-localhost/ks-php-pkg:latest}
@@ -138,7 +140,12 @@ cp "$root/scripts/acceptance/update/front.txt" "$tmp/front.go"
 CGO_ENABLED=0 GOOS=linux GOARCH=${ARCH:-arm64} go build -trimpath -o "$tmp/front" "$tmp/front.go"
 chmod 0755 "$tmp/frankenphp" "$tmp/docker-php-entrypoint"
 image(){ # name, base, more programs
-  cat >"$tmp/Dockerfile" <<D
+  if [[ -n ${REAL:-} ]]; then
+    # The other base has no FrankenPHP. Only setup.py stops needs it.
+    if [[ $2 != "$php" ]]; then return; fi
+    printf '%s\n' "FROM $php" 'WORKDIR /app' 'RUN rm -rf /app/*' 'COPY app/ /app/' "$discover" "$cache" 'USER 65532:65532' >"$tmp/Dockerfile"
+  else
+    cat >"$tmp/Dockerfile" <<D
 FROM $2
 RUN rm -rf /app
 COPY Caddyfile /etc/frankenphp/Caddyfile
@@ -152,6 +159,7 @@ USER 65532:65532
 ENTRYPOINT ["docker-php-entrypoint"]
 CMD ["--config","/etc/frankenphp/Caddyfile","--adapter","caddyfile"]
 D
+  fi
   podman build -q --pull=never --network=none -t "$name:$1" "$tmp" >/dev/null
   podman save -q --format oci-archive -o "$out/$1.tar" "$name:$1"
 }
