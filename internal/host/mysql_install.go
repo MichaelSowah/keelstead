@@ -113,7 +113,7 @@ func (f mysqlFiles) foreign(packages string) ([]string, error) {
 				return nil, err
 			}
 			// What publish leaves when it is killed is Keelstead's own.
-			entries = slices.DeleteFunc(entries, func(e os.DirEntry) bool { return strings.HasPrefix(e.Name(), ".install-") })
+			entries = slices.DeleteFunc(entries, func(e os.DirEntry) bool { return strings.HasPrefix(e.Name(), ".init-") })
 			if len(entries) == 0 {
 				continue
 			}

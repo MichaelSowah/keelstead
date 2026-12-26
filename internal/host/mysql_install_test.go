@@ -6,6 +6,7 @@ package host
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -70,7 +71,12 @@ func TestMySQLFilesAreKept(t *testing.T) {
 	// A run that was killed while it wrote the settings can be repeated.
 	half := mysqlFolders(t)
 	must(t, os.MkdirAll(filepath.Dir(half.settings), 0755))
-	must(t, os.WriteFile(filepath.Join(filepath.Dir(half.settings), ".install-123"), []byte("[mys"), 0600))
+	if publish(half.settings, func(tmp string) error {
+		must(t, os.WriteFile(tmp+"0", []byte("[mys"), 0600))
+		return errors.New("killed")
+	}) == nil {
+		t.Fatal("published")
+	}
 	if found, e := half.foreign(""); e != nil || found != nil {
 		t.Error("its own unfinished file", found, e)
 	}

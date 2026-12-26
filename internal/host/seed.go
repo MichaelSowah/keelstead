@@ -57,6 +57,16 @@ func (m SiteManager) seed(ctx context.Context, source, target, baseline string, 
 		if e = m.requireServices(); e != nil {
 			return e
 		}
+		// A hard stop can have left unmasked data. Only one copy runs at a time.
+		left, e := filepath.Glob(l.data + "/.seed-*")
+		if e != nil {
+			return e
+		}
+		for _, dir := range left {
+			if e = os.RemoveAll(dir); e != nil {
+				return e
+			}
+		}
 		tmp, e := os.MkdirTemp(l.data, ".seed-")
 		if e != nil {
 			return e

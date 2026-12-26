@@ -188,7 +188,7 @@ func TestDashboardSeedPublication(t *testing.T) {
 			if m.Recover(crash.Job) != got {
 				t.Fatal("recovery changed outcome")
 			}
-			dumps, e := filepath.Glob(m.host.data + "/.seed-*/seed.dump")
+			dumps, e := filepath.Glob(m.host.data + "/.seed-*/*.dump")
 			must(t, e)
 			if len(dumps) != 0 {
 				t.Fatal("raw dump retained")

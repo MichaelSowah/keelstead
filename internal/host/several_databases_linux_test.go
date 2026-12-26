@@ -289,6 +289,10 @@ CREATE POLICY few ON notes USING (true);CREATE POLICY limits ON notes AS RESTRIC
 			t.Fatal("a refused copy left something", before, after)
 		}
 	}
+	// A copy that the server stopped hard left its files.
+	old := m.host.data + "/.seed-1"
+	must(t, os.Mkdir(old, 0700))
+	must(t, os.WriteFile(old+"/seed-1.dump", nil, 0600))
 	hold()
 	refused("")
 	drop()

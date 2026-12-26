@@ -204,7 +204,8 @@ func listFile(list string) (path string, err error) {
 	if err != nil {
 		return "", err
 	}
-	f, err := os.CreateTemp("", "keelstead-restore-")
+	// A TMPDIR of the administrator can be closed to others.
+	f, err := os.CreateTemp("/tmp", "keelstead-restore-")
 	if err != nil {
 		return "", err
 	}
