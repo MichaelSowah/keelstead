@@ -47,6 +47,9 @@ func (m SiteManager) databaseReview(ctx context.Context, db *inventory.Store, s 
 		return p, e
 	}
 	d, e := db.FindDatabase(s, c)
+	if errors.Is(e, site.ErrRemoving) {
+		return p, agent.Refusal("database_incomplete")
+	}
 	if e != nil {
 		return p, agent.Refusal("database_exists")
 	}

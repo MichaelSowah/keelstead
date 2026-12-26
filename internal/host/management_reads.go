@@ -384,7 +384,7 @@ func (m SiteManager) ManagementDatabases(ctx context.Context, id string) ([]mana
 	out := []management.Database{}
 	for _, d := range s.Databases() {
 		main := d.ID == s.Database.ID
-		v := management.Database{Name: d.Name, Engine: "postgresql-16", Status: "incomplete", Main: main, Owner: d.Role(true), Variables: []string{}, Users: logins[d.ID]}
+		v := management.Database{Name: d.Name, Engine: "postgresql-16", Status: "incomplete", Main: main, Owner: d.Role(true), Variables: []string{}, Users: logins[d.ID], Removing: d.State == site.DatabaseRemoving}
 		if main {
 			v.Variables = append(v.Variables, "PGHOST", "PGPORT", "PGUSER", "PGPASSWORD", "PGDATABASE")
 		}
@@ -421,7 +421,7 @@ func (m SiteManager) ManagementDatabases(ctx context.Context, id string) ([]mana
 	if s.Provisioning() {
 		if busy, e := m.host.reservations(ctx); e == nil && busy.WorkRequest != "" && busy.has(s.Domain) {
 			for i := range out {
-				if out[i].Status == "incomplete" {
+				if out[i].Status == "incomplete" && !out[i].Removing {
 					out[i].Status = "provisioning"
 				}
 			}

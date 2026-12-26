@@ -146,6 +146,9 @@ type Database struct {
 	Users     []DatabaseUser `json:"users"`
 	Status    string         `json:"status"`
 	SizeBytes *int64         `json:"sizeBytes"`
+	// Removing means that the operator began to remove it in the terminal and
+	// must finish it there. Status is then "incomplete".
+	Removing bool `json:"removing,omitempty"`
 	// Whether Deploy update can run Laravel migrations: empty when the active
 	// image is no Laravel application, "ready", "own_connection" when the
 	// site does not use the names Keelstead supplies, or "unverified".

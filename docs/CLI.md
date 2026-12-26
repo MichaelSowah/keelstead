@@ -621,7 +621,7 @@ Before schema 30, a site has one database, `--database=postgresql` calls it `app
 2. Type the name of the database. Keelstead then makes and checks a backup of the site. If the backup fails, nothing is removed.
 3. Restart the site, so that it stops using the old variables. Until then, the running version still has them and cannot connect.
 
-The main database of a site stays as long as its site. If a removal stops halfway, repeat the same command. Until it finishes, the site cannot be backed up, changed or retired. To get the data back, [restore the backup next to the site](BACKUP-RECOVERY.md#restore-a-site-without-overwriting-production).
+The main database of a site stays as long as its site. If a removal stops halfway, repeat the same command. Until it finishes, the site cannot be retired, its variables cannot change, and neither the site nor the whole server can be backed up. To get the data back, [restore the backup next to the site](BACKUP-RECOVERY.md#restore-a-site-without-overwriting-production).
 
 Deployment or rolling restart applies the database settings. The app receives `PGHOST=/var/run/postgresql`, `PGPORT`, `PGDATABASE`, `PGUSER` and `PGPASSWORD`. Configure the application to use these variables. Keelstead also reserves `PGSERVICE` and `PGSERVICEFILE`. Remove conflicting settings before provisioning.
 

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/site"
@@ -84,6 +85,21 @@ func TestRemoveDatabase(t *testing.T) {
 	}
 	if _, e = h.CreateDatabase(t.Context(), s.Domain, site.DatabaseChoice{Name: "analytics"}); e == nil || !strings.Contains(e.Error(), "database remove") {
 		t.Error("created over a removal", e)
+	}
+	// The dashboard shows it for what it is, and offers no way to create it.
+	list, e := h.ManagementDatabases(t.Context(), s.ID)
+	must(t, e)
+	if len(list) != 2 || list[0].Removing || !list[1].Removing || list[1].Status != "incomplete" {
+		t.Errorf("%+v", list)
+	}
+	for op, in := range map[string]management.Selection{
+		"database-create": {Name: "analytics"}, "database-user-add": {Database: "analytics", Name: "ben", Permission: site.UserRead},
+		management.ApplicationPassword: {Database: "analytics"}, "restart": {},
+	} {
+		_, _, e = h.ManagementDeployment(t.Context(), s.ID, op, in)
+		if want := op != "restart"; want != errors.Is(e, agent.Refusal("database_incomplete")) {
+			t.Error(op, e)
+		}
 	}
 	if e = h.Delete(t.Context(), s.Domain, Confirmation(half)); e == nil {
 		t.Error("retired during a removal")
