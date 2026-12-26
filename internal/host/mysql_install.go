@@ -12,8 +12,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/keelstead/keelstead/internal/mysql"
 	"github.com/keelstead/keelstead/internal/site"
@@ -215,6 +218,11 @@ Files it writes:
 		// An earlier run can have died while packages were being installed.
 		steps = slices.Insert(steps, 1, []string{"/usr/bin/dpkg", "--force-confold", "--configure", "-a"})
 	}
+	if started {
+		if err = productionMySQL.resume(out); err != nil {
+			return err
+		}
+	}
 	for _, c := range steps {
 		if slices.Contains(c, "install") {
 			// Somebody can have installed a server since the first check, or
@@ -245,6 +253,134 @@ Files it writes:
 		}
 		time.Sleep(time.Second)
 	}
+}
+
+// resume makes room for Ubuntu's setup after an earlier run was cut off. The
+// setup creates MySQL's files only in an empty folder, so it cannot continue
+// with half of them. Nor can it while its own temporary server still runs.
+func (f mysqlFiles) resume(out io.Writer) error {
+	// The setup can go on after the command ended. Then nothing may be touched.
+	for _, path := range []string{"/var/lib/dpkg/lock-frontend", "/var/lib/dpkg/lock"} {
+		busy, err := os.OpenFile(path, os.O_RDWR, 0)
+		if err != nil {
+			return err
+		}
+		defer busy.Close()
+		if err = unix.FcntlFlock(busy.Fd(), unix.F_SETLK, &unix.Flock_t{Type: unix.F_WRLCK}); err != nil {
+			return fmt.Errorf("Ubuntu is still installing packages. Wait until it has finished and run %s again", installMySQL)
+		}
+	}
+	// One that only creates the files ends by itself.
+	for try := 0; ; try++ {
+		left, err := f.processes()
+		if err != nil {
+			return err
+		}
+		if len(left) == 0 {
+			break
+		}
+		if try == 10 {
+			return fmt.Errorf("an earlier installation was cut off, and its temporary MySQL server still runs. End it with: kill %s. Then run %s again", strings.Trim(fmt.Sprint(left), "[]"), installMySQL)
+		}
+		time.Sleep(time.Second)
+	}
+	query := exec.Command("/usr/bin/dpkg-query", "-W", "-f=${db:Status-Status} ${Config-Version}", "mysql-server-8.0")
+	query.Env = environment
+	state, err := query.Output()
+	if err != nil {
+		return nil // Ubuntu does not know the package yet.
+	}
+	remains, err := f.unfinished(string(state))
+	if err != nil || remains == nil {
+		return err
+	}
+	// Otherwise systemd keeps trying to start it.
+	stop := exec.Command("/usr/bin/systemctl", "stop", "mysql.service")
+	stop.Env = environment
+	if err = stop.Run(); err != nil {
+		return errors.New("cannot stop mysql.service")
+	}
+	fmt.Fprintln(out, "An earlier installation was cut off while MySQL created its files. Removing them to create them again.")
+	for _, path := range remains {
+		if err = os.RemoveAll(path); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// unfinished lists the files of a MySQL that never finished creating them.
+// Then it never served anybody. The state is what dpkg says about its package,
+// with the version that was set up last. Anything that could be a database, or
+// a sign that MySQL worked once, keeps all files.
+func (f mysqlFiles) unfinished(state string) ([]string, error) {
+	fields := strings.Fields(state)
+	if len(fields) != 1 || fields[0] != "half-configured" && fields[0] != "unpacked" {
+		return nil, nil
+	}
+	info, err := os.Lstat(f.data)
+	if errors.Is(err, os.ErrNotExist) || err == nil && !info.IsDir() {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	entries, err := os.ReadDir(f.data)
+	if err != nil {
+		return nil, err
+	}
+	var found []string
+	for _, e := range entries {
+		switch name := e.Name(); name {
+		case "lost+found":
+			continue
+		case "ib_buffer_pool":
+			// MySQL writes it when it stops properly, also after creating the files.
+			return nil, nil
+		case "mysql", "performance_schema", "sys", "#innodb_redo", "#innodb_temp":
+		default:
+			// Each database has a folder.
+			if e.IsDir() {
+				return nil, nil
+			}
+		}
+		found = append(found, filepath.Join(f.data, e.Name()))
+	}
+	return found, nil
+}
+
+// processes lists the running MySQL servers of the package that are not its
+// service. One in a container has the same name but is another file.
+func (f mysqlFiles) processes() ([]int, error) {
+	program, err := os.Stat(f.program)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	list, err := os.ReadDir("/proc")
+	if err != nil {
+		return nil, err
+	}
+	var found []int
+	for _, e := range list {
+		id, err := strconv.Atoi(e.Name())
+		if err != nil {
+			continue
+		}
+		// A process can end meanwhile, and one of the kernel has no program.
+		dir := filepath.Join("/proc", e.Name())
+		if exe, err := os.Stat(filepath.Join(dir, "exe")); err != nil || !os.SameFile(exe, program) {
+			continue
+		}
+		if group, err := os.ReadFile(filepath.Join(dir, "cgroup")); err != nil || strings.Contains(string(group), "/mysql.service") {
+			continue
+		}
+		found = append(found, id)
+	}
+	slices.Sort(found)
+	return found, nil
 }
 
 // noOtherMySQL refuses a server that already has one from somebody else.

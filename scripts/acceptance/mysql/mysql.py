@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Runs as root inside the disposable guest of ../folder/sites.sh only. The
 # command that installs MySQL, beside sites that must not notice it.
+import fcntl
 import signal
 import sys
+import tempfile
 
 sys.path.insert(0, '/root/lab')
 import setup
@@ -215,9 +217,117 @@ def main():
     print('SETUP-OK')
 
 
+def mysqlds(word):
+    """MySQL's processes that were started with this word, and their parents."""
+    found = []
+    for p in filter(str.isdigit, os.listdir('/proc')):
+        try:
+            args = pathlib.Path('/proc', p, 'cmdline').read_text().split('\0')
+            parent = int(pathlib.Path('/proc', p, 'stat').read_text().rsplit(')', 1)[1].split()[1])
+        except OSError:
+            continue
+        if args[0].endswith('mysqld') and word in args:
+            found.append((int(p), parent))
+    return found
+
+
+def cut(word, wait=0):
+    """Install, and end every process of it at once, as a dying server does."""
+    child, fd = pty.fork()
+    if child == 0:
+        os.execvp('keelstead', ['keelstead', *INSTALL])
+    out, end, found = b'', time.time() + 60, []
+    while not found:
+        assert time.time() < end, out[-3000:].decode()
+        if select.select([fd], [], [], .005)[0]:
+            try:
+                out += os.read(fd, 65536)
+            except OSError:
+                raise SystemExit('FAIL ended before %s\n%s' % (word, out[-3000:].decode()))
+            if out.count(b'[y/N]') == 1:
+                os.write(fd, b'y\n')
+                out = out.replace(b'[y/N]', b'')
+        found = os.path.exists('/var/lib/mysql/ibdata1') and mysqlds(word)
+    time.sleep(wait)
+    for _ in range(3):
+        for p in filter(str.isdigit, os.listdir('/proc')):
+            try:
+                args = pathlib.Path('/proc', p, 'cmdline').read_text().split('\0')
+                if any(w in ' '.join(args[:3]) for w in ('apt-get', 'dpkg', 'postinst', 'debconf')) or args[:2] == ['keelstead', 'database'] or args[0].endswith('mysqld'):
+                    os.kill(int(p), signal.SIGKILL)
+            except OSError:
+                continue
+    os.close(fd)
+    os.waitpid(child, 0)
+    assert not mysqlds(word), mysqlds(word)
+
+
+def stopped(text):
+    """The confirmed command refuses with this text."""
+    try:
+        out = confirm(*INSTALL)
+    except SystemExit as e:
+        assert text in str(e), str(e)[-3000:]
+        return str(e)
+    raise SystemExit('FAIL expected %r\n%s' % (text, out[-3000:]))
+
+
+def cuts():
+    """Installations that end while Ubuntu's setup works."""
+    install('overlay2', True)
+    packages()
+    data = pathlib.Path('/var/lib/mysql')
+
+    # Ubuntu creates the files only in an empty folder. So each further round
+    # also proves that the repeated command removed what the last one left.
+    for wait in [0, .4, .8]:
+        cut('--initialize-insecure', wait)
+        assert (data / 'ibdata1').exists() and not (data / 'ib_buffer_pool').exists(), os.listdir(data)
+    ok('cut off three times while MySQL creates its files, and each time it starts again')
+
+    # What could be a database is never removed.
+    (data / 'shop').mkdir()
+    stopped('dpkg failed')
+    assert (data / 'shop').is_dir() and (data / 'ibdata1').exists(), os.listdir(data)
+    (data / 'shop').rmdir()
+    ok('files beside another database stay')
+
+    # Ubuntu's setup can go on after the terminal is closed.
+    with open('/var/lib/dpkg/lock-frontend', 'w') as busy:
+        fcntl.lockf(busy, fcntl.LOCK_EX)
+        before = sorted(os.listdir(data))
+        stopped('Ubuntu is still installing packages')
+        assert sorted(os.listdir(data)) == before
+    ok('while Ubuntu installs packages nothing is touched')
+
+    # The setup starts a server for itself. Here it is what outlives it.
+    cut('--daemonize')
+    own = tempfile.mkdtemp()
+    shutil.chown(own, 'mysql', 'mysql')
+    run('mysqld', '--user=mysql', '--daemonize', '--socket=%s/mysqld.sock' % own, '--pid-file=%s/mysqld.pid' % own, '--skip-networking')
+    [(left, _)] = mysqlds('--daemonize')
+    said = stopped('kill %d.' % left)
+    assert mysqlds('--daemonize') == [(left, 1)], (left, mysqlds('--daemonize'))
+    print('     ' + said.strip().splitlines()[-1], flush=True)
+    os.kill(left, signal.SIGTERM)
+    while mysqlds('--daemonize'):
+        time.sleep(.2)
+    ok("a leftover server of the setup is named, with the way to end it")
+
+    assert 'MySQL 8.0 is ready.' in confirm(*INSTALL)
+    first = pid()
+    assert 'Nothing to do' in ks(*INSTALL) and pid() == first and admin('select 1') == '1'
+    assert run('dpkg-query', '-W', '-f=${db:Status-Status}', 'mysql-server-8.0').stdout == 'installed'
+    assert run('dpkg', '--audit').stdout == ''
+    run('systemctl', 'restart', 'mysql')
+    assert admin('select 1') == '1'
+    ok('then it finishes')
+    print('SETUP-OK')
+
+
 def setup_postgres():
     return run('runuser', '-u', 'postgres', '--', 'psql', '-tAc', 'select datname from pg_database').stdout
 
 
 if __name__ == '__main__':
-    main()
+    cuts() if sys.argv[1:] == ['cut'] else main()

@@ -636,7 +636,7 @@ keelstead database install mysql
 
 - **It installs MySQL 8.0 from Ubuntu** and asks before it changes anything. No site restarts. It uses about 160 MB of memory while idle, and more when sites use it.
 - **No network port.** Only this server can reach MySQL, through `/var/run/mysqld/mysqld.sock`. A site gets that file only when it has a MySQL database.
-- **It can be repeated.** If it stops halfway, run it again.
+- **It can be repeated.** If it stops halfway, run it again. If it was cut off while MySQL created its first files, the next run removes those and starts again. It keeps them when MySQL has worked before, or when there could be a database. If the setup's temporary server still runs, the command says how to end it.
 - **It never takes over another MySQL or MariaDB,** not even the data or settings of a removed one. It looks again right before it installs the packages, also when an earlier run stopped before that.
 - **It keeps no binary log.** A backup holds the state at its time, and nothing between two backups. That is the same as for PostgreSQL.
 

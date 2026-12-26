@@ -17,7 +17,7 @@ cp -R "$IMAGES" "$tmp/out"
 cp -R "$MYSQL_DEBS" "$tmp/out/debs"
 cp scripts/acceptance/mysql/mysql.py "$tmp/out/"
 if [[ $# = 0 ]]; then
-  set -- 'extra/mysql.py' 'setup.py whole' 'setup.py plain' 'setup.py stops' 'setup.py databases' 'setup.py private' 'setup.py kill 0' 'setup.py kill 1' 'setup.py kill 2' 'setup.py kill 3'
+  set -- 'extra/mysql.py' 'extra/mysql.py cut' 'setup.py whole' 'setup.py plain' 'setup.py stops' 'setup.py databases' 'setup.py private' 'setup.py kill 0' 'setup.py kill 1' 'setup.py kill 2' 'setup.py kill 3'
 fi
 while [[ $# -gt 0 ]]; do
   parts=("${@:1:3}")

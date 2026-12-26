@@ -96,6 +96,56 @@ func TestMySQLFilesAreKept(t *testing.T) {
 	}
 }
 
+// Only files that MySQL never finished creating may be removed.
+func TestMySQLNeverFinished(t *testing.T) {
+	half := []string{"auto.cnf", "ibdata1", "mysql.ibd", "debian-5.7.flag", "mysql/", "performance_schema/", "sys/", "#innodb_redo/", "#innodb_temp/", "lost+found/"}
+	for _, c := range []struct {
+		name, state string
+		more        []string
+		want        bool
+	}{
+		{"cut off in the setup", "half-configured ", nil, true},
+		{"cut off before the setup", "unpacked ", nil, true},
+		{"the setup was completed", "installed ", nil, false},
+		{"cut off in an update", "half-configured 8.0.45-0ubuntu0.24.04.1", nil, false},
+		{"no package", "not-installed ", nil, false},
+		{"unknown", "", nil, false},
+		{"MySQL was stopped properly once", "half-configured ", []string{"ib_buffer_pool"}, false},
+		{"a database", "half-configured ", []string{"shop/"}, false},
+	} {
+		f := mysqlFolders(t)
+		must(t, os.MkdirAll(f.data, 0700))
+		if left, e := f.unfinished(c.state); left != nil || e != nil {
+			t.Error(c.name, "an empty folder", left, e)
+		}
+		for _, name := range slices.Concat(half, c.more) {
+			path := filepath.Join(f.data, name)
+			if strings.HasSuffix(name, "/") {
+				must(t, os.Mkdir(path, 0700))
+			} else {
+				must(t, os.WriteFile(path, []byte("x"), 0600))
+			}
+		}
+		left, e := f.unfinished(c.state)
+		must(t, e)
+		if (left != nil) != c.want {
+			t.Error(c.name, left)
+		}
+		if c.want && (len(left) != len(half)-1 || slices.Contains(left, filepath.Join(f.data, "lost+found"))) {
+			t.Error(c.name, "every file but the one of the file system", left)
+		}
+	}
+	// A folder that somebody moved elsewhere is not cleared through its link.
+	f := mysqlFolders(t)
+	other := t.TempDir()
+	must(t, os.WriteFile(filepath.Join(other, "ibdata1"), nil, 0600))
+	must(t, os.MkdirAll(filepath.Dir(f.data), 0755))
+	must(t, os.Symlink(other, f.data))
+	if left, e := f.unfinished("half-configured "); left != nil || e != nil {
+		t.Error("a link", left, e)
+	}
+}
+
 func TestMySQLInLists(t *testing.T) {
 	m, _ := previewLab(t)
 	previous, oldRun := mysqlInstalled, runCommand
