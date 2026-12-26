@@ -275,6 +275,8 @@ func (p *setupPostgres) Free(_ context.Context, c site.DatabaseChoice) error {
 
 func (p *setupPostgres) Check(context.Context, site.Database, string, string) error { return nil }
 
+func (p *setupPostgres) Version(context.Context) (string, error) { return "16.10", nil }
+
 func (p *setupPostgres) Dump(_ context.Context, _ site.Database, f *os.File, at *time.Time, out io.Writer) error {
 	if p.dump != nil {
 		return p.dump()

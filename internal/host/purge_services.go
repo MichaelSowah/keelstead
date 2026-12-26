@@ -14,6 +14,7 @@ import (
 	"github.com/keelstead/keelstead/internal/inspect"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/postgres"
+	"github.com/keelstead/keelstead/internal/site"
 	"golang.org/x/sys/unix"
 )
 
@@ -21,11 +22,18 @@ func stillDue(state inventory.PurgeState, step inventory.PurgeStep) bool {
 	return slices.Contains(state.Steps[state.Next:], step)
 }
 
-func databaseActions(ctx context.Context, p *PurgePreview, state inventory.PurgeState) ([]purgeAction, error) {
-	d := p.Database
-	if d.ID == "" {
-		return nil, nil
+func databaseActions(ctx context.Context, p *PurgePreview, state inventory.PurgeState) (all []purgeAction, err error) {
+	for _, d := range p.Databases() {
+		actions, err := removeDatabase(ctx, d, state)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, actions...)
 	}
+	return all, nil
+}
+
+func removeDatabase(ctx context.Context, d site.Database, state inventory.PurgeState) ([]purgeAction, error) {
 	objects, err := postgres.InspectRemoval(ctx, d)
 	if err != nil {
 		return nil, err

@@ -92,7 +92,7 @@ func (l layout) previewPurge(ctx context.Context, id string, r retirementReaders
 	if err = ctx.Err(); err != nil {
 		return p, err
 	}
-	if d := p.Database; d.ID != "" {
+	for _, d := range p.Databases() {
 		label := fmt.Sprintf("PostgreSQL %s, roles %s and %s, block %s in %s", d.Physical(), d.Role(false), d.Role(true), d.ID, postgres.HBAPath)
 		info, e := postgres.InspectRetired(ctx, d)
 		if e == nil {

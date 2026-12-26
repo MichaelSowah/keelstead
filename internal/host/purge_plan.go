@@ -334,7 +334,7 @@ func (x purgeRunner) plan(ctx context.Context, db *inventory.Store, id string, c
 		return out, err
 	}
 	out.actions = actions
-	if d := p.Database; d.ID != "" {
+	for _, d := range p.Databases() {
 		out.Preview.Resources = append(out.Preview.Resources, fmt.Sprintf("Database %s, roles %s and %s, managed HBA block %s", d.Physical(), d.Role(true), d.Role(false), d.ID))
 	}
 	shown := map[string]bool{}

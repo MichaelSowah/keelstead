@@ -91,9 +91,21 @@ seed=(keelstead site seed orders.example.com stage.example.test --baseline="$BAS
 "${seed[@]}" --confirm="$TOKEN"
 ```
 
+**Several databases (v0.4.2).** Give the rules of each database under its name. Every database of the site must be listed. One without tables gets an empty list. The plain list above still works for a site with one database.
+
+```json
+{
+  "orders": [
+    {"table":"customers","column":"id","action":"keep"},
+    {"table":"customers","column":"email","action":"email"}
+  ],
+  "analytics": []
+}
+```
+
 Classify every stored column, including IDs, tokens and free text. `random` writes a UUID string. `null` requires a nullable column. `keep` deliberately retains the original value. Choose actions compatible with constraints and references. The command checks coverage on production and again on the unpublished copy. It accepts simple lowercase identifiers on ordinary public tables. Generated columns, inheritance, partitions, user triggers, row policies, materialized views, foreign tables and large objects are unsupported.
 
-Keelstead copies migration history, generates new database credentials, applies masks in a transaction and publishes staging only after success. Settings, deployment grants and uploads start empty. Review data and integrations before authorizing an image. A mask is specific to the application. Review stored functions, defaults and other metadata separately. Treat the copy and temporary storage as sensitive. A failed or interrupted import can leave an unpublished database containing production rows. Inspect the reported database and restrict access until cleanup is complete.
+Keelstead copies migration history, generates new database credentials, applies masks in a transaction and publishes staging only after success. Settings, deployment grants and uploads start empty. Review data and integrations before authorizing an image. A mask is specific to the application. Review stored functions, defaults and other metadata separately. Treat the copy and temporary storage as sensitive. Users you added to production are not copied. A failed or interrupted import can leave an unpublished database containing production rows. Inspect the reported database and restrict access until cleanup is complete.
 
 ### Preview a container site
 
@@ -862,7 +874,7 @@ Use [single-site restore](BACKUP-RECOVERY.md#restore-a-site-without-overwriting-
 
 | Preview | Effect after replacing `--check` with `--confirm=TOKEN` |
 |---|---|
-| `keelstead backup restore ID --archive=/root/site.tar --to=recovered.test --check` | Import the saved active release, settings, database, uploads and migration history under a new identity. |
+| `keelstead backup restore ID --archive=/root/site.tar --to=recovered.test --check` | Import the saved active release, settings, databases, uploads and migration history under a new identity. The databases get new logins and passwords. Users you added are listed, so you can add them to the copy. |
 | `keelstead backup cutover recovered.test --check` | Return a recovered production site to its original public hostname after verifying HTTPS. Background work remains disabled. |
 
 Reconcile writes since capture and follow the [cutover procedure](BACKUP-RECOVERY.md#public-cutover) before confirming. Confirming may start production integrations immediately.

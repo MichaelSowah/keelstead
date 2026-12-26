@@ -122,6 +122,11 @@ func (c *CoverageV1) project(m *Manifest, entries []Entry) error {
 			if index[prefix+"postgres.dump"].Size == 0 || e.DatabaseSnapshot.IsZero() || t.Major != 16 || e.Database != s.Database.Physical() || e.AppRole != s.Database.Role(false) || e.MigrationRole != s.Database.Role(true) {
 				return bad
 			}
+			for _, d := range s.Further {
+				if index[prefix+DumpName(s, d)].Size == 0 {
+					return bad
+				}
+			}
 			// A dump binds the snapshot, but v1 has no subsequent write fence.
 			// Conservatively withhold a local proof even with all OIDs present.
 			t.Incomplete = true

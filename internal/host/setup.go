@@ -42,6 +42,8 @@ type setupDatabase interface {
 	// Empty reports that nothing was ever created in the database.
 	Empty(context.Context, site.Database) (bool, error)
 	Dump(ctx context.Context, d site.Database, f *os.File, at *time.Time, to io.Writer) error
+	// Version is the exact version of the database server.
+	Version(context.Context) (string, error)
 
 	// FreeUser reports site.ErrNameTaken when the server has another login
 	// with this name.
@@ -72,6 +74,8 @@ func (managedPostgres) Empty(ctx context.Context, d site.Database) (bool, error)
 func (managedPostgres) Dump(ctx context.Context, d site.Database, f *os.File, at *time.Time, to io.Writer) error {
 	return postgres.DumpSnapshotTo(ctx, d, f, at, to)
 }
+
+func (managedPostgres) Version(ctx context.Context) (string, error) { return postgres.Version(ctx) }
 
 func (managedPostgres) FreeUser(ctx context.Context, d site.Database, u site.DatabaseUser) error {
 	return postgres.FreeUser(ctx, d, u)

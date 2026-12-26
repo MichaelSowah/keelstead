@@ -285,13 +285,23 @@ func (m SiteManager) siteFiles(ctx context.Context, tmp string, w *backup.Writer
 			return err
 		}
 	}
-	dump := func() error {
-		d := s.Database
-		if d.ID == "" {
-			return nil
+	version := ""
+	if s.Database.ID != "" {
+		if version, err = m.tools.postgres().Version(ctx); err != nil {
+			return err
 		}
-		env.PostgreSQLMajor = 16
-		env.Database, env.AppRole, env.MigrationRole = d.Physical(), d.Role(false), d.Role(true)
+	}
+	dump := func(d site.Database) error {
+		c := backup.DatabaseCopy{ID: d.ID, Name: d.Name, Engine: site.PostgreSQL, Version: version, Database: d.Physical(), Owner: d.Role(true), App: d.Role(false)}
+		users, err := db.Users(d)
+		if err != nil {
+			return err
+		}
+		for _, u := range users {
+			if u.Role != site.UserSecond && u.State != "removing" {
+				c.Users = append(c.Users, u.DatabaseUser)
+			}
+		}
 		f, err := os.CreateTemp(tmp, "postgres-*")
 		if err != nil {
 			return err
@@ -300,15 +310,25 @@ func (m SiteManager) siteFiles(ctx context.Context, tmp string, w *backup.Writer
 		if err = os.Remove(f.Name()); err != nil {
 			return err
 		}
-		if err = m.tools.postgres().Dump(ctx, d, f, &env.DatabaseSnapshot, backup.GuardWrites(ctx, tmp, f)); err != nil {
+		if err = m.tools.postgres().Dump(ctx, d, f, &c.Snapshot, backup.GuardWrites(ctx, tmp, f)); err != nil {
 			return err
 		}
-		return w.Dump(prefix+"postgres.dump", f)
+		if d.ID == s.Database.ID {
+			env.PostgreSQLMajor = 16
+			env.Database, env.AppRole, env.MigrationRole, env.DatabaseSnapshot = c.Database, c.App, c.Owner, c.Snapshot
+		}
+		env.Databases = append(env.Databases, c)
+		return w.Dump(prefix+backup.DumpName(s, d), f)
 	}
-	// Capture the database first so append-only uploads that were committed
+	// Capture the databases first so append-only uploads that were committed
 	// before its snapshot are available when we enumerate their directories.
-	if err := dump(); err != nil || !s.Uploads {
-		return err
+	for _, d := range s.Databases() {
+		if err := dump(d); err != nil {
+			return err
+		}
+	}
+	if !s.Uploads {
+		return nil
 	}
 	path, err := l.uploadDir(s, false, 65532)
 	if err != nil {

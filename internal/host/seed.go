@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"time"
 
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/postgres"
@@ -48,7 +47,7 @@ func (m SiteManager) seed(ctx context.Context, source, target, baseline string, 
 		if e != nil {
 			return e
 		}
-		if prod.ServerID != h.ID || prod.Isolated() || prod.Database.State != "complete" || prod.Candidate.Open() {
+		if prod.ServerID != h.ID || prod.Isolated() || prod.Database.State != "complete" || prod.Provisioning() || prod.Candidate.Open() {
 			return errors.New("expected a settled production site with managed PostgreSQL")
 		}
 		if _, e = live.Site(target); !errors.Is(e, site.ErrMissing) {
@@ -81,15 +80,25 @@ func (m SiteManager) seed(ctx context.Context, source, target, baseline string, 
 			return e
 		}
 		defer clear(key)
-		sourceDDL, e := live.Password(key, prod, true)
-		if e != nil {
-			return e
+		var names []string
+		for _, d := range prod.Databases() {
+			names = append(names, d.Name)
 		}
-		if e = rules.Check(ctx, prod.Database, sourceDDL); e != nil {
-			return e
-		}
-		if e = planImportDB(db, &stage, prod.Database.Name, key); e != nil {
-			return e
+		for _, d := range prod.Databases() {
+			sourceDDL, e := live.DatabasePassword(key, prod, d, true)
+			if e != nil {
+				return e
+			}
+			mask, e := rules.For(d.Name, names)
+			if e != nil {
+				return e
+			}
+			if e = mask.Check(ctx, d, sourceDDL); e != nil {
+				return e
+			}
+			if e = planImportDB(db, &stage, d.Name, key); e != nil {
+				return e
+			}
 		}
 		if e = db.CopyHistory(prod, stage); e != nil {
 			return e
@@ -112,37 +121,26 @@ func (m SiteManager) seed(ctx context.Context, source, target, baseline string, 
 		if !queued && confirm != token {
 			return errors.New("baseline, migration history or masking plan changed")
 		}
-		dump, e := os.OpenFile(filepath.Join(tmp, "seed.dump"), os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
-		if e != nil {
-			return e
-		}
-		defer dump.Close()
-		if e = postgres.Dump(ctx, prod.Database, dump); e != nil {
-			return e
-		}
-		if e = postgres.CheckRestore(ctx, stage.Database, dump.Name()); e != nil {
-			return e
-		}
-		ddl, e := db.Password(key, stage, true)
-		if e != nil {
-			return e
-		}
-		if queued {
-			if e = live.RecordSeedIntent(stage); e != nil {
-				return e
+		var begun []site.Database
+		for i, d := range stage.Databases() {
+			started, e := seedDatabase(ctx, db, prod.Databases()[i], stage, d, tmp, key, func() error {
+				if !queued {
+					return nil
+				}
+				return live.RecordSeedIntent(d)
+			}, func(ddl string) error {
+				mask, e := rules.For(d.Name, names)
+				if e != nil {
+					return e
+				}
+				return mask.Apply(ctx, d, ddl)
+			})
+			if started {
+				begun = append(begun, d)
 			}
-		}
-		e = restoreDB(ctx, db, stage, dump.Name(), key)
-		// A successful restore no longer needs the unmasked archive. Remove
-		// it before masking or publication, even if the restore failed.
-		e = errors.Join(e, dump.Close(), os.Remove(dump.Name()))
-		if e == nil {
-			e = rules.Apply(ctx, stage.Database, ddl)
-		}
-		if e != nil {
-			cleanup, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer cancel()
-			return errors.Join(fmt.Errorf("unpublished database %s requires cleanup: %w", stage.Database.Physical(), e), postgres.Disable(cleanup, stage.Database))
+			if e != nil {
+				return closeDatabases(e, begun)
+			}
 		}
 		if prod.Uploads {
 			if e = m.ensureUploads(db, &stage, 65532); e != nil {
@@ -163,4 +161,34 @@ func (m SiteManager) seed(ctx context.Context, source, target, baseline string, 
 		return l.publishInventory(ctx, live, db, path)
 	})
 	return
+}
+
+// seedDatabase copies one database and masks it. It reports whether the copy
+// was begun, because then its access has to end after a failure.
+func seedDatabase(ctx context.Context, db *inventory.Store, from site.Database, stage site.Site, to site.Database, tmp string, key []byte, intent func() error, mask func(ddl string) error) (started bool, err error) {
+	dump, err := os.OpenFile(filepath.Join(tmp, "seed.dump"), os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+	if err != nil {
+		return false, err
+	}
+	// A successful restore no longer needs the unmasked archive. Remove it
+	// before masking or publication, even if the restore failed.
+	err = postgres.Dump(ctx, from, dump)
+	if err == nil {
+		err = postgres.CheckRestore(ctx, to, dump.Name())
+	}
+	if err == nil {
+		err = intent()
+	}
+	if err == nil {
+		started = true
+		err = restoreDB(ctx, db, stage, to, dump.Name(), key, false)
+	}
+	if err = errors.Join(err, dump.Close(), os.Remove(dump.Name())); err != nil {
+		return started, err
+	}
+	ddl, err := db.DatabasePassword(key, stage, to, true)
+	if err != nil {
+		return started, err
+	}
+	return started, mask(ddl)
 }

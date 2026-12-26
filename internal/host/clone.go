@@ -59,8 +59,10 @@ func (m SiteManager) AllocateStaging(ctx context.Context, source, target, id str
 				if prod.Database.State != "complete" || prod.Provisioning() {
 					return errors.New("finish production database provisioning before cloning")
 				}
-				if e = m.copyDatabase(ctx, db, &stage, prod.Database.Name); e != nil {
-					return fmt.Errorf("retry staging allocation after checking PostgreSQL: %w", e)
+				for _, d := range prod.Databases() {
+					if e = m.copyDatabase(ctx, db, &stage, d.Name); e != nil {
+						return fmt.Errorf("retry staging allocation after checking PostgreSQL: %w", e)
+					}
 				}
 			}
 			if prod.Uploads {

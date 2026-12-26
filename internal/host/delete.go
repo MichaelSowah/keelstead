@@ -97,10 +97,14 @@ func (m SiteManager) retire(ctx context.Context, domain, confirmation string, ti
 				}
 			}
 		}
-		if s.Database.ID != "" {
-			if err = postgres.Disable(ctx, s.Database); err != nil {
+		for _, d := range s.Databases() {
+			if err = postgres.Disable(ctx, d); err != nil {
 				return err
 			}
+		}
+		// Nobody can connect any more, so the added users are gone too.
+		if err = db.RemoveUsers(s); err != nil {
+			return err
 		}
 		return db.Archive(p)
 	})

@@ -117,14 +117,18 @@ func (m SiteManager) copyDatabase(ctx context.Context, db *inventory.Store, s *s
 		return err
 	}
 	defer clear(key)
-	d, err := db.PlanDatabase(*s, name, key)
+	d, err := db.PlanCopy(*s, name, key)
 	if err != nil {
 		return err
 	}
-	if s.Database, err = m.provision(ctx, db, *s, d); err != nil {
+	if d, err = m.provision(ctx, db, *s, d); err != nil {
 		return err
 	}
-	s.Config = max(s.Config, d.Config)
+	fresh, err := db.Site(s.Domain)
+	if err != nil {
+		return err
+	}
+	s.Database, s.Further, s.Config = fresh.Database, fresh.Further, fresh.Config
 	return nil
 }
 

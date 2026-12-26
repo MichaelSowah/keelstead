@@ -76,6 +76,27 @@ func (s *Store) PlanDatabase(item site.Site, name string, key []byte) (site.Data
 	return s.reserveDatabase(item, d, key)
 }
 
+// PlanCopy reserves the next database of a staging copy or of a restore next to
+// the original, also under names made from its ID. It is safe to repeat.
+func (s *Store) PlanCopy(item site.Site, name string, key []byte) (site.Database, error) {
+	if item.Database.ID == "" {
+		return s.PlanDatabase(item, name, key)
+	}
+	for _, d := range item.Databases() {
+		if d.Name == name {
+			return d, nil
+		}
+	}
+	if named, err := s.ChosenNames(); err != nil || !named {
+		return site.Database{}, errors.Join(err, site.DatabasesUpgrade)
+	}
+	d := site.Database{ID: uuid.NewString(), Name: name, Config: item.Config + 1, State: "provisioning"}
+	if err := d.Validate(); err != nil {
+		return site.Database{}, err
+	}
+	return s.reserveDatabase(item, d, key)
+}
+
 // reserveDatabase is journaled before anything touches the database server,
 // so a retry uses the same names and passwords.
 func (s *Store) reserveDatabase(item site.Site, d site.Database, key []byte) (site.Database, error) {

@@ -311,8 +311,8 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 			fmt.Fprintln(out, "Persistent uploads for new containers:", item.Uploads)
 			fmt.Fprintf(out, "Configuration: active %d, latest %d\n", item.Active.Config, item.Config)
 		}
-		if item.Database.ID != "" {
-			fmt.Fprintln(out, "Database:", item.Database.Name, item.Database.State)
+		for _, d := range item.Databases() {
+			fmt.Fprintln(out, "Database:", d.Name, d.State)
 		}
 		if item.Live.State != "" {
 			fmt.Fprintf(out, "Container state: %s\nReadiness: %s\n", item.Live.State, value(item.Live.Health))

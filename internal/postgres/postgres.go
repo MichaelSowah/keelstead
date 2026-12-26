@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -24,6 +25,9 @@ import (
 	"github.com/keelstead/keelstead/internal/helper"
 	"github.com/keelstead/keelstead/internal/site"
 )
+
+// A backup records the exact version, such as 16.10.
+var version = regexp.MustCompile(`^[0-9]+\.[0-9]+$`)
 
 const hba = "/etc/postgresql/16/main/pg_hba.conf"
 
@@ -224,6 +228,14 @@ func Provision(ctx context.Context, d site.Database, appPassword, ddlPassword st
 
 // Size reads the database's size in bytes as the local administrator. The
 // caller bounds the time; the physical name is validated.
+func Version(ctx context.Context) (string, error) {
+	out, err := sql(ctx, "postgres", "postgres", "", "SELECT split_part(current_setting('server_version'),' ',1);")
+	if err == nil && !version.MatchString(out) {
+		err = errors.New("cannot read the PostgreSQL version")
+	}
+	return out, err
+}
+
 func Size(ctx context.Context, d site.Database) (int64, error) {
 	if err := d.Validate(); err != nil {
 		return 0, err

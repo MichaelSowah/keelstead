@@ -46,6 +46,52 @@ type Environment struct {
 	Database, AppRole, MigrationRole string
 	PostgreSQLMajor                  int
 	DatabaseSnapshot                 time.Time `json:",omitzero"`
+	// Databases lists all of them, the main one first. Older archives have
+	// one at most and leave this out.
+	Databases []DatabaseCopy `json:",omitempty"`
+}
+
+// DatabaseCopy describes one database in an archive. Each is consistent by
+// itself. Two of them are not copied at the same instant.
+type DatabaseCopy struct {
+	ID, Name, Engine, Version, Database, Owner, App string
+	Snapshot                                        time.Time
+	// Users are the ones a developer added. A copy does not get them.
+	Users []site.DatabaseUser `json:",omitempty"`
+}
+
+// DumpName is the file of a database in the folder of its site.
+func DumpName(s site.Site, d site.Database) string {
+	if d.ID == s.Database.ID {
+		return "postgres.dump"
+	}
+	return "databases/" + d.ID + ".dump"
+}
+
+func furtherDump(name string) bool {
+	id, ok := strings.CutSuffix(name, ".dump")
+	return ok && ValidID(id)
+}
+
+// checkDatabases compares the list with the site. The files themselves are
+// counted by the caller.
+func (e Environment) checkDatabases(seen map[string]bool) error {
+	bad := errors.New("incomplete databases of a site")
+	all := e.Site.Databases()
+	if len(e.Databases) == 0 && len(all) < 2 {
+		all = nil
+	}
+	if len(e.Databases) != len(all) {
+		return bad
+	}
+	for i, d := range all {
+		c := e.Databases[i]
+		if c.ID != d.ID || c.Name != d.Name || c.Database != d.Physical() || c.Owner != d.Role(true) || c.App != d.Role(false) || c.Version == "" || c.Snapshot.IsZero() ||
+			c.Engine != site.PostgreSQL || !seen["sites/"+e.Site.ID+"/"+DumpName(e.Site, d)] {
+			return bad
+		}
+	}
+	return nil
 }
 
 type Manifest struct {
@@ -279,8 +325,15 @@ func Verify(src io.Reader, id string) (Manifest, error) {
 			} else if len(m.Environments) != 1 || m.Scope != m.Environments[0].Site.ID || seen["host/inventory.db"] {
 				return m, errors.New("invalid environment scope")
 			}
+			further := 0
+			for name := range seen {
+				if parts := strings.Split(name, "/"); len(parts) > 3 && parts[0] == "sites" && parts[2] == "databases" {
+					further++
+				}
+			}
 			for _, env := range m.Environments {
 				s := env.Site
+				further -= len(s.Further)
 				if s.Type == "node" && m.Schema < inventory.NodeSchemaVersion {
 					return m, fmt.Errorf("invalid backup site specification: %w", inventory.ErrNodeSchema)
 				}
@@ -290,6 +343,9 @@ func Verify(src io.Reader, id string) (Manifest, error) {
 				prefix := "sites/" + s.ID + "/"
 				if !ValidID(s.ID) || s.ServerID != m.ServerID || !seen[prefix+"records.json"] || int64(len(env.Revisions)) != s.Revision || s.Uploads && !seen[prefix+"uploads"] || s.Database.ID != "" && !seen[prefix+"postgres.dump"] {
 					return m, errors.New("incomplete site set")
+				}
+				if err := env.checkDatabases(seen); err != nil {
+					return m, err
 				}
 				if s.Type == "node" {
 					if err := env.checkNode(nodeRecords[prefix+"node.json"]); err != nil {
@@ -306,6 +362,9 @@ func Verify(src io.Reader, id string) (Manifest, error) {
 						return m, errors.New("incomplete release history")
 					}
 				}
+			}
+			if further != 0 {
+				return m, errors.New("unexpected database in a backup")
 			}
 			if len(nodeRecords) != 0 {
 				return m, errors.New("unexpected Node.js inventory record")

@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // Work on a consistent inventory copy while holding the inventory lock.
@@ -58,34 +59,50 @@ func (l layout) publishInventory(ctx context.Context, live, db *inventory.Store,
 }
 
 func planImportDB(db *inventory.Store, s *site.Site, name string, key []byte) error {
-	var err error
-	s.Database, err = db.PlanDatabase(*s, name, key)
+	d, err := db.PlanCopy(*s, name, key)
 	if err != nil {
 		return err
 	}
-	if err = db.FinishDatabase(*s); err != nil {
+	if err = db.FinishReserved(*s, d); err != nil {
 		return err
 	}
-	s.Database.State = "complete"
-	s.Config = s.Database.Config
+	d.State = "complete"
+	s.Config = d.Config
+	if s.Database.ID == "" {
+		s.Database = d
+	} else {
+		s.Further = append(s.Further, d)
+	}
 	return nil
 }
-func restoreDB(ctx context.Context, db *inventory.Store, s site.Site, path string, key []byte) error {
-	app, err := db.Password(key, s, false)
+func restoreDB(ctx context.Context, db *inventory.Store, s site.Site, d site.Database, path string, key []byte, retired bool) error {
+	app, err := db.DatabasePassword(key, s, d, false)
 	if err != nil {
 		return err
 	}
-	ddl, err := db.Password(key, s, true)
+	ddl, err := db.DatabasePassword(key, s, d, true)
 	if err != nil {
 		return err
 	}
-	return postgres.Restore(ctx, s.Database, path, app, ddl, false)
+	return postgres.Restore(ctx, d, path, app, ddl, retired)
+}
+
+// closeDatabases ends the access to databases that no site will use.
+func closeDatabases(cause error, list []site.Database) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	for _, d := range list {
+		cause = errors.Join(cause, fmt.Errorf("unpublished database %s requires cleanup", d.Physical()), postgres.Disable(ctx, d))
+	}
+	return cause
 }
 
 type ImportPlan struct {
 	Source, Target, Confirmation, Image string
 	Stopped                             bool
 	Revision                            int64
+	// Users were added to the original. The copy does not get them.
+	Users []string
 }
 
 func (m SiteManager) RestoreSite(ctx context.Context, id, path, domain, confirm string, in io.Reader) (plan ImportPlan, err error) {
@@ -194,16 +211,25 @@ func (m SiteManager) RestoreSite(ctx context.Context, id, path, domain, confirm 
 		if e = db.CheckSetupChoice(src); e != nil {
 			return e
 		}
-		dump := filepath.Join(sitePayload(tmp, src), "postgres.dump")
-		if src.Database.ID != "" {
-			if src.Database.State != "complete" || env.PostgreSQLMajor != 16 || env.Database != src.Database.Physical() {
+		if src.Database.ID != "" && (env.PostgreSQLMajor != 16 || env.Database != src.Database.Physical()) {
+			return errors.New("invalid source database")
+		}
+		var dumps []string
+		for i, d := range src.Databases() {
+			if d.State != "complete" {
 				return errors.New("invalid source database")
 			}
-			if e = planImportDB(db, &s, src.Database.Name, key); e != nil {
+			if e = planImportDB(db, &s, d.Name, key); e != nil {
 				return e
 			}
-			if e = postgres.CheckRestore(ctx, s.Database, dump); e != nil {
+			dumps = append(dumps, filepath.Join(sitePayload(tmp, src), backup.DumpName(src, d)))
+			if e = postgres.CheckRestore(ctx, s.Databases()[i], dumps[i]); e != nil {
 				return e
+			}
+		}
+		for _, d := range env.Databases {
+			for _, u := range d.Users {
+				plan.Users = append(plan.Users, fmt.Sprintf("%s (%s) on %s", u.Name, u.Role, d.Name))
 			}
 		}
 		if src.Repository != "" {
@@ -288,9 +314,9 @@ func (m SiteManager) RestoreSite(ctx context.Context, id, path, domain, confirm 
 				return e
 			}
 		}
-		if src.Database.ID != "" {
-			if e = restoreDB(ctx, db, s, dump, key); e != nil {
-				return e
+		for i, d := range s.Databases() {
+			if e = restoreDB(ctx, db, s, d, dumps[i], key, false); e != nil {
+				return closeDatabases(e, s.Databases()[:i+1])
 			}
 		}
 		if e = l.publishInventory(ctx, live, db, snapshot); e != nil {

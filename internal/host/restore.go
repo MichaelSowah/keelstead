@@ -262,12 +262,21 @@ func (m SiteManager) checkPayload(ctx context.Context, db *inventory.Store, tmp 
 			return errors.New("upload destination occupied")
 		}
 	}
-	if d := s.Database; d.ID != "" {
-		if env.PostgreSQLMajor != 16 || env.Database != d.Physical() || env.AppRole != d.Role(false) || env.MigrationRole != d.Role(true) {
-			return errors.New("database identity mismatch")
-		}
-		if err := postgres.CheckRestore(ctx, d, filepath.Join(root, "postgres.dump")); err != nil {
+	if d := s.Database; d.ID != "" && (env.PostgreSQLMajor != 16 || env.Database != d.Physical() || env.AppRole != d.Role(false) || env.MigrationRole != d.Role(true)) {
+		return errors.New("database identity mismatch")
+	}
+	for _, d := range s.Databases() {
+		if err := postgres.CheckRestore(ctx, d, filepath.Join(root, backup.DumpName(s, d))); err != nil {
 			return err
+		}
+		users, err := db.Users(d)
+		if err != nil {
+			return err
+		}
+		for _, u := range users {
+			if err = postgres.FreeUser(ctx, d, u.DatabaseUser); err != nil {
+				return fmt.Errorf("database user %s: %w", u.Name, err)
+			}
 		}
 	}
 	if !s.Direct() {
@@ -428,17 +437,12 @@ func (m SiteManager) installRestore(ctx context.Context, db *inventory.Store, sn
 				return err
 			}
 		}
-		if s.Database.ID != "" {
-			app, e := db.Password(key, s, false)
-			if e != nil {
-				return e
+		for _, d := range s.Databases() {
+			if err = restoreDB(ctx, db, s, d, filepath.Join(sitePayload(tmp, s), backup.DumpName(s, d)), key, env.Retired); err == nil && !env.Retired {
+				err = restoreUsers(ctx, db, key, s, d)
 			}
-			ddl, e := db.Password(key, s, true)
-			if e != nil {
-				return e
-			}
-			if e = postgres.Restore(ctx, s.Database, filepath.Join(sitePayload(tmp, s), "postgres.dump"), app, ddl, env.Retired); e != nil {
-				return fmt.Errorf("recover database for %s: %w", s.Domain, e)
+			if err != nil {
+				return fmt.Errorf("recover database %s for %s: %w", d.Name, s.Domain, err)
 			}
 		}
 	}
@@ -535,6 +539,29 @@ func (m SiteManager) installRestore(ctx context.Context, db *inventory.Store, sn
 		return err
 	}
 	return dir.Sync()
+}
+
+// restoreUsers lets the added users of a database in again with the passwords
+// they had. One whose removal had begun stays out. A second login stays too:
+// the change of the application's password that needs it can then continue.
+func restoreUsers(ctx context.Context, db *inventory.Store, key []byte, s site.Site, d site.Database) error {
+	users, err := db.Users(d)
+	if err != nil {
+		return err
+	}
+	for _, u := range users {
+		if u.State == "removing" {
+			continue
+		}
+		verifier, err := db.UserVerifier(key, s, d, u.DatabaseUser)
+		if err != nil {
+			return err
+		}
+		if err = postgres.AddUser(ctx, d, u.DatabaseUser, verifier); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Defer runtime probes for stopped copies until an operator starts them.
