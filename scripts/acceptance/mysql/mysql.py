@@ -86,6 +86,34 @@ def main():
     nothing()
     ok('the data or the settings of another MySQL stop it')
 
+    # A first run that never got to the packages owns nothing yet.
+    sources = pathlib.Path('/etc/apt/sources.list')
+    good = sources.read_text()
+    sources.write_text('deb [trusted=yes] file:/nowhere ./\n')
+    child, fd = pty.fork()
+    if child == 0:
+        os.execvp('keelstead', ['keelstead', *INSTALL])
+    out, end = b'', time.time() + 60
+    while time.time() < end:
+        try:
+            data = os.read(fd, 4096)
+        except OSError:
+            break
+        out += data
+        if b'[y/N]' in data:
+            os.write(fd, b'yes\n')
+    assert os.waitpid(child, 0)[1] and b'apt-get failed' in out, out[-2000:]
+    os.close(fd)
+    assert [os.path.exists(f) for f in FILES] == [True, True, False]
+    mine = pathlib.Path('/var/lib/mysql/ibdata1')
+    mine.parent.mkdir()
+    mine.write_text('mine')
+    refused('does not take it over', *INSTALL)
+    assert mine.read_text() == 'mine' and not os.path.exists(FILES[2])
+    shutil.rmtree('/var/lib/mysql')
+    sources.write_text(good)
+    ok('after a run that stopped before the packages, the MySQL of somebody else still stops it')
+
     # Close the terminal at several moments, then finish.
     before, crowd = running(), Crowd('before.test', '/')
     seen = []

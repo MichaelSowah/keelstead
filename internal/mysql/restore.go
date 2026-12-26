@@ -7,7 +7,9 @@ import (
 	"compress/gzip"
 	"context"
 	"errors"
+	"io"
 	"os"
+	"syscall"
 
 	"github.com/keelstead/keelstead/internal/database"
 	"github.com/keelstead/keelstead/internal/helper"
@@ -32,7 +34,19 @@ func CheckRestore(ctx context.Context, d site.Database, path string) error {
 		return err
 	}
 	defer f.Close()
-	return timed(ctx, "dump validation", database.DataLimit, func(ctx context.Context) error { return readBack(ctx, f) })
+	return timed(ctx, "dump validation", database.DataLimit, func(ctx context.Context) error {
+		if err := readBack(ctx, f); err != nil {
+			return err
+		}
+		if _, err := f.Seek(0, io.SeekStart); err != nil {
+			return err
+		}
+		z, err := gzip.NewReader(f)
+		if err != nil {
+			return errors.New("unreadable MySQL dump")
+		}
+		return rename(io.Discard, reader{ctx, z}, d.Physical())
+	})
 }
 
 // Restore fills a new database. A copy can come from somewhere else, so an
@@ -59,8 +73,24 @@ func Restore(ctx context.Context, d site.Database, path, app, ddl string, retire
 		cmd := helper.Command(ctx, "/usr/sbin/runuser", append([]string{"-u", "nobody", "--", client}, options(d.Role(true), d.Physical())...)...)
 		cmd.Dir = "/"
 		cmd.Env = environment(ddl)
-		cmd.Stdin = z
-		if err = cmd.Run(); err != nil {
+		in, err := cmd.StdinPipe()
+		if err != nil {
+			return err
+		}
+		if err = cmd.Start(); err != nil {
+			return errors.New("MySQL restore failed")
+		}
+		if err = rename(in, reader{ctx, z}, d.Physical()); err != nil {
+			cmd.Cancel()
+			cmd.Wait()
+			// A client that stopped at an error takes nothing more.
+			if errors.Is(err, syscall.EPIPE) {
+				err = nil
+			}
+			return errors.Join(errors.New("MySQL restore failed"), err)
+		}
+		in.Close()
+		if err = cmd.Wait(); err != nil {
 			return errors.New("MySQL restore failed")
 		}
 		return nil

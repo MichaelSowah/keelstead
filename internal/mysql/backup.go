@@ -44,8 +44,8 @@ var portable = []struct {
 	with string
 }{
 	{regexp.MustCompile("^/\\*!50013 DEFINER=`[^`]*`@`[^`]*` "), "/*!50013 "},
-	{regexp.MustCompile("^(/\\*!50003 CREATE\\*/) /\\*!50017 DEFINER=`[^`]*`@`[^`]*`\\*/ "), "$1 "},
-	{regexp.MustCompile("^CREATE DEFINER=`[^`]*`@`[^`]*` (PROCEDURE|FUNCTION) "), "CREATE $1 "},
+	{regexp.MustCompile("^(/\\*!50003 CREATE\\*/) /\\*!50017 DEFINER=[`\"][^`\"]*[`\"]@[`\"][^`\"]*[`\"]\\*/ "), "$1 "},
+	{regexp.MustCompile("^CREATE DEFINER=[`\"][^`\"]*[`\"]@[`\"][^`\"]*[`\"] (PROCEDURE|FUNCTION) "), "CREATE $1 "},
 	{regexp.MustCompile("^ALTER DATABASE `[^`]*` "), "ALTER DATABASE "},
 }
 
@@ -54,8 +54,9 @@ var portable = []struct {
 var before = regexp.MustCompile(`^(DELIMITER ;;|/\*!50001 CREATE ALGORITHM=.*)$|^(/\*!|ALTER DATABASE )`)
 
 // rewrite copies a dump line by line. Rows are on lines of their own, and one
-// line can be many megabytes long, so it is never held as a whole.
-func rewrite(to io.Writer, from io.Reader) error {
+// line can be many megabytes long, so it is never held as a whole. The defaults
+// of the database, which mysqldump leaves out, follow the first line.
+func rewrite(to io.Writer, from io.Reader, defaults string) error {
 	in := bufio.NewReaderSize(from, 64<<10)
 	start, statement := true, true
 	for {
@@ -77,6 +78,12 @@ func rewrite(to io.Writer, from io.Reader) error {
 			start = whole
 			if _, e := to.Write(line); e != nil {
 				return e
+			}
+			if whole && defaults != "" {
+				if _, e := io.WriteString(to, defaults); e != nil {
+					return e
+				}
+				defaults = ""
 			}
 		}
 		if err == io.EOF {
@@ -129,6 +136,13 @@ func Dump(ctx context.Context, d site.Database, f *os.File, at *time.Time, to io
 func export(parent context.Context, d site.Database, to io.Writer, last uint64) error {
 	ctx, cancel := context.WithCancelCause(parent)
 	defer cancel(nil)
+	defaults, err := admin(ctx, "SELECT CONCAT('ALTER DATABASE CHARACTER SET ',DEFAULT_CHARACTER_SET_NAME,' COLLATE ',DEFAULT_COLLATION_NAME,';') FROM information_schema.SCHEMATA WHERE SCHEMA_NAME='"+d.Physical()+"';")
+	if err != nil {
+		return err
+	}
+	if defaults == "" {
+		return errors.New("cannot read the managed database")
+	}
 	cmd := helper.Command(ctx, "/usr/bin/mysqldump", "--no-defaults", "--socket="+socket, "--user=root", "--default-character-set=utf8mb4",
 		"--single-transaction", "--quick", "--skip-lock-tables", "--skip-add-locks", "--routines", "--triggers", "--no-tablespaces",
 		"--set-gtid-purged=OFF", "--column-statistics=0", "--hex-blob", "--skip-dump-date", d.Physical())
@@ -150,7 +164,7 @@ func export(parent context.Context, d site.Database, to io.Writer, last uint64) 
 	}()
 	sink := &database.Sink{To: to}
 	z, _ := gzip.NewWriterLevel(sink, gzip.BestSpeed)
-	if err = errors.Join(rewrite(z, out), z.Close()); err != nil {
+	if err = errors.Join(rewrite(z, out, defaults+"\n"), z.Close()); err != nil {
 		cancel(err)
 	}
 	failed := cmd.Wait()

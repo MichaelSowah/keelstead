@@ -184,7 +184,8 @@ echo 3 >"$tmp/app/release.txt"
 migration 3_000000_broken "Schema::create('half', fn (Blueprint \$t) => \$t->id()); throw new RuntimeException('broken on purpose');"
 image broken "$php"
 # Its configuration names a database of its own, as a cached one can. Only the
-# base image without PostgreSQL has SQLite, so claim the driver there.
+# base image without PostgreSQL has SQLite, so claim the driver there, in both
+# answers.
 echo 4 >"$tmp/app/release.txt"
 rm "$tmp/app/database/migrations/2026_01_03_000000_broken.php"
 cat >"$tmp/app/config/database.php" <<'P'
@@ -196,7 +197,8 @@ cat >"$tmp/php" <<S
 case "\$1 \$2" in
 "-r echo json_encode([PHP_VERSION,get_loaded_extensions()]);")
   exec /usr/bin/php -r 'echo json_encode([PHP_VERSION, [...get_loaded_extensions(), "$claimed"]]);' ;;
-"-r echo PHP_EOL, extension_loaded"*) exit 0 ;;
+"-r echo PHP_EOL, extension_loaded"*)
+  exec /usr/bin/php -r 'echo PHP_EOL, hash("sha256", \$argv[1]), PHP_EOL;' -- "\$4" ;;
 esac
 exec /usr/bin/php "\$@"
 S

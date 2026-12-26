@@ -46,8 +46,9 @@ RuntimeDirectoryPreserve=yes
 `
 )
 
-// mysqlFiles are what Keelstead writes for MySQL. The first one is written
-// first and says that this MySQL is Keelstead's.
+// mysqlFiles are what Keelstead writes for MySQL. The settings are written last,
+// right before the packages are installed, when the server still has no other
+// MySQL. So they say that this one is Keelstead's.
 type mysqlFiles struct{ folder, unit, settings, data, program, socket string }
 
 var productionMySQL = mysqlFiles{
@@ -74,14 +75,12 @@ func (f mysqlFiles) contents() [][2]string {
 // foreign lists what belongs to a database server that somebody else set up.
 // Removed packages count too, because their settings and data can remain.
 func (f mysqlFiles) foreign(packages string) ([]string, error) {
-	if _, err := os.Lstat(f.folder); err == nil {
-		for _, c := range f.contents() {
-			if err := verifyManaged(c[0], textDigest(c[1])); err != nil && !errors.Is(err, os.ErrNotExist) {
-				return nil, err
-			}
+	for _, c := range f.contents() {
+		if err := verifyManaged(c[0], textDigest(c[1])); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, err
 		}
-		return nil, nil
-	} else if !errors.Is(err, os.ErrNotExist) {
+	}
+	if own, err := f.claimed(); own || err != nil {
 		return nil, err
 	}
 	var found []string
@@ -110,6 +109,8 @@ func (f mysqlFiles) foreign(packages string) ([]string, error) {
 			if err != nil {
 				return nil, err
 			}
+			// What publish leaves when it is killed is Keelstead's own.
+			entries = slices.DeleteFunc(entries, func(e os.DirEntry) bool { return strings.HasPrefix(e.Name(), ".install-") })
 			if len(entries) == 0 {
 				continue
 			}
@@ -119,8 +120,17 @@ func (f mysqlFiles) foreign(packages string) ([]string, error) {
 	return found, nil
 }
 
-func (f mysqlFiles) write() error {
-	for _, c := range f.contents() {
+// claimed reports that Keelstead began to install the packages.
+func (f mysqlFiles) claimed() (bool, error) {
+	_, err := os.Lstat(f.settings)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+func writeMySQL(list [][2]string) error {
+	for _, c := range list {
 		// The folders above it can be missing before the package is installed.
 		for _, dir := range []string{filepath.Dir(filepath.Dir(c[0])), filepath.Dir(c[0])} {
 			if err := os.Mkdir(dir, 0755); err == nil {
@@ -148,18 +158,9 @@ func InstallMySQL(dry bool, out io.Writer, confirm func() error) error {
 	if _, err := os.Stat(production.database()); err != nil {
 		return errors.New("finish keelstead install first")
 	}
-	query := exec.Command("/usr/bin/dpkg-query", "-W", "-f=${Package} ${db:Status-Status}\\n")
-	query.Env = environment
-	packages, err := query.Output()
-	if err != nil {
-		return errors.New("cannot check installed packages")
-	}
-	found, err := productionMySQL.foreign(string(packages))
+	err := noOtherMySQL()
 	if err != nil {
 		return err
-	}
-	if len(found) > 0 {
-		return fmt.Errorf("this server already has a MySQL or compatible database server: %s. Keelstead does not take it over. Nothing was changed", strings.Join(found, ", "))
 	}
 	if productionMySQL.installed() && mysqlReady() == nil {
 		fmt.Fprintln(out, "MySQL 8.0 is already installed and running. Nothing to do.")
@@ -195,8 +196,12 @@ Files it writes:
 		return errors.New("another installation is running")
 	}
 	defer guard.Close()
-	_, started := os.Lstat(productionMySQL.folder)
-	if err = productionMySQL.write(); err != nil {
+	started, err := productionMySQL.claimed()
+	if err != nil {
+		return err
+	}
+	files := productionMySQL.contents()
+	if err = writeMySQL(files[:2]); err != nil {
 		return err
 	}
 	steps := [][]string{
@@ -206,11 +211,21 @@ Files it writes:
 		{"/usr/bin/systemd-tmpfiles", "--create", productionMySQL.folder},
 		{"/usr/bin/systemctl", "enable", "--now", "mysql.service"},
 	}
-	if started == nil {
+	if started {
 		// An earlier run can have died while packages were being installed.
 		steps = slices.Insert(steps, 1, []string{"/usr/bin/dpkg", "--force-confold", "--configure", "-a"})
 	}
 	for _, c := range steps {
+		if slices.Contains(c, "install") {
+			// Somebody can have installed a server since the first check, or
+			// after an earlier run that never got here.
+			if err = noOtherMySQL(); err != nil {
+				return err
+			}
+			if err = writeMySQL(files[2:]); err != nil {
+				return err
+			}
+		}
 		cmd := exec.Command(c[0], c[1:]...)
 		// Otherwise Ubuntu can restart other services after an installation,
 		// and with them the sites.
@@ -230,6 +245,21 @@ Files it writes:
 		}
 		time.Sleep(time.Second)
 	}
+}
+
+// noOtherMySQL refuses a server that already has one from somebody else.
+func noOtherMySQL() error {
+	query := exec.Command("/usr/bin/dpkg-query", "-W", "-f=${Package} ${db:Status-Status}\\n")
+	query.Env = environment
+	packages, err := query.Output()
+	if err != nil {
+		return errors.New("cannot check installed packages")
+	}
+	found, err := productionMySQL.foreign(string(packages))
+	if err == nil && len(found) > 0 {
+		err = fmt.Errorf("this server already has a MySQL or compatible database server: %s. Keelstead does not take it over and did not change it", strings.Join(found, ", "))
+	}
+	return err
 }
 
 func mysqlReady() error {

@@ -587,6 +587,60 @@ CREATE SQL SECURITY INVOKER VIEW own AS SELECT n FROM facts;`, "~", "`"), "")
 	}
 }
 
+// A copy keeps what tables, variables and parameters get when nobody says
+// otherwise, also when it returns under its own name.
+func TestRestoredDefaults(t *testing.T) {
+	l := newLab(t)
+	d := l.database(named("shop_source"))
+	l.allowed(d, d.Role(true), l.ddl, "ALTER DATABASE shop_source CHARACTER SET utf8mb4 COLLATE utf8mb4_bin; CREATE TABLE items(code varchar(40) PRIMARY KEY); INSERT INTO items VALUES ('a'),('A')", "")
+	f := l.dump(d)
+	l.clean(d)
+	for _, name := range []string{"shop_source", "shop_copy"} {
+		to := named(name)
+		l.Cleanup(func() { l.clean(to) })
+		l.must(CheckRestore(l.ctx, to, f.Name()))
+		l.must(Restore(l.ctx, to, f.Name(), "app-password", "owner-password", false))
+		if got := l.admin("SELECT DEFAULT_COLLATION_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME='" + name + "'"); got != "utf8mb4_bin" {
+			t.Error(name, got)
+		}
+		l.allowed(to, to.Role(true), "owner-password", "CREATE TABLE more(code varchar(40) PRIMARY KEY); INSERT INTO more SELECT code FROM items; SELECT COUNT(*) FROM more", "2")
+	}
+}
+
+// What names its own database works in a copy under another name, and never
+// reaches the original.
+func TestCopyNamesItself(t *testing.T) {
+	l := newLab(t)
+	d := l.database(named("shop"))
+	l.allowed(d, d.Role(true), l.ddl, `CREATE TABLE shop(id int PRIMARY KEY, n int); INSERT INTO shop VALUES (1,5);
+delimiter ;;
+CREATE FUNCTION twice(a int) RETURNS int DETERMINISTIC RETURN a*2;;
+CREATE PROCEDURE total() SELECT COUNT(*) FROM shop.facts;;
+CREATE PROCEDURE both_names() SELECT shop.n+(SELECT MAX(n) FROM shop.facts) FROM shop;;
+CREATE TRIGGER doubled BEFORE INSERT ON shop.facts FOR EACH ROW SET NEW.n=shop.twice(NEW.n);;
+CREATE VIEW seen AS SELECT shop.twice(shop.n) AS n FROM shop;;
+SET sql_mode='ANSI_QUOTES';;
+CREATE PROCEDURE ansi() SELECT 'shop.facts', COUNT(*) FROM "shop"."facts";;
+delimiter ;`, "")
+	f := l.dump(d)
+	to := named("shop_copy")
+	l.Cleanup(func() { l.clean(to) })
+	l.must(CheckRestore(l.ctx, to, f.Name()))
+	l.must(Restore(l.ctx, to, f.Name(), "app-password", "owner-password", false))
+	l.allowed(to, to.Role(false), "app-password", "INSERT INTO facts(n) VALUES (4); CALL total(); CALL both_names(); SELECT n FROM seen; CALL ansi()", "2\n47\n10\nshop.facts\t2")
+	l.allowed(d, d.Role(false), l.app, "CALL total()", "1")
+
+	// One that cannot be understood is refused before anything is made.
+	l.allowed(d, d.Role(true), l.ddl, `CREATE PROCEDURE unclear() SELECT shop.n FROM shop, shop.facts`, "")
+	f, to = l.dump(d), named("shop_other")
+	l.Cleanup(func() { l.clean(to) })
+	if err := CheckRestore(l.ctx, to, f.Name()); err == nil || !strings.Contains(err.Error(), "unclear") {
+		t.Error("does not say which procedure:", err)
+	}
+	l.clean(d)
+	l.must(CheckRestore(l.ctx, d, f.Name()))
+}
+
 // A copy that came from somewhere else can hold any statement.
 func TestHostileRestore(t *testing.T) {
 	l := newLab(t)

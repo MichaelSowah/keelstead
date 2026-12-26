@@ -637,15 +637,16 @@ keelstead database install mysql
 - **It installs MySQL 8.0 from Ubuntu** and asks before it changes anything. No site restarts. It uses about 160 MB of memory while idle, and more when sites use it.
 - **No network port.** Only this server can reach MySQL, through `/var/run/mysqld/mysqld.sock`. A site gets that file only when it has a MySQL database.
 - **It can be repeated.** If it stops halfway, run it again.
-- **It never takes over another MySQL or MariaDB,** not even the data or settings of a removed one.
+- **It never takes over another MySQL or MariaDB,** not even the data or settings of a removed one. It looks again right before it installs the packages, also when an earlier run stopped before that.
 - **It keeps no binary log.** A backup holds the state at its time, and nothing between two backups. That is the same as for PostgreSQL.
 
 What is different from PostgreSQL:
 
-- **The image needs `pdo_mysql`.** Without it, a database is refused before anything is made.
+- **The image needs `pdo_mysql`.** Unless the image confirms it, a database is refused before anything is made.
 - **The application gets `DB_SOCKET`** beside the other names, and `DB_HOST` is `localhost`. The usual Laravel configuration needs no change. No `PG*` names are supplied.
 - **MySQL cannot undo a table change that fails halfway.** A failed migration can leave some tables changed. Take a backup first. **Deploy update** makes and checks one, and names it when a migration fails.
 - **MyISAM, ARCHIVE and CSV tables are refused.** They cannot be copied reliably while the site runs. Use InnoDB, which is the default.
+- **A staging copy has a database of its own, with another name.** MySQL keeps the name of the original inside procedures, triggers and views that mention it, such as `shop.orders`. Keelstead changes it in the copy. If one uses the name in a way that could also mean a table or a column, or in a text that it runs with `PREPARE`, nothing is copied. `keelstead site seed` then says which one. Leave out the name of the database there.
 - **A removed `migration` user can stay as a locked login.** MySQL runs a view, trigger or routine with the rights of the user that made it. If one is left, the login stays for it, and nobody can sign in with it. Until the database is removed, its name can only be used again for a `migration` user of the same database.
 
 ### Connection settings
@@ -654,7 +655,7 @@ Deployment or rolling restart applies the database settings. With PostgreSQL, th
 
 **New in v0.4.1.** On [schema 29](#inventory-schema-29), a site created from **Add site** also receives `DATABASE_URL`, `DB_URL`, `DB_CONNECTION`, `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME` and `DB_PASSWORD`. If you set any of these yourself, Keelstead supplies none of them. You can now set `DATABASE_URL` yourself on every site.
 
-**Further databases.** A database after the first gives the same eight variables, and `DB_SOCKET` for MySQL, with its own name in front, on every type of container site: `ANALYTICS_DATABASE_URL`, `ANALYTICS_DB_HOST` and so on. If you set any of them yourself, Keelstead supplies none of them for that database. The first database stays the main one, and **Run database migrations** works on that one only. A restart applies a new database's variables.
+**Further databases.** A database after the first gives the same eight variables, and `DB_SOCKET` for MySQL, with its own name in front, on every type of container site: `ANALYTICS_DATABASE_URL`, `ANALYTICS_DB_HOST` and so on. If you set any of them yourself, Keelstead supplies none of them for that database, and the site can still reach its server. The first database stays the main one, and **Run database migrations** works on that one only. A restart applies a new database's variables.
 
 ## Site creation and deployment
 

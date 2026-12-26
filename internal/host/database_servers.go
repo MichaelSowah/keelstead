@@ -43,6 +43,9 @@ func driverReady(s site.Site, server string) error {
 	}
 	extensions := engine.RecordedExtensions(s.Active.Runtime)
 	if extensions == nil {
+		if server == site.MySQL && s.Type == "php" && s.Revision > 0 {
+			return errors.Join(agent.Refusal("mysql_driver_missing"), engine.ErrNoMySQL)
+		}
 		return nil
 	}
 	switch err := engine.HasDriver(extensions, server); {

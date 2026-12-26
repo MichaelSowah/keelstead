@@ -6,7 +6,9 @@ package host
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
@@ -756,14 +758,15 @@ func (x setupRun) database(ctx context.Context, s site.Site) error {
 	return e
 }
 
-// driver looks for pdo_mysql in the image before there is any database. An image
-// that cannot answer is refused with its own reason when it is started.
+// driver looks for pdo_mysql in the image before there is any database. Only a
+// clear yes counts.
 func (x setupRun) driver(ctx context.Context, s site.Site) error {
 	token := uuid.NewString()
-	out := reply{want: token}
+	sum := sha256.Sum256([]byte(token))
+	out := reply{want: hex.EncodeToString(sum[:])}
 	code, e := x.m.runLocked(ctx, x.db, s, RunOptions{probe: true, Image: x.image,
-		Args: []string{"php", "-r", `echo PHP_EOL, extension_loaded("pdo_mysql") ? "" : $argv[1], PHP_EOL;`, "--", token}}, &out)
-	if e == nil && code == 0 && out.found {
+		Args: []string{"php", "-r", `echo PHP_EOL, extension_loaded("pdo_mysql") ? hash("sha256", $argv[1]) : "", PHP_EOL;`, "--", token}}, &out)
+	if e == nil && (code != 0 || !out.found) {
 		e = engine.ErrNoMySQL
 	}
 	return e

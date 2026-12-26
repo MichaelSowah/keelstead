@@ -198,11 +198,15 @@ func attachDatabase(db *inventory.Store, key []byte, s site.Site, env *site.Envi
 	return nil
 }
 
-// attachFurther adds the databases after the first one. One that is not ready
-// yet, or that a developer connects in their own way, adds nothing.
+// attachFurther adds the databases after the first one that are ready. One that
+// a developer connects in their own way adds only the way to its server.
 func attachFurther(db *inventory.Store, key []byte, s site.Site, config int64, settings map[string]site.Setting, env *site.Environment) error {
 	for _, d := range s.Further {
-		if d.State != "complete" || config < d.Config || s.DatabaseVariables(d, settings) == nil {
+		if d.State != "complete" || config < d.Config {
+			continue
+		}
+		mountSocket(env, d)
+		if s.DatabaseVariables(d, settings) == nil {
 			continue
 		}
 		role, pw, err := applicationLogin(db, key, s, d)
@@ -211,7 +215,6 @@ func attachFurther(db *inventory.Store, key []byte, s site.Site, config int64, s
 		}
 		env.Values = append(env.Values, d.FurtherConnection(role, pw)...)
 		env.Mask = append(env.Mask, pw)
-		mountSocket(env, d)
 	}
 	return nil
 }

@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"io"
 	"strings"
 	"testing"
 
@@ -22,12 +23,60 @@ func TestRewrite(t *testing.T) {
 		"DELIMITER ;;\n/*!50003 CREATE*/ /*!50017 DEFINER=~a~@~localhost~*/ /*!50003 TRIGGER ~t1~ BEFORE":                                 "DELIMITER ;;\n/*!50003 CREATE*/ /*!50003 TRIGGER ~t1~ BEFORE",
 		"/*!50001 CREATE ALGORITHM=UNDEFINED */\n/*!50013 DEFINER=~a~@~localhost~ SQL SECURITY INVOKER */\n":                              "/*!50001 CREATE ALGORITHM=UNDEFINED */\n/*!50013 SQL SECURITY INVOKER */\n",
 		"/*!50003 SET sql_mode = '' */ ;\nALTER DATABASE ~shop~ CHARACTER SET latin1 COLLATE latin1_bin ;\n":                              "/*!50003 SET sql_mode = '' */ ;\nALTER DATABASE CHARACTER SET latin1 COLLATE latin1_bin ;\n",
+		"DELIMITER ;;\nCREATE DEFINER=\"a\"@\"localhost\" PROCEDURE \"p\"()\n":                                                            "DELIMITER ;;\nCREATE PROCEDURE \"p\"()\n",
 		"INSERT INTO ~t~ VALUES ('x');\nCREATE DEFINER=~a~@~b~ PROCEDURE \n":                                                              "INSERT INTO ~t~ VALUES ('x');\nCREATE DEFINER=~a~@~b~ PROCEDURE \n",
 		long: long,
 	} {
 		var out bytes.Buffer
-		if err := rewrite(&out, strings.NewReader(mark(in))); err != nil || out.String() != mark(want) {
+		if err := rewrite(&out, strings.NewReader(mark(in)), ""); err != nil || out.String() != mark(want) {
 			t.Errorf("%.200s\n%.200s\n%v", in, out.String(), err)
+		}
+	}
+}
+
+func TestRename(t *testing.T) {
+	const head = "-- MySQL dump 10.13  Distrib 8.0.46\n--\n-- Host: localhost    Database: shop\n-- ---\n"
+	table := func(name string) string { return "CREATE TABLE `" + name + "` (\n  `id` int\n);\n" }
+	body := func(mode, text string) string {
+		return "/*!50003 SET sql_mode              = '" + mode + "' */ ;\nDELIMITER ;;\n" + text + " ;;\nDELIMITER ;\n"
+	}
+	procedure := func(text string) string { return body("", "CREATE PROCEDURE `p`()\n"+text) }
+	for name, c := range map[string][2]string{
+		"table":            {procedure("SELECT * FROM shop.items"), procedure("SELECT * FROM copy.items")},
+		"quoted":           {procedure("SELECT `shop`.`items`.id FROM `shop` . `items`"), procedure("SELECT `copy`.`items`.id FROM `copy` . `items`")},
+		"list":             {procedure("SELECT 1 FROM a, shop.items, shop.more"), procedure("SELECT 1 FROM a, copy.items, copy.more")},
+		"text and comment": {procedure("-- shop.items\nSELECT 'shop.items', \"it's shop.items\", 'a\\' shop.items' /* shop.items */ # shop.items\nFROM shop.items"), procedure("-- shop.items\nSELECT 'shop.items', \"it's shop.items\", 'a\\' shop.items' /* shop.items */ # shop.items\nFROM copy.items")},
+		"variable":         {procedure("SET @shop.items=1, @`shop`.x=2"), procedure("SET @shop.items=1, @`shop`.x=2")},
+		"similar names":    {procedure("SELECT * FROM myshop.items, shop2.items, a.shop.items, Shop.items"), procedure("SELECT * FROM myshop.items, shop2.items, a.shop.items, Shop.items")},
+		"another table":    {procedure("SELECT shop.id, shop.name FROM shop ORDER BY shop.id"), procedure("SELECT shop.id, shop.name FROM shop ORDER BY shop.id")},
+		"alias":            {procedure("SELECT shop.id FROM shop.items AS shop"), procedure("SELECT shop.id FROM copy.items AS shop")},
+		"same table":       {procedure("INSERT INTO shop.shop(id) VALUES (1) ON DUPLICATE KEY UPDATE shop.id=2"), procedure("INSERT INTO copy.shop(id) VALUES (1) ON DUPLICATE KEY UPDATE shop.id=2")},
+		"part of a time":   {procedure("SELECT EXTRACT(YEAR FROM shop.made) FROM shop"), procedure("SELECT EXTRACT(YEAR FROM shop.made) FROM shop")},
+		"function":         {procedure("SELECT shop.twice(shop.id) FROM shop"), procedure("SELECT copy.twice(shop.id) FROM shop")},
+		"ANSI":             {body("ANSI_QUOTES", `CREATE PROCEDURE "p"() SELECT 'a' FROM "shop"."items"`), body("ANSI_QUOTES", `CREATE PROCEDURE "p"() SELECT 'a' FROM "copy"."items"`)},
+		"no backslash":     {body("NO_BACKSLASH_ESCAPES", `CREATE PROCEDURE p() SELECT '\' FROM shop.items`), body("NO_BACKSLASH_ESCAPES", `CREATE PROCEDURE p() SELECT '\' FROM copy.items`)},
+		"trigger":          {body("", "/*!50003 CREATE*/ /*!50003 TRIGGER `t` BEFORE INSERT ON `items` FOR EACH ROW SET NEW.n=shop.twice(1) */"), body("", "/*!50003 CREATE*/ /*!50003 TRIGGER `t` BEFORE INSERT ON `items` FOR EACH ROW SET NEW.n=copy.twice(1) */")},
+		"view":             {"/*!50001 VIEW `v` AS select `shop`.`twice`(`shop`.`items`) AS `n`,'a\nshop.x' AS `x` from `shop` */;\n", "/*!50001 VIEW `v` AS select `copy`.`twice`(`shop`.`items`) AS `n`,'a\nshop.x' AS `x` from `shop` */;\n"},
+		"rows":             {"INSERT INTO `t` VALUES ('shop.items');\n-- shop.items\n", "INSERT INTO `t` VALUES ('shop.items');\n-- shop.items\n"},
+		"not run":          {procedure("SELECT 'shop.items is a name'"), procedure("SELECT 'shop.items is a name'")},
+	} {
+		var out bytes.Buffer
+		if err := rename(&out, strings.NewReader(head+table("items")+c[0]), "copy"); err != nil || out.String() != head+table("items")+c[1] {
+			t.Errorf("%s: %v\n%s", name, err, out.String())
+		}
+		out.Reset()
+		if err := rename(&out, strings.NewReader(head+c[0]), "shop"); err != nil || out.String() != head+c[0] {
+			t.Errorf("%s: changed under its own name: %v", name, err)
+		}
+	}
+	for name, text := range map[string]string{
+		"table or alias": procedure("SELECT shop.id FROM shop, shop.items"),
+		"run as text":    procedure("SET @q='SELECT * FROM shop.items'; PREPARE s FROM @q"),
+		"never ends":     "DELIMITER ;;\nCREATE PROCEDURE `p`() SELECT 1 FROM shop.items",
+	} {
+		// The table comes later than a trigger on another one.
+		if err := rename(io.Discard, strings.NewReader(head+text+table("items")), "copy"); err == nil || name != "never ends" && !strings.Contains(err.Error(), "p ") {
+			t.Error("accepted", name, err)
 		}
 	}
 }

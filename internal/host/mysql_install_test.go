@@ -56,23 +56,30 @@ func TestMySQLOfSomebodyElse(t *testing.T) {
 
 func TestMySQLFilesAreKept(t *testing.T) {
 	f := mysqlFolders(t)
-	must(t, f.write())
+	must(t, writeMySQL(f.contents()))
 	if f.installed() {
 		t.Error("installed without the program")
 	}
 	must(t, os.WriteFile(f.program, nil, 0755))
-	must(t, f.write())
+	must(t, writeMySQL(f.contents()))
 	// From here on the packages and the data are Keelstead's own.
 	must(t, os.MkdirAll(f.data+"/mysql", 0755))
 	if found, e := f.foreign("mysql-server-8.0 installed\n"); !f.installed() || e != nil || found != nil {
 		t.Error(found, e)
 	}
-	// An earlier run stopped after the first file.
+	// A run that was killed while it wrote the settings can be repeated.
+	half := mysqlFolders(t)
+	must(t, os.MkdirAll(filepath.Dir(half.settings), 0755))
+	must(t, os.WriteFile(filepath.Join(filepath.Dir(half.settings), ".install-123"), []byte("[mys"), 0600))
+	if found, e := half.foreign(""); e != nil || found != nil {
+		t.Error("its own unfinished file", found, e)
+	}
+	// Packages come after the last file, so without it none of them is ours.
 	must(t, os.Remove(f.settings))
-	if found, e := f.foreign("mysql-server-8.0 half-installed\n"); e != nil || found != nil {
+	if found, e := f.foreign("mysql-server-8.0 half-installed\n"); e != nil || !slices.Equal(found, []string{"mysql-server-8.0", f.data}) {
 		t.Error(found, e)
 	}
-	must(t, f.write())
+	must(t, writeMySQL(f.contents()))
 	text := read(t, f.settings)
 	for _, line := range []string{"skip_networking", "mysqlx = OFF"} {
 		if !bytes.Contains(text, []byte(line+"\n")) {
@@ -84,7 +91,7 @@ func TestMySQLFilesAreKept(t *testing.T) {
 	if _, e := f.foreign(""); e == nil {
 		t.Error("accepted changed settings")
 	}
-	if f.write() == nil || !bytes.Contains(read(t, f.settings), []byte("3306")) {
+	if writeMySQL(f.contents()) == nil || !bytes.Contains(read(t, f.settings), []byte("3306")) {
 		t.Error("replaced changed settings")
 	}
 }

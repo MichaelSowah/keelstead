@@ -89,9 +89,79 @@ func TestMySQLSetup(t *testing.T) {
 	}
 }
 
+// Only a clear yes from the image leads to a database.
+func TestMySQLDriverWithoutAnswer(t *testing.T) {
+	for name, say := range map[string]func(string) (string, int){
+		"silence":        func(string) (string, int) { return "", 0 },
+		"failure":        func(string) (string, int) { return "", 1 },
+		"yes, then dies": func(token string) (string, int) { return answer(token), 1 },
+		"its own words":  func(token string) (string, int) { return token, 0 },
+	} {
+		h := setupHostLab(t, 30)
+		h.docker.say = say
+		_, out := h.run(t, uuid.NewString(), "setup", mysqlForm())
+		s, e := h.recorded("store.test")
+		must(t, e)
+		if out.State != agent.Failed || out.Info != "mysql_driver_missing" || s.Database.ID != "" || h.pg.provisions != 0 {
+			t.Error(name, out, s.Database, h.pg.provisions)
+		}
+	}
+	// A running PHP site whose extensions are not known.
+	previous := mysqlInstalled
+	mysqlInstalled = func() bool { return true }
+	t.Cleanup(func() { mysqlInstalled = previous })
+	if e := driverReady(site.Site{Spec: site.Spec{Type: "php"}, Revision: 3}, site.MySQL); !errors.Is(e, agent.Refusal("mysql_driver_missing")) {
+		t.Error(e)
+	}
+	for _, s := range []site.Site{{Spec: site.Spec{Type: "php"}}, {Spec: site.Spec{Type: "node"}, Revision: 3}} {
+		if e := driverReady(s, site.MySQL); e != nil {
+			t.Error(s.Type, e)
+		}
+	}
+}
+
+// A developer who sets the connection by hand still needs the way to it.
+func TestSocketWithOwnVariables(t *testing.T) {
+	previous := mysqlInstalled
+	mysqlInstalled = func() bool { return true }
+	t.Cleanup(func() { mysqlInstalled = previous })
+	for _, c := range []struct{ engine, main, name, value string }{
+		{site.MySQL, "", "REPORTS_DB_SOCKET", site.MySQLSocketFile},
+		{site.PostgreSQL, site.MySQL, "REPORTS_DB_HOST", site.Socket},
+	} {
+		h := setupHostLab(t, 30)
+		h.docker.runtime = "FrankenPHP v1.9.0 PHP 8.4.12 extensions Core,json,pdo_mysql,pdo_pgsql"
+		id, form := uuid.NewString(), laravelForm()
+		if c.main == site.MySQL {
+			form = mysqlForm()
+		}
+		form.Variables = append(form.Variables, management.SetupVariable{Name: c.name, Value: c.value})
+		if _, out := h.run(t, id, "setup", form); out.State != agent.Success {
+			t.Fatal(out)
+		}
+		s := h.online(t, id)
+		before := h.values(t, s, s.Config)
+		_, e := h.CreateDatabase(t.Context(), s.Domain, site.DatabaseChoice{Name: "reports", Engine: c.engine})
+		must(t, e)
+		now, e := h.recorded(s.Domain)
+		must(t, e)
+		env := h.values(t, now, now.Config)
+		if !env.MySQL || !env.Postgres {
+			t.Error(c.engine, "sockets", env.MySQL, env.Postgres)
+		}
+		if envValue(t, env, c.name) != c.value || len(env.Values) != len(before.Values) {
+			t.Error(c.engine, "added variables beside the developer's own")
+		}
+		// The running release has no such database, and no way to it.
+		if old := h.values(t, now, s.Active.Config); old.MySQL && old.Postgres {
+			t.Error(c.engine, "opened the server for an older release")
+		}
+	}
+}
+
 func TestMySQLNeedsItsDriver(t *testing.T) {
 	h := setupHostLab(t, 30)
-	h.docker.say = func(token string) (string, int) { return token, 0 }
+	h.docker.say = func(string) (string, int) { return "", 0 }
 	id := uuid.NewString()
 	j, out := h.run(t, id, "setup", mysqlForm())
 	if out.State != agent.Failed || out.Info != "mysql_driver_missing" {
