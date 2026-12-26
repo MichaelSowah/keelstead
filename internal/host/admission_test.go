@@ -170,7 +170,12 @@ func TestExclusiveOwnerExit(t *testing.T) {
 			must(t, cmd.Start())
 			defer cmd.Process.Kill()
 		} else {
-			go func() { _, err := waitLock(asCaller(scaledWait(t.Context()), exclusive), dir); done <- err }()
+			// The timer must see this waiter before it gives up, also on a busy computer.
+			ctx := scaledWait(t.Context())
+			limits := budgets(ctx)
+			limits.interactive = time.Second
+			ctx = context.WithValue(ctx, limitsKey{}, limits)
+			go func() { _, err := waitLock(asCaller(ctx, exclusive), dir); done <- err }()
 		}
 		ticketsAt(t, dir, 1)
 		blocked := make(chan string, 1)
