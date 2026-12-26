@@ -278,18 +278,24 @@ def cuts():
     packages()
     data = pathlib.Path('/var/lib/mysql')
 
+    def kept():
+        return sorted(data.parent.glob('mysql-*Z'))
+
     # Ubuntu creates the files only in an empty folder. So each further round
-    # also proves that the repeated command removed what the last one left.
-    for wait in [0, .4, .8]:
+    # also proves that the repeated command moved away what the last one left.
+    for n, wait in enumerate([0, .4, .8]):
         cut('--initialize-insecure', wait)
+        assert len(kept()) == n, kept()
         assert (data / 'ibdata1').exists() and not (data / 'ib_buffer_pool').exists(), os.listdir(data)
     ok('cut off three times while MySQL creates its files, and each time it starts again')
 
-    # What could be a database is never removed.
+    # What could be a database stays in its place.
     (data / 'shop').mkdir()
     stopped('dpkg failed')
     assert (data / 'shop').is_dir() and (data / 'ibdata1').exists(), os.listdir(data)
     (data / 'shop').rmdir()
+    # Another file is moved with the rest, never deleted.
+    (data / 'shop.sql').write_text('orders')
     ok('files beside another database stay')
 
     # Ubuntu's setup can go on after the terminal is closed.
@@ -306,15 +312,27 @@ def cuts():
     shutil.chown(own, 'mysql', 'mysql')
     run('mysqld', '--user=mysql', '--daemonize', '--socket=%s/mysqld.sock' % own, '--pid-file=%s/mysqld.pid' % own, '--skip-networking')
     [(left, _)] = mysqlds('--daemonize')
+    # Another MySQL, with files of its own, must not be mistaken for it.
+    other = tempfile.mkdtemp()
+    shutil.chown(other, 'mysql', 'mysql')
+    run('mysqld', '--no-defaults', '--initialize-insecure', '--user=mysql', '--datadir=%s/data' % other)
+    run('mysqld', '--no-defaults', '--user=mysql', '--daemonize', '--datadir=%s/data' % other, '--socket=%s/sock' % other, '--pid-file=%s/pid' % other, '--log-error=%s/log' % other, '--skip-networking', '--mysqlx=OFF')
+    [independent] = [p for p, _ in mysqlds('--daemonize') if p != left]
     said = stopped('kill %d.' % left)
-    assert mysqlds('--daemonize') == [(left, 1)], (left, mysqlds('--daemonize'))
+    assert str(independent) not in said.strip().splitlines()[-1] and sorted(p for p, _ in mysqlds('--daemonize')) == sorted([left, independent]), (left, independent, said)
     print('     ' + said.strip().splitlines()[-1], flush=True)
     os.kill(left, signal.SIGTERM)
-    while mysqlds('--daemonize'):
+    while left in [p for p, _ in mysqlds('--daemonize')]:
         time.sleep(.2)
     ok("a leftover server of the setup is named, with the way to end it")
 
-    assert 'MySQL 8.0 is ready.' in confirm(*INSTALL)
+    said = confirm(*INSTALL)
+    assert 'MySQL 8.0 is ready.' in said, said
+    assert [p for p, _ in mysqlds('--daemonize')] == [independent]
+    os.kill(independent, signal.SIGTERM)
+    print('     moved away:', [p.name for p in kept()], flush=True)
+    assert len(kept()) == 3 and all((p / 'ibdata1').exists() and p.stat().st_mode & 0o777 == 0o700 for p in kept()), kept()
+    assert [(p / 'shop.sql').read_text() for p in kept() if (p / 'shop.sql').exists()] == ['orders']
     first = pid()
     assert 'Nothing to do' in ks(*INSTALL) and pid() == first and admin('select 1') == '1'
     assert run('dpkg-query', '-W', '-f=${db:Status-Status}', 'mysql-server-8.0').stdout == 'installed'

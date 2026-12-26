@@ -96,9 +96,36 @@ func TestMySQLFilesAreKept(t *testing.T) {
 	}
 }
 
-// Only files that MySQL never finished creating may be removed.
+// halfMySQL is what an installation leaves when it is cut off.
+func halfMySQL(t *testing.T, more ...string) mysqlFiles {
+	t.Helper()
+	f := mysqlFolders(t)
+	must(t, os.MkdirAll(f.data, 0700))
+	for _, name := range append([]string{"auto.cnf", "ibdata1", "mysql.ibd", "debian-5.7.flag", "mysql/", "performance_schema/", "sys/", "#innodb_redo/", "#innodb_temp/"}, more...) {
+		putMySQL(t, f, name)
+	}
+	return f
+}
+
+func putMySQL(t *testing.T, f mysqlFiles, name string) {
+	t.Helper()
+	path := filepath.Join(f.data, name)
+	if strings.HasSuffix(name, "/") {
+		must(t, os.Mkdir(path, 0700))
+	} else {
+		must(t, os.WriteFile(path, []byte(name), 0600))
+	}
+}
+
+// aside lists the folders that recover made.
+func aside(t *testing.T, f mysqlFiles) []string {
+	t.Helper()
+	found, e := filepath.Glob(f.data + "-*")
+	must(t, e)
+	return found
+}
+
 func TestMySQLNeverFinished(t *testing.T) {
-	half := []string{"auto.cnf", "ibdata1", "mysql.ibd", "debian-5.7.flag", "mysql/", "performance_schema/", "sys/", "#innodb_redo/", "#innodb_temp/", "lost+found/"}
 	for _, c := range []struct {
 		name, state string
 		more        []string
@@ -113,37 +140,74 @@ func TestMySQLNeverFinished(t *testing.T) {
 		{"MySQL was stopped properly once", "half-configured ", []string{"ib_buffer_pool"}, false},
 		{"a database", "half-configured ", []string{"shop/"}, false},
 	} {
-		f := mysqlFolders(t)
-		must(t, os.MkdirAll(f.data, 0700))
-		if left, e := f.unfinished(c.state); left != nil || e != nil {
-			t.Error(c.name, "an empty folder", left, e)
-		}
-		for _, name := range slices.Concat(half, c.more) {
-			path := filepath.Join(f.data, name)
-			if strings.HasSuffix(name, "/") {
-				must(t, os.Mkdir(path, 0700))
-			} else {
-				must(t, os.WriteFile(path, []byte("x"), 0600))
-			}
-		}
-		left, e := f.unfinished(c.state)
-		must(t, e)
-		if (left != nil) != c.want {
-			t.Error(c.name, left)
-		}
-		if c.want && (len(left) != len(half)-1 || slices.Contains(left, filepath.Join(f.data, "lost+found"))) {
-			t.Error(c.name, "every file but the one of the file system", left)
+		if got, e := halfMySQL(t, c.more...).unfinished(c.state); got != c.want || e != nil {
+			t.Error(c.name, got, e)
 		}
 	}
-	// A folder that somebody moved elsewhere is not cleared through its link.
+	// Ubuntu's setup can use an empty folder, and makes a missing one.
 	f := mysqlFolders(t)
-	other := t.TempDir()
-	must(t, os.WriteFile(filepath.Join(other, "ibdata1"), nil, 0600))
-	must(t, os.MkdirAll(filepath.Dir(f.data), 0755))
-	must(t, os.Symlink(other, f.data))
-	if left, e := f.unfinished("half-configured "); left != nil || e != nil {
-		t.Error("a link", left, e)
+	for range 2 {
+		if got, e := f.unfinished("half-configured "); got || e != nil {
+			t.Error("nothing there", got, e)
+		}
+		must(t, os.MkdirAll(f.data, 0700))
 	}
+	// Somebody keeps the files elsewhere.
+	other := halfMySQL(t)
+	must(t, os.Remove(f.data))
+	must(t, os.Symlink(other.data, f.data))
+	if got, e := f.unfinished("half-configured "); got || e != nil {
+		t.Error("a link", got, e)
+	}
+}
+
+// Nothing is deleted, and what changes while MySQL stops counts too.
+func TestMySQLRecovery(t *testing.T) {
+	half := func() (string, error) { return "half-configured ", nil }
+	f := halfMySQL(t, "shop.sql")
+	stops := 0
+	var out bytes.Buffer
+	must(t, f.recover(&out, half, func() error { stops++; return nil }))
+	kept := aside(t, f)
+	if len(kept) != 1 || stops != 1 || !strings.Contains(out.String(), kept[0]) {
+		t.Fatal(kept, stops, out.String())
+	}
+	for _, name := range []string{"shop.sql", "ibdata1"} {
+		if string(read(t, filepath.Join(kept[0], name))) != name {
+			t.Error("changed", name)
+		}
+	}
+	if _, e := os.Lstat(f.data); !os.IsNotExist(e) {
+		t.Error("still there", e)
+	}
+	// The next run has nothing to do.
+	must(t, f.recover(&out, half, func() error { stops++; return nil }))
+	if stops != 1 || len(aside(t, f)) != 1 {
+		t.Error("again", stops, aside(t, f))
+	}
+
+	for _, name := range []string{"ib_buffer_pool", "shop/"} {
+		f = halfMySQL(t)
+		must(t, f.recover(&out, half, func() error { putMySQL(t, f, name); return nil }))
+		if len(aside(t, f)) != 0 || string(read(t, filepath.Join(f.data, "ibdata1"))) != "ibdata1" {
+			t.Error("moved although it appeared meanwhile:", name)
+		}
+	}
+	f = halfMySQL(t)
+	asked := 0
+	must(t, f.recover(&out, func() (string, error) {
+		asked++
+		return []string{"half-configured ", "installed "}[asked-1], nil
+	}, func() error { return nil }))
+	if asked != 2 || len(aside(t, f)) != 0 {
+		t.Error("moved although the setup was completed meanwhile", asked)
+	}
+	if e := f.recover(&out, half, func() error { return os.ErrPermission }); e == nil || len(aside(t, f)) != 0 {
+		t.Error("moved although MySQL did not stop", e)
+	}
+	// One that works is not stopped.
+	f = halfMySQL(t, "shop/")
+	must(t, f.recover(&out, half, func() error { t.Error("stopped a MySQL with a database"); return nil }))
 }
 
 func TestMySQLInLists(t *testing.T) {
