@@ -20,7 +20,8 @@ type Setting struct {
 type Environment struct {
 	UploadDir    string
 	Values, Mask []string
-	Postgres     bool
+	// Whether the container gets the socket of each database server.
+	Postgres, MySQL bool
 }
 
 var variableName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)

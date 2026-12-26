@@ -13,6 +13,7 @@ import (
 
 	"github.com/keelstead/keelstead/internal/inspect"
 	"github.com/keelstead/keelstead/internal/inventory"
+	"github.com/keelstead/keelstead/internal/mysql"
 	"github.com/keelstead/keelstead/internal/postgres"
 	"github.com/keelstead/keelstead/internal/site"
 	"golang.org/x/sys/unix"
@@ -33,7 +34,30 @@ func databaseActions(ctx context.Context, p *PurgePreview, state inventory.Purge
 	return all, nil
 }
 
+// removeMySQL has two steps of its own. The users go last, because they say
+// whose database it is.
+func removeMySQL(ctx context.Context, d site.Database, state inventory.PurgeState) (actions []purgeAction, err error) {
+	objects, err := mysql.InspectRemoval(ctx, d)
+	if err != nil {
+		return nil, err
+	}
+	if state.Sequence == 0 && !objects.Schema {
+		return nil, errors.New("missing retired database")
+	}
+	if objects.Schema {
+		actions = append(actions, action("database", "drop retired MySQL database", []any{d.ID, objects}, func(c context.Context) error { return objects.Apply(c, d) }))
+	}
+	users := mysql.RetiredObjects{Logins: objects.Logins}
+	if users.Logins != "" {
+		actions = append(actions, action("role", "drop disabled MySQL users", []any{d.ID, users}, func(c context.Context) error { return users.Apply(c, d) }))
+	}
+	return actions, nil
+}
+
 func removeDatabase(ctx context.Context, d site.Database, state inventory.PurgeState) ([]purgeAction, error) {
+	if d.MySQL() {
+		return removeMySQL(ctx, d, state)
+	}
 	objects, err := postgres.InspectRemoval(ctx, d)
 	if err != nil {
 		return nil, err

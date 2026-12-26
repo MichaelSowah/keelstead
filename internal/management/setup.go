@@ -29,17 +29,21 @@ type Setup struct {
 	// Reserved by the agent in the review, refused from the browser.
 	Environment string `json:"environmentId,omitempty"`
 
-	Type      string          `json:"type,omitempty"`
-	Preset    string          `json:"preset,omitempty"`
-	Access    string          `json:"access,omitempty"`
-	Domain    string          `json:"domain,omitempty"`
-	Image     string          `json:"image,omitempty"`
-	Digest    string          `json:"digest,omitempty"`
-	Port      int             `json:"port,omitempty"`
-	Health    string          `json:"healthPath,omitempty"`
-	Folder    *string         `json:"folder,omitempty"`
-	Memory    int64           `json:"memoryMiB,omitempty"`
-	Database  bool            `json:"database,omitempty"`
+	Type     string  `json:"type,omitempty"`
+	Preset   string  `json:"preset,omitempty"`
+	Access   string  `json:"access,omitempty"`
+	Domain   string  `json:"domain,omitempty"`
+	Image    string  `json:"image,omitempty"`
+	Digest   string  `json:"digest,omitempty"`
+	Port     int     `json:"port,omitempty"`
+	Health   string  `json:"healthPath,omitempty"`
+	Folder   *string `json:"folder,omitempty"`
+	Memory   int64   `json:"memoryMiB,omitempty"`
+	Database bool    `json:"database,omitempty"`
+	// Empty means PostgreSQL, and a name made from the address.
+	DatabaseEngine string `json:"databaseEngine,omitempty"`
+	DatabaseName   string `json:"databaseName,omitempty"`
+
 	Migrate   bool            `json:"migrate,omitempty"`
 	Key       *SetupKey       `json:"encryptionKey,omitempty"`
 	Variables []SetupVariable `json:"variables,omitempty"`
@@ -67,6 +71,22 @@ func (s Setup) Spec() site.Spec {
 	return site.Spec{Type: s.Type, Domain: s.Domain, Port: s.Port, Health: s.Health}
 }
 
+// NewDatabase is the database of the new site.
+func (s Setup) NewDatabase() site.DatabaseChoice {
+	return site.DatabaseChoice{Name: s.DatabaseName, Engine: s.DatabaseEngine}
+}
+
+func (s Setup) validDatabase() SetupError {
+	if s.DatabaseEngine != "" && s.DatabaseEngine != site.PostgreSQL && s.DatabaseEngine != site.MySQL ||
+		!s.Database && s.DatabaseEngine+s.DatabaseName != "" {
+		return badSetup
+	}
+	if s.DatabaseName != "" && site.DatabaseName(s.DatabaseName) != nil {
+		return SetupError{Code: "invalid", Field: site.FieldDatabaseName}
+	}
+	return SetupError{}
+}
+
 // Valid checks a form the way the browser sent it or the queue sealed it.
 func (s Setup) Valid() SetupError {
 	image, err := site.ParseImage(s.Image)
@@ -83,10 +103,13 @@ func (s Setup) Valid() SetupError {
 		s.Daily != "" && !dailyTime(s.Daily):
 		return badSetup
 	}
+	if bad := s.validDatabase(); bad.Code != "" {
+		return bad
+	}
 	if s.Migrate {
 		// Migrations only ever change the database Keelstead creates.
 		for _, v := range s.Variables {
-			if s.Spec().ConnectionNames(map[string]site.Setting{v.Name: {}}) == nil {
+			if s.Spec().ConnectionNames(s.DatabaseEngine, map[string]site.Setting{v.Name: {}}) == nil {
 				return SetupError{Code: "migration_target", Variable: v.Name}
 			}
 		}
@@ -252,6 +275,9 @@ func parseSetup(action string, raw []byte) (*Setup, SetupError) {
 	if s.Access == "private" {
 		name, s.Domain = "address", wire.Address
 	}
+	// A form from before MySQL has neither of them.
+	take("databaseEngine")
+	take("databaseName")
 	if !take("type", "preset", "access", name, "image", "digest", "port", "healthPath", "folder", "memoryMiB",
 		"database", "migrate", "workers", "scheduler", "dailyBackup") || len(f) != 0 || wire.Variables == nil {
 		return nil, badSetup

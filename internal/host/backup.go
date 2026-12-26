@@ -304,14 +304,16 @@ func (m SiteManager) siteFiles(ctx context.Context, tmp string, w *backup.Writer
 			return err
 		}
 	}
-	version := ""
-	if s.Database.ID != "" {
-		if version, err = m.tools.postgres().Version(ctx); err != nil {
+	dump := func(d site.Database) error {
+		server, engine := m.tools.on(d.Engine), site.PostgreSQL
+		if d.MySQL() {
+			engine = site.MySQL
+		}
+		version, err := server.Version(ctx)
+		if err != nil {
 			return err
 		}
-	}
-	dump := func(d site.Database) error {
-		c := backup.DatabaseCopy{ID: d.ID, Name: d.Name, Engine: site.PostgreSQL, Version: version, Database: d.Physical(), Owner: d.Role(true), App: d.Role(false)}
+		c := backup.DatabaseCopy{ID: d.ID, Name: d.Name, Engine: engine, Version: version, Database: d.Physical(), Owner: d.Role(true), App: d.Role(false)}
 		users, err := db.Users(d)
 		if err != nil {
 			return err
@@ -321,7 +323,7 @@ func (m SiteManager) siteFiles(ctx context.Context, tmp string, w *backup.Writer
 				c.Users = append(c.Users, u.DatabaseUser)
 			}
 		}
-		f, err := os.CreateTemp(tmp, "postgres-*")
+		f, err := os.CreateTemp(tmp, "database-*")
 		if err != nil {
 			return err
 		}
@@ -329,10 +331,10 @@ func (m SiteManager) siteFiles(ctx context.Context, tmp string, w *backup.Writer
 		if err = os.Remove(f.Name()); err != nil {
 			return err
 		}
-		if err = m.tools.postgres().Dump(ctx, d, f, &c.Snapshot, backup.GuardWrites(ctx, tmp, f)); err != nil {
+		if err = server.Dump(ctx, d, f, &c.Snapshot, backup.GuardWrites(ctx, tmp, f)); err != nil {
 			return err
 		}
-		if d.ID == s.Database.ID {
+		if d.ID == s.Database.ID && !d.MySQL() {
 			env.PostgreSQLMajor = 16
 			env.Database, env.AppRole, env.MigrationRole, env.DatabaseSnapshot = c.Database, c.App, c.Owner, c.Snapshot
 		}

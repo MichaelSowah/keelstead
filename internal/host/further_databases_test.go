@@ -270,7 +270,7 @@ func TestSiteCreateFinishesItsDatabase(t *testing.T) {
 	_, e := h.Create(spec)
 	must(t, e)
 	h.pg.fail = func() error { return errors.New("interrupted") }
-	if _, e = h.SiteDatabase(ctx, spec.Domain); e == nil {
+	if _, e = h.SiteDatabase(ctx, spec.Domain, site.PostgreSQL); e == nil {
 		t.Fatal("not interrupted")
 	}
 	half, e := h.recorded(spec.Domain)
@@ -281,7 +281,7 @@ func TestSiteCreateFinishesItsDatabase(t *testing.T) {
 	h.pg.fail = nil
 	_, e = h.Create(spec)
 	must(t, e)
-	d, e := h.SiteDatabase(ctx, spec.Domain)
+	d, e := h.SiteDatabase(ctx, spec.Domain, site.PostgreSQL)
 	must(t, e)
 	done, e := h.recorded(spec.Domain)
 	must(t, e)

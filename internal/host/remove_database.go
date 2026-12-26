@@ -63,7 +63,7 @@ func (m SiteManager) RemoveDatabase(ctx context.Context, domain, name, version s
 		}
 		ctx, cancel := context.WithTimeout(ctx, 4*time.Minute)
 		defer cancel()
-		if err = m.tools.postgres().Remove(ctx, d); err == nil {
+		if err = m.tools.on(d.Engine).Remove(ctx, d); err == nil {
 			err = db.FinishRemoval(s, d)
 		}
 		if err != nil {
@@ -83,7 +83,7 @@ func (m SiteManager) removalBackup(ctx context.Context, db *inventory.Store, s s
 	if err != nil {
 		return "", err
 	}
-	pg := m.tools.postgres()
+	pg := m.tools.on(d.Engine)
 	was, err := pg.Close(ctx, d)
 	// An earlier attempt can have closed it, also when this one cannot tell.
 	closed := was.Exists || err != nil && d.State == site.DatabaseRemoving
@@ -96,7 +96,7 @@ func (m SiteManager) removalBackup(ctx context.Context, db *inventory.Store, s s
 				return saved, nil
 			}
 		} else if !was.Exists {
-			err = errors.New("PostgreSQL has no such database")
+			err = errors.New("the database server has no such database")
 		}
 		var r Receipt
 		if err == nil {

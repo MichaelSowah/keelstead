@@ -64,9 +64,10 @@ type DatabaseCopy struct {
 	Logins *vault.Record `json:",omitempty"`
 }
 
-// DumpName is the file of a database in the folder of its site.
+// DumpName is the file of a database in the folder of its site. The old name
+// stays for what older versions wrote, a first database on PostgreSQL.
 func DumpName(s site.Site, d site.Database) string {
-	if d.ID == s.Database.ID {
+	if d.ID == s.Database.ID && !d.MySQL() {
 		return "postgres.dump"
 	}
 	return "databases/" + d.ID + ".dump"
@@ -82,16 +83,19 @@ func furtherDump(name string) bool {
 func (e Environment) checkDatabases(seen map[string]bool) error {
 	bad := errors.New("incomplete databases of a site")
 	all := e.Site.Databases()
-	if len(e.Databases) == 0 && len(all) < 2 {
+	if len(e.Databases) == 0 && len(all) < 2 && !e.Site.Database.MySQL() {
 		all = nil
 	}
 	if len(e.Databases) != len(all) {
 		return bad
 	}
 	for i, d := range all {
-		c := e.Databases[i]
+		c, engine := e.Databases[i], site.PostgreSQL
+		if d.MySQL() {
+			engine = site.MySQL
+		}
 		if c.ID != d.ID || c.Name != d.Name || c.Database != d.Physical() || c.Owner != d.Role(true) || c.App != d.Role(false) || c.Version == "" || c.Snapshot.IsZero() ||
-			c.Engine != site.PostgreSQL || !seen["sites/"+e.Site.ID+"/"+DumpName(e.Site, d)] {
+			c.Engine != engine || !seen["sites/"+e.Site.ID+"/"+DumpName(e.Site, d)] {
 			return bad
 		}
 	}
@@ -338,6 +342,9 @@ func Verify(src io.Reader, id string) (Manifest, error) {
 			for _, env := range m.Environments {
 				s := env.Site
 				further -= len(s.Further)
+				if s.Database.MySQL() {
+					further--
+				}
 				if s.Type == "node" && m.Schema < inventory.NodeSchemaVersion {
 					return m, fmt.Errorf("invalid backup site specification: %w", inventory.ErrNodeSchema)
 				}
@@ -345,7 +352,7 @@ func Verify(src io.Reader, id string) (Manifest, error) {
 					return m, fmt.Errorf("invalid backup site specification: %w", err)
 				}
 				prefix := "sites/" + s.ID + "/"
-				if !ValidID(s.ID) || s.ServerID != m.ServerID || !seen[prefix+"records.json"] || int64(len(env.Revisions)) != s.Revision || s.Uploads && !seen[prefix+"uploads"] || s.Database.ID != "" && !seen[prefix+"postgres.dump"] {
+				if !ValidID(s.ID) || s.ServerID != m.ServerID || !seen[prefix+"records.json"] || int64(len(env.Revisions)) != s.Revision || s.Uploads && !seen[prefix+"uploads"] || s.Database.ID != "" && !seen[prefix+DumpName(s, s.Database)] {
 					return m, errors.New("incomplete site set")
 				}
 				if err := env.checkDatabases(seen); err != nil {

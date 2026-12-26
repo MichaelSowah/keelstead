@@ -77,9 +77,11 @@ func (s *Store) PlanDatabase(item site.Site, name string, key []byte) (site.Data
 }
 
 // PlanCopy reserves the next database of a staging copy or of a restore next to
-// the original, also under names made from its ID. It is safe to repeat.
-func (s *Store) PlanCopy(item site.Site, name string, key []byte) (site.Database, error) {
-	if item.Database.ID == "" {
+// the original, also under names made from its ID. The copy is on the same
+// database server as the original. It is safe to repeat.
+func (s *Store) PlanCopy(item site.Site, original site.Database, key []byte) (site.Database, error) {
+	name := original.Name
+	if item.Database.ID == "" && !original.MySQL() {
 		return s.PlanDatabase(item, name, key)
 	}
 	for _, d := range item.Databases() {
@@ -91,6 +93,9 @@ func (s *Store) PlanCopy(item site.Site, name string, key []byte) (site.Database
 		return site.Database{}, errors.Join(err, site.DatabasesUpgrade)
 	}
 	d := site.Database{ID: uuid.NewString(), Name: name, Config: item.Config + 1, State: "provisioning"}
+	if original.MySQL() {
+		d = d.OnMySQL()
+	}
 	if err := d.Validate(); err != nil {
 		return site.Database{}, err
 	}
@@ -111,7 +116,7 @@ func (s *Store) reserveDatabase(item site.Site, d site.Database, key []byte) (si
 		return site.Database{}, err
 	}
 	for k := range vars {
-		if site.Reserved(k) {
+		if site.Reserved(k) && !d.MySQL() && !item.Database.MySQL() {
 			return site.Database{}, errors.New("remove conflicting database settings first")
 		}
 	}

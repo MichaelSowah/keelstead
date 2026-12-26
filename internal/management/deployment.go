@@ -164,6 +164,9 @@ type DeploymentPlan struct {
 
 	// A migration runs on a database that can already hold data.
 	Migrate bool `json:"migratesData,omitempty"`
+	// MySQL cannot undo a table change that fails halfway. Say it before the
+	// operator confirms, beside the backup that is made first.
+	NoUndo bool `json:"migrationCannotUndo,omitempty"`
 	// The public name a private site gets, and where it points today: "here",
 	// "elsewhere" or "missing". A proxy also counts as elsewhere.
 	NewDomain string `json:"newDomain,omitempty"`

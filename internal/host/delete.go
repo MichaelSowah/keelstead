@@ -12,7 +12,6 @@ import (
 
 	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/inventory"
-	"github.com/keelstead/keelstead/internal/postgres"
 	"github.com/keelstead/keelstead/internal/site"
 )
 
@@ -102,7 +101,7 @@ func (m SiteManager) retire(ctx context.Context, domain, confirmation string, ti
 			}
 		}
 		for _, d := range s.Databases() {
-			if err = postgres.Disable(ctx, d); err != nil {
+			if err = serverOf(d).Disable(ctx, d); err != nil {
 				return err
 			}
 		}

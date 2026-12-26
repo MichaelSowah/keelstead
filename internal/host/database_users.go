@@ -13,7 +13,6 @@ import (
 	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
-	"github.com/keelstead/keelstead/internal/postgres"
 	"github.com/keelstead/keelstead/internal/site"
 )
 
@@ -68,7 +67,7 @@ func (m SiteManager) databaseUserReview(ctx context.Context, db *inventory.Store
 	if e == nil && p.Action == "database-user-add" && !continuing {
 		probe, cancel := context.WithTimeout(ctx, 2*time.Second)
 		defer cancel()
-		e = m.tools.postgres().FreeUser(probe, d, u)
+		e = m.tools.on(d.Engine).FreeUser(probe, d, u)
 	}
 	var code agent.Refusal
 	if errors.As(e, &code) {
@@ -102,7 +101,7 @@ func beginLogin(db *inventory.Store, key []byte, s site.Site, d site.Database, u
 	if u.Role == ownerRole {
 		return c, db.BeginPassword(key, s, d, true, password)
 	}
-	v, err := postgres.Verifier(password)
+	v, err := serverOf(d).Verifier(password)
 	if err != nil {
 		return c, err
 	}
@@ -121,7 +120,8 @@ func (m SiteManager) loginWork(db *inventory.Store, key []byte, s site.Site, c i
 	if i < 0 {
 		return nil, nil, errors.New("database not found")
 	}
-	d, u, pg := s.Databases()[i], site.DatabaseUser{Name: c.Name, Role: c.Role}, m.tools.postgres()
+	d, u := s.Databases()[i], site.DatabaseUser{Name: c.Name, Role: c.Role}
+	pg := m.tools.on(d.Engine)
 	finish = func() error { return db.FinishUser(d, u.Name) }
 	if u.Role == ownerRole || c.Step == "removing" && u.Role == site.UserMigration {
 		// A migration user could act as the owner, so the owner's password is
@@ -269,7 +269,7 @@ func (m SiteManager) changeLogin(ctx context.Context, domain, op string, in mana
 			}
 		}
 		if e == nil && op == "database-user-add" && !continuing {
-			e = m.tools.postgres().FreeUser(ctx, d, u)
+			e = m.tools.on(d.Engine).FreeUser(ctx, d, u)
 		}
 		if e != nil {
 			return e

@@ -11,10 +11,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/keelstead/keelstead/internal/database"
 	"github.com/keelstead/keelstead/internal/inventory"
-	"github.com/keelstead/keelstead/internal/postgres"
 	"github.com/keelstead/keelstead/internal/site"
 )
 
@@ -49,7 +49,7 @@ func (m SiteManager) seed(ctx context.Context, source, target, baseline string, 
 			return e
 		}
 		if prod.ServerID != h.ID || prod.Isolated() || prod.Database.State != "complete" || prod.Provisioning() || prod.Candidate.Open() {
-			return errors.New("expected a settled production site with managed PostgreSQL")
+			return errors.New("expected a settled production site with a managed database")
 		}
 		if _, e = live.Site(target); !errors.Is(e, site.ErrMissing) {
 			return errors.New("choose a new staging hostname")
@@ -94,10 +94,10 @@ func (m SiteManager) seed(ctx context.Context, source, target, baseline string, 
 			if e != nil {
 				return e
 			}
-			if e = postgres.CheckMask(ctx, mask, d, sourceDDL); e != nil {
+			if e = serverOf(d).CheckMask(ctx, mask, d, sourceDDL); e != nil {
 				return e
 			}
-			if e = planImportDB(db, &stage, d.Name, key); e != nil {
+			if e = planImportDB(db, &stage, d, key); e != nil {
 				return e
 			}
 		}
@@ -134,7 +134,7 @@ func (m SiteManager) seed(ctx context.Context, source, target, baseline string, 
 				if e != nil {
 					return e
 				}
-				return postgres.Mask(ctx, mask, d, ddl)
+				return serverOf(d).Mask(ctx, mask, d, ddl)
 			})
 			if started {
 				begun = append(begun, d)
@@ -173,9 +173,9 @@ func seedDatabase(ctx context.Context, db *inventory.Store, from site.Database, 
 	}
 	// A successful restore no longer needs the unmasked archive. Remove it
 	// before masking or publication, even if the restore failed.
-	err = postgres.Dump(ctx, from, dump)
+	err = serverOf(from).Dump(ctx, from, dump, new(time.Time), dump)
 	if err == nil {
-		err = postgres.CheckRestore(ctx, to, dump.Name())
+		err = serverOf(to).CheckRestore(ctx, to, dump.Name())
 	}
 	if err == nil {
 		err = intent()

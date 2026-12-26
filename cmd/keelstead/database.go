@@ -4,7 +4,9 @@
 package main
 
 import (
+	"bufio"
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -20,10 +22,14 @@ func databaseCommand(args []string, out, errs io.Writer, m host.SiteManager) int
 		if err != nil {
 			return operationError(errs, err)
 		}
-		fmt.Fprintln(out, "SITE\tNAME\tDATABASE\tOWNER\tSTATE")
+		fmt.Fprintln(out, "SITE\tNAME\tDATABASE\tOWNER\tENGINE\tSTATE")
 		for _, s := range sites {
 			for _, d := range s.Databases() {
-				fmt.Fprintf(out, "%s\t%s\t%s\t%s\t%s\n", s.Domain, d.Name, d.Physical(), d.Role(true), d.State)
+				engine := site.PostgreSQL
+				if d.MySQL() {
+					engine = site.MySQL
+				}
+				fmt.Fprintf(out, "%s\t%s\t%s\t%s\t%s\t%s\n", s.Domain, d.Name, d.Physical(), d.Role(true), engine, d.State)
 			}
 		}
 		return 0
@@ -31,6 +37,19 @@ func databaseCommand(args []string, out, errs io.Writer, m host.SiteManager) int
 	usageError := func() int {
 		fmt.Fprintln(errs, usage)
 		return 2
+	}
+	if len(args) >= 2 && args[0] == "install" {
+		dry := len(args) == 3 && args[2] == "--dry-run"
+		if args[1] != site.MySQL || len(args) > 2 && !dry {
+			return usageError()
+		}
+		if err := host.InstallMySQL(dry, out, func() error { return confirmInstall(inventoryTTY) }); err != nil {
+			return operationError(errs, err)
+		}
+		if dry {
+			fmt.Fprintln(out, "Dry run complete. No changes made.")
+		}
+		return 0
 	}
 	if len(args) < 3 || site.DatabaseName(args[2]) != nil {
 		return usageError()
@@ -49,6 +68,7 @@ func databaseCommand(args []string, out, errs io.Writer, m host.SiteManager) int
 		flags := flag.NewFlagSet("create", flag.ContinueOnError)
 		flags.SetOutput(io.Discard)
 		flags.StringVar(&c.Owner, "owner", "", "login that owns the tables")
+		flags.StringVar(&c.Engine, "engine", site.PostgreSQL, "database server")
 		if flags.Parse(args[3:]) != nil || flags.NArg() != 0 {
 			return usageError()
 		}
@@ -66,6 +86,21 @@ func databaseCommand(args []string, out, errs io.Writer, m host.SiteManager) int
 	}
 	fmt.Fprintf(out, "Database %s (%s) ready. Application login %s and owner %s verified.\n", d.Name, d.Physical(), d.Role(false), d.Role(true))
 	return 0
+}
+
+func confirmInstall(open func() (io.ReadWriteCloser, error)) error {
+	tty, err := open()
+	if err != nil {
+		return errors.New("installing MySQL requires an interactive terminal")
+	}
+	defer tty.Close()
+	fmt.Fprint(tty, "Install MySQL? [y/N] ")
+	answer, err := bufio.NewReader(tty).ReadString('\n')
+	answer = strings.ToLower(strings.TrimSpace(answer))
+	if err != nil || answer != "y" && answer != "yes" {
+		return errors.New("installation cancelled; nothing was changed")
+	}
+	return nil
 }
 
 // A password is printed once. Keelstead keeps only what the database server

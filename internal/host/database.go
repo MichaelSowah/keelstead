@@ -59,21 +59,21 @@ func (m SiteManager) CreateDatabase(ctx context.Context, domain string, c site.D
 }
 
 // SiteDatabase makes a database for a site that was just registered.
-func (m SiteManager) SiteDatabase(ctx context.Context, domain string) (d site.Database, err error) {
+func (m SiteManager) SiteDatabase(ctx context.Context, domain, engine string) (d site.Database, err error) {
 	err = m.updateSite(ctx, domain, false, func(db *inventory.Store, s site.Site) error {
 		if s.Database.ID != "" {
-			d, err = m.createDatabase(ctx, db, s, site.DatabaseChoice{Name: s.Database.Name, Owner: s.Database.Owner, App: s.Database.App})
+			d, err = m.createDatabase(ctx, db, s, site.DatabaseChoice{Name: s.Database.Name, Owner: s.Database.Owner, App: s.Database.App, Engine: engine})
 			return err
 		}
 		name := "app"
 		named, e := db.ChosenNames()
 		if e == nil && named {
-			name, e = m.freeDatabaseName(ctx, db, s.Domain)
+			name, e = m.freeDatabaseName(ctx, db, s.Domain, engine)
 		}
 		if e != nil {
 			return e
 		}
-		d, e = m.createDatabase(ctx, db, s, site.DatabaseChoice{Name: name})
+		d, e = m.createDatabase(ctx, db, s, site.DatabaseChoice{Name: name, Engine: engine})
 		return e
 	})
 	return
@@ -90,8 +90,13 @@ func (m SiteManager) createDatabase(ctx context.Context, db *inventory.Store, s 
 		return d, err
 	}
 	known := slices.ContainsFunc(s.Databases(), func(d site.Database) bool { return d.Name == c.Name })
+	if !known {
+		if err = driverReady(s, c.Engine); err != nil {
+			return d, err
+		}
+	}
 	if named && !known {
-		if err = m.tools.postgres().Free(ctx, c); err != nil {
+		if err = m.tools.on(c.Engine).Free(ctx, c); err != nil {
 			return d, err
 		}
 	}
@@ -112,7 +117,7 @@ func (m SiteManager) reserve(db *inventory.Store, s site.Site, c site.DatabaseCh
 
 // copyDatabase gives a staging copy its own database. Its real names are made
 // from an ID, so they never meet those of production.
-func (m SiteManager) copyDatabase(ctx context.Context, db *inventory.Store, s *site.Site, name string) error {
+func (m SiteManager) copyDatabase(ctx context.Context, db *inventory.Store, s *site.Site, original site.Database) error {
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	key, err := os.ReadFile(m.host.key())
@@ -120,7 +125,7 @@ func (m SiteManager) copyDatabase(ctx context.Context, db *inventory.Store, s *s
 		return err
 	}
 	defer clear(key)
-	d, err := db.PlanCopy(*s, name, key)
+	d, err := db.PlanCopy(*s, original, key)
 	if err != nil {
 		return err
 	}
@@ -152,9 +157,9 @@ func (m SiteManager) provision(ctx context.Context, db *inventory.Store, s site.
 		return d, err
 	}
 	if d.State == "complete" {
-		return d, m.tools.postgres().Check(ctx, d, app, ddl)
+		return d, m.tools.on(d.Engine).Check(ctx, d, app, ddl)
 	}
-	if err = m.tools.postgres().Provision(ctx, d, app, ddl); err != nil {
+	if err = m.tools.on(d.Engine).Provision(ctx, d, app, ddl); err != nil {
 		return d, err
 	}
 	if err = db.FinishReserved(s, d); err != nil {
@@ -162,6 +167,12 @@ func (m SiteManager) provision(ctx context.Context, db *inventory.Store, s site.
 	}
 	d.State = "complete"
 	return d, nil
+}
+
+// mountSocket opens only the server that the site has a database on.
+func mountSocket(env *site.Environment, d site.Database) {
+	env.Postgres = env.Postgres || !d.MySQL()
+	env.MySQL = env.MySQL || d.MySQL()
 }
 
 func attachDatabase(db *inventory.Store, key []byte, s site.Site, env *site.Environment, migration, names bool) error {
@@ -176,12 +187,14 @@ func attachDatabase(db *inventory.Store, key []byte, s site.Site, env *site.Envi
 	if err != nil {
 		return err
 	}
-	env.Values = append(env.Values, "PGHOST="+site.Socket, "PGPORT=5432", "PGUSER="+role, "PGPASSWORD="+pw, "PGDATABASE="+d.Physical())
+	if !d.MySQL() {
+		env.Values = append(env.Values, "PGHOST="+site.Socket, "PGPORT=5432", "PGUSER="+role, "PGPASSWORD="+pw, "PGDATABASE="+d.Physical())
+	}
 	if names {
 		env.Values = append(env.Values, d.Connection(role, pw)...)
 	}
 	env.Mask = append(env.Mask, pw)
-	env.Postgres = true
+	mountSocket(env, d)
 	return nil
 }
 
@@ -198,7 +211,7 @@ func attachFurther(db *inventory.Store, key []byte, s site.Site, config int64, s
 		}
 		env.Values = append(env.Values, d.FurtherConnection(role, pw)...)
 		env.Mask = append(env.Mask, pw)
-		env.Postgres = true
+		mountSocket(env, d)
 	}
 	return nil
 }

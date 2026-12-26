@@ -263,3 +263,31 @@ func TestImageLookupBody(t *testing.T) {
 		}
 	}
 }
+
+func TestSetupDatabaseFields(t *testing.T) {
+	bad, name := SetupError{Code: "invalid"}, SetupError{Code: "invalid", Field: "databaseName"}
+	target := SetupError{Code: "migration_target", Variable: "DB_SOCKET"}
+	socket := []map[string]any{{"name": "DB_SOCKET", "value": "/tmp/own.sock", "secret": false}}
+	for what, c := range map[string]struct {
+		change map[string]any
+		want   SetupError
+	}{
+		"PostgreSQL by name":       {map[string]any{"databaseEngine": "postgresql", "databaseName": "shop"}, SetupError{}},
+		"MySQL":                    {map[string]any{"databaseEngine": "mysql"}, SetupError{}},
+		"MySQL, chosen name":       {map[string]any{"databaseEngine": "mysql", "databaseName": "shop"}, SetupError{}},
+		"another server":           {map[string]any{"databaseEngine": "mariadb"}, bad},
+		"a bad name":               {map[string]any{"databaseName": "Shop-1"}, name},
+		"an engine, no database":   {map[string]any{"database": false, "migrate": false, "databaseEngine": "mysql"}, bad},
+		"a name, no database":      {map[string]any{"database": false, "migrate": false, "databaseName": "shop"}, bad},
+		"an own socket, MySQL":     {map[string]any{"databaseEngine": "mysql", "variables": socket}, target},
+		"the same with PostgreSQL": {map[string]any{"variables": socket}, SetupError{}},
+	} {
+		if got := SetupRefusal("setup_preview", setupForm(c.change)); got != c.want {
+			t.Errorf("%s: %+v", what, got)
+		}
+		in, ok := ParseDeployment("setup_preview", setupForm(c.change))
+		if ok != (c.want == SetupError{}) || ok && c.change["databaseEngine"] == "mysql" && in.Setup.NewDatabase().Engine != "mysql" {
+			t.Errorf("%s: %v %+v", what, ok, in.Setup)
+		}
+	}
+}

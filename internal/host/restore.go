@@ -19,7 +19,6 @@ import (
 	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/inventory"
-	"github.com/keelstead/keelstead/internal/postgres"
 	"github.com/keelstead/keelstead/internal/routing"
 	"github.com/keelstead/keelstead/internal/site"
 	"github.com/keelstead/keelstead/internal/static"
@@ -271,11 +270,11 @@ func (m SiteManager) checkPayload(ctx context.Context, db *inventory.Store, tmp 
 			return errors.New("upload destination occupied")
 		}
 	}
-	if d := s.Database; d.ID != "" && (env.PostgreSQLMajor != 16 || env.Database != d.Physical() || env.AppRole != d.Role(false) || env.MigrationRole != d.Role(true)) {
+	if d := s.Database; d.ID != "" && !d.MySQL() && (env.PostgreSQLMajor != 16 || env.Database != d.Physical() || env.AppRole != d.Role(false) || env.MigrationRole != d.Role(true)) {
 		return errors.New("database identity mismatch")
 	}
 	for _, d := range s.Databases() {
-		if err := postgres.CheckRestore(ctx, d, filepath.Join(root, backup.DumpName(s, d))); err != nil {
+		if err := serverOf(d).CheckRestore(ctx, d, filepath.Join(root, backup.DumpName(s, d))); err != nil {
 			return err
 		}
 		users, err := db.Users(d)
@@ -283,7 +282,7 @@ func (m SiteManager) checkPayload(ctx context.Context, db *inventory.Store, tmp 
 			return err
 		}
 		for _, u := range users {
-			if err = postgres.FreeUser(ctx, d, u.DatabaseUser); err != nil {
+			if err = serverOf(d).FreeUser(ctx, d, u.DatabaseUser); err != nil {
 				return fmt.Errorf("database user %s: %w", u.Name, err)
 			}
 		}
@@ -567,7 +566,7 @@ func restoreUsers(ctx context.Context, db *inventory.Store, key []byte, s site.S
 		if err != nil {
 			return err
 		}
-		if err = postgres.AddUser(ctx, d, u.DatabaseUser, verifier); err != nil {
+		if err = serverOf(d).AddUser(ctx, d, u.DatabaseUser, verifier); err != nil {
 			return err
 		}
 	}

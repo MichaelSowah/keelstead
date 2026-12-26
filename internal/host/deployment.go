@@ -289,6 +289,7 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 		if in.Migrate && !connected {
 			return p, invalid
 		}
+		p.NoUndo = in.Migrate && s.Database.MySQL()
 		if p.Migrate = in.Migrate; in.Migrate {
 			c, e := db.OpenChange(s.ID)
 			if e != nil {

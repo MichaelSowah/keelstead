@@ -31,7 +31,7 @@ type siteManager interface {
 	CloneBaseline(string, string, int64, string) (site.CloneBaseline, error)
 	AuthorizeOrigin(context.Context, string, string, bool) (site.Origin, error)
 	PrepareRelease(context.Context, string, host.DirectRelease) (host.Prepared, error)
-	SiteDatabase(context.Context, string) (site.Database, error)
+	SiteDatabase(context.Context, string, string) (site.Database, error)
 	Create(site.Spec) (site.Site, error)
 	List() ([]site.Site, error)
 	Status(string) (site.Site, error)
@@ -262,7 +262,7 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 			fmt.Fprintln(errs, err)
 			return 2
 		}
-		if *database != "" && *database != "postgresql" {
+		if *database != "" && *database != site.PostgreSQL && *database != site.MySQL {
 			return invalid()
 		}
 		item, err := manager.Create(spec)
@@ -270,8 +270,8 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 			return failed(err)
 		}
 		fmt.Fprintf(out, "Registered %s (%s).\n", item.Domain, item.ID)
-		if *database == "postgresql" {
-			d, err := manager.SiteDatabase(context.Background(), domain)
+		if *database != "" {
+			d, err := manager.SiteDatabase(context.Background(), domain, *database)
 			if err != nil {
 				fmt.Fprintf(errs, "Site %s is registered. Repeat the same command to finish its database.\n", domain)
 				return failed(err)

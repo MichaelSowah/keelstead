@@ -17,6 +17,10 @@ import (
 
 // nameRefusal turns a refused name into what the screen shows.
 func nameRefusal(err error) error {
+	var known agent.Refusal
+	if errors.As(err, &known) {
+		return err
+	}
 	for cause, code := range map[error]agent.Refusal{
 		site.ErrName: "invalid", site.ErrNameReserved: "name_reserved", site.ErrNameTaken: "name_taken",
 		site.ErrDatabaseLimit: "database_limit", site.ErrUserLimit: "user_limit", site.DatabasesUpgrade: "database_upgrade",
@@ -74,7 +78,10 @@ func (m SiteManager) databaseReview(ctx context.Context, db *inventory.Store, s 
 	case s.Provisioning():
 		return p, wholeDatabases(s)
 	default:
-		if s.Database.ID == "" {
+		if e = driverReady(s, c.Engine); e != nil {
+			return p, e
+		}
+		if s.Database.ID == "" && c.Engine != site.MySQL {
 			for k := range vars {
 				if site.Reserved(k) {
 					return p, agent.Refusal("setting_conflict")
@@ -88,11 +95,11 @@ func (m SiteManager) databaseReview(ctx context.Context, db *inventory.Store, s 
 		if e != nil {
 			return p, e
 		}
-		if d = (site.Database{Name: c.Name}); named {
+		if d = (site.Database{Name: c.Name, Engine: c.Engine}); named {
 			d.Real, d.Owner, d.App = c.Name, c.Owner, c.App
 			probe, cancel := context.WithTimeout(ctx, 2*time.Second)
 			defer cancel()
-			if e = m.tools.postgres().Free(probe, c); e != nil {
+			if e = m.tools.on(c.Engine).Free(probe, c); e != nil {
 				return p, nameRefusal(e)
 			}
 		}
@@ -108,7 +115,7 @@ func (m SiteManager) databaseReview(ctx context.Context, db *inventory.Store, s 
 	if e != nil {
 		return p, e
 	}
-	if d.ID != names.Database.ID || uses {
+	if d.ID != names.Database.ID || supplied(d, uses) {
 		p.Supplied = names.DatabaseVariables(d, vars)
 		if p.Supplied == nil {
 			p.LeftAlone = names.DatabaseVariables(d, nil)
@@ -120,7 +127,7 @@ func (m SiteManager) databaseReview(ctx context.Context, db *inventory.Store, s 
 }
 
 // The request journal and the provisioning reservation precede every
-// PostgreSQL mutation. No open SQLite transaction spans the external work.
+// change on a database server. No open SQLite transaction spans the external work.
 func (m SiteManager) databaseRequest(parent context.Context, db *inventory.Store, r agent.Request) agent.Result {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), 60*time.Second)
 	defer cancel()
@@ -146,7 +153,7 @@ func (m SiteManager) databaseRequest(parent context.Context, db *inventory.Store
 	if e != nil {
 		return failed
 	}
-	fresh, lost, e := m.withoutWriter(ctx, db, s, d, func() error { return m.tools.postgres().Provision(ctx, d, app, ddl) })
+	fresh, lost, e := m.withoutWriter(ctx, db, s, d, func() error { return m.tools.on(d.Engine).Provision(ctx, d, app, ddl) })
 	if lost || e == nil && fresh.Candidate.Open() {
 		return interrupted
 	}

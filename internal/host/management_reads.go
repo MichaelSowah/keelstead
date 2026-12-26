@@ -13,7 +13,6 @@ import (
 	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
-	"github.com/keelstead/keelstead/internal/postgres"
 	"github.com/keelstead/keelstead/internal/routing"
 	"github.com/keelstead/keelstead/internal/site"
 )
@@ -343,10 +342,17 @@ func (m SiteManager) ManagementDomains(ctx context.Context, id string) ([]manage
 	return []management.Domain{d}, nil
 }
 
-// databaseSize reads a database's size; tests replace it.
-var databaseSize = postgres.Size
+func shownEngine(d site.Database) string {
+	if d.MySQL() {
+		return "mysql-8.0"
+	}
+	return "postgresql-16"
+}
 
-// Keep size checks few and short: PostgreSQL may be busy with a backup.
+// databaseSize reads a database's size; tests replace it.
+var databaseSize = func(ctx context.Context, d site.Database) (int64, error) { return serverOf(d).Size(ctx, d) }
+
+// Keep size checks few and short: a database server may be busy with a backup.
 var databaseSlots = make(chan struct{}, 2)
 
 // ManagementDatabases lists a site's managed databases with their live size,
@@ -384,11 +390,11 @@ func (m SiteManager) ManagementDatabases(ctx context.Context, id string) ([]mana
 	out := []management.Database{}
 	for _, d := range s.Databases() {
 		main := d.ID == s.Database.ID
-		v := management.Database{Name: d.Name, ConnectionDatabase: d.Physical(), Engine: "postgresql-16", Status: "incomplete", Main: main, Owner: d.Role(true), Variables: []string{}, Users: logins[d.ID], Removing: d.State == site.DatabaseRemoving}
-		if main {
+		v := management.Database{Name: d.Name, ConnectionDatabase: d.Physical(), Engine: shownEngine(d), Status: "incomplete", Main: main, Owner: d.Role(true), Variables: []string{}, Users: logins[d.ID], Removing: d.State == site.DatabaseRemoving}
+		if main && !d.MySQL() {
 			v.Variables = append(v.Variables, "PGHOST", "PGPORT", "PGUSER", "PGPASSWORD", "PGDATABASE")
 		}
-		if !main || uses {
+		if !main || supplied(d, uses) {
 			v.Variables = append(v.Variables, s.DatabaseVariables(d, vars)...)
 		}
 		if d.State == "complete" {
@@ -406,7 +412,7 @@ func (m SiteManager) ManagementDatabases(ctx context.Context, id string) ([]mana
 			if d.State != "complete" {
 				continue
 			}
-			if postgres.InspectManaged(ctx, d, true) == nil {
+			if m.tools.on(d.Engine).Managed(ctx, d) == nil {
 				out[i].Access = "verified"
 			}
 			if size, e := databaseSize(ctx, d); e == nil {

@@ -6,7 +6,7 @@
 // migration starts on the database that Keelstead created and backed up.
 define('LARAVEL_START', microtime(true));
 try {
-    [, $token, $database, $user] = $argv;
+    [, $token, $database, $user, $engine] = $argv;
     require 'vendor/autoload.php';
     $app = require 'bootstrap/app.php';
     // A cached configuration ignores the variables Keelstead supplies.
@@ -14,14 +14,17 @@ try {
         exit(3);
     }
     $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
-    $check = function ($name) use ($app, $database, $user) {
+    $check = function ($name) use ($app, $database, $user, $engine) {
         $connection = $app['db']->connection($name);
         // Never contact another server, not even to ask who it is.
-        if ($connection->getDriverName() !== 'pgsql' || $connection->getConfig('host') !== '/var/run/postgresql') {
+        [$driver, $option, $place, $query, $want] = $engine === 'mysql'
+            // MySQL uses a socket before any host.
+            ? ['mysql', 'unix_socket', '/var/run/mysqld/mysqld.sock', 'SELECT DATABASE(), CURRENT_USER(), @@socket', [$database, $user.'@localhost', '/var/run/mysqld/mysqld.sock']]
+            : ['pgsql', 'host', '/var/run/postgresql', 'SELECT current_database(), current_user, inet_server_addr()', [$database, $user, null]];
+        if ($connection->getDriverName() !== $driver || $connection->getConfig($option) !== $place) {
             exit(4);
         }
-        $row = $connection->getPdo()->query('SELECT current_database(), current_user, inet_server_addr()')->fetch(PDO::FETCH_NUM);
-        if ($row !== [$database, $user, null]) {
+        if ($connection->getPdo()->query($query)->fetch(PDO::FETCH_NUM) !== $want) {
             exit(4);
         }
     };

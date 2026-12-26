@@ -416,8 +416,10 @@ func (d *Docker) Remove(ctx context.Context, s site.Site) error {
 
 func applyEnvironment(opts *client.ContainerCreateOptions, env site.Environment) {
 	opts.Config.Env = env.Values
-	if env.Postgres {
-		opts.HostConfig.Mounts = []mount.Mount{{Type: mount.TypeBind, Source: site.Socket, Target: site.Socket, ReadOnly: true}}
+	for folder, wanted := range map[string]bool{site.Socket: env.Postgres, site.MySQLSocket: env.MySQL} {
+		if wanted {
+			opts.HostConfig.Mounts = append(opts.HostConfig.Mounts, mount.Mount{Type: mount.TypeBind, Source: folder, Target: folder, ReadOnly: true})
+		}
 	}
 	if env.UploadDir != "" {
 		opts.HostConfig.Mounts = append(opts.HostConfig.Mounts, mount.Mount{Type: mount.TypeBind, Source: env.UploadDir, Target: "/uploads"})

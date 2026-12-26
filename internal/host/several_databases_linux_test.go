@@ -26,6 +26,7 @@ import (
 
 	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/inventory"
+	"github.com/keelstead/keelstead/internal/mysql"
 	"github.com/keelstead/keelstead/internal/postgres"
 	"github.com/keelstead/keelstead/internal/site"
 )
@@ -33,14 +34,47 @@ import (
 // canOpen tries a login exactly as an application or a developer would.
 func canOpen(t *testing.T, d site.Database, user, password string) bool {
 	t.Helper()
-	cmd := exec.CommandContext(t.Context(), "/usr/bin/psql", "-XqAtw", "-h", site.Socket, "-d", d.Physical(), "-U", user, "-c", "SELECT 1")
-	cmd.Env = []string{"PATH=/usr/bin:/bin", "PGPASSWORD=" + password}
-	out, err := cmd.CombinedOutput()
+	out, err := asUser(t.Context(), d, user, password, "SELECT 1").CombinedOutput()
 	return err == nil && strings.TrimSpace(string(out)) == "1"
+}
+
+func asUser(ctx context.Context, d site.Database, user, password, query string) *exec.Cmd {
+	if d.MySQL() {
+		cmd := exec.CommandContext(ctx, "/usr/bin/mysql", "--no-defaults", "-BN", "-S", site.MySQLSocketFile, "-u", user, "-e", query, d.Physical())
+		cmd.Env = []string{"PATH=/usr/bin:/bin", "MYSQL_PWD=" + password}
+		return cmd
+	}
+	cmd := exec.CommandContext(ctx, "/usr/bin/psql", "-XqAtw", "-v", "ON_ERROR_STOP=1", "-h", site.Socket, "-d", d.Physical(), "-U", user, "-c", query)
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "PGPASSWORD=" + password}
+	return cmd
+}
+
+// requireLab needs a disposable container with a server of this kind.
+func requireLab(t *testing.T, engine string) {
+	t.Helper()
+	if engine == site.MySQL {
+		if os.Getenv("KEELSTEAD_TEST_MYSQL_LAB") != "1" {
+			t.Skip("requires a disposable MySQL lab")
+		}
+		t.Setenv("KEELSTEAD_TEST_BACKUP_LAB", "1")
+		previous := mysqlInstalled
+		mysqlInstalled = func() bool { return true }
+		t.Cleanup(func() { mysqlInstalled = previous })
+	} else if os.Getenv("KEELSTEAD_TEST_MYSQL_LAB") == "1" {
+		t.Skip("requires PostgreSQL")
+	}
+	requireBackupLab(t)
 }
 
 func askDatabase(t *testing.T, d site.Database, query string) string {
 	t.Helper()
+	if d.MySQL() {
+		out, e := asUser(t.Context(), d, "root", "", query).CombinedOutput()
+		if e != nil {
+			t.Fatal(d.Physical(), query, string(out), e)
+		}
+		return strings.TrimSpace(string(out))
+	}
 	out, e := probeSQL(t.Context(), site.Site{Database: d}, query)
 	if e != nil {
 		t.Fatal(d.Physical(), query, out, e)
@@ -77,16 +111,25 @@ func (x *severalDatabases) logins(t *testing.T, m SiteManager, s site.Site) (out
 	return
 }
 
+func fillPeople(t *testing.T, d site.Database, email string) {
+	t.Helper()
+	role := ""
+	if !d.MySQL() {
+		role = "SET ROLE " + d.Role(true) + ";"
+	}
+	askDatabase(t, d, role+"CREATE TABLE people(email text);INSERT INTO people VALUES('"+email+"')")
+}
+
 // The tests share one server, so each uses names of its own.
-func newSeveralDatabases(t *testing.T, m SiteManager, own string) *severalDatabases {
+func newSeveralDatabases(t *testing.T, m SiteManager, own string, engine ...string) *severalDatabases {
 	t.Helper()
 	ctx := t.Context()
 	s, e := m.Create(site.Spec{Domain: stageSource, Type: "docker", Health: "/", Port: 8080})
 	must(t, e)
 	for _, name := range []string{own + "orders", own + "analytics"} {
-		d, e := m.CreateDatabase(ctx, s.Domain, site.DatabaseChoice{Name: name})
+		d, e := m.CreateDatabase(ctx, s.Domain, site.DatabaseChoice{Name: name, Engine: strings.Join(engine, "")})
 		must(t, e)
-		askDatabase(t, d, "SET ROLE "+d.Role(true)+";CREATE TABLE people(email text);INSERT INTO people VALUES('"+name+"@production.test')")
+		fillPeople(t, d, name+"@production.test")
 	}
 	must(t, m.Authorize(s.Domain, stageRepo))
 	c, e := m.Launch(ctx, s.Domain, sourceImage, 0)
@@ -110,10 +153,14 @@ func newSeveralDatabases(t *testing.T, m SiteManager, own string) *severalDataba
 	return x
 }
 
-func TestSeveralDatabases(t *testing.T) {
-	requireBackupLab(t)
+func TestSeveralDatabases(t *testing.T)      { copiesOn(t, site.PostgreSQL) }
+func TestSeveralDatabasesMySQL(t *testing.T) { copiesOn(t, site.MySQL) }
+
+func copiesOn(t *testing.T, engine string) {
+	requireLab(t, engine)
+	version := map[string]string{site.PostgreSQL: "16.", site.MySQL: "8.0."}[engine]
 	m, _, key := deploymentLabKey(t, 30)
-	x := newSeveralDatabases(t, m, "")
+	x := newSeveralDatabases(t, m, "", engine)
 	ctx := t.Context()
 	r, manifest, plain := openBackup(t, m, key, x.s.Domain)
 
@@ -123,7 +170,7 @@ func TestSeveralDatabases(t *testing.T) {
 	}
 	for i, want := range []struct{ name, user, role string }{{"orders", "reader", "read"}, {"analytics", "mover", "migration"}} {
 		got := env.Databases[i]
-		if got.Database != want.name || got.Owner != want.name+"_owner" || got.App != want.name+"_app" || got.Engine != "postgresql" || !strings.HasPrefix(got.Version, "16.") ||
+		if got.Database != want.name || got.Owner != want.name+"_owner" || got.App != want.name+"_app" || got.Engine != engine || !strings.HasPrefix(got.Version, version) ||
 			got.Snapshot.Before(manifest.Started) || got.Snapshot.After(manifest.Completed) || !slices.Equal(got.Users, []site.DatabaseUser{{Name: want.user, Role: want.role}}) {
 			t.Errorf("%+v", got)
 		}
@@ -151,7 +198,7 @@ func TestSeveralDatabases(t *testing.T) {
 		must(t, e)
 		x.separate(t, s, "@production.test")
 		// The copy gets further changes like any other site.
-		_, e = m.CreateDatabase(ctx, s.Domain, site.DatabaseChoice{Name: "later"})
+		_, e = m.CreateDatabase(ctx, s.Domain, site.DatabaseChoice{Name: "later", Engine: engine})
 		must(t, e)
 	})
 
@@ -189,7 +236,7 @@ func TestSeveralDatabases(t *testing.T) {
 			t.Fatalf("%+v", s)
 		}
 		for _, d := range s.Databases() {
-			if askDatabase(t, d, "SELECT to_regclass('public.people') IS NULL") != "t" {
+			if askDatabase(t, d, "SELECT COUNT(*) FROM information_schema.tables WHERE table_name='people'"+map[bool]string{true: " AND table_schema=DATABASE()"}[d.MySQL()]) != "0" {
 				t.Error("copied tables")
 			}
 		}
@@ -215,7 +262,7 @@ func (x *severalDatabases) separate(t *testing.T, s site.Site, rows string) {
 	}
 	for i, d := range s.Databases() {
 		from := x.s.Databases()[i]
-		if d.State != "complete" || d.Name != from.Name || d.Real != "" || d.Physical() == from.Physical() {
+		if d.State != "complete" || d.Name != from.Name || d.MySQL() != from.MySQL() || d.MySQL() != (d.Real != "") || d.Physical() == from.Physical() {
 			t.Errorf("%+v", d)
 		}
 		if got := askDatabase(t, d, "SELECT email FROM people"); !strings.HasSuffix(got, rows) {
@@ -228,7 +275,7 @@ func (x *severalDatabases) separate(t *testing.T, s site.Site, rows string) {
 				}
 			}
 		}
-		if users, e := postgres.Users(t.Context(), d); e != nil || len(users) != 0 {
+		if users, e := serverUsers(t, d); e != nil || len(users) != 0 {
 			t.Error("copied added users", users, e)
 		}
 	}
@@ -245,7 +292,7 @@ func (x *severalDatabases) separate(t *testing.T, s site.Site, rows string) {
 }
 
 func TestSeveralDatabasesRetireAndRemove(t *testing.T) {
-	requireBackupLab(t)
+	requireLab(t, site.PostgreSQL)
 	crashChild(t, os.Geteuid())
 	r, _ := purgeLabAt(t, 30)
 	m := r.manager
@@ -305,14 +352,31 @@ func TestSeveralDatabasesRetireAndRemove(t *testing.T) {
 	must(t, e)
 }
 
+func serverUsers(t *testing.T, d site.Database) ([]site.DatabaseUser, error) {
+	if d.MySQL() {
+		return mysql.Users(t.Context(), d)
+	}
+	return postgres.Users(t.Context(), d)
+}
+
 // loseDatabases leaves nothing of them, as on a new server. It counts the
 // added users.
 func loseDatabases(t *testing.T, list []site.Database) (n int) {
 	t.Helper()
 	for _, d := range list {
-		users, e := postgres.Users(t.Context(), d)
+		users, e := serverUsers(t, d)
 		must(t, e)
 		n += len(users)
+		if d.MySQL() {
+			askDatabase(t, d, "DROP DATABASE "+d.Physical())
+			names := []string{d.Role(false), d.Role(true)}
+			for _, u := range users {
+				names = append(names, u.Name)
+			}
+			server := site.Database{Engine: site.MySQL, Real: "mysql"}
+			askDatabase(t, server, "DROP USER '"+strings.Join(names, "'@localhost,'")+"'@localhost")
+			continue
+		}
 		must(t, postgres.Disable(t.Context(), d))
 		askDatabase(t, site.Database{ID: d.ID, Real: "postgres", Name: "postgres"}, "DROP DATABASE "+d.Physical())
 		askDatabase(t, site.Database{ID: d.ID, Real: "postgres", Name: "postgres"}, "DROP ROLE "+d.Role(false)+","+d.Role(true))
@@ -325,7 +389,7 @@ func loseDatabases(t *testing.T, list []site.Database) (n int) {
 // A restore lets in who could get in at the time of the backup, whatever was
 // only planned then or had been changed without Keelstead.
 func TestRestoreCurrentPasswords(t *testing.T) {
-	requireBackupLab(t)
+	requireLab(t, site.PostgreSQL)
 	m, _, key := deploymentLabKey(t, 30)
 	x := newSeveralDatabases(t, m, "real_")
 	ctx := t.Context()
@@ -439,10 +503,13 @@ func TestRestoreCurrentPasswords(t *testing.T) {
 }
 
 // A new server takes the place of the old one, so every login stays.
-func TestSeveralDatabasesOnNewServer(t *testing.T) {
-	requireBackupLab(t)
+func TestSeveralDatabasesOnNewServer(t *testing.T) { newServerOn(t, site.PostgreSQL) }
+func TestMySQLOnNewServer(t *testing.T)            { newServerOn(t, site.MySQL) }
+
+func newServerOn(t *testing.T, engine string) {
+	requireLab(t, engine)
 	m, _, key := deploymentLabKey(t, 30)
-	x := newSeveralDatabases(t, m, "moved_")
+	x := newSeveralDatabases(t, m, "moved_", engine)
 	ctx := t.Context()
 	// An application password change stopped halfway: its second login exists.
 	d := x.s.Database
@@ -459,9 +526,9 @@ func TestSeveralDatabasesOnNewServer(t *testing.T) {
 	old, e := m.Create(site.Spec{Domain: "gone.test", Type: "docker", Health: "/", Port: 8080})
 	must(t, e)
 	for _, name := range []string{"moved_gone", "moved_gone_too"} {
-		d, e := m.CreateDatabase(ctx, old.Domain, site.DatabaseChoice{Name: name})
+		d, e := m.CreateDatabase(ctx, old.Domain, site.DatabaseChoice{Name: name, Engine: engine})
 		must(t, e)
-		askDatabase(t, d, "SET ROLE "+d.Role(true)+";CREATE TABLE people(email text);INSERT INTO people VALUES('kept')")
+		fillPeople(t, d, "kept")
 	}
 	old, e = m.recorded(old.Domain)
 	must(t, e)
@@ -485,7 +552,7 @@ func TestSeveralDatabasesOnNewServer(t *testing.T) {
 		if got := askDatabase(t, d, "SELECT email FROM people"); got != d.Name+"@production.test" {
 			t.Error(got)
 		}
-		must(t, postgres.InspectManaged(ctx, d, true))
+		must(t, serverOf(d).Managed(ctx, d))
 	}
 	for _, l := range append(append(slices.Clone(x.own), x.added...), labLogin{d, second.Name, labPassword}) {
 		if !canOpen(t, l.d, l.name, l.password) {
@@ -508,7 +575,7 @@ func TestSeveralDatabasesOnNewServer(t *testing.T) {
 }
 
 func TestRemoveDatabaseOnPostgreSQL(t *testing.T) {
-	requireBackupLab(t)
+	requireLab(t, site.PostgreSQL)
 	m, _, key := deploymentLabKey(t, 30)
 	before := string(read(t, postgres.HBAPath))
 	x := newSeveralDatabases(t, m, "cut_")

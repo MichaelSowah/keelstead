@@ -30,6 +30,10 @@ FORM = {'type': 'php', 'preset': 'laravel', 'access': 'public', 'port': 8080, 'h
         'encryptionKey': {'mode': 'generate'}, 'variables': [{'name': 'MAIL_PASSWORD', 'value': SECRET, 'secret': True}, {'name': 'FEATURE_FLAG', 'value': '1', 'secret': True}], 'workers': 1, 'scheduler': True, 'dailyBackup': '02:00'}
 # What an older Laravel version needs in the form.
 older = LAB / 'extra/form.json'
+# The same checks with a MySQL database. The images were built for it.
+MYSQL = (LAB / 'extra/mysql').exists()
+if MYSQL:
+    FORM['databaseEngine'] = 'mysql'
 if older.exists():
     change = json.loads(older.read_text())
     FORM = {**FORM, **change, 'variables': FORM['variables'] + change['variables']}
@@ -80,6 +84,8 @@ def create(web, domain, tag, killer=None, **change):
         change = {**change, 'access': 'private', 'address': domain, 'domain': None}
     form = {**FORM, 'domain': domain, 'image': REPOSITORY + ':' + tag, 'digest': lookup(web, tag), **change}
     # The page leaves out what a type does not have.
+    if not form['database']:
+        form.pop('databaseEngine', None)
     form = {k: v for k, v in form.items() if v is not None}
     status, plan = web.call('POST', 'environments/setup/preview', form)
     assert status == 200 and plan['requires'] == [] and not plan['publish'], (status, plan)
@@ -221,12 +227,16 @@ def query(sql, *args):
 def works(domain, env, release='1', extra=False):
     """The whole site: its own database, key, values, processes and backup."""
     got = state(domain)
-    want = {'release': release, 'driver': 'pgsql', 'env': 'production', 'url': 'https://' + domain + (':9443' if private(domain) else ''), 'extra': extra, 'mail': hashlib.sha256(SECRET.encode()).hexdigest()}
+    want = {'release': release, 'driver': 'mysql' if MYSQL else 'pgsql', 'env': 'production', 'url': 'https://' + domain + (':9443' if private(domain) else ''), 'extra': extra, 'mail': hashlib.sha256(SECRET.encode()).hexdigest()}
     assert {k: got[k] for k in want} == want, got
     assert got['key'] != hashlib.sha256(b'').hexdigest(), 'no application key'
     # The application must not own its tables: migrations use another user.
-    owner = run('runuser', '-u', 'postgres', '--', 'psql', '-tAc', "select tableowner from pg_tables where tablename='notes'", got['user']['d']).stdout.strip()
-    assert owner and owner != got['user']['u'], (owner, got['user'])
+    if MYSQL:
+        grants = admin('show grants for ' + "'%s'@'%s'" % tuple(got['user']['u'].split('@')))
+        assert '`.*' in grants and not re.search('CREATE|ALTER|DROP|ALL', grants), grants
+    else:
+        owner = admin("select tableowner from pg_tables where tablename='notes'", got['user']['d'])
+        assert owner and owner != got['user']['u'], (owner, got['user'])
     code, body = get(domain, '/')
     assert code == 200 and '<title>' in body, (code, body[-600:])
     assert get(domain, '/ks/queue') == (202, 'queued')
@@ -264,6 +274,9 @@ def silent():
 
 def another():
     """A database of the developer on the same server, with a table in it."""
+    if MYSQL:
+        admin("create user other@localhost identified by 'other'; create database other; grant all on other.* to other@localhost")
+        return admin('create table kept(id int); insert into kept values(7)', 'other')
     hba = pathlib.Path('/etc/postgresql/16/main/pg_hba.conf')
     text, rule = hba.read_text(), re.compile(r'^local\s+all\s+all\s', re.M)
     assert len(rule.findall(text)) == 1, text
@@ -275,12 +288,20 @@ def another():
 
 
 def admin(sql, database='postgres'):
+    if MYSQL:
+        return run('mysql', '--no-defaults', '-BN', '-e', sql, *([] if database == 'postgres' else [database])).stdout.strip()
     return run('runuser', '-u', 'postgres', '--', 'psql', '-v', 'ON_ERROR_STOP=1', '-tAc', sql, database).stdout.strip()
 
 
+def tables(database):
+    if MYSQL:
+        return admin('show tables', database).split()
+    return admin("select tablename from pg_tables where schemaname='public'", database).split()
+
+
 def untouched():
-    tables = admin("select string_agg(tablename, ',') from pg_tables where schemaname='public'", 'other')
-    assert tables == 'kept' and admin('select id from kept', 'other') == '7', tables
+    found = tables('other')
+    assert found == ['kept'] and admin('select id from kept', 'other') == '7', found
 
 
 def whole(web):
@@ -288,7 +309,7 @@ def whole(web):
     assert job['state'] == 'succeeded' and all(s['state'] == 'done' for s in job['stages']) and job['committedRevision'] == 1, job
     assert [s['id'] for s in job['stages']] == ['register', 'repository', 'database', 'variables', 'check', 'migrate', 'online', 'workers', 'schedule'], job
     got = works('shop.test', env)
-    print('     Laravel %(laravel)s on PHP %(php)s with PostgreSQL' % got, flush=True)
+    print('     Laravel %(laravel)s on PHP %(php)s, database driver %(driver)s' % got, flush=True)
     silent()
     ok('one form: site, database, variables, migrations, worker, scheduler and daily backup')
 
@@ -350,7 +371,7 @@ def whole(web):
     ok('the same image still deploys without migrations')
     # Prove that its migrations would really have gone there.
     ks('site', 'run', 'shop.test', image, '--', 'php', 'artisan', 'migrate', '--force')
-    assert 'migrations' in admin("select string_agg(tablename, ',') from pg_tables where schemaname='public'", 'other')
+    assert 'migrations' in tables('other')
     ok('run by hand, that image migrates the other database')
 
 
@@ -397,8 +418,8 @@ def stops(web):
     ok('a wrong port stops at the private check, nothing is online')
 
     env, job = create(web, 'nopg.test', 'nopg')
-    assert (job['state'], job['resultCode']) == ('failed', 'pdo_pgsql_missing'), job
-    ok('an image without the PostgreSQL driver is named')
+    assert (job['state'], job['resultCode']) == ('failed', 'mysql_driver_missing' if MYSQL else 'pdo_pgsql_missing'), job
+    ok('an image without the database driver is named')
 
     env, job = create(web, 'mistake.test', 'plain-1', healthPath='/health', workers=0, scheduler=False)
     assert (job['state'], job['resultCode'], job['next']) == ('failed', 'artisan_missing', 'continue') and offline('mistake.test'), job
@@ -625,16 +646,20 @@ def databases(web):
         return job
 
     def login(user, password, database, sql='select 1'):
+        if MYSQL:
+            got = run('mysql', '--no-defaults', '-BN', '-u', user, '-e', sql, database, ok=False, env={'PATH': '/usr/bin:/bin', 'MYSQL_PWD': password})
+            return got.stdout.replace('\t', '|').strip() if got.returncode == 0 else None
         got = run('psql', '-XtAw', '-h', '/var/run/postgresql', '-U', user, '-d', database, '-c', sql, ok=False, env={'PATH': '/usr/bin:/bin', 'PGPASSWORD': password})
         return got.stdout.strip() if got.returncode == 0 else None
 
     def has(name):
         return php('shop.test', "echo 'HAS ', getenv('%s') === false ? 'no' : 'yes';" % name).count('HAS yes') == 1
 
-    act('database-create', {'name': 'analytics'})
+    act('database-create', {'name': 'analytics', **({'engine': 'mysql'} if MYSQL else {})})
     act('restart', {})
     assert has('ANALYTICS_DATABASE_URL') and has('DATABASE_URL')
-    used = php('shop.test', "$v = getenv(); $d = new PDO('pgsql:host='.$v['ANALYTICS_DB_HOST'].';port='.$v['ANALYTICS_DB_PORT'].';dbname='.$v['ANALYTICS_DB_DATABASE'], $v['ANALYTICS_DB_USERNAME'], $v['ANALYTICS_DB_PASSWORD']); echo 'USES ', $d->query('select current_database()')->fetchColumn();")
+    where = "'mysql:unix_socket='.$v['ANALYTICS_DB_SOCKET']" if MYSQL else "'pgsql:host='.$v['ANALYTICS_DB_HOST'].';port='.$v['ANALYTICS_DB_PORT']"
+    used = php('shop.test', "$v = getenv(); $d = new PDO(" + where + ".';dbname='.$v['ANALYTICS_DB_DATABASE'], $v['ANALYTICS_DB_USERNAME'], $v['ANALYTICS_DB_PASSWORD']); echo 'USES ', $d->query('select " + ('database()' if MYSQL else 'current_database()') + "')->fetchColumn();")
     assert 'USES analytics' in used, used[-400:]
     ok('a second database reaches the site with its own variables')
 
@@ -644,11 +669,12 @@ def databases(web):
         [made[name]] = re.findall(r'^Password: (\S+)$', out, re.M)
     main = first['user']['d']
     assert login('mover', made['mover'], 'analytics', 'create table sales(id int); insert into sales values(1)') is not None
-    assert admin("select tableowner from pg_tables where tablename='sales'", 'analytics') == 'analytics_owner'
+    if not MYSQL:
+        assert admin("select tableowner from pg_tables where tablename='sales'", 'analytics') == 'analytics_owner'
     assert login('writer', made['writer'], 'analytics', 'insert into sales values(2)') is not None
     assert login('reader', made['reader'], 'analytics', 'select count(*) from sales') == '2'
     assert login('reader', made['reader'], 'analytics', 'delete from sales') is None
-    assert not [n for n in made for d in (main, 'postgres') if login(n, made[n], d) is not None]
+    assert not [n for n in made for d in (main, 'mysql' if MYSQL else 'postgres') if login(n, made[n], d) is not None]
     ok('three users have exactly their permission, and only on their database')
 
     # The site's own password changes while visitors keep asking.
@@ -672,15 +698,16 @@ def databases(web):
     copy = 'copy.test'
     restored(site, copy, [])
     assert state(copy)['user'] != first['user'], state(copy)
-    twins = [n for n in admin('select datname from pg_database').split() if n.startswith('ks_')]
-    found = [admin('select count(*) from sales', n) for n in twins if admin("select count(*) from pg_tables where tablename='sales'", n) == '1']
+    twins = [n for n in admin('show databases' if MYSQL else 'select datname from pg_database').split() if n.startswith('ks_')]
+    found = [admin('select count(*) from sales', n) for n in twins if 'sales' in tables(n)]
     assert len(twins) == 2 and found == ['2'], (twins, found)
     ok('a private restore brings both databases under names of their own')
 
     refused('main database', 'database', 'remove', 'shop.test', main_name(web, env))
     out = confirm('database', 'remove', 'shop.test', 'analytics', question=b'to remove it: ', answer=b'analytics\n')
-    assert 'Backup: ' in out and admin("select count(*) from pg_database where datname='analytics'") == '0', out
-    assert admin("select count(*) from pg_roles where rolname in ('analytics_owner','analytics_app','reader','writer','mover')") == '0'
+    names, roles = ('information_schema.schemata where schema_name', 'mysql.user where user') if MYSQL else ('pg_database where datname', 'pg_roles where rolname')
+    assert 'Backup: ' in out and admin("select count(*) from %s='analytics'" % names) == '0', out
+    assert admin("select count(*) from %s in ('analytics_owner','analytics_app','reader','writer','mover')" % roles) == '0'
     act('restart', {})
     assert not has('ANALYTICS_DATABASE_URL') and has('DATABASE_URL')
     works('shop.test', env)
@@ -1182,6 +1209,11 @@ def moved():
     install('overlay2', True)
     listen(5015, Registry)
     cmd = ['backup', 'restore', bid, '--archive=/root/out/host.tar']
+    if MYSQL:
+        with open(out / 'key', 'rb') as f:
+            refused('keelstead database install mysql', *cmd, '--check', stdin=f)
+        packages()
+        confirm('database', 'install', 'mysql')
     with open(out / 'key', 'rb') as f:
         token = re.search(r'(?:Confirmation:\s+|--confirm=)(\S+)', ks(*cmd, '--check', stdin=f))[1]
     with open(out / 'key', 'rb') as f:
@@ -1199,6 +1231,17 @@ def moved():
     print('SETUP-OK')
 
 
+def packages():
+    """Ubuntu's own MySQL packages, from a folder. There is no network."""
+    shutil.copytree(LAB / 'extra/debs', '/opt/debs')
+    run('chmod', '-R', 'a+rX', '/opt/debs')
+    for f in pathlib.Path('/etc/apt/sources.list.d').iterdir():
+        f.unlink()
+    pathlib.Path('/etc/apt/sources.list').write_text('deb [trusted=yes] file:/opt/debs ./\n')
+    # Containers forbid packages to start their services. A server does not.
+    pathlib.Path('/usr/sbin/policy-rc.d').unlink(missing_ok=True)
+
+
 def main():
     if sys.argv[1] == 'replacement':
         return moved()
@@ -1208,6 +1251,9 @@ def main():
     listen(5015, Tagged)
     if not new:
         upgrade()
+    if MYSQL:
+        packages()
+        confirm('database', 'install', 'mysql')
     for tag in {'private': ['one', 'two', 'plain-1'], 'plain': ['one', 'plain-1', 'plain-2'], 'moves': ['one', 'two', 'broken'], 'limits': ['one'], 'journey': ['one', 'two'], 'databases': ['one'], 'whole': ['one', 'two', 'broken', 'cached', 'second', 'owned'],
                 'stops': ['one', 'two', 'broken', 'cached', 'nopg', 'elsewhere', 'plain-1']}.get(sys.argv[1], ['one']):
         tags[tag] = load(tag).split('@')[1]
@@ -1216,7 +1262,7 @@ def main():
             tags['bare-%d' % n] = sites.publish('php', n).split('@')[1]
     global operator
     web = operator = Browser()
-    if not new:
+    if not new and not (LAB / 'schema-29').exists():
         # Schema 28 refuses and says so. Nothing else changes.
         digest = lookup(web, 'one')
         status, body = web.call('POST', 'environments/setup/preview', {**FORM, 'domain': 'early.test', 'image': REPOSITORY + ':one', 'digest': digest})

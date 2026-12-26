@@ -11,7 +11,6 @@ import (
 	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/inventory"
-	"github.com/keelstead/keelstead/internal/postgres"
 	"github.com/keelstead/keelstead/internal/site"
 	"github.com/keelstead/keelstead/internal/vault"
 )
@@ -26,7 +25,7 @@ func loginScope(id string, s site.Site, d site.Database) vault.Scope {
 
 func (m SiteManager) saveLogins(ctx context.Context, b *backup.Manifest, env *backup.Environment, key []byte) error {
 	for i, d := range env.Site.Databases() {
-		logins, err := m.tools.postgres().Logins(ctx, d)
+		logins, err := m.tools.on(d.Engine).Logins(ctx, d)
 		if err != nil {
 			return err
 		}
@@ -67,20 +66,21 @@ func adoptLogins(db *inventory.Store, key []byte, s site.Site, d site.Database, 
 	if logins == nil {
 		return nil
 	}
+	server := serverOf(d)
 	for _, owner := range []bool{false, true} {
 		real := logins[d.Role(owner)]
 		now, err := db.DatabasePassword(key, s, d, owner)
 		if err != nil {
 			return err
 		}
-		if postgres.Matches(real, now) {
+		if server.Matches(real, now) {
 			continue
 		}
 		next, err := db.NextPassword(key, s, d, owner)
 		if err != nil {
 			return err
 		}
-		if next != "" && postgres.Matches(real, next) {
+		if next != "" && server.Matches(real, next) {
 			// Only the record of this change was missing.
 			err = db.FinishPassword(key, s, d, owner)
 		} else {
@@ -100,8 +100,8 @@ func adoptLogins(db *inventory.Store, key []byte, s site.Site, d site.Database, 
 			continue
 		}
 		real := logins[u.Name]
-		if !postgres.IsVerifier(real) {
-			if real, err = postgres.Verifier(agent.NewDatabasePassword()); err != nil {
+		if !server.IsVerifier(real) {
+			if real, err = server.Verifier(agent.NewDatabasePassword()); err != nil {
 				return err
 			}
 		}

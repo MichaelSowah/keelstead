@@ -20,7 +20,7 @@ import (
 
 const (
 	client = "/usr/bin/mysql"
-	socket = site.MySQLSocket + "/mysqld.sock"
+	socket = site.MySQLSocketFile
 )
 
 // A backup records the exact version, such as 8.0.46.
@@ -81,6 +81,20 @@ func quoted(name string) string { return "`" + name + "`" }
 func pattern(name string) string { return strings.ReplaceAll(name, "_", `\_`) }
 
 func account(name string) string { return "'" + name + "'@'localhost'" }
+
+// Ready checks that the server answers its administrator, is version 8.0, and
+// listens on no network port.
+func Ready(ctx context.Context) error {
+	out, err := admin(ctx, `SELECT VERSION() LIKE '8.0.%',@@skip_networking,
+ (SELECT COUNT(*) FROM information_schema.PLUGINS WHERE PLUGIN_NAME='mysqlx' AND PLUGIN_STATUS='ACTIVE');`)
+	if err != nil {
+		return errors.New("MySQL does not answer; check mysql.service")
+	}
+	if out != "1\t1\t0" {
+		return errors.New("MySQL is not version 8.0, or has a network port; check /etc/mysql")
+	}
+	return nil
+}
 
 // Version is the exact version of the server.
 func Version(ctx context.Context) (string, error) {

@@ -74,6 +74,8 @@ const (
 	FieldOwner       = "owner"
 	FieldApplication = "application"
 	FieldEngine      = "engine"
+	// In the form for a new site, a name alone could be the name of the site.
+	FieldDatabaseName = "databaseName"
 )
 
 // DatabaseChoice is what a developer chooses for a new database.
@@ -183,6 +185,8 @@ func (c DatabaseChoice) Taken(name, owner, app bool) error {
 const (
 	Socket      = "/var/run/postgresql"
 	MySQLSocket = "/var/run/mysqld"
+
+	MySQLSocketFile = MySQLSocket + "/mysqld.sock"
 )
 
 var (
@@ -252,6 +256,10 @@ func (d Database) Role(migration bool) string {
 	}
 	return d.Physical() + "_app"
 }
+
+// Reserves reports a variable that only Keelstead sets while a site has this
+// main database.
+func (d Database) Reserves(key string) bool { return d.ID != "" && !d.MySQL() && Reserved(key) }
 
 func Reserved(key string) bool {
 	switch key {

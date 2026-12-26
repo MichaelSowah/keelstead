@@ -59,7 +59,7 @@ func TestRollbackLiveWriter(t *testing.T) {
 				switch operation {
 				case "migrate":
 					must(t, m.writeSite(stageSource, func(db *inventory.Store, s site.Site) error {
-						return planImportDB(db, &s, "app", read(t, m.host.key()))
+						return planImportDB(db, &s, site.Database{Name: "app"}, read(t, m.host.key()))
 					}))
 					r = migrationRequest()
 				case "promote":

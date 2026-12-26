@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/keelstead/keelstead/internal/site"
 )
 
 // Stands in for Laravel: "reports" is another database, "same" is ours.
@@ -104,7 +106,7 @@ func TestTargetNamesConnections(t *testing.T) {
 			if out, e := exec.Command(php, "-l", file).CombinedOutput(); e != nil {
 				t.Fatalf("%s", out)
 			}
-			c := exec.Command(php, targetCommand("token", "managed", "ddl")[1:]...)
+			c := exec.Command(php, targetCommand("token", site.Database{Real: "managed", Owner: "ddl", Engine: site.PostgreSQL})[1:]...)
 			c.Dir = dir
 			out, e := c.Output()
 			if got := e == nil && strings.Contains(string(out), answer("token")); got != want {

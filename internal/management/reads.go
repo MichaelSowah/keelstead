@@ -442,7 +442,7 @@ type RetiredSite struct {
 }
 
 // DiskUsage splits the data disk into fixed categories: images, backups,
-// static, uploads, postgresql and other. SizeBytes is null when a category
+// static, uploads, postgresql, mysql once it is installed, and other. SizeBytes is null when a category
 // could not be measured in time; other is then null too.
 type DiskUsage struct {
 	UsedBytes  int64          `json:"usedBytes"`
@@ -455,12 +455,27 @@ type DiskCategory struct {
 }
 
 // ServiceList is the services Keelstead installs and the runtimes its sites
-// use. Name is caddy, postgresql, docker, agent, api or network. State is
+// use. Name is caddy, postgresql, mysql once it is installed, docker, agent, api
+// or network. State is
 // running, stopped, failed or unknown; for network, active or missing.
 // Version is digits and dots, or "" when it could not be read.
 type ServiceList struct {
-	Services []Service    `json:"services"`
-	Runtimes []RuntimeUse `json:"runtimes"`
+	Services        []Service        `json:"services"`
+	Runtimes        []RuntimeUse     `json:"runtimes"`
+	DatabaseEngines []DatabaseEngine `json:"databaseEngines"`
+}
+
+// DatabaseEngine is a server that a new database can be on. Name is what a
+// form sends, postgresql or mysql. Engine is what a database shows. When it is
+// not available, Reason is not_installed, with the command for the
+// administrator, or stopped.
+type DatabaseEngine struct {
+	Name      string `json:"name"`
+	Engine    string `json:"engine"`
+	Version   string `json:"version"`
+	Available bool   `json:"available"`
+	Reason    string `json:"reason,omitempty"`
+	Command   string `json:"command,omitempty"`
 }
 type Service struct {
 	Name        string `json:"name"`

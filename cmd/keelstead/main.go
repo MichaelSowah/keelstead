@@ -59,7 +59,8 @@ const usage = `Keelstead — single-server host management
   keelstead backup verify ID [--stdin]
   keelstead ci history DOMAIN
   keelstead ci key DOMAIN (--local | --public) < deploy.pub
-  keelstead database create DOMAIN NAME [--owner=NAME]
+  keelstead database create DOMAIN NAME [--owner=NAME] [--engine=postgresql|mysql]
+  keelstead database install mysql [--dry-run]
   keelstead database list
   keelstead database status DOMAIN NAME
   keelstead database users DOMAIN NAME
@@ -68,7 +69,7 @@ const usage = `Keelstead — single-server host management
   keelstead database app-password DOMAIN NAME
   keelstead database user-remove DOMAIN NAME USER
   keelstead database remove DOMAIN NAME
-  keelstead site create DOMAIN --type=php|go|node|docker --port=8080 --health=/health [--database=postgresql]
+  keelstead site create DOMAIN --type=php|go|node|docker --port=8080 --health=/health [--database=postgresql|mysql]
   keelstead site create DOMAIN --type=static [--spa]
   keelstead site create DOMAIN --type=proxy [--health=/]
   keelstead site authorize DOMAIN (--upstream=URL | --test-upstream=URL)

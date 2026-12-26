@@ -382,7 +382,7 @@ Read the [installation guide](INSTALLATION.md) before running the CLI as root on
 | `keelstead recovery status` | Show pending download, confirmed download or mounted export status. |
 | `keelstead recovery export` | Stream only the pending age ciphertext to redirected output. Run from a workstation over SSH without a pseudo-terminal. |
 | `keelstead recovery confirm --sha256 CHECKSUM` | Compare the downloaded file's digest and clear the pending download on a match. |
-| `keelstead doctor` | Check host paths and permissions, inventory, local key, recovery state, Docker Engine, Caddy and PostgreSQL. Warn if visitors can be dropped when routes change. |
+| `keelstead doctor` | Check host paths and permissions, inventory, local key, recovery state, Docker Engine, Caddy, PostgreSQL and MySQL if it is installed. Warn if visitors can be dropped when routes change. |
 | `keelstead version` | Print the build version on the workstation or server. |
 
 ### Exit codes
@@ -583,7 +583,7 @@ Log filtering masks common sensitive fields and oversized lines. Treat applicati
 
 ## Database commands
 
-Host setup installs PostgreSQL 16. Use `--database=postgresql` at registration to create a database, or add one later. If provisioning stops after registration, repeat the same `site create` command. A database name starts with a lowercase letter and accepts up to 31 lowercase letters, digits and underscores in total.
+Host setup installs PostgreSQL 16. MySQL 8.0 is [added when you want it](#mysql). Use `--database=postgresql` or `--database=mysql` at registration to create a database, or add one later. If provisioning stops after registration, repeat the same `site create` command. A database name starts with a lowercase letter and accepts up to 31 lowercase letters, digits and underscores in total.
 
 **New in v0.4.2.** On [schema 30](#inventory-schema-30), a container site can have 10 databases, and each new one gets the name you choose.
 
@@ -596,7 +596,8 @@ Before schema 30, a site has one database, `--database=postgresql` calls it `app
 
 | Command | Behavior |
 |---|---|
-| `keelstead database create SITE NAME [--owner=NAME]` | Create an isolated PostgreSQL database with its own two logins. Store connection settings securely. Repeat the same command to finish one that was interrupted. |
+| `keelstead database install mysql [--dry-run]` | Add MySQL 8.0 to this server, once. |
+| `keelstead database create SITE NAME [--owner=NAME] [--engine=postgresql\|mysql]` | Create an isolated database with its own two logins, on PostgreSQL unless you say otherwise. Store connection settings securely. Repeat the same command to finish one that was interrupted. |
 | `keelstead database list` | List managed databases for current sites. |
 | `keelstead database status SITE NAME` | Check availability and both roles' access. |
 | `keelstead database users SITE NAME` | List every login of a database with its permission. |
@@ -624,11 +625,36 @@ Before schema 30, a site has one database, `--database=postgresql` calls it `app
 
 The main database of a site stays as long as its site. Other changes on the server wait during the backup. If a removal stops halfway, the database stays closed. Repeat the same command. It uses the backup it already made, or makes a new one if somebody was let in again. Until it finishes, the site cannot be retired, its variables cannot change, and neither the site nor the whole server can be backed up. To get the data back, [restore the backup next to the site](BACKUP-RECOVERY.md#restore-a-site-without-overwriting-production).
 
-Deployment or rolling restart applies the database settings. The app receives `PGHOST=/var/run/postgresql`, `PGPORT`, `PGDATABASE`, `PGUSER` and `PGPASSWORD`. Configure the application to use these variables. Keelstead also reserves `PGSERVICE` and `PGSERVICEFILE`. Remove conflicting settings before provisioning.
+### MySQL
+
+**New in v0.4.2.** A server has no MySQL until you add it, so it spends no memory on it. This needs [schema 30](#inventory-schema-30) for the databases.
+
+```bash
+keelstead database install mysql --dry-run
+keelstead database install mysql
+```
+
+- **It installs MySQL 8.0 from Ubuntu** and asks before it changes anything. No site restarts. It uses about 160 MB of memory while idle, and more when sites use it.
+- **No network port.** Only this server can reach MySQL, through `/var/run/mysqld/mysqld.sock`. A site gets that file only when it has a MySQL database.
+- **It can be repeated.** If it stops halfway, run it again.
+- **It never takes over another MySQL or MariaDB,** not even the data or settings of a removed one.
+- **It keeps no binary log.** A backup holds the state at its time, and nothing between two backups. That is the same as for PostgreSQL.
+
+What is different from PostgreSQL:
+
+- **The image needs `pdo_mysql`.** Without it, a database is refused before anything is made.
+- **The application gets `DB_SOCKET`** beside the other names, and `DB_HOST` is `localhost`. The usual Laravel configuration needs no change. No `PG*` names are supplied.
+- **MySQL cannot undo a table change that fails halfway.** A failed migration can leave some tables changed. Take a backup first. **Deploy update** makes and checks one, and names it when a migration fails.
+- **MyISAM, ARCHIVE and CSV tables are refused.** They cannot be copied reliably while the site runs. Use InnoDB, which is the default.
+- **A removed `migration` user can stay as a locked login.** MySQL runs a view, trigger or routine with the rights of the user that made it. If one is left, the login stays for it, and nobody can sign in with it. Until the database is removed, its name can only be used again for a `migration` user of the same database.
+
+### Connection settings
+
+Deployment or rolling restart applies the database settings. With PostgreSQL, the app receives `PGHOST=/var/run/postgresql`, `PGPORT`, `PGDATABASE`, `PGUSER` and `PGPASSWORD`. Configure the application to use these variables. Keelstead also reserves `PGSERVICE` and `PGSERVICEFILE`. Remove conflicting settings before provisioning.
 
 **New in v0.4.1.** On [schema 29](#inventory-schema-29), a site created from **Add site** also receives `DATABASE_URL`, `DB_URL`, `DB_CONNECTION`, `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME` and `DB_PASSWORD`. If you set any of these yourself, Keelstead supplies none of them. You can now set `DATABASE_URL` yourself on every site.
 
-**Further databases.** A database after the first gives the same eight variables with its own name in front, on every type of container site: `ANALYTICS_DATABASE_URL`, `ANALYTICS_DB_HOST` and so on. If you set any of the eight yourself, Keelstead supplies none of them for that database. The first database stays the main one, and **Run database migrations** works on that one only. A restart applies a new database's variables.
+**Further databases.** A database after the first gives the same eight variables, and `DB_SOCKET` for MySQL, with its own name in front, on every type of container site: `ANALYTICS_DATABASE_URL`, `ANALYTICS_DB_HOST` and so on. If you set any of them yourself, Keelstead supplies none of them for that database. The first database stays the main one, and **Run database migrations** works on that one only. A restart applies a new database's variables.
 
 ## Site creation and deployment
 

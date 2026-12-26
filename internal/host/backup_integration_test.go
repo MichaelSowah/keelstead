@@ -71,7 +71,9 @@ func TestBusyPostgresBackup(t *testing.T) {
 	s, err := m.Create(site.Spec{Type: "docker", Domain: "backup.test", Health: "/", Port: 8080})
 	must(t, err)
 	must(t, m.EnableUploads(s.Domain))
-	must(t, m.writeSite(s.Domain, func(db *inventory.Store, x site.Site) error { return planImportDB(db, &x, "db", read(t, m.host.key())) }))
+	must(t, m.writeSite(s.Domain, func(db *inventory.Store, x site.Site) error {
+		return planImportDB(db, &x, site.Database{Name: "db"}, read(t, m.host.key()))
+	}))
 	s, err = m.recorded(s.Domain)
 	must(t, err)
 	dir, err := m.host.uploadDir(s, false, 65532)
@@ -173,7 +175,7 @@ func queuedMigrationFixture(t *testing.T) (SiteManager, agent.Request) {
 	must(t, err)
 	setup := func(domain, image string) {
 		must(t, m.writeSite(domain, func(db *inventory.Store, s site.Site) error {
-			return planImportDB(db, &s, "app", read(t, m.host.key()))
+			return planImportDB(db, &s, site.Database{Name: "app"}, read(t, m.host.key()))
 		}))
 		must(t, m.Authorize(domain, stageRepo))
 		item, err := m.recorded(domain)
@@ -275,7 +277,7 @@ func TestSnapshotPostgresRestore(t *testing.T) {
 		_, err = m.ChangeSettings(d, map[string]site.Setting{"VALUE": {Value: d}})
 		must(t, err)
 		must(t, m.writeSite(d, func(db *inventory.Store, s site.Site) error {
-			return planImportDB(db, &s, "app", read(t, m.host.key()))
+			return planImportDB(db, &s, site.Database{Name: "app"}, read(t, m.host.key()))
 		}))
 		c, err := m.recorded(d)
 		must(t, err)

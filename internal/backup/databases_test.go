@@ -23,7 +23,11 @@ func TestSeveralDatabaseArchive(t *testing.T) {
 	s := site.Site{ID: "22222222-2222-4222-8222-222222222222", ServerID: server, Mode: "local", Database: main,
 		Spec: site.Spec{Domain: "shop.example.org", Type: "docker", Port: 8080, Health: "/"}}
 	describe := func(d site.Database) DatabaseCopy {
-		return DatabaseCopy{ID: d.ID, Name: d.Name, Engine: site.PostgreSQL, Version: "16.10", Database: d.Physical(), Owner: d.Role(true), App: d.Role(false), Snapshot: time.Now()}
+		engine, version := site.PostgreSQL, "16.10"
+		if d.MySQL() {
+			engine, version = site.MySQL, "8.0.46"
+		}
+		return DatabaseCopy{ID: d.ID, Name: d.Name, Engine: engine, Version: version, Database: d.Physical(), Owner: d.Role(true), App: d.Role(false), Snapshot: time.Now()}
 	}
 	key, err := age.GenerateX25519Identity()
 	if err != nil {
@@ -34,6 +38,9 @@ func TestSeveralDatabaseArchive(t *testing.T) {
 	archive := func(s site.Site, copies []DatabaseCopy, files ...string) []byte {
 		t.Helper()
 		env := Environment{Site: s, PostgreSQLMajor: 16, Database: main.Physical(), AppRole: main.Role(false), MigrationRole: main.Role(true), Databases: copies}
+		if s.Database.MySQL() {
+			env = Environment{Site: s, Databases: copies}
+		}
 		m := Manifest{ID: id, ServerID: server, Scope: s.ID, Schema: 30, KeyVersion: 1, Started: time.Now(), Environments: []Environment{env}}
 		var buf bytes.Buffer
 		err := Encrypt(t.Context(), &buf, key.Recipient(), &m, func(w *Writer) error {
@@ -64,6 +71,13 @@ func TestSeveralDatabaseArchive(t *testing.T) {
 	other.App = "someone"
 	unknown := describe(more)
 	unknown.Version = ""
+	// A first database on MySQL has the file of a further one.
+	onMySQL, mixed := s, both
+	onMySQL.Database = more
+	onMySQL.Database.Engine = site.MySQL
+	mixed.Further = []site.Database{onMySQL.Database}
+	wrong := describe(onMySQL.Database)
+	wrong.Engine = site.PostgreSQL
 	for name, c := range map[string]struct {
 		data []byte
 		good bool
@@ -71,6 +85,12 @@ func TestSeveralDatabaseArchive(t *testing.T) {
 		"older archive":        {archive(s, nil, "postgres.dump"), true},
 		"one database":         {archive(s, list[:1], "postgres.dump"), true},
 		"two databases":        {archive(both, list, "postgres.dump", second), true},
+		"two on MySQL":         {archive(onMySQL, []DatabaseCopy{describe(onMySQL.Database)}, second), true},
+		"two kinds":            {archive(mixed, []DatabaseCopy{list[0], describe(onMySQL.Database)}, "postgres.dump", second), true},
+		"MySQL without a list": {archive(onMySQL, nil, second), false},
+		"MySQL, old file name": {archive(onMySQL, []DatabaseCopy{describe(onMySQL.Database)}, "postgres.dump"), false},
+		"MySQL without a file": {archive(onMySQL, []DatabaseCopy{describe(onMySQL.Database)}), false},
+		"wrong server":         {archive(onMySQL, []DatabaseCopy{wrong}, second), false},
 		"no list":              {archive(both, nil, "postgres.dump", second), false},
 		"short list":           {archive(both, list[:1], "postgres.dump", second), false},
 		"other login":          {archive(both, []DatabaseCopy{list[0], other}, "postgres.dump", second), false},

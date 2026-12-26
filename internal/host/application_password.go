@@ -13,7 +13,6 @@ import (
 	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
-	"github.com/keelstead/keelstead/internal/postgres"
 	"github.com/keelstead/keelstead/internal/site"
 )
 
@@ -133,7 +132,7 @@ func (m SiteManager) ChangeApplicationPassword(ctx context.Context, domain, data
 			if e != nil {
 				return e
 			}
-			if e = m.tools.postgres().SetApplicationPassword(ctx, d, next); e != nil {
+			if e = m.tools.on(d.Engine).SetApplicationPassword(ctx, d, next); e != nil {
 				return e
 			}
 			return db.FinishPassword(key, s, d, false)
@@ -175,14 +174,14 @@ func (m SiteManager) openSecond(ctx context.Context, db *inventory.Store, key []
 	if u.Name == "" {
 		u = site.SecondLogin()
 	}
-	verifier, err := postgres.Verifier(next)
+	verifier, err := serverOf(d).Verifier(next)
 	if err != nil {
 		return false, err
 	}
 	if err = db.AddUser(s, d, u, verifier, key); err != nil {
 		return false, err
 	}
-	if err = m.tools.postgres().AddUser(ctx, d, u, verifier); errors.Is(err, site.ErrNameTaken) {
+	if err = m.tools.on(d.Engine).AddUser(ctx, d, u, verifier); errors.Is(err, site.ErrNameTaken) {
 		return false, errors.Join(err, db.DropUser(d.ID, u.Name))
 	}
 	if err != nil {
@@ -199,7 +198,7 @@ func (m SiteManager) closeSecond(ctx context.Context, db *inventory.Store, _ []b
 	if err = db.StopUser(s, d, second.DatabaseUser); err != nil {
 		return err
 	}
-	if err = m.tools.postgres().RemoveUser(ctx, d, second.DatabaseUser, ""); err != nil {
+	if err = m.tools.on(d.Engine).RemoveUser(ctx, d, second.DatabaseUser, ""); err != nil {
 		return err
 	}
 	return db.FinishUser(d, second.Name)

@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/inventory"
-	"github.com/keelstead/keelstead/internal/postgres"
 	"github.com/keelstead/keelstead/internal/routing"
 	"github.com/keelstead/keelstead/internal/site"
 	"github.com/keelstead/keelstead/internal/static"
@@ -58,8 +57,8 @@ func (l layout) publishInventory(ctx context.Context, live, db *inventory.Store,
 	return dir.Sync()
 }
 
-func planImportDB(db *inventory.Store, s *site.Site, name string, key []byte) error {
-	d, err := db.PlanCopy(*s, name, key)
+func planImportDB(db *inventory.Store, s *site.Site, original site.Database, key []byte) error {
+	d, err := db.PlanCopy(*s, original, key)
 	if err != nil {
 		return err
 	}
@@ -84,7 +83,7 @@ func restoreDB(ctx context.Context, db *inventory.Store, s site.Site, d site.Dat
 	if err != nil {
 		return err
 	}
-	return postgres.Restore(ctx, d, path, app, ddl, retired)
+	return serverOf(d).Restore(ctx, d, path, app, ddl, retired)
 }
 
 // closeDatabases ends the access to databases that no site will use.
@@ -92,7 +91,7 @@ func closeDatabases(cause error, list []site.Database) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	for _, d := range list {
-		cause = errors.Join(cause, fmt.Errorf("unpublished database %s requires cleanup", d.Physical()), postgres.Disable(ctx, d))
+		cause = errors.Join(cause, fmt.Errorf("unpublished database %s requires cleanup", d.Physical()), serverOf(d).Disable(ctx, d))
 	}
 	return cause
 }
@@ -211,7 +210,7 @@ func (m SiteManager) RestoreSite(ctx context.Context, id, path, domain, confirm 
 		if e = db.CheckSetupChoice(src); e != nil {
 			return e
 		}
-		if src.Database.ID != "" && (env.PostgreSQLMajor != 16 || env.Database != src.Database.Physical()) {
+		if src.Database.ID != "" && !src.Database.MySQL() && (env.PostgreSQLMajor != 16 || env.Database != src.Database.Physical()) {
 			return errors.New("invalid source database")
 		}
 		var dumps []string
@@ -219,11 +218,11 @@ func (m SiteManager) RestoreSite(ctx context.Context, id, path, domain, confirm 
 			if d.State != "complete" {
 				return errors.New("invalid source database")
 			}
-			if e = planImportDB(db, &s, d.Name, key); e != nil {
+			if e = planImportDB(db, &s, d, key); e != nil {
 				return e
 			}
 			dumps = append(dumps, filepath.Join(sitePayload(tmp, src), backup.DumpName(src, d)))
-			if e = postgres.CheckRestore(ctx, s.Databases()[i], dumps[i]); e != nil {
+			if e = serverOf(d).CheckRestore(ctx, s.Databases()[i], dumps[i]); e != nil {
 				return e
 			}
 		}

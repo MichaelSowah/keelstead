@@ -469,7 +469,7 @@ func deploymentRefusal(err error) agent.Result {
 		switch code {
 		case "insufficient_storage":
 			return agent.Result{State: agent.Failed, Info: agent.BackupStorageFailure}
-		case "capacity", "drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "domain_taken", "setup_upgrade", "database_upgrade", "database_limit", "user_limit", "user_incomplete", "not_found", "name_taken", "name_reserved", "candidate_pending", "site_stopped", "deployment_required", "migration_target", "database_incomplete", "setup_pending", "settings_pending", "dns_unavailable", "unavailable":
+		case "capacity", "drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "domain_taken", "setup_upgrade", "database_upgrade", "engine_missing", "mysql_driver_missing", "database_limit", "user_limit", "user_incomplete", "not_found", "name_taken", "name_reserved", "candidate_pending", "site_stopped", "deployment_required", "migration_target", "database_incomplete", "setup_pending", "settings_pending", "dns_unavailable", "unavailable":
 			return agent.Result{State: agent.Failed, Info: string(code)}
 		}
 	}
@@ -530,7 +530,7 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 		} else if receipt.ID != "" {
 			return agent.Result{State: agent.Review, Info: "verify archive and backup history"}
 		} else if errors.Is(err, database.ErrDumpCleanup) {
-			return agent.Result{State: agent.Review, Info: "check PostgreSQL dump cleanup and backup history"}
+			return agent.Result{State: agent.Review, Info: "check database dump cleanup and backup history"}
 		} else if errors.Is(err, errYield) || errors.Is(err, context.Canceled) || ctx.Err() == context.Canceled {
 			return agent.Result{State: agent.Cancelled, Info: "backup stopped, check history for any fallback archives"}
 		} else if storageError(err) {
@@ -617,7 +617,7 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 			return agent.Result{State: agent.Cancelled, Info: errPromotionCancelled.Error()}
 		}
 		if r.Operation == "update" && errors.Is(err, database.ErrDumpCleanup) {
-			return agent.Result{State: agent.Review, Info: "check PostgreSQL dump cleanup and backup history"}
+			return agent.Result{State: agent.Review, Info: "check database dump cleanup and backup history"}
 		}
 		// Never return application output, command lines or service errors.
 		result := agent.Result{State: agent.Failed, Info: "inspect site status and backup history"}

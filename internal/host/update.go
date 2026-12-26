@@ -143,7 +143,7 @@ var laravelMigrate = []string{"php", "artisan", "migrate", "--force"}
 // developer. They would change a database Keelstead never backed up.
 func migrationTarget(db *inventory.Store, s site.Site, names bool) error {
 	saved, err := db.Settings(s, s.Config, nil)
-	if err == nil && (!names || s.ConnectionNames(saved) == nil) {
+	if err == nil && (!supplied(s.Database, names) || s.ConnectionNames(s.Database.Engine, saved) == nil) {
 		err = agent.Refusal("migration_target")
 	}
 	return err
@@ -170,7 +170,7 @@ func (m SiteManager) migrateLaravel(ctx context.Context, db *inventory.Store, s 
 		return err
 	}
 	// Laravel always leaves its own table.
-	empty, err := m.tools.postgres().Empty(ctx, s.Database)
+	empty, err := m.tools.on(s.Database.Engine).Empty(ctx, s.Database)
 	if err != nil {
 		return errors.Join(agent.Refusal("unavailable"), err)
 	}
@@ -197,8 +197,12 @@ func (r *reply) Write(p []byte) (int, error) {
 //go:embed target.php
 var targetScript string
 
-func targetCommand(token, database, user string) []string {
-	return []string{"php", "-r", strings.TrimPrefix(targetScript, "<?php"), "--", token, database, user}
+func targetCommand(token string, d site.Database) []string {
+	engine := site.PostgreSQL
+	if d.MySQL() {
+		engine = site.MySQL
+	}
+	return []string{"php", "-r", strings.TrimPrefix(targetScript, "<?php"), "--", token, d.Physical(), d.Role(true), engine}
 }
 
 // confirmTarget asks the image which database its migrations would use,
@@ -208,7 +212,7 @@ func (m SiteManager) confirmTarget(ctx context.Context, db *inventory.Store, s s
 	sum := sha256.Sum256([]byte(token))
 	out := reply{want: hex.EncodeToString(sum[:])}
 	code, err := m.runLocked(ctx, db, s, RunOptions{probe: true, Image: c.Image, Names: c.Names,
-		Args: targetCommand(token, s.Database.Physical(), s.Database.Role(true))}, &out)
+		Args: targetCommand(token, s.Database)}, &out)
 	if err != nil {
 		return err
 	}

@@ -1,0 +1,195 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Runs as root inside the disposable guest of ../folder/sites.sh only. The
+# command that installs MySQL, beside sites that must not notice it.
+import signal
+import sys
+
+sys.path.insert(0, '/root/lab')
+import setup
+from setup import *
+from continuity import Crowd
+
+INSTALL = ['database', 'install', 'mysql']
+FILES = ['/etc/tmpfiles.d/keelstead-mysql.conf', '/etc/systemd/system/mysql.service.d/keelstead.conf', '/etc/mysql/mysql.conf.d/keelstead.cnf']
+SOCKET = '/var/run/mysqld/mysqld.sock'
+
+
+def nothing():
+    """MySQL left no trace."""
+    left = [f for f in [*FILES, '/etc/mysql', '/var/lib/mysql', '/usr/sbin/mysqld'] if os.path.exists(f)]
+    assert not left and 'mysql-server' not in run('dpkg', '-l').stdout, left
+
+
+def running():
+    """When everything that serves sites was started."""
+    names = run('docker', 'ps', '-q', '--no-trunc').stdout.split()
+    containers = run('docker', 'inspect', '-f', '{{.Name}} {{.State.StartedAt}} {{.RestartCount}}', *names).stdout
+    units = run('systemctl', 'show', '-p', 'Id,MainPID,ActiveEnterTimestampMonotonic', 'docker', 'caddy', 'postgresql@16-main', 'keelstead-agent').stdout
+    return sorted(containers.splitlines()), units
+
+
+def mounts(site):
+    name = run('docker', 'ps', '-q', '--filter', 'label=dev.keelstead.site=' + site.id()).stdout.split()[0]
+    return run('docker', 'inspect', '-f', '{{range .Mounts}}{{.Destination}}:{{.RW}} {{end}}', name).stdout
+
+
+def engine(web):
+    status, got = web.call('GET', 'server/services')
+    assert status == 200, (status, got)
+    [mysql] = [e for e in got['databaseEngines'] if e['name'] == 'mysql']
+    return mysql, [s for s in got['services'] if s['name'] == 'mysql']
+
+
+def wants(web, **change):
+    """What the form answers for a new site with MySQL."""
+    form = {**FORM, 'domain': 'wants.test', 'image': REPOSITORY + ':one', 'digest': tags['one'], **change}
+    return web.call('POST', 'environments/setup/preview', form)
+
+
+def pid():
+    return run('systemctl', 'show', '-p', 'MainPID', '--value', 'mysql').stdout.strip()
+
+
+def main():
+    install('overlay2', True)
+    listen(5015, Tagged)
+    for tag in ['one', 'two', 'plain-1']:
+        tags[tag] = load(tag).split('@')[1]
+    tags['bare-1'] = sites.publish('php', 1).split('@')[1]
+    web = setup.operator = Browser()
+    env, job = create(web, 'before.test', 'bare-1', preset='generic php', healthPath='/', encryptionKey=None, database=False, databaseEngine=None, migrate=False, workers=0, scheduler=False)
+    assert job['state'] == 'succeeded', job
+    packages()
+
+    # Before it is there.
+    found, listed = engine(web)
+    assert (found['available'], found['reason'], found['command'], listed) == (False, 'not_installed', 'keelstead database install mysql', []), (found, listed)
+    status, reply = wants(web)
+    assert (status, reply['code']) == (409, 'engine_missing'), (status, reply)
+    refused('keelstead database install mysql', 'database', 'create', 'before.test', 'early', '--engine=mysql')
+    nothing()
+    ok('without MySQL, every way to a MySQL database names the command')
+
+    out = ks(*INSTALL, '--dry-run')
+    assert all(f in out for f in FILES) and 'No' not in out.split('Network:')[0], out
+    nothing()
+    assert run('keelstead', *INSTALL, ok=False, stdin=subprocess.DEVNULL).returncode != 0
+    nothing()
+    ok('a dry run and an unanswered question change nothing')
+
+    for path in ['/var/lib/mysql/ibdata1', '/etc/mysql/mysql.conf.d/mysqld.cnf']:
+        os.makedirs(os.path.dirname(path))
+        pathlib.Path(path).write_text('mine')
+        refused('does not take it over', *INSTALL)
+        assert pathlib.Path(path).read_text() == 'mine' and not os.path.exists(FILES[0])
+        shutil.rmtree('/etc/mysql' if path.startswith('/etc') else '/var/lib/mysql')
+    nothing()
+    ok('the data or the settings of another MySQL stop it')
+
+    # Close the terminal at several moments, then finish.
+    before, crowd = running(), Crowd('before.test', '/')
+    seen = []
+    for wait in [.3, 1, 2, 3, 4, 5, 6, 8]:
+        child, fd = pty.fork()
+        if child == 0:
+            os.execvp('keelstead', ['keelstead', *INSTALL])
+        end, out = time.time() + 20, b''
+        while b'[y/N]' not in out and b'Nothing to do' not in out and time.time() < end:
+            if select.select([fd], [], [], .2)[0]:
+                try:
+                    out += os.read(fd, 4096)
+                except OSError:
+                    break
+        if b'[y/N]' in out:
+            os.write(fd, b'y\n')
+            time.sleep(wait)
+        os.killpg(child, signal.SIGKILL)
+        os.close(fd)
+        os.waitpid(child, 0)
+        seen.append(run('dpkg-query', '-W', '-f=${db:Status-Status}', 'mysql-server-8.0', ok=False).stdout.split()[-1:])
+    print('     package after each stop:', seen, flush=True)
+    confirm(*INSTALL, times=0 if engine(web)[0]['available'] else 1)
+    _, failed = crowd.close()
+    assert running() == before and not any(failed.values()), (before, running(), failed)
+    ok('killed at 8 moments and finished; no container, Docker, Caddy or PostgreSQL restarted and no request failed')
+
+    ports = run('ss', '-lntup').stdout
+    assert 'mysqld' not in ports and ':3306' not in ports, ports
+    assert admin("select concat(@@skip_networking, @@log_bin, @@performance_schema)") == '100'
+    first = pid()
+    assert 'Nothing to do' in ks(*INSTALL) and pid() == first
+    found, [listed] = engine(web)
+    assert found['available'] and 'reason' not in found and listed['state'] == 'running', (found, listed)
+    ok('no network port; a repeated command does nothing')
+
+    env, job = create(web, 'shop.test', 'one')
+    assert job['state'] == 'succeeded', job
+    works('shop.test', env)
+    before, shop = Site('before.test'), Site('shop.test')
+    assert '/var/run/mysqld' in mounts(shop) and 'true' not in [m.split(':')[1] for m in mounts(shop).split() if 'mysqld' in m], mounts(shop)
+    assert 'mysqld' not in mounts(before) and 'postgresql' not in mounts(shop), (mounts(before), mounts(shop))
+    ok('only the site with a MySQL database has the socket, read-only')
+
+    # A refused database must leave nothing behind.
+    refused('pdo_mysql', 'database', 'create', 'before.test', 'nodriver', '--engine=mysql')
+    refused('pdo_pgsql', 'database', 'create', 'shop.test', 'nodriver', '--engine=postgresql')
+    assert 'nodriver' not in admin('show databases') and 'nodriver' not in setup_postgres()
+    ok('an image without the driver is refused before a database exists')
+
+    status, got = web.call('GET', 'server/storage')
+    assert status == 200 and 'mysql' in json.dumps(got), got
+    # A worker of Laravel ends when it loses its database, and starts again.
+    def web_only():
+        return [c for c in running()[0] if re.match(r'/keelstead-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12} ', c)]
+    started = web_only()
+    assert len(started) == 2, running()
+    run('systemctl', 'restart', 'mysql')
+    assert state('shop.test')['driver'] == 'mysql' and web_only() == started, (started, running())
+    works('shop.test', env)
+    ok('after a restart of MySQL the site finds the new socket without a restart')
+
+    run('systemctl', 'stop', 'mysql')
+    found, [listed] = engine(web)
+    assert (found['available'], found['reason']) == (False, 'stopped') and listed['state'] != 'running', (found, listed)
+    r = run('keelstead', 'doctor', ok=False)
+    assert r.returncode and 'MySQL' in r.stdout, r.stdout
+    waiting, job = create(web, 'wants.test', 'one')
+    print('     a setup meanwhile:', job['resultCode'], [s['id'] for s in job['stages'] if s['state'] == 'failed'], flush=True)
+    assert (job['state'], job['next']) == ('failed', 'continue') and offline('wants.test'), job
+    assert run('keelstead', 'site', 'backup', 'shop.test', ok=False).returncode and web.call('GET', 'environments/%s/databases' % env)[0] == 200
+    expect('before.test', (200, '1|/app|public'))
+    run('systemctl', 'start', 'mysql')
+    ks('site', 'backup', 'shop.test')
+    _, (_, job) = proceed(web, waiting)
+    assert job['state'] == 'succeeded', job
+    works('wants.test', waiting)
+    ok('a stopped MySQL is reported, only its own sites notice, and a setup continues afterwards')
+
+    # As at boot: Docker may start the sites before MySQL has a socket.
+    run('systemctl', 'stop', 'docker', 'docker.socket', 'mysql')
+    shutil.rmtree('/run/mysqld')
+    run('systemd-tmpfiles', '--create')
+    run('systemctl', 'start', 'docker')
+    time.sleep(3)
+    run('systemctl', 'start', 'mysql')
+    for _ in range(60):
+        if get('shop.test', '/ks')[0] == 200:
+            break
+        time.sleep(1)
+    works('shop.test', env)
+    # Docker waits longer before each new start of a worker, up to a minute.
+    for _ in range(24):
+        if run('keelstead', 'site', 'reconcile', ok=False).returncode == 0 and run('keelstead', 'doctor', ok=False).returncode == 0:
+            break
+        time.sleep(5)
+    ks('doctor')
+    ok('sites that start before MySQL find it later')
+    print('SETUP-OK')
+
+
+def setup_postgres():
+    return run('runuser', '-u', 'postgres', '--', 'psql', '-tAc', 'select datname from pg_database').stdout
+
+
+if __name__ == '__main__':
+    main()

@@ -32,11 +32,11 @@ func TestConnection(t *testing.T) {
 		}
 	}
 	php := Spec{Type: "php"}
-	if len(php.ConnectionNames(map[string]Setting{"APP_KEY": {}})) != 8 || (Spec{Type: "docker"}).ConnectionNames(nil) != nil {
+	if len(php.ConnectionNames(PostgreSQL, map[string]Setting{"APP_KEY": {}})) != 8 || (Spec{Type: "docker"}).ConnectionNames(PostgreSQL, nil) != nil {
 		t.Fatal("wrong names")
 	}
 	for _, name := range connectionNames {
-		if php.ConnectionNames(map[string]Setting{name: {}}) != nil {
+		if php.ConnectionNames(PostgreSQL, map[string]Setting{name: {}}) != nil {
 			t.Fatal(name, "mixed with managed values")
 		}
 	}

@@ -4,6 +4,7 @@
 package host
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -44,6 +45,7 @@ type setupDocker struct {
 	// What the image check answers, and whether migrations miss our database.
 	definition string
 	elsewhere  bool
+	runtime    string
 	// How often the image was asked for its database, and with what.
 	asked   int
 	target  []string
@@ -54,7 +56,9 @@ type setupDocker struct {
 	crash   func()
 }
 
-func (d *setupDocker) Runtime(context.Context, site.Site) (string, error) { return frankenRuntime, nil }
+func (d *setupDocker) Runtime(context.Context, site.Site) (string, error) {
+	return cmp.Or(d.runtime, frankenRuntime), nil
+}
 func (d *setupDocker) Pull(ctx context.Context, image string) (string, error) {
 	if d.pull != nil {
 		if err := d.pull(); err != nil {
@@ -164,6 +168,7 @@ func (d *setupDocker) CheckDefinition(context.Context, site.Site, []string) stri
 }
 
 type setupPostgres struct {
+	managedPostgres
 	provisions int
 	removed    []string
 	fail, dump func() error
@@ -1076,7 +1081,7 @@ func TestMigrationsAskTheImage(t *testing.T) {
 	if out := h.Execute(t.Context(), j, r, func() bool { return true }); out.State != agent.Success {
 		t.Fatal(out)
 	}
-	if want := []string{s.Database.Physical(), s.Database.Role(true)}; !slices.Equal(h.docker.target[1:], want) || !slices.Contains(h.docker.command.Values, "DB_USERNAME="+want[1]) {
+	if want := []string{s.Database.Physical(), s.Database.Role(true), "postgresql"}; !slices.Equal(h.docker.target[1:], want) || !slices.Contains(h.docker.command.Values, "DB_USERNAME="+want[1]) {
 		t.Fatal(h.docker.target)
 	}
 }

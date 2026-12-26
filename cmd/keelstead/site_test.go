@@ -38,7 +38,7 @@ type testSites struct {
 	databaseErr error
 }
 
-func (s *testSites) SiteDatabase(context.Context, string) (site.Database, error) {
+func (s *testSites) SiteDatabase(context.Context, string, string) (site.Database, error) {
 	return site.Database{Name: "app", State: "complete"}, s.databaseErr
 }
 func (s *testSites) Lifecycle(ctx context.Context, domain, action string, expected int64) error {
