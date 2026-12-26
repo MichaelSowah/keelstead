@@ -13,7 +13,7 @@ export default {
   setup: useDashboard,
   methods: {
     liveRuntime(p) {
-      return this.s.live && !this.curr?.privateRecovery && ['Workers', 'Environment'].includes(p)
+      return this.s.live && !this.curr?.privateRecovery && p === 'Workers'
     }
   }
 }

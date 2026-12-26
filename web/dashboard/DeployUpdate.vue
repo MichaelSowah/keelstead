@@ -4,7 +4,6 @@ import { useDashboard } from './context.js'
 import { databaseBlock } from './database.js'
 import { versions } from './data.js'
 import FlowSelect from './FlowSelect.vue'
-import ReviewPassword from './ReviewPassword.vue'
 const { s, go, clone } = useDashboard()
 // The console passes its own flow. Fields it cannot send yet stay disabled.
 const props = defineProps({ flow: Object })
@@ -17,7 +16,7 @@ const databaseIssue = computed(() => databaseBlock(a))
 const backupBlocked = computed(() => !!databaseIssue.value && (plan.migrate || plan.backup))
 // The server says whether the active image is a Laravel application, and why
 // its migrations cannot run.
-const laravel = computed(() => s.live ? plan.a.db[0]?.migrations : a.settings['Build preset'] === 'Laravel')
+const laravel = computed(() => s.live ? plan.a.db.find((d) => d.main)?.migrations : a.settings['Build preset'] === 'Laravel')
 const blocked = computed(() => s.live && !locked.value ? flow.migrationNote(laravel.value) : '')
 function stage() {
   clone(a, null, plan.source + ' · ' + plan.title, plan.migration)
@@ -98,7 +97,7 @@ function stage() {
         <p class="row" role="status">
           <Icon name="lock-keyhole" /> Back up before updating · Required for migrations
         </p>
-        <slot name="password"><ReviewPassword /></slot>
+        <slot name="password" />
       </template>
       <UCheckbox v-else-if="a.db.length" v-model="plan.backup" :disabled="plan.retry" label="Back up the site before updating" />
       <p v-if="backupBlocked" class="banner" role="status">

@@ -49,7 +49,11 @@ export function databaseBlock(site) {
 }
 
 export function guardDatabaseAction(site, action) {
-  const reason = databaseBlock(site)
+  return disableAction(action, databaseBlock(site))
+}
+
+// Keep the button visible and say why it cannot be used.
+export function disableAction(action, reason) {
   if (reason) action.attrs = { ...action.attrs, disabled: true, title: reason, 'aria-description': reason }
   return action
 }
@@ -58,9 +62,10 @@ export function databaseRecords(
   sites,
   current,
   users,
-  { table, row, label, pill, act, backup, newDB, dbUser, dbAction }
+  { table, row, label, pill, act, backup, newDB, dbUser, dbAction, blocked = () => '' }
 ) {
-  const open = (title, verb, site, db, user) => act(title, () => dbAction(verb, site, db, user))
+  const open = (title, verb, site, db, user) =>
+    disableAction(act(title, () => dbAction(verb, site, db, user)), blocked(site, verb))
   const available = (site, db) => !site.importing && !site.protection && !db.removing && db.status === 'ready'
   if (users) {
     const rows = sites.flatMap((site) =>
@@ -96,7 +101,7 @@ export function databaseRecords(
       'User|Database|Permission',
       rows,
       sites.some((site) => site.db.some((db) => available(site, db)))
-        ? act('Add user', () => dbUser(current), 'plus')
+        ? disableAction(act('Add user', () => dbUser(current), 'plus'), current && blocked(current, 'database-user-add'))
         : null,
       'Create a database to add users.'
     )
@@ -106,7 +111,7 @@ export function databaseRecords(
       const setup = !db.removing && db.status === 'incomplete'
       const app = db.users.find((u) => u.permission === 'application')
       const password = app?.status === 'incomplete'
-      let status = db.applied ? 'Ready' : 'Restart required'
+      let status = db.applied ? 'Ready' : site.registered ? 'Not deployed' : 'Restart required'
       if (site.stopped) status = 'Site stopped'
       if (password) status = 'Application password unfinished'
       if (db.status === 'provisioning') status = 'Setting up'
@@ -147,7 +152,7 @@ export function databaseRecords(
     rows,
     guardDatabaseAction(
       current,
-      act('New database', () => newDB(current), 'plus')
+      disableAction(act('New database', () => newDB(current), 'plus'), current && blocked(current, 'database-create'))
     ),
     'No databases yet. The first database will be the main one.'
   )
@@ -165,8 +170,7 @@ export function importProblem(file, engine) {
   return ''
 }
 
-export const driverMessage =
-  'The image is missing pdo_mysql. Add the PHP extension and try again. Nothing changed.'
+export const driverMessage = dataMessages.mysql_driver_missing
 export function databaseConflict(db, others) {
   const taken = (name) => others.some((item) => item.users.some((u) => u.name === name))
   if (others.some((item) => item.name === db.name) || taken(applicationUser(db.name))) return 'name'

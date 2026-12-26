@@ -30,7 +30,9 @@ function retry() {
   <DatabaseDialog v-if="flow.database" :model="flow.database" @close="flow.database = null">
     <template #password><ReviewPassword /></template>
   </DatabaseDialog>
-  <VariableEditor v-if="flow.variable" />
+  <VariableEditor v-if="flow.variable">
+    <template #password><ReviewPassword /></template>
+  </VariableEditor>
   <div class="guide" v-if="flow.page">
     <CreateSite :flow="flow" v-if="['new', 'configure'].includes(flow.page)">
       <template #notice>Design review only. Nothing is published.</template>
@@ -132,7 +134,9 @@ function retry() {
         >
       </template>
     </div>
-    <DeployUpdate v-else-if="flow.page === 'update'" :key="a.id" />
+    <DeployUpdate v-else-if="flow.page === 'update'" :key="a.id">
+      <template #password><ReviewPassword /></template>
+    </DeployUpdate>
     <div v-else-if="flow.page === 'visit'" class="flowNarrow">
       <UButton class="link backLink" variant="link" @click="go('Overview', a)"
         ><Icon name="arrow-left" /> Overview</UButton

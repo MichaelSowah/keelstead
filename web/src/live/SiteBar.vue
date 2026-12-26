@@ -1,5 +1,7 @@
 <script setup>
 // The approved site buttons, with the running change and its result below.
+import DatabaseNotice from '../../dashboard/DatabaseNotice.vue'
+import { unfinishedDatabase } from '../../dashboard/database.js'
 import SiteResult from '../../dashboard/SiteResult.vue'
 import { computed } from 'vue'
 import { useDashboard } from '../../dashboard/context.js'
@@ -31,5 +33,6 @@ const reason = computed(() => (working.value ? 'Wait for the running change to f
       </UButton>
     </template>
   </div>
+  <div v-if="unfinishedDatabase(curr)" class="reviewResults"><DatabaseNotice /></div>
   <SiteResult />
 </template>

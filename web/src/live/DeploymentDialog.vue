@@ -1,7 +1,5 @@
 <script setup>
-import { valueError } from '../../dashboard/siteDraft.js'
 import RuntimeFields from './RuntimeFields.vue'
-import { rememberSetting, forgetSetting } from './runtime'
 import PublishWarning from "./PublishWarning.vue"
 import FolderNotes from './FolderNotes.vue'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
@@ -71,10 +69,8 @@ const stageName = ref(site.prepared?.domain || '')
 const clone = ['stage-prepare', 'stage-create', 'stage-seed'].includes(action)
 const runtime=model.runtime
 const row=runtime?.row
-const setting=verb==='env-set'
-const fields=ref({group:row?.group||'',name:row?.name||'',value:'',empty:false,kind:row && !row.secret?'setting':'secret',replicas:row?.desired||1,drainSeconds:30,definitionId:'',queues:''})
-const database = verb==='database-create'
-const runtimeEdit=runtime && ['database-create','worker-scale','worker-enable','scheduler-enable','env-set'].includes(verb)
+const fields=ref({group:row?.group||'',replicas:row?.desired||1,drainSeconds:30,definitionId:'',queues:''})
+const runtimeEdit=runtime && ['worker-scale','worker-enable','scheduler-enable'].includes(verb)
 const timer = model.timer
 // A new schedule starts empty. A suggested time is easy to save by mistake
 // after changing only the minutes.
@@ -85,7 +81,6 @@ const verifyOnly = archive && verb.endsWith('-verify')
 // Only the server knows what a review asks for.
 const asks = computed(() => review.value ? needs(review.value.requires) : null)
 const editable = (timer && !timer.remove) || runtimeEdit || chooseOrigin || ['stage-prepare', 'launch', 'memory', 'approve-origin', 'approve-repository', 'activate'].includes(action)
-const apply='Restart or deploy to apply changes to the web app and processes. The current release stays on its saved settings. Changing settings may prevent rollback.'
 const transferNote = 'The server sends the encrypted archive and an unencrypted metadata receipt to the configured destination. It reads both back to verify them. Local sets remain available if sending fails.'
 const advice = {
   'copy-uploads':'Stop production in Keelstead before copying. It stays stopped until you start it again. Keelstead blocks managed writers. A host administrator can still change files directly. A detected change stops the copy. Database masking does not sanitize uploaded files.',
@@ -95,9 +90,6 @@ const advice = {
   'site-backup-offsite':'Includes this site’s database and uploads when configured.',
   'site-verify':'Check the size and checksum of the local ciphertext. This does not test a restore.',
   'host-verify':'Check the size and checksum of the local ciphertext. This does not test a restore.',
-  'database-create':'Use a private socket with credentials supplied by Keelstead. Deploy or restart separately to apply the connection settings.',
-  'env-set': 'The previous value cannot be read. '+apply,
-  'env-unset': 'Remove this name from the next configuration. '+apply,
   'uploads-enable':'This cannot be undone. Deploy or restart to mount /uploads. Backups retain this data. Active and candidate containers share it, even when a candidate fails. Staging starts with separate, empty storage.',
   'worker-scale':'Only the replica count changes. Excess workers drain in parallel. A stuck drain still uses resources and prevents growth.',
   'worker-disable':'Drain all slots and remove the group. Recreating a custom command requires the CLI.',
@@ -125,9 +117,6 @@ const input = computed(() => {
   if (timer) return timer.remove ? {} : {daily:daily.value,mode:remote.value?'offsite':'local'}
   if (archive) return archive.archiveId ? {archiveId:archive.archiveId} : verb==='host-backup' ? {mode:model.offsite?'offsite':'local'} : {}
   switch (action) {
-    case 'database-create':return {name:runtime.reserved || f.name}
-    case 'env-set':return {name:f.name,mode:row?'replace':'add',kind:f.kind,value:f.value}
-    case 'env-unset':return {name:row.name}
     case 'worker-scale':return {group:f.group,replicas:Number(f.replicas)}
     case 'worker-disable':return {group:f.group}
     case 'worker-enable':return {group:f.group,replicas:Number(f.replicas),definitionId:f.definitionId,drainSeconds:Number(f.drainSeconds),...(f.definitionId==='laravel-queue-v1' && f.queues && {queues:f.queues})}
@@ -150,13 +139,7 @@ const input = computed(() => {
 const invalidRuntime=computed(()=>{
   if (!runtimeEdit || review.value) return ''
   const v=input.value
-  if (database && !/^[a-z][a-z0-9_]{0,30}$/.test(v.name)) return 'Start with a lowercase letter. Use up to 31 lowercase letters, digits or underscores.'
   const valid=s=>/^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/.test(s)
-  if (setting) {
-    if(!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(v.name)) return 'Use a variable name of up to 128 letters, digits or underscores. Start with a letter or underscore.'
-    if (!v.value && !fields.value.empty) return 'Enter a replacement or confirm an empty value.'
-    return valueError(v.name, v.value)
-  }
   if (verb.startsWith('worker-') && !valid(v.group)) return 'Group names use 1–32 lowercase letters, digits or internal hyphens.'
   if (v.queues && (v.queues.split(',').length>4 || !v.queues.split(',').every(valid))) return 'Use up to four valid queue names without spaces.'
   if (verb.endsWith('-enable') && !v.definitionId) return 'Choose a command.'
@@ -170,9 +153,8 @@ const facts = computed(() => {
   if (timer) return [['Scope',timer.server?'Entire server':site.name],['Current',p.priorDaily ? p.priorDaily+' UTC · '+(p.priorOffsite?'Local + off-site':'Local'):'No schedule'],['After confirmation', timer.remove?'Disabled':selection.daily+' UTC · '+(selection.mode==='local'?'Local':'Local + off-site')],
     ...(timer.remove ? [] : [['Next daily run',nextDaily(selection.daily)]])]
   if (archive) return [['Scope',archive.server?'Entire server':site.name],['Archive',selection.archiveId],['Destination',verifyOnly || selection.mode==='local'?'Local':'Configured off-site collection']].filter(([,v])=>v)
-  if (database) return [['Environment ID',site.id],['Database',p.database],['Engine','PostgreSQL 16'],['Owner','Managed migration role'],['Action',p.continuing?'Continue existing setup':'Create private database']]
   if (runtime) return [
-    ['Environment',stage?'Staging':'Production'],['Variable',selection.name],['Type',selection.kind],['Change',selection.mode],
+    ['Environment',stage?'Staging':'Production'],
     ['Settings','r'+p.config],['Group',selection.group],['Active release',p.release],
     ['Command',p.command?.join(' ') || p.definitionId || (row?.drainSeconds?'Custom command':'')],
     ['Drain limit',p.drainSeconds && p.drainSeconds+' s'],
@@ -218,13 +200,7 @@ const ready = computed(() => {
   return (!asks.value.domain || domain.value === p.domain) &&
     (!p.publish || acknowledged.value) && (!asks.value.password || password.value.length > 0)
 })
-let accepted = false
-function discardDraft() {
-  if (!accepted && setting && review.value?.draftId && !uncertain.value && !model.sending)
-    model.send('env-set/cancel',site.id,new AbortController().signal,{draftId:review.value.draftId}).catch(()=>{})
-}
 function edit() {
-  discardDraft()
   if (review.value?.publish) model.title = 'Activate release'
   domainBlur.value = sourceBlur.value = false
   review.value = null
@@ -241,19 +217,8 @@ async function submit() {
   try {
     if (!p) {
       selection = input.value
-      const pending = model.send(verb, site.id, signal, selection)
-      if(setting){
-        fields.value.value=''
-        fields.value.empty=false
-        selection={name:selection.name,kind:selection.kind,mode:selection.mode}
-      }
-      const result = await pending
-      if(setting){
-        if(!validID(result?.draftId)) throw new Failure()
-        selection.draftId=result.draftId
-      }
+      const result = await model.send(verb, site.id, signal, selection)
       if ((timer?.server || archive?.server) && !validID(result?.serverId)) throw new Failure()
-      if(database && result?.database !== selection.name) throw new Failure()
       if (result?.action !== verb || result.domain !== site.name || result.revision !== site.rev ||
           (clone && result.stageDomain !== selection.stageDomain) ||
           !/^[a-f0-9]{64}$/.test(result.planDigest) || !needs(result.requires) || typeof result.publish !== 'boolean' ||
@@ -306,12 +271,9 @@ async function submit() {
       password.value = ''
       await verify
     }
-    if (setting) rememberSetting(site.id,key)
     sent = true
     const result = await model.send(verb, site.id, signal, submission, key)
     if (!validID(result?.jobId)) throw new Failure()
-    accepted = true
-    if (setting) forgetSetting(site.id,key)
     const processTarget = verb.startsWith('worker-') ? {group:selection.group, count:selection.replicas || 0}
       : verb.startsWith('scheduler-') ? {count:verb==='scheduler-enable' ? 1 : 0} : undefined
     if (['stage-create','stage-seed'].includes(verb)) model.nextReview = [
@@ -322,7 +284,6 @@ async function submit() {
   } catch (e) {
     if (signal.aborted) return
     if (sent) uncertain.value = !e.status || e.status >= 500 || e.status < 400
-    if (setting && sent && !uncertain.value) forgetSetting(site.id,key)
     if (e.code === 'reauth_required') uncertain.value = false
     if (uncertain.value) review.value = p
     else if (!review.value) key = submission = undefined
@@ -355,7 +316,7 @@ onMounted(async () => {
   } catch (e) { if (!signal.aborted) { problem.value = 'Could not read approved sources.'; model.failure(e) } }
   finally { busy.value = false }
 })
-onUnmounted(() => { discardDraft(); fields.value.value=''; password.value = ''; controller.abort() })
+onUnmounted(() => { password.value = ''; controller.abort() })
 </script>
 
 <template>
@@ -385,11 +346,7 @@ onUnmounted(() => { discardDraft(); fields.value.value=''; password.value = ''; 
       <p v-if="timer.old?.last">Last attempt {{ timer.old.last }}</p>
     </template>
     <template v-if="!review">
-      <template v-if="database">
-        <label>Database name<UInput class="controlField" variant="none" :model-value="runtime.reserved || fields.name" @update:model-value="fields.name=$event" :readonly="!!runtime.reserved" required /></label>
-        <p>PostgreSQL 16 · Managed migration owner · Production only</p>
-      </template>
-      <RuntimeFields v-else-if="runtimeEdit" :verb="verb" :fields="fields" :runtime="runtime"/>
+      <RuntimeFields v-if="runtimeEdit" :verb="verb" :fields="fields" :runtime="runtime"/>
       <small v-if="invalidRuntime" role="status">{{ invalidRuntime }}</small>
       <label v-if="action === 'stage-prepare'">Staging domain
         <UInput v-model="stageName" class="controlField" variant="none" required placeholder="preview.example.test" />

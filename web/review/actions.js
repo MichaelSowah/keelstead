@@ -666,12 +666,11 @@ export function reviewActions(ctx) {
       text
     )
   }
+  function editVariable(site, item, removing) {
+    if (databaseBlock(site)) return note(databaseBlock(site))
+    flow.variable = { site, item, removing }
+  }
   function editList(label, list, fields, defaults = {}, item = null, after = () => {}) {
-    if (label === 'variable') {
-      if (databaseBlock(curr.value)) return note(databaseBlock(curr.value))
-      flow.variable = { site: curr.value, item }
-      return
-    }
     form(
       (item ? 'Edit ' : 'Add ') + label,
       fields,
@@ -687,11 +686,6 @@ export function reviewActions(ctx) {
     )
   }
   function remove(label, list, item) {
-    if (label === 'variable') {
-      if (databaseBlock(curr.value)) return note(databaseBlock(curr.value))
-      flow.variable = { site: curr.value, item, removing: true }
-      return
-    }
     confirm(
       'Remove ' + label + '?',
       'This removes the selected entry from the preview.',
@@ -1481,5 +1475,5 @@ export function reviewActions(ctx) {
     if (!location.hash) history.replaceState(null, '', '#/sites')
     route()
   }
-  return { accountEdit, activate, backup, capture, changeStage, clone, cooldown, create, dbAction, dbUser, deploy, directory, drafts, dropStage, edit, editDomains, editList, editWorker, expiry, fileActions, fileAdd, fileSet, fm, go, job, leaveAuth, login, logout, logs, exportLogs, makeBackup, manualSnapshot, metricData, metricVal, newDB, pause, problems, promote, purge, readAdminSetup, record, remove, resolveError, retire, rollback, rootPath, route, runCapture, runChecks, scheduleBackup, serverReload, service, setupKey, simulate, startBackup, stopSite, switchAuth, syncAdminSetup, taskDetails, testStage, tick, uuid, start }
+  return { accountEdit, activate, backup, capture, changeStage, clone, cooldown, create, dbAction, dbUser, deploy, directory, drafts, dropStage, edit, editDomains, editList, editVariable, editWorker, expiry, fileActions, fileAdd, fileSet, fm, go, job, leaveAuth, login, logout, logs, exportLogs, makeBackup, manualSnapshot, metricData, metricVal, newDB, pause, problems, promote, purge, readAdminSetup, record, remove, resolveError, retire, rollback, rootPath, route, runCapture, runChecks, scheduleBackup, serverReload, service, setupKey, simulate, startBackup, stopSite, switchAuth, syncAdminSetup, taskDetails, testStage, tick, uuid, start }
 }

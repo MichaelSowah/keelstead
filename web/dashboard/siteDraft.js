@@ -1,5 +1,6 @@
 // Pure form state and validation, shared by the console and the design review.
 import { types } from './data.js'
+import { nameProblem } from './database.js'
 import { upstreamError } from './serving.js'
 
 export const choices = [
@@ -27,6 +28,14 @@ const bytes = (text) => new TextEncoder().encode(text).length
 export const isLaravel = (f) => f.type === 0 && f.preset === 'Laravel'
 export const isWordPress = (f) => f.type === 0 && ['WordPress', 'WooCommerce'].includes(f.preset)
 export const previewAddress = () => 'site-' + crypto.randomUUID().slice(0, 8) + '.localhost:9443'
+
+// The engine and name belong to PHP sites whose database Keelstead creates.
+const choosesDatabase = (f) => f.type === 0 && f.database && !isWordPress(f)
+export function databaseNameProblem(f) {
+  const name = choosesDatabase(f) ? f.databaseName.trim() : ''
+  const problem = name && nameProblem(name, true)
+  return problem ? 'Database name: ' + problem : ''
+}
 
 // Sample the names expected from the setup review. Never put values in the summary.
 export function suppliedNames(f) {
@@ -72,6 +81,10 @@ export function setupRequest(f, digest) {
     folder: f.root,
     memoryMiB: Number(f.memory),
     database: f.database,
+    ...(choosesDatabase(f) && {
+      ...(f.databaseEngine === 'mysql' && { databaseEngine: 'mysql' }),
+      ...(f.databaseName.trim() && { databaseName: f.databaseName.trim() })
+    }),
     migrate: laravel && f.database && f.migrate,
     ...(laravel && {
       encryptionKey: { mode: f.keyMode, ...(f.keyMode === 'existing' && { value: f.keyValue }) }
@@ -105,6 +118,8 @@ export function siteDraft(previewAddress) {
     daily: true,
     private: false,
     database: false,
+    databaseEngine: 'postgresql',
+    databaseName: '',
     migrate: true,
     keyMode: 'generate',
     keyValue: '',
@@ -175,6 +190,7 @@ export function validateDraft(f, checkDomain) {
   if (!f.root || f.root.startsWith('/') || f.root.split('/').includes('..'))
     return 'Choose a folder inside the release.'
   if (f.type === 2) return ''
+  if (databaseNameProblem(f)) return databaseNameProblem(f)
   if (!f.health.startsWith('/')) return 'Start the health path with /.'
   if (f.vars.length > 100) return 'Add up to 100 variables when creating a site.'
   const names = new Set()

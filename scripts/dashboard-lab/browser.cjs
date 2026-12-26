@@ -37,6 +37,8 @@ async function run(engine) {
   }
   const check = async (screen, capture = true) => {
     await p.waitForTimeout(200)
+    // The preview's sample fields never belong here.
+    assert.equal(await p.getByText('Design review only').count()+await p.getByPlaceholder('Use a test password').count(),0,screen)
     // Inventory every unavailable button on each loaded screen. Synthetic
     // dispatch also exercises the guard when native disabled is bypassed.
     const writes = report.writes.length
@@ -197,6 +199,11 @@ async function run(engine) {
       assert.deepEqual([report.errors,report.external,report.violations],[[],[],[]])
       return console.log(name,'updates passed')
     }
+    if (process.env.KS_ONLY === 'data') {
+      await require('./data.cjs')({p,base,site,report,check,sizes,dialog,asks})
+      assert.deepEqual([report.errors,report.external,report.violations],[[],[],[]])
+      return console.log(name,'data passed')
+    }
     if (process.env.KS_ONLY === 'states') {
       await require('./states.cjs')({p,base,site,report,check,dialog,signIn})
       assert.deepEqual([report.errors,report.external,report.violations],[[],[],[]])
@@ -218,6 +225,11 @@ async function run(engine) {
       await require('./create-site.cjs').createSite({p,base,report,check,sizes,signIn,launch})
       assert.deepEqual([report.errors,report.external,report.violations],[[],[],[]])
       return console.log(name,'create passed')
+    }
+    if (process.env.KS_ONLY === 'mysql') {
+      await require('./create-site.cjs').databaseSite({p,base,report,check,sizes})
+      assert.deepEqual([report.errors,report.external,report.violations],[[],[],[]])
+      return console.log(name,'mysql passed')
     }
     if (process.env.KS_ONLY === 'scheduler') {
       await require('./scheduler.cjs')({p,base,report,check})
@@ -381,7 +393,7 @@ async function run(engine) {
     const env = p.locator('#environment')
     await env.locator('.panel-toggle').click()
     await env.locator('tbody tr').first().waitFor()
-    assert.deepEqual((await env.locator('tbody tr').allInnerTexts()).map(squash),['APP_ENV Hidden Setting Edit Remove','APP_KEY Hidden Secret Edit Remove'])
+    assert.deepEqual((await env.locator('tbody tr').allInnerTexts()).map(squash),['APP_ENV production Setting In use Edit Remove','APP_KEY •••••••• Secret In use Edit Remove'])
     for (const name of ['Edit','Remove','Add variable'])
       assert(await env.getByRole('button',{name}).first().isEnabled())
     for (const panel of ['#cache','#security','#ip-and-bot-rules']) {
@@ -678,23 +690,12 @@ async function run(engine) {
     const databases = p.locator('#databases')
     await databases.locator('tbody tr').first().waitFor()
     const flat = x => x.replace(/\s+/g,' ').trim()
-    assert.deepEqual((await databases.locator('tbody tr').allInnerTexts()).map(flat),['app PostgreSQL 16 northline.app 342 MB Ready Connect Back up'])
-    assert.equal(await databases.getByRole('button',{name:'Back up'}).getAttribute('aria-disabled'),null)
-    assert.equal(await databases.getByRole('button',{name:'New database'}).getAttribute('aria-disabled'),'true')
-    await databases.getByRole('button',{name:'Connect'}).click()
-    const connection = await details()
-    assert.match(connection,/Database\s+app[\s\S]*Application\s+northline\.app[\s\S]*Engine\s+PostgreSQL 16[\s\S]*Private socket/)
-    assert.match(connection,/PGPASSWORD\. Passwords stay on the server/)
-    assert.doesNotMatch(connection,/ks_|_ddl|_app\b/)
-    await check('database-connect')
-    await click('Done')
-    await dialog().waitFor({state:'detached'})
+    assert.match(flat(await databases.locator('tbody tr').first().innerText()),/^app Main · PostgreSQL 16 app_owner 342 MiB Ready\b/)
     const users = p.locator('#database-users')
     await users.locator('.panel-toggle').click()
     await users.locator('tbody tr').first().waitFor()
     assert.deepEqual((await users.locator('tbody tr').allInnerTexts()).map(flat),
-      ['Application app Read and write data northline.app Inspect','Migration app Change tables during deploys northline.app Inspect'])
-    assert.equal(await users.getByRole('button',{name:'Add user'}).getAttribute('aria-disabled'),'true')
+      ['app_owner app Owner Inspect Change password','app_app app Application Inspect Change password'])
     await check('database')
     // Worker groups and the scheduler: counts and drain limits, no commands.
     await click('Workers & Cron','tab')
@@ -1051,13 +1052,14 @@ async function run(engine) {
     await p.goto(base+'/server#services')
     await p.locator('.records').getByText('Caddy').waitFor()
     const services = (await p.locator('.records tbody tr').allInnerTexts()).map(squash)
-    assert.equal(services.length,6)
+    assert.equal(services.length,7)
     assert.match(services[0],/^Caddy Web server 2\.10\.2 96 MB Running\b/)
     assert.match(services[1],/^PostgreSQL Database 16\.11 622 MB Running\b/)
-    assert.match(services[4],/^Keelstead API Management 0\.3\.7 — Failed\b/)
-    assert.match(services[5],/^Network isolation Container firewall — — Active\b/)
+    assert.match(services[2],/^MySQL Database 8\.0\.44 388 MB Running\b/)
+    assert.match(services[5],/^Keelstead API Management 0\.3\.7 — Failed\b/)
+    assert.match(services[6],/^Network isolation Container firewall — — Active\b/)
     assert.doesNotMatch(services.join(' '),/Redis|Varnish/)
-    assert.equal(await p.locator('.records [aria-disabled=true]').count(),11)
+    assert.equal(await p.locator('.records [aria-disabled=true]').count(),13)
     assert.equal(await p.getByRole('button',{name:'Reboot server'}).getAttribute('aria-disabled'),null)
     await check('server-services')
     await click('Runtimes','tab')
@@ -1193,8 +1195,8 @@ async function run(engine) {
     await click('Done')
     await click('Database servers', 'tab')
     await p.locator('.records').getByText('Local PostgreSQL', { exact: true }).waitFor()
-    assert.match((await tableRows())[0], /^Local PostgreSQL PostgreSQL 16 Local socket 5432 Local /)
-    for (const name of ['Edit', 'Remove']) assert.equal(await p.locator('.records').getByRole('button', { name }).first().getAttribute('aria-disabled'), 'true')
+    assert.match((await tableRows())[0], /^Local PostgreSQL PostgreSQL 16 Private socket Running Services$/)
+    assert.match((await tableRows())[1], /^Local MySQL MySQL 8\.0 Private socket Running Services$/)
     await check('server-database-servers')
     for (const tab of ['Integrations', 'Snapshots', 'CI access']) {
       await click(tab, 'tab')
@@ -1317,6 +1319,7 @@ async function run(engine) {
     assert.equal(squash(await copyRow.locator('.sDomain').innerText()),'stage.northline.test')
     assert.match(squash(await copyRow.locator('.sType').innerText()),/PHP Staging$/)
     await require('./add-site.cjs')(p, check)
+    await require('./create-site.cjs').databaseSite({p,base,report,check,sizes})
     await require('./create-site.cjs').createSite({p,base,report,check,sizes,signIn,launch})
     await require('./scheduler.cjs')({p,base,report,check})
     await require('./create-site.cjs').privateSite({p,ctx,base,report,sizes,signIn})
@@ -1428,16 +1431,15 @@ async function run(engine) {
     assert.equal((await p.locator('.siteTitle .badge').innerText()).trim(),'Registered')
     assert.equal(await p.locator('.stageLink').count(),0)
     await check('registration-overview')
-    await click('Create a private PostgreSQL database')
+    await click('Create a database')
     await dialog().getByLabel('Database name').fill('Wrong!')
-    assert(await dialog().getByRole('button',{name:'Review'}).isDisabled())
+    await click('Create database')
+    await dialog().locator('#db-name-error').waitFor()
     await dialog().getByLabel('Database name').fill('orders')
-    await click('Review')
-    await dialog().getByText('orders',{exact:true}).waitFor()
     await asks('',false)
     await check('database-provision')
-    await click('Create private database')
-    await dialog().getByText(/Private database ready/).waitFor()
+    await click('Create database')
+    await dialog().getByRole('heading',{name:'Database created'}).waitFor({timeout:12000})
     await click('Done')
     assert.equal(report.writes.filter(path=>path.endsWith('/database-create')).length,1)
     await p.goto(base+site)
@@ -1794,104 +1796,7 @@ async function run(engine) {
       await dialog().getByText(/including background tasks/).waitFor()
       await pick('Command','Generic scheduler')
       await confirmRuntime('Enable scheduler')
-      await p.goto(base+site+'#settings')
-      const env=panel('environment')
-      await env.locator('.panel-toggle').click()
-      await click('Add variable')
-      await dialog().getByLabel('Name',{exact:true}).fill('APP_TOKEN')
-      const input=dialog().getByLabel('New value',{exact:true})
-      const marker='protected-fixture-'+Date.now()
-      await input.fill('é'.repeat(1025))
-      assert(await button('Review').isDisabled())
-      await input.fill(marker)
-      await sizes('add-variable',async width=>{
-        await selectGap('Variable type')
-        const hint=await dialog().getByText(/^One line, up to/).evaluate(el=>el.getBoundingClientRect().top-el.previousElementSibling.getBoundingClientRect().bottom)
-        assert(hint>=6,'value hint '+width+' '+hint)
-      })
-      await button('Review').click()
-      await confirmation('secret-review','Save variable',false)
-      assert(!(await details()).includes(marker))
-      await confirmRuntime('Save variable')
-      assert(!(await p.evaluate(()=>JSON.stringify([localStorage,sessionStorage]))).includes(marker))
-      if (await env.locator('.panel-toggle').getAttribute('aria-expanded')==='false') await env.locator('.panel-toggle').click()
-      await env.getByRole('button',{name:'Edit'}).last().click()
-      assert.equal(await input.inputValue(),'')
-      assert(await button('Review').isDisabled())
-      await choiceGaps('empty-value')
-      await check('empty-value')
-      await dialog().getByRole('checkbox').click()
-      assert(await button('Review').isEnabled())
-      await input.fill('temporary')
-      await button('Review').click()
-      await button('Save variable').waitFor()
-      await close('Cancel')
-      await env.getByRole('button',{name:'Remove'}).last().click()
-      await confirmRuntime('Remove variable')
-      // Lose a request before transport. A lookup miss permits removing only
-      // the local reminder. A definite refusal on retry clears it directly.
-      for (const retry of [false,true]) {
-        await click('Add variable')
-        await dialog().getByLabel('Name',{exact:true}).fill('NEVER_SENT')
-        await input.fill(marker)
-        await button('Review').click()
-        await button('Save variable').waitFor()
-        await asks('',true)
-        await p.evaluate(({url,retry})=>{
-          const send=window.fetch
-          let first=true
-          window.fetch=async (...args)=>{
-            if (new URL(args[0],location.href).href!==url) return send(...args)
-            if (!retry || !first) window.fetch=send
-            if (first) { first=false; throw new TypeError('Simulated loss before transmission') }
-            return new Response(JSON.stringify({code:'draft_expired'}),{status:409,headers:{'Content-Type':'application/json'}})
-          }
-        },{url:base+'/api/v1'+site+'/env-set',retry})
-        await button('Save variable').click()
-        await button('Retry same request').waitFor()
-        if (retry) {
-          await button('Retry same request').click()
-          await close('Cancel')
-        } else {
-          await dialog().getByText('Close',{exact:true}).click()
-          await dialog().waitFor({state:'detached'})
-          await click('Find original job')
-          await click('Dismiss reminder')
-        }
-        assert.equal(await p.evaluate(()=>sessionStorage.getItem('keelstead.setting-request')),null)
-        await check(retry?'variable-retry-refused':'variable-miss-dismissed')
-      }
-      await click('Add variable')
-      await dialog().getByLabel('Name',{exact:true}).fill('LOST_REPLY')
-      await input.fill(marker)
-      await button('Review').click()
-      await p.evaluate(url=>{
-        const send=window.fetch
-        window.fetch=async (...args)=>{
-          const response=await send(...args)
-          if (response.url===url && response.status===202) {
-            window.fetch=send
-            window.labSettingID=(await response.json()).jobId
-            throw new TypeError('Simulated disconnect after acceptance')
-          }
-          return response
-        }
-      },base+'/api/v1'+site+'/env-set')
-      await button('Save variable').waitFor()
-      await asks('',true)
-      await button('Save variable').click()
-      await button('Retry same request').waitFor()
-      assert(!(await p.evaluate(()=>JSON.stringify([localStorage,sessionStorage]))).includes(marker))
-      const receipt=await p.evaluate(()=>window.labSettingID)
-      assert(receipt)
-      await p.reload()
-      await env.locator('.panel-toggle').click()
-      await click('Find original job')
-      await dialog().getByText(/Succeeded/).first().waitFor({timeout:12000})
-      assert((await details()).includes(receipt))
-      await check('recovered-variable')
-      await close('Done')
-      assert.equal(await p.evaluate(()=>sessionStorage.getItem('keelstead.setting-request')),null)
+      await require('./data.cjs')({p,base,site,report,check,sizes,dialog,asks})
       await p.goto(base+site.slice(0,-1)+'1#settings')
       await click('Enable persistent uploads')
       await confirmation('upload-review','Enable persistent uploads',false)
@@ -1924,7 +1829,7 @@ async function run(engine) {
     assert.deepEqual(report.errors,[])
     assert.deepEqual(report.external,[])
     assert.deepEqual(report.violations,[])
-    assert(report.writes.every(path=>/^\/api\/v1\/environments\/[a-f0-9-]{36}\/(stage-(expire-14|prepare|create|seed|launch|root|activate|discard|approve-origin|approve-repository|memory|promote|retire)|worker-(enable|scale|disable)|scheduler-(enable|disable)|site-schedule|site-verify|site-push|site-backup-offsite|database-create|uploads-enable|env-set(\/cancel|\/lookup)?|env-unset|retire|launch|discard|activate|approve-origin|approve-repository|stop|start|restart|update|memory|open|publish|setup\/continue)(\/preview)?$/.test(path) || ['/upload','/api/v1/images/lookup','/api/v1/environments/address','/api/v1/environments/setup','/api/v1/environments/setup/preview','/api/v1/audit/export','/api/v1/audit/export/preview','/api/v1/audit/export/page','/api/v1/server/host-unschedule/preview','/api/v1/server/host-push/preview','/api/v1/server/host-backup/preview','/api/v1/reauth','/api/v1/login','/api/v1/logout',actionPath,actionPath+'/preview', '/api/v1'+site+'/rollback'].includes(path) || /^\/api\/v1\/(environments\/[a-f0-9-]{36}\/backups|jobs\/[a-f0-9-]{36}\/cancel)$/.test(path)))
+    assert(report.writes.every(path=>/^\/api\/v1\/environments\/[a-f0-9-]{36}\/(stage-(expire-14|prepare|create|seed|launch|root|activate|discard|approve-origin|approve-repository|memory|promote|retire)|worker-(enable|scale|disable)|scheduler-(enable|disable)|site-schedule|site-verify|site-push|site-backup-offsite|database-(create|user-add|user-remove|user-password|app-password)|uploads-enable|env-set(\/cancel|\/lookup)?|env-unset|retire|launch|discard|activate|approve-origin|approve-repository|stop|start|restart|update|memory|open|publish|setup\/continue)(\/preview)?$/.test(path) || ['/upload','/api/v1/images/lookup','/api/v1/environments/address','/api/v1/environments/setup','/api/v1/environments/setup/preview','/api/v1/audit/export','/api/v1/audit/export/preview','/api/v1/audit/export/page','/api/v1/server/host-unschedule/preview','/api/v1/server/host-push/preview','/api/v1/server/host-backup/preview','/api/v1/reauth','/api/v1/login','/api/v1/logout',actionPath,actionPath+'/preview', '/api/v1'+site+'/rollback'].includes(path) || /^\/api\/v1\/(environments\/[a-f0-9-]{36}\/backups|jobs\/[a-f0-9-]{36}\/cancel)$/.test(path)))
     console.log(name,report.routes.join(' '),'passed')
   } catch(e) {
     console.log((await p.locator('body').innerText()).slice(0,280), report.errors.slice(0,3), report.violations.slice(0,2))

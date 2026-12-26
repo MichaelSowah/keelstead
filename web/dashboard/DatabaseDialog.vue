@@ -373,7 +373,7 @@ async function submit() {
               >The owner runs migrations. The site connects as
               {{ name ? applicationUser(name) : 'a separate user' }}.</small
             >
-            <DatabaseFile v-model="file" :engine="engine" optional />
+            <DatabaseFile v-model="file" :engine="engine" optional :disabled="model.files === false" />
             <small v-if="file"
               >This import leaves the site running. If it fails, only the new database is removed.</small
             >

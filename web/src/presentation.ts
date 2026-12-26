@@ -112,7 +112,11 @@ const operations: Record<string, string> = {
   'site-verify': 'Verify site archive',
   'host-push': 'Send server archive off-site',
   'site-push': 'Send site archive off-site',
-  'database-create': 'Create private database',
+  'database-create': 'Create database',
+  'database-user-add': 'Add database user',
+  'database-user-password': 'Change database password',
+  'database-user-remove': 'Remove database user',
+  'database-app-password': 'Change application password',
   'uploads-enable': 'Enable persistent uploads',
   'stage-approve-repository': 'Staging · Approve repository',
   'stage-approve-origin': 'Staging · Approve origin',
@@ -144,7 +148,8 @@ export const waitReasons: Record<string, string> = {
   another_site: 'Waiting for another site’s change to finish.',
   older_job: 'An earlier job must finish.', writer: 'Another change is in progress.',
   backup_slot: 'Another backup is running.', site_reserved: 'This site is reserved by a backup.',
-  review_hold: 'Operator review required. Check keelstead agent status.'
+  review_hold: 'Operator review required. Check keelstead agent status.',
+  deployment: 'Waiting for the deployment to finish.'
 }
 
 // How each release was published.

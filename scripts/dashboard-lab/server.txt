@@ -283,15 +283,66 @@ func (h demoHost) ManagementDomains(_ context.Context, id string) ([]management.
 }
 
 // Container sites have an app database: northline.app is 342 MB, the Go
-// site's size timed out and the node site's provisioning stopped.
+// site's size timed out and the node site's setup stopped.
 func (h demoHost) ManagementDatabases(_ context.Context, id string) ([]management.Database, error) {
-	id = known(id)
+	data.Lock()
+	defer data.Unlock()
+	return databasesOf(id)
+}
+
+// What the browser changed: databases with their logins, saved variables,
+// and the choices of each request until it ends.
+var data = struct {
+	sync.Mutex
+	databases map[string][]management.Database
+	variables map[string][]management.Variable
+	pending   map[string]bool
+	chosen    map[string]management.Selection
+	restarts  map[string]bool
+}{databases: map[string][]management.Database{}, variables: map[string][]management.Variable{}, pending: map[string]bool{},
+	chosen: map[string]management.Selection{}, restarts: map[string]bool{}}
+
+func database(name, engine, owner string, main bool, names []string) management.Database {
+	app := name[:min(len(name), 28)] + "_app"
+	kind := "postgresql-16"
+	if engine == site.MySQL {
+		kind = "mysql-8.0"
+	}
+	return management.Database{Name: name, ConnectionDatabase: name, Engine: kind, Main: main, Owner: owner, Variables: names, Status: "ready",
+		Users: []management.DatabaseUser{{Name: owner, Permission: "owner", System: true, Status: "ready"}, {Name: app, Permission: "application", System: true, Status: "ready"}}}
+}
+
+func databasesOf(id string) ([]management.Database, error) {
+	if list, ok := data.databases[id]; ok {
+		return slices.Clone(list), nil
+	}
+	list, err := firstDatabases(id)
+	if err == nil {
+		data.databases[id] = list
+	}
+	return slices.Clone(list), err
+}
+
+func firstDatabases(id string) ([]management.Database, error) {
+	if f, ok := created[id]; ok {
+		if !f.Database {
+			return []management.Database{}, nil
+		}
+		name := f.DatabaseName
+		if name == "" {
+			name = "app"
+		}
+		d := database(name, f.DatabaseEngine, name+"_owner", true, f.Spec().ConnectionNames(f.DatabaseEngine, nil))
+		d.Applied = true
+		return []management.Database{d}, nil
+	}
 	if id == sample(26).ID {
 		return []management.Database{}, nil
 	}
 	for i := 0; i <= 26; i++ {
 		if v := sample(i); v.ID == id {
-			d := management.Database{Name: "app", Engine: "postgresql-16", Status: "ready"}
+			d := database("app", site.PostgreSQL, "app_owner", true, []string{"DATABASE_URL", "DB_HOST", "DB_PASSWORD"})
+			d.Applied = true
 			switch v.Type {
 			case "static", "proxy":
 				return []management.Database{}, nil
@@ -303,11 +354,81 @@ func (h demoHost) ManagementDatabases(_ context.Context, id string) ([]managemen
 				d.SizeBytes = &size
 			case "node":
 				d.Status = "incomplete"
+				for n := range d.Users {
+					d.Users[n].Status = "incomplete"
+				}
 			}
 			return []management.Database{d}, nil
 		}
 	}
 	return nil, site.ErrMissing
+}
+
+func variablesOf(id string) []management.Variable {
+	if _, ok := data.variables[id]; !ok {
+		data.variables[id] = []management.Variable{{Name: "APP_ENV", Value: new("production")}, {Name: "APP_KEY", Secret: true}}
+	}
+	return slices.Clone(data.variables[id])
+}
+
+// The executor's part: the saved result of a finished request.
+func apply(job, id, op string) {
+	data.Lock()
+	defer data.Unlock()
+	in := data.chosen[id+op]
+	list, _ := databasesOf(id)
+	at := slices.IndexFunc(list, func(d management.Database) bool { return d.Name == in.Database })
+	login := func(u management.DatabaseUser) bool { return u.Name == in.Name }
+	restart := op == "restart" || in.Restart
+	switch op {
+	case "database-create":
+		list = slices.DeleteFunc(list, func(d management.Database) bool { return d.Name == in.Name })
+		names := []string{"DATABASE_URL", "DB_HOST", "DB_PASSWORD"}
+		if len(list) > 0 {
+			for n := range names {
+				names[n] = strings.ToUpper(in.Name) + "_" + names[n]
+			}
+		}
+		list = append(list, database(in.Name, in.Engine, in.Owner, len(list) == 0, names))
+	case "database-user-add":
+		list[at].Users = append(slices.Clone(list[at].Users), management.DatabaseUser{Name: in.Name, Permission: in.Permission, Status: "ready"})
+	case "database-user-remove":
+		list[at].Users = slices.DeleteFunc(slices.Clone(list[at].Users), login)
+	case "env-set", "env-unset":
+		vars := slices.DeleteFunc(variablesOf(id), func(v management.Variable) bool { return v.Name == in.Name })
+		if op == "env-set" {
+			v := management.Variable{Name: in.Name, Secret: in.Kind == "secret", Pending: true}
+			if !v.Secret {
+				v.Value = in.Value
+			}
+			vars = append(vars, v)
+			slices.SortFunc(vars, func(a, b management.Variable) int { return strings.Compare(a.Name, b.Name) })
+		}
+		data.variables[id], data.pending[id], data.restarts[job] = vars, true, in.Restart
+	}
+	if restart {
+		data.pending[id] = false
+		vars := variablesOf(id)
+		for n := range vars {
+			vars[n].Pending = false
+		}
+		data.variables[id] = vars
+		for n := range list {
+			list[n].Applied = true
+		}
+	}
+	data.databases[id] = list
+}
+
+func (h demoHost) ManagementSave(_ context.Context, id string, restart bool, state, _ string) ([]management.Stage, int64, error) {
+	data.Lock()
+	defer data.Unlock()
+	step := map[bool]string{true: "done", false: "pending"}[state == Success]
+	out := []management.Stage{{ID: "save", State: step}}
+	if restart || data.restarts[id] {
+		out = append(out, management.Stage{ID: "restart", State: step})
+	}
+	return out, 0, nil
 }
 
 // The PHP site has three recovery points and an off-site daily schedule.
@@ -382,10 +503,15 @@ func (h demoHost) ManagementServices(context.Context) (management.ServiceList, e
 		Services: []management.Service{
 			{Name: "caddy", Version: "2.10.2", MemoryBytes: mb(96), State: "running"},
 			{Name: "postgresql", Version: "16.11", MemoryBytes: mb(622), State: "running"},
+			{Name: "mysql", Version: "8.0.44", MemoryBytes: mb(388), State: "running"},
 			{Name: "docker", Version: "29.1.3", MemoryBytes: mb(282), State: "running"},
 			{Name: "agent", Version: "0.3.7", MemoryBytes: mb(41), State: "running"},
 			{Name: "api", Version: "0.3.7", State: "failed"},
 			{Name: "network", State: "active"},
+		},
+		DatabaseEngines: []management.DatabaseEngine{
+			{Name: "postgresql", Engine: "postgresql-16", Version: "16.11", Available: true},
+			{Name: "mysql", Engine: "mysql-8.0", Version: "8.0.44", Available: true},
 		},
 		Runtimes: []management.RuntimeUse{
 			{Runtime: "php", Version: "8.5", Template: true}, {Runtime: "php", Version: "8.4", Sites: 2, Template: true},
@@ -478,8 +604,11 @@ func (h demoHost) ManagementStagingPage(_ context.Context, id string, page, size
 	return management.Staging{}, site.ErrMissing
 }
 
-// Stored settings: names of application settings only, never values.
+// Stored settings. A secret has no value here.
 func (h demoHost) ManagementSettings(_ context.Context, id string) (management.SiteSettings, error) {
+	data.Lock()
+	defer data.Unlock()
+	own := id
 	id = known(id)
 	for i := 0; i <= 26; i++ {
 		if v := sample(i); v.ID == id {
@@ -498,7 +627,11 @@ func (h demoHost) ManagementSettings(_ context.Context, id string) (management.S
 				if v.Type == "php" {
 					out.LiveMemoryMiB = new(int64(256))
 				}
-				out.Variables = []management.Variable{{Name: "APP_ENV"}, {Name: "APP_KEY", Secret: true}}
+				out.Variables, out.Pending = variablesOf(own), data.pending[own]
+				out.SavedConfig, out.ActiveConfig = 3, 3
+				if out.Pending {
+					out.SavedConfig++
+				}
 			}
 			return out, nil
 		}
@@ -625,6 +758,9 @@ func TestLocalDashboard(t *testing.T) {
 					created[id] = f
 				}
 			}
+			if out.State == Success {
+				apply(result.Job.ID, result.Job.EnvironmentID, result.Job.Operation)
+			}
 			if err := l.s.finish(result.Job.ID, out); err != nil {
 				t.Error(err)
 			}
@@ -646,6 +782,9 @@ func (h demoHost) ManagementDeployment(ctx context.Context, id, op string, in ma
 		f := *in.Setup
 		b := h.binding
 		b.Environment = f.Environment
+		if f.DatabaseName == "taken" {
+			return management.DeploymentPlan{}, b, site.InField(site.FieldDatabaseName, Refusal("name_taken"))
+		}
 		created[f.Environment] = f
 		p := management.DeploymentPlan{Action: op, Type: f.Type, Domain: f.Domain, Environment: f.Environment,
 			Release: f.Digest, Repository: strings.Split(f.Image, ":")[0], Stages: stagesOf(f), Plan: strings.Repeat("c", 64)}
@@ -653,7 +792,7 @@ func (h demoHost) ManagementDeployment(ctx context.Context, id, op string, in ma
 			p.Supplied = []string{"APP_KEY", "APP_ENV", "APP_URL", "LOG_CHANNEL", "VIEW_COMPILED_PATH"}
 		}
 		if f.Database {
-			p.Supplied = append(p.Supplied, f.Spec().ConnectionNames(nil)...)
+			p.Supplied = append(p.Supplied, f.Spec().ConnectionNames(f.DatabaseEngine, nil)...)
 		}
 		return p, b, nil
 	}
@@ -715,8 +854,19 @@ func (h demoHost) ManagementDeployment(ctx context.Context, id, op string, in ma
 		p.PriorDaily, p.PriorOffsite, p.EndsOffsite = "03:30", true, in.Mode == "local"
 	}
 	p.Draft = in.Draft
-	if op == "database-create" {
-		p.Database = in.Name
+	if in.ReviewedPlan != "" {
+		data.Lock()
+		data.chosen[id+op] = in
+		data.Unlock()
+	}
+	switch op {
+	case "database-create":
+		p.Database, p.DatabaseOwner, p.DatabaseUser = in.Name, in.Owner, in.Name+"_app"
+		if in.Name == "taken" {
+			return p, b, site.InField(site.FieldName, Refusal("name_taken"))
+		}
+	case "database-user-add", "database-user-password", "database-user-remove", "database-app-password":
+		p.Database, p.DatabaseUser, p.Permission = in.Database, in.Name, in.Permission
 	}
 	if op == "worker-enable" {
 		p.Command = management.ResolveDefinition("worker", in.Definition, in.Group, in.Queues)

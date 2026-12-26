@@ -166,6 +166,16 @@ test('a lost reply repeats the same request, and an edit starts a new one', asyn
   assert.equal(x.hash(), '#add-site/progress/' + first)
 })
 
+test('a refused database name is pointed at its field', async (t) => {
+  const x = await openConsole(t)
+  x.server.fail = (action, body, key) => !key && new Failure(409, 'name_taken', 0, '', 'databaseName')
+  await x.setup.create(Object.assign(x.f, { databaseName: 'shop' }))
+  assert.match(x.setup.problem, /already used/)
+  assert.equal(x.setup.field, 'databaseName')
+  x.setup.edited()
+  assert.equal(x.setup.field, '')
+})
+
 test('schema 28 keeps the button locked and names the command', async (t) => {
   const x = await openConsole(t, { schema: 28 })
   assert.equal(x.setup.ready, false)

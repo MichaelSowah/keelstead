@@ -49,10 +49,24 @@ export async function listBackups(id: string, signal: AbortSignal) {
 
 // A site's stored settings; application setting values stay on the server.
 export async function readSettings(id: string, signal: AbortSignal) {
-  const result = await request<SiteSettings>('environments/' + id + '/settings', signal)
-  signal.throwIfAborted()
-  if (!result || !validSettings(result)) throw new Failure()
-  return result
+  const page = async (number: number) => {
+    const result = await request<SiteSettings>('environments/' + id + '/settings?page=' + number + '&size=100', signal)
+    signal.throwIfAborted()
+    if (!result || !validSettings(result)) throw new Failure()
+    return result
+  }
+  // A change between two pages starts the reading again, once.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const all = await page(1)
+    let same = true
+    for (let number = 2; same && all.variables.length < all.total; number++) {
+      const next = await page(number)
+      same = next.savedConfig === all.savedConfig && next.variables.length > 0
+      all.variables.push(...next.variables)
+    }
+    if (same) return all
+  }
+  throw new Failure()
 }
 
 // The host's facts and readings, taken for this request.

@@ -3,13 +3,15 @@ import { computed, ref, nextTick } from 'vue'
 import Modal from '@nuxt/ui/components/Modal.vue'
 import { useDashboard } from './context.js'
 import FlowSelect from './FlowSelect.vue'
-import ReviewPassword from './ReviewPassword.vue'
 import { keyError, valueError } from './siteDraft.js'
 
 const { s } = useDashboard()
 const flow = s.flow
 const { site, item, removing } = flow.variable
-const restartBlocked = computed(() => !site.stopped && flow.deploying(site))
+// Nothing runs yet, so there is nothing to restart.
+const idle = site.stopped || site.registered
+const busy = ref(false)
+const restartBlocked = computed(() => !idle && flow.deploying(site))
 const name = ref(item?.name || '')
 const appKey = computed(() => site.settings['Build preset'] === 'Laravel' && name.value.trim() === 'APP_KEY')
 const type = ref(item && !item.secret ? 'Setting' : 'Secret')
@@ -18,11 +20,14 @@ const empty = ref(false)
 const error = ref('')
 const title = computed(() => (removing ? 'Remove ' + item.name + '?' : item ? 'Edit variable' : 'Add variable'))
 function close() {
-  flow.variable = null
+  if (busy.value) return
+  value.value = ''
+  if (flow.closeVariable) flow.closeVariable()
+  else flow.variable = null
 }
-function save(restart) {
-  if (restart && restartBlocked.value) return
-  if (site.variableWaiting) {
+async function save(restart) {
+  if (busy.value || (restart && restartBlocked.value)) return
+  if (flow.changeWaiting(site)) {
     error.value = 'A variable change is already waiting for this deployment. Try again when it finishes.'
     return
   }
@@ -52,7 +57,16 @@ function save(restart) {
         value: value.value
       }
   if (restart) selection.restart = true
-  flow.saveVariable(site, item, selection)
+  error.value = ''
+  busy.value = true
+  const problem = await flow.saveVariable(site, item, selection)
+  busy.value = false
+  // Signed out or replaced: this form is gone.
+  if (!flow.variable) return
+  if (problem) {
+    error.value = problem.error
+    return
+  }
   close()
   flow.result(site, '', 'Settings')
   nextTick(() => document.querySelector('.reviewEnvironment')?.scrollIntoView({ block: 'nearest' }))
@@ -68,7 +82,7 @@ function save(restart) {
     @update:open="(open) => !open && close()"
   >
     <template #content>
-      <form class="dialog variableEditor" autocomplete="off" @submit.prevent="save(!site.stopped)">
+      <form class="dialog variableEditor" autocomplete="off" @submit.prevent="save(!idle)">
         <div class="between">
           <h2>{{ title }}</h2>
           <UButton variant="link" class="ic" aria-label="Close" @click="close"><Icon name="x" /></UButton>
@@ -97,7 +111,7 @@ function save(restart) {
               variant="none"
               :type="appKey || type === 'Secret' ? 'password' : 'text'"
               autocomplete="new-password"
-              placeholder="Sample value only"
+              :placeholder="s.live ? '' : 'Sample value only'"
           /></label>
           <small v-if="item?.hidden">This older value is hidden. Enter it again to make it visible.</small>
           <small v-else-if="item?.secret">Enter a replacement. The current secret stays hidden.</small>
@@ -108,23 +122,26 @@ function save(restart) {
         <p v-if="appKey || (site.settings['Build preset'] === 'Laravel' && item?.name === 'APP_KEY')">
           Changing the encryption key can prevent Laravel from reading previously encrypted data.
         </p>
-        <ReviewPassword />
+        <slot name="password" />
         <p v-if="restartBlocked" id="restart-blocked" role="status">
           A deployment is running for {{ site.name }}. Save for later waits for it to finish. You can restart
           afterwards.
         </p>
         <p v-else>
           {{
-            site.stopped
+            site.registered
+              ? 'Changes take effect with the first deployment.'
+              : site.stopped
               ? 'Changes take effect the next time you start this site.'
               : 'Restart ' + site.name + ' to apply all saved changes, or save now and restart later.'
           }}
         </p>
         <div class="end wrap">
           <UButton
-            v-if="!site.stopped"
+            v-if="!idle"
             variant="link"
             class="btn"
+            :disabled="busy"
             @click="$event.currentTarget.form.reportValidity() && save(false)"
             >{{ removing ? 'Remove without restarting' : 'Save for later' }}</UButton
           >
@@ -132,9 +149,9 @@ function save(restart) {
             variant="link"
             class="primary"
             type="submit"
-            :disabled="restartBlocked"
+            :disabled="busy || restartBlocked"
             :aria-describedby="restartBlocked ? 'restart-blocked' : undefined"
-            >{{ removing ? 'Remove' : 'Save' }}{{ site.stopped ? '' : ' and restart' }}</UButton
+            >{{ busy ? 'Saving…' : (removing ? 'Remove' : 'Save') + (idle ? '' : ' and restart') }}</UButton
           >
         </div>
       </form>

@@ -21,8 +21,6 @@ import { site, certificate } from './fixture.js'
 
 const defaults = () => ({
   ...siteDraft(previewAddress()),
-  databaseName: '',
-  databaseEngine: 'postgresql',
   wpEmail: 'editor@example.test'
 })
 
@@ -509,6 +507,7 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
     progress,
     pending,
     deploying,
+    changeWaiting: (a) => !!a.variableWaiting,
     rollbackReason,
     result,
     restart,

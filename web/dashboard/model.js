@@ -1,4 +1,4 @@
-import { databaseRecords, databaseBlock, guardDatabaseAction } from './database.js'
+import { databaseRecords, databaseBlock, disableAction, guardDatabaseAction } from './database.js'
 import { serviceSite, targetLabel, resolvedPath, destination, upstreamError } from './serving.js'
 import { workspace } from './workspace.js'
 import { reactive, ref, computed, nextTick, h, watch } from 'vue'
@@ -361,82 +361,17 @@ export function createModel(source) {
         a ? act('Deploy release', () => deploy(a), 'rocket', 'deploy') : null
       )
     if (p === 'Databases') {
-      if(t==='Servers' && provided.dbAction)
+      if (t === 'Servers')
         return table('Server|Engine|Connection|State', s.dbServers.map(server=>{
           const mysql=server.Engine.startsWith('MySQL')
           const missing=mysql && s.flow.mysqlMissing
           const service=s.services.find(item=>item.name===(mysql?'MySQL':'PostgreSQL'))
-          return row([server.Name, server.Engine, missing?'—':'Private socket', pill(missing?'Not installed':service.on?'Running':'Stopped')],
-            missing?act('Install command',()=>cli('Install MySQL',s.server,s.flow.mysql.command,'Run once on the server.')):act('Services',()=>go('Services')))
+          return row([server.Name, server.Engine, missing?'—':'Private socket', pill(missing?'Not installed':service?.on?'Running':'Stopped')],
+            missing?act('Install command',()=>cli('Install MySQL',host,s.flow.mysql.command,'Run once on the server.')):act('Services',()=>go('Services')))
         }))
-      if (t === 'Servers')
-        return collection(
-          'server',
-          s.dbServers,
-          ['Name', ['Engine', ['PostgreSQL 16', 'MySQL 8']], 'Host', 'Port', ['TLS', ['Required', 'Local']]],
-          { Engine: 'PostgreSQL 16', Port: '5432', TLS: 'Required' }
-        )
-      if (provided.dbAction) return databaseRecords(ls, a, t === 'Users', {
-        table, row, label, pill, act, backup, newDB, dbUser, dbAction: provided.dbAction
+      return databaseRecords(ls, a, t === 'Users', {
+        table, row, label, pill, act, backup, newDB, dbUser, dbAction: provided.dbAction, blocked: provided.dbBlocked
       })
-      if (t === 'Users')
-        return table(
-          'Role|Database|Permission|Site',
-          ls.flatMap((x) => [
-            // A source may list a database's managed roles; otherwise its owner.
-            ...x.db.flatMap((db) =>
-              (db.roles || [{ Role: db.Owner, Permission: 'Owner' }]).map((r) =>
-                row(
-                  [r.Role, db.Database, r.Permission, x.name],
-                  act('Inspect', () =>
-                    info(
-                      'Database role',
-                      [
-                        ['Role', r.Role],
-                        ['Database', db.Database],
-                        ['Permission', r.Permission],
-                        ['Site', x.name]
-                      ],
-                      'Managed PostgreSQL role. Passwords stay on the server.'
-                    )
-                  )
-                )
-              )
-            ),
-            ...(x.dbUsers || []).map((u) =>
-              row([u.Role, u.Database, u.Permission, x.name], del('role', x.dbUsers, u))
-            )
-          ]),
-          !a || a.db.length ? act('Add user', () => dbUser(a), 'plus', 'dbUser') : null,
-          'Add a database before granting access.'
-        )
-      return table(
-        'Database|Application|Size|Status',
-        ls.flatMap((x) =>
-          x.db.map((db) =>
-            row(
-              [label(db.Database, db.Engine), x.name, db.Size, pill(db.Status)],
-              act('Connect', () =>
-                info(
-                  'Connection details',
-                  [
-                    ['Database', db.Database],
-                    ['Application', x.name],
-                    ['Engine', db.Engine],
-                    ['Transport', 'Private socket'],
-                    ...(s.live ? [['Environment ID', x.id],['Owner','Managed migration role'],['Role access',db.access],['Connection',db.applied]] : [])
-                  ],
-                  'The application receives PGHOST, PGPORT, PGDATABASE, PGUSER and PGPASSWORD. Passwords stay on the server.'
-                )
-              ),
-              act('Back up', () => backup(x))
-            )
-          )
-        ),
-        s.live && (!a?.container || a.staging || a.privateRecovery || (a.db.length && !a.db[0].repair))
-          ? { name:'New database', attrs:{disabled:true,'aria-disabled':'true', title: a?.db.length ? 'One database per site' : 'Production sites only'} }
-          : act(s.live && a.db[0]?.repair ? 'Continue setup' : 'New database', () => newDB(a), 'plus', 'newDB')
-      )
     }
     if (p === 'Backups') {
       // A source that cannot edit destinations here gives its own setup steps.
@@ -853,15 +788,15 @@ export function createModel(source) {
       spec.attrs = off('record')
       return spec
     }
-    if (p === 'Environment' && s.live)
-      return collection('variable', a.vars, ['Name', 'Value', ['Type', ['Setting', 'Secret']]], { Type: 'Setting' }, 'No runtime variables.')
     if (p === 'Environment') {
-      const variableAction = (action) => guardDatabaseAction(a, action)
+      const change = (name, v = null, removing = false, icon = '') =>
+        disableAction(guardDatabaseAction(a, act(name, () => provided.editVariable(a, v, removing), icon)),
+          v?.managed ? 'Managed by Keelstead' : provided.variableBlocked?.(a))
       return table('Name|Value|Type|Status', a.vars.map(v => row([
         v.name, variableValue(v),
-        v.secret ? 'Secret' : 'Setting', pill(v.pending ? 'Pending' : a.stopped ? 'Site stopped' : 'In use')
-      ], variableAction(act('Edit', () => editList('variable', a.vars, [], {}, v), '', 'editList')), variableAction(del('variable', a.vars, v)))),
-      variableAction(act('Add variable', () => editList('variable', a.vars, []), 'plus', 'editList')), 'No runtime variables.')
+        v.managed ? 'Managed' : v.secret ? 'Secret' : 'Setting', pill(v.pending ? 'Pending' : a.stopped ? 'Site stopped' : 'In use')
+      ], change('Edit', v), change('Remove', v, true))),
+      change('Add variable', null, false, 'plus'), 'No runtime variables.')
     }
     if (p === 'Routing' && t === 'Caddy configuration')
       return table(
@@ -1246,6 +1181,7 @@ export function createModel(source) {
     shownPanels,
     newDB,
     dbAction: provided.dbAction,
+    dbBlocked: provided.dbBlocked,
     showDestination: provided.showDestination,
     openSite: provided.openSite,
     publishSite: provided.publishSite,

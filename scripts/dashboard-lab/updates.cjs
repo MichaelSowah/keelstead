@@ -245,6 +245,17 @@ module.exports = async function updates({p,base,site,report,check,sizes,dialog,a
   assert.equal(seen.length,2)
   assert.deepEqual(seen[0],seen[1])
 
+  // A lost request with migrations asks for no password again, on any field.
+  await form(0)
+  await image.fill(repo+'@'+digest)
+  await migrate.click()
+  await p.getByLabel('Operator password').fill('fixture long password')
+  await p.route('**/api/v1'+site+'/update',r=>r.abort(),{times:1})
+  await click('Deploy update')
+  await p.getByText(/may have accepted this request/).waitFor()
+  assert.equal(await p.getByLabel('Operator password').count(),0)
+  await check('update-migrate-lost')
+
   // A second change to a busy site is refused with a reason.
   await form(1)
   await image.fill(repo+'@'+digest)

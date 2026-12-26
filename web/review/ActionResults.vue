@@ -1,10 +1,11 @@
 <script setup>
-import { databaseBlock, unfinishedDatabase } from '../dashboard/database.js'
+import { unfinishedDatabase } from '../dashboard/database.js'
+import DatabaseNotice from '../dashboard/DatabaseNotice.vue'
 import DatabaseProgress from '../dashboard/DatabaseProgress.vue'
 import SiteResult from '../dashboard/SiteResult.vue'
 import { computed } from 'vue'
 import { useDashboard } from '../dashboard/context.js'
-const { curr, s, go, dbAction } = useDashboard()
+const { curr, s } = useDashboard()
 const flow = s.flow
 const unfinished = computed(() => unfinishedDatabase(curr.value))
 const transfers = computed(() =>
@@ -53,31 +54,7 @@ const runs = computed(() => flow.runs.filter((r) => !curr.value || r.a.id === cu
     </div>
   </div>
   <div v-if="unfinished || transfers.length || curr?.protection" class="reviewResults">
-    <div v-if="unfinished" class="flowBanner card databaseNotice" role="status">
-      <Icon name="triangle-alert" />
-      <div>
-        <strong>{{ databaseBlock(curr) }}</strong>
-        <p>
-          Database creation, imports, variable changes, staging copies, retirement and backups are unavailable
-          until then.
-        </p>
-        <p v-if="s.page === 'Database' && unfinished.removing">
-          Choose Connect on {{ unfinished.name }} to copy the command.
-        </p>
-      </div>
-      <UButton v-if="s.page !== 'Database'" variant="link" class="link" @click="go('Database', curr)"
-        >Open Database</UButton
-      >
-      <UButton
-        v-else-if="!unfinished.removing && unfinished.status === 'incomplete'"
-        variant="link"
-        class="link"
-        :disabled="!!curr.protection || !!curr.importing"
-        :aria-label="'Continue setup for ' + unfinished.name"
-        @click="dbAction('database-create', curr, unfinished)"
-        >Continue setup</UButton
-      >
-    </div>
+    <DatabaseNotice />
     <div v-for="t in transfers" :key="t.id" class="flowBanner card transferStatus" role="status">
       <Icon
         :name="t.running ? 'loader' : t.warning ? 'triangle-alert' : 'circle-check'"

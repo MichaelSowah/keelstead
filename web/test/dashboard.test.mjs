@@ -103,8 +103,18 @@ test('domains carry only fixed certificate codes', () => {
     assert.equal(validDomain({ ...d, ...bad }), false, JSON.stringify(bad))
 })
 
-test('databases carry no physical names or credentials', () => {
-  const d = { name: 'app', engine: 'postgresql-16', status: 'ready', sizeBytes: 358612992 }
+test('databases name their users and variables, never a password', () => {
+  const user = { name: 'report_reader', permission: 'read', system: false, status: 'ready' }
+  const d = { name: 'app', connectionDatabase: 'app', engine: 'postgresql-16', status: 'ready', sizeBytes: 358612992, main: true, owner: 'app_owner', variables: ['PGHOST', 'DB_URL'],
+    users: [{ name: 'app_owner', permission: 'owner', system: true, status: 'ready' }, user] }
+  assert(validDatabase({ ...d, engine: 'mysql-8.0', removing: true, applied: true, access: 'verified' }))
+  // Databases made before names could be chosen keep their generated ones.
+  assert(validDatabase({ ...d, connectionDatabase: 'ks_' + 'a1'.repeat(16), owner: 'ks_' + 'a1'.repeat(16) + '_ddl' }))
+  for (const pendingAction of ['adding', 'removing', 'password']) assert(validDatabase({ ...d, users: [{ ...user, status: 'incomplete', pendingAction }] }))
+  for (const bad of [{ name: 'a b' }, { permission: 'admin' }, { system: 1 }, { status: 'gone' }, { pendingAction: 'renaming' }, { password: 'x' }])
+    assert.equal(validDatabase({ ...d, users: [{ ...user, ...bad }] }), false, JSON.stringify(bad))
+  for (const bad of [{ connectionDatabase: 'x y' }, { owner: '' }, { main: 'yes' }, { variables: ['A B'] }, { variables: null }, { users: null }, { removing: 1 }])
+    assert.equal(validDatabase({ ...d, ...bad }), false, JSON.stringify(bad))
   for (const migrations of [undefined, 'ready', 'own_connection', 'unverified']) assert(validDatabase({ ...d, migrations }))
   assert.equal(validDatabase({ ...d, migrations: 'maybe' }), false)
   assert.equal(validDatabase(d), true)
@@ -132,13 +142,18 @@ test('backup lists carry no checksums and only fixed check codes', () => {
   assert.equal(validBackupList({ items: Array(51).fill(b), schedule: null }), false)
 })
 
-test('settings carry names of application settings, never values', () => {
-  const x = { port: 8080, healthPath: '/up', memoryMiB: 256, liveMemoryMiB: null, uploads: true, spa: false, variables: [{ name: 'APP_KEY', secret: true }], pending: false,
+test('settings carry the value of a setting and never of a secret', () => {
+  const x = { port: 8080, healthPath: '/up', memoryMiB: 256, liveMemoryMiB: null, uploads: true, spa: false, variables: [{ name: 'APP_KEY', secret: true, value: null, hidden: false, pending: false }], total: 1, savedConfig: 3, pending: false,
     folder: { ready: false, active: '', base: '', files: null } }
   assert.equal(validSettings(x), true)
-  assert.equal(validSettings({ ...x, port: 0, healthPath: '', memoryMiB: 0, variables: [] }), true)
+  assert.equal(validSettings({ ...x, port: 0, healthPath: '', memoryMiB: 0, variables: [], total: 0 }), true)
+  const v = { name: 'APP_ENV', secret: false, value: 'production', hidden: false, pending: true }
+  for (const ok of [v, { ...v, value: '' }, { ...v, value: null, hidden: true }]) assert.equal(validSettings({ ...x, variables: [ok] }), true, JSON.stringify(ok))
+  // An answer that shows a secret is refused as a whole.
+  for (const bad of [{ secret: true }, { value: 1 }, { value: undefined }, { value: null }, { hidden: 'no' }, { hidden: true }, { pending: undefined }])
+    assert.equal(validSettings({ ...x, variables: [{ ...v, ...bad }] }), false, JSON.stringify(bad))
   for (const bad of [{ port: 70000 }, { healthPath: 'up' }, { healthPath: '/a b' }, { memoryMiB: -1 }, { pending: 1 },
-    { variables: [{ name: 'APP KEY', secret: false }] }, { variables: [{ name: 'APP_KEY', secret: true, value: 'x' }].map(({ value, ...v }) => ({ ...v, secret: 'yes' })) }])
+    { variables: [{ ...v, name: 'APP KEY' }] }, { variables: [{ ...v, secret: 'yes' }] }, { total: -1 }, { total: undefined }])
     assert.equal(validSettings({ ...x, ...bad }), false, JSON.stringify(bad))
 })
 
@@ -177,14 +192,23 @@ test('accept a chart range only as 60 points of numbers', () => {
     assert.equal(validHistory({ ...x, ...bad }, '6h'), false, JSON.stringify(bad).slice(0, 80))
 })
 
-test('accept services only as the six known services and fixed runtime codes', () => {
+test('accept services only as the known services and fixed runtime codes', () => {
   const svc = (name, state, memoryBytes = null, version = '') => ({ name, version, memoryBytes, state })
   const x = {
     services: [svc('caddy', 'running', 100663296, '2.10.2'), svc('postgresql', 'failed', null, '16.11'), svc('docker', 'running', null, '29.1.3'),
       svc('agent', 'running', 42991616, '0.3.8'), svc('api', 'stopped', null, '0.3.8'), svc('network', 'active')],
-    runtimes: [{ runtime: 'php', version: '8.4', sites: 2, template: true }, { runtime: 'go', version: '1.26', sites: 1, template: false }]
+    runtimes: [{ runtime: 'php', version: '8.4', sites: 2, template: true }, { runtime: 'go', version: '1.26', sites: 1, template: false }],
+    databaseEngines: [{ name: 'postgresql', engine: 'postgresql-16', version: '16.11', available: true },
+      { name: 'mysql', engine: 'mysql-8.0', version: '', available: false, reason: 'not_installed', command: 'keelstead database install mysql' }]
   }
   assert.equal(validServices(x), true)
+  const [first, second, ...rest] = x.services
+  const [pg, my] = x.databaseEngines
+  // MySQL is a service once it is installed.
+  assert.equal(validServices({ ...x, services: [first, second, svc('mysql', 'running', 4096, '8.0.46'), ...rest], databaseEngines: [pg, { name: 'mysql', engine: 'mysql-8.0', version: '8.0.46', available: true }] }), true)
+  assert.equal(validServices({ ...x, databaseEngines: [pg, { ...my, reason: 'stopped', command: undefined }] }), true)
+  for (const databaseEngines of [undefined, [pg], [my, pg], [pg, { ...my, reason: 'gone' }], [pg, { ...my, available: true, reason: undefined, command: undefined, engine: 'mysql-9' }], [pg, { ...my, reason: undefined }], [pg, { ...my, command: 'rm -rf /' }]])
+    assert.equal(validServices({ ...x, databaseEngines }), false, JSON.stringify(databaseEngines))
   const bad = [
     { services: x.services.slice(1) },
     { services: [svc('redis', 'running'), ...x.services.slice(1)] },
@@ -212,6 +236,8 @@ test('accept server backups and disk usage only with fixed codes', () => {
   const names = ['images', 'backups', 'static', 'uploads', 'postgresql', 'other']
   const disk = { usedBytes: 8192, totalBytes: 16384, categories: names.map((name, i) => ({ name, sizeBytes: i === 5 ? null : 1024 })) }
   assert.equal(validDiskUsage(disk), true)
+  assert.equal(validDiskUsage({ ...disk, categories: disk.categories.toSpliced(5, 0, { name: 'mysql', sizeBytes: 2048 }) }), true)
+  assert.equal(validDiskUsage({ ...disk, categories: [{ name: 'mysql', sizeBytes: 2048 }, ...disk.categories] }), false)
   assert.equal(validDiskUsage({ ...disk, usedBytes: 20000 }), false)
   assert.equal(validDiskUsage({ ...disk, categories: disk.categories.slice(1) }), false)
   assert.equal(validDiskUsage({ ...disk, categories: [{ name: 'system', sizeBytes: 1 }, ...disk.categories.slice(1)] }), false)

@@ -10,7 +10,7 @@ const engine = defineModel()
     :items="[
       { label: 'PostgreSQL 16', value: 'postgresql' },
       {
-        label: mysql?.available ? 'MySQL 8.0' : 'MySQL 8.0 · ' + (mysql?.reason || 'Not connected yet'),
+        label: mysql?.available ? 'MySQL 8.0' : 'MySQL 8.0 · ' + (mysql?.reason || 'Checking…'),
         value: 'mysql',
         disabled: !mysql?.available
       }

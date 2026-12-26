@@ -11,6 +11,7 @@ import CreateSite from '../../dashboard/CreateSite.vue'
 import SetupProgress from './SetupProgress.vue'
 import { creates } from '../setup'
 import {
+  databaseNameProblem,
   domainError,
   isLaravel,
   isWordPress,
@@ -41,6 +42,7 @@ const flow = reactive({
     }
   }),
   connected,
+  mysql: computed(() => s.flow.mysql),
   image: computed(() => (connected.value ? setup.image : null)),
   busy: computed(() => connected.value && setup.busy),
   retry: computed(() => connected.value && setup.retry),
@@ -52,7 +54,10 @@ const flow = reactive({
   submit() {
     if (isWordPress(flow.form)) return
     const wrong = validateDraft(flow.form, checkDomain)
-    if (wrong) flow.error = wrong
+    if (wrong) {
+      if (wrong === databaseNameProblem(flow.form)) flow.expanded.advanced = true
+      flow.error = wrong
+    }
     else if (connected.value) return setup.create(flow.form)
     else show('summary')
   }
@@ -99,6 +104,8 @@ function syncStep(hash) {
 watch(() => route.hash, syncStep, { immediate: true })
 watch(() => (connected.value ? sourceName(f) : ''), (image) => setup.image.type(image), { immediate: true })
 onUnmounted(() => setup.image.type(''))
+// Show the field the server refused.
+watch(() => setup.field, (field) => { if (field === 'databaseName') flow.expanded.advanced = true })
 // Creating the site asks again when this could not get an address.
 watch(() => flow.page === 'configure' && f.private && !f.previewAddress, (need, _, cleanup) => {
   if (!need) return

@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { connectionFor } from '../review/transfers.js'
 import {
+  databaseRecords,
   importProblem,
   stagingOnly,
   applicationUser,
@@ -156,4 +157,35 @@ test('Unfinished setup and removal block new databases and existing imports befo
     assert.equal(site.db.length, 2)
     assert.equal(flow.transfers.length, 0)
   }
+})
+
+// The table as the page builds it, without the page.
+const parts = {
+  table: (headers, rows, add) => ({ rows, add }), row: (cells, ...actions) => ({ cells, actions: actions.filter(Boolean) }),
+  label: (name, sub) => ({ name, sub }), pill: (label) => ({ pill: label }),
+  act: (name, fn) => ({ name, fn, attrs: {} }), backup() {}, newDB() {}, dbUser() {}, dbAction() {}
+}
+const liveSite = (more) => ({ name: 'shop.test', db: [sampleDatabase('shop')], ...more })
+
+test('an action the server cannot run stays visible, disabled, with its reason', () => {
+  const blocked = (site, action) => action === 'database-import' ? 'Not connected yet' : ''
+  const { rows, add } = databaseRecords([liveSite()], liveSite(), false, { ...parts, blocked })
+  const find = (name) => rows[0].actions.find((a) => a.name === name)
+  assert.deepEqual([find('Import').attrs.disabled, find('Import').attrs.title], [true, 'Not connected yet'])
+  assert.equal(find('Add user').attrs.disabled, undefined)
+  assert.equal(find('Connect').attrs.disabled, undefined)
+  assert.equal(add.attrs.disabled, undefined)
+  const none = databaseRecords([liveSite()], liveSite(), false, { ...parts, blocked: (site, a) => a.startsWith('database-') ? 'Production only' : '' })
+  assert.equal(none.add.attrs.title, 'Production only')
+  const users = databaseRecords([liveSite()], liveSite(), true, { ...parts, blocked: (site, a) => a.startsWith('database-') ? 'Production only' : '' })
+  assert.equal(users.add.attrs.disabled, true)
+  assert.equal(users.rows[0].actions.find((a) => a.name === 'Inspect').attrs.disabled, undefined)
+  assert.equal(users.rows[0].actions.find((a) => a.name === 'Change password').attrs.disabled, true)
+})
+
+test('a database of a site without a release is not said to need a restart', () => {
+  const status = (more, db) => databaseRecords([liveSite({ ...more, db: [{ ...sampleDatabase('shop'), ...db }] })], liveSite(), false, parts).rows[0].cells[3].pill
+  assert.equal(status({ registered: true }, { applied: false }), 'Not deployed')
+  assert.equal(status({}, { applied: false }), 'Restart required')
+  assert.equal(status({}, { applied: true }), 'Ready')
 })
