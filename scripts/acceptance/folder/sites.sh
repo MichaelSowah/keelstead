@@ -28,8 +28,10 @@ go build -o "$g/lab/web" "$g/web.go"
 cp "$src/../update/visit.txt" "$g/visit.go"
 go build -o "$g/lab/visit" "$g/visit.go"
 cp -R packaging internal/engine/frankenphp.txt internal/host/testdata/inventory-v1.sql "$src/sites.py" "$src/kill.py" "$src/laravel.py" "$src/../update/continuity.py" "$src/../update/reboot.py" "$src/../setup/setup.py" "$g/lab/"
-# LAB_SCHEMA=29 repeats the same checks after the next upgrade.
-if [[ ${LAB_SCHEMA:-28} = 29 ]]; then touch "$g/lab/schema-29"; fi
+# LAB_SCHEMA=29 or 30 repeats the same checks after the next upgrades.
+for v in 29 30; do
+  if [[ ${LAB_SCHEMA:-28} -ge $v ]]; then touch "$g/lab/schema-$v"; fi
+done
 # Private sites need the Caddy of a real installation, newer than the image's.
 if [[ -n ${LAB_CADDY:-} ]]; then cp "$LAB_CADDY" "$g/lab/caddy"; fi
 if [[ -n ${LAB_EXTRA:-} ]]; then cp -R "$LAB_EXTRA" "$g/lab/extra"; fi
