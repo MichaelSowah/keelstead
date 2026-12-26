@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/keelstead/keelstead/internal/database"
 	"github.com/keelstead/keelstead/internal/site"
 )
 
@@ -41,11 +42,11 @@ func TestCloseDatabase(t *testing.T) {
 	}
 	a, err := Close(l.ctx, d)
 	l.must(err)
-	if a != (Access{Exists: true, Open: true, Limit: 7}) || <-open == nil {
+	if a != (database.Access{Exists: true, Open: true, Limit: 7}) || <-open == nil {
 		t.Errorf("%+v", a)
 	}
 	in(false)
-	if again, err := Close(l.ctx, d); err != nil || again != (Access{Exists: true}) {
+	if again, err := Close(l.ctx, d); err != nil || again != (database.Access{Exists: true}) {
 		t.Error(again, err)
 	}
 	l.must(Reopen(l.ctx, d, a))
@@ -53,11 +54,11 @@ func TestCloseDatabase(t *testing.T) {
 	if again, err := Close(l.ctx, d); err != nil || again != a {
 		t.Error(again, err)
 	}
-	l.must(Reopen(l.ctx, d, Access{}))
+	l.must(Reopen(l.ctx, d, database.Access{}))
 	in(true)
 	missing := other
 	missing.ID, missing.Real = uuid.NewString(), "door_missing"
-	if got, err := Close(l.ctx, missing); err != nil || got != (Access{}) {
+	if got, err := Close(l.ctx, missing); err != nil || got != (database.Access{}) {
 		t.Error(got, err)
 	}
 }

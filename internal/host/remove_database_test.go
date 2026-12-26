@@ -19,9 +19,9 @@ import (
 
 	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/backup"
+	"github.com/keelstead/keelstead/internal/database"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
-	"github.com/keelstead/keelstead/internal/postgres"
 	"github.com/keelstead/keelstead/internal/site"
 )
 
@@ -213,7 +213,7 @@ func TestRemovalBackupHoldsEveryWrite(t *testing.T) {
 		}, "first;"},
 		{"opened by hand after the backup", func(t *testing.T, h *setupHost, s site.Site, d site.Database) string {
 			stop(t, h, s, d)
-			must(t, h.pg.Reopen(t.Context(), d, postgres.Access{}))
+			must(t, h.pg.Reopen(t.Context(), d, database.Access{}))
 			h.pg.write(d, "second")
 			return ""
 		}, "first;second;"},

@@ -11,15 +11,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/keelstead/keelstead/internal/database"
 	"github.com/keelstead/keelstead/internal/site"
 )
-
-// Access is who a database let in before it was closed.
-type Access struct {
-	Exists, Open bool
-	// Limit is its own limit of connections. Without one it is -1.
-	Limit int
-}
 
 // connections to the database, except those of an administrator.
 const strangers = "FROM pg_stat_activity a JOIN pg_roles r ON r.oid=a.usesysid WHERE a.datname='%s' AND NOT r.rolsuper"
@@ -27,7 +21,7 @@ const strangers = "FROM pg_stat_activity a JOIN pg_roles r ON r.oid=a.usesysid W
 // Close keeps everybody but an administrator out of a database and ends the
 // connections there are. Logins, passwords and data stay as they are, so
 // Reopen undoes it. A database that no longer exists needs none of this.
-func Close(ctx context.Context, d site.Database) (a Access, err error) {
+func Close(ctx context.Context, d site.Database) (a database.Access, err error) {
 	if err = d.Validate(); err != nil {
 		return a, err
 	}
@@ -64,7 +58,7 @@ func Close(ctx context.Context, d site.Database) (a Access, err error) {
 }
 
 // Reopen lets the logins of a database in again.
-func Reopen(ctx context.Context, d site.Database, a Access) error {
+func Reopen(ctx context.Context, d site.Database, a database.Access) error {
 	if err := d.Validate(); err != nil {
 		return err
 	}

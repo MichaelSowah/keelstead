@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-package postgres
+package database
 
 import (
 	"context"
@@ -17,16 +17,16 @@ func TestDatabaseLimits(t *testing.T) {
 		name                  string
 		ceiling, parent, want time.Duration
 	}{
-		{"bulk", dataLimit, 8 * time.Hour, 6 * time.Hour},
-		{"caller", dataLimit, 5 * time.Second, 5 * time.Second},
-		{"admin", adminLimit, 6 * time.Hour, 2 * time.Minute},
+		{"bulk", DataLimit, 8 * time.Hour, 6 * time.Hour},
+		{"caller", DataLimit, 5 * time.Second, 5 * time.Second},
+		{"admin", AdminLimit, 6 * time.Hour, 2 * time.Minute},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				ctx, cancel := context.WithTimeout(t.Context(), tc.parent)
 				defer cancel()
 				start := time.Now()
-				e := timed(ctx, "restore", tc.ceiling, func(ctx context.Context) error {
+				e := Timed(ctx, "PostgreSQL", "restore", tc.ceiling, func(ctx context.Context) error {
 					<-ctx.Done()
 					return errors.New("helper stopped")
 				})
@@ -42,12 +42,12 @@ func TestDatabaseLimits(t *testing.T) {
 func TestCommandFailureIsNotTimeout(t *testing.T) {
 	bad := errors.New("unreadable dump")
 	run := func(context.Context) error { return bad }
-	if e := timed(t.Context(), "validation", dataLimit, run); e != bad {
+	if e := Timed(t.Context(), "PostgreSQL", "validation", DataLimit, run); e != bad {
 		t.Fatal(e)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if e := timed(ctx, "validation", dataLimit, run); e != context.Canceled {
+	if e := Timed(ctx, "PostgreSQL", "validation", DataLimit, run); e != context.Canceled {
 		t.Fatal(e)
 	}
 }

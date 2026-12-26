@@ -16,10 +16,10 @@ import (
 	"time"
 
 	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/database"
 	"github.com/keelstead/keelstead/internal/engine"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
-	"github.com/keelstead/keelstead/internal/postgres"
 	"github.com/keelstead/keelstead/internal/routing"
 	"github.com/keelstead/keelstead/internal/site"
 )
@@ -529,7 +529,7 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 			info = receipt.ID
 		} else if receipt.ID != "" {
 			return agent.Result{State: agent.Review, Info: "verify archive and backup history"}
-		} else if errors.Is(err, postgres.ErrDumpCleanup) {
+		} else if errors.Is(err, database.ErrDumpCleanup) {
 			return agent.Result{State: agent.Review, Info: "check PostgreSQL dump cleanup and backup history"}
 		} else if errors.Is(err, errYield) || errors.Is(err, context.Canceled) || ctx.Err() == context.Canceled {
 			return agent.Result{State: agent.Cancelled, Info: "backup stopped, check history for any fallback archives"}
@@ -616,7 +616,7 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 		if errors.Is(err, errPromotionCancelled) {
 			return agent.Result{State: agent.Cancelled, Info: errPromotionCancelled.Error()}
 		}
-		if r.Operation == "update" && errors.Is(err, postgres.ErrDumpCleanup) {
+		if r.Operation == "update" && errors.Is(err, database.ErrDumpCleanup) {
 			return agent.Result{State: agent.Review, Info: "check PostgreSQL dump cleanup and backup history"}
 		}
 		// Never return application output, command lines or service errors.
@@ -665,7 +665,7 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 				result.Info = "scheduler_legacy"
 			}
 		}
-		var timeout *postgres.TimeoutError
+		var timeout *database.TimeoutError
 		if errors.As(err, &timeout) && r.Operation != "update" {
 			result.Info = timeout.Error() + ". " + result.Info
 		}

@@ -22,6 +22,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/keelstead/keelstead/internal/database"
 	"github.com/keelstead/keelstead/internal/helper"
 	"github.com/keelstead/keelstead/internal/site"
 )
@@ -38,7 +39,7 @@ const administrator = "PGOPTIONS=-c search_path=pg_catalog -c role=none -c defau
 
 func sql(ctx context.Context, db, user, password, query string) (string, error) {
 	var result string
-	err := timed(ctx, "administrative query", adminLimit, func(ctx context.Context) error {
+	err := timed(ctx, "administrative query", database.AdminLimit, func(ctx context.Context) error {
 		var e error
 		result, e = executeSQL(ctx, db, user, password, query)
 		return e

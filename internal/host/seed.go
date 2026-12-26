@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/keelstead/keelstead/internal/database"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/postgres"
 	"github.com/keelstead/keelstead/internal/site"
@@ -34,7 +35,7 @@ func (m SiteManager) SeedStage(ctx context.Context, source, target, baseline, ma
 }
 
 func (m SiteManager) seed(ctx context.Context, source, target, baseline string, raw []byte, confirm string, queued bool) (token string, err error) {
-	rules, err := postgres.ParseMask(raw)
+	rules, err := database.ParseMask(raw)
 	if err != nil {
 		return
 	}
@@ -93,7 +94,7 @@ func (m SiteManager) seed(ctx context.Context, source, target, baseline string, 
 			if e != nil {
 				return e
 			}
-			if e = mask.Check(ctx, d, sourceDDL); e != nil {
+			if e = postgres.CheckMask(ctx, mask, d, sourceDDL); e != nil {
 				return e
 			}
 			if e = planImportDB(db, &stage, d.Name, key); e != nil {
@@ -133,7 +134,7 @@ func (m SiteManager) seed(ctx context.Context, source, target, baseline string, 
 				if e != nil {
 					return e
 				}
-				return mask.Apply(ctx, d, ddl)
+				return postgres.Mask(ctx, mask, d, ddl)
 			})
 			if started {
 				begun = append(begun, d)

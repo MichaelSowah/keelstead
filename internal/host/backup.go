@@ -18,6 +18,7 @@ import (
 
 	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/backup"
+	"github.com/keelstead/keelstead/internal/database"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/postgres"
 	"github.com/keelstead/keelstead/internal/routing"
@@ -92,7 +93,7 @@ func (m SiteManager) backup(ctx context.Context, domain, version, server, scope 
 
 		var e error
 		r, e = m.snapshotBackup(capture, db, h, domain, version)
-		if e != nil && r.ID == "" && !errors.Is(e, postgres.ErrDumpCleanup) && (errors.Is(e, errYield) || errors.Is(context.Cause(capture), errYield)) {
+		if e != nil && r.ID == "" && !errors.Is(e, database.ErrDumpCleanup) && (errors.Is(e, errYield) || errors.Is(context.Cause(capture), errYield)) {
 			return errYield
 		}
 		return e

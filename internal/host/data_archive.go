@@ -13,9 +13,9 @@ import (
 
 	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/backup"
+	"github.com/keelstead/keelstead/internal/database"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
-	"github.com/keelstead/keelstead/internal/postgres"
 	"github.com/keelstead/keelstead/internal/site"
 )
 
@@ -229,7 +229,7 @@ func (m SiteManager) ArchiveAction(wait context.Context, j agent.Job, r agent.Re
 			if id == "" {
 				fresh = m.pendingBackupReceipt(ctx, db, receipt.ID)
 			}
-		case receipt.ID != "" || errors.Is(e, errAttemptHistory) || errors.Is(e, postgres.ErrDumpCleanup):
+		case receipt.ID != "" || errors.Is(e, errAttemptHistory) || errors.Is(e, database.ErrDumpCleanup):
 			local = interrupted
 		case errors.Is(e, errYield) || errors.Is(e, context.Canceled):
 			local = agent.Result{State: agent.Cancelled, Info: "backup stopped"}

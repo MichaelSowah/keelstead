@@ -24,10 +24,10 @@ import (
 	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/database"
 	"github.com/keelstead/keelstead/internal/engine"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
-	"github.com/keelstead/keelstead/internal/postgres"
 	"github.com/keelstead/keelstead/internal/site"
 )
 
@@ -280,14 +280,14 @@ func (p *setupPostgres) Free(_ context.Context, c site.DatabaseChoice) error {
 
 func (p *setupPostgres) Check(context.Context, site.Database, string, string) error { return nil }
 
-func (p *setupPostgres) Close(_ context.Context, d site.Database) (postgres.Access, error) {
+func (p *setupPostgres) Close(_ context.Context, d site.Database) (database.Access, error) {
 	if p.down != nil {
-		return postgres.Access{}, p.down
+		return database.Access{}, p.down
 	}
 	if slices.Contains(p.removed, d.Physical()) {
-		return postgres.Access{}, nil
+		return database.Access{}, nil
 	}
-	a := postgres.Access{Exists: true, Open: !p.closed[d.Physical()], Limit: -1}
+	a := database.Access{Exists: true, Open: !p.closed[d.Physical()], Limit: -1}
 	if p.closed == nil {
 		p.closed = map[string]bool{}
 	}
@@ -295,7 +295,7 @@ func (p *setupPostgres) Close(_ context.Context, d site.Database) (postgres.Acce
 	return a, nil
 }
 
-func (p *setupPostgres) Reopen(_ context.Context, d site.Database, _ postgres.Access) error {
+func (p *setupPostgres) Reopen(_ context.Context, d site.Database, _ database.Access) error {
 	delete(p.closed, d.Physical())
 	return p.down
 }

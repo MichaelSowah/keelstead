@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 
+	"github.com/keelstead/keelstead/internal/database"
 	"github.com/keelstead/keelstead/internal/helper"
 	"github.com/keelstead/keelstead/internal/site"
 )
@@ -43,7 +44,7 @@ func restoreDump(ctx context.Context, d site.Database, path, password string) er
 	} else {
 		args = append(args, "--single-transaction", "-w", "-h", site.Socket, "-p", "5432", "-d", d.Physical(), "-U", d.Role(true))
 	}
-	return timed(ctx, operation, dataLimit, func(ctx context.Context) error {
+	return timed(ctx, operation, database.DataLimit, func(ctx context.Context) error {
 		cmd := helper.Command(ctx, "/usr/sbin/runuser", args...)
 		cmd.Dir = "/"
 		cmd.Stdin = f

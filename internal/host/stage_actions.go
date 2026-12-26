@@ -15,9 +15,9 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/database"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
-	"github.com/keelstead/keelstead/internal/postgres"
 	"github.com/keelstead/keelstead/internal/site"
 )
 
@@ -41,7 +41,7 @@ func (l layout) stagePolicy(id string) (string, []byte, error) {
 	if e != nil || len(raw) > 65536 {
 		return "", nil, errors.New("invalid stage policy")
 	}
-	if _, e = postgres.ParseMask(raw); e != nil {
+	if _, e = database.ParseMask(raw); e != nil {
 		return "", nil, e
 	}
 	return uuid.NewHash(sha256.New(), uuid.MustParse(id), raw, 8).String(), raw, nil
