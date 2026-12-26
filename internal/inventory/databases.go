@@ -139,12 +139,11 @@ func (s *Store) NamesFree(c site.DatabaseChoice) error {
 func nameFree(db interface {
 	QueryRow(string, ...any) *sql.Row
 }, d site.Database) error {
-	var taken bool
-	err := db.QueryRow(`SELECT EXISTS(SELECT 1 FROM database_names WHERE name=?) OR EXISTS(SELECT 1 FROM database_accounts WHERE name IN (?,?))`, d.Real, d.Owner, d.App).Scan(&taken)
-	if err == nil && taken {
-		return site.ErrNameTaken
+	var name, owner, app bool
+	if err := db.QueryRow(`SELECT EXISTS(SELECT 1 FROM database_names WHERE name=?),EXISTS(SELECT 1 FROM database_accounts WHERE name=?),EXISTS(SELECT 1 FROM database_accounts WHERE name=?)`, d.Real, d.Owner, d.App).Scan(&name, &owner, &app); err != nil {
+		return err
 	}
-	return err
+	return site.DatabaseChoice{Name: d.Real, Owner: d.Owner, App: d.App}.Taken(name, owner, app)
 }
 
 func saveNames(tx *sql.Tx, item site.Site, d site.Database) error {

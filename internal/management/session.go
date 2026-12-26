@@ -204,7 +204,7 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 		res := call(&req)
 		// The agent has checked the session. Now name the missed limit.
 		if req.Action == "invalid_post" && res.Code == "invalid" && refused.Code != "" {
-			res.Code, res.Variable = refused.Code, refused.Variable
+			res.Code, res.Variable, res.Field = refused.Code, refused.Variable, refused.Field
 		}
 		expiry := time.Unix(res.Expiry, 0).UTC().Format(time.RFC3339)
 		enc := json.NewEncoder(w)
@@ -341,6 +341,9 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			}
 			if res.Variable != "" {
 				body["variable"] = res.Variable
+			}
+			if res.Field != "" {
+				body["field"] = res.Field
 			}
 			w.WriteHeader(status)
 			_ = enc.Encode(body)

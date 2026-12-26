@@ -265,6 +265,11 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 		if e := updateReview(s, in.Digest); e != nil {
 			return p, e
 		}
+		if in.Backup || in.Migrate {
+			if e := wholeDatabases(s); e != nil {
+				return p, e
+			}
+		}
 		next := site.Candidate{Folder: chosenFolder(s, nil), Files: s.Active.Files}
 		if e := checkFolderChoice(db, s, next); e != nil {
 			return p, e

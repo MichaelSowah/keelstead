@@ -22,10 +22,20 @@ func nameRefusal(err error) error {
 		site.ErrDatabaseLimit: "database_limit", site.ErrUserLimit: "user_limit", site.DatabasesUpgrade: "database_upgrade",
 	} {
 		if errors.Is(err, cause) {
-			return code
+			return site.InField(site.RefusedField(err), code)
 		}
 	}
 	return errors.Join(agent.Refusal("unavailable"), err)
+}
+
+// wholeDatabases refuses while a site has a database that is not finished, or
+// one whose removal is not. Every review that needs them all asks this first,
+// so the page can always point to that database.
+func wholeDatabases(sites ...site.Site) error {
+	if slices.ContainsFunc(sites, site.Site.Provisioning) {
+		return agent.Refusal("database_incomplete")
+	}
+	return nil
 }
 
 func (m SiteManager) databaseReview(ctx context.Context, db *inventory.Store, s site.Site, b agent.Binding, p management.DeploymentPlan, in management.Selection) (management.DeploymentPlan, error) {
@@ -50,18 +60,19 @@ func (m SiteManager) databaseReview(ctx context.Context, db *inventory.Store, s 
 	if errors.Is(e, site.ErrRemoving) {
 		return p, agent.Refusal("database_incomplete")
 	}
+	exists := site.InField(site.FieldName, agent.Refusal("database_exists"))
 	if e != nil {
-		return p, agent.Refusal("database_exists")
+		return p, exists
 	}
 	switch {
 	case d.State == "complete":
-		return p, agent.Refusal("database_exists")
+		return p, exists
 	case d.ID != "" && d.Config != s.Config+1:
 		return p, agent.Refusal("stale_plan")
 	case d.ID != "":
 		p.Continuing = true
 	case s.Provisioning():
-		return p, agent.Refusal("database_incomplete")
+		return p, wholeDatabases(s)
 	default:
 		if s.Database.ID == "" {
 			for k := range vars {

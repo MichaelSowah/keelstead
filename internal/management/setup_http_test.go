@@ -227,3 +227,39 @@ func TestControlMessageLimit(t *testing.T) {
 		}
 	}
 }
+
+// A refused name of a new database comes back with its field, in the agent's
+// own refusal and in one that never gets that far.
+func TestDatabaseFieldReplies(t *testing.T) {
+	const path = "environments/11111111-1111-4111-8111-111111111111/database-create/preview"
+	for _, tc := range []struct {
+		body         string
+		answer       Response
+		status       int
+		code, field  string
+		reachesAgent bool
+	}{
+		{`{"name":"Shop"}`, Response{Code: "invalid"}, 400, "invalid", "name", false},
+		{`{"name":"shop","owner":"bad owner"}`, Response{Code: "invalid"}, 400, "invalid", "owner", false},
+		{`{"name":"shop","owner":"shop_app"}`, Response{Code: "invalid"}, 400, "invalid", "owner", false},
+		{`{"name":"shop","owner":"bad owner"}`, Response{Code: "session"}, 401, "session", "", false},
+		{`{"name":"shop","size":1}`, Response{Code: "invalid"}, 400, "invalid", "", false},
+		{`{"name":"shop"}`, Response{Code: "name_taken", Field: "name"}, 409, "name_taken", "name", true},
+		{`{"name":"shop","owner":"root"}`, Response{Code: "name_reserved", Field: "owner"}, 409, "name_reserved", "owner", true},
+	} {
+		w := setupPost(path, "", []byte(tc.body), func(q *Request) Response {
+			if tc.reachesAgent != (q.Action == "database-create_preview") {
+				t.Error(tc.body, q.Action)
+			}
+			return tc.answer
+		})
+		var got map[string]any
+		if e := json.Unmarshal(w.Body.Bytes(), &got); e != nil {
+			t.Fatal(e, w.Body)
+		}
+		field, _ := got["field"].(string)
+		if w.Code != tc.status || got["code"] != tc.code || field != tc.field {
+			t.Error(tc.body, w.Code, got)
+		}
+	}
+}

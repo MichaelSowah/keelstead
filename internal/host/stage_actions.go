@@ -74,6 +74,9 @@ func (m SiteManager) clonePlan(ctx context.Context, db *inventory.Store, s site.
 	if s.ID != s.ApplicationID || registrationReady(db) != nil {
 		return p, stale
 	}
+	if err := wholeDatabases(s); err != nil {
+		return p, err
+	}
 	if err := stagingBlocker(s); err != nil {
 		return p, err
 	}
@@ -104,9 +107,6 @@ func (m SiteManager) clonePlan(ctx context.Context, db *inventory.Store, s site.
 		}
 	}
 	if s.Database.ID != "" {
-		if s.Database.State != "complete" || s.Provisioning() {
-			return p, stale
-		}
 		p.Database = "empty"
 	}
 	policy := ""
@@ -249,6 +249,10 @@ func (m SiteManager) promotionReview(ctx context.Context, db *inventory.Store, p
 	if (prod.Type == "proxy") != (in.Origin != "") {
 		return p, agent.Refusal("invalid")
 	}
+	// It begins with a backup of production.
+	if e = wholeDatabases(prod); e != nil {
+		return p, e
+	}
 	var plan PromotionPlan
 	o := PromotionRequest{Stage: st.Domain, Production: prod.Domain, Baseline: st.BaselineID, StageRevision: st.Revision, Upstream: in.Origin}
 	if e = m.preparePromotion(ctx, db, prod, o, &plan); e != nil {
@@ -350,8 +354,11 @@ func (m SiteManager) retirementPlan(ctx context.Context, db *inventory.Store, s 
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	pending, e := db.PendingRetirement()
-	if e != nil || requireSettled(db) != nil || pending.ID != "" && pending.SiteID != s.ID || s.Provisioning() {
+	if e != nil || requireSettled(db) != nil || pending.ID != "" && pending.SiteID != s.ID {
 		return p, agent.Refusal("unavailable")
+	}
+	if e = wholeDatabases(s); e != nil {
+		return p, e
 	}
 	if db.CheckRetirement(s) != nil {
 		return p, agent.Refusal("stage_attached")

@@ -178,7 +178,9 @@ type Response struct {
 	Job            *JobStatus        `json:",omitempty"`
 	Code           string
 	// The variable a refusal is about. Never its value.
-	Variable                    string `json:",omitempty"`
+	Variable string `json:",omitempty"`
+	// The field of a form a refusal is about.
+	Field                       string `json:",omitempty"`
 	ID, Token, Challenge, Proof string `json:",omitempty"`
 	Expiry                      int64  `json:",omitempty"`
 	Retry                       int    `json:",omitempty"`

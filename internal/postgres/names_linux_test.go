@@ -91,9 +91,9 @@ func TestChosenNamesOnServer(t *testing.T) {
 	// Names that somebody else made on this server are taken too.
 	admin("postgres", `CREATE ROLE visitor`)
 	admin("postgres", `CREATE DATABASE theirs`)
-	for _, c := range []site.DatabaseChoice{{Name: "shop"}, {Name: "theirs"}, {Name: "fine", Owner: "visitor"}, {Name: "fine", App: "select"}} {
-		if err := Free(ctx, c); !errors.Is(err, site.ErrNameTaken) {
-			t.Error(c, err)
+	for c, field := range map[site.DatabaseChoice]string{{Name: "shop"}: "name", {Name: "theirs"}: "name", {Name: "fine", Owner: "visitor"}: "owner", {Name: "fine", App: "select"}: "application"} {
+		if err := Free(ctx, c); !errors.Is(err, site.ErrNameTaken) || site.RefusedField(err) != field {
+			t.Error(c, err, site.RefusedField(err))
 		}
 	}
 	theirs := named("theirs")

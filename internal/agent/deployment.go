@@ -126,7 +126,7 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 	if e != nil {
 		return empty, e
 	}
-	refusal := ""
+	refusal, field := "", site.RefusedField(err)
 	switch {
 	case err != nil:
 		refusal = planError(err)
@@ -156,7 +156,9 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 		refusal = "stale_plan"
 	}
 	if preview {
-		return a.deny(ctx, refusal), nil
+		res := a.deny(ctx, refusal)
+		res.Field = field
+		return res, nil
 	}
 	if management.ScheduleAction(op) {
 		in.Selection.Timer = p.Timer
@@ -179,6 +181,9 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 	if err == nil && res.Code == "accepted" {
 		// This answer is the only one that ever has it.
 		res.Submission.Password = in.Selection.Password
+	}
+	if err == nil && refusal != "" && res.Code == refusal {
+		res.Field = field
 	}
 	return res, err
 }

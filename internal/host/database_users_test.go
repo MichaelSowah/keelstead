@@ -38,7 +38,7 @@ func (h *setupHost) logins(t *testing.T, s site.Site) (out []string) {
 	list, e := h.ManagementDatabases(t.Context(), s.ID)
 	must(t, e)
 	for _, u := range list[0].Users {
-		v := u.Name + " " + u.Permission + " " + u.Status
+		v := strings.TrimSpace(u.Name + " " + u.Permission + " " + u.Status + " " + u.PendingAction)
 		if u.System {
 			v += " system"
 		}
@@ -176,7 +176,7 @@ func TestInterruptedDatabaseUser(t *testing.T) {
 	if out != failed || h.Recover(j) != out {
 		t.Fatal(out, h.Recover(j))
 	}
-	if got := h.logins(t, s); got[2] != "anna migration incomplete" {
+	if got := h.logins(t, s); got[2] != "anna migration incomplete adding" {
 		t.Fatal(got)
 	}
 	must(t, h.withInventory(false, func(db *inventory.Store, _ inventory.Server) error { return db.BackupReady("") }))
@@ -194,12 +194,21 @@ func TestInterruptedDatabaseUser(t *testing.T) {
 	if _, out = h.user(t, s, "database-user-password", management.Selection{Database: "store", Name: "store_owner"}); out != failed {
 		t.Fatal(out)
 	}
-	if got := h.logins(t, s); got[0] != "store_owner owner incomplete system" {
+	if got := h.logins(t, s); got[0] != "store_owner owner incomplete password system" {
 		t.Fatal(got)
 	}
 	remove := management.Selection{Database: "store", Name: "anna"}
+	if _, out = h.user(t, s, "database-user-password", remove); out != failed {
+		t.Fatal(out)
+	}
+	if got := h.logins(t, s); got[2] != "anna migration incomplete password" {
+		t.Fatal(got)
+	}
 	if _, out = h.user(t, s, "database-user-remove", remove); out != failed {
 		t.Fatal(out)
+	}
+	if got := h.logins(t, s); got[2] != "anna migration incomplete removing" {
+		t.Fatal(got)
 	}
 	h.pg.fail = nil
 	// A migration user could change the owner's password, so its removal sets

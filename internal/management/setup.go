@@ -59,7 +59,7 @@ type SetupVariable struct {
 
 // SetupError tells the browser which limit or rule was missed, and the name
 // of the variable if there is one. It never holds a value.
-type SetupError struct{ Code, Variable string }
+type SetupError struct{ Code, Variable, Field string }
 
 var badSetup = SetupError{Code: "invalid"}
 
@@ -87,7 +87,7 @@ func (s Setup) Valid() SetupError {
 		// Migrations only ever change the database Keelstead creates.
 		for _, v := range s.Variables {
 			if s.Spec().ConnectionNames(map[string]site.Setting{v.Name: {}}) == nil {
-				return SetupError{"migration_target", v.Name}
+				return SetupError{Code: "migration_target", Variable: v.Name}
 			}
 		}
 	}
@@ -145,15 +145,15 @@ func (s Setup) values() SetupError {
 		case site.ValidateChanges(map[string]site.Setting{v.Name: {}}) != nil:
 			return badSetup
 		case len(v.Value) > MaxSetting:
-			return SetupError{"value_too_large", v.Name}
+			return SetupError{Code: "value_too_large", Variable: v.Name}
 		case !ValidSettingValue(&v.Value):
-			return SetupError{"invalid", v.Name}
+			return SetupError{Code: "invalid", Variable: v.Name}
 		case seen[v.Name], v.Name == "APP_KEY" && s.Key != nil:
-			return SetupError{"setting_conflict", v.Name}
+			return SetupError{Code: "setting_conflict", Variable: v.Name}
 		case site.Reserved(v.Name):
-			return SetupError{"managed_setting", v.Name}
+			return SetupError{Code: "managed_setting", Variable: v.Name}
 		case s.Folder != nil && *s.Folder != "" && site.ServerVariable(v.Name):
-			return SetupError{string(site.FolderSetting), v.Name}
+			return SetupError{Code: string(site.FolderSetting), Variable: v.Name}
 		}
 		seen[v.Name] = true
 	}

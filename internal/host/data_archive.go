@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"time"
 
 	"github.com/keelstead/keelstead/internal/agent"
@@ -15,6 +16,7 @@ import (
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/postgres"
+	"github.com/keelstead/keelstead/internal/site"
 )
 
 type archiveReview struct {
@@ -73,6 +75,8 @@ func (m SiteManager) archivePlan(ctx context.Context, db *inventory.Store, h inv
 			return v, agent.Refusal("not_found")
 		}
 		v.receipt = r
+	} else if e := m.wholeScope(db, id); e != nil {
+		return v, e
 	} else if e := m.host.captureSpace(ctx); e != nil {
 		if storageError(e) {
 			return v, agent.Refusal("insufficient_storage")
@@ -87,6 +91,15 @@ func (m SiteManager) archivePlan(ctx context.Context, db *inventory.Store, h inv
 	}
 	v.plan.Plan = planHash("archive/v1", v.plan, v.binding, in, v.receipt, v.destination)
 	return v, nil
+}
+
+// wholeScope checks the databases of everything a new backup would hold.
+func (m SiteManager) wholeScope(db *inventory.Store, id string) error {
+	sites, err := db.Sites()
+	if err != nil {
+		return err
+	}
+	return wholeDatabases(slices.DeleteFunc(sites, func(s site.Site) bool { return id != "" && s.ID != id })...)
 }
 
 type archiveBatch struct {

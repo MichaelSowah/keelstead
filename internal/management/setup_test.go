@@ -38,7 +38,7 @@ func setupForm(change map[string]any) []byte {
 // Migrations and an own connection contradict each other.
 func TestSetupMigrationTarget(t *testing.T) {
 	own := map[string]any{"variables": []map[string]any{{"name": "DB_CONNECTION", "value": "sqlite", "secret": false}}}
-	if e := SetupRefusal("setup_preview", setupForm(own)); e != (SetupError{"migration_target", "DB_CONNECTION"}) {
+	if e := SetupRefusal("setup_preview", setupForm(own)); e != (SetupError{Code: "migration_target", Variable: "DB_CONNECTION"}) {
 		t.Fatal(e)
 	}
 	own["migrate"] = false

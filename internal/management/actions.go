@@ -317,6 +317,12 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 					refused.Variable = in.Name
 				}
 			}
+			if op == "database-create_preview" {
+				_, err := in.NewDatabase().Complete()
+				if field := site.RefusedField(err); field != "" {
+					refused = SetupError{Code: "invalid", Field: field}
+				}
+			}
 			return
 		}
 	} else if _, ok := ParseAction(op, data); !ok {

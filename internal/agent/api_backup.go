@@ -174,6 +174,8 @@ func (a *authenticator) acceptBackup(ctx context.Context, r management.Request, 
 		return a.deny(ctx, "stale_revision"), nil
 	case errors.Is(bindErr, backup.ErrSpace):
 		return a.deny(ctx, "insufficient_storage"), nil
+	case errors.Is(bindErr, Refusal("database_incomplete")):
+		return a.deny(ctx, "database_incomplete"), nil
 	case bindErr != nil:
 		return empty, bindErr
 	}

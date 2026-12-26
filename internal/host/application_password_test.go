@@ -154,7 +154,7 @@ func TestApplicationPasswordRestartFails(t *testing.T) {
 	if got := h.serving(t); !slices.Equal(got, []string{"store_app"}) {
 		t.Fatal(got)
 	}
-	if got := h.logins(t, s); got[1] != "store_app application incomplete system" {
+	if got := h.logins(t, s); got[1] != "store_app application incomplete password system" {
 		t.Fatal(got)
 	}
 	must(t, h.withInventory(false, func(db *inventory.Store, _ inventory.Server) error { return db.BackupReady("") }))

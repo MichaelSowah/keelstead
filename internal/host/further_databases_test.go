@@ -132,18 +132,18 @@ func TestFurtherDatabaseRefusals(t *testing.T) {
 		_, _, e := h.ManagementDeployment(t.Context(), s.ID, "database-create", in)
 		return e
 	}
-	for in, want := range map[[2]string]string{
-		{"store", ""}:              "database_exists",
-		{"postgres", ""}:           "name_reserved",
-		{"fine", "ks_owner"}:       "name_reserved",
-		{"fine", "store_owner"}:    "name_taken",
-		{"Fine", ""}:               "invalid",
-		{"fine", "bad owner"}:      "invalid",
-		{"store_owner", "someone"}: "",
+	for in, want := range map[[2]string][2]string{
+		{"store", ""}:              {"database_exists", "name"},
+		{"postgres", ""}:           {"name_reserved", "name"},
+		{"fine", "ks_owner"}:       {"name_reserved", "owner"},
+		{"fine", "store_owner"}:    {"name_taken", "owner"},
+		{"Fine", ""}:               {"invalid", "name"},
+		{"fine", "bad owner"}:      {"invalid", "owner"},
+		{"store_owner", "someone"}: {},
 	} {
 		e := ask(management.Selection{Name: in[0], Owner: in[1]})
-		if want == "" && e != nil || want != "" && !errors.Is(e, agent.Refusal(want)) {
-			t.Error(in, e)
+		if want[0] == "" && e != nil || want[0] != "" && !errors.Is(e, agent.Refusal(want[0])) || site.RefusedField(e) != want[1] {
+			t.Error(in, e, site.RefusedField(e))
 		}
 	}
 	if e := ask(management.Selection{Name: "fine", Engine: "sqlite"}); !errors.Is(e, agent.Refusal("invalid")) {
@@ -151,7 +151,7 @@ func TestFurtherDatabaseRefusals(t *testing.T) {
 	}
 	// Somebody else's database on the same server.
 	h.pg.taken = []string{"theirs"}
-	if e := ask(management.Selection{Name: "theirs"}); !errors.Is(e, agent.Refusal("name_taken")) {
+	if e := ask(management.Selection{Name: "theirs"}); !errors.Is(e, agent.Refusal("name_taken")) || site.RefusedField(e) != "name" {
 		t.Error(e)
 	}
 
@@ -307,5 +307,97 @@ func TestDatabaseServerDoesNotAnswer(t *testing.T) {
 	must(t, e)
 	if !after.Equal(s) {
 		t.Fatalf("%+v", after)
+	}
+}
+
+// While a database is only half there, whatever needs a whole one says so with
+// the same word. The page then points to the database, not to a stale review.
+func TestUnfinishedDatabaseRefusals(t *testing.T) {
+	stop := errors.New("lab failure")
+	for state, begin := range map[string]func(*testing.T, *setupHost, site.Site){
+		"setup": func(t *testing.T, h *setupHost, s site.Site) {
+			h.pg.fail = func() error { return stop }
+			if _, _, out := h.add(t, s, management.Selection{Name: "analytics"}); out.Info != "database_incomplete" {
+				t.Fatal(out)
+			}
+		},
+		"removal": func(t *testing.T, h *setupHost, s site.Site) {
+			if _, _, out := h.add(t, s, management.Selection{Name: "analytics"}); out.State != agent.Success {
+				t.Fatal(out)
+			}
+			h.pg.fail = func() error { return stop }
+			if _, e := h.RemoveDatabase(t.Context(), s.Domain, "analytics", "test", agreeRemoval); e == nil {
+				t.Fatal("removed")
+			}
+		},
+	} {
+		h := setupHostLab(t, 30)
+		s := h.laravel(t)
+		begin(t, h, s)
+		h.pg.fail = nil
+		s, e := h.recorded(s.Domain)
+		must(t, e)
+		value := "b"
+		variable := management.Selection{Name: "A", Kind: "setting", Mode: "add", Value: &value}
+		_, digest, _ := strings.Cut(s.Active.Image, "@")
+		for _, c := range []struct {
+			op string
+			in management.Selection
+		}{
+			{"database-create", management.Selection{Name: "other"}},
+			{"env-set", variable},
+			{"uploads-enable", management.Selection{}},
+			{"retire", management.Selection{}},
+			{"stage-prepare", management.Selection{StageDomain: "stage.test"}},
+			{"site-backup-offsite", management.Selection{}},
+			{"host-backup", management.Selection{Mode: "local"}},
+			{"update", management.Selection{Digest: digest, Backup: true}},
+			{"update", management.Selection{Digest: digest, Migrate: true}},
+		} {
+			id := s.ID
+			if management.ServerAction(c.op) {
+				id = ""
+			}
+			if _, _, e := h.ManagementDeployment(t.Context(), id, c.op, c.in); !errors.Is(e, agent.Refusal("database_incomplete")) {
+				t.Error(state, c.op, e)
+			}
+		}
+		if _, _, e := h.ManagementBackup(t.Context(), s.ID, s.Revision); !errors.Is(e, agent.Refusal("database_incomplete")) {
+			t.Error(state, "backup", e)
+		}
+		// What leaves the databases alone still works.
+		for op, in := range map[string]management.Selection{"restart": {}, "update": {Digest: digest}} {
+			if _, _, e := h.ManagementDeployment(t.Context(), s.ID, op, in); e != nil {
+				t.Error(state, op, e)
+			}
+		}
+		list, e := h.ManagementDatabases(t.Context(), s.ID)
+		must(t, e)
+		half := list[1]
+		if half.Status != "incomplete" || half.Removing != (state == "removal") || half.Applied || half.Access != "" || list[0].Status != "ready" {
+			t.Errorf("%s: %+v", state, list)
+		}
+		// Its logins wait for the database. They have no change of their own.
+		for _, u := range half.Users {
+			if u.PendingAction != "" || u.Status != "incomplete" {
+				t.Errorf("%s: %+v", state, u)
+			}
+		}
+	}
+}
+
+// The name for a connection over SSH is the one the database server knows.
+func TestConnectionDatabase(t *testing.T) {
+	for schema, want := range map[int]string{29: "", 30: "store"} {
+		h := setupHostLab(t, schema)
+		s := h.laravel(t)
+		if want == "" {
+			want = "ks_" + strings.ReplaceAll(s.Database.ID, "-", "")
+		}
+		list, e := h.ManagementDatabases(t.Context(), s.ID)
+		must(t, e)
+		if len(list) != 1 || list[0].ConnectionDatabase != want {
+			t.Errorf("%d: %+v", schema, list)
+		}
 	}
 }

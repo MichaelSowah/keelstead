@@ -343,8 +343,11 @@ func databaseLogins(db *inventory.Store, s site.Site, d site.Database) ([]manage
 			}
 		}
 		u := management.DatabaseUser{Name: d.Role(v.migration), Permission: v.name, System: true, Status: "ready"}
-		if pending || d.State != "complete" {
-			u.Status = "incomplete"
+		if pending {
+			u.Status, u.PendingAction = "incomplete", "password"
+		}
+		if d.State != "complete" {
+			u.Status, u.PendingAction = "incomplete", ""
 		}
 		list = append(list, u)
 	}
@@ -358,7 +361,10 @@ func databaseLogins(db *inventory.Store, s site.Site, d site.Database) ([]manage
 		}
 		u := management.DatabaseUser{Name: v.Name, Permission: v.Role, Status: "ready"}
 		if v.State != "complete" {
-			u.Status = "incomplete"
+			u.Status, u.PendingAction = "incomplete", v.State
+		}
+		if d.State != "complete" {
+			u.Status, u.PendingAction = "incomplete", ""
 		}
 		list = append(list, u)
 	}

@@ -83,3 +83,27 @@ func TestDatabaseNames(t *testing.T) {
 		}
 	}
 }
+
+// The form shows a refused name beside the field that has to change. Nobody
+// typed the application's name if it was made from the database's.
+func TestRefusedNameField(t *testing.T) {
+	for in, want := range map[DatabaseChoice]string{
+		{Name: "Shop"}:                             "name",
+		{Name: "mysql"}:                            "name",
+		{Name: "shop", Owner: "bad owner"}:         "owner",
+		{Name: "shop", Owner: "root"}:              "owner",
+		{Name: "shop", Owner: "shop_app"}:          "owner",
+		{Name: "shop", App: "root"}:                "application",
+		{Name: "mysql", Owner: "root"}:             "name",
+		{Name: "shop", Engine: "sqlite"}:           "engine",
+		{Name: "shop", Owner: "root", App: "root"}: "owner",
+	} {
+		_, err := in.Complete()
+		if got := RefusedField(err); got != want {
+			t.Errorf("%+v: %q, %v", in, got, err)
+		}
+	}
+	if RefusedField(nil) != "" || RefusedField(ErrName) != "" {
+		t.Error("a field without a reason")
+	}
+}

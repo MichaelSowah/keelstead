@@ -44,6 +44,37 @@ var (
 	DatabasesUpgrade = errors.New("this choice requires inventory schema 30; run keelstead inventory upgrade --to=30 first")
 )
 
+// fieldError is a refusal of one field of a form.
+type fieldError struct {
+	field string
+	error
+}
+
+func (e fieldError) Unwrap() error { return e.error }
+
+// InField says which field a refusal is about.
+func InField(field string, err error) error {
+	if field == "" || err == nil {
+		return err
+	}
+	return fieldError{field, err}
+}
+
+// RefusedField is the field a refusal is about, or empty.
+func RefusedField(err error) string {
+	var e fieldError
+	errors.As(err, &e)
+	return e.field
+}
+
+// The fields of a new database that a refusal can name.
+const (
+	FieldName        = "name"
+	FieldOwner       = "owner"
+	FieldApplication = "application"
+	FieldEngine      = "engine"
+)
+
 // DatabaseChoice is what a developer chooses for a new database.
 type DatabaseChoice struct{ Name, Owner, App, Engine string }
 
@@ -102,10 +133,10 @@ func SecondLogin() DatabaseUser {
 // Complete fills in what was left out and refuses what no server accepts.
 func (c DatabaseChoice) Complete() (DatabaseChoice, error) {
 	if DatabaseName(c.Name) != nil {
-		return c, ErrName
+		return c, InField(FieldName, ErrName)
 	}
 	if err := freeName(c.Name); err != nil {
-		return c, err
+		return c, InField(FieldName, err)
 	}
 	named := func(suffix string) string { return c.Name[:min(len(c.Name), 32-len(suffix))] + suffix }
 	if c.Owner == "" {
@@ -117,13 +148,33 @@ func (c DatabaseChoice) Complete() (DatabaseChoice, error) {
 	if c.Engine == "" {
 		c.Engine = PostgreSQL
 	}
-	if err := errors.Join(UserName(c.Owner), UserName(c.App)); err != nil {
-		return c, err
+	if err := UserName(c.Owner); err != nil {
+		return c, InField(FieldOwner, err)
 	}
-	if c.Owner == c.App || c.Engine != PostgreSQL {
-		return c, ErrName
+	if err := UserName(c.App); err != nil {
+		return c, InField(FieldApplication, err)
+	}
+	if c.Owner == c.App {
+		return c, InField(FieldOwner, ErrName)
+	}
+	if c.Engine != PostgreSQL {
+		return c, InField(FieldEngine, ErrName)
 	}
 	return c, nil
+}
+
+// Taken says which of these names is not free. Whoever did not choose the
+// application's name has to change the database's.
+func (c DatabaseChoice) Taken(name, owner, app bool) error {
+	switch usual, _ := (DatabaseChoice{Name: c.Name}).Complete(); {
+	case name || app && c.App == usual.App:
+		return InField(FieldName, ErrNameTaken)
+	case owner:
+		return InField(FieldOwner, ErrNameTaken)
+	case app:
+		return InField(FieldApplication, ErrNameTaken)
+	}
+	return nil
 }
 
 const Socket = "/var/run/postgresql"

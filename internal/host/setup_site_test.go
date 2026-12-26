@@ -272,8 +272,8 @@ func (p *setupPostgres) Free(_ context.Context, c site.DatabaseChoice) error {
 		return p.down
 	}
 	c, e := c.Complete()
-	if e == nil && slices.Contains(p.taken, c.Name) {
-		e = site.ErrNameTaken
+	if e == nil {
+		e = c.Taken(slices.Contains(p.taken, c.Name), false, false)
 	}
 	return e
 }

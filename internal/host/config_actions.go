@@ -26,8 +26,11 @@ func settingChange(in management.Selection) map[string]site.Setting {
 }
 
 func (m SiteManager) configPlan(db *inventory.Store, s site.Site, b agent.Binding, p management.DeploymentPlan, in management.Selection) (management.DeploymentPlan, error) {
-	if !s.Container() || s.Provisioning() {
+	if !s.Container() {
 		return p, agent.Refusal("unavailable")
+	}
+	if e := wholeDatabases(s); e != nil {
+		return p, e
 	}
 	variable := management.VariableAction(p.Action)
 	// A variable waits for a deployment to end. See Execute.

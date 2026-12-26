@@ -5,6 +5,7 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -23,14 +24,15 @@ func Free(ctx context.Context, c site.DatabaseChoice) error {
 	if err != nil {
 		return err
 	}
-	out, err := sql(ctx, "postgres", "postgres", "", fmt.Sprintf(`SELECT NOT EXISTS(SELECT FROM pg_database WHERE datname='%s') AND NOT EXISTS(SELECT FROM pg_roles WHERE rolname IN ('%s','%s'));`, c.Name, c.Owner, c.App))
+	out, err := sql(ctx, "postgres", "postgres", "", fmt.Sprintf(`SELECT EXISTS(SELECT FROM pg_database WHERE datname='%s'),EXISTS(SELECT FROM pg_roles WHERE rolname='%s'),EXISTS(SELECT FROM pg_roles WHERE rolname='%s');`, c.Name, c.Owner, c.App))
 	if err != nil {
 		return err
 	}
-	if out != "t" {
-		return site.ErrNameTaken
+	taken := strings.Split(out, "|")
+	if len(taken) != 3 {
+		return errors.New("unexpected answer about database names")
 	}
-	return nil
+	return c.Taken(taken[0] != "f", taken[1] != "f", taken[2] != "f")
 }
 
 // mentions reports whether access rules outside a database's own block name

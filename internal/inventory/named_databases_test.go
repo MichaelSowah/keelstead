@@ -73,13 +73,16 @@ func TestCreateDatabases(t *testing.T) {
 
 	other := approvedSite(t, s, old.ServerID, "other.test")
 	before = inventoryRows(t, s.db)
-	for what, c := range map[string]site.DatabaseChoice{
-		"a database's name":    choice("analytics"),
-		"an owner's name":      {Name: "fine", Owner: "boss"},
-		"an application's":     {Name: "fine", App: "boss"},
-		"an owner's as an app": {Name: "fine", App: "shop_owner"},
+	for what, c := range map[string]struct {
+		site.DatabaseChoice
+		field string
+	}{
+		"a database's name":    {choice("analytics"), "name"},
+		"an owner's name":      {site.DatabaseChoice{Name: "fine", Owner: "boss"}, "owner"},
+		"an application's":     {site.DatabaseChoice{Name: "fine", App: "boss"}, "application"},
+		"an owner's as an app": {site.DatabaseChoice{Name: "fine", App: "shop_owner"}, "application"},
 	} {
-		if _, e := s.CreateDatabase(other, c, key); !errors.Is(e, site.ErrNameTaken) || !reflect.DeepEqual(before, inventoryRows(t, s.db)) {
+		if _, e := s.CreateDatabase(other, c.DatabaseChoice, key); !errors.Is(e, site.ErrNameTaken) || site.RefusedField(e) != c.field || !reflect.DeepEqual(before, inventoryRows(t, s.db)) {
 			t.Error(what, e)
 		}
 	}

@@ -136,16 +136,22 @@ type Database struct {
 	Access  string `json:"access,omitempty"`
 	Applied bool   `json:"applied,omitempty"`
 	Name    string `json:"name"`
-	Engine  string `json:"engine"`
+	// ConnectionDatabase is the name on the database server. It differs from
+	// Name when it was made from an ID.
+	ConnectionDatabase string `json:"connectionDatabase"`
+	Engine             string `json:"engine"`
 	// Migrations run in the main database only.
 	Main  bool   `json:"main"`
 	Owner string `json:"owner"`
 	// The names of the variables the site gets, never their values.
 	Variables []string `json:"variables"`
 	// Every login, the owner and the application's own first.
-	Users     []DatabaseUser `json:"users"`
-	Status    string         `json:"status"`
-	SizeBytes *int64         `json:"sizeBytes"`
+	Users []DatabaseUser `json:"users"`
+	// Status is ready, provisioning while a request makes it, or incomplete.
+	// Until it is ready, every action that needs a whole database is refused
+	// with database_incomplete. The same creation finishes an incomplete one.
+	Status    string `json:"status"`
+	SizeBytes *int64 `json:"sizeBytes"`
 	// Removing means that the operator began to remove it in the terminal and
 	// must finish it there. Status is then "incomplete".
 	Removing bool `json:"removing,omitempty"`
@@ -163,6 +169,9 @@ type DatabaseUser struct {
 	Permission string `json:"permission"`
 	System     bool   `json:"system"`
 	Status     string `json:"status"`
+	// PendingAction is the change to repeat: adding, removing or password. It
+	// is empty for a login that waits for its database.
+	PendingAction string `json:"pendingAction,omitempty"`
 }
 
 // DatabaseList holds a site's managed databases; empty when it has none.
