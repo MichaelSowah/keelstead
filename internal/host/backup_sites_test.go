@@ -100,6 +100,8 @@ func TestBackupSitesList(t *testing.T) {
 	kept := read(t, newest)
 	must(t, os.WriteFile(newest, read(t, m.host.siteList(sets[1].ID)), 0600))
 	shown(sets[1])
+	must(t, os.WriteFile(newest, bytes.ReplaceAll(kept, []byte(sets[2].SHA256), []byte(sets[1].SHA256)), 0600))
+	shown(sets[1])
 	must(t, os.WriteFile(newest, kept, 0600))
 	shown(sets[2])
 	// Neither does a backup whose file is damaged or gone.

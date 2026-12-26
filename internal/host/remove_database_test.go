@@ -6,6 +6,7 @@ package host
 import (
 	"bytes"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -227,6 +228,22 @@ func TestRemovalBackupHoldsEveryWrite(t *testing.T) {
 			must(t, os.WriteFile(path, data, 0600))
 			return ""
 		}, "first;"},
+		{"another backup took its place", func(t *testing.T, h *setupHost, s site.Site, d site.Database) string {
+			other, e := h.Backup(t.Context(), s.Domain, "test")
+			must(t, e)
+			data := read(t, filepath.Join(h.host.backups(), other.ID, backup.Archive))
+			h.pg.write(d, "second")
+			other.ID = stop(t, h, s, d)
+			dir := filepath.Join(h.host.backups(), other.ID)
+			must(t, os.WriteFile(filepath.Join(dir, backup.Archive), data, 0600))
+			raw, e := json.Marshal(other)
+			must(t, e)
+			must(t, os.WriteFile(filepath.Join(dir, "receipt.json"), raw, 0600))
+			if _, e = h.VerifyBackup(other.ID); e != nil {
+				t.Fatal("the test needs one that verifies:", e)
+			}
+			return ""
+		}, "first;second;"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			h := setupHostLab(t, 30)
