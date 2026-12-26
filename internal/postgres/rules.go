@@ -172,10 +172,15 @@ var (
 	fixedPart = regexp.MustCompile(`^(?:\s+|` + quote + `|[0-9]+(?:\.[0-9]+)?(?:e[+-]?[0-9]+)?|[(),\[\]]|[-+*/<>=~!@#%^&|?` + "`" + `]+)`)
 	castPart  = regexp.MustCompile(`^::(?:text|name|character varying|character|bpchar|boolean|smallint|integer|bigint|numeric|real|double precision|` +
 		`date|interval|time(?:stamp)?(?:\([0-6]\))? with(?:out)? time zone|uuid|jsonb|jsonpath|json|bytea|inet|cidr)\b(?:\([0-9]+(?:,[0-9]+)?\))?(?:\[\])*`)
-	anyName    = `(?:"(?:[^"]|"")+"|[A-Za-z_\x{80}-\x{10ffff}][A-Za-z0-9_$\x{80}-\x{10ffff}]*)`
-	namePart   = regexp.MustCompile(`^(?:::)?(` + anyName + `(?:\.` + anyName + `)*)`)
-	oneName    = regexp.MustCompile(anyName)
-	appSetting = regexp.MustCompile(`^\('[A-Za-z_][A-Za-z0-9_$]*(?:\.[A-Za-z_][A-Za-z0-9_$]*)+'::text[,)]`)
+	anyName  = `(?:"(?:[^"]|"")+"|[A-Za-z_\x{80}-\x{10ffff}][A-Za-z0-9_$\x{80}-\x{10ffff}]*)`
+	namePart = regexp.MustCompile(`^(?:::)?(` + anyName + `(?:\.` + anyName + `)*)`)
+	oneName  = regexp.MustCompile(anyName)
+	// PostgreSQL writes an operator, a sign or a word in capitals after a
+	// column, and no names with escapes. In a changed backup, other text could
+	// be a call or a type.
+	notAfterColumn = regexp.MustCompile(`^[a-z_"'(\x{80}-\x{10ffff}]`)
+	escapedName    = regexp.MustCompile(`^[uU]&["']`)
+	appSetting     = regexp.MustCompile(`^\('[A-Za-z_][A-Za-z0-9_$]*(?:\.[A-Za-z_][A-Za-z0-9_$]*)+'::text[,)]`)
 
 	keywords = words(`USING WITH CHECK AND OR NOT NULL IS TRUE FALSE UNKNOWN ANY ALL ARRAY COALESCE GREATEST LEAST
 		EXTRACT FROM AT TIME ZONE CURRENT_DATE CURRENT_TIME CURRENT_TIMESTAMP LOCALTIME LOCALTIMESTAMP`)
@@ -213,7 +218,7 @@ func unknown(condition string) string {
 			continue
 		}
 		m := namePart.FindStringSubmatch(rest)
-		if m == nil {
+		if m == nil || escapedName.MatchString(rest) {
 			return "unknown sign"
 		}
 		rest = rest[len(m[0]):]
@@ -221,7 +226,8 @@ func unknown(condition string) string {
 		for _, n := range oneName.FindAllString(m[1], -1) {
 			names = append(names, plain(n))
 		}
-		name, call := strings.Join(names, "."), strings.HasPrefix(rest, "(")
+		after := strings.TrimLeft(rest, " \t\r\n\f\v")
+		name, call := strings.Join(names, "."), strings.HasPrefix(after, "(")
 		var ok bool
 		switch {
 		case len(names) > 1 || m[0] != m[1]: // Of a schema, or an unknown type.
@@ -231,9 +237,10 @@ func unknown(condition string) string {
 		case keywords[m[1]]:
 			ok = true
 		case call && name == "current_setting":
-			ok = appSetting.MatchString(rest)
+			ok = appSetting.MatchString(after)
 		case call:
 			ok = functions[name]
+		case notAfterColumn.MatchString(after):
 		case m[1][0] == '"':
 			ok = true
 		default:

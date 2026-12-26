@@ -99,7 +99,7 @@ async function exercise(browser, width) {
       await done()
       console.log(width, 'both tunnels, inspect and new database')
     }
-    if (process.env.CHECK_PART !== 'transfers') {
+    if (process.env.CHECK_PART !== 'connect') {
       await open('101/staging')
       await p.locator('.copyDatabases summary').click()
       await see('sandbox')

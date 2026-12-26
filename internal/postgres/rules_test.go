@@ -52,6 +52,15 @@ func TestCopyRules(t *testing.T) {
 		"distinct":             {in: `CREATE POLICY mine ON public.facts USING ((a IS DISTINCT FROM b));`, refused: "policy mine on public.facts (DISTINCT)"},
 		"field":                {in: `CREATE POLICY mine ON public.facts USING (((o).name = 'x'::text));`, refused: "policy mine on public.facts (unknown sign)"},
 		"query":                {in: `CREATE POLICY mine ON public.facts USING ((EXISTS ( SELECT 1 FROM public.people)));`, refused: "policy mine on public.facts (EXISTS)"},
+		// PostgreSQL never writes these, but somebody could change a backup.
+		"space":         {in: "CREATE POLICY mine ON public.facts USING (pg_has_role ('shop_app', 'USAGE'));", refused: "policy mine on public.facts (pg_has_role)"},
+		"space setting": {in: "CREATE POLICY mine ON public.facts USING ((v = current_setting ('role')));", refused: "policy mine on public.facts (current_setting)"},
+		"line break":    {in: "CREATE POLICY mine ON public.facts USING ((v = current_setting\n\t('role')));", refused: "policy mine on public.facts (current_setting)"},
+		"quoted space":  {in: "CREATE POLICY mine ON public.facts USING ((v = \"current_user\" ()));", refused: "policy mine on public.facts (current_user)"},
+		"small cast":    {in: "CREATE POLICY mine ON public.facts USING ((v = (cast (cast (1 as oid) as regrole))::text));", refused: "policy mine on public.facts (cast)"},
+		"type before":   {in: "CREATE POLICY mine ON public.facts USING ((v = (regrole '10')::text));", refused: "policy mine on public.facts (regrole)"},
+		"small case":    {in: "CREATE POLICY mine ON public.facts USING ((case when b then b end));", refused: "policy mine on public.facts (case)"},
+		"escaped name":  {in: "CREATE POLICY mine ON public.facts USING ((v = u&\"current\\005fuser\"));", refused: "policy mine on public.facts (unknown sign)"},
 	} {
 		out, err := copyAccounts().rules(dumpHead+c.in+"\n\n\n--\n-- PostgreSQL database dump complete\n--\n\n\\unrestrict a;b'c\n\n", false)
 		if c.refused != "" {

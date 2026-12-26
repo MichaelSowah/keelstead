@@ -107,7 +107,9 @@ CREATE TYPE mood AS ENUM ('good');
 CREATE FUNCTION plain(n int) RETURNS bool LANGUAGE sql AS 'SELECT n=42';
 CREATE FUNCTION hidden(n int) RETURNS bool LANGUAGE sql AS $$ SELECT n=42 OR $x$
 -- Name: x; Type: X; Schema: public; Owner: -
-$x$ = session_user $$`, "")
+$x$ = session_user $$;
+CREATE FUNCTION atomic(n int) RETURNS bool LANGUAGE sql BEGIN ATOMIC /* one; two */ SELECT n=42; -- three;
+END`, "")
 	refused := func(object string) {
 		t.Helper()
 		to, c := l.to("copy")
