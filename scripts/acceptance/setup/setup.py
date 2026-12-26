@@ -696,8 +696,19 @@ def databases(web):
     ok('a removed user is out; no added password is kept or logged')
 
     copy = 'copy.test'
+    if not MYSQL:
+        limit('analytics', 'analytics_owner', 'analytics_app', 'reader')
+        restored(site, None, [], [(copy, 'policy held on public.sales (reader)')])
+        assert admin("select count(*) from pg_database where datname like 'ks_%'") == '0'
+        admin('drop policy held on sales', 'analytics')
+        ok('a rule for a login that a copy does not get refuses the copy, and nothing is made')
     restored(site, copy, [])
     assert state(copy)['user'] != first['user'], state(copy)
+    if not MYSQL:
+        see = "$v = getenv(); $d = new PDO(" + where + """.';dbname='.$v['ANALYTICS_DB_DATABASE'], $v['ANALYTICS_DB_USERNAME'], $v['ANALYTICS_DB_PASSWORD']); $rows = $d->query('select id from sales order by id')->fetchAll(PDO::FETCH_COLUMN); try { $d->query('select id from hidden'); $all = true; } catch (PDOException $e) { $all = $e->getCode() !== '42501'; } echo 'SEES ', $rows == [1] ? 'one row' : 'other rows', $all ? ' and the closed table' : ' only';"""
+        original, there = ['SEES' + php(name, see).split('SEES')[-1].rstrip() for name in ('shop.test', copy)]
+        assert original == there == 'SEES one row only', (original, there)
+        ok('the application of the copy sees the same rows and tables as the original, and no more')
     twins = [n for n in admin('show databases' if MYSQL else 'select datname from pg_database').split() if n.startswith('ks_')]
     found = [admin('select count(*) from sales', n) for n in twins if 'sales' in tables(n)]
     assert len(twins) == 2 and found == ['2'], (twins, found)
@@ -716,6 +727,24 @@ def databases(web):
     silent()
     ks('site', 'reconcile')
     ks('doctor')
+
+
+def limit(database, owner, app, user):
+    """Rows and a table that the application must not see, with PostgreSQL's
+    own rules: one for everybody that the next ones limit."""
+    admin("""set role "%s"; alter table sales enable row level security; create policy few on sales using (true);
+create policy never on sales as restrictive to "%s" using (id = 1); create policy held on sales as restrictive to "%s" using (id = 2);
+create table hidden(id int); insert into hidden values (7); revoke all on hidden from "%s", "%s" """ % (owner, app, user, app, user), database)
+
+
+def limits_of(database):
+    """The rules and rights as they are, and what each login sees with them."""
+    found = [admin("select polname, polpermissive, array(select rolname from pg_roles where oid = any(polroles)), pg_get_expr(polqual, polrelid) from pg_policy order by 1", database),
+             admin("select relname, array(select a::text from unnest(relacl) a order by 1) from pg_class where relname in ('sales', 'hidden') order by 1", database)]
+    for user in (state('shop.test')['user']['u'], 'reader'):
+        found.append(admin('set role "%s"; select id from sales order by id' % user, database))
+        found.append(admin("select has_table_privilege('%s', 'hidden', 'select')" % user, database))
+    return found
 
 
 def main_name(web, env):
@@ -1189,6 +1218,15 @@ def hidden(web):
             assert value.encode() not in f.read_bytes(), f
     ok('%d preview secrets are in no log, audit or database' % len(secrets_seen))
 
+    rules = None
+    if not MYSQL:
+        app, database = [state('shop.test')['user'][k] for k in 'ud']
+        owner = admin("select datdba::regrole from pg_database where datname='%s'" % database).strip('"')
+        ks('database', 'user-add', 'shop.test', database, 'reader', '--permission=read')
+        admin('set role "%s"; create table sales(id int); insert into sales values (1), (2)' % owner, database)
+        limit(database, owner, app, 'reader')
+        rules = limits_of(database)
+        assert [r.splitlines()[-1] for r in rules[2:]] == ['1', 'f', '2', 'f'], rules
     bid = field(ks('backup', 'create'), 'Backup')
     ks('backup', 'verify', bid)
     out = pathlib.Path('/root/out')
@@ -1196,7 +1234,7 @@ def hidden(web):
     [sealed] = [p for p in pathlib.Path('/var/lib/keelstead/backups', bid).iterdir() if p.suffix == '.age']
     run('age', '-d', '-i', str(LAB / 'identity'), '-o', str(out / 'host.tar'), str(sealed))
     (out / 'key').write_bytes(pathlib.Path(KEY).read_bytes())
-    (out / 'state').write_bytes(pickle.dumps((bid, files, name, state(name)['key'])))
+    (out / 'state').write_bytes(pickle.dumps((bid, files, name, state(name)['key'], rules)))
 
 
 def moved():
@@ -1204,7 +1242,7 @@ def moved():
     out = pathlib.Path('/root/out')
     for f in out.iterdir():
         f.chmod(0o600)
-    bid, images, name, key = pickle.loads((out / 'state').read_bytes())
+    bid, images, name, key, rules = pickle.loads((out / 'state').read_bytes())
     files.update(images)
     install('overlay2', True)
     listen(5015, Registry)
@@ -1225,6 +1263,10 @@ def moved():
     # A public site now shares the server with it.
     unserved(name)
     assert state('shop.test')['url'] == 'https://shop.test'
+    if rules:
+        found = limits_of(state('shop.test')['user']['d'])
+        assert found == rules, (rules, found)
+        ok('row rules and rights are as before, also for an added user')
     ks('site', 'reconcile')
     ks('doctor')
     ok('whole server restored: the private site keeps its address and stays private')

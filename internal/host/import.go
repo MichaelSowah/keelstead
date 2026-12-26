@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/keelstead/keelstead/internal/backup"
+	"github.com/keelstead/keelstead/internal/database"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/routing"
 	"github.com/keelstead/keelstead/internal/site"
@@ -74,7 +75,13 @@ func planImportDB(db *inventory.Store, s *site.Site, original site.Database, key
 	}
 	return nil
 }
-func restoreDB(ctx context.Context, db *inventory.Store, s site.Site, d site.Database, path string, key []byte, retired bool) error {
+
+// copyOf is for a copy with accounts of its own.
+func copyOf(from, to site.Database) database.Copy {
+	return database.Copy{Names: map[string]string{from.Role(false): to.Role(false), from.Role(true): to.Role(true)}}
+}
+
+func restoreDB(ctx context.Context, db *inventory.Store, s site.Site, d site.Database, path string, key []byte, c database.Copy) error {
 	app, err := db.DatabasePassword(key, s, d, false)
 	if err != nil {
 		return err
@@ -83,7 +90,7 @@ func restoreDB(ctx context.Context, db *inventory.Store, s site.Site, d site.Dat
 	if err != nil {
 		return err
 	}
-	return serverOf(d).Restore(ctx, d, path, app, ddl, retired)
+	return serverOf(d).Restore(ctx, d, path, app, ddl, c)
 }
 
 // closeDatabases ends the access to databases that no site will use.
@@ -222,8 +229,8 @@ func (m SiteManager) RestoreSite(ctx context.Context, id, path, domain, confirm 
 				return e
 			}
 			dumps = append(dumps, filepath.Join(sitePayload(tmp, src), backup.DumpName(src, d)))
-			if e = serverOf(d).CheckRestore(ctx, s.Databases()[i], dumps[i]); e != nil {
-				return e
+			if e = serverOf(d).CheckRestore(ctx, s.Databases()[i], dumps[i], copyOf(d, s.Databases()[i])); e != nil {
+				return fmt.Errorf("database %s: %w", d.Name, e)
 			}
 		}
 		for _, d := range env.Databases {
@@ -314,7 +321,7 @@ func (m SiteManager) RestoreSite(ctx context.Context, id, path, domain, confirm 
 			}
 		}
 		for i, d := range s.Databases() {
-			if e = restoreDB(ctx, db, s, d, dumps[i], key, false); e != nil {
+			if e = restoreDB(ctx, db, s, d, dumps[i], key, copyOf(src.Databases()[i], d)); e != nil {
 				return closeDatabases(e, s.Databases()[:i+1])
 			}
 		}

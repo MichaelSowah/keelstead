@@ -18,6 +18,7 @@ import (
 
 	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/backup"
+	"github.com/keelstead/keelstead/internal/database"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/routing"
 	"github.com/keelstead/keelstead/internal/site"
@@ -274,9 +275,6 @@ func (m SiteManager) checkPayload(ctx context.Context, db *inventory.Store, tmp 
 		return errors.New("database identity mismatch")
 	}
 	for _, d := range s.Databases() {
-		if err := serverOf(d).CheckRestore(ctx, d, filepath.Join(root, backup.DumpName(s, d))); err != nil {
-			return err
-		}
 		users, err := db.Users(d)
 		if err != nil {
 			return err
@@ -285,6 +283,9 @@ func (m SiteManager) checkPayload(ctx context.Context, db *inventory.Store, tmp 
 			if err = serverOf(d).FreeUser(ctx, d, u.DatabaseUser); err != nil {
 				return fmt.Errorf("database user %s: %w", u.Name, err)
 			}
+		}
+		if err = serverOf(d).CheckRestore(ctx, d, filepath.Join(root, backup.DumpName(s, d)), sameServer(d, users, env.Retired)); err != nil {
+			return fmt.Errorf("database %s for %s: %w", d.Name, s.Domain, err)
 		}
 	}
 	if !s.Direct() {
@@ -446,10 +447,15 @@ func (m SiteManager) installRestore(ctx context.Context, db *inventory.Store, sn
 			}
 		}
 		for _, d := range s.Databases() {
-			if err = restoreDB(ctx, db, s, d, filepath.Join(sitePayload(tmp, s), backup.DumpName(s, d)), key, env.Retired); err == nil && !env.Retired {
-				err = restoreUsers(ctx, db, key, s, d)
+			users, e := db.Users(d)
+			if e != nil {
+				return e
 			}
-			if err != nil {
+			c := sameServer(d, users, env.Retired)
+			if !env.Retired {
+				c.Users = func() error { return restoreUsers(ctx, db, key, s, d) }
+			}
+			if err = restoreDB(ctx, db, s, d, filepath.Join(sitePayload(tmp, s), backup.DumpName(s, d)), key, c); err != nil {
 				return fmt.Errorf("recover database %s for %s: %w", d.Name, s.Domain, err)
 			}
 		}
@@ -549,6 +555,22 @@ func (m SiteManager) installRestore(ctx context.Context, db *inventory.Store, sn
 	return dir.Sync()
 }
 
+// sameServer is for a new server in place of the old one, with its accounts.
+func sameServer(d site.Database, users []inventory.User, retired bool) database.Copy {
+	c := copyOf(d, d)
+	c.Keep, c.Retired = true, retired
+	for _, u := range users {
+		if !retired && !unfinished(u) {
+			c.Names[u.Name] = u.Name
+		}
+	}
+	return c
+}
+
+// unfinished says that a user is not fully here, so a restored server does not
+// get it.
+func unfinished(u inventory.User) bool { return u.State == "adding" || u.State == "removing" }
+
 // restoreUsers lets the added users of a database in again with the passwords
 // they had. One that was not finished, or whose removal had begun, stays out.
 // A second login that worked stays too: the change of the application's
@@ -559,7 +581,7 @@ func restoreUsers(ctx context.Context, db *inventory.Store, key []byte, s site.S
 		return err
 	}
 	for _, u := range users {
-		if u.State == "adding" || u.State == "removing" {
+		if unfinished(u) {
 			continue
 		}
 		verifier, err := db.UserVerifier(key, s, d, u.DatabaseUser)

@@ -254,6 +254,53 @@ func copiesOn(t *testing.T, engine string) {
 	}
 }
 
+// Masking refuses a table whose row rules count. One whose rules are switched
+// off is copied, and the rules must fit the copy when somebody switches them on.
+func TestStagingKeepsAccessRules(t *testing.T) {
+	requireLab(t, site.PostgreSQL)
+	m, _, _ := deploymentLabKey(t, 30)
+	x := newSeveralDatabases(t, m, "ruled")
+	ctx := t.Context()
+	from := x.s.Database
+	app, owner := from.Role(false), from.Role(true)
+	askDatabase(t, from, "SET ROLE "+owner+`;CREATE TABLE notes(n int);INSERT INTO notes VALUES(42),(43);CREATE TABLE closed(n int);REVOKE ALL ON closed FROM `+app+`;
+CREATE POLICY few ON notes USING (true);CREATE POLICY limits ON notes AS RESTRICTIVE TO `+app+` USING (n=42);CREATE POLICY held ON notes AS RESTRICTIVE TO ruledreader USING (n=43)`)
+	mask := t.TempDir() + "/mask.json"
+	const people = `{"table":"people","column":"email","action":"email"}`
+	must(t, os.WriteFile(mask, []byte(`{"ruledorders":[`+people+`,{"table":"notes","column":"n","action":"keep"},{"table":"closed","column":"n","action":"keep"}],"ruledanalytics":[`+people+`]}`), 0600))
+	base, e := m.CloneBaseline(x.s.Domain, stageTarget, x.s.Revision, "")
+	must(t, e)
+	seed := func() error {
+		token, e := m.SeedStage(ctx, x.s.Domain, stageTarget, base.ID, mask, "")
+		must(t, e)
+		_, e = m.SeedStage(ctx, x.s.Domain, stageTarget, base.ID, mask, token)
+		return e
+	}
+	const made = "SELECT (SELECT count(*) FROM pg_database)+(SELECT count(*) FROM pg_roles)"
+	before := askDatabase(t, from, made)
+	if e = seed(); e == nil || !strings.Contains(e.Error(), "policy held on public.notes (ruledreader)") {
+		t.Fatal(e)
+	}
+	if after := askDatabase(t, from, made); after != before {
+		t.Error("a refused copy left something", before, after)
+	}
+
+	askDatabase(t, from, "SET ROLE "+owner+";DROP POLICY held ON notes")
+	must(t, seed())
+	s, e := m.recorded(stageTarget)
+	must(t, e)
+	stage := x.logins(t, m, s)[0]
+	for _, l := range []labLogin{x.own[0], stage} {
+		askDatabase(t, l.d, "SET ROLE "+l.d.Role(true)+";ALTER TABLE notes ENABLE ROW LEVEL SECURITY")
+		if out, e := asUser(ctx, l.d, l.name, l.password, "SELECT n FROM notes").CombinedOutput(); e != nil || strings.TrimSpace(string(out)) != "42" {
+			t.Error(l.name, "sees", string(out), e)
+		}
+		if out, e := asUser(ctx, l.d, l.name, l.password, "SELECT n FROM closed").CombinedOutput(); e == nil || !strings.Contains(string(out), "permission denied") {
+			t.Error(l.name, "opens a closed table", string(out), e)
+		}
+	}
+}
+
 // separate checks a copy: the same data, and no login in common.
 func (x *severalDatabases) separate(t *testing.T, s site.Site, rows string) {
 	t.Helper()

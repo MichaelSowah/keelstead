@@ -105,7 +105,7 @@ seed=(keelstead site seed orders.example.com stage.example.test --baseline="$BAS
 
 Classify every stored column, including IDs, tokens and free text. `random` writes a UUID string. `null` requires a nullable column. `keep` deliberately retains the original value. Choose actions compatible with constraints and references. The command checks coverage on production and again on the unpublished copy. It accepts simple lowercase identifiers on ordinary public tables. Generated columns, inheritance, partitions, user triggers, row policies, materialized views, foreign tables and large objects are unsupported.
 
-Keelstead copies migration history, generates new database credentials, applies masks in a transaction and publishes staging only after success. Settings, deployment grants and uploads start empty. Review data and integrations before authorizing an image. A mask is specific to the application. Review stored functions, defaults and other metadata separately. Treat the copy and temporary storage as sensitive. Users you added to production are not copied. A failed or interrupted import can leave an unpublished database containing production rows. Inspect the reported database and restrict access until cleanup is complete.
+Keelstead copies migration history, generates new database credentials, applies masks in a transaction and publishes staging only after success. Settings, deployment grants and uploads start empty. Review data and integrations before authorizing an image. A mask is specific to the application. Rights and row rules that are switched off follow [the rules for a restored copy](BACKUP-RECOVERY.md#restore-a-site-without-overwriting-production). Review stored functions, defaults and other metadata separately. Treat the copy and temporary storage as sensitive. Users you added to production are not copied. A failed or interrupted import can leave an unpublished database containing production rows. Inspect the reported database and restrict access until cleanup is complete.
 
 ### Preview a container site
 
@@ -662,7 +662,7 @@ What is different from PostgreSQL:
 
 | Refused | What to do |
 | --- | --- |
-| **PostgreSQL:** a row rule for a named account, such as `CREATE POLICY … TO shop_app` | Write the rule without an account name if it may count for everybody, or use a site backup. Keelstead never widens the rule itself, because that could show rows that it hides now. |
+| **PostgreSQL:** a row rule for a named account, such as `CREATE POLICY … TO shop_app` | Write the rule without an account name if it may count for everybody, or use a site backup, which [keeps rules for the application and the owner](BACKUP-RECOVERY.md#restore-a-site-without-overwriting-production). Keelstead never widens the rule itself, because that could show rows that it hides now. |
 | **PostgreSQL:** a row rule that compares the current user with an account of this server, or a function that runs with `SET role` | The same |
 | **MySQL:** a procedure, function, trigger, event or view that names its own database in a place where the name cannot be left out safely, such as a text that is run with `PREPARE` | Leave out the database name there |
 | **MySQL:** a text that is run with `PREPARE` and gets the name of a database or table from a variable | Use `DATABASE()` for the database name |

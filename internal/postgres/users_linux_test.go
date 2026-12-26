@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/keelstead/keelstead/internal/database"
 	"github.com/keelstead/keelstead/internal/site"
 )
 
@@ -438,7 +439,7 @@ func TestUsersAreNotInABackup(t *testing.T) {
 	l.must(DumpSnapshot(l.ctx, d, f, &at))
 	l.must(f.Chmod(0o644))
 	t.Cleanup(func() { l.clean(copied) })
-	l.must(Restore(l.ctx, copied, f.Name(), l.app, l.ddl, false))
+	l.must(Restore(l.ctx, copied, f.Name(), l.app, l.ddl, database.Copy{}))
 	l.healthy(copied)
 	l.refused(copied, "reader", "reader-password", "SELECT 1")
 	l.refused(copied, "maker", "maker-password", "SELECT 1")

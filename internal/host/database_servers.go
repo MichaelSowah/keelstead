@@ -101,8 +101,10 @@ type databaseServer interface {
 	Managed(context.Context, site.Database) error
 	Size(context.Context, site.Database) (int64, error)
 
-	CheckRestore(ctx context.Context, d site.Database, path string) error
-	Restore(ctx context.Context, d site.Database, path, app, ddl string, retired bool) error
+	// CheckRestore refuses a copy that could not have the access rules of the
+	// original, with a *database.Obstacle.
+	CheckRestore(ctx context.Context, d site.Database, path string, c database.Copy) error
+	Restore(ctx context.Context, d site.Database, path, app, ddl string, c database.Copy) error
 	CheckMask(ctx context.Context, rules database.MaskRules, d site.Database, ddl string) error
 	Mask(ctx context.Context, rules database.MaskRules, d site.Database, ddl string) error
 
@@ -192,12 +194,12 @@ func (managedPostgres) Size(ctx context.Context, d site.Database) (int64, error)
 	return postgres.Size(ctx, d)
 }
 
-func (managedPostgres) CheckRestore(ctx context.Context, d site.Database, path string) error {
-	return postgres.CheckRestore(ctx, d, path)
+func (managedPostgres) CheckRestore(ctx context.Context, d site.Database, path string, c database.Copy) error {
+	return postgres.CheckRestore(ctx, d, path, c)
 }
 
-func (managedPostgres) Restore(ctx context.Context, d site.Database, path, app, ddl string, retired bool) error {
-	return postgres.Restore(ctx, d, path, app, ddl, retired)
+func (managedPostgres) Restore(ctx context.Context, d site.Database, path, app, ddl string, c database.Copy) error {
+	return postgres.Restore(ctx, d, path, app, ddl, c)
 }
 
 func (managedPostgres) CheckMask(ctx context.Context, rules database.MaskRules, d site.Database, ddl string) error {
@@ -299,15 +301,19 @@ func (managedMySQL) Size(ctx context.Context, d site.Database) (int64, error) {
 	return mysql.Size(ctx, d)
 }
 
-func (managedMySQL) CheckRestore(ctx context.Context, d site.Database, path string) error {
+// MySQL has no rules for rows, and the owner cannot limit the application.
+func (managedMySQL) CheckRestore(ctx context.Context, d site.Database, path string, _ database.Copy) error {
 	if !mysqlInstalled() {
 		return errEngineMissing
 	}
 	return mysql.CheckRestore(ctx, d, path)
 }
 
-func (managedMySQL) Restore(ctx context.Context, d site.Database, path, app, ddl string, retired bool) error {
-	return mysql.Restore(ctx, d, path, app, ddl, retired)
+func (managedMySQL) Restore(ctx context.Context, d site.Database, path, app, ddl string, c database.Copy) error {
+	if err := mysql.Restore(ctx, d, path, app, ddl, c.Retired); err != nil {
+		return err
+	}
+	return c.AddUsers()
 }
 
 func (managedMySQL) CheckMask(ctx context.Context, rules database.MaskRules, d site.Database, ddl string) error {

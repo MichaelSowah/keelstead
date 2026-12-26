@@ -314,17 +314,21 @@ def promote(st, site, *extra, stdin=None, schema=()):
 
 
 def restored(site, target, checks, wrong=(), bid=None):
-    """Back up one site and open a private copy from the decrypted archive."""
+    """Back up one site and open a private copy from the decrypted archive.
+    Without a target, only see that the wrong ones are refused."""
     bid = bid or field(ks('site', 'backup', site.domain), 'Backup')
     ks('backup', 'verify', bid)
     [sealed] = [p for p in pathlib.Path('/var/lib/keelstead/backups', bid).iterdir() if p.suffix == '.age']
-    plain = LAB / (target + '.tar')
+    plain = LAB / ('%s.tar' % target)
     old = os.umask(0o077)
     run('age', '-d', '-i', str(LAB / 'identity'), '-o', str(plain), str(sealed))
     os.umask(old)
     for name, text in wrong:
         with open(KEY, 'rb') as key:
             refused(text, 'backup', 'restore', bid, '--to=' + name, '--archive=' + str(plain), '--check', stdin=key)
+    if not target:
+        plain.unlink()
+        return
     cmd = ['backup', 'restore', bid, '--to=' + target, '--archive=' + str(plain)]
     with open(KEY, 'rb') as key:
         token = re.search(r'(?:Confirmation:\s+|--confirm=)(\S+)', ks(*cmd, '--check', stdin=key))[1]

@@ -175,14 +175,14 @@ func seedDatabase(ctx context.Context, db *inventory.Store, from site.Database, 
 	// before masking or publication, even if the restore failed.
 	err = serverOf(from).Dump(ctx, from, dump, new(time.Time), dump)
 	if err == nil {
-		err = serverOf(to).CheckRestore(ctx, to, dump.Name())
+		err = serverOf(to).CheckRestore(ctx, to, dump.Name(), copyOf(from, to))
 	}
 	if err == nil {
 		err = intent()
 	}
 	if err == nil {
 		started = true
-		err = restoreDB(ctx, db, stage, to, dump.Name(), key, false)
+		err = restoreDB(ctx, db, stage, to, dump.Name(), key, copyOf(from, to))
 	}
 	if err = errors.Join(err, dump.Close(), os.Remove(dump.Name())); err != nil {
 		return started, err
