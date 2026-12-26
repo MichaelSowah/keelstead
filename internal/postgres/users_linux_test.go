@@ -195,7 +195,12 @@ func TestAddUserRefusals(t *testing.T) {
 	t.Cleanup(func() { sql(context.Background(), "postgres", "postgres", "", "DROP ROLE stranger") })
 	v, err := Verifier("another-password")
 	l.must(err)
+	l.must(FreeUser(l.ctx, d, site.DatabaseUser{Name: "fine", Role: site.UserRead}))
+	l.must(FreeUser(l.ctx, other, site.DatabaseUser{Name: "helper", Role: site.UserRead}))
 	for _, name := range []string{"stranger", "helper", "shop_owner", "shop_app", "store_app"} {
+		if err := FreeUser(l.ctx, d, site.DatabaseUser{Name: name, Role: site.UserRead}); !errors.Is(err, site.ErrNameTaken) {
+			t.Error("said it was free:", name, err)
+		}
 		if err := AddUser(l.ctx, d, site.DatabaseUser{Name: name, Role: site.UserRead}, v); !errors.Is(err, site.ErrNameTaken) {
 			t.Error(name, err)
 		}

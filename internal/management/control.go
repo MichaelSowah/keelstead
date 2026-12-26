@@ -130,6 +130,8 @@ type Submission struct {
 	State string `json:"state"`
 	// The site a creation form makes.
 	Environment string `json:"environmentId,omitempty"`
+	// A new database password. Only the first answer to a request has it.
+	Password string `json:"password,omitempty"`
 }
 type ExportChunk struct {
 	ID     string `json:"exportId,omitempty"`

@@ -126,6 +126,15 @@ func (s *Store) FinishInterrupted(id, state, result string) error {
 		if op == "database-create" && state == "failed" && result == "database_incomplete" {
 			return s.finishRequest(id, state, result)
 		}
+		if op == "database-user-add" || op == "database-user-password" || op == "database-user-remove" {
+			done, e := s.AccountComplete(id)
+			if e != nil {
+				return e
+			}
+			if done && state == "succeeded" && result == "complete" || !done && state == "failed" && result == "user_incomplete" {
+				return s.finishRequest(id, state, result)
+			}
+		}
 		if op == "retire" || op == "stage-retire" {
 			st, info := s.RetirementOutcome(id)
 			if st == state && info == result {

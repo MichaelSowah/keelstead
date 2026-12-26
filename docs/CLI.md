@@ -587,6 +587,18 @@ Before schema 30, a site has one database, `--database=postgresql` calls it `app
 | `keelstead database create SITE NAME [--owner=NAME]` | Create an isolated PostgreSQL database with its own two logins. Store connection settings securely. Repeat the same command to finish one that was interrupted. |
 | `keelstead database list` | List managed databases for current sites. |
 | `keelstead database status SITE NAME` | Check availability and both roles' access. |
+| `keelstead database users SITE NAME` | List every login of a database with its permission. |
+| `keelstead database user-add SITE NAME USER --permission=read\|write\|migration` | Add a login and print its password once. |
+| `keelstead database user-password SITE NAME USER` | Give an added user or the owner a new password and print it once. |
+| `keelstead database user-remove SITE NAME USER` | End a user's access and connections. |
+
+**Database users, new in v0.4.2.** Give a colleague or a tool its own login instead of the application's. This needs [schema 30](#inventory-schema-30), except for changing the owner's password.
+
+- **Three permissions.** `read` sees all data. `write` also changes rows. `migration` acts as the owner, so it can change tables, and what it makes belongs to the owner.
+- **A password is shown once.** Keelstead does not keep an added user's password. If you lose it, make a new one. A new password ends the connections that used the old one.
+- **A user belongs to one database** and cannot open another. A database can have 20 of them, with 5 connections each.
+- **Removing a user keeps the data.** Anything the user made goes to the owner. Removing a `migration` user also sets the owner's password again, because that user could have changed it.
+- **A user that shows `incomplete`** was interrupted. Repeat the same command, or remove the user. The site and its backups are not affected.
 
 Deployment or rolling restart applies the database settings. The app receives `PGHOST=/var/run/postgresql`, `PGPORT`, `PGDATABASE`, `PGUSER` and `PGPASSWORD`. Configure the application to use these variables. Keelstead also reserves `PGSERVICE` and `PGSERVICEFILE`. Remove conflicting settings before provisioning.
 

@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/keelstead/keelstead/internal/host"
 	"github.com/keelstead/keelstead/internal/site"
@@ -34,6 +35,9 @@ func databaseCommand(args []string, out, errs io.Writer, m host.SiteManager) int
 	if len(args) < 3 || site.DatabaseName(args[2]) != nil {
 		return usageError()
 	}
+	if args[0] == "users" || strings.HasPrefix(args[0], "user-") {
+		return databaseUserCommand(args, out, errs, m)
+	}
 	var d site.Database
 	var err error
 	switch args[0] {
@@ -58,5 +62,49 @@ func databaseCommand(args []string, out, errs io.Writer, m host.SiteManager) int
 		return operationError(errs, err)
 	}
 	fmt.Fprintf(out, "Database %s (%s) ready. Application login %s and owner %s verified.\n", d.Name, d.Physical(), d.Role(false), d.Role(true))
+	return 0
+}
+
+// A password is printed once. Keelstead keeps only what the database server
+// needs to check it.
+func databaseUserCommand(args []string, out, errs io.Writer, m host.SiteManager) int {
+	ctx := context.Background()
+	domain, database := args[1], args[2]
+	if args[0] == "users" && len(args) == 3 {
+		users, err := m.DatabaseLogins(ctx, domain, database)
+		if err != nil {
+			return operationError(errs, err)
+		}
+		fmt.Fprintln(out, "USER\tPERMISSION\tSTATE")
+		for _, u := range users {
+			fmt.Fprintf(out, "%s\t%s\t%s\n", u.Name, u.Permission, u.Status)
+		}
+		return 0
+	}
+	if len(args) < 4 || !site.LoginName(args[3]) {
+		fmt.Fprintln(errs, usage)
+		return 2
+	}
+	name, password := args[3], ""
+	var err error
+	switch {
+	case args[0] == "user-add" && len(args) == 5 && strings.HasPrefix(args[4], "--permission="):
+		password, err = m.AddDatabaseUser(ctx, domain, database, site.DatabaseUser{Name: name, Role: strings.TrimPrefix(args[4], "--permission=")})
+	case args[0] == "user-password" && len(args) == 4:
+		password, err = m.ChangeDatabasePassword(ctx, domain, database, name)
+	case args[0] == "user-remove" && len(args) == 4:
+		err = m.RemoveDatabaseUser(ctx, domain, database, name)
+	default:
+		fmt.Fprintln(errs, usage)
+		return 2
+	}
+	if err != nil {
+		return operationError(errs, err)
+	}
+	if password == "" {
+		fmt.Fprintf(out, "Database user %s removed. Its connections ended.\n", name)
+		return 0
+	}
+	fmt.Fprintf(out, "User: %s\nPassword: %s\nThis password is shown only now.\n", name, password)
 	return 0
 }

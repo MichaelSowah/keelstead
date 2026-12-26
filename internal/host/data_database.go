@@ -19,7 +19,7 @@ import (
 func nameRefusal(err error) error {
 	for cause, code := range map[error]agent.Refusal{
 		site.ErrName: "invalid", site.ErrNameReserved: "name_reserved", site.ErrNameTaken: "name_taken",
-		site.ErrDatabaseLimit: "database_limit", site.DatabasesUpgrade: "database_upgrade",
+		site.ErrDatabaseLimit: "database_limit", site.ErrUserLimit: "user_limit", site.DatabasesUpgrade: "database_upgrade",
 	} {
 		if errors.Is(err, cause) {
 			return code
@@ -132,32 +132,39 @@ func (m SiteManager) databaseRequest(parent context.Context, db *inventory.Store
 	if e != nil {
 		return failed
 	}
-	owner := ctx.Value(captureKey{}).(*captureOwner)
-	guard := owner.guard
-	if e = guard.handoff(ctx, []site.Site{s}, ".work"); e != nil {
-		if guard.writer == nil {
-			return interrupted
-		}
-		return failed
+	fresh, lost, e := m.withoutWriter(ctx, db, s, d, func() error { return m.tools.postgres().Provision(ctx, d, app, ddl) })
+	if lost || e == nil && fresh.Candidate.Open() {
+		return interrupted
 	}
-	err := m.tools.postgres().Provision(ctx, d, app, ddl)
-	// The reservation outlives the helper deadline. Take the writer directly:
-	// a queued waiter may itself be waiting for our site.
-	finish, done := context.WithTimeout(context.Background(), 5*time.Second)
-	defer done()
-	guard.writer, e = gateLock(finish, m.host.data)
 	if e != nil {
-		return interrupted
-	}
-	fresh, e := db.Site(r.Domain)
-	if e != nil || fresh.ID != s.ID || fresh.ServerID != s.ServerID || fresh.Revision != s.Revision || fresh.Config != s.Config || !slices.Contains(fresh.Databases(), d) || fresh.Candidate.Open() {
-		return interrupted
-	}
-	if err != nil {
 		return failed
 	}
 	if db.FinishProvisioning(fresh, d) != nil {
 		return interrupted
 	}
 	return agent.Result{State: agent.Success, Info: "complete"}
+}
+
+// withoutWriter works on the database server while other sites can change. The
+// request keeps this site to itself. Lost means that nobody can say any more
+// what the site looks like, or that the writer lock did not come back.
+func (m SiteManager) withoutWriter(ctx context.Context, db *inventory.Store, s site.Site, d site.Database, work func() error) (fresh site.Site, lost bool, err error) {
+	guard := ctx.Value(captureKey{}).(*captureOwner).guard
+	if err = guard.handoff(ctx, []site.Site{s}, ".work"); err != nil {
+		return s, guard.writer == nil, err
+	}
+	err = work()
+	// The reservation outlives the helper deadline. Take the writer directly:
+	// a queued waiter may itself be waiting for our site.
+	finish, done := context.WithTimeout(context.Background(), 5*time.Second)
+	defer done()
+	var e error
+	if guard.writer, e = gateLock(finish, m.host.data); e != nil {
+		return s, true, e
+	}
+	fresh, e = db.Site(s.Domain)
+	if e != nil || fresh.ID != s.ID || fresh.ServerID != s.ServerID || fresh.Revision != s.Revision || fresh.Config != s.Config || !slices.Contains(fresh.Databases(), d) {
+		return s, true, errors.New("site changed")
+	}
+	return fresh, false, err
 }

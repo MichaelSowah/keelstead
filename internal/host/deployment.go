@@ -114,6 +114,9 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 	if op == "database-create" {
 		return m.databaseReview(ctx, db, s, b, p, in)
 	}
+	if management.DatabaseUserAction(op) {
+		return m.databaseUserReview(ctx, db, s, b, p, in)
+	}
 	if management.ConfigAction(op) {
 		return m.configPlan(db, s, b, p, in)
 	}

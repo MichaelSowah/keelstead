@@ -11,6 +11,8 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"github.com/keelstead/keelstead/internal/site"
 )
 
@@ -41,6 +43,8 @@ func TestDatabaseUsers(t *testing.T) {
 	list()
 	workerCheck(t, s.AddUser(shop, d, anna, "verifier-one", key))
 	list(User{anna, "adding"})
+	// A backup of the server never waits for a user that is not finished.
+	workerCheck(t, s.BackupReady(""))
 	// The same request again, with the password of its new answer.
 	workerCheck(t, s.AddUser(shop, d, anna, "verifier-two", key))
 	list(User{anna, "adding"})
@@ -96,11 +100,50 @@ func TestDatabaseUsers(t *testing.T) {
 	if bytes.Contains(raw, []byte("verifier-")) {
 		t.Error("a verifier is readable in the inventory file")
 	}
-	var open int
-	workerCheck(t, s.db.QueryRow("SELECT count(*) FROM jobs WHERE operation='database.user' AND finished_at IS NULL").Scan(&open))
-	if open != 0 {
-		t.Error("jobs left open:", open)
+}
+
+// What a request began is found again after a crash, by the request alone.
+func TestDatabaseUserRequest(t *testing.T) {
+	s, _, old := setupFixture(t, 30)
+	key := hostKey(t, s)
+	approvedSite(t, s, old.ServerID, "shop.test")
+	_, err := s.CreateDatabase(reload(t, s, "shop.test"), choice("shop"), key)
+	workerCheck(t, err)
+	workerCheck(t, s.FinishDatabase(reload(t, s, "shop.test")))
+	shop := reload(t, s, "shop.test")
+	anna := site.DatabaseUser{Name: "anna", Role: site.UserMigration}
+
+	id := uuid.NewString()
+	workerCheck(t, s.BeginRequest(id, "database-user-add", shop.ID, [32]byte{}))
+	pending := func(want AccountChange) {
+		t.Helper()
+		if got, e := s.PendingAccount(id); e != nil || got != want {
+			t.Fatalf("%+v %v", got, e)
+		}
 	}
+	complete := func(want bool) {
+		t.Helper()
+		if got, e := s.AccountComplete(id); e != nil || got != want {
+			t.Fatal(got, e)
+		}
+	}
+	pending(AccountChange{})
+	complete(false)
+	workerCheck(t, s.AddUser(shop, shop.Database, anna, "verifier", key))
+	pending(AccountChange{Database: shop.Database.ID, Name: "anna", Role: anna.Role, Step: "adding"})
+	complete(false)
+	workerCheck(t, s.FinishUser(shop.Database, "anna"))
+	pending(AccountChange{})
+	complete(true)
+
+	s.request, id = "", uuid.NewString()
+	workerCheck(t, s.BeginRequest(id, "database-user-password", shop.ID, [32]byte{}))
+	workerCheck(t, s.BeginPassword(key, shop, shop.Database, true, "new-owner-password"))
+	pending(AccountChange{Database: shop.Database.ID, Name: "shop_owner", Role: "owner", Step: "password"})
+	complete(false)
+	workerCheck(t, s.FinishPassword(key, shop, shop.Database, true))
+	pending(AccountChange{})
+	complete(true)
 }
 
 func TestDatabaseUserLimit(t *testing.T) {
@@ -140,9 +183,30 @@ func TestChangeDatabasePassword(t *testing.T) {
 	shop := reload(t, s, "shop.test")
 	app, err := s.Password(key, shop, false)
 	workerCheck(t, err)
-	workerCheck(t, s.SetDatabasePassword(key, shop, shop.Database, true, "new-owner-password"))
+	owner, err := s.Password(key, shop, true)
+	workerCheck(t, err)
+	if next, e := s.NextPassword(key, shop, shop.Database, true); e != nil || next != "" {
+		t.Fatal("a change nobody began", e)
+	}
+	// Until the database server has it, the old one stays the password.
+	workerCheck(t, s.BeginPassword(key, shop, shop.Database, true, "unused-password"))
+	workerCheck(t, s.BeginPassword(key, shop, shop.Database, true, "new-owner-password"))
+	workerCheck(t, s.BackupReady(""))
+	if next, e := s.NextPassword(key, shop, shop.Database, true); e != nil || next != "new-owner-password" {
+		t.Fatal(e)
+	}
+	if pw, e := s.Password(key, shop, true); e != nil || pw != owner {
+		t.Fatal("used the new password too early", e)
+	}
+	workerCheck(t, s.FinishPassword(key, shop, shop.Database, true))
 	if pw, e := s.Password(key, shop, true); e != nil || pw != "new-owner-password" {
 		t.Fatal(e)
+	}
+	if next, e := s.NextPassword(key, shop, shop.Database, true); e != nil || next != "" {
+		t.Fatal("still changing", e)
+	}
+	if s.FinishPassword(key, shop, shop.Database, true) == nil {
+		t.Fatal("finished a change nobody began")
 	}
 	if pw, e := s.Password(key, shop, false); e != nil || pw != app {
 		t.Fatal("changed the application's password too", e)

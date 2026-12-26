@@ -73,7 +73,7 @@ func (q *Queue) dataCandidate(ctx context.Context, state blockers, lane string) 
 		return Job{}, Request{}, sql.ErrNoRows
 	}
 	var id string
-	verbs := "'stage-copy-uploads','database-create','site-schedule','host-schedule','site-unschedule','host-unschedule'," + archiveOps
+	verbs := ioOps
 	switch lane {
 	case "capture":
 		verbs = captureOps

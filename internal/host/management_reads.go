@@ -357,6 +357,7 @@ func (m SiteManager) ManagementDatabases(ctx context.Context, id string) ([]mana
 	var target error
 	var uses bool
 	var vars map[string]site.Setting
+	logins := map[string][]management.DatabaseUser{}
 	err := m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) error {
 		var e error
 		if s, e = db.ActiveEnvironment(ctx, id); e != nil {
@@ -369,6 +370,11 @@ func (m SiteManager) ManagementDatabases(ctx context.Context, id string) ([]mana
 		if uses, e = db.UsesNames(s); e != nil {
 			return e
 		}
+		for _, d := range s.Databases() {
+			if logins[d.ID], e = databaseLogins(db, s, d); e != nil {
+				return e
+			}
+		}
 		vars, e = db.Settings(s, s.Config, nil)
 		return e
 	})
@@ -378,7 +384,7 @@ func (m SiteManager) ManagementDatabases(ctx context.Context, id string) ([]mana
 	out := []management.Database{}
 	for _, d := range s.Databases() {
 		main := d.ID == s.Database.ID
-		v := management.Database{Name: d.Name, Engine: "postgresql-16", Status: "incomplete", Main: main, Owner: d.Role(true), Variables: []string{}}
+		v := management.Database{Name: d.Name, Engine: "postgresql-16", Status: "incomplete", Main: main, Owner: d.Role(true), Variables: []string{}, Users: logins[d.ID]}
 		if main {
 			v.Variables = append(v.Variables, "PGHOST", "PGPORT", "PGUSER", "PGPASSWORD", "PGDATABASE")
 		}

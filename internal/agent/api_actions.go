@@ -62,6 +62,12 @@ func validSealed(r Request, actor string) bool {
 			}
 			sel.Timer = nil
 		}
+		if management.MakesPassword(r.Operation) {
+			if !databasePassword.MatchString(sel.Password) {
+				return false
+			}
+			sel.Password = ""
+		}
 		if r.Operation == "env-set" {
 			if !backup.ValidID(sel.Draft) || !management.ValidSettingValue(sel.Value) {
 				return false

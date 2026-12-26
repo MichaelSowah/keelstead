@@ -16,6 +16,8 @@ import (
 var approvedRequirements = map[string]string{
 	"start": "", "stop": "", "restart": "", "update": "", "memory": "", "launch": "", "discard": "", "activate": "", "rollback": "",
 	"approve-repository": "", "database-create": "", "uploads-enable": "",
+	// v0.4.2: a new password is shown once, so making one asks for yours.
+	"database-user-add": "password", "database-user-password": "password", "database-user-remove": "",
 	"setup": "", "setup-continue": "",
 	"env-set": "password", "env-unset": "password",
 	"worker-enable": "", "worker-disable": "", "worker-scale": "", "scheduler-enable": "", "scheduler-disable": "",

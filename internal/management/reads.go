@@ -142,12 +142,24 @@ type Database struct {
 	Owner string `json:"owner"`
 	// The names of the variables the site gets, never their values.
 	Variables []string `json:"variables"`
-	Status    string   `json:"status"`
-	SizeBytes *int64   `json:"sizeBytes"`
+	// Every login, the owner and the application's own first.
+	Users     []DatabaseUser `json:"users"`
+	Status    string         `json:"status"`
+	SizeBytes *int64         `json:"sizeBytes"`
 	// Whether Deploy update can run Laravel migrations: empty when the active
 	// image is no Laravel application, "ready", "own_connection" when the
 	// site does not use the names Keelstead supplies, or "unverified".
 	Migrations string `json:"migrations,omitempty"`
+}
+
+// DatabaseUser is one login of a database, never with a password. Permission
+// is owner, application, read, write or migration. Keelstead itself uses the
+// first two. Status is ready, or incomplete when a change must be repeated.
+type DatabaseUser struct {
+	Name       string `json:"name"`
+	Permission string `json:"permission"`
+	System     bool   `json:"system"`
+	Status     string `json:"status"`
 }
 
 // DatabaseList holds a site's managed databases; empty when it has none.
@@ -345,6 +357,9 @@ var AuditEvents = map[string]bool{
 	"env-set.accepted": true, "env-set.transition": true,
 	"env-unset.accepted": true, "env-unset.transition": true,
 	"database-create.accepted": true, "database-create.transition": true,
+	"database-user-add.accepted": true, "database-user-add.transition": true,
+	"database-user-password.accepted": true, "database-user-password.transition": true,
+	"database-user-remove.accepted": true, "database-user-remove.transition": true,
 	"uploads-enable.accepted": true, "uploads-enable.transition": true,
 	"stage-prepare.accepted": true, "stage-prepare.transition": true,
 	"stage-create.accepted": true, "stage-create.transition": true,

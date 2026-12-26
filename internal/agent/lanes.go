@@ -20,7 +20,7 @@ const (
 	indexedStates    = "('waiting','running')"
 	captureOps       = "'host-backup','site-backup-offsite'"
 	archiveOps       = "'site-verify','host-verify','site-push','host-push'"
-	mutationOps      = "'database-create','site-schedule','host-schedule','site-unschedule','host-unschedule','stage-copy-uploads'"
+	mutationOps      = "'database-create','database-user-add','database-user-password','database-user-remove','site-schedule','host-schedule','site-unschedule','host-unschedule','stage-copy-uploads'"
 	ioOps            = archiveOps + "," + mutationOps
 	retireOps        = "'retire','stage-retire'"
 	longOps          = captureOps + "," + ioOps

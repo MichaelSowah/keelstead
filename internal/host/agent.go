@@ -266,7 +266,7 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 	if r.Operation == "stage-seed" {
 		ctx = asCaller(ctx, exclusive)
 	}
-	if r.Operation == "database-create" || r.Operation == copyAction {
+	if management.DatabaseAction(r.Operation) || r.Operation == copyAction {
 		ctx = context.WithValue(ctx, captureKey{}, &captureOwner{request: j.ID})
 	} else if inStages(r.Operation) {
 		kind := agentWriter
@@ -392,10 +392,12 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 			result = m.seedRequest(ctx, db, r)
 			return nil
 		}
-		if r.Operation == "database-create" {
-			outcome := m.databaseRequest(ctx, db, r)
-			if outcome.State == agent.Success {
-				result = outcome
+		if management.DatabaseAction(r.Operation) {
+			var outcome agent.Result
+			if management.DatabaseUserAction(r.Operation) {
+				outcome = m.databaseUserRequest(ctx, db, r)
+			} else if outcome = m.databaseRequest(ctx, db, r); outcome.State == agent.Success {
+				result = outcome // Recorded together with the database.
 				return nil
 			}
 			if ctx.Value(captureKey{}).(*captureOwner).guard.writer == nil {
@@ -467,7 +469,7 @@ func deploymentRefusal(err error) agent.Result {
 		switch code {
 		case "insufficient_storage":
 			return agent.Result{State: agent.Failed, Info: agent.BackupStorageFailure}
-		case "capacity", "drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "domain_taken", "setup_upgrade", "database_upgrade", "database_limit", "name_taken", "name_reserved", "candidate_pending", "site_stopped", "deployment_required", "migration_target", "database_incomplete", "setup_pending", "settings_pending", "dns_unavailable", "unavailable":
+		case "capacity", "drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "domain_taken", "setup_upgrade", "database_upgrade", "database_limit", "user_limit", "user_incomplete", "not_found", "name_taken", "name_reserved", "candidate_pending", "site_stopped", "deployment_required", "migration_target", "database_incomplete", "setup_pending", "settings_pending", "dns_unavailable", "unavailable":
 			return agent.Result{State: agent.Failed, Info: string(code)}
 		}
 	}
@@ -849,6 +851,12 @@ func interruptedOutcome(db *inventory.Store, id string) (agent.Result, error) {
 			return agent.Result{State: state, Info: info}, e
 		}
 	}
+	if management.DatabaseUserAction(op) {
+		if done, e := db.AccountComplete(id); e != nil || !done {
+			return agent.Result{State: agent.Failed, Info: "user_incomplete"}, e
+		}
+		return agent.Result{State: agent.Success, Info: "complete"}, nil
+	}
 	if op == "database-create" {
 		// Completion and journal success commit together. No earlier
 		// provisioning steps prove that application grants are complete.
@@ -926,6 +934,9 @@ func (m SiteManager) Recover(j agent.Job) agent.Result {
 	}
 	if inStages(j.Operation) || j.Operation == "publish" || management.VariableAction(j.Operation) && m.restarting(j.ID) {
 		return m.recoverUpdate(j, 30*time.Second)
+	}
+	if management.DatabaseUserAction(j.Operation) {
+		m.completeLogin(j)
 	}
 	res := interrupted
 	// A direct CLI writer may be busy when the agent restarts. In that case

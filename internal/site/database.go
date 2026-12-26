@@ -74,6 +74,13 @@ const (
 	UserSecond    = "second"
 )
 
+// Permissions are the ones a developer can choose.
+var Permissions = []string{UserRead, UserWrite, UserMigration}
+
+// LoginName reports a name that a login of a database can have, also one that
+// was made from an ID.
+func LoginName(name string) bool { return dbReal.MatchString(name) }
+
 // DatabaseUser is a login that was added to a database.
 type DatabaseUser struct{ Name, Role string }
 

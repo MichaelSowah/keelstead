@@ -110,6 +110,16 @@ func userState(ctx context.Context, d site.Database, u site.DatabaseUser) (strin
 	return out, nil
 }
 
+// FreeUser reports site.ErrNameTaken when the server has another login with
+// this name.
+func FreeUser(ctx context.Context, d site.Database, u site.DatabaseUser) error {
+	state, err := userState(ctx, d, u)
+	if err == nil && state != "free" && state != "ours" {
+		err = site.ErrNameTaken
+	}
+	return err
+}
+
 // AddUser makes one more login for a database. The verifier stands for its
 // password. A repeated request finishes the same user.
 func AddUser(ctx context.Context, d site.Database, u site.DatabaseUser, verifier string) error {

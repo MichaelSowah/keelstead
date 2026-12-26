@@ -62,6 +62,10 @@ const usage = `Keelstead — single-server host management
   keelstead database create DOMAIN NAME [--owner=NAME]
   keelstead database list
   keelstead database status DOMAIN NAME
+  keelstead database users DOMAIN NAME
+  keelstead database user-add DOMAIN NAME USER --permission=read|write|migration
+  keelstead database user-password DOMAIN NAME USER
+  keelstead database user-remove DOMAIN NAME USER
   keelstead site create DOMAIN --type=php|go|node|docker --port=8080 --health=/health [--database=postgresql]
   keelstead site create DOMAIN --type=static [--spa]
   keelstead site create DOMAIN --type=proxy [--health=/]

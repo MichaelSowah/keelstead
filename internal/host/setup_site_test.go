@@ -130,6 +130,70 @@ type setupPostgres struct {
 	// Names of databases that somebody else made on this server.
 	taken []string
 	down  error
+	// Added users, and what each login's password is now.
+	users  map[string]site.DatabaseUser
+	logins map[string]string
+}
+
+func (p *setupPostgres) login(name, secret string) {
+	if p.logins == nil {
+		p.users, p.logins = map[string]site.DatabaseUser{}, map[string]string{}
+	}
+	p.logins[name] = secret
+}
+
+func (p *setupPostgres) FreeUser(_ context.Context, _ site.Database, u site.DatabaseUser) error {
+	if p.down != nil {
+		return p.down
+	}
+	if known, ok := p.users[u.Name]; ok && known != u || slices.Contains(p.taken, u.Name) {
+		return site.ErrNameTaken
+	}
+	return nil
+}
+
+func (p *setupPostgres) work() error {
+	if p.fail != nil {
+		return p.fail()
+	}
+	return p.down
+}
+
+func (p *setupPostgres) AddUser(ctx context.Context, d site.Database, u site.DatabaseUser, verifier string) error {
+	if e := errors.Join(p.work(), p.FreeUser(ctx, d, u)); e != nil {
+		return e
+	}
+	p.login(u.Name, verifier)
+	p.users[u.Name] = u
+	return nil
+}
+
+func (p *setupPostgres) SetUserPassword(_ context.Context, _ site.Database, u site.DatabaseUser, verifier string) error {
+	if e := p.work(); e != nil {
+		return e
+	}
+	p.login(u.Name, verifier)
+	return nil
+}
+
+func (p *setupPostgres) RemoveUser(_ context.Context, d site.Database, u site.DatabaseUser, owner string) error {
+	if e := p.work(); e != nil {
+		return e
+	}
+	delete(p.users, u.Name)
+	delete(p.logins, u.Name)
+	if u.Role == site.UserMigration {
+		p.login(d.Role(true), owner)
+	}
+	return nil
+}
+
+func (p *setupPostgres) SetOwnerPassword(_ context.Context, d site.Database, password string) error {
+	if e := p.work(); e != nil {
+		return e
+	}
+	p.login(d.Role(true), password)
+	return nil
 }
 
 func (p *setupPostgres) Free(_ context.Context, c site.DatabaseChoice) error {

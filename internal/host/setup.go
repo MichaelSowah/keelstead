@@ -42,6 +42,14 @@ type setupDatabase interface {
 	// Empty reports that nothing was ever created in the database.
 	Empty(context.Context, site.Database) (bool, error)
 	Dump(ctx context.Context, d site.Database, f *os.File, at *time.Time, to io.Writer) error
+
+	// FreeUser reports site.ErrNameTaken when the server has another login
+	// with this name.
+	FreeUser(context.Context, site.Database, site.DatabaseUser) error
+	AddUser(ctx context.Context, d site.Database, u site.DatabaseUser, verifier string) error
+	SetUserPassword(ctx context.Context, d site.Database, u site.DatabaseUser, verifier string) error
+	RemoveUser(ctx context.Context, d site.Database, u site.DatabaseUser, owner string) error
+	SetOwnerPassword(ctx context.Context, d site.Database, password string) error
 }
 
 type managedPostgres struct{}
@@ -62,6 +70,26 @@ func (managedPostgres) Empty(ctx context.Context, d site.Database) (bool, error)
 
 func (managedPostgres) Dump(ctx context.Context, d site.Database, f *os.File, at *time.Time, to io.Writer) error {
 	return postgres.DumpSnapshotTo(ctx, d, f, at, to)
+}
+
+func (managedPostgres) FreeUser(ctx context.Context, d site.Database, u site.DatabaseUser) error {
+	return postgres.FreeUser(ctx, d, u)
+}
+
+func (managedPostgres) AddUser(ctx context.Context, d site.Database, u site.DatabaseUser, verifier string) error {
+	return postgres.AddUser(ctx, d, u, verifier)
+}
+
+func (managedPostgres) SetUserPassword(ctx context.Context, d site.Database, u site.DatabaseUser, verifier string) error {
+	return postgres.SetUserPassword(ctx, d, u, verifier)
+}
+
+func (managedPostgres) RemoveUser(ctx context.Context, d site.Database, u site.DatabaseUser, owner string) error {
+	return postgres.RemoveUser(ctx, d, u, owner)
+}
+
+func (managedPostgres) SetOwnerPassword(ctx context.Context, d site.Database, password string) error {
+	return postgres.SetOwnerPassword(ctx, d, password)
 }
 
 func (t siteTools) postgres() setupDatabase {

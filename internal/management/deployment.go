@@ -65,6 +65,13 @@ type Selection struct {
 	// The login that owns a new database, and what kind of server holds it.
 	Owner  string `json:"owner,omitempty"`
 	Engine string `json:"engine,omitempty"`
+	// The database a login belongs to, and what a new login may do. Name is
+	// the login.
+	Database   string `json:"database,omitempty"`
+	Permission string `json:"permission,omitempty"`
+	// Password is made by the agent and sealed in the queue payload. It is
+	// never accepted in a preview or submission from the browser.
+	Password string `json:"password,omitempty"`
 	// Restart the site with a changed variable as soon as it is saved.
 	Restart bool `json:"restart,omitempty"`
 }
@@ -132,6 +139,7 @@ type DeploymentPlan struct {
 	// The logins of a new database: its owner and the application's own.
 	DatabaseOwner string `json:"databaseOwner,omitempty"`
 	DatabaseUser  string `json:"databaseUser,omitempty"`
+	Permission    string `json:"permission,omitempty"`
 
 	Action     string `json:"action"`
 	Domain     string `json:"domain"`
@@ -203,6 +211,20 @@ func ConfigAction(op string) bool {
 // VariableAction reports a change of one variable. It may wait for a
 // deployment, so it depends on nothing a deployment changes.
 func VariableAction(op string) bool { return op == "env-set" || op == "env-unset" }
+
+// DatabaseUserAction reports a change of one login of a database.
+func DatabaseUserAction(op string) bool {
+	return op == "database-user-add" || op == "database-user-password" || op == "database-user-remove"
+}
+
+// DatabaseAction reports work on the database server.
+func DatabaseAction(op string) bool { return op == "database-create" || DatabaseUserAction(op) }
+
+// MakesPassword reports an action whose answer shows a new password once.
+func MakesPassword(op string) bool {
+	return op == "database-user-add" || op == "database-user-password"
+}
+
 func BackupAction(op string) bool {
 	switch op {
 	case "host-backup", "site-backup-offsite", "site-verify", "host-verify", "site-push", "host-push":
@@ -235,7 +257,8 @@ func Requires(p DeploymentPlan) []string {
 	domain, password := true, true
 	switch p.Action {
 	case "retire", "approve-origin", "stage-approve-origin":
-	case "env-set", "env-unset", "stage-seed", "stage-copy-uploads", "site-unschedule", "host-unschedule", "audit-export":
+	case "env-set", "env-unset", "stage-seed", "stage-copy-uploads", "site-unschedule", "host-unschedule", "audit-export",
+		"database-user-add", "database-user-password":
 		domain = false
 	case "site-schedule", "host-schedule":
 		domain, password = false, p.EndsOffsite
@@ -246,7 +269,7 @@ func Requires(p DeploymentPlan) []string {
 	case "update", "setup-continue":
 		domain, password = false, p.Migrate
 	case "setup", "publish", "start", "stop", "restart", "memory", "launch", "discard",
-		"approve-repository", "database-create", "uploads-enable",
+		"approve-repository", "database-create", "database-user-remove", "uploads-enable",
 		"worker-enable", "worker-disable", "worker-scale", "scheduler-enable", "scheduler-disable",
 		"host-backup", "site-backup-offsite", "site-push", "host-push", "site-verify", "host-verify",
 		"stage-prepare", "stage-create", "stage-launch", "stage-activate", "stage-discard", "stage-memory", "stage-root",
@@ -265,7 +288,7 @@ func Requires(p DeploymentPlan) []string {
 }
 
 func DeploymentAction(op string) bool {
-	if ExpiryAction(op) || ScheduleAction(op) || BackupAction(op) || op == "database-create" || ConfigAction(op) || ProcessAction(op) {
+	if ExpiryAction(op) || ScheduleAction(op) || BackupAction(op) || DatabaseAction(op) || ConfigAction(op) || ProcessAction(op) {
 		return true
 	}
 	if StageVerb(op) != op {
@@ -412,6 +435,11 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 		ok = take("name") && !(take("owner") && in.Owner == "") && !(take("engine") && in.Engine == "")
 		_, err := in.NewDatabase().Complete()
 		ok = ok && !errors.Is(err, site.ErrName)
+	case "database-user-add", "database-user-password", "database-user-remove":
+		ok = take("database") && site.DatabaseName(in.Database) == nil && take("name") && site.LoginName(in.Name)
+		if op == "database-user-add" {
+			ok = ok && take("permission") && slices.Contains(site.Permissions, in.Permission) && !errors.Is(site.UserName(in.Name), site.ErrName)
+		}
 	case "env-set", "env-unset":
 		ok = take("name") && site.ValidateChanges(map[string]site.Setting{in.Name: {}}) == nil
 		if op == "env-set" {
