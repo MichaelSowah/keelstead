@@ -136,7 +136,7 @@ function settingsInto(site, x) {
   }
   site.runtimeFields = site.type === 2 ? ['Index file', 'SPA fallback'] :
     site.type === 4 ? ['Pinned address', 'Health path'] : [
-      ...(site.type === 0 ? ['Document root'] : []), 'HTTP port', 'Health path', 'Configured memory', 'Live limit', 'Uploads', 'Grace period',
+      ...(site.type === 0 ? ['Engine', 'PHP version', 'Build preset', 'Document root'] : []), 'HTTP port', 'Health path', 'Configured memory', 'Live limit', 'Uploads', 'Grace period', 'Source',
       ...(site.type === 0 ? ['PHP threads', 'Max execution time', 'Max input time',
         'Max input vars', 'Upload limit', 'POST limit', 'PHP directives', 'Page optimization'] : [])
     ]
@@ -231,7 +231,7 @@ function diskFrom(x) {
 }
 
 // System services and runtimes from the services read. Controls stay
-// dimmed: restarts arrive in v0.4.5 and runtimes come with each site's image.
+// dimmed until service restarts and runtime management are connected.
 const serviceLabels = {
   caddy: ['Caddy', 'Web server'],
   postgresql: ['PostgreSQL', 'Database'],
@@ -667,7 +667,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
       ['Site', jobTarget(job)],
       ['Source', sourceName(job.source)],
       ...(job.scope === 'site' && job.revision > 0 ? [['Requested revision', 'r' + job.revision]] : []),
-      ['Result', jobResult(job.state, job.resultCode) + (job.acknowledged ? ' · Review acknowledged' : '')],
+      ['Result', jobResult(job.state, job.resultCode, job.operation) + (job.acknowledged ? ' · Review acknowledged' : '')],
       ['Submitted', job.submittedAt ? utc(job.submittedAt) : 'Unknown'],
       ...(job.startedAt ? [['Started', utc(job.startedAt)]] : []),
       ...(job.finishedAt ? [['Finished', utc(job.finishedAt)]] : []),
@@ -694,7 +694,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
       return 'Check Workers & Cron for outstanding slots. You can reduce the worker count without acknowledging this job.'
     if (job.operation === 'stage-root' && job.state === 'succeeded') return 'The private candidate is ready. Close this and choose Test in staging to switch to the new folder.'
     if (job.operation === 'database-create' && job.state === 'succeeded') return 'Private database ready. Deploy or restart to apply the connection settings.'
-    if (job.resultCode === 'database_incomplete') return 'Check the Database tab. Review the same reservation before continuing setup.'
+    if (job.resultCode === 'database_incomplete') return 'Check the Database tab. Continue setup with the original database name, owner and engine.'
     if (job.operation === 'register' && job.state === 'succeeded' && job.siteActive) return 'Registered, not yet deployed.'
     if (job.state === 'review' && /^(worker|scheduler)-/.test(job.operation))
       return 'Check the saved target and outstanding drains in Workers & Cron. Draining slots can still hold memory and network addresses. Reconcile before acknowledging.'
@@ -908,7 +908,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
       channel: x.version.includes('-') ? 'Preview' : 'Stable',
       inventory: String(x.inventorySchema),
       queue: String(x.queueSchema),
-      note: 'Upgrade on the server with a verified full backup. Dashboard upgrades arrive in v0.5.'
+      note: 'Upgrade on the server with a verified full backup. Dashboard upgrades are not connected yet.'
     }
   })
   watch(c.services, (list) => Object.assign(s, servicesFrom(list || null)))
@@ -1423,7 +1423,8 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
       get control() {
         const a = curr.value
         return folderControl({ type: this.type, revision: a.rev, staging: !!a.staging, private: !!a.privateRecovery, stopped: a.stopped,
-          copy: !!a.stage, candidate: a.staging ? a.stageFacts?.candidate || null : null, folder: a.stored?.folder || null })
+          copy: !!a.stage, candidate: a.staging ? a.stageFacts?.candidate || null : null,
+          folder: a.stored?.folder || null, loading: c.busy.value })
       },
       get locked() { return !this.control.editable },
       get note() { return this.control.note },

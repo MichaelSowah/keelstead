@@ -1,8 +1,12 @@
 // Everything in this walkthrough lives in this tab. Never contact a repository,
 // upload a file, retain a secret value or navigate to an operator-entered URL.
-import { reactive } from 'vue'
+import { dataMessages } from '../src/dataMessages.ts'
+import { databaseBlock, databaseProblem, nameProblem, driverMessage } from '../dashboard/database.js'
+import { sampleDatabase, applySaved } from './databases.js'
+import { reactive, watch } from 'vue'
 import {
   isLaravel,
+  isWordPress,
   previewAddress,
   siteDraft,
   sources,
@@ -15,7 +19,12 @@ import {
 import { upstreamError } from '../dashboard/serving.js'
 import { site, certificate } from './fixture.js'
 
-const defaults = () => ({ ...siteDraft(previewAddress()), wpEmail: 'editor@example.test' })
+const defaults = () => ({
+  ...siteDraft(previewAddress()),
+  databaseName: '',
+  databaseEngine: 'postgresql',
+  wpEmail: 'editor@example.test'
+})
 
 export function changes(a) {
   if (a.updated) return ['Update page layout', 'Improve mobile navigation']
@@ -37,7 +46,7 @@ function buildSite(f) {
   a.repo.Repository = a.settings.Source
   a.repo.Branch = f.source === 'git' ? f.branch : '—'
   a.repo['Build method'] = sources[f.source]
-  if (f.type === 7)
+  if (isWordPress(f))
     a.wp = {
       Title: f.wpTitle,
       Administrator: f.wpAdmin,
@@ -59,13 +68,12 @@ function buildSite(f) {
     a.settings['Health path'] = f.health
     a.settings['Memory limit'] = f.memory + ' MB'
     if (f.database) {
-      a.db.push({
-        Database: 'app_' + a.id,
-        Engine: f.type === 7 ? 'MySQL 8' : 'PostgreSQL 16',
-        Owner: 'role_' + a.id,
-        Size: '0 MB',
-        Status: 'Ready'
-      })
+      a.db.push(
+        sampleDatabase((a.php && !isWordPress(f) && f.databaseName) || 'app_' + a.id, {
+          php: a.php,
+          engine: isWordPress(f) || (a.php && f.databaseEngine === 'mysql') ? 'mysql-8.0' : 'postgresql-16'
+        })
+      )
     }
     a.vars = [...suppliedNames(f), ...f.vars.map((v) => v.name)].map(secret)
     if (isLaravel(f)) {
@@ -83,7 +91,7 @@ function buildSite(f) {
   }
   return a
 }
-const secret = (Name) => ({ Name, Value: '••••••••', Type: 'Secret' })
+const secret = (name) => ({ name, value: null, secret: true, hidden: false, pending: false })
 
 export function walkthrough({ s, validDomain, exists, confirm, go, route, job, activate, makeBackup }) {
   // Exposing a local service is a separate decision from normal site publication.
@@ -135,8 +143,7 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
     return domainError(
       domain,
       validDomain,
-      (name) =>
-        exists(name) || flow.runs.some((r) => r.creating && r.status === 'running' && r.a.name === name)
+      (name) => exists(name) || flow.runs.some((r) => r.creating && r.status === 'running' && r.a.name === name)
     )
   }
   function submit() {
@@ -144,12 +151,33 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
     flow.error = validateDraft(f, checkDomain)
     if (flow.error) return
     const a = buildSite(f)
+    const db = a.db[0]
+    if (db) {
+      const databases = [
+        ...s.sites,
+        ...flow.runs.filter((r) => r.creating && r.status === 'running').map((r) => r.a)
+      ].flatMap((site) => site.db)
+      flow.error = nameProblem(db.name, true) || databaseProblem(db, databases)
+      if (db.engine === 'mysql-8.0') {
+        if (!flow.mysql.available)
+          flow.error = 'MySQL is ' + flow.mysql.reason.toLowerCase() + '. Choose PostgreSQL or check Services.'
+        else if (flow.driverMissing) flow.error = driverMessage
+      }
+      if (flow.error) {
+        flow.expanded.advanced = true
+        return
+      }
+    }
     const steps = []
     if (f.source === 'git') steps.push(['Getting your code', f.repo + ' · ' + f.branch])
     if (f.source === 'files') steps.push(['Reading your files', f.file])
     if (f.source === 'image') steps.push(['Getting your image', f.image])
     if (['files', 'git'].includes(f.source)) steps.push(['Building your site', f.choice + ' · ' + f.version])
-    if (a.db.length) steps.push(['Creating your database', a.db[0].Engine + ' · Private'])
+    if (a.db.length)
+      steps.push([
+        'Creating your database',
+        (a.db[0].engine === 'mysql-8.0' ? 'MySQL 8.0' : 'PostgreSQL 16') + ' · ' + db.name
+      ])
     steps.push(['Checking the site', 'GET ' + (a.container ? f.health : a.settings.Upstream || '/')])
     if (isLaravel(f) && f.database && f.migrate) steps.push(['Running database migrations', 'Create tables'])
     steps.push([
@@ -213,6 +241,9 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
     const p = flow.plan
     const { a, source, kind, migrate } = p
     const backup = migrate || p.backup
+    if (backup && databaseBlock(a)) return (p.error = databaseBlock(a))
+    if (a.protection || a.importing) return (p.error = 'Finish database recovery before deploying.')
+    if (a.php && flow.driverMissing && a.db.some((d) => d.engine === 'mysql-8.0')) return (p.error = driverMessage)
     if (pending(a)) return progress(pending(a))
     if (!p.title.trim()) return (p.error = 'Enter a release label.')
     if (kind === 'proxy' && upstreamError(source)) return (p.error = upstreamError(source))
@@ -220,8 +251,9 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
     if (!source.trim()) return (p.error = 'Choose the source for this release.')
     if (a.rev !== p.revision || a.stopped !== p.stopped || a.retired)
       return (p.error = 'The site changed. Open a fresh deployment review.')
-    const steps = [['Getting the new version', kind === 'git' ? source + ' · ' + a.repo.Branch : source]]
+    const steps = []
     if (backup) steps.push(['Backing up the site', 'Safety backup · r' + a.rev])
+    steps.push(['Getting the new version', kind === 'git' ? source + ' · ' + a.repo.Branch : source])
     steps.push(['Testing the update privately', 'GET ' + (a.container ? a.settings['Health path'] : '/')])
     if (migrate) steps.push(['Running database migrations', 'Verified backup · r' + a.rev])
     steps.push([
@@ -232,13 +264,12 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
       flow.plan = null
       run({ ...p, backup, steps })
     }
-    if (!a.privatePreview && source !== a.settings.Upstream && localService(a, source))
-      expose(a, source, start)
+    if (!a.privatePreview && source !== a.settings.Upstream && localService(a, source)) expose(a, source, start)
     else start()
   }
 
-  function result(a, text, page = s.page) {
-    flow.results[(a?.id || 0) + '/' + page] = text
+  function result(a, text, page = s.page, operation) {
+    flow.results[(a?.id || 0) + '/' + page] = { text, operation, kind: text.endsWith('…') ? 'working' : 'info' }
   }
   function progress(r) {
     show('progress', r.task.id)
@@ -260,8 +291,16 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
     function tick() {
       if (r.status !== 'running') return
       if (!creating && (a.retired || a.rev !== r.revision || a.stopped !== r.stopped)) return fail('changed')
-      if (r.backup && r.step === 1) makeBackup(a)
-      if (r.scenario !== 'success' && !creating && r.step === (r.backup ? 2 : 1)) {
+      if (r.backup && r.step === 0) {
+        const backup = makeBackup(a)
+        backup.verified = true
+        r.backupID = backup.id
+      }
+      if (r.scenario === 'migration' && r.migrate && r.step === 3) {
+        r.message = 'MySQL migration stopped. Check the database and verified backup #' + r.backupID + '.'
+        return fail('migration')
+      }
+      if (['missing', 'health'].includes(r.scenario) && !creating && r.step === (r.backup ? 2 : 1)) {
         a.logs.unshift([
           'Application',
           'ERROR',
@@ -321,7 +360,7 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
       r.status = 'changed'
       return
     }
-    if (r.status === 'missing' && !r.a.vars.some((v) => v.Name === 'STRIPE_KEY'))
+    if (r.status === 'missing' && !r.a.vars.some((v) => v.name === 'STRIPE_KEY'))
       r.a.vars.push(secret('STRIPE_KEY'))
     run({ ...r, scenario: 'success' })
   }
@@ -330,14 +369,7 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
     const temporary = a.name
     const local = localService(a)
     function putOnline(domain) {
-      if (
-        !a.privatePreview ||
-        a.name !== temporary ||
-        a.rev !== revision ||
-        a.stopped ||
-        a.retired ||
-        pending(a)
-      )
+      if (!a.privatePreview || a.name !== temporary || a.rev !== revision || a.stopped || a.retired || pending(a))
         return result(a, 'The site changed. Review it again before publishing.')
       const error = checkDomain(domain)
       if (error) return result(a, error)
@@ -378,18 +410,79 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
       }
     )
   }
-  function restart(a) {
-    if (!a.container || a.stopped || a.retired || deploying(a)) return
+  function saveVariable(a, item, input) {
+    const removing = !input.kind
+    const secret = input.kind === 'secret'
+    const next = { name: input.name, secret, value: secret ? null : input.value, hidden: false, pending: true }
+    const restartNow = input.restart
+    const waiting = deploying(a)
+    const summary = (removing ? 'Removed ' : 'Saved ') + next.name
+    const fail = restartNow && a.failNextRestart
+    const task = job(
+      summary + (restartNow ? ' and restarted' : ''),
+      a.name,
+      waiting ? 'Waiting' : fail ? 'Failed' : 'Succeeded'
+    )
+    a.variableRevision = (a.variableRevision || 0) + 1
+    a.restartRequired = true
+    function saved() {
+      if (removing) {
+        a.vars.splice(a.vars.indexOf(item), 1)
+        a.removedVariables ??= []
+        a.removedVariables.push(next.name)
+      } else if (item) Object.assign(item, next)
+      else a.vars.push(next)
+      if (fail) {
+        a.failNextRestart = false
+        task.name = summary + ' · Restart failed'
+        a.environmentMessage = dataMessages.restart_failed
+        return
+      }
+      task.state = 'Succeeded'
+      a.environmentMessage =
+        summary +
+        '.' +
+        (a.stopped
+          ? ' Changes apply when you start the site.'
+          : ' The running site still uses the previous settings.')
+      if (restartNow) restart(a, true)
+    }
+    if (waiting) {
+      a.variableWaiting = true
+      a.environmentMessage = 'Waiting for the deployment to finish.'
+      const stop = watch(
+        () => deploying(a),
+        (busy) => {
+          if (busy) return
+          stop()
+          a.variableWaiting = false
+          saved()
+        }
+      )
+    } else saved()
+  }
+  function restart(a, combined = false) {
+    if (!a.container || a.stopped || a.retired || deploying(a) || a.importing || a.protection) return
     const applying = a.restartRequired
-    a.restartRequired = false
+    applySaved(a)
     a.environmentMessage = applying ? 'Restart complete. All saved variables are in use.' : ''
     a.logs.unshift(['Application', 'INFO', 'Restarted r' + a.rev])
-    job(applying ? 'Restarted with saved variables' : 'Restart complete', a.name)
+    if (!combined)
+      job(applying ? 'Restarted with saved variables' : 'Restart complete', a.name, 'Succeeded', 'restart')
   }
   function visit(a) {
     show('visit', a.id)
   }
   const flow = reactive({
+    importOutcome: 'success',
+    driverMissing: false,
+    mysqlMissing: false,
+    get mysql() {
+      if (this.mysqlMissing)
+        return { available: false, reason: 'Not installed', command: 'keelstead database install mysql' }
+      if (!s.services.find((v) => v.name === 'MySQL')?.on) return { available: false, reason: 'Stopped' }
+      return { available: true }
+    },
     page: '',
     form: defaults(),
     expanded: {},
@@ -400,6 +493,8 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
     plan: null,
     results: {},
     variable: null,
+    database: null,
+    transfers: [],
     resolve,
     show,
     create,
@@ -417,6 +512,7 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
     rollbackReason,
     result,
     restart,
+    saveVariable,
     job
   })
   return flow

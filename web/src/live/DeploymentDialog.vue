@@ -1,4 +1,5 @@
 <script setup>
+import { valueError } from '../../dashboard/siteDraft.js'
 import RuntimeFields from './RuntimeFields.vue'
 import { rememberSetting, forgetSetting } from './runtime'
 import PublishWarning from "./PublishWarning.vue"
@@ -154,8 +155,7 @@ const invalidRuntime=computed(()=>{
   if (setting) {
     if(!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(v.name)) return 'Use a variable name of up to 128 letters, digits or underscores. Start with a letter or underscore.'
     if (!v.value && !fields.value.empty) return 'Enter a replacement or confirm an empty value.'
-    const bytes=new TextEncoder()
-    if (bytes.encode(v.value).length>2048 || bytes.encode(JSON.stringify(v)).length>4096) return 'Value or encoded request is too large. Use the CLI.'
+    return valueError(v.name, v.value)
   }
   if (verb.startsWith('worker-') && !valid(v.group)) return 'Group names use 1–32 lowercase letters, digits or internal hyphens.'
   if (v.queues && (v.queues.split(',').length>4 || !v.queues.split(',').every(valid))) return 'Use up to four valid queue names without spaces.'

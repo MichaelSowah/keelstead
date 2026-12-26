@@ -19,7 +19,7 @@ const definition=computed(()=>options.value.find(d=>d.id===props.fields.definiti
       <UInput v-model="fields.value" class="controlField" variant="none" @input="fields.empty=false" type="password" autocomplete="new-password" />
     </label>
     <UCheckbox class="choice" v-if="!fields.value" v-model="fields.empty" label="Save an empty value" />
-    <small>One line, up to 2,048 UTF-8 bytes. The encoded request must fit in 4,096 bytes. For larger values use the CLI.</small>
+    <small>One line, up to 16 KiB in UTF-8. For larger values use the CLI.</small>
   </template>
   <template v-else>
     <label v-if="worker">Group name

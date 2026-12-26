@@ -35,7 +35,7 @@ const problems: Record<string, string> = {
 }
 // Text for a refusal, or '' when a general message fits better.
 export function setupProblem(e: Failure) {
-  if (e.code === 'value_too_large') return (e.variable || 'A variable') + ' exceeds 2,048 bytes. Use the CLI for longer values.'
+  if (e.code === 'value_too_large') return (e.variable || 'A variable') + ' exceeds 16 KiB. Use the CLI for longer values.'
   if (e.variable && e.code === 'migration_target') return e.variable + ' connects the site to another database. Remove it, or turn off Run database migrations.'
   if (e.variable && e.code === 'managed_setting') return e.variable + ' is set by Keelstead. Remove it.'
   if (e.variable && e.code === 'setting_conflict') return e.variable + ' is set twice. Keep one.'

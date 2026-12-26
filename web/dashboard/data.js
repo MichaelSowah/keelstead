@@ -72,13 +72,11 @@ export const types = [
   ['Docker', 'container', 'Digest-pinned image', 'OCI'],
   ['Reverse proxy', 'network', 'Approved HTTP upstream', 'Caddy'],
   ['Node.js', 'hexagon', 'Server-rendered app', '24'],
-  ['Python', 'binary', 'ASGI or WSGI', '3.14'],
-  ['WordPress', 'panels-top-left', 'Managed PHP preset', '8.4']
+  ['Python', 'binary', 'ASGI or WSGI', '3.14']
 ]
 export const marks = ['layers', 'braces', 'triangle', 'box', 'feather', 'orbit', 'hexagon', 'binary']
 export const versions = {
   PHP: ['8.5', '8.4', '8.3', '8.2'],
-  WordPress: ['8.5', '8.4', '8.3'],
   Go: ['1.26', '1.25'],
   'Node.js': ['24', '22'],
   Python: ['3.14', '3.13']
@@ -88,15 +86,15 @@ export const rows = [
   ['api.northline.app', 1, 18, 28, 2, 'Update API handlers'],
   ['foundry.studio', 2, 24, 76, 0, 'Publish new portfolio'],
   ['dispatch.io', 3, 8, 180, 4, 'Update image digest'],
-  ['journal.studio', 7, 42, 390, 2, 'WordPress update'],
+  ['journal.studio', 0, 42, 390, 2, 'WordPress update'],
   ['proxy.foundry.studio', 4, 4, 2900, 0, 'Change upstream']
 ]
 export const servers = [
   ['Caddy', 'Web server', '2.11.9', '96 MB'],
   ['PostgreSQL', 'Database', '16.11', '622 MB'],
   ['Docker Engine', 'Containers', '29.10.2', '282 MB'],
-  ['Keelstead agent', 'Job processing', '0.3.5', '41 MB'],
-  ['Keelstead API', 'Management', '0.3.5', '27 MB'],
+  ['Keelstead agent', 'Job processing', 'Preview', '41 MB'],
+  ['Keelstead API', 'Management', 'Preview', '27 MB'],
   ['Redis', 'Cache', '8.2', '105 MB'],
   ['Varnish', 'HTTP cache', '7.7', '—']
 ]
@@ -160,21 +158,6 @@ export const about = {
   Workers: 'Scale background processes and inspect the single scheduler.',
   'Cron jobs': 'Run recurring tasks in the active release.'
 }
-export const units = ['PHP', 'Go', 'Node.js', 'Python', 'WordPress']
+export const units = ['PHP', 'Go', 'Node.js', 'Python']
 export const privateOps =
   'In Keelstead this operation requires the local administrator CLI. Run it on the server.'
-export const badges = {
-  Applications: 'v0.3.8',
-  Deployments: 'v0.3.8',
-  Jobs: 'v0.3.8',
-  'Activity log': 'v0.4',
-  'Users & roles': 'v0.4',
-  Monitoring: 'v0.3.8',
-  Runtimes: 'v0.4',
-  Files: 'Concept',
-  'SSH & SFTP': 'Concept',
-  Cache: 'Concept',
-  Integrations: 'Concept',
-  Services: 'Concept',
-  Storage: 'Concept'
-}

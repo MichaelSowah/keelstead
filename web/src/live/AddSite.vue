@@ -13,6 +13,7 @@ import { creates } from '../setup'
 import {
   domainError,
   isLaravel,
+  isWordPress,
   selectType,
   siteDraft,
   sourceName,
@@ -49,6 +50,7 @@ const flow = reactive({
     if (selectType(flow.form, name)) show('configure')
   },
   submit() {
+    if (isWordPress(flow.form)) return
     const wrong = validateDraft(flow.form, checkDomain)
     if (wrong) flow.error = wrong
     else if (connected.value) return setup.create(flow.form)
@@ -85,7 +87,7 @@ function syncStep(hash) {
   if (page === 'preview' && !f.private) page = 'summary'
   // Forward can revisit a review after the operator edited the form.
   // The form itself creates a connected site, so it has no draft summary.
-  if ((page === 'summary' || page === 'preview') && (connected.value || validateDraft(f, checkDomain))) page = 'configure'
+  if ((page === 'summary' || page === 'preview') && (connected.value || isWordPress(f) || validateDraft(f, checkDomain))) page = 'configure'
   if (hash !== steps[page]) return router.replace({ hash: steps[page] })
   flow.error = ''
   flow.page = page
@@ -183,9 +185,9 @@ function publish() {
           </div>
           <div v-if="versions[kind]">
             <dt>Runtime</dt>
-            <dd>{{ f.type === 7 ? 'PHP' : kind }} {{ f.version }}</dd>
+            <dd>{{ kind }} {{ f.version }}</dd>
           </div>
-          <div v-if="f.type === 0 || f.type === 7">
+          <div v-if="f.type === 0">
             <dt>Engine</dt>
             <dd>{{ f.engine }}</dd>
           </div>
@@ -197,7 +199,7 @@ function publish() {
             <dt>SPA fallback</dt>
             <dd>{{ f.spa ? 'On' : 'Off' }}</dd>
           </div>
-          <template v-if="f.type === 7">
+          <template v-if="isWordPress(f)">
             <div>
               <dt>Site title</dt>
               <dd>{{ f.wpTitle }}</dd>
@@ -226,7 +228,7 @@ function publish() {
             </div>
             <div>
               <dt>Database</dt>
-              <dd>{{ f.database ? (f.type === 7 ? 'MySQL' : 'PostgreSQL') : 'None' }}</dd>
+              <dd>{{ f.database ? (isWordPress(f) ? 'MySQL' : 'PostgreSQL') : 'None' }}</dd>
             </div>
             <div v-if="f.vars.length">
               <dt>Your variables</dt>

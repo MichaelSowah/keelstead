@@ -1,3 +1,4 @@
+import { dataMessages } from './dataMessages.ts'
 import type { Release } from './api.ts'
 import { folderRefusals } from './folders.ts'
 import { sectionIcons, siteIcons, stateIcons } from './icons.ts'
@@ -43,7 +44,10 @@ export function nextDaily(daily: string, now = Date.now()) {
   const wait = [Math.floor(mins / 60) && Math.floor(mins / 60) + ' h', mins % 60 && mins % 60 + ' min'].filter(Boolean).join(' ')
   return next.toISOString().slice(0, 16).replace('T', ' ') + ' UTC · in ' + wait
 }
-export function jobResult(state: string, result: string) {
+export function jobResult(state: string, result: string, operation = '') {
+  if (operation === 'database-app-password' && (result === 'restart_failed' || result === 'user_incomplete'))
+    return 'The application password change did not finish. In Database users, choose Change password for the application and then Continue.'
+  if (Object.hasOwn(dataMessages, result)) return dataMessages[result as keyof typeof dataMessages]
   if (result === 'transfer_failed') return 'The transfer failed. Check the local archive and send it again without taking a new backup.'
   if (result === 'verification_failed') return 'Could not verify the local ciphertext. Check the archive before using it.'
   if (result === 'partial_backup') return 'Full server backup failed. Review the individual sets and skipped sites in Archives and attempts.'

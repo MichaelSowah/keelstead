@@ -1,3 +1,4 @@
+import { databaseRecords, databaseBlock, guardDatabaseAction } from './database.js'
 import { serviceSite, targetLabel, resolvedPath, destination, upstreamError } from './serving.js'
 import { workspace } from './workspace.js'
 import { reactive, ref, computed, nextTick, h, watch } from 'vue'
@@ -11,8 +12,7 @@ import {
   schedule,
   statuses,
   about,
-  privateOps,
-  badges
+  privateOps
 } from './data.js'
 
 import { Icon as Lucide } from '@iconify/vue'
@@ -189,7 +189,7 @@ export function createModel(source) {
   const metricRows = computed(() => s.metricRows ?? metrics)
   const history = computed(() => s.history !== false)
   const rangeAttrs = computed(() =>
-    history.value ? {} : { disabled: true, 'aria-disabled': 'true', title: 'History arrives in v0.4.5' }
+    history.value ? {} : { disabled: true, 'aria-disabled': 'true', title: 'History is unavailable for this reading.' }
   )
   function pickRange(i) {
     if (history.value) s.range = i
@@ -209,8 +209,8 @@ export function createModel(source) {
   function choose(title, fn, list = active.value) {
     open({ title, kind: 'choose', fn, list })
   }
-  function cli(action, target, command, reason = '') {
-    open({ kind: 'cli', title: action, text: privateOps, command, target, reason })
+  function cli(action, target, command, reason = '', databases) {
+    open({ kind: 'cli', title: action, text: privateOps, command, target, reason, databases })
   }
   // Commands a source gives for finishing a restore, run on the server.
   function reviewRestore(a) {
@@ -273,6 +273,13 @@ export function createModel(source) {
       act('Add ' + title, () => action(), 'plus', 'editList'),
       sub || 'No ' + title + ' entries yet.'
     )
+  }
+  function variableValue(v) {
+    if (v.secret) return '••••••••'
+    if (v.hidden) return 'Hidden · Save again to display'
+    if (!v.value) return 'Empty value'
+    if (v.value.length <= 80) return v.value
+    return label(Array.from(v.value).slice(0, 72).join('') + '…', 'Edit to view the full value')
   }
   function recordsFor(p, t) {
     const a = curr.value,
@@ -354,6 +361,14 @@ export function createModel(source) {
         a ? act('Deploy release', () => deploy(a), 'rocket', 'deploy') : null
       )
     if (p === 'Databases') {
+      if(t==='Servers' && provided.dbAction)
+        return table('Server|Engine|Connection|State', s.dbServers.map(server=>{
+          const mysql=server.Engine.startsWith('MySQL')
+          const missing=mysql && s.flow.mysqlMissing
+          const service=s.services.find(item=>item.name===(mysql?'MySQL':'PostgreSQL'))
+          return row([server.Name, server.Engine, missing?'—':'Private socket', pill(missing?'Not installed':service.on?'Running':'Stopped')],
+            missing?act('Install command',()=>cli('Install MySQL',s.server,s.flow.mysql.command,'Run once on the server.')):act('Services',()=>go('Services')))
+        }))
       if (t === 'Servers')
         return collection(
           'server',
@@ -361,6 +376,9 @@ export function createModel(source) {
           ['Name', ['Engine', ['PostgreSQL 16', 'MySQL 8']], 'Host', 'Port', ['TLS', ['Required', 'Local']]],
           { Engine: 'PostgreSQL 16', Port: '5432', TLS: 'Required' }
         )
+      if (provided.dbAction) return databaseRecords(ls, a, t === 'Users', {
+        table, row, label, pill, act, backup, newDB, dbUser, dbAction: provided.dbAction
+      })
       if (t === 'Users')
         return table(
           'Role|Database|Permission|Site',
@@ -476,19 +494,21 @@ export function createModel(source) {
                   'keelstead backup restore --help',
                   'Recovery point #' +
                     b.id +
-                    ' · Restore privately, verify records and uploads, then review cutover and resume workers separately.'
+                    (b.databases ? ' · Verify records and uploads before switching. Resume workers separately.' : !s.live && !b.site ? ' · A whole-server restore keeps database users and passwords.' : ' · Restore privately, verify records and uploads, then review cutover and resume workers separately.'),
+                  b.databases
                 )
               // A source may give its own facts; checksums stay on the server.
               info(
                 'Backup #' + (b.short ?? b.id),
                 b.facts ?? [
                   ['Scope', b.name],
+                  ...(b.databases?.length ? [['Databases', b.databases.map(d=>d.name).join(', ')]] : []),
                   ['Revision', b.rev ? 'r' + b.rev : 'Multiple'],
                   ['Status', b.verified ? 'Verified' : 'Pending verification'],
                   ['Size', b.size],
                   ['Location', b.remote ? 'Local + S3' : 'Local']
                 ],
-                b.note ?? 'Encrypted sample archive. Verification checks the archive separately from job success.'
+                b.note ?? (b.databases?.length>1 ? 'Each database was copied separately. Snapshot times can differ.' : 'Encrypted sample archive. Verification checks the archive separately from job success.')
               )
             }),
             act(
@@ -503,14 +523,16 @@ export function createModel(source) {
             )
           )
         ),
-        !a && t !== 'Restore' ? act('Back up server', () => backup(a), 'cloud-upload') : null
+        !a && t !== 'Restore'
+          ? guardDatabaseAction(active.value.find(databaseBlock), act('Back up server', () => backup(a), 'cloud-upload'))
+          : null
       )
     }
     if (p === 'Jobs') return null
     if (p === 'Services')
       return table(
         'Service|Version|Memory|State',
-        s.services.map((v) =>
+        s.services.filter(v=>!(v.name==='MySQL' && s.flow?.mysqlMissing)).map((v) =>
           row(
             [label(v.name, v.desc), v.version, v.on ? v.mem : '—', pill(v.state ?? (v.on ? 'Running' : 'Stopped'))],
             v.on && act('Restart', () => service(v, 'Restart'), '', 'service'),
@@ -762,13 +784,13 @@ export function createModel(source) {
       if (t === 'Updates')
         return table('Component|Version|Channel', [
           row(
-            ['Keelstead', s.release?.version ?? 'v0.3.5-dev.1', s.release?.channel ?? 'Preview'],
+            ['Keelstead', s.release?.version ?? (s.live ? '—' : 'Design preview'), s.release?.channel ?? 'Preview'],
             act('Upgrade plan', () =>
               info(
                 'Upgrade path',
                 [
-                  ['Inventory', s.release?.inventory ?? '25'],
-                  ['Queue', s.release?.queue ?? '4']
+                  ['Inventory', s.release?.inventory ?? '—'],
+                  ['Queue', s.release?.queue ?? '—']
                 ],
                 s.release?.note ??
                   'Verify both recovery sets, pause dispatch and check the package digest before an upgrade.'
@@ -810,7 +832,7 @@ export function createModel(source) {
         ...(a.php ? ['HTTP port'] : []),
         ...(a.container ? ['Health path', 'Source'] : [])
       ]
-      const current = { ...a.settings, Engine: a.runtime, 'PHP version': a.version, ...a.pending }
+      const current = { ...a.settings, Engine: s.live ? undefined : a.runtime, 'PHP version': a.version || undefined, ...a.pending }
       const keys = fields.map((f) => (Array.isArray(f) ? f[0] : f))
       const values = Object.fromEntries(keys.map((k) => [k, current[k]]))
       const spec = conf('Runtime settings', values, fields, 'Test runtime changes in staging before promoting them.')
@@ -831,14 +853,16 @@ export function createModel(source) {
       spec.attrs = off('record')
       return spec
     }
-    if (p === 'Environment')
-      return collection(
-        'variable',
-        a.vars,
-        ['Name', 'Value', ['Type', ['Setting', 'Secret']]],
-        { Type: 'Setting' },
-        'No runtime variables.'
-      )
+    if (p === 'Environment' && s.live)
+      return collection('variable', a.vars, ['Name', 'Value', ['Type', ['Setting', 'Secret']]], { Type: 'Setting' }, 'No runtime variables.')
+    if (p === 'Environment') {
+      const variableAction = (action) => guardDatabaseAction(a, action)
+      return table('Name|Value|Type|Status', a.vars.map(v => row([
+        v.name, variableValue(v),
+        v.secret ? 'Secret' : 'Setting', pill(v.pending ? 'Pending' : a.stopped ? 'Site stopped' : 'In use')
+      ], variableAction(act('Edit', () => editList('variable', a.vars, [], {}, v), '', 'editList')), variableAction(del('variable', a.vars, v)))),
+      variableAction(act('Add variable', () => editList('variable', a.vars, []), 'plus', 'editList')), 'No runtime variables.')
+    }
     if (p === 'Routing' && t === 'Caddy configuration')
       return table(
         'Rule|Value',
@@ -1153,7 +1177,7 @@ export function createModel(source) {
       item('Deploy', 'rocket', () => deploy(a), { disabled: missing('deploy') }),
       pending || s.error?.site === a.id
         ? item(pending ? 'View backup progress' : 'Review backup', 'history', () => go('Backups', a))
-        : item('Create backup', 'cloud-upload', () => backup(a))
+        : item('Create backup', 'cloud-upload', () => backup(a), { disabled: !!databaseBlock(a) })
     ]
 
     const pages = [
@@ -1194,8 +1218,10 @@ export function createModel(source) {
   const provided = source.actions(ctx)
   const x = new Proxy(provided, { get: (t, k) => (k in t ? t[k] : notConnected) })
   const { accountEdit, activate, backup, capture, changeStage, clone, cooldown, create, dbUser, deploy, directory, drafts, dropStage, edit, editDomains, editList, editWorker, expiry, fileActions, fileAdd, fileSet, fm, go, job, leaveAuth, login, logout, logs, exportLogs, olderLogs, makeBackup, manualSnapshot, metricData, metricVal, newDB, pause, problems, promote, purge, readAdminSetup, record, remove, resolveError, retire, rollback, rootPath, route, runCapture, runChecks, scheduleBackup, serverReload, service, setupKey, simulate, startBackup, stopSite, switchAuth, syncAdminSetup, taskDetails, testStage, tick, uuid } = x
-  const off = (name) => (name in provided ? {} :
-    { disabled: true, 'aria-disabled': 'true', title: 'Not connected yet' })
+  const off = (name) => {
+    if (['retire', 'drafts'].includes(name) && databaseBlock(curr.value)) return { disabled: true, title: databaseBlock(curr.value) }
+    return name in provided ? {} : { disabled: true, 'aria-disabled': 'true', title: 'Not connected yet' }
+  }
   provided.start?.()
   return {
     ...workspace({
@@ -1219,6 +1245,7 @@ export function createModel(source) {
     selectServerTab,
     shownPanels,
     newDB,
+    dbAction: provided.dbAction,
     showDestination: provided.showDestination,
     openSite: provided.openSite,
     publishSite: provided.publishSite,

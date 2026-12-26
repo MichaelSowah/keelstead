@@ -70,6 +70,11 @@ test('the folder control says why it is locked and where to go next', () => {
   const site = (patch = {}, folder = {}) => ({ type: 'php', revision: 3, staging: true, private: false, stopped: false, copy: false, candidate: null,
     folder: { ready: true, active: 'public', base: '/app', files: null, ...folder }, ...patch })
   const open = folderControl(site())
+  const reading = folderControl(site({ folder: null, loading: true }))
+  assert.equal(reading.editable, false)
+  assert.equal(reading.note, 'Reading the current folder…')
+  assert.match(folderControl(site({ folder: null, loading: false })).note, /Could not read/)
+  assert.deepEqual(folderControl(site({ loading: true })), open)
   assert.deepEqual([open.editable, open.value, open.next], [true, 'public', ''])
   // Production changes by promotion only.
   assert.deepEqual([folderControl(site({ staging: false, copy: true })).editable, folderControl(site({ staging: false, copy: true })).next], [false, 'staging'])

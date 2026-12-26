@@ -1,4 +1,5 @@
 // In-memory operator session. This module is excluded from the installed dashboard.
+import { sampleDatabase, databaseSnapshot } from './databases.js'
 import { reactive } from 'vue'
 import { types, rows, servers, versions } from '../dashboard/data.js'
 import { calendarDay } from '../dashboard/model.js'
@@ -10,7 +11,7 @@ const newID = () => ++seq
 function site(name, type, rev, age, count, title, hue = type % 8) {
   const [kind, icon, , version] = types[type]
   const container = ![2, 4].includes(type),
-    php = type === 0 || type === 7
+    php = type === 0
   const now = new Date().toISOString().slice(0, 10)
   const base = name.split('.')[0].replaceAll('-', '_')
   return {
@@ -52,25 +53,16 @@ function site(name, type, rev, age, count, title, hue = type % 8) {
       'SPA fallback': 'Disabled',
       'Index file': 'index.html',
       'Page optimization': 'Disabled',
-      'Build preset': type === 7 ? 'WordPress' : 'Generic PHP',
+      'Build preset': 'Generic PHP',
       Source: 'ghcr.io/demo/' + base
     },
     domains: [{ Domain: name, ...certificate(74) }],
-    db: count
-      ? [
-          {
-            Database: base,
-            Engine: type === 7 ? 'MySQL 8' : 'PostgreSQL 16',
-            Owner: base + '_app',
-            Size: count > 2 ? '1.4 GB' : '325 MB',
-            Status: 'Ready'
-          }
-        ]
-      : [],
+    db: count ? [sampleDatabase(base, { php, sizeBytes: (count > 2 ? 1434 : 325) * 1048576 })] : [],
     vars: container
       ? [
-          { Name: 'APP_ENV', Value: 'production', Type: 'Setting' },
-          { Name: 'APP_KEY', Value: '••••••••', Type: 'Secret' }
+          { name: 'APP_ENV', value: 'production', secret: false, hidden: false, pending: false },
+          { name: 'APP_KEY', value: null, secret: true, hidden: false, pending: false },
+          { name: 'LOG_LEVEL', value: null, secret: false, hidden: true, pending: false }
         ]
       : [],
     redirects: [{ Source: '/home', Destination: '/', Code: '308' }],
@@ -144,12 +136,34 @@ sites[0].sourceKind = 'git'
 sites[0].settings['Build preset'] = 'Laravel'
 sites[0].workers.push({ Group: 'imports', Replicas: '2', Running: 2, Command: './bin/import', Timeout: '60' })
 sites[2].age = null
+sites[4].settings['Build preset'] = 'WordPress'
+sites[4].db = [sampleDatabase('journal', { engine: 'mysql-8.0', sizeBytes: 325 * 1048576 })]
+sites[0].db[0].users.push({ name: 'reports', permission: 'read', system: false, status: 'ready' })
+sites[0].db.push(sampleDatabase('orders', { main: false, sizeBytes: 82 * 1048576 }))
+// Interrupted operations can be inspected separately from the normal walkthrough.
+const api = sites[1].db[0]
+api.connectionDatabase = 'ks_9c246e170f554732a9798c8db63ebbb1'
+api.owner = api.connectionDatabase + '_ddl'
+api.users[0].name = api.owner
+api.users[1].name = api.connectionDatabase + '_app'
+api.users[1].status = 'incomplete'
+api.users.push(
+  { name: 'auditor', permission: 'read', status: 'incomplete', pendingAction: 'adding' },
+  { name: 'former_writer', permission: 'write', status: 'incomplete', pendingAction: 'removing' },
+  { name: 'analyst', permission: 'read', status: 'incomplete', pendingAction: 'password' }
+)
+sites[1].db.push({
+  ...sampleDatabase('events', { owner: 'events_admin', main: false, applied: false }),
+  status: 'incomplete', sizeBytes: null, users: []
+})
+sites[3].db.push({ ...sampleDatabase('legacy', { main: false }), removing: true, status: 'incomplete', sizeBytes: null })
 sites[4].wp = { Title: 'Journal', Administrator: 'editor', Email: 'editor@example.test', Multisite: 'Disabled' }
 
 function makeStage(a, name, ver, mask = 'Masked copy') {
   return {
     name,
     version: ver,
+    databases:a.db.filter(d=>!d.removing).map(d=>d.name),
     baseline: a.rev,
     revision: 1,
     checks: true,
@@ -163,6 +177,7 @@ function makeStage(a, name, ver, mask = 'Masked copy') {
   }
 }
 sites[0].stage = makeStage(sites[0], 'stage.northline.app', '8.5')
+sites[0].stage.databases.push('sandbox')
 sites[3].stage = makeStage(sites[3], 'stage.dispatch.io', 'OCI', 'Empty database')
 sites[3].stage.baseline--
 const jobs = [
@@ -186,6 +201,7 @@ const backups = sites
     name: a.name,
     site: a.id,
     age: a.age,
+    databases:databaseSnapshot(a),
     size: '456 MB',
     verified: true,
     rev: a.rev,
@@ -225,9 +241,18 @@ const state = reactive({
   page: 'Overview',
   sid: 0,
   server: host,
-  services: servers.map(([name, desc, version, mem], i) => ({ name, desc, version, mem, on: i !== 6 })),
+  get disk(){
+    return [
+      ['Release images','19.2 GB','39.5%'],
+      ['Backups','13.8 GB','28.4%'],
+      ['PostgreSQL',this.flow?.mysqlMissing?'8.1 GB':'7.3 GB',this.flow?.mysqlMissing?'16.7%':'15.0%'],
+      ...(!this.flow?.mysqlMissing?[['MySQL','0.8 GB','1.7%']]:[]),
+      ['Uploads','5.4 GB','11.1%'],
+      ['System','2.1 GB','4.3%']
+    ]
+  },
+  services: servers.map(([name, desc, version, mem], i) => ({ name, desc, version, mem, on: i !== 6 })).concat({name:'MySQL',desc:'Database',version:'8.0',mem:'390 MB',on:true}),
   engines: Object.entries(versions)
-    .filter(([k]) => k !== 'WordPress')
     .flatMap(([Name, v]) => v.map((Version, i) => ({ Name, Version, Available: i < 2 }))),
   firewall: [
     {
@@ -302,6 +327,7 @@ const state = reactive({
     actor: j.id % 2 ? 'Michael Sowah' : 'Agent'
   })),
   dbServers: [
+    { Name: 'Local MySQL', Engine: 'MySQL 8.0', Host: 'Local socket', Port: '—', TLS: 'Local' },
     { Name: 'Local PostgreSQL', Engine: 'PostgreSQL 16', Host: 'Local socket', Port: '5432', TLS: 'Local' }
   ],
   settings: {

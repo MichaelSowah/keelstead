@@ -1,9 +1,11 @@
 // Why the server refused a review or a submission.
+import { dataMessages } from '../dataMessages'
 import { folderRefusals } from '../folders'
 
 export const errors = {
   ...folderRefusals,
-  database_exists:'This site already has a database or a different name reserved. Refresh the Database tab.',
+  ...dataMessages,
+  database_exists:'This database already exists or its setup details have changed. Refresh the Database tab.',
   setup_pending:'This site’s setup is not finished. Choose Continue on the site to finish it.',
   migration_target:'This site uses its own database settings, so Keelstead cannot run its migrations. Remove those variables first.',
   database_incomplete:'The site’s database is not finished. Finish it on the Database tab first.',

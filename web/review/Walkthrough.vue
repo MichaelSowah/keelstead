@@ -3,6 +3,8 @@ import { computed, ref, watch } from 'vue'
 import { useDashboard } from '../dashboard/context.js'
 import ActionResults from './ActionResults.vue'
 import DeployUpdate from '../dashboard/DeployUpdate.vue'
+import DatabaseDialog from '../dashboard/DatabaseDialog.vue'
+import ReviewPassword from '../dashboard/ReviewPassword.vue'
 import VariableEditor from '../dashboard/VariableEditor.vue'
 import CreateSite from '../dashboard/CreateSite.vue'
 import '../dashboard/styles/flow.css'
@@ -25,6 +27,9 @@ function retry() {
 }
 </script>
 <template>
+  <DatabaseDialog v-if="flow.database" :model="flow.database" @close="flow.database = null">
+    <template #password><ReviewPassword /></template>
+  </DatabaseDialog>
   <VariableEditor v-if="flow.variable" />
   <div class="guide" v-if="flow.page">
     <CreateSite :flow="flow" v-if="['new', 'configure'].includes(flow.page)">
@@ -48,7 +53,7 @@ function retry() {
       <UButton class="link backLink" variant="link" @click="go()"><Icon name="arrow-left" /> Sites</UButton>
       <template v-if="r.status === 'missing'">
         <h1>The update didn’t go online</h1>
-        <p>{{ r.a.name }} is still serving revision r{{ r.a.rev }}. Your visitors are unaffected.</p>
+        <p>No traffic was switched.</p>
         <form class="card" @submit.prevent="retry">
           <h2 class="row"><Icon name="triangle-alert" /> The new version needs STRIPE_KEY</h2>
           <p>The private check stopped because the payment key was missing. Add a sample value to try again.</p>
@@ -69,9 +74,15 @@ function retry() {
           </div>
         </form>
       </template>
+      <template v-else-if="r.status === 'migration'">
+        <h1>MySQL migration stopped</h1>
+        <p>No traffic was switched. MySQL may have kept some table changes. Check the database before deploying again.</p>
+        <p>Verified backup <strong>#{{ r.backupID }}</strong> is available in Backups.</p>
+        <UButton class="btn" variant="link" @click="flow.openResult(r)">Return to overview</UButton>
+      </template>
       <template v-else-if="r.status === 'health'">
         <h1>The private health check failed</h1>
-        <p>{{ r.a.name }} is still on revision r{{ r.a.rev }}. No traffic was switched.</p>
+        <p>No traffic was switched.</p>
         <div class="row wrap flowButtons">
           <UButton class="primary" variant="link" @click="flow.retry()">Try again</UButton>
           <UButton class="btn" variant="link" @click="flow.openResult(r)">Keep current version</UButton>

@@ -4,7 +4,7 @@ import { creates, imageProblem, setupProblem, setupsReady, setupUpgrade, setupVi
 import { migrationNote, reviewed, updateView } from '../src/update.ts'
 import { auditEvents, Failure } from '../src/api.ts'
 import { jobName, jobTarget } from '../src/presentation.ts'
-import { previewAddress, selectType, setupBytes, setupRequest, siteDraft, suppliedNames } from '../dashboard/siteDraft.js'
+import { previewAddress, selectPreset, selectType, setupBytes, setupRequest, siteDraft, suppliedNames } from '../dashboard/siteDraft.js'
 
 const digest = 'sha256:' + 'a'.repeat(64)
 const [job, draft, site] = [1, 2, 3].map((n) => String(n).repeat(8) + '-1111-4111-8111-' + String(n).repeat(12))
@@ -14,7 +14,8 @@ const setup = (state, resultCode, list, more) =>
   ({ id: job, operation: 'setup', state, resultCode, revision: 0, waitCode: 'none', stages: list, siteActive: true, domain: 'shop.test', ...more })
 function form(type = 'Laravel') {
   const f = siteDraft(previewAddress())
-  selectType(f, type)
+  selectType(f, type === 'Laravel' ? 'PHP' : type)
+  if (type === 'Laravel') selectPreset(f, type)
   return Object.assign(f, { source: 'image', image: ' ghcr.io/team/shop:1.0 ', domain: 'shop.test' })
 }
 
@@ -23,6 +24,8 @@ test('only a PHP image site is created on the server today', () => {
   assert(creates({ ...form(), private: true }))
   assert(!creates({ ...form(), source: 'git' }))
   assert(!creates({ ...form('PHP'), preset: 'Symfony' }))
+  assert(!creates({ ...form('PHP'), preset: 'WordPress' }))
+  assert(!creates({ ...form('PHP'), preset: 'WooCommerce' }))
   assert(!creates(form('Go')))
 })
 
@@ -73,7 +76,7 @@ test('a private site is never said to be online', () => {
 
 test('a refusal names the limit and the variable, never a value', () => {
   const say = (code, variable = '') => setupProblem(new Failure(400, code, 0, variable))
-  assert.match(say('value_too_large', 'CERT'), /CERT.*2,048/)
+  assert.match(say('value_too_large', 'CERT'), /CERT.*16 KiB/)
   assert.match(say('too_many_variables'), /100/)
   assert.match(say('setup_too_large'), /64 KiB/)
   assert.match(say('managed_setting', 'PGHOST'), /PGHOST/)
@@ -202,7 +205,7 @@ test('an update that runs migrations shows that stage and names its backup', () 
   const failed = updateView({ ...base, state: 'failed', resultCode: 'migration_failed', next: 'deploy', safetyBackup: draft,
     stages: list('done', 'done', 'done', 'failed', 'skipped') }, 'shop.test')
   assert.equal(failed.title, 'The database update failed')
-  assert.match(failed.text, /still on revision r7/)
+  assert.doesNotMatch(failed.text, /still on revision|r7/)
   assert.match(failed.text, /some tables may have changed/)
   assert(failed.text.includes(draft))
   assert.deepEqual(failed.actions, ['again', 'overview'])
@@ -219,7 +222,7 @@ test('migrations that cannot run say why and never look like a success', () => {
     const stopped = updateView({ operation: 'update', revision: 7, waitCode: 'none', state: 'failed', resultCode, next: 'deploy',
       stages: list('done', 'done', 'done', 'failed', 'skipped') }, 'shop.test')
     assert.match(stopped.text, words)
-    assert.match(stopped.text, /still on revision r7/)
+    assert.doesNotMatch(stopped.text, /still on revision|r7/)
     const site = setupView(setup('failed', resultCode, names.map((id, n) => ({ id, state: n < 5 ? 'done' : n === 5 ? 'failed' : 'skipped' })), { next: 'continue' }), 'shop.test')
     assert.match(site.text, words)
     assert.deepEqual(site.actions, ['continue', 'overview'])

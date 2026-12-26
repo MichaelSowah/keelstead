@@ -1,5 +1,6 @@
 <script setup>
 import { computed } from 'vue'
+import { databaseBlock } from '../dashboard/database.js'
 import ActionResults from './ActionResults.vue'
 import { changes } from './flow.js'
 import { useDashboard } from '../dashboard/context.js'
@@ -15,7 +16,9 @@ const rollbackReason = computed(() => flow.rollbackReason(curr.value))
     <div v-if="!pending && (update || curr.privatePreview)" class="flowBanner card">
       <Icon :name="curr.privatePreview ? 'lock-keyhole' : 'git-branch'" :size="19" />
       <div>
-        <strong>{{ curr.privatePreview ? 'Only you can open this site' : '2 changes ready to deploy' }}</strong>
+        <strong>{{
+          curr.privatePreview ? 'Only you can open this site' : '2 changes ready to deploy'
+        }}</strong>
         <p>
           {{
             curr.privatePreview
@@ -49,10 +52,27 @@ const rollbackReason = computed(() => flow.rollbackReason(curr.value))
         @click="rollback(curr)"
         >Roll back</UButton
       >
-      <UButton variant="link" class="btn" @click="backup(curr)" :disabled="curr.capture && !curr.capture.done">
-        <Icon name="cloud-upload" /> {{ curr.capture && !curr.capture.done ? 'Backup in progress' : 'Back up' }}
+      <UButton
+        variant="link"
+        class="btn"
+        @click="backup(curr)"
+        :disabled="
+          !!databaseBlock(curr) ||
+          !!curr.protection ||
+          !!curr.importing ||
+          (curr.capture && !curr.capture.done)
+        "
+        :title="databaseBlock(curr) || undefined"
+      >
+        <Icon name="cloud-upload" />
+        {{ curr.capture && !curr.capture.done ? 'Backup in progress' : 'Back up' }}
       </UButton>
-      <UButton v-if="s.page === 'Overview'" variant="link" class="btn" :disabled="!!pending" @click="deploy(curr)"
+      <UButton
+        v-if="s.page === 'Overview'"
+        variant="link"
+        class="btn"
+        :disabled="!!pending"
+        @click="deploy(curr)"
         ><Icon name="rocket" /> Deploy</UButton
       >
       <UButton

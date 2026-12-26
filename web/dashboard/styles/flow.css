@@ -165,6 +165,11 @@ header .main-nav [data-slot='viewportWrapper']:empty {
 .siteTitle .reviewResults {
   margin: 0;
 }
+.config .reviewResults,
+.deploymentRead .reviewResults {
+  margin: 12px 0 0;
+  scroll-margin-bottom: 20px;
+}
 .reviewResults .flowBanner.card {
   margin: 0 0 8px;
 }

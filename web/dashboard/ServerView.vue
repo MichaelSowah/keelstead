@@ -91,6 +91,15 @@ export default { components: { SectionTabs, NotConnected }, setup: useDashboard 
         </div>
       </div>
 
+      <div v-if="s.flow?.mysql" class="card pad bottom databaseHealth">
+        <div class="between"><h2>Database health</h2><UButton variant="link" class="link" @click="go('Services')">Services <Icon name="arrow-right" :size="14" /></UButton></div>
+        <div class="between" v-for="item in s.services.filter(v=>v.desc==='Database')" :key="item.name">
+          <span>{{item.name}} {{item.version}}</span>
+          <span v-if="item.name==='MySQL' && s.flow.mysqlMissing" class="badge neutral">Not installed</span>
+          <span v-else class="badge" :class="{warn:!item.on}">{{item.on?'Running':'Stopped'}}</span>
+        </div>
+        <p v-if="s.flow.mysqlMissing">Install MySQL on the server. <code>{{s.flow.mysql.command}}</code></p>
+      </div>
       <div v-if="issues.length" class="card attentionList">
         <h2>
           Needs attention
@@ -114,3 +123,8 @@ export default { components: { SectionTabs, NotConnected }, setup: useDashboard 
     </template>
   </template>
 </template>
+
+<style scoped>
+.databaseHealth .between + .between {margin-top:14px;padding-top:14px;border-top:1px solid var(--line)}
+.databaseHealth p {margin-top:12px;overflow-wrap:anywhere}
+</style>

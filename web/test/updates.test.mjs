@@ -98,6 +98,7 @@ for (const [choice, action] of [['continue', 'activate'], ['keep', 'discard']]) 
     assert.match(x.update.problem, /This site changed\. Nothing was done\./)
     // The page is read again and no longer offers the choice.
     await until(() => !x.update.view.actions.includes(choice), 'still offers the old choice')
+    assert.doesNotMatch(x.update.view.text, /still on revision|r7/)
     assert.equal(x.c.refreshed, 1)
     })
 }
@@ -122,11 +123,13 @@ test('a job that ended while the site was closed frees its buttons', async (t) =
   const x = await openConsole(t)
   void x.flow.act(x.site, 'restart')
   await until(() => x.update.results[shop]?.job === restart, 'not followed')
+  assert.equal(x.update.results[shop].operation, 'restart')
   await x.visit('site', blog)
   finished(x)
   await x.visit('site', shop)
   await settled(x)
   assert.equal(x.update.results[shop].text, 'Restarted. Revision r8 is online.')
+  assert.equal(x.update.results[shop].operation, 'restart')
   assert(x.c.refreshed)
 })
 

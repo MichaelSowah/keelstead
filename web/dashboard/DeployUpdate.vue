@@ -1,6 +1,7 @@
 <script setup>
 import { computed } from 'vue'
 import { useDashboard } from './context.js'
+import { databaseBlock } from './database.js'
 import { versions } from './data.js'
 import FlowSelect from './FlowSelect.vue'
 import ReviewPassword from './ReviewPassword.vue'
@@ -12,6 +13,8 @@ const plan = flow.plan
 // Labels and migrations need the newer saved data on the server.
 const locked = computed(() => s.live && !flow.full)
 const a = plan.a
+const databaseIssue = computed(() => databaseBlock(a))
+const backupBlocked = computed(() => !!databaseIssue.value && (plan.migrate || plan.backup))
 // The server says whether the active image is a Laravel application, and why
 // its migrations cannot run.
 const laravel = computed(() => s.live ? plan.a.db[0]?.migrations : a.settings['Build preset'] === 'Laravel')
@@ -90,20 +93,26 @@ function stage() {
         >
       </template>
       <template v-if="plan.migrate">
+        <p v-if="a.db.length>1">Only the main database <strong>{{a.db.find(d=>d.main)?.name}}</strong> will be migrated.</p>
+        <p v-if="a.db.some(d=>d.main && d.engine==='mysql-8.0')">MySQL may keep partial table changes if a migration fails. Use the verified backup to recover.</p>
         <p class="row" role="status">
           <Icon name="lock-keyhole" /> Back up before updating · Required for migrations
         </p>
         <slot name="password"><ReviewPassword /></slot>
       </template>
       <UCheckbox v-else-if="a.db.length" v-model="plan.backup" :disabled="plan.retry" label="Back up the site before updating" />
+      <p v-if="backupBlocked" class="banner" role="status">
+        {{ databaseIssue }} This update needs a backup.
+        <UButton variant="link" class="link" @click="go('Database', a)">Open Database</UButton>
+      </p>
       <p v-if="a.stage">Your existing staging copy will need refreshing after deployment.</p>
       <p v-if="a.restartRequired || a.stored?.pending">The new release will use your saved variables.</p>
       <p v-if="plan.error" class="red" role="alert">{{ plan.error }}</p>
       <div class="row wrap flowButtons">
-        <UButton type="submit" class="primary" variant="link" :disabled="flow.busy || (s.live && a.stopped)"
+        <UButton type="submit" class="primary" variant="link" :disabled="flow.busy || backupBlocked || (s.live && a.stopped)"
           ><Icon name="rocket" /> {{ plan.retry ? 'Retry same request' : 'Deploy update' }}</UButton
         >
-        <UButton v-if="plan.kind === 'git'" class="btn" variant="link" @click="stage">
+        <UButton v-if="plan.kind === 'git'" class="btn" variant="link" :disabled="!!databaseIssue" :title="databaseIssue || undefined" @click="stage">
           <Icon name="git-branch" /> Try in staging
         </UButton>
       </div>
