@@ -667,6 +667,36 @@ func TestCopyRunsText(t *testing.T) {
 	l.must(CheckRestore(l.ctx, d, f.Name()))
 }
 
+// One procedure can use the text that another one puts together.
+func TestCopyGivesText(t *testing.T) {
+	l := newLab(t)
+	d := l.database(named("shop"))
+	l.allowed(d, d.Role(true), l.ddl, `delimiter ;;
+CREATE PROCEDURE run(q text) BEGIN SET @q=q; PREPARE cmd FROM @q; EXECUTE cmd; DEALLOCATE PREPARE cmd; END;;
+CREATE PROCEDURE counts(db text) SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=db AND table_name='facts';;
+CREATE PROCEDURE total() BEGIN CALL run(CONCAT('SELECT COUNT(*) FROM ', DATABASE(), '.facts')); CALL counts(DATABASE()); END;;
+delimiter ;`, "")
+	f, to := l.dump(d), named("shop_copy")
+	l.Cleanup(func() { l.clean(to) })
+	l.must(CheckRestore(l.ctx, to, f.Name()))
+	l.must(Restore(l.ctx, to, f.Name(), "app-password", "owner-password", false))
+	l.allowed(to, to.Role(false), "app-password", "CALL total()", "1\n1")
+
+	for i, text := range []string{
+		"BEGIN DECLARE db text DEFAULT 'shop'; CALL run(CONCAT('SELECT COUNT(*) FROM ', db, '.facts')); END",
+		"BEGIN DECLARE a, b text; SET a='sh', b='op'; CALL run(CONCAT('SELECT COUNT(*) FROM ', a, b, '.facts')); END",
+		"CALL counts('shop')",
+		"SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=CONCAT('sh','op') AND table_name='facts'",
+	} {
+		l.allowed(d, d.Role(true), l.ddl, "delimiter ;;\nCREATE PROCEDURE other() "+text+";;\ndelimiter ;\nCALL other()", "1")
+		f = l.dump(d)
+		if err := CheckRestore(l.ctx, named("shop_other"), f.Name()); err == nil || !strings.Contains(err.Error(), "procedure other") {
+			t.Error(i, "does not say which procedure:", err)
+		}
+		l.allowed(d, d.Role(true), l.ddl, "DROP PROCEDURE other", "")
+	}
+}
+
 // In a trigger, NEW and OLD are rows, also when the database has that name.
 func TestCopyRows(t *testing.T) {
 	for _, name := range []string{"new", "old"} {

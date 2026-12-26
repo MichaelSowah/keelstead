@@ -44,6 +44,9 @@ func TestRename(t *testing.T) {
 	run := func(text string) string {
 		return procedure("BEGIN SET @q=" + text + "; PREPARE s FROM @q; EXECUTE s; END")
 	}
+	// One procedure runs the text that another one gives it, or counts tables.
+	runs := body("", "CREATE PROCEDURE `run`(q text)\nBEGIN SET @q=q; PREPARE s FROM @q; EXECUTE s; END")
+	counts := body("", "CREATE PROCEDURE `counts`(db text)\nSELECT COUNT(*) FROM information_schema.tables WHERE table_schema=db")
 	for name, c := range map[string][2]string{
 		"table":            {procedure("SELECT * FROM shop.items"), procedure("SELECT * FROM copy.items")},
 		"quoted":           {procedure("SELECT `shop`.`items`.id FROM `shop` . `items`"), procedure("SELECT `copy`.`items`.id FROM `copy` . `items`")},
@@ -65,6 +68,9 @@ func TestRename(t *testing.T) {
 		"own name asked":   {run("CONCAT('SELECT 1 FROM ', DATABASE(), '.items, `', SCHEMA( ), '`.`items`')"), run("CONCAT('SELECT 1 FROM ', DATABASE(), '.items, `', SCHEMA( ), '`.`items`')")},
 		"table as text":    {run("CONCAT('SELECT id FROM shop WHERE id=', a, ' AND b=', c, '.50')"), run("CONCAT('SELECT id FROM shop WHERE id=', a, ' AND b=', c, '.50')")},
 		"another name":     {run("CONCAT('SELECT 1 FROM myshop', '.items')"), run("CONCAT('SELECT 1 FROM myshop', '.items')")},
+		"gives own name":   {runs + procedure("CALL run(CONCAT('SELECT 1 FROM ', DATABASE(), '.items'))") + counts + procedure("CALL counts(DATABASE())"), runs + procedure("CALL run(CONCAT('SELECT 1 FROM ', DATABASE(), '.items'))") + counts + procedure("CALL counts(DATABASE())")},
+		"gives a table":    {runs + procedure("CALL run(CONCAT('DELETE FROM ', a, ' WHERE id=1'))"), runs + procedure("CALL run(CONCAT('DELETE FROM ', a, ' WHERE id=1'))")},
+		"only a value":     {runs + counts + procedure("SELECT id, CONCAT(first,'.',last) FROM items WHERE source='shop'"), runs + counts + procedure("SELECT id, CONCAT(first,'.',last) FROM items WHERE source='shop'")},
 		"names a schema":   {procedure("SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='shops'"), procedure("SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='shops'")},
 	} {
 		var out bytes.Buffer
@@ -77,31 +83,57 @@ func TestRename(t *testing.T) {
 		}
 	}
 	for name, text := range map[string]string{
-		"table or alias": procedure("SELECT shop.id FROM shop, shop.items"),
-		"run as text":    procedure("SET @q='SELECT * FROM shop.items'; PREPARE s FROM @q"),
-		"in parts":       run("CONCAT('SELECT 1 FROM ', 'shop', '.items')"),
-		"split":          run("CONCAT('SELECT 1 FROM sh', 'op.items')"),
-		"split by bars":  run("'SELECT 1 FROM sh' || 'op' || '.items'"),
-		"end of a part":  run("CONCAT('SELECT 1 FROM `shop', a)"),
-		"escaped":        run(`'SELECT 1 FROM\nshop.items'`),
-		"text in text":   run("'SELECT 1 FROM t WHERE table_schema=''shop'' AND 1'"),
-		"variable":       run("CONCAT('SELECT 1 FROM ', a, '.items')"),
-		"quoted":         run("CONCAT('SELECT 1 FROM `', a, '`.`items`')"),
-		"only the sign":  run("CONCAT('SELECT 1 FROM ', a, '.', b)"),
-		"spaces":         run("CONCAT('SELECT 1 FROM ', a, ' . items')"),
-		"empty part":     run("CONCAT(a, '', '.items')"),
-		"handed over":    run("a") + body("", "CREATE PROCEDURE `p`() CALL run('shop.items')"),
-		"in advance":     body("", "CREATE PROCEDURE `p`() CALL run(CONCAT('shop', '.items'))") + run("a"),
-		"asks by name":   procedure("SELECT 1 FROM information_schema.tables WHERE table_schema='shop'"),
-		"view by name":   "/*!50001 VIEW `p` AS select 1 from `information_schema`.`TABLES` where (`TABLE_SCHEMA` = 'shop') */;\n",
-		"list of tables": procedure("SHOW TABLES FROM shop"),
-		"whole database": procedure("ALTER DATABASE shop COLLATE utf8mb4_bin"),
-		"never ends":     "DELIMITER ;;\nCREATE PROCEDURE `p`() SELECT 1 FROM shop.items",
+		"table or alias":     procedure("SELECT shop.id FROM shop, shop.items"),
+		"run as text":        procedure("SET @q='SELECT * FROM shop.items'; PREPARE s FROM @q"),
+		"in parts":           run("CONCAT('SELECT 1 FROM ', 'shop', '.items')"),
+		"split":              run("CONCAT('SELECT 1 FROM sh', 'op.items')"),
+		"split by bars":      run("'SELECT 1 FROM sh' || 'op' || '.items'"),
+		"end of a part":      run("CONCAT('SELECT 1 FROM `shop', a)"),
+		"escaped":            run(`'SELECT 1 FROM\nshop.items'`),
+		"text in text":       run("'SELECT 1 FROM t WHERE table_schema=''shop'' AND 1'"),
+		"variable":           run("CONCAT('SELECT 1 FROM ', a, '.items')"),
+		"quoted":             run("CONCAT('SELECT 1 FROM `', a, '`.`items`')"),
+		"only the sign":      run("CONCAT('SELECT 1 FROM ', a, '.', b)"),
+		"spaces":             run("CONCAT('SELECT 1 FROM ', a, ' . items')"),
+		"empty part":         run("CONCAT(a, '', '.items')"),
+		"handed over":        run("a") + body("", "CREATE PROCEDURE `p`() CALL run('shop.items')"),
+		"in advance":         body("", "CREATE PROCEDURE `p`() CALL run(CONCAT('shop', '.items'))") + run("a"),
+		"asks by name":       procedure("SELECT 1 FROM information_schema.tables WHERE table_schema='shop'"),
+		"view by name":       "/*!50001 VIEW `p` AS select 1 from `information_schema`.`TABLES` where (`TABLE_SCHEMA` = 'shop') */;\n",
+		"asks in parts":      procedure("SELECT 1 FROM information_schema.tables WHERE table_schema=CONCAT('sh','op')"),
+		"asks side by side":  procedure("SELECT 1 FROM information_schema.tables WHERE table_schema IN ('a','sh' 'op')"),
+		"asks by variable":   procedure("BEGIN DECLARE a text DEFAULT 'shop'; SELECT 1 FROM information_schema.tables WHERE table_schema=a; END"),
+		"asks by two":        procedure("BEGIN DECLARE a text DEFAULT 'op'; DECLARE b text DEFAULT 'sh'; SELECT 1 FROM information_schema.tables WHERE table_schema=CONCAT(b,a); END"),
+		"view in parts":      "/*!50001 VIEW `p` AS select 1 from `information_schema`.`TABLES` where (`TABLE_SCHEMA` = concat('sh','op')) */;\n",
+		"asks another":       counts + procedure("CALL counts('shop')"),
+		"asks another later": procedure("CALL counts(CONCAT('sh','op'))") + counts,
+		"gives a variable":   runs + procedure("BEGIN DECLARE a text DEFAULT 'shop'; CALL run(CONCAT('SELECT 1 FROM ', a, '.items')); END"),
+		"gives two":          procedure("BEGIN DECLARE a text DEFAULT 'sh'; DECLARE b text DEFAULT 'op'; CALL run(CONCAT('SELECT 1 FROM ', a, b, '.items')); END") + runs,
+		"gives an argument":  runs + procedure("CALL run(CONCAT('SELECT 1 FROM ', a, '.items'))"),
+		"keeps the name":     procedure("SET @db='shop'") + runs,
+		"returns the name":   body("", "CREATE FUNCTION `p`() RETURNS text RETURN 'shop'") + runs,
+		"gives it back":      body("", "CREATE PROCEDURE `p`(OUT a text) SET a='shop'") + runs,
+		"list as text":       run("'SHOW TABLES FROM shop LIKE ''i%'''"),
+		"list of tables":     procedure("SHOW TABLES FROM shop"),
+		"whole database":     procedure("ALTER DATABASE shop COLLATE utf8mb4_bin"),
+		"never ends":         "DELIMITER ;;\nCREATE PROCEDURE `p`() SELECT 1 FROM shop.items",
 	} {
 		// The table comes later than a trigger on another one.
 		if err := rename(io.Discard, strings.NewReader(head+text+table("items")), "copy"); err == nil || name != "never ends" && !strings.Contains(err.Error(), "p ") {
 			t.Error("accepted", name, err)
 		}
+	}
+}
+
+// Many parts that almost make a long name take no longer than any others.
+func TestRenameParts(t *testing.T) {
+	name := strings.Repeat("a", 60) + "b"
+	text := "-- MySQL dump 10.13\n-- Host: localhost    Database: " + name + "\nDELIMITER ;;\nCREATE PROCEDURE `p`() SELECT 'a', x, 'aa', x, 'aaa' FROM information_schema.tables ;;\nDELIMITER ;\n"
+	if err := rename(io.Discard, strings.NewReader(text), "copy"); err != nil {
+		t.Error(err)
+	}
+	if err := rename(io.Discard, strings.NewReader(strings.Replace(text, "'aa'", "'aab'", 1)), "copy"); err == nil {
+		t.Error("accepted all parts of the name")
 	}
 }
 

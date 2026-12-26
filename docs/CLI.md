@@ -648,10 +648,12 @@ What is different from PostgreSQL:
 - **MyISAM, ARCHIVE and CSV tables are refused.** They cannot be copied reliably while the site runs. Use InnoDB, which is the default.
 - **A staging copy has a database of its own, with another name.** MySQL keeps the name of the original inside procedures, triggers and views that mention it, such as `shop.orders`. Keelstead changes it in the copy. Nothing is copied when it cannot do that safely:
   - the name could also mean a table or a column there;
-  - the name is in a text that a procedure runs with `PREPARE`, or that is compared with `information_schema`;
+  - the name, whole or in parts such as `CONCAT('sh','op')`, is in a text that is run with `PREPARE` or compared with `information_schema`;
   - such a text gets the name of a database or table from a variable, as in `CONCAT('SELECT * FROM ', db, '.orders')`.
 
-  `keelstead site seed` then says which procedure, trigger or view it is. Leave out the name of the database there, or put `DATABASE()` in its place. Keelstead cannot see a name that your application or a row supplies as a whole, such as `shop.orders`.
+  This also counts when one procedure puts the text together and another one runs or compares it.
+
+  `keelstead site seed` then says which procedure, trigger or view it is. Leave out the name of the database there, or put `DATABASE()` in its place. Keelstead cannot see a name that your application or a row supplies as a whole, such as `shop.orders`, or one that a function such as `REVERSE` makes from another text.
 - **A removed `migration` user can stay as a locked login.** MySQL runs a view, trigger or routine with the rights of the user that made it. If one is left, the login stays for it, and nobody can sign in with it. Until the database is removed, its name can only be used again for a `migration` user of the same database.
 
 ### Connection settings
