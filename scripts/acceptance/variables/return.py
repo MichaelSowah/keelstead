@@ -188,6 +188,11 @@ def facts(web):
             assert status in (200, 404, 409), (page, status, body)
             if page == 'settings' and status == 200:
                 body = {k: body.get(k) for k in ('variables', 'pending', 'savedConfig', 'activeConfig', 'uploads', 'port', 'healthPath')}
+                # v0.4.1 does not know these. Schema 29 keeps no value that may
+                # be shown, so an ordinary setting says that it is hidden.
+                for v in body['variables']:
+                    value, hidden, _ = v.pop('value', None), v.pop('hidden', None), v.pop('pending', None)
+                    assert value is None and hidden in (None, not v['secret']), (item['domain'], v, hidden)
             if page == 'databases' and status == 200:
                 body = [[d['name'], d['engine'], d['status']] for d in body['items']]
             if page == 'activity' and status == 200:
