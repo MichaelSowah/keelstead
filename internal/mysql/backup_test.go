@@ -41,6 +41,9 @@ func TestRename(t *testing.T) {
 		return "/*!50003 SET sql_mode              = '" + mode + "' */ ;\nDELIMITER ;;\n" + text + " ;;\nDELIMITER ;\n"
 	}
 	procedure := func(text string) string { return body("", "CREATE PROCEDURE `p`()\n"+text) }
+	run := func(text string) string {
+		return procedure("BEGIN SET @q=" + text + "; PREPARE s FROM @q; EXECUTE s; END")
+	}
 	for name, c := range map[string][2]string{
 		"table":            {procedure("SELECT * FROM shop.items"), procedure("SELECT * FROM copy.items")},
 		"quoted":           {procedure("SELECT `shop`.`items`.id FROM `shop` . `items`"), procedure("SELECT `copy`.`items`.id FROM `copy` . `items`")},
@@ -58,7 +61,11 @@ func TestRename(t *testing.T) {
 		"trigger":          {body("", "/*!50003 CREATE*/ /*!50003 TRIGGER `t` BEFORE INSERT ON `items` FOR EACH ROW SET NEW.n=shop.twice(1) */"), body("", "/*!50003 CREATE*/ /*!50003 TRIGGER `t` BEFORE INSERT ON `items` FOR EACH ROW SET NEW.n=copy.twice(1) */")},
 		"view":             {"/*!50001 VIEW `v` AS select `shop`.`twice`(`shop`.`items`) AS `n`,'a\nshop.x' AS `x` from `shop` */;\n", "/*!50001 VIEW `v` AS select `copy`.`twice`(`shop`.`items`) AS `n`,'a\nshop.x' AS `x` from `shop` */;\n"},
 		"rows":             {"INSERT INTO `t` VALUES ('shop.items');\n-- shop.items\n", "INSERT INTO `t` VALUES ('shop.items');\n-- shop.items\n"},
-		"not run":          {procedure("SELECT 'shop.items is a name'"), procedure("SELECT 'shop.items is a name'")},
+		"not run":          {procedure("SELECT 'shop.items is a name', CONCAT(a,'.',b)"), procedure("SELECT 'shop.items is a name', CONCAT(a,'.',b)")},
+		"own name asked":   {run("CONCAT('SELECT 1 FROM ', DATABASE(), '.items, `', SCHEMA( ), '`.`items`')"), run("CONCAT('SELECT 1 FROM ', DATABASE(), '.items, `', SCHEMA( ), '`.`items`')")},
+		"table as text":    {run("CONCAT('SELECT id FROM shop WHERE id=', a, ' AND b=', c, '.50')"), run("CONCAT('SELECT id FROM shop WHERE id=', a, ' AND b=', c, '.50')")},
+		"another name":     {run("CONCAT('SELECT 1 FROM myshop', '.items')"), run("CONCAT('SELECT 1 FROM myshop', '.items')")},
+		"names a schema":   {procedure("SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='shops'"), procedure("SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='shops'")},
 	} {
 		var out bytes.Buffer
 		if err := rename(&out, strings.NewReader(head+table("items")+c[0]), "copy"); err != nil || out.String() != head+table("items")+c[1] {
@@ -72,11 +79,48 @@ func TestRename(t *testing.T) {
 	for name, text := range map[string]string{
 		"table or alias": procedure("SELECT shop.id FROM shop, shop.items"),
 		"run as text":    procedure("SET @q='SELECT * FROM shop.items'; PREPARE s FROM @q"),
+		"in parts":       run("CONCAT('SELECT 1 FROM ', 'shop', '.items')"),
+		"split":          run("CONCAT('SELECT 1 FROM sh', 'op.items')"),
+		"split by bars":  run("'SELECT 1 FROM sh' || 'op' || '.items'"),
+		"end of a part":  run("CONCAT('SELECT 1 FROM `shop', a)"),
+		"escaped":        run(`'SELECT 1 FROM\nshop.items'`),
+		"text in text":   run("'SELECT 1 FROM t WHERE table_schema=''shop'' AND 1'"),
+		"variable":       run("CONCAT('SELECT 1 FROM ', a, '.items')"),
+		"quoted":         run("CONCAT('SELECT 1 FROM `', a, '`.`items`')"),
+		"only the sign":  run("CONCAT('SELECT 1 FROM ', a, '.', b)"),
+		"spaces":         run("CONCAT('SELECT 1 FROM ', a, ' . items')"),
+		"empty part":     run("CONCAT(a, '', '.items')"),
+		"handed over":    run("a") + body("", "CREATE PROCEDURE `p`() CALL run('shop.items')"),
+		"in advance":     body("", "CREATE PROCEDURE `p`() CALL run(CONCAT('shop', '.items'))") + run("a"),
+		"asks by name":   procedure("SELECT 1 FROM information_schema.tables WHERE table_schema='shop'"),
+		"view by name":   "/*!50001 VIEW `p` AS select 1 from `information_schema`.`TABLES` where (`TABLE_SCHEMA` = 'shop') */;\n",
+		"list of tables": procedure("SHOW TABLES FROM shop"),
+		"whole database": procedure("ALTER DATABASE shop COLLATE utf8mb4_bin"),
 		"never ends":     "DELIMITER ;;\nCREATE PROCEDURE `p`() SELECT 1 FROM shop.items",
 	} {
 		// The table comes later than a trigger on another one.
 		if err := rename(io.Discard, strings.NewReader(head+text+table("items")), "copy"); err == nil || name != "never ends" && !strings.Contains(err.Error(), "p ") {
 			t.Error("accepted", name, err)
+		}
+	}
+}
+
+// In a trigger, NEW and OLD are rows, also when the database has that name.
+func TestRenameRows(t *testing.T) {
+	for _, from := range []string{"new", "old"} {
+		head := "-- MySQL dump 10.13\n-- Host: localhost    Database: " + from + "\nCREATE TABLE `items` (\n"
+		text := func(name, more string) string {
+			return "DELIMITER ;;\n/*!50003 CREATE*/ /*!50003 TRIGGER `t` BEFORE UPDATE ON `items` FOR EACH ROW BEGIN SET NEW.n=ROW.n+`ROW`.n; INSERT INTO DB.items(n) VALUES (ROW.n); SET @a=DB.twice(ROW.n), @b=EXTRACT(DAY FROM ROW.at); " + more + "END */;;\nDELIMITER ;\n"
+		}
+		named := func(name, more string) string {
+			return head + strings.NewReplacer("ROW.", from+".", "`ROW`.", "`"+from+"`.", "DB.", name+".").Replace(text(name, more))
+		}
+		var out bytes.Buffer
+		if err := rename(&out, strings.NewReader(named(from, "")), "copy"); err != nil || out.String() != named("copy", "") {
+			t.Errorf("%s: %v\n%s", from, err, out.String())
+		}
+		if err := rename(io.Discard, strings.NewReader(named(from, "SELECT 1 INTO @c FROM a, DB.items; ")), "copy"); err == nil || !strings.Contains(err.Error(), "trigger t ") {
+			t.Error("accepted a table that looks like a row:", err)
 		}
 	}
 }

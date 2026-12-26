@@ -632,13 +632,53 @@ delimiter ;`, "")
 
 	// One that cannot be understood is refused before anything is made.
 	l.allowed(d, d.Role(true), l.ddl, `CREATE PROCEDURE unclear() SELECT shop.n FROM shop, shop.facts`, "")
-	f, to = l.dump(d), named("shop_other")
-	l.Cleanup(func() { l.clean(to) })
-	if err := CheckRestore(l.ctx, to, f.Name()); err == nil || !strings.Contains(err.Error(), "unclear") {
+	f = l.dump(d)
+	if err := CheckRestore(l.ctx, named("shop_other"), f.Name()); err == nil || !strings.Contains(err.Error(), "unclear") {
 		t.Error("does not say which procedure:", err)
 	}
 	l.clean(d)
 	l.must(CheckRestore(l.ctx, d, f.Name()))
+}
+
+// A text that a procedure puts together can name the database in many ways.
+func TestCopyRunsText(t *testing.T) {
+	l := newLab(t)
+	d := l.database(named("shop"))
+	run := func(name, text string) string {
+		return "delimiter ;;\nCREATE PROCEDURE " + name + "(a text) BEGIN SET @q=" + text + "; PREPARE cmd FROM @q; EXECUTE cmd; DEALLOCATE PREPARE cmd; END;;\ndelimiter ;\n"
+	}
+	l.allowed(d, d.Role(true), l.ddl, run("own", "CONCAT('SELECT COUNT(*) FROM `', DATABASE(), '`.', a)"), "")
+	f, to := l.dump(d), named("shop_copy")
+	l.Cleanup(func() { l.clean(to) })
+	l.must(CheckRestore(l.ctx, to, f.Name()))
+	l.must(Restore(l.ctx, to, f.Name(), "app-password", "owner-password", false))
+	l.allowed(to, to.Role(false), "app-password", "INSERT INTO facts(n) VALUES (1); CALL own('facts')", "2")
+
+	for i, text := range []string{"CONCAT('SELECT COUNT(*) FROM ', 'shop', '.facts')", "CONCAT('SELECT COUNT(*) FROM sh', 'op.facts')", "CONCAT('SELECT COUNT(*) FROM ', a, '.facts')"} {
+		l.allowed(d, d.Role(true), l.ddl, run("other", text)+"CALL other('shop')", "1")
+		f = l.dump(d)
+		if err := CheckRestore(l.ctx, named("shop_other"), f.Name()); err == nil || !strings.Contains(err.Error(), "procedure other") {
+			t.Error(i, "does not say which procedure:", err)
+		}
+		l.allowed(d, d.Role(true), l.ddl, "DROP PROCEDURE other", "")
+	}
+	// Under its own name everything still works.
+	l.clean(d)
+	l.must(CheckRestore(l.ctx, d, f.Name()))
+}
+
+// In a trigger, NEW and OLD are rows, also when the database has that name.
+func TestCopyRows(t *testing.T) {
+	for _, name := range []string{"new", "old"} {
+		l := newLab(t)
+		d := l.database(named(name))
+		l.allowed(d, d.Role(true), l.ddl, "CREATE TABLE kept(n int);\ndelimiter ;;\nCREATE TRIGGER a BEFORE UPDATE ON facts FOR EACH ROW BEGIN SET new.n=new.n+old.n; INSERT INTO "+name+".kept VALUES ("+name+".n); END;;\ndelimiter ;", "")
+		f, to := l.dump(d), named(name+"_copy")
+		l.Cleanup(func() { l.clean(to) })
+		l.must(CheckRestore(l.ctx, to, f.Name()))
+		l.must(Restore(l.ctx, to, f.Name(), "app-password", "owner-password", false))
+		l.allowed(to, to.Role(false), "app-password", "UPDATE facts SET n=1; SELECT n FROM facts; SELECT n FROM kept", "43\n"+map[string]string{"new": "43", "old": "42"}[name])
+	}
 }
 
 // A copy that came from somewhere else can hold any statement.

@@ -210,6 +210,16 @@ test('continue is one click when nothing is missing', async (t) => {
   assert.equal(x.hash(), '#add-site/progress/' + second)
 })
 
+test('continue says that MySQL can keep half a migration', async (t) => {
+  const x = await openConsole(t)
+  x.job(first, 'failed', failed())
+  await x.router.push('/environments#add-site/progress/' + first)
+  await until(() => x.setup.view?.actions.includes('continue'), 'no way to continue')
+  x.server.plan = { action: 'setup-continue', draftId: draft, environmentId: site, domain: 'shop.test', publish: false, planDigest: 'e'.repeat(64), requires: ['password'], migratesData: true, migrationCannotUndo: true }
+  await x.setup.choose('continue')
+  assert.deepEqual({ ...x.setup.needs }, { variables: [], key: false, password: true, partial: true })
+})
+
 test('continue asks for exactly what was never saved, and for the password', async (t) => {
   const x = await openConsole(t)
   x.job(first, 'failed', failed())
@@ -218,7 +228,7 @@ test('continue asks for exactly what was never saved, and for the password', asy
   const plan = { action: 'setup-continue', draftId: draft, environmentId: site, domain: 'shop.test', publish: false, planDigest: 'e'.repeat(64) }
   x.server.plan = (body) => body.variables ? { ...plan, requires: ['password'] } : { ...plan, requires: ['password'], missing: ['MAIL_PASSWORD'], missingKey: true }
   await x.setup.choose('continue')
-  assert.deepEqual({ ...x.setup.needs }, { variables: ['MAIL_PASSWORD'], key: true, password: true })
+  assert.deepEqual({ ...x.setup.needs }, { variables: ['MAIL_PASSWORD'], key: true, password: true, partial: false })
   assert.equal(x.server.sent.length, 1)
 
   x.server.fail = (action) => action === 'reauth' && new Failure(403, 'reauth_denied')

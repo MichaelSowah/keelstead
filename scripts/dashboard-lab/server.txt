@@ -800,7 +800,7 @@ func (h demoHost) ManagementDeployment(ctx context.Context, id, op string, in ma
 	b := h.binding
 	b.Environment = id
 	if op == "setup-continue" {
-		p := management.DeploymentPlan{Action: op, Type: e.Type, Domain: e.Domain, Environment: id, Migrate: true, Plan: strings.Repeat("c", 64)}
+		p := management.DeploymentPlan{Action: op, Type: e.Type, Domain: e.Domain, Environment: id, Migrate: true, NoUndo: created[id].DatabaseEngine == site.MySQL, Plan: strings.Repeat("c", 64)}
 		if in.Setup == nil || len(in.Setup.Variables) == 0 {
 			p.Missing = []string{"MAIL_TOKEN"}
 		}

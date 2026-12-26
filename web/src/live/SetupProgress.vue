@@ -46,6 +46,7 @@ async function proceed() {
         </label>
         <template v-if="flow.needs.password">
           <p>The database already has tables. Migrations can change or remove data.</p>
+          <p v-if="flow.needs.partial">MySQL may keep partial table changes if a migration fails. Use the verified backup to recover.</p>
           <OperatorPassword v-if="!flow.retry" v-model="given.password" />
         </template>
         <p v-if="flow.problem" class="red" role="alert">{{ flow.problem }}</p>

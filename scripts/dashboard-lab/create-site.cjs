@@ -86,6 +86,7 @@ async function createSite({ p, base, report, check, sizes, signIn, launch }) {
   await click('Continue')
   await field('MAIL_TOKEN').waitFor()
   assert.equal(await field('MAIL_TOKEN').getAttribute('type'), 'password')
+  assert.equal(await draft.getByText('MySQL', { exact: false }).count(), 0)
   await sizes('create-continue', async () => {})
   await field('MAIL_TOKEN').fill('typed-again')
   await field('Operator password').fill('wrong password here')
@@ -128,14 +129,17 @@ async function createSite({ p, base, report, check, sizes, signIn, launch }) {
 
 // The engine and a name for the database are part of the one request.
 async function databaseSite({ p, base, report, check, sizes }) {
-  const { draft, field, sent, create, form } = tools({ p, base, report })
+  const { draft, field, sent, create, form, click } = tools({ p, base, report })
   const previews = [], from = sent().length
   p.on('request', (r) => { if (r.method() === 'POST' && r.url().endsWith('/environments/setup/preview')) previews.push(r.postData()) })
   await form('mysql.example.test', 'registry.example.com/team/app:1.0')
   await draft.getByText('linux/amd64', { exact: false }).waitFor()
-  await draft.getByRole('combobox', { name: 'Database engine', exact: true }).click()
-  await p.getByRole('option', { name: 'MySQL 8.0', exact: true }).click()
-  await p.getByRole('listbox').waitFor({ state: 'detached' })
+  const engine = async () => {
+    await draft.getByRole('combobox', { name: 'Database engine', exact: true }).click()
+    await p.getByRole('option', { name: 'MySQL 8.0', exact: true }).click()
+    await p.getByRole('listbox').waitFor({ state: 'detached' })
+  }
+  await engine()
   await draft.getByText('Advanced settings', { exact: true }).click()
   const name = field('Database name')
   await name.fill('Shop-1')
@@ -160,6 +164,17 @@ async function databaseSite({ p, base, report, check, sizes }) {
   await p.getByRole('tab', { name: 'Database', exact: true }).click()
   await p.locator('#databases tbody tr').filter({ hasText: /shop[\s\S]*Main · MySQL 8\.0/ }).waitFor()
   await check('create-mysql-done')
+
+  // Continuing says again what MySQL cannot undo, before the password.
+  await form('stops.mysql.test', 'registry.example.com/team/app:1.0')
+  await draft.getByText('linux/amd64', { exact: false }).waitFor()
+  await engine()
+  await create.click()
+  await draft.getByRole('heading', { name: 'The site didn’t go online' }).waitFor({ timeout: 12000 })
+  await click('Continue')
+  await field('Operator password').waitFor()
+  await draft.getByText('MySQL may keep partial table changes if a migration fails. Use the verified backup to recover.', { exact: true }).waitFor()
+  await sizes('create-mysql-continue', async () => {})
 }
 
 // The whole browser is closed while the server works, not only the page. A new

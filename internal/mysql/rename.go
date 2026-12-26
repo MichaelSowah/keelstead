@@ -33,6 +33,13 @@ type renaming struct {
 	// can also mean a column. Only the end of the copy tells which it is.
 	tables  map[string]bool
 	unclear []unclear
+	// Some procedure runs a text, and the first statement with a text that
+	// names something in the database.
+	prepares bool
+	handed   string
+	// The name in a text, with something of the database after it or in any way
+	// that can mean the database.
+	reference, mention *regexp.Regexp
 }
 
 type unclear struct{ table, statement string }
@@ -54,6 +61,9 @@ func rename(to io.Writer, from io.Reader, name string) error {
 		if r.from == "" && start {
 			if m := originalName.FindStringSubmatch(line); m != nil {
 				r.from = m[1]
+				before, name := "(^|[^A-Za-z0-9_$.])", "[`\"]?"+r.from+"[`\"]?\\s*"
+				r.reference = regexp.MustCompile(before + name + `\.`)
+				r.mention = regexp.MustCompile(before + "(" + name + `(\.|$)|["']` + r.from + `["'])`)
 			}
 		}
 		same := r.from == "" || r.from == r.to
@@ -104,12 +114,19 @@ func rename(to io.Writer, from io.Reader, name string) error {
 			return r.refuse(u.statement)
 		}
 	}
+	if r.prepares && r.handed != "" {
+		return r.refuse(r.handed)
+	}
 	return nil
 }
 
 func (r *renaming) refuse(statement string) error {
 	return fmt.Errorf("%s names its own database, %s, in a way that cannot be changed safely, so this database cannot be copied under another name; leave out the name of the database there", statement, r.from)
 }
+
+// continued is a text that goes on after the name of a database or a table. A number or
+// three dots do not.
+var continued = regexp.MustCompile("^\\s*[`\"]?\\s*\\.\\s*([^0-9.]|[0-9]+[A-Za-z_$]|$)")
 
 type token struct {
 	start, end int
@@ -121,6 +138,28 @@ type token struct {
 
 func letter(c byte) bool {
 	return c == '_' || c == '$' || c >= 0x80 || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+}
+
+// value is what a text means, without its quotes and escapes.
+func (r *renaming) value(s string) string {
+	q := s[0]
+	s = strings.TrimSuffix(s[1:], string(q))
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && !r.noBackslashes && i+1 < len(s) {
+			i++
+			if n := strings.IndexByte("0bnrtZ", s[i]); n >= 0 {
+				b.WriteByte("\x00\b\n\r\t\x1a"[n])
+				continue
+			}
+		} else if s[i] == q {
+			i++
+		}
+		if i < len(s) {
+			b.WriteByte(s[i])
+		}
+	}
+	return b.String()
 }
 
 // tokens leaves out comments and the values of variables.
@@ -210,15 +249,22 @@ func (r *renaming) statement(s string, view bool) (string, error) {
 	sign := func(i int, c string) bool { t := at(i); return !t.word && !t.text && t.name == c }
 	// The name can also be the one of a table, a column or an alias. Then it
 	// is somewhere without anything after it.
-	what, alone, prepares := "the copy", false, false
+	what, alone, prepares, shows, schemas := "the copy", false, false, false, false
 	for i, t := range list {
 		if what == "the copy" && is(i-1, "PROCEDURE", "FUNCTION", "TRIGGER", "VIEW") {
 			what = strings.ToLower(at(i-1).name) + " " + t.name
 		}
 		alone = alone || t.word && t.name == r.from && !sign(i+1, ".")
 		prepares = prepares || is(i, "PREPARE")
+		shows = shows || is(i, "SHOW")
+		schemas = schemas || t.word && strings.EqualFold(t.name, "information_schema")
 	}
-	inside := regexp.MustCompile("(^|[^A-Za-z0-9_$.])[`\"]?" + r.from + "[`\"]?\\s*\\.")
+	// In a trigger these are the row before and after the change.
+	alone = alone || strings.HasPrefix(what, "trigger ") && (r.from == "new" || r.from == "old")
+	r.prepares = r.prepares || prepares
+	if err := r.texts(s, list, what, prepares, schemas, view); err != nil {
+		return "", err
+	}
 	var out strings.Builder
 	done := 0
 	// Whether FROM introduces tables here, and not a part of a function.
@@ -231,7 +277,7 @@ func (r *renaming) statement(s string, view bool) (string, error) {
 			queries = queries[:len(queries)-1]
 		case is(i, "SELECT", "DELETE"):
 			queries[len(queries)-1] = true
-		case t.text && prepares && inside.MatchString(s[t.start:t.end]):
+		case t.word && t.name == r.from && !sign(i+1, ".") && (is(i-1, "DATABASE", "SCHEMA") || shows && is(i-1, "FROM", "IN")):
 			return "", r.refuse(what)
 		}
 		if !t.word || t.name != r.from || !sign(i+1, ".") || !at(i+2).word || sign(i-1, ".") {
@@ -258,4 +304,62 @@ func (r *renaming) statement(s string, view bool) (string, error) {
 		done = t.end
 	}
 	return out.String() + s[done:], nil
+}
+
+// texts refuses a statement that names the database in a text that MySQL runs
+// or compares. A text can be put together from parts, and from values that are
+// only known when it runs.
+func (r *renaming) texts(s string, list []token, what string, prepares, schemas, view bool) error {
+	at := func(i int) token {
+		if i < 0 || i >= len(list) {
+			return token{}
+		}
+		return list[i]
+	}
+	for i := 0; i < len(list); i++ {
+		if !list[i].text {
+			continue
+		}
+		before := i - 1
+		var values []string
+		var whole strings.Builder
+		for {
+			v := r.value(s[list[i].start:list[i].end])
+			values = append(values, v)
+			whole.WriteString(v)
+			next := i + 1
+			if at(next).name == "," {
+				next++
+			} else if at(next).name == "|" && at(next+1).name == "|" {
+				next += 2
+			}
+			if !at(next).text {
+				break
+			}
+			i = next
+		}
+		if schemas && slices.Contains(values, r.from) {
+			return r.refuse(what)
+		}
+		for _, v := range append(values, whole.String()) {
+			switch {
+			case prepares && r.mention.MatchString(v):
+				return r.refuse(what)
+			case !view && r.handed == "" && r.reference.MatchString(v):
+				r.handed = what
+			}
+		}
+		if !prepares || !continued.MatchString(whole.String()) {
+			continue
+		}
+		// Only DATABASE() is always the copy itself.
+		for before >= 0 && (at(before).name == "," || at(before).name == "|") {
+			before--
+		}
+		own := strings.ToUpper(at(before - 2).name)
+		if at(before).name != ")" || at(before-1).name != "(" || own != "DATABASE" && own != "SCHEMA" {
+			return fmt.Errorf("%s runs a text with PREPARE that gets the name of a database or table from somewhere else, so it is not known whether that is %s, and this database cannot be copied under another name; leave out the name there or use DATABASE()", what, r.from)
+		}
+	}
+	return nil
 }

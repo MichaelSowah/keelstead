@@ -63,8 +63,8 @@ export function siteSetup({ s, c, go }) {
       if (flight.signal.aborted) return
       flow.retry = !!open?.uncertain
       if (e.plan) {
-        const { missing = [], missingKey = false, requires = [] } = e.plan
-        flow.needs = { variables: flow.needs?.variables || missing, key: flow.needs?.key || missingKey, password: requires.includes('password') }
+        const { missing = [], missingKey = false, requires = [], migrationCannotUndo = false } = e.plan
+        flow.needs = { variables: flow.needs?.variables || missing, key: flow.needs?.key || missingKey, password: requires.includes('password'), partial: migrationCannotUndo }
         return
       }
       flow.field = e.field || ''
