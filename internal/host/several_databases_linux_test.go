@@ -261,32 +261,48 @@ func TestStagingKeepsAccessRules(t *testing.T) {
 	m, _, _ := deploymentLabKey(t, 30)
 	x := newSeveralDatabases(t, m, "ruled")
 	ctx := t.Context()
-	from := x.s.Database
+	from, second := x.s.Database, x.s.Databases()[1]
 	app, owner := from.Role(false), from.Role(true)
 	askDatabase(t, from, "SET ROLE "+owner+`;CREATE TABLE notes(n int);INSERT INTO notes VALUES(42),(43);CREATE TABLE closed(n int);REVOKE ALL ON closed FROM `+app+`;
-CREATE POLICY few ON notes USING (true);CREATE POLICY limits ON notes AS RESTRICTIVE TO `+app+` USING (n=42);CREATE POLICY held ON notes AS RESTRICTIVE TO ruledreader USING (n=43)`)
+CREATE POLICY few ON notes USING (true);CREATE POLICY limits ON notes AS RESTRICTIVE TO `+app+` USING (n=42)`)
+	// The rule that cannot be copied is in the last database.
+	hold := func() {
+		askDatabase(t, second, "SET ROLE "+second.Role(true)+";CREATE POLICY held ON people AS RESTRICTIVE TO ruledmover USING (true)")
+	}
+	drop := func() { askDatabase(t, second, "SET ROLE "+second.Role(true)+";DROP POLICY held ON people") }
 	mask := t.TempDir() + "/mask.json"
 	const people = `{"table":"people","column":"email","action":"email"}`
 	must(t, os.WriteFile(mask, []byte(`{"ruledorders":[`+people+`,{"table":"notes","column":"n","action":"keep"},{"table":"closed","column":"n","action":"keep"}],"ruledanalytics":[`+people+`]}`), 0600))
 	base, e := m.CloneBaseline(x.s.Domain, stageTarget, x.s.Revision, "")
 	must(t, e)
-	seed := func() error {
-		token, e := m.SeedStage(ctx, x.s.Domain, stageTarget, base.ID, mask, "")
-		must(t, e)
-		_, e = m.SeedStage(ctx, x.s.Domain, stageTarget, base.ID, mask, token)
-		return e
+	seed := func(confirm string) (string, error) {
+		return m.SeedStage(ctx, x.s.Domain, stageTarget, base.ID, mask, confirm)
 	}
 	const made = "SELECT (SELECT count(*) FROM pg_database)+(SELECT count(*) FROM pg_roles)"
 	before := askDatabase(t, from, made)
-	if e = seed(); e == nil || !strings.Contains(e.Error(), "policy held on public.notes (ruledreader)") {
-		t.Fatal(e)
+	refused := func(confirm string) {
+		t.Helper()
+		if _, e := seed(confirm); e == nil || !strings.Contains(e.Error(), "policy held on public.people (ruledmover)") {
+			t.Error(e)
+		}
+		if after := askDatabase(t, from, made); after != before {
+			t.Fatal("a refused copy left something", before, after)
+		}
 	}
-	if after := askDatabase(t, from, made); after != before {
-		t.Error("a refused copy left something", before, after)
+	hold()
+	refused("")
+	drop()
+	token, e := seed("")
+	must(t, e)
+	// The rule came after the preview.
+	hold()
+	refused(token)
+	drop()
+	_, e = seed(token)
+	must(t, e)
+	if left, e := filepath.Glob(m.host.data + "/.seed-*"); e != nil || left != nil {
+		t.Error("unmasked data is left", left, e)
 	}
-
-	askDatabase(t, from, "SET ROLE "+owner+";DROP POLICY held ON notes")
-	must(t, seed())
 	s, e := m.recorded(stageTarget)
 	must(t, e)
 	stage := x.logins(t, m, s)[0]

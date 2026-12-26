@@ -5,6 +5,7 @@ package postgres
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -101,41 +102,79 @@ func TestRestoreRefusesOtherRules(t *testing.T) {
 	l := labUsers(t)
 	d := l.database(named("shop"))
 	l.add(d, "maker", site.UserRead, "maker-password")
-	l.allowed(d, d.Role(true), l.ddl, `ALTER TABLE facts ADD v text; CREATE FUNCTION who() RETURNS name LANGUAGE sql AS 'SELECT session_user'; CREATE FUNCTION mine(v text) RETURNS bool LANGUAGE sql AS 'SELECT v = public.who()';
-CREATE FUNCTION same(a text, b text) RETURNS bool LANGUAGE sql AS 'SELECT a = b'; CREATE OPERATOR === (FUNCTION=same, LEFTARG=text, RIGHTARG=text)`, "")
-	for policy, want := range map[string]string{
-		"AS RESTRICTIVE TO maker USING (n=42)":           "policy p on public.facts (maker)",
-		"TO shop_app, maker USING (n=42)":                "policy p on public.facts (maker)",
-		"USING (v = current_user)":                       "policy p on public.facts (who is connected)",
-		"FOR INSERT WITH CHECK (public.mine(v))":         "policy p on public.facts (who is connected)",
-		"USING (pg_has_role('shop_app','USAGE'))":        "policy p on public.facts (who is connected)",
-		"USING (v === 'shop_app' AND n=42)":              "",
-		"USING (v = current_setting('app.tenant',true))": "",
-	} {
-		// Also without row security in force, when a masked copy is allowed.
-		l.allowed(d, d.Role(true), l.ddl, "DROP POLICY IF EXISTS p ON facts; CREATE POLICY p ON facts "+policy, "")
+	l.allowed(d, d.Role(true), l.ddl, `ALTER TABLE facts ADD v text, ADD at timestamptz, ADD data jsonb, ADD id2 uuid, ADD "Odd name" int;
+CREATE TYPE mood AS ENUM ('good');
+CREATE FUNCTION plain(n int) RETURNS bool LANGUAGE sql AS 'SELECT n=42';
+CREATE FUNCTION hidden(n int) RETURNS bool LANGUAGE sql AS $$ SELECT n=42 OR $x$
+-- Name: x; Type: X; Schema: public; Owner: -
+$x$ = session_user $$`, "")
+	refused := func(object string) {
+		t.Helper()
 		to, c := l.to("copy")
 		dump := l.dump(d)
-		err := CheckRestore(l.ctx, to, dump, c)
-		if want == "" {
-			l.must(err)
-			continue
+		if err := CheckRestore(l.ctx, to, dump, c); !refusedCopy(err, object) {
+			t.Errorf("%s: %v", object, err)
 		}
-		if !refusedCopy(err, want) {
-			t.Errorf("%s: %v", policy, err)
-		}
-		if err = Restore(l.ctx, to, dump, l.app, l.ddl, c); !refusedCopy(err, want) {
-			t.Errorf("%s: %v", policy, err)
+		if err := Restore(l.ctx, to, dump, l.app, l.ddl, c); !refusedCopy(err, object) {
+			t.Errorf("%s: %v", object, err)
 		}
 		if out, err := sql(l.ctx, "postgres", "postgres", "", "SELECT count(*) FROM pg_roles WHERE rolname LIKE 'copy%'"); err != nil || out != "0" {
-			t.Fatal("made something", out, err)
+			t.Error("made something", out, err)
 		}
+		l.clean(to)
 	}
-	l.allowed(d, d.Role(true), l.ddl, "DROP POLICY p ON facts; CREATE FUNCTION acts() RETURNS int LANGUAGE sql SET role = 'shop_owner' AS 'SELECT 1'", "")
-	to, c := l.to("copy")
-	if err := CheckRestore(l.ctx, to, l.dump(d), c); !refusedCopy(err, "function public.acts (shop_owner)") {
-		t.Error(err)
+	const why = "policy p on public.facts "
+	for _, x := range [][2]string{
+		{"AS RESTRICTIVE TO maker USING (n=42)", "(maker)"},
+		{"TO shop_app, maker USING (n=42)", "(maker)"},
+		{"USING (v = current_user)", "(CURRENT_USER)"},
+		{`USING (v = "current_user"())`, "(current_user)"},
+		{"USING (pg_has_role('shop_app','USAGE'))", "(pg_has_role)"},
+		{"FOR INSERT WITH CHECK (public.plain(n))", "(public.plain)"},
+		{"USING (public.hidden(n))", "(public.hidden)"},
+		{"USING (EXISTS (SELECT FROM pg_stat_activity WHERE pid=pg_backend_pid() AND usename='shop_app'))", "(EXISTS)"},
+		{"USING (v = (SELECT setting FROM pg_settings WHERE name='role'))", "(SELECT)"},
+		{"USING (v = current_setting('role'))", "(current_setting)"},
+		{"USING (v = current_setting(v))", "(current_setting)"},
+		{"USING (v = current_setting('ro'||'le'))", "(current_setting)"},
+		{"USING (v = 'good'::mood::text)", "(public.mood)"},
+		{"USING (v = 1::oid::regrole::text)", "(oid)"},
+		{"USING (CASE v WHEN 'a' THEN true ELSE false END)", "(CASE)"},
+		{"USING (tableoid = 1)", "(tableoid)"},
+		{`USING (v = 'a' COLLATE "C")`, "(COLLATE)"},
+		{"USING (n = 42 AND (n < 50 OR v IS NULL) AND NOT n = ANY (ARRAY[1,2]) AND n BETWEEN 1 AND 9 AND n IN (1,2))", ""},
+		{`USING ("Odd name" = 1 AND lower(v) LIKE 'a%' AND COALESCE(v,'x') <> 'it''s; \ "current_user"' AND v !~ '^b')`, ""},
+		{"USING (at > now() - interval '1 day' AND at < CURRENT_TIMESTAMP AND id2 = 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11')", ""},
+		{"USING (v = current_setting('app.tenant',true) AND n = NULLIF(current_setting('app.tenant_id',true),'')::int)", ""},
+		{"FOR INSERT WITH CHECK ((data->>'tenant') = current_setting('request.jwt.tenant') AND n::numeric(10,2) > 1.5)", ""},
+	} {
+		// Also without row security in force, when a masked copy is allowed.
+		l.allowed(d, d.Role(true), l.ddl, "DROP POLICY IF EXISTS p ON facts; CREATE POLICY p ON facts "+x[0], "")
+		if x[1] != "" {
+			refused(why + x[1])
+			continue
+		}
+		to, c := l.to("copy")
+		dump := l.dump(d)
+		if err := CheckRestore(l.ctx, to, dump, c); err != nil {
+			t.Error(x[0], err)
+			continue
+		}
+		l.must(Restore(l.ctx, to, dump, l.app, l.ddl, c))
+		const query = "SELECT polcmd, coalesce(pg_get_expr(polqual,polrelid),pg_get_expr(polwithcheck,polrelid)) FROM pg_policy"
+		was, _ := l.as(d, d.Role(true), l.ddl, query)
+		l.allowed(to, to.Role(true), l.ddl, query, was)
+		l.clean(to)
 	}
+	// PostgreSQL does not show where it uses these.
+	l.allowed(d, d.Role(true), l.ddl, `DROP POLICY p ON facts; CREATE TYPE odd AS (v text); ALTER TABLE facts ADD o odd;
+CREATE FUNCTION yes(odd) RETURNS bool LANGUAGE sql AS $$SELECT length(session_user)=8$$; CREATE CAST (odd AS boolean) WITH FUNCTION yes AS IMPLICIT; CREATE POLICY p ON facts USING (o)`, "")
+	refused(why + "(own casts or operators)")
+	l.allowed(d, d.Role(true), l.ddl, `DROP POLICY p ON facts; DROP CAST (odd AS boolean); CREATE POLICY p ON facts USING (n=42);
+CREATE FUNCTION same(a text, b text) RETURNS bool LANGUAGE sql AS 'SELECT a = b'; CREATE OPERATOR === (FUNCTION=same, LEFTARG=text, RIGHTARG=text)`, "")
+	refused(why + "(own casts or operators)")
+	l.allowed(d, d.Role(true), l.ddl, "DROP POLICY p ON facts; DROP OPERATOR === (text,text); CREATE FUNCTION acts() RETURNS int LANGUAGE sql SET role = 'shop_owner' AS 'SELECT 1'", "")
+	refused("function public.acts (shop_owner)")
 	l.healthy(d)
 }
 
@@ -201,5 +240,62 @@ func TestRestoreOfATamperedRule(t *testing.T) {
 	err = Restore(l.ctx, to, path, l.app, l.ddl, c)
 	if _, e := os.Stat(owned); !os.IsNotExist(e) || err == nil {
 		t.Fatal("ran a command", e, err)
+	}
+}
+
+// Rights of accounts that are not from Keelstead come back on a new server,
+// also with odd names, and one that is missing there refuses it.
+func TestRestoreKeepsOtherRights(t *testing.T) {
+	l := labUsers(t)
+	d := l.database(named("shop"))
+	admin := func(db, query string) string {
+		t.Helper()
+		out, err := sql(l.ctx, db, "postgres", "", query)
+		l.must(err)
+		return out
+	}
+	const odd = `"by ""hand"""`
+	admin("postgres", "CREATE ROLE "+odd+"; CREATE ROLE operator_x")
+	t.Cleanup(func() {
+		l.clean(d)
+		sql(context.Background(), "postgres", "postgres", "", "DROP ROLE IF EXISTS "+odd+"; DROP ROLE IF EXISTS operator_x")
+	})
+	l.allowed(d, d.Role(true), l.ddl, "GRANT SELECT ON facts TO "+odd+", pg_monitor, operator_x, postgres; CREATE POLICY his ON facts TO "+odd+" USING (true); ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO "+odd, "")
+	l.allowed(d, d.Role(false), l.app, "ALTER DEFAULT PRIVILEGES REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC", "")
+	admin(d.Physical(), "ALTER DEFAULT PRIVILEGES REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC")
+	const rights = "SELECT x FROM (SELECT format('facts %s',a) x FROM pg_class, unnest(relacl) a WHERE relname='facts' UNION ALL SELECT format('%s %s %s %s',defaclrole::regrole,defaclnamespace,defaclobjtype,a) FROM pg_default_acl, unnest(defaclacl) a) q ORDER BY x COLLATE \"C\""
+	was := admin(d.Physical(), rights)
+	dump := l.dump(d)
+	c := database.Copy{Keep: true, Names: map[string]string{"shop_app": "shop_app", "shop_owner": "shop_owner"}}
+	l.clean(d)
+	l.must(CheckRestore(l.ctx, d, dump, c))
+	l.must(Restore(l.ctx, d, dump, l.app, l.ddl, c))
+	if is := admin(d.Physical(), rights); is != was {
+		t.Errorf("rights are\n%s\nwere\n%s", is, was)
+	}
+	l.clean(d)
+	admin("postgres", "DROP ROLE operator_x")
+	if err := CheckRestore(l.ctx, d, dump, c); !refusedCopy(err, "right GRANT SELECT ON TABLE public.facts (operator_x)") {
+		t.Error(err)
+	}
+	// One that Keelstead leaves out itself is not missed.
+	c.Names["operator_x"] = ""
+	l.must(CheckRestore(l.ctx, d, dump, c))
+	l.must(Restore(l.ctx, d, dump, l.app, l.ddl, c))
+}
+
+// A copy where a right could not be taken away is not used.
+func TestRestoreStopsAtAnOpenRight(t *testing.T) {
+	l := labUsers(t)
+	d := l.database(named("shop"))
+	l.allowed(d, d.Role(true), l.ddl, "CREATE EXTENSION citext; CREATE TABLE people(email citext)", "")
+	to, c := l.to("copy")
+	l.must(Restore(l.ctx, to, l.dump(d), l.app, l.ddl, c))
+	l.clean(to)
+	_, err := sql(l.ctx, d.Physical(), "postgres", "", "REVOKE ALL ON FUNCTION public.citext_hash(public.citext) FROM PUBLIC")
+	l.must(err)
+	if err = Restore(l.ctx, to, l.dump(d), l.app, l.ddl, c); err == nil {
+		out, _ := l.as(to, to.Role(false), l.app, "SELECT has_function_privilege('citext_hash(citext)','EXECUTE')")
+		t.Error("a closed function is open in the copy:", out)
 	}
 }

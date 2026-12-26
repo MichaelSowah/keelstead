@@ -48,23 +48,31 @@ func sql(ctx context.Context, db, user, password, query string) (string, error) 
 }
 
 func executeSQL(ctx context.Context, db, user, password, query string) (string, error) {
+	out, _, err := executeWarned(ctx, db, user, password, query)
+	return out, err
+}
+
+// executeWarned also returns the warnings of the server.
+func executeWarned(ctx context.Context, db, user, password, query string) (out, warnings string, err error) {
 	args := []string{"-XqAtw", "-v", "ON_ERROR_STOP=1", "-h", site.Socket, "-p", "5432", "-d", db, "-U", user}
 	cmd := helper.Command(ctx, "/usr/bin/psql", args...)
 	if user == "postgres" {
 		cmd = helper.Command(ctx, "/usr/sbin/runuser", append([]string{"-u", "postgres", "--", "/usr/bin/psql"}, args...)...)
 	} else if password == "" {
-		return "", errors.New("database password required")
+		return "", "", errors.New("database password required")
 	}
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=/nonexistent", "PGCONNECT_TIMEOUT=4", "PGPASSWORD=" + password}
 	if user == "postgres" {
 		cmd.Env = append(cmd.Env, administrator)
 	}
 	cmd.Stdin = strings.NewReader(query)
+	var said strings.Builder
+	cmd.Stderr = &said
 	data, err := cmd.Output()
 	if err != nil {
-		return "", errors.New("PostgreSQL operation failed")
+		return "", "", errors.New("PostgreSQL operation failed")
 	}
-	return strings.TrimSpace(string(data)), nil
+	return strings.TrimSpace(string(data)), said.String(), nil
 }
 
 // Send only a SCRAM verifier in the administration statement.

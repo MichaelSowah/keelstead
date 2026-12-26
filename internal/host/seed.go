@@ -115,29 +115,33 @@ func (m SiteManager) seed(ctx context.Context, source, target, baseline string, 
 		if e != nil {
 			return e
 		}
-		token = fmt.Sprintf("%x", sha256.Sum256(data))
+		plan := fmt.Sprintf("%x", sha256.Sum256(data))
+		if !queued && confirm != "" && confirm != plan {
+			return errors.New("baseline, migration history or masking plan changed")
+		}
+		// Every database is read and checked before the first copy is made, and
+		// for the preview too.
+		dumps := make([]string, len(stage.Databases()))
+		for i, d := range stage.Databases() {
+			if dumps[i], e = dumpFor(ctx, prod.Databases()[i], d, tmp); e != nil {
+				return e
+			}
+		}
+		token = plan
 		if !queued && confirm == "" {
 			return nil
 		}
-		if !queued && confirm != token {
-			return errors.New("baseline, migration history or masking plan changed")
-		}
 		var begun []site.Database
 		for i, d := range stage.Databases() {
-			started, e := seedDatabase(ctx, db, prod.Databases()[i], stage, d, tmp, key, func() error {
-				if !queued {
-					return nil
+			if queued {
+				if e = live.RecordSeedIntent(d); e != nil {
+					return closeDatabases(e, begun)
 				}
-				return live.RecordSeedIntent(d)
-			}, func(ddl string) error {
-				mask, e := rules.For(d.Name, names)
-				if e != nil {
-					return e
-				}
-				return serverOf(d).Mask(ctx, mask, d, ddl)
-			})
-			if started {
-				begun = append(begun, d)
+			}
+			begun = append(begun, d)
+			mask, e := rules.For(d.Name, names)
+			if e == nil {
+				e = seedDatabase(ctx, db, prod.Databases()[i], stage, d, dumps[i], key, mask)
 			}
 			if e != nil {
 				return closeDatabases(e, begun)
@@ -164,32 +168,28 @@ func (m SiteManager) seed(ctx context.Context, source, target, baseline string, 
 	return
 }
 
-// seedDatabase copies one database and masks it. It reports whether the copy
-// was begun, because then its access has to end after a failure.
-func seedDatabase(ctx context.Context, db *inventory.Store, from site.Database, stage site.Site, to site.Database, tmp string, key []byte, intent func() error, mask func(ddl string) error) (started bool, err error) {
-	dump, err := os.OpenFile(filepath.Join(tmp, "seed.dump"), os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+// dumpFor reads a database and checks that the copy can have the same access.
+func dumpFor(ctx context.Context, from, to site.Database, dir string) (string, error) {
+	f, err := os.CreateTemp(dir, "seed-*.dump")
 	if err != nil {
-		return false, err
+		return "", err
 	}
-	// A successful restore no longer needs the unmasked archive. Remove it
-	// before masking or publication, even if the restore failed.
-	err = serverOf(from).Dump(ctx, from, dump, new(time.Time), dump)
-	if err == nil {
-		err = serverOf(to).CheckRestore(ctx, to, dump.Name(), copyOf(from, to))
+	defer f.Close()
+	if err = serverOf(from).Dump(ctx, from, f, new(time.Time), f); err != nil {
+		return "", err
 	}
-	if err == nil {
-		err = intent()
-	}
-	if err == nil {
-		started = true
-		err = restoreDB(ctx, db, stage, to, dump.Name(), key, copyOf(from, to))
-	}
-	if err = errors.Join(err, dump.Close(), os.Remove(dump.Name())); err != nil {
-		return started, err
+	return f.Name(), serverOf(to).CheckRestore(ctx, to, f.Name(), copyOf(from, to))
+}
+
+// seedDatabase makes one copy and masks it. The unmasked file is removed before
+// masking or publication, even if the restore failed.
+func seedDatabase(ctx context.Context, db *inventory.Store, from site.Database, stage site.Site, to site.Database, dump string, key []byte, mask database.MaskRules) error {
+	if err := errors.Join(restoreDB(ctx, db, stage, to, dump, key, copyOf(from, to)), os.Remove(dump)); err != nil {
+		return err
 	}
 	ddl, err := db.DatabasePassword(key, stage, to, true)
 	if err != nil {
-		return started, err
+		return err
 	}
-	return started, mask(ddl)
+	return serverOf(to).Mask(ctx, mask, to, ddl)
 }

@@ -5,6 +5,7 @@ package postgres
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -40,22 +41,31 @@ func CheckRestore(ctx context.Context, d site.Database, path string, c database.
 	if err = restoreDump(ctx, d, path, "", ""); err != nil {
 		return err
 	}
-	_, _, err = readAccess(ctx, d, path, c)
+	_, err = readAccess(ctx, d, path, c)
 	return err
 }
 
-// readAccess reads the rules and rights from an archive. rest lists all that is
-// not a rule. query, for the owner of the copy, makes both.
-func readAccess(ctx context.Context, d site.Database, path string, c database.Copy) (rest, query string, err error) {
+// access is how a restored database gets its rules and rights.
+type access struct {
+	// rest lists all that is not a rule.
+	rest string
+	// The owner of the copy runs query, and then the administrator later, which
+	// has the rights of objects that somebody makes afterwards.
+	query, later string
+}
+
+func readAccess(ctx context.Context, d site.Database, path string, c database.Copy) (out access, err error) {
 	a := accounts{Copy: c, here: map[string]bool{}}
-	if c.Keep {
-		roles, err := sql(ctx, "postgres", "postgres", "", "SELECT rolname FROM pg_roles")
-		if err != nil {
-			return "", "", err
-		}
-		for name := range strings.Lines(roles) {
-			a.here[strings.TrimSuffix(name, "\n")] = true
-		}
+	text, err := sql(ctx, "postgres", "postgres", "", "SELECT json_agg(rolname) FROM pg_roles")
+	if err != nil {
+		return out, err
+	}
+	var roles []string
+	if err = json.Unmarshal([]byte(text), &roles); err != nil {
+		return out, err
+	}
+	for _, name := range roles {
+		a.here[name] = true
 	}
 	err = timed(ctx, "dump validation", database.DataLimit, func(ctx context.Context) error {
 		read := func(args ...string) (string, error) {
@@ -95,15 +105,23 @@ func readAccess(ctx context.Context, d site.Database, path string, c database.Co
 		if parts.rights != "" && !strings.Contains(rightText, "Type: ACL;") && !strings.Contains(rightText, "Type: DEFAULT ACL;") {
 			return errRules
 		}
-		rules, err := a.rules(ruleText, code)
+		if parts.rest == "" {
+			return errRules
+		}
+		if !c.Keep {
+			if err = a.code(code); err != nil {
+				return err
+			}
+		}
+		rules, err := a.rules(ruleText, parts.own)
 		if err != nil {
 			return err
 		}
-		rights, err := a.rights(rightText)
+		now, later, err := a.rights(rightText)
 		if err != nil {
 			return err
 		}
-		rest, query = parts.rest, accessQuery(d, c, rights, rules)
+		out = access{parts.rest, accessQuery(d, c, now, rules), laterQuery(later)}
 		return nil
 	})
 	return
@@ -114,17 +132,18 @@ func literal(text string) string {
 }
 
 // accessQuery replaces the rights that new tables and users get by those of
-// the original, and then makes the rules. The owner runs it. What only the
-// administrator of PostgreSQL can change, as in an extension, stays as it is.
+// the original, and then makes the rules. The owner runs it. A right on something
+// that only the administrator of PostgreSQL can change, as in an extension, is
+// not given. When one cannot be taken away, there is an error or a warning.
 func accessQuery(d site.Database, c database.Copy, rights, rules []string) string {
 	var others []string
 	for _, to := range slices.Sorted(maps.Values(c.Names)) {
-		if to != d.Role(true) {
+		if to != "" && to != d.Role(true) {
 			others = append(others, quoted(to))
 		}
 	}
 	var q strings.Builder
-	q.WriteString("BEGIN;\nSET LOCAL search_path='';\nSET LOCAL standard_conforming_strings=on;\n")
+	q.WriteString("BEGIN;\nSET LOCAL search_path='';\nSET LOCAL standard_conforming_strings=on;\nSET LOCAL client_min_messages=error;\n")
 	if who := strings.Join(others, ", "); who != "" {
 		fmt.Fprintf(&q, `DO $access$ DECLARE r record; BEGIN
  FOR r IN SELECT oid::regclass AS name, CASE relkind WHEN 'S' THEN 'SEQUENCE' ELSE 'TABLE' END AS kind FROM pg_catalog.pg_class
@@ -142,8 +161,19 @@ ALTER DEFAULT PRIVILEGES REVOKE ALL ON SEQUENCES FROM %[2]s;
 ALTER DEFAULT PRIVILEGES REVOKE ALL ON SCHEMAS FROM %[2]s;
 `, literal(who), who)
 	}
-	each(&q, rights, "BEGIN EXECUTE q; EXCEPTION WHEN insufficient_privilege THEN NULL; END;")
+	each(&q, rights, `IF q LIKE 'REVOKE%' THEN
+   SET LOCAL client_min_messages=warning; EXECUTE q; SET LOCAL client_min_messages=error;
+  ELSE BEGIN EXECUTE q; EXCEPTION WHEN insufficient_privilege THEN NULL; END; END IF;`)
 	each(&q, rules, "EXECUTE q;")
+	q.WriteString("COMMIT;")
+	return q.String()
+}
+
+// laterQuery has nothing but names and words of SQL from the archive.
+func laterQuery(rights []string) string {
+	var q strings.Builder
+	q.WriteString("BEGIN;\nSET LOCAL standard_conforming_strings=on;\n")
+	each(&q, rights, "EXECUTE q;")
 	q.WriteString("COMMIT;")
 	return q.String()
 }
@@ -152,7 +182,7 @@ ALTER DEFAULT PRIVILEGES REVOKE ALL ON SCHEMAS FROM %[2]s;
 // from an archive, so psql may see them only as values: it runs as root, and it
 // has commands of its own.
 func each(q *strings.Builder, texts []string, do string) {
-	if texts == nil {
+	if len(texts) == 0 {
 		return
 	}
 	var list []string
@@ -238,14 +268,14 @@ func Restore(ctx context.Context, d site.Database, path, app, ddl string, c data
 	if ddl == "" || app == "" {
 		return errors.New("missing recovery database credentials")
 	}
-	rest, query, err := readAccess(ctx, d, path, c)
+	access, err := readAccess(ctx, d, path, c)
 	if err != nil {
 		return err
 	}
 	if err = Provision(ctx, d, app, ddl); err != nil {
 		return err
 	}
-	if err = restoreDump(ctx, d, path, ddl, rest); err != nil {
+	if err = restoreDump(ctx, d, path, ddl, access.rest); err != nil {
 		return err
 	}
 	if err = Check(ctx, d, app, ddl); err != nil {
@@ -255,7 +285,13 @@ func Restore(ctx context.Context, d site.Database, path, app, ddl string, c data
 		return err
 	}
 	if err = timed(ctx, "restore", database.DataLimit, func(ctx context.Context) error {
-		_, err := executeSQL(ctx, d.Physical(), d.Role(true), ddl, query)
+		_, warnings, err := executeWarned(ctx, d.Physical(), d.Role(true), ddl, access.query)
+		if err == nil && warnings != "" {
+			err = errors.New("a right could not be taken away")
+		}
+		if err == nil {
+			_, err = executeSQL(ctx, d.Physical(), "postgres", "", access.later)
+		}
 		return err
 	}); err != nil {
 		return errors.Join(errors.New("cannot restore the access rules"), err)

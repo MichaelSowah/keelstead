@@ -560,6 +560,7 @@ func sameServer(d site.Database, users []inventory.User, retired bool) database.
 	c := copyOf(d, d)
 	c.Keep, c.Retired = true, retired
 	for _, u := range users {
+		c.Names[u.Name] = ""
 		if !retired && !unfinished(u) {
 			c.Names[u.Name] = u.Name
 		}

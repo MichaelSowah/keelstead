@@ -8,12 +8,13 @@ package database
 type Obstacle struct{ Object string }
 
 func (o *Obstacle) Error() string {
-	return "a copy cannot keep the access rule of the " + o.Object + " (copy_needs_account)"
+	return "a copy cannot keep the same access: " + o.Object
 }
 
 // Copy says what a restored database is.
 type Copy struct {
 	// Names has the login here for each one of the original that is here too.
+	// It is empty for one that is left out on purpose.
 	Names map[string]string
 	// Keep is for a server that takes the place of the original one. Its
 	// accounts are the same, and somebody can have made others by hand.

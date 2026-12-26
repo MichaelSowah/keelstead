@@ -13,9 +13,9 @@ import (
 	"github.com/keelstead/keelstead/internal/site"
 )
 
-// quoted makes a checked name an identifier. Without the quotes, a name such
-// as order is a word of SQL.
-func quoted(name string) string { return `"` + name + `"` }
+// quoted makes a name an identifier. Without the quotes, a name such as order
+// is a word of SQL.
+func quoted(name string) string { return `"` + strings.ReplaceAll(name, `"`, `""`) + `"` }
 
 // Free reports site.ErrNameTaken when the server already has a database or a
 // login with one of these names, whoever made it.

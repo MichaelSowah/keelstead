@@ -328,13 +328,23 @@ age -d -i recovery.identity export.age |
 
 The importer creates a new site ID, new PostgreSQL identities for every database, with new passwords, independent uploads and a new private route. It imports the backed-up active release and settings, re-encrypts settings locally and preserves migration name reservations. Deployment history, pending settings, prior worker commands, timers and CI grants do not transfer. A stopped or undeployed source stays unstarted. Deploy the reviewed image explicitly when ready. Private proxies require an available loopback origin. Already recovered sites require whole-host recovery. Users you added to the original databases are not copied. Both steps list them, so you can [add them to the copy](CLI.md#database-commands) with new passwords.
 
-**Row rules and rights in PostgreSQL, changed in v0.4.2.** The application and the owner of the copy get the rights and the row rules (`CREATE POLICY`) that they had in the original. The copy is refused, before anything is made, when a rule could decide differently there:
+**Row rules and rights in PostgreSQL, changed in v0.4.2.** The application and the owner of the copy get the rights and the row rules (`CREATE POLICY`) that they had in the original. A rule comes along only if Keelstead can tell that it decides the same there. Its condition may use:
 
-- It names another login, such as a user you added.
-- It asks who is connected, for example with `CURRENT_USER`, directly or through a function or view.
-- A function runs with `SET role`.
+- columns of the table and fixed values
+- ordinary functions and operators of PostgreSQL, such as `lower()`, `now()`, `COALESCE` or `LIKE`
+- settings of your application, such as `current_setting('app.tenant_id')`. The name needs a dot.
 
-The message names the rule. Keelstead never leaves one out or widens it, because the copy could then show rows that the original hides. Change the rule in the original and make a new backup, or recover the whole server, which keeps every login. Copies restored with an earlier version can show such rows: check them if your databases use row rules or closed tables. Settings stored with `ALTER ROLE … SET` are not in a backup.
+Any other rule refuses the copy before a database is made, and the message names the rule and the part. Examples are a rule for a user you added, `CURRENT_USER`, a query on another table, a function or type of your own, and `CASE`. Every rule is refused in a database with its own casts or operators, because PostgreSQL does not always show where it uses them.
+
+Keelstead never leaves a rule out or widens it, because the copy could then show rows that the original hides. Change the rule in the original and make a new backup, or recover the whole server. That keeps every login, so it accepts every rule. It needs each account that a rule or a right names. If you made one by hand, make it on the new server first.
+
+Some differences remain possible:
+
+- Keelstead refuses a function that runs with `SET role`, and a function or view that asks who is connected and names an account of the original. It cannot find every way to do that, for example a name that is put together or comes from a row.
+- Settings stored with `ALTER ROLE … SET` are not in a backup. A rule that reads one finds it empty in the copy.
+- If the administrator of PostgreSQL took away a right on a part of an extension, the owner of the copy cannot repeat that. The restore then fails.
+
+Copies restored with an earlier version can show rows that the original hides. Check them if your databases use row rules or closed tables.
 
 Check HTTPS, application records, upload contents and the migration list. A deployment failure after the data import leaves the new private site registered. Inspect its status before retrying. A failure before registration may leave unreferenced storage or a database. Keep the source and a current backup until verification is complete. Remove the plaintext tar after verification.
 
