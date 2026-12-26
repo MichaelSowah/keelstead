@@ -73,7 +73,7 @@ func TestDeploymentHTTPReads(t *testing.T) {
 			}
 			w := httptest.NewRecorder()
 			r := httptest.NewRequest("GET", "/api/v1/environments/"+id+"/"+tc.path, nil)
-			sessionHTTP(func(q *Request) Response {
+			testHTTP(func(q *Request) Response {
 				if q.Action != tc.action {
 					t.Fatalf("parsed %q", q.Action)
 				}

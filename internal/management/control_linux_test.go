@@ -43,7 +43,7 @@ func TestPeerAndListenerShutdown(t *testing.T) {
 		ticks := make(chan time.Time, 1)
 		done := make(chan struct{})
 		go func() {
-			watchListener(ctx, local, Identity{UID: uid}, "test", ticks, func() bool { return false }, nil)
+			watchListeners(ctx, []socket{{path + "-watch", 1, func(_ context.Context, c *net.UnixConn) { c.Close() }, local}}, Identity{UID: uid}, ticks, func() bool { return false })
 			close(done)
 		}()
 		if disable {

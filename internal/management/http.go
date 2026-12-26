@@ -35,17 +35,26 @@ func (l caddyListener) Accept() (net.Conn, error) {
 	}
 }
 
-func exchange(path, version string, req *Request) Response {
-	failure := Response{Code: "unavailable"}
+// dialAgent connects to a socket of the agent, which runs as root.
+func dialAgent(path string) *net.UnixConn {
 	c, e := net.DialTimeout("unix", path, time.Second)
 	if e != nil {
-		return failure
+		return nil
 	}
-	defer c.Close()
 	u := c.(*net.UnixConn)
 	if !peer(u, 0) {
-		return failure
+		u.Close()
+		return nil
 	}
+	return u
+}
+
+func exchange(path, version string, req *Request) Response {
+	u := dialAgent(path)
+	if u == nil {
+		return Response{Code: "unavailable"}
+	}
+	defer u.Close()
 	return roundTrip(u, version, req)
 }
 
@@ -99,6 +108,11 @@ func managementHTTP(api, pages http.Handler) http.Handler {
 	})
 }
 
+// newServer has the limits of every address. Only relayPart gives itself longer.
+func newServer(h http.Handler) *http.Server {
+	return &http.Server{Handler: h, ReadTimeout: Deadline, WriteTimeout: Deadline + 2*time.Second, IdleTimeout: 15 * time.Second, MaxHeaderBytes: MaxFrame}
+}
+
 func Run(ctx context.Context, version string, pages http.Handler) error {
 	api, e := identity(account)
 	if e != nil || os.Geteuid() != int(api.UID) || os.Getegid() != int(api.GID) {
@@ -129,7 +143,15 @@ func Run(ctx context.Context, version string, pages http.Handler) error {
 		return err
 	}
 	call := func(r *Request) Response { return exchange(Control, version, r) }
-	srv := http.Server{Handler: previewHTTP(call, managementHTTP(sessionHTTP(call), pages)), ReadTimeout: Deadline, WriteTimeout: Deadline + 2*time.Second, IdleTimeout: 15 * time.Second, MaxHeaderBytes: MaxFrame}
+	send := func(w http.ResponseWriter, r *Request) (Response, bool) {
+		u := dialAgent(Parts)
+		if u == nil {
+			return Response{Code: "unavailable"}, false
+		}
+		defer u.Close()
+		return relayPart(u, version, w, r)
+	}
+	srv := newServer(previewHTTP(call, managementHTTP(sessionHTTP(call, send), pages)))
 	stop := context.AfterFunc(ctx, func() { srv.Close() })
 	defer stop()
 	if err := srv.Serve(caddyListener{listener, caddy.UID}); err != http.ErrServerClosed {

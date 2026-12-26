@@ -12,7 +12,7 @@ import (
 func TestDashboardNeverTouchesSession(t *testing.T) {
 	calls := 0
 	pages := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) })
-	h := managementHTTP(sessionHTTP(func(r *Request) Response { calls++; return Response{Code: "inert"} }), pages)
+	h := managementHTTP(testHTTP(func(r *Request) Response { calls++; return Response{Code: "inert"} }), pages)
 	for _, url := range []string{"/", "/login", "/assets/test.css", "/environments", "/jobs/1"} {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest("GET", url, nil))

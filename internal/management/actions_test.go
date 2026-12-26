@@ -39,7 +39,7 @@ func TestTypedHTTP(t *testing.T) {
 			r.Header.Set("Idempotency-Key", tc.key)
 		}
 		w := httptest.NewRecorder()
-		sessionHTTP(func(q *Request) Response {
+		testHTTP(func(q *Request) Response {
 			if q.Action != tc.op {
 				t.Errorf("%v: %s", tc, q.Action)
 			}

@@ -23,12 +23,8 @@ const ownerRole = "owner"
 // databaseLogin finds the login a request is about. The application's own is
 // not among them: its password has an action that keeps the site online.
 func databaseLogin(db *inventory.Store, s site.Site, op string, in management.Selection) (d site.Database, u site.DatabaseUser, continuing bool, err error) {
-	i := slices.IndexFunc(s.Databases(), func(d site.Database) bool { return d.Name == in.Database })
-	if i < 0 {
-		return d, u, false, agent.Refusal("not_found")
-	}
-	if d = s.Databases()[i]; d.State != "complete" {
-		return d, u, false, agent.Refusal("database_incomplete")
+	if d, err = finishedDatabase(s, in.Database); err != nil {
+		return d, u, false, err
 	}
 	users, err := db.Users(d)
 	if err != nil {

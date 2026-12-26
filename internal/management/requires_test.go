@@ -18,7 +18,9 @@ var approvedRequirements = map[string]string{
 	"approve-repository": "", "database-create": "", "uploads-enable": "",
 	// v0.4.2: a new password is shown once, so making one asks for yours.
 	"database-user-add": "password", "database-user-password": "password", "database-user-remove": "", "database-app-password": "",
-	"setup": "", "setup-continue": "",
+	// The data leaves the server.
+	"database-export": "password",
+	"setup":           "", "setup-continue": "",
 	"env-set": "password", "env-unset": "password",
 	"worker-enable": "", "worker-disable": "", "worker-scale": "", "scheduler-enable": "", "scheduler-disable": "",
 	"site-schedule": "", "host-schedule": "", "site-unschedule": "password", "host-unschedule": "password",

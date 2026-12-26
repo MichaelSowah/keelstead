@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/keelstead/keelstead/internal/backup"
@@ -415,7 +416,7 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 			return res, nil
 		}
 	}
-	if dataPhase(input.Operation) == "capture" {
+	if strings.Contains(captureOps, "'"+input.Operation+"'") {
 		if res, e := a.captureLimit(ctx, tx, r.Target, v.Accepted); e != nil || res.Code != "" {
 			return res, e
 		}

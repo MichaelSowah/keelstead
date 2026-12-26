@@ -59,7 +59,7 @@ func TestExactPublicContracts(t *testing.T) {
 				r := httptest.NewRequest(tc.method, base+tc.path, strings.NewReader(data))
 				r.Header.Set("Content-Type", "application/json")
 				w := httptest.NewRecorder()
-				sessionHTTP(func(q *Request) Response {
+				testHTTP(func(q *Request) Response {
 					if q.Action != tc.action || q.Action == "job" && q.Target != job || q.Action == "environment" && q.Target != id || q.Action == "releases" && q.Target != id || q.Action == "domains" && q.Target != id || q.Action == "databases" && q.Target != id || q.Action == "backups" && q.Target != id || q.Action == "settings" && q.Target != id || q.Action == "staging" && q.Target != id || q.Action == "activity" && q.Target != id || q.Action == "logs" && (q.Target != id || q.View != "today/100") {
 						t.Fatal(q.Action)
 					}
@@ -125,7 +125,7 @@ func TestReadQueryAndPath(t *testing.T) {
 		"jobs?size=", "jobs?size=025", "jobs?size=101", "jobs?size=-1", "jobs?size=25&size=50", "jobs?size=%32%35", "jobs?view=all/25",
 		"jobs?limit=5", "jobs?view=all&", "jobs?view=al%6C", "jobs?view=all;cursor=" + cursor, "jobs/", "jobs?cursor"} {
 		r := httptest.NewRequest("GET", "/api/v1/"+path, nil)
-		sessionHTTP(func(q *Request) Response {
+		testHTTP(func(q *Request) Response {
 			if q.Action != "invalid" {
 				t.Error(path)
 			}

@@ -163,8 +163,9 @@ func export(parent context.Context, d site.Database, to io.Writer, last uint64) 
 		watch(ctx, d, last, done, cancel)
 	}()
 	sink := &database.Sink{To: to}
-	z, _ := gzip.NewWriterLevel(sink, gzip.BestSpeed)
-	if err = errors.Join(rewrite(z, out, defaults+"\n"), z.Close()); err != nil {
+	packed := bufio.NewWriterSize(sink, 64<<10)
+	z, _ := gzip.NewWriterLevel(packed, gzip.BestSpeed)
+	if err = errors.Join(rewrite(z, out, defaults+"\n"), z.Close(), packed.Flush()); err != nil {
 		cancel(err)
 	}
 	failed := cmd.Wait()
@@ -236,47 +237,15 @@ func endCopy(parent context.Context, d site.Database, last uint64) error {
 	return database.ErrDumpCleanup
 }
 
-// ends keeps the beginning and the end of what goes through it.
-type ends struct{ first, last []byte }
-
-func (e *ends) Write(p []byte) (int, error) {
-	if n := len(firstLine) - len(e.first); n > 0 {
-		e.first = append(e.first, p[:min(n, len(p))]...)
-	}
-	e.last = append(e.last, p[max(0, len(p)-64):]...)
-	e.last = e.last[max(0, len(e.last)-64):]
-	return len(p), nil
-}
-
-type reader struct {
-	ctx context.Context
-	io.Reader
-}
-
-func (r reader) Read(p []byte) (int, error) {
-	if err := r.ctx.Err(); err != nil {
-		return 0, err
-	}
-	return r.Reader.Read(p)
-}
-
 // readBack reads a whole copy. The last line is there only when mysqldump got
 // to the end.
 func readBack(ctx context.Context, f io.Reader) error {
-	bad := errors.New("unreadable MySQL dump")
-	z, err := gzip.NewReader(f)
+	first, last, err := database.ReadText(ctx, f)
 	if err != nil {
-		return bad
+		return err
 	}
-	var e ends
-	if _, err = io.Copy(&e, reader{ctx, z}); err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		return bad
-	}
-	if string(e.first) != firstLine || !strings.HasSuffix(strings.TrimRight(string(e.last), "\n"), "\n"+lastLine) {
-		return bad
+	if !strings.HasPrefix(first, firstLine) || !strings.HasSuffix(strings.TrimRight(last, "\n"), "\n"+lastLine) {
+		return database.ErrUnreadable
 	}
 	return nil
 }

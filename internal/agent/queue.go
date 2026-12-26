@@ -20,6 +20,7 @@ import (
 type Queue struct {
 	intentID          string
 	transfers         []transfer
+	exports           exports
 	captureWait       string
 	mu                sync.Mutex
 	store             *store
@@ -74,6 +75,7 @@ func (q *Queue) releasePriority() {
 
 func (q *Queue) recover() error {
 	s := q.store
+	q.sweepExports(time.Now())
 	if err := s.db.QueryRow("SELECT paused FROM control").Scan(&q.paused); err != nil {
 		return err
 	}
@@ -761,8 +763,9 @@ func (q *Queue) runOne() (bool, error) {
 func (q *Queue) run(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	done := make(chan error, 6)
+	done := make(chan error, 7)
 	go func() { done <- q.expiryLoop(ctx) }()
+	go func() { done <- q.exportLoop(ctx) }()
 	for _, lane := range []string{"capture", "io", "update"} {
 		go func() { done <- q.dataLoop(ctx, lane) }()
 	}
@@ -772,7 +775,7 @@ func (q *Queue) run(ctx context.Context) error {
 	first := <-done
 	cancel()
 	q.stop()
-	err := errors.Join(first, <-done, <-done, <-done, <-done, <-done)
+	err := errors.Join(first, <-done, <-done, <-done, <-done, <-done, <-done)
 	for _, t := range q.transfers {
 		t.work.Close()
 	}

@@ -1,0 +1,38 @@
+package management
+
+import (
+	"context"
+	"net"
+	"net/http"
+)
+
+// LabHandler answers like the API service. Parts of a file go through a socket
+// with the same two ends as on a server. Only the check of the caller's
+// account is left out.
+func LabHandler(f func(*Request) Response, part PartHandler, p http.Handler) http.Handler {
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: "/tmp/parts.sock", Net: "unix"})
+	if err != nil {
+		panic(err)
+	}
+	go func() {
+		for {
+			c, err := ln.AcceptUnix()
+			if err != nil {
+				panic(err)
+			}
+			go func() {
+				defer c.Close()
+				respondPart(context.Background(), c, "lab", part)
+			}()
+		}
+	}()
+	send := func(w http.ResponseWriter, r *Request) (Response, bool) {
+		c, err := net.DialUnix("unix", nil, ln.Addr().(*net.UnixAddr))
+		if err != nil {
+			panic(err)
+		}
+		defer c.Close()
+		return relayPart(c, "lab", w, r)
+	}
+	return previewHTTP(f, managementHTTP(sessionHTTP(f, send), p))
+}

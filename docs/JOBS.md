@@ -135,6 +135,8 @@ An eligible direct or queued rollback can ask a running standalone backup to sto
 
 A rollback leaves a copy of an unrelated or already released site running. Only an interrupted [nightly backup](BACKUP-RECOVERY.md#scheduled-backups) can retry automatically after yielding. Inspect `keelstead backup history` before resubmitting other captures.
 
+**New in v0.4.2.** A database export from the dashboard is a queued job like a site backup. It uses the same slot, so an export waits for a running backup, and backups from the dashboard or a timer wait for a running export. `keelstead site backup` gives up after five seconds, as it does while another backup runs. Later changes to the same site wait until the copy is made, other sites go on, and an eligible rollback of the site stops the export. A stopped or failed export leaves no file. It never starts again by itself.
+
 A promotion holds the writer even when it backs up a different site. An eligible rollback can interrupt that safety backup. If the promotion reports `cancelled, no production changes`, the rollback still has to pass its own checks. Any verified backup remains available. Review a fresh promotion plan before resubmitting.
 
 Once `site.promote.intent` appears in the journal, rollback waits for the promotion to finish and checks the revision again. This entry identifies the first planned action. It does not establish that a migration ran or traffic switched. After a crash, inspect the remaining steps and the actual site before acknowledging a review hold.

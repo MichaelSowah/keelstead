@@ -172,6 +172,7 @@ type setupPostgres struct {
 	provisions int
 	removed    []string
 	fail, dump func() error
+	export     func(context.Context) error
 	tables     bool
 	// Names of databases that somebody else made on this server.
 	taken []string
@@ -342,6 +343,16 @@ func (p *setupPostgres) Dump(_ context.Context, d site.Database, f *os.File, at 
 	if e == nil {
 		_, e = f.Seek(0, io.SeekStart)
 	}
+	return e
+}
+
+func (p *setupPostgres) Export(ctx context.Context, d site.Database, _ *os.File, out io.Writer) error {
+	if p.export != nil {
+		if e := p.export(ctx); e != nil {
+			return e
+		}
+	}
+	_, e := io.WriteString(out, "SQL "+p.content[d.Physical()])
 	return e
 }
 

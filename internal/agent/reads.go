@@ -414,7 +414,7 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 			case "ready_to_continue", "transfer_failed", "verification_failed", "backup_failed", "partial_backup", "database_incomplete", "retirement_pending", "domain_taken", "stale_plan", "image_pull_failed", "readiness_failed", "capacity", "storage", "start_failed", "settings_limit", "drain_pending", "worker_drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "unavailable",
 				"migration_failed", "migration_target", "database_not_empty", "switch_failed", "schedule_failed", "setup_interrupted", "setup_upgrade", "site_stopped", "candidate_pending", "pdo_pgsql_missing", "php_unsupported",
 				"publish_failed", "https_failed", "dns_missing", "dns_unavailable", "settings_pending", "setup_pending",
-				"restart_failed", "deployment_required", "user_incomplete", "user_limit", "name_taken", "name_reserved", "database_upgrade", "engine_missing", "mysql_driver_missing":
+				"restart_failed", "deployment_required", "export_failed", "user_incomplete", "user_limit", "name_taken", "name_reserved", "database_upgrade", "engine_missing", "mysql_driver_missing":
 				out.ResultCode = result
 			}
 		}
@@ -553,7 +553,7 @@ func (q *Queue) queuedRead(ctx context.Context, reader managementReader, b Bindi
  AND json_extract(h.binding,'$.Server')=? AND json_extract(h.binding,'$.Inventory')=?
  AND json_extract(h.binding,'$.Environment')=?),''),
  earlier IS NOT NULL,reserved IS NOT NULL,executor IS NOT NULL,
- EXISTS(SELECT 1 FROM requests e WHERE e.id=c.executor AND e.operation NOT IN ('backup',`+captureOps+`,`+ioOps+`))
+ EXISTS(SELECT 1 FROM requests e WHERE e.id=c.executor AND e.operation NOT IN ('backup',`+longOps+`))
  FROM candidates c WHERE id=?`, state.json(), b.Server, b.Inventory, b.Environment, out.ID).Scan(&held, &hold, &holdName, &earlier, &siteBusy, &executor, &change)
 	if errors.Is(err, sql.ErrNoRows) {
 		out.WaitCode = "unknown"

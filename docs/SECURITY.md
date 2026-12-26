@@ -101,9 +101,17 @@ The [original Linux checks](milestones/v0.3.4-step-a.md) and [dev.2 recovery che
 
 **New in v0.4.1.** The server decides which actions need the operator password or a typed domain, and lists them in each review. The screens hold no list of their own, and a request without them is refused. The [approved table](milestones/v0.4.1-plan.md#passwords-and-confirmations) has every action. In short:
 
-- **The password** is needed where data can be lost, copied or redirected: migrations on a database that already existed, changing or removing a variable, copying production data to staging, ending scheduled backups or their off-server copies, and downloading the audit.
+- **The password** is needed where data can be lost, copied or redirected: migrations on a database that already existed, changing or removing a variable, copying production data to staging, ending scheduled backups or their off-server copies, downloading the audit and exporting a database.
 - **The password and the domain** are needed to retire a site, approve a proxy address or publish a private service.
 - **Neither** is needed to restart, stop, roll back, deploy an update or create a new site. Someone at an unlocked computer can do these. Sign out when you leave it.
+
+### Exported databases
+
+**New in v0.4.2.** An export has every row of the database as plain SQL text. Once it is on your computer, Keelstead cannot protect it. On the server it lies in a folder that only root can read, without encryption, for as long as the download needs.
+
+- Only the session that asked for it can download it. Signing out deletes it.
+- The names of owners, users and their rights are left out.
+- The audit records who exported which database and when it was downloaded, never its content.
 
 ### Private previews
 

@@ -10,12 +10,14 @@ export const isDatabase = (operation: string) => operation.startsWith('database-
 const running: Record<string, string> = {
   'env-set': 'Saving…', 'env-unset': 'Removing…', 'database-create': 'Creating the database…',
   'database-user-add': 'Adding the user…', 'database-user-password': 'Changing the password…', 'database-user-remove': 'Removing the user…',
-  'database-app-password': 'Changing the password. The site restarts twice and stays online…'
+  'database-app-password': 'Changing the password. The site restarts twice and stays online…',
+  'database-export': 'Preparing a private copy…'
 }
 const ended: Record<string, string> = {
   'env-set': 'Variable saved.', 'env-unset': 'Variable removed.', 'database-create': 'Database created. Restart the site to use it.',
   'database-user-add': 'User added.', 'database-user-password': 'Password changed.', 'database-user-remove': 'User removed.',
-  'database-app-password': 'Application password changed. The site is using it.'
+  'database-app-password': 'Application password changed. The site is using it.',
+  'database-export': 'Export prepared.'
 }
 
 type Step = { id: string; state: string }
@@ -36,6 +38,7 @@ export function changeView(job: Job & { stages?: unknown }, name = ''): ChangeVi
   }
   if (job.state === 'switched')
     return view('review', 'The new settings are online. Check workers, the scheduler and cleanup before acknowledging this job.')
+  if (job.state === 'cancelled' && op === 'database-export') return view('stopped', 'The export stopped before it finished. No file was saved.')
   if (job.state === 'cancelled') return view('stopped', 'Cancelled. Nothing was changed.')
   if (job.state === 'failed') return view('stopped', jobResult(job.state, job.resultCode, op))
   return view('review', 'Keelstead could not confirm the result. Check the job before trying again.')

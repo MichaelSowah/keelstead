@@ -28,7 +28,7 @@ func setupPost(path, key string, body []byte, call func(*Request) Response) *htt
 		r.Header.Set("Idempotency-Key", key)
 	}
 	w := httptest.NewRecorder()
-	sessionHTTP(call).ServeHTTP(w, r)
+	testHTTP(call).ServeHTTP(w, r)
 	return w
 }
 

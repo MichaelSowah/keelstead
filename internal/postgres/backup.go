@@ -85,21 +85,22 @@ func DumpSnapshot(ctx context.Context, d site.Database, f *os.File, stamp *time.
 	return DumpSnapshotTo(ctx, d, f, stamp, f)
 }
 
+func client(ctx context.Context, tool string, args ...string) *exec.Cmd {
+	cmd := helper.Command(ctx, "/usr/sbin/runuser", append([]string{"-u", "postgres", "--", "/usr/lib/postgresql/16/bin/" + tool}, args...)...)
+	cmd.Dir = "/"
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "PGCONNECT_TIMEOUT=5", administrator}
+	return cmd
+}
+
 // dst writes into f, optionally through the backup space guard.
 func DumpSnapshotTo(ctx context.Context, d site.Database, f *os.File, stamp *time.Time, dst io.Writer) error {
 	if d.Validate() != nil || d.State != "complete" {
 		return errors.New("finish database provisioning before backup")
 	}
-	run := func(ctx context.Context, tool string, args ...string) *exec.Cmd {
-		cmd := helper.Command(ctx, "/usr/sbin/runuser", append([]string{"-u", "postgres", "--", "/usr/lib/postgresql/16/bin/" + tool}, args...)...)
-		cmd.Dir = "/"
-		cmd.Env = []string{"PATH=/usr/bin:/bin", "PGCONNECT_TIMEOUT=5", administrator}
-		return cmd
-	}
 	name := "keelstead-dump-" + uuid.NewString()
 	if err := timed(ctx, "dump", database.DataLimit, func(ctx context.Context) error {
 		export := func(id string) error {
-			dump := run(ctx, "pg_dump", "-Fc", "-w", "-h", site.Socket, "-p", "5432", "--lock-wait-timeout=30s", "-d", d.Physical())
+			dump := client(ctx, "pg_dump", "-Fc", "-w", "-h", site.Socket, "-p", "5432", "--lock-wait-timeout=30s", "-d", d.Physical())
 			if id != "" {
 				dump.Args = append(dump.Args, "--snapshot="+id)
 			}
@@ -121,7 +122,7 @@ func DumpSnapshotTo(ctx context.Context, d site.Database, f *os.File, stamp *tim
 		if stamp == nil {
 			return export("")
 		}
-		psql := run(ctx, "psql", "-XqAtw", "-v", "ON_ERROR_STOP=1", "-h", site.Socket, "-p", "5432", "-d", d.Physical())
+		psql := client(ctx, "psql", "-XqAtw", "-v", "ON_ERROR_STOP=1", "-h", site.Socket, "-p", "5432", "-d", d.Physical())
 		psql.Env = append(psql.Env, "PGAPPNAME="+name)
 		return withSnapshot(psql, stamp, export)
 	}); err != nil {
@@ -134,7 +135,7 @@ func DumpSnapshotTo(ctx context.Context, d site.Database, f *os.File, stamp *tim
 		return err
 	}
 	if err := timed(ctx, "dump validation", database.DataLimit, func(ctx context.Context) error {
-		check := run(ctx, "pg_restore", "--file=-")
+		check := client(ctx, "pg_restore", "--file=-")
 		check.Stdin = f
 		if err := check.Run(); err != nil {
 			return errors.New("unreadable PostgreSQL 16 export")

@@ -217,7 +217,7 @@ func checkPairs(ctx context.Context, q inspect.Reader, returning bool) error {
 	err := q.QueryRowContext(ctx, `SELECT EXISTS(
  SELECT 1 FROM requests WHERE
   (state='background' AND (operation NOT IN (`+backgroundOps+`) OR actor='local-root' OR started='' OR finished<>'' OR payload IS NULL
-    OR CASE WHEN operation IN (`+captureOps+`) THEN step NOT IN ('capture','await-transfer','transfer') WHEN operation IN (`+updateOps+`) THEN step<>'update' ELSE step<>'io' END))
+    OR CASE WHEN operation IN (`+captureOps+`) THEN step NOT IN ('capture','await-transfer','transfer') WHEN operation IN (`+copyOps+`) THEN step<>'capture' WHEN operation IN (`+updateOps+`) THEN step<>'update' ELSE step<>'io' END))
   OR (operation IN (`+backgroundOps+`) AND (actor='local-root' OR state IN `+indexedStates+`))
   OR (operation IN (`+serverVerbs+`) AND actor='local-root')
   OR (operation='stage-copy-uploads' AND (actor='local-root' OR json_type(binding,'$.Source') IS NOT 'object'))

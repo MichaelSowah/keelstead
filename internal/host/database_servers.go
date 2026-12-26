@@ -72,6 +72,9 @@ type databaseServer interface {
 	// Empty reports that nothing was ever created in the database.
 	Empty(context.Context, site.Database) (bool, error)
 	Dump(ctx context.Context, d site.Database, f *os.File, at *time.Time, to io.Writer) error
+	// Export writes SQL that names no login of this server into f, through to,
+	// and reads it back.
+	Export(ctx context.Context, d site.Database, f *os.File, to io.Writer) error
 	// Logins gives what the server keeps in place of each login's password.
 	Logins(context.Context, site.Database) (map[string]string, error)
 	// Version is the exact version of the database server.
@@ -132,6 +135,10 @@ func (managedPostgres) Empty(ctx context.Context, d site.Database) (bool, error)
 
 func (managedPostgres) Dump(ctx context.Context, d site.Database, f *os.File, at *time.Time, to io.Writer) error {
 	return postgres.DumpSnapshotTo(ctx, d, f, at, to)
+}
+
+func (managedPostgres) Export(ctx context.Context, d site.Database, f *os.File, to io.Writer) error {
+	return postgres.Export(ctx, d, f, to)
 }
 
 func (managedPostgres) Close(ctx context.Context, d site.Database) (database.Access, error) {
@@ -235,6 +242,11 @@ func (managedMySQL) Empty(ctx context.Context, d site.Database) (bool, error) {
 
 func (managedMySQL) Dump(ctx context.Context, d site.Database, f *os.File, at *time.Time, to io.Writer) error {
 	return mysql.Dump(ctx, d, f, at, to)
+}
+
+func (managedMySQL) Export(ctx context.Context, d site.Database, f *os.File, to io.Writer) error {
+	var at time.Time
+	return mysql.Dump(ctx, d, f, &at, to)
 }
 
 func (managedMySQL) Close(ctx context.Context, d site.Database) (database.Access, error) {

@@ -117,6 +117,7 @@ const operations: Record<string, string> = {
   'database-user-password': 'Change database password',
   'database-user-remove': 'Remove database user',
   'database-app-password': 'Change application password',
+  'database-export': 'Export database',
   'uploads-enable': 'Enable persistent uploads',
   'stage-approve-repository': 'Staging · Approve repository',
   'stage-approve-origin': 'Staging · Approve origin',

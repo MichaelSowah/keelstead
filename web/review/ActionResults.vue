@@ -1,7 +1,7 @@
 <script setup>
 import { unfinishedDatabase } from '../dashboard/database.js'
 import DatabaseNotice from '../dashboard/DatabaseNotice.vue'
-import DatabaseProgress from '../dashboard/DatabaseProgress.vue'
+import DatabaseTransfers from '../dashboard/DatabaseTransfers.vue'
 import SiteResult from '../dashboard/SiteResult.vue'
 import { computed } from 'vue'
 import { useDashboard } from '../dashboard/context.js'
@@ -55,25 +55,7 @@ const runs = computed(() => flow.runs.filter((r) => !curr.value || r.a.id === cu
   </div>
   <div v-if="unfinished || transfers.length || curr?.protection" class="reviewResults">
     <DatabaseNotice />
-    <div v-for="t in transfers" :key="t.id" class="flowBanner card transferStatus" role="status">
-      <Icon
-        :name="t.running ? 'loader' : t.warning ? 'triangle-alert' : 'circle-check'"
-        :class="{ spin: t.running }"
-      />
-      <div class="transferText">
-        <strong>{{ t.name }} · {{ t.message }}</strong>
-        <p>{{ t.detail }}</p>
-        <DatabaseProgress v-if="t.running && t.total" :label="t.detail" :value="t.current" :max="t.total" />
-      </div>
-      <UButton
-        v-if="!t.running"
-        variant="link"
-        class="ic"
-        :aria-label="'Dismiss result for ' + t.name"
-        @click="flow.transfers.splice(flow.transfers.indexOf(t), 1)"
-        ><Icon name="x"
-      /></UButton>
-    </div>
+    <DatabaseTransfers />
     <div class="flowBanner card" v-if="curr?.protection" role="alert">
       <Icon name="triangle-alert" />
       <div>
@@ -114,10 +96,3 @@ const runs = computed(() => flow.runs.filter((r) => !curr.value || r.a.id === cu
     </div>
   </Teleport>
 </template>
-
-<style scoped>
-.transferStatus .transferText {
-  min-width: 0;
-  flex: 1;
-}
-</style>

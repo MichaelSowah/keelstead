@@ -86,7 +86,7 @@ func TestDashboardRegistrationCrashAndPurge(t *testing.T) {
 	authority := func() string { return host }
 	q, e := agent.Open(queue, read(t, m.host.key()), m)
 	must(t, e)
-	call := q.Management(authority)
+	call, _ := q.Management(authority)
 	challenge := call(ctx, management.Request{Host: host, Action: "session"})
 	login := call(ctx, management.Request{Host: host, Origin: "https://" + host, Action: "login", Challenge: challenge.Challenge, Proof: challenge.Proof, Password: password})
 	if login.Code != "login_ok" {
@@ -117,7 +117,7 @@ func TestDashboardRegistrationCrashAndPurge(t *testing.T) {
 	must(t, e)
 	q, e = agent.Open(queue, read(t, m.host.key()), m)
 	must(t, e)
-	call = q.Management(authority)
+	call, _ = q.Management(authority)
 	replay := func() {
 		v := call(ctx, r)
 		if v.Code != "replayed" || v.Submission.JobID != id || v.Submission.State != agent.Success {

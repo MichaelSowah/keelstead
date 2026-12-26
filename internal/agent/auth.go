@@ -50,9 +50,10 @@ type authenticator struct {
 	lookups atomic.Int32
 }
 
-func (q *Queue) Management(authority func() string) management.Handler {
+// Management answers the API, and hands out the parts of prepared files.
+func (q *Queue) Management(authority func() string) (management.Handler, management.PartHandler) {
 	a := &authenticator{queue: q, s: q.store, authority: authority, now: time.Now, hash: isolatedHash}
-	return a.handle
+	return a.handle, a.exportPart
 }
 func token() string {
 	var b [32]byte
@@ -117,7 +118,7 @@ func (a *authenticator) handle(ctx context.Context, r management.Request) manage
 	var res management.Response
 	var err error
 	deploy := r.Action == "env-set_lookup" || r.Action == "env-set_cancel" || management.DeploymentAction(strings.TrimSuffix(r.Action, "_preview"))
-	action := r.Action == "export_preview" || r.Action == "export_start" || r.Action == "export_page" || r.Action == "job_cancel" || r.Action == "reauth" || r.Action == "image_lookup" || r.Action == "preview_open" || r.Action == "preview_address" || deploy || r.Action == "register" || r.Action == "register_preview" || r.Action == "rollback" || r.Action == "rollback_preview"
+	action := r.Action == "database_done" || r.Action == "export_preview" || r.Action == "export_start" || r.Action == "export_page" || r.Action == "job_cancel" || r.Action == "reauth" || r.Action == "image_lookup" || r.Action == "preview_open" || r.Action == "preview_address" || deploy || r.Action == "register" || r.Action == "register_preview" || r.Action == "rollback" || r.Action == "rollback_preview"
 	if !action && (len(r.Body) != 0 || r.Action != "backup" && (r.Key != "" || r.Action != "release" && r.Revision != nil || !read && (r.Target != "" || r.Cursor != ""))) || r.Action != "retention" && r.Action != "jobs" && r.Action != "server_history" && r.Action != "logs" && r.Action != "staging" && r.Action != "settings" && r.Action != "processes" && r.View != "" {
 		r.Action = "invalid"
 	}
@@ -135,6 +136,8 @@ func (a *authenticator) handle(ctx context.Context, r management.Request) manage
 			}
 		case "register", "register_preview", "rollback", "rollback_preview":
 			res, err = a.handleAction(ctx, r)
+		case "database_done":
+			res, err = a.closeExport(ctx, r)
 		case "export_preview", "export_start", "export_page":
 			res, err = a.dashboardExport(ctx, r)
 		case "image_lookup":
@@ -311,16 +314,24 @@ func (a *authenticator) session(ctx context.Context, r management.Request, logou
 		delete(a.reviews, d)
 		a.closePreviewsLocked(d)
 		a.mu.Unlock()
-		return management.Response{Code: "logout_ok"}, tx.Commit()
+		if err = tx.Commit(); err != nil {
+			return empty, err
+		}
+		a.queue.endSession(d)
+		return management.Response{Code: "logout_ok"}, nil
 	}
 	return management.Response{Code: "authenticated", Proof: proof, Expiry: expiry}, nil
 }
 
+// session finds a session that has not ended, without prolonging it.
+func (s *store) session(ctx context.Context, d [32]byte, now int64) (issued, seen int64, actor string, err error) {
+	err = s.db.QueryRowContext(ctx, `SELECT issued,seen,id FROM sessions CROSS JOIN operator WHERE digest=? AND enabled=1 AND issued>? AND seen>?`, d[:], now-int64(maxLife.Seconds()), now-int64(idleLife.Seconds())).Scan(&issued, &seen, &actor)
+	return
+}
+
 func (a *authenticator) authenticated(ctx context.Context, d [32]byte, touch bool) (string, int64, error) {
-	var issued, seen int64
-	var actor string
 	now := a.now().Unix()
-	err := a.s.db.QueryRowContext(ctx, `SELECT issued,seen,id FROM sessions CROSS JOIN operator WHERE digest=? AND enabled=1 AND issued>? AND seen>?`, d[:], now-int64(maxLife.Seconds()), now-int64(idleLife.Seconds())).Scan(&issued, &seen, &actor)
+	issued, seen, actor, err := a.s.session(ctx, d, now)
 	if err != nil {
 		return "", 0, err
 	}

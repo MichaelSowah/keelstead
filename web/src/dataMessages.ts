@@ -8,6 +8,8 @@ export const dataMessages = {
   engine_missing: 'MySQL is not installed on this server. An administrator can install it with keelstead database install mysql.',
   mysql_driver_missing: 'The image is missing pdo_mysql. Add the PHP extension and try again. Nothing changed.',
   pdo_pgsql_missing: 'The image is missing pdo_pgsql. Add the PHP extension and try again. Nothing changed.',
+  export_failed: 'Keelstead could not copy this database. Check that the database server is running and has free disk space. The database was not changed.',
+  transfer_busy: 'Another export is running. Try again when it finishes.',
   user_incomplete: 'The account change did not finish. Open Database users and repeat the unfinished change.',
   restart_failed:
     'The change was saved, but the restart failed. The current version is still online with the previous variables. Check the site and try Restart now.'

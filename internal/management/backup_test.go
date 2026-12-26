@@ -25,7 +25,7 @@ func TestBackupHTTP(t *testing.T) {
 		r := httptest.NewRequest("POST", tc.path, strings.NewReader(tc.body))
 		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set("Idempotency-Key", tc.key)
-		sessionHTTP(func(q *Request) Response {
+		testHTTP(func(q *Request) Response {
 			if q.Action != "invalid_post" {
 				t.Error(tc)
 			}
@@ -37,7 +37,7 @@ func TestBackupHTTP(t *testing.T) {
 		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set("Idempotency-Key", key)
 		w := httptest.NewRecorder()
-		sessionHTTP(func(q *Request) Response {
+		testHTTP(func(q *Request) Response {
 			if q.Action != "backup" || q.Revision == nil || *q.Revision != 0 || q.Target != id || q.Key != key {
 				t.Fatal("bad request projection")
 			}

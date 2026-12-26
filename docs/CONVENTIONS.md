@@ -65,6 +65,8 @@ The installer, CLI and optional [local agent](JOBS.md) use these paths on Ubuntu
 | Password helper socket | `/run/keelstead-password.sock` | Root only, activates `keelstead-password@.service` |
 | Management HTTP socket | `/run/keelstead-http/api.sock` | v0.3.4 Step A, Caddy to API |
 | Restricted agent socket | `/run/keelstead-control/api.sock` | v0.3.4 Step A, API to agent |
+| File parts socket | `/run/keelstead-control/parts.sock` | New in v0.4.2. The API reads the parts of an exported database from the agent here |
+| Files for the browser | `/var/lib/keelstead/transfers/` | New in v0.4.2. Exported databases, not encrypted, readable by root only, never in a backup. Deleted after the download, when the session ends, after an hour without a download, and when the agent starts |
 | Logs | `/var/log/keelstead/` | Keelstead log files |
 | Runtime directory | `/run/keelstead/` | Temporary files and local service sockets |
 | Sites directory | `/srv/keelstead/sites/` | Private site data and future persistent uploads |
