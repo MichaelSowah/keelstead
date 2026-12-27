@@ -150,6 +150,9 @@ func (s *Store) FinishInterrupted(id, state, result string) error {
 				return s.finishRequest(id, state, result)
 			}
 		}
+		if strings.HasPrefix(op, "credential-") && state == "failed" && result == "refused before changes" {
+			return s.finishRequest(id, state, result)
+		}
 		if op == "setup" || op == "setup-continue" {
 			return s.finishSetup(id, state, result)
 		}

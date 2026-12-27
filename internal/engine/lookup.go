@@ -34,15 +34,22 @@ func (d *Docker) Lookup(ctx context.Context, image string) (digest, platform str
 	if ref.Digest != "" {
 		name = ref.Repository + "@" + ref.Digest
 	}
-	r, err := d.api.DistributionInspect(ctx, name, client.DistributionInspectOptions{})
+	login, header, err := d.login(ctx, ref.Repository)
+	if err != nil {
+		return "", "", err
+	}
+	r, err := d.api.DistributionInspect(ctx, name, client.DistributionInspectOptions{EncodedRegistryAuth: header})
 	switch {
 	case errdefs.IsNotFound(err):
+		d.used(ctx, login, false)
 		return "", "", ErrImageMissing
-	case errdefs.IsUnauthorized(err), errdefs.IsPermissionDenied(err):
-		return "", "", ErrImagePrivate
+	case refused(err):
+		d.used(ctx, login, true)
+		return "", "", login.denial()
 	case err != nil:
 		return "", "", ErrRegistry
 	}
+	d.used(ctx, login, false)
 	digest = r.Descriptor.Digest.String()
 	if site.Image(ref.Repository+"@"+digest) != nil || ref.Digest != "" && digest != ref.Digest {
 		return "", "", ErrRegistry

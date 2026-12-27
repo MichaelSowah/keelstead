@@ -41,7 +41,7 @@ func TestRetirementDockerReadOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer api.Close()
-	blockers, err := (&Docker{api}).inspectRetired(t.Context(), "target", []string{"deployment"}, []string{"/data/sites/id"})
+	blockers, err := (&Docker{api: api}).inspectRetired(t.Context(), "target", []string{"deployment"}, []string{"/data/sites/id"})
 	got := strings.Join(blockers, " ")
 	if err != nil || len(blockers) != 5 || !strings.Contains(got, "bridge") || strings.Contains(got, "survivor") {
 		t.Fatal(got, err)
