@@ -94,7 +94,8 @@ type CronJob struct {
 }
 
 // CronRun is one run. State is running, ok, failed, timed_out, skipped,
-// stopped or interrupted. Reason is a code: overlap, busy, offline or
+// stopped or interrupted. The answer to Run now can also be waiting: the server
+// has no free place yet, and there is no record before it has one. Reason is a code: overlap, busy, offline or
 // deployment for a skipped run, program_missing or start_failed for one that
 // failed before it began, operator or rollback for a stopped one. Duration is
 // in seconds. Output is only set in the read of one job, and Cut says that its
