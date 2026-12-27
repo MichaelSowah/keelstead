@@ -57,6 +57,7 @@ function send(e) {
     <p v-else-if="model.loading" role="status">Loading cron jobs…</p>
     <template v-else>
       <p v-if="model.locked" class="banner" role="status">{{ model.locked }}</p>
+      <p v-if="model.clockBackUntil" class="banner" role="status">The server’s clock went back. Jobs start again at {{ model.clockBackUntil }} UTC.</p>
       <div class="taskRow">
         <strong>All times are UTC.</strong><small>{{ model.rows.length }} of 20</small
         ><UButton

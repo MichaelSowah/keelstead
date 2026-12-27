@@ -48,6 +48,7 @@ test('every state and reason of a run has a sentence, also an unknown one', () =
   const known = ['overlap', 'busy', 'offline', 'deployment', 'operator', 'rollback', 'start_failed', 'program_missing'].map(reasonText)
   assert.equal(new Set(known).size, 8)
   for (const text of known) assert.match(text, /^[A-Z].*\.$/)
+  assert.match(reasonText('clock_back'), /clock/)
   assert.equal(reasonText('something_new'), 'The server gave no known reason. Check the Keelstead logs.')
   assert.equal(reasonText(''), '')
 })

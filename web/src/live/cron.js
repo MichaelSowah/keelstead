@@ -18,7 +18,7 @@ export function siteCron({ s, c, change, read, programs }) {
     // The key of a Run now whose answer was lost, for each job.
     const keys = {}
     const m = reactive({
-      loading: true, rows: [], max: 20, scheduler: false, paused: false, locked: '', busy: false, error: '', done: '', shown: '', reading: false,
+      loading: true, rows: [], max: 20, scheduler: false, paused: false, clockBackUntil: '', locked: '', busy: false, error: '', done: '', shown: '', reading: false,
       inspect: (program) => !m.locked && programs.of(site.id).inspect(program),
       close() { m.error = m.done = m.shown = '' },
       async action(kind, { id, password, ...entered }) {
@@ -76,7 +76,7 @@ export function siteCron({ s, c, change, read, programs }) {
       programs.of(site.id).learn(x.jobs.map((j) => j.command))
       const before = Object.fromEntries(m.rows.map((r) => [r.id, r]))
       Object.assign(m, {
-        loading: false, locked: upgradeNote(x.upgrade), max: x.max || 20, scheduler: x.scheduler, paused: x.paused,
+        loading: false, locked: upgradeNote(x.upgrade), max: x.max || 20, scheduler: x.scheduler, paused: x.paused, clockBackUntil: time(x.clockBackUntil, 16),
         rows: x.jobs.map((j) => {
           const old = before[j.id], last = j.last && run(j.last)
           // Runs that were read stay until there is a newer one.

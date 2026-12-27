@@ -24,6 +24,7 @@ export const reasons = {
   overlap: 'The previous run was still going.',
   busy: 'The server was busy.',
   offline: 'Keelstead was not running.',
+  clock_back: 'The clock of the server went back.',
   deployment: 'The site was being deployed.',
   operator: 'It was stopped by hand.',
   rollback: 'A rollback stopped it.',

@@ -317,6 +317,11 @@ test('run now repeats a lost request with its key and follows the run', async (t
   await m.action('run', { id: cronId })
   assert.notEqual(keys[2], keys[1])
 })
+test('a clock that went back says when jobs start again', async (t) => {
+  const { ops } = await openConsole(t, 'Workers & Cron', { cron: crons([cronJob()], { clockBackUntil: '2026-12-27T14:05:00Z' }) })
+  await settled(() => !ops.cron.loading)
+  assert.equal(ops.cron.clockBackUntil, '2026-12-27 14:05')
+})
 test('cron jobs of an older inventory stay closed', async (t) => {
   const { api, ops } = await openConsole(t, 'Workers & Cron', { cron: { jobs: [], max: 20, paused: false, scheduler: false, upgrade } })
   await settled(() => !ops.cron.loading)
