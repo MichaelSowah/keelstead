@@ -8,11 +8,16 @@ export function domainNames(value, www) {
   return [...new Set(names.flatMap((n) => (www && !n.startsWith('www.') ? [n, 'www.' + n] : [n])))]
 }
 const day = (time) => new Date(time).toLocaleDateString('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'long' })
+// Nothing renews an imported certificate, so its end is the reason.
+const ended = (row) => row.status === 'invalid' && row.source === 'imported' && Date.parse(row.expiresAt) < Date.now()
+// What Needs attention says about the certificate of a name.
+export const certificateIssue = (row) =>
+  row.status === 'renew_by_hand' || ended(row)
+    ? (ended(row) ? 'Certificate expired' : 'Replace certificate') + ' · ' + row.name + ' · ' + row.expiresAt
+    : ''
 export function certificateStatus(row) {
   if (row.status === 'renew_by_hand') return 'Replace before ' + day(row.expiresAt)
-  // Nothing renews an imported certificate, so its end is the reason.
-  if (row.status === 'invalid' && row.source === 'imported' && Date.parse(row.expiresAt) < Date.now())
-    return 'Expired ' + day(row.expiresAt)
+  if (ended(row)) return 'Expired ' + day(row.expiresAt)
   return (
     {
       issued: 'Issued',

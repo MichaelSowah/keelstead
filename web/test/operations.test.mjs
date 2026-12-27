@@ -4,7 +4,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { lineError, line, words } from '../dashboard/commands.js'
 import { nextRuns, reasonText, runLabel } from '../dashboard/cron.js'
-import { domainErrors, certificateStatus } from '../dashboard/domainReview.js'
+import { certificateIssue, domainErrors, certificateStatus } from '../dashboard/domainReview.js'
 import { routeMessage } from '../dashboard/rules.js'
 import { actionPath, auditEvents, refusalDetails, validDomain, validLogPage, validSiteItem } from '../src/api.ts'
 import { validCI } from '../src/deployments.ts'
@@ -104,4 +104,14 @@ test('the result of a job names what happened', () => {
   assert.match(jobResult('failed', 'name_taken', 'domain-add'), /domain/)
   assert.match(jobResult('failed', 'name_taken', 'cron-save'), /job/)
   assert.match(jobResult('failed', 'name_taken', 'database-create'), /database/)
+})
+
+test('needs attention names an imported certificate before and after its end', () => {
+  const row = (more) => ({ name: 'a.test', source: 'imported', status: 'issued', expiresAt: '2099-01-01', ...more })
+  assert.equal(certificateIssue(row()), '')
+  assert.equal(certificateIssue(row({ status: 'renew_by_hand' })), 'Replace certificate · a.test · 2099-01-01')
+  assert.equal(certificateIssue(row({ status: 'invalid', expiresAt: '2026-01-02' })), 'Certificate expired · a.test · 2026-01-02')
+  // Keelstead renews these itself, and this end may have another reason.
+  assert.equal(certificateIssue(row({ status: 'invalid', expiresAt: '2026-01-02', source: 'automatic' })), '')
+  assert.equal(certificateIssue(row({ status: 'invalid' })), '')
 })
