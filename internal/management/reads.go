@@ -785,8 +785,7 @@ func parseRead(r *http.Request, req *Request) {
 }
 
 // Accept day=D and lines=N, both required, and optional source=cron and
-// cursor=C, each
-// at most once, in any order, without percent-encoding.
+// cursor=C, each at most once, in any order, without percent-encoding.
 func parseLogs(raw, id string, req *Request) {
 	values := map[string]string{}
 	for _, part := range strings.Split(raw, "&") {

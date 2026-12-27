@@ -782,3 +782,29 @@ func TestMainNameWaitsForCron(t *testing.T) {
 		t.Fatal(c.paused(t), c.history(t, job))
 	}
 }
+
+func TestCronState(t *testing.T) {
+	done := func(code int) engine.CommandResult {
+		return engine.CommandResult{State: engine.CommandDone, Code: code}
+	}
+	late := done(0)
+	late.TimedOut = true
+	for _, tc := range []struct {
+		result engine.CommandResult
+		seen   bool
+		want   string
+	}{
+		{done(0), false, "ok"},
+		{late, true, "timed_out"},
+		{done(3), true, "failed"},
+		{done(3), false, "failed"},
+		// Nobody watched, so a stop of Docker may have ended it.
+		{done(137), false, "interrupted"},
+		{done(137), true, "failed"},
+		{engine.CommandResult{State: engine.CommandMissing, Code: -1}, true, "interrupted"},
+	} {
+		if got := cronState(tc.result, tc.seen); got != tc.want {
+			t.Error(got, tc)
+		}
+	}
+}
