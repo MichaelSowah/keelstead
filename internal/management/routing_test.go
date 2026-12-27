@@ -118,6 +118,7 @@ func TestRoutingRefusals(t *testing.T) {
 		"health":           {rules("/a /b", "/up /b"), "rule_health rules 1 path"},
 		"health, letters":  {rules("/UP /b"), "rule_health rules 0 path"},
 		"health, below":    {rules("/up/* /b"), ""},
+		"health, not mine": {rules("/up/ /b"), ""},
 		"overlap":          {rules("/a /x", "/blog/* /x", "/BLOG/one /x"), "rule_overlap rules 2 path"},
 		"twice":            {rules("/a /x", "/a /y"), "rule_overlap rules 1 path"},
 		"loop":             {rules("/a /b", "/b /c", "/c /a"), "rule_loop rules 2 dest"},

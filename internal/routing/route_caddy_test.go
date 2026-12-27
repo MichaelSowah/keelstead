@@ -324,6 +324,62 @@ func TestCaddyRoutes(t *testing.T) {
 	}
 }
 
+// What one site has set stays with that site, and Caddy sees through every
+// spelling of a path as Keelstead does.
+func TestCaddyNeighbor(t *testing.T) {
+	l := newCaddyLab(t)
+	shop, near := route("shop.test", echoServer(t, "one")), route("near.shop.test", echoServer(t, "near"))
+	shop.ID, near.ID = importedID, privateID
+	shop = settings(shop)
+	// Its wildcard fits the neighbor too.
+	imported := importCertificate(t, importedID, "*.shop.test")
+	imported.Names = []string{"www.shop.test"}
+	shop.Route.Certificates = []site.Certificate{imported}
+	l.install(nil, []site.Site{shop})
+	l.install([]site.Site{shop}, []site.Site{shop, near})
+	for _, s := range []site.Site{shop, near} {
+		l.until(func() error { return l.Verify(t.Context(), s) })
+	}
+	const nearBase = "https://near.shop.test:8443"
+	for _, path := range []string{"/home", "/blog/a", "/help", "/support"} {
+		resp, body := l.ask("GET", nearBase+path, nil)
+		var e echo
+		if resp.StatusCode != 200 || json.Unmarshal([]byte(body), &e) != nil || e.Release != "near" || e.Path != path {
+			t.Error("a rule of the neighbor works here", path, resp.StatusCode, body)
+		}
+	}
+	resp, body := l.ask("GET", nearBase+"/x", nil, "X-Region", "mine", "Accept-Encoding", "gzip")
+	var e echo
+	if resp.Header.Get("Content-Encoding") != "" || json.Unmarshal([]byte(body), &e) != nil || e.Header.Get("X-Region") != "mine" ||
+		e.Header.Get("X-Real-Ip") != "" || e.Header.Get("X-Forwarded-Server") != "" ||
+		fmt.Sprint(resp.Header.Values("X-Frame-Options"), resp.Header.Values("Referrer-Policy")) != "[SAMEORIGIN] [origin]" {
+		t.Error("a header or the compression of the neighbor", resp.Header, body)
+	}
+	if resp, _ = l.ask("POST", nearBase+"/x", bytes.NewReader(make([]byte, 3_000_000))); resp.StatusCode != 200 {
+		t.Error("the largest request of the neighbor", resp.StatusCode)
+	}
+	l.ask("GET", nearBase+"/seen-near", nil)
+	for _, path := range []string{"/home", "/home/", "/home%2f", "//home", "/x/../home", "/./home", "/%68ome", "/HOME", "/homes", "/blog", "/blog/", "/blog//x", "/x/..//blog/x", "/seen"} {
+		resp, _ := l.ask("GET", "https://shop.test:8443"+path, nil)
+		if moved := resp.StatusCode/100 == 3; moved != shop.Route.Rules.Covers(path) {
+			t.Error(path, "answers", resp.StatusCode, "but Covers says", !moved)
+		}
+	}
+	l.until(func() error {
+		data, err := os.ReadFile(AccessLog(shop.ID))
+		if err == nil && !bytes.Contains(data, []byte("/seen")) {
+			err = errors.New("not in the log yet")
+		}
+		if bytes.Contains(data, []byte("near")) {
+			t.Fatal("the log of one site has the visitors of another")
+		}
+		return err
+	})
+	if _, err := os.Stat(AccessLog(near.ID)); !errors.Is(err, os.ErrNotExist) {
+		t.Error("a log for a site that has none", err)
+	}
+}
+
 // Settings cannot weaken a staging copy, and a page that a static site makes
 // itself still works behind a rewrite.
 func TestCaddyRoutesOfOtherSites(t *testing.T) {

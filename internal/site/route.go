@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -329,8 +331,22 @@ func (r *Routing) Covers(path string) bool {
 		return false
 	}
 	path, _, _ = strings.Cut(path, "?")
-	path = strings.ToLower(path)
+	path = cleanPath(path)
 	return slices.ContainsFunc(r.rules(), func(x Rewrite) bool { return pathMatches(strings.ToLower(x.From), path) })
+}
+
+// cleanPath brings a requested path into the form that Caddy compares with a
+// rule: decoded, without empty or relative parts and in lower case. A rule has
+// this form already, apart from its letters. See validRulePath.
+func cleanPath(text string) string {
+	if decoded, err := url.PathUnescape(text); err == nil {
+		text = decoded
+	}
+	clean := path.Clean(text)
+	if strings.HasSuffix(text, "/") && clean != "/" {
+		clean += "/"
+	}
+	return strings.ToLower(clean)
 }
 
 // pathMatches wants both sides in lower case, because Caddy does not look at
