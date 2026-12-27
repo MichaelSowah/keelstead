@@ -28,6 +28,7 @@ const usage = `Keelstead — single-server host management
 
   keelstead api enable|disable
   keelstead operator create|reset|revoke
+  keelstead operator two-factor --remove
   keelstead audit export [--purge]
   keelstead queue export --to=5 --output=NEW_DIRECTORY
   keelstead agent status|pause|resume
@@ -355,7 +356,7 @@ func report(out io.Writer, checks []host.Check) int {
 	for _, c := range checks {
 		switch {
 		case errors.Is(c.Err, host.ErrPending), errors.Is(c.Err, host.ErrBackupWarning), errors.Is(c.Err, host.ErrProcessWarning), errors.Is(c.Err, host.ErrAPIWarning),
-			errors.Is(c.Err, host.ErrReloadWarning):
+			errors.Is(c.Err, host.ErrReloadWarning), errors.Is(c.Err, host.ErrClockWarning):
 			fmt.Fprintln(out, "WARN ", c.Err)
 			if code == 0 {
 				code = 3

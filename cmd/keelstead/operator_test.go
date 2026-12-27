@@ -21,7 +21,7 @@ func TestOperatorTerminalOnly(t *testing.T) {
 	}
 	defer f.Close()
 	var out bytes.Buffer
-	for _, args := range [][]string{{"operator", "create"}, {"operator", "reset"}, {"operator", "create", "extra"}, {"operator", "setup"}, {"audit", "export", "extra"}} {
+	for _, args := range [][]string{{"operator", "create"}, {"operator", "reset"}, {"operator", "create", "extra"}, {"operator", "setup"}, {"operator"}, {"operator", "two-factor"}, {"operator", "two-factor", "--remove", "extra"}, {"operator", "two-factor", "--off"}, {"audit", "two-factor", "--remove"}, {"audit", "export", "extra"}} {
 		if operatorCommand(args, f, &out, &out) != 2 {
 			t.Fatal(args)
 		}
@@ -53,5 +53,21 @@ func TestSecretServiceCoreLimits(t *testing.T) {
 		if e != nil || !strings.Contains(string(data), "\nLimitCORE=0\n") {
 			t.Fatal(name, e)
 		}
+	}
+}
+
+// Removal works in a script and asks for no password.
+func TestRemoveTwoFactorAsksNothing(t *testing.T) {
+	asked, acquired := false, false
+	var errs bytes.Buffer
+	status := operatorWith([]string{"operator", "two-factor", "--remove"}, io.Discard, &errs, false, func() ([]byte, error) {
+		asked = true
+		return nil, nil
+	}, func() (*agent.Admin, func(), error) {
+		acquired = true
+		return nil, nil, context.Canceled
+	})
+	if asked || !acquired || status == 0 || strings.Contains(errs.String(), "password") {
+		t.Fatal(asked, acquired, status, errs.String())
 	}
 }

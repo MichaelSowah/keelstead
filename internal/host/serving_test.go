@@ -7,9 +7,11 @@ import (
 	"bytes"
 	"database/sql"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/keelstead/keelstead/internal/agent"
 )
 
@@ -87,6 +89,22 @@ func TestQueueFollowsUpgrade(t *testing.T) {
 	stop()
 	var out bytes.Buffer
 	must(t, m.RecoverInventory(ctx, &out))
+	// The agent asks the real inventory before it turns two-factor login off.
+	names := func(want ...string) {
+		t.Helper()
+		if got, e := m.CredentialNames(ctx); e != nil || !slices.Equal(got, want) {
+			t.Fatal(got, e)
+		}
+	}
+	names()
+	db, err := sql.Open("sqlite", m.host.database())
+	must(t, err)
+	_, err = db.Exec("INSERT INTO credentials(id,registry,path,username,created_at,changed_at) VALUES(?,'ghcr.io','team','robot','2027-01-01T00:00:00Z','2027-01-01T00:00:00Z')", uuid.NewString())
+	must(t, err)
+	names("ghcr.io/team")
+	_, err = db.Exec("DELETE FROM credentials")
+	must(t, err)
+	must(t, db.Close())
 	a, stop = labAgent(t, m)
 	queue(7)
 	a.call("resume", "", nil)

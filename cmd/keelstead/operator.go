@@ -10,28 +10,30 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/host"
 	"golang.org/x/term"
 )
 
+// removeTwoFactor is the way back in for an operator who lost the phone. It
+// asks for no password: only root on the server can run it.
+const removeTwoFactor = "operator two-factor --remove"
+
 func operatorCommand(args []string, in *os.File, out, errs io.Writer) int {
 	return operatorWith(args, out, errs, term.IsTerminal(int(in.Fd())), func() ([]byte, error) { return term.ReadPassword(int(in.Fd())) }, host.LocalOperator)
 }
 
 func operatorWith(args []string, out, errs io.Writer, terminal bool, readHidden func() ([]byte, error), acquire func() (*agent.Admin, func(), error)) int {
-	if len(args) != 2 {
-		return 2
-	}
-	action := args[0] + " " + args[1]
+	action := strings.Join(args, " ")
 	switch action {
 	case "operator reset", "operator create":
 		if !terminal {
 			fmt.Fprintln(errs, "A local terminal is required for hidden password entry.")
 			return 2
 		}
-	case "operator revoke", "audit export":
+	case "operator revoke", "audit export", removeTwoFactor:
 	default:
 		return 2
 	}
@@ -69,6 +71,18 @@ func operatorWith(args []string, out, errs io.Writer, terminal bool, readHidden 
 		if err = admin.Export(ctx, out); err != nil {
 			return operationError(errs, err)
 		}
+		return 0
+	case removeTwoFactor:
+		removed, err := admin.RemoveTwoFactor(ctx)
+		if err != nil {
+			return operationError(errs, err)
+		}
+		if !removed {
+			fmt.Fprintln(out, "Two-factor login was already off. Nothing changed.")
+			return 0
+		}
+		fmt.Fprintln(out, "Two-factor login is off and every session is signed out. Sign in with the password and turn it on again.")
+		fmt.Fprintln(out, "Stored credentials for private images stay, and stay locked until then.")
 		return 0
 	case "operator revoke":
 		err = admin.Control(ctx, "operator.revoke")
