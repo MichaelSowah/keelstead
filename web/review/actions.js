@@ -1,4 +1,5 @@
 // Simulated actions for the design review. The installed console never imports this file.
+import {setupOperations} from './operations.js'
 import {reviewRuntime,stampRelease,current,applyRuntime,pendingLimits} from './runtime.js'
 import {servingChanges,runtimeProblem,runtimeError} from '../dashboard/runtime.js'
 import {sampleAccess} from './access.js'
@@ -18,6 +19,7 @@ export function reviewActions(ctx) {
   s.flow = flow
   s.access=sampleAccess(s)
   s.runtime=reviewRuntime(s,activate)
+  for(const site of s.sites)setupOperations(site,s,exists)
   const dbAction = databaseActions(s, flow, job)
   const create = flow.create
   function route() {
@@ -46,6 +48,7 @@ export function reviewActions(ctx) {
     if (s.login) return logout(s.expired)
     const a = area === 'site' ? active.value.find((a) => String(a.id) === id) : null
     if (a) {
+      setupOperations(a,s,exists)
       a.disk ??= fileSet(a)
 
       if (s.sid !== a.id) {
@@ -334,7 +337,7 @@ export function reviewActions(ctx) {
     const can = j.state === 'Review' || (j.state === 'Waiting' && j.capture)
     confirm(
       j.name,
-      modes[j.state] || 'Inspect the operation before retrying.',
+      j.ci_skipped_commands?'This version came from CI. Commands did not run.':modes[j.state] || 'Inspect the operation before retrying.',
       can ? (j.state === 'Review' ? 'Acknowledge' : 'Cancel job') : 'Done',
       () => {
         if (can) {
@@ -343,6 +346,7 @@ export function reviewActions(ctx) {
         }
       },
       {
+        commandResult:j.commandResult,commandSite:s.sites.find(a=>a.name===j.target),
         facts: [
           ['Job', '#' + j.id],
           ['Target', j.target],
@@ -554,6 +558,7 @@ export function reviewActions(ctx) {
       {
         facts: [
           ['Production', a.name],
+          ...(a.ops?.commands.approved?[a.ops.commands.migration,...a.ops.commands.commands].filter(c=>c?.text).map(c=>['Command',c.text]):[]),
           ...servingChanges(current(a),st.serving),
           ['Live revision', 'r' + a.rev],
           ['Tested release', a.kind + ' ' + st.version + ' · s' + st.revision],
@@ -570,7 +575,7 @@ export function reviewActions(ctx) {
     const revision = a.rev
     confirm(
       'Roll back ' + a.name + '?',
-      'The site keeps the variables it is using now. Changes saved for later stay pending. Database changes and uploads stay in place.',
+      'Rollback runs no commands. The site keeps the variables it is using now. Changes saved for later stay pending. Database changes and uploads stay in place.',
       'Roll back',
       () => {
         if (flow.pending(a)) return flow.result(a, flow.rollbackReason(a))
@@ -727,16 +732,12 @@ export function reviewActions(ctx) {
     )
   }
   function editWorker(a, w) {
-    editList(
-      'worker group',
-      a.workers,
-      ['Group', 'Command', ['Replicas', 'number', 1, 32], ['Timeout', 'number', 1, 600]],
-      { Group: 'imports', Command: './bin/import', Replicas: '2', Timeout: '60' },
-      w,
-      (x) => (x.Running = Number(x.Replicas))
-    )
-    modal.value.validate = (v) =>
-      a.workers.some((j) => j !== w && j.Group === v.Group) ? 'This group name is already in use.' : ''
+    if(!w)return a.ops.worker.open()
+    form('Scale worker group',[['Replicas','number',1,32]],{Replicas:w.Replicas},values=>{
+      w.Replicas=values.Replicas
+      w.Running=Number(w.Replicas)
+      record('Worker group scaled')
+    },'Scale')
   }
   function manualSnapshot() {
     confirm(

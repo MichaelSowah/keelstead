@@ -902,24 +902,21 @@ export function createModel(source) {
         [...a.workers, ...(a.suspended ?? [])].map((w) =>
           row(
             [
-              label(w.Group, w.Command),
+              label(w.Group, w.hidden?'Hidden':w.Command),
               w.Running + ' / ' + w.Replicas,
               w.Timeout + ' s',
               pill(w.State ?? (Number(w.Replicas) === 0 ? 'Disabled' : w.Running < Number(w.Replicas) ? 'Attention' : 'Running'))
             ],
+            ...(a.ops?.worker?[act('Edit',()=>a.ops.worker.open(w),'','editWorker')]:[]),
             act('Scale', () => editWorker(a, w), '', 'editWorker'),
             act('Disable', () => remove('worker group', a.workers, w), '', 'remove'),
             act('Force', () => cli('Force worker removal', a.name, 'keelstead site worker --help'))
           )
         ),
-        act('New group', () => editWorker(a), 'plus', 'editWorker')
+        act('New group', () => a.ops?.worker?a.ops.worker.open():editWorker(a), 'plus', 'editWorker')
       )
-    if (p === 'Cron jobs')
-      return collection('task', a.tasks, ['Task', ['Schedule', schedule], 'Command', ['Status', enabled]], {
-        Schedule: 'Daily',
-        Command: './bin/task',
-        Status: 'Enabled'
-      })
+    if (p==='Commands')return {}
+    if (p === 'Cron jobs')return {rows:a.ops?.cron?.rows}
     return null
   }
   const panels = computed(() => {
@@ -929,6 +926,7 @@ export function createModel(source) {
           Deployments: [
             ['Release history', 'Deployments', 'Releases'],
             ['Build settings', 'Deployments', 'Build settings'],
+            ...(a.container?[['Commands','Commands']]:[]),
             ['Migrations', 'Deployments', 'Migrations']
           ],
           'Domains & SSL': [
@@ -941,7 +939,7 @@ export function createModel(source) {
           'Workers & Cron': [
             ['Worker groups', 'Workers', 'Worker groups'],
             ['Scheduler', 'Workers', 'Scheduler'],
-            ['Cron jobs', 'Cron jobs']
+            ...(a.container?[['Cron jobs', 'Cron jobs']]:[])
           ],
           'Files & SSH': [['SSH & SFTP', 'SSH & SFTP']],
           Backups: [

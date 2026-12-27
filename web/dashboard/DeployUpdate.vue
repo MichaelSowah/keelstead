@@ -3,6 +3,8 @@ import { computed } from 'vue'
 import { useDashboard } from './context.js'
 import { databaseBlock } from './database.js'
 import { versions } from './data.js'
+import DeployCommands from './DeployCommands.vue'
+import OperatorFields from './OperatorFields.vue'
 import ImageAccess from './ImageAccess.vue'
 import ServingFields from './ServingFields.vue'
 import {runtimeProblem} from './runtime.js'
@@ -22,6 +24,18 @@ const backupBlocked = computed(() => !!databaseIssue.value && (plan.migrate || p
 const laravel = computed(() => s.live ? plan.a.db.find((d) => d.main)?.migrations : a.settings['Build preset'] === 'Laravel')
 const blocked = computed(() => s.live && !locked.value ? flow.migrationNote(laravel.value) : '')
 const servingInvalid=computed(()=>Object.entries(plan.serving||{}).some(([k,v])=>runtimeProblem(k,v)))
+function deploy(event){
+  if(!plan.commands)return flow.deploy()
+  const field=event.currentTarget.elements.password
+  const password=field?.value
+  if(field)field.value=''
+  flow.deploy({password})
+}
+function include(i,checked){
+  plan.commands[i].include=checked
+  plan.migrate=plan.commands.some(c=>c.include&&c.migration)
+  if(plan.migrate)plan.backup=true
+}
 function stage() {
   if(plan.kind==='image' && !s.access.allowed(plan.source))return
   clone(a, null, plan.source + ' · ' + plan.title, plan.migration,plan.serving,plan.kind==='image'?plan.source:'')
@@ -43,7 +57,7 @@ function stage() {
       We’ll test this version privately before switching
       {{ a.privatePreview ? 'the preview' : 'visitors' }} to it.
     </p>
-    <form class="card" @submit.prevent="flow.deploy()" @input="plan.error = ''">
+    <form class="card" @submit.prevent="deploy" @input="plan.error = ''">
       <template v-if="plan.kind === 'git'">
         <h2 class="row"><Icon name="git-branch" />{{ plan.source }} · {{ a.repo.Branch }}</h2>
         <ul class="flowCommits">
@@ -84,6 +98,12 @@ function stage() {
         />
       </template>
       <ServingFields v-if="a.container || a.type===4" :disabled="!plan.active" :proxy="a.type===4" :active="plan.active||{}" :changes="plan.serving" @change="plan.serving=$event;plan.error=''"/>
+      <template v-if="plan.commands">
+       <DeployCommands :commands="plan.commands" :approved="plan.approved" :database="a.db.find(d=>d.main)" :backup="plan.backup" @include="include" @backup="plan.backup=$event"/>
+       <p v-if="plan.migrate && a.db.some(d=>d.main && d.engine==='mysql-8.0')">MySQL may keep partial table changes if a migration fails. Use the verified backup to recover.</p>
+      </template>
+      <template v-else>
+      <UButton v-if="a.container" variant="link" class="btn" disabled title="Not connected yet">Commands · Not connected yet</UButton>
       <template v-if="plan.migration">
         <h3>Database change</h3>
         <p>
@@ -107,6 +127,7 @@ function stage() {
         <slot name="password" />
       </template>
       <UCheckbox v-else-if="a.db.length" v-model="plan.backup" :disabled="plan.retry" label="Back up the site before updating" />
+      </template>
       <p v-if="backupBlocked" class="banner" role="status">
         {{ databaseIssue }} This update needs a backup.
         <UButton variant="link" class="link" @click="go('Database', a)">Open Database</UButton>
@@ -114,6 +135,10 @@ function stage() {
       <p v-if="a.stage">Your existing staging copy will need refreshing after deployment.</p>
       <p v-if="a.restartRequired || a.stored?.pending">The new release will use your saved variables.</p>
       <p v-if="plan.error" class="red" role="alert">{{ plan.error }}</p>
+      <template v-if="plan.commands && plan.migrate && a.retryMigration">
+       <p class="banner">The previous migration failed or its result is unknown. Check your database before trying again.</p>
+       <OperatorFields :sample="!s.live"/>
+      </template>
       <div class="row wrap flowButtons">
         <UButton type="submit" class="primary" variant="link" :disabled="flow.busy || servingInvalid || backupBlocked || (s.live && a.stopped)"
           ><Icon name="rocket" /> {{ plan.retry ? 'Retry same request' : 'Deploy update' }}</UButton

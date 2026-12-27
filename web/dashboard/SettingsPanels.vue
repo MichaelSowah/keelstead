@@ -6,12 +6,16 @@ import CataloguePanel from '../src/live/CataloguePanel.vue'
 import SiteResult from './SiteResult.vue'
 import RuntimePanel from '../src/live/RuntimePanel.vue'
 import RecordTable from './RecordTable.vue'
+import Commands from './Commands.vue'
+import CronJobs from './CronJobs.vue'
+import WorkerDialog from './WorkerDialog.vue'
+import Domains from './Domains.vue'
 import RuntimeSettings from './RuntimeSettings.vue'
 import RegistryPanel from './RegistryPanel.vue'
 import ReviewPassword from './ReviewPassword.vue'
 export default {
   inject: { runtimeAction: { default: null } },
-  components: { RuntimeSettings, RegistryPanel, SiteResult, CataloguePanel, RuntimePanel, DashboardPanel, RecordTable, ListPager, ReviewPassword },
+  components: { CronJobs, WorkerDialog, Commands, Domains, RuntimeSettings, RegistryPanel, SiteResult, CataloguePanel, RuntimePanel, DashboardPanel, RecordTable, ListPager, ReviewPassword },
   setup: useDashboard,
   methods: {
     liveRuntime(p) {
@@ -29,6 +33,7 @@ export default {
   </section>
   <RegistryPanel v-if="s.area==='server' && s.page==='Settings' && s.tab==='Integrations'" class="card"
     :connected="!!s.access" v-bind="s.access||{}" @action="(...args)=>s.access.open(...args)"/>
+  <WorkerDialog v-if="curr?.ops?.worker?.visible && s.page==='Workers & Cron'" :model="curr.ops.worker" :sample="!s.live" @close="curr.ops.worker.visible=false" @save="curr.ops.worker.save"/>
   <DashboardPanel
     v-for="({ recs, title, p, t, off: closed }, i) in shownPanels"
     :key="s.area + s.sid + s.page + title"
@@ -43,7 +48,7 @@ export default {
       <UButton
         variant="link"
         color="neutral"
-        v-if="!liveRuntime(p) && recs.add && !editing && !closed"
+        v-if="!(p==='Domains & SSL' && curr.ops) && !liveRuntime(p) && recs.add && !editing && !closed"
         class="btn smallbtn"
         v-bind="recs.add.attrs"
         @click.stop.prevent="!recs.add.attrs?.disabled && recs.add.fn()"
@@ -55,9 +60,21 @@ export default {
     <p v-if="p === 'Backups' && !curr && recs.add?.attrs?.disabled && recs.add.attrs.title" class="banner" role="status">
       {{ recs.add.attrs.title }}
     </p>
-    <p v-if="closed" class="empty">Not connected yet</p>
-    <RuntimePanel v-else-if="liveRuntime(p)" :site="curr" :title="title" />
+    <Domains v-if="title==='Domains' && curr.ops" :model="curr.ops.domains" :private-site="curr.privatePreview" :sample="!s.live"
+    @action="curr.ops.domains.action" @lookup="curr.ops.domains.lookup" @close="curr.ops.domains.close"/>
+    <Commands v-else-if="title==='Commands'" :sample="!s.live" :model="curr.ops?.commands" :no-database="!curr.db.length"
+      @edit="curr.ops.commands.edit()" @save="curr.ops.commands.save($event)"/>
+    <CronJobs v-else-if="title==='Cron jobs'" :model="curr.ops?.cron" :sample="!s.live" :scheduler="curr.scheduler" :paused="s.flow?.deploying(curr)" @action="curr.ops.cron.action" @close="curr.ops.cron.close"/>
+    <p v-else-if="closed" class="empty">Not connected yet</p>
+    <template v-else-if="liveRuntime(p)">
+     <RuntimePanel :site="curr" :title="title"/>
+     <UButton v-if="title==='Worker groups'" disabled variant="link" class="btn" title="Not connected yet">Own command · Not connected yet</UButton>
+    </template>
     <template v-else>
+    <div class="taskRow pad" v-if="title==='Domains' && !curr.ops">
+      <UButton v-for="op in ['Add domains','Install certificate','Make main','Edit','Remove']" class="btn" variant="link" disabled title="Not connected yet">{{op}}</UButton>
+      <small>Not connected yet</small>
+    </div>
     <div class="banner" v-if="p === 'Workers' && t === 'Worker groups' && health(curr)">
       A worker is missing. The active scheduler can keep running.
       <UButton variant="link" color="neutral" class="link" v-bind="off('runChecks')" @click="runChecks(curr)">Reconcile workers</UButton>

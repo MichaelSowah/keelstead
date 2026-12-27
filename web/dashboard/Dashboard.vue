@@ -14,6 +14,7 @@ import FileManager from './FileManager.vue'
 import ServerView from './ServerView.vue'
 import SettingsPanels from './SettingsPanels.vue'
 import DashboardDialogs from './DashboardDialogs.vue'
+import CommandResults from './CommandResults.vue'
 import AccessDialog from './AccessDialog.vue'
 import AuthPage from './AuthPage.vue'
 import KeelsteadLogo from './KeelsteadLogo.vue'
@@ -36,7 +37,7 @@ export default {
     SettingsPanels,
     DashboardDialogs,
     KeelsteadLogo,
-    AccessDialog, AuthPage
+    CommandResults, AccessDialog, AuthPage
   },
   setup: provideDashboard
 }
@@ -97,8 +98,14 @@ export default {
             <SiteHeader>
               <template v-if="$slots.siteActions" #actions><slot name="siteActions" /></template>
             </SiteHeader>
-            <NotConnected v-if="!unread && !ready" />
+            <template v-if="!unread && !ready">
+              <NotConnected/>
+              <div class="taskRow card pad" v-if="s.page==='Routing'">
+                <UButton v-for="text in ['Caddyfile','History','Review changes']" class="btn" variant="link" disabled title="Not connected yet">{{text}}</UButton>
+              </div>
+            </template>
             <template v-else-if="!unread">
+            <CommandResults v-if="['Overview','Deployments'].includes(s.page) && curr.lastCommands && (curr.lastCommands.commands?.length||curr.lastCommands.ci_skipped_commands)" class="card pad bottom" :result="curr.lastCommands" @backup="go('Backups',curr)"/>
             <DomainSettings />
             <DeploymentPanel
               v-if="s.live && (s.page === 'Deployments' || s.page === 'Overview')"
@@ -115,7 +122,9 @@ export default {
             <FileManager />
 
             <Routing
-              v-if="s.page === 'Routing'"
+              v-if="s.page === 'Routing' && curr.ops?.routing"
+              :model="curr.ops.routing"
+              @save="curr.ops.routing.save" @load="curr.ops.routing.load" @apply="curr.ops.routing.apply"
               :key="curr.id"
               :site="curr"
               @change="record"
