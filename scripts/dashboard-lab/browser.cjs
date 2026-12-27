@@ -217,7 +217,7 @@ async function run(engine) {
       return console.log(name,'runtime passed')
     }
     if (process.env.KS_ONLY === 'ops') {
-      await require('./ops.cjs')({p,base,site,report,check,sizes,dialog})
+      await require('./ops.cjs')({p,base,site,report,check,sizes,dialog,signIn})
       assert.deepEqual([report.errors,report.external,report.violations],[[],[],[]])
       return console.log(name,'ops passed')
     }
@@ -1825,7 +1825,7 @@ async function run(engine) {
       await pick('Command','Generic scheduler')
       await confirmRuntime('Enable scheduler')
       await require('./data.cjs')({p,base,site,report,check,sizes,dialog,asks})
-      await require('./ops.cjs')({p,base,site,report,check,sizes,dialog})
+      await require('./ops.cjs')({p,base,site,report,check,sizes,dialog,signIn})
       await p.goto(base+site.slice(0,-1)+'1#settings')
       await click('Enable persistent uploads')
       await confirmation('upload-review','Enable persistent uploads',false)

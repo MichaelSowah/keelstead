@@ -2,10 +2,11 @@
 // Domains, certificates, routing, commands, cron jobs and own workers.
 const assert = require('node:assert/strict')
 
-module.exports = async function siteOps({p,base,site,report,check,sizes,dialog}) {
+module.exports = async function siteOps({p,base,site,report,check,sizes,dialog,signIn}) {
   const page = i => site.slice(0,-2)+String(i).padStart(2,'0')
   const button = (name,scope=p) => scope.getByRole('button',{name,exact:true})
-  const sent = verb => report.writes.filter(path => path.endsWith('/'+verb)).length
+  const began = report.writes.length
+  const sent = verb => report.writes.slice(began).filter(path => path.endsWith('/'+verb)).length
   const secret = 'fixture long password'
   const operator = scope => scope.getByLabel('Operator password').fill(secret)
   const open = async (i,hash) => {
@@ -107,6 +108,21 @@ module.exports = async function siteOps({p,base,site,report,check,sizes,dialog})
   await dialog().getByText(/imported key is deleted/).waitFor()
   await dialog().locator('[type=submit]').click()
   await done('Automatic HTTPS is on.')
+
+  // Two-factor login can end this session from another browser. What was typed
+  // is gone with it, also after the next login.
+  await button('Install certificate',domains).click()
+  await dialog().getByLabel('Private key',{exact:true}).fill('lab-private-key')
+  await dialog().getByLabel('Certificate',{exact:true}).fill('lab certificate')
+  await p.context().clearCookies()
+  await button('Check certificate',dialog()).click()
+  await p.locator('.sessionGate').waitFor()
+  const typed = () => p.evaluate(() => [document.documentElement.outerHTML,...[...document.querySelectorAll('input,textarea')].map(e => e.value)].join())
+  assert(!(await typed()).includes('lab-private-key'))
+  await signIn()
+  await p.locator('.siteTitle, .siteItem').first().waitFor()
+  assert(!(await typed()).includes('lab-private-key'))
+  assert.equal(await dialog().count(),0)
 
   // Routing: the draft saves itself, a wrong row is named, and Apply confirms.
   await open(0,'#routing')
@@ -301,5 +317,19 @@ module.exports = async function siteOps({p,base,site,report,check,sizes,dialog})
   assert(await dialog().locator('option[value=own]').isDisabled())
   await sizes('ops-older-workers',async () => {})
   await button('Cancel',dialog()).click()
+  // Two steps away, only the first command is named.
+  const settings = '**/api/v1/server/settings'
+  await p.route(settings,r => r.fulfill({json:{version:'v0.4.4',recovery:'confirmed',inventorySchema:30,queueSchema:7}}))
+  for (const [hash,name] of [['#domains-ssl','domains'],['#deployments','commands'],['#workers-cron','cron-jobs']]) {
+    await open(3,hash)
+    const scope = await card(name)
+    await scope.getByText(/upgrade --to=31 on the server first/).waitFor()
+    assert.equal(await scope.getByText(upgrade).count(),0)
+  }
+  await button('New group',await card('worker-groups')).click()
+  await dialog().getByText(/upgrade --to=31 on the server first/).waitFor()
+  await sizes('ops-two-steps',async () => {})
+  await button('Cancel',dialog()).click()
+  await p.unroute(settings)
   assert.equal(report.writes.length,writes)
 }

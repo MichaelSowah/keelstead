@@ -388,7 +388,7 @@ async function publish({ p, report, sizes, name }) {
 }
 
 async function privateSite({ p, ctx, base, report, sizes, signIn }) {
-  const { draft, field, form } = tools({ p, base, report })
+  const { draft, field, form, approve } = tools({ p, base, report })
   // The server chooses the address.
   await form('', 'registry.example.com/team/app:1.0')
   const address = draft.locator('.previewAddress strong')
@@ -402,6 +402,7 @@ async function privateSite({ p, ctx, base, report, sizes, signIn }) {
   // The address was kept too long. The form shows a new one and keeps the rest.
   await p.route('**/api/v1/environments/setup/preview', (r) => r.fulfill({ status: 409, json: { code: 'address_expired' } }), { times: 1 })
   const preview = draft.getByRole('button', { name: 'Create private preview', exact: true })
+  await approve()
   await preview.click()
   const expired = draft.getByRole('alert').filter({ hasText: 'temporary address expired' })
   await expired.waitFor()
@@ -411,6 +412,7 @@ async function privateSite({ p, ctx, base, report, sizes, signIn }) {
   assert.match(second, /^site-[a-f0-9]{8}\.localhost:9443$/)
   assert.notEqual(second, first)
   assert.equal(await field('Variable value').inputValue(), 'only-for-test')
+  await approve()
   await preview.click()
   await p.waitForURL(/\/environments\/[a-f0-9-]{36}$/, { timeout: 12000 })
   await p.locator('.reviewResult').filter({ hasText: 'Your private preview is ready.' }).waitFor()
