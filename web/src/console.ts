@@ -2,7 +2,7 @@ import { forgetSetting } from './live/runtime'
 import { actionPath } from './api'
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Failure, request, validID, validBackupList, validDatabase, validSettings, validStaging, validServer, validServices, validServerBackups, validDiskUsage, validAudit, validServerSettings, validLogPage, validHistory, validDomain, validRelease, validSiteItem, validSiteRelease, validSummary, type Session, type Page, type Job, type JobPage, type JobView, type Environment, type Release, type SiteRelease, type Domain, type Database, type BackupList, type SiteSettings, type Staging, type ServerFacts, type MetricHistory, type HistoryRange, type ServiceList, type ServerBackups, type DiskUsage, type AuditList, type ServerSettings, type LogPage, type LogLine } from './api'
+import { Failure, request, validID, validBackupList, validDatabase, validSettings, validStaging, validServer, validServices, validServerBackups, validDiskUsage, validAudit, validServerSettings, validLogPage, validHistory, validDomain, validRelease, validSiteItem, validSiteRelease, validSummary, validCredential, validWarning, registryUse, type CodeWarning, type Credential, type Session, type Page, type Job, type JobPage, type JobView, type Environment, type Release, type SiteRelease, type Domain, type Database, type BackupList, type SiteSettings, type Staging, type ServerFacts, type MetricHistory, type HistoryRange, type ServiceList, type ServerBackups, type DiskUsage, type AuditList, type ServerSettings, type LogPage, type LogLine } from './api'
 import { pending } from './presentation'
 
 import { environment, useBackup } from './useBackup'
@@ -116,6 +116,14 @@ export async function readServerSettings(signal: AbortSignal) {
   signal.throwIfAborted()
   if (!validServerSettings(result)) throw new Failure()
   return result
+}
+
+// The saved registry logins. Their tokens never leave the server.
+export async function listCredentials(signal: AbortSignal) {
+  const result = await request<{ items: Credential[] }>('server/credentials', signal)
+  signal.throwIfAborted()
+  if (!Array.isArray(result.items) || result.items.length > 1000 || !result.items.every(validCredential)) throw new Failure()
+  return result.items.map(row => ({ ...row, ...registryUse(row)! }))
 }
 
 // The newest audit events, newest first.
@@ -238,6 +246,13 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
   const canLogin = ref(false)
   const menu = ref(false)
   const password = ref('')
+  // The six digits, for the one request they are sent with.
+  const code = ref('')
+  const twoFactor = ref(false)
+  const warning = shallowRef<CodeWarning>()
+  // Why the last sign-in failed, or ''.
+  const refused = ref('')
+  const serverTime = ref('')
   const retryAt = ref(0)
   const cooldown = computed(() => Math.max(0, Math.ceil((retryAt.value - now.value) / 1000)))
   const cursors = ref([''])
@@ -278,7 +293,8 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
     late = false
     clearData()
     server.value = metricHistory.value = services.value = serverBackups.value = storage.value = audit.value = serverSettings.value = undefined
-    proof = expires.value = password.value = ''
+    proof = expires.value = password.value = code.value = refused.value = serverTime.value = ''
+    warning.value = undefined
     session.value = canLogin.value = false
     notice.value = message
   }
@@ -323,6 +339,9 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
     expires.value = data.expiresAt
     session.value = authenticated
     canLogin.value = !authenticated
+    // The answer to a sign-in leaves this out.
+    if (typeof data.twoFactor === 'boolean') twoFactor.value = data.twoFactor
+    if (authenticated) warning.value = validWarning(data.warning) ? data.warning : undefined
     if (!authenticated) {
       backup.endSession()
       clearData()
@@ -519,8 +538,8 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
   }
   function login() {
     if (busy.value || cooldown.value || !canLogin.value || !password.value) return
-    const auth = { proof, password: password.value }
-    password.value = proof = ''
+    const auth = { proof, password: password.value, ...(twoFactor.value ? { code: code.value } : {}) }
+    password.value = code.value = proof = refused.value = serverTime.value = ''
     canLogin.value = false
     void run(async signal => {
       let data: Session
@@ -535,9 +554,12 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
       } catch (err) {
         signal.throwIfAborted()
         fail(err)
+        const reason = err instanceof Failure ? err : new Failure()
         // Challenges are single-use. A lost response requires explicit reconnection.
-        if (err instanceof Failure && [400, 401, 403, 429].includes(err.status)) {
-          if (await check(signal)) await read(signal, [''])
+        if (err instanceof Failure && [400, 401, 403, 409, 429].includes(err.status)) {
+          if (await check(signal)) return await read(signal, [''])
+          refused.value = reason.code
+          serverTime.value = reason.details.serverTime || ''
         }
         return
       }
@@ -601,7 +623,7 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
     cancel()
     clearData()
     view.value = 'all'
-    password.value = ''
+    password.value = code.value = refused.value = ''
     late = cooldown.value > 0
     if (!late) void refresh()
     else notice.value = 'This page loads in a moment.'
@@ -628,6 +650,11 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
     document.removeEventListener('keydown', activity)
     document.removeEventListener('pointerdown', activity)
   })
+  // These answers belong to the form that asked. They say nothing about the
+  // session, and a pause after a wrong code stops only that form.
+  const formAnswers = ['reauth_denied', 'reauth_required', 'code_required', 'code_used', 'code_wrong', 'code_throttled', 'clock_wrong']
+  const formAnswer = (e: unknown, path: string) => e instanceof Failure && (formAnswers.includes(e.code) ||
+    e.status === 429 && (['images/lookup', 'reauth'].includes(path) || path.startsWith('two-factor/')))
   // Keep the CSRF proof inside the console. No general-purpose POST handler.
   async function applicationRequest(action: string, id: string, signal: AbortSignal, body: object, key?: string) {
     const path = actionPath(action, id, key)
@@ -639,9 +666,29 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
       return result
     } catch (error) {
       // A wrong password, or a registry asked too often, says nothing about the session.
-      if (!signal.aborted && !(error instanceof Failure && (['reauth_denied', 'reauth_required'].includes(error.code) || path === 'images/lookup' && error.status === 429))) lookupFailure(error)
+      if (!signal.aborted && !formAnswer(error, path)) lookupFailure(error)
       throw error
     }
+  }
+  async function twoFactorRequest(step: 'enroll'|'confirm'|'off', signal: AbortSignal, body: object) {
+    if (!session.value || !proof) throw new Failure(401)
+    const path = 'two-factor/' + step
+    try {
+      const result = await request<any>(path, signal, { proof, action: { body } })
+      signal.throwIfAborted()
+      if (step !== 'enroll') twoFactor.value = step === 'confirm'
+      return result
+    } catch (error) {
+      if (!signal.aborted && !formAnswer(error, path)) lookupFailure(error)
+      throw error
+    }
+  }
+  // After a lost answer only the server knows whether the change was made.
+  async function readTwoFactor(signal: AbortSignal) {
+    const data = await request<Session>('session', signal)
+    signal.throwIfAborted()
+    if (!data.authenticated || typeof data.twoFactor !== 'boolean') throw new Failure()
+    return twoFactor.value = data.twoFactor
   }
   async function auditRequest(step: ''|'page'|'preview', signal: AbortSignal, body: object, key?: string) {
     if (!session.value || !proof) throw new Failure(401)
@@ -649,6 +696,6 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
       return await request('audit/export'+(step?'/'+step:''),signal,{proof,action:{body,key}})
     }catch(e){if(!signal.aborted)lookupFailure(e);throw e}
   }
-  return { auditRequest, applicationRequest, backup, confirmBackup, lookupFailure, session, canLogin, password, expires, login, logout, menu, refresh, notice, busy,
+  return { code, twoFactor, warning, refused, serverTime, twoFactorRequest, readTwoFactor, auditRequest, applicationRequest, backup, confirmBackup, lookupFailure, session, canLogin, password, expires, login, logout, menu, refresh, notice, busy,
     page, pageMigrations, moreSites, site, releases, recent, domains, databases, backupList, settings, staging, server, metricHistory, services, serverBackups, storage, audit, serverSettings, logs, loadLogs, range, chooseRange, job, jobs, view, chooseView, pageJobs, jobCursors, jobSize, cursors, cooldown, now, paused }
 }

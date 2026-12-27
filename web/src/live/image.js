@@ -1,13 +1,27 @@
 // What a typed image means in its registry right now. The digest shown is the
 // one that is deployed, even if the tag moves later.
 import { reactive } from 'vue'
-import { Failure } from '../api'
-import { imageProblem } from '../setup'
+import { Failure, registryUse } from '../api'
+import { imageProblem, registryOf } from '../setup'
 
 const image = /^[\w./:-]+(:[\w.-]+|@sha256:[a-f0-9]{64})$/
+// A refusal that a registry login can settle.
+export function refusedAccess(e, text) {
+  if (!['image_private', 'credential_refused', 'two_factor_required'].includes(e.code)) return null
+  const at = registryOf(text), used = e.details?.credential
+  const registry = used?.registry || e.details?.registry || at.registry, owner = used?.owner ?? at.owner
+  return { status: e.code, registry, owner, row: used || { registry, owner } }
+}
 export function imageLookup(c) {
   let typed = '', timer, flight
-  const state = reactive({ text: '', problem: false, found: null, type, resolve })
+  // About is the text that access belongs to: null for a public image, or how
+  // the saved login for it did.
+  const state = reactive({ text: '', problem: false, found: null, about: '', access: null, type, resolve, again })
+  function again() {
+    const text = typed
+    typed = ''
+    type(text)
+  }
   // Wait until typing stops. A result for an older text is never shown.
   function type(text) {
     text = (text || '').trim()
@@ -15,7 +29,7 @@ export function imageLookup(c) {
     typed = text
     clearTimeout(timer)
     flight?.abort()
-    Object.assign(state, { text: '', problem: false, found: null })
+    Object.assign(state, { text: '', problem: false, found: null, about: text, access: null })
     if (!image.test(text)) return
     timer = setTimeout(() => look(text, new AbortController()).catch(() => {}), 600)
   }
@@ -26,10 +40,11 @@ export function imageLookup(c) {
       const x = await c.applicationRequest('images/lookup', '', control.signal, { image: text })
       control.signal.throwIfAborted()
       if (!/^sha256:[a-f0-9]{64}$/.test(x?.digest) || typeof x.repository !== 'string' || typeof x.platform !== 'string') throw new Failure()
-      Object.assign(state, { problem: false, found: x, text: (x.platform || 'Found') + ' · ' + x.digest.slice(0, 19) + '…' })
+      const used = registryUse(x.credential)
+      Object.assign(state, { about: text, access: used ? { status: 'ok', registry: used.registry, owner: used.owner, row: used } : null, problem: false, found: x, text: (x.platform || 'Found') + ' · ' + x.digest.slice(0, 19) + '…' })
       return x
     } catch (e) {
-      if (!control.signal.aborted && typed === text) Object.assign(state, { problem: true, text: imageProblem(e.code) || 'Could not check this image. It is checked again when you continue.' })
+      if (!control.signal.aborted && typed === text) Object.assign(state, { about: text, access: refusedAccess(e, text), problem: true, text: imageProblem(e.code) || 'Could not check this image. It is checked again when you continue.' })
       throw e
     }
   }

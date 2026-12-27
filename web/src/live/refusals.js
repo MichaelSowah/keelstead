@@ -41,6 +41,12 @@ export const errors = {
   port_reserved: 'A managed container uses this port. Choose another service.',
   port_range_overlap: 'The server’s temporary port range overlaps the local service range.',
   repository_locked: 'Changing the repository would change which code this site can run. The current binding is permanent.',
+  image_private: 'This image is private, or its name is wrong. Add a registry credential.',
+  credential_refused: 'The registry did not accept the saved user name and token. Replace the credential.',
+  two_factor_required: 'Private images need two-factor login. Turn it on under Security → Panel access.',
+  upgrade_required: 'Upgrade the server’s inventory first: keelstead inventory upgrade --to=31',
+  code_required: 'Enter the code from your authenticator too.',
+  code_used: 'This code was already used. Wait for the next one.',
   reauth_denied: 'Password incorrect. Enter your operator password again.',
   reauth_required: 'Confirm your password again to continue.'
 }

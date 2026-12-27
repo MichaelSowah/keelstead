@@ -17,6 +17,7 @@ import { calendarDay, sl } from '../../dashboard/model.js'
 import { serviceSite, targetLabel } from '../../dashboard/serving.js'
 import { changeView, isDatabase, isVariable } from '../changes'
 import { databaseFrom, variablesFrom } from './records.js'
+import { siteAccess } from './access.js'
 import { siteData } from './data.js'
 import { siteSetup } from './setup.js'
 import { siteUpdates, sleep } from './updates.js'
@@ -495,6 +496,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
     confirm, checkDomain: domain => domainError(domain, validDomain, exists) })
   siteSetup({ s, c, go: (...args) => go(...args) })
   const data = siteData({ s, c, curr, act: updates.act })
+  const access = siteAccess({ s, c, changePassword: manageOperator })
   const oneClick = site => site.container && !site.staging && !site.privateRecovery && site.rev > 0
   const deployment = (site, verb, ...rest) => ['restart', 'start'].includes(verb) && oneClick(site) ? updates.act(site, verb) : review(site, verb, ...rest)
   const review = (site, verb, candidate, memoryMiB) => {
@@ -541,7 +543,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
   const shown = (id) => s.sites.find((a) => a.id === id)
 
   watch(
-    () => [c.session.value, c.canLogin.value, c.busy.value, c.cooldown.value, c.notice.value, c.page.value],
+    () => [c.session.value, c.canLogin.value, c.busy.value, c.cooldown.value, c.notice.value, c.page.value, c.refused.value, c.twoFactor.value],
     () => {
       s.login = !c.session.value
       // A locked view need not have a challenge. Never mount a password
@@ -552,7 +554,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
       s.authBusy = c.busy.value || c.cooldown.value > 0
       s.loading = c.busy.value && !c.page.value
       s.siteProblem = c.busy.value || c.cooldown.value ? '' : c.notice.value
-      s.authFailure = s.login ? c.notice.value : ''
+      s.authFailure = s.login ? access.signInProblem() : ''
       if (!s.login && document.title === 'Keelstead · Operator console') sync()
       if (!s.login && c.notice.value) note(c.notice.value)
       // Signed out: no dialog or record stays on screen behind the sign-in form.
@@ -613,7 +615,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
       ['Site', jobTarget(job)],
       ['Source', sourceName(job.source)],
       ...(job.scope === 'site' && job.revision > 0 ? [['Requested revision', 'r' + job.revision]] : []),
-      ['Result', jobResult(job.state, job.resultCode, job.operation) + (job.acknowledged ? ' · Review acknowledged' : '')],
+      ['Result', jobResult(job.state, job.resultCode, job.operation, job) + (job.acknowledged ? ' · Review acknowledged' : '')],
       ['Submitted', job.submittedAt ? utc(job.submittedAt) : 'Unknown'],
       ...(job.startedAt ? [['Started', utc(job.startedAt)]] : []),
       ...(job.finishedAt ? [['Finished', utc(job.finishedAt)]] : []),
@@ -1188,9 +1190,10 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
     if (page === 'Activity') return router.push({ path: '/server/activity', hash: tab ? '#' + sl(tab) : '' })
     return router.push({ path: '/server', hash: '#' + sl(page) + (tab ? '/' + sl(tab) : '') })
   }
-  function login({ password }) {
+  function login({ password, code }) {
     if (!c.canLogin.value || c.busy.value || c.session.value) return
     c.password.value = password || ''
+    c.code.value = code || ''
     c.login()
   }
   async function shortcut(summary, verb) {
@@ -1224,6 +1227,14 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
     } catch (err) {
       if (!flight.signal.aborted) { panel.text = 'Could not verify this destination.'; c.lookupFailure(err) }
     } finally { reset() }
+  }
+  function manageOperator() {
+    cli(
+      'Operator account',
+      'Operator',
+      'keelstead operator reset\nkeelstead operator revoke',
+      'reset replaces the password and signs out every session. revoke signs out every session and keeps the password.'
+    )
   }
   function application(action, site) {
     open({
@@ -1304,14 +1315,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
     olderLogs() {
       if (s.sid) c.loadLogs(s.sid, logDay(), +s.limit, true)
     },
-    manageOperator() {
-      cli(
-        'Operator account',
-        'Operator',
-        'keelstead operator reset\nkeelstead operator revoke',
-        'reset replaces the password and signs out every session. revoke signs out every session and keeps the password.'
-      )
-    },
+    manageOperator,
     ...data,
     setupDestination() {
       cli(
@@ -1442,7 +1446,7 @@ const connected = {
     Services: ['System services', 'Runtimes'],
     Security: ['Panel access'],
     Users: ['Users & roles'],
-    Settings: ['General', 'Recovery', 'Updates', 'Database servers'],
+    Settings: ['General', 'Recovery', 'Updates', 'Database servers', 'Integrations'],
     'Storage & backups': ['Disk usage', 'Server recovery points', 'Schedules', 'Destinations', 'Restore', 'Retired sites'],
     Activity: ['Jobs', 'Audit trail', 'Deployments']
   },
