@@ -5,10 +5,13 @@ package inspect
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/keelstead/keelstead/internal/testutil"
 )
@@ -122,5 +125,55 @@ func TestSnapshotReadOnly(t *testing.T) {
 	files, e := os.ReadDir(dir)
 	if e != nil || len(files) != 1 {
 		t.Fatal(files, e)
+	}
+}
+
+// The agent may write to its queue while a reader holds it. SQLite keeps that
+// writer waiting until the reader is done, so its journal is still there then.
+func TestSnapshotWriterBehind(t *testing.T) {
+	testutil.RequireInspector(t)
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(dir, "db")
+	db, err := sql.Open("sqlite", p+"?_pragma=busy_timeout(3000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err = db.Exec("CREATE TABLE t(v)"); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Chmod(p, 0600); err != nil {
+		t.Fatal(err)
+	}
+	wrote := make(chan error, 1)
+	err = Snapshot(t.Context(), p, func(r Reader, _ int) error {
+		go func() { _, e := db.Exec("INSERT INTO t VALUES(1)"); wrote <- e }()
+		for range 1000 {
+			if _, e := os.Lstat(p + "-journal"); e == nil {
+				return nil
+			}
+			time.Sleep(time.Millisecond)
+		}
+		return errors.New("no write began")
+	})
+	if e := <-wrote; err != nil || e != nil {
+		t.Fatal(err, e)
+	}
+
+	// The journal of a killed writer stays, and the reader says so.
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	err = Snapshot(ctx, p, func(Reader, int) error { return os.WriteFile(p+"-journal", nil, 0600) })
+	if err == nil || err.Error() != "database sidecar present; retry after work settles" {
+		t.Fatal(err)
+	}
+	if err = os.Remove(p + "-journal"); err != nil {
+		t.Fatal(err)
 	}
 }

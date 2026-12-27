@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"golang.org/x/sys/unix"
 	_ "modernc.org/sqlite"
@@ -73,6 +74,11 @@ func (r Reader) QueryRowContext(ctx context.Context, q string, args ...any) row 
 	return r.source.QueryRowContext(ctx, q, args...)
 }
 
+var errSidecar = errors.New("database sidecar present; retry after work settles")
+
+// Longer than the agent waits for a lock on its queue.
+const settleTime = 5 * time.Second
+
 // Both production files use rollback journals. A read-only SQLite handle
 // alone can still create WAL sidecars. Reject WAL headers and recovery files
 // before SQLite opens the database in its private, root-owned directory.
@@ -89,7 +95,7 @@ func checkFile(path string, identity *unix.Stat_t) error {
 	name := filepath.Base(path)
 	for _, ext := range []string{"-journal", "-wal", "-shm"} {
 		if err := unix.Fstatat(int(dir.Fd()), name+ext, &st, unix.AT_SYMLINK_NOFOLLOW); !errors.Is(err, unix.ENOENT) {
-			return errors.New("database sidecar present; retry after work settles")
+			return errSidecar
 		}
 	}
 	file, err := Child(dir, name)
@@ -138,8 +144,19 @@ func Snapshot(ctx context.Context, path string, read func(Reader, int) error) er
 	if err = tx.Rollback(); err != nil {
 		return err
 	}
+	// Another program may have begun to write while read held this
+	// transaction. It could not finish before now, and read may have made a
+	// one-way change in another file. Only a journal that stays is a problem.
+	settled, stop := context.WithTimeout(ctx, settleTime)
+	defer stop()
+	for err = checkFile(path, &after); errors.Is(err, errSidecar) && settled.Err() == nil; err = checkFile(path, &after) {
+		select {
+		case <-settled.Done():
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
 	// A replacement with the same schema is still a different inventory.
-	if err = checkFile(path, &after); err != nil {
+	if err != nil {
 		return err
 	}
 	if before.Dev != after.Dev || before.Ino != after.Ino {
