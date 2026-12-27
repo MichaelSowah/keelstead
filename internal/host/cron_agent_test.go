@@ -241,3 +241,24 @@ func TestCronAgentOlderInventory(t *testing.T) {
 		}
 	}
 }
+
+// A minute whose start still waits is not over, however late the others are.
+func TestCronMinuteStaysOpen(t *testing.T) {
+	h := cronLab(t)
+	c := h.newCronAgent()
+	saved := func(want time.Time) {
+		t.Helper()
+		raw, e := os.ReadFile(h.host.cronMinute())
+		must(t, e)
+		if got := strings.TrimSpace(string(raw)); got != want.Format(time.RFC3339) {
+			t.Fatal(got, want)
+		}
+	}
+	one, two := minute0.Add(time.Minute), minute0.Add(2*time.Minute)
+	c.begin(one)
+	c.begin(two)
+	c.done(two)
+	saved(minute0)
+	c.done(one)
+	saved(one)
+}
