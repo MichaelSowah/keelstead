@@ -118,15 +118,17 @@ Future candidates include Rust, Java and .NET build presets, MariaDB and a previ
 | **[v0.4.1 · Shorter everyday steps](milestones/v0.4.1.md)** · Released | Add a PHP or Laravel site from a Docker image on one page, using a tag or a digest. Its PostgreSQL database is connected under the names Laravel expects. Choose **Only me for now**, open the private preview, then **Put online**. Deploy, restart, stop and roll back with one form or one confirmation. See progress and results on the same page, recent activity and **Visit site**. | Take a real Laravel image from **Add site** to online with no terminal and no knowledge of Keelstead's own variable names. Pass a separate security review of the private preview. Compare the steps for every action before and after. Prove that health checks, stale-plan checks, rollback and audit still hold, and that a restart keeps the site online. The [VPS rehearsal](milestones/v0.4.1.md#vps-rehearsal-passed--25-december-2026) passed. |
 | **[v0.4.2 · Databases and variables](milestones/v0.4.2.md)** · Released | Create PostgreSQL or MySQL databases with the names you type, more than one per site. Add and remove users. Connect from your own computer. Change passwords. Use **Save and restart** or **Save for later** for variables. | Keep existing databases working. Back up, restore, clone and mask both engines. Prove isolation between sites. The [VPS rehearsal](milestones/v0.4.2.md#vps-rehearsal-passed--27-december-2026) passed. |
 | **v0.4.3 · Build from your code** | Turn on two-factor login. Connect GitHub or enter a repository, or upload a ZIP. Use private Docker images. Review new commits and deploy them, or try them in staging first. | Ship two-factor login before the first stored GitHub or registry credential. Pass a separate security review: Keelstead runs other people's code on the host for the first time. Prove that a build cannot reach other sites, secrets or the host. |
-| **v0.4.4 · PHP version, engine and limits** | Choose the PHP version, FrankenPHP or PHP-FPM and the build preset. Set limits, directives, page optimization, port, health path and grace period. | Upgrade and reverse PHP 8.4 to 8.5 on both engines. Reverse a bad setting. |
-| **v0.4.5 · Domains, routing and background work** | Add aliases, change the main domain and import a certificate. Edit redirects, rewrites, headers and proxies. Add cron jobs. Run workers with your own command. | Check ownership, name conflicts and recovery after a failed change. Prove that cron jobs never overlap and pause during a deployment. |
+| **v0.4.4 · Domains, routing and background work** | Add aliases, change the main domain and import a certificate. Edit redirects, rewrites, headers and proxies. Add cron jobs. Run workers with your own command. | Check ownership, name conflicts and recovery after a failed change. Prove that cron jobs never overlap and pause during a deployment. |
+| **v0.4.5 · PHP version, engine and limits** | Choose the PHP version, FrankenPHP or PHP-FPM and the build preset. Set limits, directives, page optimization, port, health path and grace period. | Upgrade and reverse PHP 8.4 to 8.5 on both engines. Reverse a bad setting. |
 | **v0.4.6 · Files, protection, logs and cache** | Manage uploads and SFTP. Add basic authentication, IP and bot rules and Cloudflare-only access. Read and export every log source. Set cache policy and purge. Choose hourly or weekly backups. | Prove file and account isolation. Recover from a lockout. Pass the PHP finish line. |
 
 **Decisions carried into these releases**
 
 - **MySQL moves from v1.x to v0.4.2.** Many Laravel applications use it and WordPress needs it.
 - **GitHub moves from v1.x to v0.4.3.** Checking for new commits is an outgoing request, so the dashboard stays behind the SSH tunnel.
-- **Two-factor login comes first in v0.4.3,** before Keelstead stores GitHub or registry credentials and builds source code. Certificate import follows in v0.4.5. Team accounts stay in v0.8.
+- **Two-factor login comes first in v0.4.3,** before Keelstead stores GitHub or registry credentials and builds source code. Certificate import follows in v0.4.4. Team accounts stay in v0.8.
+- **Domains and routing come before the PHP version.** On 27 December 2026 v0.4.4 and v0.4.5 traded places. Domains, routing and cron jobs need nothing from v0.4.3, so both can be built at the same time. Choosing a PHP version needs the builder of v0.4.3.
+- **Two releases are built side by side,** each on its own branch: v0.4.3 with v0.4.4, then v0.4.5 with v0.4.6. They are reviewed, rehearsed and released one at a time, in order.
 - **Private preview is part of v0.4.1.** Nobody should have to publish a site to see whether it works, or point a domain at the server first. Keelstead already starts each release privately. The new work is a safe way for the signed-in operator to open it.
 - **v0.4.1 uses public Docker images,** as today. Private images need a stored credential, so they follow two-factor login in v0.4.3.
 - **One change to a site at a time.** Several sites can have deployments in progress. The host still switches releases one after another, so the second may show that it is waiting.
@@ -145,7 +147,7 @@ Future candidates include Rust, Java and .NET build presets, MariaDB and a previ
 | [v0.4.1](milestones/v0.4.1.md) · Released | Everyday actions · Add a Laravel site with its database · Private preview |
 | [v0.4.2](milestones/v0.4.2.md) · Released | Variables, database names and users · MySQL · Connections from your computer |
 | v0.4.3 | Two-factor login · Private images and GitHub builds · ZIP upload |
-| v0.4.5 | Domains and certificates · Routing · Cron jobs and worker commands |
+| v0.4.4 | Domains and certificates · Routing · Cron jobs and worker commands |
 | v0.4.6 | Files and SFTP · Protection · Logs, cache and backup schedules |
 
 **Still open: when to ask for the password.** Everyday actions should use one form or one clear confirmation. The v0.4.1 plan lists every action that asks for the password or a typed domain today, with a proposal and reason for each. The owner decides them one by one. Remembering a password for 15 minutes is one option. It needs its own security review, because an unlocked, signed-in computer could make changes during that time. Until a decision is made, today's rule stays for that action.
@@ -176,24 +178,24 @@ Keep the dashboard behind the SSH tunnel until two-factor login, an access revie
 
 ## Where the earlier release numbers went
 
-Documents and dashboard messages written before 24 December 2026 use the old numbers. Read them with this table. Dashboard messages that name a release are corrected in v0.4.1.
+Documents and dashboard messages written before 24 December 2026 use the old numbers. Read them with this table. The plans of v0.4.1 and v0.4.2 also came before v0.4.4 and v0.4.5 traded places: there, v0.4.4 means the PHP version and v0.4.5 means domains and routing. Dashboard messages that name a release are corrected in v0.4.1.
 
 | Earlier number | Work | Now |
 |---|---|---|
-| v0.4 | Runtime catalog and versions | v0.4.4 |
+| v0.4 | Runtime catalog and versions | v0.4.5 |
 | v0.4 | Two-factor login | v0.4.3 |
 | v0.4 | Python | v0.6.1 |
 | v0.4 | Accounts, roles, team audit | v0.8.1 |
 | v0.4 | Alerts | v0.8.2 |
-| v0.4.1 | Domains and SSL | v0.4.5 |
-| v0.4.2 | Scheduled tasks | v0.4.5 |
-| v0.4.3 | Routing rules | v0.4.5, static index and fallback in v0.5.2 |
+| v0.4.1 | Domains and SSL | v0.4.4 |
+| v0.4.2 | Scheduled tasks | v0.4.4 |
+| v0.4.3 | Routing rules | v0.4.4, static index and fallback in v0.5.2 |
 | v0.4.4 | Site protection | v0.4.6 |
 | v0.4.5 | Log sources and export, extra backup schedules | v0.4.6 |
 | v0.4.5 | Server panel | v0.8.2 |
 | v0.4.6 | Files and SFTP | v0.4.6 |
-| v0.4.7 | Runtime settings | v0.4.4 |
-| v0.5 | PHP-FPM, engine, build presets | v0.4.4 |
+| v0.4.7 | Runtime settings | v0.4.5 |
+| v0.5 | PHP-FPM, engine, build presets | v0.4.5 |
 | v0.5 | WordPress | v0.7.1 |
 | v0.5 | Signed releases and upgrades | v0.9.1 |
 | v0.6 | Docker Compose | v0.9.2 |
