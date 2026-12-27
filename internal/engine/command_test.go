@@ -4,6 +4,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/binary"
@@ -298,6 +299,23 @@ func TestCommandLimit(t *testing.T) {
 				t.Fatal(f.signals)
 			}
 		})
+	}
+}
+
+// A command has the memory of its version. The one of keelstead site run
+// belongs to none, and has what is saved for the site.
+func TestCommandMemory(t *testing.T) {
+	f, d, s := newCommandDocker(t)
+	s.MemoryMiB = 384
+	for _, limit := range []int64{0, 640} {
+		s.Candidate.Serving.MemoryMiB = limit
+		run := oneRun()
+		if err := d.StartCommand(t.Context(), s, pathOnly, run); err != nil {
+			t.Fatal(err)
+		}
+		if h := f.live["id-keelstead-"+run.ID].HostConfig; h.Memory != cmp.Or(limit, 384)<<20 || h.MemorySwap != h.Memory {
+			t.Error(limit, h.Memory>>20)
+		}
 	}
 }
 

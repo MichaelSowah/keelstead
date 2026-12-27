@@ -480,13 +480,13 @@ func (m SiteManager) promoteMigration(ctx context.Context, db *inventory.Store, 
 	}
 	pull, cancel := context.WithTimeout(ctx, 15*time.Minute)
 	defer cancel()
-	image, err := d.Pull(pull, p.Target.Image)
+	image, err := d.Pull(withLogins(pull, db, nil), p.Target.Image)
 	if err != nil {
 		return nil, err
 	}
 	// Its release does not exist yet. The web container of staging has the
 	// same image, and tells which programs are in it.
-	prod.Candidate = site.Candidate{Image: p.Target.Image, ImageID: image, Folder: p.Target.Folder, Config: prod.Config, Names: prod.Active.Names}
+	prod.Candidate = site.Candidate{Image: p.Target.Image, ImageID: image, Folder: p.Target.Folder, Config: prod.Config, Names: prod.Active.Names, Serving: prod.Serve(p.Target.Serving)}
 	stage.Candidate = stage.Active
 	x, err := m.planVersion(db, prod, stage, "", set, nil, nil)
 	if err == nil {

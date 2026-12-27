@@ -124,6 +124,7 @@ func (d *Docker) StartCommand(ctx context.Context, s site.Site, env site.Environ
 	if s.Allows(s.Candidate.Image) != nil {
 		return errors.New("invalid application command")
 	}
+	s = s.As(s.Candidate)
 	if err := d.checkMemory(ctx, s); err != nil {
 		return err
 	}

@@ -29,8 +29,10 @@ import (
 type commandLab struct {
 	runs    map[string]*labRun
 	started []string // The lines that really started, in order.
-	missing string   // A program that the image does not have.
-	lost    error    // Docker does not answer.
+	// The version of each command that started, in the same order.
+	versions []site.Candidate
+	missing  string // A program that the image does not have.
+	lost     error  // Docker does not answer.
 	// did decides how a command ends. at is called before each step of the
 	// engine, so a test can stop the agent between any two records.
 	did func(line string) engine.CommandResult
@@ -76,6 +78,7 @@ func (d *setupDocker) StartCommand(_ context.Context, s site.Site, env site.Envi
 	l.step("start", r.line())
 	r.result.State, r.result.Started = engine.CommandRunning, time.Now()
 	l.started = append(l.started, r.line())
+	l.versions = append(l.versions, s.Candidate)
 	return nil
 }
 
