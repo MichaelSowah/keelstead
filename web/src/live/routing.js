@@ -17,7 +17,7 @@ export function siteRouting({ s, c, change, read }) {
   function create(site) {
     let known = '', wanted = '', timer, sending = false, blocked = '', body
     // Counts edits and saves. An answer that began before one of them is old.
-    let turn = 0, again = false
+    let turn = 0, again
     const flight = new AbortController()
     const r = reactive({
       loading: true, unread: '', locked: '', managed: null, number: 0, draft: null, history: [], refresh: 0,
@@ -36,7 +36,7 @@ export function siteRouting({ s, c, change, read }) {
       const same = r.draft && known === wanted && equal(doc, JSON.parse(known))
       if (!same) known = wanted = JSON.stringify(doc)
       blocked = ''
-      body = undefined
+      body = again = undefined
       Object.assign(r, {
         loading: false, unread: '', managed: x.managed, number: x.draft?.number || 0, draft: same ? r.draft : copy(doc), activeLines: x.lines || [],
         savedLines: x.draft?.lines || x.lines || [], saving: false, error: x.draft?.error ? place(x.draft.error) : null,
@@ -59,8 +59,8 @@ export function siteRouting({ s, c, change, read }) {
         const x = await read(site, 'routing', 'routing')
         if (!x) return
         if (!x.document || !Array.isArray(x.history)) throw new Failure()
-        // Read once more when the save has ended.
-        if (r.unsaved) { again = true; return }
+        // Read once more when the save has ended, or the edit was undone.
+        if (r.unsaved) { again = { mine }; return }
         if (began !== turn) return reload(mine)
         if (mine && !equal(x.draft?.document || x.document, JSON.parse(known))) {
           r.error = { code: 'draft_changed', message: routeMessages.draft_changed }
@@ -74,6 +74,12 @@ export function siteRouting({ s, c, change, read }) {
         else r.error = { message: text }
       }
     }
+    function readAgain() {
+      if (!again) return
+      const { mine } = again
+      again = undefined
+      void reload(mine)
+    }
     // Every edit saves the whole document over the draft with this number.
     function save(doc) {
       if (r.locked || r.error?.code === 'draft_changed') return
@@ -83,6 +89,7 @@ export function siteRouting({ s, c, change, read }) {
       clearTimeout(timer)
       r.saving = sending || wanted !== known
       if (r.saving) timer = setTimeout(push, 400)
+      else readAgain()
     }
     async function push() {
       if (sending) return
@@ -111,10 +118,7 @@ export function siteRouting({ s, c, change, read }) {
       }
       sending = false
       r.saving = false
-      if (!failure) {
-        if (again) { again = false; void reload() }
-        return
-      }
+      if (!failure) return readAgain()
       // Somebody corrected the refused document while it was on its way.
       if (wanted !== blocked && !['draft_changed', 'unsaved'].includes(failure.code)) { r.saving = true; return push() }
       r.error = failure

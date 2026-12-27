@@ -295,6 +295,44 @@ test('a read that began before an edit never replaces the edit', async (t) => {
     assert.deepEqual([api.sent.at(-1)[1].number, r.error], [5, null])
   })
 })
+test('an edit that is undone during a read asks for that read again', async (t) => {
+  const mine = { number: 9, document: doc({ limit: 3 }), lines: ['three'], changes: ['limit'] }
+  const { api, ops } = await openConsole(t, 'Routing', { routing: routing({ draft: mine }) })
+  const r = ops.routing
+  await settled(() => !r.loading)
+  api.plans['routing-apply'] = ({ draft }) => ({ draft, lines: ['three'] })
+  api.answers.routing = routing({ active: 4, document: doc({ limit: 3 }), lines: ['three'], draft: undefined,
+    history: [{ number: 4, appliedAt: '2026-12-03T10:00:00Z', label: 'Changed limit', active: true }, { number: 2, appliedAt: '2026-12-01T10:00:00Z', label: 'First settings', active: false }] })
+  slow(100)
+  const reads = api.reads.length
+  const applied = r.apply(9)
+  await settled(() => api.reads.length > reads)
+  r.save(doc({ limit: 5 }))
+  await applied
+  r.save(doc({ limit: 3 }))
+  await settled(() => r.history[0].id === 4, 100)
+  assert.deepEqual([api.reads.length - reads, r.history.length, r.draft.limit, r.unsaved], [2, 2, 3, false])
+  assert(!api.sent.some(([a]) => a === 'routing/draft'))
+  r.save(doc({ limit: 3 }))
+  await wait(150)
+  assert.equal(api.reads.length - reads, 2)
+})
+test('an undone edit never takes the draft of another window', async (t) => {
+  const { api, ops } = await openConsole(t, 'Routing', { routing: routing({ draft: { number: 9, document: doc({ limit: 3 }), lines: ['three'], changes: ['limit'] } }) })
+  const r = ops.routing
+  await settled(() => !r.loading)
+  api.refuse['routing-apply'] = new Failure(409, 'stale_plan')
+  api.answers.routing = routing({ draft: { number: 10, document: doc({ limit: 4 }), lines: ['four'], changes: ['limit'] } })
+  slow(100)
+  const reads = api.reads.length
+  const applied = r.apply(9)
+  await settled(() => api.reads.length > reads)
+  r.save(doc({ limit: 5 }))
+  await applied
+  r.save(doc({ limit: 3 }))
+  await settled(() => r.error?.code === 'draft_changed', 100)
+  assert.deepEqual([r.draft.limit, r.number], [3, 9])
+})
 test('loading the newer draft gives up the refused one', async (t) => {
   const { api, ops } = await openConsole(t, 'Routing')
   const r = ops.routing
