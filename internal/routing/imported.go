@@ -240,10 +240,6 @@ func (c Caddy) HasCertificate(id string) bool {
 	return true
 }
 
-// storedMargin is how long a stored certificate must still be valid. Caddy
-// renews it in that time.
-const storedMargin = time.Hour
-
 // StoredCertificate reports whether Caddy's own storage holds a valid automatic
 // certificate for a name, with its key. A handshake cannot tell that as long as
 // an imported one is loaded. The key is never opened.
@@ -289,7 +285,10 @@ func (c Caddy) StoredCertificate(s site.Site, name string) bool {
 		}
 		now := time.Now()
 		got := describe(chain, name, roots, now)
-		return got.Status != "invalid" && got.NotAfter.Sub(now) > storedMargin
+		// Caddy renews in the last third. An older certificate that is due does
+		// not show that a new one can still be fetched, so wait for that one.
+		life := chain[0].NotAfter.Sub(chain[0].NotBefore)
+		return got.Status != "invalid" && got.NotAfter.Sub(now) > life/3
 	})
 }
 

@@ -226,7 +226,8 @@ func TestStoredCertificate(t *testing.T) {
 		want           bool
 	}{
 		"good":                   {want: true},
-		"short but enough":       {left: 2 * time.Hour, want: true},
+		"before its renewal":     {left: 5 * time.Hour, want: true},
+		"due for renewal":        {left: 4 * time.Hour},
 		"nearly over":            {left: 30 * time.Minute},
 		"over":                   {left: -time.Minute},
 		"for another name":       {owner: "www.shop.test"},
