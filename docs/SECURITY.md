@@ -149,6 +149,8 @@ The [security review](milestones/v0.4.1-plan.md#security-review) lists what was 
 - **Command lines are not secret.** They are stored as plain text and copied with a backup. Never write a password into one. Audit entries, jobs and logs hold only a fingerprint.
 - **Output is kept for 30 days,** at most the last 64 KiB for each command, and is never part of a backup. Keelstead removes the values of secret variables from it. It cannot recognize a secret that a program prints in another form.
 - **After a restore** no saved command runs until somebody confirms it.
+- **Cron jobs and workers with an own command** follow the same rules. Saving one asks for the password. Run now, stop, pause and resume do not, because they only use what was approved. The audit names the job and the run, never the command.
+- **Characters that a reader cannot see,** or that change the direction of the text, are refused in every command line, so nobody approves something else than what the screen shows.
 
 ### Operator backup authority
 

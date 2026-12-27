@@ -167,6 +167,8 @@ Keelstead serializes host changes. A new hostname requires a validated Caddyfile
 
 **From v0.4.4** a site can have settings of its own: redirects, rewrites, headers, compression, the largest request and an access log. The inventory keeps a typed document and never Caddyfile text. Keelstead writes the file from it, in a fixed order: access (empty until v0.4.7), redirects, one rewrite, application. The Caddyfile that the dashboard and `keelstead site routing show` display is written from the same document a second time, and a test compares it with the real file. A draft lives in `activity.db`, outside the inventory and the backups. Applying it reloads Caddy once. Later deployments and rollbacks need no reload.
 
+**Cron jobs, from v0.4.4.** The agent starts them, not systemd, because a timer catches up missed runs. A start writes its record to `activity.db` first and names the container after it, under the lock `cron.lock`. A change of the version writes a pause into the inventory and then reads the open records, while a start writes its record and then reads the pause. So one of the two always sees the other, whatever is killed. A run holds no lock on the host.
+
 Use the same saved startup file for reboot. Avoid mixing that policy with an independent [Caddy API resume configuration](https://caddyserver.com/docs/api). Configure Docker restart policies and host service ordering. Prove a cold boot with the management services disabled.
 
 ## Local database access

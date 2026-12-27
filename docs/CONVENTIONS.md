@@ -58,6 +58,8 @@ The installer, CLI and optional [local agent](JOBS.md) use these paths on Ubuntu
 | Application data | `/var/lib/keelstead/` | Persistent Keelstead state |
 | SQLite database | `/var/lib/keelstead/keelstead.db` | Inventory, deployment revisions and job history |
 | Drafts, cron runs and command output | `/var/lib/keelstead/activity.db` | In no backup. Safe to lose |
+| Cron start lock | `/var/lib/keelstead/cron.lock` | Empty. Held while a cron job starts. In no backup |
+| Last cron minute | `/var/lib/keelstead/cron.minute` | The last minute the agent looked at, to record missed runs. In no backup |
 | Agent queue | `/var/lib/keelstead/queue.db` | Local requests and status, excluded from host restores |
 | Metric history | `/var/lib/keelstead/metrics/history.bin` | Seven days of host CPU, memory, disk and load, fixed size, excluded from host backups |
 | Agent socket | `/run/keelstead/agent.sock` | Root-only Unix socket |

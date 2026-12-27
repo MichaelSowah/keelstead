@@ -134,6 +134,23 @@ A deployment with commands does this:
 
 For Laravel the migration is `php artisan migrate --force`, and the checks above stay as they are. A Laravel site from before v0.4.4 keeps the choice **Run database migrations** until you save commands.
 
+## Cron jobs and own workers
+
+**New in v0.4.4.** A PHP, Go, Node.js or Docker site can have up to 20 cron jobs, and workers with a command of your own. Both need [inventory schema 32](CLI.md#cron-jobs). The lines follow the same rules as [saved commands](#saved-commands): one program with its arguments, no shell and no passwords.
+
+- **Schedule.** Choose a template or write five fields. Times are in UTC. Lists, ranges, steps and names work, `@reboot` and seconds do not. If you set both day fields, a day counts when either one matches. The review shows the next three runs.
+- **Never twice.** If the previous run goes on, the new one is skipped and recorded, also with **Run now**.
+- **Missed runs are not caught up.** If Keelstead was not running, the history says so with one entry for the whole gap.
+- **At most four jobs run at once** on a server. Another one, or one without enough free memory, waits up to 60 seconds and is then skipped.
+- **Limit.** A job may take 1 minute to 24 hours, at first 60 minutes. Then it gets a stop signal and ends 10 seconds later.
+- **History.** Keelstead keeps 50 runs for each job and the last 64 KiB of output for 30 days. After three failures in a row, the site needs attention.
+
+**A new version and a running job.** A deployment, a promotion, a restart and a stop start no new jobs and wait up to 60 seconds for a running one. If it still runs, nothing changes and the old version stays online. Stop the job, or try again later. **A rollback does not wait:** it stops the job.
+
+**Workers.** Choose one of the templates or **Own command**. A change first lets the old workers finish, then starts the new ones, in one job. If a worker does not finish in its time, the old command stays. A command that you saved in the terminal before stays hidden on the screen until you save it again.
+
+**Off at first.** In a staging copy every cron job is off. After a restore it is off until you save it again with your password. If the scheduler of the application is on, a cron job with `schedule:run` would do the same work twice, and Keelstead warns you.
+
 ### Go HTTP service
 
 ```bash

@@ -729,6 +729,19 @@ keelstead site commands set orders.example.com --migration='php artisan migrate 
 - **Only deployments from the dashboard, setups and promotions run them.** `site activate`, `site deploy` and CI do not.
 - **After a restore** the commands wait until you save them again.
 
+## Cron jobs
+
+**New in v0.4.4.** [Cron jobs](DEPLOYMENT.md#cron-jobs-and-own-workers) are created and changed in the dashboard. They need inventory schema 32: run `keelstead inventory upgrade --to=32` first. `JOB` is the name of a job, in quotes if it has spaces.
+
+| Command | Behavior |
+|---|---|
+| `keelstead site cron list DOMAIN` | Print each job with its command, next run and last result. |
+| `keelstead site cron run DOMAIN JOB` | Start it now, wait for it, and print its output. The exit code is that of the job, or 1 if it was skipped or stopped. |
+| `keelstead site cron pause DOMAIN JOB` | Turn it off. A run that has started goes on. |
+| `keelstead site cron resume DOMAIN JOB` | Turn it on again. |
+
+**Ctrl+C does not stop a job** that `run` started. The agent records how it ends. Stop it in the dashboard.
+
 ## Site creation and deployment
 
 For PHP, Go, Node.js and Docker Image, register the domain, authorize a repository, deploy privately and then activate the specific candidate. See the [examples](DEPLOYMENT.md#common-container-behavior). Static sites and proxies use [their own deployment inputs](#static-and-proxy-candidates) with the same activation command.
