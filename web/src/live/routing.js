@@ -8,17 +8,22 @@ import { refusal } from './refusals.js'
 import { sleep } from './updates.js'
 
 const when = (time) => time ? time.slice(0, 16).replace('T', ' ') + ' UTC' : ''
+// The same settings, whatever the order of their names.
+const sorted = (x) => Array.isArray(x) ? x.map(sorted) : x && typeof x === 'object' ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, sorted(x[k])])) : x
+const equal = (a, b) => JSON.stringify(sorted(a)) === JSON.stringify(sorted(b))
 const place = (x) => ({ code: x.code, ...(x.area && Number.isSafeInteger(x.row) && { area: x.area, row: x.row, field: x.field || '' }) })
 
 export function siteRouting({ s, c, change, read }) {
   function create(site) {
     let known = '', wanted = '', timer, sending = false, blocked = '', body
+    // Counts edits and saves. An answer that began before one of them is old.
+    let turn = 0, again = false
     const flight = new AbortController()
     const r = reactive({
       loading: true, unread: '', locked: '', managed: null, number: 0, draft: null, history: [], refresh: 0,
       savedLines: [], activeLines: [], saving: false, busy: false, error: null, done: '',
       lines(doc) { return JSON.stringify(doc) === JSON.stringify(r.history[0]?.data) ? r.activeLines : r.savedLines },
-      save, load: () => reload(), reload: () => reload(true), apply, version
+      save, load, reload: () => reload(), apply, version
     })
     Object.defineProperty(r, 'unsaved', { get: () => sending || known !== wanted })
     function show(x) {
@@ -27,23 +32,35 @@ export function siteRouting({ s, c, change, read }) {
       const active = x.history.find((v) => v.active)
       const versions = active ? [active, ...x.history.filter((v) => v !== active)] : [{ number: x.active || 0, appliedAt: '', label: 'Settings in use' }, ...x.history]
       const doc = kept || x.document
-      known = wanted = JSON.stringify(doc)
+      // The page keeps what is open on it if nothing changed.
+      const same = r.draft && known === wanted && equal(doc, JSON.parse(known))
+      if (!same) known = wanted = JSON.stringify(doc)
       blocked = ''
       body = undefined
       Object.assign(r, {
-        loading: false, unread: '', managed: x.managed, number: x.draft?.number || 0, draft: copy(doc), activeLines: x.lines || [],
+        loading: false, unread: '', managed: x.managed, number: x.draft?.number || 0, draft: same ? r.draft : copy(doc), activeLines: x.lines || [],
         savedLines: x.draft?.lines || x.lines || [], saving: false, error: x.draft?.error ? place(x.draft.error) : null,
         locked: upgradeNote(x.upgrade) || (site.privateRecovery ? 'Not available for this copy.' : ''),
         history: versions.map((v, i) => ({ id: v.number, when: when(v.appliedAt), label: v.label, ...(!i && { data: x.document }) })),
-        refresh: r.refresh + 1
+        refresh: r.refresh + (same ? 0 : 1)
       })
     }
-    async function reload(quiet) {
-      if (!quiet) r.done = ''
+    // The person asks for what the server has, so an unsaved draft is given up.
+    function load() {
+      clearTimeout(timer)
+      if (!sending) { wanted = known; body = undefined; r.saving = false }
+      r.done = ''
+      return reload()
+    }
+    async function reload() {
+      const began = turn
       try {
         const x = await read(site, 'routing', 'routing')
         if (!x) return
         if (!x.document || !Array.isArray(x.history)) throw new Failure()
+        // Read once more when the save has ended.
+        if (r.unsaved) { again = true; return }
+        if (began !== turn) return reload()
         show(x)
       } catch {
         const text = 'Could not read the routing settings. Try again.'
@@ -55,7 +72,7 @@ export function siteRouting({ s, c, change, read }) {
     function save(doc) {
       if (r.locked || r.error?.code === 'draft_changed') return
       wanted = JSON.stringify(doc)
-      if (wanted !== known) r.done = ''
+      if (wanted !== known) { turn++; r.done = '' }
       if (wanted !== blocked) r.error = null
       clearTimeout(timer)
       r.saving = sending || wanted !== known
@@ -72,6 +89,7 @@ export function siteRouting({ s, c, change, read }) {
           const x = await c.applicationRequest('routing/draft', site.id, flight.signal, body)
           if (!Number.isSafeInteger(x.number)) throw new Failure()
           known = JSON.stringify(body.document)
+          turn++
           body = undefined
           misses = 0
           Object.assign(r, { error: null, number: x.number, draft: JSON.parse(known), savedLines: x.lines || r.activeLines })
@@ -87,7 +105,10 @@ export function siteRouting({ s, c, change, read }) {
       }
       sending = false
       r.saving = false
-      if (!failure) return
+      if (!failure) {
+        if (again) { again = false; void reload() }
+        return
+      }
       // Somebody corrected the refused document while it was on its way.
       if (wanted !== blocked && !['draft_changed', 'unsaved'].includes(failure.code)) { r.saving = true; return push() }
       r.error = failure
@@ -101,7 +122,7 @@ export function siteRouting({ s, c, change, read }) {
         accept: (plan) => plan.draft === number && JSON.stringify(plan.lines || []) === lines,
         failed: (code, text) => ({ code: Object.hasOwn(routeMessages, code) ? code : 'other', message: text })
       })
-      if (ok) await reload(true)
+      if (ok) await reload()
     }
     // An older version becomes the draft, which the page then saves as usual.
     async function version(id) {

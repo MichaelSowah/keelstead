@@ -18,7 +18,7 @@ const [shop, job, draft, cronId] = [1, 2, 3, 4].map((n) => String(n).repeat(8) +
 const digest = 'd'.repeat(64)
 const upgrade = 'keelstead inventory upgrade --to=32'
 const wait = (ms) => new Promise((done) => setTimeout(done, ms))
-const settled = async (check) => { for (let i = 0; i < 300 && !check(); i++) await wait(10); assert(check(), 'timed out') }
+const settled = async (check, tries = 1500) => { for (let i = 0; i < tries && !check(); i++) await wait(10); assert(check(), 'timed out') }
 const name = (domain, more = {}) => ({ domain, name: domain, main: domain === 'shop.test', mode: 'serve', source: 'automatic', status: 'issued', issuer: 'letsencrypt', expiresAt: '2027-05-01T00:00:00Z', dns: 'here', ...more })
 const doc = (more = {}) => ({ https: true, redirect: '301', index: 'index.html', rules: [], limit: null, ...more })
 const routing = (more = {}) => ({ active: 2, document: doc(), lines: ['shop.test {', '}'], draft: { number: 4, changes: [] }, names: [], managed: { domain: 'shop.test', type: 'php', port: 8080, healthPath: '/up', online: true },
@@ -255,6 +255,51 @@ test('applying confirms the lines on screen, and an older version becomes the dr
 
 const line = (text, limit = 5, missing = false) => ({ text, limit, words: text.split(' '), missing })
 const saved = (more = {}) => ({ set: 3, approved: true, saved: '2026-12-01T10:00:00Z', migration: line('php artisan migrate --force', 15), commands: [line('php artisan app:sync')], database: 'shop', ...more })
+// A read of the routing settings that takes this long.
+function slow(ms) {
+  const send = globalThis.fetch
+  globalThis.fetch = async (url) => { const x = await send(url); if (String(url).endsWith('/routing')) await wait(ms); return x }
+}
+test('a read that began before an edit never replaces the edit', async (t) => {
+  for (const [ms, later] of [[100, 0], [700, 0], [700, 9]]) await t.test(ms + ' ms, ' + later, async (t) => {
+    const { s, api, ops } = await openConsole(t, 'Routing')
+    const r = ops.routing
+    await settled(() => !r.loading)
+    api.plans['routing/draft'] = ({ number, document }) => {
+      api.answers.routing = routing({ draft: { number: number + 1, document, lines: ['x'], changes: ['limit'] } })
+      return { number: number + 1, lines: ['x'], changes: ['limit'] }
+    }
+    // The page opens again and reads. The person edits at once.
+    slow(ms)
+    s.page = 'Overview'
+    await nextTick()
+    s.page = 'Routing'
+    await nextTick()
+    const { refresh } = r, reads = api.reads.length
+    r.save(doc({ limit: 5 }))
+    if (later) { await wait(300); r.save(doc({ limit: later })) }
+    await wait(500)
+    await settled(() => !r.unsaved)
+    await settled(() => api.reads.length > reads)
+    await wait(ms + 50)
+    assert.deepEqual([r.draft.limit, r.number, r.error, r.unsaved, r.refresh], [later || 5, 5, null, false, refresh])
+    r.save(doc({ limit: 7 }))
+    await settled(() => !r.unsaved)
+    assert.deepEqual([api.sent.at(-1)[1].number, r.error], [5, null])
+  })
+})
+test('loading the newer draft gives up the refused one', async (t) => {
+  const { api, ops } = await openConsole(t, 'Routing')
+  const r = ops.routing
+  await settled(() => !r.loading)
+  api.refuse['routing/draft'] = new Failure(409, 'draft_changed')
+  r.save(doc({ limit: 9 }))
+  await settled(() => r.error)
+  api.answers.routing = routing({ draft: { number: 8, document: doc({ limit: 3 }), lines: ['three'], changes: ['limit'] } })
+  await r.load()
+  assert.deepEqual([r.draft.limit, r.number, r.error, r.unsaved], [3, 8, null, false])
+})
+
 test('saving commands asks for the password, sends plain lines and runs nothing', async (t) => {
   const { api, ops } = await openConsole(t, 'Deployments', { commands: saved() })
   const m = ops.commands
