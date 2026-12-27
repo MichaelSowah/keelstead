@@ -1,0 +1,583 @@
+package agent
+
+import (
+	"context"
+	"fmt"
+	"github.com/google/uuid"
+	"github.com/keelstead/keelstead/internal/inventory"
+	"github.com/keelstead/keelstead/internal/management"
+	"github.com/keelstead/keelstead/internal/site"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Domains, routing, commands, cron jobs and workers of the lab sites. The data
+// lives here, and everything around it is the real API and the real queue.
+// The server of site 3 still has the older saved data.
+const labUpgrade = "keelstead inventory upgrade --to=32"
+
+type labRouting struct {
+	active, number int64
+	document       management.RoutingDocument
+	draft          *management.RoutingDocument
+	history        []management.RoutingVersionDetail
+}
+type labCron struct {
+	management.CronJob
+	runs []management.CronRun
+	seen int
+}
+
+var ops = struct {
+	sync.Mutex
+	names    map[string][]management.Domain
+	routing  map[string]*labRouting
+	commands map[string]*management.CommandState
+	planned  map[string][]management.PlannedCommand
+	results  map[string][]management.CommandResult
+	cron     map[string][]*labCron
+	workers  map[string]map[string]management.ProcessGroup
+}{names: map[string][]management.Domain{}, routing: map[string]*labRouting{}, commands: map[string]*management.CommandState{},
+	planned: map[string][]management.PlannedCommand{}, results: map[string][]management.CommandResult{}, cron: map[string][]*labCron{},
+	workers: map[string]map[string]management.ProcessGroup{}}
+
+// A stand-in with another shape would be ignored without a word.
+var _ interface {
+	routingHost
+	cronHost
+	ManagementCommands(context.Context, string) (management.CommandState, error)
+	ManagementCommandResults(context.Context, string) ([]management.CommandResult, error)
+} = demoHost{}
+
+func labOlder(id string) bool { return id == sample(3).ID }
+func labTime(ago time.Duration) string {
+	return time.Now().Add(-ago).UTC().Format(time.RFC3339)
+}
+
+// Every site has its own name and one more.
+func labNames(id string, main management.Domain) []management.Domain {
+	list, ok := ops.names[id]
+	if !ok {
+		main.Name, main.Main, main.Mode, main.Source, main.DNS = main.Domain, true, "serve", "automatic", "here"
+		list = []management.Domain{main}
+		if id == sample(0).ID {
+			more := main
+			more.Domain, more.Name, more.Main, more.Mode = "www."+main.Domain, "www."+main.Domain, false, "redirect"
+			list = append(list, more)
+		}
+		ops.names[id] = list
+	}
+	return slices.Clone(list)
+}
+
+func labLines(domain string, d management.RoutingDocument) []string {
+	out := []string{domain + " {"}
+	for _, r := range d.Rules {
+		out = append(out, "	"+strings.ToLower(strings.TrimSpace(r.Type+" "+r.Path+" "+r.Dest+" "+r.Code)))
+	}
+	if d.Limit != nil {
+		out = append(out, fmt.Sprintf("	request_body %dMB", *d.Limit))
+	}
+	return append(out, "	reverse_proxy 127.0.0.1:20000", "}")
+}
+func (h demoHost) labRouting(id string) (*labRouting, management.Environment) {
+	e, _ := h.ManagementEnvironment(context.Background(), id)
+	r, ok := ops.routing[id]
+	if !ok {
+		first := management.RoutingOf(nil, 0, e.Type)
+		r = &labRouting{active: 1, number: 1, document: first}
+		r.history = []management.RoutingVersionDetail{{RoutingVersion: management.RoutingVersion{Number: 1, Applied: labTime(48 * time.Hour), Label: "First settings", Active: true}, Document: first, Lines: labLines(e.Domain, first)}}
+		ops.routing[id] = r
+	}
+	return r, e
+}
+func (r *labRouting) saved(domain string) management.RoutingDraft {
+	out := management.RoutingDraft{Number: r.number, Changes: []string{}}
+	if r.draft != nil {
+		out.Document, out.Lines, out.Changes, out.Saved = r.draft, labLines(domain, *r.draft), management.RoutingChanges(r.document, *r.draft), labTime(0)
+	}
+	return out
+}
+func (h demoHost) ManagementRouting(_ context.Context, id string) (management.RoutingState, error) {
+	ops.Lock()
+	defer ops.Unlock()
+	r, e := h.labRouting(id)
+	out := management.RoutingState{Active: r.active, Document: r.document, Lines: labLines(e.Domain, r.document), Draft: r.saved(e.Domain), Names: []management.RoutingName{}, History: []management.RoutingVersion{},
+		Managed: management.RoutingFacts{Domain: e.Domain, Type: e.Type, Port: 8080, Health: "/health", Online: e.State == "public-active"}}
+	for _, v := range slices.Backward(r.history) {
+		out.History = append(out.History, v.RoutingVersion)
+	}
+	if labOlder(id) {
+		out.Refusal, out.Upgrade = "needs_32", labUpgrade
+	}
+	return out, nil
+}
+func (h demoHost) ManagementRoutingVersion(_ context.Context, id string, n int64) (management.RoutingVersionDetail, error) {
+	ops.Lock()
+	defer ops.Unlock()
+	r, _ := h.labRouting(id)
+	for _, v := range r.history {
+		if v.Number == n {
+			return v, nil
+		}
+	}
+	return management.RoutingVersionDetail{}, site.ErrMissing
+}
+func (h demoHost) ManagementRoutingDraft(_ context.Context, id string, in management.RoutingSave) (management.RoutingDraft, error) {
+	ops.Lock()
+	defer ops.Unlock()
+	r, e := h.labRouting(id)
+	d, err := management.ParseRoutingDocument(in.Document, e.Type)
+	if err == nil {
+		_, _, err = d.Settings(e.Type, "/health")
+	}
+	if err != nil {
+		return management.RoutingDraft{}, err
+	}
+	// The same save again gets the same answer.
+	if in.Number == r.number-1 && r.draft != nil && r.draft.Same(d) {
+		return r.saved(e.Domain), nil
+	}
+	if in.Number != r.number {
+		return management.RoutingDraft{}, Refusal("draft_changed")
+	}
+	r.number, r.draft = r.number+1, &d
+	return r.saved(e.Domain), nil
+}
+
+func labCommand(text string, limit int) management.CommandLine {
+	words, _ := site.CommandWords(text)
+	return management.CommandLine{Text: text, Words: words, Limit: limit, Missing: len(words) > 0 && words[0] == "composer"}
+}
+func labCommands(id string) *management.CommandState {
+	v, ok := ops.commands[id]
+	if !ok {
+		v = &management.CommandState{Commands: []management.CommandLine{}, Database: "app"}
+		ops.commands[id] = v
+	}
+	return v
+}
+func (h demoHost) ManagementCommands(_ context.Context, id string) (management.CommandState, error) {
+	ops.Lock()
+	defer ops.Unlock()
+	if kind := kindOf(id); kind == "static" || kind == "proxy" {
+		return management.CommandState{}, Refusal("invalid")
+	}
+	if labOlder(id) {
+		return management.CommandState{Commands: []management.CommandLine{}, Upgrade: labUpgrade}, nil
+	}
+	out := *labCommands(id)
+	out.CISkipped = id == sample(13).ID
+	return out, nil
+}
+func (h demoHost) ManagementCommandResults(_ context.Context, job string) ([]management.CommandResult, error) {
+	ops.Lock()
+	defer ops.Unlock()
+	return ops.results[job], nil
+}
+func planCommands(id string, p *management.DeploymentPlan, set site.CommandSet, number int64, approved bool, omit []int) {
+	p.Set, p.Approved = number, approved
+	add := func(n int, c site.Command) {
+		v := labCommand(c.Text, c.Limit)
+		p.Commands = append(p.Commands, management.PlannedCommand{Position: n, Migration: n == 0, Text: v.Text, Words: v.Words, Limit: v.Limit, Include: !slices.Contains(omit, n), Missing: v.Missing})
+	}
+	if set.Migration != nil {
+		add(0, *set.Migration)
+		p.BackupRequired = !slices.Contains(omit, 0)
+	}
+	for i, c := range set.Commands {
+		add(i+1, c)
+	}
+	ops.planned[id] = p.Commands
+}
+func labSet(v *management.CommandState) (out site.CommandSet) {
+	if v.Migration != nil {
+		out.Migration = &site.Command{Text: v.Migration.Text, Limit: v.Migration.Limit}
+	}
+	for _, c := range v.Commands {
+		out.Commands = append(out.Commands, site.Command{Text: c.Text, Limit: c.Limit})
+	}
+	return
+}
+
+// opsPlan completes the review of an action of these screens.
+func (h demoHost) opsPlan(p *management.DeploymentPlan, id, op string, in management.Selection) error {
+	names, _ := h.ManagementDomains(context.Background(), id)
+	ops.Lock()
+	defer ops.Unlock()
+	older := Refusal("needs_32")
+	switch op {
+	case "update", "activate", "stage-activate", "stage-promote":
+		// Site 24 waits with a private version whose site has a saved migration.
+		delete(ops.planned, id)
+		v := labCommands(id)
+		if v.Set == 0 {
+			return nil
+		}
+		planCommands(id, p, labSet(v), v.Set, v.Approved, in.Omit)
+		runs := slices.ContainsFunc(p.Commands, func(c management.PlannedCommand) bool { return c.Include })
+		if runs && !v.Approved {
+			return Refusal("commands_unapproved")
+		}
+		if op == "activate" && p.BackupRequired {
+			return Refusal("migration_needs_deployment")
+		}
+		p.BackupRequired = p.BackupRequired && op == "update"
+	case "publish":
+		p.CommandsChanged = strings.HasPrefix(in.Address, "changed.")
+	case management.SaveCommands:
+		if labOlder(id) {
+			return older
+		}
+		if in.CommandSet.Valid() != nil {
+			return site.InField(management.FieldCommands, Refusal("invalid"))
+		}
+		v := labCommands(id)
+		planCommands(id, p, *in.CommandSet, v.Set, true, nil)
+	case management.SaveCron, management.RemoveCron, management.PauseCron, management.ResumeCron:
+		if labOlder(id) {
+			return older
+		}
+		if op != management.SaveCron {
+			j := cronOf(id, in.CronJob)
+			if j == nil {
+				return Refusal("not_found")
+			}
+			if j.Running && op == management.RemoveCron {
+				return Refusal("job_running")
+			}
+			p.Cron = &management.CronReview{ID: j.ID, Name: j.Name, Schedule: j.Schedule, Template: j.Template, On: j.On, Next: j.Next}
+			return nil
+		}
+		schedule, err := site.ParseSchedule(in.Cron.Schedule)
+		if err != nil {
+			return site.InField(management.FieldCronSchedule, Refusal("invalid"))
+		}
+		if slices.ContainsFunc(labJobs(id), func(j *labCron) bool { return j.Name == in.Cron.Name && j.ID != in.Cron.ID }) {
+			return Refusal("name_taken")
+		}
+		p.Cron = &management.CronReview{ID: in.Cron.ID, Name: in.Cron.Name, Schedule: schedule.String(), Template: schedule.Template(), On: in.Cron.On, Next: labNext(schedule)}
+	case management.SaveWorker:
+		p.Current = 0
+		if g, ok := labWorkers(h, id)[in.Group]; ok {
+			p.Current = g.Desired
+		}
+		p.Definition = in.Definition
+		if in.Definition == management.OwnWorker {
+			if labOlder(id) {
+				return older
+			}
+			words, err := site.CommandWords(in.Command)
+			if err != nil {
+				return site.InField(management.FieldCommand, Refusal("invalid"))
+			}
+			if words[0] == "composer" {
+				return Refusal("definition_missing")
+			}
+			p.Command = words
+		}
+	case management.RoutingApply:
+		if labOlder(id) {
+			return older
+		}
+		r, e := h.labRouting(id)
+		if r.draft == nil || in.RoutingDraft != r.number {
+			return Refusal("draft_changed")
+		}
+		p.RoutingDraft, p.Changes, p.CurrentLines, p.Lines = r.number, management.RoutingChanges(r.document, *r.draft), labLines(e.Domain, r.document), labLines(e.Domain, *r.draft)
+	case management.AddNames, management.EditNames, management.RemoveNames, management.ChangeMainName, management.InstallCertificate, management.AutomaticCertificate:
+		if labOlder(id) {
+			return older
+		}
+		chosen := in.Names
+		if in.All {
+			for _, d := range names {
+				chosen = append(chosen, d.Domain)
+			}
+		}
+		for _, n := range chosen {
+			v := management.NameReview{Name: n, DNS: "here"}
+			switch {
+			case op != management.AddNames:
+				v.DNS = ""
+			case strings.HasPrefix(n, "missing."):
+				v.DNS, v.Refused = "missing", "dns_missing"
+			case strings.HasPrefix(n, "proxy."):
+				v.DNS = "elsewhere"
+			case strings.HasPrefix(n, "taken."):
+				v.Refused = "domain_taken"
+			}
+			p.Names = append(p.Names, v)
+		}
+		p.Reload = true
+		p.Restarts, p.MovesAddress = op == management.ChangeMainName, op == management.ChangeMainName
+		if op == management.InstallCertificate {
+			if in.Certificate != nil && strings.Contains(string(in.Certificate.Certificate), "other-key") {
+				return Refusal("key_mismatch")
+			}
+			at := time.Date(2027, 6, 1, 0, 0, 0, 0, time.UTC)
+			p.Certificate = &management.CertificateReview{Issuer: "Lab CA", ValidFrom: at.AddDate(-1, 0, 0).Format(time.RFC3339), ExpiresAt: at.Format(time.RFC3339),
+				Fingerprint: strings.Repeat("ab", 32), Covered: chosen, Missing: []string{}, Trusted: true}
+		}
+	}
+	return nil
+}
+
+// opsFinish does what the executor of a real server does for these actions.
+func (h demoHost) opsFinish(job, id, op string) (out Result) {
+	in := choice(id + op)
+	out.State = Success
+	names, _ := h.ManagementDomains(context.Background(), id)
+	ops.Lock()
+	defer ops.Unlock()
+	mode := func(m string) string { return map[bool]string{true: "redirect", false: "serve"}[m == management.NameRedirects] }
+	each := func(change func(*management.Domain)) {
+		for i := range names {
+			if in.All || slices.Contains(in.Names, names[i].Domain) {
+				change(&names[i])
+			}
+		}
+	}
+	switch op {
+	case "update", "activate", "stage-activate", "stage-promote":
+		ops.results[job] = nil // Two reads can finish the same job.
+		for _, c := range ops.planned[id] {
+			r := management.CommandResult{Position: c.Position, Migration: c.Migration, Text: c.Text, Words: c.Words, State: "skipped"}
+			if c.Include && out.State == Success {
+				r.State, r.ExitCode, r.Duration, r.StartedAt, r.Output = "done", new(int), new(int64(2)), labTime(0), "<b>Finished</b> "+c.Text
+				if c.Words[0] == "false" {
+					r.State, r.ExitCode, out = "command_failed", new(1), Result{State: Failed, Info: "command_failed"}
+				}
+			}
+			ops.results[job] = append(ops.results[job], r)
+		}
+	case management.SaveCommands:
+		v := labCommands(id)
+		v.Set, v.Approved, v.Saved, v.Migration, v.Commands = v.Set+1, true, labTime(0), nil, []management.CommandLine{}
+		if m := in.CommandSet.Migration; m != nil {
+			line := labCommand(m.Text, m.Limit)
+			v.Migration = &line
+		}
+		for _, c := range in.CommandSet.Commands {
+			v.Commands = append(v.Commands, labCommand(c.Text, c.Limit))
+		}
+	case management.SaveCron:
+		schedule, _ := site.ParseSchedule(in.Cron.Schedule)
+		j := cronOf(id, in.Cron.ID)
+		if j == nil {
+			j = &labCron{CronJob: management.CronJob{ID: uuid.NewString()}}
+			ops.cron[id] = append(ops.cron[id], j)
+		}
+		j.Name, j.Schedule, j.Template, j.On, j.Approved, j.Next = in.Cron.Name, schedule.String(), schedule.Template(), in.Cron.On, true, labNext(schedule)
+		j.Command = labCommand(in.Cron.Command.Text, in.Cron.Command.Limit)
+	case management.RemoveCron:
+		ops.cron[id] = slices.DeleteFunc(ops.cron[id], func(j *labCron) bool { return j.ID == in.CronJob })
+	case management.PauseCron, management.ResumeCron:
+		cronOf(id, in.CronJob).On = op == management.ResumeCron
+	case management.SaveWorker:
+		g := management.ProcessGroup{Group: in.Group, Definition: in.Definition, Drain: in.Drain, Desired: in.Replicas, Running: in.Replicas, State: "running", Queues: in.Queues}
+		if in.Definition == management.OwnWorker {
+			g.Command, _ = site.CommandWords(in.Command)
+		}
+		labWorkers(h, id)[in.Group] = g
+	case management.RoutingApply:
+		r, e := h.labRouting(id)
+		label := management.RoutingLabel(management.RoutingChanges(r.document, *r.draft))
+		for i := range r.history {
+			r.history[i].Active = false
+		}
+		r.active, r.document, r.draft = r.active+1, *r.draft, nil
+		r.history = append(r.history, management.RoutingVersionDetail{RoutingVersion: management.RoutingVersion{Number: r.active, Applied: labTime(0), Label: label, Active: true}, Document: r.document, Lines: labLines(e.Domain, r.document)})
+	case management.AddNames:
+		for _, n := range in.Names {
+			names = append(names, management.Domain{Domain: n, Name: n, Status: "waiting", Mode: mode(in.Mode), Source: "automatic", DNS: "here"})
+		}
+	case management.EditNames:
+		each(func(d *management.Domain) { d.Mode = mode(in.Mode) })
+	case management.RemoveNames:
+		names = slices.DeleteFunc(names, func(d management.Domain) bool { return slices.Contains(in.Names, d.Domain) })
+	case management.InstallCertificate:
+		at := labTime(-20 * 24 * time.Hour)
+		each(func(d *management.Domain) {
+			d.Source, d.Status, d.Issuer, d.ExpiresAt, d.Fingerprint = "imported", "renew_by_hand", "Lab CA", &at, strings.Repeat("ab", 32)
+		})
+	case management.AutomaticCertificate:
+		each(func(d *management.Domain) {
+			d.Source, d.Status, d.Issuer, d.ExpiresAt, d.Fingerprint = "automatic", "waiting", "", nil, ""
+		})
+	default:
+		return
+	}
+	if management.NameAction(op) {
+		ops.names[id] = names
+	}
+	return
+}
+
+func labNext(s site.Schedule) []string {
+	out := []string{}
+	for _, t := range s.Next(time.Now(), 3) {
+		out = append(out, t.Format(time.RFC3339))
+	}
+	return out
+}
+
+// Site 0 has one job that keeps failing, one that a restore brought back, and
+// one run whose reason this dashboard does not know.
+func labJobs(id string) []*labCron {
+	if _, ok := ops.cron[id]; !ok && id == sample(0).ID {
+		daily, _ := site.ParseSchedule("0 0 * * *")
+		job := func(name string, approved bool) *labCron {
+			return &labCron{CronJob: management.CronJob{ID: uuid.NewString(), Name: name, Schedule: daily.String(), Template: daily.Template(), Command: labCommand("php artisan "+strings.ToLower(name), 60), On: true, Approved: approved, Next: labNext(daily)}}
+		}
+		report := job("Report", true)
+		report.Failing = true
+		for n := range 3 {
+			report.runs = append(report.runs, management.CronRun{ID: uuid.NewString(), Start: labTime(time.Duration(n+1) * 24 * time.Hour), State: "failed", ExitCode: new(1), Duration: new(int64(75)), Output: "<i>No recipients</i>", Cut: n == 0})
+		}
+		report.runs = append(report.runs, management.CronRun{ID: uuid.NewString(), Start: labTime(96 * time.Hour), State: "skipped", Reason: "newer_reason"})
+		ops.cron[id] = []*labCron{report, job("Restored", false)}
+	}
+	return ops.cron[id]
+}
+func cronOf(id, job string) *labCron {
+	for _, j := range labJobs(id) {
+		if j.ID == job {
+			return j
+		}
+	}
+	return nil
+}
+func cronFailing(id string) (out []string) {
+	ops.Lock()
+	defer ops.Unlock()
+	for _, j := range labJobs(id) {
+		if j.Failing {
+			out = append(out, j.Name)
+		}
+	}
+	return
+}
+func (h demoHost) ManagementCron(_ context.Context, id string) (management.CronState, error) {
+	ops.Lock()
+	defer ops.Unlock()
+	out := management.CronState{Jobs: []management.CronJob{}, Max: inventory.MaxCronJobs, Scheduler: true}
+	if kind := kindOf(id); kind == "static" || kind == "proxy" {
+		return out, Refusal("invalid")
+	}
+	if labOlder(id) {
+		out.Upgrade = labUpgrade
+		return out, nil
+	}
+	if id == sample(1).ID {
+		out.ClockBackUntil = "2026-12-28T14:05:00Z"
+	}
+	for _, j := range labJobs(id) {
+		// A run ends after it was seen three times.
+		if j.Running {
+			if j.seen++; j.seen > 3 {
+				j.Running, j.Failing = false, false
+				j.runs[0].State, j.runs[0].ExitCode, j.runs[0].Duration, j.runs[0].Output = "ok", new(int), new(int64(3)), "Finished"
+			}
+		}
+		v := j.CronJob
+		if len(j.runs) > 0 {
+			last := j.runs[0]
+			last.Output, last.Cut = "", false
+			v.Last = &last
+		}
+		out.Jobs = append(out.Jobs, v)
+	}
+	return out, nil
+}
+func (h demoHost) ManagementCronRuns(_ context.Context, id, job string) (management.CronRuns, error) {
+	ops.Lock()
+	defer ops.Unlock()
+	j := cronOf(id, job)
+	if j == nil {
+		return management.CronRuns{}, Refusal("not_found")
+	}
+	return management.CronRuns{Runs: append([]management.CronRun{}, j.runs...)}, nil
+}
+func (h demoHost) ManagementCronRun(_ context.Context, id, job, run string) (management.CronRun, error) {
+	ops.Lock()
+	defer ops.Unlock()
+	j := cronOf(id, job)
+	if j == nil {
+		return management.CronRun{}, Refusal("not_found")
+	}
+	// A repeated request finds its run and starts no other.
+	for _, r := range j.runs {
+		if r.ID == run {
+			return r, nil
+		}
+	}
+	if !j.Approved {
+		return management.CronRun{}, Refusal("cron_unapproved")
+	}
+	if j.Running {
+		return management.CronRun{}, Refusal("job_running")
+	}
+	j.Running, j.seen = true, 0
+	j.runs = append([]management.CronRun{{ID: run, Start: labTime(0), Manual: true, State: "running"}}, j.runs...)
+	return j.runs[0], nil
+}
+func (h demoHost) ManagementCronStop(_ context.Context, id, job string) (management.CronRun, error) {
+	ops.Lock()
+	defer ops.Unlock()
+	j := cronOf(id, job)
+	if j == nil || !j.Running {
+		return management.CronRun{}, Refusal("not_running")
+	}
+	j.Running = false
+	j.runs[0].State, j.runs[0].Reason, j.runs[0].Duration = "stopped", "operator", new(int64(1))
+	return j.runs[0], nil
+}
+func (h demoHost) ManagementCronLogs(_ context.Context, id string, since, until time.Time, limit int) (management.LogPage, time.Time, error) {
+	out := management.LogPage{Status: "ok", Lines: []management.LogLine{}}
+	if id == sample(0).ID && limit > 0 {
+		at := since.Add(time.Second)
+		if at.Before(until) {
+			out.Lines = append(out.Lines, management.LogLine{Time: at.Format(time.RFC3339Nano), Stream: "cron", Text: "[Report] <i>No recipients</i>"})
+		}
+	}
+	return out, time.Time{}, nil
+}
+
+func labWorkers(h demoHost, id string) map[string]management.ProcessGroup {
+	list, ok := ops.workers[id]
+	if !ok {
+		list = map[string]management.ProcessGroup{}
+		e, _ := h.ManagementEnvironment(context.Background(), id)
+		for _, w := range e.Workers {
+			list[w.Group] = management.ProcessGroup{Group: w.Group, Desired: w.Desired, Running: w.Running, Drain: w.DrainSeconds, State: map[bool]string{true: "shortfall", false: "running"}[w.Running < w.Desired], Hidden: true}
+		}
+		ops.workers[id] = list
+	}
+	return list
+}
+
+// saved replaces the groups that a test changed in the form.
+func (h demoHost) opsWorkers(id string, out *management.Processes) {
+	ops.Lock()
+	defer ops.Unlock()
+	if labOlder(id) {
+		out.Upgrade = labUpgrade
+	}
+	list := labWorkers(h, id)
+	for i := range out.Groups {
+		if g, ok := list[out.Groups[i].Group]; ok {
+			g.Slots = out.Groups[i].Slots
+			out.Groups[i] = g
+			delete(list, g.Group)
+			defer func() { list[g.Group] = g }()
+		}
+	}
+	for _, g := range list {
+		out.Groups = append(out.Groups, g)
+	}
+	slices.SortFunc(out.Groups, func(a, b management.ProcessGroup) int { return strings.Compare(a.Group, b.Group) })
+	out.Total = len(out.Groups)
+}
