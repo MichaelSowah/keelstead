@@ -1,6 +1,6 @@
 # v0.4.4 VPS rehearsal
 
-**Written for v0.4.4-rc.1 · source `033dd9dc3ee4a3b9e32769dfd81bfa378bc26d4a` · not run live yet.** Read the [stop rules](#stop-rules) and
+**Written for v0.4.4-rc.1 · source `033dd9dc3ee4a3b9e32769dfd81bfa378bc26d4a` · [passed on 27 December 2026](milestones/v0.4.4.md#vps-rehearsal-passed--27-december-2026).** Read the [stop rules](#stop-rules) and
 the [lab check](#lab-check-of-this-guide) first.
 
 The **operator** runs every terminal block, from a Mac over SSH. The **owner** gives one approval, makes and deletes two DNS records, types
