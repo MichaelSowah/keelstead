@@ -34,6 +34,15 @@ export const reasons = {
 // A newer server can have more reasons than this page knows.
 export const reasonText = (code) =>
   !code ? '' : Object.hasOwn(reasons, code) ? reasons[code] : 'The server gave no known reason. Check the Keelstead logs.'
+// The names of the jobs that keep failing. The list of sites and the opened page
+// each know them, and the answer that was read last counts.
+export function failingJobs(a) {
+  const page = a.ops?.cron
+  if (a.cronFailing && (!page || page.loading || page.locked || a.cronFailingAt > page.readAt)) return a.cronFailing
+  return (page?.rows || [])
+    .filter((j) => j.failing ?? (j.runs.length >= 3 && j.runs.slice(0, 3).every((r) => ['failed', 'timed_out', 'interrupted'].includes(r.state))))
+    .map((j) => j.name)
+}
 function parse(part, i) {
   const min = i === 2 || i === 3 ? 1 : 0,
     max = [59, 23, 31, 12, 7][i]

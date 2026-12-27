@@ -1,7 +1,7 @@
 // The installed console's data source: the management API through the console's
 // session, CSRF, throttling and cross-tab sign-out. It supplies only facts the API
 // returns. Actions it does not provide report that they are not connected yet.
-import { reactive, watch, nextTick, provide } from 'vue'
+import { reactive, toRaw, watch, nextTick, provide } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useConsole } from '../console'
 import { Failure, historyRanges, request, validSummary } from '../api'
@@ -907,9 +907,12 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
     }
   )
   watch(c.range, (r) => (s.range = historyRanges.indexOf(r)))
+  // When each item of the list was read. Loading more keeps the first ones.
+  const listed = new WeakMap()
   watch(c.page, (page) => {
     s.moreSites = !!page?.nextCursor
-    if (page) s.sites = page.items.map(siteFrom)
+    for (const x of page?.items || []) if (!listed.has(toRaw(x))) listed.set(toRaw(x), Date.now())
+    if (page) s.sites = page.items.map((x) => Object.assign(siteFrom(x), { cronFailingAt: listed.get(toRaw(x)) }))
   })
   // A site's detail read replaces the list's summary of its workers.
   watch(c.site, (detail) => {
@@ -937,6 +940,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
     site.capture = s.sites[at]?.capture
     // Only the list knows which jobs keep failing.
     site.cronFailing = s.sites[at]?.cronFailing || []
+    site.cronFailingAt = s.sites[at]?.cronFailingAt
     if (at < 0) s.sites.push(site)
     else s.sites[at] = site
     ask()

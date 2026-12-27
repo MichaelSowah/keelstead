@@ -3,7 +3,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { databaseNote, lineError, line, words } from '../dashboard/commands.js'
-import { nextRuns, reasonText, runLabel } from '../dashboard/cron.js'
+import { failingJobs, nextRuns, reasonText, runLabel } from '../dashboard/cron.js'
 import { certificateIssue, domainErrors, certificateStatus } from '../dashboard/domainReview.js'
 import { routeMessage } from '../dashboard/rules.js'
 import { actionPath, auditEvents, refusalDetails, validDomain, validLogPage, validSiteItem } from '../src/api.ts'
@@ -114,6 +114,16 @@ test('needs attention names an imported certificate before and after its end', (
   // Keelstead renews these itself, and this end may have another reason.
   assert.equal(certificateIssue(row({ status: 'invalid', expiresAt: '2026-01-02', source: 'automatic' })), '')
   assert.equal(certificateIssue(row({ status: 'invalid' })), '')
+})
+test('needs attention takes the fresher answer about failing jobs', () => {
+  const cron = (more) => ({ loading: false, locked: '', readAt: 2, rows: [{ name: 'Page', failing: true, runs: [] }], ...more })
+  assert.deepEqual(failingJobs({ cronFailing: ['List'], cronFailingAt: 1, ops: { cron: cron() } }), ['Page'])
+  assert.deepEqual(failingJobs({ cronFailing: ['List'], cronFailingAt: 3, ops: { cron: cron() } }), ['List'])
+  for (const more of [{ loading: true }, { locked: 'x' }]) assert.deepEqual(failingJobs({ cronFailing: ['List'], cronFailingAt: 1, ops: { cron: cron(more) } }), ['List'])
+  assert.deepEqual(failingJobs({ cronFailing: ['List'], cronFailingAt: 1 }), ['List'])
+  // The design preview has only the page.
+  assert.deepEqual(failingJobs({ ops: { cron: cron() } }), ['Page'])
+  assert.deepEqual(failingJobs({}), [])
 })
 test('the update names the database only when the commands get it', () => {
   assert.match(databaseNote(true), /does not use its Keelstead database now.*If it uses its own.*no backup/)
