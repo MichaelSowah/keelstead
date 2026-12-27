@@ -7,9 +7,11 @@ import (
 	"bytes"
 	"context"
 	"crypto/x509"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -470,5 +472,76 @@ func TestWildcardBesideAnotherSite(t *testing.T) {
 	lab.done(t, m, s, management.AutomaticCertificate, management.Selection{All: true})
 	if bytes.Contains(lab.file.File, []byte("force_automate")) {
 		t.Error("kept without need")
+	}
+}
+
+// The folder with the files for Caddy is lost, or comes from an older snapshot
+// of the disk. Without it Caddy accepts no change of any site.
+func TestCertificateFilesComeBack(t *testing.T) {
+	for _, repair := range []string{"reconcile", "agent"} {
+		t.Run(repair, func(t *testing.T) {
+			m, lab, s := newNamesLab(t)
+			near := liveSite(t, m, "near.test")
+			near = lab.done(t, m, near, management.InstallCertificate, entered(t, "near.test"))
+			s = lab.done(t, m, s, management.InstallCertificate, entered(t, "shop.test"))
+			before, want := lab.file, maps.Clone(lab.files)
+			// A change is open too, so the repair itself needs Caddy.
+			lab.stop = "after install"
+			j, out := lab.send(t, m, s, management.AddNames, named("serve", "www.shop.test"))
+			if out.State != "stopped" || len(want) != 2 {
+				t.Fatal(out, want)
+			}
+			lab.stop, lab.files = "", map[string]string{near.Route.Certificates[0].ID: "another", "leftover": "old"}
+			if repair == "reconcile" {
+				must(t, m.Reconcile(t.Context()))
+			} else if out := m.Recover(j); out != (agent.Result{State: agent.Failed, Info: "https_failed"}) {
+				t.Fatal(out)
+			}
+			if !maps.Equal(lab.files, want) || !equal(lab.file, before) {
+				t.Fatal(lab.files, want)
+			}
+		})
+	}
+	// Without an open change too.
+	m, lab, s := newNamesLab(t)
+	lab.done(t, m, s, management.InstallCertificate, entered(t, "shop.test"))
+	want := maps.Clone(lab.files)
+	lab.files = nil
+	must(t, m.Reconcile(t.Context()))
+	if !maps.Equal(lab.files, want) {
+		t.Fatal(lab.files)
+	}
+}
+
+// A stop or an unreadable key in the middle of that repair harms no other site.
+func TestCertificateRepairStops(t *testing.T) {
+	m, lab, s := newNamesLab(t)
+	near := liveSite(t, m, "near.test")
+	near = lab.done(t, m, near, management.InstallCertificate, entered(t, "near.test"))
+	s = lab.done(t, m, s, management.InstallCertificate, entered(t, "shop.test"))
+	want := maps.Clone(lab.files)
+	lab.files, lab.stop, lab.stopSecond = nil, "before repair", true
+	func() {
+		defer func() { recover() }()
+		_ = m.Reconcile(t.Context())
+		t.Error("missed the stop")
+	}()
+	if lab.stop = ""; len(lab.files) != 1 {
+		t.Fatal(lab.files)
+	}
+	must(t, m.Reconcile(t.Context()))
+	if !maps.Equal(lab.files, want) {
+		t.Fatal(lab.files)
+	}
+	db, err := sql.Open("sqlite", m.host.database())
+	must(t, err)
+	_, err = db.Exec("UPDATE secrets SET ciphertext=zeroblob(40) WHERE name=?", "certificate/"+near.Route.Certificates[0].ID)
+	must(t, errors.Join(err, db.Close()))
+	lab.files = nil
+	if err := m.Reconcile(t.Context()); err == nil {
+		t.Fatal("hid the damaged key")
+	}
+	if id := s.Route.Certificates[0].ID; len(lab.files) != 1 || lab.files[id] != want[id] {
+		t.Fatal(lab.files)
 	}
 }

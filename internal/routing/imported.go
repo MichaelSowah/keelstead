@@ -4,6 +4,7 @@
 package routing
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
@@ -109,6 +110,56 @@ func (c Caddy) WriteCertificate(id string, p *certificate.Pair) error {
 		}
 	}
 	return syncTargetDir(c.importedDir())
+}
+
+// RepairCertificate writes the files of a certificate in use again if they are
+// missing or not what was imported. Good files stay as they are.
+func (c Caddy) RepairCertificate(id string, p *certificate.Pair) error {
+	if parsed, err := uuid.Parse(id); err != nil || parsed.String() != id {
+		return errors.New("invalid certificate identity")
+	}
+	gid, err := c.groupID()
+	if err != nil {
+		return err
+	}
+	if err = c.certificateFolder(gid, true); err != nil {
+		return err
+	}
+	chain, key := p.Files()
+	if len(chain) == 0 || len(key) == 0 {
+		return errors.New("a certificate needs its key")
+	}
+	wrote := false
+	for end, data := range map[string][]byte{".crt": chain, ".key": key} {
+		path := filepath.Join(c.importedDir(), id+end)
+		if sameForCaddy(path, data, gid) {
+			continue
+		}
+		if err = os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		if err = writeForCaddy(path, data, gid); err != nil {
+			return err
+		}
+		wrote = true
+	}
+	if !wrote {
+		return nil
+	}
+	return syncTargetDir(c.importedDir())
+}
+
+func sameForCaddy(path string, want []byte, gid int) bool {
+	info, err := os.Lstat(path)
+	if err != nil || info.Mode() != 0640 || info.Size() != int64(len(want)) {
+		return false
+	}
+	if st := info.Sys().(*syscall.Stat_t); int(st.Uid) != os.Geteuid() || int(st.Gid) != gid {
+		return false
+	}
+	got, err := os.ReadFile(path)
+	defer clear(got)
+	return err == nil && bytes.Equal(got, want)
 }
 
 // writeForCaddy opens the file to the group only when it is complete.

@@ -7,6 +7,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"slices"
 	"time"
@@ -23,6 +24,7 @@ import (
 type certificateRouter interface {
 	nameRouter
 	WriteCertificate(id string, p *certificate.Pair) error
+	RepairCertificate(id string, p *certificate.Pair) error
 	SweepCertificates(used map[string]bool) error
 	NameCertificate(context.Context, site.Site, string) routing.Certificate
 }
@@ -148,6 +150,45 @@ func (m SiteManager) writeCertificates(files map[string]*certificate.Pair) error
 		}
 	}
 	return nil
+}
+
+// repairCertificates gives Caddy the files of all certificates in use again. The
+// folder can be lost or come from an older snapshot of the disk, and then Caddy
+// accepts no change of any site. So this comes before anything asks Caddy. One
+// that cannot be read does not hold up the others.
+func (m SiteManager) repairCertificates(db *inventory.Store) error {
+	router, ok := m.router.(certificateRouter)
+	if !ok {
+		return nil
+	}
+	items, err := db.Sites()
+	if err != nil {
+		return err
+	}
+	var key []byte
+	defer func() { clear(key) }()
+	var problems []error
+	for _, s := range items {
+		if s.Route == nil {
+			continue
+		}
+		for _, c := range s.Route.Certificates {
+			if key == nil {
+				if key, err = os.ReadFile(m.host.key()); err != nil {
+					return err
+				}
+			}
+			pair, err := db.OpenCertificate(s, c, key)
+			if err == nil {
+				err = router.RepairCertificate(c.ID, pair)
+				pair.Clear()
+			}
+			if err != nil {
+				problems = append(problems, fmt.Errorf("the certificate files of %s: %w", s.Domain, err))
+			}
+		}
+	}
+	return errors.Join(problems...)
 }
 
 // sweepCertificates deletes the files of keys that no site uses any more, and

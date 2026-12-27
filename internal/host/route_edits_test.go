@@ -10,6 +10,7 @@ import (
 	"errors"
 	"maps"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -52,6 +53,9 @@ func (r *routeLab) at(step string) {
 
 func (r *routeLab) Install(ctx context.Context, from, to routing.Config, recovering bool) error {
 	r.at("before install")
+	if err := r.readable(to); err != nil {
+		return errors.Join(routing.ErrUntouched, err)
+	}
 	err := r.testRoutes.Install(ctx, from, to, recovering)
 	r.at("after install")
 	return err
@@ -59,6 +63,9 @@ func (r *routeLab) Install(ctx context.Context, from, to routing.Config, recover
 
 func (r *routeLab) Restore(ctx context.Context, from, to routing.Config, s site.Site) error {
 	r.at("before restore")
+	if err := r.readable(to); err != nil {
+		return err
+	}
 	err := r.testRoutes.Restore(ctx, from, to, s)
 	r.at("after restore")
 	return err
@@ -78,6 +85,27 @@ func (r *routeLab) WriteCertificate(id string, p *certificate.Pair) error {
 	}
 	r.files[id] = p.Fingerprint
 	r.at("after key")
+	return nil
+}
+
+// readable fails like the check of Caddy, which reads the files of all sites.
+func (r *routeLab) readable(c routing.Config) error {
+	for _, m := range certificateLine.FindAllSubmatch(c.File, -1) {
+		if r.files[string(m[1])] == "" {
+			return errors.New("Caddy cannot read a certificate")
+		}
+	}
+	return nil
+}
+
+var certificateLine = regexp.MustCompile(`tls "[^"]*/([0-9a-f-]+)[.]crt"`)
+
+func (r *routeLab) RepairCertificate(id string, p *certificate.Pair) error {
+	r.at("before repair")
+	if r.files == nil {
+		r.files = map[string]string{}
+	}
+	r.files[id] = p.Fingerprint
 	return nil
 }
 

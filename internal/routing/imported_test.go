@@ -150,3 +150,56 @@ func TestReservedCovers(t *testing.T) {
 		}
 	}
 }
+
+// The files of a certificate in use are written again when they are missing or
+// not the same, and are left alone otherwise.
+func TestRepairCertificate(t *testing.T) {
+	c := Caddy{path: filepath.Join(t.TempDir(), "Caddyfile"), group: func() (int, error) { return os.Getegid(), nil }}
+	id := uuid.NewString()
+	p := imported(t, certtest.Leaf(t, nil, "shop.example.org"))
+	chain, key := CertificateFiles(id)
+	chain, key = filepath.Join(c.importedDir(), filepath.Base(chain)), filepath.Join(c.importedDir(), filepath.Base(key))
+	good := func(step string) {
+		t.Helper()
+		ok(t, c.RepairCertificate(id, p))
+		wantChain, wantKey := p.Files()
+		for path, want := range map[string][]byte{chain: wantChain, key: wantKey} {
+			info, err := os.Lstat(path)
+			ok(t, err)
+			if got, _ := os.ReadFile(path); info.Mode() != 0640 || !bytes.Equal(got, want) {
+				t.Errorf("%s: %s %v", step, filepath.Base(path), info.Mode())
+			}
+		}
+		if entries, _ := os.ReadDir(c.importedDir()); len(entries) != 2 {
+			t.Error(step, entries)
+		}
+	}
+	good("no folder")
+	before, err := os.Lstat(key)
+	ok(t, err)
+	good("nothing to do")
+	if after, _ := os.Lstat(key); !os.SameFile(before, after) {
+		t.Error("wrote a good file again")
+	}
+	ok(t, os.Remove(key))
+	good("no key")
+	ok(t, os.WriteFile(chain, []byte("old"), 0640))
+	good("another certificate")
+	ok(t, os.Chmod(key, 0644))
+	good("a key for everybody")
+	other := filepath.Join(t.TempDir(), "other")
+	ok(t, os.WriteFile(other, []byte("untouched"), 0600))
+	ok(t, os.Remove(key))
+	ok(t, os.Symlink(other, key))
+	good("a link")
+	if data, _ := os.ReadFile(other); string(data) != "untouched" {
+		t.Error("wrote through a link")
+	}
+	ok(t, os.Chmod(c.importedDir(), 0755))
+	if c.RepairCertificate(id, p) == nil {
+		t.Error("wrote a key into an open folder")
+	}
+	if c.RepairCertificate("../x", p) == nil {
+		t.Error("accepted a wrong name")
+	}
+}

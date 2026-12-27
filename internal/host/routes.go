@@ -402,6 +402,8 @@ func (m SiteManager) Reconcile(ctx context.Context) error {
 			return err
 		}
 		defer func() { err = errors.Join(err, reconcileRequests(db, busy.Request, busy.WorkRequest)) }()
+		broken := m.repairCertificates(db)
+		defer func() { err = errors.Join(err, broken) }()
 		if p, e := db.PendingRetirement(); e != nil {
 			return e
 		} else if p.ID != "" {

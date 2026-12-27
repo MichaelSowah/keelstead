@@ -408,6 +408,9 @@ func (m SiteManager) repairSite(db *inventory.Store, h inventory.Server, id stri
 	if domain == "" {
 		return site.ErrMissing
 	}
+	// Caddy itself refuses the repair if a file is still missing. The problem of
+	// another site must not hold up this one, and site reconcile names it.
+	_ = m.repairCertificates(db)
 	if e, err := db.PendingRouteEdit(); err != nil {
 		return err
 	} else if e.SiteID == id {
