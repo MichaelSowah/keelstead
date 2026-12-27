@@ -508,9 +508,13 @@ func TestCISkipsCommands(t *testing.T) {
 	item, version := deployed(t, s, "shop.test", "b")
 	runStep(t, s, version, 0, StepOK, 0)
 	runStep(t, s, version, 1, StepOK, 0)
-	switchedTo(t, s, item)
-	if skipped(after) {
+	own := switchedTo(t, s, item).Active.ID
+	if skipped(after) || skipped(own) {
 		t.Fatal("they ran later")
+	}
+	// CI brings that image once more. Only the version that ran them did.
+	if again := ci("b"); !skipped(again) || skipped(own) {
+		t.Fatal("CI deployed an earlier image", skipped(again), skipped(own))
 	}
 	_, err = s.SaveCommands(shop, site.CommandSet{}, 1)
 	workerCheck(t, err)

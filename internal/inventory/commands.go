@@ -638,7 +638,7 @@ func (s *Store) Tested(siteID, image string, migration site.Command) (bool, erro
 }
 
 // CISkipped reports that a release came from CI while the site had commands,
-// and that no deployment ran them for this image. CI runs none.
+// and that no later deployment ran them for this image. CI runs none.
 func (s *Store) CISkipped(candidate string) (skipped bool, err error) {
 	ready, err := s.CommandsReady()
 	if err != nil || !ready || candidate == "" {
@@ -647,8 +647,8 @@ func (s *Store) CISkipped(candidate string) (skipped bool, err error) {
 	err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM candidates a JOIN candidates c ON c.site_id=a.site_id AND c.image=a.image
  JOIN ci_requests i ON i.job_id=c.job_id JOIN jobs j ON j.id=c.job_id
  WHERE a.job_id=?1 AND COALESCE((SELECT json_type(v.commands,'$.migration')='object' OR COALESCE(json_array_length(v.commands,'$.commands'),0)>0
-  FROM command_sets v JOIN jobs k ON k.id=v.job_id WHERE v.site_id=c.site_id AND k.rowid<j.rowid ORDER BY v.number DESC LIMIT 1),0))
- AND NOT EXISTS(SELECT 1 FROM candidates a JOIN candidates c ON c.site_id=a.site_id AND c.image=a.image
-  JOIN release_commands r ON r.job_id=c.job_id WHERE a.job_id=?1)`, candidate).Scan(&skipped)
+  FROM command_sets v JOIN jobs k ON k.id=v.job_id WHERE v.site_id=c.site_id AND k.rowid<j.rowid ORDER BY v.number DESC LIMIT 1),0)
+ AND NOT EXISTS(SELECT 1 FROM candidates l JOIN release_commands r ON r.job_id=l.job_id JOIN jobs m ON m.id=l.job_id
+  WHERE l.site_id=a.site_id AND l.image=a.image AND (l.job_id=?1 OR m.rowid>j.rowid)))`, candidate).Scan(&skipped)
 	return
 }

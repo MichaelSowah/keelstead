@@ -1398,3 +1398,27 @@ func TestFolderChangeRunsNoCommands(t *testing.T) {
 		t.Fatal(st.Revision, st.Active.Folder, h.docker.deploy.started)
 	}
 }
+
+// What changed between two commands was not part of the review.
+func TestCommandsStopAfterAnotherChange(t *testing.T) {
+	change := func(h *setupHost) {
+		h.docker.deploy.did = func(line string) engine.CommandResult {
+			if line == clearLine {
+				labSQL(t, h.SiteManager, "UPDATE sites SET config=config+1")
+			}
+			return ended(0)
+		}
+	}
+	h, s := commandsLab(t)
+	change(h)
+	j, out := h.update(t, s, deploying())
+	if out.State != agent.Failed || out.Info != "stale_plan" || h.results(t, j.ID) != "0 ok 0, 1 ok 0, 2 skipped" {
+		t.Fatal(out, h.results(t, j.ID))
+	}
+	h = setupHostLab(t, 32)
+	change(h)
+	j, out = h.run(t, uuid.NewString(), "setup", commandsForm())
+	if out.State != agent.Failed || out.Info != "stale_plan" || h.results(t, j.ID) != "0 ok 0, 1 ok 0, 2 skipped" {
+		t.Fatal(out, h.results(t, j.ID))
+	}
+}
