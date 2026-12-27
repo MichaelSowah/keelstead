@@ -1,0 +1,51 @@
+#!/bin/bash
+# SPDX-License-Identifier: AGPL-3.0-only
+# Every lab of a release, with its packaged programs, in disposable offline
+# ARM64 guests. Nothing is downloaded.
+#   PKG, PKG_SHA256  the ARM64 package and its checksum
+#   V042             the released ARM64 package of v0.4.2
+#   NFT_DEB          as in folder/sites.sh
+#   LAB_CADDY        the Caddy of a real installation
+#   IMAGES           what setup/run.sh left in OUT
+#   MYSQL_IMAGES     the same with ENGINE=mysql
+#   MYSQL_DEBS       as in mysql/run.sh
+#   LOGS             a folder for one log of each lab
+#   GUESTS           how many guests may run at a time, 3 unless set
+# Arguments choose labs by their number. Without any, all of them run.
+set -uo pipefail
+cd "$(dirname "$0")/../.."
+: "${PKG:?}" "${PKG_SHA256:?}" "${V042:?}" "${NFT_DEB:?}" "${LAB_CADDY:?}" "${IMAGES:?}" "${MYSQL_IMAGES:?}" "${MYSQL_DEBS:?}" "${LOGS:?}"
+export PKG PKG_SHA256 V042 NFT_DEB LAB_CADDY MYSQL_DEBS
+labs=(
+  'postgresql setup.py whole' 'mysql setup.py whole'
+  'postgresql setup.py databases' 'mysql setup.py databases'
+  'postgresql setup.py private' 'mysql setup.py private'
+  'mysql setup.py plain' 'postgresql setup.py journey'
+  'mysql extra/mysql.py cut' 'postgresql continuity.py restarts'
+  'return changes' 'return older'
+)
+one(){ # number of the lab
+  local lab=${labs[$1-1]} kind part log status=0 begun=$SECONDS
+  kind=${lab%% *} part=${lab#* }
+  log=$LOGS/$(printf %02d "$1")-$kind-${part//[^a-z0-9]/-}.log
+  case $kind in
+  postgresql) LAB_SCHEMA=31 LAB_EXTRA=$IMAGES bash scripts/acceptance/folder/sites.sh "$part" ;;
+  mysql) IMAGES=$MYSQL_IMAGES bash scripts/acceptance/mysql/run.sh "$part" ;;
+  return) IMAGES=$IMAGES bash scripts/acceptance/variables/return.sh "$part" ;;
+  esac >"$log" 2>&1 || status=$?
+  echo "$([[ $status = 0 ]] && echo passed || echo FAILED)  $((SECONDS-begun)) s  $1  $lab"
+  return "$status"
+}
+if [[ ${1:-} = --one ]]; then one "$2"; exit; fi
+mkdir -p "$LOGS"
+if [[ $# = 0 ]]; then
+  # shellcheck disable=SC2046
+  set -- $(seq ${#labs[@]})
+fi
+export IMAGES MYSQL_IMAGES LOGS
+if printf '%s\n' "$@" | xargs -n1 -P"${GUESTS:-3}" bash scripts/acceptance/all.sh --one; then
+  echo ALL-LABS-OK
+else
+  echo 'FAILED, see the logs in '"$LOGS"
+  exit 1
+fi
