@@ -121,7 +121,7 @@ async function createSite({ p, base, report, check, sizes, signIn, launch }) {
   await p.route(settings, (r) => r.fulfill({ json: { version: 'v0.4.1', recovery: 'confirmed', inventorySchema: 28, queueSchema: 6 } }))
   from = sent().length
   await form('new2.example.test', 'registry.example.com/team/app:1.0')
-  await draft.getByText('keelstead inventory upgrade --to=29').waitFor()
+  await draft.getByText('keelstead inventory upgrade --to=29', { exact: true }).waitFor()
   await draft.getByText('linux/amd64', { exact: false }).waitFor()
   assert(await create.isDisabled())
   await sizes('create-schema-28', async () => {})
