@@ -1270,3 +1270,44 @@ func TestCommandSetFromTerminal(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+
+// A site restored on its own brings its commands. They wait for the password,
+// and the old site's results never answer for the new one.
+func TestRestoredCommandsWait(t *testing.T) {
+	src, docker, key := deploymentLabKey(t, 32)
+	_, e := src.Create(site.Spec{Domain: stageSource, Type: "docker", Health: "/", Port: 8080})
+	must(t, e)
+	must(t, src.Authorize(stageSource, stageRepo))
+	c, e := src.Launch(t.Context(), stageSource, sourceImage, 0)
+	must(t, e)
+	must(t, src.Activate(t.Context(), stageSource, c.ID, "local", 0))
+	set := site.CommandSet{Commands: []site.Command{{Text: "php glueful cache:clear", Limit: 7}}}
+	p, e := src.PreviewCommandSet(stageSource, set)
+	must(t, e)
+	_, e = src.SaveCommandSet(t.Context(), stageSource, set, p.Token)
+	must(t, e)
+	r, _, data := openBackup(t, src, key, stageSource)
+	path := filepath.Join(t.TempDir(), "site.tar")
+	must(t, os.WriteFile(path, data, 0600))
+	restore := func(name string) (SiteManager, error) {
+		target, _, _ := deploymentLabKey(t, 32)
+		target.connect = func() (candidateEngine, error) { return docker, nil }
+		run := func(confirm string) (ImportPlan, error) {
+			return target.RestoreSite(t.Context(), r.ID, path, name, confirm, strings.NewReader(string(read(t, src.host.key()))))
+		}
+		plan, e := run("")
+		if e == nil {
+			_, e = run(plan.Confirmation)
+		}
+		return target, e
+	}
+	target, e := restore("copy.test")
+	must(t, e)
+	s, e := target.recorded("copy.test")
+	must(t, e)
+	state, e := target.ManagementCommands(t.Context(), s.ID)
+	must(t, e)
+	if state.Set != 1 || state.Approved || len(state.Commands) != 1 || state.Commands[0].Limit != 7 || state.Commands[0].Text != "php glueful cache:clear" {
+		t.Fatalf("%+v", state)
+	}
+}
