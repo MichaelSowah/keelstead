@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"math/big"
 	"net"
+	"net/url"
 	"reflect"
 	"strings"
 	"testing"
@@ -198,6 +199,9 @@ func TestDamagedAndWrong(t *testing.T) {
 		{"for every name", edited(func(c *x509.Certificate) { c.DNSNames = append(c.DNSNames, "*") }), "invalid", FieldCertificate},
 		{"two stars", edited(func(c *x509.Certificate) { c.DNSNames = append(c.DNSNames, "*.*.org") }), "invalid", FieldCertificate},
 		{"whole ending", edited(func(c *x509.Certificate) { c.DNSNames = append(c.DNSNames, "*.org") }), "invalid", FieldCertificate},
+		// Caddy also offers a certificate for these, and nobody would see them.
+		{"with an e-mail address", edited(func(c *x509.Certificate) { c.EmailAddresses = []string{"near.example.org"} }), "invalid", FieldCertificate},
+		{"with a URI", edited(func(c *x509.Certificate) { c.URIs = []*url.URL{{Scheme: "https", Host: "near.example.org"}} }), "invalid", FieldCertificate},
 		{"too large", Input{key, cert, bytes.Repeat([]byte("\n"), MaxInput)}, "invalid", FieldCertificate},
 	}
 	if len(cases) < 30 {

@@ -176,6 +176,10 @@ func (p *Pair) read(in Input, public any, now time.Time, roots *x509.CertPool) e
 	if len(leaf.UnhandledCriticalExtensions) > 0 {
 		return Error{"invalid", FieldCertificate}
 	}
+	// Caddy would offer the certificate for these too. No web server needs them.
+	if len(leaf.EmailAddresses)+len(leaf.URIs) > 0 {
+		return Error{"invalid", FieldCertificate}
+	}
 	for i, c := range list {
 		if i > 0 && list[i-1].CheckSignatureFrom(c) != nil {
 			return Error{"chain_broken", FieldChain}
