@@ -6,6 +6,7 @@ package host
 import (
 	"bytes"
 	"database/sql"
+	"fmt"
 	"io"
 	"net/url"
 	"os"
@@ -151,7 +152,7 @@ func TestInventoryRecoveryGuard(t *testing.T) {
 					change = "PRAGMA user_version=3"
 				}
 				if suffix == "inventory-version" {
-					target, change = path, "PRAGMA user_version=31"
+					target, change = path, fmt.Sprintf("PRAGMA user_version=%d", inventory.NewestVersion+1)
 				}
 				if suffix == "foreign-key" {
 					target = path
@@ -170,7 +171,7 @@ func TestInventoryRecoveryGuard(t *testing.T) {
 			before := read(t, path)
 			if err := m.RecoverInventory(t.Context(), io.Discard); err == nil {
 				t.Fatal("accepted invalid state")
-			} else if suffix == "inventory-version" && !strings.Contains(err.Error(), "unsupported inventory schema 31 for recovery") {
+			} else if suffix == "inventory-version" && !strings.Contains(err.Error(), fmt.Sprintf("unsupported inventory schema %d for recovery", inventory.NewestVersion+1)) {
 				t.Fatal(err)
 			}
 			if !bytes.Equal(before, read(t, path)) || !bytes.Equal(journal, read(t, path+"-journal")) {

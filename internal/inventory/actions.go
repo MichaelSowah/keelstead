@@ -26,10 +26,28 @@ const takenSQL = `SELECT EXISTS(SELECT 1 FROM sites WHERE domain=?1 UNION ALL
  SELECT 1 FROM origins o JOIN environments e ON e.id=o.site_id
  WHERE e.name='staging' AND e.retired=0 AND o.url='https://'||?1)`
 
+// A name that an unfinished change wants is taken as well.
+const nameTakenSQL = `SELECT EXISTS(SELECT 1 FROM site_names WHERE name=?1 AND enabled=1 UNION ALL
+ SELECT 1 FROM route_edits e,json_each(e.names) n WHERE e.finished=0 AND n.value=?1 COLLATE NOCASE)`
+
 func (s *Store) DomainTaken(ctx context.Context, domain string) (bool, error) {
-	var taken bool
-	e := s.db.QueryRowContext(ctx, takenSQL, domain).Scan(&taken)
-	return taken, e
+	if e := ctx.Err(); e != nil {
+		return false, e
+	}
+	return domainTaken(s.db, domain)
+}
+
+// domainTaken knows main names, other names of a site and staging origins.
+func domainTaken(q rowReader, domain string) (taken bool, err error) {
+	var v int
+	if err = q.QueryRow("PRAGMA user_version").Scan(&v); err != nil {
+		return false, err
+	}
+	if err = q.QueryRow(takenSQL, domain).Scan(&taken); err != nil || taken || v < RoutingSchemaVersion {
+		return taken, err
+	}
+	err = q.QueryRow(nameTakenSQL, domain).Scan(&taken)
+	return taken, err
 }
 
 // Unlike CLI registration, an identical existing site is never success.
@@ -47,8 +65,8 @@ func (s *Store) RegisterRequest(server string, spec site.Spec) (string, error) {
 	if e = tx.QueryRow("PRAGMA user_version").Scan(&v); e != nil || v < PurgeSchemaVersion || s.request == "" {
 		return "", errors.New("expected a schema 27 registration request")
 	}
-	var taken bool
-	if e = tx.QueryRow(takenSQL, spec.Domain).Scan(&taken); e != nil {
+	taken, e := domainTaken(tx, spec.Domain)
+	if e != nil {
 		return "", e
 	}
 	if taken {

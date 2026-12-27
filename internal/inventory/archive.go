@@ -92,6 +92,12 @@ func (s *Store) Archive(p Retirement) error {
 			return err
 		}
 	}
+	if v >= RoutingSchemaVersion {
+		// Every name of a deleted site is free again, and its jobs never start.
+		if _, err = tx.Exec("UPDATE site_names SET enabled=0 WHERE site_id=?1; UPDATE cron_jobs SET enabled=0 WHERE site_id=?1", p.SiteID); err != nil {
+			return err
+		}
+	}
 	if err = change(tx, "INSERT INTO archived_sites(site_id,domain,job_id) VALUES(?,?,?)", p.SiteID, p.Domain, p.ID); err != nil {
 		return err
 	}

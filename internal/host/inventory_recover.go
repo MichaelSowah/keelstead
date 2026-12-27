@@ -163,6 +163,12 @@ func (r *recoveryFile) recoveryState(ctx context.Context, q inspect.Reader, vers
 			orders = append(orders, "further_databases ORDER BY id", "database_names ORDER BY database_id", "database_accounts ORDER BY name",
 				"visible_settings ORDER BY site_id,name,revision")
 		}
+		if version >= inventory.RoutingSchemaVersion {
+			orders = append(orders, "site_names ORDER BY site_id,name", "route_edits ORDER BY job_id", "certificates ORDER BY id",
+				"certificate_names ORDER BY site_id,name", "routing_versions ORDER BY site_id,number", "site_routing ORDER BY site_id",
+				"command_sets ORDER BY site_id,number", "release_commands ORDER BY job_id", "command_steps ORDER BY version,command,database_id",
+				"cron_jobs ORDER BY id", "cron_pauses ORDER BY site_id,source", "shown_commands ORDER BY generation")
+		}
 		for _, order := range orders {
 			if err = digestPurgeRows(ctx, q, h, order); err != nil {
 				return zero, err

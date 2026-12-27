@@ -80,8 +80,8 @@ func (s *Store) RegisterSetup(server string, spec site.Spec, c PlannedChange) er
 	if v < SetupSchemaVersion {
 		return site.SetupUpgrade
 	}
-	var taken bool
-	if err = tx.QueryRow(takenSQL, spec.Domain).Scan(&taken); err != nil {
+	taken, err := domainTaken(tx, spec.Domain)
+	if err != nil {
 		return err
 	}
 	if taken {

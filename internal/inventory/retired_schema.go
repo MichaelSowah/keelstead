@@ -24,6 +24,18 @@ func retirementRules(version int) map[string]retirementRule {
 	const site = "site_id=?1"
 	const env = "environment_id=?1"
 	rules := map[string]retirementRule{
+		"shown_commands":      {32, "delete", "environment_id=environments.id", env},
+		"cron_pauses":         {32, "delete", "site_id=sites.id", site},
+		"cron_jobs":           {32, "delete", "site_id=sites.id", site},
+		"command_steps":       {32, "delete", "site_id+set_number=command_sets.site_id+number job_id=jobs.id", site},
+		"release_commands":    {32, "delete", "job_id=candidates.job_id site_id+set_number=command_sets.site_id+number", site},
+		"command_sets":        {32, "delete", "site_id=sites.id job_id=jobs.id", site},
+		"site_routing":        {32, "delete", "site_id=sites.id site_id+active=routing_versions.site_id+number", site},
+		"routing_versions":    {32, "delete", "site_id=sites.id job_id=jobs.id", site},
+		"certificate_names":   {32, "delete", "site_id=sites.id certificate_id=certificates.id", site},
+		"certificates":        {32, "delete", "site_id=sites.id job_id=jobs.id", site},
+		"route_edits":         {32, "delete", "job_id=jobs.id site_id=sites.id", site},
+		"site_names":          {32, "delete", "site_id=sites.id", site},
 		"visible_settings":    {30, "delete", "site_id+name+revision=settings.site_id+name+revision", site},
 		"database_accounts":   {30, "delete", "database_id=jobs.id site_id=sites.id job_id=jobs.id", site},
 		"database_names":      {30, "delete", "database_id=jobs.id site_id=sites.id", site},

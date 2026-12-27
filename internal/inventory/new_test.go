@@ -68,7 +68,7 @@ func TestCreateCurrent(t *testing.T) {
 	}
 	h := initialized(t, s)
 	before := inventoryRows(t, s.db)
-	workerCheck(t, s.UpgradeDatabasesSchema(t.Context(), ""))
+	workerCheck(t, s.upgradeAdditive(t.Context(), NewestVersion, "", nil))
 	if !reflect.DeepEqual(before, inventoryRows(t, s.db)) {
 		t.Fatal("an upgrade to the same version wrote something")
 	}

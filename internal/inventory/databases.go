@@ -15,9 +15,6 @@ import (
 
 const DatabasesSchemaVersion = 30
 
-// NewestVersion is the last schema this build can read or write.
-const NewestVersion = DatabasesSchemaVersion
-
 // The first database of a site stays in databases, which migrations refer to.
 // A database without a row in database_names keeps the names made from its ID.
 // A name stays taken until its site is removed for good. A password is never

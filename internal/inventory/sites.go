@@ -216,8 +216,8 @@ func (s *Store) RegisterPrivate(serverID string, spec site.Spec) (site.Site, err
 	if version < SetupSchemaVersion {
 		return empty, site.SetupUpgrade
 	}
-	var taken bool
-	if err = tx.QueryRow(takenSQL, spec.Domain).Scan(&taken); err != nil {
+	taken, err := domainTaken(tx, spec.Domain)
+	if err != nil {
 		return empty, err
 	}
 	if taken {
@@ -296,6 +296,15 @@ func insertSite(tx *sql.Tx, version int, serverID string, spec site.Spec, parent
 			return empty, err
 		}
 		if moving {
+			return empty, site.ErrConflict
+		}
+	}
+	if version >= RoutingSchemaVersion {
+		var taken bool
+		if err = tx.QueryRow(nameTakenSQL, spec.Domain).Scan(&taken); err != nil {
+			return empty, err
+		}
+		if taken {
 			return empty, site.ErrConflict
 		}
 	}

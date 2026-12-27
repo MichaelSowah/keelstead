@@ -24,7 +24,7 @@ import (
 
 var version = agent.Version
 
-const usage = `Keelstead — single-server host management
+var usage = `Keelstead — single-server host management
 
   keelstead api enable|disable
   keelstead operator create|reset|revoke

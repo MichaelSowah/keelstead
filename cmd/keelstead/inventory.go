@@ -18,10 +18,20 @@ import (
 
 	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/host"
+	"github.com/keelstead/keelstead/internal/inventory"
 )
 
 const recoverUsage = "keelstead inventory recover"
-const inventoryUsage = "keelstead inventory upgrade --to=26|27|28|29|30 [--backup=UUID]\n  " + recoverUsage
+
+// inventoryTargets are the versions this build can upgrade to.
+var inventoryTargets = func() []string {
+	targets := []string{"26", "27", "28", "29", "30"}
+	if inventory.NewestVersion >= inventory.RoutingSchemaVersion {
+		targets = append(targets, "32")
+	}
+	return targets
+}()
+var inventoryUsage = "keelstead inventory upgrade --to=" + strings.Join(inventoryTargets, "|") + " [--backup=UUID]\n  " + recoverUsage
 
 type inventoryUpgrader interface {
 	RecoverInventory(context.Context, io.Writer) error
@@ -48,8 +58,8 @@ func inventoryCommand(args []string, out, errs io.Writer, m inventoryUpgrader, o
 	var target, id string
 	// Never silently replace an earlier backup ID or target.
 	flags.Func("to", "target schema", func(v string) error {
-		if target != "" || !slices.Contains([]string{"26", "27", "28", "29", "30"}, v) {
-			return errors.New("expected --to=26, --to=27, --to=28, --to=29 or --to=30")
+		if target != "" || !slices.Contains(inventoryTargets, v) {
+			return errors.New("expected --to=" + strings.Join(inventoryTargets, ", --to="))
 		}
 		target = v
 		return nil

@@ -109,6 +109,7 @@ func (s *Store) Retired() ([]site.Site, error) {
 
 // Export only rows owned by this environment. Blobs remain opaque, including
 // the encrypted values and migration fingerprints. No host proof or key export.
+// What refers to a running release, an open change or a pause stays here.
 func (s *Store) BackupRecords(ctx context.Context, item site.Site) (map[string][]map[string]any, error) {
 	v, err := s.schemaVersion()
 	if err != nil {
@@ -129,6 +130,13 @@ func (s *Store) BackupRecords(ctx context.Context, item site.Site) (map[string][
 		{3, "releases", "SELECT DISTINCT r.* FROM releases r JOIN candidates c ON c.release_id=r.id WHERE c.site_id=? ORDER BY r.id"},
 		{7, "settings", "SELECT * FROM settings WHERE site_id=? ORDER BY revision,name"},
 		{DatabasesSchemaVersion, "visible_settings", "SELECT * FROM visible_settings WHERE site_id=? ORDER BY revision,name"},
+		{RoutingSchemaVersion, "site_names", "SELECT * FROM site_names WHERE site_id=? ORDER BY name"},
+		{RoutingSchemaVersion, "certificates", "SELECT * FROM certificates WHERE site_id=? ORDER BY id"},
+		{RoutingSchemaVersion, "certificate_names", "SELECT * FROM certificate_names WHERE site_id=? ORDER BY name"},
+		{RoutingSchemaVersion, "routing_versions", "SELECT * FROM routing_versions WHERE site_id=? ORDER BY number"},
+		{RoutingSchemaVersion, "site_routing", "SELECT * FROM site_routing WHERE site_id=?"},
+		{RoutingSchemaVersion, "command_sets", "SELECT * FROM command_sets WHERE site_id=? ORDER BY number"},
+		{RoutingSchemaVersion, "cron_jobs", "SELECT * FROM cron_jobs WHERE site_id=? ORDER BY name"},
 		{10, "origins", "SELECT * FROM origins WHERE site_id=? ORDER BY url"},
 		{1, "migration_jobs", "SELECT j.*,r.id AS review_id,r.step AS review,r.finished_at AS reviewed_at FROM jobs j LEFT JOIN jobs r ON r.operation='site.migration.review' AND r.target=j.id WHERE j.target=? AND j.operation='site.migrate' ORDER BY j.rowid"},
 		{15, "migrations", "SELECT m.*,j.step,j.started_at,j.finished_at FROM migrations m JOIN jobs j ON j.id=m.job_id WHERE environment_id=? ORDER BY job_id"},

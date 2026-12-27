@@ -38,7 +38,7 @@ func purgeLabAt(t *testing.T, target int) (purgeRunner, age.Identity) {
 	upgradeForNode(t, m, key)
 	for v := 27; v <= target; v++ {
 		r, _, _ := openBackup(t, m, key, "")
-		_, err = m.UpgradeInventoryTo(t.Context(), v, r.ID, nil, acceptUpgrade)
+		err = upgradeInventory(t, t.Context(), m, v, r.ID)
 		must(t, err)
 	}
 	_, stop := labAgent(t, m)
