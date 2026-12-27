@@ -1345,7 +1345,7 @@ setting, 54 covered retired sites, one disabled test timer and Caddy 2.11.9.
 | --- | ---: | ---: | ---: | --- |
 | All 40 steps | 8 | 4 | 0 | 4 min 49 s |
 | Closed early after gate A | 1 | 0 | 0 real, 1 planted | 1 min 49 s |
-| Closed early after gate B | 1 | 2 | 0 | 2 min 49 s |
+| Closed early after gate B | 1 | 2 | 0 | 2 min 45 s |
 
 **Changed for the lab:** ARM64 packages and checksums, and revision 1 for the two hello sites. The base image has PHP's own web
 server behind a small stand-in for FrankenPHP. `ghcr.io` was a private registry inside the guest with a token service and a
