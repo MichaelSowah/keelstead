@@ -1,5 +1,5 @@
 // Cron jobs: their list, their runs and what a person does with them.
-import { reactive } from 'vue'
+import { reactive, watch } from 'vue'
 import { Failure } from '../api'
 import { seconds } from '../commandResults'
 import { upgradeNote } from '../siteMessages'
@@ -65,19 +65,28 @@ export function siteCron({ s, c, change, use, read, programs }) {
       row.runs = x.runs.map(run)
     } catch { if (m.shown === id) m.error = 'Could not read the runs. Close this window and try again.' } finally { m.reading = false }
   }
-  let timer
+  // The read that was due while nobody was there.
+  let timer, missed
   const visible = (site) => !s.login && s.sid === site.id && s.area === 'site' && s.page === 'Workers & Cron'
   // A run ends and a schedule starts one without anybody asking. The open list
-  // follows a run closely, and otherwise reads as seldom as a followed job.
-  // Each read keeps the session alive, so nobody there means no quiet read.
+  // follows a run every 2 seconds, and otherwise reads every 15. Each read keeps
+  // the session alive. In a hidden tab, or one that nobody used for a minute, no
+  // read is sent, also not during a run. The next use of the tab reads at once.
   function again(site, m) {
     clearTimeout(timer)
     if (!visible(site) || m.locked) return
     const busy = m.rows.some((r) => r.running || r.waiting)
-    timer = setTimeout(() => !busy && c.idle?.() ? again(site, m) : visible(site) && load(site, m, true), busy ? 2000 : 15000)
+    timer = setTimeout(() => {
+      if (!visible(site)) return
+      if (!c.idle?.()) return void load(site, m, true)
+      missed = () => visible(site) && load(site, m, true)
+      again(site, m)
+    }, busy ? 2000 : 15000)
   }
+  watch(() => c.used?.value, () => missed?.())
   async function load(site, m, quiet) {
     clearTimeout(timer)
+    missed = undefined
     if (site.privateRecovery) return Object.assign(m, { loading: false, locked: 'Not available for this copy.' })
     try {
       const x = await read(site, 'cron', 'cron')

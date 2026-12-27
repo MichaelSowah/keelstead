@@ -38,7 +38,7 @@ async function openConsole(t, page, answers = {}, more = {}, schema = 31) {
   const curr = ref(record())
   const s = reactive({ login: false, sid: shop, area: 'site', page })
   const c = {
-    site: ref({ id: shop }), domains: ref([name('www.shop.test', { mode: 'redirect' }), name('shop.test')]), refreshed: 0, lookupFailure() {},
+    used: ref(0), site: ref({ id: shop }), domains: ref([name('www.shop.test', { mode: 'redirect' }), name('shop.test')]), refreshed: 0, lookupFailure() {},
     async refresh() { this.refreshed++; curr.value = record() },
     async applicationRequest(action, id, signal, body, key) {
       api.sent.push([action + (key ? '!' : ''), structuredClone(JSON.parse(JSON.stringify(body))), id])
@@ -558,6 +558,34 @@ test('the open list is read again now and then, but not for an absent person', a
   await real(20)
   const left = reads()
   for (let i = 0; i < 4; i++) await quiet(15100)
+  assert.equal(reads(), left)
+})
+test('a running cron job is not followed for an absent person, and at once for one who returns', async (t) => {
+  const running = cronJob({ running: true, last: { id: runB, start: '2026-12-27T10:00:00Z', state: 'running', exitCode: null, duration: null } })
+  const { c, s, api, ops } = await openConsole(t, 'Workers & Cron', { cron: crons([running]) })
+  const reads = () => api.reads.filter((x) => x === 'cron').length
+  await settled(() => reads() === 2, 300)
+  let away = c.idle = () => true
+  await wait(4300)
+  assert.equal(reads(), 2)
+  api.answers.cron = crons([cronJob()])
+  c.idle = () => false
+  c.used.value++
+  await settled(() => reads() === 3 && !ops.cron.rows[0].running, 20)
+  // A click while nothing was missed asks for nothing.
+  c.used.value++
+  await wait(50)
+  assert.equal(reads(), 3)
+  // Nor does one on another page, or after signing out.
+  api.answers.cron = crons([running])
+  await ops.cron.action('stop', { id: cronId })
+  c.idle = away
+  await wait(2300)
+  const left = reads()
+  s.page = 'Overview'
+  c.idle = () => false
+  c.used.value++
+  await wait(50)
   assert.equal(reads(), left)
 })
 test('cron jobs of an older inventory stay closed', async (t) => {
