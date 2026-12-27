@@ -3,7 +3,13 @@ export interface Session {
   authenticated: boolean
   csrfToken: string
   expiresAt: string
+  // Signing in and some changes also ask for a code.
+  twoFactor?: boolean
+  warning?: CodeWarning
 }
+// Wrong codes that were entered together with the right password.
+export interface CodeWarning { code: 'wrong_codes'; count: number; lastAt: string }
+export const validWarning = (w: unknown): w is CodeWarning => !!w && typeof w === 'object' && (w as CodeWarning).code === 'wrong_codes'
 export interface Summary { id: string; domain: string; type: string; revision: number; private?: boolean }
 export type WorkerHealth = 'none' | 'healthy' | 'below-target' | 'unknown'
 // One row of GET /environments. See docs/milestones/v0.3.8-site-list.md.
@@ -67,7 +73,7 @@ export const validWorker = (w: Worker) => typeof w.group === 'string' && /^[a-z0
 export interface Release {
   revision: number
   publishedAt: string
-  action: 'deploy' | 'rollback' | 'promote' | 'cutover' | 'publish' | 'restart' | 'other'
+  action: 'deploy' | 'rollback' | 'promote' | 'cutover' | 'publish' | 'restart' | 'runtime' | 'other'
   visibility: 'public' | 'local'
   source: 'ci' | 'operator'
   live: boolean
@@ -77,7 +83,7 @@ export interface Release {
 }
 export const validRelease = (r: Release) => Number.isSafeInteger(r.revision) && r.revision > 0 &&
   typeof r.publishedAt === 'string' && !Number.isNaN(Date.parse(r.publishedAt)) &&
-  ['deploy', 'rollback', 'promote', 'cutover', 'publish', 'restart', 'other'].includes(r.action) &&
+  ['deploy', 'rollback', 'promote', 'cutover', 'publish', 'restart', 'runtime', 'other'].includes(r.action) &&
   ['public', 'local'].includes(r.visibility) && ['ci', 'operator'].includes(r.source) && typeof r.live === 'boolean' && validFolder(r.folder) &&
   typeof r.label === 'string' && [...r.label].length <= 128
 // A site address and the certificate local Caddy presents for it.
@@ -185,12 +191,12 @@ export interface AuditEvent {
   revision: number; job: string; outcome: string; count: number
 }
 export interface AuditList { items: AuditEvent[] }
-export const deploymentActions = ['stage-copy-uploads','stage-expire-7','stage-expire-14','stage-expire-30','stage-expire-off','site-schedule','host-schedule','site-unschedule','host-unschedule','host-backup','site-backup-offsite','site-verify','host-verify','site-push','host-push','database-create','database-user-add','database-user-password','database-user-remove','database-app-password','worker-scale','worker-disable','worker-enable','scheduler-enable','scheduler-disable','env-set','env-unset','uploads-enable','retire','stage-retire','stage-promote','stage-approve-repository','stage-approve-origin','stage-memory','stage-launch','stage-root','stage-discard','stage-activate', 'stage-prepare', 'stage-create', 'stage-seed', 'approve-repository','approve-origin','setup','setup-continue','publish','launch','update','activate','discard','start','stop','restart','memory']
+export const deploymentActions = ['credential-add','credential-replace','credential-remove','runtime','stage-runtime','stage-copy-uploads','stage-expire-7','stage-expire-14','stage-expire-30','stage-expire-off','site-schedule','host-schedule','site-unschedule','host-unschedule','host-backup','site-backup-offsite','site-verify','host-verify','site-push','host-push','database-create','database-user-add','database-user-password','database-user-remove','database-app-password','worker-scale','worker-disable','worker-enable','scheduler-enable','scheduler-disable','env-set','env-unset','uploads-enable','retire','stage-retire','stage-promote','stage-approve-repository','stage-approve-origin','stage-memory','stage-launch','stage-root','stage-discard','stage-activate', 'stage-prepare', 'stage-create', 'stage-seed', 'approve-repository','approve-origin','setup','setup-continue','publish','launch','update','activate','discard','start','stop','restart','memory']
 // Where an operator request goes, or '' when it does not exist. The first call
 // reviews. The second has a key and submits.
 export function actionPath(action: string, id: string, key?: string) {
   const known = ['register', 'rollback', 'job-cancel', 'reauth', 'env-set/cancel', 'env-set/lookup', 'setup/continue', 'images/lookup', 'address', 'open', ...deploymentActions].includes(action)
-  const server = action.startsWith('host-')
+  const server = action.startsWith('host-') || action.startsWith('credential-')
   const noSite = server || ['setup', 'images/lookup', 'address'].includes(action)
   if (!known || (noSite ? id !== '' : action !== 'register' && !validID(id)) || key && !validID(key)) return ''
   const base = action === 'job-cancel' ? 'jobs/' + id + '/cancel' : action === 'register' ? 'environments' : ['setup', 'address'].includes(action) ? 'environments/' + action
@@ -198,7 +204,7 @@ export function actionPath(action: string, id: string, key?: string) {
   return base + (key || ['job-cancel', 'env-set/cancel', 'images/lookup', 'address', 'open'].includes(action) ? '' : '/preview')
 }
 export const auditEvents = ['stage-expiry.claimed', 'stage-expiry.blocked', 'reauth.verified', 'loopback.publish', 'preview.open', ...deploymentActions.flatMap(a => [a + '.accepted', a + '.transition']), 'session.login', 'session.logout', 'register.accepted', 'register.transition', 'rollback.accepted', 'rollback.transition', 'backup.accepted', 'backup.transition', 'operator.create',
-  'operator.reset', 'operator.revoke', 'sessions.revoke', 'api.enable', 'api.disable', 'denial']
+  'operator.reset', 'operator.revoke', 'sessions.revoke', 'api.enable', 'api.disable', 'two_factor.on', 'two_factor.off', 'two_factor.remove', 'denial']
 export const validAudit = (x: AuditList) => !!x && Array.isArray(x.items) && x.items.length <= 100 &&
   x.items.every((e) => !!e && typeof e.time === 'string' && !Number.isNaN(Date.parse(e.time)) &&
     auditEvents.includes(e.event) && ['operator', 'server', 'anonymous'].includes(e.actor) &&
@@ -249,9 +255,36 @@ export interface SiteSettings {
   managed?: string[]
   pending: boolean
   folder: SiteFolder
+  runtime?: RuntimeSettings
 }
+// One runtime setting: what the running version has and what the next one
+// gets. Active is null while nothing runs or nobody knows.
+export interface Limit<T> { active: T | null; saved: T; editable: boolean; reason?: 'fixed' | 'upgrade_required' }
+// Only the values this type of site has. Free is the server's memory in MiB.
+export interface RuntimeSettings {
+  port?: Limit<number>
+  healthPath?: Limit<string>
+  memory?: Limit<number>
+  grace?: Limit<number>
+  workers: number
+  scheduler: boolean
+  free: number | null
+}
+const validPort = (n: unknown) => Number.isSafeInteger(n) && (n as number) >= 0 && (n as number) <= 65535
+const validHealth = (s: unknown) => typeof s === 'string' && (s === '' || /^\/[A-Za-z0-9._~/-]{0,254}$/.test(s))
+const validLimit = (l: Limit<any> | undefined, valid: (x: unknown) => boolean) => l === undefined || !!l &&
+  (l.active === null || valid(l.active)) && valid(l.saved) && typeof l.editable === 'boolean' &&
+  (l.editable ? l.reason === undefined : ['fixed', 'upgrade_required'].includes(l.reason!))
+const validRuntime = (r: RuntimeSettings) => !!r && validLimit(r.port, validPort) && validLimit(r.healthPath, validHealth) &&
+  validLimit(r.memory, count as (x: unknown) => boolean) && validLimit(r.grace, count as (x: unknown) => boolean) && count(r.workers) && typeof r.scheduler === 'boolean' &&
+  (r.free === null || count(r.free))
+// Where a version answers and its limits. A missing value is unknown, or the
+// type of site has none.
+export interface Serving { port?: number; healthPath?: string; memory?: number; grace?: number }
+export const validServing = (v: unknown): v is Serving => !!v && typeof v === 'object' && Object.entries(v).every(([key, x]) =>
+  key === 'port' ? validPort(x) : key === 'healthPath' ? validHealth(x) : ['memory', 'grace'].includes(key) && count(x as number))
 export const validSettings = (x: SiteSettings) => Number.isSafeInteger(x.port) && x.port >= 0 && x.port <= 65535 &&
-  typeof x.healthPath === 'string' && (x.healthPath === '' || /^\/[A-Za-z0-9._~/-]{0,254}$/.test(x.healthPath)) &&
+  validHealth(x.healthPath) && (x.runtime === undefined || validRuntime(x.runtime)) &&
   Number.isSafeInteger(x.memoryMiB) && x.memoryMiB >= 0 &&
   (x.liveMemoryMiB === null || (x.memoryMiB > 0 && Number.isSafeInteger(x.liveMemoryMiB) && x.liveMemoryMiB > 0)) &&
   typeof x.uploads === 'boolean' &&
@@ -401,7 +434,12 @@ export interface JobSummary {
   submittedAt: string
   startedAt: string
   finishedAt: string
+  // The registry that refused the image.
+  registry?: string
+  failure?: JobFailure
 }
+// Where a new version did not answer, or how much memory in MiB was missing.
+export interface JobFailure { port?: number; healthPath?: string; needed?: number; free?: number }
 export interface JobPage { total: number; items: JobSummary[]; nextCursor: string }
 export const jobViews = ['all', 'active', 'review', 'finished'] as const
 export type JobView = typeof jobViews[number]
@@ -424,8 +462,39 @@ export function delaySeconds(body: unknown, header: string | null, now = Date.no
   return Math.max(0, Number.isSafeInteger(body) ? Number(body) : 0, Number.isSafeInteger(delay) ? delay : 0)
 }
 
+// What a refusal says besides its code. Only these, and only if well formed.
+export interface Details {
+  serverTime?: string
+  credentials?: string[]
+  registry?: string
+  credential?: CredentialUse
+  command?: string
+}
+// A saved registry login without its user name.
+export interface CredentialUse { id: string; registry: string; owner: string; lastCheck: string }
+export interface Credential extends CredentialUse { username: string; createdAt: string; changedAt: string; checkedAt?: string; sites: string[] }
+const hostText = /^[a-z0-9.:[\]-]{1,253}$/
+const shortText = (s: unknown, max = 255): s is string => typeof s === 'string' && s.length <= max && !/[\u0000-\u001f\u007f]/.test(s)
+const validUse = (c: CredentialUse) => !!c && validID(c.id) && typeof c.registry === 'string' && hostText.test(c.registry) &&
+  (c.owner === undefined || shortText(c.owner)) && ['ok', 'refused', 'none'].includes(c.lastCheck)
+export const validCredential = (c: Credential) => validUse(c) && shortText(c.username) && !!c.username && !Number.isNaN(Date.parse(c.createdAt)) &&
+  Array.isArray(c.sites) && c.sites.every((name) => shortText(name))
+export const registryUse = (c: unknown): CredentialUse | undefined => validUse(c as CredentialUse)
+  ? { id: (c as CredentialUse).id, registry: (c as CredentialUse).registry, owner: (c as CredentialUse).owner || '', lastCheck: (c as CredentialUse).lastCheck } : undefined
+export function refusalDetails(data: any): Details {
+  const out: Details = {}
+  if (typeof data?.serverTime === 'string' && !Number.isNaN(Date.parse(data.serverTime))) out.serverTime = data.serverTime
+  if (Array.isArray(data?.credentials) && data.credentials.length <= 100 && data.credentials.every((s: unknown) => shortText(s, 512))) out.credentials = data.credentials
+  if (typeof data?.registry === 'string' && hostText.test(data.registry)) out.registry = data.registry
+  const use = registryUse(data?.credential)
+  if (use) out.credential = use
+  if (typeof data?.command === 'string' && /^keelstead [a-z0-9 =-]{1,80}$/.test(data.command)) out.command = data.command
+  return out
+}
+const refusedFields = ['name', 'owner', 'databaseName', 'registry', 'username', 'token', 'port', 'healthPath', 'memoryMiB', 'graceSeconds']
+
 export class Failure {
-  constructor(readonly status = 0, readonly code = '', readonly delay = 0, readonly variable = '', readonly field = '') {}
+  constructor(readonly status = 0, readonly code = '', readonly delay = 0, readonly variable = '', readonly field = '', readonly details: Details = {}) {}
   get message() {
     switch (this.status) {
       case 400: return 'Invalid request. Check the address or reload this page.'
@@ -436,6 +505,7 @@ export class Failure {
       case 421: return 'Wrong management address. Check the hostname and SSH tunnel.'
       case 429:
         if (this.code === 'throttled') return 'Too many sign-in attempts. Please wait before trying again.'
+        if (this.code === 'code_throttled') return codeWarning
         if (this.code === 'backup_limit') return 'Backup limit reached. Check outstanding jobs with keelstead agent status.'
         return 'The service is busy. Try again later.'
       case 507: return 'Insufficient storage. No backup was accepted. Run keelstead doctor and keelstead backup history on the server.'
@@ -445,8 +515,12 @@ export class Failure {
   }
 }
 
+// The order matters: an attacker who knows the password could otherwise sign
+// in as soon as two-factor login is removed.
+export const codeWarning = 'Too many wrong codes were entered together with your password. If that was not you, run keelstead operator reset on the server first, and after it keelstead operator two-factor --remove.'
+
 type Mutation = { proof: string; action: { body: object; key?: string }; password?: never; backup?: never }
-  | { proof: string; password?: string; backup?: never }
+  | { proof: string; password?: string; code?: string; backup?: never }
   | { proof: string; backup: { key: string; revision: number }; password?: never }
 
 // Keep request bodies and server diagnostics out of errors.
@@ -462,12 +536,12 @@ export async function request<T>(path: string, signal: AbortSignal, auth?: Mutat
     headers: auth ? { 'X-CSRF-Token': auth.proof, ...(auth.backup ? { 'Idempotency-Key': auth.backup.key } : {}),
       ...(action?.key ? { 'Idempotency-Key': action.key } : {}),
       ...(auth.password !== undefined || auth.backup || action ? { 'Content-Type': 'application/json' } : {}) } : {},
-    body: action ? JSON.stringify(action.body) : auth?.backup ? JSON.stringify({ revision: auth.backup.revision }) : auth?.password !== undefined ? JSON.stringify({ password: auth.password }) : undefined
+    body: action ? JSON.stringify(action.body) : auth?.backup ? JSON.stringify({ revision: auth.backup.revision }) : auth?.password !== undefined ? JSON.stringify({ password: auth.password, ...('code' in auth && auth.code ? { code: auth.code } : {}) }) : undefined
   })
-  if ((path === 'logout' || path === 'reauth' || path.endsWith('/cancel')) && response.status === 204) return undefined as T
+  if ((['logout', 'reauth', 'two-factor/confirm', 'two-factor/off'].includes(path) || path.endsWith('/cancel')) && response.status === 204) return undefined as T
   const data = response.headers.get('Content-Type')?.startsWith('application/json') ? await response.json().catch(() => null) : null
   if (!response.ok || !data || ((auth?.backup || action?.key) && ![200, 202].includes(response.status))) throw new Failure(response.status, data?.code, delaySeconds(data?.retryAfterSeconds, response.headers.get('Retry-After')),
     settingName.test(data?.variable) ? data.variable : '',
-    ['name', 'owner', 'databaseName'].includes(data?.field) ? data.field : '')
+    refusedFields.includes(data?.field) ? data.field : '', refusalDetails(data))
   return data
 }

@@ -1,5 +1,5 @@
 import { dataMessages } from './dataMessages.ts'
-import { deploymentActions, type Release } from './api.ts'
+import { deploymentActions, type JobFailure, type Release } from './api.ts'
 import { folderRefusals } from './folders.ts'
 import { sectionIcons, siteIcons, stateIcons } from './icons.ts'
 
@@ -44,7 +44,9 @@ export function nextDaily(daily: string, now = Date.now()) {
   const wait = [Math.floor(mins / 60) && Math.floor(mins / 60) + ' h', mins % 60 && mins % 60 + ' min'].filter(Boolean).join(' ')
   return next.toISOString().slice(0, 16).replace('T', ' ') + ' UTC · in ' + wait
 }
-export function jobResult(state: string, result: string, operation = '') {
+const noAnswer = (f: JobFailure) => 'No answer' + (f.port ? ' on port ' + f.port : '') + ' at ' + (f.healthPath || '/') + '.'
+export function jobResult(state: string, result: string, operation = '', { failure, registry }: { failure?: JobFailure; registry?: string } = {}) {
+  if (operation === 'credential-remove' && result === 'not_found') return 'This credential was already removed.'
   if (operation === 'database-app-password' && (result === 'restart_failed' || result === 'user_incomplete'))
     return 'The application password change did not finish. In Database users, choose Change password for the application and then Continue.'
   if (Object.hasOwn(dataMessages, result)) return dataMessages[result as keyof typeof dataMessages]
@@ -57,7 +59,15 @@ export function jobResult(state: string, result: string, operation = '') {
   if (result === 'ready_to_continue') return 'The new version passed its private check. Choose Continue or Keep current version.'
   if (result === 'artisan_missing') return 'The image has no artisan file in its working directory, so it cannot run Laravel migrations.'
   if (result === 'migration_target') return 'No migration ran. The image could not confirm that it would use the database Keelstead created. Its configuration may be cached, or a migration may name another connection.'
-  if (result === 'readiness_failed') return 'The container or upstream did not pass readiness checks.'
+  if (result === 'checks_failed') return failure ? noAnswer(failure) : 'The new version did not answer its health check. The site still runs with its old settings.'
+  if (result === 'credential_refused') return 'The registry did not accept the saved user name and token.' + (registry ? ' Replace the credential for ' + registry + '.' : '')
+  if (result === 'credential_exists') return 'A credential for this registry and owner is already saved. Replace it instead.'
+  if (result === 'image_private') return 'This image is private, or its name is wrong.' + (registry ? ' Add a credential for ' + registry + '.' : '')
+  if (result === 'registry_unreachable') return 'The registry could not be reached. Nothing was saved. Try again.'
+  if (result === 'two_factor_required') return 'Private images need two-factor login. Turn it on, then try again.'
+  if (result === 'upgrade_required') return 'Upgrade the server’s inventory first: keelstead inventory upgrade --to=31'
+  if (result === 'restart_failed') return 'The site could not restart with the new settings. Check the site before trying again.'
+  if (result === 'readiness_failed') return failure?.healthPath ? noAnswer(failure) : 'The container or upstream did not pass readiness checks.'
   if (result === 'port_reserved') return 'This port is reserved or in use by a managed container.'
   if (result === 'port_range_overlap') return 'The server’s temporary ports overlap the local service range.'
   if (result === 'unavailable') return 'A required check was unavailable. Review the site before trying again.'
@@ -67,7 +77,7 @@ export function jobResult(state: string, result: string, operation = '') {
   if (result === 'publish_failed') return 'The change did not finish. Try again.'
   if (result === 'settings_pending') return 'Saved settings are not in use yet. Restart the site first.'
   if (result === 'setup_pending') return 'The setup of this site is not finished. Finish it first.'
-  if (result === 'capacity') return 'There is not enough memory for this change.'
+  if (result === 'capacity') return failure?.needed ? 'Not enough free memory: ' + failure.needed + ' MiB needed' + (failure.free === undefined ? '' : ', ' + failure.free + ' MiB free') + '.' : 'There is not enough memory for this change.'
   if (result === 'network_capacity') return 'There are not enough free addresses on the release network.'
   if (result === 'scheduler_legacy') return 'The Laravel scheduler did not stop. This older container needs a reviewed replacement from the CLI.'
   if (result === 'scheduler_drain_pending') return 'The scheduler did not stop.'
@@ -95,6 +105,11 @@ export function age(value: string | null, now: number) {
 }
 // Job names follow the Refined preview.
 const operations: Record<string, string> = {
+  'credential-add': 'Add registry credential',
+  'credential-replace': 'Replace registry credential',
+  'credential-remove': 'Remove registry credential',
+  runtime: 'Change runtime settings',
+  'stage-runtime': 'Staging · Change runtime settings',
   'worker-scale': 'Scale workers',
   'worker-disable': 'Disable worker group',
   'worker-enable': 'Enable worker group',
@@ -153,7 +168,7 @@ export const waitReasons: Record<string, string> = {
 }
 
 // How each release was published.
-export const actionNames = { deploy: 'Deploy', rollback: 'Rollback', promote: 'Promotion from staging', cutover: 'Cutover', publish: 'Put online', restart: 'Restarted', other: 'Other change' }
+export const actionNames = { deploy: 'Deploy', rollback: 'Rollback', promote: 'Promotion from staging', cutover: 'Cutover', publish: 'Put online', restart: 'Restarted', runtime: 'Runtime settings', other: 'Other change' }
 export function releaseTitle(r: Pick<Release, 'label' | 'action' | 'source'>) {
   const plain = r.action === 'deploy' && r.source !== 'ci'
   const action = actionNames[r.action] + (r.source === 'ci' ? ' (CI)' : '')
@@ -186,7 +201,10 @@ const auditActions: Record<string, string> = {
   'operator.revoke': 'Sessions revoked',
   'sessions.revoke': 'Sessions revoked',
   'api.enable': 'Management API turned on',
-  'api.disable': 'Management API turned off'
+  'api.disable': 'Management API turned off',
+  'two_factor.on': 'Two-factor login turned on',
+  'two_factor.off': 'Two-factor login turned off',
+  'two_factor.remove': 'Two-factor login removed on the server'
 }
 const refusals: Record<string, string> = {
   login: 'Wrong password',
@@ -196,7 +214,17 @@ const refusals: Record<string, string> = {
   origin: 'Wrong origin',
   csrf: 'Missing request token',
   invalid: 'Invalid request',
-  not_found: 'Not found'
+  not_found: 'Not found',
+  two_factor_denied: 'Wrong password or code',
+  reauth_denied: 'Wrong password or code',
+  code_required: 'Authentication code missing',
+  code_used: 'Code was already used',
+  code_wrong: 'Wrong code',
+  code_throttled: 'Too many wrong codes',
+  clock_wrong: 'Code for another time',
+  two_factor_required: 'Two-factor login is off',
+  credentials_stored: 'Registry credentials are still saved',
+  upgrade_required: 'Inventory upgrade needed'
 }
 export const auditAction = (e: { event: string; outcome: string; count?: number }) =>
   e.event === 'denial' ? 'Request refused · ' + (refusals[e.outcome] || human(e.outcome)) + (e.count! > 1 ? ' (' + e.count + '×)' : '')
