@@ -240,7 +240,7 @@ func TestTwoFactorNeedsUpgrade(t *testing.T) {
 	if queueVersion(t, l.s) != 6 {
 		t.Fatal("moved early")
 	}
-	if n, err := l.admin.RemoveTwoFactor(t.Context()); n || err != nil {
+	if n, err := l.admin.RemoveTwoFactor(t.Context()); n != (RemovedFactor{}) || err != nil {
 		t.Fatal(n, err)
 	}
 	assertCount(t, l.s.db, 1, "sessions")
@@ -433,7 +433,7 @@ func TestWrongCodeWaits(t *testing.T) {
 		// Neither the right code nor a restart helps.
 		l.restart()
 		for _, code := range [][]byte{l.code(0), wrong()} {
-			if got := l.signIn(code, "throttled").Retry; got != 1 {
+			if got := l.signIn(code, "code_throttled").Retry; got != 1 {
 				t.Fatal(got)
 			}
 		}
@@ -510,11 +510,11 @@ func TestWrongCodeWaitAfterClockSetBack(t *testing.T) {
 		l.signIn(l.wrongCode(), "login")
 	}
 	l.at = l.at.Add(-24 * time.Hour)
-	if got := l.signIn(l.wrongCode(), "throttled").Retry; got != 15*minute {
+	if got := l.signIn(l.wrongCode(), "code_throttled").Retry; got != 15*minute {
 		t.Fatal(got)
 	}
 	l.at = l.at.Add(5 * time.Minute)
-	if got := l.signIn(l.wrongCode(), "throttled").Retry; got != 10*minute {
+	if got := l.signIn(l.wrongCode(), "code_throttled").Retry; got != 10*minute {
 		t.Fatal(got)
 	}
 }
@@ -583,7 +583,7 @@ func TestRemoveTwoFactor(t *testing.T) {
 	}
 	// A new password changes neither the second factor nor its wait.
 	must(t, l.admin.password(t.Context(), true, []byte(testPassword), testHash))
-	l.signIn(l.code(0), "throttled")
+	l.signIn(l.code(0), "code_throttled")
 	assertCount(t, l.s.db, 1, "second_factor WHERE failures=5 AND wrong=5")
 	assertCount(t, l.s.db, 0, "sessions")
 	l.at = l.at.Add(15 * time.Minute)
@@ -593,13 +593,13 @@ func TestRemoveTwoFactor(t *testing.T) {
 	_ = token
 
 	l.host.names = []string{"ghcr.io"}
-	if removed, err := l.admin.RemoveTwoFactor(t.Context()); !removed || err != nil {
+	if removed, err := l.admin.RemoveTwoFactor(t.Context()); !removed.Removed || err != nil {
 		t.Fatal(removed, err)
 	}
 	assertCount(t, l.s.db, 0, "second_factor")
 	assertCount(t, l.s.db, 0, "sessions")
 	assertCount(t, l.s.db, 1, "audit WHERE event='two_factor.remove' AND actor='local-root'")
-	if removed, err := l.admin.RemoveTwoFactor(t.Context()); removed || err != nil {
+	if removed, err := l.admin.RemoveTwoFactor(t.Context()); removed != (RemovedFactor{}) || err != nil {
 		t.Fatal(removed, err)
 	}
 	assertCount(t, l.s.db, 1, "audit WHERE event='two_factor.remove'")
@@ -615,6 +615,52 @@ func TestRemoveTwoFactor(t *testing.T) {
 	}
 	l.signIn(l.code(0), "unavailable")
 	assertCount(t, l.s.db, 0, "sessions")
+}
+
+// Removal deletes the counters. Whoever knows the password can force the
+// operator to remove two-factor login, so removal itself must tell what the
+// next sign-in no longer can.
+func TestRemovalTellsOfWrongCodes(t *testing.T) {
+	l := newFactorLab(t)
+	remove := func(wrong, shown int64, last time.Time) {
+		t.Helper()
+		got, err := l.admin.RemoveTwoFactor(t.Context())
+		must(t, err)
+		if !got.Removed || got.WrongCodes != wrong || got.Shown != shown || !got.Last.Equal(last) {
+			t.Fatalf("%+v, want %d %d %s", got, wrong, shown, last)
+		}
+		l.at = l.at.Add(time.Hour)
+	}
+	l.turnedOn()
+	remove(0, 0, time.Time{})
+
+	l.turnedOn()
+	for range 5 {
+		l.at = l.at.Add(time.Minute)
+		l.signIn(l.wrongCode(), "login")
+	}
+	last := l.at
+	l.signIn(l.code(0), "code_throttled")
+	remove(5, 0, last)
+
+	// A sign-in moves the count to its warning. Nobody can say who read it:
+	// that sign-in may have been the attacker's, or its answer got lost.
+	l.turnedOn()
+	l.signIn(l.wrongCode(), "login")
+	last = l.at
+	l.at = l.at.Add(time.Minute)
+	l.signIn(l.code(0), "login_ok")
+	l.at = l.at.Add(time.Minute)
+	remove(0, 1, last)
+
+	l.turnedOn()
+	l.signIn(l.wrongCode(), "login")
+	l.at = l.at.Add(time.Minute)
+	l.signIn(l.code(0), "login_ok")
+	l.at = l.at.Add(time.Minute)
+	l.signIn(l.wrongCode(), "login")
+	last = l.at
+	remove(1, 1, last)
 }
 
 // Turning it on while a sign-in without a code checks its password must not

@@ -226,8 +226,9 @@ func (a *authenticator) login(ctx context.Context, r management.Request, id stri
 			return empty, e
 		}
 		if wait > 0 {
-			res := a.deny(ctx, "two_factor_throttled")
-			res.Code, res.Retry = "throttled", wait
+			// Not "throttled": the page has to say why this wait is so long.
+			res := a.deny(ctx, "code_throttled")
+			res.Retry = wait
 			return res, nil
 		}
 	}

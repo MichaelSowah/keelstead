@@ -4,6 +4,7 @@
 package management
 
 import (
+	"bytes"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -57,6 +58,31 @@ func TestTwoFactorForms(t *testing.T) {
 	}
 }
 
+// Neither secret stays in memory after the answer.
+func TestTwoFactorFormsCleared(t *testing.T) {
+	for _, tc := range []struct{ path, body string }{
+		{"login", `{"password":"example","code":"012345"}`},
+		{"two-factor/confirm", `{"code":"012345"}`},
+		{"two-factor/off", `{"password":"example","code":"012345"}`},
+		{"reauth", `{"environmentId":"17d50b48-8983-429e-baeb-7ec122d43c75","operation":"rollback","planDigest":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","password":"example","code":"012345"}`},
+	} {
+		var password, code []byte
+		h := sessionHTTP(func(r *Request) Response {
+			password, code = r.Password, r.Code
+			return Response{Code: "invalid"}
+		})
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("POST", "https://host:9443/api/v1/"+tc.path, strings.NewReader(tc.body))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Origin", "https://host:9443")
+		r.Header.Set("Idempotency-Key", "ac676ae9-313d-4ee6-be44-277d3cc23054")
+		h.ServeHTTP(w, r)
+		if len(code) != 6 || !bytes.Equal(code, make([]byte, 6)) || !bytes.Equal(password, make([]byte, len(password))) {
+			t.Errorf("%s kept %q %q", tc.path, password, code)
+		}
+	}
+}
+
 func TestTwoFactorAnswers(t *testing.T) {
 	warning := &CodeWarning{Code: "wrong_codes", Count: 3, Last: "2027-01-02T03:04:05Z"}
 	for _, tc := range []struct {
@@ -69,7 +95,7 @@ func TestTwoFactorAnswers(t *testing.T) {
 		{"login", Response{Code: "code_required"}, 409, `{"code":"code_required","requestId":"id"}`},
 		{"login", Response{Code: "code_used", Retry: 12}, 409, `{"code":"code_used","requestId":"id","retryAfterSeconds":12}`},
 		{"login", Response{Code: "clock_wrong", ServerTime: 60}, 409, `{"code":"clock_wrong","requestId":"id","serverTime":"1970-01-01T00:01:00Z"}`},
-		{"login", Response{Code: "throttled", Retry: 900}, 429, `{"code":"throttled","requestId":"id","retryAfterSeconds":900}`},
+		{"login", Response{Code: "code_throttled", Retry: 900}, 429, `{"code":"code_throttled","requestId":"id","retryAfterSeconds":900}`},
 		{"two-factor/enroll", Response{Code: "two_factor_key", ServerTime: 60, Expiry: 660, Factor: &FactorKey{Key: "KEY", Address: "otpauth://totp/a"}}, 200, `{"address":"otpauth://totp/a","expiresAt":"1970-01-01T00:11:00Z","key":"KEY","serverTime":"1970-01-01T00:01:00Z"}`},
 		{"two-factor/enroll", Response{Code: "upgrade_required", Command: "keelstead inventory upgrade --to=31"}, 409, `{"code":"upgrade_required","command":"keelstead inventory upgrade --to=31","requestId":"id"}`},
 		{"two-factor/enroll", Response{Code: "two_factor_on"}, 409, `{"code":"two_factor_on","requestId":"id"}`},

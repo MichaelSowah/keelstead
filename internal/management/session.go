@@ -159,6 +159,7 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 		if len(r.Header.Values("Origin")) > 1 || len(r.Header.Values("X-CSRF-Token")) > 1 || len(r.CookiesNamed(sessionCookie)) > 1 || len(r.CookiesNamed(challengeCookie)) > 1 || len(r.Header.Values("Origin")) == 1 && req.Origin == "" {
 			req.Action = "invalid"
 		}
+		defer clear(req.Code)
 		if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" {
 			req.Origin = "null"
 		}
@@ -300,7 +301,7 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 				status = http.StatusConflict
 			case "insufficient_storage":
 				status = http.StatusInsufficientStorage
-			case "throttled", "busy", "backup_limit", "action_limit":
+			case "throttled", "code_throttled", "busy", "backup_limit", "action_limit":
 				status = http.StatusTooManyRequests
 			case "not_found":
 				status = http.StatusNotFound

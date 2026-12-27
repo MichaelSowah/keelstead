@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-var ErrClockWarning = errors.New("the server clock is not synchronised, so codes for two-factor login can be refused; check timedatectl status")
+var ErrClockWarning = errors.New("the server clock is not synchronised, so codes for two-factor login can be refused; check timedatectl status. If right codes still answer clock_wrong after the clock was corrected, run keelstead operator two-factor --remove")
 
 // unsynchronised is where Linux gives up on a clock that nothing corrects.
 // timedatectl draws the line at the same place.

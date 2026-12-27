@@ -115,7 +115,7 @@ The [original Linux checks](milestones/v0.3.4-step-a.md) and [dev.2 recovery che
 - **A wrong password and a wrong code give the same answer.** A missing code is refused before the password is checked.
 - **Wrong codes have their own wait,** which counts only when the password was right. The fifth wrong code in a row means 15 minutes, the sixth 30, and each one after that an hour. Restarting the agent, waiting or resetting the password does not end the count. A right code does. The next sign-in warns that someone used the password with a wrong code. **Reset the password if that was not you.**
 - **Turning it off** needs the password and a code. Keelstead refuses it while a credential for private images is stored.
-- **The phone is lost:** run `keelstead operator two-factor --remove` as root on the server. It ends every session and is written to the audit. `keelstead operator reset` changes the password only and keeps the second factor.
+- **The phone is lost:** run `keelstead operator two-factor --remove` as root on the server. It ends every session and is written to the audit. If wrong codes were entered with the right password, it says how many and when the last one was. The next sign-in cannot warn any more. **If that was not you, run `keelstead operator reset` before you sign in again:** until then the password alone is enough. `keelstead operator reset` changes the password only and keeps the second factor.
 - **The key** is stored in `queue.db`, encrypted with a key derived from the host key. It is never in a job, the audit, a log or a host backup. Set it up again after a restore on a new server.
 
 **While two-factor login is off, the dashboard cannot save or use a credential for private images.** The server decides this. Rollback, restart, backup and CI never wait for it, so a site stays repairable. This also holds after the terminal command. The credentials stay stored.
@@ -124,8 +124,9 @@ The [original Linux checks](milestones/v0.3.4-step-a.md) and [dev.2 recovery che
 
 - Someone with root on the server, or a compromised agent. A compromised API can still use the session of an operator who is signed in, or pass on a code the moment it is typed.
 - A false sign-in page that passes the password and the code on at once. The code works once, but that is enough for a session.
-- The long wait tells an attacker that the password was right. It can also make the operator wait. The terminal command ends it.
-- A wrong server clock. The codes depend on it. If the server's clock was set back, or is far off when you turn this on, the answer says so and shows the server's time. `keelstead doctor` warns when the clock is not synchronised.
+- The long wait tells an attacker that the password was right. It can also make the operator wait, and removing two-factor login at the terminal is what that attacker hopes for. If you are made to wait and did not enter wrong codes yourself, run `keelstead operator reset` first and remove two-factor login after it. The reset keeps the count of wrong codes.
+- Someone who sees a code you just used can test guessed passwords with it for up to about 90 seconds. A right guess answers `code_used`, not `login`, and raises no warning. Wrong guesses still run into the ordinary delay. It gives no session.
+- A wrong server clock. The codes depend on it. If the server's clock was set back, or is far off when you turn this on, the answer says so and shows the server's time. `keelstead doctor` warns when the clock is not synchronised. If right codes still answer `clock_wrong` after the clock was corrected, the last code was used while it was ahead. Run `keelstead operator two-factor --remove` and turn it on again.
 
 ### Private previews
 

@@ -176,6 +176,16 @@ func (a *authenticator) upgradeRequired(ctx context.Context) management.Response
 // Call it inside the transaction that accepts the request, so that turning
 // two-factor login off cannot slip in between. Rollback, restart, limits,
 // backup and CI never ask. The site must stay repairable.
+//
+// What the step that stores credentials must do:
+//   - Call this inside the transaction of acceptAction.
+//   - Name every job that can write a credential "credential-*". dropFactor
+//     waits for those, and for no others.
+//   - Cover terminal commands and restore. They write to the inventory
+//     without a job, so dropFactor cannot see them coming.
+//   - Check for inventory 31 itself. After a restore the queue can be at 7
+//     with an older inventory, and this function then does not look.
+//   - Delete the row of a credential and its secret in one transaction.
 func (a *authenticator) credentialRefusal(ctx context.Context, q retryReader) (management.Response, error) {
 	f, err := a.s.factor(ctx, q)
 	if err != nil || f.on {
@@ -454,38 +464,65 @@ func (a *authenticator) dropFactor(ctx context.Context, tx *sql.Tx, r management
 	return management.Response{Code: "two_factor_saved"}, tx.Commit()
 }
 
+// RemovedFactor tells what the removal deleted.
+type RemovedFactor struct {
+	Removed bool
+	// WrongCodes came since the last sign-in. Shown were in the warning of that
+	// sign-in, and nobody can say who read it. Each came with the right
+	// password. Last is the time of the latest.
+	WrongCodes, Shown int64
+	Last              time.Time
+}
+
 // RemoveTwoFactor is the way back in without a code. Only root on the server
 // gets here. It reports whether there was anything to remove, and otherwise
 // changes nothing. Stored credentials stay, and stay locked.
-func (a *Admin) RemoveTwoFactor(ctx context.Context) (bool, error) {
+//
+// The caller must show the wrong codes. Someone who knows the password can
+// lock the operator out to get two-factor login removed.
+func (a *Admin) RemoveTwoFactor(ctx context.Context) (RemovedFactor, error) {
 	tx, err := a.db.BeginTx(ctx, nil)
 	if err != nil {
-		return false, err
+		return RemovedFactor{}, err
 	}
 	defer tx.Rollback()
 	// Waiting requests and sign-ins in progress end with the generation.
 	res, err := tx.ExecContext(ctx, "UPDATE operator SET generation=generation+1,failures=0,last_failure=0,retry=0")
 	if err != nil {
-		return false, err
+		return RemovedFactor{}, err
 	}
 	if n, e := res.RowsAffected(); e != nil || n != 1 {
-		return false, errors.New("run keelstead operator create first")
+		return RemovedFactor{}, errors.New("run keelstead operator create first")
 	}
 	var v int
 	if err = tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&v); err != nil || v < factorSchemaVersion {
-		return false, err
+		return RemovedFactor{}, err
 	}
-	if res, err = tx.ExecContext(ctx, "DELETE FROM second_factor"); err != nil {
-		return false, err
+	// The counters go with the row, and no later sign-in can warn. Read them
+	// first. The key is not needed, so a damaged one can be removed too.
+	removed := RemovedFactor{Removed: true}
+	var last int64
+	err = tx.QueryRowContext(ctx, "SELECT max(wrong,failures),shown,max(wrong_at,shown_at) FROM second_factor").Scan(&removed.WrongCodes, &removed.Shown, &last)
+	if errors.Is(err, sql.ErrNoRows) {
+		return RemovedFactor{}, nil
 	}
-	if n, e := res.RowsAffected(); e != nil || n == 0 {
-		return false, e
+	if err != nil {
+		return RemovedFactor{}, err
+	}
+	if last > 0 {
+		removed.Last = time.Unix(last, 0).UTC()
+	}
+	if _, err = tx.ExecContext(ctx, "DELETE FROM second_factor"); err != nil {
+		return RemovedFactor{}, err
 	}
 	if err = revoke(ctx, tx); err != nil {
-		return false, err
+		return RemovedFactor{}, err
 	}
 	if err = record(ctx, tx, "local-root", "two_factor.remove", ""); err != nil {
-		return false, err
+		return RemovedFactor{}, err
 	}
-	return true, tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return RemovedFactor{}, err
+	}
+	return removed, nil
 }
