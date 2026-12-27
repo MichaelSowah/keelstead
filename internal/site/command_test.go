@@ -31,6 +31,8 @@ func TestCommandWords(t *testing.T) {
 		}
 	}
 	for _, line := range []string{"", "  ", "''", "' '", `"a`, "'a", `a\`, "a\nb", "a\rb", "a\x00b", "a\x1b[1m", "a\u0085b", "a\xffb",
+		// What a person cannot see, or sees in another order than it runs.
+		"php migrate \u202e--force", "php a\u2028b", "php\u00a0artisan", "php x\u200by", "php \ufeffx", "php \u2066x\u2069", "php x\u00ad", "'\u200b'", "php\u3000x",
 		strings.Repeat("a", 4<<10+1), strings.Repeat("a ", 129)} {
 		if got, err := CommandWords(line); err == nil {
 			t.Errorf("accepted %.20q: %q", line, got)

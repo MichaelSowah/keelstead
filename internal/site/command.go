@@ -17,16 +17,18 @@ const (
 )
 
 var (
-	errCommandLine  = errors.New("write the command in one line of at most 4 KiB, without control characters")
+	errCommandLine  = errors.New("write the command in one line of at most 4 KiB, without control or invisible characters")
 	errCommandQuote = errors.New("the command has an open quote or ends with a backslash")
 	errCommandWords = errors.New("the command needs a program and at most 128 words")
 )
 
 // CommandWords splits a line the way a shell does, and does nothing else that
 // a shell does. A pipe or a variable is an ordinary word. The operator writes
-// sh -c '…' to use a shell, and the review shows the words.
+// sh -c '…' to use a shell, and the review shows the words. A character that
+// is invisible or turns the text around is refused, because the review could
+// not show what runs. So is any space but the ordinary one.
 func CommandWords(line string) ([]string, error) {
-	if len(line) > MaxCommand || !utf8.ValidString(line) || strings.ContainsFunc(line, func(r rune) bool { return r != '\t' && unicode.IsControl(r) }) {
+	if len(line) > MaxCommand || !utf8.ValidString(line) || strings.ContainsFunc(line, func(r rune) bool { return r != '\t' && !unicode.IsPrint(r) }) {
 		return nil, errCommandLine
 	}
 	var words []string
