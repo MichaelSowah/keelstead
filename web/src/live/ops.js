@@ -10,6 +10,7 @@ import { refusal } from './refusals.js'
 import { siteCommands } from './commands.js'
 import { siteCron } from './cron.js'
 import { siteDomains } from './domains.js'
+import { upgradeStep } from './inventory.js'
 import { programs as programLookup } from './programs.js'
 import { siteRouting } from './routing.js'
 import { followJob, lost } from './updates.js'
@@ -86,7 +87,7 @@ export function siteOps({ s, c, curr }) {
     const flight = reads[name] = new AbortController()
     gone.add(flight)
     try {
-      const x = await request(path.startsWith('jobs/') ? path : 'environments/' + site.id + '/' + path, flight.signal)
+      const x = await upgradeStep(await request(path.startsWith('jobs/') ? path : 'environments/' + site.id + '/' + path, flight.signal), flight.signal)
       return flight.signal.aborted ? undefined : x
     } catch (e) {
       if (flight.signal.aborted) return

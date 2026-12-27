@@ -6,7 +6,7 @@ import { Failure, request, validID, validServerSettings } from '../api'
 import { reserveAddress } from '../preview'
 import { commandResult } from '../commandResults'
 import { commandsReady, setupProblem, setupsReady, setupUpgrade, setupView } from '../setup'
-import { upgradeNote } from '../siteMessages'
+import { nextStep, upgradeNote } from '../siteMessages'
 import { reviewed } from '../update'
 import { setupRequest, sourceName, suppliedNames } from '../../dashboard/siteDraft.js'
 import { followJob, lost } from './updates.js'
@@ -47,7 +47,7 @@ export function siteSetup({ s, c, go }) {
       if (flight.signal.aborted || !validServerSettings(x)) return
       flow.ready = setupsReady(x.inventorySchema)
       flow.commands = commandsReady(x.inventorySchema) ? {} : null
-      flow.commandsNote = flow.commands ? '' : upgradeNote('32')
+      flow.commandsNote = flow.commands ? '' : upgradeNote(nextStep(x.inventorySchema))
     } catch (e) {
       // The server still refuses what it cannot save.
       if (!flight.signal.aborted) c.lookupFailure(e)

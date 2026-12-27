@@ -9,6 +9,7 @@ import { readSources } from '../deployments'
 import { pending } from '../presentation'
 import { imageProblem, setupProblem, setupUpgrade, setupView } from '../setup'
 import { imageLookup } from './image.js'
+import { upgradeStep } from './inventory.js'
 import { publishDialog, publishProblem } from '../publish'
 import { migrationNote, openRequests, releaseDigest, updateView } from '../update'
 import { commandResult } from '../commandResults'
@@ -230,7 +231,7 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
   async function savedCommands(plan, signal) {
     plan.reading = true
     try {
-      const x = await request('environments/' + plan.a.id + '/commands', signal)
+      const x = await upgradeStep(await request('environments/' + plan.a.id + '/commands', signal), signal)
       if (signal.aborted) return
       if (!Array.isArray(x.commands)) throw new Failure()
       plan.set = x.set || 0

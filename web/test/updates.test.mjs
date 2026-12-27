@@ -35,6 +35,7 @@ async function openConsole(t, ready = true) {
     const path = url.replace('/api/v1/', '')
     const [, id, verb] = path.split('/')
     const body = path.startsWith('jobs/') ? server.jobs[id]
+      : path === 'server/settings' ? { version: 'v0.4.4', inventorySchema: 30, queueSchema: 7, recovery: 'confirmed' }
       : verb === 'commands' ? server.commands
       : verb === 'activity' ? { items: server.activity[id] }
       : verb === 'candidate' ? { environmentId: id, candidate: { id: server.candidate, step: 'ready', digest: 'sha256:' + 'c'.repeat(64), kind: 'image', runtime: '', folder: '', files: null } }
@@ -306,7 +307,7 @@ test('a migration after an unclear one asks for the password, once', async (t) =
 test('an older inventory keeps its own migration choice and names the upgrade', async (t) => {
   const { plan } = await openCommands(t, { set: 0, migration: null, commands: [], upgrade: 'keelstead inventory upgrade --to=32' })
   assert.deepEqual([plan.commands, plan.canSave], [undefined, false])
-  assert.match(plan.commandNote, /--to=32/)
+  assert.match(plan.commandNote, /--to=31 on the server first/)
 })
 test('continue shows commands that were saved after the version was prepared', async (t) => {
   const x = await openConsole(t)

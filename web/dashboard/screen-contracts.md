@@ -55,7 +55,7 @@ Times are UTC. Command limits are in minutes, worker drains in seconds.
 ### In the live console
 
 - `locked` is a sentence that closes a screen, such as the inventory upgrade.
-  Everything stays visible. `ownNote` closes only the own command of a worker.
+  Everything stays visible. It names only the next step of the upgrade. `ownNote` closes only the own command of a worker.
 - The server's review of a new main domain says `movesAddress`. It fills `changesURL`.
 - Commands has one more state: `approved` is false after a restore, and saving
   again approves the set. DeployUpdate also takes

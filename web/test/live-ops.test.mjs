@@ -11,6 +11,8 @@ after(() => vite.close())
 globalThis.document = { hidden: false }
 const { keepOps, siteOps } = await vite.ssrLoadModule('/src/live/ops.js')
 const { Failure } = await vite.ssrLoadModule('/src/api.ts')
+const { refusal } = await vite.ssrLoadModule('/src/live/refusals.js')
+const { jobResult } = await vite.ssrLoadModule('/src/presentation.ts')
 
 const [shop, job, draft, cronId] = [1, 2, 3, 4].map((n) => String(n).repeat(8) + '-1111-4111-8111-' + String(n).repeat(12))
 const digest = 'd'.repeat(64)
@@ -22,11 +24,12 @@ const doc = (more = {}) => ({ https: true, redirect: '301', index: 'index.html',
 const routing = (more = {}) => ({ active: 2, document: doc(), lines: ['shop.test {', '}'], draft: { number: 4, changes: [] }, names: [], managed: { domain: 'shop.test', type: 'php', port: 8080, healthPath: '/up', online: true },
   history: [{ number: 3, appliedAt: '2026-12-02T10:00:00Z', label: 'Changed limit', active: false }, { number: 2, appliedAt: '2026-12-01T10:00:00Z', label: 'First settings', active: true }], ...more })
 
-async function openConsole(t, page, answers = {}, more = {}) {
-  const api = { sent: [], keys: [], reads: [], lose: 0, job: { state: 'succeeded', resultCode: 'complete' }, refuse: {}, plans: {}, answers: { routing: routing(), ...answers } }
+async function openConsole(t, page, answers = {}, more = {}, schema = 31) {
+  const api = { sent: [], keys: [], reads: [], lose: 0, job: { state: 'succeeded', resultCode: 'complete' }, refuse: {}, plans: {}, schema, answers: { routing: routing(), ...answers } }
   globalThis.fetch = async (url) => {
     const path = String(url).replace('/api/v1/environments/' + shop + '/', '')
     if (path.startsWith('/api/v1/jobs/')) return Response.json({ id: job, operation: api.operation, waitCode: 'none', environmentId: shop, siteActive: true, domain: 'shop.test', revision: 7, scope: 'site', ...api.job })
+    if (path === '/api/v1/server/settings') return api.schema ? Response.json({ version: 'v0.4.4', inventorySchema: api.schema, queueSchema: 7, recovery: 'confirmed' }) : Response.json({ code: 'unavailable' }, { status: 503 })
     api.reads.push(path)
     const x = api.answers[path]
     return x instanceof Failure ? Response.json({ code: x.code }, { status: x.status }) : Response.json(structuredClone(x))
@@ -148,6 +151,33 @@ test('an older inventory names the upgrade and sends nothing', async (t) => {
   assert.match(ops.domains.locked, /inventory upgrade --to=32/)
   await ops.domains.action('add', { names: ['a.test'], mode: 'serve' })
   assert.equal(api.sent.length, 0)
+})
+
+test('the upgrade goes one step at a time, and only the next step is named', async (t) => {
+  const older = { routing: routing({ upgrade, history: [] }), commands: { set: 0, commands: [], upgrade }, cron: { jobs: [], upgrade } }
+  for (const [page, part] of [['Domains & SSL', 'domains'], ['Routing', 'routing'], ['Deployments', 'commands'], ['Workers & Cron', 'cron']]) {
+    const next = async (schema) => (await openConsole(t, page, older, {}, schema)).ops[part].locked
+    assert.equal(await next(30), 'Run keelstead inventory upgrade --to=31 on the server first. Another upgrade follows.', part)
+    assert.equal(await next(31), 'Run ' + upgrade + ' on the server to use this here.', part)
+    // Without the number, no command is better than a wrong one.
+    assert.equal(await next(0), 'Upgrade the server’s inventory to use this here.', part)
+  }
+})
+test('a refusal for an older inventory offers no command that may be refused', () => {
+  for (const action of ['domain-add', 'routing-apply', 'commands-save', 'cron-save', 'worker-save']) {
+    const text = refusal(new Failure(409, 'needs_32'), action)
+    assert.match(text, /inventory/, action)
+    assert.doesNotMatch(text, /--to=/, action)
+  }
+})
+test('a rule over the health path is named for each action and job', () => {
+  for (const action of ['runtime', 'launch', 'update', 'activate', 'stage-runtime', 'stage-launch', 'stage-activate', 'stage-promote']) {
+    assert.match(refusal(new Failure(400, 'rule_health'), action), /rule covers the health path/i, action)
+    assert.match(jobResult('failed', 'rule_health', action, {}), /rule covers the health path/i, action)
+  }
+})
+test('a cron name that the server refuses is named', () => {
+  assert.match(refusal(Object.assign(new Failure(400, 'invalid'), { field: 'name' }), 'cron-save'), /name/i)
 })
 
 test('the routing draft is saved while typing, one save at a time', async (t) => {

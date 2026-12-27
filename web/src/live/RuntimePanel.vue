@@ -3,6 +3,7 @@ import { computed, inject, ref, watch } from 'vue'
 import { request } from '../api'
 import { quoted } from '../../dashboard/commands.js'
 import { upgradeNote } from '../siteMessages'
+import { upgradeStep } from './inventory.js'
 import RecordTable from '../../dashboard/RecordTable.vue'
 import ListPager from '../ListPager.vue'
 
@@ -19,7 +20,7 @@ watch([() => props.site, page, size], async ([s,n,count], _, cleanup) => {
   data.value = detail.value = undefined
   problem.value = ''
   try {
-    const x = await request('environments/'+s.id+'/processes?page='+n+'&size='+count, current)
+    const x = await upgradeStep(await request('environments/'+s.id+'/processes?page='+n+'&size='+count, current), current)
     current.throwIfAborted()
     if (!x || !Array.isArray(x.groups) || !Array.isArray(x.definitions) || !x.scheduler) throw new Error()
     data.value = x

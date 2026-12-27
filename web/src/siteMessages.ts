@@ -1,8 +1,14 @@
 // One sentence for each refusal of the site screens: domains, routing,
 // commands, cron jobs and workers. Reviews and job results share them.
-export const inventoryUpgrade = 'keelstead inventory upgrade --to=32'
-export const upgradeNote = (command?: string) => command ? 'Run ' + inventoryUpgrade + ' on the server to use this here.' : ''
-const needs32 = 'Upgrade the server’s inventory first: ' + inventoryUpgrade
+const lastStep = 32
+export const nextStep = (schema: number) => 'keelstead inventory upgrade --to=' + Math.min(schema + 1, lastStep)
+export function upgradeNote(command?: string) {
+  if (!command) return ''
+  const to = Number(/^keelstead inventory upgrade --to=(\d+)$/.exec(command)?.[1])
+  if (!to) return 'Upgrade the server’s inventory to use this here.'
+  return 'Run ' + command + (to < lastStep ? ' on the server first. Another upgrade follows.' : ' on the server to use this here.')
+}
+const needs32 = 'Upgrade the server’s inventory first. Refresh to see the command.'
 
 export const domainMessages: Record<string, string> = {
   domain_taken: 'Another site already uses this domain.',
