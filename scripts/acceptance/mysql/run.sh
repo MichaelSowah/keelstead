@@ -22,6 +22,6 @@ fi
 while [[ $# -gt 0 ]]; do
   parts=("${@:1:3}")
   shift ${#parts[@]}
-  LAB_SCHEMA=31 LAB_EXTRA=$tmp/out bash scripts/acceptance/folder/sites.sh "${parts[@]}"
+  LAB_SCHEMA=32 LAB_EXTRA=$tmp/out bash scripts/acceptance/folder/sites.sh "${parts[@]}"
 done
 echo MYSQL-LAB-OK

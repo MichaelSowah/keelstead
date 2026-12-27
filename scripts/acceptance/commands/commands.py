@@ -534,7 +534,6 @@ def killed(web, first):
 
 def main():
     mode = sys.argv[1]
-    sites.NEWEST = 32  # A new installation starts with it.
     install('overlay2', True)
     listen(5015, Tagged)
     if setup.MYSQL:
