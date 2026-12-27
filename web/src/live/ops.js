@@ -8,10 +8,12 @@ import { finished } from '../backups'
 import { reviewed } from '../update'
 import { refusal } from './refusals.js'
 import { siteCommands } from './commands.js'
+import { siteCron } from './cron.js'
 import { siteDomains } from './domains.js'
 import { programs as programLookup } from './programs.js'
 import { siteRouting } from './routing.js'
 import { followJob, lost } from './updates.js'
+import { siteWorker } from './worker.js'
 
 const states = reactive({})
 // A read of the site replaces its record. The state of its forms must stay.
@@ -93,7 +95,7 @@ export function siteOps({ s, c, curr }) {
     } finally { gone.delete(flight) }
   }
   const tools = { s, c, curr, change, read, programs }
-  const parts = { domains: siteDomains(tools), routing: siteRouting(tools), commands: siteCommands(tools) }
+  const parts = { domains: siteDomains(tools), routing: siteRouting(tools), commands: siteCommands(tools), cron: siteCron(tools), worker: siteWorker(tools) }
 
   watch(() => s.login, (login) => {
     if (!login) return

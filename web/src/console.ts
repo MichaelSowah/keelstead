@@ -102,9 +102,9 @@ export async function readStorage(signal: AbortSignal) {
 }
 
 // One page of a site's logs for today or yesterday (UTC).
-export async function readLogs(id: string, day: 'today' | 'yesterday', lines: number, cursor: string, signal: AbortSignal) {
+export async function readLogs(id: string, day: 'today' | 'yesterday', lines: number, cursor: string, signal: AbortSignal, source = '') {
   if (!validID(id)) throw new Failure(404)
-  const result = await request<LogPage>('environments/' + id + '/logs?day=' + day + '&lines=' + lines + (cursor ? '&cursor=' + cursor : ''), signal)
+  const result = await request<LogPage>('environments/' + id + '/logs?day=' + day + '&lines=' + lines + (source ? '&source=' + source : '') + (cursor ? '&cursor=' + cursor : ''), signal)
   signal.throwIfAborted()
   if (!validLogPage(result, lines)) throw new Failure()
   return result
@@ -218,15 +218,15 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
   const logs = shallowRef<LogView>()
   let logRead: AbortController | undefined
   // Read the newest page, or with older the page before the lines shown.
-  function loadLogs(id: string, day: 'today' | 'yesterday', lines: number, older = false) {
-    const key = id + '/' + day + '/' + lines
+  function loadLogs(id: string, day: 'today' | 'yesterday', lines: number, older = false, source = '') {
+    const key = id + '/' + day + '/' + lines + '/' + source
     const current = logs.value?.key === key ? logs.value : undefined
     if (older && (!current?.cursor || current.loading)) return
     logRead?.abort()
     const controller = logRead = new AbortController()
     const base: LogView = older && current ? current : { key, lines: [], cursor: '', truncated: false, loading: false, error: '' }
     logs.value = { ...base, loading: true, error: '' }
-    readLogs(id, day, lines, older ? base.cursor : '', controller.signal).then((page) => {
+    readLogs(id, day, lines, older ? base.cursor : '', controller.signal, source).then((page) => {
       if (logRead !== controller) return
       logs.value = { key, status: page.status, lines: [...page.lines, ...(older ? base.lines : [])], cursor: page.nextCursor,
         truncated: page.truncated, loading: false, error: '' }

@@ -49,6 +49,9 @@ export function words(line) {
   const list = printable.test(line) ? split(line) : null
   return list && list.length <= maxWords ? list : null
 }
+// The line for words that the server sent, so that the same words come back.
+export const quoted = (list) =>
+  list.map((w) => (/^[\w@%+=:,./-]+$/.test(w) ? w : "'" + w.replaceAll("'", "'\\''") + "'")).join(' ')
 export function lineError({ text, limit }, max, optional = false) {
   if (!text.trim()) return optional ? '' : 'Enter a command.'
   if (/[\0\r\n]/.test(text) || new TextEncoder().encode(text).length > 4096)

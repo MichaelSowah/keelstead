@@ -1,10 +1,10 @@
 // Whether the version online has a program. The review of a command says so,
 // and saves nothing. A program is asked for once, after a pause in typing.
 import { reactive } from 'vue'
+import { quoted } from '../../dashboard/commands.js'
 
 export function programs({ c, still }) {
   const states = {}
-  const quoted = (word) => "'" + word.replaceAll("'", "'\\''") + "'"
   function of(id) {
     if (states[id]) return states[id]
     const missing = reactive({})
@@ -12,7 +12,7 @@ export function programs({ c, still }) {
     async function ask(program) {
       const flight = new AbortController()
       try {
-        const plan = await c.applicationRequest('commands-save', id, flight.signal, { commandSet: { migration: null, commands: [{ text: quoted(program), limit: 1 }] } })
+        const plan = await c.applicationRequest('commands-save', id, flight.signal, { commandSet: { migration: null, commands: [{ text: quoted([program]), limit: 1 }] } })
         missing[program] = !!plan.commands?.[0]?.missing
       } catch { missing[program] = false } // It is only a hint.
     }

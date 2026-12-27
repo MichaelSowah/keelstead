@@ -257,3 +257,92 @@ test('an older inventory shows the commands closed, and names the upgrade', asyn
   await settled(() => !ops.commands.loading)
   assert.match(ops.commands.locked, /--to=32/)
 })
+
+const [cronB, runId, runB] = [5, 6, 7].map((n) => String(n).repeat(8) + '-1111-4111-8111-' + String(n).repeat(12))
+const cronJob = (more = {}) => ({ id: cronId, name: 'Report', schedule: '0 0 * * *', template: 'Daily', command: line('php report', 60), on: true, approved: true, next: ['2026-12-28T00:00:00Z', '2026-12-29T00:00:00Z', '2026-12-30T00:00:00Z'], running: false,
+  last: { id: runId, start: '2026-12-27T00:00:00Z', state: 'failed', exitCode: 1, duration: 75 }, ...more })
+const crons = (jobs = [cronJob()], more = {}) => ({ jobs, max: 20, paused: false, scheduler: true, ...more })
+test('cron jobs show their times, last run and whether the scheduler runs', async (t) => {
+  const { api, ops } = await openConsole(t, 'Workers & Cron', { cron: crons([cronJob(), cronJob({ id: cronB, name: 'Own', schedule: '5 4 * * 1', template: 'Custom', approved: false, last: null })]) })
+  const m = ops.cron
+  await settled(() => !m.loading)
+  assert.deepEqual([m.scheduler, m.rows.map((r) => [r.template, r.expression, r.next[0], r.approved, r.runs.length])],
+    [true, [['Daily', '0 0 * * *', '2026-12-28 00:00', true, 1], ['Custom', '5 4 * * 1', '2026-12-28 00:00', false, 0]]])
+  assert.deepEqual([m.rows[0].runs[0].start, m.rows[0].runs[0].duration, m.rows[0].runs[0].exitCode], ['2026-12-27 00:00:00', '1 min 15 s', 1])
+  api.answers['cron/' + cronId + '/runs'] = { runs: [{ id: runId, start: '2026-12-27T00:00:00Z', state: 'failed', exitCode: 1, duration: 75, output: '<b>x</b>', outputCut: true }, { id: runB, start: '2026-12-26T00:00:00Z', state: 'skipped', reason: 'newer_reason', exitCode: null, duration: null }] }
+  await m.action('runs', { id: cronId })
+  assert.deepEqual(m.rows[0].runs.map((r) => [r.state, r.output, r.outputCut, r.reason, r.duration]), [['failed', '<b>x</b>', true, undefined, '1 min 15 s'], ['skipped', undefined, undefined, 'newer_reason', '—']])
+})
+test('a cron job is saved with the password, and turned off without', async (t) => {
+  const { api, ops } = await openConsole(t, 'Workers & Cron', { cron: crons() })
+  const m = ops.cron
+  await settled(() => !m.loading)
+  api.plans['cron-save'] = ({ cron }) => ({ ...asks, cron: { ...cron, next: [] } })
+  api.lose = 1
+  const entered = { name: 'Sync', template: 'Hourly', expression: '0 * * * *', on: true, command: { ...line('php sync', 9), missing: true } }
+  await m.action('add', { ...entered, password: 'long password' })
+  assert.match(m.error, /may have accepted/)
+  await m.action('add', { ...entered, password: 'long password' })
+  assert.deepEqual(api.sent[0][1], { cron: { name: 'Sync', schedule: '0 * * * *', command: { text: 'php sync', limit: 9 }, on: true } })
+  assert.equal(new Set(api.keys).size, 1)
+  assert.equal(m.done, 'Cron job saved.')
+  assert(!JSON.stringify(m).includes('long password'))
+  await m.action('edit', { id: cronId, ...entered, password: 'long password' })
+  assert.equal(api.sent.at(-1)[1].cron.id, cronId)
+  await m.action('pause', { id: cronId })
+  assert.deepEqual(api.sent.slice(-2).map(([a]) => a), ['cron-pause', 'cron-pause!'])
+  api.refuse['cron-remove'] = new Failure(409, 'job_running')
+  await m.action('remove', { id: cronId })
+  assert.match(m.error, /Stop it or wait/)
+})
+test('run now repeats a lost request with its key and follows the run', async (t) => {
+  const { api, ops } = await openConsole(t, 'Workers & Cron', { cron: crons() })
+  const m = ops.cron
+  await settled(() => !m.loading)
+  const keys = []
+  api.plans['cron/run'] = (body, key) => { keys.push(key); if (keys.length === 1) throw new Failure(); return { id: runB, start: '2026-12-27T10:00:00Z', state: 'waiting' } }
+  await m.action('run', { id: cronId })
+  assert.match(m.error, /may have accepted/)
+  await m.action('run', { id: cronId })
+  assert.equal(keys[0], keys[1])
+  assert.deepEqual([m.error, !!m.rows[0].waiting], ['', true])
+  api.answers.cron = crons([cronJob({ running: true, last: { id: runB, start: '2026-12-27T10:00:00Z', state: 'running', exitCode: null, duration: null } })])
+  await settled(() => m.rows[0].running)
+  assert.equal(m.rows[0].waiting, '')
+  api.plans['cron/stop'] = () => ({ id: runB, state: 'running' })
+  await m.action('stop', { id: cronId })
+  api.answers.cron = crons([cronJob({ last: { id: runB, start: '2026-12-27T10:00:00Z', state: 'stopped', reason: 'operator', exitCode: null, duration: 3 } })])
+  await settled(() => !m.rows[0].running)
+  assert.equal(m.rows[0].runs[0].state, 'stopped')
+  await m.action('run', { id: cronId })
+  assert.notEqual(keys[2], keys[1])
+})
+test('cron jobs of an older inventory stay closed', async (t) => {
+  const { api, ops } = await openConsole(t, 'Workers & Cron', { cron: { jobs: [], max: 20, paused: false, scheduler: false, upgrade } })
+  await settled(() => !ops.cron.loading)
+  assert.match(ops.cron.locked, /--to=32/)
+  await ops.cron.action('run', { id: cronId })
+  assert.equal(api.sent.length, 0)
+})
+test('a worker group is saved from its form, and an own command needs the password', async (t) => {
+  const { api, ops } = await openConsole(t, 'Workers & Cron', { cron: crons() })
+  const w = ops.worker
+  api.plans['worker-save'] = (b) => ({ ...(b.definitionId === 'own' && asks), currentReplicas: b.group === 'taken' ? 2 : 0 })
+  w.open()
+  await w.save({ group: 'mail', replicas: 2, drainSeconds: 20, definitionId: 'laravel-queue-v1', queues: 'high,low' })
+  assert.deepEqual(api.sent[0][1], { group: 'mail', replicas: 2, drainSeconds: 20, definitionId: 'laravel-queue-v1', queues: 'high,low' })
+  assert.equal(w.done, 'Worker group saved.')
+  w.open()
+  await w.save({ group: 'own', replicas: 1, drainSeconds: 20, definitionId: 'own', command: line('php my work'), password: 'long password' })
+  assert.deepEqual(api.sent.slice(2).map(([a, b]) => [a, b.command]), [['worker-save', 'php my work'], ['reauth', undefined], ['worker-save!', 'php my work']].map(([a, b]) => [a === 'reauth' ? 'reauth!' : a, b]))
+  assert(!JSON.stringify(w).includes('long password'))
+  // A new group never replaces one that exists.
+  w.open()
+  const sent = api.sent.length
+  await w.save({ group: 'taken', replicas: 1, drainSeconds: 20, definitionId: 'app-worker-v1' })
+  assert.deepEqual([api.sent.length, w.error], [sent + 1, 'This group name is already in use.'])
+  w.open({ Group: 'taken', Replicas: 2 })
+  assert.equal(w.error, '')
+  await w.save({ group: 'taken', replicas: 1, drainSeconds: 20, definitionId: 'app-worker-v1' })
+  assert.equal(w.done, 'Worker group saved.')
+})

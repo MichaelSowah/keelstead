@@ -1,6 +1,8 @@
 <script setup>
 import { computed, inject, ref, watch } from 'vue'
 import { request } from '../api'
+import { quoted } from '../../dashboard/commands.js'
+import { upgradeNote } from '../siteMessages'
 import RecordTable from '../../dashboard/RecordTable.vue'
 import ListPager from '../ListPager.vue'
 
@@ -41,6 +43,13 @@ const disabled = computed(()=> !data.value?.eligible || props.site.staging)
 function open(action,row) {
   if (!disabled.value) act(props.site, action, {row, definitions:data.value.definitions})
 }
+// A group is created and changed in one form, which the site keeps.
+function form(g) {
+  if (disabled.value) return
+  if (!props.site.ops?.worker) return open('worker-enable')
+  props.site.ops.worker.open(g && { Group:g.group, Replicas:g.desired, Timeout:g.drainSeconds, definitionId:g.definitionId, queues:g.queues, hidden:g.hidden,
+    Command:g.command ? quoted(g.command) : '' }, upgradeNote(data.value.upgrade))
+}
 const button = (name, fn, disabled=false) => ({name, fn, attrs:{disabled}})
 const records = computed(() => {
   const x=data.value
@@ -48,7 +57,7 @@ const records = computed(() => {
   return { headers:scheduler?['Command','Ownership','Drain limit','State']:['Group','Replicas','Drain limit','State'],
     empty:'No worker groups configured.',
     rows:groups.map(g=>{
-      const name=x.definitions.find(d=>d.id===g.definitionId)?.label || 'Custom command'
+      const name=x.definitions.find(d=>d.id===g.definitionId)?.label || (g.command ? quoted(g.command) : g.hidden ? 'Hidden' : 'Custom command')
       const locked=disabled.value || !g.desired
       const count=g.state==='suspended' ? g.savedReplicas+' saved' : g.running+' / '+g.desired+(g.unknown?' · '+g.unknown+' unknown':'')+(g.draining?' · '+g.draining+' draining':'')
       const status=g.state==='shortfall'?'Attention':g.state[0].toUpperCase()+g.state.slice(1)
@@ -58,6 +67,7 @@ const records = computed(() => {
         actions:scheduler ? [g.state==='disabled' ? button('Enable',()=>open('scheduler-enable'),disabled.value||x.stopped):
           button('Disable',()=>open('scheduler-disable',g),locked)] : [
           button('Slots',()=>inspect(g.group),g.state==='suspended'),
+          ...(props.site.ops?.worker ? [button('Edit',()=>form(g),locked||x.stopped)] : []),
           button('Scale',()=>open('worker-scale',g),locked),
           button('Disable',()=>open('worker-disable',g),locked),
           button('Force',()=>act(props.site,'force'))]}
@@ -74,7 +84,7 @@ const records = computed(() => {
       <p v-else-if="data.stopped">Start the site before adding processes or increasing replicas.</p>
       <p v-else-if="scheduler">{{ data.scheduler.state==='blocked' ? 'Waiting for worker '+data.blocker : 'One scheduler per production site.' }}</p>
       <p v-else>Running / desired replicas. Inspect slots before changing the target.</p>
-      <UButton v-if="!scheduler" class="btn" color="neutral" variant="link" :disabled="disabled || data.stopped" @click="open('worker-enable')">New group</UButton>
+      <UButton v-if="!scheduler" class="btn" color="neutral" variant="link" :disabled="disabled || data.stopped" @click="form()">New group</UButton>
     </div>
     <RecordTable :records="records" @action="a=>a.fn()" />
     <div v-if="detail" class="pad">

@@ -68,6 +68,7 @@ export const cronMessages: Record<string, string> = {
   needs_32: needs32
 }
 export const workerMessages: Record<string, string> = {
+  group_taken: 'This group name is already in use.',
   definition_missing: 'The program is not in the active version, or it cannot be executed.',
   drain_pending: 'A worker of this group is still finishing. Try again when it has stopped.',
   invalid: 'The server did not accept this worker group. Check its name, command, queues and numbers.',

@@ -842,11 +842,13 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
     if (facts) s.settings.Hostname = facts.hostname || 'Not a valid hostname'
   })
   // Logs: read when the tab opens and whenever the site, day or line count changes.
+  const logSource = () => (s.log === 'Cron jobs' && curr.value?.ops?.cron ? 'cron' : '')
+  watch(() => s.sid, () => { if (s.log === 'Cron jobs') s.log = 'Application' })
   const logDay = () => (s.day === 'Yesterday' ? 'yesterday' : 'today')
   watch(
-    () => [s.login, s.area, s.page, s.sid, s.day, s.limit],
+    () => [s.login, s.area, s.page, s.sid, s.day, s.limit, logSource()],
     () => {
-      if (!s.login && s.area === 'site' && s.page === 'Logs' && s.sid) c.loadLogs(s.sid, logDay(), +s.limit)
+      if (!s.login && s.area === 'site' && s.page === 'Logs' && s.sid) c.loadLogs(s.sid, logDay(), +s.limit, false, logSource())
     },
     { immediate: true }
   )
@@ -933,6 +935,8 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
     delete site.workerHealth
     const at = s.sites.findIndex((a) => a.id === detail.id)
     site.capture = s.sites[at]?.capture
+    // Only the list knows which jobs keep failing.
+    site.cronFailing = s.sites[at]?.cronFailing || []
     if (at < 0) s.sites.push(site)
     else s.sites[at] = site
     ask()
@@ -1309,11 +1313,11 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
     logs() {
       const term = s.search.toLowerCase()
       return (c.logs.value?.lines || [])
-        .map((l) => [l.time.slice(11, 19), 'Application', l.stream, l.text])
+        .map((l) => [l.time.slice(11, 19), l.stream === 'cron' ? 'Cron jobs' : 'Application', l.stream === 'cron' ? '' : l.stream, l.text])
         .filter((row) => !term || row.join(' ').toLowerCase().includes(term))
     },
     olderLogs() {
-      if (s.sid) c.loadLogs(s.sid, logDay(), +s.limit, true)
+      if (s.sid) c.loadLogs(s.sid, logDay(), +s.limit, true, logSource())
     },
     manageOperator,
     ...data,
@@ -1450,7 +1454,7 @@ const connected = {
     'Storage & backups': ['Disk usage', 'Server recovery points', 'Schedules', 'Destinations', 'Restore', 'Retired sites'],
     Activity: ['Jobs', 'Audit trail', 'Deployments']
   },
-  panels: ['System services', 'Runtimes', 'Disk usage', 'Server recovery points', 'Destinations', 'Retired sites', 'Panel access', 'Users & roles', 'Audit trail', 'General', 'Recovery', 'Updates', 'Database servers', 'Release history', 'Build settings', 'Commands', 'Migrations', 'Deployments', 'Domains', 'Databases', 'Database users', 'Worker groups', 'Scheduler', 'Recovery points', 'Schedules', 'Restore', 'Runtime', 'Environment']
+  panels: ['System services', 'Runtimes', 'Disk usage', 'Server recovery points', 'Destinations', 'Retired sites', 'Panel access', 'Users & roles', 'Audit trail', 'General', 'Recovery', 'Updates', 'Database servers', 'Release history', 'Build settings', 'Commands', 'Migrations', 'Deployments', 'Domains', 'Databases', 'Database users', 'Worker groups', 'Scheduler', 'Cron jobs', 'Recovery points', 'Schedules', 'Restore', 'Runtime', 'Environment']
 }
 
 export default { s, host, actions: liveActions, connected }

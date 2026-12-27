@@ -41,7 +41,7 @@ function save(e) {
     :error="model.error"
     :done="model.done"
     :busy="model.busy"
-    :disabled="!valid(group) || !!badQueues || (own && !!lineError(command))"
+    :disabled="!valid(group) || !!badQueues || (own && (!!model.ownNote || !!lineError(command)))"
     @submit="save"
     @close="emit('close')"
   >
@@ -55,9 +55,10 @@ function save(e) {
       >Command<select class="taskInput" v-model="template">
         <option value="app-worker-v1">Application worker</option>
         <option value="laravel-queue-v1">Laravel queue worker</option>
-        <option value="own">Own command</option>
+        <option value="own" :disabled="!!model.ownNote">Own command</option>
       </select></label
     >
+    <small v-if="model.ownNote">Own command · {{ model.ownNote }}</small>
     <p v-if="worker?.hidden">Hidden · Saved in the terminal. Save it again to show it here.</p>
     <template v-if="laravel">
       <label class="taskField"
