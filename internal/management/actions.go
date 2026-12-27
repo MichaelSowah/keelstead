@@ -272,6 +272,10 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 		limit = MaxSetup
 	} else if settingAction(op) {
 		limit = maxSettingBody
+	} else if certificateAction(op) {
+		limit = maxCertificateBody
+	} else if NameAction(op) || NameAction(strings.TrimSuffix(op, "_preview")) {
+		limit = 8192
 	}
 	data, e := io.ReadAll(io.LimitReader(r.Body, limit+1))
 	defer func() {
@@ -317,6 +321,12 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 					refused.Variable = in.Name
 				}
 			}
+			if certificateAction(op) && certificateTooLarge(data) {
+				refused.Code = "value_too_large"
+			}
+			if name := strings.TrimSuffix(op, "_preview"); name != op && NameAction(name) && refused.Code == "" && !ValidNames(name, in.Selection) {
+				refused = SetupError{Code: "invalid", Field: "names"}
+			}
 			if op == "database-create_preview" {
 				_, err := in.NewDatabase().Complete()
 				if field := site.RefusedField(err); field != "" {
@@ -324,6 +334,8 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 				}
 			}
 			return
+		} else if in.Certificate != nil {
+			in.Certificate.Clear()
 		}
 	} else if _, ok := ParseAction(op, data); !ok {
 		return

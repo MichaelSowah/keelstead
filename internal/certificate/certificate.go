@@ -16,6 +16,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"slices"
 	"strings"
@@ -64,6 +65,14 @@ func (in Input) Clear() {
 	clear(in.Key)
 	clear(in.Certificate)
 	clear(in.Chain)
+}
+
+// Format hides the text from every print and log.
+func (Input) Format(f fmt.State, _ rune) { io.WriteString(f, "entered certificate") }
+
+// MarshalJSON refuses, because nobody may save or send it.
+func (Input) MarshalJSON() ([]byte, error) {
+	return nil, errors.New("an entered certificate cannot be saved")
 }
 
 // Pair is a checked certificate with its key. The key is only reachable
