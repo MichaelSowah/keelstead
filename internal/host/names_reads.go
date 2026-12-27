@@ -29,7 +29,9 @@ const nameChecks = 8
 // its end is never hidden.
 func (m SiteManager) nameRows(ctx context.Context, s site.Site, imported []inventory.SavedCertificate) []management.Domain {
 	var rows []management.Domain
-	for _, name := range ownNames(s) {
+	names := ownNames(s)
+	slices.Sort(names[1:])
+	for _, name := range names {
 		d := management.Domain{Domain: name, Name: name, Main: name == s.Domain, Mode: management.NameServes, Source: "automatic", Status: "unknown"}
 		if slices.Contains(s.Route.Redirecting(), name) {
 			d.Mode = management.NameRedirects

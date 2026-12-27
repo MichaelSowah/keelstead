@@ -268,7 +268,7 @@ func TestCertificateRefusals(t *testing.T) {
 		"in the past":    {management.Selection{All: true, Certificate: &certificate.Input{Key: past.Key(t), Certificate: past.PEM()}}, "expired", "certificate"},
 		"no certificate": {management.Selection{All: true, Certificate: &certificate.Input{Key: []byte("a"), Certificate: []byte("b")}}, "invalid", "key"},
 		"another site":   {entered(t, "shop.test", "www.shop.test", "near.test"), "covers_other_site", "certificate"},
-		"the dashboard":  {entered(t, "shop.test", "www.shop.test", "*.localhost"), "covers_other_site", "certificate"},
+		"the dashboard":  {entered(t, "shop.test", "www.shop.test", "keelstead.localhost"), "covers_other_site", "certificate"},
 		"agent restart":  {management.Selection{All: true}, "draft_expired", ""},
 		"unknown name":   {management.Selection{Names: []string{"near.test"}, Certificate: good.Certificate}, "not_found", ""},
 	} {

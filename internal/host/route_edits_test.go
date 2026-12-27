@@ -25,10 +25,12 @@ import (
 // of a process does.
 type routeLab struct {
 	*testRoutes
-	stop    string
-	names   map[string]error
-	rules   error
-	checked []string
+	stop string
+	// stopSecond lets the first of two such steps pass.
+	stopSecond bool
+	names      map[string]error
+	rules      error
+	checked    []string
 	// Files of imported certificates, and what Caddy presents for a name when it
 	// is not a good certificate.
 	files     map[string]string
@@ -38,9 +40,14 @@ type routeLab struct {
 type stopped struct{}
 
 func (r *routeLab) at(step string) {
-	if r.stop == step {
-		panic(stopped{})
+	if r.stop != step {
+		return
 	}
+	if r.stopSecond {
+		r.stopSecond = false
+		return
+	}
+	panic(stopped{})
 }
 
 func (r *routeLab) Install(ctx context.Context, from, to routing.Config, recovering bool) error {
