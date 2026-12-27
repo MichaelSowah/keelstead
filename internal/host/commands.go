@@ -433,7 +433,8 @@ func reviewActivation(db *inventory.Store, s site.Site, p *management.Deployment
 }
 
 // activateVersion puts a private release online. A new version runs its
-// commands first, and is removed if they do not all end well.
+// commands first, and is removed if one of them began and they do not all end
+// well.
 func (m SiteManager) activateVersion(ctx context.Context, db *inventory.Store, r agent.Request) error {
 	s, err := db.Site(r.Domain)
 	if err != nil {
@@ -449,6 +450,12 @@ func (m SiteManager) activateVersion(ctx context.Context, db *inventory.Store, r
 	}
 	if runs && !set.Empty() {
 		if err = m.deployCommands(ctx, db, s, set, r.Selection.Omit, nil); err != nil {
+			// A cron job that still runs, or Docker that is away, says nothing
+			// about the release. Without an answer it stays too: site reconcile
+			// removes it if a command began.
+			if kept, e := db.ForgetVersion(s.Candidate.ID); kept || e != nil {
+				return errors.Join(err, e)
+			}
 			return errors.Join(m.discard(context.WithoutCancel(ctx), r.Domain, s.Candidate.ID), err)
 		}
 	}

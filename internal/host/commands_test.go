@@ -1101,6 +1101,44 @@ func TestActivateRunsCommands(t *testing.T) {
 	}
 }
 
+// Until its first command starts, a private release is as good as before. A
+// refusal keeps it, and the next try runs every command.
+func TestActivateAgainAfterRefusal(t *testing.T) {
+	h, s := commandsLab(t)
+	s = applyDeployment(t, h.SiteManager, s, "launch", management.Selection{Digest: secondDigest})
+	in := management.Selection{Candidate: s.Candidate.ID, Visibility: s.Mode, Omit: []int{0}}
+	planned := func() (known bool) {
+		must(t, h.withInventory(false, func(db *inventory.Store, _ inventory.Server) (e error) {
+			_, known, e = db.VersionDone(s.Candidate.ID)
+			return
+		}))
+		return
+	}
+	connect, away := h.connect, false
+	h.connect = func() (candidateEngine, error) {
+		if planned() {
+			away = true
+			return nil, errors.New("cannot connect to Docker")
+		}
+		return connect()
+	}
+	j, r := reviewDeployment(t, h.SiteManager, s, "activate", in)
+	out := h.Execute(t.Context(), j, r, func() bool { return true })
+	h.connect = connect
+	now, e := h.recorded(s.Domain)
+	must(t, e)
+	if !away || out.State != agent.Failed || now.Candidate.Step != "ready" || now.Candidate.ID != s.Candidate.ID || now.Revision != s.Revision || len(h.docker.deploy.started) != 0 || planned() {
+		t.Fatalf("%+v %+v started %v planned %v", out, now.Candidate, h.docker.deploy.started, planned())
+	}
+	if got := h.Recover(j); got != out {
+		t.Fatal(got, out)
+	}
+	s = applyDeployment(t, h.SiteManager, s, "activate", in)
+	if s.Revision != 2 || !slices.Equal(h.docker.deploy.started, []string{clearLine, syncLine}) {
+		t.Fatal(s.Revision, h.docker.deploy.started)
+	}
+}
+
 // Saving runs nothing, names what the active version does not have, and never
 // replaces a set that nobody saw.
 func TestSaveCommands(t *testing.T) {

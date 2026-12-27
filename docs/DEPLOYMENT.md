@@ -124,6 +124,8 @@ A deployment with commands does this:
 
 **If a command fails,** later commands do not run, the new version is removed and the old one stays online. The result shows the output and names the backup. A finished migration stays applied, so write migrations that the old version can live with. The next deployment starts again with the first command.
 
+**If a private version cannot go online before its first command starts,** for example because a cron job still runs, nothing was changed and the private version stays. Try again. A missing program is the exception: that version is removed.
+
 **If the agent stops,** a running command goes on. Keelstead waits for it after the restart and records its result. No later command runs. **If the server stops,** the result of a running command is unknown. Keelstead never repeats it by itself. Look at the database before you deploy again.
 
 **Each command runs once for each version.** Restarting, changing variables, another port, health path or root folder for the same image, a rollback and **Put online** run no commands. A private site has run them before its preview opened. You can leave out single commands of one deployment.

@@ -459,6 +459,29 @@ func (s *Store) SkipRest(version string) error {
 	return err
 }
 
+// ForgetVersion takes back the plan of a private release if none of its
+// commands began, so that it can be tried again. It reports false if one did,
+// and true also for a release that has no plan.
+func (s *Store) ForgetVersion(candidate string) (bool, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	var began bool
+	const version = "(SELECT version FROM release_commands WHERE job_id=?)"
+	if err = tx.QueryRow("SELECT EXISTS(SELECT 1 FROM command_steps WHERE job_id IS NOT NULL AND version="+version+")", candidate).Scan(&began); err != nil || began {
+		return false, err
+	}
+	if _, err = tx.Exec("DELETE FROM command_steps WHERE version="+version, candidate); err != nil {
+		return false, err
+	}
+	if _, err = tx.Exec("DELETE FROM release_commands WHERE job_id=?", candidate); err != nil {
+		return false, err
+	}
+	return true, tx.Commit()
+}
+
 // SkipRequest does the same for every version that a request left behind.
 func (s *Store) SkipRequest(request string) error {
 	ready, err := s.CommandsReady()

@@ -419,6 +419,14 @@ func (h *cronHost) changes(t *testing.T) map[string]func() (agent.Job, agent.Res
 		"update": do("update", deploying()), "quiet": do("update", deploying(0, 1, 2)),
 		"restart": do("restart", management.Selection{}), "stop": do("stop", management.Selection{}),
 		"start": do("start", management.Selection{}),
+		"activate": func() (agent.Job, agent.Result) {
+			s, e := h.recorded(h.site.Domain)
+			must(t, e)
+			if !s.Candidate.Open() {
+				t.Fatal("no private release")
+			}
+			return do("activate", management.Selection{Candidate: s.Candidate.ID, Visibility: s.Mode, Omit: []int{0}})()
+		},
 	}
 }
 
@@ -428,8 +436,13 @@ func TestChangeWaitsForCron(t *testing.T) {
 	h := cronLab(t)
 	job := h.job(t, "Reports", true)
 	due := minute0
-	for _, op := range []string{"update", "quiet", "restart", "stop"} {
+	for _, op := range []string{"update", "quiet", "restart", "activate", "stop"} {
 		due = due.Add(time.Minute)
+		if op == "activate" {
+			s, e := h.recorded(h.site.Domain)
+			must(t, e)
+			applyDeployment(t, h.SiteManager, s, "launch", management.Selection{Digest: "sha256:" + strings.Repeat("e", 64)})
+		}
 		r, e := h.start(t, job, due, false)
 		must(t, e)
 		h.docker.deploy.started = nil
@@ -442,7 +455,12 @@ func TestChangeWaitsForCron(t *testing.T) {
 		if got := h.Recover(j); got.State != agent.Failed {
 			t.Fatal(op, got)
 		}
-		if now.Candidate.Open() {
+		if op == "activate" {
+			// No command ran, so the private release waits for the second try.
+			if !now.Candidate.Open() || now.Candidate.ID != before.Candidate.ID {
+				t.Fatalf("threw the private release away: %+v", now.Candidate)
+			}
+		} else if now.Candidate.Open() {
 			applyDeployment(t, h.SiteManager, now, "discard", management.Selection{Candidate: now.Candidate.ID})
 		}
 		// The same change with a job that ends in time.
@@ -455,6 +473,36 @@ func TestChangeWaitsForCron(t *testing.T) {
 				t.Fatal(out)
 			}
 		}
+	}
+}
+
+// The agent can be killed while Put it online waits for a job.
+func TestKilledActivationKeepsRelease(t *testing.T) {
+	h := cronLab(t)
+	job := h.job(t, "Reports", true)
+	s := applyDeployment(t, h.SiteManager, h.site, "launch", management.Selection{Digest: secondDigest})
+	run, e := h.start(t, job, minute0, false)
+	must(t, e)
+	in := management.Selection{Candidate: s.Candidate.ID, Visibility: s.Mode, Omit: []int{0}}
+	j, r := reviewDeployment(t, h.SiteManager, s, "activate", in)
+	connect := h.connect
+	h.connect = func() (candidateEngine, error) {
+		if h.paused(t) {
+			panic("killed")
+		}
+		return connect()
+	}
+	h.killed(t, j, r)
+	h.connect = connect
+	out := h.Recover(j)
+	now, e := h.recorded(s.Domain)
+	must(t, e)
+	if out.State != agent.Failed || now.Candidate.ID != s.Candidate.ID || now.Candidate.Step != "ready" || h.docker.deploy.started != nil {
+		t.Fatal(out, now.Candidate, h.docker.deploy.started)
+	}
+	h.engine.end(run.ID, 0)
+	if s = applyDeployment(t, h.SiteManager, s, "activate", in); len(h.docker.deploy.started) != 2 || h.paused(t) {
+		t.Fatal(s.Revision, h.docker.deploy.started, h.paused(t))
 	}
 }
 
