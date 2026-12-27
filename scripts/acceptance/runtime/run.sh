@@ -5,6 +5,8 @@
 #   V042        the released package of v0.4.2 for ARCH, for upgrade.py
 #   LAB_CADDY   the Caddy of a real installation
 #   NFT_DEB     as in ../folder/sites.sh
+#   REHEARSAL   a folder with rehearsal-1.tar and rehearsal-2.tar, the images
+#               of the v0.4.3 rehearsal guide, for rehearsal.py
 #   GUESTS      how many guests may run at a time, 3 unless set
 # Arguments choose the parts, each in a guest of its own.
 set -euo pipefail
@@ -24,6 +26,9 @@ if [[ " $* " = *' upgrade.py '* ]]; then
   tar xzf "$archive" -C "$tmp/out/released"
   # A module cannot be called return.
   cp scripts/acceptance/variables/return.py "$tmp/out/return_.py"
+fi
+if [[ " $* " = *' rehearsal.py '* ]]; then
+  cp "${REHEARSAL:?Supply the folder with the two images}"/rehearsal-[12].tar "$tmp/out/"
 fi
 while [[ $# -gt 0 ]]; do
   parts=()
