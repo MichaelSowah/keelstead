@@ -3,7 +3,7 @@
 # A server on inventory 30 must be able to go back from the current programs
 # to the released v0.4.2 at any settled moment. The released programs do the
 # reading, never a build of their source.
-#   V042         the released ARM64 package
+#   V042         the released package of v0.4.2 for ARCH
 #   LAB_CADDY    the Caddy of a real installation
 #   NFT_DEB      as in ../folder/sites.sh
 # Arguments choose the parts of return.py, each in a guest of its own.
@@ -12,8 +12,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 : "${LAB_CADDY:?Supply the Caddy of a real installation}"
-archive=${V042:-$PWD/bin/v0.4.2/keelstead-v0.4.2-linux-arm64.tar.gz}
-echo "d795461783902304bc822f1025b441a24d9c69f4944817cf7bf159944f76df6a  $archive" | shasum -a 256 -c -
+archive=$(bash scripts/acceptance/variables/released.sh)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/out/released"
