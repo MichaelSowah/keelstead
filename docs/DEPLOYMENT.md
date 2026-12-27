@@ -110,6 +110,7 @@ Tested with Laravel 10.50.5, 12.77.0 and 13.49.0 on PHP 8.4.
 - **Saving asks for your password and runs nothing.** The password approves the text of the commands. A later deployment does not ask again, except after a migration that failed or whose result is unknown.
 - **One line is one program with its arguments.** Keelstead splits it into words and shows them. No shell reads the line, so `&&`, `|`, `$NAME` and `*` have no meaning. Put longer work into a script in the image.
 - **Never write a password or a key into a command.** The text is stored and shown as it is. Use a [variable](CLI.md#environment-settings-and-secrets) instead.
+- **Use them for work in the database and with other services.** Each command runs in a container of its own, made from the image of the new version. A file that it writes is gone afterwards, except in `/uploads`. Commands that write files into the application, such as a cache, belong into the build of the image.
 - **Limits.** A migration may take 1 to 60 minutes, at first 15. A deploy command may take 1 to 30 minutes, at first 5. At its limit a command gets a stop signal and ends 10 seconds later.
 
 A deployment with commands does this:
