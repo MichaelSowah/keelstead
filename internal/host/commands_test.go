@@ -1242,3 +1242,31 @@ func TestCIRunsNoCommands(t *testing.T) {
 		t.Fatal(env.CISkipped, e)
 	}
 }
+
+func TestCommandSetFromTerminal(t *testing.T) {
+	h, s := commandsLab(t)
+	set := site.CommandSet{Commands: []site.Command{{Text: "php a", Limit: 5}}}
+	p, e := h.PreviewCommandSet(s.Domain, set)
+	must(t, e)
+	other := site.CommandSet{Commands: []site.Command{{Text: "php b", Limit: 5}}}
+	if _, e = h.SaveCommandSet(t.Context(), s.Domain, other, p.Token); e == nil {
+		t.Fatal("saved commands that nobody saw")
+	}
+	n, e := h.SaveCommandSet(t.Context(), s.Domain, set, p.Token)
+	must(t, e)
+	saved, e := h.CommandSet(s.Domain)
+	if e != nil || n != 2 || saved.Number != 2 || !saved.Approved || saved.Commands[0].Text != "php a" {
+		t.Fatal(n, saved, e)
+	}
+	if _, e = h.SaveCommandSet(t.Context(), s.Domain, set, p.Token); e == nil {
+		t.Fatal("used one preview twice")
+	}
+	old := setupHostLab(t, 30)
+	s = old.laravel(t)
+	if _, e = old.PreviewCommandSet(s.Domain, set); !errors.Is(e, site.CommandsUpgrade) {
+		t.Fatal(e)
+	}
+	if _, e = old.CommandSet(s.Domain); !errors.Is(e, site.CommandsUpgrade) {
+		t.Fatal(e)
+	}
+}

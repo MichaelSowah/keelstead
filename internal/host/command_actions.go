@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -99,20 +100,70 @@ func (m SiteManager) saveCommands(ctx context.Context, r agent.Request) error {
 	})
 }
 
-// SaveCommandSet is the same for root in a terminal, which approves as the
-// owner of the server. Expected is the number of the set it read before.
-func (m SiteManager) SaveCommandSet(ctx context.Context, domain string, set site.CommandSet, expected int64) (number int64, err error) {
+// CommandSetPlan is what the terminal shows before it saves a set.
+type CommandSetPlan struct {
+	Domain   string
+	Current  int64
+	Commands []site.NumberedCommand
+	Database string
+	Token    string
+}
+
+func planCommandSet(db *inventory.Store, s site.Site, set site.CommandSet) (p CommandSetPlan, err error) {
+	if !s.Container() {
+		return p, errContainerOnly
+	}
+	if s.Recovery {
+		return p, errors.New("finish the recovery of this site first")
+	}
+	if ready, e := db.CommandsReady(); e != nil {
+		return p, e
+	} else if !ready {
+		return p, site.CommandsUpgrade
+	}
+	if p.Commands, err = set.List(); err != nil {
+		return p, err
+	}
+	if set.Migration != nil {
+		if e := commandTarget(db, s); e != nil {
+			return p, fmt.Errorf("this site uses no database that Keelstead manages, so it cannot have a migration (%w)", e)
+		}
+		p.Database = s.Database.Name
+	}
+	old, err := db.Commands(s.ID)
+	if err != nil {
+		return p, err
+	}
+	p.Domain, p.Current = s.Domain, old.Number
+	p.Token = planHash("command-set/v1", s.ID, old.Number, set)
+	return p, nil
+}
+
+// PreviewCommandSet shows a set for the terminal. Nothing is saved.
+func (m SiteManager) PreviewCommandSet(domain string, set site.CommandSet) (p CommandSetPlan, err error) {
+	err = m.withInventory(false, func(db *inventory.Store, _ inventory.Server) error {
+		s, e := db.Site(domain)
+		if e != nil {
+			return e
+		}
+		p, e = planCommandSet(db, s, set)
+		return e
+	})
+	return
+}
+
+// SaveCommandSet saves the set of a preview. Root in a terminal approves it as
+// the owner of the server, as with variables.
+func (m SiteManager) SaveCommandSet(ctx context.Context, domain string, set site.CommandSet, token string) (number int64, err error) {
 	err = m.updateSite(ctx, domain, false, func(db *inventory.Store, s site.Site) error {
-		if s.Recovery {
-			return errors.New("finish the recovery of this site first")
+		p, e := planCommandSet(db, s, set)
+		if e != nil {
+			return e
 		}
-		if set.Migration != nil {
-			if e := commandTarget(db, s); e != nil {
-				return errors.Join(errors.New("this site has no database of Keelstead that a migration may change"), e)
-			}
+		if p.Token != token {
+			return errors.New("the commands changed since the preview; look at them again")
 		}
-		var e error
-		number, e = db.SaveCommands(s, set, expected)
+		number, e = db.SaveCommands(s, set, p.Current)
 		return e
 	})
 	return
