@@ -192,3 +192,23 @@ func TestRouteLeavesOtherSitesAlone(t *testing.T) {
 		t.Fatal(string(data), err)
 	}
 }
+
+func TestRouteClean(t *testing.T) {
+	for _, empty := range []*Route{nil, {}, {Code: 301}, {Names: []Name{}, Certificates: []Certificate{}}} {
+		if got := empty.Clean(); got != nil {
+			t.Errorf("%+v", got)
+		}
+	}
+	names := []Name{{Name: "b.test"}, {Name: "a.test", Serves: true}}
+	r := &Route{Names: names, Code: 302, Certificates: []Certificate{{ID: "2", Names: []string{"b.test", "a.test"}}, {ID: "1"}}}
+	got := r.Clean()
+	if got.Names[0].Name != "a.test" || got.Certificates[0].ID != "1" || got.Certificates[1].Names[0] != "a.test" || got.Code != 302 {
+		t.Errorf("%+v", got)
+	}
+	if names[0].Name != "b.test" || r.Certificates[0].Names[0] != "b.test" {
+		t.Error("changed the original")
+	}
+	if got = (&Route{Code: 301, Rules: &Routing{Format: 1}}).Clean(); got == nil || got.Code != 0 {
+		t.Errorf("%+v", got)
+	}
+}
