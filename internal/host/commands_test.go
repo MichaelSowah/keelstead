@@ -1460,3 +1460,39 @@ func TestStagingRepeatsMigrationWithPassword(t *testing.T) {
 		}
 	}
 }
+
+// The request of an activation or a promotion can be cancelled at any moment.
+// A command that runs goes on, those after it run, and the checked version is
+// not thrown away.
+func TestActivationSurvivesCancel(t *testing.T) {
+	for _, op := range []string{"stage-activate", "stage-promote"} {
+		for _, line := range []string{clearLine, syncLine} {
+			h, prod, st := stagedLab(t)
+			st = h.stageLaunch(t, st, secondDigest)
+			s, in := st, onStage(st)
+			if op == "stage-promote" {
+				applyDeployment(t, h.SiteManager, st, "stage-activate", onStage(st))
+				s, in = prod, management.Selection{}
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			h.docker.deploy.at = func(at, l string) {
+				if at == "wait" && l == line {
+					cancel()
+				}
+			}
+			j, r := reviewDeployment(t, h.SiteManager, s, op, in)
+			out := h.Execute(ctx, j, r, func() bool { return true })
+			if ctx.Err() == nil {
+				t.Fatal("not cancelled")
+			}
+			if got := h.results(t, j.ID); got != "0 ok 0, 1 ok 0, 2 ok 0" {
+				t.Fatal(op, line, got, out)
+			}
+			now, e := h.recorded(s.Domain)
+			must(t, e)
+			if now.Revision != s.Revision+1 && !now.Candidate.Open() {
+				t.Fatal(op, line, "lost a version whose commands ended well", out)
+			}
+		}
+	}
+}

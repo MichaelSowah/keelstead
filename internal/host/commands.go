@@ -365,7 +365,9 @@ func (m SiteManager) deployCommands(ctx context.Context, db *inventory.Store, s 
 		return err
 	}
 	defer d.Close()
-	if err = checkReady(ctx, d, s); err != nil {
+	// A cancelled request must not throw away a version whose commands all
+	// ended well.
+	if err = checkReady(context.WithoutCancel(ctx), d, s); err != nil {
 		return errors.Join(agent.Refusal("readiness_failed"), err)
 	}
 	return nil
