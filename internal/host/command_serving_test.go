@@ -4,6 +4,7 @@
 package host
 
 import (
+	"context"
 	"slices"
 	"testing"
 	"time"
@@ -107,5 +108,80 @@ func TestCronHasLimitsOfVersion(t *testing.T) {
 	run(time.Minute)
 	if want := []site.Serving{{Port: 8080, Health: "/", MemoryMiB: 512, GraceSeconds: 15}, {Port: 8080, Health: "/", MemoryMiB: 1024, GraceSeconds: 40}}; !slices.Equal(seen, want) {
 		t.Fatal(seen)
+	}
+}
+
+// servingDocker writes down what every container was given.
+type servingDocker struct {
+	*setupDocker
+	created []site.Serving
+	ended   []int   // The grace period of each version that left.
+	workers []int64 // The memory of each worker and scheduler.
+}
+
+func (h *setupHost) watched() *servingDocker {
+	d := &servingDocker{setupDocker: h.docker}
+	h.connect = func() (candidateEngine, error) { return d, nil }
+	return d
+}
+
+func (d *servingDocker) Create(ctx context.Context, s site.Site, env site.Environment) (string, error) {
+	at := s.As(s.Candidate)
+	d.created = append(d.created, site.Serving{Port: at.Port, Health: at.Health, MemoryMiB: at.MemoryLimit(), GraceSeconds: s.Candidate.Grace()})
+	return d.setupDocker.Create(ctx, s, env)
+}
+
+func (d *servingDocker) Remove(ctx context.Context, s site.Site) error {
+	if s.Candidate.Step == "draining" {
+		d.ended = append(d.ended, s.Candidate.Grace())
+	}
+	return d.setupDocker.Remove(ctx, s)
+}
+
+func (d *servingDocker) StartProcess(ctx context.Context, s site.Site, p site.Process, env site.Environment) error {
+	d.workers = append(d.workers, s.MemoryLimit())
+	return d.setupDocker.StartProcess(ctx, s, p, env)
+}
+
+// A new main name starts the same version again. It answers where it did, and
+// takes the limits that were saved for the next start, as a restart does.
+func TestMainNameKeepsServing(t *testing.T) {
+	h, lab, s := moveLab(t)
+	d := h.watched()
+	s = applyDeployment(t, h.SiteManager, s, "update", management.Selection{Digest: secondDigest, Port: 3000, Health: "/up"})
+	s = applyDeployment(t, h.SiteManager, s, "runtime", management.Selection{Memory: 1024, Grace: 40})
+	d.created, d.ended, d.workers = nil, nil, nil
+	before := s
+	s = lab.done(t, h.SiteManager, s, management.ChangeMainName, named("", newMain))
+	want := site.Serving{Port: 3000, Health: "/up", MemoryMiB: 1024, GraceSeconds: 40}
+	if s.Domain != newMain || s.Active.Image != before.Active.Image || s.Active.Serving != want || s.Port != 3000 || s.Health != "/up" || !slices.Equal(d.created, []site.Serving{want}) {
+		t.Fatalf("%+v %+v", s.Active, d.created)
+	}
+	// The old container has the time that is online now. Two workers and the
+	// scheduler start again.
+	if !slices.Equal(d.ended, []int{40}) || !slices.Equal(d.workers, []int64{1024, 1024, 1024}) {
+		t.Fatal(d.ended, d.workers)
+	}
+	// The way back goes to the port of the first version, under the new name.
+	must(t, h.Rollback(t.Context(), newMain, s.Revision))
+	if s = byID(t, h.SiteManager, s.ID); s.Domain != newMain || s.Port != 8080 || s.Health != "/" || s.MemoryMiB != 1024 {
+		t.Fatalf("%+v", s)
+	}
+}
+
+// A worker with an own command has the limit of the site, as every worker does.
+func TestOwnWorkerLimit(t *testing.T) {
+	h, s := commandsLab(t)
+	d := h.watched()
+	s = applyDeployment(t, h.SiteManager, s, "runtime", management.Selection{Memory: 1024, Restart: true})
+	d.workers = nil
+	p, _, err := h.ManagementDeployment(t.Context(), s.ID, management.SaveWorker, ownWorker("mail", ownLine, 2))
+	must(t, err)
+	if p.Memory != 1024 || p.Delta != 2048 {
+		t.Fatal(p.Memory, p.Delta)
+	}
+	applyDeployment(t, h.SiteManager, s, management.SaveWorker, ownWorker("mail", ownLine, 2))
+	if !slices.Equal(d.workers, []int64{1024, 1024}) {
+		t.Fatal(d.workers)
 	}
 }

@@ -1402,6 +1402,24 @@ func TestFolderChangeRunsNoCommands(t *testing.T) {
 	}
 }
 
+// Nor is the same version on another port.
+func TestPortChangeRunsNoCommands(t *testing.T) {
+	h, _, st := stagedLab(t)
+	st = h.stageLaunch(t, st, secondDigest)
+	st = applyDeployment(t, h.SiteManager, st, "stage-activate", onStage(st))
+	h.docker.deploy.started = nil
+	st = applyDeployment(t, h.SiteManager, st, "stage-launch", management.Selection{Digest: secondDigest, Port: 3000})
+	p, _, e := h.ManagementDeployment(t.Context(), st.ID, "stage-activate", onStage(st))
+	must(t, e)
+	if len(p.Commands) != 0 {
+		t.Fatal("offers commands", p.Commands)
+	}
+	st = applyDeployment(t, h.SiteManager, st, "stage-activate", onStage(st))
+	if st.Port != 3000 || h.docker.deploy.started != nil {
+		t.Fatal(st.Port, h.docker.deploy.started)
+	}
+}
+
 // What changed between two commands was not part of the review.
 func TestCommandsStopAfterAnotherChange(t *testing.T) {
 	change := func(h *setupHost) {

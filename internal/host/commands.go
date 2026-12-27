@@ -378,15 +378,15 @@ func (m SiteManager) deployCommands(ctx context.Context, db *inventory.Store, s 
 }
 
 // newVersion reports a private release whose commands belong to its switch. One
-// that already ran them does not, nor one that only changes the root folder of
-// the version that is online.
+// that already ran them does not, nor one that only changes the root folder, the
+// port or the health path of the version that is online.
 func newVersion(db *inventory.Store, s site.Site) (bool, error) {
 	c := s.Candidate
 	if !s.Container() || !c.Open() {
 		return false, nil
 	}
 	_, known, err := db.VersionDone(c.ID)
-	moved := s.Revision > 0 && c.Image == s.Active.Image && c.Folder != s.Active.Folder
+	moved := s.Revision > 0 && c.Image == s.Active.Image && (c.Folder != s.Active.Folder || s.Moves(c.Serving))
 	return !known && !moved, err
 }
 
@@ -445,7 +445,7 @@ func (m SiteManager) activateVersion(ctx context.Context, db *inventory.Store, r
 func reviewPromotion(db *inventory.Store, prod, stage site.Site, target site.Candidate) (management.CommandReview, error) {
 	var p management.DeploymentPlan
 	if !prod.Container() || target.Image == prod.Active.Image {
-		return p.CommandReview, nil // Only another root folder.
+		return p.CommandReview, nil // Only another root folder, port or health path.
 	}
 	set, err := reviewCommands(db, prod, &p, nil)
 	if err != nil {
