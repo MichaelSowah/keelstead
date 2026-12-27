@@ -42,6 +42,8 @@ type Store struct {
 	db             *sql.DB
 	request        string
 	claimOperation func(string) error
+	// holder marks the pauses of this program. See PauseCron.
+	holder string
 }
 
 // TrackOperations lets the host publish ownership before a command, route

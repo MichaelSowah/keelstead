@@ -228,3 +228,39 @@ func TestOutputs(t *testing.T) {
 		t.Fatal("a removed site left data, or took another one's", n)
 	}
 }
+
+func TestStartsThatDidNotHappen(t *testing.T) {
+	s, _ := fixture(t)
+	run := Run{ID: "one", Job: "job", Site: "site", Due: noon, Started: noon}
+	check(t, s.BeginRun(run))
+	check(t, s.DropStart("one"))
+	check(t, s.BeginRun(run)) // The same start is tried again.
+	check(t, s.SkipStart("one", "deployment", noon.Add(time.Second)))
+	r, found, err := s.Run("one")
+	if err != nil || !found || r.State != "skipped" || r.Reason != "deployment" || !r.Started.IsZero() || r.Finished.IsZero() {
+		t.Fatal(r, err)
+	}
+	run.ID = "two"
+	if err = s.BeginRun(run); !errors.Is(err, ErrRecorded) {
+		t.Fatal("the minute of a skipped start is free again", err)
+	}
+	check(t, s.DropStart("one")) // It is not in progress.
+	if _, found, _ = s.Run("one"); !found {
+		t.Fatal("dropped a finished record")
+	}
+	run.Due, run.Started = noon.Add(time.Minute), noon.Add(time.Minute)
+	check(t, s.BeginRun(run))
+	if ok, err := s.StopRun("two", "rollback"); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	if list, err := s.SiteRuns("site", noon, noon.Add(time.Hour), 9); err != nil || len(list) != 1 || list[0].Reason != "rollback" {
+		t.Fatal(list, err)
+	}
+	check(t, s.EndRun("two", "stopped", "rollback", 143, noon))
+	if ok, err := s.StopRun("two", "x"); err != nil || ok {
+		t.Fatal(ok, err)
+	}
+	if _, found, err = s.Run("three"); err != nil || found {
+		t.Fatal(err)
+	}
+}

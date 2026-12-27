@@ -50,6 +50,7 @@ type siteRecords struct {
 	} `json:"migration_folders"`
 	savedRouting
 	Commands []commandRecord `json:"command_sets"`
+	Cron     []cronRecord    `json:"cron_jobs"`
 }
 
 // The caller owns an unpublished inventory. Credentials for managed
@@ -117,6 +118,9 @@ func (s *Store) ImportRecords(item, source site.Site, raw, oldKey, newKey []byte
 		item.Config = rev
 	}
 	if err := s.importCommands(item, source, records.Commands); err != nil {
+		return err
+	}
+	if err := s.importCron(item, source, records.Cron); err != nil {
 		return err
 	}
 	details := map[string]Migration{}
