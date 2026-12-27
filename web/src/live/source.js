@@ -457,7 +457,6 @@ const s = reactive({
     'Panel domain': location.hostname,
     'Basic authentication': 'Not used',
     'Tunnel only': 'Enabled',
-    'Two-factor login': 'Not available yet',
     'Session timeout': '30 minutes idle · 12 hours at most'
   },
   quotas: {},

@@ -2,39 +2,62 @@
 import { computed, ref, watch, h, resolveComponent, nextTick } from 'vue'
 import {
   copy,
-  initialise,
-  render,
   areas,
   choices,
   codes,
   headerTypes,
-  origins,
-  date,
   problem,
   rowError,
-  changes
+  changes,
+  routeMessage
 } from './rules.js'
-const props = defineProps({ site: Object })
-const emit = defineEmits(['change', 'domains', 'logs'])
-const a = props.site
-a.routing ??= initialise(a)
-const state = a.routing
+import ReloadNotice from './ReloadNotice.vue'
+import TaskDialog from './TaskDialog.vue'
+import CopyCommand from './CopyCommand.vue'
+const props = defineProps({ site: Object, model: Object })
+const emit = defineEmits(['save', 'apply', 'load', 'domains', 'logs'])
+const a = props.site,
+  state = props.model
 const active = computed(() => state.history[0])
-const c = computed(() => state.draft)
+const c = ref(copy(state.draft))
 const dirty = computed(() => JSON.stringify(c.value) !== JSON.stringify(active.value.data))
-const aliases = computed(() => a.domains.map((d) => d.Domain))
-const dirtyHosts = computed(() => !aliases.value.includes(c.value.primary))
-const error = computed(() => (dirtyHosts.value ? 'Select a preferred domain in General.' : problem(c.value)))
-const preview = computed(() => render(a, c.value))
-const diff = computed(() => changes(a, active.value.data, c.value))
+const health = computed(() => a.settings['Health path'])
+const error = computed(() => problem(c.value, health.value))
+const preview = computed(() => state.lines(c.value))
+const diff = computed(() => changes(state.lines(active.value.data), preview.value))
+const details = computed(() =>
+  fields.value
+    .flat()
+    .map(([k, name]) => [k, name])
+    .concat([
+      ['rules', 'Routing rules'],
+      ['headers', 'Headers']
+    ])
+    .filter(([k]) => JSON.stringify(c.value[k]) !== JSON.stringify(active.value.data[k]))
+    .map(([k, name]) =>
+      Array.isArray(c.value[k])
+        ? name + ' changed'
+        : name + ' · ' + (active.value.data[k] ?? 'No limit') + ' → ' + (c.value[k] ?? 'No limit')
+    )
+)
 const panel = ref(1),
   work = ref(null),
   msg = ref(''),
-  status = ref(''),
-  mode = ref('Editor'),
-  modal = ref(''),
-  fail = ref(false),
-  past = ref(null)
+  mode = ref('Caddyfile'),
+  modal = ref('')
+watch(
+  () => state.refresh,
+  () => {
+    work.value = null
+    c.value = copy(state.draft)
+  }
+)
+watch(
+  () => state.done,
+  (done) => {
+    if (done) modal.value = ''
+  }
+)
 const icons = ['corner-up-right', 'replace', 'network']
 const check = () => h(resolveComponent('Icon'), { name: 'check', size: 15 })
 const selectUI = { content: 'ksChoices' }
@@ -42,13 +65,13 @@ const summary = computed(() => {
   const x = c.value,
     n = x.rules.length
   return [
-    x.primary + ' · ' + (x.https ? 'HTTPS only' : 'HTTP + HTTPS'),
+    a.name + ' · ' + (x.https ? 'HTTPS only' : 'HTTP + HTTPS'),
     n + ' ' + (n === 1 ? 'rule' : 'rules'),
     (a.type === 2 ? 'Path proxies' : a.type === 4 ? 'Pinned origin' : 'Port ' + a.settings['HTTP port']) +
       ' · ' +
       x.version,
     x.headers.length + ' custom · ' + (x.ip ? 'Real IP on' : 'Real IP off'),
-    x.compression + ' · ' + x.limit + ' MB',
+    x.compression + ' · ' + (x.limit === null ? 'No limit' : x.limit + ' MB'),
     (x.access ? x.format + ' · ' + x.keep + ' days' : 'Access logs off') +
       (x.errors ? ' · Errors on' : ' · Errors off'),
     'Caddyfile and configuration history'
@@ -59,19 +82,8 @@ const fields = computed(() => {
   return [
     [
       ['https', 'Force HTTPS', 'toggle', 'Redirect HTTP traffic to HTTPS with a 308.'],
-      ['primary', 'Preferred domain', aliases.value, 'Manage hostnames and certificates in Domains & SSL.'],
-      ...aliases.value
-        .filter((d) => d !== x.primary)
-        .map((d) => [
-          'alias:' + d,
-          d,
-          ['Redirect', 'Serve site'],
-          'Send visitors to the preferred domain or serve this site here.'
-        ]),
-      ...(aliases.value.some((d) => d !== x.primary && x['alias:' + d] !== 'Serve site')
-        ? [['redirect', 'Alias redirect code', codes, 'Preserves the original path and query string.']]
-        : []),
-      ...(a.type === 2 ? [['index', 'Index file', 'text', 'Default file for directory requests.']] : [])
+      ['redirect', 'Alias redirect code', codes, 'Preserves the original path and query string.'],
+      ['index', 'Index file', 'text', 'Comes with static sites']
     ],
     [],
     [
@@ -98,7 +110,14 @@ const fields = computed(() => {
           ]),
       ...(a.type === 4
         ? []
-        : [['preserve', 'Preserve original Host', 'toggle', 'Send the requested hostname to the application.']])
+        : [
+            [
+              'preserve',
+              'Preserve original Host',
+              'toggle',
+              'Send the requested hostname to the application.'
+            ]
+          ])
     ],
     [
       ['ip', 'Send X-Real-IP', 'toggle', 'Pass the client address determined by Caddy.'],
@@ -111,21 +130,23 @@ const fields = computed(() => {
         'cache',
         'Cache policy',
         ['Application default', 'No storage', 'Revalidate', 'Private · 5 minutes'],
-        'Sets the Cache-Control response header.'
+        'Comes later'
       ]
     ],
     [
       ['access', 'Access logs', 'toggle', 'Record requests for this site.'],
       ...(x.access
         ? [
-            ['format', 'Access log format', ['JSON', 'Console'], 'Choose structured records or readable text.'],
-            ['keep', 'Access log retention', 'days', 'Keep rotated logs for up to 365 days.']
+            [
+              'format',
+              'Access log format',
+              ['JSON', 'Console'],
+              'Choose structured records or readable text.'
+            ],
+            ['keep', 'Access log retention', 'days', 'At most 100 MB for each site.']
           ]
         : []),
-      ['errors', 'Error logs', 'toggle', 'Show errors for this site in the Keelstead log viewer.'],
-      ...(x.errors
-        ? [['errorKeep', 'Error retention', 'days', 'Site log policy only. System logs are managed separately.']]
-        : [])
+      ['errors', 'Error logs', 'toggle', 'Comes later']
     ],
     []
   ]
@@ -137,7 +158,7 @@ function change(k, v) {
 watch(
   c,
   () => {
-    status.value = ''
+    if (!error.value) emit('save', copy(c.value), state.number)
     msg.value = ''
   },
   { deep: true, flush: 'sync' }
@@ -160,8 +181,6 @@ function start(kind, i = -1) {
 function setType(type) {
   const r = work.value.value
   if (work.value.kind === 'rules') {
-    if (type === 'Reverse proxy') r.dest = Object.keys(origins)[0]
-    else if (r.type === 'Reverse proxy') r.dest = '/'
     if (type === 'Redirect') r.code ??= '308'
   }
   r.type = type
@@ -171,15 +190,15 @@ function save() {
   const v = copy(value)
   if (v.type !== 'Redirect') delete v.code
   const list = c.value[kind]
-  const e = rowError(c.value, kind, i, v)
+  const e = rowError(c.value, kind, i, v, health.value)
   if (e) {
     work.value.error = e
     return
   }
   const trial = copy(c.value)
   trial[kind].splice(i < 0 ? list.length : i, i < 0 ? 0 : 1, v)
-  if (kind === 'headers' && problem(trial)?.startsWith('Line')) {
-    work.value.error = problem(trial)
+  if (problem(trial, health.value)) {
+    work.value.error = problem(trial, health.value)
     return
   }
   list.splice(i < 0 ? list.length : i, i < 0 ? 0 : 1, v)
@@ -194,7 +213,7 @@ function switchPanel(i, on) {
   }
   panel.value = on ? i : -1
 }
-function showAdvanced(tab = 'Editor') {
+function showAdvanced(tab = 'Caddyfile') {
   switchPanel(6, true)
   mode.value = tab
   if (!work.value)
@@ -207,98 +226,12 @@ function showAdvanced(tab = 'Editor') {
       })
     )
 }
-function validate() {
-  status.value = error.value || 'Local checks passed. Review the generated configuration before applying.'
-}
-function review() {
-  if (work.value || error.value || !dirty.value) return
-  fail.value = false
-  modal.value = 'Review changes'
-}
-function apply() {
-  modal.value = ''
-  if (fail.value) {
-    msg.value =
-      'Simulated reload failed. Configuration #' + active.value.id + ' is still active. The draft was kept.'
-    return
-  }
-  const old = state.history.find((x) => JSON.stringify(x.data) === JSON.stringify(c.value))
-  state.history.unshift({
-    id: active.value.id + 1,
-    data: copy(c.value),
-    source: preview.value,
-    when: date(),
-    label: old ? 'Reverted to #' + old.id : 'Updated routing'
-  })
-  a.redirects = c.value.rules
-    .filter((r) => r.type === 'Redirect')
-    .map((r) => ({ Source: r.path, Destination: r.dest, Code: r.code }))
-  if (a.type === 2) a.settings['Index file'] = c.value.index
-  emit('change', 'Applied routing #' + active.value.id, a.name)
-  msg.value = ''
-}
-function restore(h) {
-  past.value = h
-  if (dirty.value) {
-    modal.value = 'Replace draft?'
-    return
-  }
-  replace()
-}
-function replace() {
-  state.draft = copy(past.value.data)
-  modal.value = ''
-  if (error.value) {
-    msg.value = error.value
-    return
-  }
-  review()
-}
-function discard() {
-  state.draft = copy(active.value.data)
-  work.value = null
-  msg.value = ''
-  modal.value = ''
-}
-const custom = ref(null)
-watch(
-  () => c.value.extra,
-  () =>
-    nextTick(() => {
-      const box = document.querySelector('.rSource pre')
-      const line = box?.querySelector('.inserted')
-      if (box && line)
-        box.scrollTop = line.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop - 78
-    })
-)
-function align(e) {
-  if (custom.value) {
-    custom.value.scrollTop = e.target.scrollTop
-    custom.value.scrollLeft = e.target.scrollLeft
-  }
-}
-function addSnippet(which) {
-  const list = [
-    'header X-Robots-Tag noindex',
-    'request_header X-Application storefront',
-    'header Permissions-Policy "camera=(), microphone=()"'
-  ]
-  c.value.extra = (c.value.extra.trimEnd() + '\n' + list[which]).trimStart()
-}
-const snippets = ['Discourage indexing', 'Identify application', 'Disable camera and microphone'].map(
-  (label, i) => ({ label, onSelect: () => addSnippet(i) })
-)
-async function copyText(lines) {
-  try {
-    await navigator.clipboard.writeText(lines.join('\n'))
-    status.value = 'Copied configuration.'
-  } catch {
-    status.value = 'Clipboard unavailable. Select the text to copy it.'
-  }
-}
 const ruleList = (i) => (i === 1 ? 'rules' : 'headers')
-function highlight(l) {
-  return l.match(/^(\s*)(\S*)(.*)$/) || ['', '', '', '']
+const locked = (i, key) => i === 2 || ['index', 'cache', 'errors'].includes(key) || state.busy
+function replace(doc) {
+  c.value = copy(doc)
+  modal.value = ''
+  panel.value = 1
 }
 </script>
 <template>
@@ -309,7 +242,7 @@ function highlight(l) {
           <h2>Routing</h2>
           <span class="badge" :class="{ warn: dirty }">
             <i class="dot"></i>
-            {{ dirty ? 'Draft changes' : 'Active · #' + active.id }}
+            {{ state.saving ? 'Saving…' : error ? 'Invalid draft' : 'Saved · draft #' + state.number }}
           </span>
         </div>
         <div class="row wrap">
@@ -320,7 +253,11 @@ function highlight(l) {
             <Icon name="code-xml" />
             Caddyfile
           </UButton>
-          <UButton class="rBtn solid" :disabled="!dirty || !!error || !!work" @click="review">
+          <UButton
+            class="rBtn solid"
+            :disabled="!dirty || !!error || !!work || state.saving || !!state.error || state.busy"
+            @click="modal = 'Review changes'"
+          >
             Review changes
             <Icon name="arrow-right" :size="15" />
           </UButton>
@@ -328,9 +265,26 @@ function highlight(l) {
       </div>
       <div class="banner" role="alert" v-if="msg || error">{{ msg || error }}</div>
     </div>
+    <div v-if="state.error" class="banner" role="alert">
+      {{ routeMessage(state.error, health) }}
+      <UButton v-if="state.error.code === 'draft_changed'" variant="link" class="link" @click="emit('load')"
+        >Load the newer draft</UButton
+      >
+      <span v-else-if="state.error.area"
+        >{{ state.error.area }} · row {{ state.error.row + 1 }} · {{ state.error.field }}</span
+      >
+      <UButton
+        v-if="state.error.code === 'route_failed'"
+        class="link"
+        variant="link"
+        @click="modal = 'Review changes'"
+        >Retry</UButton
+      >
+    </div>
+    <p v-if="state.done" role="status">{{ state.done }}</p>
     <div class="rStack">
       <template v-for="([title, icon], i) in areas" :key="title">
-        <div class="rPanel card" :class="{ rOpen: panel === i }">
+        <div v-if="i !== 2 || a.type === 4" class="rPanel card" :class="{ rOpen: panel === i }">
           <UCollapsible :open="panel === i" @update:open="(v) => switchPanel(i, v)">
             <UButton variant="link" color="neutral" class="rTitle" :aria-label="title">
               <span class="rIcon"><Icon :name="icon" :size="18" /></span>
@@ -342,7 +296,7 @@ function highlight(l) {
               <div class="rBody">
                 <div class="rNote" v-if="i === 0">
                   <Icon name="lock" :size="15" />
-                  Certificates and ACME validation are managed automatically.
+                  Preferred domain · {{ a.name }}
                   <UButton variant="link" color="neutral" class="link" @click="emit('domains')">
                     Domains &amp; SSL
                     <Icon name="arrow-right" :size="14" />
@@ -350,13 +304,7 @@ function highlight(l) {
                 </div>
                 <div class="rNote" v-if="i === 2">
                   <Icon name="lock" :size="15" />
-                  {{
-                    a.type === 2
-                      ? 'These settings apply only to reverse proxy rules.'
-                      : a.type === 4
-                        ? 'Keelstead pins the upstream address, Host and TLS name.'
-                        : 'The release controls the upstream port. WebSocket upgrades are automatic.'
-                  }}
+                  Comes with proxy sites
                 </div>
                 <div class="rNote" v-if="i === 3">
                   <Icon name="info" :size="15" />
@@ -376,8 +324,25 @@ function highlight(l) {
                       <strong>{{ name }}</strong>
                       <small>{{ help }}</small>
                     </div>
+                    <div v-if="key === 'limit'" class="taskRow">
+                      <UCheckbox
+                        label="No limit"
+                        :model-value="c.limit === null"
+                        @update:model-value="c.limit = $event ? null : 64"
+                      />
+                      <input
+                        v-if="c.limit !== null"
+                        class="taskInput"
+                        type="number"
+                        aria-label="Maximum request body"
+                        v-model.number="c.limit"
+                        min="1"
+                        max="4096"
+                      />
+                    </div>
                     <USwitch
-                      v-if="options === 'toggle'"
+                      :disabled="locked(i, key)"
+                      v-else-if="options === 'toggle'"
                       class="rSwitch"
                       :aria-label="name"
                       :model-value="c[key]"
@@ -385,6 +350,7 @@ function highlight(l) {
                     />
                     <USelect
                       v-else-if="Array.isArray(options)"
+                      :disabled="locked(i, key)"
                       class="ksSelect"
                       :aria-label="name"
                       :items="options"
@@ -395,12 +361,19 @@ function highlight(l) {
                     >
                       <template #trailing><Icon name="chevron-down" :size="15" /></template>
                     </USelect>
-                    <UInput v-else-if="options === 'text'" class="ksInput" :aria-label="name" v-model="c[key]" />
+                    <UInput
+                      v-else-if="options === 'text'"
+                      disabled
+                      class="ksInput"
+                      :aria-label="name"
+                      v-model="c[key]"
+                    />
                     <UInput
                       v-else
                       class="ksInput"
                       :aria-label="name"
                       v-model.number="c[key]"
+                      :disabled="locked(i, key)"
                       type="number"
                       :min="['read', 'write', 'wait'].includes(key) ? 0 : 1"
                     >
@@ -424,7 +397,15 @@ function highlight(l) {
                           <Icon :name="i === 1 ? icons[choices.indexOf(r.type)] : 'braces'" :size="16" />
                           {{ r.type }}
                         </span>
-                        <span class="rMono">{{ i === 1 ? r.path : r.name }}</span>
+                        <span class="rMono"
+                          >{{ i === 1 ? r.path : r.name }}
+                          <small v-if="r.path?.endsWith('/*')"
+                            >Everything under this path goes to this one page.</small
+                          >
+                          <small class="red" v-if="state.error?.area === kind && state.error.row === n"
+                            >{{ state.error.field }} · {{ routeMessage(state.error, health) }}</small
+                          >
+                        </span>
                         <span class="rValue">
                           {{ i === 1 ? r.dest : r.value }}
                           <i v-if="r.code">{{ r.code }}</i>
@@ -492,19 +473,8 @@ function highlight(l) {
                             required
                           />
                           <div class="row">
-                            <USelect
-                              v-if="work.value.type === 'Reverse proxy'"
-                              class="ksSelect"
-                              aria-label="Approved service"
-                              :items="Object.keys(origins)"
-                              v-model="work.value.dest"
-                              :selected-icon="check"
-                              :ui="selectUI"
-                            >
-                              <template #trailing><Icon name="chevron-down" :size="15" /></template>
-                            </USelect>
                             <UInput
-                              v-else-if="i === 1"
+                              v-if="i === 1"
                               class="ksInput"
                               aria-label="Destination"
                               v-model.trim="work.value.dest"
@@ -548,11 +518,20 @@ function highlight(l) {
                             <UButton type="submit" class="rBtn solid">Save</UButton>
                           </div>
                         </div>
+                        <p v-if="work.value.path?.endsWith('/*')">
+                          Everything under this path goes to this one page.
+                        </p>
                         <p v-if="work.error" role="alert">{{ work.error }}</p>
                       </form>
                     </template>
                     <div class="between rAdd" v-if="!work">
-                      <UButton variant="link" color="neutral" class="link" @click="start(kind)">
+                      <UButton
+                        variant="link"
+                        color="neutral"
+                        class="link"
+                        :disabled="c[kind].length >= (i === 1 ? 100 : 50)"
+                        @click="start(kind)"
+                      >
                         <Icon name="plus" :size="16" />
                         Add {{ i === 1 ? 'rule' : 'header' }}
                       </UButton>
@@ -567,213 +546,61 @@ function highlight(l) {
                   </div>
                 </template>
                 <template v-if="i === 6">
-                  <div class="between wrap editorTop">
-                    <UTabs
-                      v-model="mode"
-                      class="rTabs"
-                      :content="false"
-                      :items="[
-                        { label: 'Editor', value: 'Editor' },
-                        { label: 'History', value: 'History' }
-                      ]"
-                    />
-                    <div class="row wrap" v-if="mode === 'Editor'">
-                      <UButton
-                        variant="link"
-                        color="neutral"
-                        class="link"
-                        :disabled="!!error"
-                        @click="copyText(preview)"
-                      >
-                        <Icon name="copy" :size="15" />
-                        Copy Caddyfile
-                      </UButton>
-                      <UButton class="rBtn" color="neutral" variant="outline" @click="validate">
-                        <Icon name="circle-check" :size="16" />
-                        Validate
-                      </UButton>
+                  <div class="taskRow">
+                    <UButton
+                      v-for="tab in ['Caddyfile', 'History']"
+                      variant="link"
+                      :class="mode === tab ? 'primary' : 'btn'"
+                      @click="mode = tab"
+                      >{{ tab }}</UButton
+                    >
+                  </div>
+                  <div v-if="mode === 'History'">
+                    <p class="taskHint taskGap">Domains and certificates do not come back.</p>
+                    <div class="taskLine taskRow" v-for="h in state.history.slice(0, 50)" :key="h.id">
+                      <strong>#{{ h.id }} · {{ h.label }}</strong
+                      ><small>{{ h.when }}</small>
+                      <UButton class="link" variant="link" @click="replace(h.data)">Load as draft</UButton>
                     </div>
                   </div>
-                  <div v-if="mode === 'Editor'" class="rEditorWrap">
-                    <div class="rEditors">
-                      <div class="rCustom">
-                        <div class="between">
-                          <strong>Custom directives</strong>
-                          <UDropdownMenu :items="snippets" :ui="{ content: 'ksMenu' }">
-                            <UButton variant="link" color="neutral" class="link">
-                              Insert snippet
-                              <Icon name="chevron-down" :size="14" />
-                            </UButton>
-                          </UDropdownMenu>
-                        </div>
-                        <div class="rInputCode">
-                          <pre
-                            aria-hidden="true"
-                            ref="custom"
-                          ><span v-for="(l,n) in c.extra.split('\n')"><i>{{n+1}}</i><span :class="{comment:l.trim().startsWith('#')}">{{highlight(l)[1]}}<b>{{highlight(l)[2]}}</b>{{highlight(l)[3]}}</span>{{'\n'}}</span></pre>
-                          <UTextarea
-                            v-model="c.extra"
-                            :rows="10"
-                            :maxlength="4000"
-                            spellcheck="false"
-                            autocomplete="off"
-                            autocorrect="off"
-                            autocapitalize="off"
-                            wrap="off"
-                            class="rText"
-                            aria-label="Custom directives"
-                            @scroll.capture="align"
-                            @keydown.meta.enter.prevent="validate"
-                            @keydown.ctrl.enter.prevent="validate"
-                          />
-                        </div>
-                        <p class="feedback" v-if="error || status" role="status" :class="{ bad: !!error }">
-                          {{ error || status }}
-                        </p>
-                        <p>
-                          Use
-                          <b>header</b>
-                          or
-                          <b>request_header</b>
-                          with custom X- headers. Response policies also support Referrer-Policy, Permissions-Policy
-                          and Content-Language.
-                        </p>
-                        <p>Validation checks the preview rules locally. No live Caddy process runs here.</p>
-                      </div>
-                      <div class="rSource">
-                        <div class="between">
-                          <strong class="row">
-                            <Icon name="lock" :size="14" />
-                            Generated Caddyfile
-                          </strong>
-                          <small>{{ dirty ? 'Draft' : 'Active' }} · Read only</small>
-                        </div>
-                        <pre
-                          tabindex="0"
-                          aria-label="Generated Caddyfile"
-                          class="rGenerated"
-                        ><span v-for="(l,n) in preview" :class="{comment:l.trim().startsWith('#'),inserted:l.trim()&&c.extra.split('\n').some(x=>x.trim()===l.trim())}"><i>{{n+1}}</i>{{highlight(l)[1]}}<b>{{highlight(l)[2]}}</b>{{highlight(l)[3]}}</span></pre>
-                      </div>
-                    </div>
-                    <div class="rNote">
-                      <Icon name="lock" :size="15" />
-                      Keelstead owns listeners, certificates, deployment targets and staging isolation. This preview
-                      shows the site block with sample paths.
-                    </div>
-                  </div>
-                  <div v-else>
-                    <div class="rHistory between wrap" v-for="(h, n) in state.history">
-                      <div class="row">
-                        <span class="rIcon">#{{ h.id }}</span>
-                        <div>
-                          <strong>{{ h.label }}</strong>
-                          <small>{{ h.when }}</small>
-                        </div>
-                      </div>
-                      <div class="row">
-                        <UButton
-                          variant="link"
-                          color="neutral"
-                          class="link"
-                          @click="
-                            () => {
-                              past = h
-                              modal = 'Configuration #' + h.id
-                            }
-                          "
-                        >
-                          View
-                        </UButton>
-                        <UButton variant="link" color="neutral" v-if="n" class="btn" @click="restore(h)">
-                          Revert
-                        </UButton>
-                        <span v-else class="badge">Active</span>
-                      </div>
-                    </div>
-                  </div>
-                </template>
-              </div>
-            </template>
-          </UCollapsible>
-        </div>
-      </template>
+                  <CopyCommand v-else :command="preview.join('\n')" />
+                </template></div></template
+          ></UCollapsible></div
+      ></template>
     </div>
-    <UModal
-      :open="!!modal"
-      @update:open="
-        (v) => {
-          if (!v) modal = ''
-        }
-      "
+    <TaskDialog
+      v-if="modal"
       :title="modal"
-      :close="false"
-      :transition="false"
-      :ui="{ overlay: 'ksShade', content: 'ksModal wide' }"
+      :busy="state.busy"
+      :error="routeMessage(state.error, health)"
+      :submit="modal === 'Discard draft?' ? 'Discard draft' : 'Apply'"
+      @close="modal = ''"
+      @submit="modal === 'Discard draft?' ? replace(active.data) : emit('apply', state.number)"
     >
-      <template #content>
-        <div class="dialog rDialog">
-          <div class="between">
-            <h2>{{ modal }}</h2>
-            <UButton variant="link" color="neutral" class="ic" aria-label="Close" @click="modal = ''">
-              <Icon name="x" />
-            </UButton>
-          </div>
-          <template v-if="modal === 'Review changes'">
-            <p>{{ a.name }} · Active #{{ active.id }} → Draft</p>
-            <pre
-              class="rGenerated difference"
-              tabindex="0"
-            ><span v-for="l in diff" :class="l.startsWith('+')?'added':'removed'">{{l}}</span><span v-if="!diff.length">Only stored preferences changed.</span></pre>
-            <p>
-              A reload may interrupt connections opening on other sites. This simulation keeps the previous
-              configuration if the reload fails.
-            </p>
-            <label class="row">
-              <USwitch v-model="fail" class="rSwitch" aria-label="Simulate reload failure" />
-              Simulate reload failure
-            </label>
-            <div class="end wrap">
-              <UButton variant="link" color="neutral" class="btn" @click="modal = ''">Keep editing</UButton>
-              <UButton class="rBtn solid" @click="apply">Apply changes</UButton>
-            </div>
-          </template>
-          <template v-else-if="modal.startsWith('Configuration')">
-            <pre
-              class="rGenerated"
-              tabindex="0"
-            ><span v-for="(l,n) in past.source||render(a,past.data)"><i>{{n+1}}</i>{{l}}</span></pre>
-            <div class="end">
-              <UButton variant="link" color="neutral" class="btn" @click="modal = ''">Close</UButton>
-              <UButton
-                variant="link"
-                color="neutral"
-                class="primary"
-                v-if="past.id !== active.id"
-                @click="restore(past)"
-              >
-                Revert
-              </UButton>
-            </div>
-          </template>
-          <template v-else>
-            <p>
-              Unsaved routing changes will be lost. The active configuration stays in place until you apply a new
-              one.
-            </p>
-            <div class="end">
-              <UButton variant="link" color="neutral" class="btn" @click="modal = ''">Cancel</UButton>
-              <UButton
-                variant="link"
-                color="neutral"
-                class="primary danger"
-                @click="modal === 'Discard draft?' ? discard() : replace()"
-              >
-                {{ modal === 'Discard draft?' ? 'Discard draft' : 'Replace draft' }}
-              </UButton>
-            </div>
-          </template>
-        </div>
+      <p v-if="modal === 'Discard draft?'">Return to active version #{{ active.id }}?</p>
+      <template v-else>
+        <p v-for="text in details">{{ text }}</p>
+        <pre
+          class="taskReview"
+        ><span v-for="line in diff" :class="line.startsWith('-')?'red':''">{{line+'\n'}}</span></pre>
+        <ReloadNotice />
       </template>
-    </UModal>
+    </TaskDialog>
   </div>
 </template>
+<style scoped>
+.routing :deep(.command) {
+  align-items: flex-start;
+  min-width: 0;
+}
+.routing :deep(.command code),
+pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.rMono small {
+  display: block;
+  white-space: normal;
+}
+</style>

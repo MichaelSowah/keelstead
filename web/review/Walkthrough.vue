@@ -1,6 +1,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { useDashboard } from '../dashboard/context.js'
+import CommandResults from '../dashboard/CommandResults.vue'
 import ActionResults from './ActionResults.vue'
 import DeployUpdate from '../dashboard/DeployUpdate.vue'
 import DatabaseDialog from '../dashboard/DatabaseDialog.vue'
@@ -53,7 +54,12 @@ function retry() {
     </CreateSite>
     <div v-else-if="flow.page === 'progress'" class="flowNarrow">
       <UButton class="link backLink" variant="link" @click="go()"><Icon name="arrow-left" /> Sites</UButton>
-      <template v-if="r.status === 'missing'">
+      <CommandResults :result="r.task.commandResult" @backup="go('Backups',r.a)"/>
+      <template v-if="r.status==='commands'">
+       <h1>Deployment stopped</h1><p>Check the output before trying again. Commands run again from the first.</p>
+       <UButton class="btn" variant="link" @click="r.creating?go():flow.openResult(r)">Return</UButton>
+      </template>
+      <template v-else-if="r.status === 'missing'">
         <h1>The update didn’t go online</h1>
         <p>No traffic was switched.</p>
         <form class="card" @submit.prevent="retry">

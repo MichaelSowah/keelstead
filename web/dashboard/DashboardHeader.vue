@@ -81,6 +81,10 @@ export default { components: { WorkspaceNav, KeelsteadLogo }, setup: useDashboar
                   <Icon name="user" />
                   Account settings
                 </UButton>
+                <UButton class="option" variant="link" :disabled="!s.access" :title="!s.access?'Not connected yet':undefined"
+                  @click="s.account=false;s.access.open(s.access.enabled?'disable':'enable')">
+                  <Icon name="shield-check"/>Turn {{s.access?.enabled?'off':'on'}} two-factor login
+                </UButton>
                 <UButton
                   variant="link"
                   color="neutral"

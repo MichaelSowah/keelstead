@@ -2,6 +2,19 @@
   color: var(--sub);
   margin-top: 5px;
 }
+/* The progress view mounts results before its status-specific heading and summary. */
+.flowNarrow:has(> .commandResults + h1) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  reading-flow: grid-rows;
+}
+.flowNarrow > .commandResults:has(+ h1) {
+  grid-row: 4;
+  margin: 18px 0;
+}
+.flowNarrow:has(> .commandResults + h1) > button {
+  justify-self: start;
+}
 .flowTrack {
   height: 5px;
   background: var(--line);

@@ -134,7 +134,7 @@ sites[0].domains.push({ ...sites[0].domains[1], Domain: 'www1.' + sites[0].name 
 sites[0].age = 32
 sites[0].sourceKind = 'git'
 sites[0].settings['Build preset'] = 'Laravel'
-sites[0].workers.push({ Group: 'imports', Replicas: '2', Running: 2, Command: './bin/import', Timeout: '60' })
+sites[0].workers.push({ Group: 'imports', Replicas: '2', Running: 2, Command: 'Hidden', hidden:true, Timeout: '60' })
 sites[2].age = null
 sites[4].settings['Build preset'] = 'WordPress'
 sites[4].db = [sampleDatabase('journal', { engine: 'mysql-8.0', sizeBytes: 325 * 1048576 })]
@@ -180,6 +180,7 @@ sites[0].stage = makeStage(sites[0], 'stage.northline.app', '8.5')
 sites[0].stage.databases.push('sandbox')
 sites[3].stage = makeStage(sites[3], 'stage.dispatch.io', 'OCI', 'Empty database')
 sites[3].stage.baseline--
+sites[0].lastCommands={ci_skipped_commands:true}
 const jobs = [
   ['Deploy release', 'northline.app', 'Succeeded', 14],
   ['Capture backup', 'api.northline.app', 'Succeeded', 28],
@@ -188,6 +189,7 @@ const jobs = [
   ['Verify backup', 'foundry.studio', 'Succeeded', 99]
 ].map(([name, target, state, age]) => ({
   id: newID(),
+  ci_skipped_commands:name==='Deploy release',
   name,
   target,
   state,

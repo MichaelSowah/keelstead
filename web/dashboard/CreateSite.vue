@@ -3,6 +3,10 @@ import { computed, watch } from 'vue'
 import { useDashboard } from './context.js'
 import { types, versions, presets } from './data.js'
 import { choices, isLaravel, isWordPress, selectPreset, sources, sourceName, suppliedNames } from './siteDraft.js'
+import CommandFields from './CommandFields.vue'
+import OperatorFields from './OperatorFields.vue'
+import {blankSet,laravelMigration,line,list,setError} from './commands.js'
+import ImageAccess from './ImageAccess.vue'
 import DatabaseEngine from './DatabaseEngine.vue'
 import FlowSelect from './FlowSelect.vue'
 import './styles/siteDraft.css'
@@ -45,8 +49,28 @@ function singleLine(event) {
     document.querySelector('.flowSummary')?.scrollIntoView({ block: 'nearest' })
   }
 }
-async function submit() {
-  await flow.submit()
+const commandError=computed(()=>setError(f.value.commandSet))
+const savingCommands=computed(()=>container.value&&!!list(f.value.commandSet).length)
+watch(()=>[f.value,laravel.value,f.value.database,f.value.migrate,f.value.type],([draft,isLaravel,db,migrate])=>{
+  if(!flow.commands||draft.type==null)return
+  if(!container.value){delete draft.commandSet;return}
+  draft.commandSet??=blankSet()
+  const migration=draft.commandSet.migration
+  if(!db||(!isLaravel&&migration.text===laravelMigration))draft.commandSet.migration=line('',15)
+  else if(isLaravel&&migrate&&!migration.text)draft.commandSet.migration=line(laravelMigration,15)
+  else if(isLaravel&&!migrate&&migration.text)draft.commandSet.migration=line('',15)
+},{immediate:true})
+function changeCommands(value){
+  f.value.commandSet=value
+  if(laravel.value)f.value.migrate=!!value.migration.text.trim()
+}
+async function submit(event) {
+  if(flow.commands){
+    const field=event.currentTarget.elements.password
+    const password=field?.value
+    if(field)field.value=''
+    await flow.submit({password})
+  }else await flow.submit()
   if (flow.error) document.querySelector('.flowSummary')?.scrollIntoView({ block: 'nearest' })
 }
 </script>
@@ -151,6 +175,7 @@ async function submit() {
             />
             <small>Requests to this site will go to this service.</small>
           </label>
+          <ImageAccess v-if="f.source==='image'" :connected="!!s.access" :info="s.access?.image(f.image)" @action="(...args)=>s.access.open(...args)"/>
         </section>
 
         <section class="card">
@@ -201,13 +226,7 @@ async function submit() {
               :items="f.type === 5 ? ['26', '24'] : versions[kind]"
               v-bind="byImage"
             />
-            <FlowSelect
-              v-if="f.type === 0"
-              label="Engine"
-              v-model="f.engine"
-              :items="['FrankenPHP', 'PHP-FPM']"
-              v-bind="byImage"
-            />
+            <div v-if="f.type===0" class="taskField">Engine<strong>FrankenPHP</strong></div>
             <FlowSelect
               v-if="f.type === 0"
               label="Build preset"
@@ -247,6 +266,11 @@ async function submit() {
             <small>Creates your tables before the site goes online.</small>
             <small v-if="usingMysql && f.migrate">MySQL may keep table changes if a migration fails.</small>
           </template>
+          <details v-if="f.commandSet">
+            <summary>Commands</summary>
+            <CommandFields :model-value="f.commandSet" :inspect="flow.commands.inspect" :no-database="!f.database" @update:model-value="changeCommands"/>
+          </details>
+          <UButton v-else variant="link" class="btn" disabled title="Not connected yet">Commands · Not connected yet</UButton>
           <details :open="flow.expanded.variables" @toggle="flow.expanded.variables = $event.target.open">
             <summary>
               Environment variables <span v-if="f.vars.length">({{ f.vars.length }})</span>
@@ -420,7 +444,10 @@ async function submit() {
         <p v-if="flow.locked">
           Upgrade the saved data on the server to create a site here: <code>{{ flow.locked }}</code>
         </p>
-        <UButton type="submit" variant="link" class="primary" :disabled="unavailable || flow.busy || !!flow.locked">
+        <p v-if="commandError" class="red" role="alert">Commands · {{commandError}}</p>
+        <div v-if="savingCommands" class="taskHint taskGap">Approve these commands once. They run before each new version goes online.</div>
+        <OperatorFields v-if="savingCommands" :sample="!s.live"/>
+        <UButton type="submit" variant="link" class="primary" :disabled="!!commandError || unavailable || flow.busy || !!flow.locked">
           <Icon :name="f.private ? 'lock-keyhole' : 'rocket'" />
           {{
             unavailable

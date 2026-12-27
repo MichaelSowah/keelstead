@@ -1,5 +1,8 @@
 <script setup>
 import { ref } from 'vue'
+import {codeMessage,waitMessage,validCode,digits} from './access.js'
+import CopyCommand from './CopyCommand.vue'
+const lost=ref(false)
 import KeelsteadLogo from './KeelsteadLogo.vue'
 
 const props = defineProps({
@@ -12,7 +15,7 @@ const props = defineProps({
   // as approved; the API checks only the password until accounts arrive.
   live: Boolean,
   failure: String,
-  busy: Boolean
+  busy:Boolean, twoFactor:Boolean, retryAfter:Number
 })
 const emit = defineEmits(['submit', 'switch'])
 const visible = ref(false)
@@ -31,11 +34,18 @@ function submit(event) {
     fields.confirmation.focus()
     return
   }
-  // The review leaves password values in the form and makes no authentication requests.
-  if (!props.live) return emit('submit', { name, email: fields.email.value.trim() })
+  if(props.retryAfter || props.busy)return
+  const code=fields.code && digits(fields.code.value)
+  if(fields.code && !validCode(code)){error.value='Enter six digits.';fields.code.focus();return}
+  if(fields.code) fields.code.value=''
+  if (!props.live) {
+    fields.password.value=''
+    if(fields.confirmation) fields.confirmation.value=''
+    return emit('submit', { name, email: fields.email.value.trim(),code })
+  }
   const password = fields.password.value
   fields.password.value = ''
-  emit('submit', { name, email: fields.email.value.trim(), password })
+  emit('submit', { name, email: fields.email.value.trim(), password,...(code && {code}) })
 }
 </script>
 
@@ -113,6 +123,13 @@ function submit(event) {
               <Icon :name="visible ? 'eye-off' : 'eye'" :size="17" />
             </UButton>
           </div>
+          <template v-if="twoFactor && !register">
+            <label for="auth-code">Authentication code</label>
+            <input class="taskInput" id="auth-code" name="code" inputmode="numeric" autocomplete="one-time-code" placeholder="000 000" required/>
+            <small v-if="!live">Review code 123456 · Try 111111 for reuse or 000000 for a wait.</small>
+            <UButton class="link" variant="link" :aria-expanded="lost" @click="lost=!lost">Lost your phone?</UButton>
+            <div v-if="lost"><CopyCommand command="keelstead operator two-factor --remove"/><small>Run it as root on the server.</small></div>
+          </template>
           <template v-if="register">
             <label for="auth-confirm">Confirm password</label>
             <UInput
@@ -128,8 +145,8 @@ function submit(event) {
               aria-describedby="auth-error"
             />
           </template>
-          <p v-if="error || failure" id="auth-error" class="authError" role="alert">{{ error || failure }}</p>
-          <UButton variant="link" color="neutral" class="primary" type="submit" :disabled="busy">
+          <p v-if="error || retryAfter || failure" id="auth-error" class="authError" role="alert">{{ error || (retryAfter && failure!=='code_used' ? waitMessage(retryAfter) : codeMessage(failure,retryAfter)) }}</p>
+          <UButton variant="link" color="neutral" class="primary" type="submit" :disabled="busy || !!retryAfter" :loading="busy">
             {{ register ? 'Create account' : 'Sign in' }}
             <Icon name="arrow-right" />
           </UButton>

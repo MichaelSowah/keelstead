@@ -7,6 +7,7 @@
 @import './refined.css';
 @import './controls.css';
 @import './deployment.css';
+@import './tasks.css';
 
 @font-face {
   font-family: Inter;
