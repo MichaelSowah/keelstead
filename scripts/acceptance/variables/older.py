@@ -66,7 +66,7 @@ def upgraded():
     works('shop.test', env)
     site = Site('shop.test')
     database = state(site.domain)['user']['d']
-    assert database.startswith('ks_'), database
+    assert database == 'shop', database
     admin("insert into notes(kind) values('%s')" % ROW, database)
     was, had = seen(site.domain), server()
     assert was[0] == digest_of(database) and was[4] == 1, was

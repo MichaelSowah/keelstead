@@ -23,6 +23,12 @@ labs=(
   'mysql setup.py plain' 'postgresql setup.py journey'
   'mysql extra/mysql.py cut' 'postgresql continuity.py restarts'
   'return changes' 'return older'
+  'runtime upgrade.py' 'runtime access.py login' 'runtime access.py images'
+  'runtime serving.py ports' 'runtime serving.py limits' 'runtime moving.py' 'runtime stops.py 6'
+  'runtime serving.py kill runtime 1' 'runtime serving.py kill runtime 2'
+  'runtime serving.py kill runtime 3' 'runtime serving.py kill runtime 4'
+  'runtime serving.py kill update 1' 'runtime serving.py kill update 2'
+  'runtime serving.py kill update 3' 'runtime serving.py kill update 4'
 )
 one(){ # number of the lab
   local lab=${labs[$1-1]} kind part log status=0 begun=$SECONDS
@@ -31,6 +37,7 @@ one(){ # number of the lab
   case $kind in
   postgresql) LAB_SCHEMA=31 LAB_EXTRA=$IMAGES bash scripts/acceptance/folder/sites.sh "$part" ;;
   mysql) IMAGES=$MYSQL_IMAGES bash scripts/acceptance/mysql/run.sh "$part" ;;
+  runtime) bash scripts/acceptance/runtime/run.sh "$part" ;;
   return) IMAGES=$IMAGES bash scripts/acceptance/variables/return.sh "$part" ;;
   esac >"$log" 2>&1 || status=$?
   echo "$([[ $status = 0 ]] && echo passed || echo FAILED)  $((SECONDS-begun)) s  $1  $lab"

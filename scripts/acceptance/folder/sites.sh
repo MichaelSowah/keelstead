@@ -112,9 +112,10 @@ guest(){ # name, script and arguments
 part(){ # Then restore the full backup of the sites on a replacement host.
   local name=${1//[^a-z0-9]/-}
   if [[ $1 = reboot.py* ]]; then reboots "$name" reboot.py "${1#* }"; return; fi
+  if [[ $1 = 'extra/stops.py '* ]]; then reboots "$name" extra/stops.py "${1##* }"; return; fi
   if [[ $1 = 'changes.py stop '* ]]; then reboots "$name" changes.py "${1##* }"; return; fi
   guest "$name" "$1"
-  if [[ $1 = sites.py* || $1 = 'setup.py private' || $1 = extra/older.py ]]; then
+  if [[ $1 = sites.py* || $1 = 'setup.py private' || $1 = extra/older.py || $1 = extra/moving.py ]]; then
     podman exec "$(cat "$g/$name.id")" tar cf - -C /root out >"$g/$name-new.tar"
     podman rm -f -v "$(cat "$g/$name.id")" >/dev/null
     rm "$g/$name.id"
