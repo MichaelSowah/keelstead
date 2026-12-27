@@ -172,6 +172,12 @@ func (s *Store) beginCandidate(item site.Site, r site.Release, expected int64, a
 	if err = recordPromotion(tx, item, id, promotion); err != nil {
 		return c, err
 	}
+	if only != "" {
+		// It repeats the running release under another name.
+		if err = keepVersion(tx, item.Active.ID, id); err != nil {
+			return c, err
+		}
+	}
 	return c, tx.Commit()
 }
 

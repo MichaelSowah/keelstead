@@ -437,6 +437,27 @@ func (s *Store) UpdateSteps(id string) (u UpdateSteps, err error) {
 	return u, err
 }
 
+// stoppedStage names what the commands of an update did when it stopped there.
+// Without a saved set it was a migration of Laravel.
+func (s *Store) stoppedStage(request string) (string, error) {
+	v, err := s.RequestVersion(request)
+	if err != nil {
+		return "", err
+	}
+	if v.ID == "" {
+		c, err := s.RequestChange(request)
+		if err == nil && c.Options == CommandOptions {
+			return UpdateNotSwitched, nil
+		}
+		return MigrationFailed, err
+	}
+	code, err := s.CommandOutcome(request)
+	if err == nil && code == "" {
+		code = UpdateNotSwitched
+	}
+	return code, err
+}
+
 // UpdateOutcome reads what an update achieved from its own steps. It knows
 // no more than they prove, so an open step always needs a review.
 func (s *Store) UpdateOutcome(id string) (state, result string, err error) {
@@ -468,7 +489,7 @@ func (s *Store) UpdateOutcome(id string) (state, result string, err error) {
 			} else if j.Step != "failed" && j.Step != "discarded" {
 				return review()
 			}
-		case j.Operation == "site.migrate", j.Operation == "site.run", j.Operation == "site.discard" && j.Step == "discarded":
+		case j.Operation == "site.migrate", j.Operation == "site.run", j.Operation == commandOp, j.Operation == "site.discard" && j.Step == "discarded":
 			// The planned stage below tells whether the migration finished.
 		case j.Operation != "site.activate" || j.Step != "failed":
 			return review()
@@ -487,7 +508,9 @@ func (s *Store) UpdateOutcome(id string) (state, result string, err error) {
 				return review() // Its release must not stay behind.
 			}
 			if v.State != "planned" {
-				result = MigrationFailed
+				if result, err = s.stoppedStage(id); err != nil {
+					return "", "", err
+				}
 			}
 		}
 	}

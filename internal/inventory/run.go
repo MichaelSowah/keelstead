@@ -21,7 +21,7 @@ func (s *Store) PendingCommand() (CommandJob, error) {
 	if err != nil || v < 2 {
 		return p, err
 	}
-	err = s.db.QueryRow(`SELECT j.id,s.domain,j.step FROM jobs j JOIN sites s ON j.target=s.id WHERE j.operation IN ('site.run','site.migrate') AND j.finished_at IS NULL LIMIT 1`).Scan(&p.ID, &p.Domain, &p.Step)
+	err = s.db.QueryRow(`SELECT j.id,s.domain,j.step FROM jobs j JOIN sites s ON j.target=s.id WHERE j.operation IN ('site.run','site.migrate','site.command') AND j.finished_at IS NULL LIMIT 1`).Scan(&p.ID, &p.Domain, &p.Step)
 	if errors.Is(err, sql.ErrNoRows) {
 		return CommandJob{}, nil
 	}
