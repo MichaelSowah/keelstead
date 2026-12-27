@@ -461,6 +461,10 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 
 // Preserve operational failures separately from changed preview inputs.
 func deploymentRefusal(err error) agent.Result {
+	var wrong *management.RoutingError
+	if errors.As(err, &wrong) {
+		return agent.Result{State: agent.Failed, Info: wrong.Code}
+	}
 	var code agent.Refusal
 	if errors.As(err, &code) {
 		if site.FolderCode(string(code)) {
@@ -469,6 +473,8 @@ func deploymentRefusal(err error) agent.Result {
 		switch code {
 		case "insufficient_storage":
 			return agent.Result{State: agent.Failed, Info: agent.BackupStorageFailure}
+		case "draft_changed", "needs_32", "route_failed":
+			return agent.Result{State: agent.Failed, Info: string(code)}
 		case "capacity", "drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "domain_taken", "setup_upgrade", "database_upgrade", "engine_missing", "mysql_driver_missing", "database_limit", "user_limit", "user_incomplete", "not_found", "name_taken", "name_reserved", "candidate_pending", "site_stopped", "deployment_required", "migration_target", "database_incomplete", "setup_pending", "settings_pending", "dns_unavailable", "unavailable":
 			return agent.Result{State: agent.Failed, Info: string(code)}
 		}
@@ -491,6 +497,8 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 		}
 	case management.ApplicationPassword:
 		return m.applicationRequest(ctx, db, r)
+	case management.RoutingApply:
+		return m.routingRequest(ctx, db, r)
 	case "retire", "stage-retire":
 		s, e := db.Site(r.Domain)
 		if e != nil {
@@ -856,6 +864,10 @@ func interruptedOutcome(db *inventory.Store, id string) (agent.Result, error) {
 		state, info, e := db.UpdateOutcome(id)
 		return agent.Result{State: state, Info: info}, e
 	}
+	if op == management.RoutingApply {
+		state, info, e := db.RoutingOutcome(id)
+		return agent.Result{State: state, Info: info}, e
+	}
 	if management.VariableAction(op) {
 		if state, info, e := db.SaveOutcome(id); e != nil || state != "" {
 			return agent.Result{State: state, Info: info}, e
@@ -942,7 +954,7 @@ func (m SiteManager) Recover(j agent.Job) agent.Result {
 	if j.Operation == copyAction && m.recoverUpload(j) != nil {
 		return interrupted
 	}
-	if inStages(j.Operation) || j.Operation == "publish" || j.Operation == management.ApplicationPassword || management.VariableAction(j.Operation) && m.restarting(j.ID) {
+	if inStages(j.Operation) || j.Operation == "publish" || j.Operation == management.ApplicationPassword || j.Operation == management.RoutingApply || management.VariableAction(j.Operation) && m.restarting(j.ID) {
 		return m.recoverUpdate(j, 30*time.Second)
 	}
 	if management.DatabaseUserAction(j.Operation) {

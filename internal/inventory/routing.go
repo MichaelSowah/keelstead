@@ -78,7 +78,7 @@ func startRouting(tx *sql.Tx, id string, rules *site.Routing, code int) error {
 	var active any
 	if rules != nil {
 		job := uuid.NewString()
-		if _, err := tx.Exec("INSERT INTO jobs(id,operation,target,step,finished_at) VALUES(?,'site.routing',?,'complete',CURRENT_TIMESTAMP)", job, id); err != nil {
+		if _, err := tx.Exec("INSERT INTO jobs(id,operation,target,step,finished_at) VALUES(?,?,?,'complete',CURRENT_TIMESTAMP)", job, RoutingOperation, id); err != nil {
 			return err
 		}
 		var err error
@@ -214,4 +214,29 @@ func (s *Store) AccessLogs() ([]SiteLogs, error) {
 		}
 	}
 	return out, rows.Err()
+}
+
+const (
+	// RoutingOperation is the job of a change of the settings.
+	RoutingOperation = "site.routing"
+	// RefusedBefore is the result of a request that changed nothing.
+	RefusedBefore = "refused before changes"
+)
+
+// RoutingOutcome reads from the journal how a request to apply settings ended.
+// One job ends together with the change it describes.
+func (s *Store) RoutingOutcome(id string) (state, info string, err error) {
+	jobs, err := s.RequestJobs(id)
+	if err != nil {
+		return "", "", err
+	}
+	switch {
+	case len(jobs) == 0:
+		return "failed", RefusedBefore, nil
+	case len(jobs) == 1 && jobs[0].Operation == RoutingOperation && jobs[0].Step == "complete":
+		return "succeeded", "complete", nil
+	case len(jobs) == 1 && jobs[0].Operation == RoutingOperation && jobs[0].Step == "failed":
+		return "failed", "route_failed", nil
+	}
+	return "review", "interrupted request: inspect journal and site state", nil
 }

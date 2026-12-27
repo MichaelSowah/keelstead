@@ -74,6 +74,8 @@ type Selection struct {
 	Password string `json:"password,omitempty"`
 	// Restart the site with a changed variable as soon as it is saved.
 	Restart bool `json:"restart,omitempty"`
+	// The number of the routing draft to apply.
+	RoutingDraft int64 `json:"draft,omitempty"`
 }
 
 // NewDatabase is the database a developer asks for.
@@ -190,6 +192,13 @@ type DeploymentPlan struct {
 	CurrentServed *Served `json:"currentServed,omitempty"`
 	Served        *Served `json:"served,omitempty"`
 	Reload        bool    `json:"reload,omitempty"`
+
+	// A routing draft: its number, what changes in words, and the Caddyfile
+	// for reading before and after.
+	RoutingDraft int64    `json:"draft,omitempty"`
+	Changes      []string `json:"changes,omitempty"`
+	CurrentLines []string `json:"currentLines,omitempty"`
+	Lines        []string `json:"lines,omitempty"`
 }
 
 // StageVerb maps only explicitly permitted staging operations.
@@ -276,7 +285,7 @@ func Requires(p DeploymentPlan) []string {
 	case "update", "setup-continue":
 		domain, password = false, p.Migrate
 	case "setup", "publish", "start", "stop", "restart", "memory", "launch", "discard",
-		"approve-repository", "database-create", "database-user-remove", ApplicationPassword, "uploads-enable",
+		"approve-repository", "database-create", "database-user-remove", ApplicationPassword, "uploads-enable", RoutingApply,
 		"worker-enable", "worker-disable", "worker-scale", "scheduler-enable", "scheduler-disable",
 		"host-backup", "site-backup-offsite", "site-push", "host-push", "site-verify", "host-verify",
 		"stage-prepare", "stage-create", "stage-launch", "stage-activate", "stage-discard", "stage-memory", "stage-root",
@@ -302,7 +311,7 @@ func DeploymentAction(op string) bool {
 		return true
 	}
 	switch op {
-	case ApplicationPassword, "setup", "setup-continue", "publish", "stage-copy-uploads", "retire", "stage-retire", "stage-promote", "stage-prepare", "stage-create", "stage-seed", "start", "stop", "restart", "update", "memory", "approve-origin", "approve-repository", "launch", "discard", "activate":
+	case RoutingApply, ApplicationPassword, "setup", "setup-continue", "publish", "stage-copy-uploads", "retire", "stage-retire", "stage-promote", "stage-prepare", "stage-create", "stage-seed", "start", "stop", "restart", "update", "memory", "approve-origin", "approve-repository", "launch", "discard", "activate":
 		return true
 	}
 	return false
@@ -463,6 +472,8 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 		ok = ok && (!take("restart") || in.Restart)
 	case "uploads-enable":
 		ok = true
+	case RoutingApply:
+		ok = take("draft") && in.RoutingDraft > 0
 	case "worker-scale", "worker-disable", "scheduler-disable", "worker-enable", "scheduler-enable":
 		ok = true
 		role, _, _ := strings.Cut(op, "-")

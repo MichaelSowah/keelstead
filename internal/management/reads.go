@@ -380,6 +380,7 @@ var AuditEvents = map[string]bool{
 	"database-user-remove.accepted": true, "database-user-remove.transition": true,
 	"database-app-password.accepted": true, "database-app-password.transition": true,
 	"uploads-enable.accepted": true, "uploads-enable.transition": true,
+	"routing-apply.accepted": true, "routing-apply.transition": true,
 	"stage-prepare.accepted": true, "stage-prepare.transition": true,
 	"stage-create.accepted": true, "stage-create.transition": true,
 	"stage-approve-repository.accepted": true, "stage-approve-repository.transition": true,

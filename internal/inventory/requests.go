@@ -144,6 +144,15 @@ func (s *Store) FinishInterrupted(id, state, result string) error {
 				return s.finishRequest(id, state, result)
 			}
 		}
+		if op == "routing-apply" {
+			st, info, e := s.RoutingOutcome(id)
+			if e != nil {
+				return e
+			}
+			if st == state && info == result {
+				return s.finishRequest(id, state, result)
+			}
+		}
 		if op == "retire" || op == "stage-retire" {
 			st, info := s.RetirementOutcome(id)
 			if st == state && info == result {
