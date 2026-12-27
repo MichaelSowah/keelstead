@@ -42,10 +42,12 @@ type routeTrier interface {
 // before anything is saved, also with the path that a rollback brings back.
 func checkHealthPath(s site.Site, health string) error {
 	if s.Route != nil && s.Route.Rules.Covers(health) {
-		return agent.Refusal("rule_health")
+		return errors.Join(errRuleHealth, errors.New("a redirect or a rewrite of this site covers its health path "+health+"; change the rule first"))
 	}
 	return nil
 }
+
+const errRuleHealth = agent.Refusal("rule_health")
 
 // siteRouting is what one read of the inventory says about a site.
 type siteRouting struct {

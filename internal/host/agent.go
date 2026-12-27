@@ -225,7 +225,7 @@ func (m SiteManager) bindContext(ctx context.Context, r agent.Request, expected 
 		if e != nil {
 			return e
 		}
-		prior, e := previousRelease(db, s)
+		prior, e := rollbackTarget(db, s)
 		if e != nil {
 			return e
 		}
@@ -367,7 +367,7 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 				return e
 			}
 			if r.PlanDigest != "" && r.Operation == "rollback" && s.Type == "proxy" {
-				previous, e := previousRelease(db, s)
+				previous, e := rollbackTarget(db, s)
 				if e == nil {
 					e = m.checkLocalOrigin(ctx, db, previous.Origin)
 				}
@@ -494,7 +494,7 @@ func deploymentRefusal(err error) agent.Result {
 		case "insufficient_storage":
 			return agent.Result{State: agent.Failed, Info: agent.BackupStorageFailure}
 		case "upgrade_required", "capacity", "drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "domain_taken", "setup_upgrade", "database_upgrade", "engine_missing", "mysql_driver_missing", "database_limit", "user_limit", "user_incomplete", "not_found", "name_taken", "name_reserved", "candidate_pending", "site_stopped", "deployment_required", "migration_target", "database_incomplete", "setup_pending", "settings_pending", "dns_unavailable", "unavailable",
-			"draft_changed", "route_failed", "needs_32", "commands_unapproved", "migration_untested", "migration_needs_deployment", "job_running", "cron_unapproved", "cron_limit", "domain_limit", "certificate_waiting", "key_mismatch", "not_covered", "expired", "chain_broken", "key_protected", "covers_other_site", "still_listed":
+			"draft_changed", "route_failed", "rule_health", "needs_32", "commands_unapproved", "migration_untested", "migration_needs_deployment", "job_running", "cron_unapproved", "cron_limit", "domain_limit", "certificate_waiting", "key_mismatch", "not_covered", "expired", "chain_broken", "key_protected", "covers_other_site", "still_listed":
 			return agent.Result{State: agent.Failed, Info: string(code)}
 		}
 	}

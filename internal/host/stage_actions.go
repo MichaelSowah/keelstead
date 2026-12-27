@@ -259,7 +259,7 @@ func (m SiteManager) promotionReview(ctx context.Context, db *inventory.Store, p
 		if errors.Is(e, errSameRelease) {
 			return p, agent.Refusal("same_release")
 		}
-		if errors.Is(e, errUntested) || errors.Is(e, errUnapproved) || errors.Is(e, errMigrates) {
+		if errors.Is(e, errUntested) || errors.Is(e, errUnapproved) || errors.Is(e, errMigrates) || errors.Is(e, errRuleHealth) {
 			return p, e
 		}
 		return p, agent.Refusal("stale_plan")

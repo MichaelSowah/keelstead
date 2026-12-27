@@ -4,6 +4,7 @@
 package host
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -155,6 +156,9 @@ func checkFolderChoice(db *inventory.Store, s site.Site, c site.Candidate) error
 func checkServingChoice(db *inventory.Store, s site.Site, v site.Serving) error {
 	if err := s.ValidateServing(v); err != nil {
 		return errors.Join(agent.Refusal("invalid"), err)
+	}
+	if err := checkHealthPath(s, cmp.Or(v.Health, s.Health)); err != nil {
+		return err
 	}
 	ready, err := db.ServingReady()
 	if err != nil || ready || s.Serve(v) == s.Serve(site.Serving{}) {

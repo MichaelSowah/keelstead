@@ -101,7 +101,12 @@ func TestRestoreTwoPorts(t *testing.T) {
 // same version.
 func servingStage(t *testing.T) (SiteManager, *portDocker, site.Site, site.Site) {
 	t.Helper()
-	base, d := runtimeLab(t, 31)
+	return servingStageAt(t, 31)
+}
+
+func servingStageAt(t *testing.T, schema int) (SiteManager, *portDocker, site.Site, site.Site) {
+	t.Helper()
+	base, d := runtimeLab(t, schema)
 	base.connect = func() (candidateEngine, error) {
 		return &stagePorts{processDocker: &processDocker{stageDocker: &stageDocker{testDocker: d.testDocker, runtime: "test"}}, ports: d}, nil
 	}

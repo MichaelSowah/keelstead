@@ -356,7 +356,7 @@ func TestRoutingBeforeUpgrade(t *testing.T) {
 func TestCheckHealthPath(t *testing.T) {
 	s := site.Site{Route: &site.Route{Rules: &site.Routing{Format: 1, Redirects: []site.Redirect{{From: "/old/*", To: "/new", Code: 301}}, Rewrites: []site.Rewrite{{From: "/in", To: "/out"}}}}}
 	for path, want := range map[string]error{"/up": nil, "/old": nil, "/old/up": agent.Refusal("rule_health"), "/in": agent.Refusal("rule_health"), "/in/x": nil} {
-		if got := checkHealthPath(s, path); got != want {
+		if got := checkHealthPath(s, path); !errors.Is(got, want) {
 			t.Error(path, got)
 		}
 	}
