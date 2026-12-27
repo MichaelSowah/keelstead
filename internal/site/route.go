@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -329,12 +331,27 @@ func (r *Routing) Covers(path string) bool {
 		return false
 	}
 	path, _, _ = strings.Cut(path, "?")
-	return slices.ContainsFunc(r.rules(), func(x Rewrite) bool { return pathMatches(x.From, path) })
+	path = cleanPath(path)
+	return slices.ContainsFunc(r.rules(), func(x Rewrite) bool { return pathMatches(strings.ToLower(x.From), path) })
 }
 
-// pathMatches follows Caddy, which does not look at upper and lower case.
+// cleanPath brings a requested path into the form that Caddy compares with a
+// rule: decoded, without empty or relative parts and in lower case. A rule has
+// this form already, apart from its letters. See validRulePath.
+func cleanPath(text string) string {
+	if decoded, err := url.PathUnescape(text); err == nil {
+		text = decoded
+	}
+	clean := path.Clean(text)
+	if strings.HasSuffix(text, "/") && clean != "/" {
+		clean += "/"
+	}
+	return strings.ToLower(clean)
+}
+
+// pathMatches wants both sides in lower case, because Caddy does not look at
+// upper and lower case.
 func pathMatches(rule, path string) bool {
-	rule, path = strings.ToLower(rule), strings.ToLower(path)
 	if prefix, ok := strings.CutSuffix(rule, "*"); ok {
 		return strings.HasPrefix(path, prefix)
 	}
@@ -347,6 +364,7 @@ func validRulePath(path string) bool {
 }
 
 func checkRules(rules []Rewrite) error {
+	lower := make([]Rewrite, len(rules)) // As Caddy compares them.
 	for i, x := range rules {
 		from, wild := strings.CutSuffix(x.From, "*")
 		if !validRulePath(from) || from == "/" || wild && !strings.HasSuffix(from, "/") {
@@ -355,25 +373,27 @@ func checkRules(rules []Rewrite) error {
 		if !validRulePath(x.To) {
 			return errors.New("use a path on the same site as the destination, such as /articles")
 		}
-		for _, y := range rules[:i] {
+		x = Rewrite{strings.ToLower(x.From), strings.ToLower(x.To)}
+		for _, y := range lower[:i] {
 			if pathMatches(x.From, y.From) || pathMatches(y.From, x.From) {
 				return errors.New("two redirects or rewrites have the same path")
 			}
 		}
+		lower[i] = x
 	}
 	// With no overlap at most one rule follows a destination. A chain that is
 	// longer than the list has been somewhere twice.
-	for _, x := range rules {
-		at := x.To
-		for range len(rules) {
-			i := slices.IndexFunc(rules, func(y Rewrite) bool { return pathMatches(y.From, at) })
-			if i < 0 {
-				at = ""
+	next := make([]int, len(rules))
+	for i, x := range lower {
+		next[i] = slices.IndexFunc(lower, func(y Rewrite) bool { return pathMatches(y.From, x.To) })
+	}
+	for at := range next {
+		for range next {
+			if at = next[at]; at < 0 {
 				break
 			}
-			at = rules[i].To
 		}
-		if at != "" {
+		if at >= 0 {
 			return errors.New("the redirects and rewrites lead in a circle")
 		}
 	}

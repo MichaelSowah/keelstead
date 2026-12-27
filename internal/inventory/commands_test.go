@@ -177,6 +177,32 @@ func TestStepsRunOnceInOrder(t *testing.T) {
 	}
 }
 
+// A plan can be taken back until its first command has a record.
+func TestForgetVersion(t *testing.T) {
+	s, _, old := setupFixture(t, 32)
+	shop := approvedSite(t, s, old.ServerID, "shop.test")
+	_, err := s.SaveCommands(shop, testSet("one"), 0)
+	workerCheck(t, err)
+	item, version := deployed(t, s, "shop.test", "a")
+	workerCheck(t, s.SkipRest(version))
+	for range 2 { // The second time there is no plan.
+		if kept, e := s.ForgetVersion(item.Candidate.ID); e != nil || !kept {
+			t.Fatal(kept, e)
+		}
+		if _, known, e := s.VersionDone(item.Candidate.ID); e != nil || known {
+			t.Fatal(known, e)
+		}
+	}
+	set, err := s.Commands(item.ID)
+	workerCheck(t, err)
+	version, err = s.NewVersion(item, item.Candidate.ID, set, nil)
+	workerCheck(t, err)
+	runStep(t, s, version, 0, StepFailed, 1)
+	if kept, e := s.ForgetVersion(item.Candidate.ID); e != nil || kept || states(t, s, version) != "failed:1 planned" {
+		t.Fatal(kept, e, states(t, s, version))
+	}
+}
+
 func TestOnlyTheApprovedSetRuns(t *testing.T) {
 	s, _, old := setupFixture(t, 32)
 	item := approvedSite(t, s, old.ServerID, "shop.test")
@@ -427,7 +453,16 @@ func TestRequestVersion(t *testing.T) {
 			exit = 0
 		}
 		runStep(t, s, version, 0, state, exit)
-		workerCheck(t, s.SkipRequest(request))
+		// What still belongs to a request that works is left alone.
+		workerCheck(t, s.SkipLeft("", request))
+		if v, err := s.RequestVersion(request); err != nil || v.Steps[1].State != "planned" {
+			t.Fatal(state, v, err)
+		}
+		if state == StepOK {
+			workerCheck(t, s.SkipLeft("", uuid.NewString()))
+		} else {
+			workerCheck(t, s.SkipRequest(request))
+		}
 		if code, err := s.CommandOutcome(request); err != nil || code != want {
 			t.Error(state, code, err)
 		}

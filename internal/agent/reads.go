@@ -381,6 +381,10 @@ type RuntimeReader interface {
 	ManagementRuntime(ctx context.Context, id string) (revision int64, tried management.Failure, err error)
 }
 
+// migratedNotSwitched is what the host reports for a promotion that ended
+// after its migration, with the reason behind it if that is known.
+const migratedNotSwitched = "migrated_not_switched"
+
 // safetyBackup names the verified backup a request made before it changed a
 // database, or is empty.
 func safetyBackup(ctx context.Context, reader managementReader, id string) string {
@@ -453,7 +457,10 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 			if f := management.ParseCapacity(result); f != nil && runtimeAction(h.operation) {
 				out.ResultCode, out.Failure = "capacity", f
 			}
-			switch result {
+			// The migration of a promotion comes first, then a known reason.
+			reason, migrated := strings.CutPrefix(result, migratedNotSwitched+": ")
+			migrated = migrated || result == migratedNotSwitched
+			switch reason {
 			case "image_private", "credential_refused", "credential_exists", "registry_unreachable", "not_found":
 				out.ResultCode = result
 				if host, ok := reader.(loginHost); ok && !management.CredentialAction(h.operation) {
@@ -467,7 +474,16 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 				"restart_failed", "checks_failed", "upgrade_required", "deployment_required", "user_incomplete", "user_limit", "name_taken", "name_reserved", "database_upgrade", "engine_missing", "mysql_driver_missing",
 				"command_failed", "command_timeout", "command_unknown", "program_missing", "commands_unapproved", "migration_untested", "migration_needs_deployment", "job_running", "cron_unapproved", "cron_limit",
 				"domain_failed", "needs_32", "domain_limit", "certificate_waiting", "key_mismatch", "not_covered", "expired", "chain_broken", "key_protected", "covers_other_site", "still_listed", "draft_changed", "route_failed", "rule_health":
-				out.ResultCode = result
+				out.ResultCode = reason
+			}
+			if migrated {
+				if out.ResultCode != "failed" {
+					out.Cause = out.ResultCode
+				}
+				out.ResultCode = migratedNotSwitched
+			}
+			if h.operation == "stage-promote" {
+				out.SafetyBackup = safetyBackup(ctx, reader, id)
 			}
 		}
 		if (h.operation == "rollback" || h.operation == "activate" || h.operation == "stage-promote" || h.operation == "stage-activate" || h.operation == "restart" || h.operation == "update" || h.operation == "publish" || h.operation == management.ChangeMainName) && (h.state == Success || h.state == Switched) {
@@ -491,7 +507,7 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 				out.PendingFollowUps = []string{"workers", "scheduler", "cleanup"}
 			}
 		}
-		if out.ResultCode == "checks_failed" || out.ResultCode == "readiness_failed" {
+		if out.ResultCode == "checks_failed" || out.ResultCode == "readiness_failed" || out.Cause == "readiness_failed" {
 			out.Failure = &tried
 		}
 	}

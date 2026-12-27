@@ -112,7 +112,8 @@ func TestRoutingRefuses(t *testing.T) {
 
 func TestRoutingCovers(t *testing.T) {
 	r := fullRouting()
-	for path, want := range map[string]bool{"/home": true, "/HOME?full=1": true, "/blog/up": true, "/blog": false, "/help": true, "/up": false, "/": false, "/homes": false} {
+	for path, want := range map[string]bool{"/home": true, "/HOME?full=1": true, "/blog/up": true, "/blog": false, "/help": true, "/up": false, "/": false, "/homes": false,
+		"//home": true, "/x/../home": true, "/./home": true, "/%68ome": true, "/%68OME?a": true, "/blog//up": true, "/x/..//blog/": true, "/home/": false, "/home%2F": false, "/blog/..": false, "/%zz": false} {
 		if r.Covers(path) != want {
 			t.Error(path)
 		}

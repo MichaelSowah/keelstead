@@ -121,7 +121,7 @@ func (s *Store) SaveCommands(item site.Site, set site.CommandSet, expected int64
 	if ready, err := s.CommandsReady(); err != nil {
 		return 0, err
 	} else if !ready {
-		return 0, site.CommandsUpgrade
+		return 0, s.TooOld(site.CommandsUpgrade)
 	}
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -201,7 +201,7 @@ func (s *Store) importCommands(item, source site.Site, records []commandRecord) 
 		return nil
 	}
 	if ready, err := s.CommandsReady(); err != nil || !ready {
-		return errors.Join(err, site.CommandsUpgrade)
+		return errors.Join(err, s.TooOld(site.CommandsUpgrade))
 	}
 	var set site.CommandSet
 	if err := json.Unmarshal([]byte(newest.Commands), &set); err != nil {
@@ -459,6 +459,29 @@ func (s *Store) SkipRest(version string) error {
 	return err
 }
 
+// ForgetVersion takes back the plan of a private release if none of its
+// commands began, so that it can be tried again. It reports false if one did,
+// and true also for a release that has no plan.
+func (s *Store) ForgetVersion(candidate string) (bool, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	var began bool
+	const version = "(SELECT version FROM release_commands WHERE job_id=?)"
+	if err = tx.QueryRow("SELECT EXISTS(SELECT 1 FROM command_steps WHERE job_id IS NOT NULL AND version="+version+")", candidate).Scan(&began); err != nil || began {
+		return false, err
+	}
+	if _, err = tx.Exec("DELETE FROM command_steps WHERE version="+version, candidate); err != nil {
+		return false, err
+	}
+	if _, err = tx.Exec("DELETE FROM release_commands WHERE job_id=?", candidate); err != nil {
+		return false, err
+	}
+	return true, tx.Commit()
+}
+
 // SkipRequest does the same for every version that a request left behind.
 func (s *Store) SkipRequest(request string) error {
 	ready, err := s.CommandsReady()
@@ -466,6 +489,21 @@ func (s *Store) SkipRequest(request string) error {
 		return err
 	}
 	_, err = s.db.Exec("UPDATE command_steps SET state='skipped' WHERE state='planned' AND version IN ("+requestVersions+")", request)
+	return err
+}
+
+// SkipLeft does it for every version, except those of requests that still
+// work. A terminal that was killed has no request that would lead to its own.
+func (s *Store) SkipLeft(active ...string) error {
+	ready, err := s.CommandsReady()
+	if err != nil || !ready {
+		return err
+	}
+	ids, err := json.Marshal(active)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec("UPDATE command_steps SET state='skipped' WHERE state='planned' AND version NOT IN (SELECT id FROM jobs WHERE operation='"+planCommandsOp+"' AND request_id IN (SELECT value FROM json_each(?)))", string(ids))
 	return err
 }
 
@@ -555,18 +593,25 @@ func (s *Store) CommandsStopped(request string) (string, error) {
 	if err != nil || open {
 		return "", err
 	}
+	op, err := s.RequestOperation(request)
+	if err != nil {
+		return "", err
+	}
+	promotes := op == "promote" || op == "stage-promote"
 	if done && ready {
-		op, err := s.RequestOperation(request)
-		if err != nil || op == "promote" || op == "stage-promote" {
-			return "", err // Only site reconcile ends a promotion that got this far.
+		if promotes {
+			return "", nil // Only site reconcile ends a promotion that got this far.
 		}
 		return UpdateReady, nil
 	}
 	code, err := s.CommandOutcome(request)
-	if err == nil && code == "" {
-		code = UpdateNotSwitched
+	if err != nil || code != "" {
+		return code, err
 	}
-	return code, err
+	if promotes && len(v.Steps) > 0 && v.Steps[0].Number == 0 && v.Steps[0].State == StepOK {
+		return MigratedNotSwitched, nil
+	}
+	return UpdateNotSwitched, nil
 }
 
 // StepCode is the reason a deployment shows for the end of a command. After a

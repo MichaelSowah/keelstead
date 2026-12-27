@@ -5,6 +5,7 @@ package host
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"os"
@@ -1018,8 +1019,11 @@ func TestPromotionCommandStops(t *testing.T) {
 			h.docker.deploy.at = nil
 			started := len(h.docker.deploy.started)
 			out := h.Recover(j)
-			want := "nothing switched"
-			if step == "create" || step == "start" {
+			// The migration of production stays, whatever stopped after it.
+			want := "migrated_not_switched"
+			if step == "look" {
+				want = "nothing switched" // Every program is looked for first.
+			} else if step == "create" || step == "start" {
 				want = "command_unknown"
 			}
 			wanted := agent.Result{State: agent.Failed, Info: want}
@@ -1030,6 +1034,9 @@ func TestPromotionCommandStops(t *testing.T) {
 				t.Fatal(line, step, out, h.results(t, j.ID))
 			}
 			unchanged(line + " " + step)
+			if h.planned(t) != 0 {
+				t.Fatal(line, step, "left commands planned")
+			}
 		}
 	}
 	h.docker.deploy = commandLab{}
@@ -1097,6 +1104,44 @@ func TestActivateRunsCommands(t *testing.T) {
 	routes.broken, in.Omit = false, nil
 	s = applyDeployment(t, h.SiteManager, s, "activate", in)
 	if s.Revision != 2 || len(h.docker.deploy.started) != 2 {
+		t.Fatal(s.Revision, h.docker.deploy.started)
+	}
+}
+
+// Until its first command starts, a private release is as good as before. A
+// refusal keeps it, and the next try runs every command.
+func TestActivateAgainAfterRefusal(t *testing.T) {
+	h, s := commandsLab(t)
+	s = applyDeployment(t, h.SiteManager, s, "launch", management.Selection{Digest: secondDigest})
+	in := management.Selection{Candidate: s.Candidate.ID, Visibility: s.Mode, Omit: []int{0}}
+	planned := func() (known bool) {
+		must(t, h.withInventory(false, func(db *inventory.Store, _ inventory.Server) (e error) {
+			_, known, e = db.VersionDone(s.Candidate.ID)
+			return
+		}))
+		return
+	}
+	connect, away := h.connect, false
+	h.connect = func() (candidateEngine, error) {
+		if planned() {
+			away = true
+			return nil, errors.New("cannot connect to Docker")
+		}
+		return connect()
+	}
+	j, r := reviewDeployment(t, h.SiteManager, s, "activate", in)
+	out := h.Execute(t.Context(), j, r, func() bool { return true })
+	h.connect = connect
+	now, e := h.recorded(s.Domain)
+	must(t, e)
+	if !away || out.State != agent.Failed || now.Candidate.Step != "ready" || now.Candidate.ID != s.Candidate.ID || now.Revision != s.Revision || len(h.docker.deploy.started) != 0 || planned() {
+		t.Fatalf("%+v %+v started %v planned %v", out, now.Candidate, h.docker.deploy.started, planned())
+	}
+	if got := h.Recover(j); got != out {
+		t.Fatal(got, out)
+	}
+	s = applyDeployment(t, h.SiteManager, s, "activate", in)
+	if s.Revision != 2 || !slices.Equal(h.docker.deploy.started, []string{clearLine, syncLine}) {
 		t.Fatal(s.Revision, h.docker.deploy.started)
 	}
 }
@@ -1178,7 +1223,7 @@ func TestCommandsNeedSchema(t *testing.T) {
 		t.Fatal(e)
 	}
 	state, e := h.ManagementCommands(t.Context(), id)
-	if e != nil || state.Upgrade != "keelstead inventory upgrade --to=32" || state.Commands == nil || state.Set != 0 {
+	if e != nil || state.Upgrade != "keelstead inventory upgrade --to=31" || state.Commands == nil || state.Set != 0 {
 		t.Fatal(state, e)
 	}
 }
@@ -1361,8 +1406,85 @@ func TestCommandsBreakTheVersion(t *testing.T) {
 	h.docker.port = port
 	now, e := h.recorded(prod.Domain)
 	must(t, e)
-	if out.State != agent.Failed || out.Info != "readiness_failed" || now.Active != prod.Active || now.Candidate.Open() {
+	if out.State != agent.Failed || out.Info != "migrated_not_switched: readiness_failed" || now.Active != prod.Active || now.Candidate.Open() {
 		t.Fatal(out, now)
+	}
+}
+
+// planned counts the commands that still wait for their turn.
+func (h *setupHost) planned(t *testing.T) (n int) {
+	t.Helper()
+	db, err := sql.Open("sqlite", h.host.database())
+	must(t, err)
+	defer db.Close()
+	must(t, db.QueryRow("SELECT count(*) FROM command_steps WHERE state='planned'").Scan(&n))
+	return
+}
+
+// The migration of production has run and stays, but its new version does not
+// get online. The result says so and why, and no command waits for ever.
+func TestPromotionStopsAfterMigration(t *testing.T) {
+	refused := errors.New("refused")
+	cases := []struct {
+		name, info, steps string
+		set               site.CommandSet
+		stop              func(h *setupHost)
+		kill              bool
+	}{
+		{"start", "migrated_not_switched", "0 ok 0, 1 skipped, 2 skipped", projectSet(),
+			func(h *setupHost) { h.docker.starting = func() error { return refused } }, false},
+		{"memory", "migrated_not_switched: capacity", "0 ok 0, 1 skipped, 2 skipped", projectSet(),
+			func(h *setupHost) { h.docker.starting = func() error { return engine.ErrBridgePool } }, false},
+		{"route", "migrated_not_switched", "0 ok 0, 1 skipped, 2 skipped", projectSet(),
+			func(h *setupHost) {
+				h.docker.starting = func() error { h.router.(*testRoutes).reject = func() {}; return nil }
+			}, false},
+		{"only a migration", "migrated_not_switched", "0 ok 0", site.CommandSet{Migration: projectSet().Migration},
+			func(h *setupHost) { h.docker.starting = func() error { return refused } }, false},
+		{"killed", "migrated_not_switched", "0 ok 0, 1 skipped, 2 skipped", projectSet(),
+			func(h *setupHost) { h.docker.starting = func() error { panic("killed") } }, true},
+		{"only a migration, killed", "migrated_not_switched", "0 ok 0", site.CommandSet{Migration: projectSet().Migration},
+			func(h *setupHost) { h.docker.starting = func() error { panic("killed") } }, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			h, prod, st := stagedLab(t)
+			for _, domain := range []string{prod.Domain, st.Domain} {
+				h.save(t, domain, c.set)
+			}
+			st = h.stageLaunch(t, st, secondDigest)
+			applyDeployment(t, h.SiteManager, st, "stage-activate", onStage(st))
+			j, r := reviewDeployment(t, h.SiteManager, prod, "stage-promote", management.Selection{})
+			c.stop(h)
+			var out agent.Result
+			if c.kill {
+				h.killed(t, j, r)
+				h.docker.starting = nil
+				out = h.Recover(j)
+			} else {
+				out = h.Execute(t.Context(), j, r, func() bool { return true })
+			}
+			h.docker.starting = nil
+			if out != (agent.Result{State: agent.Failed, Info: c.info}) || h.Recover(j) != out || h.results(t, j.ID) != c.steps || h.planned(t) != 0 {
+				t.Fatalf("%+v %q", out, h.results(t, j.ID))
+			}
+			now, err := h.recorded(prod.Domain)
+			must(t, err)
+			if now.Active != prod.Active || now.Revision != prod.Revision || now.Candidate.Open() {
+				t.Fatalf("%+v", now)
+			}
+			receipt, err := h.ManagementSafety(t.Context(), j.ID)
+			if must(t, err); receipt == "" {
+				t.Fatal("no backup named")
+			}
+			applyDeployment(t, h.SiteManager, now, "stage-promote", management.Selection{})
+			// Also what an older program or a killed terminal left.
+			labSQL(t, h.SiteManager, "UPDATE command_steps SET state='planned' WHERE state='skipped'")
+			must(t, h.Reconcile(t.Context()))
+			if h.planned(t) != 0 {
+				t.Fatal("site reconcile left commands planned")
+			}
+		})
 	}
 }
 

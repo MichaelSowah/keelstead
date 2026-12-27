@@ -5,6 +5,8 @@
 # programs from this folder, so check out the commit of the package first.
 #   PKG, PKG_SHA256  the ARM64 package and its checksum
 #   V042             the released ARM64 package of v0.4.2
+#   V043             the ARM64 package of v0.4.3, for the return on inventory 31
+#   V043_SHA256      its checksum
 #   NFT_DEB          as in folder/sites.sh
 #   LAB_CADDY        the Caddy of a real installation
 #   IMAGES           what setup/run.sh left in OUT
@@ -15,8 +17,8 @@
 # Arguments choose labs by their number. Without any, all of them run.
 set -uo pipefail
 cd "$(dirname "$0")/../.."
-: "${PKG:?}" "${PKG_SHA256:?}" "${V042:?}" "${NFT_DEB:?}" "${LAB_CADDY:?}" "${IMAGES:?}" "${MYSQL_IMAGES:?}" "${MYSQL_DEBS:?}" "${LOGS:?}"
-export PKG PKG_SHA256 V042 NFT_DEB LAB_CADDY MYSQL_DEBS
+: "${PKG:?}" "${PKG_SHA256:?}" "${V042:?}" "${V043:?}" "${V043_SHA256:?}" "${NFT_DEB:?}" "${LAB_CADDY:?}" "${IMAGES:?}" "${MYSQL_IMAGES:?}" "${MYSQL_DEBS:?}" "${LOGS:?}"
+export PKG PKG_SHA256 V042 V043 V043_SHA256 NFT_DEB LAB_CADDY MYSQL_DEBS
 labs=(
   'postgresql setup.py whole' 'mysql setup.py whole'
   'postgresql setup.py databases' 'mysql setup.py databases'
@@ -31,6 +33,7 @@ labs=(
   'runtime serving.py kill update 1' 'runtime serving.py kill update 2'
   'runtime serving.py kill update 3' 'runtime serving.py kill update 4'
   'commands commands.py plain' 'commands commands.py laravel' 'commands commands.py stops' 'commands commands.py cron'
+  'commands commands.py registry' 'runtime back.py'
   'source staging/run.sh' 'source registry.sh' 'source update/run.sh'
 )
 one(){ # number of the lab

@@ -960,7 +960,7 @@ The agent then moves its [queue to schema 7](JOBS.md#queue-7-on-v043) by itself,
 
 ## Inventory schema 32
 
-**New in v0.4.4.** Installing v0.4.4 changes no data. A server on schema 30 or 31 keeps every feature it had. Schema 32 adds [further names and imported certificates](#names-and-certificates), [routing settings](#routing-settings), [saved commands](#saved-commands), [cron jobs](#cron-jobs) and workers with a command of your own. Until then the dashboard shows this command instead.
+**New in v0.4.4.** Installing v0.4.4 changes no data. A server on schema 30 or 31 keeps every feature it had and can still [return to the release before](UPGRADE-v0.4.4.md#return-to-an-earlier-release). Schema 32 adds [further names and imported certificates](#names-and-certificates), [routing settings](#routing-settings), [saved commands](#saved-commands), [cron jobs](#cron-jobs) and workers with a command of your own. Until then the dashboard shows this command instead.
 
 **This upgrade is one-way. v0.4.3 cannot open schema 32.** Returning needs an offline restore of the set taken before the upgrade, which loses all later work.
 

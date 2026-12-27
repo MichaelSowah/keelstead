@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/keelstead/keelstead/internal/agent"
@@ -54,6 +55,7 @@ func (m SiteManager) ManagementPreview(ctx context.Context, id string) (string, 
 func (m SiteManager) ManagementList(ctx context.Context, after string, limit int) (items []management.SiteItem, err error) {
 	var rows []site.Site
 	procs := map[string][]site.Process{}
+	ends := map[string]string{}
 	err = m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) error {
 		page, e := db.ManagementPage(ctx, after, limit)
 		if e != nil {
@@ -71,6 +73,14 @@ func (m SiteManager) ManagementList(ctx context.Context, after string, limit int
 			if procs[s.ID], e = db.Processes(s); e != nil {
 				return e
 			}
+			own, e := db.Certificates(s.ID)
+			if e != nil {
+				return e
+			}
+			if len(own) > 0 {
+				first := slices.MinFunc(own, func(a, b inventory.SavedCertificate) int { return a.NotAfter.Compare(b.NotAfter) })
+				ends[s.ID] = first.NotAfter.UTC().Format(time.RFC3339)
+			}
 			rows = append(rows, s)
 		}
 		return nil
@@ -86,7 +96,7 @@ func (m SiteManager) ManagementList(ctx context.Context, after string, limit int
 	failing := m.failingCron(ctx)
 	items = make([]management.SiteItem, 0, len(rows))
 	for _, s := range rows {
-		item := management.SiteItem{PHPVersion: activePHP(s), Summary: summary(s), Environment: environmentOf(s), State: siteState(s), Workers: health[s.ID], CronFailing: failing[s.ID]}
+		item := management.SiteItem{PHPVersion: activePHP(s), Summary: summary(s), Environment: environmentOf(s), State: siteState(s), Workers: health[s.ID], CronFailing: failing[s.ID], CertificateExpiresAt: ends[s.ID]}
 		if at, ok := backups[[2]string{s.ServerID, s.ID}]; ok {
 			stamp := at.UTC().Format(time.RFC3339)
 			item.LastBackupAt = &stamp

@@ -67,6 +67,10 @@ def main():
     rows = web.call('GET', 'environments/%s/settings' % env)[1]['runtime']
     assert all(rows[k]['reason'] == 'upgrade_required' and not rows[k]['editable'] for k in ('port', 'healthPath', 'memory', 'grace')), rows
     refused('--to=31', 'site', 'runtime', 'shop.test', '--port=9000', '--restart')
+    for part in ('routing', 'commands', 'cron'):
+        status, page = web.call('GET', 'environments/%s/%s' % (env, part))
+        assert status == 200 and page['upgrade'] == command, (part, status, page)
+    refused('run ' + command + ' first', 'site', 'domain', 'shop.test', '--add=www.shop.test', '--serve', '--check')
     assert schemas() == [30, 6], schemas()
     ok('the current programs on inventory 30: restart, rollback, memory and update work, everything new names the upgrade, and the queue stays at 6')
 

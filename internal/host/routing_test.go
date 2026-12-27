@@ -341,13 +341,13 @@ func TestRoutingBeforeUpgrade(t *testing.T) {
 	must(t, err)
 	state, err := m.ManagementRouting(t.Context(), s.ID)
 	must(t, err)
-	if state.Refusal != "needs_32" || state.Upgrade != routingUpgrade || state.Active != 0 || state.Document.Access || state.Document.Compression != "Off" {
+	if state.Refusal != "needs_32" || state.Upgrade != "keelstead inventory upgrade --to=31" || state.Active != 0 || state.Document.Access || state.Document.Compression != "Off" {
 		t.Fatalf("%+v", state)
 	}
-	if _, err = save(t, m, s.ID, 0, state.Document); !errors.Is(err, needsRoutingSchema) {
+	if _, err = save(t, m, s.ID, 0, state.Document); !errors.Is(err, errNeeds32) {
 		t.Fatal(err)
 	}
-	if _, _, err = m.ManagementDeployment(t.Context(), s.ID, management.RoutingApply, management.Selection{RoutingDraft: 1}); !errors.Is(err, needsRoutingSchema) {
+	if _, _, err = m.ManagementDeployment(t.Context(), s.ID, management.RoutingApply, management.Selection{RoutingDraft: 1}); !errors.Is(err, errNeeds32) {
 		t.Fatal(err)
 	}
 	must(t, checkHealthPath(s, "/anything"))

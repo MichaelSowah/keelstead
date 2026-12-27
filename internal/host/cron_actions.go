@@ -83,7 +83,7 @@ func (m SiteManager) cronPlan(ctx context.Context, db *inventory.Store, s site.S
 	if ready, err := db.CommandsReady(); err != nil {
 		return p, err
 	} else if !ready {
-		return p, errNeeds32
+		return p, needs32(db)
 	}
 	p.Scope = s.EnvironmentName
 	id := in.CronJob
@@ -271,8 +271,8 @@ func (m SiteManager) ManagementCron(ctx context.Context, id string) (out managem
 			return e
 		}
 		if !ready {
-			out.Upgrade = commandsUpgrade
-			return nil
+			out.Upgrade, e = db.NextStep()
+			return
 		}
 		if out.Paused, e = db.CronPaused(s.ID); e != nil {
 			return
@@ -339,7 +339,7 @@ func (m SiteManager) cronRead(ctx context.Context, siteID, id string, read func(
 		if ready, err := db.CommandsReady(); err != nil {
 			return err
 		} else if !ready {
-			return errNeeds32
+			return needs32(db)
 		}
 		j, err := db.CronJob(s.ID, id)
 		if err != nil || read == nil {

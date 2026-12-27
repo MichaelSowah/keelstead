@@ -47,7 +47,6 @@ var refusedNames = map[string]string{
 	"dns_unavailable":     "DNS did not answer. Try again",
 	"certificate_waiting": "this name has no valid certificate yet",
 	"domain_limit":        fmt.Sprintf("a site can have %d names beside its main one", site.MaxNames),
-	"needs_32":            "run keelstead inventory upgrade --to=32 first",
 	"key_mismatch":        "the private key does not fit the certificate",
 	"not_covered":         "the certificate is not for all chosen names",
 	"expired":             "the certificate is expired or not valid yet",

@@ -323,7 +323,7 @@ func (m SiteManager) setupReview(ctx context.Context, db *inventory.Store, h inv
 			return p, b, err
 		}
 		if !ready {
-			return p, b, errNeeds32
+			return p, b, needs32(db)
 		}
 		list, err := f.Commands.List()
 		if err != nil {

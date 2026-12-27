@@ -658,8 +658,10 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 		}
 		// Never return application output, command lines or service errors.
 		result := agent.Result{State: agent.Failed, Info: "inspect site status and backup history"}
+		migrated := false
 		if r.Operation != "backup" {
 			result = m.changeError(db, r)
+			migrated = result.Info == inventory.MigratedNotSwitched
 			var handoff *handoffError
 			if result.State == agent.Switched && errors.As(err, &handoff) {
 				result.Info += ", pending " + strings.Join(handoff.pending, ", ")
@@ -696,6 +698,9 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 				result.Info = "capacity"
 			case storageError(err):
 				result.Info = "storage"
+			}
+			if migrated && result.Info != inventory.MigratedNotSwitched {
+				result.Info = inventory.MigratedNotSwitched + ": " + result.Info
 			}
 		}
 		var process *processOutcome
@@ -1026,7 +1031,7 @@ func reconcileRequests(db *inventory.Store, active ...string) error {
 			return err
 		}
 	}
-	return nil
+	return db.SkipLeft(active...)
 }
 
 func (m SiteManager) Recover(j agent.Job) agent.Result {

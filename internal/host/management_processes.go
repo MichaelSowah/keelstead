@@ -80,7 +80,9 @@ func (m SiteManager) ManagementProcesses(ctx context.Context, id string, page, s
 		if ready, e := db.CommandsReady(); e != nil {
 			return e
 		} else if !ready {
-			out.Upgrade = commandsUpgrade
+			if out.Upgrade, e = db.NextStep(); e != nil {
+				return e
+			}
 		}
 		saved, e := db.SuspendedProcesses(ctx, s)
 		if e != nil {

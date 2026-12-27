@@ -105,7 +105,7 @@ func (s *Store) RegisterSetup(server string, spec site.Spec, c PlannedChange) er
 	}
 	if c.Commands != nil {
 		if v < RoutingSchemaVersion {
-			return site.CommandsUpgrade
+			return tooOld(v, site.CommandsUpgrade)
 		}
 		item := site.Site{ID: c.SiteID, Spec: spec}
 		if _, err = s.insertCommands(tx, item, *c.Commands, 0, true); err != nil {

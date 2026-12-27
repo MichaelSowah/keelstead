@@ -12,9 +12,8 @@ import (
 	"github.com/keelstead/keelstead/internal/site"
 )
 
-// ErrRoutingSchema names the command that lets this inventory save routing
-// settings.
-var ErrRoutingSchema = errors.New("routing settings need inventory schema 32; run keelstead inventory upgrade")
+// ErrRoutingSchema refuses routing settings in an older inventory.
+var ErrRoutingSchema = errors.New("routing settings need inventory schema 32")
 
 // RoutingReady reports whether this inventory can save routing settings.
 func (s *Store) RoutingReady() (bool, error) {
@@ -162,7 +161,7 @@ func (s *Store) importRouting(item, source site.Site, saved savedRouting) error 
 	}
 	if !ready {
 		if rules != nil {
-			return ErrRoutingSchema
+			return s.TooOld(ErrRoutingSchema)
 		}
 		return nil
 	}

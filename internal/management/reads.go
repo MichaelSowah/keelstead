@@ -36,6 +36,9 @@ type SiteItem struct {
 	Workers      string  `json:"workers"`
 	// Cron jobs that are on and whose last three runs failed, by name.
 	CronFailing []string `json:"cronFailing,omitempty"`
+	// When the first of the site's own certificates in use ends. Automatic
+	// ones renew themselves and do not count.
+	CertificateExpiresAt string `json:"certificateExpiresAt,omitempty"`
 }
 type Page struct {
 	Items      []SiteItem `json:"items"`
@@ -406,6 +409,12 @@ var AuditEvents = map[string]bool{
 	"credential-add.accepted": true, "credential-add.transition": true,
 	"credential-replace.accepted": true, "credential-replace.transition": true,
 	"credential-remove.accepted": true, "credential-remove.transition": true,
+	"domain-add.accepted": true, "domain-add.transition": true,
+	"domain-edit.accepted": true, "domain-edit.transition": true,
+	"domain-remove.accepted": true, "domain-remove.transition": true,
+	"domain-main.accepted": true, "domain-main.transition": true,
+	"certificate-install.accepted": true, "certificate-install.transition": true,
+	"certificate-automatic.accepted": true, "certificate-automatic.transition": true,
 	"commands-save.accepted": true, "commands-save.transition": true,
 	"cron-save.accepted": true, "cron-save.transition": true,
 	"cron-remove.accepted": true, "cron-remove.transition": true,
@@ -641,6 +650,8 @@ type JobStatus struct {
 	Next   string  `json:"next,omitempty"`
 	// Failure is set if a new version did not answer or did not fit.
 	Failure *Failure `json:"failure,omitempty"`
+	// Cause is why a promotion stopped after its migration, if it is known.
+	Cause string `json:"cause,omitempty"`
 	// CandidateID is the private release "continue" is about. A dashboard
 	// must act on this one, never on whichever release waits now.
 	CandidateID string `json:"candidateId,omitempty"`

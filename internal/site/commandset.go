@@ -20,7 +20,7 @@ const (
 )
 
 var (
-	CommandsUpgrade = errors.New("saved commands require inventory schema 32; run keelstead inventory upgrade --to=32 first")
+	CommandsUpgrade = errors.New("saved commands require inventory schema 32")
 
 	errCommandLimit  = errors.New("a migration may take 1 to 60 minutes and a deploy command 1 to 30")
 	errCommandNumber = errors.New("save at most 10 deploy commands")

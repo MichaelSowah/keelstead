@@ -34,6 +34,21 @@ const (
 	errMigrates   = agent.Refusal("migration_target")
 )
 
+// olderInventory is errNeeds32 with what to do for whoever reads it in the
+// terminal. The dashboard gets the code.
+type olderInventory struct{ step string }
+
+func (e olderInventory) Error() string { return "run " + e.step + " first" }
+func (olderInventory) Unwrap() error   { return errNeeds32 }
+
+func needs32(db *inventory.Store) error {
+	step, err := db.NextStep()
+	if err != nil {
+		return err
+	}
+	return olderInventory{step}
+}
+
 // versionRun runs the saved commands of one version, each of them once. The
 // inventory decides what may start: a command that has a record of its start is
 // never started again, whatever happened to it.
@@ -418,7 +433,8 @@ func reviewActivation(db *inventory.Store, s site.Site, p *management.Deployment
 }
 
 // activateVersion puts a private release online. A new version runs its
-// commands first, and is removed if they do not all end well.
+// commands first, and is removed if one of them began and they do not all end
+// well.
 func (m SiteManager) activateVersion(ctx context.Context, db *inventory.Store, r agent.Request) error {
 	s, err := db.Site(r.Domain)
 	if err != nil {
@@ -434,6 +450,12 @@ func (m SiteManager) activateVersion(ctx context.Context, db *inventory.Store, r
 	}
 	if runs && !set.Empty() {
 		if err = m.deployCommands(ctx, db, s, set, r.Selection.Omit, nil); err != nil {
+			// A cron job that still runs, or Docker that is away, says nothing
+			// about the release. Without an answer it stays too: site reconcile
+			// removes it if a command began.
+			if kept, e := db.ForgetVersion(s.Candidate.ID); kept || e != nil {
+				return errors.Join(err, e)
+			}
 			return errors.Join(m.discard(context.WithoutCancel(ctx), r.Domain, s.Candidate.ID), err)
 		}
 	}
@@ -605,14 +627,20 @@ func (m SiteManager) stepSecrets(db *inventory.Store, s site.Site) *[]string {
 	return &secrets
 }
 
-// stoppedInCommands reports a request that ended among its commands. An update
-// or a setup knows this from its stages.
+// stoppedInCommands reports a request that ended among its commands, or while a
+// promotion started its release after them. An update or a setup knows this
+// from its stages.
 func (m SiteManager) stoppedInCommands(request string) (stopped bool) {
 	_ = m.withInventory(false, func(db *inventory.Store, _ inventory.Server) error {
 		v, err := db.RequestVersion(request)
-		stopped = err == nil && v.ID != "" && slices.ContainsFunc(v.Steps, func(c inventory.CommandStep) bool {
+		if err != nil || v.ID == "" {
+			return err
+		}
+		stopped = slices.ContainsFunc(v.Steps, func(c inventory.CommandStep) bool {
 			return c.State != inventory.StepOK && c.State != inventory.StepSkipped
 		})
+		jobs, err := db.RequestJobs(request)
+		stopped = stopped || slices.ContainsFunc(jobs, func(j inventory.JournalEntry) bool { return j.Operation == "site.private" && j.Finished == "" })
 		return err
 	})
 	return

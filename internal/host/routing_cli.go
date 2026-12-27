@@ -51,7 +51,7 @@ func revertTo(db *inventory.Store, s site.Site, number int64) (c revertChange, e
 		return c, err
 	}
 	if !r.ready {
-		return c, inventory.ErrRoutingSchema
+		return c, db.TooOld(inventory.ErrRoutingSchema)
 	}
 	if s.Recovery {
 		return c, errors.New("put the restored site online first")

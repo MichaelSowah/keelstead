@@ -19,8 +19,6 @@ import (
 	"github.com/keelstead/keelstead/internal/site"
 )
 
-const commandsUpgrade = "keelstead inventory upgrade --to=32"
-
 // commandsPlan shows a new set as the words that will run. The plan covers
 // the set that it replaces, so nobody saves over an unseen one.
 func (m SiteManager) commandsPlan(ctx context.Context, db *inventory.Store, s site.Site, b agent.Binding, p management.DeploymentPlan, in management.Selection) (management.DeploymentPlan, error) {
@@ -31,7 +29,7 @@ func (m SiteManager) commandsPlan(ctx context.Context, db *inventory.Store, s si
 	if ready, err := db.CommandsReady(); err != nil {
 		return p, err
 	} else if !ready {
-		return p, errNeeds32
+		return p, needs32(db)
 	}
 	list, err := in.CommandSet.List()
 	if err != nil {
@@ -119,7 +117,7 @@ func planCommandSet(db *inventory.Store, s site.Site, set site.CommandSet) (p Co
 	if ready, e := db.CommandsReady(); e != nil {
 		return p, e
 	} else if !ready {
-		return p, site.CommandsUpgrade
+		return p, db.TooOld(site.CommandsUpgrade)
 	}
 	if p.Commands, err = set.List(); err != nil {
 		return p, err
@@ -182,7 +180,7 @@ func (m SiteManager) CommandSet(domain string) (set inventory.SavedCommands, err
 		if ready, e := db.CommandsReady(); e != nil {
 			return e
 		} else if !ready {
-			return site.CommandsUpgrade
+			return db.TooOld(site.CommandsUpgrade)
 		}
 		set, e = db.Commands(s.ID)
 		return e
@@ -204,8 +202,8 @@ func (m SiteManager) ManagementCommands(ctx context.Context, id string) (out man
 			return e
 		}
 		if !ready {
-			out.Upgrade = commandsUpgrade
-			return nil
+			out.Upgrade, e = db.NextStep()
+			return e
 		}
 		set, e := db.Commands(s.ID)
 		if e != nil {

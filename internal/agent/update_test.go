@@ -236,6 +236,37 @@ func TestSiteActivity(t *testing.T) {
 	}
 }
 
+// A promotion that stopped after its migration says so, why it stopped and
+// which backup was made before.
+func TestStoppedPromotionRead(t *testing.T) {
+	l, f, r := actionLab(t)
+	l.queue.host = &pairedFixture{f}
+	r.Action = "stage-promote"
+	r.Body = []byte(`{"schemaUnchanged":true,"typedDomain":"one.test","expectedRevision":3,"planDigest":"` + testDigest + `"}`)
+	id := l.check(r, "accepted").Submission.JobID
+	queued, e := l.s.lookup(id)
+	must(t, e)
+	h := &stageHost{readHost: &readHost{binding: queued.Binding}, release: uuid.NewString()}
+	for _, c := range []struct{ state, result, code, cause, backup string }{
+		{Failed, "migrated_not_switched", "migrated_not_switched", "", h.release},
+		{Failed, "migrated_not_switched: capacity", "migrated_not_switched", "capacity", h.release},
+		{Failed, "migrated_not_switched: something else", "migrated_not_switched", "", h.release},
+		{Failed, "command_failed", "command_failed", "", h.release},
+		{Failed, "migrated_not_switchedcapacity", "failed", "", h.release},
+		{Review, "migrated_not_switched", "review_required", "", ""},
+	} {
+		_, e = l.s.db.Exec("UPDATE requests SET state=?,result=?,finished=?,payload=NULL WHERE id=?", c.state, c.result, now(), id)
+		must(t, e)
+		_, e = l.s.db.Exec("UPDATE api_actions SET state=?,outcome=? WHERE job=?", c.state, c.result, id)
+		must(t, e)
+		j, e := l.queue.managementJob(t.Context(), h, id)
+		must(t, e)
+		if j.ResultCode != c.code || j.Cause != c.cause || j.SafetyBackup != c.backup || j.CommittedRevision != 0 {
+			t.Errorf("%+v: %+v", c, j)
+		}
+	}
+}
+
 // An update that changes tables names the backup made for it.
 func TestMigratingUpdateRead(t *testing.T) {
 	l, _, r := actionLab(t)

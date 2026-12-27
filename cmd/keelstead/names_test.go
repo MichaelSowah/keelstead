@@ -6,6 +6,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -136,5 +137,17 @@ func TestNamesCommand(t *testing.T) {
 	}
 	if code, text := run(&m, "", "domain", "one.test", "--list"); code != 0 || !strings.Contains(text, "renew_by_hand") || !strings.Contains(text, "2027-01-01") {
 		t.Error(code, text)
+	}
+}
+
+// A refusal that brings its own words keeps them: only the server knows which
+// upgrade comes next.
+func TestNameProblem(t *testing.T) {
+	step := fmt.Errorf("run the next upgrade (%w)", agent.Refusal("needs_32"))
+	if err := nameProblem(step); err != step {
+		t.Error(err)
+	}
+	if err := nameProblem(fmt.Errorf("wrapped: %w", agent.Refusal("site_stopped"))); err == nil || err.Error() != "start the site first" {
+		t.Error(err)
 	}
 }

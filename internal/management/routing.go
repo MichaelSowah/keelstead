@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -242,52 +243,93 @@ func redirectCode(text string) (int, bool) {
 // anywhere is a destination that no rule can cover.
 const anywhere = "/"
 
+func validRules(rows ...site.Rewrite) bool {
+	return site.Routing{Format: site.RoutingFormat, Rewrites: rows}.Validate() == nil
+}
+
+func coversHealth(health string, rows ...site.Rewrite) bool {
+	return (&site.Routing{Rewrites: rows}).Covers(health)
+}
+
+// status reads the code of a redirect. A field that is wrong is named.
+func (x RoutingRule) status() (code int, field string) {
+	ok := x.Code == ""
+	switch x.Type {
+	case "Redirect":
+		code, ok = redirectCode(x.Code)
+	case "Rewrite":
+	default:
+		return 0, "type"
+	}
+	if !ok {
+		return 0, "code"
+	}
+	return code, ""
+}
+
 func (d RoutingDocument) addRules(r *site.Routing, health string) error {
-	const area = "rules"
 	if len(d.Rules) > site.MaxRules {
-		return &RoutingError{Code: "invalid", Area: area}
+		return &RoutingError{Code: "invalid", Area: "rules"}
 	}
-	valid := func(rows ...site.Rewrite) bool {
-		return site.Routing{Format: site.RoutingFormat, Rewrites: rows}.Validate() == nil
-	}
-	var all, paths []site.Rewrite
-	for i, x := range d.Rules {
-		code, ok := 0, x.Code == ""
-		if x.Type == "Redirect" {
-			code, ok = redirectCode(x.Code)
-		} else if x.Type != "Rewrite" {
-			return wrongRow("invalid", area, i, "type")
-		}
-		if !ok {
-			return wrongRow("invalid", area, i, "code")
-		}
-		if !valid(site.Rewrite{From: x.Path, To: anywhere}) {
-			return wrongRow("invalid", area, i, "path")
-		}
-		// Two sources, because a destination may be the same as one of them.
-		if !valid(site.Rewrite{From: "/a", To: x.Dest}) && !valid(site.Rewrite{From: "/b", To: x.Dest}) {
-			return wrongRow("invalid", area, i, "dest")
-		}
-		if (&site.Routing{Rewrites: []site.Rewrite{{From: x.Path}}}).Covers(health) {
-			return wrongRow("rule_health", area, i, "path")
-		}
-		for _, other := range paths {
-			if !valid(other, site.Rewrite{From: x.Path, To: anywhere}) {
-				return wrongRow("rule_overlap", area, i, "path")
-			}
-		}
-		paths = append(paths, site.Rewrite{From: x.Path, To: anywhere})
-		// The row that closes a circle is the one to correct.
-		if all = append(all, site.Rewrite{From: x.Path, To: x.Dest}); !valid(all...) {
-			return wrongRow("rule_loop", area, i, "dest")
-		}
+	var all []site.Rewrite
+	right := true
+	for _, x := range d.Rules {
+		code, field := x.status()
+		right = right && field == ""
+		all = append(all, site.Rewrite{From: x.Path, To: x.Dest})
 		if x.Type == "Redirect" {
 			r.Redirects = append(r.Redirects, site.Redirect{From: x.Path, To: x.Dest, Code: code})
 		} else {
 			r.Rewrites = append(r.Rewrites, site.Rewrite{From: x.Path, To: x.Dest})
 		}
 	}
-	return nil
+	// The list is checked once. Only a wrong one is searched for its first
+	// wrong row.
+	if right && validRules(all...) && !coversHealth(health, all...) {
+		return nil
+	}
+	return d.wrongRule(all, health)
+}
+
+func (d RoutingDocument) wrongRule(all []site.Rewrite, health string) error {
+	var err error = &RoutingError{Code: "invalid", Area: "rules"}
+	end := len(all)
+	var paths []site.Rewrite
+	for i, x := range all {
+		paths = append(paths, site.Rewrite{From: x.From, To: anywhere})
+		if code, field := d.Rules[i].wrong(paths, health); field != "" {
+			err, end = wrongRow(code, "rules", i, field), i
+			break
+		}
+	}
+	// Each row before that one is right by itself, so only a circle can be
+	// wrong there. The row that closes it is the one to correct.
+	if i := sort.Search(end, func(i int) bool { return !validRules(all[:i+1]...) }); i < end {
+		return wrongRow("rule_loop", "rules", i, "dest")
+	}
+	return err
+}
+
+// wrong checks a rule, whose path is the last one, against the paths before it.
+func (x RoutingRule) wrong(paths []site.Rewrite, health string) (code, field string) {
+	path := paths[len(paths)-1]
+	if _, field = x.status(); field != "" {
+		return "invalid", field
+	}
+	if !validRules(path) {
+		return "invalid", "path"
+	}
+	// Two sources, because a destination may be the same as one of them.
+	if !validRules(site.Rewrite{From: "/a", To: x.Dest}) && !validRules(site.Rewrite{From: "/b", To: x.Dest}) {
+		return "invalid", "dest"
+	}
+	if coversHealth(health, path) {
+		return "rule_health", "path"
+	}
+	if !validRules(paths...) {
+		return "rule_overlap", "path"
+	}
+	return "", ""
 }
 
 func (d RoutingDocument) addHeaders(r *site.Routing) error {

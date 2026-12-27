@@ -456,6 +456,11 @@ const (
 	UpdateNotSwitched = "nothing switched"
 )
 
+// MigratedNotSwitched is the result of a promotion that ended after its saved
+// migration ran in production: the old version still serves, with the changed
+// database. A known reason may follow it.
+const MigratedNotSwitched = "migrated_not_switched"
+
 // UpdateSteps names the open or finished step of each recorded part.
 type UpdateSteps struct {
 	Candidate, Step string

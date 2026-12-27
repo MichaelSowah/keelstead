@@ -6,6 +6,7 @@ package inventory
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"reflect"
 	"slices"
 	"testing"
@@ -139,7 +140,7 @@ func TestImportedRouting(t *testing.T) {
 			t.Error("took the settings of another site")
 		}
 		older, _, target := setupFixture(t, 30)
-		if err = older.ImportRecords(target, source, raw, hostKey(t, older), hostKey(t, older)); (err == ErrRoutingSchema) != (source.ID == shop.ID) {
+		if err = older.ImportRecords(target, source, raw, hostKey(t, older), hostKey(t, older)); errors.Is(err, ErrRoutingSchema) != (source.ID == shop.ID) {
 			t.Error("an older inventory", err)
 		}
 	}
