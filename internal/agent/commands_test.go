@@ -4,11 +4,17 @@
 package agent
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
+	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/vault"
 )
 
@@ -72,5 +78,77 @@ func TestCommandOutlivesAgent(t *testing.T) {
 			state(t, q, late, "running")
 		}
 		must(t, q.Close())
+	}
+}
+
+func (l *authLab) confirm(r management.Request, target, op, plan string) management.Request {
+	l.t.Helper()
+	v := r
+	v.Action, v.Target, v.Body = "reauth", "", nil
+	v.Verification = &management.Verification{Environment: target, Operation: op, Plan: plan}
+	v.Password = []byte(testPassword)
+	l.check(v, "verified")
+	return r
+}
+
+// The largest set passes the queue. The password counts for this set only, and
+// the audit list names no command.
+func TestSaveCommandsAdmission(t *testing.T) {
+	l, _, r := actionLab(t)
+	text := "php " + strings.Repeat("a", 4000)
+	lines := make([]map[string]any, 10)
+	for i := range lines {
+		lines[i] = map[string]any{"text": text, "limit": 30}
+	}
+	body := func(first string, more map[string]any) []byte {
+		lines[0]["text"] = first
+		out := map[string]any{"commandSet": map[string]any{"migration": map[string]any{"text": text, "limit": 60}, "commands": lines}}
+		for k, v := range more {
+			out[k] = v
+		}
+		raw, _ := json.Marshal(out)
+		return raw
+	}
+	preview := r
+	preview.Action, preview.Key, preview.Body = "commands-save_preview", "", body("php first", nil)
+	l.check(preview, "deployment_preview")
+	r.Action, r.Body = "commands-save", body("php first", map[string]any{"expectedRevision": 3, "planDigest": testDigest})
+	l.check(r, "reauth_required")
+	l.confirm(r, r.Target, "commands-save", testDigest)
+	job := l.check(r, "accepted").Submission.JobID
+	j, e := l.queue.store.lookup(job)
+	must(t, e)
+	sealed, e := l.queue.store.decodeRequest(&j)
+	must(t, e)
+	if len(sealed.Selection.CommandSet.Commands) != 10 || sealed.Selection.CommandSet.Commands[0].Text != "php first" {
+		t.Fatal("another set")
+	}
+	// The same key cannot bring another command.
+	other := r
+	other.Body = body("php other", map[string]any{"expectedRevision": 3, "planDigest": testDigest})
+	l.check(other, "conflict")
+	events, e := l.queue.store.auditEvents(t.Context(), 25)
+	must(t, e)
+	raw, _ := json.Marshal(events)
+	if !bytes.Contains(raw, []byte("commands-save.accepted")) || bytes.Contains(raw, []byte("php")) {
+		t.Fatal(string(raw))
+	}
+}
+
+func TestSetupWithCommandsAdmission(t *testing.T) {
+	l, _, r := actionLab(t)
+	form := setupReview(r, "shop.test")
+	form.Body = bytes.Replace(form.Body, []byte(`"migrate":true`), []byte(`"migrate":false,"commandSet":{"migration":null,"commands":[{"text":"php glueful cache:clear","limit":5}]}`), 1)
+	p := l.check(form, "deployment_preview").Deployment
+	submit := setupSubmit(r, p)
+	l.check(submit, "reauth_required")
+	l.confirm(submit, p.Environment, "setup", p.Plan)
+	job := l.check(submit, "accepted").Submission.JobID
+	j, e := l.queue.store.lookup(job)
+	must(t, e)
+	sealed, e := l.queue.store.decodeRequest(&j)
+	must(t, e)
+	if set := sealed.Selection.Setup.Commands; set == nil || set.Commands[0].Text != "php glueful cache:clear" || uuid.Validate(p.Environment) != nil {
+		t.Fatal(set)
 	}
 }

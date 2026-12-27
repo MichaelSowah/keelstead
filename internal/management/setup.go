@@ -51,7 +51,7 @@ type Setup struct {
 	Scheduler bool            `json:"scheduler,omitempty"`
 	Daily     string          `json:"dailyBackup,omitempty"`
 	// The first set of saved commands. It replaces Migrate.
-	Commands *site.CommandSet `json:"commands,omitempty"`
+	Commands *site.CommandSet `json:"commandSet,omitempty"`
 }
 type SetupKey struct {
 	Mode  string `json:"mode"`
@@ -235,7 +235,7 @@ func parseSetup(action string, raw []byte) (*Setup, SetupError) {
 		Address   string            `json:"address"`
 		Key       json.RawMessage   `json:"encryptionKey"`
 		Variables []json.RawMessage `json:"variables"`
-		Commands  json.RawMessage   `json:"commands"`
+		Commands  json.RawMessage   `json:"commandSet"`
 	}
 	f := exactFields(raw, MaxSetup, &wire, "folder")
 	if f == nil {
@@ -289,7 +289,7 @@ func parseSetup(action string, raw []byte) (*Setup, SetupError) {
 	take("databaseEngine")
 	take("databaseName")
 	// Nor has one from before saved commands.
-	if take("commands") {
+	if take("commandSet") {
 		set, ok := parseCommandSet(wire.Commands)
 		if !ok {
 			return nil, SetupError{Code: "invalid", Field: FieldCommands}

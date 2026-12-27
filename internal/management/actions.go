@@ -272,6 +272,8 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 		limit = MaxSetup
 	} else if settingAction(op) {
 		limit = maxSettingBody
+	} else if commandsAction(op) {
+		limit = MaxSetup
 	}
 	data, e := io.ReadAll(io.LimitReader(r.Body, limit+1))
 	defer func() {

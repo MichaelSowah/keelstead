@@ -1097,3 +1097,148 @@ func TestActivateRunsCommands(t *testing.T) {
 		t.Fatal(s.Revision, h.docker.deploy.started)
 	}
 }
+
+// Saving runs nothing, names what the active version does not have, and never
+// replaces a set that nobody saw.
+func TestSaveCommands(t *testing.T) {
+	h, s := commandsLab(t)
+	set := site.CommandSet{Migration: &site.Command{Text: "php glueful migrate:run --force", Limit: 20}, Commands: []site.Command{{Text: `bin/console "two words"`, Limit: 5}}}
+	in := management.Selection{CommandSet: &set}
+	h.docker.deploy.missing = "bin/console"
+	p, _, e := h.ManagementDeployment(t.Context(), s.ID, management.SaveCommands, in)
+	must(t, e)
+	if !slices.Equal(management.Requires(p), []string{"password"}) || p.Set != 1 || p.Database != s.Database.Name || len(p.Commands) != 2 ||
+		p.Commands[0].Missing || !p.Commands[1].Missing || !slices.Equal(p.Commands[1].Words, []string{"bin/console", "two words"}) {
+		t.Fatalf("%+v", p.CommandReview)
+	}
+	j, r := reviewDeployment(t, h.SiteManager, s, management.SaveCommands, in)
+	h.docker.deploy.missing = "" // Only a hint. The plan stays the same.
+	if out := h.Execute(t.Context(), j, r, func() bool { return true }); out != (agent.Result{State: agent.Success, Info: "complete"}) || h.Recover(j) != out {
+		t.Fatal(out)
+	}
+	if h.docker.deploy.started != nil {
+		t.Fatal("saving ran", h.docker.deploy.started)
+	}
+	// Both were reviewed against set 2. The second would replace an unseen one.
+	first, a := reviewDeployment(t, h.SiteManager, s, management.SaveCommands, in)
+	second, b := reviewDeployment(t, h.SiteManager, s, management.SaveCommands, in)
+	if out := h.Execute(t.Context(), first, a, func() bool { return true }); out.State != agent.Success {
+		t.Fatal(out)
+	}
+	if out := h.Execute(t.Context(), second, b, func() bool { t.Fatal("started"); return true }); out.Info != "stale_plan" {
+		t.Fatal(out)
+	}
+	state, e := h.ManagementCommands(t.Context(), s.ID)
+	must(t, e)
+	if state.Set != 3 || !state.Approved || state.Migration == nil || state.Migration.Limit != 20 || len(state.Commands) != 1 || state.Commands[0].Missing || state.Database != "store" || state.Saved == "" {
+		t.Fatalf("%+v", state)
+	}
+	// After a restore the same set needs the password once more.
+	labSQL(t, h.SiteManager, "UPDATE command_sets SET approved=0")
+	if state, e = h.ManagementCommands(t.Context(), s.ID); e != nil || state.Approved {
+		t.Fatal(state, e)
+	}
+	applyDeployment(t, h.SiteManager, s, management.SaveCommands, in)
+	if state, e = h.ManagementCommands(t.Context(), s.ID); e != nil || !state.Approved || state.Set != 4 {
+		t.Fatal(state, e)
+	}
+	// Without a database of Keelstead there is nothing that it may migrate.
+	_, e = h.ChangeSettings(s.Domain, map[string]site.Setting{"DB_HOST": {Value: "db.other.example"}})
+	must(t, e)
+	if _, _, e = h.ManagementDeployment(t.Context(), s.ID, management.SaveCommands, in); !errors.Is(e, errMigrates) {
+		t.Fatal(e)
+	}
+	set.Migration = nil
+	if _, _, e = h.ManagementDeployment(t.Context(), s.ID, management.SaveCommands, in); e != nil {
+		t.Fatal(e)
+	}
+	// A kill after the save finds it, one before finds nothing.
+	j, r = reviewDeployment(t, h.SiteManager, s, management.SaveCommands, in)
+	h.Execute(t.Context(), j, r, func() bool { return true })
+	labSQL(t, h.SiteManager, "UPDATE request_journal SET state='started',result='',finished_at=NULL WHERE id='"+j.ID+"'")
+	if out := h.Recover(j); out != (agent.Result{State: agent.Success, Info: "complete"}) {
+		t.Fatal(out)
+	}
+	if out := h.Recover(agent.Job{ID: uuid.NewString(), Operation: j.Operation, Domain: j.Domain, Binding: j.Binding}); out.State != agent.Failed || out.Info != "refused before changes" {
+		t.Fatal(out)
+	}
+}
+
+func TestCommandsNeedSchema(t *testing.T) {
+	h := setupHostLab(t, 30)
+	id := uuid.NewString()
+	if _, out := h.run(t, id, "setup", laravelForm()); out.State != agent.Success {
+		t.Fatal(out)
+	}
+	set := projectSet()
+	if _, _, e := h.ManagementDeployment(t.Context(), id, management.SaveCommands, management.Selection{CommandSet: &set}); !errors.Is(e, errNeeds32) {
+		t.Fatal(e)
+	}
+	state, e := h.ManagementCommands(t.Context(), id)
+	if e != nil || state.Upgrade != "keelstead inventory upgrade --to=32" || state.Commands == nil || state.Set != 0 {
+		t.Fatal(state, e)
+	}
+}
+
+func TestCommandResults(t *testing.T) {
+	h, s := commandsLab(t)
+	h.docker.deploy.did = fails(clearLine, ended(7))
+	j, r := reviewDeployment(t, h.SiteManager, s, "update", deploying())
+	during := ""
+	h.docker.deploy.at = func(at, line string) {
+		if at == "wait" && line == clearLine {
+			list, e := h.ManagementCommandResults(t.Context(), j.ID)
+			must(t, e)
+			during = list[0].State + " " + list[1].State + " " + list[2].State
+		}
+	}
+	if out := h.Execute(t.Context(), j, r, func() bool { return true }); out.Info != "command_failed" {
+		t.Fatal(out)
+	}
+	if during != "done running waiting" {
+		t.Fatal(during)
+	}
+	list, e := h.ManagementCommandResults(t.Context(), j.ID)
+	must(t, e)
+	if len(list) != 3 || !list[0].Migration || list[0].State != "done" || *list[0].ExitCode != 0 || list[0].Duration == nil || !strings.HasPrefix(list[0].Output, "ran php glueful") ||
+		list[1].State != "command_failed" || *list[1].ExitCode != 7 || list[1].Text != clearLine || strings.Contains(list[1].Output, setupPassword) ||
+		list[2].State != "skipped" || list[2].ExitCode != nil || list[2].Output != "" {
+		t.Fatalf("%+v", list)
+	}
+	if list, e = h.ManagementCommandResults(t.Context(), uuid.NewString()); e != nil || list != nil {
+		t.Fatal(list, e)
+	}
+}
+
+// CI brings a version and nothing else. Everybody can see that its commands
+// did not run.
+func TestCIRunsNoCommands(t *testing.T) {
+	h, s := commandsLab(t)
+	h.services = func() []Check { return nil }
+	g, e := h.BindCI(s.Domain, "local", "SHA256:key")
+	must(t, e)
+	out, e := h.DeployCI(t.Context(), g, stageRepo+"@"+secondDigest, 1)
+	must(t, e)
+	if out.Commands != management.CISkipped || h.docker.deploy.started != nil {
+		t.Fatal(out, h.docker.deploy.started)
+	}
+	state, e := h.ManagementCommands(t.Context(), s.ID)
+	must(t, e)
+	env, e := h.ManagementEnvironment(t.Context(), s.ID)
+	must(t, e)
+	ci, e := h.ManagementCI(t.Context(), s.ID)
+	must(t, e)
+	status, e := h.CIStatus(g)
+	must(t, e)
+	if !state.CISkipped || !env.CISkipped || len(ci.Items) != 1 || ci.Items[0].Code != management.CISkipped || status.Commands != management.CISkipped {
+		t.Fatal(state.CISkipped, env.CISkipped, ci, status)
+	}
+	// A deployment from the dashboard runs them, and the notice ends.
+	s = h.closed(t, 2)
+	if _, out := h.update(t, s, deploying()); out.State != agent.Success {
+		t.Fatal(out)
+	}
+	if env, e = h.ManagementEnvironment(t.Context(), s.ID); e != nil || env.CISkipped {
+		t.Fatal(env.CISkipped, e)
+	}
+}

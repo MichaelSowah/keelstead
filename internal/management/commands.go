@@ -6,12 +6,64 @@ package management
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 
 	"github.com/keelstead/keelstead/internal/site"
 )
 
 // FieldCommands names the commands of a form in a refusal.
-const FieldCommands = "commands"
+const FieldCommands = "commandSet"
+
+// SaveCommands is the action that approves a new set of commands. It is the
+// only one, so it always asks for the password.
+const SaveCommands = "commands-save"
+
+func commandsAction(action string) bool {
+	return strings.TrimSuffix(action, "_preview") == SaveCommands
+}
+
+// CommandState is the newest set of a site. Approved is false after a restore,
+// until somebody saves the set again. Upgrade is the command that makes room
+// for commands on an older server, and then nothing else is set.
+type CommandState struct {
+	Set       int64         `json:"set"`
+	Approved  bool          `json:"approved"`
+	Saved     string        `json:"saved,omitempty"`
+	Migration *CommandLine  `json:"migration"`
+	Commands  []CommandLine `json:"commands"`
+	Database  string        `json:"database,omitempty"`
+	CISkipped bool          `json:"ci_skipped_commands,omitempty"`
+	Upgrade   string        `json:"upgrade,omitempty"`
+}
+
+// CommandLine is one saved command. Missing means that the version online has
+// no such program, and false also when nobody could look.
+type CommandLine struct {
+	Text    string   `json:"text"`
+	Words   []string `json:"words"`
+	Limit   int      `json:"limit"`
+	Missing bool     `json:"missing"`
+}
+
+// CommandResult is one command of a deployment. State is waiting, running,
+// done, skipped, command_failed, command_timeout, command_unknown or
+// program_missing. Duration is in seconds. Output is only set in the read of
+// one job, and Cut says that its beginning is missing.
+type CommandResult struct {
+	Position  int      `json:"position"`
+	Migration bool     `json:"migration"`
+	Text      string   `json:"text"`
+	Words     []string `json:"words"`
+	State     string   `json:"state"`
+	ExitCode  *int     `json:"exitCode,omitempty"`
+	StartedAt string   `json:"startedAt,omitempty"`
+	Duration  *int64   `json:"duration,omitempty"`
+	Output    string   `json:"output,omitempty"`
+	Cut       bool     `json:"outputCut,omitempty"`
+}
+
+// CISkipped says that a version came from CI, which runs no commands.
+const CISkipped = "ci_skipped_commands"
 
 // CommandReview is the part of a review about the saved commands of a site. It
 // is empty for a deployment that runs none.
@@ -39,6 +91,8 @@ type PlannedCommand struct {
 	Words     []string `json:"words"`
 	Limit     int      `json:"limit"`
 	Include   bool     `json:"include"`
+	// The version online has no such program. Only the review of a save says so.
+	Missing bool `json:"missing,omitempty"`
 }
 
 // parseCommandSet reads {migration, commands} as strictly as every other body.
@@ -64,6 +118,7 @@ func parseCommandSet(raw []byte) (set site.CommandSet, ok bool) {
 		}
 		set.Migration = &c
 	}
+	set.Commands = make([]site.Command, 0, len(wire.Commands))
 	for _, raw := range wire.Commands {
 		c, ok := line(raw)
 		if !ok {
@@ -83,4 +138,18 @@ func validOmit(list []int) bool {
 		}
 	}
 	return len(list) > 0
+}
+
+// selectedCommands replaces what encoding/json accepted in a body by what the
+// strict reader accepts.
+func selectedCommands(raw []byte, in *Selection) bool {
+	var wire struct {
+		Set json.RawMessage `json:"commandSet"`
+	}
+	if json.Unmarshal(raw, &wire) != nil {
+		return false
+	}
+	set, ok := parseCommandSet(wire.Set)
+	in.CommandSet = &set
+	return ok
 }

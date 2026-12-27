@@ -276,6 +276,8 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			_ = enc.Encode(res.Settings)
 		case "staging":
 			_ = enc.Encode(res.Staging)
+		case "commands":
+			_ = enc.Encode(res.Commands)
 		case "job":
 			_ = enc.Encode(res.Job)
 		case "jobs", "activity":
@@ -309,6 +311,8 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 				status = http.StatusForbidden
 			case "review_hold", "loopback_public_cli_only", "stage_attached", "schedule_active", "candidate_pending", "change_pending", "database_exists", "stage_candidate_pending", "production_candidate_pending", "site_stopped", "settings_pending", "production_changed", "deployment_required",
 				"ledger_pending", "same_release", "checks_failed", "capacity", "repository_locked", "drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "conflict", "stale_plan", "domain_taken", "migration_target", "address_expired", "database_incomplete", "user_incomplete", "dispatch_paused", "dispatch_blocked", "stale_revision":
+				status = http.StatusConflict
+			case "needs_32", "commands_unapproved", "migration_untested", "migration_needs_deployment":
 				status = http.StatusConflict
 			case "insufficient_storage":
 				status = http.StatusInsufficientStorage

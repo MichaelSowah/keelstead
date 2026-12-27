@@ -81,7 +81,7 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 	const invalid = agent.Refusal("invalid")
 	const stale = agent.Refusal("stale_plan")
 	stage := management.ExpiryAction(op) || op == copyAction || op == "stage-retire" || management.StageVerb(op) != op
-	if s.Recovery && op != "publish" || (!stage && s.EnvironmentName != "production" && !(management.ConfigAction(op) && s.EnvironmentName == "staging")) || !management.DeploymentAction(op) {
+	if s.Recovery && op != "publish" || (!stage && s.EnvironmentName != "production" && !((management.ConfigAction(op) || op == management.SaveCommands) && s.EnvironmentName == "staging")) || !management.DeploymentAction(op) {
 		return p, invalid
 	}
 	if v, e := db.BackupSchema(); e != nil || v < inventory.PurgeSchemaVersion {
@@ -119,6 +119,9 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 	}
 	if op == management.ApplicationPassword {
 		return applicationPlan(db, s, b, p, in)
+	}
+	if op == management.SaveCommands {
+		return m.commandsPlan(ctx, db, s, b, p, in)
 	}
 	if management.ConfigAction(op) {
 		return m.configPlan(db, s, b, p, in)

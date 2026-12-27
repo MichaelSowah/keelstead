@@ -61,6 +61,8 @@ type Selection struct {
 	// Saved commands to leave out of this deployment, by their number. The
 	// migration is 0.
 	Omit []int `json:"omit,omitempty"`
+	// The commands to save.
+	CommandSet *site.CommandSet `json:"commandSet,omitempty"`
 	// The public name of a private site that goes online.
 	Address string `json:"domain,omitempty"`
 	// The creation form of a new site, or the values Continue asked for.
@@ -280,6 +282,8 @@ func Requires(p DeploymentPlan) []string {
 		domain, password = p.Publish, p.Publish || p.Migrate
 	case "update", "setup-continue":
 		domain, password = false, p.Migrate
+	case SaveCommands:
+		domain = false
 	case "setup":
 		// Saving commands always needs it.
 		domain, password = false, len(p.Commands) > 0
@@ -310,7 +314,7 @@ func DeploymentAction(op string) bool {
 		return true
 	}
 	switch op {
-	case ApplicationPassword, "setup", "setup-continue", "publish", "stage-copy-uploads", "retire", "stage-retire", "stage-promote", "stage-prepare", "stage-create", "stage-seed", "start", "stop", "restart", "update", "memory", "approve-origin", "approve-repository", "launch", "discard", "activate":
+	case SaveCommands, ApplicationPassword, "setup", "setup-continue", "publish", "stage-copy-uploads", "retire", "stage-retire", "stage-promote", "stage-prepare", "stage-create", "stage-seed", "start", "stop", "restart", "update", "memory", "approve-origin", "approve-repository", "launch", "discard", "activate":
 		return true
 	}
 	return false
@@ -400,6 +404,8 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 	limit := 4096
 	if settingAction(action) {
 		limit = maxSettingBody
+	} else if commandsAction(action) {
+		limit = MaxSetup
 	}
 	f := exactFields(raw, limit, &in, "folder")
 	if f == nil || !DeploymentAction(op) {
@@ -469,6 +475,8 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 		}
 		// Leaving it out saves the change for later.
 		ok = ok && (!take("restart") || in.Restart)
+	case SaveCommands:
+		ok = take("commandSet") && selectedCommands(raw, &in.Selection)
 	case "uploads-enable":
 		ok = true
 	case "worker-scale", "worker-disable", "scheduler-disable", "worker-enable", "scheduler-enable":
@@ -557,7 +565,7 @@ type Verification struct {
 // Valid accepts only actions that can ask for the password. The review held
 // by the agent decides whether this one does.
 func (v Verification) Valid() bool {
-	may := slices.Contains(Requires(DeploymentPlan{Action: v.Operation, Publish: true, EndsOffsite: true, Migrate: true}), "password")
+	may := slices.Contains(Requires(DeploymentPlan{Action: v.Operation, Publish: true, EndsOffsite: true, Migrate: true, CommandReview: CommandReview{Commands: make([]PlannedCommand, 1)}}), "password")
 	return may && (v.Operation == "audit-export" || v.Operation == "rollback" || DeploymentAction(v.Operation)) &&
 		backup.ValidID(v.Environment) && PlanHash.MatchString(v.Plan)
 }

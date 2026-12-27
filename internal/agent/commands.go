@@ -3,7 +3,12 @@
 
 package agent
 
-import "context"
+import (
+	"context"
+	"errors"
+
+	"github.com/keelstead/keelstead/internal/management"
+)
 
 // lateHost knows the commands of a deployment, which go on when the agent
 // stops. Such a job keeps its place in the queue until its command has ended.
@@ -39,4 +44,31 @@ func (q *Queue) finishLate(ctx context.Context) error {
 	}
 	<-ctx.Done()
 	return nil
+}
+
+// commandState reads the saved commands of a site.
+func commandState(ctx context.Context, reader managementReader, id string) (*management.CommandState, error) {
+	lookup, ok := reader.(interface {
+		ManagementCommands(context.Context, string) (management.CommandState, error)
+	})
+	if !ok {
+		return nil, errors.New("commands unavailable")
+	}
+	state, err := lookup.ManagementCommands(ctx, id)
+	return &state, err
+}
+
+// commandResults reads what the commands of a job did. Every other job has none.
+func commandResults(ctx context.Context, reader managementReader, id, op string) ([]management.CommandResult, error) {
+	lookup, ok := reader.(interface {
+		ManagementCommandResults(context.Context, string) ([]management.CommandResult, error)
+	})
+	if !ok {
+		return nil, nil
+	}
+	switch op {
+	case "update", "setup", "setup-continue", "activate", "stage-activate", "stage-promote":
+		return lookup.ManagementCommandResults(ctx, id)
+	}
+	return nil, nil
 }
