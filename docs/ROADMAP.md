@@ -34,7 +34,7 @@ This is the current version of the [original commercial platform roadmap](archiv
 - **Scope.** Start with trusted operators on one Ubuntu 24.04 LTS server. Ship a dashboard, CLI, API, team permissions, diagnostics and recovery before the first stable release. Preserve identifiers and data ownership for multi-server management in v1.x.
 - **Stack.** Use Go for Keelstead and support hosted Go applications as a first-class runtime from v0.1. Embed SQLite and install native Caddy, PostgreSQL 16 and Docker Engine on Ubuntu. Add MySQL in v0.4.2. Run Go, PHP and generic HTTP images in containers. Caddy serves static files and proxies approved upstreams directly.
 - **Dashboard.** Build a [Vue 3 + Nuxt UI + Vite single-page application](ARCHITECTURE.md#dashboard-delivery) on the build machine and serve embedded assets through Caddy and `keelstead-api`. Keep API operations in Go. The dashboard requires no Node.js service on the host.
-- **Releases.** CI builds PHP and Go images. The host accepts finished images by digest through the [CLI](CLI.md). A deployment-only CI job can invoke that operation over SSH. Building from a repository or ZIP on the host arrives in [v0.4.3](#v04--php-end-to-end). CI stays supported. Keep site settings and secrets outside artifacts. Static bundles and proxy policies have their own versioned references. See the [CI/CD contract](CI-CD.md).
+- **Releases.** CI builds PHP and Go images. The host accepts finished images by digest through the [CLI](CLI.md). A deployment-only CI job can invoke that operation over SSH. Accepting plain PHP files from a repository, CI or a ZIP arrives in [v0.4.5](#v04--php-end-to-end). npm and Go builds stay outside the server. Keep site settings and secrets outside artifacts. Static bundles and proxy policies have their own versioned references. See the [CI/CD contract](CI-CD.md).
 - **Recovery.** Preserve Keelstead state, release artifacts and any site data as distinct recovery assets. Reverting an application, static directory or route preserves live records. Database recovery is a separate, explicit operation.
 
 See [product scope and comparison criteria](PRODUCT.md), [system boundaries](ARCHITECTURE.md) and [project names and installation paths](CONVENTIONS.md).
@@ -77,7 +77,7 @@ These are work checkpoints within one release. The [v0.1 checklist](milestones/v
 | [v0.2.2 · Traffic switching and busy uploads](milestones/v0.2.2.md#vps-acceptance) · Closed | Switch existing routes by atomic rename and retry changing files individually. | Zero reloads during static, HTTPS proxy and Docker switches. Recovered PostgreSQL data and matching uploads from both site and host backups. |
 | [v0.3 · Operator dashboard and Node.js](#proposed-v03-checkpoints) · In development | Local job queue and agent, backup concurrency, worker groups, authenticated Go API, Vue dashboard and a separate Node.js preset. | Demonstrate all CLI types through Add Application, deploy a server-rendered app and restart management services without interrupting sites. |
 | [v0.4 · PHP, end to end](#v04--php-end-to-end) · In development | Every control on a PHP site works in the dashboard, with the number of steps in the design preview. Six releases, v0.4.1 to v0.4.6. | Take one real Laravel application and one plain PHP application from nothing to daily running without a terminal. |
-| [v0.5 · Node.js and static sites](#v05-to-v07--the-other-types) | Finish Node.js, then Static, which reuses the Node.js builds. | One server-rendered application, one API and one built single-page application pass the [finish line](#when-a-type-is-finished). |
+| [v0.5 · Node.js and static sites](#v05-to-v07--the-other-types) | Finish Node.js, then Static. Both take finished builds from CI or your computer. | One server-rendered application, one API and one built single-page application pass the [finish line](#when-a-type-is-finished). |
 | [v0.6 · Python and Go](#v05-to-v07--the-other-types) | Add the Python type, then finish Go. | One ASGI, one WSGI and one Go application pass the finish line. |
 | [v0.7 · WordPress, Docker and reverse proxy](#v05-to-v07--the-other-types) | Add the WordPress type, then finish the settings particular to Docker images and proxies. | A new WordPress site and all remaining types pass the finish line. |
 | [v0.8 · Team and server](#v08-to-v1x--beyond-one-site) | Accounts, roles, team audit, alerts and server settings. | Demonstrate site boundaries, trace a change to a person and detect a failed backup. |
@@ -117,17 +117,20 @@ Future candidates include Rust, Java and .NET build presets, MariaDB and a previ
 |---|---|---|
 | **[v0.4.1 · Shorter everyday steps](milestones/v0.4.1.md)** · Released | Add a PHP or Laravel site from a Docker image on one page, using a tag or a digest. Its PostgreSQL database is connected under the names Laravel expects. Choose **Only me for now**, open the private preview, then **Put online**. Deploy, restart, stop and roll back with one form or one confirmation. See progress and results on the same page, recent activity and **Visit site**. | Take a real Laravel image from **Add site** to online with no terminal and no knowledge of Keelstead's own variable names. Pass a separate security review of the private preview. Compare the steps for every action before and after. Prove that health checks, stale-plan checks, rollback and audit still hold, and that a restart keeps the site online. The [VPS rehearsal](milestones/v0.4.1.md#vps-rehearsal-passed--25-december-2026) passed. |
 | **[v0.4.2 · Databases and variables](milestones/v0.4.2.md)** · Released | Create PostgreSQL or MySQL databases with the names you type, more than one per site. Add and remove users. Connect from your own computer. Change passwords. Use **Save and restart** or **Save for later** for variables. | Keep existing databases working. Back up, restore, clone and mask both engines. Prove isolation between sites. The [VPS rehearsal](milestones/v0.4.2.md#vps-rehearsal-passed--27-december-2026) passed. |
-| **v0.4.3 · Build from your code** · [Plan in review](milestones/v0.4.3-plan.md) | Turn on two-factor login. Connect GitHub or enter a repository, or upload a ZIP. Use private Docker images. Review new commits and deploy them, or try them in staging first. | Ship two-factor login before the first stored GitHub or registry credential. Pass a separate security review: Keelstead runs other people's code on the host for the first time. Prove that a build cannot reach other sites, secrets or the host. |
-| **v0.4.4 · Domains, routing and background work** · [Plan in review](milestones/v0.4.4-plan.md) | Add aliases, change the main domain and import a certificate. Edit redirects, rewrites, headers and proxies. Add cron jobs. Run workers with your own command. | Check ownership, name conflicts and recovery after a failed change. Prove that cron jobs never overlap and pause during a deployment. |
-| **v0.4.5 · PHP version, engine and limits** · [Outline](milestones/v0.4.5-outline.md) | Choose the PHP version, FrankenPHP or PHP-FPM and the build preset. Set limits, directives, page optimization, port, health path and grace period. | Upgrade and reverse PHP 8.4 to 8.5 on both engines. Reverse a bad setting. |
+| **v0.4.3 · Two-factor login, private images and limits** · [Plan in review](milestones/v0.4.3-plan.md) | Turn on two-factor login. Use private Docker images. Change the port, health path and limits of a site. | Ship two-factor login before the first stored credential, after its own security review. Recover from a lost phone. Reverse a bad setting. |
+| **v0.4.4 · Domains, routing and commands** · [Plan in review](milestones/v0.4.4-plan.md) | Add aliases, change the main domain and import a certificate. Edit redirects, rewrites and headers. Add cron jobs. Run workers, migrations and deploy steps with your own commands. | Check ownership, name conflicts and recovery after a failed change. Prove that cron jobs never overlap and pause during a deployment, and that a failed command leaves the old version online. |
+| **v0.4.5 · Deploy PHP files** · [Outline](milestones/v0.4.5-outline.md) | Send PHP files from GitHub, CI or a ZIP, with or without `vendor`. Choose the PHP version and the writable folders. Review new commits and deploy them, or try them in staging first. Set up CI from the dashboard. | Pass a separate security review of unpacking and Composer. Deploy a Laravel project and a PHP project without Laravel. Upgrade and reverse PHP 8.4 to 8.5. Restore such a site on a new server. |
 | **v0.4.6 · Files, protection, logs and cache** · [Outline](milestones/v0.4.6-outline.md) | Manage uploads and SFTP. Add basic authentication, IP and bot rules and Cloudflare-only access. Read and export every log source. Set cache policy and purge. Choose hourly or weekly backups. | Prove file and account isolation. Recover from a lockout. Pass the PHP finish line. |
 
 **Decisions carried into these releases**
 
 - **MySQL moves from v1.x to v0.4.2.** Many Laravel applications use it and WordPress needs it.
-- **GitHub moves from v1.x to v0.4.3.** Checking for new commits is an outgoing request, so the dashboard stays behind the SSH tunnel.
-- **Two-factor login comes first in v0.4.3,** before Keelstead stores GitHub or registry credentials and builds source code. Certificate import follows in v0.4.4. Team accounts stay in v0.8.
-- **Domains and routing come before the PHP version.** On 27 December 2026 v0.4.4 and v0.4.5 traded places. Domains, routing and cron jobs need nothing from v0.4.3, so both can be built at the same time. Choosing a PHP version needs the builder of v0.4.3.
+- **GitHub moves from v1.x to v0.4.5,** for PHP files. Checking for new commits is an outgoing request, so the dashboard stays behind the SSH tunnel.
+- **Two-factor login comes first in v0.4.3,** before Keelstead stores registry or GitHub credentials. Certificate import follows in v0.4.4. Team accounts stay in v0.8.
+- **Domains and routing come before the PHP version.** On 27 December 2026 v0.4.4 and v0.4.5 traded places. Domains, routing and cron jobs need nothing from v0.4.3, so both can be built at the same time.
+- **You build, Keelstead runs.** Decided on 27 December 2026. Anything that must be compiled is built in CI or on your computer: npm, Node.js and Go. PHP is the exception, because the files you write are the files that run. Keelstead accepts plain PHP files, installs the Composer packages without running their code, and adds both to a ready-made PHP image. Each site keeps its own container and its own PHP version. The server has no PHP.
+- **Laravel is a preset, not a requirement.** Any PHP project can set its own migration command and deploy commands. They run in the site's container, never on the server.
+- **Path proxies are dropped.** A second service gets its own site and address.
 - **Two releases are built side by side,** each on its own branch: v0.4.3 with v0.4.4, then v0.4.5 with v0.4.6. They are reviewed, rehearsed and released one at a time, in order.
 - **Private preview is part of v0.4.1.** Nobody should have to publish a site to see whether it works, or point a domain at the server first. Keelstead already starts each release privately. The new work is a safe way for the signed-in operator to open it.
 - **v0.4.1 uses public Docker images,** as today. Private images need a stored credential, so they follow two-factor login in v0.4.3.
@@ -146,8 +149,9 @@ Future candidates include Rust, Java and .NET build presets, MariaDB and a previ
 |---|---|
 | [v0.4.1](milestones/v0.4.1.md) · Released | Everyday actions · Add a Laravel site with its database · Private preview |
 | [v0.4.2](milestones/v0.4.2.md) · Released | Variables, database names and users · MySQL · Connections from your computer |
-| v0.4.3 | Two-factor login · Private images and GitHub builds · ZIP upload |
-| v0.4.4 | Domains and certificates · Routing · Cron jobs and worker commands |
+| v0.4.3 | Two-factor login · Private images · Port, health path and limits |
+| v0.4.4 | Domains and certificates · Routing · Cron jobs, workers and deploy commands |
+| v0.4.5 | PHP files, Composer and PHP version · GitHub · Set up CI |
 | v0.4.6 | Files and SFTP · Protection · Logs, cache and backup schedules |
 
 **Still open: when to ask for the password.** Everyday actions should use one form or one clear confirmation. The v0.4.1 plan lists every action that asks for the password or a typed domain today, with a proposal and reason for each. The owner decides them one by one. Remembering a password for 15 minutes is one option. It needs its own security review, because an unlocked, signed-in computer could make changes during that time. Until a decision is made, today's rule stays for that action.
@@ -158,10 +162,10 @@ Future candidates include Rust, Java and .NET build presets, MariaDB and a previ
 
 | Release | Reused from PHP | Particular to the type |
 |---|---|---|
-| **v0.5.1 · Node.js** | Add site, builds, databases, variables, domains, routing, cron jobs, workers, files, protection, logs and cache | Node.js build presets, package managers and versions. Start command. |
-| **v0.5.2 · Static** | Add site, Node.js builds, ZIP upload, domains, routing, files, protection, logs and cache | Publish directory, index file and single-page fallback. No database, workers or restart. |
+| **v0.5.1 · Node.js** | Add site, databases, variables, domains, routing, cron jobs, workers, files, protection, logs, cache and **Set up CI** | Node.js versions and start command. The build happens in CI or on your computer. |
+| **v0.5.2 · Static** | Add site, ZIP upload of the finished build, **Set up CI**, domains, routing, files, protection, logs and cache | Publish directory, index file and single-page fallback. No database, workers or restart. |
 | **v0.6.1 · Python** | Everything in Node.js | New site type. ASGI and WSGI servers, dependencies and versions. |
-| **v0.6.2 · Go** | Everything in Node.js | Compile from source, toolchain version and package path. |
+| **v0.6.2 · Go** | Everything in Node.js | A finished program or image from CI or your computer, with its start command. |
 | **v0.7.1 · WordPress** | All of PHP, including MySQL and PHP-FPM | New site type. Setup with title, administrator and Multisite. Its own settings. `wp-cron` through cron jobs. Core, theme and plugin updates through staging. |
 | **v0.7.2 · Docker and reverse proxy** | All container features for Docker. Domains, routing, protection and logs for a proxy. | Edit the image for Docker. Edit the upstream, pinned address and health path for a proxy. |
 
@@ -189,7 +193,7 @@ Documents and dashboard messages written before 24 December 2026 use the old num
 | v0.4 | Alerts | v0.8.2 |
 | v0.4.1 | Domains and SSL | v0.4.4 |
 | v0.4.2 | Scheduled tasks | v0.4.4 |
-| v0.4.3 | Routing rules | v0.4.4, static index and fallback in v0.5.2 |
+| v0.4.3 | Routing rules, without path proxies | v0.4.4, static index and fallback in v0.5.2 |
 | v0.4.4 | Site protection | v0.4.6 |
 | v0.4.5 | Log sources and export, extra backup schedules | v0.4.6 |
 | v0.4.5 | Server panel | v0.8.2 |
@@ -200,7 +204,7 @@ Documents and dashboard messages written before 24 December 2026 use the old num
 | v0.5 | Signed releases and upgrades | v0.9.1 |
 | v0.6 | Docker Compose | v0.9.2 |
 | v1.x | MySQL, database users | v0.4.2 |
-| v1.x | GitHub | v0.4.3 |
+| v1.x | GitHub | v0.4.5 |
 | v1.x | Cache | v0.4.6 |
 
 ## Proposed v0.3 checkpoints
@@ -307,7 +311,7 @@ Rules for every live rehearsal:
 
 **Changed on 24 December 2026.** The [closing acceptance](ACCEPTANCE-v0.3.md) ran on local ARM64 virtual machines instead of one rented server. The [v0.3.7 recovery drill](PRIVATE-RESTORES-v0.3.7.md) already [passed](PRIVATE-RESTORES-v0.3.7.md#results) on 20 December 2026 on local AMD64 guests emulated on the operator's Mac. Another provider's image and network stay unproven. Repeat the installation part the next time a new server is needed. It does not hold up v0.4.
 
-Two-factor login arrives in v0.4.3. Require it and review access controls before exposing management endpoints publicly. The private preview has its own security review in v0.4.1, and builds on the host in v0.4.3.
+Two-factor login arrives in v0.4.3. Require it and review access controls before exposing management endpoints publicly. The private preview has its own security review in v0.4.1, and plain PHP files in v0.4.5.
 
 ## What promotion must guarantee
 
