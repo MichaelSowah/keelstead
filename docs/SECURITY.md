@@ -105,6 +105,28 @@ The [original Linux checks](milestones/v0.3.4-step-a.md) and [dev.2 recovery che
 - **The password and the domain** are needed to retire a site, approve a proxy address or publish a private service.
 - **Neither** is needed to restart, stop, roll back, deploy an update or create a new site. Someone at an unlocked computer can do these. Sign out when you leave it.
 
+### Two-factor login
+
+**New in v0.4.3.** With two-factor login on, signing in needs the operator password and a code of six digits from an authenticator app. It needs [inventory schema 31](CLI.md#inventory-schema-31). It is off until the operator turns it on.
+
+- **Turning it on** needs the password, then one code from the app. Nothing is active before that code. The key is shown once, for ten minutes at most, and only to that session. Every other session ends. There are no printed recovery codes: the way back in is the terminal.
+- **The codes** follow [RFC 6238](https://www.rfc-editor.org/rfc/rfc6238), with a new one every 30 seconds. One step early or late is accepted.
+- **Each code works once,** for signing in and for confirming an action together. The step of the last code is stored in the same transaction as the session. A code from an earlier step no longer works either.
+- **A wrong password and a wrong code give the same answer.** A missing code is refused before the password is checked.
+- **Wrong codes have their own wait,** which counts only when the password was right. The fifth wrong code in a row means 15 minutes, the sixth 30, and each one after that an hour. Restarting the agent, waiting or resetting the password does not end the count. A right code does. The next sign-in warns that someone used the password with a wrong code. **Reset the password if that was not you.**
+- **Turning it off** needs the password and a code. Keelstead refuses it while a credential for private images is stored.
+- **The phone is lost:** run `keelstead operator two-factor --remove` as root on the server. It ends every session and is written to the audit. `keelstead operator reset` changes the password only and keeps the second factor.
+- **The key** is stored in `queue.db`, encrypted with a key derived from the host key. It is never in a job, the audit, a log or a host backup. Set it up again after a restore on a new server.
+
+**While two-factor login is off, the dashboard cannot save or use a credential for private images.** The server decides this. Rollback, restart, backup and CI never wait for it, so a site stays repairable. This also holds after the terminal command. The credentials stay stored.
+
+**What it does not protect against:**
+
+- Someone with root on the server, or a compromised agent. A compromised API can still use the session of an operator who is signed in, or pass on a code the moment it is typed.
+- A false sign-in page that passes the password and the code on at once. The code works once, but that is enough for a session.
+- The long wait tells an attacker that the password was right. It can also make the operator wait. The terminal command ends it.
+- A wrong server clock. The codes depend on it. If the server's clock was set back, or is far off when you turn this on, the answer says so and shows the server's time. `keelstead doctor` warns when the clock is not synchronised.
+
 ### Private previews
 
 **New in v0.4.1.** A [private preview](DEPLOYMENT.md#private-preview) is served by the management listener on loopback port 9443, never by the public configuration. It needs the SSH tunnel and a signed-in dashboard.
@@ -125,7 +147,7 @@ Two detail reads at most can inspect Docker at once. They have a two-second insp
 
 ### Shared login limits
 
-The login delay and the 256 outstanding challenges are shared by everyone who can reach loopback port 9443. A local shell user can delay or temporarily block browser login by exhausting the challenge pool or triggering the delay. Local CLI control remains independent. A backwards clock adjustment caps the remaining delay at 30 seconds.
+The login delay and the 256 outstanding challenges are shared by everyone who can reach loopback port 9443. A local shell user can delay or temporarily block browser login by exhausting the challenge pool or triggering the delay. Local CLI control remains independent. A backwards clock adjustment caps the remaining delay at 30 seconds. Wrong codes for [two-factor login](#two-factor-login) have a separate, longer wait, which only someone with the password can start.
 
 The agent buffers anonymous and denial counters by minute and reason, flushing once per second and on clean shutdown. A crash can lose the last second of counts, or more during storage failure. Failed password checks still update the delay and its counter atomically. Account changes, session events, API controls and backup transitions remain transactional. The agent and API units disable core dumps.
 
@@ -133,7 +155,7 @@ The agent buffers anonymous and denial counters by minute and reason, flushing o
 
 The [v0.3.4 access plan](milestones/v0.3.4.md) starts with one trusted operator. In v0.3.4, grant the API service only the operations it needs. Run `keelstead-api` under a dedicated unprivileged identity without Docker group membership, sudo, inventory access or host encryption keys.
 
-- Only Caddy binds the management HTTPS listener, on loopback and disabled by default. Give the API no IP networking. Pass it the Caddy-facing Unix listener and permit a distinct agent socket with a dedicated protocol. Keep Caddy admin, PostgreSQL and root management sockets out of reach. Use an SSH tunnel for remote access and require application login even through the tunnel. Keep both dashboard and API off public site routes. Prevent hosted proxy destinations from targeting management listeners. Require two-factor login and an access review before any public exposure. Two-factor login is planned for v0.4.3.
+- Only Caddy binds the management HTTPS listener, on loopback and disabled by default. Give the API no IP networking. Pass it the Caddy-facing Unix listener and permit a distinct agent socket with a dedicated protocol. Keep Caddy admin, PostgreSQL and root management sockets out of reach. Use an SSH tunnel for remote access and require application login even through the tunnel. Keep both dashboard and API off public site routes. Prevent hosted proxy destinations from targeting management listeners. Require two-factor login and an access review before any public exposure. [Two-factor login](#two-factor-login) arrived in v0.4.3. The access review is still open.
 - Enforce login, sessions and target permissions in the agent. Require [authorization for each request](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html) and each target. Rotate sessions on login, expire and revoke them, protect state changes against CSRF, rate-limit login attempts and test logout. A static bundle or a hidden button grants no authority.
 - Check the local peer and restrict agent requests to named operations. Resolve resource IDs on the host. Recheck grants, revisions and confirmations at execution time. Reject arbitrary host commands, paths and Docker options. Keep emergency CLI capabilities separate from browser permissions.
 - A compromised API can misuse a session or capture a login password and reuse it until reset. The agent defines the maximum allowed actions. Disable management access, revoke sessions and reset from a trusted CLI. Follow the [incident and audit plan](milestones/v0.3.4.md#b--login-sessions-and-audit-from-the-first-event) before restoring access.

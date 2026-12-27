@@ -11,7 +11,8 @@ The [management setup guide](INSTALLATION.md#optional-management-probe) covers t
 | Local root command | Effect |
 |---|---|
 | `keelstead operator create` | Create the single operator with hidden terminal input and confirmation. |
-| `keelstead operator reset` | Replace the password and revoke all sessions, even with the agent stopped. |
+| `keelstead operator reset` | Replace the password and revoke all sessions, even with the agent stopped. [Two-factor login](SECURITY.md#two-factor-login) stays on. |
+| `keelstead operator two-factor --remove` | Turn two-factor login off without a code, for example when the phone is lost. It ends every session, cancels API requests that have not started and is written to the audit. It asks no question. Stored credentials for private images stay, and stay locked until two-factor login is on again. |
 | `keelstead operator revoke` | Revoke all sessions and retain the current password. |
 | `keelstead audit export` | Write redacted JSON Lines to stdout. Store the export privately off-host. |
 | `keelstead api enable` | Check the account, directories, agent and port before enabling the loopback listener. Print the exact probe URL and CA fingerprint after an end-to-end check. Dashboard builds from v0.3.5-dev.1 onward also print the separate dashboard URL. |
@@ -382,7 +383,7 @@ Read the [installation guide](INSTALLATION.md) before running the CLI as root on
 | `keelstead recovery status` | Show pending download, confirmed download or mounted export status. |
 | `keelstead recovery export` | Stream only the pending age ciphertext to redirected output. Run from a workstation over SSH without a pseudo-terminal. |
 | `keelstead recovery confirm --sha256 CHECKSUM` | Compare the downloaded file's digest and clear the pending download on a match. |
-| `keelstead doctor` | Check host paths and permissions, inventory, local key, recovery state, Docker Engine, Caddy, PostgreSQL and MySQL if it is installed. Warn if visitors can be dropped when routes change. |
+| `keelstead doctor` | Check host paths and permissions, inventory, local key, recovery state, Docker Engine, Caddy, PostgreSQL and MySQL if it is installed. Warn if visitors can be dropped when routes change, or if the server clock is not synchronised. |
 | `keelstead version` | Print the build version on the workstation or server. |
 
 ### Exit codes
