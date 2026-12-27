@@ -4,7 +4,9 @@ import { reactive, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Failure, request, validID, validServerSettings } from '../api'
 import { reserveAddress } from '../preview'
-import { setupProblem, setupsReady, setupUpgrade, setupView } from '../setup'
+import { commandResult } from '../commandResults'
+import { commandsReady, setupProblem, setupsReady, setupUpgrade, setupView } from '../setup'
+import { upgradeNote } from '../siteMessages'
 import { reviewed } from '../update'
 import { setupRequest, sourceName, suppliedNames } from '../../dashboard/siteDraft.js'
 import { followJob, lost } from './updates.js'
@@ -17,11 +19,13 @@ const same = (a, b) => [...(a || [])].sort().join() === [...b].sort().join()
 export function siteSetup({ s, c, go }) {
   const route = useRoute()
   const router = useRouter()
-  let open, given
+  let open, given, asked
   const flow = reactive({
     // null until the server has said which saved data it runs on.
     ready: null, command: setupUpgrade, image: imageLookup(c),
     busy: false, problem: '', field: '', retry: false, name: '', job: '', site: '', view: null, needs: null, registered: false,
+    // Saved commands need a newer inventory. Until then a site has none.
+    commands: null, commandsNote: '',
     create, edited, choose, proceed, reserve
   })
   s.setup = flow
@@ -31,7 +35,7 @@ export function siteSetup({ s, c, go }) {
 
   watch(() => [s.login, s.area], async ([login, area], _, cleanup) => {
     if (login) {
-      open = given = undefined
+      open = given = asked = undefined
       flow.image.type('')
       Object.assign(flow, { ready: null, problem: '', retry: false, name: '', view: null, needs: null })
     }
@@ -40,7 +44,10 @@ export function siteSetup({ s, c, go }) {
     cleanup(() => flight.abort())
     try {
       const x = await request('server/settings', flight.signal)
-      if (!flight.signal.aborted && validServerSettings(x)) flow.ready = setupsReady(x.inventorySchema)
+      if (flight.signal.aborted || !validServerSettings(x)) return
+      flow.ready = setupsReady(x.inventorySchema)
+      flow.commands = commandsReady(x.inventorySchema) ? {} : null
+      flow.commandsNote = flow.commands ? '' : upgradeNote('32')
     } catch (e) {
       // The server still refuses what it cannot save.
       if (!flight.signal.aborted) c.lookupFailure(e)
@@ -64,7 +71,7 @@ export function siteSetup({ s, c, go }) {
       flow.retry = !!open?.uncertain
       if (e.plan) {
         const { missing = [], missingKey = false, requires = [], migrationCannotUndo = false } = e.plan
-        flow.needs = { variables: flow.needs?.variables || missing, key: flow.needs?.key || missingKey, password: requires.includes('password'), partial: migrationCannotUndo }
+        flow.needs = { variables: flow.needs?.variables || missing, key: flow.needs?.key || missingKey, password: requires.includes('password'), partial: migrationCannotUndo, ...(e.plan.retryMigration && { again: true }) }
         return
       }
       flow.field = e.field || ''
@@ -80,7 +87,7 @@ export function siteSetup({ s, c, go }) {
     const address = await reserveAddress(c.applicationRequest, signal)
     f.previewAddress ||= address
   }
-  function create(f) {
+  function create(f, password = '') {
     if (flow.ready === false) return (flow.problem = setupProblem(new Failure(409, 'setup_upgrade')))
     return submit(async (signal) => {
       if (!flow.retry) {
@@ -88,12 +95,17 @@ export function siteSetup({ s, c, go }) {
         const name = f.private ? f.previewAddress.split(':')[0] : f.domain
         const found = await flow.image.resolve(sourceName(f), signal)
         const names = suppliedNames(f)
-        open = reviewed(c.applicationRequest, {
-          id: '', action: 'setup', selection: setupRequest(f, found.digest),
-          accept: (p) => p.action === 'setup' && validID(p.draftId) && validID(p.environmentId) && p.domain === name &&
+        const selection = setupRequest(f, found.digest), set = selection.commandSet
+        const texts = set ? [set.migration, ...set.commands].filter(Boolean).map((x) => x.text) : []
+        asked = {
+          id: '', action: 'setup', selection, password,
+          // A new site has no address yet, so its review names it.
+          target: (p) => p.environmentId,
+          accept: (p) => p.action === 'setup' && JSON.stringify((p.commands || []).map((x) => x.text)) === JSON.stringify(texts) && validID(p.draftId) && validID(p.environmentId) && p.domain === name &&
             p.release === found.digest && p.repository === found.repository && same(p.supplied, names),
           body: (p) => ({ draftId: p.draftId, planDigest: p.planDigest })
-        })
+        }
+        open = reviewed(c.applicationRequest, asked)
         flow.name = name
       }
       try {
@@ -105,7 +117,7 @@ export function siteSetup({ s, c, go }) {
           throw new Failure(e.status, 'address_expired')
         }
         throw e
-      }
+      } finally { if (asked) asked.password = '' }
     })
   }
   // An edited form is a new request, never a repeat of the last one.
@@ -122,7 +134,7 @@ export function siteSetup({ s, c, go }) {
     const flight = new AbortController()
     cleanup(() => flight.abort())
     try {
-      const view = await followJob(job, flight.signal, (j) => isSetup(j.operation), (j) => setupView(j, j.domain || flow.name || 'your site'), (v, j) => {
+      const view = await followJob(job, flight.signal, (j) => isSetup(j.operation), (j) => ({ ...setupView(j, j.domain || flow.name || 'your site'), commands: commandResult(j) }), (v, j) => {
         if (j.domain) flow.name = j.domain
         flow.site = j.environmentId
         flow.registered ||= j.siteActive

@@ -4,6 +4,7 @@
 import { computed, reactive, watch } from 'vue'
 import { useDashboard } from '../../dashboard/context.js'
 import { keyError, valueError } from '../../dashboard/siteDraft.js'
+import CommandResults from '../../dashboard/CommandResults.vue'
 import OperatorPassword from './OperatorPassword.vue'
 
 const { s, go } = useDashboard()
@@ -45,7 +46,8 @@ async function proceed() {
           <UInput v-model="given.key" type="password" autocomplete="new-password" class="controlField" variant="none" placeholder="base64:…" required />
         </label>
         <template v-if="flow.needs.password">
-          <p>The database already has tables. Migrations can change or remove data.</p>
+          <p v-if="flow.needs.again">The previous migration failed or its result is unknown. Check your database before trying again.</p>
+          <p v-else>The database already has tables. Migrations can change or remove data.</p>
           <p v-if="flow.needs.partial">MySQL may keep partial table changes if a migration fails. Use the verified backup to recover.</p>
           <OperatorPassword v-if="!flow.retry" v-model="given.password" />
         </template>
@@ -71,6 +73,7 @@ async function proceed() {
           <code v-if="v.code">Result {{ v.code }}</code>
         </details>
       </section>
+      <CommandResults v-if="v.commands" class="card pad" :result="v.commands" @backup="go('Backups', { id: flow.site })" />
       <div v-if="v.actions.length && !flow.needs" class="row wrap flowButtons">
         <UButton v-for="(action, i) in v.actions" :key="action" :class="i ? 'btn' : 'primary'" variant="link" :disabled="flow.busy" @click="flow.choose(action)">
           {{ action === 'continue' && flow.retry ? 'Retry same request' : labels[action] }}

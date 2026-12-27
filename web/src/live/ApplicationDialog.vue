@@ -177,7 +177,7 @@ onUnmounted(() => controller.abort())
     </template>
     <p v-else-if="!plan && waiting" role="status">Checking the previous release…</p>
     <template v-else-if="plan && !blocked">
-      <p v-if="rollback">Traffic will switch to the earlier release. The site keeps the variables it is using now. Changes saved for later stay pending. Database changes and uploads stay in place. Rolling back again can restore the failing release.</p>
+      <p v-if="rollback">Traffic will switch to the earlier release. The site keeps the variables it is using now. Changes saved for later stay pending. Database changes and uploads stay in place. Rolling back again can restore the failing release.{{ model.site.container ? ' Rollback runs no commands.' : '' }}</p>
       <template v-else>
         <div class="registrationDomain">Check the domain<strong>{{ spec.domain }}</strong></div>
         <p>Registration creates a site at revision 0. Nothing is deployed and no database is created. Capacity is checked at deployment.</p>

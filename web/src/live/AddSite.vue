@@ -46,19 +46,21 @@ const flow = reactive({
   image: computed(() => (connected.value ? setup.image : null)),
   busy: computed(() => connected.value && setup.busy),
   retry: computed(() => connected.value && setup.retry),
+  commands: computed(() => (connected.value ? setup.commands : null)),
+  commandsNote: computed(() => (connected.value ? setup.commandsNote : '')),
   locked: computed(() => (connected.value && setup.ready === false ? setup.command : '')),
   show,
   choose(name) {
     if (selectType(flow.form, name)) show('configure')
   },
-  submit() {
+  submit({ password } = {}) {
     if (isWordPress(flow.form)) return
     const wrong = validateDraft(flow.form, checkDomain)
     if (wrong) {
       if (wrong === databaseNameProblem(flow.form)) flow.expanded.advanced = true
       flow.error = wrong
     }
-    else if (connected.value) return setup.create(flow.form)
+    else if (connected.value) return setup.create(flow.form, password)
     else show('summary')
   }
 })

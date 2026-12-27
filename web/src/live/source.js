@@ -20,6 +20,7 @@ import { databaseFrom, variablesFrom } from './records.js'
 import { siteAccess } from './access.js'
 import { siteData } from './data.js'
 import { siteSetup } from './setup.js'
+import { commandResult } from '../commandResults'
 import { keepOps, siteOps } from './ops.js'
 import { keepRuntimeState, siteRuntime } from './runtimeSettings.js'
 import { siteUpdates, sleep } from './updates.js'
@@ -378,6 +379,8 @@ function siteFrom(x) {
     workers: [],
     workerHealth: x.workers,
     expiryAlert: x.expiryAlert,
+    cronFailing: x.cronFailing || [],
+    ciSkipped: x.ci_skipped_commands === true,
     scheduler: false,
     schedulerLabel: 'Unknown',
     releases: [],
@@ -494,7 +497,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
   const route = useRoute()
   const c = useConsole({ allSites: true, accepted: (id, jobId, revision) => follow(id, jobId, revision) })
   provide('deploymentFailure', c.lookupFailure)
-  const updates = siteUpdates({ s, c, curr, note, go: (...args) => go(...args), openDialog: (site, action) => review(site, action),
+  const updates = siteUpdates({ s, c, curr, note, go: (...args) => go(...args), openDialog: (site, action, candidate) => review(site, action, candidate),
     confirm, checkDomain: domain => domainError(domain, validDomain, exists) })
   siteSetup({ s, c, go: (...args) => go(...args) })
   const data = siteData({ s, c, curr, act: updates.act })
@@ -710,6 +713,8 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
           if (job.id !== id || !validSummary(job)) throw new Failure()
           panel.title = jobName(job) + ' · ' + statusLabel(job.state)
           panel.facts = jobFacts(job)
+          panel.commandResult = commandResult(job)
+          panel.commandSite = target
           if (job.archiveId) panel.facts.push(['Archive',job.archiveId])
           panel.tracking = !finished(job) && job.state !== 'incompatible'
           panel.text = panel.tracking ? 'Closing this dialog leaves the job running. Find it in Activity.' : jobText(job)
@@ -807,13 +812,14 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
       shown.cancelJob = offerCancel(job)
       shown.title = jobName(job) + ' · ' + statusLabel(job.state)
       shown.facts = jobFacts(job)
+      shown.commandResult = commandResult(job)
       shown.registered = registered(job)
       shown.text = jobText(job)
       return
     }
     confirm(jobName(job) + ' · ' + statusLabel(job.state), jobText(job), 'Done', () => {}, {
       jobId: job.id, cancelJob:offerCancel(job), registered: registered(job),
-      facts: jobFacts(job)
+      facts: jobFacts(job), commandResult: commandResult(job), commandSite: { id: job.environmentId }
     })
   })
   // Idle or hidden pages stop refreshing: say so in the open dialog.
@@ -1444,7 +1450,7 @@ const connected = {
     'Storage & backups': ['Disk usage', 'Server recovery points', 'Schedules', 'Destinations', 'Restore', 'Retired sites'],
     Activity: ['Jobs', 'Audit trail', 'Deployments']
   },
-  panels: ['System services', 'Runtimes', 'Disk usage', 'Server recovery points', 'Destinations', 'Retired sites', 'Panel access', 'Users & roles', 'Audit trail', 'General', 'Recovery', 'Updates', 'Database servers', 'Release history', 'Build settings', 'Migrations', 'Deployments', 'Domains', 'Databases', 'Database users', 'Worker groups', 'Scheduler', 'Recovery points', 'Schedules', 'Restore', 'Runtime', 'Environment']
+  panels: ['System services', 'Runtimes', 'Disk usage', 'Server recovery points', 'Destinations', 'Retired sites', 'Panel access', 'Users & roles', 'Audit trail', 'General', 'Recovery', 'Updates', 'Database servers', 'Release history', 'Build settings', 'Commands', 'Migrations', 'Deployments', 'Domains', 'Databases', 'Database users', 'Worker groups', 'Scheduler', 'Recovery points', 'Schedules', 'Restore', 'Runtime', 'Environment']
 }
 
 export default { s, host, actions: liveActions, connected }

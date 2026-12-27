@@ -152,6 +152,7 @@ function toggle(section) {
             <span :class="{ deploymentWarning: item.candidateStep === 'failed' }">Candidate · {{ steps[item.candidateStep] }}</span>
             <span :class="{ deploymentWarning: item.routeStep === 'failed' }">Traffic · {{ steps[item.routeStep] }}</span>
           </div>
+          <p v-if="item.code === 'ci_skipped_commands'">This version came from CI. Commands did not run.</p>
           <code>{{ item.digest }}</code>
         </article>
       </template>

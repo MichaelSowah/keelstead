@@ -5,6 +5,7 @@ import { computed, watch } from 'vue'
 import { useDashboard } from '../../dashboard/context.js'
 import DeployUpdate from '../../dashboard/DeployUpdate.vue'
 import { releaseDigest } from '../update'
+import CommandResults from '../../dashboard/CommandResults.vue'
 import OperatorPassword from './OperatorPassword.vue'
 import '../../dashboard/styles/flow.css'
 
@@ -46,6 +47,7 @@ const icons = { done: 'circle-check', running: 'loader', failed: 'circle-alert',
             <code v-if="v.code">Result {{ v.code }}</code>
           </details>
         </section>
+        <CommandResults v-if="v.commands" class="card pad" :result="v.commands" @backup="go('Backups', curr)" />
         <div v-if="v.actions.length" class="row wrap flowButtons">
           <UButton v-for="(action, i) in v.actions" :key="action" :class="i ? 'btn' : 'primary'" variant="link" :disabled="flow.busy" @click="flow.choose(action)">
             {{ label(action) }}

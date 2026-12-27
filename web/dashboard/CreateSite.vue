@@ -51,7 +51,7 @@ function singleLine(event) {
 }
 const commandError=computed(()=>setError(f.value.commandSet))
 const savingCommands=computed(()=>container.value&&!!list(f.value.commandSet).length)
-watch(()=>[f.value,laravel.value,f.value.database,f.value.migrate,f.value.type],([draft,isLaravel,db,migrate])=>{
+watch(()=>[f.value,laravel.value,f.value.database,f.value.migrate,f.value.type,flow.commands],([draft,isLaravel,db,migrate])=>{
   if(!flow.commands||draft.type==null)return
   if(!container.value){delete draft.commandSet;return}
   draft.commandSet??=blankSet()
@@ -270,7 +270,10 @@ async function submit(event) {
             <summary>Commands</summary>
             <CommandFields :model-value="f.commandSet" :inspect="flow.commands.inspect" :no-database="!f.database" @update:model-value="changeCommands"/>
           </details>
-          <UButton v-else variant="link" class="btn" disabled title="Not connected yet">Commands · Not connected yet</UButton>
+          <template v-else>
+            <UButton variant="link" class="btn" disabled :title="flow.commandsNote || 'Not connected yet'">Commands{{ flow.commandsNote ? '' : ' · Not connected yet' }}</UButton>
+            <small v-if="flow.commandsNote">{{ flow.commandsNote }}</small>
+          </template>
           <details :open="flow.expanded.variables" @toggle="flow.expanded.variables = $event.target.open">
             <summary>
               Environment variables <span v-if="f.vars.length">({{ f.vars.length }})</span>
@@ -446,7 +449,7 @@ async function submit(event) {
         </p>
         <p v-if="commandError" class="red" role="alert">Commands · {{commandError}}</p>
         <div v-if="savingCommands" class="taskHint taskGap">Approve these commands once. They run before each new version goes online.</div>
-        <OperatorFields v-if="savingCommands" :sample="!s.live"/>
+        <OperatorFields v-if="savingCommands && !(s.live && flow.retry)" :sample="!s.live"/>
         <UButton type="submit" variant="link" class="primary" :disabled="!!commandError || unavailable || flow.busy || !!flow.locked">
           <Icon :name="f.private ? 'lock-keyhole' : 'rocket'" />
           {{

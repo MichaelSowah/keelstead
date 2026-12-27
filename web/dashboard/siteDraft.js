@@ -1,3 +1,4 @@
+import { list } from './commands.js'
 // Pure form state and validation, shared by the console and the design review.
 import { types } from './data.js'
 import { nameProblem } from './database.js'
@@ -68,6 +69,8 @@ export function valueError(name, value) {
 // The creation request. The server accepts exactly these fields.
 export function setupRequest(f, digest) {
   const laravel = isLaravel(f)
+  const plain = ({ text, limit }) => ({ text, limit })
+  const saved = f.commandSet && list(f.commandSet)
   return {
     type: types[f.type][0].toLowerCase(),
     preset: f.preset.toLowerCase(),
@@ -85,7 +88,14 @@ export function setupRequest(f, digest) {
       ...(f.databaseEngine === 'mysql' && { databaseEngine: 'mysql' }),
       ...(f.databaseName.trim() && { databaseName: f.databaseName.trim() })
     }),
-    migrate: laravel && f.database && f.migrate,
+    // Saved commands name their own migration.
+    migrate: !saved && laravel && f.database && f.migrate,
+    ...(saved?.length && {
+      commandSet: {
+        migration: f.commandSet.migration.text.trim() ? plain(f.commandSet.migration) : null,
+        commands: f.commandSet.commands.map(plain)
+      }
+    }),
     ...(laravel && {
       encryptionKey: { mode: f.keyMode, ...(f.keyMode === 'existing' && { value: f.keyValue }) }
     }),

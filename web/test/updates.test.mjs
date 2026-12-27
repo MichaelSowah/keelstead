@@ -35,6 +35,7 @@ async function openConsole(t, ready = true) {
     const path = url.replace('/api/v1/', '')
     const [, id, verb] = path.split('/')
     const body = path.startsWith('jobs/') ? server.jobs[id]
+      : verb === 'commands' ? server.commands
       : verb === 'activity' ? { items: server.activity[id] }
       : verb === 'candidate' ? { environmentId: id, candidate: { id: server.candidate, step: 'ready', digest: 'sha256:' + 'c'.repeat(64), kind: 'image', runtime: '', folder: '', files: null } }
       : { environmentId: id, repository: 'ghcr.io/team/shop', origins: [], truncated: false }
@@ -44,7 +45,7 @@ async function openConsole(t, ready = true) {
   // Signing out ends everything a test left running.
   t.after(async () => { s.login = true; await nextTick() })
   const curr = { get value() { return sites.find((x) => x.id === s.sid) } }
-  const notes = []
+  const notes = [], opened = []
   const c = {
     site: { get value() { return { id: s.sid } } }, refreshed: 0,
     lookupFailure() {}, async refresh() { this.refreshed++ },
@@ -54,7 +55,7 @@ async function openConsole(t, ready = true) {
       if (action === 'images/lookup') { server.lookups.push(body.image); return { repository: server.found, digest: 'sha256:' + 'e'.repeat(64), platform: 'linux/arm64', checkedAt: '' } }
       if (action === 'reauth') { server.reauth.push(body); return }
       if (action === 'update') server.updates.push(body)
-      if (!key) return { action, domain: 'shop.test', revision: 7, publish: false, requires: body.migrate ? ['password'] : [], planDigest: 'd'.repeat(64), candidateId: body.candidateId || '' }
+      if (!key) return { action, domain: 'shop.test', revision: 7, publish: false, requires: body.migrate ? ['password'] : [], planDigest: 'd'.repeat(64), candidateId: body.candidateId || '', ...server.plan?.(action, body) }
       server.sent.push([action, body.candidateId])
       await server.hold
       if (server.refuses) throw new Failure(409, server.refuses)
@@ -65,8 +66,8 @@ async function openConsole(t, ready = true) {
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/sites/:id', name: 'site', component: {} }] })
   await router.push({ name: 'site', params: { id: shop } })
   const app = createSSRApp({}).use(router)
-  const flow = app.runWithContext(() => siteUpdates({ s, c, curr, go: async () => {}, note: (x) => notes.push(x), openDialog() {} }))
-  return { s, c, server, job, router, flow, notes, site: sites[0], update: s.update,
+  const flow = app.runWithContext(() => siteUpdates({ s, c, curr, go: async () => {}, note: (x) => notes.push(x), openDialog(site, action, candidate) { opened.push([action, candidate?.id]) } }))
+  return { opened, s, c, server, job, router, flow, notes, site: sites[0], update: s.update,
     async visit(area, sid = s.sid) { Object.assign(s, { area, sid }); await nextTick() } }
 }
 const interrupted = { resultCode: 'ready_to_continue', stages: stages('done', 'done', 'done', 'failed'), next: 'continue', candidateId: a }
@@ -253,4 +254,77 @@ test('schema 28 deploys without a label or migrations', async (t) => {
   Object.assign(plan, { source: 'sha256:' + 'a'.repeat(64), migrate: true })
   await update.deploy()
   assert.deepEqual(server.updates[0], { digest: 'sha256:' + 'a'.repeat(64), backup: true })
+})
+
+const command = (position, text) => ({ position, migration: !position, text, words: text.split(' '), limit: 5 })
+const set = (more) => ({ set: 3, approved: true, migration: { text: 'php migrate', limit: 5 }, commands: [{ text: 'php sync', limit: 5 }, { text: 'php warm', limit: 5 }], ...more })
+const listed = (action, body) => action === 'update' && ({ set: 3, commands: [command(0, 'php migrate'), command(1, 'php sync'), command(2, 'php warm')].map((x) => ({ ...x, include: !(body.omit || []).includes(x.position) })) })
+async function openCommands(t, more) {
+  const x = await openConsole(t)
+  x.site.db = [{ Database: 'app' }]
+  Object.assign(x.server, { commands: set(more), plan: listed })
+  await x.router.push({ hash: '#deploy-update' })
+  await x.visit('update')
+  await until(() => x.update.plan?.repository && !x.update.plan.reading, 'no form')
+  x.update.plan.source = 'sha256:' + 'a'.repeat(64)
+  return { ...x, plan: x.update.plan }
+}
+test('the saved commands are listed, and what is left out is named', async (t) => {
+  const { server, plan, update } = await openCommands(t)
+  assert.deepEqual(plan.commands.map((x) => [x.position, x.migration, x.include]), [[0, true, true], [1, undefined, true], [2, undefined, true]])
+  assert.deepEqual([plan.migrate, plan.backup], [true, true])
+  plan.commands[2].include = false
+  await update.deploy({})
+  assert.deepEqual(server.updates[1], { digest: 'sha256:' + 'a'.repeat(64), label: 'Release r8', backup: true, omit: [2], expectedRevision: 7, planDigest: 'd'.repeat(64) })
+  assert.equal(server.reauth.length, 0)
+})
+test('commands that nobody approved after a restore run only when confirmed', async (t) => {
+  const { server, plan, update } = await openCommands(t, { approved: false })
+  assert(plan.commands.every((x) => !x.include))
+  await update.deploy({})
+  assert.deepEqual(server.updates[0].omit, [0, 1, 2])
+})
+test('a set that changed is shown before anything runs', async (t) => {
+  const { server, plan, update } = await openCommands(t)
+  server.commands = set({ set: 4, commands: [{ text: 'php other', limit: 5 }] })
+  server.plan = () => ({ set: 4, commands: [command(0, 'php migrate'), command(1, 'php other')] })
+  await update.deploy({})
+  assert.equal(server.updates.length, 1)
+  assert.match(plan.error, /changed\. Nothing was done/)
+  assert.deepEqual(plan.commands.map((x) => x.text), ['php migrate', 'php other'])
+})
+test('a migration after an unclear one asks for the password, once', async (t) => {
+  const { server, plan, update } = await openCommands(t)
+  server.plan = (action, body) => ({ ...listed(action, body), retryMigration: true, requires: ['password'] })
+  await update.deploy({})
+  assert.deepEqual([plan.retryMigration, plan.error, server.updates.length], [true, '', 1])
+  await update.deploy({ password: 'typed' })
+  assert.equal(server.reauth[0].password, 'typed')
+  assert.equal(server.updates.length, 3)
+  assert(!JSON.stringify([server.updates, plan]).includes('typed'))
+})
+test('an older inventory keeps its own migration choice and names the upgrade', async (t) => {
+  const { plan } = await openCommands(t, { set: 0, migration: null, commands: [], upgrade: 'keelstead inventory upgrade --to=32' })
+  assert.deepEqual([plan.commands, plan.canSave], [undefined, false])
+  assert.match(plan.commandNote, /--to=32/)
+})
+test('continue shows commands that were saved after the version was prepared', async (t) => {
+  const x = await openConsole(t)
+  x.server.candidate = a
+  x.server.plan = (action) => action === 'activate' ? { set: 1, commands: [command(1, 'php sync')] } : {}
+  x.job(update, 'update', 'failed', interrupted)
+  await x.router.push({ hash: '#deploy-update/' + update })
+  await x.visit('update')
+  await until(() => x.update.view?.actions.includes('continue'), 'no choice offered')
+  await x.update.choose('continue')
+  assert.deepEqual([x.server.sent, x.opened], [[], [['activate', a]]])
+})
+test('put online says when the saved commands are newer', async (t) => {
+  const x = await openConsole(t)
+  x.server.plan = (action, body) => action === 'publish' ? { newDomain: body.domain, dns: 'here', commandsChanged: true } : {}
+  const going = x.flow.act(x.site, 'publish', { domain: 'new.example.com' })
+  await until(() => x.server.jobs[restart], 'not sent')
+  x.job(restart, 'publish', 'succeeded', { resultCode: 'complete', domain: 'new.example.com' })
+  await going
+  assert.match(x.update.results[shop].text, /The new commands run with the next deployment\.$/)
 })

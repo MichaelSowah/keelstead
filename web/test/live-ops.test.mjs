@@ -216,3 +216,44 @@ test('applying confirms the lines on screen, and an older version becomes the dr
   await r.version(3)
   assert.deepEqual([r.draft.limit, r.refresh], [8, refresh + 1])
 })
+
+const line = (text, limit = 5, missing = false) => ({ text, limit, words: text.split(' '), missing })
+const saved = (more = {}) => ({ set: 3, approved: true, saved: '2026-12-01T10:00:00Z', migration: line('php artisan migrate --force', 15), commands: [line('php artisan app:sync')], database: 'shop', ...more })
+test('saving commands asks for the password, sends plain lines and runs nothing', async (t) => {
+  const { api, ops } = await openConsole(t, 'Deployments', { commands: saved() })
+  const m = ops.commands
+  await settled(() => !m.loading)
+  assert.deepEqual([m.set, m.approved, m.migration.text, m.commands.length], [3, true, 'php artisan migrate --force', 1])
+  api.plans['commands-save'] = ({ commandSet }) => ({ ...asks, set: current, commands: [commandSet.migration, ...commandSet.commands].filter(Boolean).map((c, i) => ({ ...c, position: i, missing: false })) })
+  let current = 3
+  api.answers.commands = saved({ set: 4 })
+  await m.save({ set: 3, migration: null, commands: [{ ...line('php -v'), extra: 1 }], password: 'long password' })
+  assert.deepEqual(api.sent[0][1], { commandSet: { migration: null, commands: [{ text: 'php -v', limit: 5 }] } })
+  assert.deepEqual(api.sent.map(([a]) => a), ['commands-save', 'reauth!', 'commands-save!'])
+  assert.deepEqual([m.done, m.set, m.busy], ['Commands saved. Nothing ran.', 4, false])
+  assert(!JSON.stringify(m).includes('long password'))
+  // Somebody else saved another set meanwhile.
+  current = 4
+  await m.save({ set: 3, migration: null, commands: [], password: 'long password' })
+  assert.match(m.error, /changed\. Review/)
+})
+test('a program is looked up once, and never during a change', async (t) => {
+  const { api, ops } = await openConsole(t, 'Deployments', { commands: saved({ commands: [line('gone --all', 5, true)] }) })
+  const m = ops.commands
+  await settled(() => !m.loading)
+  assert.deepEqual([m.inspect('gone'), m.inspect('php'), m.inspect('')], [true, false, false])
+  api.plans['commands-save'] = ({ commandSet }) => ({ ...asks, set: 3, commands: commandSet.commands.map((c) => ({ ...c, position: 1, missing: c.text === "'no such'" })) })
+  assert.equal(m.inspect('no such'), false)
+  assert.equal(m.inspect('no such'), false)
+  await settled(() => m.inspect('no such'))
+  assert.equal(api.sent.length, 1)
+  m.inspect('later')
+  await m.save({ set: 3, migration: null, commands: [], password: 'x' })
+  await wait(750)
+  assert(!api.sent.some(([, b]) => JSON.stringify(b).includes('later')))
+})
+test('an older inventory shows the commands closed, and names the upgrade', async (t) => {
+  const { ops } = await openConsole(t, 'Deployments', { commands: { set: 0, approved: false, migration: null, commands: [], upgrade } })
+  await settled(() => !ops.commands.loading)
+  assert.match(ops.commands.locked, /--to=32/)
+})

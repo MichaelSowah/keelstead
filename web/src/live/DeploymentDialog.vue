@@ -2,8 +2,9 @@
 import RuntimeFields from './RuntimeFields.vue'
 import PublishWarning from "./PublishWarning.vue"
 import FolderNotes from './FolderNotes.vue'
+import PlanCommands from './PlanCommands.vue'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { Failure, validID } from '../api'
+import { Failure, request, validID } from '../api'
 import { readSources } from '../deployments'
 import { readSettings } from '../console'
 import { folderName, folderProblem, folderReview, upgradeCommand } from '../folders'
@@ -84,6 +85,37 @@ const row=runtime?.row
 const fields=ref({group:row?.group||'',replicas:row?.desired||1,drainSeconds:30,definitionId:'',queues:''})
 const runtimeEdit=runtime && ['worker-scale','worker-enable','scheduler-enable'].includes(verb)
 const timer = model.timer
+// Saved commands run before a new version goes online. The list stays on screen
+// while the server reviews another choice.
+const omit = ref([])
+const listed = ref(null)
+const refusedCommands = ref('')
+const migrating = computed(() => !!review.value?.commands?.some((x) => x.migration && x.include))
+async function include(position, on) {
+  const before = omit.value
+  omit.value = on ? before.filter((n) => n !== position) : [...before, position]
+  await again()
+  if (!review.value && !signal.aborted) omit.value = before
+}
+async function again() {
+  review.value = null
+  key = submission = undefined
+  password.value = ''
+  await submit()
+}
+async function leaveOut() {
+  if (refusedCommands.value === 'migration_needs_deployment') omit.value = [...new Set([...omit.value, 0])]
+  else {
+    try {
+      const x = await request('environments/' + site.id + '/commands', signal)
+      omit.value = [...(x.migration ? [0] : []), ...x.commands.map((_, i) => i + 1)]
+    } catch (e) {
+      if (!signal.aborted) { problem.value = 'Could not read the saved commands. Try again.'; model.failure(e) }
+      return
+    }
+  }
+  await again()
+}
 // A new schedule starts empty. A suggested time is easy to save by mistake
 // after changing only the minutes.
 const daily=ref(timer?.old?.daily || '')
@@ -137,7 +169,7 @@ const input = computed(() => {
     case 'stage-prepare': return { stageDomain: stageName.value.trim() }
     case 'stage-create': return { stageDomain: site.prepared.domain, baselineId: site.prepared.id }
     case 'stage-seed': return { stageDomain: site.prepared.domain, baselineId: site.prepared.id, policyId: site.prepared.policy }
-    case 'activate': return { candidateId: candidate.id, visibility: visibility.value }
+    case 'activate': return { candidateId: candidate.id, visibility: visibility.value, ...(omit.value.length && { omit: omit.value }) }
     case 'discard': return { candidateId: candidate.id }
     case 'root': return { folder: model.folder || null }
     case 'launch': return site.container ? { digest: value.value.trim(),
@@ -179,7 +211,7 @@ const facts = computed(() => {
   ].filter(([,v])=>v)
   if (promotion) return [['Checked (UTC)', p.checkedAt], ['From staging', p.stageDomain + ' · r' + p.stageRevision],
     ['To production', site.name + ' · r' + p.revision], ['Visibility', p.visibility], ['Release',p.release],
-    ['Runtime',p.runtime],['Upstream',p.origin],['Pinned address',p.address],...placed.value.facts,...servingChanges(p.running,p.next),['Schema','No pending migrations'],
+    ['Runtime',p.runtime],['Upstream',p.origin],['Pinned address',p.address],...placed.value.facts,...servingChanges(p.running,p.next),['Schema',migrating.value?'The saved migration runs':'No pending migrations'],
     ['Only in staging',p.onlyStage?.join(', ')],['Only in production',p.onlyProduction?.join(', ')],['Production settings','r'+p.config], ['Memory',site.container ? p.memoryMiB+' MiB' : ''],
     ['Worker drain',site.container ? p.workers + ' workers · Scheduler ' + (p.scheduler ? 'enabled' : 'disabled') : '']].filter(([,v])=>v)
   if (copying || policy) return [['Production',p.stageDomain],['Private copy',p.domain],['Baseline',p.baselineId],['Staging revision','r'+p.revision],...(copying ? [['Production revision','r'+p.stageRevision],['Maximum','1 GiB · 10,000 entries · 30 minutes']] : [['Retirement',manual?'Manual':verb.slice(13)+' days after acceptance'], ...(!manual && p.ifAcceptedNow ? [['If accepted now',new Date(p.ifAcceptedNow*1000).toISOString().replace('T',' ').replace('.000Z',' UTC')]] : []), ['Data','Retained until permanent removal']])]
@@ -215,6 +247,8 @@ const ready = computed(() => {
 })
 function edit() {
   if (review.value?.publish) model.title = 'Activate release'
+  omit.value = []
+  listed.value = null
   domainBlur.value = sourceBlur.value = false
   review.value = null
   domain.value = password.value = problem.value = ''
@@ -224,7 +258,7 @@ function edit() {
 async function submit() {
   if (!ready.value) return
   busy.value = true
-  problem.value = ''
+  problem.value = refusedCommands.value = ''
   locked.value = null
   let sent = false
   let p = review.value
@@ -242,6 +276,7 @@ async function submit() {
       const more = needs(result.requires)
       if (single && !more.domain && !more.password && !result.publish) p = result
       else review.value = result
+      listed.value = result.commands?.length ? { commands: result.commands, approved: !!result.approved, retryMigration: !!result.retryMigration } : null
       if (promotion) {
         if (model.promoting && result.planDigest !== model.checkedPlan) {
           site.stage.checks = false
@@ -301,6 +336,7 @@ async function submit() {
     if (e.code === 'reauth_required') uncertain.value = false
     if (uncertain.value) review.value = p
     else if (!review.value) key = submission = undefined
+    if (action === 'activate' && !sent && ['migration_needs_deployment', 'commands_unapproved'].includes(e.code)) refusedCommands.value = e.code
     if (model.access && action === 'launch') locked.value = refusedAccess(e, approved.value)
     problem.value = uncertain.value ? 'This may have been accepted. Retry safely with the same request or check Activity.'
       : servingRefusal(e) || errors[e.code] || (e.status === 429 ? 'Please wait ' + e.delay + ' seconds before trying again.' : e.message || 'Check the site and try again.')
@@ -361,7 +397,7 @@ onUnmounted(() => { password.value = ''; controller.abort() })
       <p v-if="timer.old?.next">Next run {{ timer.old.next }}</p>
       <p v-if="timer.old?.last">Last attempt {{ timer.old.last }}</p>
     </template>
-    <template v-if="!review">
+    <template v-if="!review && !listed">
       <RuntimeFields v-if="runtimeEdit" :verb="verb" :fields="fields" :runtime="runtime"/>
       <small v-if="invalidRuntime" role="status">{{ invalidRuntime }}</small>
       <label v-if="action === 'stage-prepare'">Staging domain
@@ -402,7 +438,7 @@ onUnmounted(() => { password.value = ''; controller.abort() })
         <UInput v-model="value" class="controlField" variant="none" type="number" :min="site.type === 0 ? 256 : 128" max="65536" required />
       </label>
     </template>
-    <template v-else>
+    <template v-else-if="review">
       <dl :class="{ retirementFacts: retiring }"><div v-for="[k,v] in facts" :key="k"><dt>{{ k }}</dt><dd>{{ v }}</dd></div></dl>
       <FolderNotes :notes="placed.warnings" />
       <p v-if="promotion && site.container">Production keeps its settings. Matching names may have different values. Staging-only settings could be required by this release.</p>
@@ -414,7 +450,7 @@ onUnmounted(() => { password.value = ''; controller.abort() })
       <p v-if="expired" role="alert">Checks expired. Close and run checks again.</p>
       <template v-if="promotion && !checking">
         <p class="caution">Keelstead will verify a production backup, drain workers and switch traffic. Production data, settings, uploads and scheduler ownership stay in production. Rollback changes the release only.</p>
-        <UCheckbox class="choice" v-if="site.container" v-model="schema" :disabled="uncertain" label="I confirm the database schema is unchanged" />
+        <UCheckbox class="choice" v-if="site.container" v-model="schema" :disabled="uncertain" :label="migrating ? 'I confirm that the saved migration makes every database change of this release' : 'I confirm the database schema is unchanged'" />
       </template>
       <PublishWarning v-if="!checking && review.publish" v-model="acknowledged" />
       <label v-if="asks.domain && !checking">Type {{ site.name }} to confirm
@@ -426,6 +462,7 @@ onUnmounted(() => { password.value = ''; controller.abort() })
         <UInput v-model="password" type="password" variant="none" class="controlField" autocomplete="off" required />
       </label>
     </template>
+    <PlanCommands v-if="listed" :review="listed" :choose="action === 'activate'" :disabled="busy || uncertain" @include="include" />
     <div v-if="clone && action !== 'stage-prepare' && review">
       <h3>After creation</h3>
       <p>The new copy starts with empty uploads and manual retirement. Each change needs a separate review.</p>
@@ -434,6 +471,8 @@ onUnmounted(() => { password.value = ''; controller.abort() })
     </div>
     <ImageAccess v-if="locked" connected :info="locked" @action="(...args) => model.access.open(...args)" />
     <p v-if="problem" role="alert" :class="uncertain ? 'caution' : 'red'">{{ problem }}</p>
+    <UButton v-if="refusedCommands && !busy" variant="link" color="neutral" class="btn" type="button" @click="leaveOut">
+      {{ refusedCommands === 'migration_needs_deployment' ? 'Leave the migration out' : 'Continue without the commands' }}</UButton>
     </div>
     <div class="end">
       <UButton variant="link" color="neutral" class="btn" type="button" :disabled="model.sending" @click="$emit('cancel')">{{ uncertain ? 'Close' : 'Cancel' }}</UButton>
