@@ -3,6 +3,15 @@
 
 package management
 
+import (
+	"encoding/json"
+
+	"github.com/keelstead/keelstead/internal/site"
+)
+
+// FieldCommands names the commands of a form in a refusal.
+const FieldCommands = "commands"
+
 // CommandReview is the part of a review about the saved commands of a site. It
 // is empty for a deployment that runs none.
 type CommandReview struct {
@@ -29,4 +38,37 @@ type PlannedCommand struct {
 	Words     []string `json:"words"`
 	Limit     int      `json:"limit"`
 	Include   bool     `json:"include"`
+}
+
+// parseCommandSet reads {migration, commands} as strictly as every other body.
+// The migration is null when there is none. What a line means is checked by
+// site.CommandSet.
+func parseCommandSet(raw []byte) (set site.CommandSet, ok bool) {
+	var wire struct {
+		Migration json.RawMessage   `json:"migration"`
+		Commands  []json.RawMessage `json:"commands"`
+	}
+	f := exactFields(raw, MaxSetup, &wire, "migration")
+	if len(f) != 2 || !f["migration"] || !f["commands"] || wire.Commands == nil {
+		return set, false
+	}
+	line := func(raw []byte) (c site.Command, ok bool) {
+		k := exactFields(raw, MaxSetup, &c)
+		return c, len(k) == 2 && k["text"] && k["limit"]
+	}
+	if string(wire.Migration) != "null" {
+		c, ok := line(wire.Migration)
+		if !ok {
+			return set, false
+		}
+		set.Migration = &c
+	}
+	for _, raw := range wire.Commands {
+		c, ok := line(raw)
+		if !ok {
+			return set, false
+		}
+		set.Commands = append(set.Commands, c)
+	}
+	return set, set.Valid() == nil
 }

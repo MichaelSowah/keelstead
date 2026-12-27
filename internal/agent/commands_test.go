@@ -38,8 +38,8 @@ func TestCommandOutlivesAgent(t *testing.T) {
 	host := &outlived{ends: make(chan struct{}), waits: make(chan struct{}, 1), fake: fake{recovered: Result{Review, "other"}}}
 	q, err := Open(path, key, host)
 	must(t, err)
-	late, other := submit(t, q, request("backup")).ID, submit(t, q, request("backup")).ID
-	_, err = q.store.db.Exec("UPDATE requests SET state='background',step='update',started='x' WHERE id=?", late)
+	late, other := submit(t, q, request("migrate")).ID, submit(t, q, request("backup")).ID
+	_, err = q.store.db.Exec("UPDATE requests SET state='running',step='migrate',started='x' WHERE id=?", late)
 	must(t, err)
 	_, err = q.store.db.Exec("UPDATE requests SET state='running',step='backup',started='x' WHERE id=?", other)
 	must(t, err)
@@ -48,7 +48,7 @@ func TestCommandOutlivesAgent(t *testing.T) {
 	for _, ends := range []bool{false, true} {
 		q, err = Open(path, key, host)
 		must(t, err)
-		state(t, q, late, "background")
+		state(t, q, late, "running")
 		state(t, q, other, Review)
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan error, 1)
@@ -69,7 +69,7 @@ func TestCommandOutlivesAgent(t *testing.T) {
 		cancel()
 		must(t, <-done)
 		if !ends {
-			state(t, q, late, "background")
+			state(t, q, late, "running")
 		}
 		must(t, q.Close())
 	}

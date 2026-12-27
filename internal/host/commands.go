@@ -22,7 +22,12 @@ import (
 // deployUse marks the containers of migrations and deploy commands.
 const deployUse = "deploy"
 
+// errLostHost ends a request that gave the host to a rollback and could not
+// take it back. It must not write any more.
+var errLostHost = errors.New("lost the host between two commands")
+
 const (
+	errNeeds32    = agent.Refusal("needs_32")
 	errUnapproved = agent.Refusal("commands_unapproved")
 	errUntested   = agent.Refusal("migration_untested")
 	errMigrates   = agent.Refusal("migration_target")
@@ -87,14 +92,7 @@ func reviewCommands(db *inventory.Store, s site.Site, p *management.DeploymentPl
 	if set.Empty() {
 		return set, nil
 	}
-	p.Set, p.Approved = set.Number, set.Approved
-	runs := false
-	for _, c := range list {
-		include := !slices.Contains(omit, c.Number)
-		runs = runs || include
-		p.Commands = append(p.Commands, management.PlannedCommand{Position: c.Number, Migration: isMigration(c), Text: c.Text, Words: c.Words, Limit: c.Limit, Include: include})
-	}
-	if runs && !set.Approved {
+	if runs := listCommands(p, set, list, omit); runs && !set.Approved {
 		return set, errUnapproved
 	}
 	if !migrates(*p) {
@@ -106,6 +104,26 @@ func reviewCommands(db *inventory.Store, s site.Site, p *management.DeploymentPl
 	p.Database, p.NoUndo, p.BackupRequired = s.Database.Name, s.Database.MySQL(), true
 	p.RetryMigration, err = db.MigrationDoubt(s.ID)
 	return set, err
+}
+
+// commandsChanged reports saved commands that the active version did not run.
+func commandsChanged(db *inventory.Store, s site.Site) (bool, error) {
+	set, err := db.Commands(s.ID)
+	if err != nil || set.Empty() {
+		return false, err
+	}
+	used, err := db.VersionSet(s.Active.ID)
+	return used != set.Number, err
+}
+
+func listCommands(p *management.DeploymentPlan, set inventory.SavedCommands, list []site.NumberedCommand, omit []int) (runs bool) {
+	p.Set, p.Approved = set.Number, set.Approved
+	for _, c := range list {
+		include := !slices.Contains(omit, c.Number)
+		runs = runs || include
+		p.Commands = append(p.Commands, management.PlannedCommand{Position: c.Number, Migration: isMigration(c), Text: c.Text, Words: c.Words, Limit: c.Limit, Include: include})
+	}
+	return
 }
 
 func migrates(p management.DeploymentPlan) bool {
@@ -120,6 +138,9 @@ func (x versionRun) all(ctx context.Context) error {
 	err := x.check(ctx)
 	if err == nil {
 		err = x.run(ctx, func(site.NumberedCommand) bool { return true })
+	}
+	if errors.Is(err, errLostHost) {
+		return err // Another program may write now. The recovery skips the rest.
 	}
 	return errors.Join(err, x.db.SkipRest(x.version))
 }
@@ -296,6 +317,29 @@ func (m SiteManager) runner() (candidateEngine, commandRunner, error) {
 		return nil, nil, errors.New("Docker cannot run commands")
 	}
 	return d, r, nil
+}
+
+// turn returns what happens between two commands: a rollback that waits goes
+// first, and nothing about the site may change meanwhile.
+func (m SiteManager) turn(ctx context.Context, db *inventory.Store, s site.Site) func() error {
+	owner, ok := ctx.Value(captureKey{}).(*captureOwner)
+	if !ok || owner.guard == nil {
+		return nil
+	}
+	return func() error {
+		err := owner.guard.takeTurn(ctx, m.host.data)
+		if owner.guard.writer == nil {
+			return errors.Join(errLostHost, err)
+		}
+		if err != nil {
+			return err
+		}
+		now, err := db.Site(s.Domain)
+		if err == nil && !now.Equal(s) {
+			err = agent.Refusal("stale_plan")
+		}
+		return err
+	}
 }
 
 // deployCommands runs the commands of the private version that waits on a site

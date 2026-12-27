@@ -932,6 +932,9 @@ func reconcileRequests(db *inventory.Store, active ...string) error {
 		if slices.Contains(active, id) {
 			continue
 		}
+		if err = db.SkipRequest(id); err != nil {
+			return err
+		}
 		result, err := interruptedOutcome(db, id)
 		if err != nil {
 			return err

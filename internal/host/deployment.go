@@ -193,6 +193,10 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 		if e := m.publishReview(ctx, db, s, &p, in.Address); e != nil {
 			return p, e
 		}
+		var e error
+		if p.CommandsChanged, e = commandsChanged(db, s); e != nil {
+			return p, e
+		}
 	case "approve-origin":
 		if s.Type != "proxy" || s.Candidate.Open() {
 			return p, invalid

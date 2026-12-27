@@ -50,6 +50,8 @@ type Setup struct {
 	Workers   int             `json:"workers,omitempty"`
 	Scheduler bool            `json:"scheduler,omitempty"`
 	Daily     string          `json:"dailyBackup,omitempty"`
+	// The first set of saved commands. It replaces Migrate.
+	Commands *site.CommandSet `json:"commands,omitempty"`
 }
 type SetupKey struct {
 	Mode  string `json:"mode"`
@@ -106,7 +108,14 @@ func (s Setup) Valid() SetupError {
 	if bad := s.validDatabase(); bad.Code != "" {
 		return bad
 	}
-	if s.Migrate {
+	if s.Commands != nil && (s.Migrate || s.Commands.Empty() || s.Commands.Valid() != nil) {
+		return SetupError{Code: "invalid", Field: FieldCommands}
+	}
+	migration := s.Commands != nil && s.Commands.Migration != nil
+	if migration && !s.Database {
+		return SetupError{Code: "migration_target", Field: FieldCommands}
+	}
+	if s.Migrate || migration {
 		// Migrations only ever change the database Keelstead creates.
 		for _, v := range s.Variables {
 			if s.Spec().ConnectionNames(s.DatabaseEngine, map[string]site.Setting{v.Name: {}}) == nil {
@@ -226,6 +235,7 @@ func parseSetup(action string, raw []byte) (*Setup, SetupError) {
 		Address   string            `json:"address"`
 		Key       json.RawMessage   `json:"encryptionKey"`
 		Variables []json.RawMessage `json:"variables"`
+		Commands  json.RawMessage   `json:"commands"`
 	}
 	f := exactFields(raw, MaxSetup, &wire, "folder")
 	if f == nil {
@@ -278,6 +288,16 @@ func parseSetup(action string, raw []byte) (*Setup, SetupError) {
 	// A form from before MySQL has neither of them.
 	take("databaseEngine")
 	take("databaseName")
+	// Nor has one from before saved commands.
+	if take("commands") {
+		set, ok := parseCommandSet(wire.Commands)
+		if !ok {
+			return nil, SetupError{Code: "invalid", Field: FieldCommands}
+		}
+		if !set.Empty() {
+			s.Commands = &set
+		}
+	}
 	if !take("type", "preset", "access", name, "image", "digest", "port", "healthPath", "folder", "memoryMiB",
 		"database", "migrate", "workers", "scheduler", "dailyBackup") || len(f) != 0 || wire.Variables == nil {
 		return nil, badSetup

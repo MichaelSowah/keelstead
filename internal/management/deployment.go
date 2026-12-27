@@ -280,7 +280,10 @@ func Requires(p DeploymentPlan) []string {
 		domain, password = p.Publish, p.Publish
 	case "update", "setup-continue":
 		domain, password = false, p.Migrate
-	case "setup", "publish", "start", "stop", "restart", "memory", "launch", "discard",
+	case "setup":
+		// Saving commands always needs it.
+		domain, password = false, len(p.Commands) > 0
+	case "publish", "start", "stop", "restart", "memory", "launch", "discard",
 		"approve-repository", "database-create", "database-user-remove", ApplicationPassword, "uploads-enable",
 		"worker-enable", "worker-disable", "worker-scale", "scheduler-enable", "scheduler-disable",
 		"host-backup", "site-backup-offsite", "site-push", "host-push", "site-verify", "host-verify",

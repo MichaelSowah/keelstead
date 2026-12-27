@@ -83,6 +83,9 @@ func (m SiteManager) updateStages(ctx context.Context, db *inventory.Store, r ag
 	// Another change may have used the gap between two stages.
 	next := func(candidate string) error {
 		if e := guard.takeTurn(ctx, m.host.data); e != nil {
+			if guard.writer == nil {
+				e = errors.Join(errLostHost, e)
+			}
 			return e
 		}
 		s, e := db.Site(r.Domain)
@@ -125,7 +128,9 @@ func (m SiteManager) updateStages(ctx context.Context, db *inventory.Store, r ag
 	if err != nil {
 		return err
 	}
-	if err = next(c.ID); err != nil {
+	if err = next(c.ID); errors.Is(err, errLostHost) {
+		return err
+	} else if err != nil {
 		return errors.Join(m.dropUnmigrated(db, first.ServerID, r.ID, r.Domain), err)
 	}
 	if changes {
@@ -140,6 +145,9 @@ func (m SiteManager) updateStages(ctx context.Context, db *inventory.Store, r ag
 			// The password was given for exactly this after the new backup.
 			return m.migrateLaravel(ctx, db, s, c, "update-"+r.ID, true)
 		})
+		if errors.Is(err, errLostHost) {
+			return err
+		}
 		if err != nil {
 			return errors.Join(m.dropUnmigrated(db, first.ServerID, r.ID, r.Domain), err)
 		}

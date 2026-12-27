@@ -636,3 +636,216 @@ func TestContinueRunsNoCommands(t *testing.T) {
 		t.Fatal(h.docker.deploy.started)
 	}
 }
+
+func commandsForm() *management.Setup {
+	form := laravelForm()
+	set := projectSet()
+	form.Migrate, form.Commands = false, &set
+	return form
+}
+
+const setupLine = "register=done repository=done database=done variables=done check=done "
+
+func TestSetupRunsCommands(t *testing.T) {
+	h := setupHostLab(t, 32)
+	id := uuid.NewString()
+	p, j, r := h.review(t, id, "setup", commandsForm())
+	if !slices.Equal(management.Requires(p), []string{"password"}) || len(p.Commands) != 3 || p.Set != 1 || !slices.Contains(p.Stages, "migrate") {
+		t.Fatalf("%+v", p)
+	}
+	h.docker.deploy.did = func(string) engine.CommandResult {
+		if s, e := h.recorded("store.test"); e != nil || s.Revision != 0 || s.Candidate.Step != "ready" {
+			t.Fatal(s, e)
+		}
+		return ended(0)
+	}
+	out := h.Execute(t.Context(), j, r, func() bool { return true })
+	if out.State != agent.Success || h.results(t, j.ID) != "0 ok 0, 1 ok 0, 2 ok 0" || h.docker.migrations != 0 {
+		t.Fatal(out, h.results(t, j.ID))
+	}
+	s := h.online(t, id)
+	must(t, h.withInventory(false, func(db *inventory.Store, _ inventory.Server) error {
+		set, e := db.Commands(id)
+		must(t, e)
+		if n, e := db.VersionSet(s.Active.ID); e != nil || n != 1 || set.Number != 1 || !set.Approved {
+			t.Fatal(n, set, e)
+		}
+		c, e := db.SetupChange(id, j.ID)
+		if strings.Contains(c.Options, "glueful") {
+			t.Fatal("a second copy of the commands")
+		}
+		return e
+	}))
+}
+
+func TestSetupCommandsNeedSchema(t *testing.T) {
+	h := setupHostLab(t, 30)
+	form := commandsForm()
+	form.Environment = uuid.NewString()
+	if _, _, e := h.ManagementDeployment(t.Context(), form.Environment, "setup", management.Selection{Draft: uuid.NewString(), Setup: form}); !errors.Is(e, agent.Refusal("needs_32")) {
+		t.Fatal(e)
+	}
+}
+
+// Nothing goes online behind commands that did not all end well, and trying
+// again starts with the first one, after a backup.
+func TestSetupCommandFails(t *testing.T) {
+	h := setupHostLab(t, 32)
+	id := uuid.NewString()
+	h.docker.deploy.did = fails(clearLine, ended(1))
+	j, out := h.run(t, id, "setup", commandsForm())
+	got, next := h.stages(t, j, out)
+	if out.Info != "command_failed" || next != "continue" || got != setupLine+"migrate=failed:command_failed online=skipped workers=skipped schedule=skipped" || h.results(t, j.ID) != "0 ok 0, 1 failed 1, 2 skipped" {
+		t.Fatal(out, got, next, h.results(t, j.ID))
+	}
+	s, e := h.recorded("store.test")
+	must(t, e)
+	if s.Revision != 0 || s.Candidate.Open() {
+		t.Fatal(s)
+	}
+	h.docker.deploy.did, h.docker.deploy.started = nil, nil
+	p, j, r := h.review(t, id, "setup-continue", nil)
+	if !slices.Equal(management.Requires(p), []string{"password"}) || len(p.Commands) != 3 || p.RetryMigration {
+		t.Fatalf("%+v", p)
+	}
+	if out = h.Execute(t.Context(), j, r, func() bool { return true }); out.State != agent.Success || len(h.docker.deploy.started) != 3 || len(attemptsOf(t, h.SiteManager, j.ID)) != 1 {
+		t.Fatal(out, h.docker.deploy.started)
+	}
+	h.online(t, id)
+}
+
+// Only the switch is repeated once the commands are done. The release starts
+// anew for it, and the commands do not.
+func TestSetupContinuesAfterCommands(t *testing.T) {
+	h := setupHostLab(t, 32)
+	id := uuid.NewString()
+	routes := &brokenRoutes{testRoutes: h.router.(*testRoutes), broken: true}
+	h.router = routes
+	if _, out := h.run(t, id, "setup", commandsForm()); out.State != agent.Failed {
+		t.Fatal(out)
+	}
+	routes.broken = false
+	p, _, _ := h.review(t, id, "setup-continue", nil)
+	if len(p.Commands) != 0 || len(management.Requires(p)) != 0 {
+		t.Fatalf("%+v", p)
+	}
+	j, out := h.run(t, id, "setup-continue", nil)
+	if out.State != agent.Success || len(h.docker.deploy.started) != 3 || h.results(t, j.ID) != "" {
+		t.Fatal(out, h.docker.deploy.started, h.results(t, j.ID))
+	}
+	s := h.online(t, id)
+	must(t, h.withInventory(false, func(db *inventory.Store, _ inventory.Server) error {
+		done, known, e := db.VersionDone(s.Active.ID)
+		if !done || !known {
+			t.Fatal("lost the version")
+		}
+		return e
+	}))
+}
+
+func TestSetupCommandCrash(t *testing.T) {
+	for _, step := range []string{"look", "create", "start", "ended", "output", "remove"} {
+		h := setupHostLab(t, 32)
+		id := uuid.NewString()
+		h.docker.deploy.at = func(at, l string) {
+			if at == step && l == clearLine {
+				panic("killed")
+			}
+		}
+		_, j, r := h.review(t, id, "setup", commandsForm())
+		h.killed(t, j, r)
+		h.docker.deploy.at = nil
+		started := len(h.docker.deploy.started)
+		out := h.Recover(j)
+		want := agent.Result{State: agent.Failed, Info: "setup_interrupted"}
+		if step == "create" || step == "start" {
+			want.Info = "command_unknown"
+		}
+		got, next := h.stages(t, j, out)
+		if out != want || h.Recover(j) != out || next != "continue" || !strings.HasPrefix(got, setupLine+"migrate=failed:"+want.Info) || len(h.docker.deploy.started) != started {
+			t.Fatal(step, out, got, next)
+		}
+		s, e := h.recorded("store.test")
+		must(t, e)
+		if s.Revision != 0 || s.Candidate.Open() {
+			t.Fatal(step, s)
+		}
+		h.docker.deploy.started = nil
+		if _, out = h.run(t, id, "setup-continue", nil); out.State != agent.Success || len(h.docker.deploy.started) != 3 {
+			t.Fatal(step, out, h.docker.deploy.started)
+		}
+		h.online(t, id)
+	}
+}
+
+// A private site runs its commands before anybody can open it. Going online
+// repeats none of them, also after a lost answer and a repeated request.
+func TestPutOnlineRunsNoCommands(t *testing.T) {
+	h := setupHostLab(t, 32)
+	id := uuid.NewString()
+	form := commandsForm()
+	form.Access, form.Domain = "private", privateName
+	j, out := h.run(t, id, "setup", form)
+	if out.State != agent.Success || h.results(t, j.ID) != "0 ok 0, 1 ok 0, 2 ok 0" {
+		t.Fatal(out)
+	}
+	s, e := h.recorded(form.Domain)
+	must(t, e)
+	h.tools.points = func(context.Context, string) (string, error) { return "here", nil }
+	in := management.Selection{Address: "store.test"}
+	p, _, e := h.ManagementDeployment(t.Context(), id, "publish", in)
+	must(t, e)
+	if p.CommandsChanged || len(p.Commands) != 0 {
+		t.Fatalf("%+v", p)
+	}
+	set := projectSet()
+	set.Commands = set.Commands[:1]
+	h.save(t, form.Domain, set)
+	if p, _, e = h.ManagementDeployment(t.Context(), id, "publish", in); e != nil || !p.CommandsChanged {
+		t.Fatal(p.CommandsChanged, e)
+	}
+	// The answer to the first request is lost: the agent is killed after the
+	// site went online, and somebody sends the request again.
+	j, r := reviewDeployment(t, h.SiteManager, s, "publish", in)
+	h.docker.crash = func() {
+		if now, e := h.recorded("store.test"); e == nil && now.Revision == 2 {
+			panic("killed")
+		}
+	}
+	h.killed(t, j, r)
+	h.docker.crash = nil
+	if out = h.Recover(j); out.State != agent.Success && out.State != agent.Switched || h.Recover(j) != out {
+		t.Fatal(out)
+	}
+	if again := h.Execute(t.Context(), j, r, func() bool { t.Fatal("ran again"); return true }); again.State == agent.Success {
+		t.Fatal(again)
+	}
+	s, e = h.recorded("store.test")
+	must(t, e)
+	if s.Revision != 2 || s.Private || len(h.docker.deploy.started) != 3 {
+		t.Fatal(s.Revision, h.docker.deploy.started)
+	}
+	// The new commands run with the next deployment.
+	if _, out = h.update(t, s, deploying()); out.State != agent.Success || len(h.docker.deploy.started) != 5 {
+		t.Fatal(out, h.docker.deploy.started)
+	}
+}
+
+// A site from before saved commands migrates as it did, with its password.
+func TestOldLaravelBehavesAsBefore(t *testing.T) {
+	h, s := commandsLab(t)
+	labSQL(t, h.SiteManager, "DELETE FROM command_sets")
+	p, _, e := h.ManagementDeployment(t.Context(), s.ID, "update", migrating())
+	must(t, e)
+	if !slices.Equal(management.Requires(p), []string{"password"}) || p.Set != 0 || p.Commands != nil {
+		t.Fatalf("%+v", p)
+	}
+	j, out := h.update(t, s, migrating())
+	if out.State != agent.Success || h.docker.migrations != 1 || h.docker.deploy.started != nil || h.results(t, j.ID) != "" {
+		t.Fatal(out, h.docker.migrations)
+	}
+	s = h.closed(t, 2)
+	if _, out = h.update(t, s, management.Selection{Digest: updateDigest}); out.State != agent.Success || h.docker.migrations != 1 {
+		t.Fatal(out)
+	}
+}
