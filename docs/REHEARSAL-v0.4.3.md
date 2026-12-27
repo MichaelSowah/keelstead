@@ -1,54 +1,72 @@
 # v0.4.3 VPS rehearsal
 
-**Written for v0.4.3-rc.1 · source `75c0b9c56610ef669828bbb3a0bd093e9eee9a5c` · not run live yet.** Read the
-[gates of the plan](milestones/v0.4.3-plan.md#proposed-live-gates), the [stop rules](#stop-rules) and the
-[lab check](#lab-check-of-this-guide) first.
+**Written for v0.4.3-rc.1 · source `75c0b9c56610ef669828bbb3a0bd093e9eee9a5c` · not run live yet.** Shortened by the
+owner on 27 December 2026. Read the [gates of the plan](milestones/v0.4.3-plan.md#proposed-live-gates), the
+[stop rules](#stop-rules) and the [lab check](#lab-check-of-this-guide) first.
 
-The **operator** runs every terminal block, from a Mac over SSH. The **owner** gives two approvals, types every password,
-code, token and confirmation, clicks in the dashboard and opens each recovery set with the recovery key. Nobody else
+The **operator** runs every terminal block, from a Mac over SSH. The **owner** gives one approval, types every password,
+code, token and confirmation, clicks in the dashboard and opens both recovery sets with the recovery key. Nobody else
 uses the server during the run.
 
 ## The run in short
 
 | Part | Steps | What happens |
 | --- | --- | --- |
-| Preparation | 1–5 | Two small test images go to a private package of the owner on GitHub |
-| Baseline | 6–9 | Record the server, start three monitors, take a verified backup |
-| A · Install and return | 10–12 | Install rc.1 on inventory 30, check every site, return to v0.4.2, check again, install rc.1 again |
-| B · Upgrade and two-factor login | 13–22 | **One way:** inventory 31, then queue 7. Turn two-factor login on, sign in with a code, remove it from the terminal, turn it on again |
-| C · Private image, port and limits | 23–35 | A new private site from the private image, another port, a wrong port, new limits, a rollback. Retire the site, remove the credential, compare every original site |
-| Close | 36–40 | Management off, last verified backup, monitors off, tokens deleted |
+| Before the clock | 1–2 | The operator checks the packages and builds two small test images on the Mac. Neither the server nor GitHub is touched |
+| Baseline | 3–10 | Push the images to a private package. Record the server, start three monitors, take one backup. The owner opens it |
+| Upgrade | 11–13 | Install rc.1. **One way:** inventory 31. Turn management on |
+| Dashboard | 14–22 | Two-factor login with the phone, a credential, a private site, an update to another port, a rollback. Retire the site, remove the credential |
+| Close | 23–27 | Compare every original site, take the last backup, open it, stop the monitors |
 
-**The two approvals**
+**One approval, before step 3.** It covers steps 3 to 27: the push of the two test images, the baseline, the installation,
+**the one-way upgrade to inventory 31**, the test site and the close. Say this when asking: *After step 12 the server cannot
+simply go back to v0.4.2. Going back would mean an offline restore of the backup of step 8 and loses all later work.* The
+owner still types every confirmation. The operator reports each part in one line and goes on. A stop ends the approval until the owner decides.
 
-| Approval | Covers |
-| --- | --- |
-| 1 | Steps 1 to 12: the push of the two test images, the baseline and gate A |
-| 2 | Steps 13 to 40: gates B and C and the close. It names **the one-way upgrade to inventory 31**: after it the server cannot simply go back to v0.4.2 |
+**Left out of the live run.** Going back to v0.4.2 and installing rc.1 again, removing two-factor login for a lost phone, a
+wrong port, and a new memory limit and grace period. All of them passed in the labs of `scripts/acceptance/all.sh` on
+ARM64 and on native AMD64, in runs 52102627464 and 52105175622. See [the evidence](milestones/v0.4.3.md#rc1-lab-evidence).
 
-Within an approval the operator reports each finished gate in one line and goes on. A stop ends the approval until the
-owner decides. [Closing early](#closing-early) after gate A or B needs the owner's yes.
+**One backup serves twice.** The backup of step 8 is the baseline and also the one that the upgrade asks for. The upgrade wants a
+full backup of this server from the last 24 hours, with an unchanged archive and exactly the inventory of now. It does
+not ask which version took it. Dispatch stays paused from step 8 to step 13, so nothing can change the inventory, and step 11 proves that
+rc.1 accepts the backup before the owner is asked. The [upgrade guide](UPGRADE-v0.4.3.md#2-upgrade-the-inventory-to-31)
+still tells users to take a new one, because they may work with v0.4.3 for days before they upgrade.
 
-**Why the return goes to final v0.4.2 and not to v0.4.2-rc.1.** v0.4.2 is what users have and what the
-[upgrade guide](UPGRADE-v0.4.3.md#return-to-v042) promises. Its programs differ from rc.1 only in the version text, so
-nothing is lost, and the return is proven for the released files. The programs of rc.1 stay on the server for the case
-that the first installation has to be undone.
+## Time table
 
-**What the owner does**, about 40 minutes in a run of two to three hours:
+From the last live run come the four minutes for each copy and the pace of a person who reads before clicking. The other
+minutes are estimates.
 
-| Step | Task | Minutes |
-| --- | --- | ---: |
-| before 1 | Approval 1. The source commit must be on public `dev`, because the dashboard links to it | 2 |
-| 3, 5 | A token to push, sign in to ghcr.io, look at the package, delete the token | 6 |
-| 9, 11, 14, 37 | Open one recovery set each time | 1 each |
-| before 13 | Approval 2 | 1 |
-| 16 | Type `yes` for the upgrade | 1 |
-| 19 | Sign in, turn two-factor login on with the phone, sign in with a code | 5 |
-| 21 | The same again after the removal | 4 |
-| 23 | A read-only token, the credential and the site | 7 |
-| 25, 27, 29, 31 | Update, wrong port, new limits, rollback | 2 each |
-| 33, 34 | Yes to the retirement, remove the credential, sign out | 3 |
-| 40 | Delete the token, decide about the package | 2 |
+| Step | Who | What | Owner | Operator | Clock |
+| --- | --- | --- | ---: | ---: | ---: |
+| 1–2 | Operator | Set up, check the packages, build the images | – | 5 | before |
+| 3 | **Owner** | Approval, push token, sign in to ghcr.io | 4 | – | 0–4 |
+| 4–5 | Operator | *During step 3:* copy the files, record the server | – | 3 | – |
+| 3 | **Owner** | *During step 6:* read token, phone and Firefox ready | 3 | – | 4–7 |
+| 6 | Operator | Push the images, start the public monitor | – | 3 | 4–7 |
+| 7 | **Owner** | Look at the package, delete the push token | 1 | – | 7–8 |
+| 8–9 | Operator | *From step 7 on:* backup, stop Keelstead, slow copy to the Mac | – | 6 | 7–13 |
+| 10 | **Owner** | Open the backup | 1 | – | 13–14 |
+| 11 | Operator | Install rc.1 | – | 1 | 14–15 |
+| 12 | **Owner** | Type `yes` for the upgrade | 1 | – | 15–16 |
+| 13 | Operator | Prove the upgrade, turn management on | – | 1 | 16–17 |
+| 14 | **Owner** | Two-factor login with the phone | 5 | – | 17–22 |
+| 15 | **Owner** | Credential and private site | 7 | – | 22–29 |
+| 16 | Operator | Check | – | 1 | 29–30 |
+| 17 | **Owner** | Update to port 3000 | 3 | – | 30–33 |
+| 18 | Operator | Check | – | 1 | 33–34 |
+| 19 | **Owner** | Roll back | 2 | – | 34–36 |
+| 20 | Operator | Check, name the site to retire | – | 1 | 36–37 |
+| 21 | **Owner**, operator | Yes to retiring the one site | 1 | 1 | 37–38 |
+| 22 | **Owner** | Remove the credential, sign out, delete the read token | 3 | – | 38–41 |
+| 23–24 | Operator | Compare everything, last backup, slow copy | – | 6 | 41–47 |
+| 25 | **Owner** | Open the last backup | 1 | – | 47–48 |
+| 26–27 | Operator | Stop the monitors, write the report | – | 2 | 48–50 |
+| | | **Together** | **32** | **31** | **50** |
+
+With about ten minutes for handing over and reading, plan **one hour**. The owner is called three times: for steps 3 to 7, about eight
+minutes; for steps 10 to 22, about half an hour; and for step 25, one minute.
 
 **Decide before starting:** two-factor login stays **on** after the run. Keep the entry in the phone app. Management is off
 at the end, so it matters again only at the next sign-in.
@@ -63,11 +81,11 @@ the QR code. The owner types them only into the dashboard, GitHub or a password 
 
 ## How the blocks run
 
-Each block of this guide has a name in its first line, such as `# host 6`. The small program of step 1 cuts it out of a
+Each block of this guide has a name in its first line, such as `# host 5`. The small program of step 1 cuts it out of a
 fixed copy of this file, saves it and runs it with bash. So the same short command works in zsh and in bash:
 
 ```text
-bash ~/ks043-live/go host 6
+bash ~/ks043-live/go host 5
 ```
 
 - **Every block must end with `PASSED:` and its name.** Anything else is a stop. The line `STOP at:` names the check
@@ -77,16 +95,14 @@ bash ~/ks043-live/go host 6
 - After a stop and the owner's yes, `go host N again` runs a server block again. Read the [stop rules](#stop-rules) first.
 - `go look 'COMMAND'` is for extra reads. It runs in a shell of its own and cannot disturb a block or the run.
 - Everything printed is kept in `~/ks043-live/run` and `/root/ks043/run`. That is the record of the run.
-- The owner's commands are `go login`, `go verify SET` and `go upgrade`.
+- The owner's commands are `go login`, `go verify pre`, `go upgrade` and `go verify final`. The owner uses a terminal window of their own.
 
-## Preparation · Two test images in a private package
-
-**Approval 1 starts here.**
+## Before the clock · Operator alone
 
 ### 1. Mac · Operator sets up
 
-At the root of the reviewed checkout. It asks for the SSH destination, which stays in a private file. It creates the
-folders `~/ks043-live` and `/root/ks043` and stops if one exists. Both volumes must be encrypted, the Mac on mains power with the lid open.
+At the root of the reviewed checkout. It asks for the SSH destination, which stays in a private file, and connects to
+nothing. It creates `~/ks043-live` and stops if that exists. The volume must be encrypted, the Mac on mains power with the lid open.
 
 ```text
 mkdir -m 700 ~/ks043-live && awk '/^# go$/{on=1} /^```$/{on=0} on' docs/REHEARSAL-v0.4.3.md >~/ks043-live/go && bash ~/ks043-live/go start
@@ -133,7 +149,6 @@ case "$command" in
     read -r -p 'SSH destination, without a user name: ' H </dev/tty
     [[ "$H" =~ ^[A-Za-z0-9._-]+$ ]]
     printf '%s\n' "$H" >"$M/host"
-    remote 'umask 077; mkdir /root/ks043 /root/ks043/run'
     shasum -a 256 "$M/guide.md"
     finish 0 ;;
   mac)
@@ -158,7 +173,7 @@ case "$command" in
     podman login --authfile "$M/push.json" --username michaelsowah ghcr.io
     finish 0 ;;
   verify)
-    [[ "$what" =~ ^(pre|returned|schema31|final)$ ]]
+    [[ "$what" =~ ^(pre|final)$ ]]
     cd "$M/$what"
     id=$(cat id)
     shasum -a 256 -c SHA256SUMS
@@ -168,8 +183,9 @@ case "$command" in
     grep -qF "Verified manifest $id " manifest
     finish 0 ;;
   upgrade)
-    id=$(cat "$M/schema31/id")
+    id=$(cat "$M/pre/id")
     [[ "$id" =~ ^[a-f0-9-]{36}$ ]]
+    grep -F "Verified manifest $id " "$M/pre/manifest"
     ssh -t "root@$(cat "$M/host")" "keelstead inventory upgrade --to=31 --backup=$id"
     finish 0 ;;
   *) echo 'unknown command'; exit 1 ;;
@@ -191,7 +207,7 @@ repo=ghcr.io/michaelsowah/ks043-rehearsal
 source=75c0b9c56610ef669828bbb3a0bd093e9eee9a5c
 fetch() (
   local p="$M/$1" files=(id SHA256SUMS) id f
-  if test "$1" != final; then files+=(CONTROL.sha256); fi
+  if test "$1" = pre; then files+=(CONTROL.sha256); fi
   mkdir -p "$p"
   for f in "${files[@]}"; do scp "$H:/root/ks043/$1/$f" "$p/"; done
   id=$(cat "$p/id")
@@ -215,20 +231,17 @@ stop_monitor() {
 ### 2. Mac · Operator checks the packages and builds the images
 
 The two images hold the same tiny PHP page on the real FrankenPHP base of the last rehearsal, which is already on
-this Mac. Image 1 listens on port 8080, image 2 on port 3000. Both answer `/health`. Nothing is downloaded. The three
+this Mac. Image 1 listens on port 8080, image 2 on port 3000. Both answer `/health`. Nothing is downloaded. The two
 AMD64 packages must be in `bin/` of the checkout.
 
 ```bash
 # mac 2
 git diff --exit-code "$source" HEAD -- ':!docs' ':!README.md' ':!scripts/acceptance'
 test -z "$(git status --porcelain)"
-test "$(git rev-parse 'v0.4.2^{}')" = 55bfea60ce002427bcb72214789ee88eb05ae2d4
-git merge-base --is-ancestor "$source" "$(git ls-remote --exit-code https://github.com/MichaelSowah/keelstead.git refs/heads/dev | cut -f1)"
 GOPROXY=off CGO_ENABLED=0 go build -trimpath -o "$M/keelstead-mac" ./cmd/keelstead
 "$M/keelstead-mac" version
 cat >"$M/packages" <<'LIST'
 old v0.4.2-rc.1 711e97bf90c990b4f68511dd9847bc1cb33908be 0d1d4a1982bf844a73501844145f52f252f34d779777228581062fdb61d08ee8 cd51866d01b2cec885f6bfb3d69c97a9a95827c37a72ff3e8d69a5b8c4ece83c
-base v0.4.2 55bfea60ce002427bcb72214789ee88eb05ae2d4 8f4702e61f4c7cbddff5db3e09ca3d5b8d49e3643efb5f9befe4c0505f598de2 69bd6717620f09c2748fbb7ebcb69a4c4dfc1688ec6fe7a3c1c17f52347f1f65
 rc v0.4.3-rc.1 75c0b9c56610ef669828bbb3a0bd093e9eee9a5c 75b6b83b5b6f78f991a8b5fe8abe0507882b3a75a0e7467c43aaa92bdab1bd0e 76e6f9e8a420318b8927b768ff4baa14020f61e13abac802e7ab368ecc1acb24
 LIST
 while read -r key v rev sum dash; do
@@ -245,8 +258,7 @@ cat >"$M/image/index.php" <<'PHP'
 <?php
 $path = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
 header('Content-Type: application/json');
-if ($path === '/slow') sleep(25);
-elseif ($path !== '/' && $path !== '/health') http_response_code(404);
+if ($path !== '/' && $path !== '/health') http_response_code(404);
 echo json_encode(['test' => 'ks043', 'release' => getenv('KS_RELEASE'), 'port' => getenv('SERVER_NAME'), 'path' => $path], JSON_UNESCAPED_SLASHES), "\n";
 PHP
 cat >"$M/image/Containerfile" <<LIST
@@ -265,61 +277,69 @@ for pair in 1:8080 2:3000; do
     grep -oE "KS_RELEASE=$n SERVER_NAME=:${pair#*:} amd64\$"
 done
 podman images --filter "reference=$repo"
+cat >"$M/monitor" <<'SH'
+set -eu
+log=$1
+shift
+test ! -e "$log"
+echo $$ >"$log.pid"
+while :; do
+  t=$(date -u +%s)
+  code=$(curl -sS --http2 --noproxy '*' --max-time 4 -o /dev/null -w '%{http_code}/%{http_version}' "$@" 2>/dev/null) || code=ERR
+  echo "$t $code" >>"$log"
+  sleep 5
+done
+SH
 ```
 
-### 3. Owner · Make the push token and sign in to ghcr.io
+**The operator now asks for the approval** and says that everything above has passed.
 
-1. Open `https://github.com/settings/tokens/new?scopes=write:packages`. The address chooses the right permissions.
-2. **Note:** `ks043 push`. **Expiration:** *7 days*.
-3. Only **write:packages** and **read:packages** may be ticked. Untick **repo** if it is.
+## Baseline · Push the images, record the server, take the backup
+
+### 3. Owner · Approve, sign in to ghcr.io and get everything ready
+
+1. Give the approval with the sentence about the one-way upgrade. The operator starts step 4 now.
+2. Open `https://github.com/settings/tokens/new?scopes=write:packages`. The address chooses the right permissions.
+3. **Note:** `ks043 push`. **Expiration:** *7 days*. Only **write:packages** and **read:packages** may be ticked. Untick **repo** if it is.
 4. Press **Generate token** and copy the token. GitHub shows it once.
 5. In a terminal: `bash ~/ks043-live/go login`. Paste the token at `Password:` and press Return. Nothing shows while you paste.
+   It ends with `PASSED: login`. **Tell the operator.** Step 6 starts. It deletes this sign-in from the Mac at its end.
+6. Open `https://github.com/settings/tokens/new?scopes=read:packages`. **Note:** `ks043 read`. **Expiration:** *7 days*. Only
+   **read:packages** may be ticked. Press **Generate token**. **Leave this page open.** Step 15 copies the token from it.
+7. Have the phone ready with an authenticator app, such as the one you use for GitHub.
+8. Open the separate Firefox profile of the last rehearsal. If it is gone, make one with the certificate
+   `~/ks043-live/review.crt`, which step 4 has copied, as in [the installation guide](INSTALLATION.md#reach-the-probe-from-a-workstation). Never
+   trust that certificate in macOS.
+9. Have the path of the recovery key at hand for step 10.
 
-Last line: `PASSED: login`. The sign-in is kept in one private file, which step 4 deletes.
+**At the end you see** the page with the new token, and an empty Firefox window beside it.
 
-### 4. Mac · Operator pushes, then checks that the package is private
+### 4. Mac · Operator copies the files, during step 3
 
-About 100 MB go up. The second image adds almost nothing. The check at the end asks ghcr.io without a sign-in and must
-be refused.
+The source commit must be on public `dev`, because the dashboard links to it. The block creates `/root/ks043` and stops if it exists.
 
 ```bash
 # mac 4
-trap 'rm -f "$M/push.json"' EXIT
-rm -f "$M/images"
-for n in 1 2; do
-  podman push --authfile "$M/push.json" --digestfile "$M/digest" "$repo:$n"
-  digest=$(cat "$M/digest")
-  [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
-  echo "$n $digest" >>"$M/images"
-done
-podman logout --authfile "$M/push.json" ghcr.io
-name=${repo#ghcr.io/}
-guest=$(curl -sS "https://ghcr.io/token?service=ghcr.io&scope=repository:$name:pull" | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
-for n in 1 2; do
-  code=$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $guest" "https://ghcr.io/v2/$name/manifests/$n")
-  echo "image $n without a sign-in: $code"
-  case "$code" in 401|403|404) ;; *) exit 1 ;; esac
-done
-cat "$M/images"
+if pgrep -fl 'bash .*monitor|ssh .*9443'; then exit 1; fi
+if lsof -nP -iTCP:9443 -sTCP:LISTEN; then exit 1; fi
+git merge-base --is-ancestor "$source" "$(git ls-remote --exit-code https://github.com/MichaelSowah/keelstead.git refs/heads/dev | cut -f1)"
+skew=$(($(date -u +%s) - $(ssh -n "$H" date -u +%s)))
+echo "clock difference $skew s"
+test "${skew#-}" -le 2
+ssh -n "$H" 'umask 077; mkdir /root/ks043 /root/ks043/run'
+scp "$H":/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt "$M/review.crt"
+scp "$M"/{monitor,packages,old.tgz,rc.tgz} "$H:/root/ks043/"
 ```
 
-If it is **not** private, stop. The owner opens the package, **Package settings**, and looks at its visibility.
+### 5. Host · Operator records the server, during step 3
 
-### 5. Owner · Look at the package and delete the push token
-
-1. Open `https://github.com/MichaelSowah?tab=packages` and choose **ks043-rehearsal**. Beside the name it says **Private**.
-2. Open `https://github.com/settings/tokens` and delete **ks043 push** with **Delete**. It is not needed again.
-
-## Baseline · Record the server and take a backup
-
-### 6. Host · Operator reads the state
-
-Read only. The server must be exactly as the [last run](milestones/v0.4.2.md#final-state) left it: v0.4.2-rc.1, inventory 30,
+It changes nothing outside `/root/ks043`. The server must be exactly as the [last run](milestones/v0.4.2.md#final-state) left it: v0.4.2-rc.1, inventory 30,
 queue 6, 522 requests, MySQL and the network setting on, management off, dispatch running, one disabled test timer.
-A warning about an old backup is allowed here. The clock must be synchronised, because codes depend on it.
+A warning about an old backup is allowed here. The clock must be synchronised, because codes depend on it. From here on nobody
+deploys, changes timers or sends jobs, except as listed in this guide.
 
 ```bash
-# host 6
+# host 5
 test ! -e "$W/vars"
 test "$(uname -m)" = x86_64
 grep -Fx 'VERSION_ID="24.04"' /etc/os-release
@@ -328,7 +348,7 @@ if pgrep -fa 'bash .*monitor|serve\.py'; then exit 1; fi
 big=$(find "$D/backups" -name archive.tar.age -printf '%s\n' | sort -n | tail -n 1)
 free=$(df -B1 --output=avail "$D" | tail -n 1)
 echo "largest archive $((big / 1048576)) MiB, free $((free / 1048576)) MiB"
-test "$free" -gt "$((big * 20 + 10 * 1024 ** 3))"
+test "$free" -gt "$((big * 6 + 10 * 1024 ** 3))"
 free -m
 for b in "${bins[@]}"; do test "$(command -v "$b")" = "/usr/local/bin/$b"; "$b" version; done
 test "$(keelstead version)" = 'keelstead v0.4.2-rc.1'
@@ -348,6 +368,12 @@ keelstead recovery status
 keelstead site list
 witness running | tee "$W/initial.state"
 cmp "$prev/final.state" "$W/initial.state"
+cd "$W"
+touch actions targets
+for key in old rc; do payload "$key"; done
+installed old
+survivors initial
+{ sha256sum /root/.docker/config.json 2>/dev/null || echo none; } >docker-login
 ```
 
 These helpers are put in front of every block on the server. They only define names, and read the few values saved in
@@ -524,25 +550,6 @@ watched() {
     test "$n" -le "${accepted:-0}"
   done
 }
-freeze() {
-  closed
-  quiet
-  idle running
-  keelstead agent pause
-  idle paused
-}
-resume() {
-  quiet
-  keelstead agent resume
-  idle running
-}
-# coverage_delta PATH ARCHIVE: earlier proofs are unchanged. Prints the new ones.
-coverage_delta() {
-  grep -E '^(purge_(intents|resources|completions|audit) |coverage )' "$1.before" >"$1.old"
-  awk -v id="$2" '/^purge_(intents|resources|completions|audit) / || ($1=="coverage" && $2!=id)' "$1.after" |
-    cmp - "$1.old"
-  db keelstead 'select environment_id,coverage_sha256,fingerprint from purge_coverage where archive_id=? order by 1' "$2"
-}
 # capture SET [running]: one checked full backup
 capture() {
   local p="$W/$1" id state=${2:-paused}
@@ -555,7 +562,11 @@ capture() {
   echo "$id" >"$p/id"
   keelstead backup verify "$id"
   witness "$state" >"$p/coverage.after"
-  coverage_delta "$p/coverage" "$id" >"$p/coverage.new"
+  # Earlier proofs of retired sites are unchanged. The new ones belong to this backup.
+  grep -E '^(purge_(intents|resources|completions|audit) |coverage )' "$p/coverage.before" >"$p/coverage.old"
+  awk -v id="$id" '/^purge_(intents|resources|completions|audit) / || ($1=="coverage" && $2!=id)' "$p/coverage.after" |
+    cmp - "$p/coverage.old"
+  db keelstead 'select environment_id from purge_coverage where archive_id=? order by 1' "$id" >"$p/coverage.new"
   echo "covered retired sites: $(grep -c . "$p/coverage.new")"
   { (cd "$D/backups/$id"; sha256sum archive.tar.age receipt.json); (cd "$p"; sha256sum id); } | tee "$p/SHA256SUMS"
 }
@@ -671,7 +682,7 @@ backend() {
   echo "${BASH_REMATCH[1]}"
 }
 ask() { curl -fsS --max-time 60 --noproxy '*' -H "Host: $app:9443" -H 'X-Forwarded-Proto: https' "http://127.0.0.1:$(backend)$1"; }
-# app_is REVISION RELEASE PORT MEMORY GRACE: the program, its image and its limits
+# app_is REVISION RELEASE PORT: the program, its image and its settings
 app_is() {
   test "$(rev "$app")" = "$1"
   ask / | tee "$W/app.json"
@@ -681,44 +692,45 @@ if (got["test"],got["release"],got["port"])!=("ks043",sys.argv[2],":"+sys.argv[3
     "$W/app.json" "$2" "$3"
   docker inspect --format '{{.Config.Image}} {{.HostConfig.Memory}}' "$(box)" | tee "$W/box"
   grep -qF "$(awk -v n="$2" '$1==n{print $2}' "$W/images")" "$W/box"
-  test "$(awk '{print $2/1048576}' "$W/box")" = "$4"
+  test "$(awk '{print $2/1048576}' "$W/box")" = 512
   keelstead site status "$app" | grep -E '^(Port|Health|Memory|Time)' | tee "$W/limits"
-  printf '%s\n' "Port: $3" 'Health: /health' "Memory for new containers (MiB): $4" \
-    "Time to finish requests: $5 s, for new containers $5 s" | cmp - "$W/limits"
+  printf '%s\n' "Port: $3" 'Health: /health' 'Memory for new containers (MiB): 512' \
+    'Time to finish requests: 15 s, for new containers 15 s' | cmp - "$W/limits"
 }
-# factor on|off: two-factor login is saved or not
-factor() {
-  test "$(db queue 'select count(*) from second_factor')" = "$(test "$1" = on && echo 1 || echo 0)"
-  echo "two-factor login: $1"
+# login7: the queue moves to version 7 when two-factor login is turned on
+login7() {
+  if test "$queue" = 6 && test "$(db queue 'pragma user_version')" = 7; then keep queue 7; fi
 }
 ```
 
-### 7. Mac · Operator copies the files and starts the public monitor
+### 6. Mac · Operator pushes the images and starts the public monitor
+
+After `PASSED: login`. About 100 MB go up. The second image adds almost nothing. ghcr.io is then asked without a sign-in and must
+refuse. The monitor starts after the push, so that the push cannot disturb it.
 
 Three monitors ask every five seconds from here to the end: `public.log` from the Mac over the internet, `edge.log` and
 `local.log` on the server itself. Each one saves its process number, so that it can be stopped for certain.
 
 ```bash
-# mac 7
-if pgrep -fl 'bash .*monitor|ssh .*9443'; then exit 1; fi
-if lsof -nP -iTCP:9443 -sTCP:LISTEN; then exit 1; fi
-skew=$(($(date -u +%s) - $(ssh -n "$H" date -u +%s)))
-echo "clock difference $skew s"
-test "${skew#-}" -le 2
-cat >"$M/monitor" <<'SH'
-set -eu
-log=$1
-shift
-test ! -e "$log"
-echo $$ >"$log.pid"
-while :; do
-  t=$(date -u +%s)
-  code=$(curl -sS --http2 --noproxy '*' --max-time 4 -o /dev/null -w '%{http_code}/%{http_version}' "$@" 2>/dev/null) || code=ERR
-  echo "$t $code" >>"$log"
-  sleep 5
+# mac 6
+trap 'rm -f "$M/push.json"' EXIT
+rm -f "$M/images"
+for n in 1 2; do
+  podman push --authfile "$M/push.json" --digestfile "$M/digest" "$repo:$n"
+  digest=$(cat "$M/digest")
+  [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+  echo "$n $digest" >>"$M/images"
 done
-SH
-scp "$M"/{monitor,packages,images,old.tgz,base.tgz,rc.tgz} "$H:/root/ks043/"
+podman logout --authfile "$M/push.json" ghcr.io
+name=${repo#ghcr.io/}
+guest=$(curl -sS "https://ghcr.io/token?service=ghcr.io&scope=repository:$name:pull" | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
+for n in 1 2; do
+  code=$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $guest" "https://ghcr.io/v2/$name/manifests/$n")
+  echo "image $n without a sign-in: $code"
+  case "$code" in 401|403|404) ;; *) exit 1 ;; esac
+done
+cat "$M/images"
+scp "$M/images" "$H:/root/ks043/"
 cd "$M"
 nohup bash monitor public.log https://hello.keelstead.dev/ >/dev/null 2>&1 </dev/null &
 sleep 12
@@ -727,140 +739,71 @@ cat public.log
 test "$(grep -c ' 200/2$' public.log)" -ge 2
 ```
 
-### 8. Host · Operator checks the packages and protects the running version
+If it is **not** private, stop. The owner opens the package, **Package settings**, and looks at its visibility.
 
-From here on nobody deploys, changes timers or sends jobs, except as listed in this guide.
+### 7. Owner · Look at the package and delete the push token
+
+After `PASSED: mac 6`. The operator goes on with steps 8 and 9 meanwhile.
+
+1. Open `https://github.com/MichaelSowah?tab=packages` and choose **ks043-rehearsal**. Beside the name it says **Private**.
+2. Open `https://github.com/settings/tokens` and delete **ks043 push** with **Delete**. It is not needed again.
+
+**At the end you see** only **ks043 read** of the two tokens. You are free for about five minutes.
+
+### 8. Host · Operator starts the other monitors and takes the backup
+
+It pauses dispatch, takes and checks a full backup, stops Keelstead and keeps the programs, settings, keys and both databases of now. All
+sites keep running.
 
 ```bash
 # host 8
 cd "$W"
-touch actions targets
-for key in old base rc; do payload "$key"; done
-installed old
-survivors initial
-sleep 5
-survivors recheck
 nohup bash monitor local.log --cacert "$CA" --resolve hello.keelstead.test:8443:127.0.0.1 \
   https://hello.keelstead.test:8443/ >/dev/null 2>&1 </dev/null &
 nohup bash monitor edge.log --resolve hello.keelstead.dev:443:127.0.0.1 https://hello.keelstead.dev/ >/dev/null 2>&1 </dev/null &
 sleep 12
 watched
-{ sha256sum /root/.docker/config.json 2>/dev/null || echo none; } >docker-login
-freeze
+survivors before
+idle running
+keelstead agent pause
 protect pre old
 ```
 
-Expect *covered retired sites: 54*. Keelstead is stopped now, and all sites keep running.
+Expect *covered retired sites: 54*. Dispatch stays paused and Keelstead stopped until step 11.
 
-### 9. Mac and owner · Copy the set and open it
+### 9. Mac · Operator copies the set and opens the tunnel
 
 The copy is slowed down on purpose, so that it does not disturb the public monitor. Allow four minutes. After an
-interruption run the block again: it goes on at the last byte.
+interruption run the block again: it goes on at the last byte. The tunnel leads nowhere until step 13 turns management on.
 
 ```bash
 # mac 9
 fetch pre
+ssh -f -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -L 127.0.0.1:9443:127.0.0.1:9443 "$H" >/dev/null 2>&1
+lsof -nP -iTCP:9443 -sTCP:LISTEN
 ```
 
-**Owner:** `bash ~/ks043-live/go verify pre`. Type the path of the recovery key. The archive is only read, never unpacked to disk. A warning
-of `age` about future quantum computers is normal. Last line: `PASSED: verify pre`.
+### 10. Owner · Open the backup
 
-## A · Install rc.1, return to v0.4.2, install rc.1 again
+**From here to step 22 stay at the computer,** about half an hour. The checks of the operator in between take a minute each.
 
-### 10. Host · Operator installs v0.4.3-rc.1 on inventory 30
+`bash ~/ks043-live/go verify pre`
 
-`swap` replaces the three programs, starts Keelstead and compares both databases, every site, every container and the
-Caddy file. Then the block takes the backup for the way back, made by rc.1.
+Type the path of the recovery key. The archive is only read, never unpacked to disk. A warning of `age` about future quantum computers
+is normal. **At the end you see** *Verified manifest* with the ID of the backup and `PASSED: verify pre`.
+
+**Nothing is installed before this has passed.**
+
+## Upgrade · Install rc.1 and move the inventory to 31
+
+### 11. Host · Operator installs v0.4.3-rc.1
+
+`swap` replaces the three programs, starts Keelstead with dispatch still paused, and compares both databases, every site, every container and the
+Caddy file. Then the block runs the upgrade command without a terminal. It has to accept the backup, refuse to go on without a person and change nothing.
 
 ```bash
-# host 10
+# host 11
 swap pre rc
-resume
-watched
-freeze
-protect returned rc
-```
-
-### 11. Mac and owner · Copy the set and open it
-
-```bash
-# mac 11
-fetch returned
-```
-
-**Owner:** `bash ~/ks043-live/go verify returned`.
-
-### 12. Host · Operator returns to final v0.4.2, checks and reinstalls rc.1
-
-On v0.4.2 one backup runs as a job. After the reinstallation the same request must return the first result and start
-nothing. The set `reinstall` stays on the server: the verified set `returned` is minutes old and holds the same sites.
-
-```bash
-# host 12
-swap returned base
-resume
-watched
-witness running >"$W/queued.before"
-keep newjob "$(cat /proc/sys/kernel/random/uuid)"
-submit() { printf '{"ID":"%s","Operation":"backup"}\n' "$newjob" | keelstead job submit; }
-result() { keelstead job status "$newjob" | python3 -c 'import json,sys;print(json.load(sys.stdin)["Job"]["Result"])'; }
-submit
-for n in {1..150}; do state=$(jobstate "$newjob"); case "$state" in queued|waiting|running|background) sleep 2 ;; *) break ;; esac; done
-test "$state" = succeeded
-archive=$(result)
-keelstead backup verify "$archive"
-witness running >"$W/queued.after"
-coverage_delta "$W/queued" "$archive" | wc -l
-test "$(fresh)" = "$newjob backup"
-freeze
-protect reinstall base
-swap reinstall rc
-resume
-submit
-test "$(jobstate "$newjob") $(result)" = "succeeded $archive"
-note 'backup succeeded'
-idle running
-reloads
-watched
-```
-
-Expect *Caddy reloads: 0*. **Gate A has passed.** The server runs v0.4.3-rc.1 on inventory 30 and can still go back.
-
-## B · Upgrade the inventory, then two-factor login
-
-**Approval 2.** Say this when asking: *After step 16 the server cannot simply go back to v0.4.2. Going back would mean an
-offline restore of the set of step 13 and loses all later work.* The upgrade adds three empty tables. No site restarts.
-
-### 13. Host · Operator takes the backup for the upgrade
-
-The upgrade must follow within 24 hours. The block also runs the upgrade command without a terminal. It has to check the backup, refuse and change nothing.
-
-```bash
-# host 13
-survivors before-upgrade
-freeze
-protect schema31 rc
-cmp <(cut -d' ' -f1 "$W/pre/coverage.new") <(cut -d' ' -f1 "$W/schema31/coverage.new")
-out=$(setsid --wait keelstead inventory upgrade --to=31 --backup="$(cat "$W/schema31/id")" 2>&1 </dev/null) || true
-printf '%s\n' "$out"
-grep -Fx 'inventory upgrade requires an interactive terminal' <<<"$out"
-sha256sum -c "$W/schema31/live.sha256"
-```
-
-### 14. Mac and owner · Copy the set and open it
-
-```bash
-# mac 14
-fetch schema31
-```
-
-**Owner:** `bash ~/ks043-live/go verify schema31`.
-
-### 15. Host · Operator starts Keelstead again and records every table
-
-```bash
-# host 15
-swap schema31 rc
 tables() { python3 - <<'PY'
 import hashlib,sqlite3
 db=sqlite3.connect("file:/var/lib/keelstead/keelstead.db?mode=ro",uri=True); db.execute("begin")
@@ -872,25 +815,35 @@ PY
 declare -f tables >"$W/tables.sh"
 tables >"$W/tables.before"
 docker ps -a --no-trunc --format '{{.ID}} {{.Names}} {{.State}}' | sort >"$W/containers.before"
-echo "The owner compares this backup with the question: $(cat "$W/schema31/id")"
+inventory() { grep '/keelstead\.db$' "$W/pre/live.sha256" | sha256sum -c -; }
+inventory
+id=$(cat "$W/pre/id")
+out=$(setsid --wait keelstead inventory upgrade --to=31 --backup="$id" 2>&1 </dev/null) || true
+printf '%s\n' "$out"
+grep -Fx 'inventory upgrade requires an interactive terminal' <<<"$out"
+inventory
+idle paused
+watched
+echo "The backup for the upgrade: $id"
 ```
 
-### 16. Owner · The one-way upgrade
+### 12. Owner · The one-way upgrade
 
 `bash ~/ks043-live/go upgrade`
 
-It shows the server, *Verified full backup* with the ID of step 15, and *Upgrade inventory from schema 30 to 31?* Compare
-the ID, then type `yes` after *Continue?* Any other answer changes nothing. Expect *Inventory upgraded from schema 30 to 31.* and then `PASSED: upgrade`.
+It first shows the backup that you opened in step 10. Then it shows the server, *Verified full backup* with the same ID, and *Upgrade inventory from schema 30 to
+31?* Compare the ID, then type `yes` after *Continue?* Any other answer changes nothing. **At the end you see** *Inventory upgraded from schema 30
+to 31.* and `PASSED: upgrade`.
 
-If the connection breaks here, do not repeat it. Step 17 finds out what happened.
+If the connection breaks here, do not repeat it. Step 13 finds out what happened.
 
-### 17. Host · Operator proves that nothing else changed and opens the dashboard
+### 13. Host · Operator proves that nothing else changed and turns management on
 
 ```bash
-# host 17
+# host 13
 if pgrep -x keelstead; then echo 'The upgrade is still running. Wait, then run this block again.'; exit 1; fi
 if test -e "$D/keelstead.db-journal"; then echo 'Unfinished write. See the stop rules.'; exit 1; fi
-if test "$(db keelstead 'pragma user_version')" = 30; then echo 'Still 30, nothing changed. The owner may repeat step 16.'; exit 1; fi
+if test "$(db keelstead 'pragma user_version')" = 30; then echo 'Still 30, nothing changed. The owner may repeat step 12.'; exit 1; fi
 if test "$schema" = 30; then keep schema 31; fi
 witness paused >"$W/upgraded.state"
 . "$W/tables.sh"
@@ -906,41 +859,27 @@ PY
 docker ps -a --no-trunc --format '{{.ID}} {{.Names}} {{.State}}' | sort | cmp "$W/containers.before" -
 survivors after-upgrade
 health
-capture upgraded
-cmp <(cut -d' ' -f1 "$W/schema31/coverage.new") <(cut -d' ' -f1 "$W/upgraded/coverage.new")
-resume
+quiet
+keelstead agent resume
+idle running
 keelstead api enable | tee "$W/enable"
 test "$(ss -H -ltn 'sport = :9443' | awk '{print $4}')" = '127.0.0.1:9443'
-openssl x509 -in "$CA" -outform DER | sha256sum | cut -d' ' -f1 >"$W/ca.sha256"
 caddy_ref
 reloads
 watched
+grep -oE 'https://ks-[a-z0-9-]+\.localhost:9443' "$W/enable" | head -n 1
 ```
 
-Expect three new empty tables and one changed table, `purge_audit`, with one more line for the upgrade itself. The backup `upgraded` stays
-on the server. Expect *Caddy reloads: 1*, from opening the dashboard.
+Expect three new empty tables and one changed table, `purge_audit`, with one more line for the upgrade itself. Expect
+*Caddy reloads: 1*, from turning management on. The last line before `PASSED` is the address of the dashboard. The operator sends it to the owner.
 
-### 18. Mac · Operator opens the tunnel
+## Dashboard · Two-factor login and a private image
 
-```bash
-# mac 18
-scp "$H":/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt "$M/review.crt"
-test "$(openssl x509 -in "$M/review.crt" -outform DER | shasum -a 256 | cut -d' ' -f1)" = "$(ssh -n "$H" cat /root/ks043/ca.sha256)"
-ssh -f -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -L 127.0.0.1:9443:127.0.0.1:9443 "$H" >/dev/null 2>&1
-lsof -nP -iTCP:9443 -sTCP:LISTEN
-ssh -n "$H" cat /root/ks043/enable | grep -oE 'https://ks-[a-z0-9-]+\.localhost:9443' | head -n 1
-```
+### 14. Owner · Turn on two-factor login
 
-The last line before `PASSED` is the address of the dashboard.
+**This is the first time that a real phone reads this QR code, so it is a check of its own.**
 
-### 19. Owner · Turn on two-factor login
-
-Have the phone with an authenticator app ready, such as the one you use for GitHub. **This is the first time that a
-real phone reads this QR code, so it is a check of its own.**
-
-1. Open the address of step 18 in the separate Firefox profile of the last rehearsal. If it is gone, make one with the
-   certificate `~/ks043-live/review.crt`, as in [the installation guide](INSTALLATION.md#reach-the-probe-from-a-workstation).
-   Never trust that certificate in macOS.
+1. Open the address of step 13 in the Firefox window of step 3. If Firefox warns about the certificate, stop and tell the operator.
 2. Sign in with your **Password**. Leave **Email address** empty. The original sites are listed. **Source** opens commit `75c0b9c`.
 3. **Server** → **Security** → **Panel access**. Beside **Two-factor login** it says *Off*. Press **Turn on**.
 4. Type your **Operator password** and press **Continue**.
@@ -952,74 +891,38 @@ real phone reads this QR code, so it is a check of its own.**
 8. Sign in again. The page now asks for **Password** and **Authentication code**. **Wait for the next code of the app**, because each
    code works once.
 
+**At the end you see** the list of the original sites again.
+
 If the app does not accept the QR code, stop and tell the operator. Do not type the key by hand to get past it.
 
-### 20. Host · Operator checks it, then removes it as if the phone were lost
+### 15. Owner · Save the credential and create the site
 
-The queue moved to version 7 when two-factor login was turned on. The command asks nothing and signs everybody out.
+1. In the dashboard: **Add site** → **PHP** → **Docker image**. **Release image**: `ghcr.io/michaelsowah/ks043-rehearsal:1`
+2. Wait. It must say *This image is private. Add a credential for ghcr.io.* Press **Add credential** beside it.
+3. **Registry** `ghcr.io` and **Owner or path** `michaelsowah` are filled in. Add **User name** `michaelsowah`, the **Token** from the page of
+   step 3, your **Operator password** and a new **Authentication code**. Press **Check and save**, then **Done**. Now close the page with the token.
+4. Below the image it says *Found · sha256:…* and *Private image · credential for ghcr.io/michaelsowah*. Read the first digits of the
+   sha256 to the operator. They must match image 1 of step 6.
+5. **Only me for now**. Leave **Build preset** at *Generic PHP*. Turn **off** *Create a private PostgreSQL database*.
+6. **Advanced settings**: **Container port** `8080`, **Health path** `/health`, **Memory limit (MB)** `512`. Turn **off** *Back up daily at 02:00 UTC*.
+7. **Create private preview**. Wait for *Your private preview is ready.* Then **Open preview**: a line with `"release":"1"`. Close that tab and choose **Open site**.
 
-```bash
-# host 20
-if test "$queue" = 6; then keep queue 7; fi
-witness running >"$W/factor.state"
-factor on
-test "$(db queue 'select count(*) from sessions')" = 1
-keelstead operator two-factor --remove | tee "$W/removed"
-grep -Fx 'Two-factor login is off and every session is signed out.' "$W/removed"
-factor off
-test "$(db queue 'select count(*) from sessions')" = 0
-keelstead operator two-factor --remove | grep -Fx 'Two-factor login was already off. Nothing changed.'
-witness running | grep -E '^(queue|operator|requests)'
-watched
-```
+**At the end you see** the page of the new site. Tell the operator.
 
-### 21. Owner · Turn it on again
-
-1. Click anything in the dashboard. It shows the sign-in page.
-2. Sign in with your **Password** alone.
-3. Delete the old entry in the phone app. It no longer works.
-4. Repeat points 3 to 8 of step 19. There is a new QR code.
-
-### 22. Host · Operator checks it
+### 16. Host · Operator checks login, credential and site
 
 ```bash
-# host 22
-factor on
-test "$(db queue 'select count(*) from sessions')" = 1
-test -z "$(fresh)"
-survivors after-factor
-reloads
-watched
-```
-
-Expect still *Caddy reloads: 1*. **Gate B has passed.**
-
-## C · A private image, another port, a wrong port, new limits and a rollback
-
-### 23. Owner · Save the credential and create the site
-
-1. In another browser window open `https://github.com/settings/tokens/new?scopes=read:packages`. **Note:** `ks043 read`.
-   **Expiration:** *7 days*. Only **read:packages** may be ticked. Press **Generate token** and copy it.
-2. In the dashboard: **Add site** → **PHP** → **Docker image**. **Release image**: `ghcr.io/michaelsowah/ks043-rehearsal:1`
-3. Wait. It must say *This image is private. Add a credential for ghcr.io.* Press **Add credential** beside it.
-4. **Registry** `ghcr.io` and **Owner or path** `michaelsowah` are filled in. Add **User name** `michaelsowah`, the **Token**, your
-   **Operator password** and a new **Authentication code**. Press **Check and save**, then **Done**.
-5. Below the image it now says *Found · sha256:…* and *Private image · credential for ghcr.io/michaelsowah*. Read the first digits of the
-   sha256 to the operator. They must match image 1 of step 4.
-6. **Only me for now**. Leave **Build preset** at *Generic PHP*. Turn **off** *Create a private PostgreSQL database*.
-7. **Advanced settings**: **Container port** `8080`, **Health path** `/health`, **Memory limit (MB)** `512`. Turn **off** *Back up daily at 02:00 UTC*.
-8. **Create private preview**. Wait for *Your private preview is ready.* Then **Open preview**: a line with `"release":"1"`. Close that tab and choose **Open site**.
-
-### 24. Host · Operator checks the site
-
-```bash
-# host 24
+# host 16
 note 'credential-add succeeded' 'setup succeeded'
+login7
+witness running >"$W/site.state"
+test "$(db queue 'select count(*) from second_factor')" = 1
+test "$(db queue 'select count(*) from sessions')" = 1
+test "$(db keelstead 'select count(*) from credentials')" = 1
 name=$(keelstead site list | awk '$1~/^site-[0-9a-f]+\.localhost$/{print $1;n++} END{exit n!=1}')
 keep app "$name"
 echo "$app $(siteid "$app")" >"$W/targets"
-app_is 1 1 8080 512 15
-test "$(db keelstead 'select count(*) from credentials')" = 1
+app_is 1 1 8080
 code=$(curl -sS -o "$W/closed.html" -w '%{http_code}' --noproxy '*' --cacert "$CA" --resolve "$app:9443:127.0.0.1" "https://$app:9443/")
 test "$code" = 401
 if grep -F ks043 "$W/closed.html"; then exit 1; fi
@@ -1028,92 +931,40 @@ reloads
 watched
 ```
 
-### 25. Owner · Deploy image 2, which listens on port 3000
+### 17. Owner · Deploy image 2, which listens on port 3000
 
 1. On the site's **Overview** press **Deploy**.
 2. **Release image**: `ghcr.io/michaelsowah/ks043-rehearsal:2`. Leave the **Release label**.
 3. **Advanced settings**: **HTTP port** `3000`. **Health path** stays `/health`.
 4. The review says *Port 3000 · Health path /health*. Press **Deploy update**.
-5. It ends with *Revision r2 is ready in your private preview.*
 
-### 26. Host · Operator checks the update
+**At the end you see** *Revision r2 is ready in your private preview.*
+
+### 18. Host · Operator checks the update
 
 ```bash
-# host 26
+# host 18
 note 'update succeeded'
-app_is 2 2 3000 512 15
-keep container "$(box)"
+app_is 2 2 3000
 reloads
 watched
 ```
 
-### 27. Owner · Try a wrong port
-
-1. On the site: **Settings** → **Runtime** → **Edit**.
-2. **HTTP port** `3001`. Press **Save and restart**. This takes about half a minute.
-3. It must fail and say *No answer on port 3001 at /health. The site is unchanged.*
-4. Open the preview again: it still answers with `"release":"2"`.
-
-### 28. Host · Operator checks that the site never changed
-
-The same container must still run, on the same revision.
-
-```bash
-# host 28
-note 'runtime failed'
-test "$(box)" = "$container"
-app_is 2 2 3000 512 15
-reloads
-watched
-```
-
-### 29. Owner · Change the memory limit and the grace period
-
-1. The form is still open. Set **HTTP port** back to `3000`, or press **Cancel** and then **Edit**.
-2. **Memory limit** `384`, **Grace period** `30`. *Review changes* lists only these two.
-3. **Save and restart**. It says *Runtime settings applied.*
-
-### 30. Host · Operator checks the limits and the longer grace period
-
-A page that needs 25 seconds is requested, and the site is restarted at once. The old container must be allowed to finish it,
-longer than the old limit of 15 seconds after the switch.
-
-```bash
-# host 30
-note 'runtime succeeded'
-app_is 3 2 3000 384 30
-old=$(box)
-ask /slow >"$W/slow.json" &
-slow=$!
-sleep 2
-keelstead site restart "$app"
-test "$(box)" != "$old"
-wait "$slow"
-ended=$(date +%s)
-cat "$W/slow.json"
-grep -F '"path":"/slow"' "$W/slow.json"
-switched=$(find "/etc/caddy/keelstead/$app" -maxdepth 1 -name '*.live' -printf '%Cs')
-echo "the old container finished the page $((ended - switched)) s after the switch"
-test "$((ended - switched))" -gt 15
-app_is 4 2 3000 384 30
-reloads
-watched
-```
-
-### 31. Owner · Roll back
+### 19. Owner · Roll back
 
 1. On the site's **Overview** press **Roll back**.
-2. It shows *Port 3000 → 8080*. It also says that this version ran with 512 MiB and 15 s and will start with 384 MiB and 30 s.
-3. **Confirm rollback**. Wait until **Overview** shows revision r5.
+2. It shows *Port 3000 → 8080*. Press **Confirm rollback**.
 
-### 32. Host · Operator checks the rollback and lists the site to retire
+**At the end you see** revision r3 on **Overview**.
 
-Image 1 is back with its own port. The limits of today stay.
+### 20. Host · Operator checks the rollback and names the site to retire
+
+Image 1 is back with its own port.
 
 ```bash
-# host 32
+# host 20
 note 'rollback succeeded'
-app_is 5 1 8080 384 30
+app_is 3 1 8080
 reloads
 watched
 test "$(wc -l <"$W/targets")" = 1
@@ -1121,12 +972,12 @@ test "$(siteid "$app")" = "$(awk '{print $2}' "$W/targets")"
 echo "TO RETIRE: $(cat "$W/targets")"
 ```
 
-### 33. Owner and host · Retire the test site
+### 21. Owner and host · Retire the test site
 
 **The owner says yes to exactly the one `site-….localhost` address printed above.** Files, history and backups of the site stay.
 
 ```bash
-# host 33
+# host 21
 keelstead site retired | awk 'NR>1{print $1,$2}' >"$W/retired.before"
 keelstead site delete "$app" >"$W/delete.plan"
 keelstead site delete "$app" "$(grep -oE -- '--confirm=[^ ]+' "$W/delete.plan" | head -n 1)"
@@ -1139,41 +990,36 @@ reloads
 watched
 ```
 
-### 34. Owner · Remove the credential and sign out
+### 22. Owner · Remove the credential, sign out and delete the token
 
 1. **Server** → **Settings** → **Integrations** → **Registry credentials**. The line `ghcr.io` · `michaelsowah` says *Passed* and *0 sites*.
-2. **Remove**, and **Remove** again in the dialog. It says *Credential removed.* **Done**.
-3. The table now says *No credentials. Public images need none.*
-4. Your picture → **Sign out**. The sites disappear from the page.
+2. **Remove**, and **Remove** again in the dialog. It says *Credential removed.* **Done**. The table now says *No credentials. Public images need none.*
+3. Your picture → **Sign out**. The sites disappear from the page. **Tell the operator now.** Step 23 starts.
+4. Open `https://github.com/settings/tokens` and delete **ks043 read**.
 
-### 35. Host · Operator compares every original site
-
-Tokens of GitHub start with `ghp_`. None may be in a log, a record, a Docker file or the readable data of Keelstead. The search prints file names only.
-
-```bash
-# host 35
-note 'credential-remove succeeded'
-test "$(db keelstead 'select count(*) from credentials')" = 0
-test "$(db queue 'select count(*) from sessions')" = 0
-factor on
-{ sha256sum /root/.docker/config.json 2>/dev/null || echo none; } | cmp "$W/docker-login" -
-if grep -rlaE 'ghp_[A-Za-z0-9]{36}' "$W" /etc /run/keelstead* "$D" /root/.docker /tmp --exclude='key-v*' 2>/dev/null; then exit 1; fi
-if journalctl --since "$began" --no-pager -o json --all | grep -qE 'ghp_[A-Za-z0-9]{36}'; then echo 'token in the journal'; exit 1; fi
-survivors after-c
-reloads
-watched
-```
-
-**Gate C has passed.**
+**At the end you see** neither `ks043` token on that page. The operator calls you again in about six minutes, for step 25.
 
 ## Close
 
-### 36. Host · Operator turns management off and takes the last backup
+### 23. Host · Operator compares everything and takes the last backup
 
-`ledger` compares the job list with the start: no earlier job changed, and only the jobs of this run are new.
+Tokens of GitHub start with `ghp_`. None may be in a log, a record, a Docker file or the readable data of Keelstead. The search prints file
+names only and leaves out the encrypted archives. `journal` in its list means the log of the system. `ledger` compares the job list with the start: no earlier job changed, and only the jobs of this run are new.
 
 ```bash
-# host 36
+# host 23
+if test -s "$W/targets"; then
+  note 'credential-remove succeeded'
+  test "$(db keelstead 'select count(*) from credentials')" = 0
+fi
+login7
+test "$(db queue 'select count(*) from sessions')" = 0
+{ sha256sum /root/.docker/config.json 2>/dev/null || echo none; } | cmp "$W/docker-login" -
+journalctl --since "$began" --no-pager -o json --all >"$W/journal"
+found=$(grep -rlaE 'ghp_[A-Za-z0-9]{36}' "$W" /etc /run/keelstead* "$D" /root/.docker /tmp --exclude='key-v*' --exclude='*.age' 2>/dev/null || true)
+rm "$W/journal"
+printf 'files with a token: %s\n' "${found:-none}"
+test -z "$found"
 if test "$(cat /etc/keelstead/api.state)" != off; then keelstead api disable; fi
 closed
 quiet
@@ -1200,13 +1046,11 @@ need(all(now[i][1]==s for i,s in mine.items()),"a new job changed")
 need(not q.execute("select count(*) from requests where finished='' or payload is not null").fetchone()[0],"open job")
 for (o,s),n in sorted(collections.Counter(map(tuple,(now[i] for i in mine))).items()): print(o,s,n)
 PY
-if test -s "$W/targets"; then
-  printf '%s 1\n' 'backup succeeded' 'credential-add succeeded' 'credential-remove succeeded' 'rollback succeeded' \
-    'runtime failed' 'runtime succeeded' 'setup succeeded' 'update succeeded' | cmp - "$W/ledger"
-else
-  echo 'backup succeeded 1' | cmp - "$W/ledger"
-fi
+{ if test -s "$W/targets"; then
+  printf '%s 1\n' 'credential-add succeeded' 'credential-remove succeeded' 'rollback succeeded' 'setup succeeded' 'update succeeded'
+fi; } | cmp - "$W/ledger"
 capture final running
+{ cat "$W/pre/coverage.new"; awk '{print $2}' "$W/targets"; } | sort | cmp - "$W/final/coverage.new"
 idle running
 witness running >"$W/final.state"
 grep -E '^(requests|api_actions|audit |operator|keelstead |queue )' "$W/final.state"
@@ -1216,12 +1060,14 @@ reloads
 watched
 ```
 
-After gate C expect 8 new jobs, 530 requests, inventory 31, queue 7 and *Caddy reloads: 4*.
+Expect *covered retired sites: 55*, 5 new jobs, 527 requests, inventory 31, queue 7 and *Caddy reloads: 4*.
 
-### 37. Mac and owner · Close the tunnel, copy the last set and open it
+### 24. Mac · Operator closes the tunnel and copies the last set
+
+Four minutes again.
 
 ```bash
-# mac 37
+# mac 24
 p=$(lsof -t -nP -iTCP:9443 -sTCP:LISTEN || true)
 if test -n "$p"; then
   ps -o args= -p "$p" | grep -F '127.0.0.1:9443:127.0.0.1:9443'
@@ -1232,14 +1078,22 @@ if lsof -nP -iTCP:9443 -sTCP:LISTEN; then exit 1; fi
 fetch final
 ```
 
-**Owner:** `bash ~/ks043-live/go verify final`.
+### 25. Owner · Open the last backup
 
-### 38. Host · Operator stops the two monitors of the server
+`bash ~/ks043-live/go verify final`
+
+**At the end you see** *Verified manifest* and `PASSED: verify final`. That was your last task. Two things stay:
+
+- Keep the package **ks043-rehearsal** private until v0.4.3 is released. The backups of the retired site need its images for
+  a restore. To delete it later: the package → **Package settings** → **Delete this package**.
+- Keep the entry in the phone app. The next sign-in needs it.
+
+### 26. Host · Operator stops the two monitors of the server
 
 Each one is stopped by its process number. Closing a connection does not stop it.
 
 ```bash
-# host 38
+# host 26
 sleep 12
 watched
 for name in edge local; do
@@ -1252,10 +1106,10 @@ if pgrep -fa 'bash monitor'; then exit 1; fi
 reloads
 ```
 
-### 39. Mac · Operator stops the public monitor and writes the report
+### 27. Mac · Operator stops the public monitor and writes the report
 
 ```bash
-# mac 39
+# mac 27
 cd "$M"
 stop_monitor public.log
 if pgrep -fl 'bash .*monitor'; then exit 1; fi
@@ -1282,31 +1136,22 @@ PY
 
 A failure in `public.log` alone points at the network between the Mac and the server. Record every failure, also an accepted one.
 
-### 40. Owner · Tidy up at GitHub
-
-1. Open `https://github.com/settings/tokens` and delete **ks043 read**.
-2. Keep the package **ks043-rehearsal** private until v0.4.3 is released. The backups of the retired site need its images for
-   a restore. To delete it later: the package → **Package settings** → **Delete this package**.
-3. Keep the entry in the phone app. The next sign-in needs it.
-
-The operator writes the result with UTC times, gates, job counts, revisions, the names and checksums of the recovery
+The operator writes the result with UTC times, job counts, revisions, the names and checksums of both recovery
 sets, the monitor report and every decision of the owner. Recovery sets, images on the server and both `ks043` folders
 stay until the owner decides about them.
 
 ## Closing early
 
-Possible after gate A and after gate B, with the owner's yes. Nothing has to be retired then.
+Possible after step 13 or step 14, before the test site exists, with the owner's yes. Nothing has to be retired then.
 
 1. If the dashboard is open, the owner signs out.
-2. Run steps 36 to 39 as written. Step 36 sees that there is no test site and expects one new job, the backup.
+2. Run steps 23 to 27 as written. Step 23 sees that there is no test site and expects no new job.
+3. The owner deletes **ks043 read** at GitHub.
 
-| After gate | Inventory | Queue | Caddy reloads | Two-factor login | Way back to v0.4.2 |
-| --- | ---: | ---: | ---: | --- | --- |
-| A | 30 | 6 | 0 | off | Programs, as in steps 10 to 12 |
-| B | 31 | 7 | 2 | on | Only an offline restore of `schema31` |
+The server then has inventory 31 and *Caddy reloads: 2*. The queue is at 7 and two-factor login on only if step 14 was done.
 
-Ending **inside** gate C needs its own decision. The site must be retired first (step 33), then the credential removed (step 34).
-Step 36 then stops at the job list, because fewer jobs ran. Compare it by hand.
+**Before step 12** there is a way back to v0.4.2-rc.1, in the [stop rules](#way-back). **After step 15** the site must be retired first (step 21), then the
+credential removed (step 22). Step 23 then stops at the job list, because fewer jobs ran. Compare it by hand.
 
 After an early close a later run needs a new baseline and new folder names. Never delete or reuse the evidence of this run.
 
@@ -1315,37 +1160,65 @@ After an early close a later run needs a new baseline and new folder names. Neve
 - At the first surprise start nothing new. Keep the monitors and all sites running. Record the time, the step and the last lines. The owner decides.
 - Never use `--force`, purge, edit a database, or repeat a switch to get past a stop.
 - **Before `go host N again`** find out how far the block came, with `go look`. Blocks that only read or compare may run again as they are.
-  Steps 8, 10, 12, 13, 15, 17, 20, 30, 33 and 36 change something. They may need a shorter block of their own, which the owner approves.
-- **A failed installation** (steps 10, 12, 15). If Keelstead is stopped and `sha256sum -c /root/ks043/SET/live.sha256` still passes,
-  the owner may approve `swap` with the same set and its own programs: `pre old`, `returned rc`, `reinstall base`, `schema31 rc`.
-  Never run a mix of versions.
+  Steps 5, 8, 11, 13, 21 and 23 change something. They may need a shorter block of their own, which the owner approves.
 - **An unfinished write.** A check says *journal left*. Never delete that file. With the owner's yes, keep `keelstead-agent.service` and
   `keelstead-password.socket` stopped and follow [Recover an interrupted SQLite write](CLI.md#recover-an-interrupted-sqlite-write). Take a new set before any `swap`.
-- **After step 16 never install v0.4.2.** It cannot open inventory 31. Prefer a repair of rc.1. Going back means an offline restore of
-  `schema31` and its `control.tar`, with a plan of its own. It loses every later job, record and change.
-- **A setup or update that fails** leaves what was there before. Do not try other values to get past it. Step 27 is the only expected failure.
+- **After step 12 never install v0.4.2.** It cannot open inventory 31. Prefer a repair of rc.1. Going back means an offline restore of
+  `pre` and its `control.tar`, with a plan of its own. It loses every later job, record and change.
+- **More than 24 hours** between steps 8 and 12, or any change of the inventory in between: the upgrade refuses the backup.
+  A new one needs a new set, a new copy and the owner's decision.
+- **A setup or update that fails** leaves what was there before. Do not try other values to get past it.
 - **A code that is refused.** *This code was already used* means: wait for the next one. After five wrong codes the page waits 15 minutes.
-  If right codes are refused, compare the clocks. Step 20 shows the way back in with a lost phone.
+  If right codes are refused, compare the clocks. If the phone is lost, `keelstead operator two-factor --remove` on the server lets the owner in again.
+- **The page with the read token is gone.** Delete **ks043 read** and make it again, as in step 3.
 - **The image is not found or refused.** Check the user name, that the token is not expired and has **read:packages**. Never make the package public to get past it.
 - **A failed monitor check.** Tell the owner. If they accept it, the operator adds the accepted number, for example
   `go look 'echo accepted=1 >>/root/ks043/vars'`, and records it.
-- **The tunnel is lost.** Jobs on the server go on. Do not repeat a click. Stop the old tunnel by its process number, open it with the `ssh -f` line of step 18 and look
+- **The tunnel is lost.** Jobs on the server go on. Do not repeat a click. Stop the old tunnel by its process number, open it with the `ssh -f` line of step 9 and look
   in **Activity** first. If the page offers **Retry same request**, use only that.
 - **A monitor is lost.** Stop. A new one needs a new file name and a note about the unwatched time.
 
 `control.tar` holds keys and stays on the server, readable only by root. Never open or copy it. It helps after a failed installation, not after the loss of the server.
 
+### Way back
+
+**Only before step 12, and only with the owner's yes,** for example when step 11 fails. It installs the programs of v0.4.2-rc.1 again. If Keelstead is
+stopped, also in the middle of an installation, it uses the set `pre`. If rc.1 is running, it first takes a set of its own. Never run programs of
+two versions together.
+
+```bash
+# host 30
+if test "$(systemctl show -p ActiveState --value keelstead-agent.service)" = inactive; then
+  swap pre old
+else
+  protect back rc
+  swap back old
+fi
+quiet
+keelstead agent resume
+idle running
+reloads
+watched
+```
+
+The run is over then. Its monitors are stopped with step 26 and by hand on the Mac, and the operator writes down what happened.
+
 ## Lab check of this guide
 
-All blocks ran on 27 December 2026 from this file, in order, on disposable offline ARM64 guests with the ARM64
-packages of v0.4.2-rc.1, v0.4.2 and v0.4.3-rc.1. Each run began on a fresh guest on v0.4.2-rc.1 with inventory 30, MySQL, the network
-setting, 54 covered retired sites, one disabled test timer and Caddy 2.11.9.
+All blocks ran on 27 December 2026 from this file, in order, on disposable offline ARM64 guests with the ARM64 packages of v0.4.2-rc.1
+and v0.4.3-rc.1. Each run began on a fresh guest on v0.4.2-rc.1 with inventory 30, MySQL, the network setting, 54 covered retired
+sites, one disabled test timer and Caddy 2.11.9.
 
 | Run on a fresh guest | New jobs | Caddy reloads | Failed monitor checks | Time in the lab |
 | --- | ---: | ---: | ---: | --- |
-| All 40 steps | 8 | 4 | 0 | 4 min 49 s |
-| Closed early after gate A | 1 | 0 | 0 real, 1 planted | 1 min 49 s |
-| Closed early after gate B | 1 | 2 | 0 | 2 min 45 s |
+| All 27 steps | 5 | 4 | 0 | 2 min 47 s |
+| Closed early after step 14 | 0 | 2 | 0 real, 1 planted | 1 min 57 s |
+| Closed early after step 13 | 0 | 2 | 0 | 1 min 35 s |
+| Way back after step 11, with rc.1 running | 0 | 0 | 0 | 1 min 24 s |
+| Way back after step 11, with Keelstead stopped | 0 | 0 | 0 | not measured |
+
+**One backup is enough.** The upgrade accepted the backup that v0.4.2-rc.1 had taken in step 8, in every run. The inventory had the same checksum
+before and after the installation of rc.1. A second start with the old programs also found both databases unchanged, byte for byte.
 
 **Changed for the lab:** ARM64 packages and checksums, and revision 1 for the two hello sites. The base image has PHP's own web
 server behind a small stand-in for FrankenPHP. `ghcr.io` was a private registry inside the guest with a token service and a
@@ -1355,13 +1228,12 @@ replaced SSH. The check for the public commit was answered by the lab.
 **The owner's clicks were API calls,** the same ones that the dashboard sends, with codes computed from the key. Every label was
 read in the source of the dashboard. No browser ran this guide.
 
-**Stops that were tried:** a connection cut in the middle of step 12, which went on and was shown again; *no* at the upgrade question, then
-step 17, then the upgrade; a planted failed check, which stopped `watched` and the report until it was accepted; another job, another
-result and a missing job in the record; a planted token, which the search of step 35 found.
+**Stops that were tried:** the upgrade before the owner has opened the backup; *no* at the upgrade question, then step 13, then the upgrade; a connection
+cut in the middle of step 13, which went on and was shown again; a planted failed check, which stopped the report; a planted token in a
+file and one in the log of the system, which both stopped step 23.
 
-**Corrected on the way:** podman gave both images the same content from its cache. The build now uses no cache and checks
-each image. The page of 25 seconds ended 23 seconds after the switch, so the old limit of 15 seconds would have cut it off.
+**Corrected on the way:** the search for tokens in the longer guide named a planted token but did not stop. Now it stops.
 
-**First tried live:** ghcr.io and the pages of GitHub, the push itself, the phone app and its QR code, SSH with its tunnel and the
-slowed-down copy, Firefox, the clicks themselves, and the real FrankenPHP on AMD64: port 3000 through `SERVER_NAME`, and whether it
-finishes a running page when it is stopped.
+**First tried live:** ghcr.io with the pages of GitHub and the push, the phone app and its QR code, SSH with its tunnel and the slowed-down
+copy, Firefox and the clicks themselves. The two images ran with the
+real FrankenPHP on native AMD64 only at GitHub, in run 52102627464. They then had one more page, a slow one, which this run no longer needs.
