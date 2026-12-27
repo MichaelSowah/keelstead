@@ -103,6 +103,9 @@ func (s *Store) loadActive(item *site.Site) error {
 	if err = s.loadPrivate(item, v); err != nil {
 		return err
 	}
+	if err = s.loadRoute(item, v); err != nil {
+		return err
+	}
 	if v >= 12 {
 		if err = loadEnvironment(s.db, item, v); err != nil {
 			return err

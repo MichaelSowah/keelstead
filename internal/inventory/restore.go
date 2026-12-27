@@ -154,13 +154,15 @@ func (s *Store) Rebind(target Server, version int, oldKey, newKey []byte, backup
 }
 
 // suspendRouting turns off what would act on another server before anyone has
-// looked. Other names wait until the site has its real name again, and saved
-// commands and scheduled jobs until a password confirms them.
+// looked. Other names and imported certificates wait until the site has its real
+// name again, and saved commands and scheduled jobs until a password confirms
+// them.
 func suspendRouting(tx *sql.Tx, version int) error {
 	if version < RoutingSchemaVersion {
 		return nil
 	}
-	_, err := tx.Exec(`UPDATE site_names SET enabled=0; UPDATE command_sets SET approved=0;
+	_, err := tx.Exec(`UPDATE site_names SET enabled=0; UPDATE certificates SET state='new' WHERE state='active';
+ UPDATE command_sets SET approved=0;
  UPDATE cron_jobs SET enabled=0,approved=0; DELETE FROM cron_pauses;`)
 	return err
 }

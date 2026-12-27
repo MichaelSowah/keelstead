@@ -60,6 +60,11 @@ func requireSettled(db *inventory.Store) error {
 	} else if p.ID != "" {
 		return &unfinishedOperation{p.ID, "route change"}
 	}
+	if e, err := db.PendingRouteEdit(); err != nil {
+		return err
+	} else if e.ID != "" {
+		return &unfinishedOperation{e.ID, "change of names, certificates or routing"}
+	}
 	return nil
 }
 

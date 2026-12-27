@@ -404,6 +404,13 @@ func (m SiteManager) repairSite(db *inventory.Store, h inventory.Server, id stri
 	if domain == "" {
 		return site.ErrMissing
 	}
+	if e, err := db.PendingRouteEdit(); err != nil {
+		return err
+	} else if e.SiteID == id {
+		if err = m.repairRouteEdit(ctx, db, h, e, others); err != nil {
+			return err
+		}
+	}
 	p, err := db.PendingRoute()
 	if err != nil {
 		return err

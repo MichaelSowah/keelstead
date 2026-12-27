@@ -443,6 +443,9 @@ func (m SiteManager) Reconcile(ctx context.Context) error {
 			}
 			return m.applyPower(ctx, db, s, power, true)
 		}
+		if e, err := db.PendingRouteEdit(); err != nil || e.ID != "" {
+			return errors.Join(err, m.repairRouteEdit(ctx, db, h, e, busy))
+		}
 		p, err := db.PendingRoute()
 		if err != nil {
 			return err

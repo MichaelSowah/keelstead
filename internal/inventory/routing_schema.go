@@ -17,7 +17,9 @@ const RoutingSchemaVersion = 32
 // main name has a row in route_edits and one in route_changes, with one job.
 //
 // Certificates. The key and the certificate itself are a secret of the site.
-// covers holds every name in the certificate, also the ones nobody uses.
+// covers holds every name in the certificate, also the ones nobody uses. Caddy
+// loads the active ones. new is saved and not in use yet, or again after a
+// restore. retired was replaced.
 //
 // Commands. version is an ID made when a deployment of a new version starts, for
 // a promotion before its release exists. A release that repeats that version,

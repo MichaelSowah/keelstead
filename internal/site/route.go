@@ -107,6 +107,25 @@ type AccessLog struct {
 	Days   int    `json:"days"`
 }
 
+// Clean returns the route in the one form that is compared and saved: sorted,
+// and none at all when nothing is left in it.
+func (r *Route) Clean() *Route {
+	if r == nil || len(r.Names)+len(r.Certificates) == 0 && r.Rules == nil {
+		return nil
+	}
+	out := Route{Names: slices.Clone(r.Names), Code: r.Code, Rules: r.Rules}
+	slices.SortFunc(out.Names, func(a, b Name) int { return strings.Compare(a.Name, b.Name) })
+	if len(out.Names) == 0 {
+		out.Names, out.Code = nil, 0
+	}
+	for _, c := range r.Certificates {
+		c.Names = slices.Sorted(slices.Values(c.Names))
+		out.Certificates = append(out.Certificates, c)
+	}
+	slices.SortFunc(out.Certificates, func(a, b Certificate) int { return strings.Compare(a.ID, b.ID) })
+	return &out
+}
+
 // Serving lists the names that answer with the site itself, the main one first.
 func (r *Route) Serving(main string) []string {
 	names := []string{main}
