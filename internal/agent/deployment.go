@@ -168,7 +168,9 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 		refusal = "stale_plan"
 	}
 	if refusal == "upgrade_required" {
-		return a.upgradeRequired(ctx), nil
+		res := a.upgradeRequired(ctx)
+		res.Field = field
+		return res, nil
 	}
 	if preview {
 		res := a.deny(ctx, refusal)

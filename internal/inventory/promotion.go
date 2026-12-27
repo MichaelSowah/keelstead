@@ -44,11 +44,13 @@ func (s *Store) BeginPromotion(prod site.Site, target site.Candidate, p Promotio
 		if !target.SameRelease(tested) {
 			return site.Candidate{}, errors.New("untested snapshot")
 		}
-		return s.stageArtifact(prod, target, &p)
+		return s.stageArtifact(prod, target, "", &p)
 	}
 	r := stage.Active.Release()
 	// A production site keeps its own variables.
 	r.Names = prod.Active.Names
+	// So are its limits. Port and health path are those staging tested.
+	r.Serving = target.Serving
 	return s.beginCandidate(prod, r, prod.Revision, "", "", "", &p)
 }
 

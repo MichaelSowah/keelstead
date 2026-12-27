@@ -29,6 +29,8 @@ type Spec struct {
 type Site struct {
 	Recovery  bool
 	MemoryMiB int64
+	// GraceSeconds is saved for the next start, like the memory. 0 is the default.
+	GraceSeconds int `json:",omitzero"`
 	// ID is the environment UUID used by every deployment, grant and secret.
 	// ApplicationID links sibling environments to the original production UUID.
 	ApplicationID, EnvironmentName string
@@ -100,6 +102,8 @@ type Candidate struct {
 	Label  string `json:",omitzero"`
 	// Names is set when this release gets the standard database variables.
 	Names bool `json:",omitzero"`
+	// Serving is empty for a release from before inventory 31.
+	Serving Serving `json:",omitzero"`
 }
 
 func (c Candidate) Open() bool {
@@ -276,7 +280,7 @@ func Image(value string) error {
 
 func (s Site) MemoryLimit() int64 {
 	if s.MemoryMiB == 0 {
-		return 256
+		return defaultMemory
 	}
 	return s.MemoryMiB
 }

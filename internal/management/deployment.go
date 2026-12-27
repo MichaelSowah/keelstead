@@ -72,7 +72,8 @@ type Selection struct {
 	// Password is made by the agent and sealed in the queue payload. It is
 	// never accepted in a preview or submission from the browser.
 	Password string `json:"password,omitempty"`
-	// Restart the site with a changed variable as soon as it is saved.
+	// Restart the site with a changed variable as soon as it is saved. For
+	// the runtime settings it means save and restart in one step.
 	Restart bool `json:"restart,omitempty"`
 	// A login for private images. Owner is its path in the registry. The token
 	// is in the review and sealed in the queue payload, and nowhere else.
@@ -80,7 +81,20 @@ type Selection struct {
 	Registry   string  `json:"registry,omitempty"`
 	Username   string  `json:"username,omitempty"`
 	Token      *string `json:"token,omitempty"`
+	// Where a version answers, and how long a container may finish its
+	// requests. Empty keeps the value of the site. Memory is above.
+	Port   int    `json:"port,omitempty"`
+	Health string `json:"healthPath,omitempty"`
+	Grace  int    `json:"graceSeconds,omitempty"`
 }
+
+// Serving are the chosen values. Those of the site fill the rest.
+func (s Selection) Serving() site.Serving {
+	return site.Serving{Port: s.Port, Health: s.Health, MemoryMiB: s.Memory, GraceSeconds: s.Grace}
+}
+
+// Answers is where a new version of the site answers.
+func (s Selection) Answers() site.Serving { return site.Serving{Port: s.Port, Health: s.Health} }
 
 // NewDatabase is the database a developer asks for.
 func (s Selection) NewDatabase() site.DatabaseChoice {
@@ -194,6 +208,21 @@ type DeploymentPlan struct {
 	Publish bool   `json:"publish"`
 	Plan    string `json:"planDigest"`
 
+	// Running is what the version online has and Next what the change gives.
+	// Present only if they differ, and in every review of runtime settings.
+	Running *Serving `json:"running,omitempty"`
+	Next    *Serving `json:"next,omitempty"`
+	// RanWith are the limits the version ran with that a promotion takes over.
+	RanWith *Limits `json:"ranWith,omitempty"`
+	// Earlier names values this restart applies as well, because somebody
+	// saved them before: "memory", "grace" or "variables".
+	Earlier  []string `json:"savedEarlier,omitempty"`
+	Restarts bool     `json:"restarts,omitempty"`
+	// MemorySum is what the site and its workers and scheduler may use
+	// together afterwards. FreeMemory is what the server has now.
+	MemorySum  int64  `json:"memorySumMiB,omitempty"`
+	FreeMemory *int64 `json:"freeMemoryMiB,omitempty"`
+
 	// Present in every review that starts, publishes or drops a release.
 	CurrentFolder *string `json:"currentFolder,omitempty"`
 	Folder        *string `json:"folder,omitempty"`
@@ -205,7 +234,7 @@ type DeploymentPlan struct {
 // StageVerb maps only explicitly permitted staging operations.
 func StageVerb(op string) string {
 	switch op {
-	case "stage-approve-repository", "stage-approve-origin", "stage-memory", "stage-launch", "stage-root", "stage-discard", "stage-activate":
+	case "stage-approve-repository", "stage-approve-origin", "stage-memory", "stage-runtime", "stage-launch", "stage-root", "stage-discard", "stage-activate":
 		return strings.TrimPrefix(op, "stage-")
 	}
 	return op
@@ -290,11 +319,11 @@ func Requires(p DeploymentPlan) []string {
 		domain, password = p.Publish, p.Publish
 	case "update", "setup-continue":
 		domain, password = false, p.Migrate
-	case "setup", "publish", "start", "stop", "restart", "memory", "launch", "discard",
+	case "setup", "publish", "start", "stop", "restart", "memory", "runtime", "launch", "discard",
 		"approve-repository", "database-create", "database-user-remove", ApplicationPassword, "uploads-enable",
 		"worker-enable", "worker-disable", "worker-scale", "scheduler-enable", "scheduler-disable",
 		"host-backup", "site-backup-offsite", "site-push", "host-push", "site-verify", "host-verify",
-		"stage-prepare", "stage-create", "stage-launch", "stage-activate", "stage-discard", "stage-memory", "stage-root",
+		"stage-prepare", "stage-create", "stage-launch", "stage-activate", "stage-discard", "stage-memory", "stage-runtime", "stage-root",
 		"stage-approve-repository", "stage-retire",
 		"stage-expire-7", "stage-expire-14", "stage-expire-30", "stage-expire-off":
 		domain, password = false, false
@@ -323,7 +352,7 @@ func DeploymentAction(op string) bool {
 		return true
 	}
 	switch op {
-	case ApplicationPassword, "setup", "setup-continue", "publish", "stage-copy-uploads", "retire", "stage-retire", "stage-promote", "stage-prepare", "stage-create", "stage-seed", "start", "stop", "restart", "update", "memory", "approve-origin", "approve-repository", "launch", "discard", "activate":
+	case ApplicationPassword, "setup", "setup-continue", "publish", "stage-copy-uploads", "retire", "stage-retire", "stage-promote", "stage-prepare", "stage-create", "stage-seed", "start", "stop", "restart", "update", "memory", "runtime", "approve-origin", "approve-repository", "launch", "discard", "activate":
 		return true
 	}
 	return false
@@ -446,6 +475,10 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 		}
 		return site.ValidFolder(*in.Folder) == nil
 	}
+	answers := func() bool {
+		port, health := take("port"), take("healthPath")
+		return (!port || in.Port >= 1 && in.Port <= 65535) && (!health || in.Health != "" && len(in.Health) <= 2048)
+	}
 	stage := StageVerb(op) != op
 	op = StageVerb(op)
 	switch op {
@@ -527,6 +560,16 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 		ok = take("domain") && err == nil && name == in.Address && site.CheckCustomerDomain(name) == nil
 	case "memory":
 		ok = take("memoryMiB") && in.Memory >= 128 && in.Memory <= 65536
+	case "runtime":
+		ok = answers()
+		if take("memoryMiB") {
+			ok = ok && in.Memory >= 128 && in.Memory <= 65536
+		}
+		if take("graceSeconds") {
+			ok = ok && in.Grace >= 1 && in.Grace <= 60
+		}
+		// A new port has to pass its check at once. It cannot wait.
+		ok = ok && in.Serving() != (site.Serving{}) && (!take("restart") || in.Restart) && (in.Restart || in.Answers() == (site.Serving{}))
 	case "approve-origin":
 		_, err := site.OriginURL(in.Origin)
 		ok = take("origin") && err == nil
@@ -538,12 +581,14 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 			if f["folder"] {
 				ok = folder() && ok
 			}
+			ok = answers() && ok
 		} else {
 			_, err := site.OriginURL(in.Origin)
-			ok = take("origin") && err == nil
+			ok = take("origin") && err == nil && answers() && in.Port == 0
 		}
 	case "update":
 		ok = take("digest") && strings.HasPrefix(in.Digest, "sha256:") && PlanHash.MatchString(strings.TrimPrefix(in.Digest, "sha256:"))
+		ok = answers() && ok
 		take("backup")
 		if take("label") {
 			ok = ok && in.Label != "" && site.ValidLabel(in.Label)

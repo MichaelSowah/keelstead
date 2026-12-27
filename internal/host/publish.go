@@ -110,7 +110,11 @@ func dropSwitch(db *inventory.Store, d candidateEngine, s site.Site, cause error
 			if prior.Direct() {
 				return errors.Join(cause, db.DiscardArtifact(prior))
 			}
-			prior.Recovery = false
+			if _, renamed, e := db.OneSwitch(prior.Candidate.ID); e != nil {
+				return errors.Join(cause, e)
+			} else if renamed {
+				prior.Recovery = false
+			}
 			return errors.Join(cause, removeCandidate(db, d, prior, "failed"))
 		}
 	}

@@ -94,7 +94,7 @@ type SuspendedGroup struct {
 }
 
 // Release is one published revision of a site. Action is "deploy",
-// "rollback", "promote", "cutover", "publish", "restart" or "other"; Visibility is
+// "rollback", "promote", "cutover", "publish", "restart", "runtime" or "other"; Visibility is
 // "public" or "local"; Source is "ci" or "operator". Image references and
 // actor IDs never leave the agent.
 type Release struct {
@@ -232,6 +232,8 @@ type SiteSettings struct {
 	Variables     []Variable `json:"variables"`
 	Pending       bool       `json:"pending"`
 	Folder        SiteFolder `json:"folder"`
+	// Port, health path, memory and grace period, running and saved.
+	Runtime *RuntimeSettings `json:"runtime,omitempty"`
 }
 
 // SiteFolder is what the active release serves from or starts in. Active is
@@ -388,6 +390,8 @@ var AuditEvents = map[string]bool{
 	"stage-approve-repository.accepted": true, "stage-approve-repository.transition": true,
 	"stage-approve-origin.accepted": true, "stage-approve-origin.transition": true,
 	"stage-memory.accepted": true, "stage-memory.transition": true,
+	"runtime.accepted": true, "runtime.transition": true,
+	"stage-runtime.accepted": true, "stage-runtime.transition": true,
 	"stage-launch.accepted": true, "stage-launch.transition": true,
 	"stage-root.accepted": true, "stage-root.transition": true,
 	"stage-discard.accepted": true, "stage-discard.transition": true,
@@ -606,6 +610,8 @@ type JobStatus struct {
 	// after it ended without switching: "continue" or "deploy".
 	Stages []Stage `json:"stages,omitempty"`
 	Next   string  `json:"next,omitempty"`
+	// Failure is set if a new version did not answer or did not fit.
+	Failure *Failure `json:"failure,omitempty"`
 	// CandidateID is the private release "continue" is about. A dashboard
 	// must act on this one, never on whichever release waits now.
 	CandidateID string `json:"candidateId,omitempty"`

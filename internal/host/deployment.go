@@ -191,6 +191,11 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 		if s.Candidate.Open() {
 			return p, stale
 		}
+	case "runtime":
+		var e error
+		if o, e = m.runtimeReview(db, s, &p, in); e != nil {
+			return p, e
+		}
 	case "stop", "start", "restart":
 		if !s.Container() {
 			return p, invalid
@@ -263,12 +268,19 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 			if e != nil {
 				return p, stale
 			}
-			p.Release = o.Digest(s.Health)
+			next.Serving = site.Serving{Health: in.Health}
+			p.Release = o.Digest(s.As(next).Health)
 		} else {
 			if !s.Container() || in.Digest == "" || s.Allows(s.Repository+"@"+in.Digest) != nil {
 				return p, invalid
 			}
-			p.Release = in.Digest
+			p.Release, next.Serving = in.Digest, in.Answers()
+		}
+		if stage && s.Revision == 0 && next.Serving != (site.Serving{}) {
+			return p, invalid
+		}
+		if e := reviewServing(&p, db, s, next); e != nil {
+			return p, e
 		}
 	case "update":
 		if e := updateReview(s, in.Digest); e != nil {
@@ -279,8 +291,11 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 				return p, e
 			}
 		}
-		next := site.Candidate{Folder: chosenFolder(s, nil), Files: s.Active.Files}
+		next := site.Candidate{Folder: chosenFolder(s, nil), Files: s.Active.Files, Serving: in.Answers()}
 		if e := checkFolderChoice(db, s, next); e != nil {
+			return p, e
+		}
+		if e := reviewServing(&p, db, s, next); e != nil {
 			return p, e
 		}
 		if e := m.reviewFolder(&p, db, s, s, next); e != nil {
@@ -349,6 +364,11 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 		}
 		p.Reload = p.Reload && op == "activate"
 		if op == "activate" {
+			if e := reviewServing(&p, db, s, c); e != nil {
+				return p, e
+			}
+		}
+		if op == "activate" {
 			if held, e := db.SetupHolds(s); e != nil {
 				return p, e
 			} else if held {
@@ -380,6 +400,9 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 	}
 	p.Origin, p.Address = o.URL, o.Address
 	p.Plan = digest(p)
+	if op == "runtime" && in.ReviewedPlan == "" {
+		m.runtimeNow(ctx, s, &p, in)
+	}
 	return p, nil
 }
 

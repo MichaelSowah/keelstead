@@ -97,7 +97,7 @@ func (p *PromotionPlan) selectRelease(db *inventory.Store, upstream string) erro
 		if origin.URL == st.Active.Origin.URL || origin.Address == st.Active.Origin.Address {
 			return errors.New("cannot promote a test upstream")
 		}
-		p.Target = site.Candidate{Origin: origin, Digest: origin.Digest(prod.Health)}
+		p.Target = site.Candidate{Origin: origin, Digest: origin.Digest(st.Health)}
 	case "static":
 		p.Target = site.Candidate{Digest: st.Active.Digest, IndexHash: st.Active.IndexHash}
 	default:
@@ -108,8 +108,16 @@ func (p *PromotionPlan) selectRelease(db *inventory.Store, upstream string) erro
 	}
 	// Production receives the folder and files that staging tested.
 	p.Target.Folder, p.Target.Files = st.Active.Folder, st.Active.Files
-	if p.Target.SameRelease(prod.Active) {
+	// The port and health path that staging tested go with it. The same image
+	// on another port is something else to put online.
+	if st.Port != prod.Port || st.Health != prod.Health {
+		p.Target.Serving = site.Serving{Port: st.Port, Health: st.Health}
+	}
+	if p.Target.SameRelease(prod.Active) && !prod.Moves(p.Target.Serving) {
 		return errSameRelease
+	}
+	if err := checkServingChoice(db, prod, p.Target.Serving); err != nil {
+		return err
 	}
 	return checkFolderChoice(db, prod, p.Target)
 }
@@ -254,7 +262,7 @@ func (m SiteManager) preparePromotion(ctx context.Context, db *inventory.Store, 
 		return e
 	}
 	expected := prod.Spec
-	expected.Domain = stage.Domain
+	expected.Domain, expected.Port, expected.Health = stage.Domain, stage.Port, stage.Health
 	if source.ID != prod.ID || stage.Spec != expected || stage.Uploads != prod.Uploads || stage.Candidate.Open() || prod.Candidate.Open() {
 		return errors.New("production binding, resources or pending candidate changed; inspect both environments")
 	}

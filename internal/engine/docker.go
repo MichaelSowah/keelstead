@@ -179,8 +179,13 @@ func owned(s site.Site, actual map[string]string) bool {
 	return true
 }
 
-func name(s site.Site) string          { return "keelstead-" + s.Candidate.ID }
-func backend(s site.Site) network.Port { return network.MustParsePort(fmt.Sprintf("%d/tcp", s.Port)) }
+func name(s site.Site) string { return "keelstead-" + s.Candidate.ID }
+
+// backend is the port of the version in Candidate, not of the site. A version
+// that waits, or that a rollback returns to, can listen on another one.
+func backend(s site.Site) network.Port {
+	return network.MustParsePort(fmt.Sprintf("%d/tcp", s.As(s.Candidate).Port))
+}
 
 func createOptions(s site.Site, networkID, hostPort string) client.ContainerCreateOptions {
 	port := backend(s)
@@ -210,6 +215,7 @@ func createOptions(s site.Site, networkID, hostPort string) client.ContainerCrea
 }
 
 func (d *Docker) Create(ctx context.Context, s site.Site, env site.Environment) (string, error) {
+	s = s.As(s.Candidate)
 	if err := s.Spec.Validate(); err != nil {
 		return "", err
 	}
@@ -307,7 +313,7 @@ func (d *Docker) Start(ctx context.Context, s site.Site) error {
 			return err
 		}
 	}
-	if err := checkAvailable(s); err != nil {
+	if err := checkAvailable(s.As(s.Candidate)); err != nil {
 		return err
 	}
 
@@ -413,7 +419,7 @@ func (d *Docker) Remove(ctx context.Context, s site.Site) error {
 			return errors.New("candidate ownership mismatch")
 		}
 		if s.Candidate.Step == "draining" && c.State != nil && c.State.Running {
-			timeout := 15
+			timeout := s.Candidate.Grace()
 			if _, err = d.api.ContainerStop(ctx, c.ID, client.ContainerStopOptions{Timeout: &timeout}); err != nil && !errdefs.IsNotFound(err) {
 				return errors.New("old container did not stop cleanly")
 			}

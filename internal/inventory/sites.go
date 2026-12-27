@@ -352,6 +352,10 @@ func loadEnvironment(q interface{ QueryRow(string, ...any) *sql.Row }, s *site.S
 		columns += ",COALESCE(baseline_id,'')"
 		fields = append(fields, &s.BaselineID)
 	}
+	if version >= ServingSchemaVersion {
+		columns += ",COALESCE((SELECT grace_seconds FROM site_limits WHERE site_id=environments.id),0)"
+		fields = append(fields, &s.GraceSeconds)
+	}
 	if err := q.QueryRow("SELECT "+columns+" FROM environments WHERE id=?", s.ID).Scan(fields...); err != nil {
 		return err
 	}
