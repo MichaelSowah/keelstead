@@ -342,6 +342,53 @@ module.exports = async function siteOps({p,base,site,report,check,sizes,dialog,s
   await p.locator('.commandResults').getByText(/Left out/).waitFor({timeout:15000})
   await check('ops-commands-result')
 
+  // A promotion can stop after its migration. Its result and Activity say what
+  // stays, why, and where the backup is.
+  const answers = '**/api/v1/jobs/*', backup = '66666666-6666-4666-8666-666666666666'
+  const answer = more => p.route(answers,r => r.request().method() !== 'GET' ? r.fallback() : r.fulfill({json:{id:r.request().url().split('/').pop(),scope:'site',source:'dashboard',
+    siteActive:true,revision:36,state:'failed',waitCode:'none',submittedAt:new Date().toISOString(),startedAt:'',finishedAt:'',...more}}))
+  // This lab's executor cannot end so. It never gets the submissions.
+  const submitted = '**/environments/*/{stage-promote,activate}'
+  await p.route(submitted,r => r.fulfill({status:202,json:{jobId:'44444444-4444-4444-8444-444444444444'}}))
+  const ran = {text:'php artisan migrate --force',words:['php','artisan','migrate','--force'],position:0,migration:true,state:'done',exitCode:0,duration:2,output:'Migrated'}
+  await answer({operation:'stage-promote',environmentId:page(0).split('/').at(-1),domain:'northline.app',resultCode:'migrated_not_switched',cause:'readiness_failed',safetyBackup:backup,
+    commands:[ran,{text:'php artisan queue:restart',words:['php','artisan','queue:restart'],position:1,migration:false,state:'skipped',exitCode:null,duration:null}]})
+  await open(0,'#staging')
+  await button('Run checks').click()
+  await button('Review promotion',dialog()).click()
+  await dialog().getByRole('checkbox').last().click()
+  await dialog().getByLabel(/Type .* to confirm/).fill('northline.app')
+  await button('Promote release',dialog()).click()
+  const stopped = async () => {
+    for (const text of ['The saved migration already ran on the production database','The old version is still online. No other command of the new version will run.',
+      'The new version did not pass its health check.','Find it under Backups.',backup]) await dialog().getByText(text,{exact:false}).first().waitFor()
+  }
+  await stopped()
+  await sizes('ops-promotion-stopped',async () => {})
+  await button('Open backup #'+backup,dialog()).click()
+  await p.waitForURL(u => u.hash === '#backups')
+  await p.goto('about:blank')
+  await p.goto(base+'/jobs/44444444-4444-4444-8444-444444444444')
+  await stopped()
+  await check('ops-promotion-activity')
+  await p.unroute(answers)
+
+  // A private release that waited in vain for a cron job stays, and so does its button.
+  const waiting = '**/api/v1/environments/*/candidate'
+  await p.route(waiting,r => r.fulfill({json:{environmentId:page(1).split('/').at(-1),candidate:{id:'22222222-2222-4222-8222-222222222222',step:'ready',digest,kind:'image',runtime:'',folder:'',files:null}}}))
+  await answer({operation:'activate',environmentId:page(1).split('/').at(-1),domain:'api.northline.app',resultCode:'job_running'})
+  await open(1,'#deployments')
+  await button('Activate release').click()
+  await button('Review',dialog()).click()
+  await button('Activate release',dialog()).click()
+  await dialog().getByText('The private release was kept.',{exact:false}).waitFor()
+  await sizes('ops-activate-waited',async () => {})
+  await button('Done',dialog()).click()
+  assert(await button('Activate release').isEnabled())
+  await p.unroute(answers)
+  await p.unroute(waiting)
+  await p.unroute(submitted)
+
   // Cron jobs: run now once, follow it, stop it, and read the output as text.
   await open(0,'#workers-cron')
   const cron = await card('cron-jobs')
