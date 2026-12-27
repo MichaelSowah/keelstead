@@ -27,7 +27,7 @@ The first choice in Add Application is the type. The v0.3.5 dashboard lists and 
 | Reverse Proxy (`proxy`) | Approved upstream URL and health path | Manage a domain and route to a service the operator runs elsewhere. |
 | Node.js (`node`, v0.3.6) | Pinned service image, HTTP port, readiness path and runtime settings | Run a server-rendered application or HTTP service with its own Node.js runtime. |
 
-In v0.1, choose PHP versions, extensions, Go toolchains and package paths in the [CI templates](CI-CD.md). The [site CLI](CLI.md) consumes finished images. Plain PHP files from a repository, CI or a ZIP arrive in [v0.4.5](ROADMAP.md#v04--php-end-to-end). npm and Go builds stay outside the server. Treat a static frontend and an API as independently versioned sites. Server-side rendering requires a running service.
+In v0.1, choose PHP versions, extensions, Go toolchains and package paths in the [CI templates](CI-CD.md). The [site CLI](CLI.md) consumes finished images. Plain PHP files from a repository or a ZIP arrive in [v0.4.5](ROADMAP.md#v04--php-end-to-end), and from CI in v0.4.6. npm and Go builds stay outside the server. Treat a static frontend and an API as independently versioned sites. Server-side rendering requires a running service.
 
 ## What belongs in the product
 
