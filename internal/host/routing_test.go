@@ -359,3 +359,42 @@ func TestCheckHealthPath(t *testing.T) {
 	}
 	must(t, checkHealthPath(site.Site{}, "/up"))
 }
+
+// The terminal goes back to a version without the draft of the dashboard.
+func TestRevertRouting(t *testing.T) {
+	m, lab, s := newDraftLab(t)
+	state := lab.state(t, m, s.ID)
+	draft, err := save(t, m, s.ID, 0, fullDocument(state.Document))
+	must(t, err)
+	s = applyDeployment(t, m, s, management.RoutingApply, management.Selection{RoutingDraft: draft.Number})
+	other := fullDocument(state.Document)
+	other.Keep = 7
+	draft, err = save(t, m, s.ID, lab.state(t, m, s.ID).Draft.Number, other)
+	must(t, err)
+
+	loads := lab.reloads
+	p, err := m.PreviewRoutingRevert(s.Domain, 1)
+	must(t, err)
+	if p.Active != 2 || p.Number != 1 || len(p.Changes) == 0 || len(p.Lines) == 0 || !p.Reload || p.Token == "" || lab.reloads != loads {
+		t.Fatalf("%+v", p)
+	}
+	if err = m.RevertRouting(t.Context(), s.Domain, 1, "wrong"); err == nil || lab.reloads != loads {
+		t.Fatal("reverted without a confirmation")
+	}
+	for _, number := range []int64{2, 9} {
+		if _, err = m.PreviewRoutingRevert(s.Domain, number); err == nil {
+			t.Error("version", number)
+		}
+	}
+	must(t, m.RevertRouting(t.Context(), s.Domain, 1, p.Token))
+	now, err := m.Routing(t.Context(), s.Domain)
+	must(t, err)
+	want := state.Document
+	want.Redirect = "307" // It belongs to the further names, which stay.
+	if now.Active != 3 || !now.Document.Same(want) || now.Draft.Number != draft.Number || now.Draft.Document == nil {
+		t.Fatalf("%+v", now)
+	}
+	if err = m.RevertRouting(t.Context(), s.Domain, 1, p.Token); err == nil {
+		t.Fatal("a confirmation works twice")
+	}
+}

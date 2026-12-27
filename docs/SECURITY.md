@@ -117,6 +117,17 @@ The [original Linux checks](milestones/v0.3.4-step-a.md) and [dev.2 recovery che
 
 The [security review](milestones/v0.4.1-plan.md#security-review) lists what was tested and which limits were accepted.
 
+### Routing settings and access logs
+
+**New in v0.4.4.** One Caddy configuration serves all sites, so the text a person types there is checked strictly.
+
+- **Every field has a short list of allowed characters.** Quotes, braces, line breaks and placeholders are refused. Headers for logins, cookies and the visitor's address cannot be set. The checks run when a draft is saved, again at the review and again right before the change.
+- **Caddy checks the complete file** before it is used. If the reload or a check after it fails, the old file returns.
+- **No rule can cover the health path of the site,** because Keelstead asks for it after every switch.
+- **An access log holds personal data:** the address of each visitor, the path, the time and the browser. Query strings, cookies and all other headers are left out. Files are at most 100 MiB for each site, readable by root and Caddy.
+- **Old lines go every hour.** In the file in use Keelstead overwrites them with spaces, because Caddy keeps the file open. A full file goes when its newest line is too old. On a site that fills files slowly, a line can therefore stay up to twice the chosen days.
+- **A log that was turned off, or of a retired site,** goes when its last line is older than the days chosen before. Removing a retired site for good deletes its logs at once.
+
 ### Operator backup authority
 
 The [single-environment backup](milestones/v0.3.4-step-d.md) requires the exact origin, a live session and its CSRF proof. The agent derives the operator and resolves the UUID. It generates the internal request ID and binds the operator, target and revision to the fingerprint. An API key cannot address a CLI job. The caller cannot choose a destination, command or retention policy. A captured session can still request backups within the host limits. Reset, revoke or disable cancels unstarted API work and leaves started captures to finish. Restore and acknowledgement stay local.

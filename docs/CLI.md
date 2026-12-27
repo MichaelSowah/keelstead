@@ -517,6 +517,23 @@ If verification fails, the CLI restores the previous routes and keeps the candid
 
 **Recovery in v0.1.6** · Run `keelstead site reconcile` after an interrupted switch. The CLI verifies the saved configuration and target and reloads Caddy. A proven restoration clears the pending route even when the application is unhealthy. Check `site status` separately and repair the application. Unexpected targets or a failed reload keep the journal open.
 
+## Routing settings
+
+**New in v0.4.4.** Redirects, rewrites, headers, compression, the largest request and access logs are edited in the dashboard, on the **Routing** tab. They need inventory schema 32. The terminal can look at them and go back to an earlier version, also when the dashboard cannot be reached.
+
+| Command | Behavior |
+|---|---|
+| `keelstead site routing show DOMAIN` | Print the settings in use as a Caddyfile for reading. Host paths, ports and certificate files appear as names, such as `(release folder)`. It also says whether a draft waits in the dashboard. |
+| `keelstead site routing history DOMAIN` | List the last 50 applied versions with what changed. |
+| `keelstead site routing revert DOMAIN --version=N` | Show what going back to that version changes, and print the command with `--confirm=TOKEN`. Nothing changes yet. |
+
+- **A revert becomes the newest version.** Domains, certificates and the redirect code of further domains stay as they are. A draft in the dashboard stays too.
+- **Caddy reloads once.** Keelstead then checks the site, its further domains and one redirect. If a check fails, the previous settings return.
+- **A deployment or a rollback of a release never changes these settings.** A staging copy starts with those of production. A site restored on its own brings the settings that were in use, without the history.
+- **After an interruption** run `keelstead site reconcile`. It leaves the old settings, or the new ones if they were saved.
+
+**New sites** start with compression and with access logs for 14 days. A site from before v0.4.4 keeps its behavior until you press **Apply**.
+
 ## Persistent uploads and memory
 
 ```bash

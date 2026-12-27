@@ -165,6 +165,8 @@ Use Caddy for public site traffic. Bind container ports on host loopback and kee
 
 Keelstead serializes host changes. A new hostname requires a validated Caddyfile and a reload. Existing hostnames use a root-owned directory under `/etc/caddy/keelstead/`. Caddy reads the revision and either a loopback port or a release digest from one filename per request. A digest selects a static snapshot or a site-specific proxy binding with an approved URL and pinned address. One atomic rename switches the target and revision together. An empty directory disables forwarding and returns HTTP 503. The [routing procedure](DEPLOYMENT.md#switching-traffic) covers rollback and recovery.
 
+**From v0.4.4** a site can have settings of its own: redirects, rewrites, headers, compression, the largest request and an access log. The inventory keeps a typed document and never Caddyfile text. Keelstead writes the file from it, in a fixed order: access (empty until v0.4.7), redirects, one rewrite, application. The Caddyfile that the dashboard and `keelstead site routing show` display is written from the same document a second time, and a test compares it with the real file. A draft lives in `activity.db`, outside the inventory and the backups. Applying it reloads Caddy once. Later deployments and rollbacks need no reload.
+
 Use the same saved startup file for reboot. Avoid mixing that policy with an independent [Caddy API resume configuration](https://caddyserver.com/docs/api). Configure Docker restart policies and host service ordering. Prove a cold boot with the management services disabled.
 
 ## Local database access

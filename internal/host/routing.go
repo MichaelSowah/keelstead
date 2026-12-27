@@ -391,9 +391,8 @@ func (m SiteManager) applyDraft(ctx context.Context, domain string, number int64
 		if err != nil {
 			return err
 		}
-		if _, err = m.applyRoute(ctx, db, s, routeEdit{operation: inventory.RoutingOperation, route: c.route,
-			commit: func(tx *sql.Tx) error { return inventory.SetRedirectCode(tx, s.ID, c.code) }}); err != nil {
-			return fmt.Errorf("%w: %w", routeFailed, err)
+		if err = m.applySettings(ctx, db, s, c.route, c.code); err != nil {
+			return err
 		}
 		_ = m.host.withActivity(func(a *activity.Store) error {
 			_, e := a.SaveDraft(s.ID, number, nil, time.Now())
@@ -401,6 +400,15 @@ func (m SiteManager) applyDraft(ctx context.Context, domain string, number int64
 		})
 		return nil
 	})
+}
+
+func (m SiteManager) applySettings(ctx context.Context, db *inventory.Store, s site.Site, route *site.Route, code int) error {
+	_, err := m.applyRoute(ctx, db, s, routeEdit{operation: inventory.RoutingOperation, route: route,
+		commit: func(tx *sql.Tx) error { return inventory.SetRedirectCode(tx, s.ID, code) }})
+	if err != nil {
+		return fmt.Errorf("%w: %w", routeFailed, err)
+	}
+	return nil
 }
 
 // routingRequest applies a reviewed draft. Only the journal says whether an
