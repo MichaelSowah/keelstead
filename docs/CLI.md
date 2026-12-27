@@ -520,7 +520,7 @@ If verification fails, the CLI restores the previous routes and keeps the candid
 
 ## Names and certificates
 
-**New in v0.4.4. Needs inventory schema 32.** Read [what each change does](DEPLOYMENT.md#names-and-certificates) first. Every change is reviewed with `--check` and applied with the token it prints.
+**New in v0.4.4.** This needs [schema 32](#inventory-schema-32). Read [what each change does](DEPLOYMENT.md#names-and-certificates) first. Every change is reviewed with `--check` and applied with the token it prints.
 
 ```bash
 keelstead site domain shop.example.com --list
@@ -543,7 +543,7 @@ One of the files can be `-` for standard input, so the key need not be written t
 
 ## Routing settings
 
-**New in v0.4.4.** Redirects, rewrites, headers, compression, the largest request and access logs are edited in the dashboard, on the **Routing** tab. They need inventory schema 32. The terminal can look at them and go back to an earlier version, also when the dashboard cannot be reached.
+**New in v0.4.4.** Redirects, rewrites, headers, compression, the largest request and access logs are edited in the dashboard, on the **Routing** tab. They need [schema 32](#inventory-schema-32). The terminal can look at them and go back to an earlier version, also when the dashboard cannot be reached.
 
 | Command | Behavior |
 |---|---|
@@ -593,6 +593,7 @@ keelstead site runtime orders.example.com --port=3000 --health=/up --restart
 - **A new port or health path always needs `--restart`.** Keelstead starts a private copy with the new values and checks it. Only a copy that answers goes online. If it does not, the old one stays online and nothing is saved.
 - **A restart also applies what was saved earlier**, such as memory, grace period and variables.
 - **Every version keeps its own port and health path.** A rollback brings them back with the version, but keeps the memory and grace period the site has now. A promotion takes port and health path from staging.
+- **A redirect or rewrite must not cover the health path.** If a [rule of the site](#routing-settings) covers the new path, or the one that a rollback brings back, the change is refused with `rule_health`. Change the rule first.
 - **Workers and the scheduler use the same memory limit.** A larger one is refused before the switch if they would not fit.
 - **A reverse proxy has only a health path.** A static site has none of these settings, because Keelstead serves its files itself.
 
@@ -735,7 +736,7 @@ Deployment or rolling restart applies the database settings. With PostgreSQL, th
 
 ## Saved commands
 
-**New in v0.4.4.** A site can save one migration and up to ten commands that run with each new version. [Saved commands](DEPLOYMENT.md#saved-commands) explains when they run. They need inventory schema 32: run `keelstead inventory upgrade --to=32` first.
+**New in v0.4.4.** A site can save one migration and up to ten commands that run with each new version. [Saved commands](DEPLOYMENT.md#saved-commands) explains when they run. They need [schema 32](#inventory-schema-32).
 
 ```bash
 keelstead site commands show orders.example.com
@@ -756,7 +757,7 @@ keelstead site commands set orders.example.com --migration='php artisan migrate 
 
 ## Cron jobs
 
-**New in v0.4.4.** [Cron jobs](DEPLOYMENT.md#cron-jobs-and-own-workers) are created and changed in the dashboard. They need inventory schema 32: run `keelstead inventory upgrade --to=32` first. `JOB` is the name of a job, in quotes if it has spaces.
+**New in v0.4.4.** [Cron jobs](DEPLOYMENT.md#cron-jobs-and-own-workers) are created and changed in the dashboard. They need [schema 32](#inventory-schema-32). `JOB` is the name of a job, in quotes if it has spaces.
 
 | Command | Behavior |
 |---|---|
@@ -957,6 +958,23 @@ Check your sites and take a new full backup. Resume dispatch if it was running b
 
 The agent then moves its [queue to schema 7](JOBS.md#queue-7-on-v043) by itself, at its next start or when you first turn on two-factor login.
 
+## Inventory schema 32
+
+**New in v0.4.4.** Installing v0.4.4 changes no data. A server on schema 30 or 31 keeps every feature it had. Schema 32 adds [further names and imported certificates](#names-and-certificates), [routing settings](#routing-settings), [saved commands](#saved-commands), [cron jobs](#cron-jobs) and workers with a command of your own. Until then the dashboard shows this command instead.
+
+**This upgrade is one-way. v0.4.3 cannot open schema 32.** Returning needs an offline restore of the set taken before the upgrade, which loses all later work.
+
+1. Finish the [schema 31 upgrade](#inventory-schema-31) first. The command refuses to skip a step, and each step needs a backup of its own.
+2. Follow steps 2 and 3 of the schema 31 upgrade with v0.4.4 installed.
+3. Run the upgrade with the UUID of that new backup, and type `yes` at the terminal.
+
+```bash
+keelstead inventory upgrade --to=32 --backup="$ID"
+keelstead doctor
+```
+
+Check your sites and take a new full backup. The upgrade restarts no site, reloads nothing and leaves ports, limits, credentials and two-factor login as they are. The queue stays at schema 7. An interrupted upgrade leaves 31 or 32 complete. Repeat the command to see which.
+
 ### Recover an interrupted SQLite write
 
 Read-only inspection refuses rollback journals, WAL and shared-memory files. Let active writers settle before diagnosing a crash. Freeze submissions and timers, preserve the evidence and run the command as local root on the affected host, with the `keelstead` program that is installed there. `keelstead version` must show the same version as the agent. An older program refuses a newer inventory or queue. An already-current `inventory upgrade` can leave an inactive journal in place.
@@ -967,7 +985,7 @@ A running agent rolls back an unfinished inventory write itself before its next 
 keelstead inventory recover
 ```
 
-The command takes exclusive host admission and SQLite writer reservations. v0.4.3 accepts the inventory layouts 26 to 31 and queue layouts 6 and 7. [Queue 7](JOBS.md#queue-7-on-v043) follows inventory 31. Queue 6 came with v0.3.10. v0.3.9 needs queue 5, and v0.3.7 and v0.3.8 need queue 4. A CLI-only installation can have no queue. On a managed host investigate a missing queue. Never initialize a replacement to get past recovery.
+The command takes exclusive host admission and SQLite writer reservations. v0.4.4 accepts the inventory layouts 26 to 32 and queue layouts 6 and 7. v0.4.3 stops at inventory 31. [Queue 7](JOBS.md#queue-7-on-v043) follows inventory 31. Queue 6 came with v0.3.10. v0.3.9 needs queue 5, and v0.3.7 and v0.3.8 need queue 4. A CLI-only installation can have no queue. On a managed host investigate a missing queue. Never initialize a replacement to get past recovery.
 
 - SQLite rolls back a hot journal as it opens the committed state. For an empty or zero-prefixed journal the command writes the existing `user_version` back unchanged in one transaction. SQLite removes its own journal. A clean database needs no write.
 - The command checks the committed schema version, layout, integrity and foreign keys and compares the exact purge intent, resource, audit, completion and coverage rows with the state after cleanup. It requires no remaining sidecars. It reports each database separately. The two files commit independently, so a failure can follow successful recovery of one database.

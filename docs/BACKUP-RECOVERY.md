@@ -289,7 +289,7 @@ Only a recovered production site with its original public name available is elig
 - **A certificate that ended,** or that lists the name of another site now, stays away. Its names get an automatic one.
 - **If this step fails,** the site is online under its main name. Run `keelstead site domain DOMAIN --return` to try again.
 - **The cutover itself uses an automatic certificate** for the main name, also if you had imported one. If automatic HTTPS cannot work for that name, the cutover is refused and the site stays private.
-- **To restore one site with further names,** the server needs inventory schema 32 first.
+- **To restore one site with further names,** the server needs [inventory schema 32](CLI.md#inventory-schema-32) first.
 
 ## Resume suspended workers
 

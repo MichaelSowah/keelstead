@@ -105,7 +105,7 @@ Tested with Laravel 10.50.5, 12.77.0 and 13.49.0 on PHP 8.4.
 
 ## Saved commands
 
-**New in v0.4.4.** A PHP, Go, Node.js or Docker site can save one migration and up to ten deploy commands. Keelstead runs them with every new version, so nobody has to remember them. They need [inventory schema 32](CLI.md#saved-commands).
+**New in v0.4.4.** A PHP, Go, Node.js or Docker site can save one migration and up to ten deploy commands. Keelstead runs them with every new version, so nobody has to remember them. They need [inventory schema 32](CLI.md#inventory-schema-32).
 
 - **Saving asks for your password and runs nothing.** The password approves the text of the commands. A later deployment does not ask again, except after a migration that failed or whose result is unknown.
 - **One line is one program with its arguments.** Keelstead splits it into words and shows them. No shell reads the line, so `&&`, `|`, `$NAME` and `*` have no meaning. For a pipe write `sh -c '…'`, or put the work into a script in the image.
@@ -126,7 +126,9 @@ A deployment with commands does this:
 
 **If the agent stops,** a running command goes on. Keelstead waits for it after the restart and records its result. No later command runs. **If the server stops,** the result of a running command is unknown. Keelstead never repeats it by itself. Look at the database before you deploy again.
 
-**Each command runs once for each version.** Restarting, changing variables, a rollback and **Put online** run no commands. A private site has run them before its preview opened. You can leave out single commands of one deployment.
+**Each command runs once for each version.** Restarting, changing variables, another port, health path or root folder for the same image, a rollback and **Put online** run no commands. A private site has run them before its preview opened. You can leave out single commands of one deployment.
+
+**Private images and limits.** The commands use the same [credentials](SECURITY.md#private-images) as the deployment. Each command may use as much memory as the version it belongs to.
 
 **Staging and production.** A staging copy starts with the commands of production. A promotion runs the commands of production after its safety backup. It refuses if staging did not finish the same migration with exactly this image.
 
@@ -136,7 +138,7 @@ For Laravel the migration is `php artisan migrate --force`, and the checks above
 
 ## Cron jobs and own workers
 
-**New in v0.4.4.** A PHP, Go, Node.js or Docker site can have up to 20 cron jobs, and workers with a command of your own. Both need [inventory schema 32](CLI.md#cron-jobs). The lines follow the same rules as [saved commands](#saved-commands): one program with its arguments, no shell and no passwords.
+**New in v0.4.4.** A PHP, Go, Node.js or Docker site can have up to 20 cron jobs, and workers with a command of your own. Both need [inventory schema 32](CLI.md#inventory-schema-32). The lines follow the same rules as [saved commands](#saved-commands): one program with its arguments, no shell and no passwords.
 
 - **Schedule.** Choose a template or write five fields. Times are in UTC. Lists, ranges, steps and names work, `@reboot` and seconds do not. If you set both day fields, a day counts when either one matches. The review shows the next three runs.
 - **Never twice.** If the previous run goes on, the new one is skipped and recorded, also with **Run now**.
@@ -287,7 +289,7 @@ Choose **Put online** on the site and enter its domain. That is the only confirm
 
 ## Names and certificates
 
-**New in v0.4.4. Needs inventory schema 32.** A production site has one main name and up to 20 further names. A name belongs to one site. Wildcard names are not possible, but an imported wildcard certificate works for the names you add. A `.test` site can have `.test` names. Use **Domains** on the site or [the command line](CLI.md#names-and-certificates).
+**New in v0.4.4.** This needs [inventory schema 32](CLI.md#inventory-schema-32). A production site has one main name and up to 20 further names. A name belongs to one site. Wildcard names are not possible, but an imported wildcard certificate works for the names you add. A `.test` site can have `.test` names. Use **Domains** on the site or [the command line](CLI.md#names-and-certificates).
 
 - **Add a name.** It redirects to the main name or shows the site. Create its DNS record first. A name without one is refused. If DNS points somewhere else you get a warning, because a proxy such as Cloudflare looks the same. A name that has no certificate after 90 seconds stays and shows `waiting`. If the main name stops answering, the change is undone.
 - **Remove a name.** Its visitors lose the site at once, and another site can take it.
