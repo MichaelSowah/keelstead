@@ -39,6 +39,16 @@ func previousRelease(db *inventory.Store, s site.Site) (site.Candidate, error) {
 	return c, err
 }
 
+// rollbackTarget is the previous release, if the rules in use leave its health
+// path to the application.
+func rollbackTarget(db *inventory.Store, s site.Site) (site.Candidate, error) {
+	c, err := previousRelease(db, s)
+	if err == nil {
+		err = checkHealthPath(s, s.As(c).Health)
+	}
+	return c, err
+}
+
 var errNoPrevious = errors.New("no earlier distinct release")
 
 func previousRevision(db *inventory.Store, s site.Site) (site.Candidate, int64, error) {
@@ -111,6 +121,8 @@ func (m SiteManager) switchSite(ctx context.Context, domain, id, mode string, ex
 			mode = s.Mode
 		} else if s.Candidate.ID != id || s.Candidate.Step != "ready" {
 			return errors.New("expected the current ready candidate ID")
+		} else if err := checkHealthPath(s, s.As(s.Candidate).Health); err != nil {
+			return err // The rule came after this release.
 		}
 		if err := routing.CheckMode(s.Domain, mode); err != nil {
 			return err
@@ -134,7 +146,7 @@ func (m SiteManager) switchSite(ctx context.Context, domain, id, mode string, ex
 		if op == "site.restart" || op == "site.rollback" {
 			target := s.Active
 			if op == "site.rollback" {
-				prior, e := previousRelease(db, s)
+				prior, e := rollbackTarget(db, s)
 				if e != nil {
 					return e
 				}
@@ -415,6 +427,8 @@ func (m SiteManager) Reconcile(ctx context.Context) error {
 			return err
 		}
 		defer func() { err = errors.Join(err, reconcileRequests(db, busy.Request, busy.WorkRequest)) }()
+		broken := m.repairCertificates(db)
+		defer func() { err = errors.Join(err, broken) }()
 		if p, e := db.PendingRetirement(); e != nil {
 			return e
 		} else if p.ID != "" {
@@ -432,6 +446,9 @@ func (m SiteManager) Reconcile(ctx context.Context) error {
 			}
 			if s.ServerID != h.ID || p.ID == s.Active.ID || p.ID == s.Candidate.ID {
 				return errors.New("invalid interrupted job")
+			}
+			if p.Deploy {
+				return errors.Join(m.settleStep(ctx, db, s, p.ID, false), m.reconcileCandidates(db, h, busy))
 			}
 			d, err := m.connect()
 			if err != nil {
@@ -455,6 +472,9 @@ func (m SiteManager) Reconcile(ctx context.Context) error {
 				return errors.New("invalid lifecycle job")
 			}
 			return m.applyPower(ctx, db, s, power, true)
+		}
+		if e, err := db.PendingRouteEdit(); err != nil || e.ID != "" {
+			return errors.Join(err, m.repairRouteEdit(ctx, db, h, e, busy))
 		}
 		p, err := db.PendingRoute()
 		if err != nil {

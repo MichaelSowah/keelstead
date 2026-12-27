@@ -32,7 +32,7 @@ func online(t *testing.T, s *Store, item site.Site, op string) site.Site {
 	return reload(t, s, item.Domain)
 }
 
-func deployed(t *testing.T, s *Store, item site.Site, r site.Release) site.Site {
+func deployedAs(t *testing.T, s *Store, item site.Site, r site.Release) site.Site {
 	t.Helper()
 	c, err := s.BeginRelease(item, r, item.Revision)
 	workerCheck(t, err)
@@ -52,8 +52,8 @@ func oldSite(t *testing.T) (*Store, site.Site) {
 	_, err := s.db.Exec("UPDATE site_policies SET repository=? WHERE site_id=?", item.Repository, item.ID)
 	workerCheck(t, err)
 	item = reload(t, s, item.Domain)
-	item = deployed(t, s, item, site.Release{Image: image("a")})
-	item = deployed(t, s, item, site.Release{Image: image("b")})
+	item = deployedAs(t, s, item, site.Release{Image: image("a")})
+	item = deployedAs(t, s, item, site.Release{Image: image("b")})
 	if item.Active.Serving != (site.Serving{}) {
 		t.Fatal("a record on inventory 30", item.Active)
 	}
@@ -75,7 +75,7 @@ func TestPortChangeAcrossUpgrade(t *testing.T) {
 		t.Fatal("wrong fixture", item.Spec)
 	}
 	// A version that names nothing gets the values of the site.
-	item = deployed(t, s, item, site.Release{Image: image("c")})
+	item = deployedAs(t, s, item, site.Release{Image: image("c")})
 	if item.Active.Serving != (site.Serving{Port: port, Health: health, MemoryMiB: 256, GraceSeconds: 15}) || version(t, s, item, 1) != (site.Serving{}) {
 		t.Fatal(item.Active.Serving, version(t, s, item, 1))
 	}
@@ -102,7 +102,7 @@ func TestPortChangeAcrossUpgrade(t *testing.T) {
 	// A rollback brings the port back with the image, never old limits.
 	prior, _, err := s.Deployment(item, 1)
 	workerCheck(t, err)
-	item = deployed(t, s, item, prior.Release())
+	item = deployedAs(t, s, item, prior.Release())
 	if item.Port != port || item.Health != health || item.MemoryMiB != 512 || item.GraceSeconds != 40 ||
 		item.Active.Serving != (site.Serving{Port: port, Health: health, MemoryMiB: 512, GraceSeconds: 40}) {
 		t.Fatal(item)

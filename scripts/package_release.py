@@ -73,6 +73,7 @@ def check(archive, arch, rev, expected):
 
 
 def build(arch):
+    require(re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?", VERSION), "a development version is never packaged")
     rev = revision()
     raw = verify(rev)
     files = {"dashboard.json": raw, "REVISION": metadata(rev, raw), "LICENSE": (ROOT / "LICENSE").read_bytes()}

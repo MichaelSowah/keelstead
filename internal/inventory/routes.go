@@ -106,6 +106,9 @@ func (s *Store) loadActive(item *site.Site) error {
 	if err = s.loadPrivate(item, v); err != nil {
 		return err
 	}
+	if err = s.loadRoute(item, v); err != nil {
+		return err
+	}
 	if v >= 12 {
 		if err = loadEnvironment(s.db, item, v); err != nil {
 			return err
@@ -151,13 +154,13 @@ func (s *Store) loadActive(item *site.Site) error {
 }
 
 func (s *Store) BeginRoute(item site.Site, mode, operation string) (Change, error) {
-	if item.Private && mode != "local" || operation == publishOp {
+	if item.Private && mode != "local" || operation == publishOp || operation == mainNameOp {
 		return Change{}, site.ErrPrivate
 	}
-	return s.beginRoute(item, "", mode, operation)
+	return s.beginRoute(item, "", mode, operation, nil)
 }
 
-func (s *Store) beginRoute(item site.Site, address, mode, operation string) (Change, error) {
+func (s *Store) beginRoute(item site.Site, address, mode, operation string, with func(tx *sql.Tx, job string) error) (Change, error) {
 	var p Change
 	held, err := s.SetupHolds(item)
 	if err != nil {
@@ -174,7 +177,7 @@ func (s *Store) beginRoute(item site.Site, address, mode, operation string) (Cha
 	if err != nil {
 		return p, err
 	}
-	if only != "" && only != operation || only == "" && (operation == RuntimeOp || !item.Direct() && (operation == cutoverOp || operation == publishOp)) {
+	if only != "" && only != operation || only == "" && (operation == RuntimeOp || operation == mainNameOp || !item.Direct() && (operation == cutoverOp || operation == publishOp)) {
 		return p, errors.New("interrupted cutover; run site reconcile")
 	}
 	promoting, err := s.IsPromotion(item.Candidate.ID)
@@ -183,6 +186,11 @@ func (s *Store) beginRoute(item site.Site, address, mode, operation string) (Cha
 	}
 	if promoting != (operation == "site.promote") {
 		return p, errors.New("interrupted promotion candidate; run site reconcile and review a fresh promotion")
+	}
+	if done, known, e := s.VersionDone(item.Candidate.ID); e != nil {
+		return p, e
+	} else if known && !done {
+		return p, ErrCommandsOpen
 	}
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -217,6 +225,11 @@ func (s *Store) beginRoute(item site.Site, address, mode, operation string) (Cha
 			return Change{}, err
 		}
 	}
+	if with != nil {
+		if err = with(tx, p.ID); err != nil {
+			return Change{}, err
+		}
+	}
 	return p, s.commitOperation(tx, p.ID)
 }
 
@@ -240,8 +253,8 @@ func (s *Store) commitRoute(p Change, with func(*sql.Tx, string) error) error {
 	if err = tx.QueryRow("SELECT operation,target FROM jobs WHERE id=?", p.ID).Scan(&op, &target); err != nil {
 		return err
 	}
-	if (op == publishOp) != (with != nil) {
-		return errors.New("a private site goes online with its new name")
+	if (op == publishOp || op == mainNameOp) != (with != nil) {
+		return errors.New("a release for a new name goes online with that name")
 	}
 	if with != nil {
 		if err = with(tx, target); err != nil {
@@ -289,6 +302,11 @@ func (s *Store) FinishRoute(id string, committed bool) error {
 	}
 	if !committed && v >= SetupSchemaVersion {
 		if _, err = tx.Exec("DELETE FROM address_changes WHERE job_id=?", id); err != nil {
+			return err
+		}
+	}
+	if !committed && v >= RoutingSchemaVersion {
+		if _, err = tx.Exec("UPDATE route_edits SET finished=1 WHERE job_id=? AND finished=0", id); err != nil {
 			return err
 		}
 	}

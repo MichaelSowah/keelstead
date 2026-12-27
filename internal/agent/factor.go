@@ -401,7 +401,7 @@ func (a *authenticator) endOthers(d [32]byte, now time.Time) {
 	}
 	for k := range a.reviews {
 		if k != d {
-			delete(a.reviews, k)
+			a.dropReviewLocked(k)
 		}
 	}
 	a.closeOtherPreviewsLocked(d)

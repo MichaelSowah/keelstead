@@ -81,7 +81,7 @@ func (s *Store) BeginPublishRoute(item site.Site, domain, mode string) (Change, 
 	if _, err := s.PublishTarget(item, domain); err != nil {
 		return Change{}, err
 	}
-	return s.beginRoute(item, domain, mode, publishOp)
+	return s.beginRoute(item, domain, mode, publishOp, nil)
 }
 
 // temporaryAddress reports whether a private site's saved address is the one
@@ -147,25 +147,32 @@ func (s *Store) CommitPublish(p Change, item site.Site, key []byte) (int64, erro
 		if !moved {
 			return nil
 		}
-		sc := scope(item, site.AddressVariable, config)
-		record, err := seal(tx, key, sc, []byte("https://"+p.Address))
-		if err != nil {
-			return err
-		}
-		if err = put(tx, sc, record); err != nil {
-			return err
-		}
-		if _, err = tx.Exec("INSERT INTO settings(site_id,revision,name,secret,removed) VALUES(?,?,?,?,0)", item.ID, config, site.AddressVariable, saved.Secret); err != nil {
-			return err
-		}
-		if err = showSetting(tx, item, site.AddressVariable, config, saved); err != nil {
-			return err
-		}
-		if err = change(tx, "UPDATE sites SET config=? WHERE id=? AND config=?", config, item.ID, item.Config); err != nil {
-			return err
-		}
-		return change(tx, "UPDATE candidates SET config=? WHERE job_id=? AND config=?", config, p.CandidateID, item.Config)
+		return moveAddress(tx, item, key, p.CandidateID, saved, "https://"+p.Address)
 	})
+}
+
+// moveAddress saves the new address of the application as the next revision of
+// the settings, and gives that revision to the release that started with it.
+func moveAddress(tx *sql.Tx, item site.Site, key []byte, candidate string, saved site.Setting, value string) error {
+	config := item.Config + 1
+	sc := scope(item, site.AddressVariable, config)
+	record, err := seal(tx, key, sc, []byte(value))
+	if err != nil {
+		return err
+	}
+	if err = put(tx, sc, record); err != nil {
+		return err
+	}
+	if _, err = tx.Exec("INSERT INTO settings(site_id,revision,name,secret,removed) VALUES(?,?,?,?,0)", item.ID, config, site.AddressVariable, saved.Secret); err != nil {
+		return err
+	}
+	if err = showSetting(tx, item, site.AddressVariable, config, saved); err != nil {
+		return err
+	}
+	if err = change(tx, "UPDATE sites SET config=? WHERE id=? AND config=?", config, item.ID, item.Config); err != nil {
+		return err
+	}
+	return change(tx, "UPDATE candidates SET config=? WHERE job_id=? AND config=?", config, candidate, item.Config)
 }
 
 // PublishOutcome reads from the journal how going online ended. An empty
@@ -200,8 +207,8 @@ func (s *Store) switchOutcome(id string, jobs []JournalEntry, op, failed string)
 	return "failed", failed, nil
 }
 
-// OwnName reports whether a site has this name now, or had it before it went
-// online. Its older jobs keep the name they were made under.
+// OwnName reports whether a site has this main name now, or had it before it
+// went online or got another one. Its older jobs keep the name they were made under.
 func (s *Store) OwnName(ctx context.Context, item site.Site, name string) (bool, error) {
 	if item.Domain == name {
 		return true, nil
@@ -212,5 +219,8 @@ func (s *Store) OwnName(ctx context.Context, item site.Site, name string) (bool,
 	}
 	var own bool
 	err = s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM address_changes WHERE site_id=? AND previous=? AND domain=?)", item.ID, name, item.Domain).Scan(&own)
+	if err == nil && !own && v >= RoutingSchemaVersion {
+		own, err = s.hadName(ctx, item, name)
+	}
 	return own, err
 }

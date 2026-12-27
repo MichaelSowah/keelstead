@@ -37,6 +37,8 @@ type PromotionPlan struct {
 	Served static.Served `json:",omitzero"`
 	// Removed counts the production files that the tested release lacks.
 	Removed *management.Served `json:",omitempty"`
+	// Commands are the saved ones of production, which run in this promotion.
+	Commands management.CommandReview `json:",omitzero"`
 }
 
 // Promote previews when Confirm is empty. Each invocation independently
@@ -188,6 +190,9 @@ func (m SiteManager) applyPromotion(ctx context.Context, db *inventory.Store, p 
 	if err := agent.Waiting(ctx, "promotion intent committed"); err != nil {
 		return err
 	}
+	if err = m.pauseCron(ctx, db, prod); err != nil {
+		return err
+	}
 	for i, change := range p.Migrations.Pending {
 		opt := RunOptions{Migration: true, BackupConfirmed: true, MigrationID: change.Name, Image: stage.Active.Image, Folder: &change.Folder, Args: o.Commands[i]}
 		code, e := m.runLocked(ctx, db, prod, opt, io.Discard)
@@ -208,6 +213,11 @@ func (m SiteManager) applyPromotion(ctx context.Context, db *inventory.Store, p 
 			return errors.New("migration history incomplete")
 		}
 	}
+	commands, err := m.promoteMigration(ctx, db, p, d)
+	if err != nil {
+		return err
+	}
+	unlimited := ctx // Saved commands have their own limits.
 	ctx, cancel := context.WithTimeout(ctx, 7*time.Minute)
 	defer cancel()
 	if stage.Bundle(stage.Active) != "" {
@@ -235,6 +245,13 @@ func (m SiteManager) applyPromotion(ctx context.Context, db *inventory.Store, p 
 		} else {
 			err = checkReady(ctx, d, prod)
 		}
+	}
+	if err == nil && commands != nil {
+		if err = commands.promoted(unlimited, d, prod); err != nil {
+			return err
+		}
+		ctx, cancel = context.WithTimeout(unlimited, 7*time.Minute)
+		defer cancel()
 	}
 	if err == nil {
 		err = m.publish(ctx, db, prod, prod.Mode, "site.promote", d)
@@ -281,6 +298,9 @@ func (m SiteManager) preparePromotion(ctx context.Context, db *inventory.Store, 
 		return e
 	}
 	if e = plan.selectRelease(db, o.Upstream); e != nil {
+		return e
+	}
+	if plan.Commands, e = reviewPromotion(db, prod, stage, plan.Target); e != nil {
 		return e
 	}
 	if plan.Target.Files != "" {

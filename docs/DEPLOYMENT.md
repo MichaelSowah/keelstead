@@ -103,6 +103,57 @@ Build the selected PHP version into the image. Configure the app to read [Postgr
 
 Tested with Laravel 10.50.5, 12.77.0 and 13.49.0 on PHP 8.4.
 
+## Saved commands
+
+**New in v0.4.4.** A PHP, Go, Node.js or Docker site can save one migration and up to ten deploy commands. Keelstead runs them with every new version, so nobody has to remember them. They need [inventory schema 32](CLI.md#inventory-schema-32).
+
+- **Saving asks for your password and runs nothing.** The password approves the text of the commands. A later deployment does not ask again, except after a migration that failed or whose result is unknown.
+- **One line is one program with its arguments.** Keelstead splits it into words and shows them. No shell reads the line, so `&&`, `|`, `$NAME` and `*` have no meaning. For a pipe write `sh -c '…'`, or put the work into a script in the image.
+- **Never write a password or a key into a command.** The text is stored and shown as it is. Use a [variable](CLI.md#environment-settings-and-secrets) instead.
+- **Use them for work in the database and with other services.** Each command runs in a container of its own, made from the image of the new version. A file that it writes is gone afterwards, except in `/uploads`. Commands that write files into the application, such as a cache, belong into the build of the image.
+- **Limits.** A migration may take 1 to 60 minutes, at first 15. A deploy command may take 1 to 30 minutes, at first 5. At its limit a command gets a stop signal and ends 10 seconds later.
+
+A deployment with commands does this:
+
+1. It makes and checks a backup. With a migration you cannot leave the backup out.
+2. It starts the new version privately and checks its health. The old version stays online.
+3. It checks that the image has every program. If one is missing, nothing runs.
+4. It runs the migration as the owner of the tables, with no network.
+5. It runs the deploy commands in their order, as the user of the application and with its network.
+6. It checks the health again and puts the new version online.
+
+**If a command fails,** later commands do not run, the new version is removed and the old one stays online. The result shows the output and names the backup. A finished migration stays applied, so write migrations that the old version can live with. The next deployment starts again with the first command.
+
+**If the agent stops,** a running command goes on. Keelstead waits for it after the restart and records its result. No later command runs. **If the server stops,** the result of a running command is unknown. Keelstead never repeats it by itself. Look at the database before you deploy again.
+
+**Each command runs once for each version.** Restarting, changing variables, another port, health path or root folder for the same image, a rollback and **Put online** run no commands. A private site has run them before its preview opened. You can leave out single commands of one deployment.
+
+**Private images and limits.** The commands use the same [credentials](SECURITY.md#private-images) as the deployment. Each command may use as much memory as the version it belongs to.
+
+**Staging and production.** A staging copy starts with the commands of production. A promotion runs the commands of production after its safety backup. It refuses if staging did not finish the same migration with exactly this image.
+
+**CI runs no commands.** It deploys the image, and the site and its CI history show that the commands did not run.
+
+For Laravel the migration is `php artisan migrate --force`, and the checks above stay as they are. A Laravel site from before v0.4.4 keeps the choice **Run database migrations** until you save commands.
+
+## Cron jobs and own workers
+
+**New in v0.4.4.** A PHP, Go, Node.js or Docker site can have up to 20 cron jobs, and workers with a command of your own. Both need [inventory schema 32](CLI.md#inventory-schema-32). The lines follow the same rules as [saved commands](#saved-commands): one program with its arguments, no shell and no passwords.
+
+- **Schedule.** Choose a template or write five fields. Times are in UTC. Lists, ranges, steps and names work, `@reboot` and seconds do not. If you set both day fields, a day counts when either one matches. The review shows the next three runs.
+- **Never twice.** If the previous run goes on, the new one is skipped and recorded, also with **Run now**.
+- **Missed runs are not caught up.** If Keelstead was not running, the history says so with one entry for the whole gap.
+- **If the clock of the server goes back** by up to 3 hours, no job starts until the clock is where it was, so that no job runs twice for the same time. The site's list of jobs says until when, and each job that was due gets one entry in its history. After a larger jump the new time counts.
+- **At most four jobs run at once** on a server. Another one, or one without enough free memory, waits up to 60 seconds and is then skipped.
+- **Limit.** A job may take 1 minute to 24 hours, at first 60 minutes. Then it gets a stop signal and ends 10 seconds later.
+- **History.** Keelstead keeps 50 runs for each job and the last 64 KiB of output for 30 days. After three failures in a row, the site needs attention.
+
+**A new version and a running job.** A deployment, a promotion, a restart and a stop start no new jobs and wait up to 60 seconds for a running one. If it still runs, nothing changes and the old version stays online. Stop the job, or try again later. **A rollback does not wait:** it stops the job.
+
+**Workers.** Choose one of the templates or **Own command**. A change first lets the old workers finish, then starts the new ones, in one job. If a worker does not finish in its time, the old command stays. A command that you saved in the terminal before stays hidden on the screen until you save it again.
+
+**Off at first.** In a staging copy every cron job is off. After a restore it is off until you save it again with your password. If the scheduler of the application is on, a cron job with `schedule:run` would do the same work twice, and Keelstead warns you.
+
 ### Go HTTP service
 
 ```bash
@@ -205,6 +256,10 @@ Keelstead answers GET and HEAD requests whose path names a file exactly. The app
 
 Later releases keep the files until you replace them or pass `--no-files`. Promoting a staging release without files removes them from production. The promotion review says how many files stop being served. Rollback restores the files of the earlier release. The first staging release starts with a separate copy of the production files. Keelstead verifies them against the recorded checksums first and refuses a damaged copy.
 
+## Caddy version
+
+**From v0.4.4** a site with routing settings needs the Caddy that the Keelstead installer provides. It is tested with 2.11.9. Ubuntu's own 2.6.2 refuses access logs, which every new site has. A site from before v0.4.4 without settings keeps working there. Check `caddy version` before the upgrade.
+
 ## Private preview
 
 **New in v0.4.1.** Choose **Only me for now** on **Add site** to try a site before it has a domain. Keelstead gives it a temporary address such as `site-3f9a1c20.localhost` and never adds it to the public web server configuration. It needs [inventory schema 29](CLI.md#inventory-schema-29) and the dashboard.
@@ -231,6 +286,22 @@ Choose **Put online** on the site and enter its domain. That is the only confirm
 - **Rolling back.** You cannot roll back to a release from before the site went online if `APP_URL` changed, because its settings are different. Deploy its digest again instead.
 - **Restored private sites** go online the same way. Their saved workers and scheduler stay off until you [resume them](BACKUP-RECOVERY.md#resume-suspended-workers), which needs a real domain. Under a local `.test` name they stay off.
 - **CI deployment keys** belong to the old name. Create a new key for the domain.
+
+## Names and certificates
+
+**New in v0.4.4.** This needs [inventory schema 32](CLI.md#inventory-schema-32). A production site has one main name and up to 20 further names. A name belongs to one site. Wildcard names are not possible, but an imported wildcard certificate works for the names you add. A `.test` site can have `.test` names. Use **Domains** on the site or [the command line](CLI.md#names-and-certificates).
+
+- **Add a name.** It redirects to the main name or shows the site. Create its DNS record first. A name without one is refused. If DNS points somewhere else you get a warning, because a proxy such as Cloudflare looks the same. A name that has no certificate after 90 seconds stays and shows `waiting`. If the main name stops answering, the change is undone.
+- **Remove a name.** Its visitors lose the site at once, and another site can take it.
+- **Change the main name.** The new one must already be a name of the site with a working certificate. Containers start again beside the old one, as in **Put online**, then one reload switches. The old name stays and redirects. `APP_URL` follows if it held the old address. If a step fails before the switch is saved, the old name continues. Staging copies become out of date. **CI deployment keys** belong to the old name, so create new ones.
+- **Import a certificate.** Give the private key, the certificate and, if you have it, the chain, as PEM and at most 64 KiB together. RSA with 2048 to 4096 bits and ECDSA P-256 or P-384 work, without a password on the key. The certificate must be valid now, for every name you choose. One with e-mail addresses or URIs is refused. You are warned if browsers do not trust it by themselves, which is normal for a Cloudflare origin certificate. The old certificate stays until the new one answers.
+- **It takes every name that it lists.** If it lists `www.example.com` and that is a name of the site, it gets the certificate too, also if you chose only `example.com`. The review shows these names. The same happens when you add such a name later. A name that only its wildcard fits keeps its automatic certificate until you choose it.
+- **Certificates that reach other sites.** Keelstead refuses one that lists the exact name of another site or of the dashboard. A wildcard is fine: every other site it fits keeps its own certificate. A name that stands in an imported certificate cannot be given to another site.
+- **Renewal.** Automatic certificates renew by themselves. An imported one shows `renew_by_hand` from 30 days before its end. Import the new one in the same way.
+- **Return to automatic HTTPS.** Caddy gets the automatic certificate first. **Visitors have the imported one until then,** and then a second reload switches. If Caddy still has a valid automatic one, one reload is enough. If one is missing after 90 seconds, nothing changes and the job fails with `https_failed`. Names in the same imported certificate must return together. The review names them.
+- **Lost certificate files.** If files in `/etc/caddy/keelstead/.certificates/` are missing or damaged, for example after a restored disk snapshot, run `keelstead site reconcile`. It writes them again from the inventory. If Caddy could not start without them, start it afterwards.
+
+Every change here reloads Caddy once, and a return to automatic HTTPS mostly twice, which can [end open connections of any site](#switching-traffic). Changing several names together needs one reload.
 
 ## v0.2 promotion workflow
 

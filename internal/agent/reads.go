@@ -80,7 +80,7 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 	bare := r.Action == "credentials" || r.Action == "recent_releases" || r.Action == "server" || r.Action == "services" || r.Action == "server_backups" || r.Action == "storage" || r.Action == "audit" || r.Action == "server_settings" || history
 	logs := r.Action == "logs"
 	if len(r.Password) != 0 || !catalogue && (!list && !logs && r.Cursor != "" || (list || bare) && r.Target != "" ||
-		(r.Action != "staging" && r.Action != "processes" && r.Action != "settings" && (r.Action == "jobs" || history || logs) != (r.View != "")) ||
+		(r.Action != "staging" && r.Action != "processes" && r.Action != "settings" && (r.Action == "jobs" || history || logs || r.Action == "cron_runs") != (r.View != "")) ||
 		history && management.HistoryRanges[r.View] == 0) {
 		return a.deny(ctx, "invalid"), nil
 	}
@@ -131,6 +131,11 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 			return a.deny(ctx, "invalid"), nil
 		}
 		res, err = deploymentResponse(ctx, reader, r)
+	case "routing", "routing_version":
+		if (r.Action == "routing_version") != (r.Revision != nil) || r.Revision != nil && !management.ValidRevision(*r.Revision) {
+			return a.deny(ctx, "invalid"), nil
+		}
+		res, err = a.routingRead(ctx, r)
 	case "releases":
 		var list management.ReleaseList
 		list.Items, err = reader.ManagementReleases(ctx, r.Target, pageSize)
@@ -188,6 +193,13 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 			list.Items = []management.RecoveryPoint{}
 		}
 		res.Backups = &list
+	case "cron", "cron_runs":
+		if res, err = a.cronRead(ctx, r); err == nil && res.Code != "" && res.Code != r.Action {
+			return res, nil
+		}
+		res.Code = r.Action
+	case "commands":
+		res.Commands, err = commandState(ctx, reader, r.Target)
 	case "databases":
 		var list management.DatabaseList
 		list.Items, err = reader.ManagementDatabases(ctx, r.Target)
@@ -428,7 +440,7 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 		if management.BackupAction(h.operation) && h.state == Success && backup.ValidID(result) {
 			out.Archive = result
 		}
-		if (h.operation == "stop" || h.operation == "activate" || h.operation == "restart" || h.operation == "update" || h.operation == "publish" || runtimeAction(h.operation) || management.VariableAction(h.operation)) && (h.state == Review || h.state == Failed) && (result == "scheduler_drain_pending" || result == "scheduler_legacy") {
+		if (h.operation == "stop" || h.operation == "activate" || h.operation == "restart" || h.operation == "update" || h.operation == "publish" || h.operation == management.ChangeMainName || runtimeAction(h.operation) || management.VariableAction(h.operation)) && (h.state == Review || h.state == Failed) && (result == "scheduler_drain_pending" || result == "scheduler_legacy") {
 			out.ResultCode = result
 		}
 		if h.state == Success && result == "drain_pending" {
@@ -452,11 +464,13 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 			case "ready_to_continue", "transfer_failed", "verification_failed", "backup_failed", "partial_backup", "database_incomplete", "retirement_pending", "domain_taken", "stale_plan", "image_pull_failed", "readiness_failed", "capacity", "storage", "start_failed", "settings_limit", "drain_pending", "worker_drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "unavailable",
 				"migration_failed", "migration_target", "database_not_empty", "switch_failed", "schedule_failed", "setup_interrupted", "setup_upgrade", "site_stopped", "candidate_pending", "pdo_pgsql_missing", "php_unsupported",
 				"publish_failed", "https_failed", "dns_missing", "dns_unavailable", "settings_pending", "setup_pending",
-				"restart_failed", "checks_failed", "upgrade_required", "deployment_required", "user_incomplete", "user_limit", "name_taken", "name_reserved", "database_upgrade", "engine_missing", "mysql_driver_missing":
+				"restart_failed", "checks_failed", "upgrade_required", "deployment_required", "user_incomplete", "user_limit", "name_taken", "name_reserved", "database_upgrade", "engine_missing", "mysql_driver_missing",
+				"command_failed", "command_timeout", "command_unknown", "program_missing", "commands_unapproved", "migration_untested", "migration_needs_deployment", "job_running", "cron_unapproved", "cron_limit",
+				"domain_failed", "needs_32", "domain_limit", "certificate_waiting", "key_mismatch", "not_covered", "expired", "chain_broken", "key_protected", "covers_other_site", "still_listed", "draft_changed", "route_failed", "rule_health":
 				out.ResultCode = result
 			}
 		}
-		if (h.operation == "rollback" || h.operation == "activate" || h.operation == "stage-promote" || h.operation == "stage-activate" || h.operation == "restart" || h.operation == "update" || h.operation == "publish") && (h.state == Success || h.state == Switched) {
+		if (h.operation == "rollback" || h.operation == "activate" || h.operation == "stage-promote" || h.operation == "stage-activate" || h.operation == "restart" || h.operation == "update" || h.operation == "publish" || h.operation == management.ChangeMainName) && (h.state == Success || h.state == Switched) {
 			out.CommittedRevision = h.revision + 1
 			if h.operation == "stage-promote" {
 				out.SafetyBackup = safetyBackup(ctx, reader, id)
@@ -547,6 +561,11 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 		}
 		if h.revision == 0 && slices.ContainsFunc(out.Stages, func(v management.Stage) bool { return v.ID == "online" && v.State == "done" }) {
 			out.CommittedRevision = 1
+		}
+	}
+	if active {
+		if out.Commands, err = commandResults(ctx, reader, id, h.operation); err != nil {
+			return nil, err
 		}
 	}
 	state := h.state
@@ -686,7 +705,15 @@ func (a *authenticator) logs(ctx context.Context, reader managementReader, d [32
 		return nil, "busy", nil
 	}
 	defer a.logReads.Unlock()
-	page, before, err := reader.ManagementLogs(ctx, r.Target, since, until, limit)
+	read := reader.ManagementLogs
+	if strings.HasSuffix(r.View, management.CronLogs) {
+		host, err := a.cronHost()
+		if err != nil {
+			return nil, "", err
+		}
+		read = host.ManagementCronLogs
+	}
+	page, before, err := read(ctx, r.Target, since, until, limit)
 	if err != nil {
 		return nil, "", err
 	}

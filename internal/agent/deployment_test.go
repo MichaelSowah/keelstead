@@ -24,12 +24,16 @@ func (f *actionFixture) ManagementDeployment(ctx context.Context, id, op string,
 	if op == "setup" {
 		b.Environment = in.Setup.Environment
 		f.setups = append(f.setups, *in.Setup)
-		return management.DeploymentPlan{Domain: in.Setup.Domain, Action: op, Environment: b.Environment, Stages: []string{"register"}, Plan: testDigest}, b, f.failure
+		p := management.DeploymentPlan{Domain: in.Setup.Domain, Action: op, Environment: b.Environment, Stages: []string{"register"}, Plan: testDigest}
+		if in.Setup.Commands != nil {
+			p.Commands = make([]management.PlannedCommand, 1)
+		}
+		return p, b, f.failure
 	}
 	if op == "setup-continue" {
 		return management.DeploymentPlan{Domain: "one.test", Action: op, Environment: id, Revision: 3, Migrate: f.migrate, Missing: f.missing, Plan: testDigest}, b, f.failure
 	}
-	return management.DeploymentPlan{Domain: "one.test", Action: op, NewDomain: in.Address, DNS: f.dns, Draft: in.Draft, Publish: in.Visibility == "public", EndsOffsite: in.Mode == "local" && management.ScheduleAction(op), Revision: 3, Migrate: in.Migrate, Plan: testDigest}, b, f.failure
+	return management.DeploymentPlan{Domain: "one.test", Action: op, NewDomain: in.Address, DNS: f.dns, Draft: in.Draft, Publish: in.Visibility == "public", EndsOffsite: in.Mode == "local" && management.ScheduleAction(op), Revision: 3, Migrate: in.Migrate, Definition: in.Definition, Plan: testDigest}, b, f.failure
 }
 func TestDeploymentAdmission(t *testing.T) {
 	l, h, r := actionLab(t)

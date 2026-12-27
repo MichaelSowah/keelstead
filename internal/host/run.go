@@ -85,28 +85,32 @@ func (m SiteManager) runLocked(ctx context.Context, db *inventory.Store, s site.
 		return code, err
 	}
 	defer d.Close()
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
+	// The command has its own limit, and ends when that is over.
+	pull, cancel := context.WithTimeout(ctx, 15*time.Minute)
 	defer cancel()
-	imageID, err := d.Pull(withLogins(ctx, db, nil), image)
+	imageID, err := d.Pull(withLogins(pull, db, nil), image)
 	if err != nil && image == s.Active.Image {
-		imageID, err = recordedImage(ctx, d, image, err, s.Active.ImageID)
+		imageID, err = recordedImage(pull, d, image, err, s.Active.ImageID)
 	}
 	if err != nil {
 		return code, err
 	}
 	// Pull has verified the pinned repository digest and platform. The
 	// one-off must match this pull, independent of the active Docker store.
-	if err = ctx.Err(); err != nil {
+	if err = pull.Err(); err != nil {
 		return code, err
 	}
 	s.Candidate = site.Candidate{Image: image, ImageID: imageID, Folder: folder}
 	if folder != "" {
-		if _, err = d.CheckFolder(ctx, s); err != nil {
+		if _, err = d.CheckFolder(pull, s); err != nil {
 			return code, folderRefusal(err)
 		}
 	}
 	var id string
 	if o.Migration {
+		if err = m.pauseCron(ctx, db, s); err != nil {
+			return code, err
+		}
 		key, e := os.ReadFile(m.host.key())
 		if e != nil {
 			return code, e

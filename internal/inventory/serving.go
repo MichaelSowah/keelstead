@@ -16,9 +16,6 @@ import (
 
 const ServingSchemaVersion = 31
 
-// NewestVersion is the last schema this build can read or write.
-const NewestVersion = ServingSchemaVersion
-
 // A credential belongs to the server and serves every site whose image is at
 // its registry and path. An empty path means the whole registry. The token is
 // in secrets under CredentialScope, never here. The result of the last check

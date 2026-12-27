@@ -4,6 +4,7 @@
 package host
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -59,6 +60,11 @@ func requireSettled(db *inventory.Store) error {
 		return err
 	} else if p.ID != "" {
 		return &unfinishedOperation{p.ID, "route change"}
+	}
+	if e, err := db.PendingRouteEdit(); err != nil {
+		return err
+	} else if e.ID != "" {
+		return &unfinishedOperation{e.ID, "change of names, certificates or routing"}
 	}
 	return nil
 }
@@ -150,6 +156,9 @@ func checkFolderChoice(db *inventory.Store, s site.Site, c site.Candidate) error
 func checkServingChoice(db *inventory.Store, s site.Site, v site.Serving) error {
 	if err := s.ValidateServing(v); err != nil {
 		return errors.Join(agent.Refusal("invalid"), err)
+	}
+	if err := checkHealthPath(s, cmp.Or(v.Health, s.Health)); err != nil {
+		return err
 	}
 	ready, err := db.ServingReady()
 	if err != nil || ready || s.Serve(v) == s.Serve(site.Serving{}) {
@@ -373,6 +382,9 @@ func (m SiteManager) discard(ctx context.Context, domain, id string) error {
 // With the writer lock held and no route change pending, any incomplete
 // launch is abandoned. Only ordinary ready candidates are operator checkpoints.
 func (m SiteManager) reconcileCandidates(db *inventory.Store, h inventory.Server, busy ticketScope) error {
+	if err := m.sweepCertificates(db); err != nil {
+		return err
+	}
 	items, err := db.Sites()
 	if err != nil {
 		return err
@@ -393,7 +405,12 @@ func (m SiteManager) reconcileCandidates(db *inventory.Store, h inventory.Server
 		if renamed {
 			s.Recovery = false
 		}
-		if c.Step == "ready" && !single {
+		// Its commands did not all finish, so it can never go online.
+		done, known, err := db.VersionDone(c.ID)
+		if err != nil {
+			return err
+		}
+		if c.Step == "ready" && !single && (done || !known) {
 			isPromotion, err := db.IsPromotion(c.ID)
 			if err != nil {
 				return err
@@ -422,10 +439,13 @@ func (m SiteManager) reconcileCandidates(db *inventory.Store, h inventory.Server
 			}
 			defer docker.Close()
 		}
-		if c.Failure == "" {
+		final := "failed"
+		if c.Step == "ready" && known && !done {
+			final = "discarded" // It passed its checks.
+		} else if c.Failure == "" {
 			c.Failure = "interrupted deployment"
 		}
-		if err = removeCandidate(db, docker, s, "failed"); err != nil {
+		if err = removeCandidate(db, docker, s, final); err != nil {
 			return err
 		}
 	}
@@ -433,7 +453,8 @@ func (m SiteManager) reconcileCandidates(db *inventory.Store, h inventory.Server
 }
 
 // Only a killed folder check leaves its container behind. It never started
-// and has no journal of its own because it changes nothing.
+// and has no journal of its own because it changes nothing. Commands without a
+// record go in the same pass.
 func (m SiteManager) sweepFolderChecks(ctx context.Context, db *inventory.Store, h inventory.Server, busy ticketScope) error {
 	if ready, err := db.FoldersReady(); err != nil || !ready {
 		return err
@@ -456,5 +477,6 @@ func (m SiteManager) sweepFolderChecks(ctx context.Context, db *inventory.Store,
 		return err
 	}
 	defer docker.Close()
-	return docker.SweepFolderChecks(ctx, h.ID, func(id string) bool { return skip[id] })
+	reserved := func(id string) bool { return skip[id] }
+	return errors.Join(docker.SweepFolderChecks(ctx, h.ID, reserved), m.sweepCommands(ctx, db, h, docker, reserved))
 }

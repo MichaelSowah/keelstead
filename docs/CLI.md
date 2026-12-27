@@ -518,6 +518,46 @@ If verification fails, the CLI restores the previous routes and keeps the candid
 
 **Recovery in v0.1.6** · Run `keelstead site reconcile` after an interrupted switch. The CLI verifies the saved configuration and target and reloads Caddy. A proven restoration clears the pending route even when the application is unhealthy. Check `site status` separately and repair the application. Unexpected targets or a failed reload keep the journal open.
 
+## Names and certificates
+
+**New in v0.4.4.** This needs [schema 32](#inventory-schema-32). Read [what each change does](DEPLOYMENT.md#names-and-certificates) first. Every change is reviewed with `--check` and applied with the token it prints.
+
+```bash
+keelstead site domain shop.example.com --list
+keelstead site domain shop.example.com --add=www.shop.example.com --redirect --check
+keelstead site domain shop.example.com --add=www.shop.example.com --redirect --confirm="$TOKEN"
+keelstead site certificate shop.example.com --all --key=key.pem --certificate=cert.pem --chain=chain.pem --check
+```
+
+| Command | Result |
+|---|---|
+| `site domain DOMAIN --list` | Names, use, certificate source, status, end and issuer. |
+| `site domain DOMAIN --add=NAME,... --redirect` or `--serve` | Add up to 20 names with one reload. `--edit` changes how existing ones answer. |
+| `site domain DOMAIN --remove=NAME,...` | Take names away. |
+| `site domain DOMAIN --main=NAME` | Make a further name the main one. |
+| `site domain DOMAIN --return` | Turn on the names and certificates of a restored site, if that failed after the cutover. |
+| `site certificate DOMAIN --names=NAME,...` or `--all`, `--key=FILE --certificate=FILE [--chain=FILE]` | Import or replace a certificate. Names of the site that it lists are added, and the review shows them. |
+| `site certificate DOMAIN --names=NAME,...` or `--all`, `--automatic` | Return to automatic HTTPS and delete the imported key. Visitors keep the imported certificate until the automatic one is there. |
+
+One of the files can be `-` for standard input, so the key need not be written to a disk. **Never put the key itself in the command.** Other users could read it there, and your shell saves it.
+
+## Routing settings
+
+**New in v0.4.4.** Redirects, rewrites, headers, compression, the largest request and access logs are edited in the dashboard, on the **Routing** tab. They need [schema 32](#inventory-schema-32). The terminal can look at them and go back to an earlier version, also when the dashboard cannot be reached.
+
+| Command | Behavior |
+|---|---|
+| `keelstead site routing show DOMAIN` | Print the settings in use as a Caddyfile for reading. Host paths, ports and certificate files appear as names, such as `(release folder)`. It also says whether a draft waits in the dashboard. |
+| `keelstead site routing history DOMAIN` | List the last 50 applied versions with what changed. |
+| `keelstead site routing revert DOMAIN --version=N` | Show what going back to that version changes, and print the command with `--confirm=TOKEN`. Nothing changes yet. |
+
+- **A revert becomes the newest version.** Domains, certificates and the redirect code of further domains stay as they are. A draft in the dashboard stays too.
+- **Caddy reloads once.** Keelstead then checks the site, its further domains and one redirect. If a check fails, the previous settings return.
+- **A deployment or a rollback of a release never changes these settings.** A staging copy starts with those of production. A site restored on its own brings the settings that were in use, without the history.
+- **After an interruption** run `keelstead site reconcile`. It leaves the old settings, or the new ones if they were saved.
+
+**New sites** start with compression and with access logs for 14 days. A site from before v0.4.4 keeps its behavior until you press **Apply**.
+
 ## Persistent uploads and memory
 
 ```bash
@@ -553,6 +593,7 @@ keelstead site runtime orders.example.com --port=3000 --health=/up --restart
 - **A new port or health path always needs `--restart`.** Keelstead starts a private copy with the new values and checks it. Only a copy that answers goes online. If it does not, the old one stays online and nothing is saved.
 - **A restart also applies what was saved earlier**, such as memory, grace period and variables.
 - **Every version keeps its own port and health path.** A rollback brings them back with the version, but keeps the memory and grace period the site has now. A promotion takes port and health path from staging.
+- **A redirect or rewrite must not cover the health path.** If a [rule of the site](#routing-settings) covers the new path, or the one that a rollback brings back, the change is refused with `rule_health`. Change the rule first.
 - **Workers and the scheduler use the same memory limit.** A larger one is refused before the switch if they would not fit.
 - **A reverse proxy has only a health path.** A static site has none of these settings, because Keelstead serves its files itself.
 
@@ -693,6 +734,40 @@ Deployment or rolling restart applies the database settings. With PostgreSQL, th
 
 **Further databases.** A database after the first gives the same eight variables, and `DB_SOCKET` for MySQL, with its own name in front, on every type of container site: `ANALYTICS_DATABASE_URL`, `ANALYTICS_DB_HOST` and so on. If you set any of them yourself, Keelstead supplies none of them for that database, and the site can still reach its server. The first database stays the main one, and **Run database migrations** works on that one only. A restart applies a new database's variables.
 
+## Saved commands
+
+**New in v0.4.4.** A site can save one migration and up to ten commands that run with each new version. [Saved commands](DEPLOYMENT.md#saved-commands) explains when they run. They need [schema 32](#inventory-schema-32).
+
+```bash
+keelstead site commands show orders.example.com
+keelstead site commands set orders.example.com --migration='php artisan migrate --force' --limit=20 --command='php artisan cache:clear'
+```
+
+| Command | Behavior |
+|---|---|
+| `keelstead site commands show DOMAIN` | Print the saved commands as the words that run. |
+| `keelstead site commands set DOMAIN [--migration=LINE] [--command=LINE]...` | Show the new set and print a token. Nothing is saved yet. |
+| `keelstead site commands set DOMAIN ... --confirm=TOKEN` | Save exactly the set of that preview. Nothing runs. |
+| `keelstead site commands set DOMAIN --none` | Run no commands from now on. |
+
+- **`set` replaces the whole set.** A line that you leave out is gone. The order of `--command` is the order in which they run.
+- **`--limit=MINUTES` belongs to the line before it.** Without it a migration may take 15 minutes and a command 5.
+- **Only deployments from the dashboard, setups and promotions run them.** `site activate`, `site deploy` and CI do not.
+- **After a restore** the commands wait until you save them again.
+
+## Cron jobs
+
+**New in v0.4.4.** [Cron jobs](DEPLOYMENT.md#cron-jobs-and-own-workers) are created and changed in the dashboard. They need [schema 32](#inventory-schema-32). `JOB` is the name of a job, in quotes if it has spaces.
+
+| Command | Behavior |
+|---|---|
+| `keelstead site cron list DOMAIN` | Print each job with its command, next run and last result. |
+| `keelstead site cron run DOMAIN JOB` | Start it now, wait for it, and print its output. The exit code is that of the job, or 1 if it was skipped or stopped. |
+| `keelstead site cron pause DOMAIN JOB` | Turn it off. A run that has started goes on. |
+| `keelstead site cron resume DOMAIN JOB` | Turn it on again. |
+
+**Ctrl+C does not stop a job** that `run` started. The agent records how it ends. Stop it in the dashboard.
+
 ## Site creation and deployment
 
 For PHP, Go, Node.js and Docker Image, register the domain, authorize a repository, deploy privately and then activate the specific candidate. See the [examples](DEPLOYMENT.md#common-container-behavior). Static sites and proxies use [their own deployment inputs](#static-and-proxy-candidates) with the same activation command.
@@ -732,13 +807,15 @@ keelstead site run orders.example.com --image="$ORDERS_IMAGE" --migration --migr
 keelstead site migrations orders.example.com
 ```
 
-By default the command uses the active digest and configuration. An explicit digest from the approved repository uses the latest settings, which allows an initial migration before the first healthy deployment. If a kept release or open candidate of a Go, Node.js or Docker site has a [folder](#release-folders), add `--root=FOLDER` or `--default-root` to `--image` so the command starts in the intended place. Both modes pull the image. Supply the executable and arguments after `--`. Keelstead uses a separate container with networking disabled, a 15-minute deadline and the managed database socket when applicable. It filters output after completion and returns the command exit status. Keep secrets out of arguments and output.
+By default the command uses the active digest and configuration. An explicit digest from the approved repository uses the latest settings, which allows an initial migration before the first healthy deployment. If a kept release or open candidate of a Go, Node.js or Docker site has a [folder](#release-folders), add `--root=FOLDER` or `--default-root` to `--image` so the command starts in the intended place. Both modes pull the image. Supply the executable and arguments after `--`. Keelstead uses a separate container with networking disabled, a 15-minute limit and the managed database socket when applicable. It filters output after completion and returns the command exit status. Keep secrets out of arguments and output.
+
+From v0.4.4 the limit counts from the start of the command, and Keelstead ends the command when it is over: a stop signal, 10 seconds, then the end. The status is the command's own, usually 143 or 137. A command that answers the signal with 0 is reported as 124, because it did not finish. A program that the image does not contain is not started, and the status is 127. Commands run behind Docker's small init process, so the stop signal reaches programs that do not handle it.
 
 For schema changes take and verify a backup first. Supply `--migration`, a stable `--migration-id` and `--backup-confirmed` to use the managed migration role. The operator confirms the backup. The migration command does not create or validate it. Use 1–96 ASCII letters, digits, dots, underscores or hyphens, starting with a letter or digit. Use a non-sensitive ID for each logical change.
 
 A repeat of a successful request with the same environment, database, ID, pinned image, settings revision and arguments returns success without running the command again. Changing the inputs under a reserved ID fails. History shows the image, job, database, settings revision, times and result. The journal uses a keyed command fingerprint and omits raw arguments. Keep secrets out of application output and process arguments.
 
-**After interruption** · The 15-minute deadline limits how long the CLI waits. The one-off can outlive the CLI. Reconcile reports a live job and leaves it running. Run `site reconcile` again after it exits. A known exit is saved before cleanup. A missing result stays uncertain. Compare `site migrations DOMAIN` with the application database. Legacy, unsuccessful or uncertain history requires `--history-reviewed` for a new migration after manual review. This flag never permits replay under a reserved ID. On older v0.1.5 hosts, let one-offs finish before reconciliation because the old CLI can remove a running job.
+**After interruption** · The one-off can outlive the CLI. Reconcile reports a live job and leaves it running until its limit is over, then ends it. Run `site reconcile` again after it exits. Reconcile also ends and removes a command container that no open record knows. A known exit is saved before cleanup. A missing result stays uncertain. Compare `site migrations DOMAIN` with the application database. Legacy, unsuccessful or uncertain history requires `--history-reviewed` for a new migration after manual review. This flag never permits replay under a reserved ID. On older v0.1.5 hosts, let one-offs finish before reconciliation because the old CLI can remove a running job.
 
 ### Reconcile migration history
 
@@ -881,6 +958,23 @@ Check your sites and take a new full backup. Resume dispatch if it was running b
 
 The agent then moves its [queue to schema 7](JOBS.md#queue-7-on-v043) by itself, at its next start or when you first turn on two-factor login.
 
+## Inventory schema 32
+
+**New in v0.4.4.** Installing v0.4.4 changes no data. A server on schema 30 or 31 keeps every feature it had. Schema 32 adds [further names and imported certificates](#names-and-certificates), [routing settings](#routing-settings), [saved commands](#saved-commands), [cron jobs](#cron-jobs) and workers with a command of your own. Until then the dashboard shows this command instead.
+
+**This upgrade is one-way. v0.4.3 cannot open schema 32.** Returning needs an offline restore of the set taken before the upgrade, which loses all later work.
+
+1. Finish the [schema 31 upgrade](#inventory-schema-31) first. The command refuses to skip a step, and each step needs a backup of its own.
+2. Follow steps 2 and 3 of the schema 31 upgrade with v0.4.4 installed.
+3. Run the upgrade with the UUID of that new backup, and type `yes` at the terminal.
+
+```bash
+keelstead inventory upgrade --to=32 --backup="$ID"
+keelstead doctor
+```
+
+Check your sites and take a new full backup. The upgrade restarts no site, reloads nothing and leaves ports, limits, credentials and two-factor login as they are. The queue stays at schema 7. An interrupted upgrade leaves 31 or 32 complete. Repeat the command to see which.
+
 ### Recover an interrupted SQLite write
 
 Read-only inspection refuses rollback journals, WAL and shared-memory files. Let active writers settle before diagnosing a crash. Freeze submissions and timers, preserve the evidence and run the command as local root on the affected host, with the `keelstead` program that is installed there. `keelstead version` must show the same version as the agent. An older program refuses a newer inventory or queue. An already-current `inventory upgrade` can leave an inactive journal in place.
@@ -891,7 +985,7 @@ A running agent rolls back an unfinished inventory write itself before its next 
 keelstead inventory recover
 ```
 
-The command takes exclusive host admission and SQLite writer reservations. v0.4.3 accepts the inventory layouts 26 to 31 and queue layouts 6 and 7. [Queue 7](JOBS.md#queue-7-on-v043) follows inventory 31. Queue 6 came with v0.3.10. v0.3.9 needs queue 5, and v0.3.7 and v0.3.8 need queue 4. A CLI-only installation can have no queue. On a managed host investigate a missing queue. Never initialize a replacement to get past recovery.
+The command takes exclusive host admission and SQLite writer reservations. v0.4.4 accepts the inventory layouts 26 to 32 and queue layouts 6 and 7. v0.4.3 stops at inventory 31. [Queue 7](JOBS.md#queue-7-on-v043) follows inventory 31. Queue 6 came with v0.3.10. v0.3.9 needs queue 5, and v0.3.7 and v0.3.8 need queue 4. A CLI-only installation can have no queue. On a managed host investigate a missing queue. Never initialize a replacement to get past recovery.
 
 - SQLite rolls back a hot journal as it opens the committed state. For an empty or zero-prefixed journal the command writes the existing `user_version` back unchanged in one transaction. SQLite removes its own journal. A clean database needs no write.
 - The command checks the committed schema version, layout, integrity and foreign keys and compares the exact purge intent, resource, audit, completion and coverage rows with the state after cleanup. It requires no remaining sidecars. It reports each database separately. The two files commit independently, so a failure can follow successful recovery of one database.
@@ -968,6 +1062,6 @@ Use [single-site restore](BACKUP-RECOVERY.md#restore-a-site-without-overwriting-
 | Preview | Effect after replacing `--check` with `--confirm=TOKEN` |
 |---|---|
 | `keelstead backup restore ID --archive=/root/site.tar --to=recovered.test --check` | Import the saved active release, settings, databases, uploads and migration history under a new identity. The databases get new logins and passwords. Users you added are listed, so you can add them to the copy. |
-| `keelstead backup cutover recovered.test --check` | Return a recovered production site to its original public hostname after verifying HTTPS. Background work remains disabled. |
+| `keelstead backup cutover recovered.test --check` | Return a recovered production site to its original public hostname after verifying HTTPS. Its [further names and imported certificates](BACKUP-RECOVERY.md#names-and-certificates-after-a-restore) come back too. Background work remains disabled. |
 
 Reconcile writes since capture and follow the [cutover procedure](BACKUP-RECOVERY.md#public-cutover) before confirming. Confirming may start production integrations immediately.

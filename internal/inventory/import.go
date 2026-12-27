@@ -59,6 +59,9 @@ type siteRecords struct {
 		Memory *int64 `json:"memory_mib"`
 		Grace  *int   `json:"grace_seconds"`
 	} `json:"release_serving"`
+	savedRouting
+	Commands []commandRecord `json:"command_sets"`
+	Cron     []cronRecord    `json:"cron_jobs"`
 }
 
 // The caller owns an unpublished inventory. Credentials for managed
@@ -66,6 +69,9 @@ type siteRecords struct {
 func (s *Store) ImportRecords(item, source site.Site, raw, oldKey, newKey []byte) error {
 	var records siteRecords
 	if err := json.Unmarshal(raw, &records); err != nil {
+		return err
+	}
+	if err := s.importRouting(item, source, records.savedRouting); err != nil {
 		return err
 	}
 	values := map[string]string{}
@@ -126,6 +132,12 @@ func (s *Store) ImportRecords(item, source site.Site, raw, oldKey, newKey []byte
 		return err
 	}
 	if err := importServing(source, records); err != nil {
+		return err
+	}
+	if err := s.importCommands(item, source, records.Commands); err != nil {
+		return err
+	}
+	if err := s.importCron(item, source, records.Cron); err != nil {
 		return err
 	}
 	details := map[string]Migration{}

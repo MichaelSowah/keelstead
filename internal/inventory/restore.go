@@ -36,6 +36,9 @@ func (s *Store) CheckManagementNames() error {
 		// Cutover checks an original name again before it uses it.
 		query += ` UNION ALL SELECT r.original_domain,r.original_domain GLOB 'site-*.localhost' FROM restored_sites r JOIN sites s ON s.id=r.site_id WHERE s.domain NOT LIKE '@%'`
 	}
+	if v >= RoutingSchemaVersion {
+		query += ` UNION ALL SELECT n.name,0 FROM site_names n JOIN sites s ON s.id=n.site_id WHERE s.domain NOT LIKE '@%'`
+	}
 	rows, err := s.db.Query(query)
 	if err != nil {
 		return err
@@ -131,6 +134,9 @@ func (s *Store) Rebind(target Server, version int, oldKey, newKey []byte, backup
 	if err = suspendProcesses(tx, v); err != nil {
 		return err
 	}
+	if err = suspendRouting(tx, v); err != nil {
+		return err
+	}
 	// A private site keeps its address. Nobody else can reach it there, and
 	// only the tunnel decides which server a browser asks.
 	private := "0"
@@ -145,6 +151,29 @@ func (s *Store) Rebind(target Server, version int, oldKey, newKey []byte, backup
 		return err
 	}
 	return tx.Commit()
+}
+
+// suspendRouting turns off what would act on another server before anyone has
+// looked. Other names and imported certificates wait until the site has its real
+// name again, and saved commands and scheduled jobs until a password confirms
+// them.
+func suspendRouting(tx *sql.Tx, version int) error {
+	if version < RoutingSchemaVersion {
+		return nil
+	}
+	jobs, err := cronRows(tx, "")
+	for _, j := range jobs {
+		if _, _, e := j.Valid(); e != nil {
+			err = errors.Join(errCronBackup, e)
+		}
+	}
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(`UPDATE site_names SET enabled=0; UPDATE certificates SET state='new' WHERE state='active';
+ UPDATE command_sets SET approved=0;
+ UPDATE cron_jobs SET enabled=0,approved=0; DELETE FROM cron_pauses;`)
+	return err
 }
 
 func rekey(tx *sql.Tx, source, target string, version int, oldKey, newKey []byte) error {
@@ -245,6 +274,12 @@ func (s *Store) CutoverTarget(item site.Site) (site.Site, error) {
 	}
 	var original string
 	err := s.db.QueryRow(`SELECT original_domain FROM restored_sites WHERE site_id=? AND NOT EXISTS(SELECT 1 FROM sites WHERE domain=original_domain)`, item.ID).Scan(&original)
+	if err == nil {
+		var other bool
+		if other, err = s.otherName(original); err == nil && other {
+			err = site.ErrConflict
+		}
+	}
 	if err != nil {
 		return site.Site{}, errors.New("original production hostname unavailable")
 	}
@@ -263,7 +298,20 @@ func (s *Store) CutoverTarget(item site.Site) (site.Site, error) {
 func (s *Store) RestoredName(id string) (name string, taken bool, err error) {
 	err = s.db.QueryRow(`SELECT original_domain,EXISTS(SELECT 1 FROM sites WHERE domain=original_domain)
  FROM restored_sites WHERE site_id=?`, id).Scan(&name, &taken)
+	if err == nil && !taken {
+		taken, err = s.otherName(name)
+	}
 	return
+}
+
+// otherName reports whether a site uses this name beside its main one,
+// or has it in a certificate.
+func (s *Store) otherName(name string) (taken bool, err error) {
+	v, err := s.schemaVersion()
+	if err != nil || v < RoutingSchemaVersion {
+		return false, err
+	}
+	return nameTaken(s.db, name, "")
 }
 
 func (s *Store) BeginCutover(item site.Site) (site.Candidate, error) {

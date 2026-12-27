@@ -34,6 +34,8 @@ type SiteItem struct {
 	State        string  `json:"state"`
 	LastBackupAt *string `json:"lastBackupAt"`
 	Workers      string  `json:"workers"`
+	// Cron jobs that are on and whose last three runs failed, by name.
+	CronFailing []string `json:"cronFailing,omitempty"`
 }
 type Page struct {
 	Items      []SiteItem `json:"items"`
@@ -58,6 +60,8 @@ type Environment struct {
 	LastBackupAt   *string   `json:"lastBackupAt"`
 	Workers        []Worker  `json:"workers"`
 	Recovery       *Recovery `json:"recovery"`
+	// The version online came from CI, which did not run the saved commands.
+	CISkipped bool `json:"ci_skipped_commands,omitempty"`
 }
 
 // Recovery is what a restore left for an operator to do. It is nil for a
@@ -116,14 +120,26 @@ type ReleaseList struct {
 // Domain is one address of a site and the certificate local Caddy presents
 // for it. Status is "issued", "expiring", "invalid", "none" (never published)
 // or "unknown"; Issuer is "letsencrypt", "zerossl", "local", "other" or empty.
+// A name can also be "waiting" for its first certificate. For an imported one
+// Issuer is the name in it, and 30 days before its end it is "renew_by_hand".
 type Domain struct {
 	Domain    string  `json:"domain"`
 	Status    string  `json:"status"`
 	Issuer    string  `json:"issuer"`
 	ExpiresAt *string `json:"expiresAt"`
+
+	// Name is Domain again, as in the requests. Mode is "serve" or "redirect",
+	// Source "automatic" or "imported", and DNS "here", "elsewhere", "missing"
+	// or "unknown". Fingerprint is the SHA-256 of the certificate.
+	Name        string `json:"name,omitempty"`
+	Main        bool   `json:"main,omitempty"`
+	Mode        string `json:"mode,omitempty"`
+	Source      string `json:"source,omitempty"`
+	Fingerprint string `json:"fingerprint,omitempty"`
+	DNS         string `json:"dns,omitempty"`
 }
 
-// DomainList holds a site's addresses, its own domain first.
+// DomainList holds a site's names, the main one first.
 type DomainList struct {
 	Items []Domain `json:"items"`
 }
@@ -305,7 +321,8 @@ type LogPage struct {
 	Truncated  bool      `json:"truncated"`
 }
 
-// LogLine is one line: Stream is "out" or "err".
+// LogLine is one line: Stream is "out" or "err", or "cron" for the runs of the
+// cron jobs. Those have the job in front of the text.
 type LogLine struct {
 	Time   string `json:"time"`
 	Stream string `json:"stream"`
@@ -318,9 +335,13 @@ var LogLimits = map[string]int{"5": 5, "10": 10, "100": 100, "500": 500, "1000":
 
 const LogBytes = 1 << 20
 
+// CronLogs ends the view of a page that shows the runs of the cron jobs
+// instead of the application.
+const CronLogs = "/cron"
+
 // LogView splits a logs view into its day and line count.
 func LogView(view string) (day string, lines int, ok bool) {
-	day, count, _ := strings.Cut(view, "/")
+	day, count, _ := strings.Cut(strings.TrimSuffix(view, CronLogs), "/")
 	lines = LogLimits[count]
 	return day, lines, (day == "today" || day == "yesterday") && lines > 0
 }
@@ -372,6 +393,7 @@ var AuditEvents = map[string]bool{
 	"worker-scale.accepted": true, "worker-scale.transition": true,
 	"worker-disable.accepted": true, "worker-disable.transition": true,
 	"scheduler-disable.accepted": true, "scheduler-disable.transition": true,
+	"worker-save.accepted": true, "worker-save.transition": true,
 	"worker-enable.accepted": true, "worker-enable.transition": true,
 	"scheduler-enable.accepted": true, "scheduler-enable.transition": true,
 	"env-set.accepted": true, "env-set.transition": true,
@@ -384,7 +406,14 @@ var AuditEvents = map[string]bool{
 	"credential-add.accepted": true, "credential-add.transition": true,
 	"credential-replace.accepted": true, "credential-replace.transition": true,
 	"credential-remove.accepted": true, "credential-remove.transition": true,
+	"commands-save.accepted": true, "commands-save.transition": true,
+	"cron-save.accepted": true, "cron-save.transition": true,
+	"cron-remove.accepted": true, "cron-remove.transition": true,
+	"cron-pause.accepted": true, "cron-pause.transition": true,
+	"cron-resume.accepted": true, "cron-resume.transition": true,
+	"cron.run": true, "cron.stop": true,
 	"uploads-enable.accepted": true, "uploads-enable.transition": true,
+	"routing-apply.accepted": true, "routing-apply.transition": true,
 	"stage-prepare.accepted": true, "stage-prepare.transition": true,
 	"stage-create.accepted": true, "stage-create.transition": true,
 	"stage-approve-repository.accepted": true, "stage-approve-repository.transition": true,
@@ -615,6 +644,8 @@ type JobStatus struct {
 	// CandidateID is the private release "continue" is about. A dashboard
 	// must act on this one, never on whichever release waits now.
 	CandidateID string `json:"candidateId,omitempty"`
+	// The saved commands of the version, in the order in which they run.
+	Commands []CommandResult `json:"commands,omitempty"`
 }
 
 // Stage is one recorded part of a joined request: pending, running, done,
@@ -741,7 +772,20 @@ func parseRead(r *http.Request, req *Request) {
 			}
 			return
 		}
-		for suffix, action := range map[string]string{"/sources": "sources", "/activity": "activity", "/candidate": "candidate", "/ci": "ci", "/rollback/preview": "rollback_preview", "/releases": "releases", "/domains": "domains", "/databases": "databases", "/backups": "backups", "/processes": "processes", "/settings": "settings", "/staging": "staging"} {
+		if id, raw, ok := strings.Cut(rest, "/routing/versions/"); ok {
+			n, err := strconv.ParseInt(raw, 10, 64)
+			if len(id) == 36 && !strings.Contains(id, "/") && err == nil && ValidRevision(n) && strconv.FormatInt(n, 10) == raw {
+				req.Action, req.Target, req.Revision = "routing_version", id, &n
+			}
+			return
+		}
+		if id, job, ok := strings.Cut(rest, "/cron/"); ok {
+			if job, ok = strings.CutSuffix(job, "/runs"); ok && len(id) == 36 && len(job) == 36 && !strings.Contains(id+job, "/") {
+				req.Action, req.Target, req.View = "cron_runs", id, job
+			}
+			return
+		}
+		for suffix, action := range map[string]string{"/routing": "routing", "/commands": "commands", "/cron": "cron", "/sources": "sources", "/activity": "activity", "/candidate": "candidate", "/ci": "ci", "/rollback/preview": "rollback_preview", "/releases": "releases", "/domains": "domains", "/databases": "databases", "/backups": "backups", "/processes": "processes", "/settings": "settings", "/staging": "staging"} {
 			if id, ok := strings.CutSuffix(rest, suffix); ok && len(id) == 36 && !strings.Contains(id, "/") {
 				req.Action, req.Target = action, id
 				return
@@ -756,20 +800,26 @@ func parseRead(r *http.Request, req *Request) {
 	}
 }
 
-// Accept day=D and lines=N, both required, and an optional cursor=C, each
-// at most once, in any order, without percent-encoding.
+// Accept day=D and lines=N, both required, and optional source=cron and
+// cursor=C, each at most once, in any order, without percent-encoding.
 func parseLogs(raw, id string, req *Request) {
 	values := map[string]string{}
 	for _, part := range strings.Split(raw, "&") {
 		key, value, ok := strings.Cut(part, "=")
-		if _, seen := values[key]; !ok || seen || strings.ContainsAny(value, "&;=%+/") || key != "day" && key != "lines" && key != "cursor" {
+		if _, seen := values[key]; !ok || seen || strings.ContainsAny(value, "&;=%+/") || key != "day" && key != "lines" && key != "cursor" && key != "source" {
 			return
 		}
 		values[key] = value
 	}
 	view := values["day"] + "/" + values["lines"]
-	if _, _, ok := LogView(view); !ok {
+	if _, _, ok := LogView(view); !ok || strings.HasSuffix(view, CronLogs) {
 		return
+	}
+	if source, ok := values["source"]; ok {
+		if source != "cron" {
+			return
+		}
+		view += CronLogs
 	}
 	if c, ok := values["cursor"]; ok && len(c) != LogCursorSize {
 		return

@@ -216,8 +216,8 @@ func (s *Store) RegisterPrivate(serverID string, spec site.Spec) (site.Site, err
 	if version < SetupSchemaVersion {
 		return empty, site.SetupUpgrade
 	}
-	var taken bool
-	if err = tx.QueryRow(takenSQL, spec.Domain).Scan(&taken); err != nil {
+	taken, err := domainTaken(tx, spec.Domain, "")
+	if err != nil {
 		return empty, err
 	}
 	if taken {
@@ -299,6 +299,15 @@ func insertSite(tx *sql.Tx, version int, serverID string, spec site.Spec, parent
 			return empty, site.ErrConflict
 		}
 	}
+	if version >= RoutingSchemaVersion {
+		taken, err := nameTaken(tx, spec.Domain, "")
+		if err != nil {
+			return empty, err
+		}
+		if taken {
+			return empty, site.ErrConflict
+		}
+	}
 	if version >= 10 {
 		if _, err = tx.Exec(`INSERT INTO sites(id,server_id,domain,type,port,health,spa) VALUES(?,?,?,?,NULLIF(?,0),?,?)`, id, serverID, spec.Domain, spec.Type, spec.Port, spec.Health, spec.SPA); err != nil {
 			return empty, err
@@ -333,6 +342,11 @@ func insertSite(tx *sql.Tx, version int, serverID string, spec site.Spec, parent
 	if _, err = tx.Exec(`INSERT INTO jobs(id,operation,target,step,finished_at)
         VALUES(?, 'site.create', ?, 'complete', CURRENT_TIMESTAMP)`, uuid.NewString(), id); err != nil {
 		return empty, err
+	}
+	if version >= RoutingSchemaVersion && parent == "" {
+		if err = startRouting(tx, id, site.NewRouting(), site.DefaultRedirect); err != nil {
+			return empty, err
+		}
 	}
 	return lookup()
 }

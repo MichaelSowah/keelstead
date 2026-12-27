@@ -17,6 +17,8 @@ import (
 type CutoverPlan struct {
 	Domain, Confirmation string
 	Revision             int64
+	// Returned are the other names of the site, which are on again.
+	Returned ReturnedNames
 }
 
 // Recovery copies retain their site ID and data. Start a fresh web container
@@ -67,7 +69,7 @@ func (m SiteManager) Cutover(ctx context.Context, domain, confirm string) (plan 
 		if e != nil {
 			return e
 		}
-		plan = CutoverPlan{next.Domain, fmt.Sprintf("%x", sha256.Sum256(append([]byte("cutover-v1/"), b...))), s.Revision}
+		plan = CutoverPlan{Domain: next.Domain, Confirmation: fmt.Sprintf("%x", sha256.Sum256(append([]byte("cutover-v1/"), b...))), Revision: s.Revision}
 		if confirm == "" {
 			return nil
 		}
@@ -87,6 +89,12 @@ func (m SiteManager) Cutover(ctx context.Context, domain, confirm string) (plan 
 		}
 		if e = m.publish(ctx, db, s, "public", "site.cutover", d); e != nil {
 			return dropSwitch(db, d, s, e)
+		}
+		if s, e = db.Site(next.Domain); e == nil {
+			plan.Returned, e = m.returnNames(ctx, db, s)
+		}
+		if e != nil {
+			return fmt.Errorf("%s is online, but its other names and certificates are still off; run keelstead site domain %s --return: %w", next.Domain, next.Domain, e)
 		}
 		return nil
 	})

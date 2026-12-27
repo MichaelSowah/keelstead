@@ -135,12 +135,13 @@ def replacement():
     got = state('shop.test')
     assert (got['release'], got['env']) == ('1', 'staging'), got
     ks('agent', 'pause')
-    saved_data(31)
+    for schema in (31, 32):
+        saved_data(schema)
     ks('agent', 'resume')
-    assert seen('shop.test') == was, 'the upgrade there changed the site'
+    assert seen('shop.test') == was, 'the upgrades there changed the site'
     ks('site', 'reconcile')
     ks('doctor')
-    ok('the v0.4.2 backup of the whole server opens on a new v0.4.3 server, with the old names and password, also after the one-way upgrade there')
+    ok('the v0.4.2 backup of the whole server opens on a new server, with the old names and password, also after both one-way upgrades there')
 
 
 if __name__ == '__main__':

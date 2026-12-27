@@ -13,10 +13,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"os"
-
 	"path/filepath"
 	"slices"
 	"sort"
@@ -30,7 +30,13 @@ import (
 	"github.com/keelstead/keelstead/internal/site"
 )
 
-const globalOptions = "{\n    auto_https disable_redirects\n    skip_install_trust\n}\n\n"
+// serverOptions is the only place for options of the whole server. Caddy takes
+// some of them for each listener, such as trusted proxies, and none for a site.
+func serverOptions(servers string) string {
+	return "{\n    auto_https disable_redirects\n    skip_install_trust\n" + servers + "}\n\n"
+}
+
+var globalOptions = serverOptions("")
 
 const Bootstrap = "http://127.0.0.1:8080 {\n    bind 127.0.0.1\n    respond \"Keelstead\" 200\n}\n"
 
@@ -47,6 +53,9 @@ const previewOptions = `    request_header X-Keelstead-Environment staging
     }
 `
 const localCA = "/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt"
+
+// ErrCertificate means that a name has no usable certificate yet.
+var ErrCertificate = errors.New("the certificate of this name is not in use yet")
 
 var ErrUntouched = errors.New("Caddy startup file unchanged")
 
@@ -88,16 +97,40 @@ type Config struct {
 	private []privateSite
 }
 
+// Keeping returns c with the marker of one name left as it is in from. When a
+// site moves to another main name, visitors use the old marker until the reload.
+// Install the result without Keeping afterwards. That needs no reload.
+func (c Config) Keeping(from Config, name string) Config {
+	if live := from.Targets[name]; live != "" {
+		c.Targets = maps.Clone(c.Targets)
+		c.Targets[name] = live
+	}
+	return c
+}
+
 type privateSite struct{ name, id string }
 
 func Render(sites []site.Site) (Config, error) {
 	return render(sites, "/etc/caddy/keelstead")
 }
 
-func render(sites []site.Site, root string) (Config, error) {
-	cfg, err := renderVersion(sites, root, false)
+// RenderReturning renders the same sites while Caddy fetches the automatic
+// certificates of some names. It still loads their imported ones and serves
+// those, so visitors notice nothing. Caddy would otherwise ask for a certificate
+// only after the imported one is gone, and visitors would see an error.
+func RenderReturning(sites []site.Site, names []string) (Config, error) {
+	return render(sites, "/etc/caddy/keelstead", names...)
+}
+
+func render(sites []site.Site, root string, returning ...string) (Config, error) {
+	cfg, err := renderVersion(sites, root, false, returning...)
 	if err != nil {
 		return Config{}, err
+	}
+	// No earlier version wrote such a file, so none is recognized in its place.
+	if slices.ContainsFunc(sites, func(s site.Site) bool { return s.Revision > 0 && !s.Private && s.Route != nil }) {
+		cfg.legacy = nil
+		return cfg, nil
 	}
 	for _, s := range sites {
 		if s.Direct() && s.Revision > 0 {
@@ -112,10 +145,14 @@ func render(sites []site.Site, root string) (Config, error) {
 	return cfg, nil
 }
 
-func renderVersion(sites []site.Site, root string, literal bool) (Config, error) {
+func renderVersion(sites []site.Site, root string, literal bool, returning ...string) (Config, error) {
 	cfg := Config{File: []byte(Bootstrap), Targets: map[string]string{}, pins: map[string]pin{}, roots: map[string]folderRoot{}}
 	blocks := make([]string, 0, len(sites))
 	var redirects []string
+	loaded, err := loadedCertificates(sites, returning)
+	if err != nil {
+		return Config{}, err
+	}
 	for _, s := range sites {
 		if s.Revision == 0 {
 			continue
@@ -139,53 +176,37 @@ func renderVersion(sites []site.Site, root string, literal bool) (Config, error)
 			}
 			continue
 		}
+		if s.Isolated() && s.Mode != "local" {
+			return Config{}, errors.New("staging requires local HTTPS")
+		}
+		if s.Route != nil {
+			own, plain, err := cfg.routeBlocks(s, root, loaded)
+			if err != nil {
+				return Config{}, err
+			}
+			blocks, redirects = append(blocks, own), append(redirects, plain...)
+			continue
+		}
 		if s.Mode == "public" {
 			redirects = append(redirects, redirectBlock(s.Domain))
 		}
-		address, options := s.Domain, ""
-		if s.Mode == "local" {
-			address += ":8443"
-			options = "    bind 127.0.0.1\n    tls internal\n"
-		}
+		address, options := siteAddress(s, s.Domain), loaded.options(s, s.Domain)
 		if s.Isolated() {
-			if s.Mode != "local" {
-				return Config{}, errors.New("staging requires local HTTPS")
-			}
 			options += previewOptions
 		}
-		if s.Direct() {
+		if s.Direct() && literal {
 			block, err := literalBlock(s, address, options)
-			if err == nil && !literal {
-				block, err = cfg.directBlock(s, address, options, root)
-			}
 			if err != nil {
 				return Config{}, err
 			}
 			blocks = append(blocks, block)
 			continue
 		}
-		if !s.Stopped {
-			cfg.Targets[s.Domain] = liveTarget(s)
+		application, err := cfg.application(s, root, "")
+		if err != nil {
+			return Config{}, err
 		}
-		// Retry the glob once if a rename lands between the directory read and
-		// stat. The one matched filename supplies both the backend and revision.
-		blocks = append(blocks, fmt.Sprintf(`
-https://%s {
-%s    @live file {
-        root "%s"
-        try_files *.live *.live
-    }
-    handle @live {
-        map {file_match.relative} {backend} {revision} {
-            ~^/?([0-9]+)-([0-9]+)[.]live$ ${1} ${2}
-        }
-        reverse_proxy 127.0.0.1:{backend} {
-            header_down X-Keelstead-Revision {revision}
-        }
-    }
-    respond 503
-}
-`, address, options, filepath.Join(root, s.Domain)))
+		blocks = append(blocks, "\nhttps://"+address+" {\n"+options+application+"}\n")
 	}
 	sort.Slice(cfg.private, func(i, j int) bool { return cfg.private[i].name < cfg.private[j].name })
 	if len(blocks) > 0 {
@@ -205,11 +226,53 @@ https://%s {
 	return cfg, nil
 }
 
+// application answers from the release that the live marker names. A request
+// reads it each time, so a new release needs no reload. more is added to every
+// reverse_proxy.
+func (cfg *Config) application(s site.Site, root, more string) (string, error) {
+	if s.Direct() {
+		// The same checks as before, also for what the old file does not use.
+		if _, err := literalBlock(s, "", ""); err != nil {
+			return "", err
+		}
+		return cfg.directApplication(s, root, more)
+	}
+	if !s.Stopped {
+		cfg.Targets[s.Domain] = liveTarget(s)
+	}
+	// Retry the glob once if a rename lands between the directory read and
+	// stat. The one matched filename supplies both the backend and revision.
+	return fmt.Sprintf(`    @live file {
+        root "%s"
+        try_files *.live *.live
+    }
+    handle @live {
+        map {file_match.relative} {backend} {revision} {
+            ~^/?([0-9]+)-([0-9]+)[.]live$ ${1} ${2}
+        }
+        reverse_proxy 127.0.0.1:{backend} {
+            header_down X-Keelstead-Revision {revision}
+%s        }
+    }
+    respond 503
+`, filepath.Join(root, s.Domain), proxyLine(3, more)), nil
+}
+
+func proxyLine(depth int, line string) string {
+	if line == "" {
+		return ""
+	}
+	return strings.Repeat("    ", depth) + line + "\n"
+}
+
 func liveTarget(s site.Site) string { return fmt.Sprintf("%d-%d.live", s.Active.Port, s.Revision) }
 
-func redirectBlock(domain string) string {
-	return fmt.Sprintf("\nhttp://%s {\n    redir https://%s{uri} 308\n}\n", domain, domain)
+func redirectBlock(domain string) string { return redirectTo(domain, domain) }
+
+func redirectTo(name, target string) string {
+	return fmt.Sprintf("\nhttp://%s {\n    redir https://%s{uri} 308\n}\n", name, target)
 }
+
 func (c Config) matches(b []byte) bool {
 	return c.priorAPI != nil && c.priorAPI.matches(b) || bytes.Equal(c.File, b) || len(c.legacy) > 0 && bytes.Equal(c.legacy, b) || c.previous != nil && c.previous.matches(b)
 }
@@ -223,6 +286,8 @@ type Caddy struct {
 	reload           func(context.Context) error
 	// certAddress replaces local Caddy's HTTPS listener in tests.
 	certAddress string
+	// group replaces Caddy's group in tests.
+	group func() (int, error)
 	// previewDial replaces its private listener in tests.
 	previewDial func(*tls.Config) (net.Conn, error)
 }
@@ -396,31 +461,51 @@ func (c Caddy) Verify(ctx context.Context, s site.Site) error {
 	if s.Private {
 		return c.verifyPrivate(ctx, s)
 	}
+	return c.verifySite(ctx, s, s.Domain)
+}
+
+// get asks local Caddy for one path under one name of a site.
+func (c Caddy) get(ctx context.Context, s site.Site, name, path string) (*http.Response, error) {
 	port := "443"
-	cfg := &tls.Config{ServerName: s.Domain, MinVersion: tls.VersionTLS12}
+	cfg := &tls.Config{ServerName: name, MinVersion: tls.VersionTLS12}
 	if s.Mode == "local" {
 		port = "8443"
 		pem, err := os.ReadFile(c.ca)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		cfg.RootCAs = x509.NewCertPool()
 		if !cfg.RootCAs.AppendCertsFromPEM(pem) {
-			return errors.New("cannot load Caddy local CA")
+			return nil, errors.New("cannot load Caddy local CA")
+		}
+	}
+	// An imported certificate can come from an authority that this server does
+	// not know. The operator accepted that, so here only the certificate counts.
+	if imported, ok := s.Route.Certificate(name); ok {
+		cfg.InsecureSkipVerify = true
+		cfg.VerifyConnection = func(state tls.ConnectionState) error {
+			if fmt.Sprintf("%x", sha256.Sum256(state.PeerCertificates[0].Raw)) != imported.Fingerprint {
+				return ErrCertificate
+			}
+			return nil
 		}
 	}
 	transport := &http.Transport{TLSClientConfig: cfg, DisableKeepAlives: true,
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, "tcp", "127.0.0.1:"+port)
 		}}
-	defer transport.CloseIdleConnections()
 	client := http.Client{Timeout: 3 * time.Second, Transport: transport,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+s.Domain+":"+port+s.Health, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+name+":"+port+path, nil)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	resp, err := client.Do(req)
+	return client.Do(req)
+}
+
+// verifySite expects the site itself under one of the names that serve it.
+func (c Caddy) verifySite(ctx context.Context, s site.Site, name string) error {
+	resp, err := c.get(ctx, s, name, s.Health)
 	if err != nil {
 		return err
 	}

@@ -109,6 +109,11 @@ func (m SiteManager) retire(ctx context.Context, domain, confirmation string, ti
 		if err = db.RemoveUsers(s); err != nil {
 			return err
 		}
-		return db.Archive(p)
+		if err = db.Archive(p); err != nil {
+			return err
+		}
+		// A file that cannot be deleted now goes at the next change of the routes.
+		_ = m.sweepCertificates(db)
+		return nil
 	})
 }

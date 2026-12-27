@@ -30,6 +30,7 @@ labs=(
   'runtime serving.py kill runtime 3' 'runtime serving.py kill runtime 4'
   'runtime serving.py kill update 1' 'runtime serving.py kill update 2'
   'runtime serving.py kill update 3' 'runtime serving.py kill update 4'
+  'commands commands.py plain' 'commands commands.py laravel' 'commands commands.py stops' 'commands commands.py cron'
   'source staging/run.sh' 'source registry.sh' 'source update/run.sh'
 )
 one(){ # number of the lab
@@ -37,9 +38,11 @@ one(){ # number of the lab
   kind=${lab%% *} part=${lab#* }
   log=$LOGS/$(printf %02d "$1")-$kind-${part//[^a-z0-9]/-}.log
   case $kind in
-  postgresql) LAB_SCHEMA=31 LAB_EXTRA=$IMAGES bash scripts/acceptance/folder/sites.sh "$part" ;;
+  postgresql) LAB_SCHEMA=32 LAB_EXTRA=$IMAGES bash scripts/acceptance/folder/sites.sh "$part" ;;
   mysql) IMAGES=$MYSQL_IMAGES bash scripts/acceptance/mysql/run.sh "$part" ;;
   runtime) bash scripts/acceptance/runtime/run.sh "$part" ;;
+  # This one takes the images that setup/run.sh left in podman.
+  commands) env -u IMAGES bash scripts/acceptance/commands/run.sh "$part" ;;
   source) NAME=keelstead-lab-$$ bash "scripts/acceptance/$part" ;;
   return) IMAGES=$IMAGES bash scripts/acceptance/variables/return.sh "$part" ;;
   esac >"$log" 2>&1 || status=$?

@@ -1,0 +1,155 @@
+{
+    auto_https disable_redirects
+    skip_install_trust
+}
+
+http://127.0.0.1:8080 {
+    bind 127.0.0.1
+    respond "Keelstead" 200
+}
+
+https://app.example.com {
+    root * /srv/keelstead-public/00000005-0000-4000-8000-000000000001/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/public
+    header X-Keelstead-Revision 2
+    @navigation {
+        method GET HEAD
+        not path_regexp asset [.]|^/(assets|static|_next|_nuxt)(/|$)
+        file {path} {path}/ /index.html
+    }
+    rewrite @navigation {file_match.relative}
+    file_server
+}
+
+https://docker.example.com {
+    @live file {
+        root "/etc/caddy/keelstead/docker.example.com"
+        try_files *.live *.live
+    }
+    handle @live {
+        map {file_match.relative} {backend} {revision} {
+            ~^/?([0-9]+)-([0-9]+)[.]live$ ${1} ${2}
+        }
+        reverse_proxy 127.0.0.1:{backend} {
+            header_down X-Keelstead-Revision {revision}
+        }
+    }
+    respond 503
+}
+
+https://files.example.com {
+    reverse_proxy 11.22.33.44:443 {
+        header_up Host two.example.org
+        header_down X-Keelstead-Revision 3
+        transport http {
+            tls
+            tls_server_name two.example.org
+        }
+    }
+}
+
+https://folder.test:8443 {
+    bind 127.0.0.1
+    tls internal
+    root * /srv/keelstead-public/00000006-0000-4000-8000-000000000001/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/public
+    header X-Keelstead-Revision 2
+    file_server
+}
+
+https://node.test:8443 {
+    bind 127.0.0.1
+    tls internal
+    @live file {
+        root "/etc/caddy/keelstead/node.test"
+        try_files *.live *.live
+    }
+    handle @live {
+        map {file_match.relative} {backend} {revision} {
+            ~^/?([0-9]+)-([0-9]+)[.]live$ ${1} ${2}
+        }
+        reverse_proxy 127.0.0.1:{backend} {
+            header_down X-Keelstead-Revision {revision}
+        }
+    }
+    respond 503
+}
+
+https://off.example.com {
+    respond 503
+}
+
+https://plain.example.com {
+    reverse_proxy 11.22.33.44:443 {
+        header_up Host one.example.org
+        header_down X-Keelstead-Revision 3
+        transport http {
+            tls
+            tls_server_name one.example.org
+        }
+    }
+}
+
+https://shop.example.com {
+    @live file {
+        root "/etc/caddy/keelstead/shop.example.com"
+        try_files *.live *.live
+    }
+    handle @live {
+        map {file_match.relative} {backend} {revision} {
+            ~^/?([0-9]+)-([0-9]+)[.]live$ ${1} ${2}
+        }
+        reverse_proxy 127.0.0.1:{backend} {
+            header_down X-Keelstead-Revision {revision}
+        }
+    }
+    respond 503
+}
+
+https://staging.test:8443 {
+    bind 127.0.0.1
+    tls internal
+    request_header X-Keelstead-Environment staging
+    request_header X-Keelstead-Integrations disabled
+    header {
+        +Content-Security-Policy "default-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'self'; object-src 'none'; img-src 'self' data: blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'"
+        Cache-Control "no-store"
+        Referrer-Policy "no-referrer"
+        defer
+    }
+    @live file {
+        root "/etc/caddy/keelstead/staging.test"
+        try_files *.live *.live
+    }
+    handle @live {
+        map {file_match.relative} {backend} {revision} {
+            ~^/?([0-9]+)-([0-9]+)[.]live$ ${1} ${2}
+        }
+        reverse_proxy 127.0.0.1:{backend} {
+            header_down X-Keelstead-Revision {revision}
+        }
+    }
+    respond 503
+}
+
+http://app.example.com {
+    redir https://app.example.com{uri} 308
+}
+
+http://docker.example.com {
+    redir https://docker.example.com{uri} 308
+}
+
+http://files.example.com {
+    redir https://files.example.com{uri} 308
+}
+
+http://off.example.com {
+    redir https://off.example.com{uri} 308
+}
+
+http://plain.example.com {
+    redir https://plain.example.com{uri} 308
+}
+
+http://shop.example.com {
+    redir https://shop.example.com{uri} 308
+}

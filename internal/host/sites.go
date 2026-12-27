@@ -156,7 +156,18 @@ func (m SiteManager) inventoryContext(ctx context.Context, write bool, fn func(*
 			return err
 		}
 	}
-	return fn(s, h)
+	if guard == nil {
+		return fn(s, h)
+	}
+	// What a killed program left paused goes now, and afterwards the pause of
+	// this change. The agent tries again every minute, so an error here is
+	// nothing that a caller could act on.
+	_ = m.releasePauses(ctx, s)
+	err = fn(s, h)
+	if guard.writer != nil {
+		_ = m.releasePauses(ctx, s)
+	}
+	return err
 }
 
 func (m SiteManager) Create(spec site.Spec) (item site.Site, err error) {

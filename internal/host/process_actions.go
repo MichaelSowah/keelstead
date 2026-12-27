@@ -18,8 +18,10 @@ import (
 
 func processSelection(op string, in management.Selection) site.Process {
 	role, verb, _ := strings.Cut(op, "-")
-	req := site.Process{Role: role, Group: in.Group, Replicas: in.Replicas, GraceSeconds: in.Drain, Enabled: verb == "enable"}
-	if req.Enabled {
+	req := site.Process{Role: role, Group: in.Group, Replicas: in.Replicas, GraceSeconds: in.Drain, Enabled: verb == "enable" || op == management.SaveWorker}
+	if in.Definition == management.OwnWorker {
+		req.Args, _ = site.CommandWords(in.Command) // The review names what is wrong.
+	} else if req.Enabled {
 		req.Args = management.ResolveDefinition(role, in.Definition, in.Group, in.Queues)
 	}
 	return req
@@ -38,6 +40,12 @@ func (m SiteManager) processPlan(ctx context.Context, db *inventory.Store, s sit
 		return p, e
 	}
 	req := processSelection(p.Action, in)
+	save := p.Action == management.SaveWorker
+	if save {
+		if e = checkWorker(db, s, in, req); e != nil {
+			return p, e
+		}
+	}
 	p.Memory = s.MemoryLimit()
 	found := false
 	for _, x := range ps {
@@ -69,7 +77,7 @@ func (m SiteManager) processPlan(ctx context.Context, db *inventory.Store, s sit
 		return p, agent.Refusal("drain_pending")
 	}
 	if req.Enabled {
-		if found || req.Validate() != nil || s.Allows(s.Active.Image) != nil {
+		if found && !save || req.Validate() != nil || s.Allows(s.Active.Image) != nil {
 			return p, stale
 		}
 		p.Definition, p.Command, p.Timeout = in.Definition, req.Args, in.Drain
@@ -175,7 +183,11 @@ func processCode(err error) string {
 func (m SiteManager) processRequest(ctx context.Context, db *inventory.Store, r agent.Request) agent.Result {
 	req := processSelection(r.Operation, *r.Selection)
 	var e error
-	if r.Operation == "worker-scale" {
+	if r.Operation == management.SaveWorker {
+		if e = m.saveWorker(ctx, r.Domain, req); processCode(e) == "drain_pending" {
+			return agent.Result{State: agent.Failed, Info: "drain_pending"}
+		}
+	} else if r.Operation == "worker-scale" {
 		e = m.ScaleWorkers(ctx, r.Domain, req.Group, req.Replicas)
 	} else {
 		e = m.SetProcess(ctx, r.Domain, req)

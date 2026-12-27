@@ -70,7 +70,7 @@ Keep the host restriction for v0.2 staging. Use in-process test doubles for call
 - Restrict management actions to recognized operations and validated resource IDs. Resolve mount paths, network bindings and service names from approved records. Keep build and application code out of privileged host processes.
 - Separate runtime identities, storage, database roles, queue destinations and configuration by environment. Restrict staging access before activation. Deny live delivery integrations by default.
 - Keep production credentials out of build and test jobs. Authorize the [CI deploy job](CI-CD.md) to submit an approved image digest for a specific site and environment over SSH. Verify the host identity. Do not grant shell, Docker, settings, migration or deletion access. An approved image still runs with application privileges, so protect publishing rights separately.
-- Run [one-off commands](CLI.md#one-off-application-commands) in a short-lived restricted application container. Authorize migrations separately. Do not persist secret values, raw command arguments or environment file contents in job records.
+- Run [one-off commands](CLI.md#one-off-application-commands) in a short-lived restricted application container. Authorize migrations separately. Do not persist secret values, raw command arguments or environment file contents in job records. No shell is added, and a command is finished only when its container has stopped.
 - For Static Website, publish an explicit build directory with a verified manifest. Reject absolute paths, path traversal, symbolic links and private files such as environment files or repository metadata. Give Caddy read-only access to the release directory. The [Caddy site root](https://caddyserver.com/docs/caddyfile/directives/file_server) alone does not isolate files.
 - For Reverse Proxy, restrict targets to operator-approved destinations. Keep management endpoints off limits, separate staging and live destinations, and validate every route change before activation.
 - On each managed application database, revoke the default public connection grant and explicitly allow only approved roles. Match the [PostgreSQL privileges](https://www.postgresql.org/docs/current/ddl-priv.html) with [local authentication rules](https://www.postgresql.org/docs/current/auth-pg-hba-conf.html). Test both directions between production and staging. Reserve schema changes for a migration identity.
@@ -138,7 +138,7 @@ The [original Linux checks](milestones/v0.3.4-step-a.md) and [dev.2 recovery che
 - **Saving** needs the password and a code, and checks the login with the registry. If the registry refuses it or does not answer, nothing is saved. Whether the token may read one image shows at the first lookup of that image.
 - **Storage.** The token is encrypted in the inventory with the host key and is never shown again. It is in no job, audit, log, error or process argument, and in no Docker configuration file.
 - **Where it goes.** Keelstead passes it to the local Docker service with each request, only for images of its own registry. Docker sends it to that registry and to the login service the registry names. It does not follow a redirect to another host name. A registry that redirects to another port of its own name can receive it there.
-- **What uses it:** Add site, Deploy update, staging, CI and migrations. A command in a site that is online also works after the credential is gone, because its image is already on the server.
+- **What uses it:** Add site, Deploy update, staging, CI, migrations and [saved commands](DEPLOYMENT.md#saved-commands). A command in a site that is online also works after the credential is gone, because its image is already on the server.
 - **While two-factor login is off,** the dashboard refuses every lookup or deployment of an image that a saved credential covers, also when that image is public. The list and **Remove** keep working. Restart, rollback and the repair of a site that already exists also keep working. They can use the credential to download the image that the site already runs.
 - **Removing it** needs one confirmation. The sites keep running and can be restarted. A version that is no longer on the server cannot be downloaded again.
 - **`image_private`** means that no credential covers the image. Many registries give the same answer for an image that does not exist. **`credential_refused`** means that the registry refused the saved one. If the last check of the credential still says that it works, the token has no right to this image.
@@ -155,6 +155,41 @@ The [original Linux checks](milestones/v0.3.4-step-a.md) and [dev.2 recovery che
 - **A preview is not staging.** It has none of the [integration controls](#application-integration-isolation) of a staging copy, so it can send real mail and take real payments.
 
 The [security review](milestones/v0.4.1-plan.md#security-review) lists what was tested and which limits were accepted.
+
+### Imported certificates
+
+**New in v0.4.4.** An [imported certificate](DEPLOYMENT.md#names-and-certificates) comes with a private key. Whoever has it can pretend to be your site.
+
+- **Importing needs the password.** Between the review and the submission the key is in the memory of the agent, for at most two minutes. An accepted job finds it there too. It is never written to the queue, not even encrypted. If the agent restarts before the job starts, the job fails with `draft_expired` and changes nothing. Enter the certificate again.
+- **In memory** the agent overwrites the key when its review ends in any way, and after each request and job. The API process does so too. Go makes copies while it reads a request. Those cannot be overwritten and stay until their memory is used again.
+- **On this server** the key is in the inventory, encrypted for its site, and in [one file for Caddy](CONVENTIONS.md) that only root and the group `caddy` can read. `keelstead site reconcile` writes a lost file again. It can never become a variable of the application.
+- **Answers, jobs, the audit and errors** hold only names, issuer, dates and the SHA-256 fingerprint.
+- **Removal.** Replacing a certificate, returning to automatic HTTPS and deleting the site delete the key on this server. The first two do so only after the new certificate answers. **Older backups still hold it,** encrypted. If a key may be known to others, ask its issuer to revoke the certificate.
+- **The API process** sees the key while it passes it on, as it does with passwords.
+
+### Routing settings and access logs
+
+**New in v0.4.4.** One Caddy configuration serves all sites, so the text a person types there is checked strictly.
+
+- **Every field has a short list of allowed characters.** Quotes, braces, line breaks and placeholders are refused. Headers for logins, cookies and the visitor's address cannot be set. The checks run when a draft is saved, again at the review and again right before the change.
+- **Caddy checks the complete file** before it is used. If the reload or a check after it fails, the old file returns.
+- **No rule can cover the health path of the site,** because Keelstead asks for it after every switch.
+- **An access log holds personal data:** the address of each visitor, the path, the time and the browser. Query strings, cookies and all other headers are left out. Files are at most 100 MiB for each site, readable by root and Caddy.
+- **Old lines go every hour.** In the file in use Keelstead overwrites them with spaces, because Caddy keeps the file open. A full file goes when its newest line is too old. On a site that fills files slowly, a line can therefore stay up to twice the chosen days.
+- **A log that was turned off, or of a retired site,** goes when its last line is older than the days chosen before. Removing a retired site for good deletes its logs at once.
+
+### Saved commands
+
+**New in v0.4.4.** Saved commands run on production data without a password each time, so these rules hold.
+
+- **The password approves the text of a command,** for the dashboard. It does not approve what the image does with it, as for every deployment. Root in a terminal needs no password.
+- **A deployment cannot bring a command.** Its review shows the saved set, and the deployment is refused if that set changed since.
+- **Only the migration gets the owner of the tables, and it has no network.** Deploy commands have the rights and the network of the application. Both run without root, with a read-only image and the limits of the site.
+- **Command lines are not secret.** They are stored as plain text and copied with a backup. Never write a password into one. Audit entries, jobs and logs hold only a fingerprint.
+- **Output is kept for 30 days,** at most the last 64 KiB for each command, and is never part of a backup. Keelstead removes the values of secret variables from it. It cannot recognize a secret that a program prints in another form.
+- **After a restore** no saved command runs until somebody confirms it.
+- **Cron jobs and workers with an own command** follow the same rules. Saving one asks for the password. Run now, stop, pause and resume do not, because they only use what was approved. The audit names the job and the run, never the command.
+- **Characters that a reader cannot see,** or that change the direction of the text, are refused in every command line, so nobody approves something else than what the screen shows.
 
 ### Operator backup authority
 

@@ -239,6 +239,10 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 			verb = strings.Replace(name, "/", "_", 1)
 		} else if name == "open" {
 			verb = "preview_open"
+		} else if name == "routing/draft" {
+			verb = RoutingSaveAction
+		} else if name == "cron/run" || name == "cron/stop" {
+			verb = strings.Replace(name, "/", "_", 1)
 		} else if !DeploymentAction(verb) && (verb != "rollback" || preview) {
 			return
 		}
@@ -262,7 +266,7 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 	}
 	key := r.Header.Get("Idempotency-Key")
 	open := op == "preview_open" || op == "preview_address"
-	if open || op == "image_lookup" || op == "env-set_cancel" || strings.HasSuffix(op, "_preview") {
+	if open || op == "image_lookup" || op == RoutingSaveAction || op == CronStop || op == "env-set_cancel" || strings.HasSuffix(op, "_preview") {
 		if len(r.Header.Values("Idempotency-Key")) != 0 {
 			return
 		}
@@ -278,10 +282,22 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 		limit = MaxSetup
 	} else if settingAction(op) {
 		limit = maxSettingBody
+	} else if op == RoutingSaveAction {
+		limit = maxRoutingBody
+	} else if certificateAction(op) {
+		limit = maxCertificateBody
+	} else if NameAction(op) || NameAction(strings.TrimSuffix(op, "_preview")) {
+		limit = 8192
+	} else if commandsAction(op) {
+		limit = MaxSetup
 	} else if tokenAction(op) {
 		limit = maxTokenBody
 	}
-	data, e := io.ReadAll(io.LimitReader(r.Body, limit+1))
+	read := io.ReadAll
+	if certificateAction(op) {
+		read = readOnce
+	}
+	data, e := read(io.LimitReader(r.Body, limit+1))
 	defer func() {
 		if q.Body == nil {
 			clear(data)
@@ -309,6 +325,15 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 		if _, ok := LookupBody(data); !ok {
 			return
 		}
+	} else if DirectCronAction(op) {
+		if _, ok := CronTarget(data); !ok {
+			return
+		}
+	} else if op == RoutingSaveAction {
+		if _, code := ParseRoutingSave(data); code != "" {
+			refused.Code = code
+			return
+		}
 	} else if setupAction(op) {
 		if refused = SetupRefusal(op, data); refused.Code != "" {
 			return
@@ -325,6 +350,15 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 					refused.Variable = in.Name
 				}
 			}
+			if commandsAction(op) && int64(len(data)) > limit {
+				refused.Code = "setup_too_large"
+			}
+			if certificateAction(op) && certificateTooLarge(data) {
+				refused.Code = "value_too_large"
+			}
+			if name := strings.TrimSuffix(op, "_preview"); name != op && NameAction(name) && refused.Code == "" && !ValidNames(name, in.Selection) {
+				refused = SetupError{Code: "invalid", Field: "names"}
+			}
 			if CredentialAction(strings.TrimSuffix(op, "_preview")) {
 				if _, field, _ := parseCredential(op, data); field != "" {
 					refused = SetupError{Code: "invalid", Field: field}
@@ -337,6 +371,8 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 				}
 			}
 			return
+		} else if in.Certificate != nil {
+			in.Certificate.Clear()
 		}
 	} else if _, ok := ParseAction(op, data); !ok {
 		return

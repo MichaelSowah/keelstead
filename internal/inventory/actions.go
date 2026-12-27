@@ -26,10 +26,47 @@ const takenSQL = `SELECT EXISTS(SELECT 1 FROM sites WHERE domain=?1 UNION ALL
  SELECT 1 FROM origins o JOIN environments e ON e.id=o.site_id
  WHERE e.name='staging' AND e.retired=0 AND o.url='https://'||?1)`
 
+// A name that an unfinished change wants is taken as well.
+const nameTakenSQL = `SELECT EXISTS(SELECT 1 FROM site_names WHERE name=?1 AND enabled=1 UNION ALL
+ SELECT 1 FROM route_edits e,json_each(e.names) n WHERE e.finished=0 AND n.value=?1 COLLATE NOCASE)`
+
+// Caddy offers a certificate that lists a name to every site with this name.
+const certifiedSQL = `SELECT EXISTS(SELECT 1 FROM certificates c,json_each(c.covers) n
+ WHERE c.state='active' AND c.site_id<>?2 AND n.value=?1 COLLATE NOCASE)`
+
 func (s *Store) DomainTaken(ctx context.Context, domain string) (bool, error) {
-	var taken bool
-	e := s.db.QueryRowContext(ctx, takenSQL, domain).Scan(&taken)
-	return taken, e
+	if e := ctx.Err(); e != nil {
+		return false, e
+	}
+	return domainTaken(s.db, domain, "")
+}
+
+// NameTaken is DomainTaken for a further name of a site. The site's own
+// certificates may list it.
+func (s *Store) NameTaken(item site.Site, name string) (bool, error) {
+	return domainTaken(s.db, name, item.ID)
+}
+
+// domainTaken knows main names, other names of a site, staging origins and the
+// names in the certificates of others. own is the site that asks, if there is one.
+func domainTaken(q rowReader, domain, own string) (taken bool, err error) {
+	var v int
+	if err = q.QueryRow("PRAGMA user_version").Scan(&v); err != nil {
+		return false, err
+	}
+	if err = q.QueryRow(takenSQL, domain).Scan(&taken); err != nil || taken || v < RoutingSchemaVersion {
+		return taken, err
+	}
+	return nameTaken(q, domain, own)
+}
+
+// nameTaken needs the routing schema, which its callers have checked.
+func nameTaken(q rowReader, name, own string) (taken bool, err error) {
+	if err = q.QueryRow(nameTakenSQL, name).Scan(&taken); err != nil || taken {
+		return taken, err
+	}
+	err = q.QueryRow(certifiedSQL, name, own).Scan(&taken)
+	return taken, err
 }
 
 // Unlike CLI registration, an identical existing site is never success.
@@ -47,8 +84,8 @@ func (s *Store) RegisterRequest(server string, spec site.Spec) (string, error) {
 	if e = tx.QueryRow("PRAGMA user_version").Scan(&v); e != nil || v < PurgeSchemaVersion || s.request == "" {
 		return "", errors.New("expected a schema 27 registration request")
 	}
-	var taken bool
-	if e = tx.QueryRow(takenSQL, spec.Domain).Scan(&taken); e != nil {
+	taken, e := domainTaken(tx, spec.Domain, "")
+	if e != nil {
 		return "", e
 	}
 	if taken {

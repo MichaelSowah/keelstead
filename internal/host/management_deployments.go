@@ -128,6 +128,12 @@ func (m SiteManager) ManagementCI(ctx context.Context, id string) (out managemen
 		out.EnvironmentID = id
 		out.Items = make([]management.CIRequest, 0, len(rows))
 		for _, r := range rows {
+			code := ""
+			if skipped, e := db.CISkipped(r.Job); e != nil {
+				return e
+			} else if skipped {
+				code = management.CISkipped
+			}
 			at, e := time.Parse(time.DateTime, r.Started)
 			if e != nil {
 				return e
@@ -147,7 +153,7 @@ func (m SiteManager) ManagementCI(ctx context.Context, id string) (out managemen
 			out.Items = append(out.Items, management.CIRequest{
 				StartedAt: at.UTC().Format(time.RFC3339), Visibility: r.Mode,
 				ExpectedRevision: r.Expected, CommittedRevision: r.Revision,
-				CandidateStep: candidateCode(r.Candidate), RouteStep: step, Digest: digest,
+				CandidateStep: candidateCode(r.Candidate), RouteStep: step, Digest: digest, Code: code,
 			})
 		}
 		return nil
