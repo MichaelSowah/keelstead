@@ -323,7 +323,7 @@ test('a newer draft of another window is offered, never taken', async (t) => {
   await r.load()
   assert.deepEqual([r.error, r.draft.limit, r.number], [null, 4, 10])
 })
-test('a change that waited never writes into the form of the next one', { timeout: 60000 }, async (t) => {
+test('a change that waited never writes into the form of the next one', { timeout: 30000 }, async (t) => {
   const { c, api, ops } = await openConsole(t, 'Workers & Cron', { cron: crons() })
   await settled(() => !ops.cron.loading)
   const forms = {
@@ -348,7 +348,12 @@ test('a change that waited never writes into the form of the next one', { timeou
     jobs[jobId] = { operation: action, state: 'queued' }
     return { jobId }
   }
+  // More than ten seconds pass at once.
+  let ahead = 0
+  const now = Date.now
+  t.mock.method(Date, 'now', () => now() + ahead)
   const newest = (action) => Object.values(jobs).filter((j) => j.operation === action).at(-1)
+  setTimeout(() => { ahead = 11000 }, 500)
   await Promise.all(Object.entries(forms).map(async ([part, [m, submit, action]]) => {
     const first = submit()
     await settled(() => !m.busy && /Accepted/.test(m.done || ''))
@@ -367,6 +372,7 @@ test('a change that waited never writes into the form of the next one', { timeou
   }))
   // A form that was opened since is not finished by it either.
   const first = forms.domains[1]()
+  setTimeout(() => { ahead = 22000 }, 500)
   await settled(() => /Accepted/.test(ops.domains.done || ''))
   ops.domains.close()
   newest('domain-edit').state = 'succeeded'
@@ -476,6 +482,39 @@ test('a clock that went back says when jobs start again', async (t) => {
   const { ops } = await openConsole(t, 'Workers & Cron', { cron: crons([cronJob()], { clockBackUntil: '2026-12-27T14:05:00Z' }) })
   await settled(() => !ops.cron.loading)
   assert.equal(ops.cron.clockBackUntil, '2026-12-27 14:05')
+})
+test('the open list is read again now and then, but not for an absent person', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const real = (ms) => new Promise((done) => setImmediate(() => ms ? real(ms - 1).then(done) : done()))
+  const quiet = async (ms) => { t.mock.timers.tick(ms); await real(20) }
+  const opening = openConsole(t, 'Workers & Cron', { cron: crons() })
+  await real(20)
+  t.mock.timers.tick(10)
+  const { c, s, api, ops } = await opening
+  await real(20)
+  const reads = () => api.reads.filter((x) => x === 'cron').length
+  assert.equal(reads(), 1)
+  await quiet(14900)
+  assert.equal(reads(), 1)
+  api.answers.cron = crons([cronJob({ next: ['2026-12-29T00:00:00Z'] })])
+  await quiet(200)
+  assert.deepEqual([reads(), ops.cron.rows[0].next[0]], [2, '2026-12-29 00:00'])
+  // Reads keep a session alive, so they stop when nobody is there.
+  c.idle = () => true
+  for (let i = 0; i < 4; i++) await quiet(15100)
+  assert.equal(reads(), 2)
+  c.idle = () => false
+  await quiet(15100)
+  assert.equal(reads(), 3)
+  // A read that fails here says nothing, and the next one tries again.
+  api.answers.cron = new Failure(503, 'unavailable')
+  await quiet(15100)
+  assert.deepEqual([reads(), ops.cron.error, ops.cron.rows.length], [4, '', 1])
+  s.page = 'Logs'
+  await real(20)
+  const left = reads()
+  for (let i = 0; i < 4; i++) await quiet(15100)
+  assert.equal(reads(), left)
 })
 test('cron jobs of an older inventory stay closed', async (t) => {
   const { api, ops } = await openConsole(t, 'Workers & Cron', { cron: { jobs: [], max: 20, paused: false, scheduler: false, upgrade } })

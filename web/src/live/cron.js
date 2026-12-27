@@ -67,7 +67,16 @@ export function siteCron({ s, c, change, use, read, programs }) {
   }
   let timer
   const visible = (site) => !s.login && s.sid === site.id && s.area === 'site' && s.page === 'Workers & Cron'
-  async function load(site, m) {
+  // A run ends and a schedule starts one without anybody asking. The open list
+  // follows a run closely, and otherwise reads as seldom as a followed job.
+  // Each read keeps the session alive, so nobody there means no quiet read.
+  function again(site, m) {
+    clearTimeout(timer)
+    if (!visible(site) || m.locked) return
+    const busy = m.rows.some((r) => r.running || r.waiting)
+    timer = setTimeout(() => !busy && c.idle?.() ? again(site, m) : visible(site) && load(site, m, true), busy ? 2000 : 15000)
+  }
+  async function load(site, m, quiet) {
     clearTimeout(timer)
     if (site.privateRecovery) return Object.assign(m, { loading: false, locked: 'Not available for this copy.' })
     try {
@@ -89,12 +98,11 @@ export function siteCron({ s, c, change, use, read, programs }) {
       })
       const open = m.rows.find((r) => r.id === m.shown)
       if (open && open.runs.length < 2 && open.runs !== before[open.id]?.runs) await runs(site, m)
-      // A run ends without anybody asking. The list follows while it is open.
-      if (visible(site) && m.rows.some((r) => r.running || r.waiting)) timer = setTimeout(() => visible(site) && load(site, m), 2000)
     } catch {
       if (m.loading) Object.assign(m, { loading: false, locked: unread })
-      else m.error ||= unread
+      else if (!quiet) m.error ||= unread
     }
+    again(site, m)
   }
   return {
     create, load,
