@@ -86,7 +86,7 @@ def first(at):
     web.act('runtime', env, choice_for('runtime', NEW, 1))
     one_story(web, 'shop.test', NEW)
     job = web.call('GET', 'environments/%s/activity' % env)[1]['items'][0]['id']
-    SAVED.write_bytes(pickle.dumps({'web': web.__dict__, 'env': env, 'now': NEW, 'wanted': OLD, 'how': '', 'count': 1, 'job': job, 'stops': [at, at + 8, at + 14]}))
+    SAVED.write_bytes(pickle.dumps({'web': web.__dict__, 'env': env, 'now': NEW, 'wanted': OLD, 'how': '', 'count': 1, 'job': job, 'stops': [at, at + 14, at + 110]}))
     os.sync()
 
 

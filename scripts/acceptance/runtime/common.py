@@ -242,6 +242,7 @@ class Watch(threading.Thread):
         super().__init__(daemon=True)
         self.seen, self.done = set(), False
         self.start()
+        run('sleep', '.2', env={**os.environ, 'LAB_MARK': 'seen by the lab'})
 
     def run(self):
         while not self.done:
@@ -257,13 +258,33 @@ class Watch(threading.Thread):
     def close(self, values):
         self.done = True
         self.join()
-        assert len(self.seen) > 20
+        assert any(b'seen by the lab' in v for v in self.seen), 'the check misses processes'
         absent(values, 'a process', b'\n'.join(self.seen))
         return len(self.seen)
 
 
 def nowhere(values):
     """No secret in any file, log or answer of a terminal command."""
+    planted = pathlib.Path('/var/tmp/planted')
+    for form in forms(values[0]):
+        planted.write_bytes(b'a line' + form + b'and more')
+        try:
+            in_files(values)
+        except AssertionError:
+            continue
+        raise SystemExit('FAIL the check misses a secret')
+    planted.unlink()
+    files_read = in_files(values)
+    jobs = ''.join(ks('job', 'journal', j) for j, in query('select id from request_journal'))
+    boxes = run('docker', 'ps', '-aq').stdout.split()
+    texts = {'the journal': run('journalctl', '--no-pager', '-o', 'json', '--all').stdout, 'the audit': ks('audit', 'export'), 'a job': jobs,
+             'the job list': ks('job', 'list'), 'docker inspect': run('docker', 'inspect', *boxes).stdout if boxes else ''}
+    for name, text in texts.items():
+        absent(values, name, text.encode())
+    return files_read
+
+
+def in_files(values):
     files_read = 0
     for place in PLACES:
         for folder, _, names in os.walk(place):
@@ -277,12 +298,6 @@ def nowhere(values):
                         files_read += 1
                 except (OSError, ValueError):
                     continue
-    jobs = ''.join(ks('job', 'journal', j) for j, in query('select id from request_journal'))
-    boxes = run('docker', 'ps', '-aq').stdout.split()
-    texts = {'the journal': run('journalctl', '--no-pager', '-o', 'json', '--all').stdout, 'the audit': ks('audit', 'export'), 'a job': jobs,
-             'the job list': ks('job', 'list'), 'docker inspect': run('docker', 'inspect', *boxes).stdout if boxes else ''}
-    for name, text in texts.items():
-        absent(values, name, text.encode())
     return files_read
 
 

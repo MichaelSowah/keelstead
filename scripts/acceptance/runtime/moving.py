@@ -19,7 +19,8 @@ def leaving():
     begin()
     web = Console()
     image(1)
-    image(2, 'LAB_PORT=9000', 'LAB_HEALTH=/up')
+    for n in (2, 3):
+        image(n, 'LAB_PORT=9000', 'LAB_HEALTH=/up')
     web.protect()
     web.share()
     env, job = add_site(web, 'shop.test', 'v1')
@@ -89,12 +90,15 @@ def replacement():
     web.protect()
     status, body = web.call('POST', 'images/lookup', {'image': IMAGES + ':v2'})
     assert status == 200 and body['credential']['id'] == row['id'], (status, body)
-    web.act('update', env, {'digest': tags['v2'], 'backup': True, 'port': 9000, 'healthPath': '/up'})
+    # The restored site itself takes no update before its public cutover.
+    _, job = add_site(web, 'new.test', 'v3', port=9000, healthPath='/up')
+    assert job['state'] == 'succeeded' and port('new.test') == (9000, 3), job
+    web.act('rollback', env, None)
     one_story(web, 'shop.test', NOW)
     nowhere(passwords)
     ks('site', 'reconcile')
     ks('doctor')
-    ok('there: a rollback to the version on the other port, and an update with the restored credential once two-factor login is on')
+    ok('there: a rollback to the version on the other port and forward again, and a new site with the restored credential once two-factor login is on')
 
 
 if __name__ == '__main__':

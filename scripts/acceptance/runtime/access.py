@@ -147,7 +147,7 @@ def images():
     begin()
     web = Console()
     watch = Watch()
-    for n in (1, 2, 3, 4):
+    for n in (1, 2, 3, 4, 5):
         image(n)
     find = lambda tag='v1': web.call('POST', 'images/lookup', {'image': IMAGES + ':' + tag})
     status, body = web.credential('add', account['token'], registry=HOME, owner='team', username=account['name'])
@@ -241,9 +241,12 @@ def images():
     web.act('stop', env)
     web.act('start', env)
     shows(4)
-    web.act('update', env, {'digest': tags['v1'], 'backup': False}, 'image_private')
+    web.act('update', env, {'digest': tags['v5'], 'backup': False}, 'image_private')
     shows(4)
-    ok('after the credential is removed: restart, rollback, stop and start work, an update says that the image is private')
+    # This version ran here before, so its image is still on the server.
+    web.act('update', env, {'digest': tags['v1'], 'backup': False})
+    shows(1)
+    ok('after the credential is removed: restart, rollback, stop and start work, and so does a version that ran here; a new one is named as private')
 
     ks('doctor')
     print('     looked at %d processes and %d files' % (watch.close(passwords), nowhere(passwords)), flush=True)
