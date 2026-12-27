@@ -271,7 +271,7 @@ export interface RuntimeSettings {
   free: number | null
 }
 const validPort = (n: unknown) => Number.isSafeInteger(n) && (n as number) >= 0 && (n as number) <= 65535
-const validHealth = (s: unknown) => typeof s === 'string' && (s === '' || /^\/[A-Za-z0-9._~/-]{0,254}$/.test(s))
+const validHealth = (s: unknown) => typeof s === 'string' && (s === '' || /^\/[A-Za-z0-9._~/-]{0,1023}$/.test(s))
 const validLimit = (l: Limit<any> | undefined, valid: (x: unknown) => boolean) => l === undefined || !!l &&
   (l.active === null || valid(l.active)) && valid(l.saved) && typeof l.editable === 'boolean' &&
   (l.editable ? l.reason === undefined : ['fixed', 'upgrade_required'].includes(l.reason!))

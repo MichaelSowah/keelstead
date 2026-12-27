@@ -545,7 +545,7 @@ keelstead site runtime orders.example.com --port=3000 --health=/up --restart
 
 | Option | Value |
 |---|---|
-| `--port` | Where the application listens in its container, 1 to 65535 |
+| `--port` | Where the application listens in its container, 1 to 65535 without 10000 to 19999 |
 | `--health` | The path that answers HTTP 200 |
 | `--memory` | 128 to 65536 MiB, at least 256 for PHP |
 | `--grace` | 1 to 60 seconds to finish requests when a container is replaced or stopped. The default is 15. |
@@ -598,7 +598,7 @@ These commands work with all three container types. Status and list observe the 
 | Command | Behavior |
 |---|---|
 | `keelstead site logs DOMAIN [--tail=100] [--follow]` | Show the latest candidate failure if recorded, then the selected container's stdout and stderr. Tail accepts 0–10000 lines. Ctrl+C ends follow mode. Run again after replacement to follow the new instance. |
-| `keelstead site stop DOMAIN` | Disable forwarding, verify HTTPS 503, then stop the active container. It gets its [grace period](#port-health-path-and-grace-period), 15 seconds unless you changed it. The container, revision and release remain recorded. |
+| `keelstead site stop DOMAIN` | Disable forwarding, verify HTTPS 503, then stop the active container. It gets its [grace period](#port-health-path-and-grace-period), 15 seconds unless you changed it and restarted. The container, revision and release remain recorded. |
 | `keelstead site start DOMAIN` | Start the same container, check its binding and readiness, restore forwarding and verify HTTPS. |
 | `keelstead site restart DOMAIN` | Launch a fresh instance at the active digest. Keep the original serving through readiness, switch and verify, then retire it. This advances the revision. It uses the image on this server if it is still the recorded one, and needs the registry only otherwise. |
 

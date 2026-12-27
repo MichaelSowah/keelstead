@@ -6,6 +6,7 @@ const props = defineProps({
   php: Boolean,
   workers: Array,
   scheduler: Boolean,
+  variables: Boolean,
   free: Number,
   loading: Boolean,
   busy: Boolean,
@@ -131,6 +132,7 @@ function save(restart) {
             The site restarts. Visitors stay on the old container until the new one is healthy.
           </p>
           <p v-else>The upstream must answer the new health check before the switch.</p>
+          <p v-if="variables">A restart also applies your saved variables.</p>
           <p v-if="workers?.length || scheduler">
             Restarting ·
             {{

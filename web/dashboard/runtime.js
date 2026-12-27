@@ -13,7 +13,8 @@ export const runtimeHelp = {
 }
 export function runtimeProblem(k, v, php) {
   if (k === 'healthPath')
-    return /^\/[^\s]*$/.test(v) ? '' : 'Start the health path with / and leave out spaces.'
+    return !/^\/[^\s]*$/.test(v) ? 'Start the health path with / and leave out spaces.'
+      : v.length > 1024 ? 'Use at most 1024 characters.' : ''
   const [lo, hi] = k === 'port' ? [1, 65535] : k === 'memory' ? [php ? 256 : 128, 65536] : [1, 60]
   if (!Number.isInteger(+v) || +v < lo || +v > hi)
     return 'Enter a whole number from ' + lo + ' to ' + hi + '.'

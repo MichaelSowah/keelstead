@@ -17,6 +17,8 @@ test('runtime limits distinguish ports, PHP memory and drain seconds', () => {
   assert.ok(runtimeProblem('memory', 255, true))
   assert.equal(runtimeProblem('memory', 256, true), '')
   assert.ok(runtimeProblem('healthPath', 'health'))
+  assert.equal(runtimeProblem('healthPath', '/' + 'a'.repeat(1023)), '')
+  assert.match(runtimeProblem('healthPath', '/' + 'a'.repeat(1024)), /1024/)
 })
 test('only rollback reports past limits', () => {
   const current = { port: 8080, healthPath: '/up', memory: 512, grace: 20 }

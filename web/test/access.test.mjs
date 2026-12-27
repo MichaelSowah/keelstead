@@ -68,6 +68,8 @@ test('runtime settings are read as the server writes them', () => {
   assert.equal(validSettings({ ...settings, runtime }), fixed)
   assert(!validSettings({ ...settings, runtime: { ...runtime, port: { active: 1, saved: 'x', editable: true } } }))
   assert(!validSettings({ ...settings, runtime: { ...runtime, free: -1 } }))
+  // The server accepts a path of 1,024 characters, also from the command line.
+  assert(validServing({ healthPath: '/' + 'a'.repeat(1023) }) && !validServing({ healthPath: '/' + 'a'.repeat(1024) }))
   assert(validServing({ port: 3000, healthPath: '/' }) && !validServing({ port: '3000' }) && !validServing({ other: 1 }))
 })
 
