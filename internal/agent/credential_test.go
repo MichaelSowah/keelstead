@@ -280,6 +280,26 @@ func TestCredentialRemoval(t *testing.T) {
 	x.check(site, "accepted")
 }
 
+// Someone else removed the credential between the review and the job.
+func TestCredentialGone(t *testing.T) {
+	x := newCredentialLab(t)
+	r := x.r
+	r.Action, r.Target, r.Key, r.Revision = "credential-remove", "", uuid.NewString(), nil
+	r.Body = []byte(fmt.Sprintf(`{"credentialId":"%s","expectedRevision":0,"planDigest":"%s"}`, uuid.NewString(), testDigest))
+	id := x.check(r, "accepted").Submission.JobID
+	x.host.schemaHost.fake = x.host.actionFixture.fake
+	x.host.execute = func(_ context.Context, _ Job, _ Request, start func() bool) Result {
+		start()
+		return Result{Failed, "not_found"}
+	}
+	run(t, x.queue)
+	view := req("job")
+	view.Session, view.Target = x.r.Session, id
+	if got := x.check(view, "job").Job.ResultCode; got != "not_found" {
+		t.Error(got)
+	}
+}
+
 func TestPrivateImageLookup(t *testing.T) {
 	x := newCredentialLab(t)
 	const body = `{"image":"ghcr.io/team/shop:1.0"}`

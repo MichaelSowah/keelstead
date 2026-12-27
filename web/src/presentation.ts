@@ -47,6 +47,7 @@ export function nextDaily(daily: string, now = Date.now()) {
 const noAnswer = (f: JobFailure) => 'No answer' + (f.port ? ' on port ' + f.port : '') + ' at ' + (f.healthPath || '/') + '.'
 export function jobResult(state: string, result: string, operation = '', { failure, registry }: { failure?: JobFailure; registry?: string } = {}) {
   if (operation === 'credential-remove' && result === 'not_found') return 'This credential was already removed.'
+  if (operation === 'credential-replace' && result === 'not_found') return 'This credential no longer exists. Nothing was saved. Add it again.'
   if (operation === 'database-app-password' && (result === 'restart_failed' || result === 'user_incomplete'))
     return 'The application password change did not finish. In Database users, choose Change password for the application and then Continue.'
   if (Object.hasOwn(dataMessages, result)) return dataMessages[result as keyof typeof dataMessages]

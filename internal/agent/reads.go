@@ -442,7 +442,7 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 				out.ResultCode, out.Failure = "capacity", f
 			}
 			switch result {
-			case "image_private", "credential_refused", "credential_exists", "registry_unreachable":
+			case "image_private", "credential_refused", "credential_exists", "registry_unreachable", "not_found":
 				out.ResultCode = result
 				if host, ok := reader.(loginHost); ok && !management.CredentialAction(h.operation) {
 					// Without the name the page still says what happened.
