@@ -183,7 +183,7 @@ These helpers are put in front of every block on the Mac:
 set -Eeuo pipefail
 umask 077
 export LC_ALL=C TZ=UTC PYTHONDONTWRITEBYTECODE=1
-trap 'echo "STOP at: $BASH_COMMAND"' ERR
+trap 'echo "STOP at: ${BASH_COMMAND%%$'"'\n'"'*}"' ERR
 M=$HOME/ks043-live
 cd "$(cat "$M/repo")"
 H=root@$(cat "$M/host")
@@ -358,7 +358,7 @@ These helpers are put in front of every block on the server. They only define na
 set -Eeuo pipefail
 umask 077
 export LC_ALL=C TZ=UTC
-trap 'echo "STOP at: $BASH_COMMAND"' ERR
+trap 'echo "STOP at: ${BASH_COMMAND%%$'"'\n'"'*}"' ERR
 W=/root/ks043
 prev=/root/ks042
 D=/var/lib/keelstead
@@ -879,8 +879,8 @@ echo "The owner compares this backup with the question: $(cat "$W/schema31/id")"
 
 `bash ~/ks043-live/go upgrade`
 
-The question must name this server, the backup of step 15 and *from schema 30 to 31*. Type `yes`. Any other answer changes
-nothing. Expect *Inventory upgraded from schema 30 to 31.* and then `PASSED: upgrade`.
+It shows the server, *Verified full backup* with the ID of step 15, and *Upgrade inventory from schema 30 to 31?* Compare
+the ID, then type `yes` after *Continue?* Any other answer changes nothing. Expect *Inventory upgraded from schema 30 to 31.* and then `PASSED: upgrade`.
 
 If the connection breaks here, do not repeat it. Step 17 finds out what happened.
 
@@ -941,7 +941,7 @@ real phone reads this QR code, so it is a check of its own.**
 1. Open the address of step 18 in the separate Firefox profile of the last rehearsal. If it is gone, make one with the
    certificate `~/ks043-live/review.crt`, as in [the installation guide](INSTALLATION.md#reach-the-probe-from-a-workstation).
    Never trust that certificate in macOS.
-2. Sign in with your **Password**. The original sites are listed. **Source** opens commit `75c0b9c`.
+2. Sign in with your **Password**. Leave **Email address** empty. The original sites are listed. **Source** opens commit `75c0b9c`.
 3. **Server** → **Security** → **Panel access**. Beside **Two-factor login** it says *Off*. Press **Turn on**.
 4. Type your **Operator password** and press **Continue**.
 5. Compare *Server time* with your phone: the minutes must be the same in UTC. Then scan the QR code with the app.
@@ -1315,7 +1315,7 @@ After an early close a later run needs a new baseline and new folder names. Neve
 - At the first surprise start nothing new. Keep the monitors and all sites running. Record the time, the step and the last lines. The owner decides.
 - Never use `--force`, purge, edit a database, or repeat a switch to get past a stop.
 - **Before `go host N again`** find out how far the block came, with `go look`. Blocks that only read or compare may run again as they are.
-  Steps 8, 10, 12, 13, 15, 17, 30, 33 and 36 change something. They may need a shorter block of their own, which the owner approves.
+  Steps 8, 10, 12, 13, 15, 17, 20, 30, 33 and 36 change something. They may need a shorter block of their own, which the owner approves.
 - **A failed installation** (steps 10, 12, 15). If Keelstead is stopped and `sha256sum -c /root/ks043/SET/live.sha256` still passes,
   the owner may approve `swap` with the same set and its own programs: `pre old`, `returned rc`, `reinstall base`, `schema31 rc`.
   Never run a mix of versions.
@@ -1336,3 +1336,32 @@ After an early close a later run needs a new baseline and new folder names. Neve
 `control.tar` holds keys and stays on the server, readable only by root. Never open or copy it. It helps after a failed installation, not after the loss of the server.
 
 ## Lab check of this guide
+
+All blocks ran on 27 December 2026 from this file, in order, on disposable offline ARM64 guests with the ARM64
+packages of v0.4.2-rc.1, v0.4.2 and v0.4.3-rc.1. Each run began on a fresh guest on v0.4.2-rc.1 with inventory 30, MySQL, the network
+setting, 54 covered retired sites, one disabled test timer and Caddy 2.11.9.
+
+| Run on a fresh guest | New jobs | Caddy reloads | Failed monitor checks | Time in the lab |
+| --- | ---: | ---: | ---: | --- |
+| All 40 steps | 8 | 4 | 0 | 4 min 49 s |
+| Closed early after gate A | 1 | 0 | 0 real, 1 planted | 1 min 49 s |
+| Closed early after gate B | 1 | 2 | 0 | 2 min 49 s |
+
+**Changed for the lab:** ARM64 packages and checksums, and revision 1 for the two hello sites. The base image has PHP's own web
+server behind a small stand-in for FrankenPHP. `ghcr.io` was a private registry inside the guest with a token service and a
+certificate of the lab. The Mac side was a private folder on this Mac with its own `scp` and `sftp`. The container program
+replaced SSH. The check for the public commit was answered by the lab.
+
+**The owner's clicks were API calls,** the same ones that the dashboard sends, with codes computed from the key. Every label was
+read in the source of the dashboard. No browser ran this guide.
+
+**Stops that were tried:** a connection cut in the middle of step 12, which went on and was shown again; *no* at the upgrade question, then
+step 17, then the upgrade; a planted failed check, which stopped `watched` and the report until it was accepted; another job, another
+result and a missing job in the record; a planted token, which the search of step 35 found.
+
+**Corrected on the way:** podman gave both images the same content from its cache. The build now uses no cache and checks
+each image. The page of 25 seconds ended 23 seconds after the switch, so the old limit of 15 seconds would have cut it off.
+
+**First tried live:** ghcr.io and the pages of GitHub, the push itself, the phone app and its QR code, SSH with its tunnel and the
+slowed-down copy, Firefox, the clicks themselves, and the real FrankenPHP on AMD64: port 3000 through `SERVER_NAME`, and whether it
+finishes a running page when it is stopped.
