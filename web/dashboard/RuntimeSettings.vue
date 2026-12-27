@@ -109,7 +109,7 @@ function save(restart) {
           </dd>
         </div>
         <div v-for="[label, value] in extra" :key="label">
-          <dt>{{ label }}<small v-if="php && label !== 'Source'">Set by the image</small></dt>
+          <dt>{{ label }}<small v-if="php && !['Source', 'Uploads', 'Document root'].includes(label)">Set by the image</small></dt>
           <dd>{{ value || '—' }}</dd>
         </div>
       </dl>

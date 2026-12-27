@@ -20,7 +20,7 @@ actions never open a network connection.
 Review examples include code 123456, a used code 111111, clock error 222222,
 a private image such as ghcr.io/acme/site:latest and the failed path /missing.
 QR rendering, actual code verification and registry checks belong to the connected
-console. The current live memory editor remains available until the replacement is connected.
+console. There, Change memory on Deployments stays for servers before inventory 31.
 
 ## v0.4.4
 

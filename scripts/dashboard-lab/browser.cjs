@@ -385,7 +385,7 @@ async function run(engine) {
     assert(await p.locator('.domainSettings').getByRole('button',{name:'Save changes'}).isDisabled())
     const runtime = p.locator('#runtime')
     await runtime.locator('dl').first().waitFor()
-    assert.match(squash(await runtime.locator('dl').first().innerText()),/HTTP port .*8080 Health path .*\/health Memory limit .*256 MiB 512 MiB · Saved · applies at the next restart Grace period .*10 s Uploads .*Enabled/)
+    assert.match(squash(await runtime.locator('dl').first().innerText()),/HTTP port .*8080 Health path .*\/health Memory limit .*256 MiB 512 MiB · Saved · applies at the next restart Grace period .*10 s .*Document root public · Change it in Domain settings Uploads Enabled/)
     const editMemory = runtime.getByRole('button',{name:'Edit',exact:true})
     await editMemory.click()
     const limit = runtime.getByLabel('Memory limit',{exact:true})
@@ -1235,9 +1235,9 @@ async function run(engine) {
       await p.route(url, r=>r.fulfill({status,json:body,headers}),{times:1})
     }
     await require('./folders.cjs')({p,base,click,report,check,sizes,confirmation,dialog,signIn})
+    await require('./updates.cjs')({p,base,site,report,check,sizes,dialog,asks})
     await require('./access.cjs')({p,base,site,report,check,sizes,dialog})
     await require('./runtime.cjs')({p,base,site,report,check,sizes,dialog,asks})
-    await require('./updates.cjs')({p,base,site,report,check,sizes,dialog,asks})
     await require('./states.cjs')({p,base,site,report,check,dialog,signIn})
     await require('./backups.cjs')({p,name,base,site,click,wait,report,check,simulate,signIn,signedOut,dialog,notice})
     for (const state of ['stopped','registered','unknown']) {
