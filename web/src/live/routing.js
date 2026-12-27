@@ -18,7 +18,7 @@ export function siteRouting({ s, c, change, read }) {
       loading: true, unread: '', locked: '', managed: null, number: 0, draft: null, history: [], refresh: 0,
       savedLines: [], activeLines: [], saving: false, busy: false, error: null, done: '',
       lines(doc) { return JSON.stringify(doc) === JSON.stringify(r.history[0]?.data) ? r.activeLines : r.savedLines },
-      save, load: () => reload(), apply, version
+      save, load: () => reload(), reload: () => reload(true), apply, version
     })
     Object.defineProperty(r, 'unsaved', { get: () => sending || known !== wanted })
     function show(x) {
@@ -55,7 +55,7 @@ export function siteRouting({ s, c, change, read }) {
     function save(doc) {
       if (r.locked || r.error?.code === 'draft_changed') return
       wanted = JSON.stringify(doc)
-      r.done = ''
+      if (wanted !== known) r.done = ''
       if (wanted !== blocked) r.error = null
       clearTimeout(timer)
       r.saving = sending || wanted !== known
@@ -120,7 +120,7 @@ export function siteRouting({ s, c, change, read }) {
     create,
     follow(site, r) { r.site = { name: site.name, rev: site.rev } },
     // What is still on its way is newer than anything the server could answer.
-    load: (site, r) => r.unsaved ? undefined : r.load(),
+    load: (site, r) => r.unsaved ? undefined : r.reload(),
     on: (area, page) => area === 'site' && page === 'Routing'
   }
 }

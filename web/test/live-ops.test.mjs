@@ -196,7 +196,7 @@ test('a lost save repeats itself, a refused one points at its row', async (t) =>
   assert.deepEqual([r.error, r.number, r.draft.limit, r.lines(doc({ limit: 3 }))[0]], [null, 9, 3, 'three'])
 })
 test('applying confirms the lines on screen, and an older version becomes the draft', async (t) => {
-  const { api, ops } = await openConsole(t, 'Routing', { routing: routing({ draft: { number: 9, document: doc({ limit: 3 }), lines: ['three'], changes: ['x'] } }),
+  const { c, curr, api, ops } = await openConsole(t, 'Routing', { routing: routing({ draft: { number: 9, document: doc({ limit: 3 }), lines: ['three'], changes: ['x'] } }),
     'routing/versions/3': { number: 3, appliedAt: '2026-12-02T10:00:00Z', label: '', active: false, document: doc({ limit: 8 }), lines: [], changes: [] } })
   const r = ops.routing
   await settled(() => !r.loading)
@@ -211,6 +211,12 @@ test('applying confirms the lines on screen, and an older version becomes the dr
   await r.apply(9)
   assert.deepEqual(api.sent.at(-1)[1], { draft: 9, expectedRevision: 7, planDigest: digest })
   assert.equal(api.reads.length, 2)
+  // The page saves the document it was given again, and reads the site again.
+  r.save(JSON.parse(JSON.stringify(r.draft)))
+  curr.value = { ...curr.value, detailLoaded: false }
+  await nextTick()
+  await c.refresh()
+  await wait(30)
   assert.deepEqual([r.done, r.error, r.busy], ['Routing changes applied.', null, false])
   const { refresh } = r
   await r.version(3)

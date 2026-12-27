@@ -120,8 +120,11 @@ export function siteOps({ s, c, curr }) {
     for (const [name, part] of Object.entries(parts)) if (states[site.id][name]) part.follow?.(site, states[site.id][name])
   }, { immediate: true, flush: 'sync' })
   // Each page reads what it shows when it opens.
-  watch([() => s.login, () => s.area, () => s.page, () => s.sid, () => curr.value?.detailLoaded], () => {
+  watch([() => s.login, () => s.area, () => s.page, () => s.sid, () => curr.value?.detailLoaded], (now, old) => {
     const site = curr.value
+    // What was done on a page is said there once.
+    if (old && now.slice(1, 4).some((x, i) => x !== old[i + 1]))
+      for (const model of Object.values(states[site?.id] || {})) if (model.done && !model.busy) model.done = ''
     if (s.login || !site?.detailLoaded || s.sid !== site.id) return
     for (const [name, part] of Object.entries(parts))
       if (states[site.id]?.[name] && part.on?.(s.area, s.page)) void part.load(site, states[site.id][name])
