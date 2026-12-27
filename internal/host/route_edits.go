@@ -40,6 +40,7 @@ type routeEdit struct {
 }
 
 // applyRoute changes the route of a site with one reload and checks every name.
+// Only a return to automatic HTTPS can need a second one. See awaitAutomatic.
 // It returns the names that still wait for a certificate. Nobody goes back for
 // those, because that would be a second reload. After any other failure the old
 // routes return, and nothing is saved.
@@ -56,6 +57,17 @@ func (m SiteManager) applyRoute(ctx context.Context, db *inventory.Store, s site
 	if err != nil {
 		return nil, err
 	}
+	// Names that return to automatic HTTPS keep the imported certificate until
+	// Caddy has the other one.
+	back := returningNames(s, next)
+	fetch := !m.stored(s, back)
+	from, steps := before, []routing.Config{after}
+	if fetch {
+		if from, err = renderReturning(db, back); err != nil {
+			return nil, err
+		}
+		steps = append(steps, from)
+	}
 	e, err := db.BeginRouteEdit(s, edit.operation, next.Route, edit.begin)
 	if err != nil {
 		return nil, err
@@ -67,8 +79,21 @@ func (m SiteManager) applyRoute(ctx context.Context, db *inventory.Store, s site
 			return nil, errors.Join(err, db.AbortRouteEdit(e.ID))
 		}
 	}
-	if err = m.router.Install(ctx, before, after, false); errors.Is(err, routing.ErrUntouched) {
-		return nil, errors.Join(err, db.AbortRouteEdit(e.ID))
+	if fetch {
+		if err = m.router.Install(ctx, before, from, false); errors.Is(err, routing.ErrUntouched) {
+			return nil, errors.Join(err, db.AbortRouteEdit(e.ID))
+		}
+		if err == nil {
+			err = m.awaitAutomatic(ctx, s, back)
+		}
+	}
+	if err == nil {
+		if err = m.router.Install(ctx, from, after, false); errors.Is(err, routing.ErrUntouched) && !fetch {
+			return nil, errors.Join(err, db.AbortRouteEdit(e.ID))
+		}
+	}
+	if err == nil {
+		err = m.answerAutomatic(ctx, s, next, back)
 	}
 	if err == nil {
 		waiting, err = m.verifyRoute(ctx, names, s, next)
@@ -79,7 +104,7 @@ func (m SiteManager) applyRoute(ctx context.Context, db *inventory.Store, s site
 		}
 	}
 	if err != nil {
-		return nil, errors.Join(err, m.undoRouteEdit(db, e, s, before, after))
+		return nil, errors.Join(err, m.undoRouteEdit(db, e, s, before, steps...))
 	}
 	// As in publishAs: after an uncertain commit only the inventory knows.
 	if err = db.CommitRouteEdit(e, edit.commit); err != nil {
@@ -136,7 +161,8 @@ func nameTimeout(old, s site.Site, name string) time.Duration {
 	after, _ := s.Route.Certificate(name)
 	had := slices.Contains(append(old.Route.Serving(old.Domain), old.Route.Redirecting()...), name) && before.ID == after.ID
 	// An imported certificate is there from the start.
-	if s.Mode == "public" && !had && after.ID == "" {
+	// An automatic one that replaces it has already arrived.
+	if s.Mode == "public" && !had && after.ID == "" && before.ID == "" {
 		return certificateWait
 	}
 	return nameWait
@@ -145,13 +171,22 @@ func nameTimeout(old, s site.Site, name string) time.Duration {
 // Variables, so that a test need not wait.
 var certificateWait, nameWait = 90 * time.Second, 12 * time.Second
 
-func (m SiteManager) undoRouteEdit(db *inventory.Store, e inventory.RouteEdit, s site.Site, before, after routing.Config) error {
+// undoRouteEdit brings the old routes back. The startup file is one of steps, or
+// already the old one.
+func (m SiteManager) undoRouteEdit(db *inventory.Store, e inventory.RouteEdit, s site.Site, before routing.Config, steps ...routing.Config) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
 	if s.Revision > 0 { // Otherwise there is no route yet.
-		if err := m.router.Restore(ctx, after, before, s); err != nil {
-			return fmt.Errorf("route recovery incomplete; run keelstead site reconcile: %w", err)
+		var problems []error
+		for _, step := range steps {
+			err := m.router.Restore(ctx, step, before, s)
+			if err == nil {
+				return db.AbortRouteEdit(e.ID)
+			}
+			// It refuses a file that it does not know, and changes nothing then.
+			problems = append(problems, err)
 		}
+		return fmt.Errorf("route recovery incomplete; run keelstead site reconcile: %w", errors.Join(problems...))
 	}
 	return db.AbortRouteEdit(e.ID)
 }
@@ -199,5 +234,13 @@ func (m SiteManager) repairEdit(ctx context.Context, db *inventory.Store, h inve
 	if err != nil {
 		return err
 	}
-	return m.undoRouteEdit(db, e, s, before, after)
+	steps := []routing.Config{after}
+	if back := returningNames(s, next); len(back) > 0 {
+		between, err := renderReturning(db, back)
+		if err != nil {
+			return err
+		}
+		steps = append(steps, between)
+	}
+	return m.undoRouteEdit(db, e, s, before, steps...)
 }

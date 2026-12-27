@@ -9,8 +9,10 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"os"
 	"os/user"
@@ -236,6 +238,80 @@ func (c Caddy) HasCertificate(id string) bool {
 		}
 	}
 	return true
+}
+
+// storedMargin is how long a stored certificate must still be valid. Caddy
+// renews it in that time.
+const storedMargin = time.Hour
+
+// StoredCertificate reports whether Caddy's own storage holds a valid automatic
+// certificate for a name, with its key. A handshake cannot tell that as long as
+// an imported one is loaded. The key is never opened.
+func (c Caddy) StoredCertificate(s site.Site, name string) bool {
+	if clean, err := site.Domain(name); err != nil || clean != name {
+		return false
+	}
+	// The authority of local certificates is in the same storage.
+	storage := filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(c.ca))))
+	root, err := os.OpenRoot(filepath.Join(storage, "certificates"))
+	if err != nil {
+		return false
+	}
+	defer root.Close()
+	issuers := []string{"local"}
+	var roots *x509.CertPool // nil: the system's public roots
+	if s.Mode == "local" {
+		pem, err := os.ReadFile(c.ca)
+		roots = x509.NewCertPool()
+		if err != nil || !roots.AppendCertsFromPEM(pem) {
+			return false
+		}
+	} else {
+		entries, err := fs.ReadDir(root.FS(), ".")
+		if err != nil {
+			return false
+		}
+		issuers = nil
+		for _, e := range entries {
+			if e.Name() != "local" {
+				issuers = append(issuers, e.Name())
+			}
+		}
+	}
+	return slices.ContainsFunc(issuers, func(issuer string) bool {
+		at := filepath.Join(issuer, name, name)
+		if info, err := root.Lstat(at + ".key"); err != nil || !info.Mode().IsRegular() {
+			return false
+		}
+		chain := storedChain(root, at+".crt")
+		if len(chain) == 0 {
+			return false
+		}
+		now := time.Now()
+		got := describe(chain, name, roots, now)
+		return got.Status != "invalid" && got.NotAfter.Sub(now) > storedMargin
+	})
+}
+
+func storedChain(root *os.Root, path string) (chain []*x509.Certificate) {
+	if info, err := root.Lstat(path); err != nil || !info.Mode().IsRegular() || info.Size() > 1<<20 {
+		return nil
+	}
+	data, err := root.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	for {
+		var b *pem.Block
+		if b, data = pem.Decode(data); b == nil {
+			return chain
+		}
+		c, err := x509.ParseCertificate(b.Bytes)
+		if b.Type != "CERTIFICATE" || err != nil {
+			return nil
+		}
+		chain = append(chain, c)
+	}
 }
 
 // NameCertificate is what local Caddy presents for one name of a site. Next to

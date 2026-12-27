@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
@@ -157,7 +158,34 @@ func TestCaddyImports(t *testing.T) {
 	}
 	require(t, l.Verify(ctx, now))
 
-	l.install([]site.Site{now, near}, []site.Site{shop, near})
+	// Caddy fetches the automatic certificates while it serves the imported one.
+	names := []string{"shop.test", "www.shop.test"}
+	for _, name := range names {
+		if !l.StoredCertificate(shop, name) {
+			t.Error("does not see the first certificate of", name)
+		}
+		require(t, os.RemoveAll(filepath.Join(filepath.Dir(l.ca), "../../../certificates/local", name)))
+		if l.StoredCertificate(shop, name) {
+			t.Error("sees a certificate that is not there")
+		}
+	}
+	between, err := RenderReturning([]site.Site{now, near}, names)
+	require(t, err)
+	require(t, l.Install(ctx, before, between, false))
+	for _, name := range names {
+		l.until(func() error {
+			if !l.StoredCertificate(shop, name) {
+				return errors.New("Caddy fetches nothing for " + name)
+			}
+			return nil
+		})
+		status(now, name, "issued", now.Route.Certificates[0].Fingerprint)
+	}
+	status(near, "near.shop.test", "issued", kept)
+
+	after, err = Render([]site.Site{shop, near})
+	require(t, err)
+	require(t, l.Install(ctx, between, after, false))
 	start := time.Now()
 	for _, name := range []string{"shop.test", "www.shop.test"} {
 		status(shop, name, "issued", "")

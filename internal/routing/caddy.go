@@ -114,8 +114,16 @@ func Render(sites []site.Site) (Config, error) {
 	return render(sites, "/etc/caddy/keelstead")
 }
 
-func render(sites []site.Site, root string) (Config, error) {
-	cfg, err := renderVersion(sites, root, false)
+// RenderReturning renders the same sites while Caddy fetches the automatic
+// certificates of some names. It still loads their imported ones and serves
+// those, so visitors notice nothing. Caddy would otherwise ask for a certificate
+// only after the imported one is gone, and visitors would see an error.
+func RenderReturning(sites []site.Site, names []string) (Config, error) {
+	return render(sites, "/etc/caddy/keelstead", names...)
+}
+
+func render(sites []site.Site, root string, returning ...string) (Config, error) {
+	cfg, err := renderVersion(sites, root, false, returning...)
 	if err != nil {
 		return Config{}, err
 	}
@@ -137,11 +145,11 @@ func render(sites []site.Site, root string) (Config, error) {
 	return cfg, nil
 }
 
-func renderVersion(sites []site.Site, root string, literal bool) (Config, error) {
+func renderVersion(sites []site.Site, root string, literal bool, returning ...string) (Config, error) {
 	cfg := Config{File: []byte(Bootstrap), Targets: map[string]string{}, pins: map[string]pin{}, roots: map[string]folderRoot{}}
 	blocks := make([]string, 0, len(sites))
 	var redirects []string
-	loaded, err := loadedCertificates(sites)
+	loaded, err := loadedCertificates(sites, returning)
 	if err != nil {
 		return Config{}, err
 	}

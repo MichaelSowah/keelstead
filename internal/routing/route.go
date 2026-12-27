@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -41,17 +42,22 @@ type loadedCertificate struct {
 
 // certificates are all imported ones that this configuration loads. Caddy
 // offers each of them to every site.
-type certificates []loadedCertificate
+type certificates struct {
+	loaded []loadedCertificate
+	// returning are names with an imported one that Caddy fetches an automatic
+	// one for. See RenderReturning.
+	returning []string
+}
 
-func loadedCertificates(sites []site.Site) (certificates, error) {
-	var loaded certificates
+func loadedCertificates(sites []site.Site, returning []string) (certificates, error) {
+	var loaded []loadedCertificate
 	for _, s := range sites {
 		if s.Revision == 0 || s.Private || s.Route == nil {
 			continue
 		}
 		for _, c := range s.Route.Certificates {
 			if id, err := uuid.Parse(c.ID); err != nil || id.String() != c.ID {
-				return nil, errors.New("invalid certificate identity")
+				return certificates{}, errors.New("invalid certificate identity")
 			}
 			loaded = append(loaded, loadedCertificate{s.ID, c})
 		}
@@ -59,7 +65,7 @@ func loadedCertificates(sites []site.Site) (certificates, error) {
 	// Nothing protects a name of the site itself from a certificate that lists it.
 	for _, s := range sites {
 		if s.Revision > 0 && !s.Private && len(s.Route.Listed(s.Domain)) > 0 {
-			return nil, fmt.Errorf("the certificate of this site also has its name %s, which does not use it", s.Route.Listed(s.Domain)[0])
+			return certificates{}, fmt.Errorf("the certificate of this site also has its name %s, which does not use it", s.Route.Listed(s.Domain)[0])
 		}
 	}
 	// force_automate protects a name from a wildcard of another site, and not
@@ -71,12 +77,12 @@ func loadedCertificates(sites []site.Site) (certificates, error) {
 			}
 			for _, name := range append(s.Route.Serving(s.Domain), s.Route.Redirecting()...) {
 				if c.Lists(name) {
-					return nil, fmt.Errorf("the certificate of one site also has the name %s of another", name)
+					return certificates{}, fmt.Errorf("the certificate of one site also has the name %s of another", name)
 				}
 			}
 		}
 	}
-	return loaded, nil
+	return certificates{loaded, returning}, nil
 }
 
 func siteAddress(s site.Site, name string) string {
@@ -94,21 +100,32 @@ func (l certificates) options(s site.Site, name string) string {
 	}
 	if c, ok := s.Route.Certificate(name); ok {
 		chain, key := CertificateFiles(c.ID)
-		return options + fmt.Sprintf("    tls %q %q\n", chain, key)
+		options += fmt.Sprintf("    tls %q %q\n", chain, key)
+		if slices.Contains(l.returning, name) {
+			options += automate(s)
+		}
+		return options
 	}
 	covered := false
-	for _, c := range l {
+	for _, c := range l.loaded {
 		covered = covered || c.Fits(name) && !c.Lists(name)
 	}
 	switch {
-	case covered && s.Mode == "local":
-		return options + "    tls force_automate {\n        issuer internal\n    }\n"
 	case covered:
-		return options + "    tls force_automate\n"
+		return options + automate(s)
 	case s.Mode == "local":
 		return options + "    tls internal\n"
 	}
 	return options
+}
+
+// automate makes Caddy manage the certificate of a name although a loaded one
+// fits it.
+func automate(s site.Site) string {
+	if s.Mode == "local" {
+		return "    tls force_automate {\n        issuer internal\n    }\n"
+	}
+	return "    tls force_automate\n"
 }
 
 // routeBlocks renders a site with settings of its own: one block for the names

@@ -5,7 +5,9 @@ package routing
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/tls"
+	"crypto/x509"
 	"net"
 	"os"
 	"path/filepath"
@@ -201,5 +203,79 @@ func TestRepairCertificate(t *testing.T) {
 	}
 	if c.RepairCertificate("../x", p) == nil {
 		t.Error("accepted a wrong name")
+	}
+}
+
+// A certificate counts as stored only if Caddy could use it at once.
+func TestStoredCertificate(t *testing.T) {
+	storage := t.TempDir()
+	ca := certtest.Authority(t, nil, "Caddy Local Authority")
+	c := Caddy{ca: filepath.Join(storage, "pki/authorities/local/root.crt")}
+	s := site.Site{}
+	s.Domain, s.Mode = "shop.test", "local"
+	if c.StoredCertificate(s, "shop.test") {
+		t.Fatal("no storage at all")
+	}
+	ok(t, os.MkdirAll(filepath.Dir(c.ca), 0700))
+	ok(t, os.WriteFile(c.ca, ca.PEM(), 0600))
+	for name, x := range map[string]struct {
+		issuer, owner  string
+		left           time.Duration
+		by             *certtest.Signed
+		noKey, damaged bool
+		want           bool
+	}{
+		"good":                   {want: true},
+		"short but enough":       {left: 2 * time.Hour, want: true},
+		"nearly over":            {left: 30 * time.Minute},
+		"over":                   {left: -time.Minute},
+		"for another name":       {owner: "www.shop.test"},
+		"of a public authority":  {issuer: "acme-v02.api.letsencrypt.org-directory"},
+		"from another authority": {by: new(certtest.Signed)},
+		"without its key":        {noKey: true},
+		"damaged":                {damaged: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ok(t, os.RemoveAll(filepath.Join(storage, "certificates")))
+			signer := &ca
+			if x.by != nil {
+				other := certtest.Authority(t, nil, "Another")
+				signer = &other
+			}
+			leaf := certtest.Make(t, signer, nil, func(c *x509.Certificate) {
+				c.DNSNames = []string{cmp.Or(x.owner, "shop.test")}
+				if x.left != 0 {
+					c.NotBefore, c.NotAfter = time.Now().Add(-9*time.Hour), time.Now().Add(x.left)
+				}
+			})
+			dir := filepath.Join(storage, "certificates", cmp.Or(x.issuer, "local"), "shop.test")
+			ok(t, os.MkdirAll(dir, 0700))
+			data := leaf.PEM()
+			if x.damaged {
+				data = data[:len(data)/2]
+			}
+			ok(t, os.WriteFile(dir+"/shop.test.crt", data, 0600))
+			if !x.noKey {
+				ok(t, os.WriteFile(dir+"/shop.test.key", nil, 0))
+			}
+			if got := c.StoredCertificate(s, "shop.test"); got != x.want {
+				t.Error(got)
+			}
+		})
+	}
+	// Caddy's own user can change this storage. Nothing leads out of it.
+	outside := filepath.Join(t.TempDir(), "outside")
+	ok(t, os.WriteFile(outside, certtest.Leaf(t, &ca, "shop.test").PEM(), 0600))
+	dir := filepath.Join(storage, "certificates/local/shop.test")
+	ok(t, os.RemoveAll(filepath.Join(storage, "certificates")))
+	ok(t, os.MkdirAll(dir, 0700))
+	ok(t, os.WriteFile(dir+"/shop.test.key", nil, 0600))
+	ok(t, os.Symlink(outside, dir+"/shop.test.crt"))
+	if c.StoredCertificate(s, "shop.test") || c.StoredCertificate(s, "../shop.test") {
+		t.Error("left the storage of Caddy")
+	}
+	s.Mode = "public"
+	if c.StoredCertificate(s, "shop.test") {
+		t.Error("a local certificate for a public site")
 	}
 }

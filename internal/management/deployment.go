@@ -199,6 +199,8 @@ type DeploymentPlan struct {
 	CurrentServed *Served `json:"currentServed,omitempty"`
 	Served        *Served `json:"served,omitempty"`
 	Reload        bool    `json:"reload,omitempty"`
+	// Reloads is how often the web server loads its settings, if not once.
+	Reloads int `json:"reloads,omitempty"`
 
 	// A routing draft: its number, what changes in words, and the Caddyfile
 	// for reading before and after.

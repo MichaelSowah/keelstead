@@ -11,6 +11,7 @@ import (
 	"maps"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -36,6 +37,15 @@ type routeLab struct {
 	// is not a good certificate.
 	files     map[string]string
 	presented map[string]string
+	// stored are the names with an automatic certificate in Caddy's storage. It
+	// fetches one while it runs a file that automates the name, unless noACME is
+	// set. early lists names that lost their imported one before that.
+	stored map[string]bool
+	noACME bool
+	early  []string
+	// watch sees every file that Caddy runs, and shown replaces what it presents.
+	watch func(routing.Config)
+	shown map[string]routing.Certificate
 }
 
 type stopped struct{}
@@ -56,7 +66,15 @@ func (r *routeLab) Install(ctx context.Context, from, to routing.Config, recover
 	if err := r.readable(to); err != nil {
 		return errors.Join(routing.ErrUntouched, err)
 	}
+	for _, name := range r.imported(r.file) {
+		if !slices.Contains(r.imported(to), name) && !r.stored[name] && strings.Contains(string(to.File), "https://"+name) {
+			r.early = append(r.early, name)
+		}
+	}
 	err := r.testRoutes.Install(ctx, from, to, recovering)
+	if r.watch != nil && err == nil {
+		r.watch(r.file)
+	}
 	r.at("after install")
 	return err
 }
@@ -115,7 +133,52 @@ func (r *routeLab) SweepCertificates(used map[string]bool) error {
 	return nil
 }
 
+// blocks are the parts of a file with a certificate line and their names.
+var blockHead = regexp.MustCompile(`(?m)^(https://.*) \{$`)
+
+func (r *routeLab) imported(c routing.Config) (names []string) {
+	for name, block := range siteBlocks(c) {
+		if certificateLine.MatchString(block) {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// siteBlocks returns the block of every name in a file.
+func siteBlocks(c routing.Config) map[string]string {
+	out := map[string]string{}
+	text := string(c.File)
+	for _, at := range blockHead.FindAllStringSubmatchIndex(text, -1) {
+		block, _, _ := strings.Cut(text[at[1]:], "\n}\n")
+		for _, address := range strings.Split(text[at[2]:at[3]], ", ") {
+			out[strings.TrimSuffix(strings.TrimPrefix(address, "https://"), ":8443")] = block
+		}
+	}
+	return out
+}
+
+func (r *routeLab) StoredCertificate(_ site.Site, name string) bool {
+	found := r.stored[name]
+	block := siteBlocks(r.file)[name]
+	imported, automated := certificateLine.MatchString(block), strings.Contains(block, "force_automate")
+	if imported && automated {
+		r.at("while waiting")
+	}
+	if !r.noACME && (!imported || automated) {
+		if r.stored == nil {
+			r.stored = map[string]bool{}
+		}
+		r.stored[name] = true // There at the next look.
+	}
+	return found
+}
+
 func (r *routeLab) NameCertificate(_ context.Context, s site.Site, name string) routing.Certificate {
+	r.at("last check")
+	if c, ok := r.shown[name]; ok {
+		return c
+	}
 	c := routing.Certificate{Status: cmp.Or(r.presented[name], "issued"), Issuer: "local", NotAfter: time.Date(2027, 3, 14, 0, 0, 0, 0, time.UTC)}
 	if imported, ok := s.Route.Certificate(name); ok {
 		c.Issuer, c.Fingerprint = "other", imported.Fingerprint

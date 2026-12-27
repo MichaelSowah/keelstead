@@ -27,6 +27,7 @@ type certificateRouter interface {
 	RepairCertificate(id string, p *certificate.Pair) error
 	SweepCertificates(used map[string]bool) error
 	NameCertificate(context.Context, site.Site, string) routing.Certificate
+	StoredCertificate(s site.Site, name string) bool
 }
 
 var errNoCertificates = errors.New("this router cannot load certificates")

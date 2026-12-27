@@ -166,9 +166,16 @@ func pendingManagementRoute(db *inventory.Store) ([]routing.Config, error) {
 		if err != nil {
 			return nil, err
 		}
+		old := s
 		s.Domain, s.Route = e.After.Domain, e.After.Route
 		_, next, err := renderChange(db, s)
-		return []routing.Config{next}, err
+		known := []routing.Config{next}
+		if back := returningNames(old, s); err == nil && len(back) > 0 {
+			var between routing.Config
+			between, err = renderReturning(db, back)
+			known = append(known, between)
+		}
+		return known, err
 	}
 	if p, err := db.PendingRoute(); err != nil {
 		return nil, err

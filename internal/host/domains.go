@@ -67,6 +67,9 @@ func (m SiteManager) namesReview(ctx context.Context, db *inventory.Store, s sit
 		p.KeyInBackups = true
 		if management.Refused(p) == "" {
 			stillListed(s, &p, names)
+			if p.Reload && !m.stored(s, names) {
+				p.Reloads = 2
+			}
 		}
 		m.lookUp(ctx, p.Names)
 	case management.InstallCertificate:
