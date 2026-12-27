@@ -1,20 +1,16 @@
 # v0.4.2 VPS rehearsal
 
-**Not started. No live permission is implied.** This guide rehearses v0.4.2-rc.1, which
-is **not built yet**, on the existing test server. Follow the
+**Not started. No live permission is implied.** This guide rehearses
+[v0.4.2-rc.1](milestones/v0.4.2.md) on the existing test server. Follow the
 [gates of the plan](milestones/v0.4.2-plan.md#proposed-live-gates) and read the
 [stop rules](#stop-and-recovery-rules) before starting. The
 [lab check](#lab-check-of-this-guide) lists what was tried locally and what was not.
 
-**Fill in before the baseline.** The blocks hold these words in place of values that do
-not exist yet. Replace each one everywhere and have the result reviewed. With a word left, blocks 3,
-9 and 11 stop.
+**Fill in before the baseline.** Block 11 holds this word in place of a value that does
+not exist yet. Replace it and have the result reviewed. With the word left, block 11 stops.
 
 | Word | Value |
 | --- | --- |
-| `RC_COMMIT` | Source commit of v0.4.2-rc.1 |
-| `RC_AMD64_SHA256`, `RC_ARM64_SHA256` | The two packages |
-| `RC_DASHBOARD_SHA256` | `dashboard.json` inside both packages |
 | `PHP_IMAGE_DIGEST` | The AMD64 PHP image described in [block 11](#11-mac--reviewer-builds-the-three-images). It must be built first, with its own approval |
 
 The reviewer is the sole executor on the host. The owner gives
@@ -299,7 +295,7 @@ M="$HOME/ks042-live"
 test ! -L "$M"
 mkdir -m 700 "$M"
 df -h "$M"
-rev=RC_COMMIT
+rev=711e97bf90c990b4f68511dd9847bc1cb33908be
 git diff --exit-code "$rev" HEAD -- ':!docs' ':!README.md' ':!scripts/acceptance'
 test -z "$(git status --porcelain)"
 test "$(git rev-parse 'v0.4.1^{}')" = 7f22cfafd130888fc88e5731176761afd77d7906
@@ -308,7 +304,7 @@ GOPROXY=off CGO_ENABLED=0 go build -trimpath -o "$M/keelstead-mac" ./cmd/keelste
 cat >"$M/packages" <<'LIST'
 old v0.4.1-rc.1 1edab8aa06319628da8db5eecd4d3c3e2635b4e4 cfc3225b65fdfee2d9611e020cc6eff5accb7dc8c0e7c4d4cfbd19fa3043bdbf 1d053baf17db529a707b290dd151b0affa0070916681d8e0943e3b68dbc4a98d
 base v0.4.1 7f22cfafd130888fc88e5731176761afd77d7906 2779ab0bc560e7dc4e809a043f5348feb89eb2279cb59e4dab544aef92730aec 8900dc7b0375ee15302959550d4af45816c83606bb03a13bd6d396bb453f75ef
-rc v0.4.2-rc.1 RC_COMMIT RC_AMD64_SHA256 RC_DASHBOARD_SHA256
+rc v0.4.2-rc.1 711e97bf90c990b4f68511dd9847bc1cb33908be 0d1d4a1982bf844a73501844145f52f252f34d779777228581062fdb61d08ee8 cd51866d01b2cec885f6bfb3d69c97a9a95827c37a72ff3e8d69a5b8c4ece83c
 LIST
 package() {
   local key v rev sum dash file
@@ -706,14 +702,14 @@ before transferring the candidate. The reviewer does not publish anything.
 ### 9. Mac · Reviewer checks public source and package
 
 ```bash
-rev=RC_COMMIT
+rev=711e97bf90c990b4f68511dd9847bc1cb33908be
 remote=$(git ls-remote --exit-code https://github.com/MichaelSowah/keelstead.git refs/heads/dev | awk '{print $1}')
 git merge-base --is-ancestor "$rev" "$remote"
 curl -qfsSL "https://github.com/MichaelSowah/keelstead/tree/$rev" -o /dev/null
 package rc
 python3 scripts/package_release.py arm64 verify \
   bin/v0.4.2-rc.1/keelstead-v0.4.2-rc.1-linux-arm64.tar.gz "$rev" \
-  RC_ARM64_SHA256
+  f6ea929252cb5d4bcf5849cdc71437cad4be8f2917b649b9b652db944a4ec0f9
 scp "$M/rc.tgz" "root@$H:/root/ks042/"
 ```
 
@@ -2208,7 +2204,7 @@ fetch_set final
 verify_set final
 ```
 
-Expect v0.4.2-rc.1 and dashboard `RC_DASHBOARD_SHA256`, inventory 30, queue 6,
+Expect v0.4.2-rc.1 and dashboard `cd51866d…`, inventory 30, queue 6,
 20 new requests, no replay or lost jobs, clean doctor, dispatch running,
 management off, 9443 closed, MySQL running, only the one disabled test timer and all original
 sites, routes, containers and the Caddy file as in block 5.
@@ -2562,6 +2558,11 @@ in the full run. In a closer test with 14 restarts all 6 failures were Chromium'
 `ERR_NETWORK_CHANGED`: that browser shares the server's network and notices Docker changing
 containers. In the same seconds 2,791 `curl` requests with the same access all got status 200. The
 owner's browser runs on another machine, so *failed 0* remains the requirement.
+
+**Repeated with the real package.** All 39 steps ran again with the ARM64 package of
+[v0.4.2-rc.1](milestones/v0.4.2.md#rc1-lab-evidence): 8 reloads and 0 of 439 checks failed. `/steady` lost one request during each
+of the two updates. A closer test with six updates showed the same cause as above, `ERR_NETWORK_CHANGED`, while
+a separate client got all 857 answers.
 
 **Bad results are caught.** `note` and `ledger_is` met 21 good and bad cases, such as a missing or extra
 job, a job still running, a failure where a success is expected, and the reverse. Each bad one
