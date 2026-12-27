@@ -6,6 +6,7 @@
 #                              Composer, Docker and network for the build only.
 #   laravel.sh standin         offline ARM64 rehearsal: the lab image with
 #                              Laravel, PHP's own web server and SQLite.
+# LAB_SCHEMA as in sites.sh. From 31 on, laravel.py also changes the limits.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../../.." && pwd)
 tmp=$(mktemp -d)

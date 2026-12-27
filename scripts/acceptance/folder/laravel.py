@@ -26,6 +26,18 @@ def load(name):
     return REPO + '@' + entry['digest']
 
 
+def limits(site):
+    """Give every process of the site more memory and time to stop."""
+    ks('site', 'runtime', site.domain, '--memory=384', '--grace=25', '--restart')
+    ids = run('docker', 'ps', '-q', '--filter', 'label=dev.keelstead.site=' + site.id()).stdout.split()
+    found = json.loads(run('docker', 'inspect', *ids).stdout)
+    roles = {c['Config']['Labels'].get('dev.keelstead.role', 'web'): c['HostConfig']['Memory'] >> 20 for c in found}
+    assert roles == {'web': 384, 'worker': 384, 'scheduler': 384}, roles
+    # Nothing answers on this port, so the site must stay as it is.
+    refused('candidate readiness', 'site', 'runtime', site.domain, '--port=9090', '--restart')
+    ks('site', 'reconcile')
+
+
 def main():
     runtime, driver = sys.argv[1:]
     install('overlay2')
@@ -122,6 +134,11 @@ def main():
     site.rollback()
     serves(site, 'site', 2, True)
     ok('restart, stop, rollback and roll forward keep each release in its folder')
+    if (LAB / 'schema-31').exists():
+        limits(site)
+        serves(site, 'site', 2, True)
+        works(site, 2)
+        ok('new limits reach Laravel, its worker and its scheduler, and all three work')
     bid = field(ks('backup', 'create'), 'Backup')
     ks('backup', 'verify', bid)
     ks('site', 'reconcile')
