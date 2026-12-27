@@ -1,7 +1,7 @@
 <script setup>
 import { ref, computed } from 'vue'
 import { line, lineError } from './commands.js'
-import { schedules, nextRuns, fields, runLabel, reasons } from './cron.js'
+import { schedules, nextRuns, fields, runLabel, reasonText } from './cron.js'
 import { submitted } from './access.js'
 import TaskDialog from './TaskDialog.vue'
 import OperatorFields from './OperatorFields.vue'
@@ -188,7 +188,7 @@ function send(e) {
             <summary>
               {{ r.start }} · {{ runLabel[r.state] }} · Exit {{ r.exitCode ?? '—' }} · {{ r.duration }}
             </summary>
-            <p v-if="r.reason">{{ reasons[r.reason] || r.reason }}</p>
+            <p v-if="r.reason">{{ reasonText(r.reason) }}</p>
             <CopyCommand v-if="r.output" :command="r.output" />
             <p v-else>No output.</p>
           </details>

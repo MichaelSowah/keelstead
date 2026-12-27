@@ -1,3 +1,4 @@
+import { routeMessages } from '../src/siteMessages.ts'
 export const copy = (data) => JSON.parse(JSON.stringify(data))
 export const areas = [
   ['General', 'sliders-horizontal'],
@@ -94,16 +95,7 @@ export function problem(c, health) {
 }
 export function routeMessage(e, health) {
   if (!e) return ''
-  return (
-    {
-      draft_changed: 'Someone changed this draft in another window.',
-      rule_health: 'This rule covers the health path ' + health + '.',
-      rule_overlap: 'Choose a path that does not overlap an existing rule.',
-      rule_loop: 'This path would create a loop.',
-      route_failed:
-        'Caddy did not accept the change. The previous configuration is online, and your draft is kept.'
-    }[e.code] ||
-    e.message ||
-    String(e)
-  )
+  if (e.code === 'rule_health' && health) return 'This rule covers the health path ' + health + '.'
+  if (Object.hasOwn(routeMessages, e.code || '')) return routeMessages[e.code]
+  return e.message || 'The server refused this change. Nothing was applied.'
 }

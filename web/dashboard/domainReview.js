@@ -1,3 +1,4 @@
+export { domainMessages as domainErrors } from '../src/siteMessages.ts'
 export function domainNames(value, www) {
   const names = value
     .trim()
@@ -6,22 +7,12 @@ export function domainNames(value, www) {
     .filter(Boolean)
   return [...new Set(names.flatMap((n) => (www && !n.startsWith('www.') ? [n, 'www.' + n] : [n])))]
 }
-export const domainErrors = {
-  domain_taken: 'Another site already uses this domain.',
-  dns_missing: 'No DNS record. Add a record before continuing.',
-  certificate_waiting: 'Wait for its certificate.',
-  key_mismatch: 'This key does not belong to this certificate.',
-  expired: 'The certificate is not valid today.',
-  chain_broken: 'The chain is incomplete or in the wrong order.',
-  key_protected: 'Remove the password from the key first.',
-  covers_other_site: 'It also covers names of another site on this server.'
-}
+const day = (time) => new Date(time).toLocaleDateString('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'long' })
 export function certificateStatus(row) {
-  if (row.status === 'renew_by_hand')
-    return (
-      'Replace before ' +
-      new Date(row.expiresAt).toLocaleDateString('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'long' })
-    )
+  if (row.status === 'renew_by_hand') return 'Replace before ' + day(row.expiresAt)
+  // Nothing renews an imported certificate, so its end is the reason.
+  if (row.status === 'invalid' && row.source === 'imported' && Date.parse(row.expiresAt) < Date.now())
+    return 'Expired ' + day(row.expiresAt)
   return (
     {
       issued: 'Issued',

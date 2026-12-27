@@ -1,5 +1,9 @@
 export const laravelMigration = 'php artisan migrate --force'
-export function words(line) {
+// The same characters and rules as CommandWords in internal/site/command.go.
+// Only a space and a tab separate words, and nothing invisible gets through.
+const printable = /^[\p{L}\p{M}\p{N}\p{P}\p{S} \t]*$/u
+const maxWords = 128
+function split(line) {
   let text = '',
     quote = '',
     escape = false,
@@ -7,6 +11,8 @@ export function words(line) {
   const result = []
   for (const c of line) {
     if (escape) {
+      // Between double quotes a backslash protects only these four.
+      if (quote === '"' && !'"\\$`'.includes(c)) text += '\\'
       text += c
       escape = false
       continue
@@ -26,7 +32,7 @@ export function words(line) {
       started = true
       continue
     }
-    if (/\s/.test(c)) {
+    if (c === ' ' || c === '\t') {
       if (started) result.push(text)
       started = false
       text = ''
@@ -39,13 +45,19 @@ export function words(line) {
   if (started) result.push(text)
   return result
 }
+export function words(line) {
+  const list = printable.test(line) ? split(line) : null
+  return list && list.length <= maxWords ? list : null
+}
 export function lineError({ text, limit }, max, optional = false) {
   if (!text.trim()) return optional ? '' : 'Enter a command.'
   if (/[\0\r\n]/.test(text) || new TextEncoder().encode(text).length > 4096)
     return 'Enter one line up to 4 KiB.'
-  const w = words(text)
+  if (!printable.test(text)) return 'Use visible characters only, and normal spaces instead of special spaces.'
+  const w = split(text)
   if (!w) return 'Close the quote or finish the escape.'
-  if (!w[0]) return 'Enter a program name.'
+  if (w.length > maxWords) return 'Use up to 128 words.'
+  if (!w[0]?.trim()) return 'Enter a program name.'
   if (max && (!Number.isInteger(limit) || limit < 1 || limit > max)) return 'Enter 1 to ' + max + ' minutes.'
   return ''
 }
