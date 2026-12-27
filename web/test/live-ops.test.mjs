@@ -18,7 +18,7 @@ const [shop, job, draft, cronId] = [1, 2, 3, 4].map((n) => String(n).repeat(8) +
 const digest = 'd'.repeat(64)
 const upgrade = 'keelstead inventory upgrade --to=32'
 const wait = (ms) => new Promise((done) => setTimeout(done, ms))
-const settled = async (check) => { for (let i = 0; i < 300 && !check(); i++) await wait(10); assert(check(), 'timed out') }
+const settled = async (check, tries = 1500) => { for (let i = 0; i < tries && !check(); i++) await wait(10); assert(check(), 'timed out') }
 const name = (domain, more = {}) => ({ domain, name: domain, main: domain === 'shop.test', mode: 'serve', source: 'automatic', status: 'issued', issuer: 'letsencrypt', expiresAt: '2027-05-01T00:00:00Z', dns: 'here', ...more })
 const doc = (more = {}) => ({ https: true, redirect: '301', index: 'index.html', rules: [], limit: null, ...more })
 const routing = (more = {}) => ({ active: 2, document: doc(), lines: ['shop.test {', '}'], draft: { number: 4, changes: [] }, names: [], managed: { domain: 'shop.test', type: 'php', port: 8080, healthPath: '/up', online: true },
@@ -66,6 +66,12 @@ test('the parts exist at once, survive a refresh and are gone after sign-out', a
   assert.equal(curr.value.ops.domains, ops.domains)
   s.login = true
   assert.equal(curr.value.ops, undefined)
+})
+test('the server says which name is the main one', async (t) => {
+  const { c, ops } = await openConsole(t, 'Domains & SSL')
+  c.domains.value = [{ ...name('shop.test'), main: undefined, mode: 'redirect' }, { ...name('www.shop.test'), main: true }]
+  await c.refresh()
+  assert.deepEqual(ops.domains.rows.map((r) => [r.name, r.main]), [['www.shop.test', true], ['shop.test', false]])
 })
 test('adding looks up DNS first and sends once, also after a lost answer', async (t) => {
   const { api, ops } = await openConsole(t, 'Domains & SSL')
@@ -240,7 +246,8 @@ test('applying confirms the lines on screen, and an older version becomes the dr
   api.job = { state: 'succeeded', resultCode: 'complete' }
   await r.apply(9)
   assert.deepEqual(api.sent.at(-1)[1], { draft: 9, expectedRevision: 7, planDigest: digest })
-  assert.equal(api.reads.length, 2)
+  // Once at the start, once after the lines were out of date, once at the end.
+  assert.equal(api.reads.length, 3)
   // The page saves the document it was given again, and reads the site again.
   r.save(JSON.parse(JSON.stringify(r.draft)))
   curr.value = { ...curr.value, detailLoaded: false }
@@ -255,6 +262,130 @@ test('applying confirms the lines on screen, and an older version becomes the dr
 
 const line = (text, limit = 5, missing = false) => ({ text, limit, words: text.split(' '), missing })
 const saved = (more = {}) => ({ set: 3, approved: true, saved: '2026-12-01T10:00:00Z', migration: line('php artisan migrate --force', 15), commands: [line('php artisan app:sync')], database: 'shop', ...more })
+// A read of the routing settings that takes this long.
+function slow(ms) {
+  const send = globalThis.fetch
+  globalThis.fetch = async (url) => { const x = await send(url); if (String(url).endsWith('/routing')) await wait(ms); return x }
+}
+test('a read that began before an edit never replaces the edit', async (t) => {
+  for (const [ms, later] of [[100, 0], [700, 0], [700, 9]]) await t.test(ms + ' ms, ' + later, async (t) => {
+    const { s, api, ops } = await openConsole(t, 'Routing')
+    const r = ops.routing
+    await settled(() => !r.loading)
+    api.plans['routing/draft'] = ({ number, document }) => {
+      api.answers.routing = routing({ draft: { number: number + 1, document, lines: ['x'], changes: ['limit'] } })
+      return { number: number + 1, lines: ['x'], changes: ['limit'] }
+    }
+    // The page opens again and reads. The person edits at once.
+    slow(ms)
+    s.page = 'Overview'
+    await nextTick()
+    s.page = 'Routing'
+    await nextTick()
+    const { refresh } = r, reads = api.reads.length
+    r.save(doc({ limit: 5 }))
+    if (later) { await wait(300); r.save(doc({ limit: later })) }
+    await wait(500)
+    await settled(() => !r.unsaved)
+    await settled(() => api.reads.length > reads)
+    await wait(ms + 50)
+    assert.deepEqual([r.draft.limit, r.number, r.error, r.unsaved, r.refresh], [later || 5, 5, null, false, refresh])
+    r.save(doc({ limit: 7 }))
+    await settled(() => !r.unsaved)
+    assert.deepEqual([api.sent.at(-1)[1].number, r.error], [5, null])
+  })
+})
+test('loading the newer draft gives up the refused one', async (t) => {
+  const { api, ops } = await openConsole(t, 'Routing')
+  const r = ops.routing
+  await settled(() => !r.loading)
+  api.refuse['routing/draft'] = new Failure(409, 'draft_changed')
+  r.save(doc({ limit: 9 }))
+  await settled(() => r.error)
+  api.answers.routing = routing({ draft: { number: 8, document: doc({ limit: 3 }), lines: ['three'], changes: ['limit'] } })
+  await r.load()
+  assert.deepEqual([r.draft.limit, r.number, r.error, r.unsaved], [3, 8, null, false])
+})
+test('a review that is out of date reads again and keeps the draft', async (t) => {
+  const mine = { number: 9, document: doc({ limit: 3 }), lines: ['three'], changes: ['limit'] }
+  const { api, ops } = await openConsole(t, 'Routing', { routing: routing({ draft: mine }) })
+  const r = ops.routing
+  await settled(() => !r.loading)
+  api.plans['routing-apply'] = ({ draft }) => ({ draft, lines: ['three', 'new alias'] })
+  api.answers.routing = routing({ draft: { ...mine, lines: ['three', 'new alias'] } })
+  await r.apply(9)
+  assert.deepEqual([r.error.code, r.draft.limit, r.number, r.savedLines], ['stale_plan', 3, 9, ['three', 'new alias']])
+  await r.apply(9)
+  assert.deepEqual([r.done, r.error], ['Routing changes applied.', null])
+})
+test('a newer draft of another window is offered, never taken', async (t) => {
+  const { api, ops } = await openConsole(t, 'Routing', { routing: routing({ draft: { number: 9, document: doc({ limit: 3 }), lines: ['three'], changes: ['limit'] } }) })
+  const r = ops.routing
+  await settled(() => !r.loading)
+  api.refuse['routing-apply'] = new Failure(409, 'stale_plan')
+  api.answers.routing = routing({ draft: { number: 10, document: doc({ limit: 4 }), lines: ['four'], changes: ['limit'] } })
+  await r.apply(9)
+  assert.deepEqual([r.error.code, r.draft.limit, r.number], ['draft_changed', 3, 9])
+  await r.load()
+  assert.deepEqual([r.error, r.draft.limit, r.number], [null, 4, 10])
+})
+test('a change that waited never writes into the form of the next one', { timeout: 30000 }, async (t) => {
+  const { c, api, ops } = await openConsole(t, 'Workers & Cron', { cron: crons() })
+  await settled(() => !ops.cron.loading)
+  const forms = {
+    cron: [ops.cron, () => ops.cron.action('pause', { id: cronId }), 'cron-pause'],
+    domains: [ops.domains, () => ops.domains.action('edit', { names: ['www.shop.test'], mode: 'serve' }), 'domain-edit'],
+    worker: [ops.worker, () => ops.worker.save({ group: 'mail', replicas: 1, drainSeconds: 5, definitionId: 'app-worker-v1' }), 'worker-save'],
+    commands: [ops.commands, () => ops.commands.save({ set: 0, migration: null, commands: [], password: 'x' }), 'commands-save'],
+    routing: [ops.routing, () => ops.routing.apply(4), 'routing-apply']
+  }
+  api.answers.commands = { set: 0, approved: false, migration: null, commands: [] }
+  await ops.routing.load()
+  const jobs = {}, send = globalThis.fetch, request = c.applicationRequest
+  globalThis.fetch = async (url) => {
+    const id = String(url).split('/api/v1/jobs/')[1]
+    return jobs[id] ? Response.json({ id, waitCode: 'none', environmentId: shop, siteActive: true, domain: 'shop.test', revision: 7, scope: 'site', resultCode: 'complete', ...jobs[id] }) : send(url)
+  }
+  c.applicationRequest = async function (action, id, signal, body, key) {
+    if (action === 'routing-apply' && !key) return { action, domain: 'shop.test', revision: 7, publish: false, requires: [], planDigest: digest, draft: 4, lines: ops.routing.savedLines }
+    const x = await request.call(this, action, id, signal, body, key)
+    if (!key || action === 'reauth') return x
+    const jobId = crypto.randomUUID()
+    jobs[jobId] = { operation: action, state: 'queued' }
+    return { jobId }
+  }
+  // More than ten seconds pass at once.
+  let ahead = 0
+  const now = Date.now
+  t.mock.method(Date, 'now', () => now() + ahead)
+  const newest = (action) => Object.values(jobs).filter((j) => j.operation === action).at(-1)
+  setTimeout(() => { ahead = 11000 }, 500)
+  await Promise.all(Object.entries(forms).map(async ([part, [m, submit, action]]) => {
+    const first = submit()
+    await settled(() => !m.busy && /Accepted/.test(m.done || ''))
+    const waiting = newest(action)
+    const second = submit()
+    await settled(() => newest(action) !== waiting)
+    const before = c.refreshed
+    waiting.state = 'failed'
+    waiting.resultCode = 'failed'
+    await first
+    assert.deepEqual([m.busy, m.done, !!m.error], [true, '', false], part)
+    assert(c.refreshed > before, part)
+    newest(action).state = 'succeeded'
+    await second
+    assert.deepEqual([m.busy, !!m.done, !!m.error], [false, true, false], part)
+  }))
+  // A form that was opened since is not finished by it either.
+  const first = forms.domains[1]()
+  setTimeout(() => { ahead = 22000 }, 500)
+  await settled(() => /Accepted/.test(ops.domains.done || ''))
+  ops.domains.close()
+  newest('domain-edit').state = 'succeeded'
+  await first
+  assert.deepEqual([ops.domains.done, ops.domains.error, ops.domains.busy], ['', '', false])
+})
+
 test('saving commands asks for the password, sends plain lines and runs nothing', async (t) => {
   const { api, ops } = await openConsole(t, 'Deployments', { commands: saved() })
   const m = ops.commands
@@ -357,6 +488,39 @@ test('a clock that went back says when jobs start again', async (t) => {
   const { ops } = await openConsole(t, 'Workers & Cron', { cron: crons([cronJob()], { clockBackUntil: '2026-12-27T14:05:00Z' }) })
   await settled(() => !ops.cron.loading)
   assert.equal(ops.cron.clockBackUntil, '2026-12-27 14:05')
+})
+test('the open list is read again now and then, but not for an absent person', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const real = (ms) => new Promise((done) => setImmediate(() => ms ? real(ms - 1).then(done) : done()))
+  const quiet = async (ms) => { t.mock.timers.tick(ms); await real(20) }
+  const opening = openConsole(t, 'Workers & Cron', { cron: crons() })
+  await real(20)
+  t.mock.timers.tick(10)
+  const { c, s, api, ops } = await opening
+  await real(20)
+  const reads = () => api.reads.filter((x) => x === 'cron').length
+  assert.equal(reads(), 1)
+  await quiet(14900)
+  assert.equal(reads(), 1)
+  api.answers.cron = crons([cronJob({ next: ['2026-12-29T00:00:00Z'] })])
+  await quiet(200)
+  assert.deepEqual([reads(), ops.cron.rows[0].next[0]], [2, '2026-12-29 00:00'])
+  // Reads keep a session alive, so they stop when nobody is there.
+  c.idle = () => true
+  for (let i = 0; i < 4; i++) await quiet(15100)
+  assert.equal(reads(), 2)
+  c.idle = () => false
+  await quiet(15100)
+  assert.equal(reads(), 3)
+  // A read that fails here says nothing, and the next one tries again.
+  api.answers.cron = new Failure(503, 'unavailable')
+  await quiet(15100)
+  assert.deepEqual([reads(), ops.cron.error, ops.cron.rows.length], [4, '', 1])
+  s.page = 'Logs'
+  await real(20)
+  const left = reads()
+  for (let i = 0; i < 4; i++) await quiet(15100)
+  assert.equal(reads(), left)
 })
 test('cron jobs of an older inventory stay closed', async (t) => {
   const { api, ops } = await openConsole(t, 'Workers & Cron', { cron: { jobs: [], max: 20, paused: false, scheduler: false, upgrade } })

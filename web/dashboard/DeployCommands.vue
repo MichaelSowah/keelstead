@@ -1,13 +1,15 @@
 <script setup>
-defineProps({ commands: Array, approved: Boolean, backup: Boolean, database: Object })
+import { databaseNote } from './commands.js'
+defineProps({ commands: Array, approved: Boolean, backup: Boolean, database: String, listed: Boolean })
 defineEmits(['include', 'backup', 'review'])
 </script>
 <template>
   <section class="taskGap">
     <h3>Commands</h3>
     <p v-if="database">
-      Database · <strong>{{ database.name }}</strong>
+      Database · <strong>{{ database }}</strong>
     </p>
+    <p v-else>{{ databaseNote(listed) }}</p>
     <p v-if="!approved" class="banner">
       Confirm these commands with your password before they run again.
       <UButton type="button" variant="link" class="link" @click="$emit('review')">Open Deployments → Commands</UButton>

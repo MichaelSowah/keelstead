@@ -46,7 +46,29 @@ export function nextDaily(daily: string, now = Date.now()) {
   return next.toISOString().slice(0, 16).replace('T', ' ') + ' UTC · in ' + wait
 }
 const noAnswer = (f: JobFailure) => 'No answer' + (f.port ? ' on port ' + f.port : '') + ' at ' + (f.healthPath || '/') + '.'
-export function jobResult(state: string, result: string, operation = '', { failure, registry }: { failure?: JobFailure; registry?: string } = {}) {
+// Why a promotion stopped after its migration. The sentences of other screens
+// can say that nothing was changed, so only these are used here.
+const stops: Record<string, string> = {
+  readiness_failed: 'The new version did not pass its health check.',
+  checks_failed: 'The new version did not pass its health check.',
+  start_failed: 'The new version did not start.',
+  capacity: 'There was not enough memory or network addresses for the new version.',
+  image_pull_failed: 'Could not pull or verify the image of the new version.',
+  image_private: 'The image is private, or its name is wrong.',
+  credential_refused: 'The registry did not accept the saved user name and token.',
+  registry_unreachable: 'The registry could not be reached.',
+  worker_drain_pending: 'A worker was still finishing a job.',
+  storage: 'The server could not store a file. Check its free space.'
+}
+const migratedNotSwitched = (cause: unknown, failure?: JobFailure) =>
+  'The saved migration already ran on the production database, and its changes stay there. The old version is still online. No other command of the new version will run. ' +
+  (typeof cause !== 'string' || !Object.hasOwn(stops, cause) ? '' : (cause === 'readiness_failed' && failure?.healthPath ? noAnswer(failure) : stops[cause]) + ' ') +
+  'A verified backup was made before the migration. Find it under Backups.'
+export function jobResult(state: string, result: string, operation = '', { failure, registry, cause }: { failure?: JobFailure; registry?: string; cause?: unknown } = {}) {
+  if (result === 'migrated_not_switched') return migratedNotSwitched(cause, failure)
+  // The server keeps the release when none of its commands began.
+  if (result === 'job_running' && /^(stage-)?activate$/.test(operation))
+    return 'A cron job of this site was still running, so nothing was switched. The private release was kept. Stop the job or wait until it ends, then try again.'
   if (Object.hasOwn(siteMessages(operation), result)) return siteMessages(operation)[result]
   if (operation === 'credential-remove' && result === 'not_found') return 'This credential was already removed.'
   if (operation === 'credential-replace' && result === 'not_found') return 'This credential no longer exists. Nothing was saved. Add it again.'

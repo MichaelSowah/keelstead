@@ -2,9 +2,9 @@
 // schedule, the answers of the site operations and their refusals.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { lineError, line, words } from '../dashboard/commands.js'
-import { nextRuns, reasonText, runLabel } from '../dashboard/cron.js'
-import { domainErrors, certificateStatus } from '../dashboard/domainReview.js'
+import { commandForm, databaseNote, lineError, line, words } from '../dashboard/commands.js'
+import { failingJobs, nextRuns, reasonText, runLabel } from '../dashboard/cron.js'
+import { certificateEnd, certificateIssue, certificateIssues, domainErrors, certificateStatus } from '../dashboard/domainReview.js'
 import { routeMessage } from '../dashboard/rules.js'
 import { actionPath, auditEvents, refusalDetails, validDomain, validLogPage, validSiteItem } from '../src/api.ts'
 import { validCI } from '../src/deployments.ts'
@@ -104,4 +104,118 @@ test('the result of a job names what happened', () => {
   assert.match(jobResult('failed', 'name_taken', 'domain-add'), /domain/)
   assert.match(jobResult('failed', 'name_taken', 'cron-save'), /job/)
   assert.match(jobResult('failed', 'name_taken', 'database-create'), /database/)
+})
+
+test('a promotion that stopped after its migration says what stays and why', () => {
+  const said = (more) => jobResult('failed', 'migrated_not_switched', 'stage-promote', more)
+  const main = 'The saved migration already ran on the production database, and its changes stay there. The old version is still online. No other command of the new version will run. '
+  const backup = 'A verified backup was made before the migration. Find it under Backups.'
+  assert.equal(said(), main + backup)
+  assert.equal(said({ cause: 'readiness_failed' }), main + 'The new version did not pass its health check. ' + backup)
+  assert.equal(said({ cause: 'checks_failed', failure: {} }), main + 'The new version did not pass its health check. ' + backup)
+  assert.equal(said({ cause: 'readiness_failed', failure: { port: 3000, healthPath: '/up' } }), main + 'No answer on port 3000 at /up. ' + backup)
+  assert.match(said({ cause: 'image_pull_failed' }), /Could not pull or verify/)
+  // The word covers memory and network addresses.
+  assert.match(said({ cause: 'capacity' }), /not enough memory or network addresses/)
+  // Nothing may say that nothing was changed, and an unknown reason stays out.
+  for (const cause of ['start_failed', 'storage', 'credential_refused', 'image_private', 'registry_unreachable', 'worker_drain_pending', 'job_running', 'program_missing', 'route_failed', 'newer_code', 'toString', '', 7, null]) {
+    assert.doesNotMatch(said({ cause }), /nothing was|settings|_|draft|try again/i, String(cause))
+    assert(said({ cause }).startsWith(main) && said({ cause }).endsWith(backup), String(cause))
+  }
+  assert.equal(said({ cause: 'newer_code' }), said())
+})
+test('a change that waited in vain for a cron job says so on its own screen', () => {
+  for (const op of ['', 'update', 'restart', 'stop', 'publish', 'worker-save']) {
+    assert.match(jobResult('failed', 'job_running', op), /^A cron job of this site was still running, so this change did not go through\. Stop the job or wait until it ends, then try again\.$/, op)
+  }
+  for (const op of ['activate', 'stage-activate']) assert.match(jobResult('failed', 'job_running', op), /cron job of this site was still running.*private release was kept.*try again/, op)
+  assert.match(jobResult('failed', 'job_running', 'cron-remove'), /^This job is running/)
+})
+test('needs attention names an imported certificate before and after its end', () => {
+  const row = (more) => ({ name: 'a.test', source: 'imported', status: 'issued', expiresAt: '2099-01-01', ...more })
+  assert.equal(certificateIssue(row()), '')
+  assert.equal(certificateIssue(row({ status: 'renew_by_hand' })), 'Replace certificate · a.test · 2099-01-01')
+  assert.equal(certificateIssue(row({ status: 'invalid', expiresAt: '2026-01-02' })), 'Certificate expired · a.test · 2026-01-02')
+  // Keelstead renews these itself, and this end may have another reason.
+  assert.equal(certificateIssue(row({ status: 'invalid', expiresAt: '2026-01-02', source: 'automatic' })), '')
+  assert.equal(certificateIssue(row({ status: 'invalid' })), '')
+})
+test('the list tells the end of a certificate of a site that was not opened', () => {
+  const now = Date.parse('2026-12-27T12:00:00Z')
+  const listed = (end, more) => certificateIssues({ certificateExpiresAt: certificateEnd(end), listedAt: 1, ...more }, now)
+  assert.deepEqual(listed('2027-01-26T12:00:00Z'), ['Replace certificate · 2027-01-26'])
+  assert.deepEqual(listed('2027-01-26T12:00:01Z'), [])
+  assert.deepEqual(listed('2026-12-27T11:59:59Z'), ['Certificate expired · 2026-12-27'])
+  for (const wrong of [undefined, null, '', 'soon', 7, {}, '2026', '2026-13-40T00:00:00Z']) {
+    assert.deepEqual(listed(wrong), [])
+    assert(validSiteItem({ id, domain: 'a.test', state: 'public-active', lastBackupAt: null, workers: 'none', environment: 'production', certificateExpiresAt: wrong }))
+  }
+  const row = (name, more) => ({ name, source: 'imported', status: 'renew_by_hand', expiresAt: '2027-01-05', fingerprint: 'ab', ...more })
+  const page = (rows, more) => ({ ops: { domains: { loading: false, readAt: 2, rows, ...more } } })
+  // An opened site has the names, and says each certificate once.
+  const names = [row('a.test'), row('www.a.test'), row('b.test', { fingerprint: 'cd', expiresAt: '2027-01-09' })]
+  const said = ['Replace certificate · a.test · 2027-01-05', 'Replace certificate · b.test · 2027-01-09']
+  assert.deepEqual(listed('2027-01-05T00:00:00Z', page(names)), said)
+  assert.deepEqual(listed('2027-01-05T00:00:00Z', { ...page(names), listedAt: 3 }), said)
+  assert.deepEqual(listed('2027-01-05T00:00:00Z', page([], { loading: true })), ['Replace certificate · 2027-01-05'])
+  // It was replaced after the site was read.
+  assert.deepEqual(listed('2028-01-05T00:00:00Z', { ...page(names), listedAt: 3 }), [])
+  assert.deepEqual(listed(undefined, { ...page(names), listedAt: 3 }), [])
+  assert.deepEqual(listed('2027-01-07T00:00:00Z', page([row('a.test', { status: 'issued', expiresAt: '2028-01-05' })])), [])
+  assert.deepEqual(certificateIssues({}, now), [])
+})
+test('needs attention takes the fresher answer about failing jobs', () => {
+  const cron = (more) => ({ loading: false, locked: '', readAt: 2, rows: [{ name: 'Page', failing: true, runs: [] }], ...more })
+  assert.deepEqual(failingJobs({ cronFailing: ['List'], listedAt: 1, ops: { cron: cron() } }), ['Page'])
+  assert.deepEqual(failingJobs({ cronFailing: ['List'], listedAt: 3, ops: { cron: cron() } }), ['List'])
+  for (const more of [{ loading: true }, { locked: 'x' }]) assert.deepEqual(failingJobs({ cronFailing: ['List'], listedAt: 1, ops: { cron: cron(more) } }), ['List'])
+  assert.deepEqual(failingJobs({ cronFailing: ['List'], listedAt: 1 }), ['List'])
+  // The design preview has only the page.
+  assert.deepEqual(failingJobs({ ops: { cron: cron() } }), ['Page'])
+  assert.deepEqual(failingJobs({}), [])
+})
+test('the update names the database only when the commands get it', () => {
+  assert.match(databaseNote(true), /does not use its Keelstead database now.*If it uses its own.*no backup/)
+  assert.match(databaseNote(false), /no database for this site.*If it uses its own.*no backup/)
+})
+
+test('commands that are saved while someone types never replace the typing', () => {
+  const saved = (set, ...texts) => ({ set, migration: null, commands: texts.map((t) => line(t)) })
+  const texts = (form) => form.draft.commands.map((c) => c.text)
+  const type = (form, ...now) => ({ ...form, draft: { ...form.draft, commands: now.map((t) => line(t)) } })
+  const send = (form) => ({ ...form, sent: [...form.sent, form.draft] })
+  const look = (form) => [form.draft.set, texts(form), form.newer]
+  const first = commandForm(saved(3, 'php a'))
+  assert.deepEqual(look(first), [3, ['php a'], false])
+  // Nothing was typed, so the form shows what is saved.
+  assert.deepEqual(look(commandForm(saved(4, 'php x'), first)), [4, ['php x'], false])
+  // This page saved b, and c was typed while that waited.
+  const waiting = send(type(first, 'php b'))
+  assert.deepEqual(look(commandForm(saved(4, 'php b'), waiting)), [4, ['php b'], false])
+  const typed = commandForm(saved(4, 'php  b'), type(waiting, 'php c'))
+  assert.deepEqual(look(typed), [4, ['php c'], false])
+  // Going back to the commands of before is typing too.
+  assert.deepEqual(look(commandForm(saved(4, 'php b'), type(waiting, 'php a'))), [4, ['php a'], false])
+  // Two of its own changes end one after the other.
+  const twice = commandForm(saved(4, 'php b'), type(send(type(waiting, 'php c')), 'php d'))
+  assert.deepEqual(look(twice), [4, ['php d'], false])
+  assert.deepEqual(look(commandForm(saved(5, 'php c'), twice)), [5, ['php d'], false])
+  // Somebody else saved other commands. The page says so, and keeps the number
+  // that the server refuses, until the person loads them.
+  const other = commandForm(saved(6, 'php other'), typed)
+  assert.deepEqual(look(other), [4, ['php c'], true])
+  assert.deepEqual(look(commandForm(saved(6, 'php other'))), [6, ['php other'], false])
+  // A line that is not finished yet is typing as well.
+  assert.deepEqual(look(commandForm(saved(4, 'php b'), type(waiting, 'php "c'))), [4, ['php "c'], false])
+  // The migration and the limits count too.
+  const limit = type(waiting, 'php b')
+  limit.draft.commands[0].limit = 9
+  assert.equal(commandForm(saved(4, 'php b'), limit).draft.commands[0].limit, 9)
+})
+// The same lists as in internal/site/schedule_test.go.
+test('a cron step larger than its range is refused, as on the server', () => {
+  for (const [line, field] of [['*/61 * * * *', 0], ['0-59/90 * * * *', 0], ['10-20/12 * * * *', 0], ['* */25 * * *', 1], ['* * */32 * *', 2],
+    ['* * * */13 *', 3], ['* * * * */8', 4], ['* * * * 0-7/8', 4], ['* * * * mon-fri/6', 4]]) assert.equal(nextRuns(line).field, field, line)
+  for (const line of ['*/60 * * * *', '10-20/11 * * * *', '0 */24 * * *', '0 0 */31 * *', '0 0 1 */12 *', '0 0 * * */7', '0 0 * * mon-fri/5'])
+    assert.equal(nextRuns(line).error, undefined, line)
 })

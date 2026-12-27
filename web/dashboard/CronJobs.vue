@@ -24,6 +24,8 @@ const nameError = computed(() =>
       ? 'This name is already in use.'
       : ''
 )
+// A restore brings a job back switched off, until a person approves it.
+const unapproved = 'Save it again with your password before it runs.'
 const editing = computed(() => ['add', 'edit'].includes(kind.value))
 function open(k, row) {
   emit('close')
@@ -68,7 +70,8 @@ function send(e) {
           >Add cron job</UButton
         >
       </div>
-      <p v-if="!kind && (model.error || model.done)" role="status">{{ model.error || model.done }}</p>
+      <p v-if="!kind && model.error" role="alert">{{ model.error }}</p>
+      <p v-else-if="!kind && model.done" role="status">{{ model.done }}</p>
       <p class="taskHint taskGap" v-if="!model.rows.length">No cron jobs yet.</p>
       <div class="taskTable" v-else>
         <table>
@@ -110,7 +113,7 @@ function send(e) {
                       : paused || j.paused
                         ? 'Paused during deployment'
                         : 'On'
-                }}<small v-if="j.approved === false">Save it again with your password before it runs.</small>
+                }}<small v-if="j.approved === false">{{ unapproved }}</small>
               </td>
               <td>
                 <div class="taskRow">
@@ -118,21 +121,24 @@ function send(e) {
                     class="link"
                     variant="link"
                     :disabled="model.busy || !!j.waiting || (!j.running && (paused || j.paused || j.approved === false))"
+                    :aria-label="(j.running ? 'Stop ' : 'Run now ') + j.name"
                     @click="emit('action', j.running ? 'stop' : 'run', { id: j.id })"
                     >{{ j.running ? 'Stop' : 'Run now' }}</UButton
                   >
-                  <UButton class="link" variant="link" @click="open('runs', j)">Output</UButton>
-                  <UButton class="link" variant="link" :disabled="j.running" @click="open('edit', j)"
+                  <UButton class="link" variant="link" :aria-label="'Output ' + j.name" @click="open('runs', j)">Output</UButton>
+                  <UButton class="link" variant="link" :disabled="j.running" :aria-label="'Edit ' + j.name" @click="open('edit', j)"
                     >Edit</UButton
                   >
                   <UButton
                     class="link"
                     variant="link"
-                    :disabled="model.busy"
+                    :disabled="model.busy || (!j.on && j.approved === false)"
+                    :title="!j.on && j.approved === false ? unapproved : undefined"
+                    :aria-label="(j.on ? 'Turn off ' : 'Turn on ') + j.name"
                     @click="emit('action', j.on ? 'pause' : 'resume', { id: j.id })"
                     >{{ j.on ? 'Turn off' : 'Turn on' }}</UButton
                   >
-                  <UButton class="link red" variant="link" :disabled="j.running" @click="open('remove', j)"
+                  <UButton class="link red" variant="link" :disabled="j.running" :aria-label="'Remove ' + j.name" @click="open('remove', j)"
                     >Remove</UButton
                   >
                 </div>

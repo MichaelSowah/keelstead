@@ -45,7 +45,7 @@ func item(v management.Summary, i int) management.SiteItem {
 	if i == 6 {
 		out.Environment = "staging"
 	}
-	out.CronFailing = cronFailing(v.ID)
+	out.CronFailing, out.CertificateExpiresAt = cronFailing(v.ID), certificateEnd(v.ID)
 	switch i {
 	case 3:
 		out.State = "stopped"

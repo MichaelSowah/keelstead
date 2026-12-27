@@ -104,7 +104,7 @@ function send(e) {
                 {{ d.main ? 'Main' : d.mode === 'serve' ? 'Serves the site' : 'Redirects to main' }}
               </td>
               <td data-label="Certificate">
-                <UButton variant="link" class="link" @click="open('details', d)">{{
+                <UButton variant="link" class="link" :aria-label="(d.issuer || 'Details') + ' · certificate of ' + d.name" @click="open('details', d)">{{
                   d.issuer || 'Details'
                 }}</UButton><small>{{ d.source === 'automatic' ? 'Automatic' : 'Imported' }}</small>
               </td>
@@ -120,18 +120,19 @@ function send(e) {
                       class="link"
                       variant="link"
                       :disabled="!!model.locked || !['issued', 'expiring', 'renew_by_hand'].includes(d.status)"
+                      :aria-label="'Make main ' + d.name"
                       @click="open('main', d)"
                       >Make main</UButton
                     >
                     <small v-if="!['issued', 'expiring', 'renew_by_hand'].includes(d.status)"
                       >Wait for its certificate.</small
                     >
-                    <UButton class="link" variant="link" :disabled="!!model.locked" @click="open('edit', d)">Edit</UButton>
-                    <UButton class="link red" variant="link" :disabled="!!model.locked" @click="open('remove', d)">Remove</UButton>
+                    <UButton class="link" variant="link" :disabled="!!model.locked" :aria-label="'Edit ' + d.name" @click="open('edit', d)">Edit</UButton>
+                    <UButton class="link red" variant="link" :disabled="!!model.locked" :aria-label="'Remove ' + d.name" @click="open('remove', d)">Remove</UButton>
                   </template>
                   <template v-if="d.source === 'imported'">
-                    <UButton class="link" variant="link" :disabled="!!model.locked" @click="open('install', d)">Replace</UButton>
-                    <UButton class="link" variant="link" :disabled="!!model.locked" @click="open('automatic', d)"
+                    <UButton class="link" variant="link" :disabled="!!model.locked" :aria-label="'Replace the certificate of ' + d.name" @click="open('install', d)">Replace</UButton>
+                    <UButton class="link" variant="link" :disabled="!!model.locked" :aria-label="'Return to automatic HTTPS for ' + d.name" @click="open('automatic', d)"
                       >Return to automatic HTTPS</UButton
                     >
                   </template>
@@ -220,6 +221,7 @@ function send(e) {
             The site restarts. The old name keeps redirecting until you remove it. Staging copies become out
             of date.
           </p>
+          <p>CI deployment keys belong to the old name and need to be made again.</p>
           <p>
             {{
               model.changesURL ? 'APP_URL changes to https://' + row.name + '.' : 'APP_URL stays unchanged.'

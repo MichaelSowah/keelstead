@@ -12,7 +12,8 @@ const saved = { add: 'Domains added.', edit: 'Domain saved.', remove: 'Domain re
 const day = (time) => time ? time.slice(0, 10) : ''
 
 export const domainRow = (d, site) => ({
-  name: d.domain, main: d.main ?? d.domain === site.name, mode: d.mode || 'serve', source: d.source || 'automatic',
+  // The server leaves main out when it is false. An older one has no name.
+  name: d.domain, main: d.name ? !!d.main : d.domain === site.name, mode: d.mode || 'serve', source: d.source || 'automatic',
   issuer: d.source === 'imported' ? d.issuer : issuers[d.issuer], expiresAt: day(d.expiresAt), status: d.status, fingerprint: d.fingerprint || '', dns: d.dns || ''
 })
 // What a review says that the person must know before confirming.
@@ -20,7 +21,7 @@ const factsOf = (plan) => ({ together: plan.together || [], reload: !!plan.reloa
   stagingOutdated: !!plan.stagingOutdated, keyInBackups: !!plan.keyInBackups })
 const refused = (plan) => plan.names?.find((n) => n.refused)
 
-export function siteDomains({ c, change, read }) {
+export function siteDomains({ c, change, use, read }) {
   function create(site) {
     // The checked certificate: only its review, never what was entered.
     let checked, looking, timer
@@ -32,6 +33,7 @@ export function siteDomains({ c, change, read }) {
     const stop = () => { clearTimeout(timer); looking?.abort(); d.checking = false }
     function close() {
       stop()
+      if (!d.busy) use(d)
       checked = undefined
       Object.assign(d, { review: null, facts: null, error: '', done: '', dns: {} })
     }
@@ -76,6 +78,7 @@ export function siteDomains({ c, change, read }) {
     async function check({ names, all, ...entered }) {
       const wanted = all ? { all: true } : { names }
       if (!entered.chain?.trim()) delete entered.chain
+      use(d)
       d.busy = true
       d.error = ''
       const plan = await preview('certificate-install', { ...wanted, ...entered })
@@ -101,7 +104,7 @@ export function siteDomains({ c, change, read }) {
           return text
         }
       })
-      if (ok) checked = undefined
+      if (ok && checked?.plan === plan) checked = undefined
     }
     function action(kind, { names, mode, password, ...entered }) {
       if (d.busy || d.locked) return
@@ -122,6 +125,7 @@ export function siteDomains({ c, change, read }) {
     d.site = { name: site.name, rev: site.rev }
     d.rows = (c.domains.value || []).map((x) => domainRow(x, site)).sort((a, b) => Number(b.main) - Number(a.main))
     d.loading = false
+    d.readAt = Date.now()
   }
   // This read knows whether the inventory has room for names and certificates.
   async function load(site, d) {

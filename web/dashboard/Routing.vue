@@ -202,8 +202,15 @@ function save() {
     return
   }
   list.splice(i < 0 ? list.length : i, i < 0 ? 0 : 1, v)
+  leave()
+}
+// The keyboard goes back to the button that opened the form.
+function leave() {
+  const { i } = work.value
+  const table = document.querySelector('.rEdit')?.closest('.rTable')
   work.value = null
   msg.value = ''
+  nextTick(() => (table?.querySelectorAll('.rRow')[i]?.querySelector('.rActions button') || table?.querySelector('.rAdd button'))?.focus())
 }
 function switchPanel(i, on) {
   if (work.value) {
@@ -248,7 +255,7 @@ function replace(doc) {
           <h2>Routing</h2>
           <span class="badge" :class="{ warn: dirty }">
             <i class="dot"></i>
-            {{ state.saving ? 'Saving…' : error ? 'Invalid draft' : 'Saved · draft #' + state.number }}
+            {{ state.saving ? 'Saving…' : error ? 'Invalid draft' : state.number ? 'Saved · draft #' + state.number : 'Saved' }}
           </span>
         </div>
         <div class="row wrap">
@@ -283,7 +290,7 @@ function replace(doc) {
         >{{ state.error.area }} · row {{ state.error.row + 1 }} · {{ state.error.field }}</span
       >
       <UButton
-        v-if="['route_failed', 'other'].includes(state.error.code)"
+        v-if="['route_failed', 'other', 'stale_plan'].includes(state.error.code)"
         class="link"
         variant="link"
         @click="modal = 'Review changes'"
@@ -426,6 +433,7 @@ function replace(doc) {
                             color="neutral"
                             class="link"
                             :disabled="!!work"
+                            :aria-label="'Edit ' + (r.path || r.name)"
                             @click="start(kind, n)"
                           >
                             <Icon name="pencil" :size="14" />
@@ -447,12 +455,7 @@ function replace(doc) {
                         v-if="work?.kind === kind && (work.i === n || (work.i === -1 && !r))"
                         class="rEdit"
                         @submit.prevent="save"
-                        @keydown.esc="
-                          () => {
-                            work = null
-                            msg = ''
-                          }
-                        "
+                        @keydown.esc="leave"
                       >
                         <div class="rGrid">
                           <USelect
@@ -516,12 +519,7 @@ function replace(doc) {
                               color="neutral"
                               type="button"
                               class="link"
-                              @click="
-                                () => {
-                                  work = null
-                                  msg = ''
-                                }
-                              "
+                              @click="leave"
                             >
                               Cancel
                             </UButton>

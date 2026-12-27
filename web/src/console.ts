@@ -588,6 +588,8 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
       else await router.replace('/login')
     })
   }
+  // Nobody has used this page for a minute, or nobody sees it.
+  const idle = () => document.hidden || Date.now() - lastActivity >= 60000
   function activity(event: Event) {
     if (!event.isTrusted || document.hidden || !session.value) return
     // Pressing a button or link runs its own action. Other keys, such as Tab
@@ -697,5 +699,5 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
     }catch(e){if(!signal.aborted)lookupFailure(e);throw e}
   }
   return { code, twoFactor, warning, refused, serverTime, twoFactorRequest, readTwoFactor, auditRequest, applicationRequest, backup, confirmBackup, lookupFailure, session, canLogin, password, expires, login, logout, menu, refresh, notice, busy,
-    page, pageMigrations, moreSites, site, releases, recent, domains, databases, backupList, settings, staging, server, metricHistory, services, serverBackups, storage, audit, serverSettings, logs, loadLogs, range, chooseRange, job, jobs, view, chooseView, pageJobs, jobCursors, jobSize, cursors, cooldown, now, paused }
+    page, pageMigrations, moreSites, site, releases, recent, domains, databases, backupList, settings, staging, server, metricHistory, services, serverBackups, storage, audit, serverSettings, logs, loadLogs, range, chooseRange, job, jobs, view, chooseView, pageJobs, jobCursors, jobSize, cursors, cooldown, now, paused, idle }
 }

@@ -1,6 +1,6 @@
 <script setup>
 import { ref, computed, watch } from 'vue'
-import { runtimeLabels, runtimeHelp, runtimeProblem, runtimeError, showValue } from './runtime.js'
+import { followRows, savedValue, runtimeLabels, runtimeHelp, runtimeProblem, runtimeError, showValue } from './runtime.js'
 const props = defineProps({
   rows: Object,
   php: Boolean,
@@ -23,13 +23,19 @@ watch(
     if (done) draft.value = null
   }
 )
+watch(
+  () => props.rows,
+  (now, before) => {
+    draft.value = followRows(draft.value, before, now)
+  }
+)
 function edit() {
   emit('edit')
-  draft.value = Object.fromEntries(Object.entries(props.rows).map(([k, r]) => [k, r.saved ?? r.active]))
+  draft.value = Object.fromEntries(Object.entries(props.rows).map(([k, r]) => [k, savedValue(r)]))
 }
 const changed = computed(() =>
   Object.entries(props.rows)
-    .filter(([k, r]) => draft.value && r.editable && String(draft.value[k]) !== String(r.saved ?? r.active))
+    .filter(([k, r]) => draft.value && r.editable && String(draft.value[k]) !== String(savedValue(r)))
     .map(([k]) => k)
 )
 // A restart also applies previously saved limits. Only send the edits made here.
