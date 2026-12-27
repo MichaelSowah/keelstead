@@ -415,7 +415,8 @@ func (m SiteManager) reconcileCandidates(db *inventory.Store, h inventory.Server
 }
 
 // Only a killed folder check leaves its container behind. It never started
-// and has no journal of its own because it changes nothing.
+// and has no journal of its own because it changes nothing. Commands without a
+// record go in the same pass.
 func (m SiteManager) sweepFolderChecks(ctx context.Context, db *inventory.Store, h inventory.Server, busy ticketScope) error {
 	if ready, err := db.FoldersReady(); err != nil || !ready {
 		return err
@@ -438,5 +439,6 @@ func (m SiteManager) sweepFolderChecks(ctx context.Context, db *inventory.Store,
 		return err
 	}
 	defer docker.Close()
-	return docker.SweepFolderChecks(ctx, h.ID, func(id string) bool { return skip[id] })
+	reserved := func(id string) bool { return skip[id] }
+	return errors.Join(docker.SweepFolderChecks(ctx, h.ID, reserved), m.sweepCommands(ctx, db, h, docker, reserved))
 }

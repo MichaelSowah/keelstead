@@ -15,11 +15,14 @@ import (
 	"github.com/moby/moby/client"
 )
 
+// A variable, so that tests also run where Linux does not.
+var meminfo = "/proc/meminfo"
+
 func (d *Docker) checkMemory(ctx context.Context, s site.Site) error {
 	if err := s.ValidateMemory(s.MemoryLimit()); err != nil {
 		return err
 	}
-	b, err := os.ReadFile("/proc/meminfo")
+	b, err := os.ReadFile(meminfo)
 	if err != nil {
 		return err
 	}
@@ -71,7 +74,7 @@ func memoryMiB(info string) (int64, int64) {
 func checkAvailable(s site.Site) error { return checkAvailableWithPending(s, 0) }
 
 func checkAvailableWithPending(s site.Site, pending int64) error {
-	data, err := os.ReadFile("/proc/meminfo")
+	data, err := os.ReadFile(meminfo)
 	if err != nil {
 		return err
 	}
@@ -104,7 +107,7 @@ func (d *Docker) CheckCapacity(ctx context.Context, server string, desired map[s
 		}
 		actual[strings.TrimPrefix(r.Container.Name, "/")] = (r.Container.HostConfig.Memory-1)/(1<<20) + 1
 	}
-	b, err := os.ReadFile("/proc/meminfo")
+	b, err := os.ReadFile(meminfo)
 	if err != nil {
 		return err
 	}

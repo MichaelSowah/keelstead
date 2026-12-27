@@ -77,3 +77,30 @@ func (s *Store) RecordExit(id string, code int) error {
 	}
 	return nil
 }
+
+// OpenCommands holds the IDs of all jobs and command steps that are not
+// finished. The container of a command has the ID of one of them.
+func (s *Store) OpenCommands() (map[string]bool, error) {
+	v, err := s.schemaVersion()
+	if err != nil {
+		return nil, err
+	}
+	query := "SELECT id FROM jobs WHERE finished_at IS NULL"
+	if v >= RoutingSchemaVersion {
+		query += " UNION SELECT job_id FROM command_steps WHERE state='started'"
+	}
+	rows, err := s.db.Query(query)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	open := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if err = rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		open[id] = true
+	}
+	return open, rows.Err()
+}

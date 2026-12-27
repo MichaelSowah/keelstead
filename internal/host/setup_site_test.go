@@ -136,7 +136,9 @@ func (d *setupDocker) Command(_ context.Context, s site.Site, env site.Environme
 	d.migrations++
 	d.command, d.args = env, args
 	if d.migrated != nil {
-		if err := d.migrated(); err != nil {
+		if err := d.migrated(); errors.Is(err, engine.ErrCommandLimit) {
+			return 143, err
+		} else if err != nil {
 			return 1, nil
 		}
 	}

@@ -19,6 +19,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/engine"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/routing"
@@ -163,8 +164,8 @@ func (m SiteManager) migrateLaravel(ctx context.Context, db *inventory.Store, s 
 	}
 	code, err := m.runLocked(ctx, db, s, RunOptions{Migration: true, BackupConfirmed: true, MigrationID: name, HistoryReviewed: reviewed,
 		Image: c.Image, Names: c.Names, Args: laravelMigrate}, io.Discard)
-	if err == nil && code != 0 {
-		err = agent.Refusal("migration_failed")
+	if err == nil && code != 0 || errors.Is(err, engine.ErrCommandLimit) {
+		err = errors.Join(agent.Refusal("migration_failed"), err)
 	}
 	if err != nil {
 		return err
@@ -213,6 +214,9 @@ func (m SiteManager) confirmTarget(ctx context.Context, db *inventory.Store, s s
 	out := reply{want: hex.EncodeToString(sum[:])}
 	code, err := m.runLocked(ctx, db, s, RunOptions{probe: true, Image: c.Image, Names: c.Names,
 		Args: targetCommand(token, s.Database)}, &out)
+	if errors.Is(err, engine.ErrCommandLimit) {
+		return errors.Join(agent.Refusal("migration_target"), err)
+	}
 	if err != nil {
 		return err
 	}
