@@ -141,6 +141,7 @@ For Laravel the migration is `php artisan migrate --force`, and the checks above
 - **Schedule.** Choose a template or write five fields. Times are in UTC. Lists, ranges, steps and names work, `@reboot` and seconds do not. If you set both day fields, a day counts when either one matches. The review shows the next three runs.
 - **Never twice.** If the previous run goes on, the new one is skipped and recorded, also with **Run now**.
 - **Missed runs are not caught up.** If Keelstead was not running, the history says so with one entry for the whole gap.
+- **If the clock of the server goes back** by up to 3 hours, no job starts until the clock is where it was, so that no job runs twice for the same time. The site's list of jobs says until when, and each job that was due gets one entry in its history. After a larger jump the new time counts.
 - **At most four jobs run at once** on a server. Another one, or one without enough free memory, waits up to 60 seconds and is then skipped.
 - **Limit.** A job may take 1 minute to 24 hours, at first 60 minutes. Then it gets a stop signal and ends 10 seconds later.
 - **History.** Keelstead keeps 50 runs for each job and the last 64 KiB of output for 30 days. After three failures in a row, the site needs attention.

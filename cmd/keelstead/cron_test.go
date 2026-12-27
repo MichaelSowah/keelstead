@@ -55,8 +55,8 @@ func TestCronCommand(t *testing.T) {
 		Command: management.CommandLine{Words: []string{"php", "two words"}, Limit: 60}, Last: &management.CronRun{Start: "2026-12-27T06:00:00Z", State: "skipped", Reason: "offline"}}
 	old := job
 	old.Approved, old.On = false, false
-	f.state = management.CronState{Jobs: []management.CronJob{job, old}, Paused: true}
-	run(0, []string{"list", domain}, `["php" "two words"]`, "0 6 * * *", "Next run: 2026-12-28", "came from a backup", "already runs this", "Keelstead was not running", "Needs attention", "version changes now")
+	f.state = management.CronState{Jobs: []management.CronJob{job, old}, Paused: true, ClockBackUntil: "2026-12-27T10:26:00Z"}
+	run(0, []string{"list", domain}, `["php" "two words"]`, "0 6 * * *", "Next run: 2026-12-28", "came from a backup", "already runs this", "Keelstead was not running", "Needs attention", "version changes now", "The clock of the server went back, and no job starts before 2026-12-27T10:26:00Z.")
 	code, seconds := 3, int64(5)
 	f.run = management.CronRun{State: "failed", ExitCode: &code, Duration: &seconds, Output: "no", Cut: true}
 	run(3, []string{"run", domain, "Reports"}, "no\n", "failed with exit code 3 after 5s", "beginning")

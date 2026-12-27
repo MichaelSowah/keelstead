@@ -58,6 +58,7 @@ const (
 	cronOverlap     = "overlap"
 	cronBusy        = "busy"
 	cronMissed      = "offline"
+	cronClock       = "clock_back"
 	cronDeployment  = "deployment"
 	cronOperator    = "operator"
 	cronRollback    = "rollback"

@@ -24,7 +24,8 @@ const (
 	// does not follow yet. A clock that jumps is noticed as fast.
 	cronWake = 10 * time.Second
 	// cronBack is how far a clock may go back before the agent takes the new
-	// time. Until then it waits, and no minute comes twice.
+	// time. Until then it waits, and no minute comes twice. Each job that is due
+	// meanwhile gets one record, and the screens say when it goes on.
 	cronBack = 3 * time.Hour
 	// cronLook is how far back the latest missed time is searched.
 	cronLook = 31 * 24 * time.Hour
@@ -38,6 +39,8 @@ type cronAgent struct {
 	m    SiteManager
 	last time.Time // The latest minute that was handed out.
 	all  sync.WaitGroup
+	// told is the minute up to which a job waits, once its record says so.
+	told map[string]time.Time
 
 	mu        sync.Mutex
 	saved     time.Time
@@ -48,13 +51,27 @@ type cronAgent struct {
 func (l layout) cronMinute() string { return filepath.Join(l.data, "cron.minute") }
 
 func (m SiteManager) newCronAgent() *cronAgent {
-	c := &cronAgent{m: m, pending: map[time.Time]int{}, following: map[string]bool{}}
-	if raw, err := os.ReadFile(m.host.cronMinute()); err == nil {
-		// A damaged file is as good as none.
-		c.last, _ = time.Parse(time.RFC3339, strings.TrimSpace(string(raw)))
-		c.saved = c.last
-	}
+	c := &cronAgent{m: m, last: m.host.lastCron(), told: map[string]time.Time{}, pending: map[time.Time]int{}, following: map[string]bool{}}
+	c.saved = c.last
 	return c
+}
+
+// lastCron reads the last minute. A damaged file is as good as none.
+func (l layout) lastCron() (last time.Time) {
+	if raw, err := os.ReadFile(l.cronMinute()); err == nil {
+		last, _ = time.Parse(time.RFC3339, strings.TrimSpace(string(raw)))
+	}
+	return
+}
+
+// cronGoesOn is the time after which jobs start. This is now, or a later one
+// while the agent waits because the clock went back.
+func (l layout) cronGoesOn(now time.Time) (from time.Time, waits bool) {
+	last := l.lastCron()
+	if back := last.Sub(now.UTC().Truncate(time.Minute)); back > 0 && back <= cronBack {
+		return last, back > time.Minute
+	}
+	return now, false
 }
 
 // serveCron runs until the agent stops. Jobs go on without it.
@@ -86,6 +103,11 @@ func (c *cronAgent) wake(ctx context.Context, now time.Time) {
 	c.adopt(ctx)
 	minute := now.UTC().Truncate(time.Minute)
 	if !minute.After(c.last) && c.last.Sub(minute) <= cronBack {
+		// A correction of some seconds can cross the edge of a minute. All that
+		// is due in that minute has just started.
+		if c.last.Sub(minute) > time.Minute {
+			c.skipClock(jobs, minute)
+		}
 		return
 	}
 	if paused {
@@ -173,6 +195,32 @@ func missedTime(s site.Schedule, from, to time.Time) time.Time {
 
 func (c *cronAgent) skipMissed(j dueJob, due time.Time) {
 	_, _ = c.m.skipCron(scheduledRun(j.CronJob, due), cronMissed)
+}
+
+// skipClock records once for each job that a start does not happen because the
+// clock went back. Its minute has a record of the first time, so this one
+// follows a second later. A new agent makes the same ID, and records nothing.
+func (c *cronAgent) skipClock(jobs []dueJob, minute time.Time) {
+	for _, j := range jobs {
+		if c.told[j.ID].Equal(c.last) || !j.schedule.Matches(minute) {
+			continue
+		}
+		r := scheduledRun(j.CronJob, minute)
+		r.ID = uuid.NewSHA1(uuid.MustParse(j.ID), []byte(cronClock+c.last.Format(time.RFC3339))).String()
+		if c.m.host.withActivity(func(a *activity.Store) error {
+			_, known, err := a.Run(r.ID)
+			for n := 1; !known && err == nil && n < 60; n++ {
+				r.Due = minute.Add(time.Duration(n) * time.Second)
+				if err = a.SkipRun(r, cronClock, time.Now()); !errors.Is(err, activity.ErrRecorded) {
+					break
+				}
+				err = nil // An earlier jump to the same place.
+			}
+			return err
+		}) == nil {
+			c.told[j.ID] = c.last
+		}
+	}
 }
 
 func (c *cronAgent) begin(minute time.Time) {

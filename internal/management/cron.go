@@ -67,13 +67,17 @@ type CronReview struct {
 
 // CronState are the jobs of a site. Paused means that its version changes now,
 // and no job starts. Upgrade is the command that makes room for jobs on an
-// older server, and then nothing else is set.
+// older server, and then nothing else is set. ClockBackUntil is set while no
+// job starts because the clock of the server went back: it is the first minute
+// in which jobs start again.
 type CronState struct {
 	Jobs      []CronJob `json:"jobs"`
 	Max       int       `json:"max"`
 	Paused    bool      `json:"paused"`
 	Scheduler bool      `json:"scheduler"`
 	Upgrade   string    `json:"upgrade,omitempty"`
+
+	ClockBackUntil string `json:"clockBackUntil,omitempty"`
 }
 
 // CronJob is one job. Approved is false after a restore, until somebody saves
@@ -95,8 +99,8 @@ type CronJob struct {
 
 // CronRun is one run. State is running, ok, failed, timed_out, skipped,
 // stopped or interrupted. The answer to Run now can also be waiting: the server
-// has no free place yet, and there is no record before it has one. Reason is a code: overlap, busy, offline or
-// deployment for a skipped run, program_missing or start_failed for one that
+// has no free place yet, and there is no record before it has one. Reason is a
+// code: overlap, busy, offline, clock_back or deployment for a skipped run, program_missing or start_failed for one that
 // failed before it began, operator or rollback for a stopped one. Duration is
 // in seconds. Output is only set in the read of one job, and Cut says that its
 // beginning is missing.

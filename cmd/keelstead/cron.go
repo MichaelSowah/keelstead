@@ -88,6 +88,9 @@ func showCron(out io.Writer, domain string, state management.CronState) {
 	if state.Paused {
 		fmt.Fprintln(out, "Its version changes now, and no job starts until that is over.")
 	}
+	if state.ClockBackUntil != "" {
+		fmt.Fprintf(out, "The clock of the server went back, and no job starts before %s.\n", state.ClockBackUntil)
+	}
 	for _, j := range state.Jobs {
 		fmt.Fprintf(out, "%s\n  Schedule: %s (%s, UTC)\n  Command (at most %d min): %q\n", j.Name, j.Schedule, j.Template, j.Command.Limit, j.Command.Words)
 		switch {

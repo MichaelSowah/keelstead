@@ -121,6 +121,8 @@ func runSummary(r activity.Run) string {
 			return "skipped, the server was busy"
 		case cronMissed:
 			return "skipped, Keelstead was not running"
+		case cronClock:
+			return "skipped, the clock of the server went back"
 		}
 		return "skipped, a deployment was in progress"
 	}

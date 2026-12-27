@@ -135,7 +135,8 @@ func (m SiteManager) cronPlan(ctx context.Context, db *inventory.Store, s site.S
 	if err != nil {
 		return p, err
 	}
-	p.Cron = &management.CronReview{ID: id, Name: j.Name, Schedule: schedule.String(), Template: schedule.Template(), On: j.Enabled, Next: nextRuns(schedule, time.Now()), RunsTwice: runsTwice(on, words)}
+	from, _ := m.host.cronGoesOn(time.Now())
+	p.Cron = &management.CronReview{ID: id, Name: j.Name, Schedule: schedule.String(), Template: schedule.Template(), On: j.Enabled, Next: nextRuns(schedule, from), RunsTwice: runsTwice(on, words)}
 	line := site.NumberedCommand{Number: 1, Command: j.Command, Words: words}
 	p.Commands = []management.PlannedCommand{{Position: 1, Text: j.Text, Words: words, Limit: j.Limit, Include: true}}
 	p.Plan = planHash("cron/v1", b.Server, b.Inventory, p.Action, s.ID, s.Revision, old, in.Cron, in.CronJob)
@@ -282,6 +283,10 @@ func (m SiteManager) ManagementCron(ctx context.Context, id string) (out managem
 		jobs, e = db.CronJobs(s.ID)
 		return
 	})
+	from, waits := m.host.cronGoesOn(time.Now())
+	if waits && out.Upgrade == "" {
+		out.ClockBackUntil = from.Add(time.Minute).Format(time.RFC3339)
+	}
 	if err != nil || len(jobs) == 0 {
 		return
 	}
@@ -308,7 +313,6 @@ func (m SiteManager) ManagementCron(ctx context.Context, id string) (out managem
 			return
 		}
 	}
-	now := time.Now()
 	var lines []site.NumberedCommand
 	for _, j := range jobs {
 		schedule, words, e := j.Valid()
@@ -317,7 +321,7 @@ func (m SiteManager) ManagementCron(ctx context.Context, id string) (out managem
 		}
 		job := management.CronJob{ID: j.ID, Name: j.Name, Schedule: schedule.String(), Template: schedule.Template(),
 			Command: management.CommandLine{Text: j.Text, Words: words, Limit: j.Limit}, On: j.Enabled, Approved: j.Approved,
-			Next: nextRuns(schedule, now), Failing: j.Enabled && failing[j.ID], RunsTwice: runsTwice(out.Scheduler, words)}
+			Next: nextRuns(schedule, from), Failing: j.Enabled && failing[j.ID], RunsTwice: runsTwice(out.Scheduler, words)}
 		if r, ok := last[j.ID]; ok {
 			run := managedRun(r)
 			job.Last, job.Running = &run, r.State == "running"

@@ -15,6 +15,7 @@ import (
 	"github.com/keelstead/keelstead/internal/activity"
 	"github.com/keelstead/keelstead/internal/engine"
 	"github.com/keelstead/keelstead/internal/inventory"
+	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/site"
 )
 
@@ -100,24 +101,65 @@ func TestCronAgentMinutes(t *testing.T) {
 	c = h.newCronAgent()
 	at("12-27 10:21:00")
 	want(five, "12-27 10:05 ok, 12-27 10:20 skipped:offline")
-	// The clock goes back an hour: nothing until it is where it was.
-	at("12-27 09:30:00")
-	at("12-27 10:20:59")
+	// The clock goes back an hour: nothing until it is where it was, and one
+	// record for each job says so.
+	at("12-27 09:28:00")
 	want(five, "12-27 10:05 ok, 12-27 10:20 skipped:offline")
+	at("12-27 09:30:00")
+	at("12-27 09:30:10")
+	at("12-27 09:35:00")
+	c = h.newCronAgent()
+	at("12-27 09:40:00")
+	at("12-27 10:20:59")
+	want(five, "12-27 10:05 ok, 12-27 10:20 skipped:offline, 12-27 09:30 skipped:clock_back")
 	at("12-27 10:25:00")
-	want(five, "12-27 10:05 ok, 12-27 10:20 skipped:offline, 12-27 10:25 ok")
+	want(five, "12-27 10:05 ok, 12-27 10:20 skipped:offline, 12-27 09:30 skipped:clock_back, 12-27 10:25 ok")
+	// A second time at the same place is another gap.
+	at("12-27 09:30:00")
+	want(five, "12-27 10:05 ok, 12-27 10:20 skipped:offline, 12-27 09:30 skipped:clock_back, 12-27 10:25 ok, 12-27 09:30 skipped:clock_back")
+	// A second over the edge of a minute is no gap.
+	at("12-27 10:24:59")
+	want(five, "12-27 10:05 ok, 12-27 10:20 skipped:offline, 12-27 09:30 skipped:clock_back, 12-27 10:25 ok, 12-27 09:30 skipped:clock_back")
 	// It goes back a day: that is the new time. The old minutes that come
 	// again still have their records.
 	at("12-26 10:25:00")
 	at("12-26 10:30:00")
-	want(five, "12-27 10:05 ok, 12-27 10:20 skipped:offline, 12-27 10:25 ok, 12-26 10:25 ok, 12-26 10:30 ok")
+	want(five, "12-27 10:05 ok, 12-27 10:20 skipped:offline, 12-27 09:30 skipped:clock_back, 12-27 10:25 ok, 12-27 09:30 skipped:clock_back, 12-26 10:25 ok, 12-26 10:30 ok")
 	at("12-27 10:25:00")
-	want(five, "12-27 10:05 ok, 12-27 10:20 skipped:offline, 12-27 10:25 ok, 12-26 10:25 ok, 12-26 10:30 ok")
+	want(five, "12-27 10:05 ok, 12-27 10:20 skipped:offline, 12-27 09:30 skipped:clock_back, 12-27 10:25 ok, 12-27 09:30 skipped:clock_back, 12-26 10:25 ok, 12-26 10:30 ok")
 	// It jumps ahead: one record, not one for each minute.
 	at("12-29 00:02:00")
-	want(five, "12-27 10:05 ok, 12-27 10:20 skipped:offline, 12-27 10:25 ok, 12-26 10:25 ok, 12-26 10:30 ok, 12-29 00:00 skipped:offline")
+	want(five, "12-27 10:05 ok, 12-27 10:20 skipped:offline, 12-27 09:30 skipped:clock_back, 12-27 10:25 ok, 12-27 09:30 skipped:clock_back, 12-26 10:25 ok, 12-26 10:30 ok, 12-29 00:00 skipped:offline")
 	if n := len(h.engine.jobs); n != 0 {
 		t.Fatal(n, "containers left")
+	}
+}
+
+// The screens and the terminal say that no job starts, and until when.
+func TestCronClockBack(t *testing.T) {
+	h := cronLab(t)
+	job := h.schedule(t, "Every minute", "* * * * *")
+	now := time.Now().UTC().Truncate(time.Minute)
+	last := now.Add(2 * time.Hour)
+	c := h.newCronAgent()
+	h.tick(t, c, last)
+	state := h.jobs(t)
+	until := last.Add(time.Minute).Format(time.RFC3339)
+	if state.ClockBackUntil != until || state.Jobs[0].Next[0] != until {
+		t.Fatal(state.ClockBackUntil, state.Jobs[0].Next, "want", until)
+	}
+	h.tick(t, c, now)
+	if r := h.jobs(t).Jobs[0].Last; r == nil || r.State != "skipped" || r.Reason != "clock_back" || CronSummary(*r) != "skipped, the clock of the server went back" {
+		t.Fatalf("%+v", r)
+	}
+	p, _, err := h.ManagementDeployment(t.Context(), h.site.ID, management.SaveCron, cronForm(job, "Every minute", "* * * * *", reportLine))
+	if err != nil || p.Cron.Next[0] != until {
+		t.Fatal(p.Cron, err)
+	}
+	// Further back than that the agent takes the new time.
+	must(t, os.WriteFile(h.host.cronMinute(), []byte(now.Add(5*time.Hour).Format(time.RFC3339)), 0600))
+	if state = h.jobs(t); state.ClockBackUntil != "" || state.Jobs[0].Next[0] > until {
+		t.Fatal(state.ClockBackUntil, state.Jobs[0].Next)
 	}
 }
 
