@@ -28,6 +28,14 @@ export function siteOps({ s, c, curr }) {
   const open = {}
   const gone = new Set()
   const programs = programLookup({ c, still: (id) => !s.login && s.sid === id })
+  // A form can be used again while its change still waits. Only the newest use
+  // of a form writes its progress and result there.
+  const uses = new WeakMap()
+  const use = (state) => {
+    const mine = {}
+    uses.set(state, mine)
+    return () => uses.get(state) === mine
+  }
   // One change of one part. It is reviewed, sent once and followed here. The
   // same form after a lost answer repeats that request, never a new one.
   async function change(site, state, { action, selection = {}, password = '', accept = () => true, body = () => ({}), done, failed, waits = done, send = c.applicationRequest }) {
@@ -45,7 +53,8 @@ export function siteOps({ s, c, curr }) {
     gone.add(flight)
     Object.assign(state, { busy: true, error: '', done: '' })
     let accepted = false
-    const fail = (code, text) => { state.error = failed ? failed(code, text) : text }
+    const mine = use(state)
+    const fail = (code, text) => { if (mine()) state.error = failed ? failed(code, text) : text }
     try {
       const { jobId } = await programs.of(site.id).hold(() => ask.run(flight.signal))
       accepted = true
@@ -53,15 +62,14 @@ export function siteOps({ s, c, curr }) {
       const began = Date.now()
       const job = await followJob(jobId, flight.signal, (x) => x.environmentId === site.id && x.operation === action, (x) => x, (x) => {
         // Another change of the site can take minutes. Nobody has to wait here.
-        if (!['queued', 'waiting'].includes(x.state) || Date.now() - began < 10000 || !state.busy) return
+        if (!['queued', 'waiting'].includes(x.state) || Date.now() - began < 10000 || !state.busy || !mine()) return
         Object.assign(state, { busy: false, done: 'Accepted. It starts after the current change. See Recent activity.' })
       })
       if (flight.signal.aborted || !job) return
-      state.done = ''
-      if (job.state === 'succeeded') state.done = waits
-      else if (job.state === 'failed') fail(job.resultCode, jobResult('failed', job.resultCode, action, job))
+      if (mine()) state.done = job.state === 'succeeded' ? waits : ''
+      if (job.state === 'failed') fail(job.resultCode, jobResult('failed', job.resultCode, action, job))
       else if (job.state === 'cancelled') fail('cancelled', 'Cancelled. Nothing was changed.')
-      else fail('review', 'Keelstead could not confirm the result. Check this change in Activity before trying again.')
+      else if (job.state !== 'succeeded') fail('review', 'Keelstead could not confirm the result. Check this change in Activity before trying again.')
       if (s.sid === site.id) await c.refresh()
       return job.state === 'succeeded'
     } catch (e) {
@@ -72,11 +80,12 @@ export function siteOps({ s, c, curr }) {
         fail(e.code, e.code === 'review_required' ? 'This change needs the operator password. Try again.' : refusal(e, action), e)
         if (e.code === 'stale_plan' && s.sid === site.id) await c.refresh()
       }
+      return false
     } finally {
       // Only the password check needed it, and that has happened or never will.
       asked.password = ''
       gone.delete(flight)
-      if (!flight.signal.aborted) state.busy = false
+      if (!flight.signal.aborted && mine()) state.busy = false
     }
   }
   // A read of one part. A later one replaces it.
@@ -95,7 +104,7 @@ export function siteOps({ s, c, curr }) {
       throw e
     } finally { gone.delete(flight) }
   }
-  const tools = { s, c, curr, change, read, programs }
+  const tools = { s, c, curr, change, use, read, programs }
   const parts = { domains: siteDomains(tools), routing: siteRouting(tools), commands: siteCommands(tools), cron: siteCron(tools), worker: siteWorker(tools) }
 
   watch(() => s.login, (login) => {

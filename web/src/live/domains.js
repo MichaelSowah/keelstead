@@ -20,7 +20,7 @@ const factsOf = (plan) => ({ together: plan.together || [], reload: !!plan.reloa
   stagingOutdated: !!plan.stagingOutdated, keyInBackups: !!plan.keyInBackups })
 const refused = (plan) => plan.names?.find((n) => n.refused)
 
-export function siteDomains({ c, change, read }) {
+export function siteDomains({ c, change, use, read }) {
   function create(site) {
     // The checked certificate: only its review, never what was entered.
     let checked, looking, timer
@@ -32,6 +32,7 @@ export function siteDomains({ c, change, read }) {
     const stop = () => { clearTimeout(timer); looking?.abort(); d.checking = false }
     function close() {
       stop()
+      if (!d.busy) use(d)
       checked = undefined
       Object.assign(d, { review: null, facts: null, error: '', done: '', dns: {} })
     }
@@ -76,6 +77,7 @@ export function siteDomains({ c, change, read }) {
     async function check({ names, all, ...entered }) {
       const wanted = all ? { all: true } : { names }
       if (!entered.chain?.trim()) delete entered.chain
+      use(d)
       d.busy = true
       d.error = ''
       const plan = await preview('certificate-install', { ...wanted, ...entered })
@@ -101,7 +103,7 @@ export function siteDomains({ c, change, read }) {
           return text
         }
       })
-      if (ok) checked = undefined
+      if (ok && checked?.plan === plan) checked = undefined
     }
     function action(kind, { names, mode, password, ...entered }) {
       if (d.busy || d.locked) return

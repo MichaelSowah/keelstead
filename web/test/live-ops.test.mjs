@@ -323,6 +323,56 @@ test('a newer draft of another window is offered, never taken', async (t) => {
   await r.load()
   assert.deepEqual([r.error, r.draft.limit, r.number], [null, 4, 10])
 })
+test('a change that waited never writes into the form of the next one', { timeout: 60000 }, async (t) => {
+  const { c, api, ops } = await openConsole(t, 'Workers & Cron', { cron: crons() })
+  await settled(() => !ops.cron.loading)
+  const forms = {
+    cron: [ops.cron, () => ops.cron.action('pause', { id: cronId }), 'cron-pause'],
+    domains: [ops.domains, () => ops.domains.action('edit', { names: ['www.shop.test'], mode: 'serve' }), 'domain-edit'],
+    worker: [ops.worker, () => ops.worker.save({ group: 'mail', replicas: 1, drainSeconds: 5, definitionId: 'app-worker-v1' }), 'worker-save'],
+    commands: [ops.commands, () => ops.commands.save({ set: 0, migration: null, commands: [], password: 'x' }), 'commands-save'],
+    routing: [ops.routing, () => ops.routing.apply(4), 'routing-apply']
+  }
+  api.answers.commands = { set: 0, approved: false, migration: null, commands: [] }
+  await ops.routing.load()
+  const jobs = {}, send = globalThis.fetch, request = c.applicationRequest
+  globalThis.fetch = async (url) => {
+    const id = String(url).split('/api/v1/jobs/')[1]
+    return jobs[id] ? Response.json({ id, waitCode: 'none', environmentId: shop, siteActive: true, domain: 'shop.test', revision: 7, scope: 'site', resultCode: 'complete', ...jobs[id] }) : send(url)
+  }
+  c.applicationRequest = async function (action, id, signal, body, key) {
+    if (action === 'routing-apply' && !key) return { action, domain: 'shop.test', revision: 7, publish: false, requires: [], planDigest: digest, draft: 4, lines: ops.routing.savedLines }
+    const x = await request.call(this, action, id, signal, body, key)
+    if (!key || action === 'reauth') return x
+    const jobId = crypto.randomUUID()
+    jobs[jobId] = { operation: action, state: 'queued' }
+    return { jobId }
+  }
+  const newest = (action) => Object.values(jobs).filter((j) => j.operation === action).at(-1)
+  await Promise.all(Object.entries(forms).map(async ([part, [m, submit, action]]) => {
+    const first = submit()
+    await settled(() => !m.busy && /Accepted/.test(m.done || ''))
+    const waiting = newest(action)
+    const second = submit()
+    await settled(() => newest(action) !== waiting)
+    const before = c.refreshed
+    waiting.state = 'failed'
+    waiting.resultCode = 'failed'
+    await first
+    assert.deepEqual([m.busy, m.done, !!m.error], [true, '', false], part)
+    assert(c.refreshed > before, part)
+    newest(action).state = 'succeeded'
+    await second
+    assert.deepEqual([m.busy, !!m.done, !!m.error], [false, true, false], part)
+  }))
+  // A form that was opened since is not finished by it either.
+  const first = forms.domains[1]()
+  await settled(() => /Accepted/.test(ops.domains.done || ''))
+  ops.domains.close()
+  newest('domain-edit').state = 'succeeded'
+  await first
+  assert.deepEqual([ops.domains.done, ops.domains.error, ops.domains.busy], ['', '', false])
+})
 
 test('saving commands asks for the password, sends plain lines and runs nothing', async (t) => {
   const { api, ops } = await openConsole(t, 'Deployments', { commands: saved() })

@@ -6,13 +6,13 @@ import { upgradeNote } from '../siteMessages'
 export const plain = ({ text, limit }) => ({ text, limit })
 const unread = 'Could not read the commands. Refresh to try again.'
 
-export function siteCommands({ change, read, programs }) {
+export function siteCommands({ change, use, read, programs }) {
   function create(site) {
     if (!site.container) return
     const m = reactive({
       loading: true, set: undefined, approved: true, migration: null, commands: [], locked: '', busy: false, error: '', done: '',
       inspect: (program) => !m.locked && programs.of(site.id).inspect(program),
-      edit() { m.error = m.done = '' },
+      edit() { if (!m.busy) use(m); m.error = m.done = '' },
       async save({ set, migration, commands, password }) {
         if (m.locked) return
         const ok = await change({ id: site.id, ...m.site }, m, {
@@ -20,7 +20,7 @@ export function siteCommands({ change, read, programs }) {
           selection: { commandSet: { migration: migration && plain(migration), commands: commands.map(plain) } },
           accept: (plan) => (plan.set || 0) === set
         })
-        if (ok || m.error) await load(site, m)
+        if (ok !== undefined) await load(site, m)
       }
     })
     return m

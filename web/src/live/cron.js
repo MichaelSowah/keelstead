@@ -12,7 +12,7 @@ const run = (r) => ({ ...r, start: time(r.start), duration: seconds(r.duration) 
 const saved = { add: 'Cron job saved.', edit: 'Cron job saved.', remove: 'Cron job removed.', pause: 'Cron job turned off.', resume: 'Cron job turned on.' }
 const queued = { add: 'cron-save', edit: 'cron-save', remove: 'cron-remove', pause: 'cron-pause', resume: 'cron-resume' }
 
-export function siteCron({ s, c, change, read, programs }) {
+export function siteCron({ s, c, change, use, read, programs }) {
   function create(site) {
     if (!site.container) return
     // The key of a Run now whose answer was lost, for each job.
@@ -20,7 +20,7 @@ export function siteCron({ s, c, change, read, programs }) {
     const m = reactive({
       loading: true, rows: [], max: 20, scheduler: false, paused: false, clockBackUntil: '', locked: '', busy: false, error: '', done: '', shown: '', reading: false,
       inspect: (program) => !m.locked && programs.of(site.id).inspect(program),
-      close() { m.error = m.done = m.shown = '' },
+      close() { if (!m.busy) use(m); m.error = m.done = m.shown = '' },
       async action(kind, { id, password, ...entered }) {
         if (m.locked || m.busy) return
         if (kind === 'runs') { m.shown = id; return runs(site, m) }
@@ -29,7 +29,7 @@ export function siteCron({ s, c, change, read, programs }) {
         const selection = ['add', 'edit'].includes(kind)
           ? { cron: { ...(id && { id }), name, schedule: expression, command: { text: command.text, limit: command.limit }, on } } : { jobId: id }
         const ok = await change({ id: site.id, ...m.site }, m, { action: queued[kind], selection, password, done: saved[kind] })
-        if (ok || m.error) await load(site, m)
+        if (ok !== undefined) await load(site, m)
       }
     })
     return m
@@ -37,6 +37,7 @@ export function siteCron({ s, c, change, read, programs }) {
   // Run now and Stop act at once. A repeat after a lost answer has the same key,
   // so the job never runs twice.
   async function direct(site, m, keys, kind, id) {
+    use(m)
     Object.assign(m, { busy: true, error: '', done: '' })
     const flight = new AbortController()
     const row = m.rows.find((r) => r.id === id)
