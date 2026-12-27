@@ -949,7 +949,7 @@ func TestPromotionRunsCommands(t *testing.T) {
 	prod, e = h.recorded(prod.Domain)
 	must(t, e)
 	h.docker.deploy.started = nil
-	applyDeployment(t, h.SiteManager, prod, "rollback", management.Selection{})
+	must(t, h.Rollback(t.Context(), prod.Domain, prod.Revision))
 	if h.docker.deploy.started != nil {
 		t.Fatal(h.docker.deploy.started)
 	}
