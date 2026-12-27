@@ -57,8 +57,10 @@ func (m SiteManager) Prepare(ctx context.Context, domain, kind, input string, ex
 type DirectRelease struct {
 	Kind, Input   string
 	Folder, Files *string
-	Expected      int64
-	Dry           bool
+	// Health is another readiness path of an upstream. Empty keeps the site's.
+	Health   string
+	Expected int64
+	Dry      bool
 }
 
 // Prepared adds what visitors can download without the application.
@@ -100,7 +102,11 @@ func (m SiteManager) PrepareRelease(ctx context.Context, domain string, r Direct
 			if e != nil {
 				return e
 			}
-			c.Origin, c.Digest = o, o.Digest(s.Health)
+			c.Serving = site.Serving{Health: r.Health}
+			if e = checkServingChoice(db, s, c.Serving); e != nil {
+				return e
+			}
+			c.Origin, c.Digest = o, o.Digest(s.As(*c).Health)
 			if s.Recovery && !strings.HasPrefix(o.URL, "http://127.0.0.1:") {
 				return errors.New("private restore requires an approved loopback test origin")
 			}
@@ -108,7 +114,7 @@ func (m SiteManager) PrepareRelease(ctx context.Context, domain string, r Direct
 				if r.Dry {
 					return nil
 				}
-				return probeOrigin(ctx, s, o)
+				return probeOrigin(ctx, s.As(*c), o)
 			}
 			if e = m.proxyFiles(ctx, db, s, r, preview, &out, probe); e != nil {
 				return folderRefusal(e)
@@ -187,7 +193,7 @@ func (m SiteManager) proxyFiles(ctx context.Context, db *inventory.Store, s site
 		if err := db.CheckFolder(s, *c); err != nil {
 			return err
 		}
-		if err := b.CheckFiles(c.Folder, s.Health); err != nil {
+		if err := b.CheckFiles(c.Folder, s.As(*c).Health); err != nil {
 			return err
 		}
 		return probe()
@@ -226,7 +232,7 @@ func bundleCheck(s site.Site, c site.Candidate) func(static.Manifest) error {
 			return errors.New("static release changed")
 		}
 		if s.Type == "proxy" {
-			return b.CheckFiles(c.Folder, s.Health)
+			return b.CheckFiles(c.Folder, s.As(c).Health)
 		}
 		return nil
 	}
@@ -261,7 +267,7 @@ func (m SiteManager) checkOrigin(ctx context.Context, db *inventory.Store, s sit
 	if o != c.Origin {
 		return errOriginChanged
 	}
-	return o.Probe(ctx, s)
+	return o.Probe(ctx, s.As(c))
 }
 
 func (m SiteManager) switchDirect(ctx context.Context, db *inventory.Store, s site.Site, mode, op string) error {

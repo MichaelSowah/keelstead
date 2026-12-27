@@ -75,7 +75,7 @@ func (d *Docker) Inspect(ctx context.Context, s site.Site) (site.Runtime, error)
 }
 
 func (d *Docker) Stop(ctx context.Context, s site.Site) error {
-	timeout := 15
+	timeout := s.Candidate.Grace()
 	if _, err := d.api.ContainerStop(ctx, s.Candidate.ContainerID, client.ContainerStopOptions{Timeout: &timeout}); err != nil {
 		return errors.New("cannot stop container")
 	}

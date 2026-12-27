@@ -105,6 +105,13 @@ func (s *Store) bindStaging(tx *sql.Tx, version int, prod site.Site, b site.Clon
 			return err
 		}
 	}
+	// The copy finishes slow requests like its source. Its memory stays a
+	// separate choice, as before.
+	if version >= ServingSchemaVersion {
+		if err = saveLimits(tx, stage.ID, 0, int64(prod.GraceSeconds)); err != nil {
+			return err
+		}
+	}
 	return change(tx, `UPDATE environments SET baseline_id=? WHERE id=? AND application_id=? AND name='staging' AND baseline_id IS NULL`, b.ID, stage.ID, prod.ID)
 }
 

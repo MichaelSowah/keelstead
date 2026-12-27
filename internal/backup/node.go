@@ -41,6 +41,28 @@ type nodeRevisionV2 struct {
 	Folder string
 }
 
+// Format 3 adds the port, health path and limits of each release and the
+// grace period of the site. Write it only for a site that has one of them.
+type nodeRecordV3 struct {
+	Version      int
+	ID           string
+	Spec         any
+	GraceSeconds int
+	Revisions    []nodeRevisionV3
+}
+
+type nodeRevisionV3 struct {
+	nodeRevisionV2
+	Serving nodeServingV3
+}
+
+type nodeServingV3 struct {
+	Port         int
+	Health       string
+	MemoryMiB    int64
+	GraceSeconds int
+}
+
 type nodeRevisionV1 struct {
 	Number  int64
 	Mode    string
@@ -94,7 +116,8 @@ func (env Environment) nodeRecord() ([]byte, error) {
 		out.ID, out.Image, out.Step, out.Failure = c.ID, c.Image, c.Step, c.Failure
 		out.ContainerID, out.ReleaseID, out.ImageID, out.Port = c.ContainerID, c.ReleaseID, c.ImageID, c.Port
 	}
-	if !slices.ContainsFunc(env.Revisions, func(r Revision) bool { return r.Release.Folder != "" }) {
+	served := s.GraceSeconds != 0 || slices.ContainsFunc(env.Revisions, func(r Revision) bool { return r.Release.Serving != (site.Serving{}) })
+	if !served && !slices.ContainsFunc(env.Revisions, func(r Revision) bool { return r.Release.Folder != "" }) {
 		return json.Marshal(record)
 	}
 	next := nodeRecordV2{Version: 2, ID: record.ID, Spec: record.Spec}
@@ -104,7 +127,22 @@ func (env Environment) nodeRecord() ([]byte, error) {
 		}
 		next.Revisions = append(next.Revisions, nodeRevisionV2{record.Revisions[i], r.Release.Folder})
 	}
-	return json.Marshal(next)
+	if !served {
+		return json.Marshal(next)
+	}
+	// A site is always where its active release is.
+	if at := s.As(active); at.Port != s.Port || at.Health != s.Health {
+		return nil, errors.New("Node.js active deployment mismatch")
+	}
+	last := nodeRecordV3{Version: 3, ID: next.ID, Spec: next.Spec, GraceSeconds: s.GraceSeconds}
+	for i, r := range env.Revisions {
+		v := r.Release.Serving
+		if s.As(r.Release).Validate() != nil {
+			return nil, errors.New("invalid port or health path of a Node.js release")
+		}
+		last.Revisions = append(last.Revisions, nodeRevisionV3{next.Revisions[i], nodeServingV3{v.Port, v.Health, v.MemoryMiB, v.GraceSeconds}})
+	}
+	return json.Marshal(last)
 }
 
 func (w *Writer) NodeRecord(env Environment) error {

@@ -84,6 +84,9 @@ func (s *Store) Deployment(item site.Site, revision int64) (site.Candidate, stri
 	if err = s.loadDetails(&c); err != nil {
 		return c, "", err
 	}
+	if err = s.loadServing(item, &c); err != nil {
+		return c, "", err
+	}
 	if item.Type == "node" && !site.ValidNodeRuntime(c.Runtime) {
 		return c, "", errors.New("invalid Node.js deployment runtime")
 	}
@@ -133,6 +136,9 @@ func (s *Store) loadActive(item *site.Site) error {
 		if err := s.loadDetails(&item.Candidate); err != nil {
 			return err
 		}
+		if err := s.loadServing(*item, &item.Candidate); err != nil {
+			return err
+		}
 	}
 	if item.Revision == 0 {
 		return nil
@@ -164,14 +170,12 @@ func (s *Store) beginRoute(item site.Site, address, mode, operation string) (Cha
 	if err != nil {
 		return p, err
 	}
-	if !item.Direct() {
-		only, e := s.preparedFor(item.Candidate.ID)
-		if e != nil {
-			return p, e
-		}
-		if only != "" && only != operation || only == "" && (operation == cutoverOp || operation == publishOp) {
-			return p, errors.New("interrupted cutover; run site reconcile")
-		}
+	only, err := s.preparedFor(item.Candidate.ID)
+	if err != nil {
+		return p, err
+	}
+	if only != "" && only != operation || only == "" && (operation == RuntimeOp || !item.Direct() && (operation == cutoverOp || operation == publishOp)) {
+		return p, errors.New("interrupted cutover; run site reconcile")
 	}
 	promoting, err := s.IsPromotion(item.Candidate.ID)
 	if err != nil {
@@ -243,6 +247,9 @@ func (s *Store) commitRoute(p Change, with func(*sql.Tx, string) error) error {
 		if err = with(tx, target); err != nil {
 			return err
 		}
+	}
+	if err = commitServing(tx, target, p.CandidateID); err != nil {
+		return err
 	}
 	if op == cutoverOp {
 		if err = change(tx, `UPDATE sites SET domain=(SELECT original_domain FROM restored_sites WHERE site_id=sites.id)

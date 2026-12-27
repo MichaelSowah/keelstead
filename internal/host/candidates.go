@@ -139,6 +139,19 @@ func checkFolderChoice(db *inventory.Store, s site.Site, c site.Candidate) error
 	return folderRefusal(db.CheckFolder(s, c))
 }
 
+// checkServingChoice refuses a port, health path or limit that the site cannot
+// have, or this inventory cannot save, before anything is started.
+func checkServingChoice(db *inventory.Store, s site.Site, v site.Serving) error {
+	if err := s.ValidateServing(v); err != nil {
+		return errors.Join(agent.Refusal("invalid"), err)
+	}
+	ready, err := db.ServingReady()
+	if err != nil || ready || s.Serve(v) == s.Serve(site.Serving{}) {
+		return err
+	}
+	return errors.Join(agent.Refusal("upgrade_required"), site.ServingUpgrade)
+}
+
 // folderRefusal keeps the reason for the agent and dashboard.
 func folderRefusal(err error) error {
 	var code site.FolderError
@@ -172,7 +185,11 @@ func (m SiteManager) launchPrivate(ctx context.Context, db *inventory.Store, s s
 		return site.Candidate{}, err
 	}
 	c := s.Candidate
-	if c.Open() && (c.Step != "ready" || !c.SameRelease(next)) {
+	if err := checkServingChoice(db, s, r.Serving); err != nil {
+		return site.Candidate{}, err
+	}
+	next.Serving = s.Serve(r.Serving)
+	if c.Open() && (c.Step != "ready" || !c.SameRelease(next) || s.As(c).Moves(next.Serving)) {
 		return site.Candidate{}, inventory.Waiting(s)
 	}
 	if err := m.requireServices(); err != nil {
@@ -336,11 +353,11 @@ func (m SiteManager) discard(ctx context.Context, domain, id string) error {
 			return err
 		}
 		defer docker.Close()
-		single, e := db.OneSwitch(id)
+		_, renamed, e := db.OneSwitch(id)
 		if e != nil {
 			return e
 		}
-		if single {
+		if renamed {
 			s.Recovery = false
 		}
 		return removeCandidate(db, docker, s, "discarded")
@@ -363,11 +380,11 @@ func (m SiteManager) reconcileCandidates(db *inventory.Store, h inventory.Server
 		if !c.Open() {
 			continue
 		}
-		single, e := db.OneSwitch(c.ID)
+		single, renamed, e := db.OneSwitch(c.ID)
 		if e != nil {
 			return e
 		}
-		if single {
+		if renamed {
 			s.Recovery = false
 		}
 		if c.Step == "ready" && !single {
