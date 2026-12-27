@@ -453,7 +453,16 @@ func TestRequestVersion(t *testing.T) {
 			exit = 0
 		}
 		runStep(t, s, version, 0, state, exit)
-		workerCheck(t, s.SkipRequest(request))
+		// What still belongs to a request that works is left alone.
+		workerCheck(t, s.SkipLeft("", request))
+		if v, err := s.RequestVersion(request); err != nil || v.Steps[1].State != "planned" {
+			t.Fatal(state, v, err)
+		}
+		if state == StepOK {
+			workerCheck(t, s.SkipLeft("", uuid.NewString()))
+		} else {
+			workerCheck(t, s.SkipRequest(request))
+		}
 		if code, err := s.CommandOutcome(request); err != nil || code != want {
 			t.Error(state, code, err)
 		}

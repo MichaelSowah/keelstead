@@ -650,6 +650,8 @@ type JobStatus struct {
 	Next   string  `json:"next,omitempty"`
 	// Failure is set if a new version did not answer or did not fit.
 	Failure *Failure `json:"failure,omitempty"`
+	// Cause is why a promotion stopped after its migration, if it is known.
+	Cause string `json:"cause,omitempty"`
 	// CandidateID is the private release "continue" is about. A dashboard
 	// must act on this one, never on whichever release waits now.
 	CandidateID string `json:"candidateId,omitempty"`

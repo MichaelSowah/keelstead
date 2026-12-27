@@ -132,7 +132,7 @@ A deployment with commands does this:
 
 **Private images and limits.** The commands use the same [credentials](SECURITY.md#private-images) as the deployment. Each command may use as much memory as the version it belongs to.
 
-**Staging and production.** A staging copy starts with the commands of production. A promotion runs the commands of production after its safety backup. It refuses if staging did not finish the same migration with exactly this image.
+**Staging and production.** A staging copy starts with the commands of production. A promotion runs the commands of production after its safety backup. It refuses if staging did not finish the same migration with exactly this image. If the new version does not get online after its migration, the old version keeps serving with the changed database. The job says so and names the backup, and no other command of that version runs.
 
 **CI runs no commands.** It deploys the image, and the site and its CI history show that the commands did not run.
 

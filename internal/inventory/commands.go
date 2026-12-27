@@ -492,6 +492,21 @@ func (s *Store) SkipRequest(request string) error {
 	return err
 }
 
+// SkipLeft does it for every version, except those of requests that still
+// work. A terminal that was killed has no request that would lead to its own.
+func (s *Store) SkipLeft(active ...string) error {
+	ready, err := s.CommandsReady()
+	if err != nil || !ready {
+		return err
+	}
+	ids, err := json.Marshal(active)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec("UPDATE command_steps SET state='skipped' WHERE state='planned' AND version NOT IN (SELECT id FROM jobs WHERE operation='"+planCommandsOp+"' AND request_id IN (SELECT value FROM json_each(?)))", string(ids))
+	return err
+}
+
 // requestVersions are the versions whose commands a request planned. The job
 // that recorded the plan has the ID of the version.
 const requestVersions = "SELECT id FROM jobs WHERE request_id=? AND operation='" + planCommandsOp + "'"
@@ -578,18 +593,25 @@ func (s *Store) CommandsStopped(request string) (string, error) {
 	if err != nil || open {
 		return "", err
 	}
+	op, err := s.RequestOperation(request)
+	if err != nil {
+		return "", err
+	}
+	promotes := op == "promote" || op == "stage-promote"
 	if done && ready {
-		op, err := s.RequestOperation(request)
-		if err != nil || op == "promote" || op == "stage-promote" {
-			return "", err // Only site reconcile ends a promotion that got this far.
+		if promotes {
+			return "", nil // Only site reconcile ends a promotion that got this far.
 		}
 		return UpdateReady, nil
 	}
 	code, err := s.CommandOutcome(request)
-	if err == nil && code == "" {
-		code = UpdateNotSwitched
+	if err != nil || code != "" {
+		return code, err
 	}
-	return code, err
+	if promotes && len(v.Steps) > 0 && v.Steps[0].Number == 0 && v.Steps[0].State == StepOK {
+		return MigratedNotSwitched, nil
+	}
+	return UpdateNotSwitched, nil
 }
 
 // StepCode is the reason a deployment shows for the end of a command. After a

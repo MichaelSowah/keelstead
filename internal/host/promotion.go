@@ -177,7 +177,7 @@ func (m SiteManager) checkPair(ctx context.Context, db *inventory.Store, p Promo
 	return ctx.Err()
 }
 
-func (m SiteManager) applyPromotion(ctx context.Context, db *inventory.Store, p PromotionPlan, o PromotionRequest, d candidateEngine, out io.Writer) error {
+func (m SiteManager) applyPromotion(ctx context.Context, db *inventory.Store, p PromotionPlan, o PromotionRequest, d candidateEngine, out io.Writer) (err error) {
 	prod, stage := p.Production, p.Stage
 	h, err := db.Server()
 	if err != nil {
@@ -217,6 +217,15 @@ func (m SiteManager) applyPromotion(ctx context.Context, db *inventory.Store, p 
 	if err != nil {
 		return err
 	}
+	if commands != nil {
+		// Whatever stops the promotion from here on, no other command of this
+		// version ever starts.
+		defer func() {
+			if err != nil {
+				err = errors.Join(err, db.SkipRest(commands.version))
+			}
+		}()
+	}
 	unlimited := ctx // Saved commands have their own limits.
 	ctx, cancel := context.WithTimeout(ctx, 7*time.Minute)
 	defer cancel()
@@ -246,7 +255,11 @@ func (m SiteManager) applyPromotion(ctx context.Context, db *inventory.Store, p 
 			err = checkReady(ctx, d, prod)
 		}
 	}
-	if err == nil && commands != nil {
+	if err != nil && commands != nil {
+		// Without its deploy commands this release can never go online.
+		return errors.Join(err, removeCandidate(db, d, prod, "failed"))
+	}
+	if commands != nil {
 		if err = commands.promoted(unlimited, d, prod); err != nil {
 			return err
 		}

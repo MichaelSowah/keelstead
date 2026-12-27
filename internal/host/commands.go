@@ -627,14 +627,20 @@ func (m SiteManager) stepSecrets(db *inventory.Store, s site.Site) *[]string {
 	return &secrets
 }
 
-// stoppedInCommands reports a request that ended among its commands. An update
-// or a setup knows this from its stages.
+// stoppedInCommands reports a request that ended among its commands, or while a
+// promotion started its release after them. An update or a setup knows this
+// from its stages.
 func (m SiteManager) stoppedInCommands(request string) (stopped bool) {
 	_ = m.withInventory(false, func(db *inventory.Store, _ inventory.Server) error {
 		v, err := db.RequestVersion(request)
-		stopped = err == nil && v.ID != "" && slices.ContainsFunc(v.Steps, func(c inventory.CommandStep) bool {
+		if err != nil || v.ID == "" {
+			return err
+		}
+		stopped = slices.ContainsFunc(v.Steps, func(c inventory.CommandStep) bool {
 			return c.State != inventory.StepOK && c.State != inventory.StepSkipped
 		})
+		jobs, err := db.RequestJobs(request)
+		stopped = stopped || slices.ContainsFunc(jobs, func(j inventory.JournalEntry) bool { return j.Operation == "site.private" && j.Finished == "" })
 		return err
 	})
 	return
