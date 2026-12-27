@@ -171,7 +171,7 @@ func beginRouteEdit(tx *sql.Tx, job string, item site.Site, after RouteState) (e
 		if own[name] {
 			continue
 		}
-		taken, err := domainTaken(tx, name)
+		taken, err := domainTaken(tx, name, item.ID)
 		if err != nil {
 			return e, err
 		}

@@ -30,15 +30,20 @@ const takenSQL = `SELECT EXISTS(SELECT 1 FROM sites WHERE domain=?1 UNION ALL
 const nameTakenSQL = `SELECT EXISTS(SELECT 1 FROM site_names WHERE name=?1 AND enabled=1 UNION ALL
  SELECT 1 FROM route_edits e,json_each(e.names) n WHERE e.finished=0 AND n.value=?1 COLLATE NOCASE)`
 
+// Caddy offers a certificate that lists a name to every site with this name.
+const certifiedSQL = `SELECT EXISTS(SELECT 1 FROM certificates c,json_each(c.covers) n
+ WHERE c.state='active' AND c.site_id<>?2 AND n.value=?1 COLLATE NOCASE)`
+
 func (s *Store) DomainTaken(ctx context.Context, domain string) (bool, error) {
 	if e := ctx.Err(); e != nil {
 		return false, e
 	}
-	return domainTaken(s.db, domain)
+	return domainTaken(s.db, domain, "")
 }
 
-// domainTaken knows main names, other names of a site and staging origins.
-func domainTaken(q rowReader, domain string) (taken bool, err error) {
+// domainTaken knows main names, other names of a site, staging origins and the
+// names in the certificates of others. own is the site that asks, if there is one.
+func domainTaken(q rowReader, domain, own string) (taken bool, err error) {
 	var v int
 	if err = q.QueryRow("PRAGMA user_version").Scan(&v); err != nil {
 		return false, err
@@ -46,7 +51,10 @@ func domainTaken(q rowReader, domain string) (taken bool, err error) {
 	if err = q.QueryRow(takenSQL, domain).Scan(&taken); err != nil || taken || v < RoutingSchemaVersion {
 		return taken, err
 	}
-	err = q.QueryRow(nameTakenSQL, domain).Scan(&taken)
+	if err = q.QueryRow(nameTakenSQL, domain).Scan(&taken); err != nil || taken {
+		return taken, err
+	}
+	err = q.QueryRow(certifiedSQL, domain, own).Scan(&taken)
 	return taken, err
 }
 
@@ -65,7 +73,7 @@ func (s *Store) RegisterRequest(server string, spec site.Spec) (string, error) {
 	if e = tx.QueryRow("PRAGMA user_version").Scan(&v); e != nil || v < PurgeSchemaVersion || s.request == "" {
 		return "", errors.New("expected a schema 27 registration request")
 	}
-	taken, e := domainTaken(tx, spec.Domain)
+	taken, e := domainTaken(tx, spec.Domain, "")
 	if e != nil {
 		return "", e
 	}

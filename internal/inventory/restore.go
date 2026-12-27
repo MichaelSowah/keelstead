@@ -269,13 +269,17 @@ func (s *Store) RestoredName(id string) (name string, taken bool, err error) {
 	return
 }
 
-// otherName reports whether a site uses this name beside its main one.
+// otherName reports whether a site uses this name beside its main one,
+// or has it in a certificate.
 func (s *Store) otherName(name string) (taken bool, err error) {
 	v, err := s.schemaVersion()
 	if err != nil || v < RoutingSchemaVersion {
 		return false, err
 	}
-	err = s.db.QueryRow(nameTakenSQL, name).Scan(&taken)
+	if err = s.db.QueryRow(nameTakenSQL, name).Scan(&taken); err != nil || taken {
+		return taken, err
+	}
+	err = s.db.QueryRow(certifiedSQL, name, "").Scan(&taken)
 	return taken, err
 }
 

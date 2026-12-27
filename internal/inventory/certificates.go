@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/keelstead/keelstead/internal/certificate"
@@ -35,6 +36,11 @@ type SavedCertificate struct {
 // AddCertificate saves a checked certificate with its key, encrypted, as a part
 // of the change that puts it in use.
 func AddCertificate(tx *sql.Tx, job string, item site.Site, id string, key []byte, p *certificate.Pair) error {
+	if other, err := coversOther(tx, item, p.Covers); err != nil {
+		return err
+	} else if other {
+		return site.ErrConflict
+	}
 	covers, err := json.Marshal(p.Covers)
 	if err != nil {
 		return err
@@ -56,6 +62,26 @@ func AddCertificate(tx *sql.Tx, job string, item site.Site, id string, key []byt
 	}
 	return change(tx, "INSERT INTO certificates(id,site_id,job_id,fingerprint,issuer,covers,not_before,not_after,state) VALUES(?,?,?,?,?,?,?,?,'new')",
 		id, item.ID, job, p.Fingerprint, p.Issuer, string(covers), p.NotBefore.Format(time.RFC3339), p.NotAfter.Format(time.RFC3339))
+}
+
+// CoversOther reports whether a certificate lists the exact name of another
+// site. Nothing in Caddy could keep that name on its own certificate.
+func (s *Store) CoversOther(item site.Site, covers []string) (bool, error) {
+	return coversOther(s.db, item, covers)
+}
+
+func coversOther(q rowReader, item site.Site, covers []string) (bool, error) {
+	own := allNames(RouteState{item.Domain, item.Route})
+	for _, name := range covers {
+		name = strings.TrimSuffix(strings.ToLower(name), ".")
+		if strings.HasPrefix(name, "*.") || slices.Contains(own, name) {
+			continue
+		}
+		if taken, err := domainTaken(q, name, item.ID); err != nil || taken {
+			return taken, err
+		}
+	}
+	return false, nil
 }
 
 // OpenCertificate decrypts a saved certificate with its key. The caller clears

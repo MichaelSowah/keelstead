@@ -386,3 +386,47 @@ func TestNamesOutcome(t *testing.T) {
 		t.Fatal(state, result, err)
 	}
 }
+
+// Caddy offers a loaded certificate to every site. So nobody else can take a
+// name that stands in one, and no certificate may hold the name of another.
+func TestNamesInCertificates(t *testing.T) {
+	s, item, key := runningShop(t)
+	r := rows{t, s}
+	near := approvedSite(t, s, item.ServerID, "near.example.org")
+	p, _ := pair(t, "old.example.org", "later.example.org", "*.example.org")
+	if other, err := s.CoversOther(item, p.Covers); err != nil || other {
+		t.Fatal("a wildcard and own names are no conflict", err)
+	}
+	_, e := r.certified(item, key, p, "old.example.org")
+	workerCheck(t, s.CommitRouteEdit(e, nil))
+	item = r.load(item.Domain)
+	for name, want := range map[string]bool{"later.example.org": true, "LATER.example.org": true, "free.example.org": false} {
+		if taken, err := s.DomainTaken(t.Context(), name); err != nil || taken != want {
+			t.Error(name, taken, err)
+		}
+	}
+	route := &site.Route{Names: []site.Name{{Name: "later.example.org"}}, Code: 301}
+	if _, err := s.BeginRouteEdit(near, "site.names", route, nil); !errors.Is(err, site.ErrConflict) {
+		t.Fatal("another site took it", err)
+	}
+	if _, err := s.Register(item.ServerID, site.Spec{Type: "static", Domain: "later.example.org", Health: "/"}); !errors.Is(err, site.ErrConflict) {
+		t.Fatal("a new site took it", err)
+	}
+	// The site itself may use it.
+	more := *item.Route
+	more.Names = append(more.Names, route.Names...)
+	item = r.edit(item, &more)
+
+	for _, name := range []string{"near.example.org", "NEAR.example.org"} {
+		wrong, _ := pair(t, "old.example.org", name)
+		if other, err := s.CoversOther(item, wrong.Covers); err != nil || !other {
+			t.Fatal(name, err)
+		}
+		_, err := s.BeginRouteEdit(item, "site.certificate", item.Route, func(tx *sql.Tx, job string) error {
+			return AddCertificate(tx, job, item, uuid.NewString(), key, wrong)
+		})
+		if !errors.Is(err, site.ErrConflict) {
+			t.Fatal("saved a certificate for the name of another site", err)
+		}
+	}
+}
