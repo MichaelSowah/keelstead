@@ -1,7 +1,7 @@
 # v0.4.3 VPS rehearsal
 
-**Written for v0.4.3-rc.1 · source `75c0b9c56610ef669828bbb3a0bd093e9eee9a5c` · not run live yet.** Shortened by the
-owner on 27 December 2026. Read the [gates of the plan](milestones/v0.4.3-plan.md#proposed-live-gates), the
+**Written for v0.4.3-rc.1 · source `75c0b9c56610ef669828bbb3a0bd093e9eee9a5c` · [passed on the test
+server](milestones/v0.4.3.md#vps-rehearsal-passed--27-december-2026) on 27 December 2026.** Shortened by the owner before the run. Read the [gates of the plan](milestones/v0.4.3-plan.md#proposed-live-gates), the
 [stop rules](#stop-rules) and the [lab check](#lab-check-of-this-guide) first.
 
 The **operator** runs every terminal block, from a Mac over SSH. The **owner** gives one approval, types every password,
