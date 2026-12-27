@@ -1,7 +1,8 @@
 #!/bin/bash
 # SPDX-License-Identifier: AGPL-3.0-only
 # Every lab of a release, with its packaged programs, in disposable offline
-# ARM64 guests. Nothing is downloaded.
+# ARM64 guests. Nothing is downloaded. The three labs named source build their
+# programs from this folder, so check out the commit of the package first.
 #   PKG, PKG_SHA256  the ARM64 package and its checksum
 #   V042             the released ARM64 package of v0.4.2
 #   NFT_DEB          as in folder/sites.sh
@@ -29,6 +30,7 @@ labs=(
   'runtime serving.py kill runtime 3' 'runtime serving.py kill runtime 4'
   'runtime serving.py kill update 1' 'runtime serving.py kill update 2'
   'runtime serving.py kill update 3' 'runtime serving.py kill update 4'
+  'source staging/run.sh' 'source registry.sh' 'source update/run.sh'
 )
 one(){ # number of the lab
   local lab=${labs[$1-1]} kind part log status=0 begun=$SECONDS
@@ -38,6 +40,7 @@ one(){ # number of the lab
   postgresql) LAB_SCHEMA=31 LAB_EXTRA=$IMAGES bash scripts/acceptance/folder/sites.sh "$part" ;;
   mysql) IMAGES=$MYSQL_IMAGES bash scripts/acceptance/mysql/run.sh "$part" ;;
   runtime) bash scripts/acceptance/runtime/run.sh "$part" ;;
+  source) NAME=keelstead-lab-$$ bash "scripts/acceptance/$part" ;;
   return) IMAGES=$IMAGES bash scripts/acceptance/variables/return.sh "$part" ;;
   esac >"$log" 2>&1 || status=$?
   echo "$([[ $status = 0 ]] && echo passed || echo FAILED)  $((SECONDS-begun)) s  $1  $lab"
