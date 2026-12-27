@@ -300,8 +300,8 @@ func insertSite(tx *sql.Tx, version int, serverID string, spec site.Spec, parent
 		}
 	}
 	if version >= RoutingSchemaVersion {
-		var taken bool
-		if err = tx.QueryRow(nameTakenSQL, spec.Domain).Scan(&taken); err != nil {
+		taken, err := nameTaken(tx, spec.Domain, "")
+		if err != nil {
 			return empty, err
 		}
 		if taken {

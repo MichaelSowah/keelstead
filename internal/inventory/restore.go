@@ -276,11 +276,7 @@ func (s *Store) otherName(name string) (taken bool, err error) {
 	if err != nil || v < RoutingSchemaVersion {
 		return false, err
 	}
-	if err = s.db.QueryRow(nameTakenSQL, name).Scan(&taken); err != nil || taken {
-		return taken, err
-	}
-	err = s.db.QueryRow(certifiedSQL, name, "").Scan(&taken)
-	return taken, err
+	return nameTaken(s.db, name, "")
 }
 
 func (s *Store) BeginCutover(item site.Site) (site.Candidate, error) {

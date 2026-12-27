@@ -51,10 +51,15 @@ func domainTaken(q rowReader, domain, own string) (taken bool, err error) {
 	if err = q.QueryRow(takenSQL, domain).Scan(&taken); err != nil || taken || v < RoutingSchemaVersion {
 		return taken, err
 	}
-	if err = q.QueryRow(nameTakenSQL, domain).Scan(&taken); err != nil || taken {
+	return nameTaken(q, domain, own)
+}
+
+// nameTaken needs the routing schema, which its callers have checked.
+func nameTaken(q rowReader, name, own string) (taken bool, err error) {
+	if err = q.QueryRow(nameTakenSQL, name).Scan(&taken); err != nil || taken {
 		return taken, err
 	}
-	err = q.QueryRow(certifiedSQL, domain, own).Scan(&taken)
+	err = q.QueryRow(certifiedSQL, name, own).Scan(&taken)
 	return taken, err
 }
 
