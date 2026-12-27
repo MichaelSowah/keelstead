@@ -19,6 +19,7 @@ import (
 // open command blocks other changes and finds its request, as a migration does.
 const (
 	saveCommandsOp = "site.commands"
+	planCommandsOp = "site.commands.plan"
 	commandOp      = "site.command"
 )
 
@@ -256,6 +257,13 @@ func (s *Store) NewVersion(item site.Site, candidate string, set SavedCommands, 
 		return "", ErrCommandsChanged
 	}
 	id := uuid.NewString()
+	// The only record that links a request to commands that never started.
+	if err = change(tx, "INSERT INTO jobs(id,operation,target,step,finished_at) VALUES(?,?,?,'complete',CURRENT_TIMESTAMP)", id, planCommandsOp, item.ID); err != nil {
+		return "", err
+	}
+	if err = s.linkJob(tx, id); err != nil {
+		return "", err
+	}
 	for _, c := range list {
 		state := StepPlanned
 		if slices.Contains(omit, c.Number) {
@@ -461,11 +469,9 @@ func (s *Store) SkipRequest(request string) error {
 	return err
 }
 
-// requestVersions are the versions whose commands a request planned or ran. A
-// release that only repeats a version has the commands of another request.
-const requestVersions = `SELECT r.version FROM release_commands r JOIN jobs j ON j.id=r.job_id WHERE j.request_id=?1 AND j.operation='site.private'
- AND NOT EXISTS(SELECT 1 FROM command_steps c JOIN jobs k ON k.id=c.job_id WHERE c.version=r.version AND k.request_id IS NOT ?1)
- UNION SELECT c.version FROM command_steps c JOIN jobs j ON j.id=c.job_id WHERE j.request_id=?1`
+// requestVersions are the versions whose commands a request planned. The job
+// that recorded the plan has the ID of the version.
+const requestVersions = "SELECT id FROM jobs WHERE request_id=? AND operation='" + planCommandsOp + "'"
 
 // RequestVersion returns the version whose commands a request ran, the newest
 // one if a setup needed more. It is empty for any other request.
@@ -532,20 +538,29 @@ func (s *Store) CommandOutcome(request string) (string, error) {
 	return "", nil
 }
 
-// CommandsStopped is the result of a request that ended among its commands: a
-// code, or UpdateNotSwitched when none of them did wrong. It is empty for a
-// request that ran none or finished them all, and while something is open.
+// CommandsStopped is the result of a request that ended among its commands or
+// before its switch: the reason of the command that did not end well, or that
+// nothing was switched. It is empty if the request planned no commands, and as
+// long as anything of it is open.
 func (s *Store) CommandsStopped(request string) (string, error) {
 	v, err := s.RequestVersion(request)
 	if err != nil || v.ID == "" {
 		return "", err
 	}
-	var open, done bool
+	var open, done, ready bool
 	err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM jobs WHERE request_id=?1 AND finished_at IS NULL),
  NOT EXISTS(SELECT 1 FROM command_steps c WHERE c.version=?2 AND c.state<>'ok' AND NOT (c.state='skipped'
- AND EXISTS(SELECT 1 FROM release_commands r, json_each(r.omitted) o WHERE r.version=c.version AND o.value=c.command)))`, request, v.ID).Scan(&open, &done)
-	if err != nil || open || done {
+ AND EXISTS(SELECT 1 FROM release_commands r, json_each(r.omitted) o WHERE r.version=c.version AND o.value=c.command))),
+ EXISTS(SELECT 1 FROM release_commands r JOIN jobs j ON j.id=r.job_id WHERE r.version=?2 AND j.operation='site.private' AND j.step='ready')`, request, v.ID).Scan(&open, &done, &ready)
+	if err != nil || open {
 		return "", err
+	}
+	if done && ready {
+		op, err := s.RequestOperation(request)
+		if err != nil || op == "promote" || op == "stage-promote" {
+			return "", err // Only site reconcile ends a promotion that got this far.
+		}
+		return UpdateReady, nil
 	}
 	code, err := s.CommandOutcome(request)
 	if err == nil && code == "" {

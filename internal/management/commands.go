@@ -5,6 +5,7 @@ package management
 
 import (
 	"encoding/json"
+	"slices"
 
 	"github.com/keelstead/keelstead/internal/site"
 )
@@ -71,4 +72,15 @@ func parseCommandSet(raw []byte) (set site.CommandSet, ok bool) {
 		set.Commands = append(set.Commands, c)
 	}
 	return set, set.Valid() == nil
+}
+
+// validOmit accepts each command once. An empty list means none, and is left
+// out of the body instead.
+func validOmit(list []int) bool {
+	for i, n := range list {
+		if n < 0 || n > site.MaxDeployCommands || slices.Contains(list[:i], n) {
+			return false
+		}
+	}
+	return len(list) > 0
 }

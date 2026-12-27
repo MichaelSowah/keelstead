@@ -581,7 +581,7 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 		// Only admission was bounded. A started update runs to its end.
 		err = m.updateStages(context.WithoutCancel(ctx), db, r)
 	case "activate":
-		err = m.Activate(ctx, r.Domain, r.Selection.Candidate, r.Selection.Visibility, r.ExpectedRevision)
+		err = m.activateVersion(ctx, db, r)
 	case "discard":
 		id := r.CandidateID
 		if r.Selection != nil {
@@ -704,6 +704,15 @@ func (m SiteManager) changeError(db *inventory.Store, r agent.Request) agent.Res
 			return agent.Result{State: state, Info: info}
 		}
 		return review
+	}
+	if code, e := db.CommandsStopped(r.ID); e != nil {
+		return review
+	} else if code != "" {
+		s, e := db.Site(r.Domain)
+		if e != nil || s.Candidate.Open() != (code == inventory.UpdateReady) || requireSettled(db) != nil {
+			return review
+		}
+		return agent.Result{State: agent.Failed, Info: code}
 	}
 	jobs, err := db.RequestJobs(r.ID)
 	if err != nil {

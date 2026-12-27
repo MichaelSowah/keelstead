@@ -275,9 +275,9 @@ func Requires(p DeploymentPlan) []string {
 	case "site-schedule", "host-schedule":
 		domain, password = false, p.EndsOffsite
 	case "stage-promote":
-		password = p.Publish
+		password = p.Publish || p.Migrate
 	case "activate", "rollback":
-		domain, password = p.Publish, p.Publish
+		domain, password = p.Publish, p.Publish || p.Migrate
 	case "update", "setup-continue":
 		domain, password = false, p.Migrate
 	case "setup":
@@ -528,6 +528,7 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 	case "update":
 		ok = take("digest") && strings.HasPrefix(in.Digest, "sha256:") && PlanHash.MatchString(strings.TrimPrefix(in.Digest, "sha256:"))
 		take("backup")
+		ok = ok && (!take("omit") || validOmit(in.Omit))
 		if take("label") {
 			ok = ok && in.Label != "" && site.ValidLabel(in.Label)
 		}
@@ -541,6 +542,7 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 		ok = take("candidateId") && backup.ValidID(in.Candidate)
 		if op == "activate" {
 			ok = ok && take("visibility") && (!stage && in.Visibility == "public" || in.Visibility == "local")
+			ok = ok && (!take("omit") || validOmit(in.Omit))
 		}
 	}
 	return in, ok && len(f) == 0

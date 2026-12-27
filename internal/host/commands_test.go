@@ -849,3 +849,251 @@ func TestOldLaravelBehavesAsBefore(t *testing.T) {
 		t.Fatal(out)
 	}
 }
+
+// stagedLab has a staging copy of an online site with saved commands.
+func stagedLab(t *testing.T) (*setupHost, site.Site, site.Site) {
+	t.Helper()
+	h, prod := commandsLab(t)
+	in := management.Selection{StageDomain: stageTarget}
+	prod = applyDeployment(t, h.SiteManager, prod, "stage-prepare", in)
+	facts, e := h.ManagementStaging(t.Context(), prod.ID)
+	must(t, e)
+	in.Baseline = facts.BaselineID
+	prod = applyDeployment(t, h.SiteManager, prod, "stage-create", in)
+	st, e := h.recorded(stageTarget)
+	must(t, e)
+	st = applyDeployment(t, h.SiteManager, st, "stage-approve-repository", management.Selection{Repository: prod.Repository})
+	// The first version of a copy is the one of production.
+	st = h.stageLaunch(t, st, updateDigest)
+	st = applyDeployment(t, h.SiteManager, st, "stage-activate", onStage(st))
+	if len(h.docker.deploy.started) != 3 {
+		t.Fatal(h.docker.deploy.started)
+	}
+	h.docker.deploy.started = nil
+	return h, prod, st
+}
+
+func (h *setupHost) stageLaunch(t *testing.T, st site.Site, digest string) site.Site {
+	t.Helper()
+	return applyDeployment(t, h.SiteManager, st, "stage-launch", management.Selection{Digest: digest})
+}
+
+func onStage(st site.Site, omit ...int) management.Selection {
+	return management.Selection{Candidate: st.Candidate.ID, Visibility: "local", Omit: omit}
+}
+
+var stagedDigests = []string{secondDigest, "sha256:" + strings.Repeat("7", 64), "sha256:" + strings.Repeat("8", 64)}
+
+// Three deployments in staging and one promotion: each version runs its
+// commands once in staging, and production runs its own set once.
+func TestPromotionRunsCommands(t *testing.T) {
+	h, prod, st := stagedLab(t)
+	must(t, h.withInventory(false, func(db *inventory.Store, _ inventory.Server) error {
+		set, e := db.Commands(st.ID)
+		if set.Number != 1 || !set.Approved || set.Migration == nil || set.Migration.Text != migrateLine {
+			t.Fatal(set)
+		}
+		return e
+	}))
+	h.docker.deploy.did = func(line string) engine.CommandResult {
+		for _, run := range h.docker.deploy.runs {
+			if got := envValue(t, run.env, "DB_DATABASE"); got != st.Database.Physical() || got == prod.Database.Physical() {
+				t.Fatal("staging used", got)
+			}
+		}
+		return ended(0)
+	}
+	for i, digest := range stagedDigests {
+		st = h.stageLaunch(t, st, digest)
+		if len(h.docker.deploy.started) != 3*i {
+			t.Fatal("ran before it goes online", h.docker.deploy.started)
+		}
+		p, _, e := h.ManagementDeployment(t.Context(), st.ID, "stage-activate", onStage(st))
+		must(t, e)
+		if len(p.Commands) != 3 || p.BackupRequired || p.Database != st.Database.Name || len(management.Requires(p)) != 0 {
+			t.Fatalf("%+v", p)
+		}
+		st = applyDeployment(t, h.SiteManager, st, "stage-activate", onStage(st))
+		if len(h.docker.deploy.started) != 3*(i+1) {
+			t.Fatal(h.docker.deploy.started)
+		}
+	}
+	h.docker.deploy.started = nil
+	h.docker.deploy.did = func(line string) engine.CommandResult {
+		now, e := h.recorded(prod.Domain)
+		must(t, e)
+		if now.Revision != prod.Revision || (line == migrateLine) == now.Candidate.Open() {
+			t.Fatal(line, "at the wrong moment", now.Candidate)
+		}
+		for _, run := range h.docker.deploy.runs {
+			if envValue(t, run.env, "DB_DATABASE") != prod.Database.Name || envValue(t, run.env, "DB_USERNAME") != prod.Database.Role(line == migrateLine) ||
+				run.Network == (line == migrateLine) || !strings.HasSuffix(run.image, stagedDigests[2]) {
+				t.Fatalf("%+v", run)
+			}
+		}
+		return ended(0)
+	}
+	p, _, e := h.ManagementDeployment(t.Context(), prod.ID, "stage-promote", management.Selection{})
+	must(t, e)
+	if len(p.Commands) != 3 || p.Set != 1 || p.Database != prod.Database.Name || !slices.Equal(management.Requires(p), []string{"domain"}) {
+		t.Fatalf("%+v %v", p.CommandReview, management.Requires(p))
+	}
+	j, r := reviewDeployment(t, h.SiteManager, prod, "stage-promote", management.Selection{})
+	if out := h.Execute(t.Context(), j, r, func() bool { return true }); out.State != agent.Success || h.Recover(j) != out {
+		t.Fatal(out)
+	}
+	if got := strings.Join(h.docker.deploy.started, "|"); got != migrateLine+"|"+clearLine+"|"+syncLine || h.results(t, j.ID) != "0 ok 0, 1 ok 0, 2 ok 0" {
+		t.Fatal(got, h.results(t, j.ID))
+	}
+	// A rollback runs nothing.
+	prod, e = h.recorded(prod.Domain)
+	must(t, e)
+	h.docker.deploy.started = nil
+	applyDeployment(t, h.SiteManager, prod, "rollback", management.Selection{})
+	if h.docker.deploy.started != nil {
+		t.Fatal(h.docker.deploy.started)
+	}
+}
+
+func TestPromotionNeedsTestedMigration(t *testing.T) {
+	h, prod, st := stagedLab(t)
+	refused := func(code agent.Refusal) {
+		t.Helper()
+		if _, _, e := h.ManagementDeployment(t.Context(), prod.ID, "stage-promote", management.Selection{}); !errors.Is(e, code) {
+			t.Fatal(e)
+		}
+	}
+	// Left out in staging, so nobody knows what it does.
+	st = h.stageLaunch(t, st, stagedDigests[0])
+	st = applyDeployment(t, h.SiteManager, st, "stage-activate", onStage(st, 0))
+	refused("migration_untested")
+	st = h.stageLaunch(t, st, stagedDigests[1])
+	applyDeployment(t, h.SiteManager, st, "stage-activate", onStage(st))
+	if _, _, e := h.ManagementDeployment(t.Context(), prod.ID, "stage-promote", management.Selection{}); e != nil {
+		t.Fatal(e)
+	}
+	// Another command than staging tested.
+	set := projectSet()
+	set.Migration.Text = "php glueful migrate:run --force --step"
+	h.save(t, prod.Domain, set)
+	refused("migration_untested")
+	h.save(t, prod.Domain, projectSet())
+	labSQL(t, h.SiteManager, "UPDATE command_sets SET approved=0 WHERE site_id='"+prod.ID+"'")
+	refused("commands_unapproved")
+}
+
+// Every command of a promotion fails once, and the agent is killed around each
+// one. Production stays on its version, and nothing runs twice.
+func TestPromotionCommandStops(t *testing.T) {
+	h, prod, st := stagedLab(t)
+	st = h.stageLaunch(t, st, secondDigest)
+	applyDeployment(t, h.SiteManager, st, "stage-activate", onStage(st))
+	unchanged := func(name string) {
+		t.Helper()
+		must(t, h.Reconcile(t.Context()))
+		now, e := h.recorded(prod.Domain)
+		must(t, e)
+		if now.Revision != prod.Revision || now.Active != prod.Active || now.Candidate.Open() || len(h.docker.deploy.runs) != 0 {
+			t.Fatal(name, now)
+		}
+	}
+	for i, line := range []string{migrateLine, clearLine, syncLine} {
+		h.docker.deploy = commandLab{did: fails(line, ended(3))}
+		j, r := reviewDeployment(t, h.SiteManager, prod, "stage-promote", management.Selection{})
+		if out := h.Execute(t.Context(), j, r, func() bool { return true }); out != (agent.Result{State: agent.Failed, Info: "command_failed"}) || h.Recover(j) != out || len(h.docker.deploy.started) != i+1 {
+			t.Fatal(line, out, h.docker.deploy.started)
+		}
+		unchanged(line)
+		for _, step := range []string{"look", "create", "start", "ended", "output", "remove"} {
+			h.docker.deploy = commandLab{at: func(at, l string) {
+				if at == step && l == line {
+					panic("killed")
+				}
+			}}
+			j, r = reviewDeployment(t, h.SiteManager, prod, "stage-promote", management.Selection{})
+			h.killed(t, j, r)
+			h.docker.deploy.at = nil
+			started := len(h.docker.deploy.started)
+			out := h.Recover(j)
+			want := "nothing switched"
+			if step == "create" || step == "start" {
+				want = "command_unknown"
+			}
+			wanted := agent.Result{State: agent.Failed, Info: want}
+			if line == syncLine && step == "remove" {
+				wanted = interrupted // As without commands, site reconcile ends it.
+			}
+			if out != wanted || h.Recover(j) != out || len(h.docker.deploy.started) != started {
+				t.Fatal(line, step, out, h.results(t, j.ID))
+			}
+			unchanged(line + " " + step)
+		}
+	}
+	h.docker.deploy = commandLab{}
+	applyDeployment(t, h.SiteManager, prod, "stage-promote", management.Selection{})
+	if len(h.docker.deploy.started) != 3 {
+		t.Fatal(h.docker.deploy.started)
+	}
+}
+
+// A private release goes online after its commands, and a second try for the
+// same release does not repeat them.
+func TestActivateRunsCommands(t *testing.T) {
+	h, s := commandsLab(t)
+	launch := func() site.Site {
+		return applyDeployment(t, h.SiteManager, s, "launch", management.Selection{Digest: secondDigest})
+	}
+	s = launch()
+	in := management.Selection{Candidate: s.Candidate.ID, Visibility: s.Mode}
+	if _, _, e := h.ManagementDeployment(t.Context(), s.ID, "activate", in); !errors.Is(e, errNoBackup) {
+		t.Fatal("migrates without a backup", e)
+	}
+	in.Omit = []int{0}
+	for i, line := range []string{clearLine, syncLine} {
+		h.docker.deploy = commandLab{did: fails(line, ended(1))}
+		j, r := reviewDeployment(t, h.SiteManager, s, "activate", in)
+		out := h.Execute(t.Context(), j, r, func() bool { return true })
+		if out != (agent.Result{State: agent.Failed, Info: "command_failed"}) || h.Recover(j) != out || len(h.docker.deploy.started) != i+1 {
+			t.Fatal(line, out)
+		}
+		s = h.closed(t, 1)
+		for _, step := range []string{"look", "create", "start", "ended", "output", "remove"} {
+			s = launch()
+			in.Candidate = s.Candidate.ID
+			h.docker.deploy = commandLab{at: func(at, l string) {
+				if at == step && l == line {
+					panic("killed")
+				}
+			}}
+			j, r = reviewDeployment(t, h.SiteManager, s, "activate", in)
+			h.killed(t, j, r)
+			h.docker.deploy.at = nil
+			started := len(h.docker.deploy.started)
+			if out = h.Recover(j); out.State != agent.Failed || h.Recover(j) != out || len(h.docker.deploy.started) != started {
+				t.Fatal(line, step, out)
+			}
+			if out.Info == "ready_to_continue" {
+				// Everything ran. Only the switch is left, and it repeats nothing.
+				if line != syncLine {
+					t.Fatal(line, step, out)
+				}
+				s = applyDeployment(t, h.SiteManager, s, "discard", management.Selection{Candidate: s.Candidate.ID})
+			}
+			s = h.closed(t, 1)
+		}
+		s = launch()
+		in.Candidate = s.Candidate.ID
+	}
+	h.docker.deploy = commandLab{}
+	routes := &brokenRoutes{testRoutes: h.router.(*testRoutes), broken: true}
+	h.router = routes
+	j, r := reviewDeployment(t, h.SiteManager, s, "activate", in)
+	if out := h.Execute(t.Context(), j, r, func() bool { return true }); out != (agent.Result{State: agent.Failed, Info: "ready_to_continue"}) {
+		t.Fatal(out)
+	}
+	routes.broken, in.Omit = false, nil
+	s = applyDeployment(t, h.SiteManager, s, "activate", in)
+	if s.Revision != 2 || len(h.docker.deploy.started) != 2 {
+		t.Fatal(s.Revision, h.docker.deploy.started)
+	}
+}

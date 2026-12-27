@@ -178,7 +178,7 @@ func (s *Store) FinishInterrupted(id, state, result string) error {
 				return s.finishRequest(id, state, result)
 			}
 		}
-		if state == "failed" && (op == "activate" || op == "stage-activate" || op == "stage-promote") {
+		if state == "failed" && (op == "activate" || op == "stage-activate" || op == "stage-promote" || op == "promote") {
 			// Its commands stopped it, and nothing of it is open.
 			if code, e := s.CommandsStopped(id); e != nil {
 				return e
@@ -497,7 +497,7 @@ func (s *Store) UpdateOutcome(id string) (state, result string, err error) {
 			} else if j.Step != "failed" && j.Step != "discarded" {
 				return review()
 			}
-		case j.Operation == "site.migrate", j.Operation == "site.run", j.Operation == commandOp, j.Operation == "site.discard" && j.Step == "discarded":
+		case j.Operation == "site.migrate", j.Operation == "site.run", j.Operation == commandOp, j.Operation == planCommandsOp, j.Operation == "site.discard" && j.Step == "discarded":
 			// The planned stage below tells whether the migration finished.
 		case j.Operation != "site.activate" || j.Step != "failed":
 			return review()

@@ -30,6 +30,7 @@ const (
 	errNeeds32    = agent.Refusal("needs_32")
 	errUnapproved = agent.Refusal("commands_unapproved")
 	errUntested   = agent.Refusal("migration_untested")
+	errNoBackup   = agent.Refusal("migration_needs_deployment")
 	errMigrates   = agent.Refusal("migration_target")
 )
 
@@ -116,6 +117,7 @@ func commandsChanged(db *inventory.Store, s site.Site) (bool, error) {
 	return used != set.Number, err
 }
 
+// listCommands shows a set in a review and reports whether any of it runs.
 func listCommands(p *management.DeploymentPlan, set inventory.SavedCommands, list []site.NumberedCommand, omit []int) (runs bool) {
 	p.Set, p.Approved = set.Number, set.Approved
 	for _, c := range list {
@@ -258,6 +260,8 @@ func (x versionRun) step(ctx context.Context, d commandRunner, c site.NumberedCo
 	}
 	state := inventory.StepOK
 	switch {
+	case r.State == engine.CommandMissing && start == nil:
+		state = inventory.StepUnknown // It started, and somebody removed it.
 	case r.State != engine.CommandDone:
 		state = inventory.StepFailed // It has not started.
 	case r.TimedOut:
@@ -365,6 +369,143 @@ func (m SiteManager) deployCommands(ctx context.Context, db *inventory.Store, s 
 		return errors.Join(agent.Refusal("readiness_failed"), err)
 	}
 	return nil
+}
+
+// newVersion reports a private release whose commands belong to its switch. One
+// that already ran them does not, nor one that only changes the root folder of
+// the version that is online.
+func newVersion(db *inventory.Store, s site.Site) (bool, error) {
+	c := s.Candidate
+	if !s.Container() || !c.Open() {
+		return false, nil
+	}
+	_, known, err := db.VersionDone(c.ID)
+	moved := s.Revision > 0 && c.Image == s.Active.Image && c.Folder != s.Active.Folder
+	return !known && !moved, err
+}
+
+// reviewActivation adds the commands that run before a private release goes
+// online. A migration of production needs a backup, and a site with a private
+// release cannot have one, so it only runs with a deployment. Staging works on
+// copies and needs no backup.
+func reviewActivation(db *inventory.Store, s site.Site, p *management.DeploymentPlan, in management.Selection, stage bool) error {
+	runs, err := newVersion(db, s)
+	if err != nil {
+		return err
+	}
+	if runs {
+		if _, err = reviewCommands(db, s, p, in.Omit); err != nil {
+			return err
+		}
+	}
+	if p.Set == 0 && len(in.Omit) > 0 {
+		return agent.Refusal("stale_plan")
+	}
+	if p.BackupRequired && !stage {
+		return errNoBackup
+	}
+	p.BackupRequired = false
+	return nil
+}
+
+// activateVersion puts a private release online. A new version runs its
+// commands first, and is removed if they do not all end well.
+func (m SiteManager) activateVersion(ctx context.Context, db *inventory.Store, r agent.Request) error {
+	s, err := db.Site(r.Domain)
+	if err != nil {
+		return err
+	}
+	runs, err := newVersion(db, s)
+	if err != nil {
+		return err
+	}
+	set, err := db.Commands(s.ID)
+	if err != nil {
+		return err
+	}
+	if runs && !set.Empty() {
+		if err = m.deployCommands(ctx, db, s, set, r.Selection.Omit, nil); err != nil {
+			return errors.Join(m.discard(context.WithoutCancel(ctx), r.Domain, s.Candidate.ID), err)
+		}
+	}
+	return m.Activate(ctx, r.Domain, r.Selection.Candidate, r.Selection.Visibility, r.ExpectedRevision)
+}
+
+// reviewPromotion returns the commands of production that a promotion runs.
+// The same migration must have ended well in staging, with this exact image.
+func reviewPromotion(db *inventory.Store, prod, stage site.Site, target site.Candidate) (management.CommandReview, error) {
+	var p management.DeploymentPlan
+	if !prod.Container() || target.Image == prod.Active.Image {
+		return p.CommandReview, nil // Only another root folder.
+	}
+	set, err := reviewCommands(db, prod, &p, nil)
+	if err != nil {
+		if errors.Is(err, errUnapproved) {
+			err = errors.Join(err, errors.New("confirm the saved commands of production with your password first"))
+		}
+		return management.CommandReview{}, err
+	}
+	if migrates(p) {
+		tested, err := db.Tested(stage.ID, target.Image, *set.Migration)
+		if err != nil {
+			return management.CommandReview{}, err
+		}
+		if !tested {
+			return management.CommandReview{}, errors.Join(errUntested, errors.New("deploy this version in staging with the same migration command first"))
+		}
+	}
+	return p.CommandReview, nil
+}
+
+// promoteMigration plans the commands of a promotion after its safety backup
+// and runs the migration, while the old version still serves. It returns nil
+// if there are none.
+func (m SiteManager) promoteMigration(ctx context.Context, db *inventory.Store, p PromotionPlan, d candidateEngine) (*versionRun, error) {
+	if p.Commands.Set == 0 {
+		return nil, nil
+	}
+	prod, stage := p.Production, p.Stage
+	set, err := db.Commands(prod.ID)
+	if err != nil {
+		return nil, err
+	}
+	pull, cancel := context.WithTimeout(ctx, 15*time.Minute)
+	defer cancel()
+	image, err := d.Pull(pull, p.Target.Image)
+	if err != nil {
+		return nil, err
+	}
+	// Its release does not exist yet. The web container of staging has the
+	// same image, and tells which programs are in it.
+	prod.Candidate = site.Candidate{Image: p.Target.Image, ImageID: image, Folder: p.Target.Folder, Config: prod.Config, Names: prod.Active.Names}
+	stage.Candidate = stage.Active
+	x, err := m.planVersion(db, prod, stage, "", set, nil, nil)
+	if err == nil {
+		if err = x.check(ctx); err == nil {
+			err = x.run(ctx, isMigration)
+		}
+	}
+	if err != nil {
+		return nil, errors.Join(err, db.SkipRest(x.version))
+	}
+	return &x, nil
+}
+
+// promoted runs the deploy commands in the healthy release of a promotion. If
+// one does not end well the release is removed, and what ran before it stays.
+func (x *versionRun) promoted(ctx context.Context, d candidateEngine, s site.Site) error {
+	x.site = s
+	err := x.db.BindVersion(s, x.version, s.Candidate.ID)
+	if err == nil {
+		err = x.run(ctx, isDeploy)
+	}
+	if err == nil {
+		if err = checkReady(context.WithoutCancel(ctx), d, s); err == nil {
+			return nil
+		}
+		err = errors.Join(agent.Refusal("readiness_failed"), err)
+	}
+	return errors.Join(err, x.db.SkipRest(x.version), removeCandidate(x.db, d, s, "discarded"))
 }
 
 var errStillRuns = errors.New("a command of a deployment still runs; Keelstead waits for it")

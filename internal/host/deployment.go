@@ -380,6 +380,9 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 				return p, invalid
 			}
 			p.Visibility = in.Visibility
+			if e := reviewActivation(db, s, &p, in, stage); e != nil {
+				return p, e
+			}
 			if s.Type == "proxy" {
 				var e error
 				o, e = db.Approved(s, c.Origin.URL)
