@@ -178,6 +178,9 @@ type Response struct {
 	Logs           *LogPage          `json:",omitempty"`
 	Job            *JobStatus        `json:",omitempty"`
 	Commands       *CommandState     `json:",omitempty"`
+	Cron           *CronState        `json:",omitempty"`
+	CronRuns       *CronRuns         `json:",omitempty"`
+	CronRun        *CronRun          `json:",omitempty"`
 	Code           string
 
 	Routing        *RoutingState         `json:",omitempty"`

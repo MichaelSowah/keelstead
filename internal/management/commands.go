@@ -18,8 +18,10 @@ const FieldCommands = "commandSet"
 // only one, so it always asks for the password.
 const SaveCommands = "commands-save"
 
+// commandsAction reports a body that can hold commands.
 func commandsAction(action string) bool {
-	return strings.TrimSuffix(action, "_preview") == SaveCommands
+	action = strings.TrimSuffix(action, "_preview")
+	return action == SaveCommands || action == SaveCron
 }
 
 // CommandState is the newest set of a site. Approved is false after a restore,

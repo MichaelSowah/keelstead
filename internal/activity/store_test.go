@@ -253,7 +253,7 @@ func TestStartsThatDidNotHappen(t *testing.T) {
 	if ok, err := s.StopRun("two", "rollback"); err != nil || !ok {
 		t.Fatal(ok, err)
 	}
-	if list, err := s.SiteRuns("site", noon, noon.Add(time.Hour), 9); err != nil || len(list) != 1 || list[0].Reason != "rollback" {
+	if list, err := s.SiteRuns("site", noon, noon.Add(time.Hour)); err != nil || len(list) != 2 || list[0].Reason != "rollback" || list[1].Reason != "deployment" {
 		t.Fatal(list, err)
 	}
 	check(t, s.EndRun("two", "stopped", "rollback", 143, noon))
@@ -262,5 +262,41 @@ func TestStartsThatDidNotHappen(t *testing.T) {
 	}
 	if _, found, err = s.Run("three"); err != nil || found {
 		t.Fatal(err)
+	}
+}
+
+func TestFailingJobs(t *testing.T) {
+	s, _ := fixture(t)
+	at := noon
+	add := func(job string, states ...string) {
+		for _, state := range states {
+			at = at.Add(time.Minute)
+			r := Run{ID: job + at.String(), Job: job, Site: "site-" + job, Due: at, Started: at}
+			if state == "skipped" {
+				check(t, s.SkipRun(r, "busy", at))
+				continue
+			}
+			check(t, s.BeginRun(r))
+			if state != "running" {
+				check(t, s.EndRun(r.ID, state, "", -1, at))
+			}
+		}
+	}
+	add("bad", "ok", "failed", "timed_out", "skipped", "stopped", "failed", "interrupted", "running")
+	add("two", "failed", "failed")
+	add("good", "failed", "failed", "failed", "ok")
+	add("old", "failed", "failed", "ok", "failed", "failed")
+	got, err := s.FailingJobs()
+	if err != nil || len(got) != 1 || !got["bad"] {
+		t.Fatal(got, err)
+	}
+	if r, found, err := s.LastRun("bad"); err != nil || !found || r.State != "running" {
+		t.Fatal(r, err)
+	}
+	if _, found, err := s.LastRun("none"); err != nil || found {
+		t.Fatal(err)
+	}
+	if jobs, err := s.Jobs("site-two"); err != nil || len(jobs) != 1 || jobs[0] != "two" {
+		t.Fatal(jobs, err)
 	}
 }

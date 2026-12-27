@@ -34,6 +34,8 @@ type SiteItem struct {
 	State        string  `json:"state"`
 	LastBackupAt *string `json:"lastBackupAt"`
 	Workers      string  `json:"workers"`
+	// Cron jobs that are on and whose last three runs failed, by name.
+	CronFailing []string `json:"cronFailing,omitempty"`
 }
 type Page struct {
 	Items      []SiteItem `json:"items"`
@@ -317,7 +319,8 @@ type LogPage struct {
 	Truncated  bool      `json:"truncated"`
 }
 
-// LogLine is one line: Stream is "out" or "err".
+// LogLine is one line: Stream is "out" or "err", or "cron" for the runs of the
+// cron jobs. Those have the job in front of the text.
 type LogLine struct {
 	Time   string `json:"time"`
 	Stream string `json:"stream"`
@@ -330,9 +333,13 @@ var LogLimits = map[string]int{"5": 5, "10": 10, "100": 100, "500": 500, "1000":
 
 const LogBytes = 1 << 20
 
+// CronLogs ends the view of a page that shows the runs of the cron jobs
+// instead of the application.
+const CronLogs = "/cron"
+
 // LogView splits a logs view into its day and line count.
 func LogView(view string) (day string, lines int, ok bool) {
-	day, count, _ := strings.Cut(view, "/")
+	day, count, _ := strings.Cut(strings.TrimSuffix(view, CronLogs), "/")
 	lines = LogLimits[count]
 	return day, lines, (day == "today" || day == "yesterday") && lines > 0
 }
@@ -394,6 +401,11 @@ var AuditEvents = map[string]bool{
 	"database-user-remove.accepted": true, "database-user-remove.transition": true,
 	"database-app-password.accepted": true, "database-app-password.transition": true,
 	"commands-save.accepted": true, "commands-save.transition": true,
+	"cron-save.accepted": true, "cron-save.transition": true,
+	"cron-remove.accepted": true, "cron-remove.transition": true,
+	"cron-pause.accepted": true, "cron-pause.transition": true,
+	"cron-resume.accepted": true, "cron-resume.transition": true,
+	"cron.run": true, "cron.stop": true,
 	"uploads-enable.accepted": true, "uploads-enable.transition": true,
 	"routing-apply.accepted": true, "routing-apply.transition": true,
 	"stage-prepare.accepted": true, "stage-prepare.transition": true,
@@ -750,7 +762,13 @@ func parseRead(r *http.Request, req *Request) {
 			}
 			return
 		}
-		for suffix, action := range map[string]string{"/routing": "routing", "/commands": "commands", "/sources": "sources", "/activity": "activity", "/candidate": "candidate", "/ci": "ci", "/rollback/preview": "rollback_preview", "/releases": "releases", "/domains": "domains", "/databases": "databases", "/backups": "backups", "/processes": "processes", "/settings": "settings", "/staging": "staging"} {
+		if id, job, ok := strings.Cut(rest, "/cron/"); ok {
+			if job, ok = strings.CutSuffix(job, "/runs"); ok && len(id) == 36 && len(job) == 36 && !strings.Contains(id+job, "/") {
+				req.Action, req.Target, req.View = "cron_runs", id, job
+			}
+			return
+		}
+		for suffix, action := range map[string]string{"/routing": "routing", "/commands": "commands", "/cron": "cron", "/sources": "sources", "/activity": "activity", "/candidate": "candidate", "/ci": "ci", "/rollback/preview": "rollback_preview", "/releases": "releases", "/domains": "domains", "/databases": "databases", "/backups": "backups", "/processes": "processes", "/settings": "settings", "/staging": "staging"} {
 			if id, ok := strings.CutSuffix(rest, suffix); ok && len(id) == 36 && !strings.Contains(id, "/") {
 				req.Action, req.Target = action, id
 				return
@@ -765,20 +783,27 @@ func parseRead(r *http.Request, req *Request) {
 	}
 }
 
-// Accept day=D and lines=N, both required, and an optional cursor=C, each
+// Accept day=D and lines=N, both required, and optional source=cron and
+// cursor=C, each
 // at most once, in any order, without percent-encoding.
 func parseLogs(raw, id string, req *Request) {
 	values := map[string]string{}
 	for _, part := range strings.Split(raw, "&") {
 		key, value, ok := strings.Cut(part, "=")
-		if _, seen := values[key]; !ok || seen || strings.ContainsAny(value, "&;=%+/") || key != "day" && key != "lines" && key != "cursor" {
+		if _, seen := values[key]; !ok || seen || strings.ContainsAny(value, "&;=%+/") || key != "day" && key != "lines" && key != "cursor" && key != "source" {
 			return
 		}
 		values[key] = value
 	}
 	view := values["day"] + "/" + values["lines"]
-	if _, _, ok := LogView(view); !ok {
+	if _, _, ok := LogView(view); !ok || strings.HasSuffix(view, CronLogs) {
 		return
+	}
+	if source, ok := values["source"]; ok {
+		if source != "cron" {
+			return
+		}
+		view += CronLogs
 	}
 	if c, ok := values["cursor"]; ok && len(c) != LogCursorSize {
 		return

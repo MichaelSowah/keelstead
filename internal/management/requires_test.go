@@ -21,7 +21,9 @@ var approvedRequirements = map[string]string{
 	"setup": "", "setup-continue": "",
 	// v0.4.4: the password approves saved commands, also in a creation form.
 	"commands-save": "password",
-	"env-set":       "password", "env-unset": "password",
+	// v0.4.4: a cron job is a saved command too. Its removal takes its history.
+	"cron-save": "password", "cron-remove": "", "cron-pause": "", "cron-resume": "",
+	"env-set": "password", "env-unset": "password",
 	"worker-enable": "", "worker-disable": "", "worker-scale": "", "scheduler-enable": "", "scheduler-disable": "",
 	"site-schedule": "", "host-schedule": "", "site-unschedule": "password", "host-unschedule": "password",
 	"host-backup": "", "site-backup-offsite": "", "site-push": "", "host-push": "", "site-verify": "", "host-verify": "",

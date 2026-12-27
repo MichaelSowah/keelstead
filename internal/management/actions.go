@@ -235,6 +235,8 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 			verb = "preview_open"
 		} else if name == "routing/draft" {
 			verb = RoutingSaveAction
+		} else if name == "cron/run" || name == "cron/stop" {
+			verb = strings.Replace(name, "/", "_", 1)
 		} else if !DeploymentAction(verb) && (verb != "rollback" || preview) {
 			return
 		}
@@ -258,7 +260,7 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 	}
 	key := r.Header.Get("Idempotency-Key")
 	open := op == "preview_open" || op == "preview_address"
-	if open || op == "image_lookup" || op == RoutingSaveAction || op == "env-set_cancel" || strings.HasSuffix(op, "_preview") {
+	if open || op == "image_lookup" || op == RoutingSaveAction || op == CronStop || op == "env-set_cancel" || strings.HasSuffix(op, "_preview") {
 		if len(r.Header.Values("Idempotency-Key")) != 0 {
 			return
 		}
@@ -313,6 +315,10 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 	}
 	if op == "image_lookup" {
 		if _, ok := LookupBody(data); !ok {
+			return
+		}
+	} else if DirectCronAction(op) {
+		if _, ok := CronTarget(data); !ok {
 			return
 		}
 	} else if op == RoutingSaveAction {

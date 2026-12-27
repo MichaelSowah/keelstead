@@ -61,6 +61,7 @@ func (m SiteManager) newCronAgent() *cronAgent {
 func (m SiteManager) serveCron(ctx context.Context) {
 	c := m.newCronAgent()
 	defer c.all.Wait()
+	m.forgetLeftJobs(ctx)
 	for {
 		c.wake(ctx, time.Now())
 		now := time.Now()

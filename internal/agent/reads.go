@@ -80,7 +80,7 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 	bare := r.Action == "recent_releases" || r.Action == "server" || r.Action == "services" || r.Action == "server_backups" || r.Action == "storage" || r.Action == "audit" || r.Action == "server_settings" || history
 	logs := r.Action == "logs"
 	if len(r.Password) != 0 || !catalogue && (!list && !logs && r.Cursor != "" || (list || bare) && r.Target != "" ||
-		(r.Action != "staging" && r.Action != "processes" && r.Action != "settings" && (r.Action == "jobs" || history || logs) != (r.View != "")) ||
+		(r.Action != "staging" && r.Action != "processes" && r.Action != "settings" && (r.Action == "jobs" || history || logs || r.Action == "cron_runs") != (r.View != "")) ||
 		history && management.HistoryRanges[r.View] == 0) {
 		return a.deny(ctx, "invalid"), nil
 	}
@@ -193,6 +193,11 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 			list.Items = []management.RecoveryPoint{}
 		}
 		res.Backups = &list
+	case "cron", "cron_runs":
+		if res, err = a.cronRead(ctx, r); err == nil && res.Code != "" && res.Code != r.Action {
+			return res, nil
+		}
+		res.Code = r.Action
 	case "commands":
 		res.Commands, err = commandState(ctx, reader, r.Target)
 	case "databases":
@@ -422,7 +427,7 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 				"migration_failed", "migration_target", "database_not_empty", "switch_failed", "schedule_failed", "setup_interrupted", "setup_upgrade", "site_stopped", "candidate_pending", "pdo_pgsql_missing", "php_unsupported",
 				"publish_failed", "https_failed", "dns_missing", "dns_unavailable", "settings_pending", "setup_pending",
 				"restart_failed", "deployment_required", "user_incomplete", "user_limit", "name_taken", "name_reserved", "database_upgrade", "engine_missing", "mysql_driver_missing",
-				"command_failed", "command_timeout", "command_unknown", "program_missing", "commands_unapproved", "migration_untested", "migration_needs_deployment", "job_running",
+				"command_failed", "command_timeout", "command_unknown", "program_missing", "commands_unapproved", "migration_untested", "migration_needs_deployment", "job_running", "cron_unapproved", "cron_limit",
 				"domain_failed", "needs_32", "domain_limit", "certificate_waiting", "key_mismatch", "not_covered", "expired", "chain_broken", "key_protected", "covers_other_site", "still_listed", "draft_changed", "route_failed", "rule_health":
 				out.ResultCode = result
 			}
@@ -647,7 +652,15 @@ func (a *authenticator) logs(ctx context.Context, reader managementReader, d [32
 		return nil, "busy", nil
 	}
 	defer a.logReads.Unlock()
-	page, before, err := reader.ManagementLogs(ctx, r.Target, since, until, limit)
+	read := reader.ManagementLogs
+	if strings.HasSuffix(r.View, management.CronLogs) {
+		host, err := a.cronHost()
+		if err != nil {
+			return nil, "", err
+		}
+		read = host.ManagementCronLogs
+	}
+	page, before, err := read(ctx, r.Target, since, until, limit)
 	if err != nil {
 		return nil, "", err
 	}

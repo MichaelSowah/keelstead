@@ -205,7 +205,7 @@ func (s *Store) FinishInterrupted(id, state, result string) error {
 			}
 		}
 		switch strings.TrimPrefix(op, "stage-") {
-		case "worker-scale", "worker-disable", "scheduler-disable", "worker-enable", "scheduler-enable", "env-set", "env-unset", "uploads-enable", "commands-save", "approve-repository", "approve-origin", "memory", "discard", "launch", "root", "activate", "restart", "stop", "start":
+		case "worker-scale", "worker-disable", "scheduler-disable", "worker-enable", "scheduler-enable", "env-set", "env-unset", "uploads-enable", "commands-save", "cron-save", "cron-remove", "cron-pause", "cron-resume", "approve-repository", "approve-origin", "memory", "discard", "launch", "root", "activate", "restart", "stop", "start":
 			jobs, e := s.RequestJobs(id)
 			if e != nil {
 				return e
@@ -229,6 +229,10 @@ func (s *Store) FinishInterrupted(id, state, result string) error {
 					}
 				case "commands-save":
 					if j.Operation == saveCommandsOp && j.Step == "complete" && result == "complete" {
+						return s.finishRequest(id, state, result)
+					}
+				case "cron-save", "cron-remove", "cron-pause", "cron-resume":
+					if j.Operation == CronOperation && j.Step == "complete" && result == "complete" {
 						return s.finishRequest(id, state, result)
 					}
 				case "memory":

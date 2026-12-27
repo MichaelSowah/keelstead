@@ -64,6 +64,9 @@ type Selection struct {
 	Omit []int `json:"omit,omitempty"`
 	// The commands to save.
 	CommandSet *site.CommandSet `json:"commandSet,omitempty"`
+	// The scheduled job to save, or the ID of the one to change.
+	Cron    *CronInput `json:"cron,omitempty"`
+	CronJob string     `json:"jobId,omitempty"`
 	// The public name of a private site that goes online.
 	Address string `json:"domain,omitempty"`
 	// The creation form of a new site, or the values Continue asked for.
@@ -196,6 +199,7 @@ type DeploymentPlan struct {
 	MissingKey bool     `json:"missingKey,omitempty"`
 
 	CommandReview
+	Cron *CronReview `json:"cron,omitempty"`
 
 	Publish bool   `json:"publish"`
 	Plan    string `json:"planDigest"`
@@ -313,8 +317,10 @@ func Requires(p DeploymentPlan) []string {
 		domain, password = p.Publish, p.Publish || p.Migrate
 	case "update", "setup-continue", "stage-activate":
 		domain, password = false, p.Migrate
-	case SaveCommands:
+	case SaveCommands, SaveCron:
 		domain = false
+	case RemoveCron, PauseCron, ResumeCron:
+		domain, password = false, false
 	case "setup":
 		// Saving commands always needs it.
 		domain, password = false, len(p.Commands) > 0
@@ -342,7 +348,7 @@ func Requires(p DeploymentPlan) []string {
 }
 
 func DeploymentAction(op string) bool {
-	if ExpiryAction(op) || ScheduleAction(op) || BackupAction(op) || DatabaseAction(op) || ConfigAction(op) || ProcessAction(op) || NameAction(op) {
+	if ExpiryAction(op) || ScheduleAction(op) || BackupAction(op) || DatabaseAction(op) || ConfigAction(op) || ProcessAction(op) || NameAction(op) || CronAction(op) {
 		return true
 	}
 	if StageVerb(op) != op {
@@ -515,6 +521,13 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 		ok = ok && (!take("restart") || in.Restart)
 	case SaveCommands:
 		ok = take("commandSet") && selectedCommands(raw, &in.Selection)
+	case SaveCron:
+		ok = take("cron")
+		if ok {
+			in.Cron, ok = parseCron(raw)
+		}
+	case RemoveCron, PauseCron, ResumeCron:
+		ok = take("jobId") && backup.ValidID(in.CronJob)
 	case "uploads-enable":
 		ok = true
 	case RoutingApply:

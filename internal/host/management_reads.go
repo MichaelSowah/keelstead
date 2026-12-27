@@ -83,9 +83,10 @@ func (m SiteManager) ManagementList(ctx context.Context, after string, limit int
 		return nil, err
 	}
 	health := m.workerHealth(ctx, rows, procs)
+	failing := m.failingCron(ctx)
 	items = make([]management.SiteItem, 0, len(rows))
 	for _, s := range rows {
-		item := management.SiteItem{PHPVersion: activePHP(s), Summary: summary(s), Environment: environmentOf(s), State: siteState(s), Workers: health[s.ID]}
+		item := management.SiteItem{PHPVersion: activePHP(s), Summary: summary(s), Environment: environmentOf(s), State: siteState(s), Workers: health[s.ID], CronFailing: failing[s.ID]}
 		if at, ok := backups[[2]string{s.ServerID, s.ID}]; ok {
 			stamp := at.UTC().Format(time.RFC3339)
 			item.LastBackupAt = &stamp

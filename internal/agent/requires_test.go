@@ -38,6 +38,8 @@ func TestActionRequirements(t *testing.T) {
 		{op: "approve-origin", body: M{"origin": "https://example.test"}, want: []string{"domain", "password"}},
 		{op: "commands-save", body: M{"commandSet": M{"migration": nil, "commands": []M{{"text": "php glueful cache:clear", "limit": 5}}}}, want: []string{"password"}},
 		{op: "commands-save", body: M{"commandSet": M{"migration": M{"text": "php glueful migrate:run", "limit": 15}, "commands": []M{}}}, want: []string{"password"}},
+		{op: "cron-save", body: M{"cron": M{"name": "Reports", "schedule": "0 6 * * *", "command": M{"text": "php glueful reports:send", "limit": 60}, "on": true}}, want: []string{"password"}},
+		{op: "cron-remove", body: M{"jobId": id}}, {op: "cron-pause", body: M{"jobId": id}}, {op: "cron-resume", body: M{"jobId": id}},
 		{op: "update", body: M{"digest": image, "backup": true, "omit": []int{0, 2}}},
 		{op: "database-create", body: M{"name": "orders"}},
 		{op: "database-user-add", body: M{"database": "orders", "name": "anna", "permission": "write"}, want: []string{"password"}},
