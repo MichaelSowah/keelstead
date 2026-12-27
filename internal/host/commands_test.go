@@ -1311,3 +1311,90 @@ func TestRestoredCommandsWait(t *testing.T) {
 		t.Fatalf("%+v", state)
 	}
 }
+
+// Docker accepted the start, and then nobody finds the container. The command
+// may have changed data, so its end is unknown.
+func TestCommandVanishes(t *testing.T) {
+	h, s := commandsLab(t)
+	h.docker.deploy.at = func(at, line string) {
+		if at == "start" && line == clearLine {
+			clear(h.docker.deploy.runs)
+		}
+	}
+	j, out := h.update(t, s, deploying())
+	if out != (agent.Result{State: agent.Failed, Info: "command_unknown"}) || !strings.HasPrefix(h.results(t, j.ID), "0 ok 0, 1 unknown") {
+		t.Fatal(out, h.results(t, j.ID))
+	}
+	h.closed(t, 1)
+}
+
+// A command can break the version that waits. It must not go online then.
+func TestCommandsBreakTheVersion(t *testing.T) {
+	h, s := commandsLab(t)
+	port := h.docker.port
+	h.docker.deploy.at = func(at, line string) {
+		if at == "ended" && line == syncLine {
+			h.docker.port++
+		}
+	}
+	j, out := h.update(t, s, deploying())
+	h.docker.port = port
+	if out != (agent.Result{State: agent.Failed, Info: "readiness_failed"}) || h.results(t, j.ID) != "0 ok 0, 1 ok 0, 2 ok 0" {
+		t.Fatal(out, h.results(t, j.ID))
+	}
+	h.closed(t, 1)
+
+	h, prod, st := stagedLab(t)
+	st = h.stageLaunch(t, st, secondDigest)
+	applyDeployment(t, h.SiteManager, st, "stage-activate", onStage(st))
+	port = h.docker.port
+	h.docker.deploy.at = func(at, line string) {
+		if at == "ended" && line == syncLine {
+			h.docker.port++
+		}
+	}
+	j, r := reviewDeployment(t, h.SiteManager, prod, "stage-promote", management.Selection{})
+	out = h.Execute(t.Context(), j, r, func() bool { return true })
+	h.docker.port = port
+	now, e := h.recorded(prod.Domain)
+	must(t, e)
+	if out.State != agent.Failed || out.Info != "readiness_failed" || now.Active != prod.Active || now.Candidate.Open() {
+		t.Fatal(out, now)
+	}
+}
+
+// An agent that is told to stop finishes what it started. The command is
+// neither ended nor left without a result.
+func TestCommandSurvivesCancel(t *testing.T) {
+	h, s := commandsLab(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	h.docker.deploy.at = func(at, line string) {
+		if at == "wait" && line == clearLine {
+			cancel()
+		}
+	}
+	j, r := reviewDeployment(t, h.SiteManager, s, "update", deploying())
+	h.Execute(ctx, j, r, func() bool { return true })
+	if got := h.results(t, j.ID); !strings.HasPrefix(got, "0 ok 0, 1 ok 0") {
+		t.Fatal(got)
+	}
+}
+
+// Another root folder of the version that is online is not a new version.
+func TestFolderChangeRunsNoCommands(t *testing.T) {
+	h, _, st := stagedLab(t)
+	st = h.stageLaunch(t, st, secondDigest)
+	st = applyDeployment(t, h.SiteManager, st, "stage-activate", onStage(st))
+	h.docker.deploy.started = nil
+	st = applyDeployment(t, h.SiteManager, st, "stage-root", management.Selection{Folder: choose("web")})
+	p, _, e := h.ManagementDeployment(t.Context(), st.ID, "stage-activate", onStage(st))
+	must(t, e)
+	if len(p.Commands) != 0 {
+		t.Fatal("offers commands", p.Commands)
+	}
+	revision := st.Revision
+	st = applyDeployment(t, h.SiteManager, st, "stage-activate", onStage(st))
+	if st.Revision != revision+1 || st.Active.Folder != "web" || h.docker.deploy.started != nil {
+		t.Fatal(st.Revision, st.Active.Folder, h.docker.deploy.started)
+	}
+}
