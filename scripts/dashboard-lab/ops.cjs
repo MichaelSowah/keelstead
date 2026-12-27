@@ -239,6 +239,54 @@ module.exports = async function siteOps({p,base,site,report,check,sizes,dialog,s
   used.stop()
   assert.deepEqual([used.list.length,new Set(used.list).size],[2,1])
   assert(!(await kept()).includes(secret))
+  // A save that waits behind another change frees the form. What is typed then
+  // stays when the save ends, and can be saved itself.
+  const save = async (value,scope=commands) => {
+    await text('Command 1',scope).fill(value)
+    await operator(scope)
+    await button('Save commands',scope).click()
+  }
+  const saved = scope => scope.getByText('Commands saved. Nothing ran.').waitFor({timeout:20000})
+  await p.evaluate(() => {
+    const send = window.fetch
+    window.held = true
+    window.fetch = async (...args) => {
+      const r = await send(...args)
+      if (!window.held || !/\/jobs\/[0-9a-f-]{36}$/.test(String(args[0]))) return r
+      return new Response(JSON.stringify({...await r.json(),state:'queued'}),{headers:{'Content-Type':'application/json'}})
+    }
+  })
+  await save('php artisan app:one')
+  await commands.getByText(/It starts after the current change/).waitFor({timeout:25000})
+  await text('Command 1').fill('php artisan app:two')
+  const read = p.waitForResponse(r => r.request().method()==='GET' && r.url().endsWith('/commands'),{timeout:20000})
+  await p.evaluate(() => { window.held = false })
+  assert.equal((await (await read).json()).commands[0].text,'php artisan app:one')
+  await operator(commands)
+  assert.equal(await text('Command 1').inputValue(),'php artisan app:two')
+  assert.equal(await commands.getByText('Commands saved. Nothing ran.').count(),0)
+  await button('Save commands',commands).click()
+  await saved(commands)
+  // Another tab saves first. This one keeps its typing and says so.
+  await text('Command 1').fill('php artisan app:mine')
+  const other = await p.context().newPage()
+  await other.goto(base+page(0)+'#deployments')
+  const theirCard = other.locator('#commands')
+  await theirCard.waitFor()
+  if (await theirCard.locator('.panel-toggle').getAttribute('aria-expanded') === 'false') await theirCard.locator('.panel-toggle').click()
+  await save('php artisan app:theirs',theirCard)
+  await saved(theirCard)
+  await other.close()
+  await operator(commands)
+  await button('Save commands',commands).click()
+  await commands.getByText('Someone saved other commands in the meantime.').waitFor()
+  assert.equal(await text('Command 1').inputValue(),'php artisan app:mine')
+  assert(await button('Save commands',commands).isDisabled())
+  await sizes('ops-commands-two-tabs',async () => {})
+  await button('Load the saved commands',commands).click()
+  assert.equal(await text('Command 1').inputValue(),'php artisan app:theirs')
+  await save('false --now')
+  await saved(commands)
   // Deploy update lists them. A failed one says so, with its output as text.
   const repo = 'registry.example.com/team/app', digest = 'sha256:'+'b'.repeat(64)
   const form = async () => {
