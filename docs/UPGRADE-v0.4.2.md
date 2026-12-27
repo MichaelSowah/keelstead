@@ -1,6 +1,6 @@
 # Upgrade Keelstead from v0.4.1 to v0.4.2
 
-> **v0.4.2 is not released yet.** These steps were tried on local test servers only. The [rehearsal on the test server](REHEARSAL-v0.4.2.md) is still open. Keelstead has no stable public release yet.
+> **v0.4.2 is not released yet.** These steps passed on local test servers and in the [rehearsal on the test server](milestones/v0.4.2.md#vps-rehearsal-passed--27-december-2026). Only the offline restore to go back from 30 was not repeated on the test server. Keelstead has no stable public release yet.
 
 **Installing v0.4.2 and upgrading the inventory are separate decisions.** On inventory 29 you can run v0.4.2 as long as you like and still return to v0.4.1. Schema 30 is **one-way**. The queue stays at schema 6.
 
