@@ -106,6 +106,24 @@ test('the result of a job names what happened', () => {
   assert.match(jobResult('failed', 'name_taken', 'database-create'), /database/)
 })
 
+test('a promotion that stopped after its migration says what stays and why', () => {
+  const said = (more) => jobResult('failed', 'migrated_not_switched', 'stage-promote', more)
+  const main = 'The saved migration already ran on the production database, and its changes stay there. The old version is still online. No other command of the new version will run. '
+  const backup = 'A verified backup was made before the migration. Find it under Backups.'
+  assert.equal(said(), main + backup)
+  assert.equal(said({ cause: 'readiness_failed' }), main + 'The new version did not pass its health check. ' + backup)
+  assert.equal(said({ cause: 'checks_failed', failure: {} }), main + 'The new version did not pass its health check. ' + backup)
+  assert.equal(said({ cause: 'readiness_failed', failure: { port: 3000, healthPath: '/up' } }), main + 'No answer on port 3000 at /up. ' + backup)
+  assert.match(said({ cause: 'image_pull_failed' }), /Could not pull or verify/)
+  // The word covers memory and network addresses.
+  assert.match(said({ cause: 'capacity' }), /not enough memory or network addresses/)
+  // Nothing may say that nothing was changed, and an unknown reason stays out.
+  for (const cause of ['start_failed', 'storage', 'credential_refused', 'image_private', 'registry_unreachable', 'worker_drain_pending', 'job_running', 'program_missing', 'route_failed', 'newer_code', 'toString', '', 7, null]) {
+    assert.doesNotMatch(said({ cause }), /nothing was|settings|_|draft|try again/i, String(cause))
+    assert(said({ cause }).startsWith(main) && said({ cause }).endsWith(backup), String(cause))
+  }
+  assert.equal(said({ cause: 'newer_code' }), said())
+})
 test('needs attention names an imported certificate before and after its end', () => {
   const row = (more) => ({ name: 'a.test', source: 'imported', status: 'issued', expiresAt: '2099-01-01', ...more })
   assert.equal(certificateIssue(row()), '')
