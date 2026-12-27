@@ -1,7 +1,7 @@
 <script setup>
 import { ref, computed } from 'vue'
 import { line, lineError } from './commands.js'
-import { schedules, nextRuns, fields, runLabel, reasons } from './cron.js'
+import { schedules, nextRuns, fields, runLabel, reasonText } from './cron.js'
 import { submitted } from './access.js'
 import TaskDialog from './TaskDialog.vue'
 import OperatorFields from './OperatorFields.vue'
@@ -15,6 +15,8 @@ const draft = ref(),
 const titles = { add: 'Add cron job', edit: 'Edit cron job', remove: 'Remove cron job', runs: 'Runs' }
 const expression = computed(() => schedules[draft.value.template] || custom.value.join(' '))
 const next = computed(() => nextRuns(expression.value))
+// A list that is read again has new rows. The open runs stay the current ones.
+const runs = computed(() => props.model.rows.find((r) => r.id === draft.value.id)?.runs || [])
 const nameError = computed(() =>
   !draft.value.name.trim()
     ? 'Enter a job name.'
@@ -22,12 +24,15 @@ const nameError = computed(() =>
       ? 'This name is already in use.'
       : ''
 )
+// A restore brings a job back switched off, until a person approves it.
+const unapproved = 'Save it again with your password before it runs.'
 const editing = computed(() => ['add', 'edit'].includes(kind.value))
 function open(k, row) {
   emit('close')
   kind.value = k
   draft.value = row ? { ...row } : { template: 'Daily', name: '', on: true, command: line('', 60) }
   custom.value = (row?.expression || '0 0 * * *').split(' ')
+  if (k === 'runs') emit('action', 'runs', { id: row.id })
 }
 function close() {
   kind.value = ''
@@ -53,17 +58,20 @@ function send(e) {
     >
     <p v-else-if="model.loading" role="status">Loading cron jobs…</p>
     <template v-else>
+      <p v-if="model.locked" class="banner" role="status">{{ model.locked }}</p>
+      <p v-if="model.clockBackUntil" class="banner" role="status">The server’s clock went back. Jobs start again at {{ model.clockBackUntil }} UTC.</p>
       <div class="taskRow">
         <strong>All times are UTC.</strong><small>{{ model.rows.length }} of 20</small
         ><UButton
           class="btn"
           variant="link"
-          :disabled="model.busy || model.rows.length >= 20"
+          :disabled="model.busy || !!model.locked || model.rows.length >= 20"
           @click="open('add')"
           >Add cron job</UButton
         >
       </div>
-      <p v-if="!kind && (model.error || model.done)" role="status">{{ model.error || model.done }}</p>
+      <p v-if="!kind && model.error" role="alert">{{ model.error }}</p>
+      <p v-else-if="!kind && model.done" role="status">{{ model.done }}</p>
       <p class="taskHint taskGap" v-if="!model.rows.length">No cron jobs yet.</p>
       <div class="taskTable" v-else>
         <table>
@@ -98,34 +106,39 @@ function send(e) {
                 {{
                   j.running
                     ? 'Running'
+                    : j.waiting
+                      ? 'Waiting'
                     : !j.on
                       ? 'Off'
                       : paused || j.paused
                         ? 'Paused during deployment'
                         : 'On'
-                }}
+                }}<small v-if="j.approved === false">{{ unapproved }}</small>
               </td>
               <td>
                 <div class="taskRow">
                   <UButton
                     class="link"
                     variant="link"
-                    :disabled="model.busy || (!j.running && (paused || j.paused))"
+                    :disabled="model.busy || !!j.waiting || (!j.running && (paused || j.paused || j.approved === false))"
+                    :aria-label="(j.running ? 'Stop ' : 'Run now ') + j.name"
                     @click="emit('action', j.running ? 'stop' : 'run', { id: j.id })"
                     >{{ j.running ? 'Stop' : 'Run now' }}</UButton
                   >
-                  <UButton class="link" variant="link" @click="open('runs', j)">Output</UButton>
-                  <UButton class="link" variant="link" :disabled="j.running" @click="open('edit', j)"
+                  <UButton class="link" variant="link" :aria-label="'Output ' + j.name" @click="open('runs', j)">Output</UButton>
+                  <UButton class="link" variant="link" :disabled="j.running" :aria-label="'Edit ' + j.name" @click="open('edit', j)"
                     >Edit</UButton
                   >
                   <UButton
                     class="link"
                     variant="link"
-                    :disabled="model.busy"
+                    :disabled="model.busy || (!j.on && j.approved === false)"
+                    :title="!j.on && j.approved === false ? unapproved : undefined"
+                    :aria-label="(j.on ? 'Turn off ' : 'Turn on ') + j.name"
                     @click="emit('action', j.on ? 'pause' : 'resume', { id: j.id })"
                     >{{ j.on ? 'Turn off' : 'Turn on' }}</UButton
                   >
-                  <UButton class="link red" variant="link" :disabled="j.running" @click="open('remove', j)"
+                  <UButton class="link red" variant="link" :disabled="j.running" :aria-label="'Remove ' + j.name" @click="open('remove', j)"
                     >Remove</UButton
                   >
                 </div>
@@ -183,12 +196,14 @@ function send(e) {
         <p v-else-if="kind === 'remove'">Remove {{ draft.name }} and its run history?</p>
         <template v-else>
           <strong>{{ draft.name }} · Last 50 runs · UTC</strong>
-          <p v-if="!draft.runs.length">No runs yet.</p>
-          <details class="taskLine" v-for="r in draft.runs.slice(0, 50)">
+          <p v-if="model.reading && runs.length < 2" role="status">Loading runs…</p>
+          <p v-else-if="!runs.length">No runs yet.</p>
+          <details class="taskLine" v-for="r in runs.slice(0, 50)">
             <summary>
               {{ r.start }} · {{ runLabel[r.state] }} · Exit {{ r.exitCode ?? '—' }} · {{ r.duration }}
             </summary>
-            <p v-if="r.reason">{{ reasons[r.reason] || r.reason }}</p>
+            <p v-if="r.reason">{{ reasonText(r.reason) }}</p>
+            <small v-if="r.outputCut">Only the last part is kept.</small>
             <CopyCommand v-if="r.output" :command="r.output" />
             <p v-else>No output.</p>
           </details>

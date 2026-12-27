@@ -4,6 +4,8 @@ Keelstead is a free, open-source, self-hosted platform for deploying, managing a
 
 Use Keelstead to rehearse a PHP upgrade. Clone a site into private staging, test a newer PHP version, promote the exact image that passed and roll back the code while keeping new orders and uploads. Go and Node.js services, static websites, prebuilt HTTP images and reverse proxies share the same release history and routing controls.
 
+**[v0.4.4 released and tagged](docs/milestones/v0.4.4.md#package-identity) · 27 December 2026.** Give a site more than one domain, change the main one and use your own certificate. Set redirects, rewrites, headers and access logs, with a review before each change. Run your own commands with a deployment, as cron jobs or as workers. Read the [upgrade guide](docs/UPGRADE-v0.4.4.md) first: the new inventory version is one-way.
+
 **[v0.4.3 released and tagged](docs/milestones/v0.4.3.md#package-identity) · 27 December 2026.** Protect the dashboard with two-factor login. Use private Docker images with one saved login per registry. Change the port, health path, memory limit and grace period of a running site, and go back with a rollback. Read the [upgrade guide](docs/UPGRADE-v0.4.3.md) first: the new inventory version is one-way.
 
 **[v0.4.2 released and tagged](docs/milestones/v0.4.2.md#package-identity) · 27 December 2026.** Create PostgreSQL and MySQL databases with the names you choose, several for one site. Give a person or a tool its own database user and connect from your own computer. Change a variable with **Save and restart**. Includes security fixes. Read the [upgrade guide](docs/UPGRADE-v0.4.2.md) first: the new inventory version is one-way.

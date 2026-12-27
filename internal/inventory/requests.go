@@ -144,6 +144,15 @@ func (s *Store) FinishInterrupted(id, state, result string) error {
 				return s.finishRequest(id, state, result)
 			}
 		}
+		if op == "routing-apply" {
+			st, info, e := s.RoutingOutcome(id)
+			if e != nil {
+				return e
+			}
+			if st == state && info == result {
+				return s.finishRequest(id, state, result)
+			}
+		}
 		if op == "retire" || op == "stage-retire" {
 			st, info := s.RetirementOutcome(id)
 			if st == state && info == result {
@@ -172,6 +181,15 @@ func (s *Store) FinishInterrupted(id, state, result string) error {
 				return s.finishRequest(id, state, result)
 			}
 		}
+		if nameOperation(op) {
+			st, info, e := s.DomainOutcome(op, id)
+			if e != nil {
+				return e
+			}
+			if st == state && info == result {
+				return s.finishRequest(id, state, result)
+			}
+		}
 		if op == "env-set" || op == "env-unset" {
 			st, info, e := s.SaveOutcome(id)
 			if e != nil {
@@ -184,8 +202,16 @@ func (s *Store) FinishInterrupted(id, state, result string) error {
 				return s.finishRequest(id, state, result)
 			}
 		}
+		if state == "failed" && (op == "activate" || op == "stage-activate" || op == "stage-promote" || op == "promote") {
+			// Its commands stopped it, and nothing of it is open.
+			if code, e := s.CommandsStopped(id); e != nil {
+				return e
+			} else if code != "" && code == result {
+				return s.finishRequest(id, state, result)
+			}
+		}
 		switch strings.TrimPrefix(op, "stage-") {
-		case "worker-scale", "worker-disable", "scheduler-disable", "worker-enable", "scheduler-enable", "env-set", "env-unset", "uploads-enable", "approve-repository", "approve-origin", "memory", "discard", "launch", "root", "activate", "restart", "stop", "start":
+		case "worker-save", "worker-scale", "worker-disable", "scheduler-disable", "worker-enable", "scheduler-enable", "env-set", "env-unset", "uploads-enable", "commands-save", "cron-save", "cron-remove", "cron-pause", "cron-resume", "approve-repository", "approve-origin", "memory", "discard", "launch", "root", "activate", "restart", "stop", "start":
 			jobs, e := s.RequestJobs(id)
 			if e != nil {
 				return e
@@ -205,6 +231,14 @@ func (s *Store) FinishInterrupted(id, state, result string) error {
 				switch strings.TrimPrefix(op, "stage-") {
 				case "approve-repository", "approve-origin":
 					if j.Operation == "site.authorize" && j.Step == "complete" && result == "complete" {
+						return s.finishRequest(id, state, result)
+					}
+				case "commands-save":
+					if j.Operation == saveCommandsOp && j.Step == "complete" && result == "complete" {
+						return s.finishRequest(id, state, result)
+					}
+				case "cron-save", "cron-remove", "cron-pause", "cron-resume":
+					if j.Operation == CronOperation && j.Step == "complete" && result == "complete" {
 						return s.finishRequest(id, state, result)
 					}
 				case "memory":
@@ -422,6 +456,11 @@ const (
 	UpdateNotSwitched = "nothing switched"
 )
 
+// MigratedNotSwitched is the result of a promotion that ended after its saved
+// migration ran in production: the old version still serves, with the changed
+// database. A known reason may follow it.
+const MigratedNotSwitched = "migrated_not_switched"
+
 // UpdateSteps names the open or finished step of each recorded part.
 type UpdateSteps struct {
 	Candidate, Step string
@@ -441,6 +480,27 @@ func (s *Store) UpdateSteps(id string) (u UpdateSteps, err error) {
 	rev, err := s.RequestRevision(id)
 	u.Switched = rev > 0
 	return u, err
+}
+
+// stoppedStage names what the commands of an update did when it stopped there.
+// Without a saved set it was a migration of Laravel.
+func (s *Store) stoppedStage(request string) (string, error) {
+	v, err := s.RequestVersion(request)
+	if err != nil {
+		return "", err
+	}
+	if v.ID == "" {
+		c, err := s.RequestChange(request)
+		if err == nil && c.Options == CommandOptions {
+			return UpdateNotSwitched, nil
+		}
+		return MigrationFailed, err
+	}
+	code, err := s.CommandOutcome(request)
+	if err == nil && code == "" {
+		code = UpdateNotSwitched
+	}
+	return code, err
 }
 
 // UpdateOutcome reads what an update achieved from its own steps. It knows
@@ -474,7 +534,7 @@ func (s *Store) UpdateOutcome(id string) (state, result string, err error) {
 			} else if j.Step != "failed" && j.Step != "discarded" {
 				return review()
 			}
-		case j.Operation == "site.migrate", j.Operation == "site.run", j.Operation == "site.discard" && j.Step == "discarded":
+		case j.Operation == "site.migrate", j.Operation == "site.run", j.Operation == commandOp, j.Operation == planCommandsOp, j.Operation == "site.discard" && j.Step == "discarded":
 			// The planned stage below tells whether the migration finished.
 		case j.Operation != "site.activate" || j.Step != "failed":
 			return review()
@@ -493,7 +553,9 @@ func (s *Store) UpdateOutcome(id string) (state, result string, err error) {
 				return review() // Its release must not stay behind.
 			}
 			if v.State != "planned" {
-				result = MigrationFailed
+				if result, err = s.stoppedStage(id); err != nil {
+					return "", "", err
+				}
 			}
 		}
 	}

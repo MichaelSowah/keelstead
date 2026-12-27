@@ -257,6 +257,20 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			_ = enc.Encode(res.Settings)
 		case "staging":
 			_ = enc.Encode(res.Staging)
+		case "routing":
+			_ = enc.Encode(res.Routing)
+		case RoutingSaveAction:
+			_ = enc.Encode(res.RoutingDraft)
+		case "routing_version":
+			_ = enc.Encode(res.RoutingVersion)
+		case "commands":
+			_ = enc.Encode(res.Commands)
+		case "cron":
+			_ = enc.Encode(res.Cron)
+		case "cron_runs":
+			_ = enc.Encode(res.CronRuns)
+		case CronRunNow, CronStop:
+			_ = enc.Encode(res.CronRun)
 		case "job":
 			_ = enc.Encode(res.Job)
 		case "jobs", "activity":
@@ -301,6 +315,8 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			case "review_hold", "loopback_public_cli_only", "stage_attached", "schedule_active", "candidate_pending", "change_pending", "database_exists", "stage_candidate_pending", "production_candidate_pending", "site_stopped", "settings_pending", "production_changed", "deployment_required",
 				"ledger_pending", "same_release", "checks_failed", "capacity", "repository_locked", "drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "conflict", "stale_plan", "domain_taken", "migration_target", "address_expired", "database_incomplete", "user_incomplete", "dispatch_paused", "dispatch_blocked", "stale_revision":
 				status = http.StatusConflict
+			case "commands_unapproved", "migration_untested", "migration_needs_deployment", "job_running", "cron_unapproved", "not_online", "not_running", "cron_limit":
+				status = http.StatusConflict
 			case "insufficient_storage":
 				status = http.StatusInsufficientStorage
 			case "throttled", "code_throttled", "busy", "backup_limit", "action_limit":
@@ -309,10 +325,15 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 				status = http.StatusNotFound
 			case "invalid", "too_many_variables", "value_too_large", "encryption_key_invalid":
 				status = http.StatusBadRequest
-			case "setup_too_large":
+			case "draft_changed", "route_failed":
+				status = http.StatusConflict
+			case "rule_health", "rule_overlap", "rule_loop", "not_connected":
+				status = http.StatusBadRequest
+			case "setup_too_large", "routing_too_large":
 				status = http.StatusRequestEntityTooLarge
 			case "image_not_found", "image_private", "wrong_platform", "registry_unreachable", "setup_upgrade", "database_upgrade", "engine_missing", "mysql_driver_missing", "database_limit", "user_limit", "name_taken", "name_reserved", "setup_pending", "dns_missing", "dns_unavailable",
-				"code_required", "code_used", "code_wrong", "clock_wrong", "enrollment_expired", "two_factor_on", "two_factor_off", "two_factor_required", "credentials_stored", "upgrade_required":
+				"code_required", "code_used", "code_wrong", "clock_wrong", "enrollment_expired", "two_factor_on", "two_factor_off", "two_factor_required", "credentials_stored", "upgrade_required",
+				"needs_32", "domain_limit", "certificate_waiting", "key_mismatch", "not_covered", "expired", "chain_broken", "key_protected", "covers_other_site", "still_listed":
 				status = http.StatusConflict
 			case "credential_refused", "credential_exists":
 				status = http.StatusConflict
@@ -329,7 +350,7 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			}
 			if refused.Code != "" && res.Code == refused.Code {
 				status = http.StatusBadRequest
-				if res.Code == "setup_too_large" {
+				if res.Code == "setup_too_large" || res.Code == "routing_too_large" {
 					status = http.StatusRequestEntityTooLarge
 				}
 			}
@@ -339,6 +360,7 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			if res.Field != "" {
 				body["field"] = res.Field
 			}
+			res.Problem.describe(body)
 			if res.ServerTime > 0 {
 				body["serverTime"] = rfc(res.ServerTime)
 			}

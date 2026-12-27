@@ -37,6 +37,8 @@ type PromotionPlan struct {
 	Served static.Served `json:",omitzero"`
 	// Removed counts the production files that the tested release lacks.
 	Removed *management.Served `json:",omitempty"`
+	// Commands are the saved ones of production, which run in this promotion.
+	Commands management.CommandReview `json:",omitzero"`
 }
 
 // Promote previews when Confirm is empty. Each invocation independently
@@ -175,7 +177,7 @@ func (m SiteManager) checkPair(ctx context.Context, db *inventory.Store, p Promo
 	return ctx.Err()
 }
 
-func (m SiteManager) applyPromotion(ctx context.Context, db *inventory.Store, p PromotionPlan, o PromotionRequest, d candidateEngine, out io.Writer) error {
+func (m SiteManager) applyPromotion(ctx context.Context, db *inventory.Store, p PromotionPlan, o PromotionRequest, d candidateEngine, out io.Writer) (err error) {
 	prod, stage := p.Production, p.Stage
 	h, err := db.Server()
 	if err != nil {
@@ -186,6 +188,9 @@ func (m SiteManager) applyPromotion(ctx context.Context, db *inventory.Store, p 
 		return err
 	}
 	if err := agent.Waiting(ctx, "promotion intent committed"); err != nil {
+		return err
+	}
+	if err = m.pauseCron(ctx, db, prod); err != nil {
 		return err
 	}
 	for i, change := range p.Migrations.Pending {
@@ -208,6 +213,20 @@ func (m SiteManager) applyPromotion(ctx context.Context, db *inventory.Store, p 
 			return errors.New("migration history incomplete")
 		}
 	}
+	commands, err := m.promoteMigration(ctx, db, p, d)
+	if err != nil {
+		return err
+	}
+	if commands != nil {
+		// Whatever stops the promotion from here on, no other command of this
+		// version ever starts.
+		defer func() {
+			if err != nil {
+				err = errors.Join(err, db.SkipRest(commands.version))
+			}
+		}()
+	}
+	unlimited := ctx // Saved commands have their own limits.
 	ctx, cancel := context.WithTimeout(ctx, 7*time.Minute)
 	defer cancel()
 	if stage.Bundle(stage.Active) != "" {
@@ -235,6 +254,17 @@ func (m SiteManager) applyPromotion(ctx context.Context, db *inventory.Store, p 
 		} else {
 			err = checkReady(ctx, d, prod)
 		}
+	}
+	if err != nil && commands != nil {
+		// Without its deploy commands this release can never go online.
+		return errors.Join(err, removeCandidate(db, d, prod, "failed"))
+	}
+	if commands != nil {
+		if err = commands.promoted(unlimited, d, prod); err != nil {
+			return err
+		}
+		ctx, cancel = context.WithTimeout(unlimited, 7*time.Minute)
+		defer cancel()
 	}
 	if err == nil {
 		err = m.publish(ctx, db, prod, prod.Mode, "site.promote", d)
@@ -281,6 +311,9 @@ func (m SiteManager) preparePromotion(ctx context.Context, db *inventory.Store, 
 		return e
 	}
 	if e = plan.selectRelease(db, o.Upstream); e != nil {
+		return e
+	}
+	if plan.Commands, e = reviewPromotion(db, prod, stage, plan.Target); e != nil {
 		return e
 	}
 	if plan.Target.Files != "" {

@@ -7,6 +7,8 @@
 #                    GUEST_IMAGE that already contains nftables
 #   PKG, PKG_SHA256  the package and its checksum
 #   V042             the released package of v0.4.2
+#   V043             the package of v0.4.3, for the return on inventory 31
+#   V043_SHA256      its checksum
 #   NFT_DEB          as in folder/sites.sh, for arm64 only
 #   LAB_CADDY        the Caddy of a real installation
 #   IMAGES           what setup/run.sh left in OUT
@@ -17,9 +19,9 @@
 # Arguments choose labs by their number. Without any, all of them run.
 set -uo pipefail
 cd "$(dirname "$0")/../.."
-: "${PKG:?}" "${PKG_SHA256:?}" "${V042:?}" "${LAB_CADDY:?}" "${IMAGES:?}" "${MYSQL_IMAGES:?}" "${MYSQL_DEBS:?}" "${LOGS:?}"
+: "${PKG:?}" "${PKG_SHA256:?}" "${V042:?}" "${V043:?}" "${V043_SHA256:?}" "${LAB_CADDY:?}" "${IMAGES:?}" "${MYSQL_IMAGES:?}" "${MYSQL_DEBS:?}" "${LOGS:?}"
 if [[ ${ARCH:-arm64} = arm64 ]]; then : "${NFT_DEB:?}"; fi
-export PKG PKG_SHA256 V042 LAB_CADDY MYSQL_DEBS
+export PKG PKG_SHA256 V042 V043 V043_SHA256 LAB_CADDY MYSQL_DEBS
 labs=(
   'postgresql setup.py whole' 'mysql setup.py whole'
   'postgresql setup.py databases' 'mysql setup.py databases'
@@ -33,6 +35,8 @@ labs=(
   'runtime serving.py kill runtime 3' 'runtime serving.py kill runtime 4'
   'runtime serving.py kill update 1' 'runtime serving.py kill update 2'
   'runtime serving.py kill update 3' 'runtime serving.py kill update 4'
+  'commands commands.py plain' 'commands commands.py laravel' 'commands commands.py stops' 'commands commands.py cron'
+  'commands commands.py registry' 'runtime back.py'
   'source staging/run.sh' 'source registry.sh' 'source update/run.sh'
 )
 one(){ # number of the lab
@@ -40,9 +44,11 @@ one(){ # number of the lab
   kind=${lab%% *} part=${lab#* }
   log=$LOGS/$(printf %02d "$1")-$kind-${part//[^a-z0-9]/-}.log
   case $kind in
-  postgresql) LAB_SCHEMA=31 LAB_EXTRA=$IMAGES bash scripts/acceptance/folder/sites.sh "$part" ;;
+  postgresql) LAB_SCHEMA=32 LAB_EXTRA=$IMAGES bash scripts/acceptance/folder/sites.sh "$part" ;;
   mysql) IMAGES=$MYSQL_IMAGES bash scripts/acceptance/mysql/run.sh "$part" ;;
   runtime) bash scripts/acceptance/runtime/run.sh "$part" ;;
+  # This one takes the images that setup/run.sh left in podman.
+  commands) env -u IMAGES bash scripts/acceptance/commands/run.sh "$part" ;;
   source) NAME=keelstead-lab-$$ bash "scripts/acceptance/$part" ;;
   return) IMAGES=$IMAGES bash scripts/acceptance/variables/return.sh "$part" ;;
   esac >"$log" 2>&1 || status=$?

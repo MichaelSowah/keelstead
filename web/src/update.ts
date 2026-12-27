@@ -157,11 +157,11 @@ export function reviewed(send: Send, ask: Ask) {
 
 // One click on a site that is online. Anything the server still wants to ask
 // is refused here.
-export function oneRequest(send: Send, site: { id: string; name: string; rev: number }, action: string, selection: { candidateId?: string; domain?: string }, password = '', more: { elsewhere?: boolean } = {}) {
+export function oneRequest(send: Send, site: { id: string; name: string; rev: number }, action: string, selection: { candidateId?: string; domain?: string }, password = '', more: { elsewhere?: boolean; check?(plan: any): boolean } = {}) {
   const ask = reviewed(send, {
-    id: site.id, action, selection, password, ...more,
+    id: site.id, action, selection, password, elsewhere: more.elsewhere,
     accept: plan => plan.action === action && (plan.newDomain || '') === (selection.domain || '') &&
-      (!selection.domain || ['here', 'elsewhere', 'missing'].includes(plan.dns)) && (plan.candidateId || '') === (selection.candidateId || '') && plan.domain === site.name && plan.revision === site.rev,
+      (!selection.domain || ['here', 'elsewhere', 'missing'].includes(plan.dns)) && (plan.candidateId || '') === (selection.candidateId || '') && plan.domain === site.name && plan.revision === site.rev && (!more.check || more.check(plan)),
     body: plan => ({ ...selection, expectedRevision: plan.revision, planDigest: plan.planDigest })
   })
   return {

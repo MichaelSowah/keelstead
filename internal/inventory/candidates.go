@@ -174,6 +174,12 @@ func (s *Store) beginCandidate(item site.Site, r site.Release, expected int64, a
 	if err = recordPromotion(tx, item, id, promotion); err != nil {
 		return c, err
 	}
+	if only != "" {
+		// It repeats the running release under another name.
+		if err = keepVersion(tx, item.Active.ID, id); err != nil {
+			return c, err
+		}
+	}
 	return c, tx.Commit()
 }
 
@@ -245,7 +251,7 @@ func (s *Store) AdvanceCandidate(c *site.Candidate, next, platform, imageID stri
 		}
 	}
 	if err = change(tx, `UPDATE jobs SET step=?,finished_at=CASE WHEN ? IN ('ready','failed','discarded') THEN CURRENT_TIMESTAMP END
-        WHERE id=? AND operation IN ('site.private','site.cutover.prepare','site.publish.prepare','site.runtime.prepare') AND step=?`, next, next, c.ID, c.Step); err != nil {
+        WHERE id=? AND operation IN ('site.private','site.cutover.prepare','site.publish.prepare','site.runtime.prepare','site.domain.prepare') AND step=?`, next, next, c.ID, c.Step); err != nil {
 		return err
 	}
 	if next == "discarded" {

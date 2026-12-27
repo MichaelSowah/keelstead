@@ -46,17 +46,18 @@ function change(index, value, to) {
         @update:model-value="change(i, $event)"
       />
       <div class="taskRow">
-        <UButton class="link" variant="link" :disabled="i === 0" @click="change(i, null, i - 1)"
+        <UButton class="link" variant="link" :disabled="i === 0" :aria-label="'Move up command ' + (i + 1)" @click="change(i, null, i - 1)"
           >Move up</UButton
         >
         <UButton
           class="link"
           variant="link"
           :disabled="i === modelValue.commands.length - 1"
+          :aria-label="'Move down command ' + (i + 1)"
           @click="change(i, null, i + 1)"
           >Move down</UButton
         >
-        <UButton class="link red" variant="link" @click="change(i, null)">Remove</UButton>
+        <UButton class="link red" variant="link" :aria-label="'Remove command ' + (i + 1)" @click="change(i, null)">Remove</UButton>
       </div>
     </div>
     <UButton

@@ -36,6 +36,9 @@ func TestExactPublicContracts(t *testing.T) {
 		{"GET", "environments/" + id + "/staging", "staging", "staging", `{"environment":"production","copy":{"id":"` + id + `","domain":"stage.one.test","type":"php","revision":2,"clonedFrom":35,"productionChanged":false,"database":"separate","uploads":true},"production":null}`},
 		{"GET", "server/history?range=6h", "server_history", "server_history", `{"range":"6h","end":"2026-12-19T12:00:00Z","stepSeconds":360,"points":[null,{"cpuPercent":23.8,"memoryPercent":42.75,"diskPercent":null,"load1":0.82}]}`},
 		{"GET", "server/backups", "server_backups", "server_backups", `{"items":[{"id":"7b0c9a64-4c51-4f5e-9d4a-2f1f3a5b6c7d","completedAt":"2026-12-19T02:15:04Z","sizeBytes":4096,"offsite":false,"check":"passed"}],"schedule":{"installed":true,"enabled":true,"inconsistent":false,"daily":"02:15","offsite":false,"active":true},"offsite":"missing","retired":[{"id":"1d2e3f40-5a6b-4c7d-8e9f-0a1b2c3d4e5f","domain":"old.test","type":"static","environment":"production","retiredAt":"2026-12-18T09:00:00Z","purgePending":false}]}`},
+		{"GET", "environments/" + id + "/logs?day=today&lines=100&source=cron", "logs", "logs", `{"status":"ok","lines":[{"time":"2026-12-20T10:00:00.5Z","stream":"err","text":"[redacted]"}],"nextCursor":"","truncated":true}`},
+		{"GET", "environments/" + id + "/cron", "cron", "cron", `{"jobs":[],"max":20,"paused":false,"scheduler":false}`},
+		{"GET", "environments/" + id + "/cron/" + id + "/runs", "cron_runs", "cron_runs", `{"runs":[]}`},
 		{"GET", "environments/" + id + "/logs?day=today&lines=100", "logs", "logs", `{"status":"ok","lines":[{"time":"2026-12-20T10:00:00.5Z","stream":"err","text":"[redacted]"}],"nextCursor":"","truncated":true}`},
 		{"GET", "server/settings", "server_settings", "server_settings", `{"version":"v0.3.7","inventorySchema":27,"queueSchema":4,"recovery":"confirmed"}`},
 		{"GET", "server/audit", "audit", "audit", `{"items":[{"time":"2026-12-19T14:02:00Z","event":"session.login","actor":"operator","target":"","revision":0,"job":"","outcome":"success","count":0}]}`},
@@ -60,7 +63,7 @@ func TestExactPublicContracts(t *testing.T) {
 				r.Header.Set("Content-Type", "application/json")
 				w := httptest.NewRecorder()
 				sessionHTTP(func(q *Request) Response {
-					if q.Action != tc.action || q.Action == "job" && q.Target != job || q.Action == "environment" && q.Target != id || q.Action == "releases" && q.Target != id || q.Action == "domains" && q.Target != id || q.Action == "databases" && q.Target != id || q.Action == "backups" && q.Target != id || q.Action == "settings" && q.Target != id || q.Action == "staging" && q.Target != id || q.Action == "activity" && q.Target != id || q.Action == "logs" && (q.Target != id || q.View != "today/100") {
+					if q.Action != tc.action || q.Action == "job" && q.Target != job || q.Action == "environment" && q.Target != id || q.Action == "releases" && q.Target != id || q.Action == "domains" && q.Target != id || q.Action == "databases" && q.Target != id || q.Action == "backups" && q.Target != id || q.Action == "settings" && q.Target != id || q.Action == "staging" && q.Target != id || q.Action == "activity" && q.Target != id || q.Action == "logs" && (q.Target != id || strings.TrimSuffix(q.View, CronLogs) != "today/100") {
 						t.Fatal(q.Action)
 					}
 					cpu, load, memory, used := 23.8, 0.82, 42.75, int64(4096)
@@ -70,6 +73,7 @@ func TestExactPublicContracts(t *testing.T) {
 						ServerBackups: &ServerBackups{Items: []RecoveryPoint{{ID: "7b0c9a64-4c51-4f5e-9d4a-2f1f3a5b6c7d", CompletedAt: "2026-12-19T02:15:04Z", SizeBytes: 4096, Check: "passed"}},
 							Schedule: &BackupSchedule{Installed: true, Enabled: true, Daily: "02:15", Active: true}, Offsite: "missing",
 							Retired: []RetiredSite{{ID: "1d2e3f40-5a6b-4c7d-8e9f-0a1b2c3d4e5f", Domain: "old.test", Type: "static", Environment: "production", RetiredAt: "2026-12-18T09:00:00Z"}}},
+						Cron: &CronState{Jobs: []CronJob{}, Max: 20}, CronRuns: &CronRuns{Runs: []CronRun{}},
 						Logs:           &LogPage{Status: "ok", Lines: []LogLine{{Time: "2026-12-20T10:00:00.5Z", Stream: "err", Text: "[redacted]"}}, Truncated: true},
 						ServerSettings: &ServerSettings{Version: "v0.3.7", InventorySchema: 27, QueueSchema: 4, Recovery: "confirmed"},
 						Audit:          &AuditList{Items: []AuditEvent{{Time: "2026-12-19T14:02:00Z", Event: "session.login", Actor: "operator", Outcome: "success"}}},
@@ -119,6 +123,8 @@ func TestReadQueryAndPath(t *testing.T) {
 		"environments/" + strings.Repeat("a", 36) + "/logs", "environments/" + strings.Repeat("a", 36) + "/logs?day=today", "environments/" + strings.Repeat("a", 36) + "/logs?lines=100",
 		"environments/" + strings.Repeat("a", 36) + "/logs?day=monday&lines=100", "environments/" + strings.Repeat("a", 36) + "/logs?day=today&lines=7",
 		"environments/" + strings.Repeat("a", 36) + "/logs?day=today&lines=100&day=today", "environments/" + strings.Repeat("a", 36) + "/logs?day=today&lines=100&tail=5",
+		"environments/" + strings.Repeat("a", 36) + "/logs?day=today&lines=100&source=worker", "environments/" + strings.Repeat("a", 36) + "/logs?day=today&lines=100/cron",
+		"environments/" + strings.Repeat("a", 36) + "/cron/runs", "environments/" + strings.Repeat("a", 36) + "/cron/" + strings.Repeat("b", 36), "environments/" + strings.Repeat("a", 36) + "/cron/b/runs",
 		"environments/" + strings.Repeat("a", 36) + "/logs?day=today&lines=100&cursor=short", "environments/" + strings.Repeat("a", 36) + "/logs?day=to%64ay&lines=100",
 		"environments/" + strings.Repeat("a", 36) + "/logs/?day=today&lines=100", "environments//logs?day=today&lines=100", "server/" + strings.Repeat("a", 36), "releases/", "releases/" + strings.Repeat("a", 36), "jobs/" + strings.Repeat("b", 36) + "?debug=true", "%65nvironments",
 		"jobs?", "jobs?view=", "jobs?view=other", "jobs?view=all&view=all", "jobs?cursor=" + cursor[1:], "jobs?cursor=" + cursor + "&cursor=" + cursor,

@@ -27,15 +27,16 @@ func (m SiteManager) commandEnvironment(db *inventory.Store, s site.Site, c site
 		return env, err
 	}
 	s.FilterRecovery(settings)
-	// A site on its way online starts with its new address. What is saved
+	// A site on its way online or to another main name starts with its new
+	// address. What is saved
 	// changes only once visitors can reach it.
 	if v, found := settings[site.AddressVariable]; found {
-		moved, err := db.StartsMoved(s.ID, c.ID, v.Value)
+		address, moved, err := db.StartingAddress(s, c.ID, v.Value)
 		if err != nil {
 			return env, err
 		}
 		if moved {
-			v.Value = "https://" + s.Domain
+			v.Value = address
 			settings[site.AddressVariable] = v
 		}
 	}

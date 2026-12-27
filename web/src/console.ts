@@ -102,9 +102,9 @@ export async function readStorage(signal: AbortSignal) {
 }
 
 // One page of a site's logs for today or yesterday (UTC).
-export async function readLogs(id: string, day: 'today' | 'yesterday', lines: number, cursor: string, signal: AbortSignal) {
+export async function readLogs(id: string, day: 'today' | 'yesterday', lines: number, cursor: string, signal: AbortSignal, source = '') {
   if (!validID(id)) throw new Failure(404)
-  const result = await request<LogPage>('environments/' + id + '/logs?day=' + day + '&lines=' + lines + (cursor ? '&cursor=' + cursor : ''), signal)
+  const result = await request<LogPage>('environments/' + id + '/logs?day=' + day + '&lines=' + lines + (source ? '&source=' + source : '') + (cursor ? '&cursor=' + cursor : ''), signal)
   signal.throwIfAborted()
   if (!validLogPage(result, lines)) throw new Failure()
   return result
@@ -218,15 +218,15 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
   const logs = shallowRef<LogView>()
   let logRead: AbortController | undefined
   // Read the newest page, or with older the page before the lines shown.
-  function loadLogs(id: string, day: 'today' | 'yesterday', lines: number, older = false) {
-    const key = id + '/' + day + '/' + lines
+  function loadLogs(id: string, day: 'today' | 'yesterday', lines: number, older = false, source = '') {
+    const key = id + '/' + day + '/' + lines + '/' + source
     const current = logs.value?.key === key ? logs.value : undefined
     if (older && (!current?.cursor || current.loading)) return
     logRead?.abort()
     const controller = logRead = new AbortController()
     const base: LogView = older && current ? current : { key, lines: [], cursor: '', truncated: false, loading: false, error: '' }
     logs.value = { ...base, loading: true, error: '' }
-    readLogs(id, day, lines, older ? base.cursor : '', controller.signal).then((page) => {
+    readLogs(id, day, lines, older ? base.cursor : '', controller.signal, source).then((page) => {
       if (logRead !== controller) return
       logs.value = { key, status: page.status, lines: [...page.lines, ...(older ? base.lines : [])], cursor: page.nextCursor,
         truncated: page.truncated, loading: false, error: '' }
@@ -267,6 +267,10 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
   // A page opened while the server asked for a pause. It loads after the pause.
   let late = false
   let lastActivity = Date.now()
+  // Also a press of a button or a return to the tab. Each one counts.
+  let lastUse = Date.now()
+  const used = ref(0)
+  function use() { lastUse = Date.now(); used.value++ }
   const channel = new BroadcastChannel('keelstead-operator')
 
   function cancel() {
@@ -588,8 +592,11 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
       else await router.replace('/login')
     })
   }
+  // Nobody has used this page for a minute, or nobody sees it.
+  const idle = () => document.hidden || Date.now() - Math.max(lastActivity, lastUse) >= 60000
   function activity(event: Event) {
     if (!event.isTrusted || document.hidden || !session.value) return
+    use()
     // Pressing a button or link runs its own action. Other keys, such as Tab
     // inside a dialog, still count as activity.
     const presses = !(event instanceof KeyboardEvent) || event.key === 'Enter' || event.key === ' '
@@ -601,6 +608,7 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
   }
   function visibility() {
     tick()
+    if (!document.hidden && session.value) use()
     if (document.hidden && pending(job.value?.state || '')) {
       clearTimeout(timer)
       paused.value = true
@@ -697,5 +705,5 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
     }catch(e){if(!signal.aborted)lookupFailure(e);throw e}
   }
   return { code, twoFactor, warning, refused, serverTime, twoFactorRequest, readTwoFactor, auditRequest, applicationRequest, backup, confirmBackup, lookupFailure, session, canLogin, password, expires, login, logout, menu, refresh, notice, busy,
-    page, pageMigrations, moreSites, site, releases, recent, domains, databases, backupList, settings, staging, server, metricHistory, services, serverBackups, storage, audit, serverSettings, logs, loadLogs, range, chooseRange, job, jobs, view, chooseView, pageJobs, jobCursors, jobSize, cursors, cooldown, now, paused }
+    page, pageMigrations, moreSites, site, releases, recent, domains, databases, backupList, settings, staging, server, metricHistory, services, serverBackups, storage, audit, serverSettings, logs, loadLogs, range, chooseRange, job, jobs, view, chooseView, pageJobs, jobCursors, jobSize, cursors, cooldown, now, paused, idle, used }
 }

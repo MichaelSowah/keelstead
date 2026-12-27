@@ -11,6 +11,15 @@ export const runtimeHelp = {
   grace:
     'Time to finish running requests before the old container stops. Other changes on this server wait during this time.'
 }
+export const savedValue = (row) => row.saved ?? row.active
+// The site can change while its form is open. Fields that nobody changed follow
+// it, or they would change it back.
+export const followRows = (draft, before, now) =>
+  draft && before && now
+    ? Object.fromEntries(
+        Object.entries(draft).map(([k, v]) => [k, before[k] && now[k] && String(v) === String(savedValue(before[k])) ? savedValue(now[k]) : v])
+      )
+    : draft
 export function runtimeProblem(k, v, php) {
   if (k === 'healthPath')
     return !/^\/[^\s]*$/.test(v) ? 'Start the health path with / and leave out spaces.'

@@ -57,6 +57,9 @@ The installer, CLI and optional [local agent](JOBS.md) use these paths on Ubuntu
 | Installation journal | `/var/lib/keelstead-installer/install.json` | Root-only phase and public recovery settings before SQLite is available |
 | Application data | `/var/lib/keelstead/` | Persistent Keelstead state |
 | SQLite database | `/var/lib/keelstead/keelstead.db` | Inventory, deployment revisions and job history |
+| Drafts, cron runs and command output | `/var/lib/keelstead/activity.db` | In no backup. Safe to lose |
+| Cron start lock | `/var/lib/keelstead/cron.lock` | Empty. Held while a cron job starts. In no backup |
+| Last cron minute | `/var/lib/keelstead/cron.minute` | The last minute the agent looked at, to record missed runs. In no backup |
 | Agent queue | `/var/lib/keelstead/queue.db` | Local requests and status, excluded from host restores |
 | Metric history | `/var/lib/keelstead/metrics/history.bin` | Seven days of host CPU, memory, disk and load, fixed size, excluded from host backups |
 | Agent socket | `/run/keelstead/agent.sock` | Root-only Unix socket |
@@ -71,6 +74,7 @@ The installer, CLI and optional [local agent](JOBS.md) use these paths on Ubuntu
 | Active route | `/etc/caddy/keelstead/DOMAIN/` | `PORT-REVISION.live` for containers or `DIGEST-REVISION.live` for static and proxy sites |
 | Proxy bindings | `/etc/caddy/keelstead/.pins/SITE_ID/DIGEST/` | Immutable scheme, dial address and Host for an approved release |
 | Served folders | `/etc/caddy/keelstead/.roots/SITE_ID/REVISION/FOLDER/.folder` | Empty file naming the folder one static release serves. A proxy release with files adds its bundle: `REVISION/DIGEST/FOLDER/.folder`. Present only after a site's first release with a folder or files |
+| Imported certificates | `/etc/caddy/keelstead/.certificates/ID.crt` and `ID.key` | From v0.4.4. The folder is `root:caddy` with mode `0750`, a key `0640`. Every import has a new ID. Unused files are deleted |
 | Static releases | `/srv/keelstead-public/SITE_ID/DIGEST/` | `manifest.json` and the Caddy document root `public/` |
 
 Keep [encryption keys](SECURITY.md#v01-secret-storage-and-recovery) separate from the database and site files. The [recovery guide](BACKUP-RECOVERY.md#capture-a-recoverable-set) defines what to back up.

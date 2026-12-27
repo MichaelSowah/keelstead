@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/keelstead/keelstead/internal/backup"
+	"github.com/keelstead/keelstead/internal/certificate"
 	"github.com/keelstead/keelstead/internal/site"
 )
 
@@ -37,6 +38,7 @@ type Selection struct {
 	Replicas    int          `json:"replicas,omitempty"`
 	Drain       int          `json:"drainSeconds,omitempty"`
 	Queues      string       `json:"queues,omitempty"`
+	Command     string       `json:"command,omitempty"`
 	StageDomain string       `json:"stageDomain,omitempty"`
 	Baseline    string       `json:"baselineId,omitempty"`
 	Policy      string       `json:"policyId,omitempty"`
@@ -58,6 +60,14 @@ type Selection struct {
 	Label string `json:"label,omitempty"`
 	// Update the database with the new version before it goes online.
 	Migrate bool `json:"migrate,omitempty"`
+	// Saved commands to leave out of this deployment, by their number. The
+	// migration is 0.
+	Omit []int `json:"omit,omitempty"`
+	// The commands to save.
+	CommandSet *site.CommandSet `json:"commandSet,omitempty"`
+	// The scheduled job to save, or the ID of the one to change.
+	Cron    *CronInput `json:"cron,omitempty"`
+	CronJob string     `json:"jobId,omitempty"`
 	// The public name of a private site that goes online.
 	Address string `json:"domain,omitempty"`
 	// The creation form of a new site, or the values Continue asked for.
@@ -86,6 +96,14 @@ type Selection struct {
 	Port   int    `json:"port,omitempty"`
 	Health string `json:"healthPath,omitempty"`
 	Grace  int    `json:"graceSeconds,omitempty"`
+	// The number of the routing draft to apply.
+	RoutingDraft int64 `json:"draft,omitempty"`
+	// The names of a site that a change is about. Mode says how they answer.
+	Names []string `json:"names,omitempty"`
+	All   bool     `json:"all,omitempty"`
+	// Certificate is an entered certificate with its private key. It stays in
+	// the memory of the agent and is never written, not even in a sealed job.
+	Certificate *certificate.Input `json:"-"`
 }
 
 // Serving are the chosen values. Those of the site fill the rest.
@@ -205,6 +223,9 @@ type DeploymentPlan struct {
 	Credential *CredentialUse `json:"credential,omitempty"`
 	Sites      []string       `json:"sites,omitempty"`
 
+	CommandReview
+	Cron *CronReview `json:"cron,omitempty"`
+
 	Publish bool   `json:"publish"`
 	Plan    string `json:"planDigest"`
 
@@ -216,8 +237,9 @@ type DeploymentPlan struct {
 	RanWith *Limits `json:"ranWith,omitempty"`
 	// Earlier names values this restart applies as well, because somebody
 	// saved them before: "memory", "grace" or "variables".
-	Earlier  []string `json:"savedEarlier,omitempty"`
-	Restarts bool     `json:"restarts,omitempty"`
+	Earlier []string `json:"savedEarlier,omitempty"`
+	// The site restarts for this change of its runtime or of its main name.
+	Restarts bool `json:"restarts,omitempty"`
 	// MemorySum is what the site and its workers and scheduler may use
 	// together afterwards. FreeMemory is what the server has now.
 	MemorySum  int64  `json:"memorySumMiB,omitempty"`
@@ -229,6 +251,27 @@ type DeploymentPlan struct {
 	CurrentServed *Served `json:"currentServed,omitempty"`
 	Served        *Served `json:"served,omitempty"`
 	Reload        bool    `json:"reload,omitempty"`
+	// Reloads is how often the web server loads its settings, if not once.
+	Reloads int `json:"reloads,omitempty"`
+
+	// A routing draft: its number, what changes in words, and the Caddyfile
+	// for reading before and after.
+	RoutingDraft int64    `json:"draft,omitempty"`
+	Changes      []string `json:"changes,omitempty"`
+	CurrentLines []string `json:"currentLines,omitempty"`
+	Lines        []string `json:"lines,omitempty"`
+	// The names of a change on the screen Domains, and an entered certificate.
+	Names       []NameReview       `json:"names,omitempty"`
+	Certificate *CertificateReview `json:"certificate,omitempty"`
+	// Together are the names that must return to automatic HTTPS in the same
+	// change. A name with the reason "still_listed" needs them.
+	Together []string `json:"together,omitempty"`
+	// MovesAddress says that APP_URL follows a new main name, and Staging that
+	// a staging copy becomes out of date.
+	MovesAddress bool `json:"movesAddress,omitempty"`
+	Staging      bool `json:"stagingOutdated,omitempty"`
+	// Older backups still hold the imported key that this change deletes.
+	KeyInBackups bool `json:"keyInBackups,omitempty"`
 }
 
 // StageVerb maps only explicitly permitted staging operations.
@@ -241,7 +284,7 @@ func StageVerb(op string) string {
 }
 func ProcessAction(op string) bool {
 	switch op {
-	case "worker-scale", "worker-disable", "scheduler-disable", "worker-enable", "scheduler-enable":
+	case SaveWorker, "worker-scale", "worker-disable", "scheduler-disable", "worker-enable", "scheduler-enable":
 		return true
 	}
 	return false
@@ -314,19 +357,33 @@ func Requires(p DeploymentPlan) []string {
 	case "site-schedule", "host-schedule":
 		domain, password = false, p.EndsOffsite
 	case "stage-promote":
-		password = p.Publish
+		password = p.Publish || p.Migrate
 	case "activate", "rollback":
-		domain, password = p.Publish, p.Publish
-	case "update", "setup-continue":
+		domain, password = p.Publish, p.Publish || p.Migrate
+	case "update", "setup-continue", "stage-activate":
 		domain, password = false, p.Migrate
-	case "setup", "publish", "start", "stop", "restart", "memory", "runtime", "launch", "discard",
-		"approve-repository", "database-create", "database-user-remove", ApplicationPassword, "uploads-enable",
+	case SaveCommands, SaveCron:
+		domain = false
+	case SaveWorker:
+		// Only a command that a person wrote needs an approval.
+		domain, password = false, p.Definition == OwnWorker
+	case RemoveCron, PauseCron, ResumeCron:
+		domain, password = false, false
+	case "setup":
+		// Saving commands always needs it.
+		domain, password = false, len(p.Commands) > 0
+	case "publish", "start", "stop", "restart", "memory", "runtime", "launch", "discard",
+		"approve-repository", "database-create", "database-user-remove", ApplicationPassword, "uploads-enable", RoutingApply,
 		"worker-enable", "worker-disable", "worker-scale", "scheduler-enable", "scheduler-disable",
 		"host-backup", "site-backup-offsite", "site-push", "host-push", "site-verify", "host-verify",
-		"stage-prepare", "stage-create", "stage-launch", "stage-activate", "stage-discard", "stage-memory", "stage-runtime", "stage-root",
+		"stage-prepare", "stage-create", "stage-launch", "stage-discard", "stage-memory", "stage-runtime", "stage-root",
 		"stage-approve-repository", "stage-retire",
 		"stage-expire-7", "stage-expire-14", "stage-expire-30", "stage-expire-off":
 		domain, password = false, false
+	case AddNames, EditNames, RemoveNames, AutomaticCertificate:
+		domain, password = false, false
+	case ChangeMainName, InstallCertificate:
+		domain = false
 	}
 	out := []string{}
 	if domain {
@@ -345,14 +402,14 @@ func NeedsCode(op string) bool {
 }
 
 func DeploymentAction(op string) bool {
-	if CredentialAction(op) || ExpiryAction(op) || ScheduleAction(op) || BackupAction(op) || DatabaseAction(op) || ConfigAction(op) || ProcessAction(op) {
+	if CredentialAction(op) || ExpiryAction(op) || ScheduleAction(op) || BackupAction(op) || DatabaseAction(op) || ConfigAction(op) || ProcessAction(op) || NameAction(op) || CronAction(op) {
 		return true
 	}
 	if StageVerb(op) != op {
 		return true
 	}
 	switch op {
-	case ApplicationPassword, "setup", "setup-continue", "publish", "stage-copy-uploads", "retire", "stage-retire", "stage-promote", "stage-prepare", "stage-create", "stage-seed", "start", "stop", "restart", "update", "memory", "runtime", "approve-origin", "approve-repository", "launch", "discard", "activate":
+	case RoutingApply, SaveCommands, ApplicationPassword, "setup", "setup-continue", "publish", "stage-copy-uploads", "retire", "stage-retire", "stage-promote", "stage-prepare", "stage-create", "stage-seed", "start", "stop", "restart", "update", "memory", "runtime", "approve-origin", "approve-repository", "launch", "discard", "activate":
 		return true
 	}
 	return false
@@ -443,9 +500,14 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 		in, _, ok = parseCredential(action, raw)
 		return in, ok
 	}
+	if NameAction(op) {
+		return parseNames(op, preview, raw)
+	}
 	limit := 4096
 	if settingAction(action) {
 		limit = maxSettingBody
+	} else if commandsAction(action) {
+		limit = MaxSetup
 	}
 	f := exactFields(raw, limit, &in, "folder")
 	if f == nil || !DeploymentAction(op) {
@@ -519,8 +581,31 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 		}
 		// Leaving it out saves the change for later.
 		ok = ok && (!take("restart") || in.Restart)
+	case SaveCommands:
+		ok = take("commandSet") && selectedCommands(raw, &in.Selection)
+	case SaveCron:
+		ok = take("cron")
+		if ok {
+			in.Cron, ok = parseCron(raw)
+		}
+	case RemoveCron, PauseCron, ResumeCron:
+		ok = take("jobId") && backup.ValidID(in.CronJob)
 	case "uploads-enable":
 		ok = true
+	case RoutingApply:
+		ok = take("draft") && in.RoutingDraft > 0
+	case SaveWorker:
+		ok = take("group") && site.ValidGroup(in.Group) && take("replicas") && in.Replicas >= 1 && in.Replicas <= site.MaxReplicas &&
+			take("definitionId") && take("drainSeconds") && in.Drain >= 1 && in.Drain <= 60
+		if in.Definition == OwnWorker {
+			// The review says what is wrong with the command.
+			ok = ok && take("command") && in.Command != ""
+		} else {
+			if in.Definition == "laravel-queue-v1" {
+				take("queues")
+			}
+			ok = ok && ResolveDefinition("worker", in.Definition, in.Group, in.Queues) != nil
+		}
 	case "worker-scale", "worker-disable", "scheduler-disable", "worker-enable", "scheduler-enable":
 		ok = true
 		role, _, _ := strings.Cut(op, "-")
@@ -590,6 +675,7 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 		ok = take("digest") && strings.HasPrefix(in.Digest, "sha256:") && PlanHash.MatchString(strings.TrimPrefix(in.Digest, "sha256:"))
 		ok = answers() && ok
 		take("backup")
+		ok = ok && (!take("omit") || validOmit(in.Omit))
 		if take("label") {
 			ok = ok && in.Label != "" && site.ValidLabel(in.Label)
 		}
@@ -603,6 +689,7 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 		ok = take("candidateId") && backup.ValidID(in.Candidate)
 		if op == "activate" {
 			ok = ok && take("visibility") && (!stage && in.Visibility == "public" || in.Visibility == "local")
+			ok = ok && (!take("omit") || validOmit(in.Omit))
 		}
 	}
 	return in, ok && len(f) == 0
@@ -617,7 +704,7 @@ type Verification struct {
 // Valid accepts only actions that can ask for the password. The review held
 // by the agent decides whether this one does.
 func (v Verification) Valid() bool {
-	may := slices.Contains(Requires(DeploymentPlan{Action: v.Operation, Publish: true, EndsOffsite: true, Migrate: true}), "password")
+	may := slices.Contains(Requires(DeploymentPlan{Action: v.Operation, Publish: true, EndsOffsite: true, Migrate: true, Definition: OwnWorker, CommandReview: CommandReview{Commands: make([]PlannedCommand, 1)}}), "password")
 	return may && (v.Operation == "audit-export" || v.Operation == "rollback" || DeploymentAction(v.Operation)) &&
 		backup.ValidID(v.Environment) && PlanHash.MatchString(v.Plan)
 }

@@ -9,12 +9,12 @@ const problems: Record<string, (domain: string) => string> = {
 }
 export const publishProblem = (code: any, domain = 'This domain') => Object.hasOwn(problems, code ?? '') ? problems[code](domain) : ''
 
-export function publishDialog(site: { name: string; rev: number }, check: (domain: string) => string, domain = '', code = '') {
+export function publishDialog(site: { name: string; rev: number; container?: boolean }, check: (domain: string) => string, domain = '', code = '') {
   const problem = publishProblem(code, domain)
   return {
     title: 'Put site online?',
     text: code === 'dns_elsewhere' ? problem
-      : 'Point your domain to this server. It will replace the temporary address and anyone can visit over HTTPS. A .test domain stays local to this server.',
+      : 'Point your domain to this server. It will replace the temporary address and anyone can visit over HTTPS. A .test domain stays local to this server.' + (site.container ? ' This runs no commands.' : ''),
     label: 'Put online',
     facts: [['Private preview', site.name], ['Release', 'r' + site.rev]],
     fields: [['Domain']],

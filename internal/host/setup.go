@@ -166,7 +166,7 @@ func setupStages(f management.Setup) (stages []string) {
 		want bool
 	}{
 		{"register", true}, {"repository", true}, {"database", f.Database},
-		{"variables", f.Preset == management.Laravel || len(f.Variables) > 0}, {"check", true}, {"migrate", f.Migrate},
+		{"variables", f.Preset == management.Laravel || len(f.Variables) > 0}, {"check", true}, {"migrate", f.Migrate || f.Commands != nil},
 		{"online", true}, {"workers", f.Workers > 0 || f.Scheduler}, {"schedule", f.Daily != ""},
 	} {
 		if v.want {
@@ -318,6 +318,20 @@ func (m SiteManager) setupReview(ctx context.Context, db *inventory.Store, h inv
 		return p, b, agent.Refusal("unavailable")
 	}
 	p = setupPlan("setup", *f, id)
+	if f.Commands != nil {
+		if ready, err = db.CommandsReady(); err != nil {
+			return p, b, err
+		}
+		if !ready {
+			return p, b, needs32(db)
+		}
+		list, err := f.Commands.List()
+		if err != nil {
+			return p, b, agent.Refusal("invalid")
+		}
+		// The password for this review approves them.
+		listCommands(&p, inventory.SavedCommands{Number: 1, Approved: true}, list, nil)
+	}
 	if err = m.planDatabaseName(ctx, db, *f, &p); err != nil {
 		return p, b, err
 	}
@@ -433,7 +447,26 @@ func (m SiteManager) continueReview(ctx context.Context, db *inventory.Store, s 
 			return p, agent.Refusal("database_incomplete")
 		}
 	}
-	if stageOpen(c, "migrate") {
+	set, e := db.Commands(s.ID)
+	if e != nil {
+		return p, e
+	}
+	migration := set.Number == 0
+	if stageOpen(c, "migrate") && set.Number > 0 {
+		list, e := set.List()
+		if e != nil {
+			return p, e
+		}
+		if listCommands(&p, set, list, nil) && !set.Approved {
+			return p, errUnapproved
+		}
+		if migration = migrates(p); migration {
+			if p.RetryMigration, e = db.MigrationDoubt(s.ID); e != nil {
+				return p, e
+			}
+		}
+	}
+	if stageOpen(c, "migrate") && migration {
 		if e = migrationTarget(db, s, true); e != nil {
 			return p, e
 		}
@@ -443,7 +476,7 @@ func (m SiteManager) continueReview(ctx context.Context, db *inventory.Store, s 
 		}
 		// An empty database of this setup has nothing to lose. Any other one
 		// needs the password and a new backup.
-		p.Migrate = len(tried) > 0 || !own
+		p.Migrate = len(tried) > 0 || !own || p.RetryMigration
 		if !p.Migrate && s.Database.State == "complete" {
 			probe, cancel := context.WithTimeout(ctx, 2*time.Second)
 			defer cancel()
@@ -490,11 +523,13 @@ func (m SiteManager) setupRequest(ctx context.Context, db *inventory.Store, r ag
 		f := *r.Selection.Setup
 		id = f.Environment
 		image, _ := site.ParseImage(f.Image)
-		options, e := json.Marshal(f.WithoutValues())
+		form := f.WithoutValues()
+		form.Commands = nil // They are saved as the first set of the site.
+		options, e := json.Marshal(form)
 		if e != nil {
 			return agent.Result{State: agent.Failed, Info: "unavailable"}
 		}
-		c := inventory.PlannedChange{SiteID: id, Kind: "setup", Image: image.Repository + "@" + f.Digest, Options: string(options), Digest: r.PlanDigest}
+		c := inventory.PlannedChange{SiteID: id, Commands: f.Commands, Kind: "setup", Image: image.Repository + "@" + f.Digest, Options: string(options), Digest: r.PlanDigest}
 		for _, name := range setupStages(f) {
 			c.Stages = append(c.Stages, inventory.PlannedStage{Name: name})
 		}
@@ -588,6 +623,9 @@ func (m SiteManager) setupRequest(ctx context.Context, db *inventory.Store, r ag
 		}
 		if e == nil {
 			e = run.stage(ctx, stage, c.ID, before)
+		}
+		if guard.writer == nil {
+			return interrupted
 		}
 		if e != nil {
 			return run.stopped(c.ID, stage, before, e)
@@ -710,6 +748,10 @@ func (x setupRun) stage(ctx context.Context, name, change string, s site.Site) e
 		if e != nil || s.Revision > 0 {
 			return e
 		}
+		// Started anew after its commands had finished. They do not run again.
+		if _, e = x.db.KeepVersion(s, c); e != nil {
+			return e
+		}
 		e = x.m.Activate(ctx, s.Domain, c.ID, setupMode(s.Domain), 0)
 		if e == nil {
 			return nil
@@ -794,7 +836,11 @@ func (x setupRun) migrate(ctx context.Context, s site.Site) error {
 	if e != nil {
 		return e
 	}
-	if !x.approved {
+	set, e := x.db.Commands(s.ID)
+	if e != nil || set.Number > 0 && (set.Empty() || s.Revision > 0) {
+		return e
+	}
+	if !x.approved && (set.Number == 0 || set.Migration != nil) {
 		own, e := x.db.SetupDatabase(s)
 		if e != nil {
 			return e
@@ -809,6 +855,12 @@ func (x setupRun) migrate(ctx context.Context, s site.Site) error {
 		if !empty {
 			return agent.Refusal("database_not_empty")
 		}
+	}
+	if set.Number > 0 {
+		if s, e = x.db.Site(s.Domain); e != nil {
+			return e
+		}
+		return x.m.deployCommands(ctx, x.db, s, set, nil, x.m.turn(ctx, x.db, s))
 	}
 	return x.m.migrateLaravel(ctx, x.db, s, c, "setup-"+x.request, x.approved)
 }
@@ -878,7 +930,7 @@ func (x setupRun) schedule(s site.Site) error {
 	return t.install(s.ID, x.server, s.ID, x.form.Daily)
 }
 
-// resumeStageCommand settles the migration of a killed agent. One that is
+// resumeStageCommand settles the command of a killed agent. One that is
 // still running stays open and needs a review.
 func (m SiteManager) resumeStageCommand(db *inventory.Store, domain string) {
 	p, e := db.PendingCommand()
@@ -887,6 +939,10 @@ func (m SiteManager) resumeStageCommand(db *inventory.Store, domain string) {
 	}
 	s, e := db.Site(domain)
 	if e != nil || p.ID == s.Active.ID || p.ID == s.Candidate.ID {
+		return
+	}
+	if p.Deploy {
+		_ = m.settleStep(context.Background(), db, s, p.ID, false)
 		return
 	}
 	d, e := m.connect()
@@ -904,7 +960,7 @@ func passedBefore(stage, code string) bool {
 	switch code {
 	case "switch_failed":
 		return stage == "check" || stage == "migrate"
-	case "migration_failed", "migration_target", "database_not_empty":
+	case "migration_failed", "migration_target", "database_not_empty", "command_failed", "command_timeout", "command_unknown", "program_missing":
 		return stage == "check"
 	}
 	return false

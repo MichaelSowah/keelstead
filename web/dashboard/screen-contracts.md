@@ -34,7 +34,7 @@ Times are UTC. Command limits are in minutes, worker drains in seconds.
 | 9. Certificates | CertificateFields takes rows, the optional row to replace, busy and review with issuer, validFrom, expiresAt, fingerprint, covered, missing, trusted and planDigest. | check sends names, all, key, certificate and chain. The key clears on submission. install sends names, planDigest and password. Domains forwards both actions and handles reset and automatic HTTPS. |
 | 10. Routing | Routing takes site and a model with draft, number, saving, refresh, lines(document), history (active first, then prior id, when, label and data) and error with code, area, row and field. | save(document, number) includes loading history as a draft. apply(number) publishes it. load requests the newer draft. Update refresh when replacing the draft. domains and logs navigate. |
 | 11. Commands | Commands takes noDatabase and a model with set, approved, migration, commands and optional inspect(program). CommandFields and CommandInput use text, words, limit and missing. | edit and save with set, migration or null, commands and password. The nested fields emit update:modelValue. Saving does not run a command. |
-| 12. Deployment | CreateSite reads draft.commandSet. DeployUpdate gives DeployCommands the commands, approved flag, database and backup choice. CommandResults reads result.commands with state, position, migration, words, text, exitCode, duration and output, plus creating, backupID and ci_skipped_commands on the result. | DeployCommands emits include(index, checked), backup(checked) and review to open Deployments → Commands. The flow carries the choices and set into deploy. submit and deploy take a password when required. CommandResults emits backup to open the backup. |
+| 12. Deployment | CreateSite reads draft.commandSet. DeployUpdate gives DeployCommands the commands, approved flag, backup choice, the name of the database that the commands get (empty for none) and whether the site has a listed database. CommandResults reads result.commands with state, position, migration, words, text, exitCode, duration and output, plus creating, backupID and ci_skipped_commands on the result. | DeployCommands emits include(index, checked), backup(checked) and review to open Deployments → Commands. The flow carries the choices and set into deploy. submit and deploy take a password when required. CommandResults emits backup to open the backup. |
 | 13. Cron jobs | CronJobs takes scheduler, paused and model.rows with id, name, template, expression, command, on, next, running, paused and runs. Supply the last 50 runs and the cron source in SiteLogs. | action(kind, fields) for add, edit, remove, run, stop, pause or resume, plus close. Add and edit include the schedule, command, on switch and password. |
 | 14. Workers | WorkerDialog takes model.row for edits with Group, Replicas, Timeout, Command, definitionId, queues and hidden. Omit the row to create a group. | close and save with group, replicas, drainSeconds and definitionId. Laravel adds queues. Own command adds command and password. |
 
@@ -51,3 +51,17 @@ Times are UTC. Command limits are in minutes, worker drains in seconds.
   The review simulates execution. Supply masked output from the server.
 - Schedule previews and word splitting are local feedback. The server still needs
   to validate the submitted values and supply actual runs and job states.
+
+### In the live console
+
+- `locked` is a sentence that closes a screen, such as the inventory upgrade.
+  Everything stays visible. It names only the next step of the upgrade. `ownNote` closes only the own command of a worker.
+- The server's review of a new main domain says `movesAddress`. It fills `changesURL`.
+- Commands has one more state: `approved` is false after a restore, and saving
+  again approves the set. DeployUpdate also takes
+  `canSave` and `commandNote` for the link to the saved commands.
+- CronJobs sends one more action, `runs`, when the runs of a job open. Rows also
+  have `approved`, `failing` and `waiting` (the id of a run that has not started).
+  `clockBackUntil` says when jobs start again after the server's clock went back.
+- A run or a result has `outputCut` when only the last part was kept.
+- Output is text. An unknown reason or refusal shows a general sentence.

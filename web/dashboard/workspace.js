@@ -1,4 +1,6 @@
 import { computed, reactive, nextTick, watch } from 'vue'
+import { failingJobs } from './cron.js'
+import { certificateIssues } from './domainReview.js'
 
 const siteIcons = {
   Overview: 'layout-dashboard',
@@ -145,8 +147,8 @@ export function workspace({
   }
   const issues = computed(() =>
     active.value.flatMap((a) => [
-      ...(a.ops?.domains?.rows||[]).filter(d=>d.status==='renew_by_hand').map(d=>({a,message:'Replace certificate · '+d.name+' · '+d.expiresAt,page:'Domains & SSL',icon:'shield-check'})),
-      ...(a.ops?.cron?.rows||[]).filter(j=>j.runs.length>=3 && j.runs.slice(0,3).every(r=>['failed','timed_out','interrupted'].includes(r.state))).map(j=>({a,message:j.name+' · Three consecutive failures',page:'Workers & Cron',icon:'clock'})),
+      ...certificateIssues(a).map(message=>({a,message,page:'Domains & SSL',icon:'shield-check'})),
+      ...failingJobs(a).map(name=>({a,message:name+' · Three consecutive failures',page:'Workers & Cron',icon:'clock'})),
       ...(a.expiryAlert ? [{a,message:a.expiryAlert==='renew'?'Staging expiry · Needs renewing':'Staging expiry · Review required',page:'Staging',icon:'clock'}] : []),
       ...(markStatus(a) === 'Attention'
         ? [{ a, message: statusText(a) + (a.workerHealth ? '' : ' running'), page: 'Workers & Cron', icon: 'cpu' }]

@@ -54,8 +54,10 @@ export function siteData({ s, c, curr, act }) {
   // Review and send one change. The same input again repeats a request whose
   // answer was lost. Anything else is a new request with its own review.
   async function send(site, action, selection, signal) {
+    // The form can be older than the site, which a deployment changed meanwhile.
+    const now = curr.value?.id === site.id ? curr.value : site
     const input = JSON.stringify([site.id, action, selection])
-    if (!open?.ask.uncertain || open.input !== input) open = { input, draft: '', key: '', ask: request(site, action, selection) }
+    if (!open?.ask.uncertain || open.input !== input) open = { input, draft: '', key: '', ask: request(now, action, selection) }
     const mine = open
     flow.password = ''
     try {

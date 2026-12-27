@@ -151,6 +151,32 @@ func disableRoutes(ctx context.Context, db *inventory.Store, h inventory.Server,
 }
 
 func pendingManagementRoute(db *inventory.Store) ([]routing.Config, error) {
+	if e, err := db.PendingRouteEdit(); err != nil {
+		return nil, err
+	} else if e.ID != "" {
+		if e.Before.Domain != e.After.Domain {
+			p, err := db.PendingRoute()
+			if err != nil {
+				return nil, err
+			}
+			_, _, kept, _, err := moveRoutes(db, e, p)
+			return []routing.Config{kept}, err
+		}
+		s, err := editedSite(db, e)
+		if err != nil {
+			return nil, err
+		}
+		old := s
+		s.Domain, s.Route = e.After.Domain, e.After.Route
+		_, next, err := renderChange(db, s)
+		known := []routing.Config{next}
+		if back := returningNames(old, s); err == nil && len(back) > 0 {
+			var between routing.Config
+			between, err = renderReturning(db, back)
+			known = append(known, between)
+		}
+		return known, err
+	}
 	if p, err := db.PendingRoute(); err != nil {
 		return nil, err
 	} else if p.ID != "" && (p.Step == "switching" || p.Address != "") {

@@ -274,7 +274,7 @@ func (m SiteManager) switchDirect(ctx context.Context, db *inventory.Store, s si
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 	if op == "site.rollback" {
-		prior, err := previousRelease(db, s)
+		prior, err := rollbackTarget(db, s)
 		if err != nil {
 			return err
 		}

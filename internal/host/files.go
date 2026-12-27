@@ -21,6 +21,7 @@ type layout struct{ config, data, logs, run, sites string }
 var production = layout{"/etc/keelstead", "/var/lib/keelstead", "/var/log/keelstead", "/run/keelstead", "/srv/keelstead/sites"}
 
 func (l layout) database() string     { return filepath.Join(l.data, "keelstead.db") }
+func (l layout) activity() string     { return filepath.Join(l.data, "activity.db") }
 func (l layout) key() string          { return l.keyPath(l.keyVersion()) }
 func (l layout) keyPath(v int) string { return filepath.Join(l.config, fmt.Sprintf("key-v%d", v)) }
 func (l layout) keyVersion() int {

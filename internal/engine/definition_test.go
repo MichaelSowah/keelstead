@@ -20,12 +20,12 @@ import (
 
 func TestProcessDefinitionImage(t *testing.T) {
 	for _, tc := range []struct{ fault, command, want string }{
-		{"", "php", ""}, {"", "/app/bin/worker", ""}, {"php", "php", "php_missing"}, {"artisan", "php", "artisan_missing"},
+		{"", "php artisan", ""}, {"artisan", "php glueful", ""}, {"artisan", "php", ""}, {"", "/app/bin/worker", ""}, {"php", "php", "php_missing"}, {"artisan", "php artisan", "artisan_missing"},
 		{"worker", "/app/bin/worker", "definition_missing"}, {"not-executable", "php", unverified},
 		{"default", "php", ""}, {"multi", "php", ""}, {"loop", "php", unverified}, {"dangling", "php", unverified},
 		{"tmpfs", "php", unverified}, {"uploads", "php", unverified}, {"mounted-path", "php", unverified},
 		{"owner", "php", ""}, {"group", "php", ""}, {"root", "php", unverified}, {"earlier", "php", unverified},
-		{"symlink", "php", unverified}, {"mounted", "php", unverified}, {"sibling", "php", "image_unverified"},
+		{"symlink", "php artisan", unverified}, {"mounted", "php artisan", unverified}, {"sibling", "php", "image_unverified"},
 	} {
 		t.Run(tc.fault, func(t *testing.T) {
 			s := site.Site{ID: "site", ServerID: "host", Spec: site.Spec{Port: 8080}, Active: site.Candidate{ID: "job", ContainerID: "container", Image: "image", ImageID: "verified", Port: 32768}}
@@ -128,7 +128,7 @@ func TestProcessDefinitionImage(t *testing.T) {
 			}
 			d := Docker{api: api}
 			defer d.Close()
-			if got := d.CheckDefinition(t.Context(), s, []string{tc.command}); got != tc.want {
+			if got := d.CheckDefinition(t.Context(), s, strings.Fields(tc.command)); got != tc.want {
 				t.Fatalf("got %q, want %q", got, tc.want)
 			}
 		})

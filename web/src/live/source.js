@@ -1,7 +1,7 @@
 // The installed console's data source: the management API through the console's
 // session, CSRF, throttling and cross-tab sign-out. It supplies only facts the API
 // returns. Actions it does not provide report that they are not connected yet.
-import { reactive, watch, nextTick, provide } from 'vue'
+import { reactive, toRaw, watch, nextTick, provide } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useConsole } from '../console'
 import { Failure, historyRanges, request, validSummary } from '../api'
@@ -13,6 +13,7 @@ import { actionNames, auditAction, human, jobLabel, jobName, jobResult, jobTarge
 import { filesText, folderControl, folderName, folderPlace, folderProblem, releaseFolder } from '../folders'
 import { engines as engineLabels } from '../../dashboard/database.js'
 import { typeIndex, types } from '../../dashboard/data.js'
+import { certificateEnd } from '../../dashboard/domainReview.js'
 import { calendarDay, sl } from '../../dashboard/model.js'
 import { serviceSite, targetLabel } from '../../dashboard/serving.js'
 import { changeView, isDatabase, isVariable } from '../changes'
@@ -20,6 +21,8 @@ import { databaseFrom, variablesFrom } from './records.js'
 import { siteAccess } from './access.js'
 import { siteData } from './data.js'
 import { siteSetup } from './setup.js'
+import { commandResult } from '../commandResults'
+import { keepOps, siteOps } from './ops.js'
 import { keepRuntimeState, siteRuntime } from './runtimeSettings.js'
 import { siteUpdates, sleep } from './updates.js'
 import { domainError } from '../../dashboard/siteDraft.js'
@@ -339,7 +342,7 @@ const minutesSince = (stamp) => (stamp ? Math.max(0, Math.floor((Date.now() - Da
 function siteFrom(x) {
   const type = typeIndex[x.type] ?? -1
   const [kind, icon] = types[type] || [x.type, 'box']
-  return keepRuntimeState({
+  return keepOps(keepRuntimeState({
     id: x.id,
     name: x.domain,
     user: '',
@@ -377,12 +380,15 @@ function siteFrom(x) {
     workers: [],
     workerHealth: x.workers,
     expiryAlert: x.expiryAlert,
+    cronFailing: x.cronFailing || [],
+    certificateExpiresAt: certificateEnd(x.certificateExpiresAt),
+    ciSkipped: x.ci_skipped_commands === true,
     scheduler: false,
     schedulerLabel: 'Unknown',
     releases: [],
     repo: {},
     logs: []
-  })
+  }))
 }
 
 const s = reactive({
@@ -493,11 +499,12 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
   const route = useRoute()
   const c = useConsole({ allSites: true, accepted: (id, jobId, revision) => follow(id, jobId, revision) })
   provide('deploymentFailure', c.lookupFailure)
-  const updates = siteUpdates({ s, c, curr, note, go: (...args) => go(...args), openDialog: (site, action) => review(site, action),
+  const updates = siteUpdates({ s, c, curr, note, go: (...args) => go(...args), openDialog: (site, action, candidate) => review(site, action, candidate),
     confirm, checkDomain: domain => domainError(domain, validDomain, exists) })
   siteSetup({ s, c, go: (...args) => go(...args) })
   const data = siteData({ s, c, curr, act: updates.act })
   siteRuntime({ s, c, curr })
+  siteOps({ s, c, curr })
   const access = siteAccess({ s, c, changePassword: manageOperator })
   const oneClick = site => site.container && !site.staging && !site.privateRecovery && site.rev > 0
   const deployment = (site, verb, ...rest) => ['restart', 'start'].includes(verb) && oneClick(site) ? updates.act(site, verb) : review(site, verb, ...rest)
@@ -708,6 +715,8 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
           if (job.id !== id || !validSummary(job)) throw new Failure()
           panel.title = jobName(job) + ' · ' + statusLabel(job.state)
           panel.facts = jobFacts(job)
+          panel.commandResult = commandResult(job)
+          panel.commandSite = target
           if (job.archiveId) panel.facts.push(['Archive',job.archiveId])
           panel.tracking = !finished(job) && job.state !== 'incompatible'
           panel.text = panel.tracking ? 'Closing this dialog leaves the job running. Find it in Activity.' : jobText(job)
@@ -805,13 +814,14 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
       shown.cancelJob = offerCancel(job)
       shown.title = jobName(job) + ' · ' + statusLabel(job.state)
       shown.facts = jobFacts(job)
+      shown.commandResult = commandResult(job)
       shown.registered = registered(job)
       shown.text = jobText(job)
       return
     }
     confirm(jobName(job) + ' · ' + statusLabel(job.state), jobText(job), 'Done', () => {}, {
       jobId: job.id, cancelJob:offerCancel(job), registered: registered(job),
-      facts: jobFacts(job)
+      facts: jobFacts(job), commandResult: commandResult(job), commandSite: { id: job.environmentId }
     })
   })
   // Idle or hidden pages stop refreshing: say so in the open dialog.
@@ -834,11 +844,13 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
     if (facts) s.settings.Hostname = facts.hostname || 'Not a valid hostname'
   })
   // Logs: read when the tab opens and whenever the site, day or line count changes.
+  const logSource = () => (s.log === 'Cron jobs' && curr.value?.ops?.cron ? 'cron' : '')
+  watch(() => s.sid, () => { if (s.log === 'Cron jobs') s.log = 'Application' })
   const logDay = () => (s.day === 'Yesterday' ? 'yesterday' : 'today')
   watch(
-    () => [s.login, s.area, s.page, s.sid, s.day, s.limit],
+    () => [s.login, s.area, s.page, s.sid, s.day, s.limit, logSource()],
     () => {
-      if (!s.login && s.area === 'site' && s.page === 'Logs' && s.sid) c.loadLogs(s.sid, logDay(), +s.limit)
+      if (!s.login && s.area === 'site' && s.page === 'Logs' && s.sid) c.loadLogs(s.sid, logDay(), +s.limit, false, logSource())
     },
     { immediate: true }
   )
@@ -897,9 +909,12 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
     }
   )
   watch(c.range, (r) => (s.range = historyRanges.indexOf(r)))
+  // When each item of the list was read. Loading more keeps the first ones.
+  const listed = new WeakMap()
   watch(c.page, (page) => {
     s.moreSites = !!page?.nextCursor
-    if (page) s.sites = page.items.map(siteFrom)
+    for (const x of page?.items || []) if (!listed.has(toRaw(x))) listed.set(toRaw(x), Date.now())
+    if (page) s.sites = page.items.map((x) => Object.assign(siteFrom(x), { listedAt: listed.get(toRaw(x)) }))
   })
   // A site's detail read replaces the list's summary of its workers.
   watch(c.site, (detail) => {
@@ -925,6 +940,10 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
     delete site.workerHealth
     const at = s.sites.findIndex((a) => a.id === detail.id)
     site.capture = s.sites[at]?.capture
+    // Only the list knows which jobs keep failing and when a certificate ends.
+    site.cronFailing = s.sites[at]?.cronFailing || []
+    site.certificateExpiresAt = s.sites[at]?.certificateExpiresAt || ''
+    site.listedAt = s.sites[at]?.listedAt
     if (at < 0) s.sites.push(site)
     else s.sites[at] = site
     ask()
@@ -1301,11 +1320,11 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
     logs() {
       const term = s.search.toLowerCase()
       return (c.logs.value?.lines || [])
-        .map((l) => [l.time.slice(11, 19), 'Application', l.stream, l.text])
+        .map((l) => [l.time.slice(11, 19), l.stream === 'cron' ? 'Cron jobs' : 'Application', l.stream === 'cron' ? '' : l.stream, l.text])
         .filter((row) => !term || row.join(' ').toLowerCase().includes(term))
     },
     olderLogs() {
-      if (s.sid) c.loadLogs(s.sid, logDay(), +s.limit, true)
+      if (s.sid) c.loadLogs(s.sid, logDay(), +s.limit, true, logSource())
     },
     manageOperator,
     ...data,
@@ -1432,7 +1451,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
 // What the management API connects today. Every other page, tab and panel shows
 // "Not connected yet" rather than sample or empty content.
 const connected = {
-  site: ['Overview', 'Staging', 'Deployments', 'Domains & SSL', 'Database', 'Workers & Cron', 'Backups', 'Logs', 'Settings'],
+  site: ['Overview', 'Staging', 'Deployments', 'Domains & SSL', 'Routing', 'Database', 'Workers & Cron', 'Backups', 'Logs', 'Settings'],
   server: {
     Overview: ['Summary'],
     Services: ['System services', 'Runtimes'],
@@ -1442,7 +1461,7 @@ const connected = {
     'Storage & backups': ['Disk usage', 'Server recovery points', 'Schedules', 'Destinations', 'Restore', 'Retired sites'],
     Activity: ['Jobs', 'Audit trail', 'Deployments']
   },
-  panels: ['System services', 'Runtimes', 'Disk usage', 'Server recovery points', 'Destinations', 'Retired sites', 'Panel access', 'Users & roles', 'Audit trail', 'General', 'Recovery', 'Updates', 'Database servers', 'Release history', 'Build settings', 'Migrations', 'Deployments', 'Domains', 'Databases', 'Database users', 'Worker groups', 'Scheduler', 'Recovery points', 'Schedules', 'Restore', 'Runtime', 'Environment']
+  panels: ['System services', 'Runtimes', 'Disk usage', 'Server recovery points', 'Destinations', 'Retired sites', 'Panel access', 'Users & roles', 'Audit trail', 'General', 'Recovery', 'Updates', 'Database servers', 'Release history', 'Build settings', 'Commands', 'Migrations', 'Deployments', 'Domains', 'Databases', 'Database users', 'Worker groups', 'Scheduler', 'Cron jobs', 'Recovery points', 'Schedules', 'Restore', 'Runtime', 'Environment']
 }
 
 export default { s, host, actions: liveActions, connected }

@@ -169,6 +169,28 @@ module.exports = async function updates({p,base,site,report,check,sizes,dialog,a
     await undo()
   }
 
+  // A cron job still ran when Continue was chosen. The release waits, so the
+  // page keeps offering it, also after a reload.
+  undo = await ready()
+  await undo()
+  const waited = r => {
+    if (r.request().method() !== 'GET') return r.fallback()
+    const id = r.request().url().split('/').pop(), first = progress.endsWith(id)
+    return r.fulfill({json:{id,operation:first?'update':'activate',scope:'site',source:'dashboard',environmentId:site.split('/').pop(),siteActive:true,domain:'northline.app',
+      submittedAt:new Date().toISOString(),startedAt:'',finishedAt:'',revision:36,waitCode:'none',state:'failed',resultCode:first?'ready_to_continue':'job_running',
+      ...(first&&{stages:stages('done','done','done','failed'),next:'continue',candidateId:prepared})}})
+  }
+  await p.route(jobs,waited)
+  await click('Continue')
+  const kept = p.getByRole('status').filter({hasText:'The private release was kept.'})
+  for (const again of [() => {},() => p.reload()]) {
+    await again()
+    await kept.waitFor()
+    for (const name of ['Continue','Keep current version']) await p.getByRole('button',{name,exact:true}).waitFor()
+  }
+  await sizes('update-cron-waited',async()=>{})
+  await p.unroute(jobs,waited)
+
   // Another site's job is never shown here.
   await p.goto('about:blank')
   await p.goto(base+page(1)+'#deploy-update/'+progress.split('/').pop())

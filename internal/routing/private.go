@@ -25,19 +25,14 @@ import (
 // sign-out by more than that. A WebSocket has its own limit in privateBlock.
 // HTTP/3 has no such limit in Caddy.
 // The dashboard shares the listener and answers within a few seconds.
-const privateOptions = `{
-    auto_https disable_redirects
-    skip_install_trust
-    servers 127.0.0.1:9443 {
+var privateOptions = serverOptions(`    servers 127.0.0.1:9443 {
         protocols h1 h2
         timeouts {
             read_body 60s
             write 60s
         }
     }
-}
-
-`
+`)
 
 // withPrivate adds one guarded address for each private site behind the
 // dashboard's own block. No release before this one wrote such a file, so no

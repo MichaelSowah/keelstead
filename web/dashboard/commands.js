@@ -1,5 +1,17 @@
+import { copy } from './rules.js'
+// What the deploy form says when the server names no database for the commands.
+// With a database of Keelstead the site has its own connection, or it does not
+// use the new database yet. The server does not say which.
+export const databaseNote = (listed) =>
+  listed
+    ? 'This site does not use its Keelstead database now. If it uses its own database connection, Keelstead has no backup of that database.'
+    : 'Keelstead has no database for this site. If it uses its own database connection, Keelstead has no backup of that database.'
 export const laravelMigration = 'php artisan migrate --force'
-export function words(line) {
+// The same characters and rules as CommandWords in internal/site/command.go.
+// Only a space and a tab separate words, and nothing invisible gets through.
+const printable = /^[\p{L}\p{M}\p{N}\p{P}\p{S} \t]*$/u
+const maxWords = 128
+function split(line) {
   let text = '',
     quote = '',
     escape = false,
@@ -7,6 +19,8 @@ export function words(line) {
   const result = []
   for (const c of line) {
     if (escape) {
+      // Between double quotes a backslash protects only these four.
+      if (quote === '"' && !'"\\$`'.includes(c)) text += '\\'
       text += c
       escape = false
       continue
@@ -26,7 +40,7 @@ export function words(line) {
       started = true
       continue
     }
-    if (/\s/.test(c)) {
+    if (c === ' ' || c === '\t') {
       if (started) result.push(text)
       started = false
       text = ''
@@ -39,18 +53,46 @@ export function words(line) {
   if (started) result.push(text)
   return result
 }
+export function words(line) {
+  const list = printable.test(line) ? split(line) : null
+  return list && list.length <= maxWords ? list : null
+}
+// The line for words that the server sent, so that the same words come back.
+export const quoted = (list) =>
+  list.map((w) => (/^[\w@%+=:,./-]+$/.test(w) ? w : "'" + w.replaceAll("'", "'\\''") + "'")).join(' ')
 export function lineError({ text, limit }, max, optional = false) {
   if (!text.trim()) return optional ? '' : 'Enter a command.'
   if (/[\0\r\n]/.test(text) || new TextEncoder().encode(text).length > 4096)
     return 'Enter one line up to 4 KiB.'
-  const w = words(text)
+  if (!printable.test(text)) return 'Use visible characters only, and normal spaces instead of special spaces.'
+  const w = split(text)
   if (!w) return 'Close the quote or finish the escape.'
-  if (!w[0]) return 'Enter a program name.'
+  if (w.length > maxWords) return 'Use up to 128 words.'
+  if (!w[0]?.trim()) return 'Enter a program name.'
   if (max && (!Number.isInteger(limit) || limit < 1 || limit > max)) return 'Enter 1 to ' + max + ' minutes.'
   return ''
 }
 export const line = (text = '', limit = 5) => ({ text, limit, words: words(text) })
 export const blankSet = () => ({ migration: line('', 15), commands: [] })
+// The same commands and limits, whatever the spaces between the words.
+const content = (set) =>
+  JSON.stringify([set.migration?.text.trim() ? set.migration : null, ...(set.commands || [])].map((c) => c && [words(c.text) ?? c.text, c.limit]))
+// The form after the saved commands were read again. What was typed since the
+// last look stays. `sent` holds what this form saved, so that its own change,
+// which can end minutes later, is not taken for one of somebody else.
+export function commandForm(saved, form) {
+  const base = content(saved)
+  const fresh = {
+    draft: { set: saved.set, commands: copy(saved.commands || []), migration: copy(saved.migration || blankSet().migration) },
+    base, sent: [], newer: false
+  }
+  if (!form) return fresh
+  const typed = content(form.draft)
+  if (typed === base || (typed === form.base && !form.sent.length)) return fresh
+  const sent = form.sent.filter((set) => content(set) !== base)
+  if (base !== form.base && sent.length === form.sent.length) return { ...form, newer: true }
+  return { draft: { ...form.draft, set: saved.set }, base, sent, newer: false }
+}
 export function setError(set) {
   if (!set) return ''
   return lineError(set.migration, 60, true) || set.commands.map((c) => lineError(c, 30)).find(Boolean) || ''

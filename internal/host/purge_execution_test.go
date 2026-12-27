@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"filippo.io/age"
+	"github.com/keelstead/keelstead/internal/activity"
 	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/site"
@@ -38,7 +39,7 @@ func purgeLabAt(t *testing.T, target int) (purgeRunner, age.Identity) {
 	upgradeForNode(t, m, key)
 	for v := 27; v <= target; v++ {
 		r, _, _ := openBackup(t, m, key, "")
-		_, err = m.UpgradeInventoryTo(t.Context(), v, r.ID, nil, acceptUpgrade)
+		err = upgradeInventory(t, t.Context(), m, v, r.ID)
 		must(t, err)
 	}
 	_, stop := labAgent(t, m)
@@ -113,6 +114,17 @@ func purgeRetired(t *testing.T, x purgeRunner, key age.Identity, old site.Site) 
 	m := x.manager
 	rep, err := m.Create(old.Spec)
 	must(t, err)
+	must(t, os.WriteFile(m.host.activity()+".damaged", nil, 0600))
+	must(t, m.host.withActivity(func(s *activity.Store) error {
+		_, one := s.SaveDraft(old.ID, 0, []byte("old"), time.Now())
+		_, two := s.SaveDraft(rep.ID, 0, []byte("new"), time.Now())
+		return errors.Join(one, two)
+	}))
+	logs := m.host.accessLogs()
+	must(t, os.MkdirAll(logs, 0755))
+	for _, id := range []string{old.ID, rep.ID} {
+		must(t, os.WriteFile(filepath.Join(logs, "keelstead-"+id+".log"), nil, 0640))
+	}
 	r, _, pre := openBackup(t, m, key, "")
 	check, err := x.check(ctx, old.ID, r.ID)
 	must(t, err)
@@ -132,8 +144,22 @@ func purgeRetired(t *testing.T, x purgeRunner, key age.Identity, old site.Site) 
 	if again.ID != state.ID {
 		t.Fatal(again)
 	}
+	must(t, m.host.withActivity(func(s *activity.Store) error {
+		gone, one := s.Draft(old.ID)
+		kept, two := s.Draft(rep.ID)
+		if gone.Number != 0 || string(kept.Document) != "new" {
+			t.Error("a removed site left its draft, or took another one's")
+		}
+		return errors.Join(one, two)
+	}))
+	if _, err = os.Stat(m.host.activity() + ".damaged"); !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
 	if _, err = os.Stat(filepath.Join(m.host.publicRoot(), old.ID)); !os.IsNotExist(err) {
 		t.Fatal(err)
+	}
+	if left, err := os.ReadDir(logs); err != nil || len(left) != 1 || left[0].Name() != "keelstead-"+rep.ID+".log" {
+		t.Fatal("access logs", left, err)
 	}
 	after, err := m.recorded(rep.Domain)
 	must(t, err)

@@ -28,6 +28,8 @@ interface CIRequest {
   candidateStep: typeof steps[number] | 'failed' | 'discarded' | 'other'
   routeStep: 'none' | 'switching' | 'draining' | 'complete' | 'failed' | 'other'
   digest: string
+  // CI never runs the saved commands of a site.
+  code?: 'ci_skipped_commands'
 }
 interface CIHistory { environmentId: string; items: CIRequest[] }
 
@@ -58,7 +60,8 @@ export function validCandidate(x: CandidateStatus, id: string) {
 export function validCI(x: CIHistory, id: string) {
   return fields(x, ['environmentId', 'items']) && validID(id) && x.environmentId === id &&
     Array.isArray(x.items) && x.items.length <= 25 && x.items.every(r =>
-      fields(r, ['startedAt', 'visibility', 'expectedRevision', 'committedRevision', 'candidateStep', 'routeStep', 'digest']) &&
+      fields(r, ['startedAt', 'visibility', 'expectedRevision', 'committedRevision', 'candidateStep', 'routeStep', 'digest'], ['code']) &&
+      (r.code === undefined || r.code === 'ci_skipped_commands') &&
       timestamp(r.startedAt) && digest(r.digest) && ['local', 'public'].includes(r.visibility) &&
       Number.isSafeInteger(r.expectedRevision) && r.expectedRevision >= 0 &&
       Number.isSafeInteger(r.committedRevision) && r.committedRevision >= 0 &&

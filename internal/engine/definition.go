@@ -23,16 +23,12 @@ const (
 	defaultProcessPath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 )
 
-// Inspect only the approved running release. The next process can get an
-// uploads mount even if its web container predates uploads-enable.
+// CheckDefinition checks the command of a worker or scheduler. For php it finds
+// the program, and only a Laravel command also needs its artisan file.
 func (d *Docker) CheckDefinition(ctx context.Context, s site.Site, args []string) string {
-	r, e := d.api.ContainerInspect(ctx, s.Active.ContainerID, client.ContainerInspectOptions{})
-	if e != nil || len(args) == 0 {
-		return unverified
-	}
-	c := r.Container
-	live, e := runtimeState(s, c)
-	if e != nil || live.State != "running" || !c.HostConfig.ReadonlyRootfs || c.Config.User != "65532:65532" {
+	s.Candidate = s.Active
+	c, ok := d.runningRelease(ctx, s)
+	if !ok || len(args) == 0 {
 		return unverified
 	}
 	check := func(file string, perm os.FileMode, missing string) string {
@@ -44,6 +40,38 @@ func (d *Docker) CheckDefinition(ctx context.Context, s site.Site, args []string
 	}
 	if args[0] != "php" {
 		return check(args[0], 1, "definition_missing")
+	}
+	code := d.program(ctx, c, "php")
+	if code == absent {
+		return "php_missing"
+	}
+	if code == "" && len(args) > 1 && args[1] == "artisan" {
+		return check(c.Config.WorkingDir+"/artisan", 4, "artisan_missing")
+	}
+	return code
+}
+
+// Inspect only the approved running release. The next process can get an
+// uploads mount even if its web container predates uploads-enable.
+func (d *Docker) runningRelease(ctx context.Context, s site.Site) (container.InspectResponse, bool) {
+	r, e := d.api.ContainerInspect(ctx, s.Candidate.ContainerID, client.ContainerInspectOptions{})
+	if e != nil {
+		return r.Container, false
+	}
+	c := r.Container
+	s.Active = s.Candidate
+	live, e := runtimeState(s, c)
+	return c, e == nil && live.State == "running" && c.HostConfig.ReadonlyRootfs && c.Config.User == "65532:65532"
+}
+
+// program finds a command the way the container does: a name in PATH, any
+// other path from the working directory. An empty answer means it can run.
+func (d *Docker) program(ctx context.Context, c container.InspectResponse, file string) string {
+	if strings.Contains(file, "/") {
+		if !path.IsAbs(file) {
+			file = strings.TrimSuffix(c.Config.WorkingDir, "/") + "/" + file
+		}
+		return d.imageFile(ctx, c, file, 1)
 	}
 	search := defaultProcessPath
 	for _, env := range c.Config.Env {
@@ -58,16 +86,17 @@ func (d *Docker) CheckDefinition(ctx context.Context, s site.Site, args []string
 		if !path.IsAbs(dir) {
 			return unverified
 		}
-		switch d.imageFile(ctx, c, dir+"/php", 1) {
-		case absent:
-			continue
-		case "":
-			return check(c.Config.WorkingDir+"/artisan", 4, "artisan_missing")
-		default:
-			return unverified
+		// Debian links /bin to /usr/bin. Follow the folder first, so that a
+		// file missing from it is missing, and not a link that leads nowhere.
+		dir, code := d.imagePath(ctx, c, dir, 1, true)
+		if code == "" {
+			code = d.imageFile(ctx, c, strings.TrimSuffix(dir, "/")+"/"+file, 1)
+		}
+		if code != absent {
+			return code
 		}
 	}
-	return "php_missing"
+	return absent
 }
 
 func imageMount(c container.InspectResponse, file string) bool {
@@ -89,8 +118,15 @@ func imageMount(c container.InspectResponse, file string) bool {
 // Resolve one component at a time in the container namespace. Never
 // clean away a symlink or a mount just because a later component is "..".
 func (d *Docker) imageFile(ctx context.Context, c container.InspectResponse, file string, perm os.FileMode) string {
+	_, code := d.imagePath(ctx, c, file, perm, false)
+	return code
+}
+
+// imagePath also returns the path behind the links. It looks for a regular
+// file or for a folder.
+func (d *Docker) imagePath(ctx context.Context, c container.InspectResponse, file string, perm os.FileMode, folder bool) (string, string) {
 	if !path.IsAbs(file) || len(file) > 1024 {
-		return unverified
+		return "", unverified
 	}
 	todo := strings.Split(file, "/")
 	dir := "/"
@@ -107,20 +143,20 @@ func (d *Docker) imageFile(ctx context.Context, c container.InspectResponse, fil
 		}
 		name := path.Join(dir, part)
 		if len(name) > 1024 || imageMount(c, name) {
-			return unverified
+			return "", unverified
 		}
 		st, err := d.api.ContainerStatPath(ctx, c.ID, client.ContainerStatPathOptions{Path: name})
 		if err != nil {
 			if errdefs.IsNotFound(err) && ctx.Err() == nil && links == 0 {
-				return absent
+				return "", absent
 			}
-			return unverified
+			return "", unverified
 		}
 		mode := st.Stat.Mode
 		if link := st.Stat.LinkTarget; link != "" {
 			links++
 			if links > 12 || len(link) > 1024 {
-				return unverified
+				return "", unverified
 			}
 			if path.IsAbs(link) {
 				dir = "/"
@@ -129,17 +165,17 @@ func (d *Docker) imageFile(ctx context.Context, c container.InspectResponse, fil
 			continue
 		}
 		if len(todo) == 0 {
-			if mode.IsRegular() && d.imagePermission(ctx, c.ID, name, mode, perm) {
-				return ""
+			if (folder && mode.IsDir() || !folder && mode.IsRegular()) && d.imagePermission(ctx, c.ID, name, mode, perm) {
+				return name, ""
 			}
-			return unverified
+			return "", unverified
 		}
 		if !mode.IsDir() || !d.imagePermission(ctx, c.ID, name, mode, 1) {
-			return unverified
+			return "", unverified
 		}
 		dir = name
 	}
-	return unverified
+	return "", unverified
 }
 
 // HEAD has no UID/GID. If permissions depend on ownership, read only

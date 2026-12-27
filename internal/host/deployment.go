@@ -90,7 +90,7 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 	const invalid = agent.Refusal("invalid")
 	const stale = agent.Refusal("stale_plan")
 	stage := management.ExpiryAction(op) || op == copyAction || op == "stage-retire" || management.StageVerb(op) != op
-	if s.Recovery && op != "publish" || (!stage && s.EnvironmentName != "production" && !(management.ConfigAction(op) && s.EnvironmentName == "staging")) || !management.DeploymentAction(op) {
+	if s.Recovery && op != "publish" || (!stage && s.EnvironmentName != "production" && !((management.ConfigAction(op) || op == management.RoutingApply || op == management.SaveCommands || management.CronAction(op)) && s.EnvironmentName == "staging")) || !management.DeploymentAction(op) {
 		return p, invalid
 	}
 	if v, e := db.BackupSchema(); e != nil || v < inventory.PurgeSchemaVersion {
@@ -128,6 +128,18 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 	}
 	if op == management.ApplicationPassword {
 		return applicationPlan(db, s, b, p, in)
+	}
+	if op == management.RoutingApply {
+		return m.routingPlan(ctx, db, s, b, p, in)
+	}
+	if management.NameAction(op) {
+		return m.namesReview(ctx, db, s, b, p, op, in)
+	}
+	if op == management.SaveCommands {
+		return m.commandsPlan(ctx, db, s, b, p, in)
+	}
+	if management.CronAction(op) {
+		return m.cronPlan(ctx, db, s, b, p, in)
 	}
 	if management.ConfigAction(op) {
 		return m.configPlan(db, s, b, p, in)
@@ -205,6 +217,10 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 		}
 	case "publish":
 		if e := m.publishReview(ctx, db, s, &p, in.Address); e != nil {
+			return p, e
+		}
+		var e error
+		if p.CommandsChanged, e = commandsChanged(db, s); e != nil {
 			return p, e
 		}
 	case "approve-origin":
@@ -309,6 +325,30 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 		if !ready && (in.Label != "" || in.Migrate) {
 			return p, agent.Refusal("setup_upgrade")
 		}
+		set, e := reviewCommands(db, s, &p, in.Omit)
+		if e != nil {
+			return p, e
+		}
+		if set.Number > 0 {
+			// The saved commands are all that runs, also if there are none.
+			if in.Migrate {
+				return p, stale
+			}
+			if migrates(p) && !in.Backup {
+				return p, invalid
+			}
+			p.Migrate = p.RetryMigration
+			if !set.Empty() {
+				c, e := db.OpenChange(s.ID)
+				if e != nil {
+					return p, e
+				}
+				if c.ID != "" {
+					return p, agent.Refusal("setup_pending")
+				}
+			}
+			break
+		}
 		connected := s.Type == "php" && s.Database.State == "complete" && s.Config >= s.Database.Config
 		if in.Migrate && !connected {
 			return p, invalid
@@ -381,6 +421,9 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 				return p, invalid
 			}
 			p.Visibility = in.Visibility
+			if e := reviewActivation(db, s, &p, in, stage); e != nil {
+				return p, e
+			}
 			if s.Type == "proxy" {
 				var e error
 				o, e = db.Approved(s, c.Origin.URL)

@@ -54,6 +54,8 @@ type Site struct {
 	Private bool `json:",omitzero"`
 	// Further are the databases after the first one, oldest first.
 	Further []Database `json:",omitempty"`
+	// Route has the further names, imported certificates and routing settings.
+	Route *Route `json:",omitempty"`
 }
 
 // Databases lists every managed database. The first one is the main one.

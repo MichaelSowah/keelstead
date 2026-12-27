@@ -271,7 +271,7 @@ After checking records and new writes, remove the private plaintext tar from the
 
 ## Public cutover
 
-Public cutover changes hostnames and [reloads Caddy once](DEPLOYMENT.md#switching-traffic). Opening or idle connections to any site on that host can reset during the reload. Keelstead generates route markers and proxy bindings from the restored inventory. Leave those files under its control. Keep the old production server offline. Check the private recovery site, original domain ownership, DNS, TLS reachability, settings, third-party delivery and database contents. Stop the recovered web container with `keelstead site stop PRIVATE_DOMAIN`. Static and reverse proxy sites do not require a stop. Resolve pending settings and candidates first.
+Public cutover changes hostnames and [reloads Caddy once](DEPLOYMENT.md#switching-traffic), and once more if the site has further names or imported certificates. Opening or idle connections to any site on that host can reset during the reload. Keelstead generates route markers and proxy bindings from the restored inventory. Leave those files under its control. Keep the old production server offline. Check the private recovery site, original domain ownership, DNS, TLS reachability, settings, third-party delivery and database contents. Stop the recovered web container with `keelstead site stop PRIVATE_DOMAIN`. Static and reverse proxy sites do not require a stop. Resolve pending settings and candidates first.
 
 ```bash
 keelstead backup cutover "$PRIVATE_DOMAIN" --check
@@ -280,6 +280,16 @@ keelstead backup cutover "$PRIVATE_DOMAIN" --confirm="$TOKEN"
 ```
 
 Only a recovered production site with its original public name available is eligible. Confirmation starts a fresh container with production settings and network access. Integrations may run during startup, before HTTPS verification. Caddy must verify the public route before the hostname and recovery flag commit together. A failed switch restores the private route. After interruption inspect both names and use `site reconcile` until the route and candidate are settled. Re-enable workers and schedules separately after verifying writes. Staging remains private.
+
+### Names and certificates after a restore
+
+**New in v0.4.4.** Backups hold the further names of a site and its imported certificates, with their keys encrypted. A restored site answers only under its private name. After the cutover Keelstead turns the others on again with a second reload.
+
+- **A name that another site took meanwhile** stays away, and the command names it.
+- **A certificate that ended,** or that lists the name of another site now, stays away. Its names get an automatic one.
+- **If this step fails,** the site is online under its main name. Run `keelstead site domain DOMAIN --return` to try again.
+- **The cutover itself uses an automatic certificate** for the main name, also if you had imported one. If automatic HTTPS cannot work for that name, the cutover is refused and the site stays private.
+- **To restore one site with further names,** the server needs [inventory schema 32](CLI.md#inventory-schema-32) first.
 
 ## Resume suspended workers
 
@@ -329,6 +339,8 @@ age -d -i recovery.identity export.age |
 ```
 
 The importer creates a new site ID, new PostgreSQL identities for every database, with new passwords, independent uploads and a new private route. It imports the backed-up active release and settings, re-encrypts settings locally and preserves migration name reservations. Deployment history, pending settings, prior worker commands, timers and CI grants do not transfer. A stopped or undeployed source stays unstarted. Deploy the reviewed image explicitly when ready. Private proxies require an available loopback origin. Already recovered sites require whole-host recovery. Users you added to the original databases are not copied. Both steps list them, so you can [add them to the copy](CLI.md#database-commands) with new passwords.
+
+**From v0.4.4** the newest [saved commands](DEPLOYMENT.md#saved-commands) come back too. They run only after you save them again, also when a whole server was restored. Their earlier results and output are not part of a backup. [Cron jobs](DEPLOYMENT.md#cron-jobs-and-own-workers) come back turned off, and run only after you save them again with your password.
 
 **Row rules and rights in PostgreSQL, changed in v0.4.2.** The application and the owner of the copy get the rights and the row rules (`CREATE POLICY`) that they had in the original. A rule comes along only if Keelstead can tell that it decides the same there. Its condition may use:
 

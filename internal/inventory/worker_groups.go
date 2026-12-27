@@ -180,7 +180,7 @@ func (s *Store) processChange(tx *sql.Tx, id string) error {
 	}
 	_, e := tx.Exec(`INSERT INTO jobs(id,operation,target,step,finished_at,request_id)
  SELECT ?,'site.process',?,'saved',CURRENT_TIMESTAMP,id FROM request_journal
- WHERE id=? AND operation IN ('worker-scale','worker-disable','scheduler-disable','worker-enable','scheduler-enable')
+ WHERE id=? AND operation IN ('worker-save','worker-scale','worker-disable','scheduler-disable','worker-enable','scheduler-enable')
  AND NOT EXISTS(SELECT 1 FROM jobs WHERE request_id=?)`, uuid.NewString(), id, s.request, s.request)
 	return e
 }

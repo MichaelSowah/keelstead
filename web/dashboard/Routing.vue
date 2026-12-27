@@ -15,13 +15,13 @@ import ReloadNotice from './ReloadNotice.vue'
 import TaskDialog from './TaskDialog.vue'
 import CopyCommand from './CopyCommand.vue'
 const props = defineProps({ site: Object, model: Object })
-const emit = defineEmits(['save', 'apply', 'load', 'domains', 'logs'])
+const emit = defineEmits(['save', 'apply', 'load', 'version', 'domains', 'logs'])
 const a = props.site,
   state = props.model
 const active = computed(() => state.history[0])
 const c = ref(copy(state.draft))
 const dirty = computed(() => JSON.stringify(c.value) !== JSON.stringify(active.value.data))
-const health = computed(() => a.settings['Health path'])
+const health = computed(() => state.managed?.healthPath || a.settings['Health path'])
 const error = computed(() => problem(c.value, health.value))
 const preview = computed(() => state.lines(c.value))
 const diff = computed(() => changes(state.lines(active.value.data), preview.value))
@@ -202,8 +202,15 @@ function save() {
     return
   }
   list.splice(i < 0 ? list.length : i, i < 0 ? 0 : 1, v)
+  leave()
+}
+// The keyboard goes back to the button that opened the form.
+function leave() {
+  const { i } = work.value
+  const table = document.querySelector('.rEdit')?.closest('.rTable')
   work.value = null
   msg.value = ''
+  nextTick(() => (table?.querySelectorAll('.rRow')[i]?.querySelector('.rActions button') || table?.querySelector('.rAdd button'))?.focus())
 }
 function switchPanel(i, on) {
   if (work.value) {
@@ -228,6 +235,12 @@ function showAdvanced(tab = 'Caddyfile') {
 }
 const ruleList = (i) => (i === 1 ? 'rules' : 'headers')
 const locked = (i, key) => i === 2 || ['index', 'cache', 'errors'].includes(key) || state.busy
+// A server lists its older versions without their documents.
+function older(h) {
+  if (h.data) return replace(h.data)
+  panel.value = 1
+  emit('version', h.id)
+}
 function replace(doc) {
   c.value = copy(doc)
   modal.value = ''
@@ -242,11 +255,11 @@ function replace(doc) {
           <h2>Routing</h2>
           <span class="badge" :class="{ warn: dirty }">
             <i class="dot"></i>
-            {{ state.saving ? 'Saving…' : error ? 'Invalid draft' : 'Saved · draft #' + state.number }}
+            {{ state.saving ? 'Saving…' : error ? 'Invalid draft' : state.number ? 'Saved · draft #' + state.number : 'Saved' }}
           </span>
         </div>
         <div class="row wrap">
-          <UButton variant="link" color="neutral" class="link" v-if="dirty" @click="modal = 'Discard draft?'">
+          <UButton variant="link" color="neutral" class="link" v-if="dirty" :disabled="!!state.locked" @click="modal = 'Discard draft?'">
             Discard draft
           </UButton>
           <UButton class="rBtn" variant="outline" color="neutral" @click="showAdvanced()">
@@ -270,17 +283,21 @@ function replace(doc) {
       <UButton v-if="state.error.code === 'draft_changed'" variant="link" class="link" @click="emit('load')"
         >Load the newer draft</UButton
       >
+      <UButton v-else-if="state.error.code === 'unsaved'" variant="link" class="link" @click="emit('save', copy(c), state.number)"
+        >Save again</UButton
+      >
       <span v-else-if="state.error.area"
         >{{ state.error.area }} · row {{ state.error.row + 1 }} · {{ state.error.field }}</span
       >
       <UButton
-        v-if="state.error.code === 'route_failed'"
+        v-if="['route_failed', 'other', 'stale_plan'].includes(state.error.code)"
         class="link"
         variant="link"
         @click="modal = 'Review changes'"
         >Retry</UButton
       >
     </div>
+    <p v-if="state.locked" class="banner" role="status">{{ state.locked }}</p>
     <p v-if="state.done" role="status">{{ state.done }}</p>
     <div class="rStack">
       <template v-for="([title, icon], i) in areas" :key="title">
@@ -318,7 +335,7 @@ function replace(doc) {
                     <Icon name="arrow-right" :size="14" />
                   </UButton>
                 </div>
-                <div class="rFields" v-if="fields[i].length">
+                <fieldset class="rFields" :disabled="!!state.locked" v-if="fields[i].length">
                   <div class="rField" v-for="[key, name, options, help] in fields[i]" :key="key">
                     <div>
                       <strong>{{ name }}</strong>
@@ -382,9 +399,9 @@ function replace(doc) {
                       </template>
                     </UInput>
                   </div>
-                </div>
+                </fieldset>
                 <template v-if="i === 1 || i === 3">
-                  <div class="rTable" v-for="kind in [ruleList(i)]">
+                  <fieldset class="rTable" :disabled="!!state.locked" v-for="kind in [ruleList(i)]">
                     <div class="rGrid rLegend">
                       <span>{{ i === 1 ? 'Rule type' : 'Direction' }}</span>
                       <span>{{ i === 1 ? 'Source path' : 'Header name' }}</span>
@@ -416,6 +433,7 @@ function replace(doc) {
                             color="neutral"
                             class="link"
                             :disabled="!!work"
+                            :aria-label="'Edit ' + (r.path || r.name)"
                             @click="start(kind, n)"
                           >
                             <Icon name="pencil" :size="14" />
@@ -437,12 +455,7 @@ function replace(doc) {
                         v-if="work?.kind === kind && (work.i === n || (work.i === -1 && !r))"
                         class="rEdit"
                         @submit.prevent="save"
-                        @keydown.esc="
-                          () => {
-                            work = null
-                            msg = ''
-                          }
-                        "
+                        @keydown.esc="leave"
                       >
                         <div class="rGrid">
                           <USelect
@@ -506,12 +519,7 @@ function replace(doc) {
                               color="neutral"
                               type="button"
                               class="link"
-                              @click="
-                                () => {
-                                  work = null
-                                  msg = ''
-                                }
-                              "
+                              @click="leave"
                             >
                               Cancel
                             </UButton>
@@ -543,7 +551,7 @@ function replace(doc) {
                         }}
                       </small>
                     </div>
-                  </div>
+                  </fieldset>
                 </template>
                 <template v-if="i === 6">
                   <div class="taskRow">
@@ -560,7 +568,7 @@ function replace(doc) {
                     <div class="taskLine taskRow" v-for="h in state.history.slice(0, 50)" :key="h.id">
                       <strong>#{{ h.id }} · {{ h.label }}</strong
                       ><small>{{ h.when }}</small>
-                      <UButton class="link" variant="link" @click="replace(h.data)">Load as draft</UButton>
+                      <UButton class="link" variant="link" :disabled="!!state.locked" @click="older(h)">Load as draft</UButton>
                     </div>
                   </div>
                   <CopyCommand v-else :command="preview.join('\n')" />
@@ -583,7 +591,8 @@ function replace(doc) {
         <pre
           class="taskReview"
         ><span v-for="line in diff" :class="line.startsWith('-')?'red':''">{{line+'\n'}}</span></pre>
-        <ReloadNotice />
+        <p v-if="state.managed && !state.managed.online">These settings start when the site goes online.</p>
+        <ReloadNotice v-else />
       </template>
     </TaskDialog>
   </div>
@@ -597,6 +606,9 @@ function replace(doc) {
 pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  min-width: 0;
+}
+.routing fieldset {
   min-width: 0;
 }
 .rMono small {

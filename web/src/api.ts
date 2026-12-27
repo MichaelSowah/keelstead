@@ -19,11 +19,16 @@ export interface SiteItem extends Summary {
   state: string
   lastBackupAt: string | null
   workers: WorkerHealth
+  // Cron jobs that are on and whose last three runs failed.
+  cronFailing?: string[]
+  // The end of the first own certificate in use. A wrong value counts as none.
+  certificateExpiresAt?: string
 }
 export interface Page { items: SiteItem[]; nextCursor: string }
 const workerHealth = ['none', 'healthy', 'below-target', 'unknown']
 export const validSiteItem = (item: SiteItem) => validID(item.id) && typeof item.domain === 'string' &&
   typeof item.state === 'string' && (item.lastBackupAt === null || typeof item.lastBackupAt === 'string') &&
+  (item.cronFailing === undefined || Array.isArray(item.cronFailing) && item.cronFailing.length <= 20 && item.cronFailing.every((name) => shortText(name))) &&
   (item.expiryAlert === undefined || ['renew','overdue'].includes(item.expiryAlert)) && workerHealth.includes(item.workers) && ['production', 'staging'].includes(item.environment)
 export interface Environment extends Summary {
   state: string
@@ -31,6 +36,8 @@ export interface Environment extends Summary {
   schedulerState: string
   workers: Worker[]
   recovery?: Recovery | null
+  // The version online came from CI, which does not run the saved commands.
+  ci_skipped_commands?: boolean
 }
 // What a restore left to do. Saved commands stay on the server; suspended is
 // null when they could not be read.
@@ -89,13 +96,24 @@ export const validRelease = (r: Release) => Number.isSafeInteger(r.revision) && 
 // A site address and the certificate local Caddy presents for it.
 export interface Domain {
   domain: string
-  status: 'issued' | 'expiring' | 'invalid' | 'none' | 'unknown'
-  issuer: '' | 'letsencrypt' | 'zerossl' | 'local' | 'other'
+  status: 'issued' | 'expiring' | 'invalid' | 'none' | 'unknown' | 'waiting' | 'renew_by_hand'
+  // A fixed word for an automatic certificate, or the name an imported one gives.
+  issuer: string
   expiresAt: string | null
+  name?: string
+  main?: boolean
+  mode?: 'redirect' | 'serve'
+  source?: 'automatic' | 'imported'
+  fingerprint?: string
+  dns?: 'here' | 'elsewhere' | 'missing' | 'unknown'
 }
+const oneOf = (x: unknown, names: string[]) => x === undefined || names.includes(x as string)
 export const validDomain = (d: Domain) => typeof d.domain === 'string' && d.domain.length > 0 &&
-  ['issued', 'expiring', 'invalid', 'none', 'unknown'].includes(d.status) &&
-  ['', 'letsencrypt', 'zerossl', 'local', 'other'].includes(d.issuer) &&
+  ['issued', 'expiring', 'invalid', 'none', 'unknown', 'waiting', 'renew_by_hand'].includes(d.status) &&
+  (d.source === 'imported' ? shortText(d.issuer, 1024) : ['', 'letsencrypt', 'zerossl', 'local', 'other'].includes(d.issuer)) &&
+  (d.name === undefined || d.name === d.domain) && (d.main === undefined || typeof d.main === 'boolean') &&
+  oneOf(d.mode, ['redirect', 'serve']) && oneOf(d.source, ['automatic', 'imported']) && oneOf(d.dns, ['here', 'elsewhere', 'missing', 'unknown']) &&
+  (d.fingerprint === undefined || typeof d.fingerprint === 'string' && /^[0-9A-Fa-f:]{0,95}$/.test(d.fingerprint)) &&
   (d.expiresAt === null || typeof d.expiresAt === 'string' && !Number.isNaN(Date.parse(d.expiresAt)))
 // A site's managed database, its users and the names of its connection
 // variables. Passwords stay on the server.
@@ -172,14 +190,14 @@ export const validBackupList = (l: BackupList) => Array.isArray(l.items) && l.it
   typeof l.schedule.enabled === 'boolean' && typeof l.schedule.inconsistent === 'boolean' &&
   (l.schedule.lastFailed === undefined || typeof l.schedule.lastFailed === 'boolean'))
 // One page of a site's redacted application output, oldest line first.
-export interface LogLine { time: string; stream: 'out' | 'err'; text: string }
+export interface LogLine { time: string; stream: 'out' | 'err' | 'cron'; text: string }
 export interface LogPage { status: 'ok' | 'container_only' | 'not_deployed' | 'missing'; lines: LogLine[]; nextCursor: string; truncated: boolean }
 export const logLimits = [5, 10, 100, 500, 1000, 10000]
 export const validLogPage = (x: LogPage, limit: number) => !!x && ['ok', 'container_only', 'not_deployed', 'missing'].includes(x.status) &&
   Array.isArray(x.lines) && x.lines.length <= limit && (x.status === 'ok' || x.lines.length === 0) &&
   typeof x.truncated === 'boolean' && typeof x.nextCursor === 'string' && (x.nextCursor === '' || /^\d{19}\.[\w-]{43}$/.test(x.nextCursor)) &&
   x.lines.reduce((n, l) => n + (typeof l?.text === 'string' ? l.text.length : Infinity), 0) <= 1 << 20 &&
-  x.lines.every((l) => typeof l.time === 'string' && !Number.isNaN(Date.parse(l.time)) && ['out', 'err'].includes(l.stream))
+  x.lines.every((l) => typeof l.time === 'string' && !Number.isNaN(Date.parse(l.time)) && ['out', 'err', 'cron'].includes(l.stream))
 // The running release and the recovery state.
 export interface ServerSettings { version: string; inventorySchema: number; queueSchema: number; recovery: 'confirmed' | 'mounted' }
 export const validServerSettings = (x: ServerSettings) => !!x && typeof x.version === 'string' &&
@@ -191,19 +209,19 @@ export interface AuditEvent {
   revision: number; job: string; outcome: string; count: number
 }
 export interface AuditList { items: AuditEvent[] }
-export const deploymentActions = ['credential-add','credential-replace','credential-remove','runtime','stage-runtime','stage-copy-uploads','stage-expire-7','stage-expire-14','stage-expire-30','stage-expire-off','site-schedule','host-schedule','site-unschedule','host-unschedule','host-backup','site-backup-offsite','site-verify','host-verify','site-push','host-push','database-create','database-user-add','database-user-password','database-user-remove','database-app-password','worker-scale','worker-disable','worker-enable','scheduler-enable','scheduler-disable','env-set','env-unset','uploads-enable','retire','stage-retire','stage-promote','stage-approve-repository','stage-approve-origin','stage-memory','stage-launch','stage-root','stage-discard','stage-activate', 'stage-prepare', 'stage-create', 'stage-seed', 'approve-repository','approve-origin','setup','setup-continue','publish','launch','update','activate','discard','start','stop','restart','memory']
+export const deploymentActions = ['domain-add','domain-edit','domain-remove','domain-main','certificate-install','certificate-automatic','routing-apply','commands-save','cron-save','cron-remove','cron-pause','cron-resume','worker-save','credential-add','credential-replace','credential-remove','runtime','stage-runtime','stage-copy-uploads','stage-expire-7','stage-expire-14','stage-expire-30','stage-expire-off','site-schedule','host-schedule','site-unschedule','host-unschedule','host-backup','site-backup-offsite','site-verify','host-verify','site-push','host-push','database-create','database-user-add','database-user-password','database-user-remove','database-app-password','worker-scale','worker-disable','worker-enable','scheduler-enable','scheduler-disable','env-set','env-unset','uploads-enable','retire','stage-retire','stage-promote','stage-approve-repository','stage-approve-origin','stage-memory','stage-launch','stage-root','stage-discard','stage-activate', 'stage-prepare', 'stage-create', 'stage-seed', 'approve-repository','approve-origin','setup','setup-continue','publish','launch','update','activate','discard','start','stop','restart','memory']
 // Where an operator request goes, or '' when it does not exist. The first call
 // reviews. The second has a key and submits.
 export function actionPath(action: string, id: string, key?: string) {
-  const known = ['register', 'rollback', 'job-cancel', 'reauth', 'env-set/cancel', 'env-set/lookup', 'setup/continue', 'images/lookup', 'address', 'open', ...deploymentActions].includes(action)
+  const known = ['register', 'rollback', 'job-cancel', 'reauth', 'env-set/cancel', 'env-set/lookup', 'setup/continue', 'images/lookup', 'address', 'open', 'routing/draft', 'cron/run', 'cron/stop', ...deploymentActions].includes(action)
   const server = action.startsWith('host-') || action.startsWith('credential-')
   const noSite = server || ['setup', 'images/lookup', 'address'].includes(action)
-  if (!known || (noSite ? id !== '' : action !== 'register' && !validID(id)) || key && !validID(key)) return ''
+  if (!known || (noSite ? id !== '' : action !== 'register' && !validID(id)) || key && !validID(key) || action === 'cron/run' && !key) return ''
   const base = action === 'job-cancel' ? 'jobs/' + id + '/cancel' : action === 'register' ? 'environments' : ['setup', 'address'].includes(action) ? 'environments/' + action
     : ['reauth', 'images/lookup'].includes(action) ? action : server ? 'server/' + action : 'environments/' + id + '/' + action
-  return base + (key || ['job-cancel', 'env-set/cancel', 'images/lookup', 'address', 'open'].includes(action) ? '' : '/preview')
+  return base + (key || ['job-cancel', 'env-set/cancel', 'images/lookup', 'address', 'open', 'routing/draft', 'cron/stop'].includes(action) ? '' : '/preview')
 }
-export const auditEvents = ['stage-expiry.claimed', 'stage-expiry.blocked', 'reauth.verified', 'loopback.publish', 'preview.open', ...deploymentActions.flatMap(a => [a + '.accepted', a + '.transition']), 'session.login', 'session.logout', 'register.accepted', 'register.transition', 'rollback.accepted', 'rollback.transition', 'backup.accepted', 'backup.transition', 'operator.create',
+export const auditEvents = ['stage-expiry.claimed', 'stage-expiry.blocked', 'reauth.verified', 'loopback.publish', 'preview.open', 'cron.run', 'cron.stop', ...deploymentActions.flatMap(a => [a + '.accepted', a + '.transition']), 'session.login', 'session.logout', 'register.accepted', 'register.transition', 'rollback.accepted', 'rollback.transition', 'backup.accepted', 'backup.transition', 'operator.create',
   'operator.reset', 'operator.revoke', 'sessions.revoke', 'api.enable', 'api.disable', 'two_factor.on', 'two_factor.off', 'two_factor.remove', 'denial']
 export const validAudit = (x: AuditList) => !!x && Array.isArray(x.items) && x.items.length <= 100 &&
   x.items.every((e) => !!e && typeof e.time === 'string' && !Number.isNaN(Date.parse(e.time)) &&
@@ -469,6 +487,9 @@ export interface Details {
   registry?: string
   credential?: CredentialUse
   command?: string
+  // The routing row that is wrong.
+  area?: 'rules' | 'headers'
+  row?: number
 }
 // A saved registry login without its user name.
 export interface CredentialUse { id: string; registry: string; owner: string; lastCheck: string }
@@ -489,9 +510,13 @@ export function refusalDetails(data: any): Details {
   const use = registryUse(data?.credential)
   if (use) out.credential = use
   if (typeof data?.command === 'string' && /^keelstead [a-z0-9 =-]{1,80}$/.test(data.command)) out.command = data.command
+  if (['rules', 'headers'].includes(data?.area)) out.area = data.area
+  if (out.area && Number.isSafeInteger(data.row) && data.row >= 0 && data.row < 100) out.row = data.row
   return out
 }
-const refusedFields = ['name', 'owner', 'databaseName', 'registry', 'username', 'token', 'port', 'healthPath', 'memoryMiB', 'graceSeconds']
+const refusedFields = ['name', 'owner', 'databaseName', 'registry', 'username', 'token', 'port', 'healthPath', 'memoryMiB', 'graceSeconds',
+  'schedule', 'command', 'commandSet', 'key', 'certificate', 'chain', 'names',
+  'type', 'path', 'dest', 'code', 'value', 'redirect', 'compression', 'limit', 'format', 'keep', 'index', 'version', 'connect', 'read', 'write', 'wait', 'stream', 'buffer', 'preserve', 'cache', 'errors']
 
 export class Failure {
   constructor(readonly status = 0, readonly code = '', readonly delay = 0, readonly variable = '', readonly field = '', readonly details: Details = {}) {}

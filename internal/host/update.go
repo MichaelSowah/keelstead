@@ -19,6 +19,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/engine"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/routing"
@@ -51,11 +52,20 @@ func (m SiteManager) updateStages(ctx context.Context, db *inventory.Store, r ag
 		return err
 	}
 	image := first.Repository + "@" + r.Selection.Digest
-	// Only a migration leaves no record of its own that proves its place in
+	// Only commands leave no record of their own that proves their place in
 	// the update. Every other update is read back from its steps.
 	stage := func(name string, run func() error) error { return run() }
-	if r.Selection.Migrate {
-		c := inventory.PlannedChange{SiteID: first.ID, Kind: "update", Image: image, Options: "{}", Digest: r.PlanDigest,
+	saved, err := db.Commands(first.ID)
+	if err != nil {
+		return err
+	}
+	changes := r.Selection.Migrate || !saved.Empty()
+	if changes {
+		options := "{}"
+		if !saved.Empty() {
+			options = inventory.CommandOptions
+		}
+		c := inventory.PlannedChange{SiteID: first.ID, Kind: "update", Image: image, Options: options, Digest: r.PlanDigest,
 			Stages: []inventory.PlannedStage{{Name: "backup"}, {Name: "check"}, {Name: "migrate"}, {Name: "online"}}}
 		if err = db.PlanChange(c); err != nil {
 			return err
@@ -73,6 +83,9 @@ func (m SiteManager) updateStages(ctx context.Context, db *inventory.Store, r ag
 	// Another change may have used the gap between two stages.
 	next := func(candidate string) error {
 		if e := guard.takeTurn(ctx, m.host.data); e != nil {
+			if guard.writer == nil {
+				e = errors.Join(errLostHost, e)
+			}
 			return e
 		}
 		s, e := db.Site(r.Domain)
@@ -115,18 +128,26 @@ func (m SiteManager) updateStages(ctx context.Context, db *inventory.Store, r ag
 	if err != nil {
 		return err
 	}
-	if err = next(c.ID); err != nil {
+	if err = next(c.ID); errors.Is(err, errLostHost) {
+		return err
+	} else if err != nil {
 		return errors.Join(m.dropUnmigrated(db, first.ServerID, r.ID, r.Domain), err)
 	}
-	if r.Selection.Migrate {
+	if changes {
 		err = stage("migrate", func() error {
 			s, e := db.Site(r.Domain)
 			if e != nil {
 				return e
 			}
+			if !saved.Empty() {
+				return m.deployCommands(ctx, db, s, saved, r.Selection.Omit, func() error { return next(c.ID) })
+			}
 			// The password was given for exactly this after the new backup.
 			return m.migrateLaravel(ctx, db, s, c, "update-"+r.ID, true)
 		})
+		if errors.Is(err, errLostHost) {
+			return err
+		}
 		if err != nil {
 			return errors.Join(m.dropUnmigrated(db, first.ServerID, r.ID, r.Domain), err)
 		}
@@ -163,8 +184,8 @@ func (m SiteManager) migrateLaravel(ctx context.Context, db *inventory.Store, s 
 	}
 	code, err := m.runLocked(ctx, db, s, RunOptions{Migration: true, BackupConfirmed: true, MigrationID: name, HistoryReviewed: reviewed,
 		Image: c.Image, Names: c.Names, Args: laravelMigrate}, io.Discard)
-	if err == nil && code != 0 {
-		err = agent.Refusal("migration_failed")
+	if err == nil && code != 0 || errors.Is(err, engine.ErrCommandLimit) {
+		err = errors.Join(agent.Refusal("migration_failed"), err)
 	}
 	if err != nil {
 		return err
@@ -213,6 +234,9 @@ func (m SiteManager) confirmTarget(ctx context.Context, db *inventory.Store, s s
 	out := reply{want: hex.EncodeToString(sum[:])}
 	code, err := m.runLocked(ctx, db, s, RunOptions{probe: true, Image: c.Image, Names: c.Names,
 		Args: targetCommand(token, s.Database)}, &out)
+	if errors.Is(err, engine.ErrCommandLimit) {
+		return errors.Join(agent.Refusal("migration_target"), err)
+	}
 	if err != nil {
 		return err
 	}
@@ -358,8 +382,13 @@ func (m SiteManager) recoverUpdate(j agent.Job, wait time.Duration) agent.Result
 		}
 		if c, e := db.RequestChange(j.ID); e != nil {
 			return e
-		} else if c.ID != "" {
+		} else if v, e := db.RequestVersion(j.ID); e != nil {
+			return e
+		} else if c.ID != "" || v.ID != "" {
 			m.resumeStageCommand(db, j.Domain)
+		}
+		if err = db.SkipRequest(j.ID); err != nil {
+			return err
 		}
 		repair := m.repairSite(db, h, j.Environment)
 		if repair == nil {
@@ -403,6 +432,16 @@ func (m SiteManager) repairSite(db *inventory.Store, h inventory.Server, id stri
 	}
 	if domain == "" {
 		return site.ErrMissing
+	}
+	// Caddy itself refuses the repair if a file is still missing. The problem of
+	// another site must not hold up this one, and site reconcile names it.
+	_ = m.repairCertificates(db)
+	if e, err := db.PendingRouteEdit(); err != nil {
+		return err
+	} else if e.SiteID == id {
+		if err = m.repairRouteEdit(ctx, db, h, e, others); err != nil {
+			return err
+		}
 	}
 	p, err := db.PendingRoute()
 	if err != nil {

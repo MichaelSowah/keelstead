@@ -100,8 +100,7 @@ func upgradeTo(t *testing.T, version int) (SiteManager, age.Identity) {
 	must(t, m.UpgradeWorkers(t.Context()))
 	for to := inventory.NodeSchemaVersion; to <= version; to++ {
 		r, _, _ := openBackup(t, m, key, "")
-		_, err := m.UpgradeInventoryTo(t.Context(), to, r.ID, nil, acceptUpgrade)
-		must(t, err)
+		must(t, upgradeInventory(t, t.Context(), m, to, r.ID))
 	}
 	checkInventoryVersion(t, m, max(version, 25))
 	return m, key

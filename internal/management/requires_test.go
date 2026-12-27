@@ -4,7 +4,13 @@
 package management
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"maps"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -14,7 +20,7 @@ import (
 // The owner's table of 24 December 2026, docs/milestones/v0.4.1-plan.md.
 // Every action the dashboard can submit appears here once.
 var approvedRequirements = map[string]string{
-	"start": "", "stop": "", "restart": "", "update": "", "memory": "", "runtime": "", "launch": "", "discard": "", "activate": "", "rollback": "",
+	"start": "", "stop": "", "restart": "", "update": "", "memory": "", "runtime": "", "publish": "", "launch": "", "discard": "", "activate": "", "rollback": "",
 	"approve-repository": "", "database-create": "", "uploads-enable": "",
 	// v0.4.2: a new password is shown once, so making one asks for yours.
 	"database-user-add": "password", "database-user-password": "password", "database-user-remove": "", "database-app-password": "",
@@ -22,7 +28,16 @@ var approvedRequirements = map[string]string{
 	// v0.4.3: the login for a private image. Removing one takes no right away
 	// that a password would protect.
 	"credential-add": "password code", "credential-replace": "password code", "credential-remove": "",
+	// v0.4.4: the password approves saved commands, also in a creation form.
+	"commands-save": "password",
+	// v0.4.4: a cron job is a saved command too. Its removal takes its history.
+	"cron-save": "password", "cron-remove": "", "cron-pause": "", "cron-resume": "",
+	// v0.4.4: a new main name restarts the site, and an import brings a key.
+	"domain-add": "", "domain-edit": "", "domain-remove": "", "domain-main": "password",
+	"certificate-install": "password", "certificate-automatic": "", "routing-apply": "",
 	"env-set": "password", "env-unset": "password",
+	// It asks for the password when the command is your own.
+	"worker-save":   "",
 	"worker-enable": "", "worker-disable": "", "worker-scale": "", "scheduler-enable": "", "scheduler-disable": "",
 	"site-schedule": "", "host-schedule": "", "site-unschedule": "password", "host-unschedule": "password",
 	"host-backup": "", "site-backup-offsite": "", "site-push": "", "host-push": "", "site-verify": "", "host-verify": "",
@@ -32,6 +47,52 @@ var approvedRequirements = map[string]string{
 	"stage-expire-7": "", "stage-expire-14": "", "stage-expire-30": "", "stage-expire-off": "",
 	"approve-origin": "domain password", "stage-approve-origin": "domain password",
 	"audit-export": "password",
+}
+
+// actionNames are the actions that the source of this package names. An action
+// has to stand there as a text to be one.
+func actionNames(t *testing.T) []string {
+	t.Helper()
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := map[string]bool{}
+	for _, name := range files {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), name, nil, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			if v, ok := n.(*ast.BasicLit); ok && v.Kind == token.STRING {
+				if text, err := strconv.Unquote(v.Value); err == nil && DeploymentAction(text) {
+					found[text] = true
+				}
+			}
+			return true
+		})
+	}
+	return slices.Sorted(maps.Keys(found))
+}
+
+// An action without audit events vanishes from the audit page, and one that
+// is not in the approved table is checked by nobody.
+func TestEveryActionIsApprovedAndAudited(t *testing.T) {
+	names := actionNames(t)
+	if len(names) < 70 || !slices.Contains(names, InstallCertificate) {
+		t.Fatalf("the search misses actions: %q", names)
+	}
+	for _, op := range names {
+		if _, ok := approvedRequirements[op]; !ok {
+			t.Errorf("%s is not in the approved table", op)
+		}
+		if !AuditEvents[op+".accepted"] || !AuditEvents[op+".transition"] {
+			t.Errorf("%s has no audit events", op)
+		}
+	}
 }
 
 func TestApprovedRequirements(t *testing.T) {
@@ -47,7 +108,7 @@ func TestApprovedRequirements(t *testing.T) {
 			t.Errorf("%s has no audit events", op)
 		}
 		v := Verification{Environment: uuid.NewString(), Operation: op, Plan: strings.Repeat("a", 64)}
-		conditional := []string{"activate", "rollback", "stage-promote", "site-schedule", "host-schedule", "update", "setup-continue"}
+		conditional := []string{"activate", "rollback", "stage-promote", "site-schedule", "host-schedule", "update", "setup", "setup-continue", "stage-activate", "worker-save"}
 		if want := strings.Contains(want, "password") || slices.Contains(conditional, op); v.Valid() != want {
 			t.Errorf("%s password check: %t", op, !want)
 		}
@@ -64,7 +125,7 @@ func TestApprovedRequirements(t *testing.T) {
 		}
 	}
 	// A migration on a database that already holds something.
-	for _, op := range []string{"update", "setup-continue"} {
+	for _, op := range []string{"update", "setup-continue", "stage-activate"} {
 		if got := strings.Join(Requires(DeploymentPlan{Action: op, Migrate: true}), " "); got != "password" {
 			t.Errorf("%s with migrations asks for %q", op, got)
 		}

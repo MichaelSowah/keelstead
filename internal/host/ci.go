@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/keelstead/keelstead/internal/inventory"
+	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/routing"
 	"github.com/keelstead/keelstead/internal/site"
 )
@@ -24,6 +25,9 @@ type CIResult struct {
 	Job       string `json:"job"`
 	State     string `json:"state"`
 	Candidate string `json:"candidate,omitempty"`
+	// Commands is ci_skipped_commands if the site has saved ones. CI never runs
+	// them, since its key must not reach more than a new version.
+	Commands string `json:"commands,omitempty"`
 }
 
 func (g Grant) check(s site.Site) error {
@@ -56,7 +60,13 @@ func (m SiteManager) CIStatus(g Grant) (CIResult, error) {
 	if s.Candidate.Open() {
 		result.Candidate = s.Candidate.ID
 	}
-	return result, nil
+	return result, m.withInventory(false, func(db *inventory.Store, _ inventory.Server) error {
+		skipped, e := db.CISkipped(s.Active.ID)
+		if skipped {
+			result.Commands = management.CISkipped
+		}
+		return e
+	})
 }
 
 func (m SiteManager) CIHistory(domain string) (history []inventory.CIEntry, err error) {
@@ -125,6 +135,10 @@ func (m SiteManager) DeployCI(ctx context.Context, g Grant, image string, expect
 			return e
 		}
 		result = CIResult{Revision: expected + 1, Image: image, Job: s.Candidate.ID, State: g.Mode + "-active"}
+		// The version is online. A failed look at the commands changes nothing.
+		if skipped, e := db.CISkipped(s.Candidate.ID); e == nil && skipped {
+			result.Commands = management.CISkipped
+		}
 		return nil
 	})
 	return

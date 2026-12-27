@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/keelstead/keelstead/internal/activity"
 	"github.com/keelstead/keelstead/internal/inventory"
 )
 
@@ -167,6 +168,9 @@ func (l layout) inspect() error {
 	defer s.Close()
 	h, err := s.Server()
 	if err != nil {
+		return err
+	}
+	if err = activity.Check(l.activity()); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	switch h.Step {

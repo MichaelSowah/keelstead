@@ -114,6 +114,14 @@ test('a wrong password keeps the form and drops the unused value', async (t) => 
   assert.equal(x.flow.changes[shop], undefined)
 })
 
+test('a form that stayed open during a deployment saves on the site as it is now', async (t) => {
+  const x = openConsole(t)
+  const opened = { ...x.site, rev: 6 }
+  x.flow.password = 'right'
+  assert.equal(await x.flow.saveVariable(opened, null, plain), undefined)
+  assert.equal(x.server.sent[0].body.expectedRevision, 7)
+})
+
 test('a missing password is asked for and nothing is sent', async (t) => {
   const x = openConsole(t)
   assert.match((await x.flow.saveVariable(x.site, null, plain)).error, /operator password/)

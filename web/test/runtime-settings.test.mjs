@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { runtimeProblem, servingChanges } from '../dashboard/runtime.js'
+import { followRows, runtimeProblem, servingChanges } from '../dashboard/runtime.js'
 import { validCode, waitMessage } from '../dashboard/access.js'
 import { sampleAccess } from '../review/access.js'
 
@@ -42,4 +42,14 @@ test('registry uses the longest matching path and locks when two-factor is off',
   assert.equal(a.image('ghcr.io/a/b/app').status, 'credential_refused')
   assert.equal(a.allowed('ghcr.io/a/other'), true)
   assert.equal(a.image('ghcr.io/aa/app').status, 'image_private')
+})
+test('runtime fields that nobody changed follow the site while the form is open', () => {
+  const row = (active, saved = null) => ({ active, saved, editable: true })
+  const before = { port: row(8080), healthPath: row('/up'), memory: row(256), grace: row(10, 20) }
+  const draft = { port: 8080, healthPath: '/up', memory: '512', grace: 20 }
+  // A deployment that ended meanwhile brought a new port and used the saved limit.
+  const now = { port: row(3000), healthPath: row('/up'), memory: row(384), grace: row(20) }
+  assert.deepEqual(followRows(draft, before, now), { port: 3000, healthPath: '/up', memory: '512', grace: 20 })
+  assert.deepEqual(followRows(draft, before, undefined), draft)
+  assert.equal(followRows(null, before, now), null)
 })

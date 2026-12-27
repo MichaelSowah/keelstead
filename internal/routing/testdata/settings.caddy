@@ -1,0 +1,1632 @@
+{
+    auto_https disable_redirects
+    skip_install_trust
+}
+
+http://127.0.0.1:8080 {
+    bind 127.0.0.1
+    respond "Keelstead" 200
+}
+
+https://app.example.com {
+    log {
+        output file /var/log/caddy/keelstead-00000005-0000-4000-8000-000000000001.log {
+            mode 0640
+            roll_size 10MiB
+            roll_keep 9
+            roll_keep_for 14d
+        }
+        format filter {
+            wrap json
+            fields {
+                request>uri regexp "[?].*" "?"
+                request>headers delete
+                request>tls delete
+                resp_headers delete
+            }
+        }
+    }
+    log_append user_agent {http.request.header.User-Agent}
+    route {
+        request_body {
+            max_size 1MB
+        }
+        request_header X-Region "eu"
+        request_header X-Real-IP {client_ip}
+        request_header X-Forwarded-Server {host}
+        header {
+            X-Frame-Options "DENY"
+            Referrer-Policy "unsafe-url"
+            defer
+        }
+        encode zstd gzip
+        redir /home /start 308
+        redir /blog/* /articles 302
+        rewrite /help /support
+        rewrite /support /lost
+        @live file {
+            root "/etc/caddy/keelstead/app.example.com"
+            try_files *.live *.live *.live
+        }
+        handle @live {
+            route {
+                map {file_match.relative} {release} {revision} {
+                    ~^/?([a-f0-9]+)-([0-9]+)[.]live$ ${1} ${2}
+                }
+                vars ks_digest {release}
+                vars ks_revision {revision}
+                root * "/srv/keelstead-public/00000005-0000-4000-8000-000000000001/{vars.ks_digest}/public"
+                header X-Keelstead-Revision {vars.ks_revision}
+                @navigation {
+                    method GET HEAD
+                    not path_regexp asset [.]|^/(assets|static|_next|_nuxt)(/|$)
+                    file {path} {path}/ /index.html
+                }
+                rewrite @navigation {file_match.relative}
+                file_server
+            }
+        }
+        respond 503
+    }
+}
+
+https://www.app.example.com {
+    tls "/etc/caddy/keelstead/.certificates/00000005-0000-4000-8000-000000000001.crt" "/etc/caddy/keelstead/.certificates/00000005-0000-4000-8000-000000000001.key"
+    log {
+        output file /var/log/caddy/keelstead-00000005-0000-4000-8000-000000000001.log {
+            mode 0640
+            roll_size 10MiB
+            roll_keep 9
+            roll_keep_for 14d
+        }
+        format filter {
+            wrap json
+            fields {
+                request>uri regexp "[?].*" "?"
+                request>headers delete
+                request>tls delete
+                resp_headers delete
+            }
+        }
+    }
+    log_append user_agent {http.request.header.User-Agent}
+    route {
+        request_body {
+            max_size 1MB
+        }
+        request_header X-Region "eu"
+        request_header X-Real-IP {client_ip}
+        request_header X-Forwarded-Server {host}
+        header {
+            X-Frame-Options "DENY"
+            Referrer-Policy "unsafe-url"
+            defer
+        }
+        encode zstd gzip
+        redir /home /start 308
+        redir /blog/* /articles 302
+        rewrite /help /support
+        rewrite /support /lost
+        @live file {
+            root "/etc/caddy/keelstead/app.example.com"
+            try_files *.live *.live *.live
+        }
+        handle @live {
+            route {
+                map {file_match.relative} {release} {revision} {
+                    ~^/?([a-f0-9]+)-([0-9]+)[.]live$ ${1} ${2}
+                }
+                vars ks_digest {release}
+                vars ks_revision {revision}
+                root * "/srv/keelstead-public/00000005-0000-4000-8000-000000000001/{vars.ks_digest}/public"
+                header X-Keelstead-Revision {vars.ks_revision}
+                @navigation {
+                    method GET HEAD
+                    not path_regexp asset [.]|^/(assets|static|_next|_nuxt)(/|$)
+                    file {path} {path}/ /index.html
+                }
+                rewrite @navigation {file_match.relative}
+                file_server
+            }
+        }
+        respond 503
+    }
+}
+
+https://old.app.example.com {
+    tls force_automate
+    log {
+        output file /var/log/caddy/keelstead-00000005-0000-4000-8000-000000000001.log {
+            mode 0640
+            roll_size 10MiB
+            roll_keep 9
+            roll_keep_for 14d
+        }
+        format filter {
+            wrap json
+            fields {
+                request>uri regexp "[?].*" "?"
+                request>headers delete
+                request>tls delete
+                resp_headers delete
+            }
+        }
+    }
+    log_append user_agent {http.request.header.User-Agent}
+    route {
+        redir https://app.example.com{uri} 301
+    }
+}
+
+https://docker.example.com {
+    log {
+        output file /var/log/caddy/keelstead-00000003-0000-4000-8000-000000000001.log {
+            mode 0640
+            roll_size 10MiB
+            roll_keep 9
+            roll_keep_for 14d
+        }
+        format filter {
+            wrap json
+            fields {
+                request>uri regexp "[?].*" "?"
+                request>headers delete
+                request>tls delete
+                resp_headers delete
+            }
+        }
+    }
+    log_append user_agent {http.request.header.User-Agent}
+    route {
+        request_body {
+            max_size 1MB
+        }
+        request_header X-Region "eu"
+        request_header X-Real-IP {client_ip}
+        request_header X-Forwarded-Server {host}
+        header {
+            X-Frame-Options "DENY"
+            Referrer-Policy "unsafe-url"
+            defer
+        }
+        encode zstd gzip
+        redir /home /start 308
+        redir /blog/* /articles 302
+        rewrite /help /support
+        rewrite /support /lost
+        @live file {
+            root "/etc/caddy/keelstead/docker.example.com"
+            try_files *.live *.live
+        }
+        handle @live {
+            map {file_match.relative} {backend} {revision} {
+                ~^/?([0-9]+)-([0-9]+)[.]live$ ${1} ${2}
+            }
+            reverse_proxy 127.0.0.1:{backend} {
+                header_down X-Keelstead-Revision {revision}
+                stream_close_delay 5m
+            }
+        }
+        respond 503
+    }
+}
+
+https://www.docker.example.com {
+    tls "/etc/caddy/keelstead/.certificates/00000003-0000-4000-8000-000000000001.crt" "/etc/caddy/keelstead/.certificates/00000003-0000-4000-8000-000000000001.key"
+    log {
+        output file /var/log/caddy/keelstead-00000003-0000-4000-8000-000000000001.log {
+            mode 0640
+            roll_size 10MiB
+            roll_keep 9
+            roll_keep_for 14d
+        }
+        format filter {
+            wrap json
+            fields {
+                request>uri regexp "[?].*" "?"
+                request>headers delete
+                request>tls delete
+                resp_headers delete
+            }
+        }
+    }
+    log_append user_agent {http.request.header.User-Agent}
+    route {
+        request_body {
+            max_size 1MB
+        }
+        request_header X-Region "eu"
+        request_header X-Real-IP {client_ip}
+        request_header X-Forwarded-Server {host}
+        header {
+            X-Frame-Options "DENY"
+            Referrer-Policy "unsafe-url"
+            defer
+        }
+        encode zstd gzip
+        redir /home /start 308
+        redir /blog/* /articles 302
+        rewrite /help /support
+        rewrite /support /lost
+        @live file {
+            root "/etc/caddy/keelstead/docker.example.com"
+            try_files *.live *.live
+        }
+        handle @live {
+            map {file_match.relative} {backend} {revision} {
+                ~^/?([0-9]+)-([0-9]+)[.]live$ ${1} ${2}
+            }
+            reverse_proxy 127.0.0.1:{backend} {
+                header_down X-Keelstead-Revision {revision}
+                stream_close_delay 5m
+            }
+        }
+        respond 503
+    }
+}
+
+https://old.docker.example.com {
+    tls force_automate
+    log {
+        output file /var/log/caddy/keelstead-00000003-0000-4000-8000-000000000001.log {
+            mode 0640
+            roll_size 10MiB
+            roll_keep 9
+            roll_keep_for 14d
+        }
+        format filter {
+            wrap json
+            fields {
+                request>uri regexp "[?].*" "?"
+                request>headers delete
+                request>tls delete
+                resp_headers delete
+            }
+        }
+    }
+    log_append user_agent {http.request.header.User-Agent}
+    route {
+        redir https://docker.example.com{uri} 301
+    }
+}
+
+https://files.example.com {
+    log {
+        output file /var/log/caddy/keelstead-00000009-0000-4000-8000-000000000001.log {
+            mode 0640
+            roll_size 10MiB
+            roll_keep 9
+            roll_keep_for 14d
+        }
+        format filter {
+            wrap json
+            fields {
+                request>uri regexp "[?].*" "?"
+                request>headers delete
+                request>tls delete
+                resp_headers delete
+            }
+        }
+    }
+    log_append user_agent {http.request.header.User-Agent}
+    route {
+        request_body {
+            max_size 1MB
+        }
+        request_header X-Region "eu"
+        request_header X-Real-IP {client_ip}
+        request_header X-Forwarded-Server {host}
+        header {
+            X-Frame-Options "DENY"
+            Referrer-Policy "unsafe-url"
+            defer
+        }
+        encode zstd gzip
+        redir /home /start 308
+        redir /blog/* /articles 302
+        rewrite /help /support
+        rewrite /support /lost
+        @live file {
+            root "/etc/caddy/keelstead/files.example.com"
+            try_files *.live *.live *.live
+        }
+        handle @live {
+            route {
+                map {file_match.relative} {release} {revision} {
+                    ~^/?([a-f0-9]+)-([0-9]+)[.]live$ ${1} ${2}
+                }
+                vars ks_digest {release}
+                vars ks_revision {revision}
+                @folder file {
+                    root "/etc/caddy/keelstead/.roots/00000009-0000-4000-8000-000000000001/{vars.ks_revision}"
+                    try_files .folder */.folder */*/.folder */*/*/.folder */*/*/*/.folder */*/*/*/*/.folder */*/*/*/*/*/.folder */*/*/*/*/*/*/.folder */*/*/*/*/*/*/*/.folder */*/*/*/*/*/*/*/*/.folder
+                }
+                handle @folder {
+                    map {file_match.relative} {bundle} {folder} {
+                        ~^/?([a-f0-9]{64})/?(.*?)/?[.]folder$ "${1}" "${2}"
+                        default none ""
+                    }
+                    vars ks_files {bundle}
+                    vars ks_folder {folder}
+                    @exact {
+                        method GET HEAD
+                        not {
+                            header_regexp Connection (?i)(^|,)[[:space:]]*upgrade[[:space:]]*(,|$)
+                            header_regexp Upgrade (?i)(^|,)[[:space:]]*websocket[[:space:]]*(,|$)
+                        }
+                        vars_regexp {path} ^(/[^/.\\][^/\\]*)+$
+                        file {
+                            root "/srv/keelstead-public/00000009-0000-4000-8000-000000000001/{vars.ks_files}/public/{vars.ks_folder}"
+                            try_files {path}
+                        }
+                    }
+                    handle @exact {
+                        root * "/srv/keelstead-public/00000009-0000-4000-8000-000000000001/{vars.ks_files}/public/{vars.ks_folder}"
+                        header X-Keelstead-Revision {vars.ks_revision}
+                        file_server
+                    }
+                    handle {
+                        @httpOrigin file {
+                            root "/etc/caddy/keelstead/.pins/00000009-0000-4000-8000-000000000001/{vars.ks_digest}/http"
+                            try_files */*
+                        }
+                        handle @httpOrigin {
+                            map {file_match.relative} {dial} {authority} {
+                                ~^/?([0-9.:]+)/([a-z0-9.:-]+)$ ${1} ${2}
+                            }
+                            reverse_proxy {dial} {
+                                header_up Host {authority}
+                                header_down X-Keelstead-Revision {vars.ks_revision}
+                                stream_close_delay 5m
+                            }
+                        }
+                        @httpsOrigin file {
+                            root "/etc/caddy/keelstead/.pins/00000009-0000-4000-8000-000000000001/{vars.ks_digest}/https"
+                            try_files */*
+                        }
+                        handle @httpsOrigin {
+                            map {file_match.relative} {dial} {authority} {
+                                ~^/?([0-9.:]+)/([a-z0-9.:-]+)$ ${1} ${2}
+                            }
+                            reverse_proxy {dial} {
+                                header_up Host {authority}
+                                header_down X-Keelstead-Revision {vars.ks_revision}
+                                stream_close_delay 5m
+                                transport http {
+                                    tls
+                                    tls_server_name {authority}
+                                    keepalive off
+                                }
+                            }
+                        }
+                        respond 503
+                    }
+                }
+                respond 503
+            }
+        }
+        respond 503
+    }
+}
+
+https://www.files.example.com {
+    tls "/etc/caddy/keelstead/.certificates/00000009-0000-4000-8000-000000000001.crt" "/etc/caddy/keelstead/.certificates/00000009-0000-4000-8000-000000000001.key"
+    log {
+        output file /var/log/caddy/keelstead-00000009-0000-4000-8000-000000000001.log {
+            mode 0640
+            roll_size 10MiB
+            roll_keep 9
+            roll_keep_for 14d
+        }
+        format filter {
+            wrap json
+            fields {
+                request>uri regexp "[?].*" "?"
+                request>headers delete
+                request>tls delete
+                resp_headers delete
+            }
+        }
+    }
+    log_append user_agent {http.request.header.User-Agent}
+    route {
+        request_body {
+            max_size 1MB
+        }
+        request_header X-Region "eu"
+        request_header X-Real-IP {client_ip}
+        request_header X-Forwarded-Server {host}
+        header {
+            X-Frame-Options "DENY"
+            Referrer-Policy "unsafe-url"
+            defer
+        }
+        encode zstd gzip
+        redir /home /start 308
+        redir /blog/* /articles 302
+        rewrite /help /support
+        rewrite /support /lost
+        @live file {
+            root "/etc/caddy/keelstead/files.example.com"
+            try_files *.live *.live *.live
+        }
+        handle @live {
+            route {
+                map {file_match.relative} {release} {revision} {
+                    ~^/?([a-f0-9]+)-([0-9]+)[.]live$ ${1} ${2}
+                }
+                vars ks_digest {release}
+                vars ks_revision {revision}
+                @folder file {
+                    root "/etc/caddy/keelstead/.roots/00000009-0000-4000-8000-000000000001/{vars.ks_revision}"
+                    try_files .folder */.folder */*/.folder */*/*/.folder */*/*/*/.folder */*/*/*/*/.folder */*/*/*/*/*/.folder */*/*/*/*/*/*/.folder */*/*/*/*/*/*/*/.folder */*/*/*/*/*/*/*/*/.folder
+                }
+                handle @folder {
+                    map {file_match.relative} {bundle} {folder} {
+                        ~^/?([a-f0-9]{64})/?(.*?)/?[.]folder$ "${1}" "${2}"
+                        default none ""
+                    }
+                    vars ks_files {bundle}
+                    vars ks_folder {folder}
+                    @exact {
+                        method GET HEAD
+                        not {
+                            header_regexp Connection (?i)(^|,)[[:space:]]*upgrade[[:space:]]*(,|$)
+                            header_regexp Upgrade (?i)(^|,)[[:space:]]*websocket[[:space:]]*(,|$)
+                        }
+                        vars_regexp {path} ^(/[^/.\\][^/\\]*)+$
+                        file {
+                            root "/srv/keelstead-public/00000009-0000-4000-8000-000000000001/{vars.ks_files}/public/{vars.ks_folder}"
+                            try_files {path}
+                        }
+                    }
+                    handle @exact {
+                        root * "/srv/keelstead-public/00000009-0000-4000-8000-000000000001/{vars.ks_files}/public/{vars.ks_folder}"
+                        header X-Keelstead-Revision {vars.ks_revision}
+                        file_server
+                    }
+                    handle {
+                        @httpOrigin file {
+                            root "/etc/caddy/keelstead/.pins/00000009-0000-4000-8000-000000000001/{vars.ks_digest}/http"
+                            try_files */*
+                        }
+                        handle @httpOrigin {
+                            map {file_match.relative} {dial} {authority} {
+                                ~^/?([0-9.:]+)/([a-z0-9.:-]+)$ ${1} ${2}
+                            }
+                            reverse_proxy {dial} {
+                                header_up Host {authority}
+                                header_down X-Keelstead-Revision {vars.ks_revision}
+                                stream_close_delay 5m
+                            }
+                        }
+                        @httpsOrigin file {
+                            root "/etc/caddy/keelstead/.pins/00000009-0000-4000-8000-000000000001/{vars.ks_digest}/https"
+                            try_files */*
+                        }
+                        handle @httpsOrigin {
+                            map {file_match.relative} {dial} {authority} {
+                                ~^/?([0-9.:]+)/([a-z0-9.:-]+)$ ${1} ${2}
+                            }
+                            reverse_proxy {dial} {
+                                header_up Host {authority}
+                                header_down X-Keelstead-Revision {vars.ks_revision}
+                                stream_close_delay 5m
+                                transport http {
+                                    tls
+                                    tls_server_name {authority}
+                                    keepalive off
+                                }
+                            }
+                        }
+                        respond 503
+                    }
+                }
+                respond 503
+            }
+        }
+        respond 503
+    }
+}
+
+https://old.files.example.com {
+    tls force_automate
+    log {
+        output file /var/log/caddy/keelstead-00000009-0000-4000-8000-000000000001.log {
+            mode 0640
+            roll_size 10MiB
+            roll_keep 9
+            roll_keep_for 14d
+        }
+        format filter {
+            wrap json
+            fields {
+                request>uri regexp "[?].*" "?"
+                request>headers delete
+                request>tls delete
+                resp_headers delete
+            }
+        }
+    }
+    log_append user_agent {http.request.header.User-Agent}
+    route {
+        redir https://files.example.com{uri} 301
+    }
+}
+
+https://folder.test:8443 {
+    bind 127.0.0.1
+    tls internal
+    log {
+        output file /var/log/caddy/keelstead-00000006-0000-4000-8000-000000000001.log {
+            mode 0640
+            roll_size 10MiB
+            roll_keep 9
+            roll_keep_for 14d
+        }
+        format filter {
+            wrap json
+            fields {
+                request>uri regexp "[?].*" "?"
+                request>headers delete
+                request>tls delete
+                resp_headers delete
+            }
+        }
+    }
+    log_append user_agent {http.request.header.User-Agent}
+    route {
+        request_body {
+            max_size 1MB
+        }
+        request_header X-Region "eu"
+        request_header X-Real-IP {client_ip}
+        request_header X-Forwarded-Server {host}
+        header {
+            X-Frame-Options "DENY"
+            Referrer-Policy "unsafe-url"
+            defer
+        }
+        encode zstd gzip
+        redir /home /start 308
+        redir /blog/* /articles 302
+        rewrite /help /support
+        rewrite /support /lost
+        @live file {
+            root "/etc/caddy/keelstead/folder.test"
+            try_files *.live *.live *.live
+        }
+        handle @live {
+            route {
+                map {file_match.relative} {release} {revision} {
+                    ~^/?([a-f0-9]+)-([0-9]+)[.]live$ ${1} ${2}
+                }
+                vars ks_digest {release}
+                vars ks_revision {revision}
+                @folder file {
+                    root "/etc/caddy/keelstead/.roots/00000006-0000-4000-8000-000000000001/{vars.ks_revision}"
+                    try_files .folder */.folder */*/.folder */*/*/.folder */*/*/*/.folder */*/*/*/*/.folder */*/*/*/*/*/.folder */*/*/*/*/*/*/.folder */*/*/*/*/*/*/*/.folder
+                }
+                handle @folder {
+                    map {file_match.relative} {folder} {
+                        ~^/?(.*?)/?[.]folder$ "${1}"
+                    }
+                    vars ks_folder {folder}
+                    root * "/srv/keelstead-public/00000006-0000-4000-8000-000000000001/{vars.ks_digest}/public/{vars.ks_folder}"
+                    header X-Keelstead-Revision {vars.ks_revision}
+                    file_server
+                }
+                respond 503
+            }
+        }
+        respond 503
+    }
+}
+
+https://www.folder.test:8443 {
+    bind 127.0.0.1
+    tls "/etc/caddy/keelstead/.certificates/00000006-0000-4000-8000-000000000001.crt" "/etc/caddy/keelstead/.certificates/00000006-0000-4000-8000-000000000001.key"
+    log {
+        output file /var/log/caddy/keelstead-00000006-0000-4000-8000-000000000001.log {
+            mode 0640
+            roll_size 10MiB
+            roll_keep 9
+            roll_keep_for 14d
+        }
+        format filter {
+            wrap json
+            fields {
+                request>uri regexp "[?].*" "?"
+                request>headers delete
+                request>tls delete
+                resp_headers delete
+            }
+        }
+    }
+    log_append user_agent {http.request.header.User-Agent}
+    route {
+        request_body {
+            max_size 1MB
+        }
+        request_header X-Region "eu"
+        request_header X-Real-IP {client_ip}
+        request_header X-Forwarded-Server {host}
+        header {
+            X-Frame-Options "DENY"
+            Referrer-Policy "unsafe-url"
+            defer
+        }
+        encode zstd gzip
+        redir /home /start 308
+        redir /blog/* /articles 302
+        rewrite /help /support
+        rewrite /support /lost
+        @live file {
+            root "/etc/caddy/keelstead/folder.test"
+            try_files *.live *.live *.live
+        }
+        handle @live {
+            route {
+                map {file_match.relative} {release} {revision} {
+                    ~^/?([a-f0-9]+)-([0-9]+)[.]live$ ${1} ${2}
+                }
+                vars ks_digest {release}
+                vars ks_revision {revision}
+                @folder file {
+                    root "/etc/caddy/keelstead/.roots/00000006-0000-4000-8000-000000000001/{vars.ks_revision}"
+                    try_files .folder */.folder */*/.folder */*/*/.folder */*/*/*/.folder */*/*/*/*/.folder */*/*/*/*/*/.folder */*/*/*/*/*/*/.folder */*/*/*/*/*/*/*/.folder
+                }
+                handle @folder {
+                    map {file_match.relative} {folder} {
+                        ~^/?(.*?)/?[.]folder$ "${1}"
+                    }
+                    vars ks_folder {folder}
+                    root * "/srv/keelstead-public/00000006-0000-4000-8000-000000000001/{vars.ks_digest}/public/{vars.ks_folder}"
+                    header X-Keelstead-Revision {vars.ks_revision}
+                    file_server
+                }
+                respond 503
+            }
+        }
+        respond 503
+    }
+}
+
+https://old.folder.test:8443 {
+    bind 127.0.0.1
+    tls force_automate {
+        issuer internal
+    }
+    log {
+        output file /var/log/caddy/keelstead-00000006-0000-4000-8000-000000000001.log {
+            mode 0640
+            roll_size 10MiB
+            roll_keep 9
+            roll_keep_for 14d
+        }
+        format filter {
+            wrap json
+            fields {
+                request>uri regexp "[?].*" "?"
+                request>headers delete
+                request>tls delete
+                resp_headers delete
+            }
+        }
+    }
+    log_append user_agent {http.request.header.User-Agent}
+    route {
+        redir https://folder.test:8443{uri} 301
+    }
+}
+
+https://node.test:8443 {
+    bind 127.0.0.1
+    tls internal
+    log {
+        output file /var/log/caddy/keelstead-00000002-0000-4000-8000-000000000001.log {
+            mode 0640
+            roll_size 10MiB
+            roll_keep 9
+            roll_keep_for 14d
+        }
+        format filter {
+            wrap json
+            fields {
+                request>uri regexp "[?].*" "?"
+                request>headers delete
+                request>tls delete
+                resp_headers delete
+            }
+        }
+    }
+    log_append user_agent {http.request.header.User-Agent}
+    route {
+        request_body {
+            max_size 1MB
+        }
+        request_header X-Region "eu"
+        request_header X-Real-IP {client_ip}
+        request_header X-Forwarded-Server {host}
+        header {
+            X-Frame-Options "DENY"
+            Referrer-Policy "unsafe-url"
+            defer
+        }
+        encode zstd gzip
+        redir /home /start 308
+        redir /blog/* /articles 302
+        rewrite /help /support
+        rewrite /support /lost
+        @live file {
+            root "/etc/caddy/keelstead/node.test"
+            try_files *.live *.live
+        }
+        handle @live {
+            map {file_match.relative} {backend} {revision} {
+                ~^/?([0-9]+)-([0-9]+)[.]live$ ${1} ${2}
+            }
+            reverse_proxy 127.0.0.1:{backend} {
+                header_down X-Keelstead-Revision {revision}
+                stream_close_delay 5m
+            }
+        }
+        respond 503
+    }
+}
+
+https://www.node.test:8443 {
+    bind 127.0.0.1
+    tls "/etc/caddy/keelstead/.certificates/00000002-0000-4000-8000-000000000001.crt" "/etc/caddy/keelstead/.certificates/00000002-0000-4000-8000-000000000001.key"
+    log {
+        output file /var/log/caddy/keelstead-00000002-0000-4000-8000-000000000001.log {
+            mode 0640
+            roll_size 10MiB
+            roll_keep 9
+            roll_keep_for 14d
+        }
+        format filter {
+            wrap json
+            fields {
+                request>uri regexp "[?].*" "?"
+                request>headers delete
+                request>tls delete
+                resp_headers delete
+            }
+        }
+    }
+    log_append user_agent {http.request.header.User-Agent}
+    route {
+        request_body {
+            max_size 1MB
+        }
+        request_header X-Region "eu"
+        request_header X-Real-IP {client_ip}
+        request_header X-Forwarded-Server {host}
+        header {
+            X-Frame-Options "DENY"
+            Referrer-Policy "unsafe-url"
+            defer
+        }
+        encode zstd gzip
+        redir /home /start 308
+        redir /blog/* /articles 302
+        rewrite /help /support
+        rewrite /support /lost
+        @live file {
+            root "/etc/caddy/keelstead/node.test"
+            try_files *.live *.live
+        }
+        handle @live {
+            map {file_match.relative} {backend} {revision} {
+                ~^/?([0-9]+)-([0-9]+)[.]live$ ${1} ${2}
+            }
+            reverse_proxy 127.0.0.1:{backend} {
+                header_down X-Keelstead-Revision {revision}
+                stream_close_delay 5m
+            }
+        }
+        respond 503
+    }
+}
+
+https://old.node.test:8443 {
+    bind 127.0.0.1
+    tls force_automate {
+        issuer internal
+    }
+    log {
+        output file /var/log/caddy/keelstead-00000002-0000-4000-8000-000000000001.log {
+            mode 0640
+            roll_size 10MiB
+            roll_keep 9
+            roll_keep_for 14d
+        }
+        format filter {
+            wrap json
+            fields {
+                request>uri regexp "[?].*" "?"
+                request>headers delete
+                request>tls delete
+                resp_headers delete
+            }
+        }
+    }
+    log_append user_agent {http.request.header.User-Agent}
+    route {
+        redir https://node.test:8443{uri} 301
+    }
+}
+
+https://off.example.com {
+    log {
+        output file /var/log/caddy/keelstead-00000007-0000-4000-8000-000000000001.log {
+            mode 0640
+            roll_size 10MiB
+            roll_keep 9
+            roll_keep_for 14d
+        }
+        format filter {
+            wrap json
+            fields {
+                request>uri regexp "[?].*" "?"
+                request>headers delete
+                request>tls delete
+                resp_headers delete
+            }
+        }
+    }
+    log_append user_agent {http.request.header.User-Agent}
+    route {
+        request_body {
+            max_size 1MB
+        }
+        request_header X-Region "eu"
+        request_header X-Real-IP {client_ip}
+        request_header X-Forwarded-Server {host}
+        header {
+            X-Frame-Options "DENY"
+            Referrer-Policy "unsafe-url"
+            defer
+        }
+        encode zstd gzip
+        redir /home /start 308
+        redir /blog/* /articles 302
+        rewrite /help /support
+        rewrite /support /lost
+        @live file {
+            root "/etc/caddy/keelstead/off.example.com"
+            try_files *.live *.live *.live
+        }
+        handle @live {
+            route {
+                map {file_match.relative} {release} {revision} {
+                    ~^/?([a-f0-9]+)-([0-9]+)[.]live$ ${1} ${2}
+                }
+                vars ks_digest {release}
+                vars ks_revision {revision}
+                root * "/srv/keelstead-public/00000007-0000-4000-8000-000000000001/{vars.ks_digest}/public"
+                header X-Keelstead-Revision {vars.ks_revision}
+                @navigation {
+                    method GET HEAD
+                    not path_regexp asset [.]|^/(assets|static|_next|_nuxt)(/|$)
+                    file {path} {path}/ /index.html
+                }
+                rewrite @navigation {file_match.relative}
+                file_server
+            }
+        }
+        respond 503
+    }
+}
+
+https://www.off.example.com {
+    tls "/etc/caddy/keelstead/.certificates/00000007-0000-4000-8000-000000000001.crt" "/etc/caddy/keelstead/.certificates/00000007-0000-4000-8000-000000000001.key"
+    log {
+        output file /var/log/caddy/keelstead-00000007-0000-4000-8000-000000000001.log {
+            mode 0640
+            roll_size 10MiB
+            roll_keep 9
+            roll_keep_for 14d
+        }
+        format filter {
+            wrap json
+            fields {
+                request>uri regexp "[?].*" "?"
+                request>headers delete
+                request>tls delete
+                resp_headers delete
+            }
+        }
+    }
+    log_append user_agent {http.request.header.User-Agent}
+    route {
+        request_body {
+            max_size 1MB
+        }
+        request_header X-Region "eu"
+        request_header X-Real-IP {client_ip}
+        request_header X-Forwarded-Server {host}
+        header {
+            X-Frame-Options "DENY"
+            Referrer-Policy "unsafe-url"
+            defer
+        }
+        encode zstd gzip
+        redir /home /start 308
+        redir /blog/* /articles 302
+        rewrite /help /support
+        rewrite /support /lost
+        @live file {
+            root "/etc/caddy/keelstead/off.example.com"
+            try_files *.live *.live *.live
+        }
+        handle @live {
+            route {
+                map {file_match.relative} {release} {revision} {
+                    ~^/?([a-f0-9]+)-([0-9]+)[.]live$ ${1} ${2}
+                }
+                vars ks_digest {release}
+                vars ks_revision {revision}
+                root * "/srv/keelstead-public/00000007-0000-4000-8000-000000000001/{vars.ks_digest}/public"
+                header X-Keelstead-Revision {vars.ks_revision}
+                @navigation {
+                    method GET HEAD
+                    not path_regexp asset [.]|^/(assets|static|_next|_nuxt)(/|$)
+                    file {path} {path}/ /index.html
+                }
+                rewrite @navigation {file_match.relative}
+                file_server
+            }
+        }
+        respond 503
+    }
+}
+
+https://old.off.example.com {
+    tls force_automate
+    log {
+        output file /var/log/caddy/keelstead-00000007-0000-4000-8000-000000000001.log {
+            mode 0640
+            roll_size 10MiB
+            roll_keep 9
+            roll_keep_for 14d
+        }
+        format filter {
+            wrap json
+            fields {
+                request>uri regexp "[?].*" "?"
+                request>headers delete
+                request>tls delete
+                resp_headers delete
+            }
+        }
+    }
+    log_append user_agent {http.request.header.User-Agent}
+    route {
+        redir https://off.example.com{uri} 301
+    }
+}
+
+https://plain.example.com {
+    log {
+        output file /var/log/caddy/keelstead-00000008-0000-4000-8000-000000000001.log {
+            mode 0640
+            roll_size 10MiB
+            roll_keep 9
+            roll_keep_for 14d
+        }
+        format filter {
+            wrap json
+            fields {
+                request>uri regexp "[?].*" "?"
+                request>headers delete
+                request>tls delete
+                resp_headers delete
+            }
+        }
+    }
+    log_append user_agent {http.request.header.User-Agent}
+    route {
+        request_body {
+            max_size 1MB
+        }
+        request_header X-Region "eu"
+        request_header X-Real-IP {client_ip}
+        request_header X-Forwarded-Server {host}
+        header {
+            X-Frame-Options "DENY"
+            Referrer-Policy "unsafe-url"
+            defer
+        }
+        encode zstd gzip
+        redir /home /start 308
+        redir /blog/* /articles 302
+        rewrite /help /support
+        rewrite /support /lost
+        @live file {
+            root "/etc/caddy/keelstead/plain.example.com"
+            try_files *.live *.live *.live
+        }
+        handle @live {
+            route {
+                map {file_match.relative} {release} {revision} {
+                    ~^/?([a-f0-9]+)-([0-9]+)[.]live$ ${1} ${2}
+                }
+                vars ks_digest {release}
+                vars ks_revision {revision}
+                @httpOrigin file {
+                    root "/etc/caddy/keelstead/.pins/00000008-0000-4000-8000-000000000001/{vars.ks_digest}/http"
+                    try_files */*
+                }
+                handle @httpOrigin {
+                    map {file_match.relative} {dial} {authority} {
+                        ~^/?([0-9.:]+)/([a-z0-9.:-]+)$ ${1} ${2}
+                    }
+                    reverse_proxy {dial} {
+                        header_up Host {authority}
+                        header_down X-Keelstead-Revision {vars.ks_revision}
+                        stream_close_delay 5m
+                    }
+                }
+                @httpsOrigin file {
+                    root "/etc/caddy/keelstead/.pins/00000008-0000-4000-8000-000000000001/{vars.ks_digest}/https"
+                    try_files */*
+                }
+                handle @httpsOrigin {
+                    map {file_match.relative} {dial} {authority} {
+                        ~^/?([0-9.:]+)/([a-z0-9.:-]+)$ ${1} ${2}
+                    }
+                    reverse_proxy {dial} {
+                        header_up Host {authority}
+                        header_down X-Keelstead-Revision {vars.ks_revision}
+                        stream_close_delay 5m
+                        transport http {
+                            tls
+                            tls_server_name {authority}
+                            keepalive off
+                        }
+                    }
+                }
+                respond 503
+            }
+        }
+        respond 503
+    }
+}
+
+https://www.plain.example.com {
+    tls "/etc/caddy/keelstead/.certificates/00000008-0000-4000-8000-000000000001.crt" "/etc/caddy/keelstead/.certificates/00000008-0000-4000-8000-000000000001.key"
+    log {
+        output file /var/log/caddy/keelstead-00000008-0000-4000-8000-000000000001.log {
+            mode 0640
+            roll_size 10MiB
+            roll_keep 9
+            roll_keep_for 14d
+        }
+        format filter {
+            wrap json
+            fields {
+                request>uri regexp "[?].*" "?"
+                request>headers delete
+                request>tls delete
+                resp_headers delete
+            }
+        }
+    }
+    log_append user_agent {http.request.header.User-Agent}
+    route {
+        request_body {
+            max_size 1MB
+        }
+        request_header X-Region "eu"
+        request_header X-Real-IP {client_ip}
+        request_header X-Forwarded-Server {host}
+        header {
+            X-Frame-Options "DENY"
+            Referrer-Policy "unsafe-url"
+            defer
+        }
+        encode zstd gzip
+        redir /home /start 308
+        redir /blog/* /articles 302
+        rewrite /help /support
+        rewrite /support /lost
+        @live file {
+            root "/etc/caddy/keelstead/plain.example.com"
+            try_files *.live *.live *.live
+        }
+        handle @live {
+            route {
+                map {file_match.relative} {release} {revision} {
+                    ~^/?([a-f0-9]+)-([0-9]+)[.]live$ ${1} ${2}
+                }
+                vars ks_digest {release}
+                vars ks_revision {revision}
+                @httpOrigin file {
+                    root "/etc/caddy/keelstead/.pins/00000008-0000-4000-8000-000000000001/{vars.ks_digest}/http"
+                    try_files */*
+                }
+                handle @httpOrigin {
+                    map {file_match.relative} {dial} {authority} {
+                        ~^/?([0-9.:]+)/([a-z0-9.:-]+)$ ${1} ${2}
+                    }
+                    reverse_proxy {dial} {
+                        header_up Host {authority}
+                        header_down X-Keelstead-Revision {vars.ks_revision}
+                        stream_close_delay 5m
+                    }
+                }
+                @httpsOrigin file {
+                    root "/etc/caddy/keelstead/.pins/00000008-0000-4000-8000-000000000001/{vars.ks_digest}/https"
+                    try_files */*
+                }
+                handle @httpsOrigin {
+                    map {file_match.relative} {dial} {authority} {
+                        ~^/?([0-9.:]+)/([a-z0-9.:-]+)$ ${1} ${2}
+                    }
+                    reverse_proxy {dial} {
+                        header_up Host {authority}
+                        header_down X-Keelstead-Revision {vars.ks_revision}
+                        stream_close_delay 5m
+                        transport http {
+                            tls
+                            tls_server_name {authority}
+                            keepalive off
+                        }
+                    }
+                }
+                respond 503
+            }
+        }
+        respond 503
+    }
+}
+
+https://old.plain.example.com {
+    tls force_automate
+    log {
+        output file /var/log/caddy/keelstead-00000008-0000-4000-8000-000000000001.log {
+            mode 0640
+            roll_size 10MiB
+            roll_keep 9
+            roll_keep_for 14d
+        }
+        format filter {
+            wrap json
+            fields {
+                request>uri regexp "[?].*" "?"
+                request>headers delete
+                request>tls delete
+                resp_headers delete
+            }
+        }
+    }
+    log_append user_agent {http.request.header.User-Agent}
+    route {
+        redir https://plain.example.com{uri} 301
+    }
+}
+
+https://shop.example.com {
+    log {
+        output file /var/log/caddy/keelstead-00000001-0000-4000-8000-000000000001.log {
+            mode 0640
+            roll_size 10MiB
+            roll_keep 9
+            roll_keep_for 14d
+        }
+        format filter {
+            wrap json
+            fields {
+                request>uri regexp "[?].*" "?"
+                request>headers delete
+                request>tls delete
+                resp_headers delete
+            }
+        }
+    }
+    log_append user_agent {http.request.header.User-Agent}
+    route {
+        request_body {
+            max_size 1MB
+        }
+        request_header X-Region "eu"
+        request_header X-Real-IP {client_ip}
+        request_header X-Forwarded-Server {host}
+        header {
+            X-Frame-Options "DENY"
+            Referrer-Policy "unsafe-url"
+            defer
+        }
+        encode zstd gzip
+        redir /home /start 308
+        redir /blog/* /articles 302
+        rewrite /help /support
+        rewrite /support /lost
+        @live file {
+            root "/etc/caddy/keelstead/shop.example.com"
+            try_files *.live *.live
+        }
+        handle @live {
+            map {file_match.relative} {backend} {revision} {
+                ~^/?([0-9]+)-([0-9]+)[.]live$ ${1} ${2}
+            }
+            reverse_proxy 127.0.0.1:{backend} {
+                header_down X-Keelstead-Revision {revision}
+                stream_close_delay 5m
+            }
+        }
+        respond 503
+    }
+}
+
+https://www.shop.example.com {
+    tls "/etc/caddy/keelstead/.certificates/00000001-0000-4000-8000-000000000001.crt" "/etc/caddy/keelstead/.certificates/00000001-0000-4000-8000-000000000001.key"
+    log {
+        output file /var/log/caddy/keelstead-00000001-0000-4000-8000-000000000001.log {
+            mode 0640
+            roll_size 10MiB
+            roll_keep 9
+            roll_keep_for 14d
+        }
+        format filter {
+            wrap json
+            fields {
+                request>uri regexp "[?].*" "?"
+                request>headers delete
+                request>tls delete
+                resp_headers delete
+            }
+        }
+    }
+    log_append user_agent {http.request.header.User-Agent}
+    route {
+        request_body {
+            max_size 1MB
+        }
+        request_header X-Region "eu"
+        request_header X-Real-IP {client_ip}
+        request_header X-Forwarded-Server {host}
+        header {
+            X-Frame-Options "DENY"
+            Referrer-Policy "unsafe-url"
+            defer
+        }
+        encode zstd gzip
+        redir /home /start 308
+        redir /blog/* /articles 302
+        rewrite /help /support
+        rewrite /support /lost
+        @live file {
+            root "/etc/caddy/keelstead/shop.example.com"
+            try_files *.live *.live
+        }
+        handle @live {
+            map {file_match.relative} {backend} {revision} {
+                ~^/?([0-9]+)-([0-9]+)[.]live$ ${1} ${2}
+            }
+            reverse_proxy 127.0.0.1:{backend} {
+                header_down X-Keelstead-Revision {revision}
+                stream_close_delay 5m
+            }
+        }
+        respond 503
+    }
+}
+
+https://old.shop.example.com {
+    tls force_automate
+    log {
+        output file /var/log/caddy/keelstead-00000001-0000-4000-8000-000000000001.log {
+            mode 0640
+            roll_size 10MiB
+            roll_keep 9
+            roll_keep_for 14d
+        }
+        format filter {
+            wrap json
+            fields {
+                request>uri regexp "[?].*" "?"
+                request>headers delete
+                request>tls delete
+                resp_headers delete
+            }
+        }
+    }
+    log_append user_agent {http.request.header.User-Agent}
+    route {
+        redir https://shop.example.com{uri} 301
+    }
+}
+
+https://staging.test:8443 {
+    bind 127.0.0.1
+    tls internal
+    log {
+        output file /var/log/caddy/keelstead-00000004-0000-4000-8000-000000000001.log {
+            mode 0640
+            roll_size 10MiB
+            roll_keep 9
+            roll_keep_for 14d
+        }
+        format filter {
+            wrap json
+            fields {
+                request>uri regexp "[?].*" "?"
+                request>headers delete
+                request>tls delete
+                resp_headers delete
+            }
+        }
+    }
+    log_append user_agent {http.request.header.User-Agent}
+    request_header X-Keelstead-Environment staging
+    request_header X-Keelstead-Integrations disabled
+    header {
+        +Content-Security-Policy "default-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'self'; object-src 'none'; img-src 'self' data: blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'"
+        Cache-Control "no-store"
+        Referrer-Policy "no-referrer"
+        defer
+    }
+    route {
+        request_body {
+            max_size 1MB
+        }
+        request_header X-Region "eu"
+        request_header X-Real-IP {client_ip}
+        request_header X-Forwarded-Server {host}
+        header {
+            X-Frame-Options "DENY"
+            Referrer-Policy "unsafe-url"
+            defer
+        }
+        encode zstd gzip
+        redir /home /start 308
+        redir /blog/* /articles 302
+        rewrite /help /support
+        rewrite /support /lost
+        @live file {
+            root "/etc/caddy/keelstead/staging.test"
+            try_files *.live *.live
+        }
+        handle @live {
+            map {file_match.relative} {backend} {revision} {
+                ~^/?([0-9]+)-([0-9]+)[.]live$ ${1} ${2}
+            }
+            reverse_proxy 127.0.0.1:{backend} {
+                header_down X-Keelstead-Revision {revision}
+                stream_close_delay 5m
+            }
+        }
+        respond 503
+    }
+}
+
+https://www.staging.test:8443 {
+    bind 127.0.0.1
+    tls "/etc/caddy/keelstead/.certificates/00000004-0000-4000-8000-000000000001.crt" "/etc/caddy/keelstead/.certificates/00000004-0000-4000-8000-000000000001.key"
+    log {
+        output file /var/log/caddy/keelstead-00000004-0000-4000-8000-000000000001.log {
+            mode 0640
+            roll_size 10MiB
+            roll_keep 9
+            roll_keep_for 14d
+        }
+        format filter {
+            wrap json
+            fields {
+                request>uri regexp "[?].*" "?"
+                request>headers delete
+                request>tls delete
+                resp_headers delete
+            }
+        }
+    }
+    log_append user_agent {http.request.header.User-Agent}
+    request_header X-Keelstead-Environment staging
+    request_header X-Keelstead-Integrations disabled
+    header {
+        +Content-Security-Policy "default-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'self'; object-src 'none'; img-src 'self' data: blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'"
+        Cache-Control "no-store"
+        Referrer-Policy "no-referrer"
+        defer
+    }
+    route {
+        request_body {
+            max_size 1MB
+        }
+        request_header X-Region "eu"
+        request_header X-Real-IP {client_ip}
+        request_header X-Forwarded-Server {host}
+        header {
+            X-Frame-Options "DENY"
+            Referrer-Policy "unsafe-url"
+            defer
+        }
+        encode zstd gzip
+        redir /home /start 308
+        redir /blog/* /articles 302
+        rewrite /help /support
+        rewrite /support /lost
+        @live file {
+            root "/etc/caddy/keelstead/staging.test"
+            try_files *.live *.live
+        }
+        handle @live {
+            map {file_match.relative} {backend} {revision} {
+                ~^/?([0-9]+)-([0-9]+)[.]live$ ${1} ${2}
+            }
+            reverse_proxy 127.0.0.1:{backend} {
+                header_down X-Keelstead-Revision {revision}
+                stream_close_delay 5m
+            }
+        }
+        respond 503
+    }
+}
+
+https://old.staging.test:8443 {
+    bind 127.0.0.1
+    tls force_automate {
+        issuer internal
+    }
+    log {
+        output file /var/log/caddy/keelstead-00000004-0000-4000-8000-000000000001.log {
+            mode 0640
+            roll_size 10MiB
+            roll_keep 9
+            roll_keep_for 14d
+        }
+        format filter {
+            wrap json
+            fields {
+                request>uri regexp "[?].*" "?"
+                request>headers delete
+                request>tls delete
+                resp_headers delete
+            }
+        }
+    }
+    log_append user_agent {http.request.header.User-Agent}
+    route {
+        redir https://staging.test:8443{uri} 301
+    }
+}
+
+http://app.example.com {
+    redir https://app.example.com{uri} 308
+}
+
+http://docker.example.com, http://www.docker.example.com {
+    log {
+        output file /var/log/caddy/keelstead-00000003-0000-4000-8000-000000000001.log {
+            mode 0640
+            roll_size 10MiB
+            roll_keep 9
+            roll_keep_for 14d
+        }
+        format filter {
+            wrap json
+            fields {
+                request>uri regexp "[?].*" "?"
+                request>headers delete
+                request>tls delete
+                resp_headers delete
+            }
+        }
+    }
+    log_append user_agent {http.request.header.User-Agent}
+    route {
+        request_body {
+            max_size 1MB
+        }
+        request_header X-Region "eu"
+        request_header X-Real-IP {client_ip}
+        request_header X-Forwarded-Server {host}
+        header {
+            X-Frame-Options "DENY"
+            Referrer-Policy "unsafe-url"
+            defer
+        }
+        encode zstd gzip
+        redir /home /start 308
+        redir /blog/* /articles 302
+        rewrite /help /support
+        rewrite /support /lost
+        @live file {
+            root "/etc/caddy/keelstead/docker.example.com"
+            try_files *.live *.live
+        }
+        handle @live {
+            map {file_match.relative} {backend} {revision} {
+                ~^/?([0-9]+)-([0-9]+)[.]live$ ${1} ${2}
+            }
+            reverse_proxy 127.0.0.1:{backend} {
+                header_down X-Keelstead-Revision {revision}
+                stream_close_delay 5m
+            }
+        }
+        respond 503
+    }
+}
+
+http://files.example.com {
+    redir https://files.example.com{uri} 308
+}
+
+http://off.example.com {
+    redir https://off.example.com{uri} 308
+}
+
+http://old.app.example.com {
+    redir https://app.example.com{uri} 308
+}
+
+http://old.docker.example.com {
+    log {
+        output file /var/log/caddy/keelstead-00000003-0000-4000-8000-000000000001.log {
+            mode 0640
+            roll_size 10MiB
+            roll_keep 9
+            roll_keep_for 14d
+        }
+        format filter {
+            wrap json
+            fields {
+                request>uri regexp "[?].*" "?"
+                request>headers delete
+                request>tls delete
+                resp_headers delete
+            }
+        }
+    }
+    log_append user_agent {http.request.header.User-Agent}
+    route {
+        redir http://docker.example.com{uri} 301
+    }
+}
+
+http://old.files.example.com {
+    redir https://files.example.com{uri} 308
+}
+
+http://old.off.example.com {
+    redir https://off.example.com{uri} 308
+}
+
+http://old.plain.example.com {
+    redir https://plain.example.com{uri} 308
+}
+
+http://old.shop.example.com {
+    redir https://shop.example.com{uri} 308
+}
+
+http://plain.example.com {
+    redir https://plain.example.com{uri} 308
+}
+
+http://shop.example.com {
+    redir https://shop.example.com{uri} 308
+}
+
+http://www.app.example.com {
+    redir https://www.app.example.com{uri} 308
+}
+
+http://www.files.example.com {
+    redir https://www.files.example.com{uri} 308
+}
+
+http://www.off.example.com {
+    redir https://www.off.example.com{uri} 308
+}
+
+http://www.plain.example.com {
+    redir https://www.plain.example.com{uri} 308
+}
+
+http://www.shop.example.com {
+    redir https://www.shop.example.com{uri} 308
+}

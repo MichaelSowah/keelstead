@@ -3,14 +3,17 @@
 // where the action started, and a reload finds a running job again.
 import { reactive, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Failure, request, validSummary } from '../api'
+import { Failure, request, validID, validSummary } from '../api'
 import { finished } from '../backups'
 import { readSources } from '../deployments'
 import { pending } from '../presentation'
 import { imageProblem, setupProblem, setupUpgrade, setupView } from '../setup'
 import { imageLookup } from './image.js'
+import { upgradeStep } from './inventory.js'
 import { publishDialog, publishProblem } from '../publish'
 import { migrationNote, openRequests, releaseDigest, updateView } from '../update'
+import { commandResult } from '../commandResults'
+import { commandMessages, upgradeNote } from '../siteMessages'
 import { errors } from './refusals.js'
 import { servingChoice, servingNow, servingRefusal } from './runtimeSettings.js'
 
@@ -63,7 +66,7 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
   const { send, unanswered } = requests
   const acting = new Set()
   const flow = reactive({
-    plan: null, view: null, job: '', problem: '', retry: '', busy: false, origin: 'Overview',
+    plan: null, view: null, job: '', from: '', problem: '', retry: '', busy: false, origin: 'Overview',
     deploy, choose, migrationNote, image: imageLookup(c), command: setupUpgrade,
     // Labels and migrations need the newer saved data on the server.
     get full() { return s.setup?.ready === true }, results: {}, recent: { site: '', items: [] }
@@ -74,7 +77,7 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
     : imageProblem(e.code) || errors[e.code] || (e.status === 429 && e.delay ? 'Please wait ' + e.delay + ' seconds before trying again.' : e.message)
 
   const follow = (id, site, signal, show) => followJob(id, signal, (job) => job.environmentId === site.id,
-    (job) => job.operation.startsWith('setup') ? setupView(job, site.name) : updateView(job, site.name), show)
+    (job) => ({ ...(job.operation.startsWith('setup') ? setupView(job, site.name) : updateView(job, site.name)), commands: commandResult(job) }), show)
 
   // The four latest jobs of the open site, and the one still running.
   watch(() => [s.login, s.area, s.sid, c.site.value, curr.value?.detailLoaded], async (_, __, cleanup) => {
@@ -144,7 +147,8 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
       if (here() || flow.results[site.id]?.kind === 'working') flow.results[site.id] = { kind, operation: action, text, ...more }
       if (!here()) note(site.name + ' · ' + text)
     }
-    let id = ''
+    let id = '', later = ''
+    if (action === 'publish') more = { ...more, check(plan) { if (plan.commandsChanged) later = ' The new commands run with the next deployment.'; return true } }
     // Its results name the domain the site is moving to.
     const named = selection.domain ? { ...site, name: selection.domain } : site
     const flight = new AbortController()
@@ -156,9 +160,10 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
         const inner = new AbortController()
         const leave = watch(() => [s.login, s.sid, s.area], () => inner.abort(), { flush: 'sync' })
         try { await watchJob(id, named, inner.signal) } finally { leave() }
+        if (later && flow.results[site.id]?.kind === 'done') flow.results[site.id].text += later
       } else {
         const end = await follow(id, named, flight.signal, () => {})
-        if (end) { say(end.kind, end.text, { job: id }); await c.refresh() }
+        if (end) { say(end.kind, end.text + (end.kind === 'done' ? later : ''), { job: id }); await c.refresh() }
       }
     } catch (e) {
       if (flight.signal.aborted) return
@@ -194,8 +199,8 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
     const site = curr.value
     if (s.area !== 'update' || s.login) return (flow.plan = null)
     if (!site?.detailLoaded) return
-    const job = route.hash.split('/')[1]
-    if (flow.job !== job) Object.assign(flow, { job, view: null, problem: '', retry: '' })
+    const [, job, from] = route.hash.split('/')
+    if (flow.job !== job) Object.assign(flow, { job, from: validID(from) ? from : '', view: null, problem: '', retry: '' })
     const flight = new AbortController()
     cleanup(() => flight.abort())
     if (job) return progressPage(job, site, flight.signal)
@@ -204,9 +209,12 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
     flow.plan = {
       a: site, kind: 'image', origin: flow.origin, source: '', version: '', title: 'Release r' + (site.rev + 1),
       migrate: false, migration: false, password: '', backup: !!site.db.length, error: '', repository: '', retry: false,
+      // Undefined until the server says which commands are saved.
+      commands: undefined, approved: false, canSave: false, set: 0, commandNote: 'Reading the saved commands…', reading: true,
       active: servingNow(site.stored).active, servingNote: servingNow(site.stored).note, serving: {}
     }
     const plan = flow.plan
+    void savedCommands(plan, flight.signal)
     try {
       const sources = await readSources(site.id, flight.signal)
       plan.repository = sources.repository
@@ -217,12 +225,38 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
       c.lookupFailure(e)
     }
   }, { immediate: true })
-  async function deploy() {
+  const lineOf = (x) => [!!x.migration, x.text, x.limit]
+  // What runs before this version goes online. Everything that is approved is
+  // ticked. Without a saved set the older choice for Laravel stays.
+  async function savedCommands(plan, signal) {
+    plan.reading = true
+    try {
+      const x = await upgradeStep(await request('environments/' + plan.a.id + '/commands', signal), signal)
+      if (signal.aborted) return
+      if (!Array.isArray(x.commands)) throw new Failure()
+      plan.set = x.set || 0
+      plan.canSave = !x.upgrade
+      plan.commandNote = upgradeNote(x.upgrade) || 'No commands saved.'
+      plan.approved = x.approved === true
+      plan.database = x.database || ''
+      plan.commands = x.upgrade || !plan.set ? undefined : [...(x.migration ? [{ ...x.migration, migration: true, position: 0 }] : []), ...x.commands.map((c, i) => ({ ...c, position: i + 1 }))]
+        .map((c) => ({ ...c, include: plan.approved }))
+      if (plan.commands?.some((c) => c.migration && c.include)) plan.migrate = plan.backup = true
+      else if (plan.commands) plan.migrate = false
+    } catch (e) {
+      if (signal.aborted) return
+      plan.commandNote = 'Could not read the saved commands. Refresh to try again.'
+      c.lookupFailure(e)
+    } finally { if (!signal.aborted) plan.reading = false }
+  }
+  async function deploy({ password: entered } = {}) {
     const plan = flow.plan
-    if (!plan || flow.busy) return
+    if (!plan || flow.busy || plan.reading) return
+    const listed = plan.commands
     const { digest, image, error } = releaseDigest(plan.source, plan.repository)
     const label = flow.full ? plan.title.trim() : ''
-    const migrate = flow.full && plan.migrate
+    const migrate = !listed && flow.full && plan.migrate
+    const omit = (listed || []).filter((x) => !x.include).map((x) => x.position)
     const serving = servingChoice(plan.serving)
     if (!plan.retry) {
       if (error) return (plan.error = error)
@@ -242,18 +276,28 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
         if (found.repository !== plan.repository) return (plan.error = 'This site only runs images from ' + plan.repository + '.')
         resolved = found.digest
       }
-      const password = plan.password
+      const password = plan.password || entered || ''
       plan.password = ''
       const id = await send(plan.a, 'update', { digest: resolved, ...(label && { label }), ...serving.values,
-        ...((plan.backup || migrate) && { backup: true }), ...(migrate && { migrate: true }) }, flight.signal, plan.retry, password)
+        ...((plan.backup || migrate) && { backup: true }), ...(migrate && { migrate: true }), ...(omit.length && { omit }) }, flight.signal, plan.retry, password,
+        // Nothing runs that this form does not show.
+        { check: (x) => JSON.stringify((x.commands || []).map(lineOf)) === JSON.stringify((listed || []).map(lineOf)) && (!listed || !x.set || x.set === plan.set) })
       stop()
       await router.replace({ hash: '#deploy-update/' + id })
     } catch (e) {
       if (flight.signal.aborted) return
       plan.retry = unanswered(plan.a, 'update')
+      // The last migration failed or nobody knows how it ended. That is the
+      // only reason why a saved command needs the password again.
+      if (e.code === 'review_required' && e.plan?.retryMigration) return (plan.retryMigration = true)
+      if (e.code === 'stale_plan' && !plan.retry) {
+        const { signal } = new AbortController()
+        await Promise.all([savedCommands(plan, signal), c.refresh()])
+        return (plan.error = 'This site or its commands changed. Nothing was done. Check the form and try again.')
+      }
       plan.error = servingRefusal(e) || (migrate && e.code === 'invalid'
         ? 'This site does not use its database yet. Deploy it once without migrations first.'
-        : e.code === 'setup_upgrade' ? setupProblem(e) : reason(e, plan.retry))
+        : e.code === 'setup_upgrade' ? setupProblem(e) : listed && !plan.retry && Object.hasOwn(commandMessages, e.code) ? commandMessages[e.code] : reason(e, plan.retry))
     } finally {
       stop()
       flow.busy = false
@@ -261,11 +305,16 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
   }
   async function progressPage(id, site, signal) {
     try {
-      let committed = 0
+      let committed = 0, stopped = false
       const view = await follow(id, site, signal, (v, job) => {
         committed = job.committedRevision || 0
-        flow.view = { ...v, job: id, candidate: job.candidateId, code: job.resultCode, revision: job.revision }
+        stopped = job.operation === 'activate' && v.kind === 'stopped' && !!flow.from
+        flow.view = { ...v, job: id, candidate: job.candidateId, code: job.resultCode, revision: job.revision, ...(stopped && { actions: [] }) }
       })
+      if (stopped && !signal.aborted) {
+        const waiting = await prepared(site, signal)
+        if (!signal.aborted) flow.view = { ...flow.view, actions: ['overview'], ...waiting }
+      }
       if (!view || signal.aborted || view.kind !== 'done') return
       // An old link must not announce a revision that has been replaced.
       if (committed && committed < site.rev) return go(flow.origin, site)
@@ -275,6 +324,15 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
       flow.problem = e.status === 404 ? 'This update does not belong to this site.' : 'Could not read this update. The job keeps running. Refresh to try again.'
       c.lookupFailure(e)
     }
+  }
+  // The release that did not go online can still wait. Only the update that
+  // prepared it knows which one it is, and only the server knows if it waits.
+  async function prepared(site, signal) {
+    try {
+      const job = await request('jobs/' + flow.from, signal)
+      if (validSummary(job) && job.environmentId === site.id && job.operation === 'update' && job.next === 'continue' && validID(job.candidateId))
+        return { candidate: job.candidateId, actions: ['continue', 'keep'] }
+    } catch (e) { if (!signal.aborted) c.lookupFailure(e) }
   }
   // The site changed. Show what this update can still do, if anything.
   async function reread(site, signal) {
@@ -300,12 +358,15 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
     const flight = new AbortController()
     const stop = watch(() => [s.login, s.sid, route.fullPath], () => flight.abort(), { flush: 'sync' })
     try {
-      const id = await send(site, op, { candidateId: flow.view.candidate, ...(op === 'activate' && { visibility: site.visibility }) }, flight.signal, retry)
+      const id = await send(site, op, { candidateId: flow.view.candidate, ...(op === 'activate' && { visibility: site.visibility }) }, flight.signal, retry, '',
+        { check(plan) { if (plan.commands?.length) throw new Failure(409, 'commands_listed'); return true } })
       stop()
-      await router.replace({ hash: '#deploy-update/' + id })
+      await router.replace({ hash: '#deploy-update/' + id + (op === 'activate' ? '/' + (flow.from || flow.job) : '') })
     } catch (e) {
       if (flight.signal.aborted) return
       if (unanswered(site, op)) flow.retry = op
+      // Commands were saved after this version was prepared. Show them first.
+      if (e.code === 'commands_listed') return openDialog(site, op, { id: flow.view.candidate })
       if (e.code !== 'stale_plan') return (flow.problem = reason(e, !!flow.retry))
       flow.problem = 'This site changed. Nothing was done.'
       await reread(site, flight.signal)
