@@ -35,7 +35,12 @@ module.exports = async function addSiteDraft(page, check) {
       for (const name of ['Node.js', 'Go', 'Static', 'Docker', 'Reverse proxy', 'Python', 'PHP']) {
         await types.getByText(name, { exact: true }).click()
         await draft.locator('.flowSummary').waitFor()
-        assert.equal(await draft.locator(':disabled').count(), 0)
+        // Private images and commands are not connected yet. Nothing else may be off.
+        const image = await draft.getByPlaceholder('ghcr.io/team/shop:1.0').count()
+        assert.deepEqual((await draft.locator(':disabled').allInnerTexts()).map((x) => x.trim()), [
+          ...(image ? ['Registry credentials'] : []),
+          ...(['Static', 'Reverse proxy'].includes(name) ? [] : ['Commands · Not connected yet']),
+        ], name)
         if (name !== 'PHP') await click('Change type')
       }
       assert.equal(await health.inputValue(), '/health')
