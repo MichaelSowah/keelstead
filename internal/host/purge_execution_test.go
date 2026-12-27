@@ -120,6 +120,11 @@ func purgeRetired(t *testing.T, x purgeRunner, key age.Identity, old site.Site) 
 		_, two := s.SaveDraft(rep.ID, 0, []byte("new"), time.Now())
 		return errors.Join(one, two)
 	}))
+	logs := m.host.accessLogs()
+	must(t, os.MkdirAll(logs, 0755))
+	for _, id := range []string{old.ID, rep.ID} {
+		must(t, os.WriteFile(filepath.Join(logs, "keelstead-"+id+".log"), nil, 0640))
+	}
 	r, _, pre := openBackup(t, m, key, "")
 	check, err := x.check(ctx, old.ID, r.ID)
 	must(t, err)
@@ -152,6 +157,9 @@ func purgeRetired(t *testing.T, x purgeRunner, key age.Identity, old site.Site) 
 	}
 	if _, err = os.Stat(filepath.Join(m.host.publicRoot(), old.ID)); !os.IsNotExist(err) {
 		t.Fatal(err)
+	}
+	if left, err := os.ReadDir(logs); err != nil || len(left) != 1 || left[0].Name() != "keelstead-"+rep.ID+".log" {
+		t.Fatal("access logs", left, err)
 	}
 	after, err := m.recorded(rep.Domain)
 	must(t, err)

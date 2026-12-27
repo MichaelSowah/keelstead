@@ -1066,6 +1066,16 @@ func (m SiteManager) ServeAgent(ctx context.Context) error {
 			m.recordHistory(recording, tick.C)
 		}()
 		defer func() { stopRecording(); <-recorded }()
+		// Old access logs go every hour.
+		cleaning, stopCleaning := context.WithCancel(ctx)
+		cleaned := make(chan struct{})
+		go func() {
+			defer close(cleaned)
+			tick := time.NewTicker(time.Hour)
+			defer tick.Stop()
+			m.keepAccessLogsShort(cleaning, tick.C)
+		}()
+		defer func() { stopCleaning(); <-cleaned }()
 	}
 
 	return q.Serve(ctx, filepath.Join(l.run, "agent.sock"))
