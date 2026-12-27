@@ -5,9 +5,7 @@ package routing
 
 import (
 	"context"
-	"crypto/tls"
 	"crypto/x509"
-	"os"
 	"slices"
 	"time"
 
@@ -20,6 +18,8 @@ import (
 type Certificate struct {
 	Status, Issuer string
 	NotAfter       time.Time
+	// Fingerprint is the SHA-256 of the certificate, in small hex digits.
+	Fingerprint string
 }
 
 // listener is where local Caddy presents this site's certificate.
@@ -39,31 +39,16 @@ func (c Caddy) listener(s site.Site) string {
 // would, and verifies the presented chain itself: no request reaches the
 // application. Any failure to connect in time reports "unknown".
 func (c Caddy) Certificate(ctx context.Context, s site.Site) Certificate {
-	var roots *x509.CertPool // nil: the system's public roots
-	if s.Mode == "local" {
-		pem, err := os.ReadFile(c.ca)
-		roots = x509.NewCertPool()
-		if err != nil || !roots.AppendCertsFromPEM(pem) {
-			return Certificate{Status: "unknown"}
-		}
-	}
-	// Verification happens below, so an invalid chain can still be described.
-	dialer := tls.Dialer{Config: &tls.Config{ServerName: s.Domain, MinVersion: tls.VersionTLS12, InsecureSkipVerify: true}}
-	conn, err := dialer.DialContext(ctx, "tcp", c.listener(s))
-	if err != nil {
+	out := c.NameCertificate(ctx, s, s.Domain)
+	if out.Status == "waiting" {
 		return Certificate{Status: "unknown"}
 	}
-	defer conn.Close()
-	chain := conn.(*tls.Conn).ConnectionState().PeerCertificates
-	if len(chain) == 0 {
-		return Certificate{Status: "unknown"}
-	}
-	return describe(chain, s.Domain, roots, time.Now())
+	return out
 }
 
 func describe(chain []*x509.Certificate, domain string, roots *x509.CertPool, now time.Time) Certificate {
 	leaf := chain[0]
-	out := Certificate{Status: "issued", Issuer: "other", NotAfter: leaf.NotAfter}
+	out := Certificate{Status: "issued", Issuer: "other", NotAfter: leaf.NotAfter, Fingerprint: fingerprint(leaf)}
 	switch {
 	case roots != nil:
 		out.Issuer = "local"
