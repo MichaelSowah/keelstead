@@ -87,6 +87,64 @@ func TestRoutingUpgrade(t *testing.T) {
 	})
 }
 
+// The same with an inventory in which everything of schema 31 is in use, and
+// then with both releases side by side in one site.
+func TestRoutingUpgradeKeepsServing(t *testing.T) {
+	s, _, old := before32(t)
+	key := hostKey(t, s)
+	shop, other := approvedSite(t, s, old.ServerID, "shop.test"), approvedSite(t, s, old.ServerID, "other.test")
+	job := servedRelease(t, s, shop.ID, 3000)
+	servedRelease(t, s, other.ID, 4000)
+	login := saveCredential(t, s, key, "ghcr.io", "a private token")
+	before := inventoryRows(t, s.db)
+	workerCheck(t, s.UpgradeRoutingSchema(t.Context(), uuid.NewString()))
+	after := inventoryRows(t, s.db)
+	for _, name := range append([]string{"secrets", "sites", "candidates", "releases"}, servingTables...) {
+		if len(before.tables[name]) == 0 || !reflect.DeepEqual(before.tables[name], after.tables[name]) {
+			t.Fatal(name, len(before.tables[name]))
+		}
+	}
+	fillRouting(t, s, shop, "www.shop.test")
+	fillRouting(t, s, other, "www.other.test")
+	records, err := s.BackupRecords(t.Context(), shop)
+	workerCheck(t, err)
+	if rows := records["release_serving"]; len(rows) != 1 || rows[0]["job_id"] != job || len(records["site_limits"]) != 1 || len(records["site_names"]) != 1 || len(records["cron_jobs"]) != 1 || records["credentials"] != nil {
+		t.Fatal(records)
+	}
+
+	// Another server: the login moves to the new key, and no job goes on.
+	src, err := s.Server()
+	workerCheck(t, err)
+	target, next := src, vault.Generate()
+	target.ID, target.Job = uuid.NewString(), uuid.NewString()
+	workerCheck(t, s.Rebind(target, 1, key, next, uuid.NewString()))
+	token, err := s.Secret(next, CredentialScope(login))
+	if err != nil || string(token) != "a private token" {
+		t.Fatal("lost the login", err)
+	}
+	if jobs, err := s.CronJobs(shop.ID); err != nil || len(jobs) != 1 || jobs[0].Enabled || jobs[0].Approved {
+		t.Fatal(jobs, err)
+	}
+
+	tx, err := s.db.Begin()
+	workerCheck(t, err)
+	defer tx.Rollback()
+	workerCheck(t, retirePayload(t.Context(), tx, shop.ID))
+	for _, name := range routingTables {
+		if name == "cron_pauses" {
+			continue // The restore ended them.
+		}
+		if mine, others := countRouting(t, tx, name, shop.ID), countRouting(t, tx, name, other.ID); mine != 0 || others != 1 {
+			t.Error(name, mine, others)
+		}
+	}
+	var serving, limits, credentials int
+	workerCheck(t, tx.QueryRow("SELECT (SELECT count(*) FROM release_serving),(SELECT count(*) FROM site_limits),(SELECT count(*) FROM credentials)").Scan(&serving, &limits, &credentials))
+	if serving != 1 || limits != 1 || credentials != 1 {
+		t.Fatal(serving, limits, credentials)
+	}
+}
+
 func TestRoutingUpgradeRefusals(t *testing.T) {
 	for mode, q := range map[string]string{
 		"wrong layout": "ALTER TABLE private_sites ADD COLUMN experimental TEXT",
