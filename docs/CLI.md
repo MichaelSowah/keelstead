@@ -759,7 +759,7 @@ keelstead site purge "$ENVIRONMENT_UUID" --check
 
 A bare `keelstead site purge UUID` produces the same read-only preview. A plain preview accepts only one exact UUID and never issues a confirmation. It prints referenced inventory rows, deployments, release IDs, managed paths, logical sizes, database and role identities, retained history, local receipts and blockers. An exit status of 0 means the inspection completed without detected blockers. Status 1 means blocked or unavailable, and 2 means invalid arguments. No result authorizes removal.
 
-Use inventory 18 or later and queue layout 6 (v0.3.9 needs 5, v0.3.7 and v0.3.8 need 4) for the preview. A missing queue, unsafe path, unknown dependency or unavailable service prevents a complete result. Settle other activity and investigate any reported conflict separately. Listing reads only the inventory and also works on older inventories. The figures estimate logical data size. They exclude unknown resources, SQLite page reuse, images and retained copies. Receipts cannot prove that an archive contains the target. See the [recovery design](milestones/v0.3.7-recovery.md).
+Use inventory 18 or later and queue layout 6 or 7 (v0.3.9 needs 5, v0.3.7 and v0.3.8 need 4) for the preview. A missing queue, unsafe path, unknown dependency or unavailable service prevents a complete result. Settle other activity and investigate any reported conflict separately. Listing reads only the inventory and also works on older inventories. The figures estimate logical data size. They exclude unknown resources, SQLite page reuse, images and retained copies. Receipts cannot prove that an archive contains the target. See the [recovery design](milestones/v0.3.7-recovery.md).
 
 The [preview](milestones/v0.3.7.md#step-d--read-only-preview) leaves the site retired. Only retired **leaf environments** can qualify for [permanent removal](BACKUP-RECOVERY.md#planned-retired-data-removal). No other environment, including another retired one, may depend on the target's history or share its release ID.
 
@@ -854,6 +854,8 @@ keelstead doctor
 
 Check your sites and take a new full backup. Resume dispatch if it was running before. The upgrade restarts no site and changes no port, health path or limit. An interrupted upgrade leaves 30 or 31 complete. Repeat the command to see which.
 
+The agent then moves its [queue to schema 7](JOBS.md#queue-7-on-v043) by itself, at its next start or when you first turn on two-factor login.
+
 ### Recover an interrupted SQLite write
 
 Read-only inspection refuses rollback journals, WAL and shared-memory files. Let active writers settle before diagnosing a crash. Freeze submissions and timers, preserve the evidence and run the command as local root on the affected host, with the `keelstead` program that is installed there. `keelstead version` must show the same version as the agent. An older program refuses a newer inventory or queue. An already-current `inventory upgrade` can leave an inactive journal in place.
@@ -864,7 +866,7 @@ A running agent rolls back an unfinished inventory write itself before its next 
 keelstead inventory recover
 ```
 
-The command takes exclusive host admission and SQLite writer reservations. v0.4.3 accepts the inventory layouts 26 to 31 and queue layout 6. Queue 6 came with v0.3.10. v0.3.9 needs queue 5, and v0.3.7 and v0.3.8 need queue 4. A CLI-only installation can have no queue. On a managed host investigate a missing queue. Never initialize a replacement to get past recovery.
+The command takes exclusive host admission and SQLite writer reservations. v0.4.3 accepts the inventory layouts 26 to 31 and queue layouts 6 and 7. [Queue 7](JOBS.md#queue-7-on-v043) follows inventory 31. Queue 6 came with v0.3.10. v0.3.9 needs queue 5, and v0.3.7 and v0.3.8 need queue 4. A CLI-only installation can have no queue. On a managed host investigate a missing queue. Never initialize a replacement to get past recovery.
 
 - SQLite rolls back a hot journal as it opens the committed state. For an empty or zero-prefixed journal the command writes the existing `user_version` back unchanged in one transaction. SQLite removes its own journal. A clean database needs no write.
 - The command checks the committed schema version, layout, integrity and foreign keys and compares the exact purge intent, resource, audit, completion and coverage rows with the state after cleanup. It requires no remaining sidecars. It reports each database separately. The two files commit independently, so a failure can follow successful recovery of one database.
@@ -874,7 +876,7 @@ Recovery neither migrates the schema nor resumes jobs or removals. Recheck host 
 
 ## Permanently remove a retired environment
 
-**Use disposable targets for rehearsal.** Permanent removal needs inventory 27 or later, queue layout 6 (v0.3.9 needs 5, v0.3.7 and v0.3.8 need 4), local root and a controlling terminal. Keep all other administrators and automation away from the target, including direct changes to PostgreSQL, systemd, Docker or the filesystem. Settle pending jobs and review holds. Stop any active target backup timer. Do not remove its unit files by hand.
+**Use disposable targets for rehearsal.** Permanent removal needs inventory 27 or later, queue layout 6 or 7 (v0.3.9 needs 5, v0.3.7 and v0.3.8 need 4), local root and a controlling terminal. Keep all other administrators and automation away from the target, including direct changes to PostgreSQL, systemd, Docker or the filesystem. Settle pending jobs and review holds. Stop any active target backup timer. Do not remove its unit files by hand.
 
 1. Run the [plain preview](#inspect-retired-environments). Match the archived domain, application, environment UUID and any replacement. Resolve every blocker. A domain may now belong to a different site.
 2. Take a **new full host backup** after retirement. [Verify both copies](BACKUP-RECOVERY.md#encrypted-backups), including the decrypted manifest on your workstation. Keep the recovery identity off the host. Check the retirement coverage digest, exact UUID, captured status and fingerprint. A site or fallback backup is insufficient.

@@ -215,7 +215,10 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 	case "server_settings":
 		var settings management.ServerSettings
 		settings, err = reader.ManagementServerSettings(ctx)
-		settings.Version, settings.QueueSchema = Version, queueSchemaVersion
+		if err == nil {
+			settings.QueueSchema, err = a.s.version(ctx, a.s.db)
+		}
+		settings.Version = Version
 		res.ServerSettings = &settings
 	case "audit":
 		var list management.AuditList

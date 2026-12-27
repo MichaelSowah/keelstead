@@ -5,8 +5,12 @@ package host
 
 import (
 	"bytes"
+	"database/sql"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/keelstead/keelstead/internal/agent"
 )
 
 func TestServingInventoryUpgrade(t *testing.T) {
@@ -47,5 +51,50 @@ func TestServingInventoryUpgrade(t *testing.T) {
 	}
 	for _, scope := range []string{"", stageSource} {
 		openBackup(t, m, key, scope)
+	}
+}
+
+// The queue follows at the next start of the agent, never before the
+// inventory. An agent that keeps running stays on the earlier version.
+func TestQueueFollowsUpgrade(t *testing.T) {
+	ctx := t.Context()
+	m, _, key := setupLab(t, "docker", "")
+	upgradeSetups(t, m, key)
+	r, _, _ := openBackup(t, m, key, "")
+	_, err := m.UpgradeInventoryTo(ctx, 30, r.ID, nil, acceptUpgrade)
+	must(t, err)
+	queue := func(want int) {
+		t.Helper()
+		db, err := sql.Open("sqlite", filepath.Join(m.host.data, "queue.db"))
+		must(t, err)
+		defer db.Close()
+		var v int
+		must(t, db.QueryRow("PRAGMA user_version").Scan(&v))
+		if v != want {
+			t.Fatalf("queue %d, expected %d", v, want)
+		}
+	}
+	a, stop := labAgent(t, m)
+	queue(6)
+	a.call("pause", "", nil)
+	r, _, _ = openBackup(t, m, key, "")
+	_, err = m.UpgradeInventoryTo(ctx, 31, r.ID, nil, acceptUpgrade)
+	must(t, err)
+	queue(6)
+	if v, e := m.InventorySchema(ctx); e != nil || v != 31 {
+		t.Fatal(v, e)
+	}
+	stop()
+	var out bytes.Buffer
+	must(t, m.RecoverInventory(ctx, &out))
+	a, stop = labAgent(t, m)
+	queue(7)
+	a.call("resume", "", nil)
+	a.success(agent.Request{Operation: "backup"})
+	stop()
+	out.Reset()
+	must(t, m.RecoverInventory(ctx, &out))
+	if !strings.Contains(out.String(), "Schema 31 unchanged") || !strings.Contains(out.String(), "Schema 7 unchanged") {
+		t.Fatal(out.String())
 	}
 }

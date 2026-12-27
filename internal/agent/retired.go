@@ -12,7 +12,7 @@ import (
 
 // CheckRecoveryLayout pins the queue schema without opening or migrating the agent.
 func CheckRecoveryLayout(version int, hash string) error {
-	if version != queueSchemaVersion || hash != currentHash {
+	if want := queueLayout(version); want == "" || hash != want {
 		return errors.New("unrecognized queue layout")
 	}
 	return nil
@@ -58,6 +58,13 @@ func withQueue(ctx context.Context, path string, requirePause bool, fn func() er
 		if len(pending) > 0 {
 			return errors.New("unsettled queue: " + pending[0])
 		}
+		// The next agent start moves this queue. Find an unknown layout before
+		// the inventory takes its one-way step, not after.
+		if requirePause {
+			if err := checkedLayout(ctx, q, queueLayout(v)); err != nil {
+				return err
+			}
+		}
 		var paused bool
 		if err := q.QueryRowContext(ctx, "SELECT paused FROM control WHERE singleton=1").Scan(&paused); err != nil {
 			return err
@@ -73,7 +80,7 @@ func withQueue(ctx context.Context, path string, requirePause bool, fn func() er
 // sign-ins may already exist.
 func CheckUnused(ctx context.Context, path string) error {
 	return inspect.Snapshot(ctx, path, func(q inspect.Reader, v int) error {
-		if v != queueSchemaVersion {
+		if !knownQueue(v) {
 			return errors.New("restore requires the current queue schema")
 		}
 		var used bool
@@ -89,11 +96,15 @@ func CheckUnused(ctx context.Context, path string) error {
 }
 
 func retirementQueue(ctx context.Context, q inspect.Reader, v int, id string, history *int, blockers *[]string) error {
-	if v != queueSchemaVersion {
+	if !knownQueue(v) {
 		return errors.New("preview requires current queue schema")
 	}
 	rules := map[string]inspect.Rule{}
-	for _, table := range []string{"control", "requests", "acknowledgements", "operator", "sessions", "audit", "denials", "api_backups", "api_actions", "dispatch_block"} {
+	names := []string{"control", "requests", "acknowledgements", "operator", "sessions", "audit", "denials", "api_backups", "api_actions", "dispatch_block"}
+	if v == factorSchemaVersion {
+		names = append(names, "second_factor")
+	}
+	for _, table := range names {
 		rules[table] = inspect.Rule{Disposition: "keep"}
 	}
 	tables, e := inspect.Relationships(ctx, q, rules)

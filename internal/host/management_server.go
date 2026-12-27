@@ -70,6 +70,24 @@ func (m SiteManager) ManagementServerSettings(ctx context.Context) (out manageme
 	return out, err
 }
 
+// InventorySchema and CredentialNames answer the agent's questions about
+// two-factor login. Both only read.
+func (m SiteManager) InventorySchema(ctx context.Context) (v int, err error) {
+	err = m.inventoryContext(ctx, false, func(db *inventory.Store, _ inventory.Server) error {
+		v, err = db.BackupSchema()
+		return err
+	})
+	return v, err
+}
+
+func (m SiteManager) CredentialNames(ctx context.Context) (names []string, err error) {
+	err = m.inventoryContext(ctx, false, func(db *inventory.Store, _ inventory.Server) error {
+		names, err = db.CredentialNames(ctx)
+		return err
+	})
+	return names, err
+}
+
 func memoryUsage() *management.Usage {
 	f, err := os.Open(filepath.Join(procDir, "meminfo"))
 	if err != nil {
