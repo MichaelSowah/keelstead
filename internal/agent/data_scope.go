@@ -6,14 +6,23 @@ import (
 	"strings"
 
 	"github.com/keelstead/keelstead/internal/backup"
+	"github.com/keelstead/keelstead/internal/management"
 )
 
 // Only these signed actions represent a whole server. In particular,
 // registration has no environment and is not a server action.
-const serverVerbs = "'host-backup','host-verify','host-push','host-schedule','host-unschedule'"
+const serverVerbs = wholeVerbs + ",'credential-add','credential-replace','credential-remove'"
+
+// These also hold everything on the server. A saved login belongs to the
+// server, but its change waits for no site and no site waits for it.
+const wholeVerbs = "'host-backup','host-verify','host-push','host-schedule','host-unschedule'"
 
 func serverAction(op string) bool {
 	return verbPattern.MatchString(op) && strings.Contains(serverVerbs, "'"+op+"'")
+}
+
+func wholeAction(op string) bool {
+	return serverAction(op) && !management.CredentialAction(op)
 }
 
 func serverBinding(server, inventory string) Binding {
@@ -31,7 +40,7 @@ func (b Binding) validScope(op, domain string, revision int64) bool {
 
 // Verify on open. Keep Environment intact for
 // attribution and only project the ordering scope in the dispatcher.
-const serverSQL = `(operation IN (` + serverVerbs + `) AND actor<>'local-root'
+const serverSQL = `(operation IN (` + wholeVerbs + `) AND actor<>'local-root'
  AND json_extract(binding,'$.Environment')=json_extract(binding,'$.Server')
  AND domain='ks-'||json_extract(binding,'$.Server')||'.localhost')`
 const wholeSQL = `((operation='backup' AND json_extract(binding,'$.Environment')='') OR ` + serverSQL + `)`

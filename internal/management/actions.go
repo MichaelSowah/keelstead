@@ -272,6 +272,8 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 		limit = MaxSetup
 	} else if settingAction(op) {
 		limit = maxSettingBody
+	} else if tokenAction(op) {
+		limit = maxTokenBody
 	}
 	data, e := io.ReadAll(io.LimitReader(r.Body, limit+1))
 	defer func() {
@@ -315,6 +317,11 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 				refused.Code = "value_too_large"
 				if site.ValidateChanges(map[string]site.Setting{in.Name: {}}) == nil {
 					refused.Variable = in.Name
+				}
+			}
+			if CredentialAction(strings.TrimSuffix(op, "_preview")) {
+				if _, field, _ := parseCredential(op, data); field != "" {
+					refused = SetupError{Code: "invalid", Field: field}
 				}
 			}
 			if op == "database-create_preview" {

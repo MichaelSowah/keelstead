@@ -138,8 +138,8 @@ func TestTwoFactorIsNoSiteAction(t *testing.T) {
 		}
 	}
 	for op := range approvedRequirements {
-		if NeedsCode(op) {
-			t.Error(op, "asks for a code")
+		if NeedsCode(op) != (op == "credential-add" || op == "credential-replace") {
+			t.Error(op, "asks for a code:", NeedsCode(op))
 		}
 	}
 	for _, event := range []string{"two_factor.on", "two_factor.off", "two_factor.remove"} {

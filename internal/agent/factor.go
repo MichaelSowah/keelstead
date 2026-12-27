@@ -177,15 +177,11 @@ func (a *authenticator) upgradeRequired(ctx context.Context) management.Response
 // two-factor login off cannot slip in between. Rollback, restart, limits,
 // backup and CI never ask. The site must stay repairable.
 //
-// What the step that stores credentials must do:
-//   - Call this inside the transaction of acceptAction.
-//   - Name every job that can write a credential "credential-*". dropFactor
-//     waits for those, and for no others.
-//   - Cover terminal commands and restore. They write to the inventory
-//     without a job, so dropFactor cannot see them coming.
-//   - Check for inventory 31 itself. After a restore the queue can be at 7
-//     with an older inventory, and this function then does not look.
-//   - Delete the row of a credential and its secret in one transaction.
+// Every job that can write a credential is named "credential-*". dropFactor
+// waits for those, and for no others. No terminal command writes one. Taking
+// two-factor login away in the terminal, and a restore on a new server, leave
+// credentials without it: they stay locked here until it is on again, and
+// only the list and removing one keep working.
 func (a *authenticator) credentialRefusal(ctx context.Context, q retryReader) (management.Response, error) {
 	f, err := a.s.factor(ctx, q)
 	if err != nil || f.on {

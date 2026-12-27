@@ -77,7 +77,7 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 	list := r.Action == "environments" || r.Action == "jobs"
 	// The catalogue validates its own scope, keep count and cursor.
 	history := r.Action == "server_history"
-	bare := r.Action == "recent_releases" || r.Action == "server" || r.Action == "services" || r.Action == "server_backups" || r.Action == "storage" || r.Action == "audit" || r.Action == "server_settings" || history
+	bare := r.Action == "credentials" || r.Action == "recent_releases" || r.Action == "server" || r.Action == "services" || r.Action == "server_backups" || r.Action == "storage" || r.Action == "audit" || r.Action == "server_settings" || history
 	logs := r.Action == "logs"
 	if len(r.Password) != 0 || !catalogue && (!list && !logs && r.Cursor != "" || (list || bare) && r.Target != "" ||
 		(r.Action != "staging" && r.Action != "processes" && r.Action != "settings" && (r.Action == "jobs" || history || logs) != (r.View != "")) ||
@@ -212,6 +212,20 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 		if reason != "" {
 			return a.deny(ctx, reason), nil
 		}
+	case "credentials":
+		host, ok := a.queue.host.(loginHost)
+		if !ok {
+			return res, errors.New("credentials unavailable")
+		}
+		var list management.CredentialList
+		list, err = host.ManagementCredentials(ctx)
+		if planError(err) == "upgrade_required" {
+			return a.upgradeRequired(ctx), nil
+		}
+		if list.Items == nil {
+			list.Items = []management.SavedCredential{}
+		}
+		res.Registries = &list
 	case "server_settings":
 		var settings management.ServerSettings
 		settings, err = reader.ManagementServerSettings(ctx)
@@ -414,6 +428,13 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 				out.ResultCode = result
 			}
 			switch result {
+			case "image_private", "credential_refused", "credential_exists", "registry_unreachable":
+				out.ResultCode = result
+				if host, ok := reader.(loginHost); ok && !management.CredentialAction(h.operation) {
+					// Without the name the page still says what happened.
+					use, _ := host.SiteCredential(ctx, h.environment)
+					out.Registry = use.Registry
+				}
 			case "ready_to_continue", "transfer_failed", "verification_failed", "backup_failed", "partial_backup", "database_incomplete", "retirement_pending", "domain_taken", "stale_plan", "image_pull_failed", "readiness_failed", "capacity", "storage", "start_failed", "settings_limit", "drain_pending", "worker_drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "unavailable",
 				"migration_failed", "migration_target", "database_not_empty", "switch_failed", "schedule_failed", "setup_interrupted", "setup_upgrade", "site_stopped", "candidate_pending", "pdo_pgsql_missing", "php_unsupported",
 				"publish_failed", "https_failed", "dns_missing", "dns_unavailable", "settings_pending", "setup_pending",

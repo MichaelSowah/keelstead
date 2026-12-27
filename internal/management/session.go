@@ -239,6 +239,8 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			_ = enc.Encode(res.Storage)
 		case "audit":
 			_ = enc.Encode(res.Audit)
+		case "credentials":
+			_ = enc.Encode(res.Registries)
 		case "server_settings":
 			_ = enc.Encode(res.ServerSettings)
 		case "logs":
@@ -312,6 +314,8 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			case "image_not_found", "image_private", "wrong_platform", "registry_unreachable", "setup_upgrade", "database_upgrade", "engine_missing", "mysql_driver_missing", "database_limit", "user_limit", "name_taken", "name_reserved", "setup_pending", "dns_missing", "dns_unavailable",
 				"code_required", "code_used", "code_wrong", "clock_wrong", "enrollment_expired", "two_factor_on", "two_factor_off", "two_factor_required", "credentials_stored", "upgrade_required":
 				status = http.StatusConflict
+			case "credential_refused", "credential_exists":
+				status = http.StatusConflict
 			default:
 				res.Code = "unavailable"
 			}
@@ -340,6 +344,12 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			}
 			if len(res.Credentials) > 0 {
 				body["credentials"] = res.Credentials
+			}
+			if res.Registry != "" {
+				body["registry"] = res.Registry
+			}
+			if res.Credential != nil {
+				body["credential"] = res.Credential
 			}
 			if res.Command != "" {
 				body["command"] = res.Command

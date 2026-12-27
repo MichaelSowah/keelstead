@@ -71,7 +71,9 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 			return old, e
 		}
 	}
-	if op == "env-set" || setup {
+	token := management.CarriesToken(op)
+	drafts := op == "env-set" || setup || token
+	if drafts {
 		if preview {
 			in.Draft = uuid.NewString()
 			if op == "setup" {
@@ -86,7 +88,7 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 			a.mu.Lock()
 			review := a.reviews[d]
 			a.mu.Unlock()
-			if op == "setup" {
+			if op == "setup" || token {
 				r.Target = review.Environment
 			}
 			if review.draft == nil || review.draft.id != in.Draft || review.draft.actor != actor || review.Operation != op || review.Environment != r.Target || review.Plan != in.Plan || !a.now().Before(review.until) {
@@ -97,7 +99,7 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 				}
 				return a.deny(ctx, "draft_expired"), nil
 			}
-			in.Value, in.Setup = review.draft.value, review.draft.setup
+			in.Value, in.Setup, in.Token = review.draft.value, review.draft.setup, review.draft.token
 		}
 	}
 	q := a.queue
@@ -118,7 +120,12 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 		in.Expected = p.Revision
 		p.Draft = in.Draft
 	}
+	if token {
+		p.Draft = in.Draft
+	}
 	p.Requires = management.Requires(p)
+	// The host names a login that this work would use. Removing one uses none.
+	private := token || p.Credential != nil && !management.CredentialAction(op)
 	current, _, e := a.authenticated(ctx, d, false)
 	if errors.Is(e, sql.ErrNoRows) || current != actor || a.authority() != r.Host {
 		return a.deny(ctx, "session"), nil
@@ -137,11 +144,16 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 	case !preview && p.DNS == "missing":
 		refusal = "dns_missing"
 	case preview:
+		if private {
+			if res, e := a.credentialRefusal(ctx, a.s.db); e != nil || res.Code != "" {
+				return res, e
+			}
+		}
 		if days := expiryDays[op]; days > 0 {
 			p.IfAcceptedNow = a.now().Unix() + days*86400
 		}
-		if op == "env-set" || setup {
-			if !a.saveDraft(d, r.Target, p, reviewDraft{p.Draft, actor, in.Value, in.Setup}) {
+		if drafts {
+			if !a.saveDraft(d, r.Target, p, reviewDraft{p.Draft, actor, in.Value, in.Setup, in.Token}) {
 				return a.deny(ctx, "unavailable"), nil
 			}
 		} else if slices.Contains(p.Requires, "password") {
@@ -154,6 +166,9 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 		refusal = "invalid"
 	case in.Publish != p.Publish || in.Expected != p.Revision && !management.VariableAction(op) || in.Plan != p.Plan:
 		refusal = "stale_plan"
+	}
+	if refusal == "upgrade_required" {
+		return a.upgradeRequired(ctx), nil
 	}
 	if preview {
 		res := a.deny(ctx, refusal)
@@ -177,7 +192,7 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 		return empty, errors.New("dispatcher busy")
 	}
 	defer q.mu.Unlock()
-	res, err := a.acceptAction(ctx, r, d, stamp, input, b, open, p.Requires, refusal)
+	res, err := a.acceptAction(ctx, r, d, stamp, input, b, open, p.Requires, refusal, private)
 	if err == nil && res.Code == "accepted" {
 		// This answer is the only one that ever has it.
 		res.Submission.Password = in.Selection.Password
@@ -220,6 +235,7 @@ type reviewDraft struct {
 	id, actor string
 	value     *string
 	setup     *management.Setup
+	token     *string
 }
 
 func (a *authenticator) saveDraft(d [32]byte, target string, p management.DeploymentPlan, draft reviewDraft) bool {

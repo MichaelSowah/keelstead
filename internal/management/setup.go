@@ -215,6 +215,8 @@ type ImageLookup struct {
 	Digest     string `json:"digest"`
 	Platform   string `json:"platform"`
 	CheckedAt  string `json:"checkedAt"`
+	// The saved login that was used. A public image needs none.
+	Credential *CredentialUse `json:"credential,omitempty"`
 }
 
 func parseSetup(action string, raw []byte) (*Setup, SetupError) {

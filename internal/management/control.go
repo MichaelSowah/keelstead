@@ -192,6 +192,11 @@ type Response struct {
 	ServerTime int64 `json:",omitempty"`
 	// Credentials names what has to be removed first, never a user name.
 	Credentials []string `json:",omitempty"`
+	// Registry is where a refused image is, and Credential the login that was
+	// used for it. Registries lists all saved logins.
+	Registry   string          `json:",omitempty"`
+	Credential *CredentialUse  `json:",omitempty"`
+	Registries *CredentialList `json:",omitempty"`
 	// Command is what root has to run on the server first.
 	Command                     string `json:",omitempty"`
 	ID, Token, Challenge, Proof string `json:",omitempty"`
@@ -221,6 +226,8 @@ func respond(c *net.UnixConn, version string, handle Handler) {
 		limit = MaxSetupFrame
 	} else if h.Request != nil && settingAction(h.Action) {
 		limit = MaxSettingFrame
+	} else if h.Request != nil && tokenAction(h.Action) {
+		limit = maxTokenFrame
 	}
 	if len(data) > limit {
 		return

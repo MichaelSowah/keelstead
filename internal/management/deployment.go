@@ -74,6 +74,12 @@ type Selection struct {
 	Password string `json:"password,omitempty"`
 	// Restart the site with a changed variable as soon as it is saved.
 	Restart bool `json:"restart,omitempty"`
+	// A login for private images. Owner is its path in the registry. The token
+	// is in the review and sealed in the queue payload, and nowhere else.
+	Credential string  `json:"credentialId,omitempty"`
+	Registry   string  `json:"registry,omitempty"`
+	Username   string  `json:"username,omitempty"`
+	Token      *string `json:"token,omitempty"`
 }
 
 // NewDatabase is the database a developer asks for.
@@ -181,6 +187,10 @@ type DeploymentPlan struct {
 	Missing    []string `json:"missing,omitempty"`
 	MissingKey bool     `json:"missingKey,omitempty"`
 
+	// The saved login this plan is about or needs, and the sites that use it.
+	Credential *CredentialUse `json:"credential,omitempty"`
+	Sites      []string       `json:"sites,omitempty"`
+
 	Publish bool   `json:"publish"`
 	Plan    string `json:"planDigest"`
 
@@ -247,7 +257,7 @@ func ScheduleAction(op string) bool {
 	return false
 }
 func ServerAction(op string) bool {
-	return (BackupAction(op) || ScheduleAction(op)) && strings.HasPrefix(op, "host-")
+	return (BackupAction(op) || ScheduleAction(op)) && strings.HasPrefix(op, "host-") || CredentialAction(op)
 }
 func ExpiryAction(op string) bool {
 	switch op {
@@ -264,6 +274,10 @@ func ExpiryAction(op string) bool {
 func Requires(p DeploymentPlan) []string {
 	domain, password := true, true
 	switch p.Action {
+	case "credential-add", "credential-replace":
+		return []string{"password", "code"}
+	case "credential-remove":
+		return []string{}
 	case "retire", "approve-origin", "stage-approve-origin":
 	case "env-set", "env-unset", "stage-seed", "stage-copy-uploads", "site-unschedule", "host-unschedule", "audit-export",
 		"database-user-add", "database-user-password":
@@ -302,7 +316,7 @@ func NeedsCode(op string) bool {
 }
 
 func DeploymentAction(op string) bool {
-	if ExpiryAction(op) || ScheduleAction(op) || BackupAction(op) || DatabaseAction(op) || ConfigAction(op) || ProcessAction(op) {
+	if CredentialAction(op) || ExpiryAction(op) || ScheduleAction(op) || BackupAction(op) || DatabaseAction(op) || ConfigAction(op) || ProcessAction(op) {
 		return true
 	}
 	if StageVerb(op) != op {
@@ -395,6 +409,10 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 	op, preview := strings.CutSuffix(action, "_preview")
 	if op == "setup" || op == "setup-continue" {
 		return parseSetupAction(action, raw)
+	}
+	if CredentialAction(op) {
+		in, _, ok = parseCredential(action, raw)
+		return in, ok
 	}
 	limit := 4096
 	if settingAction(action) {

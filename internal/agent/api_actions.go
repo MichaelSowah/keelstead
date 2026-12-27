@@ -68,6 +68,13 @@ func validSealed(r Request, actor string) bool {
 			}
 			sel.Password = ""
 		}
+		if management.CarriesToken(r.Operation) {
+			if !backup.ValidID(sel.Draft) || !management.ValidToken(sel.Token) {
+				return false
+			}
+			token := "x"
+			sel.Draft, sel.Token = "", &token
+		}
 		if r.Operation == "env-set" {
 			if !backup.ValidID(sel.Draft) || !management.ValidSettingValue(sel.Value) {
 				return false
@@ -228,7 +235,7 @@ func (a *authenticator) handleAction(ctx context.Context, r management.Request) 
 			continue
 		}
 		defer q.mu.Unlock()
-		return a.acceptAction(ctx, r, d, stamp, input, b, nil, requires, refusal)
+		return a.acceptAction(ctx, r, d, stamp, input, b, nil, requires, refusal, false)
 	}
 }
 
@@ -291,7 +298,7 @@ SELECT count(*) FILTER(WHERE data=?3)>=2 OR count(*) FILTER(WHERE
    ((operation IN (` + retireOps + `) OR ?4 IN (` + retireOps + `)) AND (whole OR ?5 OR overlaps))
    OR ((operation IN (` + mutationOps + `) OR ?4 IN (` + mutationOps + `)) AND overlaps)
  )))>0 FROM active`
-		err := tx.QueryRowContext(ctx, admission, v.Environment, b.peer(), dataPhase(v.Operation) != "", v.Operation, serverAction(v.Operation), blockers{Open: open}.json()).Scan(&full)
+		err := tx.QueryRowContext(ctx, admission, v.Environment, b.peer(), dataPhase(v.Operation) != "", v.Operation, wholeAction(v.Operation), blockers{Open: open}.json()).Scan(&full)
 		if full {
 			return 5, nil
 		}
@@ -315,8 +322,9 @@ SELECT count(*) FILTER(WHERE data=?3)>=2 OR count(*) FILTER(WHERE
 }
 
 // Called under the same admission mutex as terminal rollback. Only signal
-// preemption after durable acceptance, never for a replay or a refusal.
-func (a *authenticator) acceptAction(ctx context.Context, r management.Request, d [32]byte, v actionRow, input Request, b Binding, open map[string]bool, requires []string, refusal string) (management.Response, error) {
+// preemption after durable acceptance, never for a replay or a refusal. A
+// request with "private" set saves or uses the login of a private image.
+func (a *authenticator) acceptAction(ctx context.Context, r management.Request, d [32]byte, v actionRow, input Request, b Binding, open map[string]bool, requires []string, refusal string, private bool) (management.Response, error) {
 	var empty management.Response
 	q := a.queue
 	if q.stopping {
@@ -357,6 +365,11 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 		}
 		return a.deny(ctx, refusal), nil
 	}
+	if private {
+		if res, e := a.credentialRefusal(ctx, tx); e != nil || res.Code != "" {
+			return res, e
+		}
+	}
 	if q.paused {
 		return a.deny(ctx, "dispatch_paused"), nil
 	}
@@ -369,7 +382,7 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 	}
 	if management.DeploymentAction(input.Operation) {
 		var held bool
-		if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM (`+holdsSQL+`) WHERE ?4 OR whole OR (operation<>'register' AND (environment IN ('',?1,?2) OR stage IN (?1,?2))) OR domain=?3 OR claim=?3)`, r.Target, b.peer(), input.Domain, serverAction(input.Operation)).Scan(&held); err != nil {
+		if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM (`+holdsSQL+`) WHERE ?4 OR whole OR (operation<>'register' AND (environment IN ('',?1,?2) OR stage IN (?1,?2))) OR domain=?3 OR claim=?3)`, r.Target, b.peer(), input.Domain, wholeAction(input.Operation)).Scan(&held); err != nil {
 			return empty, err
 		}
 		if held {

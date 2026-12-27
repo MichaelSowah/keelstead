@@ -235,9 +235,9 @@ func (s *store) fingerprint(actor, environment string, data []byte) []byte {
 // The envelope authenticates the complete input. The durable attribution
 // shared with inventory and offline exports binds only the draft and metadata.
 func (s *store) requestFingerprint(actor, environment string, r Request, data []byte) []byte {
-	if r.Selection != nil && (r.Selection.Value != nil || r.Selection.Setup != nil || r.Selection.Password != "") {
+	if r.Selection != nil && (r.Selection.Value != nil || r.Selection.Setup != nil || r.Selection.Password != "" || r.Selection.Token != nil) {
 		selection := *r.Selection
-		selection.Value, selection.Password = nil, ""
+		selection.Value, selection.Password, selection.Token = nil, "", nil
 		if selection.Setup != nil {
 			setup := selection.Setup.WithoutValues()
 			selection.Setup = &setup

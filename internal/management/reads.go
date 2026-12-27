@@ -379,6 +379,9 @@ var AuditEvents = map[string]bool{
 	"database-user-password.accepted": true, "database-user-password.transition": true,
 	"database-user-remove.accepted": true, "database-user-remove.transition": true,
 	"database-app-password.accepted": true, "database-app-password.transition": true,
+	"credential-add.accepted": true, "credential-add.transition": true,
+	"credential-replace.accepted": true, "credential-replace.transition": true,
+	"credential-remove.accepted": true, "credential-remove.transition": true,
 	"uploads-enable.accepted": true, "uploads-enable.transition": true,
 	"stage-prepare.accepted": true, "stage-prepare.transition": true,
 	"stage-create.accepted": true, "stage-create.transition": true,
@@ -594,6 +597,8 @@ type JobStatus struct {
 	CommittedRevision int64    `json:"committedRevision,omitempty"`
 	PendingFollowUps  []string `json:"pendingFollowUps,omitempty"`
 	JobSummary
+	// Registry is where the image is that a job could not download.
+	Registry           string `json:"registry,omitempty"`
 	WaitCode           string `json:"waitCode"`
 	BlocksLaterChanges bool   `json:"blocksLaterChanges"`
 	HoldID             string `json:"holdId,omitempty"`
@@ -708,6 +713,10 @@ func parseRead(r *http.Request, req *Request) {
 	}
 	if r.URL.Path == "/api/v1/server/storage" {
 		req.Action = "storage"
+		return
+	}
+	if r.URL.Path == "/api/v1/server/credentials" {
+		req.Action = "credentials"
 		return
 	}
 	if r.URL.Path == "/api/v1/server/settings" {
