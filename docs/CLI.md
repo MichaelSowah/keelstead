@@ -517,6 +517,29 @@ If verification fails, the CLI restores the previous routes and keeps the candid
 
 **Recovery in v0.1.6** · Run `keelstead site reconcile` after an interrupted switch. The CLI verifies the saved configuration and target and reloads Caddy. A proven restoration clears the pending route even when the application is unhealthy. Check `site status` separately and repair the application. Unexpected targets or a failed reload keep the journal open.
 
+## Names and certificates
+
+**New in v0.4.4. Needs inventory schema 32.** Read [what each change does](DEPLOYMENT.md#names-and-certificates) first. Every change is reviewed with `--check` and applied with the token it prints.
+
+```bash
+keelstead site domain shop.example.com --list
+keelstead site domain shop.example.com --add=www.shop.example.com --redirect --check
+keelstead site domain shop.example.com --add=www.shop.example.com --redirect --confirm="$TOKEN"
+keelstead site certificate shop.example.com --all --key=key.pem --certificate=cert.pem --chain=chain.pem --check
+```
+
+| Command | Result |
+|---|---|
+| `site domain DOMAIN --list` | Names, use, certificate source, status, end and issuer. |
+| `site domain DOMAIN --add=NAME,... --redirect` or `--serve` | Add up to 20 names with one reload. `--edit` changes how existing ones answer. |
+| `site domain DOMAIN --remove=NAME,...` | Take names away. |
+| `site domain DOMAIN --main=NAME` | Make a further name the main one. |
+| `site domain DOMAIN --return` | Turn on the names and certificates of a restored site, if that failed after the cutover. |
+| `site certificate DOMAIN --names=NAME,...` or `--all`, `--key=FILE --certificate=FILE [--chain=FILE]` | Import or replace a certificate. |
+| `site certificate DOMAIN --names=NAME,...` or `--all`, `--automatic` | Return to automatic HTTPS and delete the imported key. |
+
+One of the files can be `-` for standard input, so the key need not be written to a disk. **Never put the key itself in the command.** Other users could read it there, and your shell saves it.
+
 ## Persistent uploads and memory
 
 ```bash
@@ -925,6 +948,6 @@ Use [single-site restore](BACKUP-RECOVERY.md#restore-a-site-without-overwriting-
 | Preview | Effect after replacing `--check` with `--confirm=TOKEN` |
 |---|---|
 | `keelstead backup restore ID --archive=/root/site.tar --to=recovered.test --check` | Import the saved active release, settings, databases, uploads and migration history under a new identity. The databases get new logins and passwords. Users you added are listed, so you can add them to the copy. |
-| `keelstead backup cutover recovered.test --check` | Return a recovered production site to its original public hostname after verifying HTTPS. Background work remains disabled. |
+| `keelstead backup cutover recovered.test --check` | Return a recovered production site to its original public hostname after verifying HTTPS. Its [further names and imported certificates](BACKUP-RECOVERY.md#names-and-certificates-after-a-restore) come back too. Background work remains disabled. |
 
 Reconcile writes since capture and follow the [cutover procedure](BACKUP-RECOVERY.md#public-cutover) before confirming. Confirming may start production integrations immediately.

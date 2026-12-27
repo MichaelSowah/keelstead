@@ -232,6 +232,20 @@ Choose **Put online** on the site and enter its domain. That is the only confirm
 - **Restored private sites** go online the same way. Their saved workers and scheduler stay off until you [resume them](BACKUP-RECOVERY.md#resume-suspended-workers), which needs a real domain. Under a local `.test` name they stay off.
 - **CI deployment keys** belong to the old name. Create a new key for the domain.
 
+## Names and certificates
+
+**New in v0.4.4. Needs inventory schema 32.** A production site has one main name and up to 20 further names. A name belongs to one site. Wildcard names are not possible, but an imported wildcard certificate works for the names you add. A `.test` site can have `.test` names. Use **Domains** on the site or [the command line](CLI.md#names-and-certificates).
+
+- **Add a name.** It redirects to the main name or shows the site. Create its DNS record first. A name without one is refused. If DNS points somewhere else you get a warning, because a proxy such as Cloudflare looks the same. A name that has no certificate after 90 seconds stays and shows `waiting`. If the main name stops answering, the change is undone.
+- **Remove a name.** Its visitors lose the site at once, and another site can take it.
+- **Change the main name.** The new one must already be a name of the site with a working certificate. Containers start again beside the old one, as in **Put online**, then one reload switches. The old name stays and redirects. `APP_URL` follows if it held the old address. If a step fails before the switch is saved, the old name continues. Staging copies become out of date. **CI deployment keys** belong to the old name, so create new ones.
+- **Import a certificate.** Give the private key, the certificate and, if you have it, the chain, as PEM and at most 64 KiB together. RSA with 2048 to 4096 bits and ECDSA P-256 or P-384 work, without a password on the key. The certificate must be valid now, for every name you choose. You are warned if browsers do not trust it by themselves, which is normal for a Cloudflare origin certificate. The old certificate stays until the new one answers.
+- **Certificates that reach other sites.** Keelstead refuses one that lists the exact name of another site or of the dashboard. A wildcard is fine: every other site it fits keeps its own certificate. A name that stands in an imported certificate cannot be given to another site.
+- **Renewal.** Automatic certificates renew by themselves. An imported one shows `renew_by_hand` from 30 days before its end. Import the new one in the same way.
+- **Return to automatic HTTPS.** Caddy asks for the automatic certificate only after the imported one is gone. **Until it arrives, visitors of these names see an error,** at most for 90 seconds. If it does not arrive, the imported certificate comes back. Choose a quiet time.
+
+Every change here reloads Caddy once, which can [end open connections of any site](#switching-traffic). Changing several names together needs one reload.
+
 ## v0.2 promotion workflow
 
 The development CLI supports [private PHP, Go, Node.js and Docker previews](CLI.md#preview-a-container-site) and [private static previews](CLI.md#preview-a-static-site). Allocate on a `.test` hostname and launch the approved baseline digest. Build the next image in CI and test it on the existing staging hostname. Staging uses separate settings, starts with empty resources by default and blocks [outbound requests](SECURITY.md#staging-visibility). For a migration rehearsal with production records, use [masked PostgreSQL seeding](CLI.md#seed-staging-with-masked-postgresql-data) in place of ordinary allocation. Keep test dependencies inside the application. For [proxy previews](CLI.md#preview-a-reverse-proxy), approve a separate test service instead of launching an image.

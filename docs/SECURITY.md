@@ -117,6 +117,16 @@ The [original Linux checks](milestones/v0.3.4-step-a.md) and [dev.2 recovery che
 
 The [security review](milestones/v0.4.1-plan.md#security-review) lists what was tested and which limits were accepted.
 
+### Imported certificates
+
+**New in v0.4.4.** An [imported certificate](DEPLOYMENT.md#names-and-certificates) comes with a private key. Whoever has it can pretend to be your site.
+
+- **Importing needs the password.** Between the review and the submission the key is in the memory of the agent, for at most two minutes. An accepted job finds it there too. It is never written to the queue, not even encrypted. If the agent restarts before the job starts, the job fails with `draft_expired` and changes nothing. Enter the certificate again.
+- **On this server** the key is in the inventory, encrypted for its site, and in [one file for Caddy](CONVENTIONS.md) that only root and the group `caddy` can read. It can never become a variable of the application.
+- **Answers, jobs, the audit and errors** hold only names, issuer, dates and the SHA-256 fingerprint.
+- **Removal.** Replacing a certificate, returning to automatic HTTPS and deleting the site delete the key on this server. **Older backups still hold it,** encrypted. If a key may be known to others, ask its issuer to revoke the certificate.
+- **The API process** sees the key while it passes it on, as it does with passwords.
+
 ### Operator backup authority
 
 The [single-environment backup](milestones/v0.3.4-step-d.md) requires the exact origin, a live session and its CSRF proof. The agent derives the operator and resolves the UUID. It generates the internal request ID and binds the operator, target and revision to the fingerprint. An API key cannot address a CLI job. The caller cannot choose a destination, command or retention policy. A captured session can still request backups within the host limits. Reset, revoke or disable cancels unstarted API work and leaves started captures to finish. Restore and acknowledgement stay local.
