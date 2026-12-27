@@ -12,8 +12,9 @@ import { imageLookup } from './image.js'
 import { publishDialog, publishProblem } from '../publish'
 import { migrationNote, openRequests, releaseDigest, updateView } from '../update'
 import { errors } from './refusals.js'
+import { servingChoice, servingNow, servingRefusal } from './runtimeSettings.js'
 
-const followed = ['setup', 'setup-continue', 'update', 'activate', 'discard', 'restart', 'start', 'publish']
+const followed = ['setup', 'setup-continue', 'update', 'activate', 'discard', 'restart', 'start', 'publish', 'runtime']
 export const lost = 'The server may have accepted this request. Retry the same request, or check Recent activity.'
 const unreadable = 'Could not read this change. It may still be running. Check Recent activity.'
 
@@ -202,7 +203,8 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
     if (flow.plan?.a.id === site.id) { flow.plan.a = site; return }
     flow.plan = {
       a: site, kind: 'image', origin: flow.origin, source: '', version: '', title: 'Release r' + (site.rev + 1),
-      migrate: false, migration: false, password: '', backup: !!site.db.length, error: '', repository: '', retry: false
+      migrate: false, migration: false, password: '', backup: !!site.db.length, error: '', repository: '', retry: false,
+      active: servingNow(site.stored).active, servingNote: servingNow(site.stored).note, serving: {}
     }
     const plan = flow.plan
     try {
@@ -221,10 +223,12 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
     const { digest, image, error } = releaseDigest(plan.source, plan.repository)
     const label = flow.full ? plan.title.trim() : ''
     const migrate = flow.full && plan.migrate
+    const serving = servingChoice(plan.serving)
     if (!plan.retry) {
       if (error) return (plan.error = error)
       if (flow.full && !label) return (plan.error = 'Enter a release label.')
       if ([...label].length > 128) return (plan.error = 'Use up to 128 characters for the release label.')
+      if (serving.error) return (plan.error = serving.error)
       if (migrate && !plan.password) return (plan.error = 'Enter your operator password to run migrations.')
     }
     flow.busy = true
@@ -240,16 +244,16 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
       }
       const password = plan.password
       plan.password = ''
-      const id = await send(plan.a, 'update', { digest: resolved, ...(label && { label }),
+      const id = await send(plan.a, 'update', { digest: resolved, ...(label && { label }), ...serving.values,
         ...((plan.backup || migrate) && { backup: true }), ...(migrate && { migrate: true }) }, flight.signal, plan.retry, password)
       stop()
       await router.replace({ hash: '#deploy-update/' + id })
     } catch (e) {
       if (flight.signal.aborted) return
       plan.retry = unanswered(plan.a, 'update')
-      plan.error = migrate && e.code === 'invalid'
+      plan.error = servingRefusal(e) || (migrate && e.code === 'invalid'
         ? 'This site does not use its database yet. Deploy it once without migrations first.'
-        : e.code === 'setup_upgrade' ? setupProblem(e) : reason(e, plan.retry)
+        : e.code === 'setup_upgrade' ? setupProblem(e) : reason(e, plan.retry))
     } finally {
       stop()
       flow.busy = false

@@ -19,7 +19,7 @@ export function runtimeProblem(k, v, php) {
     return 'Enter a whole number from ' + lo + ' to ' + hi + '.'
   return k === 'port' && +v >= 10000 && +v <= 19999 ? 'Ports 10000 to 19999 are reserved.' : ''
 }
-export const showValue = (key, value) => value + (key === 'memory' ? ' MiB' : key === 'grace' ? ' s' : '')
+export const showValue = (key, value) => value == null ? 'Unknown' : value + (key === 'memory' ? ' MiB' : key === 'grace' ? ' s' : '')
 export function servingChanges(before, after, rollback = false) {
   const lines = []
   for (const [k, label] of [

@@ -1,7 +1,7 @@
 <script setup>
 import { computed } from 'vue'
 import { runtimeProblem, runtimeLabels, servingChanges } from './runtime.js'
-const props = defineProps({ active: Object, changes: Object, disabled: Boolean, proxy: Boolean })
+const props = defineProps({ active: Object, changes: Object, disabled: Boolean, note: String, proxy: Boolean })
 const emit = defineEmits(['change'])
 const current = computed(() => ({ ...props.active, ...props.changes }))
 function change(k, value) {
@@ -15,7 +15,7 @@ function change(k, value) {
   <details class="taskGap">
     <summary>Advanced settings</summary>
     <p class="taskHint">
-      {{ disabled ? 'Not connected yet' : 'Change these only if the new image needs it.' }}
+      {{ disabled ? note || 'Not connected yet' : 'Change these only if the new image needs it.' }}
     </p>
     <div class="taskGrid">
       <label v-for="key in proxy ? ['healthPath'] : ['port', 'healthPath']" :key="key"

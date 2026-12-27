@@ -8,6 +8,7 @@ import { Failure, validID } from '../api'
 import { types, utc } from '../presentation'
 import { folderReview } from '../folders'
 import { needs } from '../update'
+import { servingChanges, showValue } from '../../dashboard/runtime.js'
 
 const { model } = defineProps({ model: { type: Object, required: true } })
 defineEmits(['cancel'])
@@ -54,6 +55,11 @@ const facts = computed(() => {
     ['Restore', 'r' + p.targetRevision + ' · ' + utc(p.targetAt)],
     ['Target release', p.targetRelease],
     ...folder.value.facts,
+    // An older version starts with the limits that are saved now.
+    ...(p.running && p.next ? servingChanges({ ...p.running, memory: p.next.memory, grace: p.next.grace }, { ...p.next, ranWith: p.ranWith }, true) : []),
+    ...[['memory', 'Saved memory limit'], ['grace', 'Saved grace period']]
+      .filter(([k]) => p.running?.[k] && p.next?.[k] && p.running[k] !== p.next[k])
+      .map(([k, label]) => [label, showValue(k, p.running[k]) + ' → ' + showValue(k, p.next[k])]),
     ...(Array.isArray(p.changedVariables) && p.changedVariables.length
       ? [['Variables changed since then', p.changedVariables.join(', ')]] : []),
     ['Workers', p.workers.map(w => w.group + ' × ' + w.replicas).join(', ') || 'None'],

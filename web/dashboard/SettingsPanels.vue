@@ -139,7 +139,7 @@ export default {
     </div>
     <div class="pad config" v-if="recs?.config">
       <RuntimeSettings v-if="title==='Runtime' && s.runtime" :key="curr.id"
-        :rows="s.runtime.rows(curr)" :free="s.runtime.free" :workers="curr.workers" :scheduler="curr.scheduler" :php="curr.php"
+        :rows="s.runtime.rows(curr)" :free="s.runtime.free" :workers="curr.workers" :scheduler="curr.scheduler" :php="curr.php || s.live && curr.type===0"
         :blocked="s.flow?.deploying(curr)?'Wait for the deployment to finish.':''"
         :extra="recs.fields.filter(([k])=>!['HTTP port','Health path','Memory limit','Grace period','Engine'].includes(k))"
         v-bind="curr.runtimeState||{}" @edit="curr.runtimeState={}" @save="s.runtime.save(curr,$event)"/>

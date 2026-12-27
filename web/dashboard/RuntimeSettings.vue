@@ -140,7 +140,7 @@ function save(restart) {
             }}
           </p>
           <p v-if="rows.memory.editable">
-            Total {{ instances * draft.memory }} MiB across {{ instances }} containers · {{ free }} MiB free
+            Total {{ instances * draft.memory }} MiB across {{ instances }} containers<template v-if="free != null"> · {{ free }} MiB free</template>
           </p>
         </div>
         <p v-if="immediate" class="taskHint taskGap">A new port or health path needs a restart.</p>

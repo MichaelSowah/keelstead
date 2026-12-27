@@ -55,11 +55,14 @@ export function updateView(job: UpdateJob, name: string) {
     ? 'The database migrations finished and stay in place. ' + safety : ''
   if (['queued', 'waiting', 'running', 'background'].includes(job.state)) {
     const wait = job.state !== 'running' && job.waitCode && job.waitCode !== 'none' ? waitReasons[job.waitCode] : ''
+    if (op === 'runtime') return view('working', 'Applying the runtime settings', wait || 'The current container stays in place until the new one is healthy.')
     const doing = { restart: 'Restarting ', start: 'Starting ' }[op] || 'Updating '
     if (putting) return view('working', 'Putting ' + (own ? 'the site' : name) + ' online', wait || 'It stays private until HTTPS works.')
     return view('working', op === 'discard' ? 'Keeping the current version' : doing + name,
       wait || (op === 'start' ? own ? 'The preview opens again after its health check.' : 'Traffic resumes after its health check.' : 'The current version stays in place until all checks pass.'))
   }
+  if (op === 'runtime' && job.state === 'succeeded')
+    return view('done', 'Ready ' + name, job.committedRevision ? 'Runtime settings applied. ' + online : 'Runtime settings saved. They apply at the next restart.')
   if (job.state === 'succeeded')
     return view('done', 'Ready ' + name, putting ? site + ' is online over HTTPS.' : op === 'discard' ? 'Update cancelled. Revision r' + job.revision + ' is unchanged.'
       : op === 'start' ? own ? 'Your private preview is running again.' : name + ' is online again.' : online)
@@ -69,6 +72,7 @@ export function updateView(job: UpdateJob, name: string) {
     return view('review', 'Keelstead could not confirm the result', 'Do not try again. Check the job and the site first.', ['job'])
   if (putting) return view('stopped', 'The site didn’t go online', 'The site is still private. ' +
     (job.state === 'cancelled' ? 'Nothing was changed.' : jobResult(job.state, job.resultCode)), ['overview'])
+  if (op === 'runtime') return view('stopped', 'The runtime settings were not applied', job.state === 'cancelled' ? 'Cancelled. Nothing was changed.' : jobResult(job.state, job.resultCode, op, job), ['overview'])
   if (op === 'start') return view('stopped', name + ' didn’t start', jobResult(job.state, job.resultCode), ['overview'])
   // Failure pages can be reopened after another deployment. Describe this
   // attempt without treating its starting revision as the current one.

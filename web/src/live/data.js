@@ -13,7 +13,7 @@ import { errors } from './refusals.js'
 import { forgetSetting, rememberSetting } from './runtime'
 import { followJob, lost } from './updates.js'
 
-const deployments = ['setup', 'setup-continue', 'deploy', 'update', 'launch', 'activate', 'discard', 'rollback', 'stage-promote', 'stage-launch', 'stage-activate', 'stage-root', 'stage-discard']
+const deployments = ['setup', 'setup-continue', 'deploy', 'update', 'launch', 'activate', 'discard', 'rollback', 'stage-promote', 'stage-launch', 'stage-activate', 'stage-root', 'stage-discard', 'runtime', 'stage-runtime']
 const confirmed = ['database-user-add', 'database-user-password']
 const messages = {
   'database-create': 'Database created', 'database-user-add': 'User added', 'database-user-remove': 'User removed',
