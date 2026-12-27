@@ -51,3 +51,17 @@ Times are UTC. Command limits are in minutes, worker drains in seconds.
   The review simulates execution. Supply masked output from the server.
 - Schedule previews and word splitting are local feedback. The server still needs
   to validate the submitted values and supply actual runs and job states.
+
+### In the live console
+
+- `locked` is a sentence that closes a screen, such as the inventory upgrade.
+  Everything stays visible. `ownNote` closes only the own command of a worker.
+- The server's review of a new main domain says `movesAddress`. It fills `changesURL`.
+- Commands has one more state: `approved` is false after a restore, and saving
+  again approves the set. DeployUpdate also takes
+  `canSave` and `commandNote` for the link to the saved commands.
+- CronJobs sends one more action, `runs`, when the runs of a job open. Rows also
+  have `approved`, `failing` and `waiting` (the id of a run that has not started).
+  `clockBackUntil` says when jobs start again after the server's clock went back.
+- A run or a result has `outputCut` when only the last part was kept.
+- Output is text. An unknown reason or refusal shows a general sentence.
