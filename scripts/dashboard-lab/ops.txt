@@ -111,6 +111,7 @@ func (h demoHost) ManagementRouting(_ context.Context, id string) (management.Ro
 	}
 	if labOlder(id) {
 		out.Refusal, out.Upgrade = "needs_32", labUpgrade
+		out.Draft = management.RoutingDraft{Changes: []string{}}
 	}
 	return out, nil
 }
@@ -414,12 +415,24 @@ func (h demoHost) opsFinish(job, id, op string) (out Result) {
 		}
 	case management.EditNames:
 		each(func(d *management.Domain) { d.Mode = mode(in.Mode) })
+	case management.ChangeMainName:
+		// The old name stays and redirects. The site itself keeps its name here.
+		for i := range names {
+			names[i].Main = slices.Contains(in.Names, names[i].Domain)
+			names[i].Mode = map[bool]string{true: "serve", false: "redirect"}[names[i].Main]
+		}
 	case management.RemoveNames:
 		names = slices.DeleteFunc(names, func(d management.Domain) bool { return slices.Contains(in.Names, d.Domain) })
 	case management.InstallCertificate:
 		at := labTime(-20 * 24 * time.Hour)
 		each(func(d *management.Domain) {
-			d.Source, d.Status, d.Issuer, d.ExpiresAt, d.Fingerprint = "imported", "renew_by_hand", "Lab CA", &at, strings.Repeat("ab", 32)
+			// The first one ends soon. Its replacement lasts for a year.
+			status, mark := "renew_by_hand", "ab"
+			if d.Source == "imported" {
+				later := labTime(-365 * 24 * time.Hour)
+				at, status, mark = later, "issued", "cd"
+			}
+			d.Source, d.Status, d.Issuer, d.ExpiresAt, d.Fingerprint = "imported", status, "Lab CA", &at, strings.Repeat(mark, 32)
 		})
 	case management.AutomaticCertificate:
 		each(func(d *management.Domain) {
@@ -448,7 +461,7 @@ func labJobs(id string) []*labCron {
 	if _, ok := ops.cron[id]; !ok && id == sample(0).ID {
 		daily, _ := site.ParseSchedule("0 0 * * *")
 		job := func(name string, approved bool) *labCron {
-			return &labCron{CronJob: management.CronJob{ID: uuid.NewString(), Name: name, Schedule: daily.String(), Template: daily.Template(), Command: labCommand("php artisan "+strings.ToLower(name), 60), On: true, Approved: approved, Next: labNext(daily)}}
+			return &labCron{CronJob: management.CronJob{ID: uuid.NewString(), Name: name, Schedule: daily.String(), Template: daily.Template(), Command: labCommand("php artisan "+strings.ToLower(name), 60), On: approved, Approved: approved, Next: labNext(daily)}}
 		}
 		report := job("Report", true)
 		report.Failing = true
