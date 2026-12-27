@@ -82,8 +82,20 @@ type Selection struct {
 	// Password is made by the agent and sealed in the queue payload. It is
 	// never accepted in a preview or submission from the browser.
 	Password string `json:"password,omitempty"`
-	// Restart the site with a changed variable as soon as it is saved.
+	// Restart the site with a changed variable as soon as it is saved. For
+	// the runtime settings it means save and restart in one step.
 	Restart bool `json:"restart,omitempty"`
+	// A login for private images. Owner is its path in the registry. The token
+	// is in the review and sealed in the queue payload, and nowhere else.
+	Credential string  `json:"credentialId,omitempty"`
+	Registry   string  `json:"registry,omitempty"`
+	Username   string  `json:"username,omitempty"`
+	Token      *string `json:"token,omitempty"`
+	// Where a version answers, and how long a container may finish its
+	// requests. Empty keeps the value of the site. Memory is above.
+	Port   int    `json:"port,omitempty"`
+	Health string `json:"healthPath,omitempty"`
+	Grace  int    `json:"graceSeconds,omitempty"`
 	// The number of the routing draft to apply.
 	RoutingDraft int64 `json:"draft,omitempty"`
 	// The names of a site that a change is about. Mode says how they answer.
@@ -93,6 +105,14 @@ type Selection struct {
 	// the memory of the agent and is never written, not even in a sealed job.
 	Certificate *certificate.Input `json:"-"`
 }
+
+// Serving are the chosen values. Those of the site fill the rest.
+func (s Selection) Serving() site.Serving {
+	return site.Serving{Port: s.Port, Health: s.Health, MemoryMiB: s.Memory, GraceSeconds: s.Grace}
+}
+
+// Answers is where a new version of the site answers.
+func (s Selection) Answers() site.Serving { return site.Serving{Port: s.Port, Health: s.Health} }
 
 // NewDatabase is the database a developer asks for.
 func (s Selection) NewDatabase() site.DatabaseChoice {
@@ -199,11 +219,31 @@ type DeploymentPlan struct {
 	Missing    []string `json:"missing,omitempty"`
 	MissingKey bool     `json:"missingKey,omitempty"`
 
+	// The saved login this plan is about or needs, and the sites that use it.
+	Credential *CredentialUse `json:"credential,omitempty"`
+	Sites      []string       `json:"sites,omitempty"`
+
 	CommandReview
 	Cron *CronReview `json:"cron,omitempty"`
 
 	Publish bool   `json:"publish"`
 	Plan    string `json:"planDigest"`
+
+	// Running is what the version online has and Next what the change gives.
+	// Present only if they differ, and in every review of runtime settings.
+	Running *Serving `json:"running,omitempty"`
+	Next    *Serving `json:"next,omitempty"`
+	// RanWith are the limits the version ran with that a promotion takes over.
+	RanWith *Limits `json:"ranWith,omitempty"`
+	// Earlier names values this restart applies as well, because somebody
+	// saved them before: "memory", "grace" or "variables".
+	Earlier []string `json:"savedEarlier,omitempty"`
+	// The site restarts for this change of its runtime or of its main name.
+	Restarts bool `json:"restarts,omitempty"`
+	// MemorySum is what the site and its workers and scheduler may use
+	// together afterwards. FreeMemory is what the server has now.
+	MemorySum  int64  `json:"memorySumMiB,omitempty"`
+	FreeMemory *int64 `json:"freeMemoryMiB,omitempty"`
 
 	// Present in every review that starts, publishes or drops a release.
 	CurrentFolder *string `json:"currentFolder,omitempty"`
@@ -226,9 +266,8 @@ type DeploymentPlan struct {
 	// Together are the names that must return to automatic HTTPS in the same
 	// change. A name with the reason "still_listed" needs them.
 	Together []string `json:"together,omitempty"`
-	// A new main name restarts the site. MovesAddress says that APP_URL
-	// follows, and Staging that a staging copy becomes out of date.
-	Restarts     bool `json:"restarts,omitempty"`
+	// MovesAddress says that APP_URL follows a new main name, and Staging that
+	// a staging copy becomes out of date.
 	MovesAddress bool `json:"movesAddress,omitempty"`
 	Staging      bool `json:"stagingOutdated,omitempty"`
 	// Older backups still hold the imported key that this change deletes.
@@ -238,7 +277,7 @@ type DeploymentPlan struct {
 // StageVerb maps only explicitly permitted staging operations.
 func StageVerb(op string) string {
 	switch op {
-	case "stage-approve-repository", "stage-approve-origin", "stage-memory", "stage-launch", "stage-root", "stage-discard", "stage-activate":
+	case "stage-approve-repository", "stage-approve-origin", "stage-memory", "stage-runtime", "stage-launch", "stage-root", "stage-discard", "stage-activate":
 		return strings.TrimPrefix(op, "stage-")
 	}
 	return op
@@ -290,7 +329,7 @@ func ScheduleAction(op string) bool {
 	return false
 }
 func ServerAction(op string) bool {
-	return (BackupAction(op) || ScheduleAction(op)) && strings.HasPrefix(op, "host-")
+	return (BackupAction(op) || ScheduleAction(op)) && strings.HasPrefix(op, "host-") || CredentialAction(op)
 }
 func ExpiryAction(op string) bool {
 	switch op {
@@ -301,11 +340,16 @@ func ExpiryAction(op string) bool {
 }
 
 // Requires lists what the operator must supply for this plan: "domain" for
-// the typed site name and "password". It is the only copy of the approved
-// table, docs/milestones/v0.4.1-plan.md. An unknown action asks for both.
+// the typed site name, "password", and "code" for the second factor. It is
+// the only copy of the approved table, docs/milestones/v0.4.1-plan.md. An
+// unknown action asks for the domain and the password.
 func Requires(p DeploymentPlan) []string {
 	domain, password := true, true
 	switch p.Action {
+	case "credential-add", "credential-replace":
+		return []string{"password", "code"}
+	case "credential-remove":
+		return []string{}
 	case "retire", "approve-origin", "stage-approve-origin":
 	case "env-set", "env-unset", "stage-seed", "stage-copy-uploads", "site-unschedule", "host-unschedule", "audit-export",
 		"database-user-add", "database-user-password":
@@ -328,11 +372,11 @@ func Requires(p DeploymentPlan) []string {
 	case "setup":
 		// Saving commands always needs it.
 		domain, password = false, len(p.Commands) > 0
-	case "publish", "start", "stop", "restart", "memory", "launch", "discard",
+	case "publish", "start", "stop", "restart", "memory", "runtime", "launch", "discard",
 		"approve-repository", "database-create", "database-user-remove", ApplicationPassword, "uploads-enable", RoutingApply,
 		"worker-enable", "worker-disable", "worker-scale", "scheduler-enable", "scheduler-disable",
 		"host-backup", "site-backup-offsite", "site-push", "host-push", "site-verify", "host-verify",
-		"stage-prepare", "stage-create", "stage-launch", "stage-discard", "stage-memory", "stage-root",
+		"stage-prepare", "stage-create", "stage-launch", "stage-discard", "stage-memory", "stage-runtime", "stage-root",
 		"stage-approve-repository", "stage-retire",
 		"stage-expire-7", "stage-expire-14", "stage-expire-30", "stage-expire-off":
 		domain, password = false, false
@@ -351,15 +395,21 @@ func Requires(p DeploymentPlan) []string {
 	return out
 }
 
+// NeedsCode says that an action asks for a code besides the password. Such an
+// action is refused while two-factor login is off.
+func NeedsCode(op string) bool {
+	return slices.Contains(Requires(DeploymentPlan{Action: op}), "code")
+}
+
 func DeploymentAction(op string) bool {
-	if ExpiryAction(op) || ScheduleAction(op) || BackupAction(op) || DatabaseAction(op) || ConfigAction(op) || ProcessAction(op) || NameAction(op) || CronAction(op) {
+	if CredentialAction(op) || ExpiryAction(op) || ScheduleAction(op) || BackupAction(op) || DatabaseAction(op) || ConfigAction(op) || ProcessAction(op) || NameAction(op) || CronAction(op) {
 		return true
 	}
 	if StageVerb(op) != op {
 		return true
 	}
 	switch op {
-	case RoutingApply, SaveCommands, ApplicationPassword, "setup", "setup-continue", "publish", "stage-copy-uploads", "retire", "stage-retire", "stage-promote", "stage-prepare", "stage-create", "stage-seed", "start", "stop", "restart", "update", "memory", "approve-origin", "approve-repository", "launch", "discard", "activate":
+	case RoutingApply, SaveCommands, ApplicationPassword, "setup", "setup-continue", "publish", "stage-copy-uploads", "retire", "stage-retire", "stage-promote", "stage-prepare", "stage-create", "stage-seed", "start", "stop", "restart", "update", "memory", "runtime", "approve-origin", "approve-repository", "launch", "discard", "activate":
 		return true
 	}
 	return false
@@ -446,6 +496,10 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 	if op == "setup" || op == "setup-continue" {
 		return parseSetupAction(action, raw)
 	}
+	if CredentialAction(op) {
+		in, _, ok = parseCredential(action, raw)
+		return in, ok
+	}
 	if NameAction(op) {
 		return parseNames(op, preview, raw)
 	}
@@ -482,6 +536,10 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 			return true
 		}
 		return site.ValidFolder(*in.Folder) == nil
+	}
+	answers := func() bool {
+		port, health := take("port"), take("healthPath")
+		return (!port || in.Port >= 1 && in.Port <= 65535) && (!health || in.Health != "" && len(in.Health) <= 2048)
 	}
 	stage := StageVerb(op) != op
 	op = StageVerb(op)
@@ -587,6 +645,16 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 		ok = take("domain") && err == nil && name == in.Address && site.CheckCustomerDomain(name) == nil
 	case "memory":
 		ok = take("memoryMiB") && in.Memory >= 128 && in.Memory <= 65536
+	case "runtime":
+		ok = answers()
+		if take("memoryMiB") {
+			ok = ok && in.Memory >= 128 && in.Memory <= 65536
+		}
+		if take("graceSeconds") {
+			ok = ok && in.Grace >= 1 && in.Grace <= 60
+		}
+		// A new port has to pass its check at once. It cannot wait.
+		ok = ok && in.Serving() != (site.Serving{}) && (!take("restart") || in.Restart) && (in.Restart || in.Answers() == (site.Serving{}))
 	case "approve-origin":
 		_, err := site.OriginURL(in.Origin)
 		ok = take("origin") && err == nil
@@ -598,12 +666,14 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 			if f["folder"] {
 				ok = folder() && ok
 			}
+			ok = answers() && ok
 		} else {
 			_, err := site.OriginURL(in.Origin)
-			ok = take("origin") && err == nil
+			ok = take("origin") && err == nil && answers() && in.Port == 0
 		}
 	case "update":
 		ok = take("digest") && strings.HasPrefix(in.Digest, "sha256:") && PlanHash.MatchString(strings.TrimPrefix(in.Digest, "sha256:"))
+		ok = answers() && ok
 		take("backup")
 		ok = ok && (!take("omit") || validOmit(in.Omit))
 		if take("label") {

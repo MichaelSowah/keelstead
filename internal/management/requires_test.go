@@ -14,11 +14,14 @@ import (
 // The owner's table of 24 December 2026, docs/milestones/v0.4.1-plan.md.
 // Every action the dashboard can submit appears here once.
 var approvedRequirements = map[string]string{
-	"start": "", "stop": "", "restart": "", "update": "", "memory": "", "launch": "", "discard": "", "activate": "", "rollback": "",
+	"start": "", "stop": "", "restart": "", "update": "", "memory": "", "runtime": "", "launch": "", "discard": "", "activate": "", "rollback": "",
 	"approve-repository": "", "database-create": "", "uploads-enable": "",
 	// v0.4.2: a new password is shown once, so making one asks for yours.
 	"database-user-add": "password", "database-user-password": "password", "database-user-remove": "", "database-app-password": "",
 	"setup": "", "setup-continue": "",
+	// v0.4.3: the login for a private image. Removing one takes no right away
+	// that a password would protect.
+	"credential-add": "password code", "credential-replace": "password code", "credential-remove": "",
 	// v0.4.4: the password approves saved commands, also in a creation form.
 	"commands-save": "password",
 	// v0.4.4: a cron job is a saved command too. Its removal takes its history.
@@ -29,7 +32,7 @@ var approvedRequirements = map[string]string{
 	"worker-enable": "", "worker-disable": "", "worker-scale": "", "scheduler-enable": "", "scheduler-disable": "",
 	"site-schedule": "", "host-schedule": "", "site-unschedule": "password", "host-unschedule": "password",
 	"host-backup": "", "site-backup-offsite": "", "site-push": "", "host-push": "", "site-verify": "", "host-verify": "",
-	"stage-prepare": "", "stage-create": "", "stage-launch": "", "stage-activate": "", "stage-discard": "", "stage-memory": "", "stage-root": "",
+	"stage-prepare": "", "stage-create": "", "stage-launch": "", "stage-activate": "", "stage-discard": "", "stage-memory": "", "stage-runtime": "", "stage-root": "",
 	"stage-approve-repository": "", "stage-seed": "password", "stage-copy-uploads": "password",
 	"stage-promote": "domain", "stage-retire": "", "retire": "domain password",
 	"stage-expire-7": "", "stage-expire-14": "", "stage-expire-30": "", "stage-expire-off": "",

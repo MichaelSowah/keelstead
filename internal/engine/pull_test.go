@@ -110,7 +110,7 @@ func TestPullSameRepository(t *testing.T) {
 			if e != nil {
 				t.Fatal(e)
 			}
-			d := &Docker{api}
+			d := &Docker{api: api}
 			defer d.Close()
 			if id, e := d.Pull(t.Context(), repo+"@"+first); e != nil || id != first {
 				t.Fatal(id, e)

@@ -124,10 +124,16 @@ func (m SiteManager) Launch(ctx context.Context, domain, image string, expected 
 // LaunchFolder prepares a release that starts in, or serves, the chosen
 // folder. Nil keeps the active choice and an empty value clears it.
 func (m SiteManager) LaunchFolder(ctx context.Context, domain, image string, folder *string, expected int64) (site.Candidate, error) {
+	return m.LaunchServing(ctx, domain, image, folder, site.Serving{}, expected)
+}
+
+// LaunchServing also names another port or health path for this release. The
+// site itself gets them when the release goes online.
+func (m SiteManager) LaunchServing(ctx context.Context, domain, image string, folder *string, serving site.Serving, expected int64) (site.Candidate, error) {
 	var result site.Candidate
 	err := m.updateSite(ctx, domain, false, func(db *inventory.Store, s site.Site) error {
 		var e error
-		result, e = m.launchPrivate(ctx, db, s, site.Release{Image: image, Folder: chosenFolder(s, folder), Names: s.Active.Names}, expected, "")
+		result, e = m.launchPrivate(ctx, db, s, site.Release{Image: image, Folder: chosenFolder(s, folder), Names: s.Active.Names, Serving: serving}, expected, "")
 		return e
 	})
 	return result, err
@@ -142,6 +148,19 @@ func chosenFolder(s site.Site, folder *string) string {
 
 func checkFolderChoice(db *inventory.Store, s site.Site, c site.Candidate) error {
 	return folderRefusal(db.CheckFolder(s, c))
+}
+
+// checkServingChoice refuses a port, health path or limit that the site cannot
+// have, or this inventory cannot save, before anything is started.
+func checkServingChoice(db *inventory.Store, s site.Site, v site.Serving) error {
+	if err := s.ValidateServing(v); err != nil {
+		return errors.Join(agent.Refusal("invalid"), err)
+	}
+	ready, err := db.ServingReady()
+	if err != nil || ready || s.Serve(v) == s.Serve(site.Serving{}) {
+		return err
+	}
+	return errors.Join(agent.Refusal("upgrade_required"), site.ServingUpgrade)
 }
 
 // folderRefusal keeps the reason for the agent and dashboard.
@@ -177,7 +196,11 @@ func (m SiteManager) launchPrivate(ctx context.Context, db *inventory.Store, s s
 		return site.Candidate{}, err
 	}
 	c := s.Candidate
-	if c.Open() && (c.Step != "ready" || !c.SameRelease(next)) {
+	if err := checkServingChoice(db, s, r.Serving); err != nil {
+		return site.Candidate{}, err
+	}
+	next.Serving = s.Serve(r.Serving)
+	if c.Open() && (c.Step != "ready" || !c.SameRelease(next) || s.As(c).Moves(next.Serving)) {
 		return site.Candidate{}, inventory.Waiting(s)
 	}
 	if err := m.requireServices(); err != nil {
@@ -251,7 +274,7 @@ func (m SiteManager) launch(ctx context.Context, db *inventory.Store, docker can
 	id, err := c.ImageID, error(nil)
 	c.ImageID = ""
 	if id == "" || docker.LocalImage(ctx, c.Image, id) != nil {
-		id, err = docker.Pull(ctx, c.Image)
+		id, err = docker.Pull(withLogins(ctx, db, nil), c.Image)
 	}
 	if err != nil {
 		return failed("image verification failed", err)
@@ -341,11 +364,11 @@ func (m SiteManager) discard(ctx context.Context, domain, id string) error {
 			return err
 		}
 		defer docker.Close()
-		single, e := db.OneSwitch(id)
+		_, renamed, e := db.OneSwitch(id)
 		if e != nil {
 			return e
 		}
-		if single {
+		if renamed {
 			s.Recovery = false
 		}
 		return removeCandidate(db, docker, s, "discarded")
@@ -371,11 +394,11 @@ func (m SiteManager) reconcileCandidates(db *inventory.Store, h inventory.Server
 		if !c.Open() {
 			continue
 		}
-		single, e := db.OneSwitch(c.ID)
+		single, renamed, e := db.OneSwitch(c.ID)
 		if e != nil {
 			return e
 		}
-		if single {
+		if renamed {
 			s.Recovery = false
 		}
 		// Its commands did not all finish, so it can never go online.

@@ -348,6 +348,8 @@ export function createModel(source) {
                           : site.settings.Source
                     ],
                     ['Build', site.container ? 'Pinned digest · ' + site.id + '-' + r.rev : 'Revision ' + r.rev],
+                    ...(r.port?[['HTTP port',r.port]]:[]),
+                    ...(r.healthPath?[['Health path',r.healthPath]]:[]),
                     ['Actor', r.by],
                     ['Revision', r.rev],
                     ['Version', r.version],
@@ -597,10 +599,9 @@ export function createModel(source) {
           'Panel domain',
           ['Basic authentication', enabled],
           ['Tunnel only', ['Enabled']],
-          ['Two-factor login', enabled],
           ['Session timeout', ['15 minutes', '30 minutes', '60 minutes']]
         ],
-        'Private SSH tunnel only. Two-factor login is a future control. No public listener is opened.'
+        'Private SSH tunnel only. No public listener is opened.'
       )
     // A source with one built-in account gives its own Edit; adding and
     // removing users stay off until it provides them.
@@ -749,7 +750,7 @@ export function createModel(source) {
       const fields = a.runtimeFields ?? [
         ...(a.php
           ? [
-              ['Engine', ['FrankenPHP', 'PHP-FPM']],
+              'Engine',
               ['PHP version', versions.PHP],
               ['Build preset', presets],
               'Memory limit',
@@ -770,25 +771,11 @@ export function createModel(source) {
         ...(a.php ? ['HTTP port'] : []),
         ...(a.container ? ['Health path', 'Source'] : [])
       ]
-      const current = { ...a.settings, Engine: s.live ? undefined : a.runtime, 'PHP version': a.version || undefined, ...a.pending }
+      const current = { ...a.settings, Engine: a.php ? 'FrankenPHP' : a.runtime, 'PHP version': a.version || undefined, ...a.pending }
       const keys = fields.map((f) => (Array.isArray(f) ? f[0] : f))
       const values = Object.fromEntries(keys.map((k) => [k, current[k]]))
       const spec = conf('Runtime settings', values, fields, 'Test runtime changes in staging before promoting them.')
-      // Only the sample adapter may create simulated candidates.
       if (source.connected) return provided.runtimeSettings(a, spec)
-      spec.edit = () =>
-        form(
-          'Runtime settings',
-          fields,
-          values,
-          (v) => {
-            a.pending = { ...a.pending, ...v }
-            record('Candidate settings saved', a.name)
-          },
-          'Save candidate',
-          'Production stays unchanged until a tested release is promoted.'
-        )
-      spec.attrs = off('record')
       return spec
     }
     if (p === 'Environment') {
@@ -915,24 +902,21 @@ export function createModel(source) {
         [...a.workers, ...(a.suspended ?? [])].map((w) =>
           row(
             [
-              label(w.Group, w.Command),
+              label(w.Group, w.hidden?'Hidden':w.Command),
               w.Running + ' / ' + w.Replicas,
               w.Timeout + ' s',
               pill(w.State ?? (Number(w.Replicas) === 0 ? 'Disabled' : w.Running < Number(w.Replicas) ? 'Attention' : 'Running'))
             ],
+            ...(a.ops?.worker?[act('Edit',()=>a.ops.worker.open(w),'','editWorker')]:[]),
             act('Scale', () => editWorker(a, w), '', 'editWorker'),
             act('Disable', () => remove('worker group', a.workers, w), '', 'remove'),
             act('Force', () => cli('Force worker removal', a.name, 'keelstead site worker --help'))
           )
         ),
-        act('New group', () => editWorker(a), 'plus', 'editWorker')
+        act('New group', () => a.ops?.worker?a.ops.worker.open():editWorker(a), 'plus', 'editWorker')
       )
-    if (p === 'Cron jobs')
-      return collection('task', a.tasks, ['Task', ['Schedule', schedule], 'Command', ['Status', enabled]], {
-        Schedule: 'Daily',
-        Command: './bin/task',
-        Status: 'Enabled'
-      })
+    if (p==='Commands')return {}
+    if (p === 'Cron jobs')return {rows:a.ops?.cron?.rows}
     return null
   }
   const panels = computed(() => {
@@ -942,6 +926,7 @@ export function createModel(source) {
           Deployments: [
             ['Release history', 'Deployments', 'Releases'],
             ['Build settings', 'Deployments', 'Build settings'],
+            ...(a.container?[['Commands','Commands']]:[]),
             ['Migrations', 'Deployments', 'Migrations']
           ],
           'Domains & SSL': [
@@ -954,7 +939,7 @@ export function createModel(source) {
           'Workers & Cron': [
             ['Worker groups', 'Workers', 'Worker groups'],
             ['Scheduler', 'Workers', 'Scheduler'],
-            ['Cron jobs', 'Cron jobs']
+            ...(a.container?[['Cron jobs', 'Cron jobs']]:[])
           ],
           'Files & SSH': [['SSH & SFTP', 'SSH & SFTP']],
           Backups: [

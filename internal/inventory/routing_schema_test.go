@@ -27,7 +27,7 @@ var routingTables = []string{"site_names", "route_edits", "certificates", "certi
 func before32(t *testing.T) (*Store, string, site.Site) {
 	t.Helper()
 	s, path, old := setupFixture(t, 30)
-	upgradeStandIn(t, s)
+	workerCheck(t, s.UpgradeServingSchema(t.Context(), uuid.NewString()))
 	checkNodeVersion(t, s.db, 31)
 	return s, path, old
 }

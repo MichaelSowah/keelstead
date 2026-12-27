@@ -30,7 +30,7 @@ Keelstead checks the current target under the host writer lock and atomically re
 
 Keep these directories under Keelstead's control. When the listener configuration changes, the CLI checks the startup file, saves it at `/var/lib/keelstead/Caddyfile.previous`, validates the new configuration as the Caddy user, prepares the targets, atomically replaces the file and reloads Caddy.
 
-Before committing the revision in SQLite, Keelstead checks the certificate chain, hostname, HTTP 200 and response revision. Container deployments also check the Docker binding. Static sites verify the served index hash. When replacing a container, the old instance receives a graceful stop request with a 15-second deadline before removal.
+Before committing the revision in SQLite, Keelstead checks the certificate chain, hostname, HTTP 200 and response revision. Container deployments also check the Docker binding. Static sites verify the served index hash. When replacing a container, the old instance receives a graceful stop request before removal. It gets the [grace period](CLI.md#port-health-path-and-grace-period) of the site, 15 seconds unless you changed it.
 
 After an interrupted switch, check for [running one-off commands](CLI.md#one-off-application-commands) before using `keelstead site reconcile`. [Recovery](milestones/v0.1.6.md) verifies the generated file and committed target independently of backend health. An unhealthy application still needs repair. An unverified target leaves the journal open.
 
@@ -162,7 +162,7 @@ CANDIDATE=$(keelstead site status api.example.com | awk '/^Candidate:/ {print $2
 keelstead site activate api.example.com --candidate="$CANDIDATE" --public --expected-revision=0
 ```
 
-Run the HTTP server as the container entrypoint or forward SIGTERM to it. Docker allows 15 seconds for web shutdown. The [example API](../templates/examples/go/cmd/api/main.go) stops accepting requests and waits up to 10 seconds for active handlers before exiting. Set a bounded drain time within the stop window. A route switch alone cannot finish a request if the old application exits immediately.
+Run the HTTP server as the container entrypoint or forward SIGTERM to it. Docker allows 15 seconds for web shutdown, or the [grace period](CLI.md#port-health-path-and-grace-period) you set. The [example API](../templates/examples/go/cmd/api/main.go) stops accepting requests and waits up to 10 seconds for active handlers before exiting. Set a bounded drain time within the stop window. A route switch alone cannot finish a request if the old application exits immediately.
 
 The Go CI template resolves the source revision, compiler and main package before publishing. Verify the image platform and service contract on the host. Failed tests stop publication. Failed readiness prevents activation.
 

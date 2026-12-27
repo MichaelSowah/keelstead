@@ -26,6 +26,8 @@ const (
 	PreviewCookie = "__Host-keelstead-preview"
 )
 
+func rfc(seconds int64) string { return time.Unix(seconds, 0).UTC().Format(time.RFC3339) }
+
 func setCookie(w http.ResponseWriter, name, value string) {
 	c := &http.Cookie{Name: name, Value: value, Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode, Path: "/"}
 	if value == "" {
@@ -35,37 +37,6 @@ func setCookie(w http.ResponseWriter, name, value string) {
 		c.MaxAge = 300
 	}
 	http.SetCookie(w, c)
-}
-
-// Accept exactly one string field. Reject duplicate keys and trailing JSON.
-func passwordBody(r *http.Request) []byte {
-	typ, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if err != nil || typ != "application/json" || len(r.Header.Values("Content-Type")) != 1 {
-		return nil
-	}
-	data, err := io.ReadAll(io.LimitReader(r.Body, 8193))
-	defer clear(data)
-	if err != nil || len(data) > 8192 || !utf8.Valid(data) {
-		return nil
-	}
-	d := json.NewDecoder(bytes.NewReader(data))
-	start, err := d.Token()
-	if err != nil || start != json.Delim('{') {
-		return nil
-	}
-	name, err := d.Token()
-	if err != nil || name != "password" {
-		return nil
-	}
-	var pw string
-	if d.Decode(&pw) != nil || pw == "" || len(pw) > 1024 {
-		return nil
-	}
-	end, err := d.Token()
-	if err != nil || end != json.Delim('}') || d.Decode(new(any)) != io.EOF {
-		return nil
-	}
-	return []byte(pw)
 }
 
 // The backup contract is a single nonnegative integer. In particular
@@ -147,22 +118,29 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			defer clear(data)
 			var in struct {
 				Verification
-				Password string `json:"password"`
+				Password string  `json:"password"`
+				Code     *string `json:"code"`
 			}
 			fields := exactObject(data, &in)
-			if e == nil && readErr == nil && typ == "application/json" && len(r.Header.Values("Content-Type")) == 1 && len(r.Header.Values("Idempotency-Key")) == 1 && utf8.Valid(data) && len(fields) == 4 && fields["environmentId"] && fields["operation"] && fields["planDigest"] && fields["password"] && in.Valid() {
+			if e == nil && readErr == nil && typ == "application/json" && len(r.Header.Values("Content-Type")) == 1 && len(r.Header.Values("Idempotency-Key")) == 1 && utf8.Valid(data) && (len(fields) == 4 || len(fields) == 5 && in.Code != nil && SixDigits.MatchString(*in.Code)) && fields["environmentId"] && fields["operation"] && fields["planDigest"] && fields["password"] && in.Valid() {
 				req.Action = "reauth"
 				req.Verification = &in.Verification
 				req.Key = r.Header.Get("Idempotency-Key")
 				req.Password = []byte(in.Password)
 				defer clear(req.Password)
+				if in.Code != nil {
+					req.Code = []byte(*in.Code)
+				}
 			}
 		case "POST /api/v1/login":
-			req.Password = passwordBody(r)
+			req.Password, req.Code = proofBody(r)
 			defer clear(req.Password)
 			if len(req.Password) > 0 {
 				req.Action = "login"
 			}
+		case "POST /api/v1/two-factor/enroll", "POST /api/v1/two-factor/confirm", "POST /api/v1/two-factor/off":
+			parseTwoFactor(r, &req)
+			defer clear(req.Password)
 		case "POST /api/v1/logout":
 			if r.ContentLength == 0 {
 				req.Action = "logout"
@@ -181,6 +159,7 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 		if len(r.Header.Values("Origin")) > 1 || len(r.Header.Values("X-CSRF-Token")) > 1 || len(r.CookiesNamed(sessionCookie)) > 1 || len(r.CookiesNamed(challengeCookie)) > 1 || len(r.Header.Values("Origin")) == 1 && req.Origin == "" {
 			req.Action = "invalid"
 		}
+		defer clear(req.Code)
 		if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" {
 			req.Origin = "null"
 		}
@@ -188,7 +167,7 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			req.Action = "invalid"
 		}
 		if req.Action == "invalid" {
-			req.Password = nil
+			req.Password, req.Code = nil, nil
 			// Forward only the authentication context for rejected writes.
 			// Login itself has no authenticated session yet.
 			if r.Method == "POST" && r.URL.Path != "/api/v1/login" {
@@ -206,10 +185,10 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 		if req.Action == "invalid_post" && res.Code == "invalid" && refused.Code != "" {
 			res.Code, res.Variable, res.Field = refused.Code, refused.Variable, refused.Field
 		}
-		expiry := time.Unix(res.Expiry, 0).UTC().Format(time.RFC3339)
+		expiry := rfc(res.Expiry)
 		enc := json.NewEncoder(w)
 		switch res.Code {
-		case "verified", "job_cancelled":
+		case "verified", "job_cancelled", "two_factor_saved":
 			w.WriteHeader(http.StatusNoContent)
 		case "audit_chunk":
 			_ = enc.Encode(res.Export)
@@ -260,6 +239,8 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			_ = enc.Encode(res.Storage)
 		case "audit":
 			_ = enc.Encode(res.Audit)
+		case "credentials":
+			_ = enc.Encode(res.Registries)
 		case "server_settings":
 			_ = enc.Encode(res.ServerSettings)
 		case "logs":
@@ -301,11 +282,21 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 					setCookie(w, sessionCookie, "")
 				}
 			}
-			_ = enc.Encode(map[string]any{"authenticated": res.Code == "authenticated", "csrfToken": res.Proof, "expiresAt": expiry})
+			body := map[string]any{"authenticated": res.Code == "authenticated", "csrfToken": res.Proof, "expiresAt": expiry, "twoFactor": res.TwoFactor}
+			if res.Warning != nil {
+				body["warning"] = res.Warning
+			}
+			_ = enc.Encode(body)
+		case "two_factor_key":
+			_ = enc.Encode(map[string]any{"key": res.Factor.Key, "address": res.Factor.Address, "serverTime": rfc(res.ServerTime), "expiresAt": expiry})
 		case "login_ok":
 			setCookie(w, sessionCookie, res.Token)
 			setCookie(w, challengeCookie, "")
-			_ = enc.Encode(map[string]string{"csrfToken": res.Proof, "expiresAt": expiry})
+			body := map[string]any{"csrfToken": res.Proof, "expiresAt": expiry}
+			if res.Warning != nil {
+				body["warning"] = res.Warning
+			}
+			_ = enc.Encode(body)
 		case "logout_ok":
 			setCookie(w, sessionCookie, "")
 			setCookie(w, challengeCookie, "")
@@ -328,7 +319,7 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 				status = http.StatusConflict
 			case "insufficient_storage":
 				status = http.StatusInsufficientStorage
-			case "throttled", "busy", "backup_limit", "action_limit":
+			case "throttled", "code_throttled", "busy", "backup_limit", "action_limit":
 				status = http.StatusTooManyRequests
 			case "not_found":
 				status = http.StatusNotFound
@@ -341,7 +332,10 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			case "setup_too_large", "routing_too_large":
 				status = http.StatusRequestEntityTooLarge
 			case "image_not_found", "image_private", "wrong_platform", "registry_unreachable", "setup_upgrade", "database_upgrade", "engine_missing", "mysql_driver_missing", "database_limit", "user_limit", "name_taken", "name_reserved", "setup_pending", "dns_missing", "dns_unavailable",
+				"code_required", "code_used", "code_wrong", "clock_wrong", "enrollment_expired", "two_factor_on", "two_factor_off", "two_factor_required", "credentials_stored", "upgrade_required",
 				"needs_32", "domain_limit", "certificate_waiting", "key_mismatch", "not_covered", "expired", "chain_broken", "key_protected", "covers_other_site", "still_listed":
+				status = http.StatusConflict
+			case "credential_refused", "credential_exists":
 				status = http.StatusConflict
 			default:
 				res.Code = "unavailable"
@@ -367,6 +361,21 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 				body["field"] = res.Field
 			}
 			res.Problem.describe(body)
+			if res.ServerTime > 0 {
+				body["serverTime"] = rfc(res.ServerTime)
+			}
+			if len(res.Credentials) > 0 {
+				body["credentials"] = res.Credentials
+			}
+			if res.Registry != "" {
+				body["registry"] = res.Registry
+			}
+			if res.Credential != nil {
+				body["credential"] = res.Credential
+			}
+			if res.Command != "" {
+				body["command"] = res.Command
+			}
 			w.WriteHeader(status)
 			_ = enc.Encode(body)
 		}

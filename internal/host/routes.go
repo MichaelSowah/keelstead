@@ -4,6 +4,7 @@
 package host
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -275,6 +276,10 @@ func configsAs(db *inventory.Store, s site.Site, address, mode string) (routing.
 			return routing.Config{}, routing.Config{}, site.Site{}, e
 		}
 	}
+	// The site has the port, health path and limits of its new version from
+	// the switch on. See commitServing in the inventory.
+	next = next.As(s.Candidate)
+	next.GraceSeconds = cmp.Or(s.Candidate.Serving.GraceSeconds, next.GraceSeconds)
 	next.Revision++
 	next.Mode = mode
 	next.Active = s.Candidate
@@ -380,9 +385,17 @@ func (m SiteManager) finishSwitch(ctx context.Context, db *inventory.Store, d ca
 	return errors.Join(err, db.FinishRoute(p.ID, true))
 }
 
+// graceTime is how long an operation may take that waits for a container to end.
+func graceTime(c site.Candidate, rest time.Duration) time.Duration {
+	return time.Duration(c.Grace())*time.Second + rest
+}
+
 func removePrevious(docker candidateEngine, s site.Site, previous site.Candidate) error {
 	if previous.ID != "" {
-		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
+		// The grace period that is online now applies, so a longer one already
+		// helps the requests this container still has.
+		previous.Serving.GraceSeconds = s.Active.Grace()
+		ctx, cancel := context.WithTimeout(context.Background(), graceTime(previous, 20*time.Second))
 		defer cancel()
 		previous.Step = "draining"
 		s.Candidate = previous

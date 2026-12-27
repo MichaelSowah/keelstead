@@ -69,12 +69,10 @@ const schema27Hash = "64a73d42fbd5cd527525fbb98b17dcd63295ba1a3f5f88b8fc037eef31
 const schema28Hash = "bb715c9285a7e56b4397d7e8ef985e5f9d02c50ccde6cd3c18ccb2956ec89e0b"
 const schema29Hash = "721247a3c39c1beb212e5205a42591c873888ca7fbfcc48c87f103d2a835f732"
 const schema30Hash = "b50ebd96f104c95b05ecd41da92bf72e55d2a07d0126aec9917ee9ca71db04e3"
+const schema31Hash = "adaf7c8f1cc7a418bac302000a2cdb92a0f8b9ccf331f99e770889df0dcf9044"
+const schema32Hash = "41d3f73541a5a13ced975491819f15c8b5e0128db2946d9176374db705bf41be"
 
-// schema32Hash is computed with the stand-in for schema 31. Compute it again
-// when the real one is here.
-const schema32Hash = "9db2e7d94e39376129fc6d6675d949449c8eb6857c52591efd17538b3848e49b"
-
-var layoutHashes = map[int]string{NodeSchemaVersion: schema26Hash, PurgeSchemaVersion: schema27Hash, FolderSchemaVersion: schema28Hash, SetupSchemaVersion: schema29Hash, DatabasesSchemaVersion: schema30Hash, RoutingSchemaVersion: schema32Hash}
+var layoutHashes = map[int]string{NodeSchemaVersion: schema26Hash, PurgeSchemaVersion: schema27Hash, FolderSchemaVersion: schema28Hash, SetupSchemaVersion: schema29Hash, DatabasesSchemaVersion: schema30Hash, ServingSchemaVersion: schema31Hash, RoutingSchemaVersion: schema32Hash}
 
 func checkPurgeLayout(ctx context.Context, q inspect.Reader, v int) error {
 	got, err := inspect.LayoutHash(ctx, q)
@@ -116,7 +114,7 @@ func (s *Store) UpgradePurgeSchema(ctx context.Context, archive string) error {
 	return s.upgradeAdditive(ctx, PurgeSchemaVersion, archive, nil)
 }
 
-var additiveSchemas = map[int]string{PurgeSchemaVersion: purgeSchema, FolderSchemaVersion: folderSchema, SetupSchemaVersion: setupSchema, DatabasesSchemaVersion: databasesSchema, RoutingSchemaVersion: routingSchema}
+var additiveSchemas = map[int]string{PurgeSchemaVersion: purgeSchema, FolderSchemaVersion: folderSchema, SetupSchemaVersion: setupSchema, DatabasesSchemaVersion: databasesSchema, ServingSchemaVersion: servingSchema, RoutingSchemaVersion: routingSchema}
 
 // These opt-in upgrades only add tables, then record the archive that can
 // undo them. Each accepts exactly the schema before it.

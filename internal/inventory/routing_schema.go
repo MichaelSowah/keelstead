@@ -7,6 +7,9 @@ import "context"
 
 const RoutingSchemaVersion = 32
 
+// NewestVersion is the last schema this build can read or write.
+const NewestVersion = RoutingSchemaVersion
+
 // A site without a row in these tables is served as before.
 //
 // Names. A name belongs to one site. The first index and the four triggers

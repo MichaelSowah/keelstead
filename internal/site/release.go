@@ -13,13 +13,19 @@ import (
 )
 
 // Release is what an operator chooses for a container release. Label is a
-// name to recognize it by. Names supplies the standard database variables.
+// name to recognize it by. Names supplies the standard database variables. An
+// empty value of Serving keeps the one of the site.
 type Release struct {
 	Image, Folder, Label string
 	Names                bool
+	Serving              Serving
 }
 
-func (c Candidate) Release() Release { return Release{c.Image, c.Folder, c.Label, c.Names} }
+// Release repeats a version. Its port and health path belong to its image. The
+// limits belong to the site, so they are those of today.
+func (c Candidate) Release() Release {
+	return Release{c.Image, c.Folder, c.Label, c.Names, Serving{Port: c.Serving.Port, Health: c.Serving.Health}}
+}
 
 var (
 	SetupUpgrade = errors.New("this choice requires inventory schema 29; run keelstead inventory upgrade --to=29 first")

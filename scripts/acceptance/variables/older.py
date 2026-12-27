@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Runs as root inside the disposable guest of ../folder/sites.sh only, which
-# return.sh starts with older.py. The released v0.4.1 makes a Laravel site with
+# return.sh starts with older.py. The released v0.4.2 makes a Laravel site with
 # its database and backs it up. The current programs must keep the names, the
 # password and the data through the one-way upgrade, and restore those backups:
 # beside the original, and on a new server.
@@ -12,7 +12,7 @@ import setup
 from return_ import *
 
 OUT = pathlib.Path('/root/out')
-ROW = 'written by v0.4.1'
+ROW = 'written by v0.4.2'
 
 
 def digest_of(text):
@@ -66,7 +66,7 @@ def upgraded():
     works('shop.test', env)
     site = Site('shop.test')
     database = state(site.domain)['user']['d']
-    assert database.startswith('ks_'), database
+    assert database == 'shop', database
     admin("insert into notes(kind) values('%s')" % ROW, database)
     was, had = seen(site.domain), server()
     assert was[0] == digest_of(database) and was[4] == 1, was
@@ -74,18 +74,18 @@ def upgraded():
     whole = field(ks('backup', 'create'), 'Backup')
     for bid in (alone, whole):
         ks('backup', 'verify', bid)
-    ok('the released v0.4.1 made a site with a database, a backup of it and one of the server')
+    ok('the released v0.4.2 made a site with a database, a backup of it and one of the server')
 
     swap(web)
     assert seen(site.domain) == was and server() == had
     works('shop.test', env)
-    restored(site, 'copy29.test', [], bid=alone)
-    assert seen('copy29.test')[4:] == was[4:]
-    ok('the current programs on inventory 29: the same site, and its old backup opens as a copy')
+    restored(site, 'copy30.test', [], bid=alone)
+    assert seen('copy30.test')[4:] == was[4:]
+    ok('the current programs on inventory 30: the same site, and its old backup opens as a copy')
 
     had = server()
     ks('agent', 'pause')
-    saved_data(30)
+    saved_data(31)
     ks('agent', 'resume')
     assert seen(site.domain) == was and server() == had
     works('shop.test', env)
@@ -93,11 +93,11 @@ def upgraded():
     [main] = got['items']
     assert status == 200 and main['connectionDatabase'] == database and main['main'] and main['status'] == 'ready' and was[1] in [digest_of(u['name']) for u in main['users']], got
     ok('the one-way upgrade: the database keeps its name, user, password and data')
-    restored(site, 'copy30.test', [], bid=alone)
-    assert seen('copy30.test')[4:] == was[4:]
-    ok('its old backup opens as a copy on inventory 30')
+    restored(site, 'copy31.test', [], bid=alone)
+    assert seen('copy31.test')[4:] == was[4:]
+    ok('its old backup opens as a copy on inventory 31')
 
-    # What v0.4.2 adds works for the old database, also beside a named one.
+    # What v0.4.2 added works the same for the old database, also beside a named one.
     for op, choice in [('update', {'digest': lookup(web, 'two'), 'backup': True, 'migrate': True}), ('database-create', {'name': 'analytics'}), ('restart', {}),
                        ('database-app-password', {'database': main['name']}), ('database-user-add', {'database': main['name'], 'name': 'reader', 'permission': 'read'})]:
         _, job = web.submit(op, env, choice, {}, 0)
@@ -130,17 +130,17 @@ def replacement():
         ks(*cmd, '--confirm=' + token, stdin=key)
     web = setup.operator = Browser()
     assert seen('shop.test') == was, 'the restored site differs'
-    assert version()[0] == 29, version()
+    assert version()[0] == 30, version()
     # A replacement server sends no real mail before the operator hands over.
     got = state('shop.test')
     assert (got['release'], got['env']) == ('1', 'staging'), got
     ks('agent', 'pause')
-    saved_data(30)
+    saved_data(31)
     ks('agent', 'resume')
     assert seen('shop.test') == was, 'the upgrade there changed the site'
     ks('site', 'reconcile')
     ks('doctor')
-    ok('the v0.4.1 backup of the whole server opens on a new v0.4.2 server, with the old names and password, also after the one-way upgrade there')
+    ok('the v0.4.2 backup of the whole server opens on a new v0.4.3 server, with the old names and password, also after the one-way upgrade there')
 
 
 if __name__ == '__main__':

@@ -256,6 +256,8 @@ func (m SiteManager) UpgradeInventoryTo(ctx context.Context, target int, id stri
 					upgrade = db.UpgradeSetupSchema
 				case inventory.DatabasesSchemaVersion:
 					upgrade = db.UpgradeDatabasesSchema
+				case inventory.ServingSchemaVersion:
+					upgrade = db.UpgradeServingSchema
 				case inventory.RoutingSchemaVersion:
 					upgrade = db.UpgradeRoutingSchema
 				}

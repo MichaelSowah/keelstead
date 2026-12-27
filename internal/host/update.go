@@ -121,7 +121,7 @@ func (m SiteManager) updateStages(ctx context.Context, db *inventory.Store, r ag
 	var c site.Candidate
 	err = stage("check", func() error {
 		return m.updateSite(ctx, r.Domain, false, func(db *inventory.Store, s site.Site) (e error) {
-			c, e = m.launchPrivate(ctx, db, s, site.Release{Image: image, Folder: s.Active.Folder, Label: r.Selection.Label, Names: s.Active.Names}, r.ExpectedRevision, "")
+			c, e = m.launchPrivate(ctx, db, s, site.Release{Image: image, Folder: s.Active.Folder, Label: r.Selection.Label, Names: s.Active.Names, Serving: r.Selection.Answers()}, r.ExpectedRevision, "")
 			return
 		})
 	})

@@ -168,6 +168,10 @@ func suspendRouting(tx *sql.Tx, version int) error {
 }
 
 func rekey(tx *sql.Tx, source, target string, version int, oldKey, newKey []byte) error {
+	credentials, err := credentialScopes(tx)
+	if err != nil {
+		return err
+	}
 	rows, err := tx.Query("SELECT site,environment,name,key_version,nonce,ciphertext FROM secrets")
 	if err != nil {
 		return err
@@ -184,7 +188,7 @@ func rekey(tx *sql.Tx, source, target string, version int, oldKey, newKey []byte
 		if e != nil {
 			return errors.New("cannot authenticate retained record")
 		}
-		if sc.Site == "@host" {
+		if sc.Site == "@host" && !credentials[sc] {
 			if sc != Proof(source) || string(b) != source {
 				return errors.New("unexpected host proof")
 			}
@@ -210,6 +214,28 @@ func rekey(tx *sql.Tx, source, target string, version int, oldKey, newKey []byte
 		}
 	}
 	return nil
+}
+
+// credentialScopes are the only reserved records besides the host proof.
+func credentialScopes(tx *sql.Tx) (map[vault.Scope]bool, error) {
+	var v int
+	if err := tx.QueryRow("PRAGMA user_version").Scan(&v); err != nil || v < ServingSchemaVersion {
+		return nil, err
+	}
+	rows, err := tx.Query("SELECT id FROM credentials")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	scopes := map[vault.Scope]bool{}
+	for rows.Next() {
+		var id string
+		if err = rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		scopes[CredentialScope(id)] = true
+	}
+	return scopes, rows.Err()
 }
 
 func (s *Store) RestoreBinding(item site.Site, c site.Candidate) error {

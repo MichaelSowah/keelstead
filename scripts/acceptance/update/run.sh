@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# The queue stays at schema 6. Finished update jobs must survive a trip to
+# The queue stays at schema 6 until inventory 31. Finished update jobs must survive a trip to
 # the tagged v0.3.14 agent and back. That agent must refuse a queue with an
 # unfinished one, and leave the file as it was.
 set -euo pipefail

@@ -22,8 +22,8 @@ func TestExactPublicContracts(t *testing.T) {
 		Source: "terminal", State: "queued", ResultCode: "pending", SubmittedAt: "2026-12-19T10:00:00Z"}
 	s := Summary{ID: id, Domain: "one.test", Type: "static", Revision: 3}
 	for _, tc := range []struct{ method, path, action, code, want string }{
-		{"GET", "session", "session", "challenge", `{"authenticated":false,"csrfToken":"example","expiresAt":"1970-01-01T00:01:40Z"}`},
-		{"GET", "session", "session", "authenticated", `{"authenticated":true,"csrfToken":"example","expiresAt":"1970-01-01T00:01:40Z"}`},
+		{"GET", "session", "session", "challenge", `{"authenticated":false,"csrfToken":"example","expiresAt":"1970-01-01T00:01:40Z","twoFactor":false}`},
+		{"GET", "session", "session", "authenticated", `{"authenticated":true,"csrfToken":"example","expiresAt":"1970-01-01T00:01:40Z","twoFactor":false}`},
 		{"POST", "login", "login", "login_ok", `{"csrfToken":"example","expiresAt":"1970-01-01T00:01:40Z"}`},
 		{"POST", "logout", "logout", "logout_ok", ""},
 		{"GET", "environments", "environments", "environments", `{"items":[` + strings.TrimSuffix(summary, "}") + `,"environment":"production","state":"stopped","lastBackupAt":null,"workers":"below-target"}],"nextCursor":""}`},

@@ -75,8 +75,8 @@ func TestMainNameRecords(t *testing.T) {
 		var err error
 		item.Candidate, err = s.BeginMainName(item, "new.example.org")
 		workerCheck(t, err)
-		if single, err := s.OneSwitch(item.Candidate.ID); err != nil || !single {
-			t.Fatal(single, err)
+		if single, renamed, err := s.OneSwitch(item.Candidate.ID); err != nil || !single || renamed {
+			t.Fatal(single, renamed, err)
 		}
 		item = readied(t, s, item)
 		for _, op := range []string{"site.activate", publishOp, mainNameOp} {

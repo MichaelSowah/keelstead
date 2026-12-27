@@ -88,7 +88,10 @@ func (m SiteManager) runLocked(ctx context.Context, db *inventory.Store, s site.
 	// The command has its own limit, and ends when that is over.
 	pull, cancel := context.WithTimeout(ctx, 15*time.Minute)
 	defer cancel()
-	imageID, err := d.Pull(pull, image)
+	imageID, err := d.Pull(withLogins(pull, db, nil), image)
+	if err != nil && image == s.Active.Image {
+		imageID, err = recordedImage(pull, d, image, err, s.Active.ImageID)
+	}
 	if err != nil {
 		return code, err
 	}

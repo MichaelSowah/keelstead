@@ -48,7 +48,7 @@ func (a *authenticator) exportWindow(ctx context.Context, d [32]byte, r manageme
 		return w, e
 	}
 	a.mu.Lock()
-	valid := a.validGrantLocked(d, gen, r.Key, "audit-export", r.Target, r.Cursor)
+	valid := a.validGrantLocked(d, gen, false, r.Key, "audit-export", r.Target, r.Cursor)
 	if valid {
 		delete(a.grants, d)
 		a.dropReviewLocked(d)

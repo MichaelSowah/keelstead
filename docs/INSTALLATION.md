@@ -157,10 +157,10 @@ Before confirmation, interrupted transfers can be retried and return the same ci
 
 ## The inventory of a new server
 
-A new installation starts at the current inventory, 30. Node.js sites, [release folders](CLI.md#release-folders), the [one-form site setup](CLI.md#inventory-schema-29) and [several databases for one site](CLI.md#inventory-schema-30) work at once. No upgrade or backup is needed first.
+A new installation starts at the current inventory, 31. Node.js sites, [release folders](CLI.md#release-folders), the [one-form site setup](CLI.md#inventory-schema-29), [several databases for one site](CLI.md#inventory-schema-30) and [two-factor login](SECURITY.md#two-factor-login) work at once. No upgrade or backup is needed first.
 
-- **A new server cannot run a release older than v0.4.2.** Older programs refuse inventory 30. There is no earlier state to go back to.
-- **An existing server keeps its version.** Installing newer programs or running `keelstead init` again changes nothing. Follow the upgrade guide [to v0.4.1](UPGRADE-v0.4.1.md) and then [to v0.4.2](UPGRADE-v0.4.2.md).
+- **A new server cannot run a release older than v0.4.3.** Older programs refuse inventory 31. There is no earlier state to go back to.
+- **An existing server keeps its version.** Installing newer programs or running `keelstead init` again changes nothing. Follow the upgrade guide [to v0.4.1](UPGRADE-v0.4.1.md), then [to v0.4.2](UPGRADE-v0.4.2.md) and then [to v0.4.3](UPGRADE-v0.4.3.md).
 - **To receive a [whole-host restore](BACKUP-RECOVERY.md#run-the-private-restore),** stop here. Add no site, take no backup and submit no job first.
 
 ## Unattended setup

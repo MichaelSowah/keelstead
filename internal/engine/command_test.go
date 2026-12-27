@@ -185,7 +185,7 @@ func newCommandDocker(t *testing.T) (*commandDocker, *Docker, site.Site) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return f, &Docker{api}, s
+	return f, &Docker{api: api}, s
 }
 
 func oneRun() CommandRun {

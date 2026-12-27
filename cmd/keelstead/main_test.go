@@ -75,6 +75,11 @@ func TestPendingDoesNotHideFailure(t *testing.T) {
 		t.Fatal(reload.String())
 	}
 
+	var clock bytes.Buffer
+	if report(&clock, []host.Check{{Err: host.ErrClockWarning}}) != 3 || !strings.Contains(clock.String(), "WARN") {
+		t.Fatal(clock.String())
+	}
+
 	pending := host.Check{Name: "Recovery", Err: host.ErrPending}
 	failed := host.Check{Name: "Docker", Err: io.ErrUnexpectedEOF}
 	for _, checks := range [][]host.Check{{pending, failed}, {failed, pending}} {

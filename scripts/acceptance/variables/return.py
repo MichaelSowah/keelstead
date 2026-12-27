@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Runs as root inside the disposable guest of ../folder/sites.sh only, which
-# return.sh starts. A server on inventory 29 goes from the released v0.4.1 to
+# return.sh starts. A server on inventory 30 goes from the released v0.4.2 to
 # the current programs and back. The released programs must read everything.
 #   return.py plain       a saved variable and a separate restart
 #   return.py changes     Save and restart: done, failed, 16 KiB, for later, removed
@@ -22,10 +22,10 @@ PROGRAMS = ['keelstead', 'keelstead-agent', 'keelstead-api']
 UNITS = ['keelstead-password.socket', 'keelstead-agent.service']
 STATE = pathlib.Path('/var/lib/keelstead')
 OLD, NEW = LAB / 'programs/released', LAB / 'programs/current'
-# The layouts of docs/REHEARSAL-v0.4.1.md. A return needs both unchanged.
-LAYOUT = {'keelstead': (29, '721247a3c39c1beb212e5205a42591c873888ca7fbfcc48c87f103d2a835f732'),
+# The layouts of docs/REHEARSAL-v0.4.2.md. A return needs both unchanged.
+LAYOUT = {'keelstead': (30, 'b50ebd96f104c95b05ecd41da92bf72e55d2a07d0126aec9917ee9ca71db04e3'),
           'queue': (6, 'bd5520f3b4c6f24c3cd1d48d6656207ceb32e420a076823926c05661eeaa18a8')}
-# What v0.4.1 shows about a job in every list. It has one word for a failure
+# What v0.4.2 shows about a job in every list. It has one word for a failure
 # that it does not know, so resultCode is compared by itself.
 SHOWN = ['id', 'operation', 'scope', 'environmentId', 'domain', 'siteActive', 'revision', 'source', 'state', 'acknowledged',
          'submittedAt', 'startedAt', 'finishedAt', 'waitCode', 'blocksLaterChanges', 'holdId', 'safetyBackup', 'archiveId']
@@ -188,11 +188,6 @@ def facts(web):
             assert status in (200, 404, 409), (page, status, body)
             if page == 'settings' and status == 200:
                 body = {k: body.get(k) for k in ('variables', 'pending', 'savedConfig', 'activeConfig', 'uploads', 'port', 'healthPath')}
-                # v0.4.1 does not know these. Schema 29 keeps no value that may
-                # be shown, so an ordinary setting says that it is hidden.
-                for v in body['variables']:
-                    value, hidden, _ = v.pop('value', None), v.pop('hidden', None), v.pop('pending', None)
-                    assert value is None and hidden in (None, not v['secret']), (item['domain'], v, hidden)
             if page == 'databases' and status == 200:
                 body = [[d['name'], d['engine'], d['status']] for d in body['items']]
             if page == 'activity' and status == 200:
@@ -239,10 +234,10 @@ class Lab:
         self.swaps, self.visitors = 0, [Crowd('before.test', '/', KINDS[3:4]), Crowd(self.site.domain, '/', KINDS[3:4])]
         installed(OLD)
         self.check()
-        # Something from v0.4.1 to keep.
+        # Something from v0.4.2 to keep.
         self.save('LAB_NOTE', self.fresh())
         self.restart()
-        ok('started on the released v0.4.1 with inventory 29')
+        ok('started on the released v0.4.2 with inventory 30')
 
     def fresh(self, size=40):
         value = 'S3cr3t-' + ''.join(secrets.choice(string.ascii_letters + string.digits) for _ in range(size - 7))
@@ -352,7 +347,7 @@ class Lab:
         return why
 
     def swap(self, kept):
-        """The procedure of docs/UPGRADE-v0.4.1.md, then compare all records."""
+        """The procedure of docs/UPGRADE-v0.4.2.md, then compare all records."""
         into = {OLD: 'released', NEW: 'current'}[kept]
         self.check()
         before = facts(self.web)
@@ -404,7 +399,7 @@ class Lab:
         return text
 
     def used(self):
-        """What an operator does next with v0.4.1. All of it must work."""
+        """What an operator does next with v0.4.2. All of it must work."""
         self.journals()
         self.restart()
         self.save('LAB_OLD', self.fresh())
@@ -418,7 +413,7 @@ class Lab:
         self.swap(OLD)
         self.used()
         self.swap(NEW)
-        ok('%s: returned to v0.4.1, every record reads the same, restart, variable, deploy and backup work, then forward again (%.0f s)' % (what, time.time() - begun))
+        ok('%s: returned to v0.4.2, every record reads the same, restart, variable, deploy and backup work, then forward again (%.0f s)' % (what, time.time() - begun))
 
     def close(self):
         """No value in a job, a journal, a log or a database."""
@@ -442,7 +437,7 @@ class Lab:
 def plain():
     lab = Lab()
     lab.swap(NEW)
-    ok('the current programs read what the released v0.4.1 wrote')
+    ok('the current programs read what the released v0.4.2 wrote')
     lab.save('LAB_NOTE', lab.fresh())
     lab.restart()
     lab.save('LAB_LATER', lab.fresh(2048))
@@ -483,7 +478,7 @@ def changes():
     lab.save('LAB_BROKEN')
     lab.restart()
     lab.swap(NEW)
-    ok('returned with a failed restart: v0.4.1 removes the bad value and restarts')
+    ok('returned with a failed restart: v0.4.2 removes the bad value and restarts')
     lab.close()
 
 

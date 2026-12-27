@@ -64,7 +64,8 @@ func Doctor() []Check {
 		checks = append(checks, Sites().backupHealth(time.Now()), Sites().processHealth(), managementHealth())
 	}
 	checks = append(checks, Services()...)
-	return append(checks, Check{"Connections during route changes", reloadReady(reloadPath, reloadLive)})
+	return append(checks, Check{"Connections during route changes", reloadReady(reloadPath, reloadLive)},
+		Check{"Time synchronisation", clockHealth(kernelClockError)})
 }
 
 var ErrProcessWarning = errors.New("background process needs attention")

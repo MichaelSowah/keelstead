@@ -229,7 +229,7 @@ func TestOnlyTheApprovedSetRuns(t *testing.T) {
 func TestPublishKeepsVersion(t *testing.T) {
 	s, item, key := runningPrivate(t)
 	workerCheck(t, s.UpgradeDatabasesSchema(t.Context(), uuid.NewString()))
-	upgradeStandIn(t, s)
+	workerCheck(t, s.UpgradeServingSchema(t.Context(), uuid.NewString()))
 	workerCheck(t, s.UpgradeRoutingSchema(t.Context(), uuid.NewString()))
 	_, err := s.SaveCommands(item, testSet("one"), 0)
 	workerCheck(t, err)

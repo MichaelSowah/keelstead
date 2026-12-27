@@ -1,0 +1,53 @@
+# Dashboard screen handoff
+
+Components live here. Only the review build installs the in-memory adapters in
+`review/`. In a connected console, supply the same state and callbacks for each
+feature. Keep secrets out of progress, errors and persisted state. The sample
+actions never open a network connection.
+
+## v0.4.3
+
+| Screen | Component and data | Events or callbacks |
+| --- | --- | --- |
+| 1 | AuthPage takes twoFactor, failure, busy and retryAfter (remaining seconds). Dashboard reads access.warning. | submit sends password, email and optional code in the installed console. The sample omits the password. The warning opens password or dismisses. |
+| 2 | SettingsPanels and DashboardHeader read access.enabled and since. AccessDialog uses dialog.kind, busy, error, done, key, otpauth, serverTime, seconds, names and command. | action opens a dialog. submit(kind, fields) sends enable with password, verify with code or disable with both. close discards the dialog. Dashboard forwards a qr slot for the SVG. |
+| 3 | RegistryPanel takes enabled, loading, rows, busy and error. Each row has id, registry, owner, username, createdAt, lastCheck and sites (names). | action(kind, row) opens add, replace, remove or sites. AccessDialog submits registry, owner, username, token, password and code for writes, with id for replace or remove. |
+| 4 | ImageAccess takes info with status, registry, owner and row. Null means public. | action opens registry, enable, add or replace without navigating away. |
+| 5 | RuntimeSettings takes rows keyed by port, healthPath, memory and grace with active, saved, editable and reason. Also php, workers, scheduler, variables (some are saved and wait for a restart), free (MiB), extra, blocked, loading, busy, error and done. | edit clears prior feedback. save emits restart and changed values only. |
+| 6 | ServingFields takes active, changes, proxy and disabled. DeployUpdate and DashboardDialogs supply these from the draft. | change emits only modified port and healthPath. The review groups these under serving. Spread these fields onto the real action. |
+| 7 | Release details and existing confirmation facts use port, healthPath and ranWith (memory, grace). servingChanges builds the comparison rows. | Existing rollback and promote confirmations keep their actions. No new request. |
+
+Review examples include code 123456, a used code 111111, clock error 222222,
+a private image such as ghcr.io/acme/site:latest and the failed path /missing.
+QR rendering, actual code verification and registry checks belong to the connected
+console. There, Change memory on Deployments stays for servers before inventory 31.
+
+## v0.4.4
+
+The review supplies site operations through `site.ops`. Supply loading, busy,
+error and done where applicable. Only the review adapter should set `sample`.
+Times are UTC. Command limits are in minutes, worker drains in seconds.
+
+| Screen | Component and data | Events or callbacks |
+| --- | --- | --- |
+| 8. Domains | Domains takes privateSite and a model with rows, DNS answers keyed by name in dns, and changesURL. Rows have name, main, mode, dns, source, issuer, expiresAt, status and fingerprint. | lookup(names), action(kind, fields) and close. Add, edit, remove, main and automatic use names, mode and password when required. |
+| 9. Certificates | CertificateFields takes rows, the optional row to replace, busy and review with issuer, validFrom, expiresAt, fingerprint, covered, missing, trusted and planDigest. | check sends names, all, key, certificate and chain. The key clears on submission. install sends names, planDigest and password. Domains forwards both actions and handles reset and automatic HTTPS. |
+| 10. Routing | Routing takes site and a model with draft, number, saving, refresh, lines(document), history (active first, then prior id, when, label and data) and error with code, area, row and field. | save(document, number) includes loading history as a draft. apply(number) publishes it. load requests the newer draft. Update refresh when replacing the draft. domains and logs navigate. |
+| 11. Commands | Commands takes noDatabase and a model with set, approved, migration, commands and optional inspect(program). CommandFields and CommandInput use text, words, limit and missing. | edit and save with set, migration or null, commands and password. The nested fields emit update:modelValue. Saving does not run a command. |
+| 12. Deployment | CreateSite reads draft.commandSet. DeployUpdate gives DeployCommands the commands, approved flag, database and backup choice. CommandResults reads result.commands with state, position, migration, words, text, exitCode, duration and output, plus creating, backupID and ci_skipped_commands on the result. | DeployCommands emits include(index, checked), backup(checked) and review to open Deployments → Commands. The flow carries the choices and set into deploy. submit and deploy take a password when required. CommandResults emits backup to open the backup. |
+| 13. Cron jobs | CronJobs takes scheduler, paused and model.rows with id, name, template, expression, command, on, next, running, paused and runs. Supply the last 50 runs and the cron source in SiteLogs. | action(kind, fields) for add, edit, remove, run, stop, pause or resume, plus close. Add and edit include the schedule, command, on switch and password. |
+| 14. Workers | WorkerDialog takes model.row for edits with Group, Replicas, Timeout, Command, definitionId, queues and hidden. Omit the row to create a group. | close and save with group, replicas, drainSeconds and definitionId. Laravel adds queues. Own command adds command and password. |
+
+### Review behaviour and connection notes
+
+- DNS, certificate checks, program availability, command output and job histories
+  are simulated. Use names starting with `missing.`, `proxy.` or `waiting.` to
+  exercise domain states. Enter `origin` as the sample certificate for the trust
+  warning, or a refusal code such as `key_mismatch` for an error.
+- Routing drafts last only for the review session. Replace the illustrative
+  Caddyfile lines with the server's rendering and supply draft numbers and history.
+- Add site asks for the password when saving commands, as required by the plan.
+  Deploy update reuses approval except after a failed or unknown migration.
+  The review simulates execution. Supply masked output from the server.
+- Schedule previews and word splitting are local feedback. The server still needs
+  to validate the submitted values and supply actual runs and job states.

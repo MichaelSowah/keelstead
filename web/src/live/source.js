@@ -17,8 +17,10 @@ import { calendarDay, sl } from '../../dashboard/model.js'
 import { serviceSite, targetLabel } from '../../dashboard/serving.js'
 import { changeView, isDatabase, isVariable } from '../changes'
 import { databaseFrom, variablesFrom } from './records.js'
+import { siteAccess } from './access.js'
 import { siteData } from './data.js'
 import { siteSetup } from './setup.js'
+import { keepRuntimeState, siteRuntime } from './runtimeSettings.js'
 import { siteUpdates, sleep } from './updates.js'
 import { domainError } from '../../dashboard/siteDraft.js'
 
@@ -124,8 +126,8 @@ function settingsInto(site, x) {
     'SPA fallback': onOff(x.spa)
   }
   site.runtimeFields = site.type === 2 ? ['Index file', 'SPA fallback'] :
-    site.type === 4 ? ['Pinned address', 'Health path'] : [
-      ...(site.type === 0 ? ['Engine', 'PHP version', 'Build preset', 'Document root'] : []), 'HTTP port', 'Health path', 'Configured memory', 'Live limit', 'Uploads', 'Grace period', 'Source',
+    site.type === 4 ? ['Pinned address'] : [
+      ...(site.type === 0 ? ['Engine', 'PHP version', 'Build preset', 'Document root'] : []), 'Uploads', 'Source',
       ...(site.type === 0 ? ['PHP threads', 'Max execution time', 'Max input time',
         'Max input vars', 'Upload limit', 'POST limit', 'PHP directives', 'Page optimization'] : [])
     ]
@@ -337,7 +339,7 @@ const minutesSince = (stamp) => (stamp ? Math.max(0, Math.floor((Date.now() - Da
 function siteFrom(x) {
   const type = typeIndex[x.type] ?? -1
   const [kind, icon] = types[type] || [x.type, 'box']
-  return {
+  return keepRuntimeState({
     id: x.id,
     name: x.domain,
     user: '',
@@ -380,7 +382,7 @@ function siteFrom(x) {
     releases: [],
     repo: {},
     logs: []
-  }
+  })
 }
 
 const s = reactive({
@@ -457,7 +459,6 @@ const s = reactive({
     'Panel domain': location.hostname,
     'Basic authentication': 'Not used',
     'Tunnel only': 'Enabled',
-    'Two-factor login': 'Not available yet',
     'Session timeout': '30 minutes idle · 12 hours at most'
   },
   quotas: {},
@@ -487,7 +488,7 @@ const aliases = {
   Databases: 'Database'
 }
 
-function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, open, dismiss, note, jump, centerActiveTab, confirm, modal, validDomain, exists }) {
+function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, dismiss, note, jump, centerActiveTab, confirm, modal, validDomain, exists }) {
   const router = useRouter()
   const route = useRoute()
   const c = useConsole({ allSites: true, accepted: (id, jobId, revision) => follow(id, jobId, revision) })
@@ -496,14 +497,15 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
     confirm, checkDomain: domain => domainError(domain, validDomain, exists) })
   siteSetup({ s, c, go: (...args) => go(...args) })
   const data = siteData({ s, c, curr, act: updates.act })
+  siteRuntime({ s, c, curr })
+  const access = siteAccess({ s, c, changePassword: manageOperator })
   const oneClick = site => site.container && !site.staging && !site.privateRecovery && site.rev > 0
   const deployment = (site, verb, ...rest) => ['restart', 'start'].includes(verb) && oneClick(site) ? updates.act(site, verb) : review(site, verb, ...rest)
-  const review = (site, verb, candidate, memoryMiB) => {
+  const review = (site, verb, candidate) => {
     const action = site.staging ? 'stage-' + verb : verb
     open({
-    memoryMiB,
     kind: 'deployment', action, site, candidate, title: jobName({ operation: action }),
-    send: c.applicationRequest, failure: c.lookupFailure,
+    send: c.applicationRequest, failure: c.lookupFailure, access: s.access,
     accepted: trackAction
     })
   }
@@ -528,6 +530,10 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
         ...releaseFrom(r, site.name, typeOf(site)).facts,
         ['Artifact', { image: 'Container image', proxy: 'Proxy', static: 'Static snapshot' }[r.kind]],
         ...(r.kind === 'image' ? [['Verified runtime', r.runtime || 'Unknown']] : []),
+        ...(r.port ? [['HTTP port', String(r.port)]] : []),
+        ...(r.healthPath ? [['Health path', r.healthPath]] : []),
+        ...(r.ranWith?.memory ? [['Ran with memory', r.ranWith.memory + ' MiB']] : []),
+        ...(r.ranWith?.grace ? [['Ran with grace period', r.ranWith.grace + ' s']] : []),
         ...(r.files ? [['Files served first', filesText(r.files)]] : []),
         ['Digest', r.digest]
       ]
@@ -542,7 +548,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
   const shown = (id) => s.sites.find((a) => a.id === id)
 
   watch(
-    () => [c.session.value, c.canLogin.value, c.busy.value, c.cooldown.value, c.notice.value, c.page.value],
+    () => [c.session.value, c.canLogin.value, c.busy.value, c.cooldown.value, c.notice.value, c.page.value, c.refused.value, c.twoFactor.value],
     () => {
       s.login = !c.session.value
       // A locked view need not have a challenge. Never mount a password
@@ -553,7 +559,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
       s.authBusy = c.busy.value || c.cooldown.value > 0
       s.loading = c.busy.value && !c.page.value
       s.siteProblem = c.busy.value || c.cooldown.value ? '' : c.notice.value
-      s.authFailure = s.login ? c.notice.value : ''
+      s.authFailure = s.login ? access.signInProblem() : ''
       if (!s.login && document.title === 'Keelstead · Operator console') sync()
       if (!s.login && c.notice.value) note(c.notice.value)
       // Signed out: no dialog or record stays on screen behind the sign-in form.
@@ -614,7 +620,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
       ['Site', jobTarget(job)],
       ['Source', sourceName(job.source)],
       ...(job.scope === 'site' && job.revision > 0 ? [['Requested revision', 'r' + job.revision]] : []),
-      ['Result', jobResult(job.state, job.resultCode, job.operation) + (job.acknowledged ? ' · Review acknowledged' : '')],
+      ['Result', jobResult(job.state, job.resultCode, job.operation, job) + (job.acknowledged ? ' · Review acknowledged' : '')],
       ['Submitted', job.submittedAt ? utc(job.submittedAt) : 'Unknown'],
       ...(job.startedAt ? [['Started', utc(job.startedAt)]] : []),
       ...(job.finishedAt ? [['Finished', utc(job.finishedAt)]] : []),
@@ -629,7 +635,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
   function jobText(job) {
     if (['queued', 'waiting', 'running'].includes(job.state))
       return c.paused.value ? 'Updates paused. Open the job again to refresh it.' : 'Updating automatically.'
-    if (job.state === 'switched' && ['activate', 'stage-activate', 'stage-promote', 'restart'].includes(job.operation))
+    if (job.state === 'switched' && ['activate', 'stage-activate', 'stage-promote', 'restart', 'runtime', 'stage-runtime'].includes(job.operation) && job.committedRevision)
       return 'Traffic switched to revision ' + job.committedRevision + '. Check workers, scheduler and cleanup before acknowledging.'
     if (job.state === 'switched' && job.operation === 'rollback')
       return 'Traffic has moved. Check workers, scheduler and cleanup before acknowledging in the CLI. Rolling back again can restore the failing release.'
@@ -1189,9 +1195,10 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
     if (page === 'Activity') return router.push({ path: '/server/activity', hash: tab ? '#' + sl(tab) : '' })
     return router.push({ path: '/server', hash: '#' + sl(page) + (tab ? '/' + sl(tab) : '') })
   }
-  function login({ password }) {
+  function login({ password, code }) {
     if (!c.canLogin.value || c.busy.value || c.session.value) return
     c.password.value = password || ''
+    c.code.value = code || ''
     c.login()
   }
   async function shortcut(summary, verb) {
@@ -1226,6 +1233,14 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
       if (!flight.signal.aborted) { panel.text = 'Could not verify this destination.'; c.lookupFailure(err) }
     } finally { reset() }
   }
+  function manageOperator() {
+    cli(
+      'Operator account',
+      'Operator',
+      'keelstead operator reset\nkeelstead operator revoke',
+      'reset replaces the password and signs out every session. revoke signs out every session and keeps the password.'
+    )
+  }
   function application(action, site) {
     open({
       kind: 'application', title: site ? 'Roll back release' : 'Add Application',
@@ -1252,21 +1267,8 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
       if (site.id === followed && site.capture && !site.capture.done) follow(site.id, site.capture.id, site.capture.revision)
     },
     checkConnection: () => c.refresh(),
-    runtimeSettings(site, spec) {
-      const enabled = site.container && (!site.staging || site.stagingOf) && !site.privateRecovery && Number.isInteger(site.memoryMiB)
-      const locked = spec.fields.map(([key]) => key).filter(k => !['Document root', 'Configured memory', 'Live limit', 'Uploads'].includes(k))
-      return {
-        ...spec, locked, attrs: enabled ? {} : spec.attrs,
-        tip: enabled ? 'Memory changes apply on the next deployment or restart.' : 'Not connected yet',
-        edit() {
-          if (!enabled || curr.value?.id !== site.id) return
-          form('Runtime settings', [['Memory limit', 'number', site.type === 0 ? 256 : 128, 65536]],
-            { 'Memory limit': site.memoryMiB }, values => {
-              if (curr.value?.id === site.id) deployment(site, 'memory', null, Number(values['Memory limit']))
-            }, 'Save memory limit', 'Limit in MiB. Restart or deploy separately to apply.')
-        }
-      }
-    },
+    // The Runtime panel edits through s.runtime. These are its other facts.
+    runtimeSettings: (site, spec) => spec,
     create: () => router.push('/environments#add-site'),
     registerOnly: () => application('register'),
     rollback: site => application('rollback', site),
@@ -1305,14 +1307,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
     olderLogs() {
       if (s.sid) c.loadLogs(s.sid, logDay(), +s.limit, true)
     },
-    manageOperator() {
-      cli(
-        'Operator account',
-        'Operator',
-        'keelstead operator reset\nkeelstead operator revoke',
-        'reset replaces the password and signs out every session. revoke signs out every session and keeps the password.'
-      )
-    },
+    manageOperator,
     ...data,
     setupDestination() {
       cli(
@@ -1443,7 +1438,7 @@ const connected = {
     Services: ['System services', 'Runtimes'],
     Security: ['Panel access'],
     Users: ['Users & roles'],
-    Settings: ['General', 'Recovery', 'Updates', 'Database servers'],
+    Settings: ['General', 'Recovery', 'Updates', 'Database servers', 'Integrations'],
     'Storage & backups': ['Disk usage', 'Server recovery points', 'Schedules', 'Destinations', 'Restore', 'Retired sites'],
     Activity: ['Jobs', 'Audit trail', 'Deployments']
   },

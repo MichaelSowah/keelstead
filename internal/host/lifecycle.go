@@ -190,7 +190,7 @@ func stopInstance(ctx context.Context, d candidateEngine, s site.Site) error {
 // Stop removes routing before releasing the port. Start does the reverse.
 // Reconciliation can repeat either operation using the last committed site.
 func (m SiteManager) applyPower(ctx context.Context, db *inventory.Store, s site.Site, p inventory.Power, recovering bool) error {
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, graceTime(s.Active, 165*time.Second))
 	defer cancel()
 	d, err := m.connect()
 	if err != nil {
@@ -300,7 +300,7 @@ func (m SiteManager) applyPower(ctx context.Context, db *inventory.Store, s site
 		if err != nil {
 			// On failure preserve an intentionally stopped site, including after
 			// a crash that might already have published its startup file.
-			undo, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+			undo, cancel := context.WithTimeout(context.Background(), graceTime(s.Active, 30*time.Second))
 			defer cancel()
 			if installed || recovering {
 				if e := m.router.Install(undo, after, before, true); e != nil {

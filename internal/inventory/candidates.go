@@ -125,6 +125,9 @@ func (s *Store) beginCandidate(item site.Site, r site.Release, expected int64, a
 		return c, err
 	}
 	r.Names = r.Names || names
+	if r.Serving, err = s.serve(item, r.Serving); err != nil {
+		return c, err
+	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return c, err
@@ -134,11 +137,7 @@ func (s *Store) beginCandidate(item site.Site, r site.Release, expected int64, a
 		return c, err
 	}
 	id := uuid.NewString()
-	op := "site.private"
-	if only != "" {
-		op = only + prepareSuffix
-	}
-	if _, err = tx.Exec("INSERT INTO jobs(id,operation,target,step) VALUES(?,?,?,'pulling')", id, op, item.ID); err != nil {
+	if _, err = tx.Exec("INSERT INTO jobs(id,operation,target,step) VALUES(?,?,?,'pulling')", id, candidateOp(only), item.ID); err != nil {
 		return c, err
 	}
 	if err = s.linkJob(tx, id); err != nil {
@@ -147,11 +146,14 @@ func (s *Store) beginCandidate(item site.Site, r site.Release, expected int64, a
 	if _, err = tx.Exec("INSERT INTO candidates(job_id,site_id,expected_revision,image) VALUES(?,?,?,?)", id, item.ID, expected, image); err != nil {
 		return c, err
 	}
-	c = site.Candidate{ID: id, Image: image, Step: "pulling", Config: item.Config, Folder: r.Folder, Label: r.Label, Names: r.Names}
+	c = site.Candidate{ID: id, Image: image, Step: "pulling", Config: item.Config, Folder: r.Folder, Label: r.Label, Names: r.Names, Serving: r.Serving}
 	if err = saveFolder(tx, item, id, c); err != nil {
 		return site.Candidate{}, err
 	}
 	if err = saveDetails(tx, id, r); err != nil {
+		return site.Candidate{}, err
+	}
+	if err = saveServing(tx, id, r.Serving); err != nil {
 		return site.Candidate{}, err
 	}
 	if actor != "" {
@@ -179,6 +181,13 @@ func (s *Store) beginCandidate(item site.Site, r site.Release, expected int64, a
 		}
 	}
 	return c, tx.Commit()
+}
+
+func candidateOp(only string) string {
+	if only == "" {
+		return "site.private"
+	}
+	return only + prepareSuffix
 }
 
 // AdvanceCandidate commits each observed result and its job step together.
@@ -242,7 +251,7 @@ func (s *Store) AdvanceCandidate(c *site.Candidate, next, platform, imageID stri
 		}
 	}
 	if err = change(tx, `UPDATE jobs SET step=?,finished_at=CASE WHEN ? IN ('ready','failed','discarded') THEN CURRENT_TIMESTAMP END
-        WHERE id=? AND operation IN ('site.private','site.cutover.prepare','site.publish.prepare','site.domain.prepare') AND step=?`, next, next, c.ID, c.Step); err != nil {
+        WHERE id=? AND operation IN ('site.private','site.cutover.prepare','site.publish.prepare','site.runtime.prepare','site.domain.prepare') AND step=?`, next, next, c.ID, c.Step); err != nil {
 		return err
 	}
 	if next == "discarded" {

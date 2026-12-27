@@ -158,6 +158,9 @@ func (m SiteManager) rollbackPlan(db *inventory.Store, s site.Site, b agent.Bind
 		p.CurrentFolder, p.TargetFolder = &s.Active.Folder, &previous.Folder
 		p.CurrentServed, p.TargetServed = m.served(s, s.Active), m.served(s, previous)
 	}
+	if p.Running, p.Next, p.RanWith, e = takesOver(db, s, previous); e != nil {
+		return p, e
+	}
 	p.Eligible = true
 	p.Digest = planHash("rollback/v1", b, p, s.Mode, s.MemoryLimit(), s.Active, previous, procs)
 	return p, nil

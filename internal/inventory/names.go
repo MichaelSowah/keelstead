@@ -50,7 +50,7 @@ func (s *Store) BeginMainName(item site.Site, name string) (site.Candidate, erro
 		return site.Candidate{}, err
 	}
 	if item.Direct() {
-		return s.stageArtifact(item, item.Active, mainNameOp+prepareSuffix, nil)
+		return s.stageArtifact(item, item.Active, mainNameOp, nil)
 	}
 	return s.beginCandidate(item, item.Active.Release(), item.Revision, "", "", mainNameOp, nil)
 }
@@ -167,11 +167,11 @@ const MainNameFailed = "domain_failed"
 // MainNameOutcome reads from the journal how a change of the main name ended.
 // An empty state means that visitors are on the new name and cleanup is open.
 func (s *Store) MainNameOutcome(id string) (state, result string, err error) {
-	state, result, err = s.switchOutcome(id, mainNameOp)
-	if result == PublishFailed {
-		result = MainNameFailed
+	jobs, err := s.RequestJobs(id)
+	if err != nil {
+		return "", "", err
 	}
-	return
+	return s.switchOutcome(id, jobs, mainNameOp, MainNameFailed)
 }
 
 // nameOperation reports a request of the screen Domains.

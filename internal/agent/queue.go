@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"sync"
 	"time"
 
@@ -51,6 +52,12 @@ func Open(path string, key []byte, host Backend) (*Queue, error) {
 	if err = q.recover(); err != nil {
 		s.db.Close()
 		return nil, err
+	}
+	// Failure leaves two-factor login off, and everything else as before.
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err = q.moveQueue(ctx); err != nil && !errors.Is(err, errFactorUpgrade) {
+		fmt.Fprintln(os.Stderr, "two-factor login unavailable:", err)
 	}
 	q.store.denied.start(s.db)
 	return q, nil

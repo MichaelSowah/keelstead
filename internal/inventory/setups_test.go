@@ -30,8 +30,10 @@ func setupFixture(t *testing.T, version int) (*Store, string, site.Site) {
 	if version >= DatabasesSchemaVersion {
 		workerCheck(t, s.UpgradeDatabasesSchema(t.Context(), uuid.NewString()))
 	}
+	if version >= ServingSchemaVersion {
+		workerCheck(t, s.UpgradeServingSchema(t.Context(), uuid.NewString()))
+	}
 	if version >= RoutingSchemaVersion {
-		upgradeStandIn(t, s)
 		workerCheck(t, s.UpgradeRoutingSchema(t.Context(), uuid.NewString()))
 	}
 	return s, path, old
@@ -94,7 +96,7 @@ func TestSetupUpgradeRefusals(t *testing.T) {
 	for mode, q := range map[string]string{
 		"wrong layout": "ALTER TABLE release_folders ADD COLUMN experimental TEXT",
 		"foreign keys": "PRAGMA foreign_keys=OFF",
-		"newer":        "PRAGMA user_version=31",
+		"newer":        "PRAGMA user_version=32",
 		"unfinished":   "UPDATE jobs SET finished_at=NULL",
 		"old":          "",
 		"no archive":   "",

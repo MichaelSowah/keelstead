@@ -48,7 +48,7 @@ func processLimits(db *inventory.Store) (map[string]int64, error) {
 			continue
 		}
 		if item.Candidate.Open() {
-			desired["keelstead-"+item.Candidate.ID] = item.MemoryLimit()
+			desired["keelstead-"+item.Candidate.ID] = item.As(item.Candidate).MemoryLimit()
 		}
 		if item.Stopped || item.Active.ID == "" {
 			continue

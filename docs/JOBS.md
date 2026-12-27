@@ -256,6 +256,15 @@ For dev.9 hosts, use the [candidate upgrade and rollback runbook](UPGRADE-v0.3.4
 
 **Rollback before new work.** Disable the API, export audit, drain and pause the queue, then stop the agent, API and password units. Restore the complete matching schema 2 or 3 set saved in step 3, including prior units, Caddy configuration, application inventory, settings and binaries. Keep the password units when returning to dev.4. When returning to v0.3.3-dev.9 remove the password units and the optional management units and their dedicated runtime paths. Confirm ownership and dependencies before removing a dedicated account. Reload systemd and verify pause state, history, site health and agent version before resuming. Never replay an older queue against newer work. If anything changed since the snapshot, reconcile that state first.
 
+### Queue 7 on v0.4.3
+
+Queue 7 adds one table for [two-factor login](SECURITY.md#two-factor-login). The agent moves the queue from 6 to 7 only when the inventory is at [schema 31](CLI.md#inventory-schema-31). Until then it stays at 6, and v0.4.2 can be installed again.
+
+- **One-way, like the inventory.** v0.4.2 refuses queue 7 and leaves the file as it is. It cannot open inventory 31 either. Returning needs the complete set from before the upgrade: programs, inventory, queue and settings.
+- The move changes no job, session or password, and needs no pause. A kill leaves 6 or 7 complete.
+- If the agent finds an unknown layout, it stays at 6 and writes the reason to its log. Everything but two-factor login works. The inventory upgrade to 31 checks the layout first and refuses.
+- `keelstead queue export --to=5` refuses queue 7. No release with queue 5 can open inventory 31.
+
 ### Queue 6 on v0.3.10
 
 Follow the [queue 5 layout check](REHEARSAL-v0.3.10.md#a--read-only-baseline) before any swap.

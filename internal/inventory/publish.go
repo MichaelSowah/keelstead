@@ -36,11 +36,12 @@ func (s *Store) preparedFor(id string) (string, error) {
 	return only, nil
 }
 
-// OneSwitch reports whether a release was made for a single change of name.
-// It already runs as the site it would become, and never waits for an operator.
-func (s *Store) OneSwitch(id string) (bool, error) {
+// OneSwitch reports whether a release was made for a single switch. It never
+// waits for an operator. One that changes the name as well already runs as the
+// site it would become.
+func (s *Store) OneSwitch(id string) (single, renamed bool, err error) {
 	only, err := s.preparedFor(id)
-	return only != "", err
+	return only != "", only == cutoverOp || only == publishOp, err
 }
 
 // PublishTarget describes a private site as it will be under its first public
@@ -177,14 +178,14 @@ func moveAddress(tx *sql.Tx, item site.Site, key []byte, candidate string, saved
 // PublishOutcome reads from the journal how going online ended. An empty
 // state means that visitors are on the new name and cleanup is still open.
 func (s *Store) PublishOutcome(id string) (state, result string, err error) {
-	return s.switchOutcome(id, publishOp)
-}
-
-func (s *Store) switchOutcome(id, op string) (state, result string, err error) {
 	jobs, err := s.RequestJobs(id)
 	if err != nil {
 		return "", "", err
 	}
+	return s.switchOutcome(id, jobs, publishOp, PublishFailed)
+}
+
+func (s *Store) switchOutcome(id string, jobs []JournalEntry, op, failed string) (state, result string, err error) {
 	rev, err := s.RequestRevision(id)
 	if err != nil {
 		return "", "", err
@@ -203,7 +204,7 @@ func (s *Store) switchOutcome(id, op string) (state, result string, err error) {
 	case len(jobs) == 0:
 		return "failed", "refused before changes", nil
 	}
-	return "failed", PublishFailed, nil
+	return "failed", failed, nil
 }
 
 // OwnName reports whether a site has this main name now, or had it before it

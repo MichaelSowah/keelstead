@@ -66,6 +66,12 @@ func (a *authenticator) findPass(list *[]pass, value [32]byte) (pass, bool) {
 	return pass{}, false
 }
 
+func (a *authenticator) closeOtherPreviewsLocked(session [32]byte) {
+	for _, list := range []*[]pass{&a.previews.access, &a.previews.addresses} {
+		*list = slices.DeleteFunc(*list, func(p pass) bool { return p.session != session })
+	}
+}
+
 func (a *authenticator) closePreviewsLocked(session [32]byte) {
 	for _, list := range []*[]pass{&a.previews.access, &a.previews.addresses} {
 		*list = slices.DeleteFunc(*list, func(p pass) bool { return p.session == session })

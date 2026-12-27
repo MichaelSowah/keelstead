@@ -152,7 +152,7 @@ func validArtifact(item site.Site, c site.Candidate) bool {
 	case "static":
 		return sha.MatchString(c.IndexHash) && c.Origin == (site.Origin{})
 	case "proxy":
-		return c.IndexHash == "" && c.Origin.Validate(item.Domain) == nil && c.Digest == c.Origin.Digest(item.Health)
+		return c.IndexHash == "" && c.Origin.Validate(item.Domain) == nil && c.Digest == c.Origin.Digest(item.As(c).Health)
 	}
 	return false
 }
@@ -160,6 +160,9 @@ func validArtifact(item site.Site, c site.Candidate) bool {
 func (s *Store) loadArtifact(item site.Site, c *site.Candidate) error {
 	err := s.db.QueryRow(`SELECT a.digest,a.index_hash,a.upstream,a.address FROM route_artifacts a JOIN candidates c ON c.job_id=a.job_id WHERE a.job_id=? AND c.site_id=?`, c.ID, item.ID).Scan(&c.Digest, &c.IndexHash, &c.Origin.URL, &c.Origin.Address)
 	if err != nil {
+		return err
+	}
+	if err = s.loadServing(item, c); err != nil {
 		return err
 	}
 	if !validArtifact(item, *c) {
@@ -172,10 +175,15 @@ func (s *Store) loadArtifact(item site.Site, c *site.Candidate) error {
 // A snapshot or probe completes before any route is touched. Publish the
 // candidate and its verified artifact atomically under the host writer lock.
 func (s *Store) StageArtifact(item site.Site, c site.Candidate) (site.Candidate, error) {
-	return s.stageArtifact(item, c, "site.private", nil)
+	return s.stageArtifact(item, c, "", nil)
 }
 
-func (s *Store) stageArtifact(item site.Site, c site.Candidate, op string, promotion *Promotion) (site.Candidate, error) {
+func (s *Store) stageArtifact(item site.Site, c site.Candidate, only string, promotion *Promotion) (site.Candidate, error) {
+	serving, err := s.serve(item, c.Serving)
+	if err != nil {
+		return c, err
+	}
+	c.Serving = serving
 	if !validArtifact(item, c) {
 		return c, errors.New("invalid release")
 	}
@@ -203,7 +211,7 @@ func (s *Store) stageArtifact(item site.Site, c site.Candidate, op string, promo
 	}
 	defer tx.Rollback()
 	c.ID, c.Step, c.ReleaseID = uuid.NewString(), "ready", c.Digest
-	if _, err = tx.Exec(`INSERT INTO jobs(id,operation,target,step,finished_at) VALUES(?,?,?,'ready',CURRENT_TIMESTAMP)`, c.ID, op, item.ID); err != nil {
+	if _, err = tx.Exec(`INSERT INTO jobs(id,operation,target,step,finished_at) VALUES(?,?,?,'ready',CURRENT_TIMESTAMP)`, c.ID, candidateOp(only), item.ID); err != nil {
 		return c, err
 	}
 	if err = s.linkJob(tx, c.ID); err != nil {
@@ -216,6 +224,9 @@ func (s *Store) stageArtifact(item site.Site, c site.Candidate, op string, promo
 		return c, err
 	}
 	if err = saveFolder(tx, item, c.ID, c); err != nil {
+		return c, err
+	}
+	if err = saveServing(tx, c.ID, c.Serving); err != nil {
 		return c, err
 	}
 	if err = change(tx, `UPDATE site_policies SET latest_job=? WHERE site_id=? AND active_revision=? AND COALESCE(latest_job,'')=?`, c.ID, item.ID, item.Revision, item.Candidate.ID); err != nil {

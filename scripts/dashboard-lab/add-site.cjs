@@ -35,7 +35,10 @@ module.exports = async function addSiteDraft(page, check) {
       for (const name of ['Node.js', 'Go', 'Static', 'Docker', 'Reverse proxy', 'Python', 'PHP']) {
         await types.getByText(name, { exact: true }).click()
         await draft.locator('.flowSummary').waitFor()
-        assert.equal(await draft.locator(':disabled').count(), 0)
+        // Commands are not connected yet. Nothing else may be off.
+        assert.deepEqual((await draft.locator(':disabled').allInnerTexts()).map((x) => x.trim()), [
+          ...(['Static', 'Reverse proxy'].includes(name) ? [] : ['Commands · Not connected yet']),
+        ], name)
         if (name !== 'PHP') await click('Change type')
       }
       assert.equal(await health.inputValue(), '/health')

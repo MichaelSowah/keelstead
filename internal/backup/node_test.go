@@ -102,3 +102,71 @@ func TestNodeRecordFolder(t *testing.T) {
 		t.Fatal("the record does not bind the folder")
 	}
 }
+
+// Port, health path and limits need the third record. A site without them
+// keeps the first or second one, byte for byte.
+func TestNodeRecordServing(t *testing.T) {
+	const repo = "registry.example.org/team/app"
+	s := site.Site{ID: "22222222-2222-4222-8222-222222222222", Repository: repo,
+		Spec: site.Spec{Domain: "node.example.org", Type: "node", Port: 8080, Health: "/"}, Mode: "local"}
+	type version struct {
+		folder  string
+		serving site.Serving
+	}
+	record := func(site site.Site, versions ...version) (string, error) {
+		env := Environment{Site: site}
+		for i, v := range versions {
+			env.Revisions = append(env.Revisions, Revision{Number: int64(i + 1), Mode: "local", Release: s.Active})
+			c := &env.Revisions[i].Release
+			c.ID, c.ReleaseID = "33333333-3333-4333-8333-333333333333", "44444444-4444-4444-8444-444444444444"
+			c.Image, c.ImageID = repo+"@sha256:"+strings.Repeat("a", 64), "sha256:"+strings.Repeat("b", 64)
+			c.Runtime, c.ContainerID, c.Port = "Node.js v26.1.0", "container-1", 20001
+			c.Folder, c.Serving = v.folder, v.serving
+		}
+		env.Site.Revision, env.Site.Active = int64(len(versions)), env.Revisions[len(versions)-1].Release
+		raw, err := env.nodeRecord()
+		return string(raw), err
+	}
+	want := func(site site.Site, prefix string, versions ...version) string {
+		t.Helper()
+		raw, err := record(site, versions...)
+		if err != nil || !strings.HasPrefix(raw, prefix) {
+			t.Fatal(raw, err)
+		}
+		return raw
+	}
+	now := site.Serving{Port: 8080, Health: "/", MemoryMiB: 512, GraceSeconds: 30}
+	before := site.Serving{Port: 3000, Health: "/up"}
+	if v := want(s, `{"ID":`, version{}); strings.Contains(v, "Serving") || strings.Contains(v, "Version") {
+		t.Fatal(v)
+	}
+	if v := want(s, `{"Version":2,`, version{folder: "web"}); strings.Contains(v, "Serving") || strings.Contains(v, "Grace") {
+		t.Fatal(v)
+	}
+	first := want(s, `{"Version":3,`, version{"web", before}, version{"", now})
+	for _, part := range []string{`"Folder":"web","Serving":{"Port":3000,"Health":"/up","MemoryMiB":0,"GraceSeconds":0}`, `"Folder":"","Serving":{"Port":8080,"Health":"/","MemoryMiB":512,"GraceSeconds":30}`} {
+		if strings.Count(first, part) != 1 {
+			t.Fatal(first)
+		}
+	}
+	graceful := s
+	graceful.GraceSeconds = 20
+	other := before
+	other.Port = 3001
+	for name, v := range map[string]string{
+		"grace period of the site": want(graceful, `{"Version":3,`, version{"web", before}, version{"", now}),
+		"earlier port":             want(s, `{"Version":3,`, version{"web", other}, version{"", now}),
+		"no earlier values":        want(s, `{"Version":3,`, version{"web", site.Serving{}}, version{"", now}),
+	} {
+		if v == first {
+			t.Error("the record does not bind the", name)
+		}
+	}
+	want(graceful, `{"Version":3,`, version{})
+	if _, err := record(s, version{"", now}, version{"", before}); err == nil {
+		t.Error("the active release is not where the site is")
+	}
+	if _, err := record(s, version{"", site.Serving{Port: 3000, Health: "up"}}, version{"", now}); err == nil {
+		t.Error("accepted a bad path")
+	}
+}

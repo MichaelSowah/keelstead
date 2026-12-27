@@ -1,10 +1,4 @@
-import { destination, targetLabel } from './serving.js'
 export const copy = (data) => JSON.parse(JSON.stringify(data))
-export const origins = {
-  'Catalog service': '127.0.0.1:8040',
-  'Media service': '127.0.0.1:8060',
-  'Search service': '127.0.0.1:8070'
-}
 export const areas = [
   ['General', 'sliders-horizontal'],
   ['Routing rules', 'route'],
@@ -15,93 +9,9 @@ export const areas = [
   ['Advanced', 'code-xml']
 ]
 export const codes = ['301', '302', '307', '308']
-export const choices = ['Redirect', 'Rewrite', 'Reverse proxy']
+export const choices = ['Redirect', 'Rewrite']
 export const headerTypes = ['Request', 'Response']
 export const date = () => new Date().toISOString().slice(0, 16).replace('T', ' ') + ' UTC'
-export function initialise(a) {
-  const config = {
-    primary: a.name,
-    https: true,
-    ...Object.fromEntries(
-      a.domains.map(({ Domain: d }) => ['alias:' + d, d.startsWith('www1.') ? 'Serve site' : 'Redirect'])
-    ),
-    redirect: '301',
-    index: 'index.html',
-    rules: [
-      { type: 'Redirect', path: '/home', dest: '/', code: '308' },
-      { type: 'Rewrite', path: '/help', dest: '/support' },
-      { type: 'Reverse proxy', path: '/catalog/*', dest: 'Catalog service' }
-    ],
-    version: 'Automatic',
-    connect: 3,
-    read: 0,
-    write: 0,
-    wait: 0,
-    stream: 'Automatic',
-    buffer: 'Automatic',
-    preserve: a.type !== 4,
-    ip: true,
-    forward: false,
-    headers: [
-      { type: 'Response', name: 'X-Content-Type-Options', value: 'nosniff' },
-      { type: 'Request', name: 'X-Region', value: 'eu-central' }
-    ],
-    compression: 'Zstandard + gzip',
-    limit: 64,
-    cache: 'Application default',
-    access: true,
-    format: 'JSON',
-    keep: 14,
-    errors: true,
-    errorKeep: 14,
-    extra: '# Custom response policy\nheader Referrer-Policy "strict-origin-when-cross-origin"'
-  }
-  const previous = copy(config)
-  previous.limit = 32
-  previous.rules.pop()
-  return {
-    draft: config,
-    history: [
-      {
-        id: 2,
-        when: 'Today · 09:12 UTC',
-        label: 'Added catalog route and raised upload limit',
-        data: copy(config)
-      },
-      { id: 1, when: 'Yesterday · 16:30 UTC', label: 'Initial configuration', data: previous }
-    ]
-  }
-}
-export function problem(c) {
-  const fields = [
-    ['connect', 1, 3600, 'Connection timeout'],
-    ['read', 0, 86400, 'Read timeout'],
-    ['write', 0, 86400, 'Write timeout'],
-    ['wait', 0, 86400, 'Response header timeout'],
-    ['limit', 1, 4096, 'Request body limit'],
-    ...(c.access ? [['keep', 1, 365, 'Access log retention']] : []),
-    ...(c.errors ? [['errorKeep', 1, 365, 'Error log retention']] : [])
-  ]
-  for (const [k, min, max, label] of fields)
-    if (!Number.isInteger(c[k]) || c[k] < min || c[k] > max)
-      return label + ' must be a whole number from ' + min + ' to ' + max + '.'
-  if (!/^[\w-][\w.-]*$/.test(c.index)) return 'Enter an index filename without a directory.'
-  const seen = new Set(c.headers.map((h) => h.type.toLowerCase() + h.name.toLowerCase()))
-  for (const [i, raw] of c.extra.split('\n').entries()) {
-    const l = raw.trim(),
-      prefix = 'Line ' + (i + 1) + ' · '
-    if (!l || l.startsWith('#')) continue
-    const m = l.match(/^(header|request_header)\s+([A-Za-z0-9-]+)\s+("[\w .,:;()=\/-]+"|[\w.,:;=\/-]+)$/)
-    if (!m)
-      return prefix + 'Use header or request_header with one name and one plain value. Quote values with spaces.'
-    const type = m[1] === 'header' ? 'Response' : 'Request',
-      key = type.toLowerCase() + m[2].toLowerCase()
-    if (!headerAllowed(m[2], type)) return prefix + 'This header is reserved or unsupported.'
-    if (seen.has(key)) return prefix + 'That header is already set. Remove the duplicate.'
-    seen.add(key)
-  }
-  return ''
-}
 function headerAllowed(name, type) {
   return (
     (/^X-[a-z0-9-]+$/i.test(name) &&
@@ -109,7 +19,9 @@ function headerAllowed(name, type) {
     (type === 'Response' && /^(Referrer-Policy|Permissions-Policy|Content-Language)$/i.test(name))
   )
 }
-export function rowError(c, kind, i, r) {
+export function rowError(c, kind, i, r, health) {
+  if (Object.values(r).some((x) => /[{}]/.test(x))) return 'Remove the braces from this field.'
+  if (i < 0 && c[kind].length >= (kind === 'rules' ? 100 : 50)) return 'This list is full.'
   const others = c[kind].filter((_, j) => j !== i)
   if (kind === 'headers') {
     if (!headerAllowed(r.name, r.type))
@@ -120,7 +32,10 @@ export function rowError(c, kind, i, r) {
       return 'This header is already configured.'
   } else {
     const pathOK = (p) =>
-      /^\/[a-zA-Z0-9_./-]*$/.test(p) && !p.includes('..') && !p.includes('//') && !p.startsWith('/.well-known')
+      /^\/[a-zA-Z0-9_./-]*$/.test(p) &&
+      !p.includes('..') &&
+      !p.includes('//') &&
+      !p.startsWith('/.well-known')
     if (
       !pathOK(r.path.replace(/\*$/, '')) ||
       r.path === '/*' ||
@@ -129,142 +44,22 @@ export function rowError(c, kind, i, r) {
     )
       return 'Use a specific source such as /old or /blog/*. The root and certificate paths are managed.'
     const matches = (rule, p) => (rule.endsWith('*') ? p.startsWith(rule.slice(0, -1)) : rule === p)
+    if (health && matches(r.path, health)) return 'This rule covers the health path ' + health + '.'
     if (others.some((x) => matches(x.path, r.path) || matches(r.path, x.path)))
       return 'Choose a path that does not overlap an existing rule.'
-    if (r.type === 'Reverse proxy') return origins[r.dest] ? '' : 'Select an approved service.'
+
     if (!pathOK(r.dest)) return 'Use a local destination path, such as /articles.'
     let target = r.dest,
       seen = new Set()
     while (target) {
       if (matches(r.path, target) || seen.has(target)) return 'This path would create a loop.'
       seen.add(target)
-      target = others.find((x) => matches(x.path, target) && x.type !== 'Reverse proxy')?.dest
+      target = others.find((x) => matches(x.path, target))?.dest
     }
   }
   return ''
 }
-export function render(a, c) {
-  const aliases = a.domains.map((x) => x.Domain).filter((x) => x !== c.primary),
-    names = [c.primary, ...aliases]
-  const redirects = aliases.filter((d) => c['alias:' + d] !== 'Serve site')
-  const lines = [
-    '# Keelstead · site preview · ' + a.name,
-    '# Managed listeners and certificate issuance',
-    '{',
-    '    auto_https disable_redirects',
-    '}',
-    ''
-  ]
-  const redir = (hosts, dest, status) =>
-    lines.push(hosts.join(', ') + ' {', '    redir ' + dest + '{uri} ' + status, '}', '')
-  if (c.https)
-    for (const domain of names)
-      redir(['http://' + domain], 'https://' + (redirects.includes(domain) ? c.primary : domain), '308')
-  const hosts = (domain) => [...(c.https ? [] : ['http://' + domain]), 'https://' + domain]
-  if (redirects.length) redir(redirects.flatMap(hosts), 'https://' + c.primary, c.redirect)
-  lines.push(
-    names
-      .filter((d) => !redirects.includes(d))
-      .flatMap(hosts)
-      .join(', ') + ' {'
-  )
-  const line = (...vals) => lines.push(...vals.map((t) => '    ' + t))
-  line('# Logs and request handling')
-  if (c.access)
-    line(
-      'log {',
-      '    output file /var/log/keelstead/site-' + a.id + '.log {',
-      '        roll_keep_for ' + c.keep * 24 + 'h',
-      '    }',
-      '    format ' + c.format.toLowerCase(),
-      '}'
-    )
-  line(
-    '# Error events · ' + (c.errors ? 'Keelstead journal filter, ' + c.errorKeep + ' days' : 'site view disabled')
-  )
-  if (c.compression !== 'Off') line('encode ' + (c.compression === 'gzip' ? 'gzip' : 'zstd gzip'))
-  line('request_body {', '    max_size ' + c.limit + 'MB', '}')
-  if (c.cache !== 'Application default')
-    line(
-      'header Cache-Control "' +
-        { 'No storage': 'no-store', Revalidate: 'no-cache', 'Private · 5 minutes': 'private, max-age=300' }[
-          c.cache
-        ] +
-        '"'
-    )
-  for (const h of c.headers)
-    line((h.type === 'Request' ? 'request_header ' : 'header ') + h.name + ' "' + h.value + '"')
-  line('# Custom directives · editable')
-  if (c.extra.trim()) line(...c.extra.split('\n').map((x) => x.trim()))
-  line('# End custom directives', '', '# Site rules')
-  for (const r of c.rules) {
-    if (r.type === 'Redirect') line('redir ' + r.path + ' ' + r.dest + ' ' + r.code)
-    if (r.type === 'Rewrite') line('rewrite ' + r.path + ' ' + r.dest)
-  }
-  const proxy = (target, indent, remote = null) => {
-    const p = (...v) => line(...v.map((x) => indent + '    ' + x))
-    line(indent + 'reverse_proxy ' + target + ' {')
-    if (c.ip) p('header_up X-Real-IP {client_ip}')
-    if (c.forward) p('header_up X-Forwarded-Server {host}')
-    if (remote) p('header_up Host ' + remote.host)
-    else if (!c.preserve) p('header_up Host {upstream_hostport}')
-    if (c.stream === 'Immediate') p('flush_interval -1')
-    if (c.buffer !== 'Automatic') p('response_buffers ' + c.buffer)
-    p('transport http {', '    dial_timeout ' + c.connect + 's')
-    for (const [k, n] of [
-      ['read', 'read_timeout'],
-      ['write', 'write_timeout'],
-      ['wait', 'response_header_timeout']
-    ])
-      if (c[k]) p('    ' + n + ' ' + c[k] + 's')
-    if (c.version !== 'Automatic') p('    versions ' + (c.version === 'HTTP/1.1' ? '1.1' : '1.1 2'))
-    if (remote?.protocol === 'https:') p('    tls', '    tls_server_name ' + remote.hostname, '    keepalive off')
-    p('}')
-    line(indent + '}')
-  }
-  for (const r of c.rules.filter((x) => x.type === 'Reverse proxy')) {
-    line('handle ' + r.path + ' {')
-    proxy(origins[r.dest], '    ')
-    line('}')
-  }
-  line(
-    '',
-    '# Managed release selection',
-    'handle {',
-    '    @live file {',
-    '        root /etc/caddy/keelstead/' + a.name,
-    '        try_files *.live',
-    '    }',
-    '    handle @live {'
-  )
-  if (a.type === 2)
-    line('        root * ' + destination(a), '        file_server {', '            index ' + c.index, '        }')
-  else if (a.type === 4) {
-    const origin = new URL(a.settings.Upstream)
-    const port = origin.port || (origin.protocol === 'https:' ? '443' : '80')
-    line('        # Pinned origin ' + origin.origin)
-    proxy(a.settings['Pinned address'] + ':' + port, '        ', origin)
-  } else {
-    line('        # ' + targetLabel(a) + ' ' + destination(a))
-    line(
-      '        map {file_match.relative} {backend} {revision} {',
-      '            ~^/?([0-9]+)-([0-9]+)[.]live$ ${1} ${2}',
-      '        }'
-    )
-    proxy('127.0.0.1:{backend}', '        ')
-    lines.splice(
-      lines.lastIndexOf('            transport http {'),
-      0,
-      '            header_down X-Keelstead-Revision {revision}'
-    )
-  }
-  line('    }', '    respond 503', '}')
-  lines.push('}')
-  return lines.map((l) => l.trimEnd().replace(/^(?:    )+/, (x) => '\t'.repeat(x.length / 4)))
-}
-export function changes(a, old, c) {
-  const prev = render(a, old),
-    next = render(a, c)
+export function changes(prev, next) {
   const lengths = Array.from({ length: prev.length + 1 }, () => new Uint16Array(next.length + 1))
   for (let i = prev.length - 1; i >= 0; i--)
     for (let j = next.length - 1; j >= 0; j--)
@@ -280,4 +75,35 @@ export function changes(a, old, c) {
     else result.push('+ ' + next[j++])
   }
   return result
+}
+export function problem(c, health) {
+  if (new TextEncoder().encode(JSON.stringify(c)).length > 65536)
+    return 'The routing draft must fit in 64 KiB.'
+  if (c.limit !== null && (!Number.isInteger(c.limit) || c.limit < 1 || c.limit > 4096))
+    return 'Maximum request body must be 1 to 4,096 MB.'
+  if (c.access && (!Number.isInteger(c.keep) || c.keep < 1 || c.keep > 365))
+    return 'Keep access logs for 1 to 365 days.'
+  for (const key of ['rules', 'headers']) {
+    if (c[key].length > (key === 'rules' ? 100 : 50)) return 'Too many ' + key + '.'
+    for (const [i, r] of c[key].entries()) {
+      const e = rowError(c, key, i, r, health)
+      if (e) return key + ' · ' + (i + 1) + ' · ' + e
+    }
+  }
+  return ''
+}
+export function routeMessage(e, health) {
+  if (!e) return ''
+  return (
+    {
+      draft_changed: 'Someone changed this draft in another window.',
+      rule_health: 'This rule covers the health path ' + health + '.',
+      rule_overlap: 'Choose a path that does not overlap an existing rule.',
+      rule_loop: 'This path would create a loop.',
+      route_failed:
+        'Caddy did not accept the change. The previous configuration is online, and your draft is kept.'
+    }[e.code] ||
+    e.message ||
+    String(e)
+  )
 }

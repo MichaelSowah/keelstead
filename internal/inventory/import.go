@@ -48,6 +48,17 @@ type siteRecords struct {
 		ID     string `json:"job_id"`
 		Folder string
 	} `json:"migration_folders"`
+	Limits []struct {
+		Site  string `json:"site_id"`
+		Grace int    `json:"grace_seconds"`
+	} `json:"site_limits"`
+	Serving []struct {
+		ID     string `json:"job_id"`
+		Port   *int
+		Health string
+		Memory *int64 `json:"memory_mib"`
+		Grace  *int   `json:"grace_seconds"`
+	} `json:"release_serving"`
 	savedRouting
 	Commands []commandRecord `json:"command_sets"`
 	Cron     []cronRecord    `json:"cron_jobs"`
@@ -117,6 +128,12 @@ func (s *Store) ImportRecords(item, source site.Site, raw, oldKey, newKey []byte
 		}
 		item.Config = rev
 	}
+	if err := s.importLimits(item, source, records); err != nil {
+		return err
+	}
+	if err := importServing(source, records); err != nil {
+		return err
+	}
 	if err := s.importCommands(item, source, records.Commands); err != nil {
 		return err
 	}
@@ -161,6 +178,60 @@ func (s *Store) ImportRecords(item, source site.Site, raw, oldKey, newKey []byte
 		return errors.New("missing migration job")
 	}
 	return s.importHistory(item, history)
+}
+
+// The grace period belongs to the site, as its memory does. An inventory
+// without the table gives the site the usual one.
+func (s *Store) importLimits(item, source site.Site, records siteRecords) error {
+	v, err := s.schemaVersion()
+	if err != nil {
+		return err
+	}
+	for _, l := range records.Limits {
+		if l.Site != source.ID {
+			return errors.New("foreign site limits")
+		}
+		if v < ServingSchemaVersion {
+			continue
+		}
+		if _, err = s.db.Exec("INSERT INTO site_limits(site_id,grace_seconds) VALUES(?,?)", item.ID, l.Grace); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// importServing checks the values of the release that comes back. The copy
+// gets them with its first release, on its own identity and today's limits.
+// Earlier releases are not restored, so their values stay in the archive.
+func importServing(source site.Site, records siteRecords) error {
+	want := source.Active.Serving
+	found := want == site.Serving{}
+	for _, r := range records.Serving {
+		v := site.Serving{Health: r.Health}
+		if r.Port != nil {
+			v.Port = *r.Port
+		}
+		if r.Memory != nil {
+			v.MemoryMiB = *r.Memory
+		}
+		if r.Grace != nil {
+			v.GraceSeconds = *r.Grace
+		}
+		if uuid.Validate(r.ID) != nil || source.As(site.Candidate{Serving: v}).Spec.Validate() != nil {
+			return errors.New("invalid values of a release")
+		}
+		if r.ID == source.Active.ID {
+			if v != want {
+				return errors.New("port, health path or limits differ from the active release")
+			}
+			found = true
+		}
+	}
+	if at := source.As(source.Active); !found || at.Spec != source.Spec {
+		return errors.New("missing port or health path of the active release")
+	}
+	return nil
 }
 
 func (s *Store) CopyHistory(source, target site.Site) error {

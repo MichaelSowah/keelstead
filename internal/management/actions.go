@@ -37,6 +37,12 @@ type RollbackPlan struct {
 	TargetFolder    *string         `json:"targetFolder,omitempty"`
 	CurrentServed   *Served         `json:"currentServed,omitempty"`
 	TargetServed    *Served         `json:"targetServed,omitempty"`
+	// Running is what the version online has. Next is what the target gets:
+	// its own port and health path, and the memory and grace period of today.
+	// RanWith are its limits from then.
+	Running *Serving `json:"running,omitempty"`
+	Next    *Serving `json:"next,omitempty"`
+	RanWith *Limits  `json:"ranWith,omitempty"`
 	// Variables changed since the target release. The site keeps the values
 	// it runs with now.
 	Changed  []string `json:"changedVariables,omitempty"`
@@ -284,6 +290,8 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 		limit = 8192
 	} else if commandsAction(op) {
 		limit = MaxSetup
+	} else if tokenAction(op) {
+		limit = maxTokenBody
 	}
 	read := io.ReadAll
 	if certificateAction(op) {
@@ -350,6 +358,11 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 			}
 			if name := strings.TrimSuffix(op, "_preview"); name != op && NameAction(name) && refused.Code == "" && !ValidNames(name, in.Selection) {
 				refused = SetupError{Code: "invalid", Field: "names"}
+			}
+			if CredentialAction(strings.TrimSuffix(op, "_preview")) {
+				if _, field, _ := parseCredential(op, data); field != "" {
+					refused = SetupError{Code: "invalid", Field: field}
+				}
 			}
 			if op == "database-create_preview" {
 				_, err := in.NewDatabase().Complete()
