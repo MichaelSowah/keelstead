@@ -199,6 +199,37 @@ func TestRuns(t *testing.T) {
 	}
 }
 
+// The clock can go back, so the latest run is the one that was recorded last.
+func TestRunsAfterClockWentBack(t *testing.T) {
+	s, _ := fixture(t)
+	add := func(id string, due time.Time, state string) {
+		t.Helper()
+		check(t, s.BeginRun(Run{ID: id, Job: "job", Site: "site", Due: due, Started: due}))
+		check(t, s.SaveOutput(id, "site", Output{Body: []byte("x")}, noon))
+		check(t, s.EndRun(id, state, "", 0, noon))
+	}
+	for n := range Runs {
+		add(fmt.Sprint("run-", n), noon.Add(time.Duration(n)*time.Minute), "failed")
+	}
+	add("back-1", noon.Add(-24*time.Hour), "ok")
+	add("back-2", noon.Add(-23*time.Hour), "ok")
+	runs, err := s.JobRuns("job")
+	if err != nil || len(runs) != Runs+1 || runs[0].ID != "back-2" || runs[1].ID != "back-1" || runs[Runs].ID != "run-1" {
+		t.Fatal(len(runs), runs[0].ID, err)
+	}
+	for id, want := range map[string]bool{"back-1": true, "back-2": true, "run-0": false} {
+		if _, found, err := s.Output(id, "site", noon); err != nil || found != want {
+			t.Error(id, found, err)
+		}
+	}
+	if r, _, err := s.LastRun("job"); err != nil || r.ID != "back-2" {
+		t.Error(r.ID, err)
+	}
+	if failing, err := s.FailingJobs(); err != nil || failing["job"] {
+		t.Error("an old failure hides the runs of today", err)
+	}
+}
+
 func TestOutputs(t *testing.T) {
 	s, _ := fixture(t)
 	body := append(bytes.Repeat([]byte("a"), 100), bytes.Repeat([]byte("b"), MaxOutput)...)

@@ -48,7 +48,7 @@ func (h *cronHost) schedule(t *testing.T, name, line string) string {
 	return id
 }
 
-// dues lists the runs of a job by the time they were due, the oldest first.
+// dues lists the runs of a job as they were recorded, the oldest first.
 func (h *cronHost) dues(t *testing.T, job string) string {
 	t.Helper()
 	var out []string
@@ -110,12 +110,12 @@ func TestCronAgentMinutes(t *testing.T) {
 	// again still have their records.
 	at("12-26 10:25:00")
 	at("12-26 10:30:00")
-	want(five, "12-26 10:25 ok, 12-26 10:30 ok, 12-27 10:05 ok, 12-27 10:20 skipped:offline, 12-27 10:25 ok")
+	want(five, "12-27 10:05 ok, 12-27 10:20 skipped:offline, 12-27 10:25 ok, 12-26 10:25 ok, 12-26 10:30 ok")
 	at("12-27 10:25:00")
-	want(five, "12-26 10:25 ok, 12-26 10:30 ok, 12-27 10:05 ok, 12-27 10:20 skipped:offline, 12-27 10:25 ok")
+	want(five, "12-27 10:05 ok, 12-27 10:20 skipped:offline, 12-27 10:25 ok, 12-26 10:25 ok, 12-26 10:30 ok")
 	// It jumps ahead: one record, not one for each minute.
 	at("12-29 00:02:00")
-	want(five, "12-26 10:25 ok, 12-26 10:30 ok, 12-27 10:05 ok, 12-27 10:20 skipped:offline, 12-27 10:25 ok, 12-29 00:00 skipped:offline")
+	want(five, "12-27 10:05 ok, 12-27 10:20 skipped:offline, 12-27 10:25 ok, 12-26 10:25 ok, 12-26 10:30 ok, 12-29 00:00 skipped:offline")
 	if n := len(h.engine.jobs); n != 0 {
 		t.Fatal(n, "containers left")
 	}

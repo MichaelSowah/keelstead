@@ -55,7 +55,7 @@ func (r Run) At() time.Time {
 
 // LastRun returns the latest run of a job, or false.
 func (s *Store) LastRun(job string) (Run, bool, error) {
-	list, err := s.runs(runColumns+" WHERE job_id=? ORDER BY due DESC,rowid DESC LIMIT 1", job)
+	list, err := s.runs(runColumns+" WHERE job_id=?"+latest+" LIMIT 1", job)
 	if err != nil || len(list) == 0 {
 		return Run{}, false, err
 	}
@@ -68,7 +68,7 @@ const Failures = 3
 // FailingJobs lists the jobs whose latest runs all failed. A run that was
 // skipped, stopped or interrupted says nothing about the job.
 func (s *Store) FailingJobs() (map[string]bool, error) {
-	list, err := s.words(`SELECT job_id FROM (SELECT job_id,state,row_number() OVER (PARTITION BY job_id ORDER BY due DESC,rowid DESC) n
+	list, err := s.words(`SELECT job_id FROM (SELECT job_id,state,row_number() OVER (PARTITION BY job_id`+latest+`) n
  FROM runs WHERE state IN ('ok','failed','timed_out')) WHERE n<=?1 GROUP BY job_id HAVING count(*)=?1 AND sum(state='ok')=0`, Failures)
 	out := map[string]bool{}
 	for _, id := range list {

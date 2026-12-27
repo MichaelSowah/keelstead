@@ -56,7 +56,7 @@ func (s *Store) addRun(r Run, state, reason string, started, finished any) error
 		return err
 	}
 	// The oldest runs leave with their output. A run in progress always stays.
-	const old = "SELECT id FROM runs WHERE job_id=? AND state<>'running' ORDER BY due DESC,rowid DESC LIMIT -1 OFFSET ?"
+	const old = "SELECT id FROM runs WHERE job_id=? AND state<>'running'" + latest + " LIMIT -1 OFFSET ?"
 	for _, q := range []string{"DELETE FROM outputs WHERE id IN (" + old + ")", "DELETE FROM runs WHERE id IN (" + old + ")"} {
 		if _, err = tx.Exec(q, r.Job, Runs); err != nil {
 			return err
@@ -81,6 +81,10 @@ func (s *Store) EndRun(id, state, reason string, exit int, now time.Time) error 
 	return nil
 }
 
+// latest sorts by the order in which the runs were recorded. The time when a
+// run was due does not tell it, because the clock can go back.
+const latest = " ORDER BY rowid DESC"
+
 const runColumns = "SELECT id,job_id,site_id,due,manual,state,reason,coalesce(exit_code,-1),started,finished FROM runs"
 
 // OpenRuns lists what was in progress, for a repair after a restart.
@@ -90,7 +94,7 @@ func (s *Store) OpenRuns() ([]Run, error) {
 
 // JobRuns lists the kept runs of a job, the latest first.
 func (s *Store) JobRuns(job string) ([]Run, error) {
-	return s.runs(runColumns+" WHERE job_id=? ORDER BY due DESC,rowid DESC", job)
+	return s.runs(runColumns+" WHERE job_id=?"+latest, job)
 }
 
 func (s *Store) runs(query string, args ...any) ([]Run, error) {
