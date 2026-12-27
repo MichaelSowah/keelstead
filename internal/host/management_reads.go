@@ -516,6 +516,7 @@ func release(r inventory.Release, live int64) management.Release {
 var releaseActions = map[string]string{
 	"site.activate": "deploy", "site.rollback": "rollback", "site.promote": "promote",
 	"site.cutover": "cutover", "site.publish": "publish", "site.restart": "restart",
+	inventory.RuntimeOp: "runtime",
 }
 
 func siteState(s site.Site) string {

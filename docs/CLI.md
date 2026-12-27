@@ -531,6 +531,30 @@ Resolve any open candidate first. These policies apply to newly created PHP, Go,
 
 Uploads are opt-in. Configure the application to write to `/uploads` and [back up the directory](BACKUP-RECOVERY.md#persistent-uploads). Keelstead retains it through retirement. The mount is shared by active and candidate containers in one environment. Use read-only readiness checks. A failed candidate's writes survive, as do uploads made after a release. Rollback changes code only.
 
+### Port, health path and grace period
+
+**New in v0.4.3.** This needs [schema 31](#inventory-schema-31).
+
+```bash
+# Save for the next restart or deployment
+keelstead site runtime orders.example.com --memory=512 --grace=30
+# Save and restart now, in one step
+keelstead site runtime orders.example.com --port=3000 --health=/up --restart
+```
+
+| Option | Value |
+|---|---|
+| `--port` | Where the application listens in its container, 1 to 65535 |
+| `--health` | The path that answers HTTP 200 |
+| `--memory` | 128 to 65536 MiB, at least 256 for PHP |
+| `--grace` | 1 to 60 seconds to finish requests when a container is replaced or stopped. The default is 15. |
+
+- **A new port or health path always needs `--restart`.** Keelstead starts a private copy with the new values and checks it. Only a copy that answers goes online. If it does not, the old one stays online and nothing is saved.
+- **A restart also applies what was saved earlier**, such as memory, grace period and variables.
+- **Every version keeps its own port and health path.** A rollback brings them back with the version, but keeps the memory and grace period the site has now. A promotion takes port and health path from staging.
+- **Workers and the scheduler use the same memory limit.** A larger one is refused before the switch if they would not fit.
+- **A reverse proxy has only a health path.** A static site has none of these settings, because Keelstead serves its files itself.
+
 ### Interrupted upload allocation
 
 A failed first directory creation leaves uploads disabled. Correct the
@@ -573,7 +597,7 @@ These commands work with all three container types. Status and list observe the 
 | Command | Behavior |
 |---|---|
 | `keelstead site logs DOMAIN [--tail=100] [--follow]` | Show the latest candidate failure if recorded, then the selected container's stdout and stderr. Tail accepts 0–10000 lines. Ctrl+C ends follow mode. Run again after replacement to follow the new instance. |
-| `keelstead site stop DOMAIN` | Disable forwarding, verify HTTPS 503, then stop the active container with a 15-second grace period. The container, revision and release remain recorded. |
+| `keelstead site stop DOMAIN` | Disable forwarding, verify HTTPS 503, then stop the active container. It gets its [grace period](#port-health-path-and-grace-period), 15 seconds unless you changed it. The container, revision and release remain recorded. |
 | `keelstead site start DOMAIN` | Start the same container, check its binding and readiness, restore forwarding and verify HTTPS. |
 | `keelstead site restart DOMAIN` | Launch a fresh instance at the active digest. Keep the original serving through readiness, switch and verify, then retire it. This advances the revision. It uses the image on this server if it is still the recorded one, and needs the registry only otherwise. |
 

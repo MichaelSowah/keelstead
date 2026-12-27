@@ -346,6 +346,12 @@ type SaveReader interface {
 	ManagementSave(ctx context.Context, id string, restart bool, state, code string) ([]management.Stage, int64, error)
 }
 
+// RuntimeReader reads which revision a change of the runtime settings put
+// online, and where or why a new version of any request failed.
+type RuntimeReader interface {
+	ManagementRuntime(ctx context.Context, id string) (revision int64, tried management.Failure, err error)
+}
+
 // safetyBackup names the verified backup a request made before it changed a
 // database, or is empty.
 func safetyBackup(ctx context.Context, reader managementReader, id string) string {
@@ -361,6 +367,11 @@ func safetyBackup(ctx context.Context, reader managementReader, id string) strin
 	}
 	return receipt
 }
+
+func runtimeAction(op string) bool { return management.StageVerb(op) == "runtime" }
+
+// startsVersion reports a request that may name another port or health path.
+func startsVersion(op string) bool { return op == "update" || management.StageVerb(op) == "launch" }
 
 // managementJob reads any queue job for the main administrator. A dashboard
 // backup whose queue row is gone falls back to its own attribution record.
@@ -400,7 +411,7 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 		if management.BackupAction(h.operation) && h.state == Success && backup.ValidID(result) {
 			out.Archive = result
 		}
-		if (h.operation == "stop" || h.operation == "activate" || h.operation == "restart" || h.operation == "update" || h.operation == "publish" || management.VariableAction(h.operation)) && (h.state == Review || h.state == Failed) && (result == "scheduler_drain_pending" || result == "scheduler_legacy") {
+		if (h.operation == "stop" || h.operation == "activate" || h.operation == "restart" || h.operation == "update" || h.operation == "publish" || runtimeAction(h.operation) || management.VariableAction(h.operation)) && (h.state == Review || h.state == Failed) && (result == "scheduler_drain_pending" || result == "scheduler_legacy") {
 			out.ResultCode = result
 		}
 		if h.state == Success && result == "drain_pending" {
@@ -410,11 +421,14 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 			if site.FolderCode(result) {
 				out.ResultCode = result
 			}
+			if f := management.ParseCapacity(result); f != nil && runtimeAction(h.operation) {
+				out.ResultCode, out.Failure = "capacity", f
+			}
 			switch result {
 			case "ready_to_continue", "transfer_failed", "verification_failed", "backup_failed", "partial_backup", "database_incomplete", "retirement_pending", "domain_taken", "stale_plan", "image_pull_failed", "readiness_failed", "capacity", "storage", "start_failed", "settings_limit", "drain_pending", "worker_drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "unavailable",
 				"migration_failed", "migration_target", "database_not_empty", "switch_failed", "schedule_failed", "setup_interrupted", "setup_upgrade", "site_stopped", "candidate_pending", "pdo_pgsql_missing", "php_unsupported",
 				"publish_failed", "https_failed", "dns_missing", "dns_unavailable", "settings_pending", "setup_pending",
-				"restart_failed", "deployment_required", "user_incomplete", "user_limit", "name_taken", "name_reserved", "database_upgrade", "engine_missing", "mysql_driver_missing":
+				"restart_failed", "checks_failed", "upgrade_required", "deployment_required", "user_incomplete", "user_limit", "name_taken", "name_reserved", "database_upgrade", "engine_missing", "mysql_driver_missing":
 				out.ResultCode = result
 			}
 		}
@@ -426,6 +440,21 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 			if h.state == Switched {
 				out.PendingFollowUps = []string{"workers", "scheduler", "cleanup"}
 			}
+		}
+	}
+	if lookup, ok := reader.(RuntimeReader); ok && active && h.finished != "" && (runtimeAction(h.operation) || startsVersion(h.operation)) {
+		revision, tried, err := lookup.ManagementRuntime(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if runtimeAction(h.operation) {
+			out.CommittedRevision = revision
+			if h.state == Switched {
+				out.PendingFollowUps = []string{"workers", "scheduler", "cleanup"}
+			}
+		}
+		if out.ResultCode == "checks_failed" || out.ResultCode == "readiness_failed" {
+			out.Failure = &tried
 		}
 	}
 	if lookup, ok := reader.(UpdateReader); ok && active && h.operation == "update" {

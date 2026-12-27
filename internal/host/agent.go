@@ -469,7 +469,7 @@ func deploymentRefusal(err error) agent.Result {
 		switch code {
 		case "insufficient_storage":
 			return agent.Result{State: agent.Failed, Info: agent.BackupStorageFailure}
-		case "capacity", "drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "domain_taken", "setup_upgrade", "database_upgrade", "engine_missing", "mysql_driver_missing", "database_limit", "user_limit", "user_incomplete", "not_found", "name_taken", "name_reserved", "candidate_pending", "site_stopped", "deployment_required", "migration_target", "database_incomplete", "setup_pending", "settings_pending", "dns_unavailable", "unavailable":
+		case "upgrade_required", "capacity", "drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "domain_taken", "setup_upgrade", "database_upgrade", "engine_missing", "mysql_driver_missing", "database_limit", "user_limit", "user_incomplete", "not_found", "name_taken", "name_reserved", "candidate_pending", "site_stopped", "deployment_required", "migration_target", "database_incomplete", "setup_pending", "settings_pending", "dns_unavailable", "unavailable":
 			return agent.Result{State: agent.Failed, Info: string(code)}
 		}
 	}
@@ -540,6 +540,8 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 		err = m.Lifecycle(ctx, r.Domain, r.Operation, r.ExpectedRevision)
 	case "publish":
 		err = m.PutOnline(ctx, r.Domain, r.Selection.Address, r.ExpectedRevision)
+	case "runtime":
+		err = m.ChangeRuntime(ctx, r.Domain, r.Selection.Serving(), r.Selection.Restart, r.ExpectedRevision)
 	case "memory":
 		err = m.updateSite(ctx, r.Domain, false, func(db *inventory.Store, s site.Site) error { return db.SetMemory(s, r.Selection.Memory) })
 	case "approve-origin":
@@ -555,7 +557,9 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 		if err == nil {
 			var c site.Candidate
 			if s.Type == "proxy" {
-				c, err = m.Prepare(ctx, r.Domain, s.Type, r.Selection.Origin, r.ExpectedRevision, false)
+				var out Prepared
+				out, err = m.PrepareRelease(ctx, r.Domain, DirectRelease{Kind: s.Type, Input: r.Selection.Origin, Health: r.Selection.Health, Expected: r.ExpectedRevision})
+				c = out.Candidate
 			} else if r.Operation == "stage-launch" && s.Revision == 0 {
 				prod, e := db.StagingSource(s)
 				if e != nil {
@@ -564,7 +568,7 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 					c, err = m.LaunchStaging(ctx, prod.Domain, s.Domain, s.BaselineID)
 				}
 			} else {
-				c, err = m.LaunchFolder(ctx, r.Domain, s.Repository+"@"+r.Selection.Digest, r.Selection.Folder, r.ExpectedRevision)
+				c, err = m.LaunchServing(ctx, r.Domain, s.Repository+"@"+r.Selection.Digest, r.Selection.Folder, r.Selection.Answers(), r.ExpectedRevision)
 			}
 			if err == nil {
 				info = c.ID
@@ -640,9 +644,15 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 		if r.Operation == "update" && result.State == agent.Failed && errors.Is(err, errYield) {
 			return agent.Result{State: agent.Cancelled, Info: "stopped for a rollback of this site"}
 		}
+		runtime := management.StageVerb(r.Operation) == "runtime"
 		if r.PlanDigest != "" && result.State == agent.Failed && result.Info != inventory.UpdateReady {
 			var code agent.Refusal
+			var memory *engine.MemoryError
 			switch {
+			case runtime && errors.As(err, &memory):
+				result.Info = management.CapacityResult(memory.Needed, memory.Free)
+			case runtime && errors.As(err, &code) && code == "readiness_failed":
+				result.Info = "checks_failed"
 			case errors.Is(err, engine.ErrImagePull):
 				result.Info = "image_pull_failed"
 			case errors.As(err, &code) && !(saving && code == "readiness_failed"):
@@ -654,7 +664,7 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 			}
 		}
 		var process *processOutcome
-		moves := r.Operation == "activate" || r.Operation == "restart" || r.Operation == "update" || r.Operation == "publish" || saving
+		moves := r.Operation == "activate" || r.Operation == "restart" || r.Operation == "update" || r.Operation == "publish" || runtime || saving
 		if r.PlanDigest != "" && moves && result.State == agent.Failed && errors.As(err, &process) && process.code == "drain_pending" {
 			result.Info = "worker_drain_pending"
 		}
@@ -689,9 +699,12 @@ func (m SiteManager) changeError(db *inventory.Store, r agent.Request) agent.Res
 	if rev > 0 {
 		return switched(rev)
 	}
-	if r.Operation == "update" || r.Operation == "publish" {
+	if runtime := management.StageVerb(r.Operation) == "runtime"; runtime || r.Operation == "update" || r.Operation == "publish" {
 		outcome := db.UpdateOutcome
-		if r.Operation == "publish" {
+		switch {
+		case runtime:
+			outcome = db.RuntimeOutcome
+		case r.Operation == "publish":
 			outcome = db.PublishOutcome
 		}
 		if state, info, e := outcome(r.ID); e == nil {
@@ -831,8 +844,12 @@ func interruptedOutcome(db *inventory.Store, id string) (agent.Result, error) {
 		return interrupted, err
 	}
 	op, e := db.RequestOperation(id)
-	if e == nil && op == "publish" {
-		state, info, e := db.PublishOutcome(id)
+	if runtime := management.StageVerb(op) == "runtime"; e == nil && (op == "publish" || runtime) {
+		outcome := db.PublishOutcome
+		if runtime {
+			outcome = db.RuntimeOutcome
+		}
+		state, info, e := outcome(id)
 		if state == "" && e == nil {
 			return switched(rev), nil
 		}
@@ -942,7 +959,7 @@ func (m SiteManager) Recover(j agent.Job) agent.Result {
 	if j.Operation == copyAction && m.recoverUpload(j) != nil {
 		return interrupted
 	}
-	if inStages(j.Operation) || j.Operation == "publish" || j.Operation == management.ApplicationPassword || management.VariableAction(j.Operation) && m.restarting(j.ID) {
+	if inStages(j.Operation) || j.Operation == "publish" || management.StageVerb(j.Operation) == "runtime" || j.Operation == management.ApplicationPassword || management.VariableAction(j.Operation) && m.restarting(j.ID) {
 		return m.recoverUpdate(j, 30*time.Second)
 	}
 	if management.DatabaseUserAction(j.Operation) {

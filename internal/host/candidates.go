@@ -119,10 +119,16 @@ func (m SiteManager) Launch(ctx context.Context, domain, image string, expected 
 // LaunchFolder prepares a release that starts in, or serves, the chosen
 // folder. Nil keeps the active choice and an empty value clears it.
 func (m SiteManager) LaunchFolder(ctx context.Context, domain, image string, folder *string, expected int64) (site.Candidate, error) {
+	return m.LaunchServing(ctx, domain, image, folder, site.Serving{}, expected)
+}
+
+// LaunchServing also names another port or health path for this release. The
+// site itself gets them when the release goes online.
+func (m SiteManager) LaunchServing(ctx context.Context, domain, image string, folder *string, serving site.Serving, expected int64) (site.Candidate, error) {
 	var result site.Candidate
 	err := m.updateSite(ctx, domain, false, func(db *inventory.Store, s site.Site) error {
 		var e error
-		result, e = m.launchPrivate(ctx, db, s, site.Release{Image: image, Folder: chosenFolder(s, folder), Names: s.Active.Names}, expected, "")
+		result, e = m.launchPrivate(ctx, db, s, site.Release{Image: image, Folder: chosenFolder(s, folder), Names: s.Active.Names, Serving: serving}, expected, "")
 		return e
 	})
 	return result, err

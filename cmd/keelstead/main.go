@@ -82,6 +82,7 @@ const usage = `Keelstead — single-server host management
   keelstead site env unset DOMAIN KEY
   keelstead site env import DOMAIN --stdin
   keelstead site memory DOMAIN MIB
+  keelstead site runtime DOMAIN [--memory=MIB] [--grace=SECONDS] [--port=PORT] [--health=PATH] [--restart] [--expected-revision=N]
   keelstead site uploads DOMAIN --enable
   keelstead site seed SOURCE TARGET --baseline=ID --mask=/absolute/mask.json (--check | --confirm=TOKEN)
   keelstead site clone SOURCE TARGET (--prepare --expected-revision=N | --check=BASELINE_ID | --allocate=BASELINE_ID | --launch=BASELINE_ID)
@@ -239,6 +240,9 @@ func runAs(euid int, args []string, out, errs io.Writer) int {
 			}
 			fmt.Fprintln(out, "Memory limit for new containers (MiB):", n)
 			return 0
+		}
+		if len(args) > 1 && args[1] == "runtime" {
+			return runtimeCommand(args[2:], out, errs, host.Sites())
 		}
 		if len(args) > 1 && args[1] == "uploads" {
 			if len(args) != 4 || args[3] != "--enable" {

@@ -75,6 +75,7 @@ func promoteCommand(args []string, in io.Reader, out, errs io.Writer, m host.Sit
 			fmt.Fprintln(out, "Image:", plan.Target.Image)
 			showPromotedFolder(out, plan)
 		}
+		showPromotedServing(out, plan)
 		for _, p := range plan.Processes {
 			fmt.Fprintf(out, "%s: generation=%s drain=%ds\n", p.Role, p.Generation, p.GraceSeconds)
 		}
@@ -84,6 +85,17 @@ func promoteCommand(args []string, in io.Reader, out, errs io.Writer, m host.Sit
 		fmt.Fprintf(out, "Promoted %s revision %d to %s revision %d. Verified HTTPS.\n", plan.Stage.Domain, plan.Stage.Revision, plan.Production.Domain, plan.Production.Revision+1)
 	}
 	return 0
+}
+
+// showPromotedServing stays silent if staging answers where production does.
+func showPromotedServing(out io.Writer, plan host.PromotionPlan) {
+	from, to := plan.Production, plan.Target.Serving
+	if to.Port != 0 && to.Port != from.Port {
+		fmt.Fprintf(out, "Port: %d (now %d)\n", to.Port, from.Port)
+	}
+	if to.Health != "" && to.Health != from.Health {
+		fmt.Fprintf(out, "Health path: %s (now %s)\n", to.Health, from.Health)
+	}
 }
 
 // showPromotedFolder stays silent for a site that never used folders.

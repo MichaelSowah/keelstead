@@ -14,6 +14,11 @@ type Artifact struct {
 	// Files is null unless a proxy answers these files itself.
 	Folder string  `json:"folder"`
 	Files  *Served `json:"files"`
+	// Where this version answers, and the limits its container was given. The
+	// memory of a version from before inventory 31 is unknown.
+	Port    int    `json:"port,omitempty"`
+	Health  string `json:"healthPath,omitempty"`
+	RanWith Limits `json:"ranWith,omitzero"`
 }
 
 type ReleaseDetail struct {

@@ -72,24 +72,24 @@ func (s Site) ValidateServing(v Serving) error {
 	if v.Port != 0 && v.Port != s.Port {
 		// The range belongs to upstreams on this server.
 		if !s.Container() || v.Port < 1 || v.Port > 65535 || v.Port >= 10000 && v.Port <= 19999 {
-			return ErrPort
+			return InField("port", ErrPort)
 		}
 	}
 	if v.Health != "" {
 		if s.Type == "static" && v.Health != s.Health {
-			return errors.New("a static site has a fixed readiness path")
+			return InField("healthPath", errors.New("a static site has a fixed readiness path"))
 		}
 		if err := validateHealth(v.Health); err != nil {
-			return err
+			return InField("healthPath", err)
 		}
 	}
 	if v.MemoryMiB != 0 {
 		if err := s.ValidateMemory(v.MemoryMiB); err != nil {
-			return err
+			return InField("memoryMiB", err)
 		}
 	}
 	if v.GraceSeconds != 0 && (!s.Container() || v.GraceSeconds < 1 || v.GraceSeconds > maxGrace) {
-		return ErrGrace
+		return InField("graceSeconds", ErrGrace)
 	}
 	return nil
 }

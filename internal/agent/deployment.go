@@ -157,7 +157,7 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 	}
 	if preview {
 		res := a.deny(ctx, refusal)
-		res.Field = field
+		res.Field, res.Command = field, upgradeFor(refusal)
 		return res, nil
 	}
 	if management.ScheduleAction(op) {
@@ -183,9 +183,17 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 		res.Submission.Password = in.Selection.Password
 	}
 	if err == nil && refusal != "" && res.Code == refusal {
-		res.Field = field
+		res.Field, res.Command = field, upgradeFor(refusal)
 	}
 	return res, err
+}
+
+// upgradeFor is what root has to run before a choice of this kind is possible.
+func upgradeFor(refusal string) string {
+	if refusal == "upgrade_required" {
+		return "keelstead inventory upgrade --to=31"
+	}
+	return ""
 }
 
 var databasePassword = regexp.MustCompile(`^[A-Za-z0-9]{32}$`)

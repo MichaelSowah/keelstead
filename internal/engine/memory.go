@@ -61,6 +61,9 @@ func capacity(info string, active, next int64) error {
 	return nil
 }
 
+// MemoryReserve stays free for the server itself, in MiB.
+const MemoryReserve = reserve
+
 const reserve int64 = 256
 
 func memoryMiB(info string) (int64, int64) {

@@ -180,7 +180,9 @@ type Response struct {
 	// The variable a refusal is about. Never its value.
 	Variable string `json:",omitempty"`
 	// The field of a form a refusal is about.
-	Field                       string `json:",omitempty"`
+	Field string `json:",omitempty"`
+	// Command is what root has to run on the server first.
+	Command                     string `json:",omitempty"`
 	ID, Token, Challenge, Proof string `json:",omitempty"`
 	Expiry                      int64  `json:",omitempty"`
 	Retry                       int    `json:",omitempty"`
