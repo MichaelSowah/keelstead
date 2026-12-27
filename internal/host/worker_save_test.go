@@ -59,6 +59,19 @@ func TestOwnWorker(t *testing.T) {
 	if g := h.group(t, s, "mail"); g.Definition != "own" || g.Hidden || !slices.Equal(g.Command, p.Command) || g.Running != 2 || g.Drain != 20 {
 		t.Fatalf("%+v", g)
 	}
+	generation := func() (g string) {
+		must(t, h.withInventory(false, func(db *inventory.Store, _ inventory.Server) error {
+			ps, e := db.Processes(s)
+			for _, p := range ps {
+				if p.Group == "mail" {
+					g = p.Generation
+				}
+			}
+			return e
+		}))
+		return
+	}
+	first := generation()
 	// Another command, another size and another time, in one job.
 	before := len(h.docker.starts)
 	h.docker.drains = nil
@@ -67,6 +80,10 @@ func TestOwnWorker(t *testing.T) {
 	applyDeployment(t, h.SiteManager, s, management.SaveWorker, in)
 	if got := h.runningWorkers("mail"); got != "1:queue:work --fast 2:queue:work --fast 3:queue:work --fast" || len(h.docker.drains) != 2 || len(h.docker.starts) != before+3 {
 		t.Fatal(got, h.docker.drains, h.docker.starts)
+	}
+	// Nothing takes an old worker for a new one.
+	if generation() == first {
+		t.Fatal("the same generation runs another command")
 	}
 	in.Replicas = 1
 	in.Command = "php glueful queue:work --slow"
@@ -181,6 +198,13 @@ func TestOwnWorkerRefusals(t *testing.T) {
 		t.Fatal(e, h.docker.drains)
 	}
 	h.connect = open
+	// Nor do they without the services that the new ones need.
+	services := h.services
+	h.services = func() []Check { return []Check{{Name: "docker", Err: errFull}} }
+	if e := h.saveWorker(t.Context(), s.Domain, processSelection(management.SaveWorker, ownWorker("mail", "php glueful more", 2))); e == nil || h.docker.drains != nil {
+		t.Fatal(e, h.docker.drains)
+	}
+	h.services = services
 	if got := h.runningWorkers("mail"); got != "1:new 2:new" {
 		t.Fatal(got)
 	}

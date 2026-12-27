@@ -6,6 +6,8 @@
 #   commands.py laravel  the same preset for a real Laravel application
 #   commands.py stops    commands that fail, hang or are missing, a stop of the
 #                        agent and of Docker
+#   commands.py cron     a job every minute and a worker with its own command,
+#                        through a deployment, a rollback and a stop of the agent
 #   commands.py kill N   kill the agent at every 4th write, starting at N
 import pathlib
 import sys
@@ -333,6 +335,162 @@ def stops(web):
     ok('after a stop of everything the result is not guessed, nothing repeats, and the next deployment works')
 
 
+def change(web, env, op, choice, wanted=()):
+    """One reviewed change of a job or a worker."""
+    path = 'environments/%s/%s' % (env, op)
+    status, plan = web.call('POST', path + '/preview', choice)
+    assert status == 200 and plan['requires'] == list(wanted), (op, status, plan)
+    body = {**choice, 'expectedRevision': plan.get('revision', 0), 'planDigest': plan['planDigest']}
+    job = confirmed(web, path, env, op, plan, body, wanted)
+    assert job['state'] == 'succeeded', (op, job)
+    return plan
+
+
+def jobs(web, env):
+    status, got = web.call('GET', 'environments/%s/cron' % env)
+    assert status == 200, (status, got)
+    return got['jobs']
+
+
+def history(web, env, job):
+    status, got = web.call('GET', 'environments/%s/cron/%s/runs' % (env, job))
+    assert status == 200, (status, got)
+    return got['runs']
+
+
+def wait(what, check, limit=130):
+    for _ in range(limit * 5):
+        try:
+            got = check()
+        except OSError:
+            got = None
+        if got:
+            return got
+        time.sleep(.2)
+    raise SystemExit('FAIL never: ' + what)
+
+
+def containers(env, role=''):
+    out = run('docker', 'ps', '-a', '--no-trunc', '--format', '{{.ID}} {{.Label "dev.keelstead.role"}} {{.Status}}', '--filter', 'label=dev.keelstead.site=' + env).stdout
+    return sorted(x.split()[0] for x in out.splitlines() if role in x)
+
+
+def original(domain, env):
+    """What another site must keep: its version, container, rows and files."""
+    status = re.sub(r'(?m)^Uptime:.*\n', '', ks('site', 'status', domain))
+    return record(Site(domain))[:3], containers(env), runs(env), status, page(domain)
+
+
+def cron(web):
+    kept, job = make(web, 'plain.test', 'tool-1', chosen(FIRST))
+    assert job['state'] == 'succeeded', job
+    before = original('plain.test', kept)
+    env, job = make(web, 'cron.test', 'tool-1', {'migration': line(MIGRATE, 15), 'commands': []})
+    assert job['state'] == 'succeeded', job
+
+    # Saving asks for the password. The review shows the next runs.
+    long, work = 'php /app/tool.php sleep 20', 'php /app/tool.php sleep 3600'
+    form = {'name': 'Reports', 'schedule': '* * * * *', 'command': line(long, 2), 'on': True}
+    plan = change(web, env, 'cron-save', {'cron': form}, ['password'])
+    assert len(plan['cron']['next']) == 3, plan
+    [got] = jobs(web, env)
+    job = got['id']
+    change(web, env, 'worker-save', {'group': 'mail', 'replicas': 1, 'definitionId': 'own', 'command': work, 'drainSeconds': 10}, ['password'])
+
+    def worker():
+        status, got = web.call('GET', 'environments/%s/processes' % env)
+        assert status == 200, got
+        [g] = [g for g in got['groups'] if g['group'] == 'mail']
+        return g
+    g = worker()
+    assert g['definitionId'] == 'own' and g['command'][-1] == '3600' and not g.get('hidden') and g['running'] == 1, g
+    ok('a job every minute and a worker with its own command, both with the password')
+
+    def ticks():
+        return [r for r in runs(env) if r[0] == 'sleep 20']
+
+    def active():
+        return next((r for r in history(web, env, job) if r['state'] == 'running'), None)
+
+    def ended_run(run_id):
+        return wait('the end of the run', lambda: next((r for r in history(web, env, job) if r['id'] == run_id and r['state'] != 'running'), None))
+    wait('two runs by themselves', lambda: len([r for r in history(web, env, job) if r['state'] == 'ok']) == 2, 200)
+    found = history(web, env, job)
+    assert all(r['exitCode'] == 0 and 20 <= r['duration'] < 40 and 'end' in r['output'] and ' as 65532' in r['output'] and '[redacted]' in r['output'] and SECRET not in r['output'] for r in found if r['state'] == 'ok'), found
+    assert len({r['start'][:16] for r in found}) == len(found) and ticks()[0][3] == 'network', (found, ticks())
+    status, got = web.call('GET', 'environments/%s/logs?day=today&lines=100&source=cron' % env)
+    assert status == 200 and '[Reports] end' in json.dumps(got) and SECRET not in json.dumps(got), (status, got)
+    ok('the agent starts it each minute, once, and keeps the masked output')
+
+    # A deployment waits for the run and nothing starts before it is over.
+    r = wait('a run', active)
+    _, done = update(web, env, 'tool-2')
+    assert done['state'] == 'succeeded' and page('cron.test') == '2', done
+    assert ended_run(r['id'])['state'] == 'ok', history(web, env, job)
+    assert not jobs(web, env)[0]['running'] or active()['start'] > r['start'], history(web, env, job)
+    wait('a run of the new version', lambda: ticks()[-1][1] == '2')
+    assert worker()['running'] == 1 and runs(env) and [x for x in runs(env) if x[0] == 'sleep 3600'][-1][1] == '2', runs(env)
+    ok('a deployment waits for the run; afterwards the job and the worker use the new version')
+
+    # A rollback does not wait.
+    r = wait('a run', active)
+    start = time.time()
+    _, done = web.submit('rollback', env, {}, {}, 0)
+    assert done['state'] == 'succeeded' and page('cron.test') == '1', done
+    got = ended_run(r['id'])
+    assert (got['state'], got['reason']) == ('stopped', 'rollback') and time.time() - start < 60, (got, time.time() - start)
+    wait('a run of the old version', lambda: ticks()[-1][1] == '1')
+    assert [x for x in runs(env) if x[0] == 'sleep 3600'][-1][1] == '1', runs(env)
+    ok('a rollback stops the run, and the job and the worker go back to the old version')
+
+    # The agent dies during a run.
+    ended_run(active()['id']) if active() else None
+    r = wait('a run', active)
+    time.sleep(3)
+    count = len(ticks())
+    run('systemctl', 'kill', '-s', 'KILL', 'keelstead-agent')
+    web.ready()
+    got = ended_run(r['id'])
+    assert got['state'] == 'ok' and got['exitCode'] == 0 and len(ticks()) == count, (got, ticks())
+    ok('a run outlives the agent, and its result is recorded')
+
+    # Run now never starts a second one.
+    r = wait('a run', active)
+    status, got = web.call('POST', 'environments/%s/cron/run' % env, {'jobId': job}, str(uuid.uuid4()))
+    assert status in (200, 202) and (got['state'], got['reason']) == ('skipped', 'overlap'), (status, got)
+    status, got = web.call('POST', 'environments/%s/cron/stop' % env, {'jobId': job})
+    assert status in (200, 202, 204) and ended_run(r['id'])['reason'] == 'operator', (status, got)
+    ks('site', 'cron', 'pause', 'cron.test', 'Reports')
+    assert not jobs(web, env)[0]['on'] and '  Off' in ks('site', 'cron', 'list', 'cron.test')
+    wait('the last run', lambda: not active())
+    count = len(ticks())
+    out = run('keelstead', 'site', 'cron', 'run', 'cron.test', 'Reports')
+    assert 'end' in out.stdout and 'finished after' in out.stdout and SECRET not in out.stdout and len(ticks()) == count + 1, out
+    time.sleep(65)
+    assert len(ticks()) == count + 1, 'a paused job ran'
+    ok('Run now, stop, pause and the terminal')
+
+    # Another command: the old worker ends, then the new one starts.
+    old = containers(env, 'worker')
+    change(web, env, 'worker-save', {'group': 'mail', 'replicas': 2, 'definitionId': 'own', 'command': 'php /app/tool.php sleep 7200', 'drainSeconds': 10}, ['password'])
+    g = worker()
+    assert g['running'] == 2 and g['command'][-1] == '7200' and not set(old) & set(containers(env, 'worker')), g
+    assert lines(runs(env))[-2:] == ['sleep 7200'] * 2, runs(env)
+    ok('a worker changes its command and its size in one job')
+
+    change(web, env, 'cron-remove', {'jobId': job})
+    assert jobs(web, env) == []
+    silent()
+    sites.retire('cron.test')
+    assert not containers(env) or all('Up' not in x for x in containers(env)), containers(env)
+    left = run('docker', 'ps', '-q', '--filter', 'label=dev.keelstead.site=' + env).stdout
+    assert not left, left
+    after = original('plain.test', kept)
+    assert after == before, (before, after)
+    tidy('plain.test')
+    ok('the site is gone and the other one is exactly as before')
+
+
 def killed(web, first):
     env, job = make(web, 'kill.test', 'tool-1', chosen(FIRST, SECOND))
     assert job['state'] == 'succeeded', job
@@ -385,7 +543,7 @@ def main():
     for tag in ['one', 'two', 'broken'] if mode == 'laravel' else ['tool-1', 'tool-2', 'tool-3', 'tool-broken']:
         setup.tags[tag] = load(tag).split('@')[1]
     web = setup.operator = Browser()
-    {'plain': plain, 'laravel': laravel, 'stops': stops}.get(mode, lambda w: killed(w, int(sys.argv[2])))(web)
+    {'plain': plain, 'laravel': laravel, 'stops': stops, 'cron': cron}.get(mode, lambda w: killed(w, int(sys.argv[2])))(web)
     ks('site', 'reconcile')
     ks('doctor')
     print('COMMANDS-OK')

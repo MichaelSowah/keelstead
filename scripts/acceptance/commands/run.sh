@@ -8,7 +8,7 @@
 #   LAB_CADDY    the Caddy of a real installation, for Put online
 #   NFT_DEB      as in sites.sh
 # Arguments: 'commands.py plain', 'commands.py laravel', 'commands.py kill N',
-# 'commands.py stops'. Until v0.4.3 is joined, set GOFLAGS=-tags=standin31.
+# 'commands.py stops', 'commands.py cron'. Until v0.4.3 is joined, set GOFLAGS=-tags=standin31.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 engine=${ENGINE:-postgresql} images=${IMAGES:-localhost/ks-setup}
